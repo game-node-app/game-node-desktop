@@ -255,10 +255,47 @@ pub fn select_asset_for(
         })?;
         return Err(PlanError::UnsupportedFormat { format });
     }
-    let asset = best_by_architecture(installable.iter().copied())
+    // An installable file is not runnable when it was built for another architecture. Filter before
+    // ranking so an ARM-only release cannot be installed on x86_64 (design D8, task 2.12).
+    let runnable: Vec<&PortAsset> = installable
+        .iter()
+        .copied()
+        .filter(|asset| asset_runs_on_host(asset))
+        .collect();
+    if runnable.is_empty() {
+        return Err(PlanError::NoHostArchitecture);
+    }
+    let asset = best_by_architecture(runnable.iter().copied())
         .ok_or(missing)?
         .clone();
     Ok(asset)
+}
+
+/// Whether the asset was built for this computer. An absent, `unknown` or `universal`
+/// architecture stays eligible; a known architecture is compared with the host, with 32-bit x86
+/// still eligible on x86_64 because it can run there.
+fn asset_runs_on_host(asset: &PortAsset) -> bool {
+    let Some(arch) = asset
+        .architecture
+        .as_deref()
+        .map(str::trim)
+        .filter(|arch| !arch.is_empty())
+    else {
+        return true;
+    };
+    let arch = arch.to_ascii_lowercase();
+    if matches!(arch.as_str(), "unknown" | "universal" | "any") {
+        return true;
+    }
+    match std::env::consts::ARCH {
+        "x86_64" => matches!(
+            arch.as_str(),
+            "x86_64" | "x64" | "amd64" | "x86" | "i386" | "i686"
+        ),
+        "aarch64" => matches!(arch.as_str(), "aarch64" | "arm64" | "armv8"),
+        "x86" => matches!(arch.as_str(), "x86" | "i386" | "i686"),
+        _ => true,
+    }
 }
 
 /// The highest-ranked candidate by architecture: 64-bit first, unknown next, anything else last.
@@ -276,11 +313,10 @@ fn best_by_architecture<'a>(assets: impl Iterator<Item = &'a PortAsset>) -> Opti
     best
 }
 
-/// The asset's install format. A declared format wins; otherwise the file name decides: a known
-/// archive/executable extension is used as-is, an architecture suffix is a bare executable
-/// (`bin`), and an extensionless file is one only when the recipe names it as a preferred Linux
-/// executable. That last rule keeps arbitrary extensionless files from being mistaken for
-/// executables (design D8).
+/// The asset's install format. A declared format wins when the installers know it; otherwise the
+/// file name decides: a known archive/executable extension is used as-is, an architecture suffix is
+/// a bare executable (`bin`), and an extensionless Linux asset is a bare executable too. That last
+/// rule keeps arbitrary extensionless Windows files from being mistaken for executables (design D8).
 fn asset_format(entry: &CatalogEntry, asset: &PortAsset) -> Option<String> {
     let declared = asset.normalized_format().map(bare_suffix_format);
     if let Some(format) = &declared
@@ -318,6 +354,9 @@ fn format_from_name(entry: &CatalogEntry, asset: &PortAsset) -> Option<String> {
         {
             Some("bin".to_string())
         }
+        // A Linux release asset with no extension and no architecture suffix is still a program:
+        // upstream ships binaries such as `WhiteRecompLauncher_linux`.
+        _ if asset.is_linux() => Some("bin".to_string()),
         _ => preferred_executable(entry, name).then(|| "bin".to_string()),
     }
 }
@@ -569,6 +608,8 @@ pub enum PlanError {
     NoWindowsAsset,
     #[error("the release has no Linux asset")]
     NoLinuxAsset,
+    #[error("the release has no build for this computer's architecture")]
+    NoHostArchitecture,
     #[error("this platform has no PC port install strategy")]
     UnsupportedPlatform,
     #[error("no asset file name matches the entry's asset filter {filter:?}")]
@@ -1043,6 +1084,84 @@ mod tests {
     }
 
     #[test]
+    fn an_extension_less_linux_asset_is_a_bare_executable() {
+        use crate::ports::view::PortPlatform;
+        let mut release = verified_release();
+        release.assets = vec![PortAsset {
+            id: "linux".into(),
+            filename: "WhiteRecompLauncher_linux".into(),
+            url: "https://example.com/launcher".into(),
+            os: Some("linux".into()),
+            architecture: Some("unknown".into()),
+            format: Some("WhiteRecompLauncher_linux".into()),
+            size: 10,
+            checksum: Some(format!("sha256:{}", digest('d'))),
+            ..PortAsset::default()
+        }];
+        assert_eq!(
+            select_asset_for(PortPlatform::Linux, &entry(), &release)
+                .expect("a bare Linux executable")
+                .id,
+            "linux"
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn an_arm_only_release_is_refused_on_x86_64() {
+        use crate::ports::view::PortPlatform;
+        let mut release = verified_release();
+        release.assets = vec![PortAsset {
+            id: "arm".into(),
+            filename: "port-linux-arm64.tar.gz".into(),
+            url: "https://example.com/arm.tar.gz".into(),
+            os: Some("linux".into()),
+            architecture: Some("arm64".into()),
+            format: Some("tar.gz".into()),
+            size: 10,
+            checksum: Some(format!("sha256:{}", digest('e'))),
+            ..PortAsset::default()
+        }];
+        assert_eq!(
+            select_asset_for(PortPlatform::Linux, &entry(), &release),
+            Err(PlanError::NoHostArchitecture)
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_release_with_both_architectures_prefers_the_host() {
+        use crate::ports::view::PortPlatform;
+        let mut release = verified_release();
+        release.assets = vec![
+            PortAsset {
+                id: "arm".into(),
+                filename: "port-linux-arm64.tar.gz".into(),
+                os: Some("linux".into()),
+                architecture: Some("arm64".into()),
+                format: Some("tar.gz".into()),
+                checksum: Some(format!("sha256:{}", digest('e'))),
+                ..PortAsset::default()
+            },
+            PortAsset {
+                id: "x64".into(),
+                filename: "port-linux-x86_64.tar.gz".into(),
+                os: Some("linux".into()),
+                architecture: Some("x86_64".into()),
+                format: Some("tar.gz".into()),
+                checksum: Some(format!("sha256:{}", digest('f'))),
+                ..PortAsset::default()
+            },
+        ];
+        assert_eq!(
+            select_asset_for(PortPlatform::Linux, &entry(), &release)
+                .expect("the host build")
+                .id,
+            "x64"
+        );
+    }
+
+    #[test]
     fn a_windows_only_release_is_refused_on_linux() {
         use crate::ports::view::PortPlatform;
         let mut release = verified_release();
@@ -1337,14 +1456,12 @@ mod tests {
         let plan = plan_for(named, "devilutionx").expect("the recipe names it");
         assert_eq!(plan.asset.format, "bin");
 
+        // An extensionless Linux asset is a bare executable even when the recipe does not name it;
+        // upstream ships binaries such as `WhiteRecompLauncher_linux` (task 2.13).
         let mut unnamed = linux_entry();
         unnamed.launcher.preferred_executables.linux.clear();
-        assert_eq!(
-            plan_for(unnamed, "devilutionx"),
-            Err(PlanError::UnknownAssetFormat {
-                filename: "devilutionx".into()
-            })
-        );
+        let plan = plan_for(unnamed, "devilutionx").expect("a bare Linux executable");
+        assert_eq!(plan.asset.format, "bin");
 
         // `.run` is refused by every list (design D8).
         assert_eq!(

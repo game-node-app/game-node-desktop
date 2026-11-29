@@ -2054,6 +2054,8 @@ export const ptBR: TranslationCatalog = {
   "Ports::Windows-only": "Somente Windows",
   "Ports::This port is Windows-only. Proton support is future work.": "Este port é somente para Windows. O suporte a Proton é trabalho futuro.",
   "Ports::No native Linux download is available.": "Nenhum download nativo para Linux está disponível.",
+  "Ports::The release has no build for this computer's architecture.":
+    "A release não tem build para a arquitetura deste computador.",
   "Ports::Availability": "Disponibilidade",
   "Ports::Declared (loading release details)": "Declarada (carregando detalhes da release)",
   "Ports::Native": "Nativa",

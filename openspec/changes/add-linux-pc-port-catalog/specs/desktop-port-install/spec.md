@@ -103,6 +103,25 @@ On Linux the host SHALL install AppImages, bare executables, zip and 7z archives
 - **WHEN** the selected release contains only Windows assets
 - **THEN** the host refuses the Linux install before downloading and reports the Windows-only reason
 
+### Requirement: Native Linux assets match the host architecture
+
+On Linux the host SHALL install an asset only when its architecture can run on the host. An absent, `unknown` or `universal` architecture SHALL be eligible, and x86_64 SHALL also accept 32-bit x86. An asset built for another architecture SHALL be refused with a translated reason, and a release with several SHALL pick the host's build.
+
+#### Scenario: ARM-only release
+
+- **WHEN** the verified release only publishes a Linux ARM64 asset and the host is x86_64
+- **THEN** the entry is blocked with the architecture reason and Install stays disabled
+
+#### Scenario: Unknown architecture
+
+- **WHEN** the Linux asset declares `unknown`
+- **THEN** it is eligible on any host
+
+#### Scenario: Mixed architectures
+
+- **WHEN** the release publishes ARM64 and x86_64 Linux assets and the host is x86_64
+- **THEN** the host picks the x86_64 asset
+
 ### Requirement: Linux recipe roots follow XDG
 On Linux the recipe roots SHALL map `app` to the chosen install folder, `config` to `$XDG_CONFIG_HOME` (default `~/.config`), and `data` and `localData` to `$XDG_DATA_HOME` (default `~/.local/share`). Windows keeps its roaming and local application-data roots.
 

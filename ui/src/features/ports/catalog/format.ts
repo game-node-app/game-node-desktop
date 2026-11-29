@@ -123,6 +123,10 @@ export function installBlockReasonText(
       return t('Ports::No Windows download is available.');
     case 'noLinuxAsset':
       return t('Ports::No native Linux download is available.');
+    case 'noHostArchitecture':
+      return t(
+        "Ports::The release has no build for this computer's architecture.",
+      );
     case 'missingAsset':
       return t('Ports::The Windows download is missing from the release.');
     case 'noExecutable':

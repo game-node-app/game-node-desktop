@@ -115,6 +115,7 @@ export type PortNoAssetReason =
   | 'installerOnly'
   | 'noWindowsAsset'
   | 'noLinuxAsset'
+  | 'noHostArchitecture'
   | 'missingAsset'
   | 'noExecutable';
 

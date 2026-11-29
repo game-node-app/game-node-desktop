@@ -241,7 +241,7 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
     `a_wrong_container_format_falls_back_to_the_filename`.
   - Data: the entry is marked `linux_reviewed` in the overlay; both slots are direct `.nds` files.
 
-- [ ] 2.12 **Filter release assets by the host architecture (found 2026-11-29).**
+- [x] 2.12 **Filter release assets by the host architecture (found 2026-11-29).**
   `PortAsset::architecture_rank` gives every architecture other than x86_64/x64/amd64/unknown rank
   2, but selection still takes it when it is the only Linux asset. An ARM-only release therefore
   enables Install on an x86_64 host and fails at launch. The 2026-11-29 catalog scan found 13 such
@@ -250,14 +250,19 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
     `unknown`/universal eligible, and block with a translated reason when no asset can run here.
   - Verify: unit tests for an x86_64 host with an arm64-only release (blocked), an x86_64 asset
     (accepted) and an unknown-architecture asset (accepted), plus the new view reason and i18n.
+  - Completion (2026-11-29): `asset_runs_on_host` filters after the format precondition;
+    `NoHostArchitecture` carries a translated reason. Tests: `an_arm_only_release_is_refused_on_x86_64`,
+    `a_release_with_both_architectures_prefers_the_host`.
 
-- [ ] 2.13 **Recognize an extension-less Linux asset as a bare executable (found 2026-11-29).**
+- [x] 2.13 **Recognize an extension-less Linux asset as a bare executable (found 2026-11-29).**
   FINAL FANTASY XIII publishes `WhiteRecompLauncher_linux` for x86-64 with `architecture: unknown`
   and no extension or architecture suffix. `format_from_name` returns `None`, so selection ignores
   it and takes the ARM64 asset instead. Treat a Linux asset whose name has no extension as `bin`
   when nothing else identifies it; Windows keeps its exe/zip/7z rule.
   - Verify: unit tests for `Launcher_linux` on Linux (`bin`, selected over the arm64 asset), an
     extension-less Windows asset (still unsupported) and a normal archive name.
+  - Completion (2026-11-29): an extension-less Linux asset is `bin`; the FFXIII x86-64 asset is
+    now selected over the ARM64 one. Test: `an_extension_less_linux_asset_is_a_bare_executable`.
 
 ## 3. Review fixes (2026-11-24)
 

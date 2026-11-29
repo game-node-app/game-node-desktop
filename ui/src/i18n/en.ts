@@ -2052,6 +2052,8 @@ export const en = {
   "Ports::Windows-only": "Windows-only",
   "Ports::This port is Windows-only. Proton support is future work.": "This port is Windows-only. Proton support is future work.",
   "Ports::No native Linux download is available.": "No native Linux download is available.",
+  "Ports::The release has no build for this computer's architecture.":
+    "The release has no build for this computer's architecture.",
   "Ports::Availability": "Availability",
   "Ports::Declared (loading release details)": "Declared (loading release details)",
   "Ports::Native": "Native",

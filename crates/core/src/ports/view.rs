@@ -125,6 +125,8 @@ pub enum PortNoAssetReason {
     NoWindowsAsset,
     /// The release has no native Linux asset for the running Linux build.
     NoLinuxAsset,
+    /// The release has no build for this computer's architecture.
+    NoHostArchitecture,
     MissingAsset,
     NoExecutable,
 }
@@ -158,6 +160,7 @@ pub enum PortInstallBlockReason {
     InstallerOnly,
     NoWindowsAsset,
     NoLinuxAsset,
+    NoHostArchitecture,
     MissingAsset,
     NoExecutable,
 }
@@ -168,6 +171,7 @@ impl From<PortNoAssetReason> for PortInstallBlockReason {
             PortNoAssetReason::InstallerOnly => Self::InstallerOnly,
             PortNoAssetReason::NoWindowsAsset => Self::NoWindowsAsset,
             PortNoAssetReason::NoLinuxAsset => Self::NoLinuxAsset,
+            PortNoAssetReason::NoHostArchitecture => Self::NoHostArchitecture,
             PortNoAssetReason::MissingAsset => Self::MissingAsset,
             PortNoAssetReason::NoExecutable => Self::NoExecutable,
         }

@@ -740,6 +740,9 @@ fn no_asset_reason(
             PortNoAssetReason::NoWindowsAsset
         }
         Err(gamenode_core::ports::plan::PlanError::NoLinuxAsset) => PortNoAssetReason::NoLinuxAsset,
+        Err(gamenode_core::ports::plan::PlanError::NoHostArchitecture) => {
+            PortNoAssetReason::NoHostArchitecture
+        }
         Err(gamenode_core::ports::plan::PlanError::NoMatchingAsset { .. })
         | Err(gamenode_core::ports::plan::PlanError::NoChecksum) => PortNoAssetReason::MissingAsset,
         Err(gamenode_core::ports::plan::PlanError::UnknownAssetFormat { .. })

@@ -11,7 +11,7 @@ plugin brings.
 
 ### Requirement: A delivery places one user-sourced file
 
-A delivery SHALL produce exactly one file in a folder the user chose. The host SHALL NOT extract, install, register, execute, or set an executable bit on the delivered file. The result SHALL be its path, size and SHA-256 when verification ran. Multiple files SHALL require multiple deliveries.
+A delivery SHALL produce exactly one file in a folder the user chose. The host SHALL NOT extract, install, register, execute, or set an executable bit on the delivered file. The delivered file SHALL be a regular file; a symbolic link or an empty file SHALL be refused. The result SHALL be its path, size and SHA-256 when verification ran. Multiple files SHALL require multiple deliveries.
 
 #### Scenario: Single file
 
@@ -39,7 +39,7 @@ The destination folder SHALL come from the user through a host dialog. A plugin 
 
 ### Requirement: The partial lives where the user wants it
 
-The partial file SHALL live by default in a hidden folder inside the destination. The user SHALL be able to choose another scratch folder, on the same volume or another one, when a different disk has more space or is faster. A scratch folder on another volume SHALL make the host copy the verified partial to the destination and rename it there, and both volumes SHALL satisfy the space requirement.
+The partial file SHALL live by default in a hidden folder inside the destination. The user SHALL be able to choose another scratch folder, on the same volume or another one, when a different disk has more space or is faster. A scratch folder on another volume SHALL make the host copy the accepted partial to the destination and rename it there, and both volumes SHALL satisfy the space requirement.
 
 #### Scenario: Default scratch folder
 
@@ -58,7 +58,7 @@ The partial file SHALL live by default in a hidden folder inside the destination
 
 ### Requirement: Verification runs by default and can be turned off
 
-The host SHALL verify a delivered file by default, comparing a hash the plugin computed at the source with the host's own hash computed at the destination. The user SHALL be able to turn verification off for a delivery; the host then skips hashing and reports that verification was disabled and which level it could still check.
+The host SHALL verify a delivered file by default: it SHALL compute the destination hash and, when the plugin declares a hash computed at the source, compare the two. The user SHALL be able to turn verification off for a delivery; the host then skips hashing and reports that verification was disabled and which level it could still check.
 
 #### Scenario: Verification on
 
@@ -70,18 +70,23 @@ The host SHALL verify a delivered file by default, comparing a hash the plugin c
 - **WHEN** the user disables verification for a delivery
 - **THEN** the host does not hash the file and the result says verification was disabled
 
-#### Scenario: Size only
+#### Scenario: No source hash
 
-- **WHEN** verification is on, no hash is declared and the declared size matches
+- **WHEN** verification is on, the plugin declares no hash, and the declared size matches
 - **THEN** the result reports *Size checked* with the hash the host computed
 
 ### Requirement: The verification level is declared and never overstated
 
-The host SHALL report *Verified* only when a declared hash matches the computed one, *Size checked* when only a declared size matches, and *Unverified* when nothing was compared. A plugin-declared hash SHALL be treated as a claim, never as proof, and a mismatch SHALL fail the delivery.
+The host SHALL report *Verified* only when a declared hash matches the computed one, *Size checked* when only a declared size matches, and *Unverified* when nothing was compared. A plugin-declared hash or size SHALL be treated as a claim: a hash mismatch or a size mismatch SHALL fail the delivery.
 
 #### Scenario: Hash mismatch
 
 - **WHEN** the declared hash does not match the delivered file
+- **THEN** the delivery fails, the file is not promoted and the partial is kept
+
+#### Scenario: Size mismatch
+
+- **WHEN** the declared size does not match the delivered file
 - **THEN** the delivery fails, the file is not promoted and the partial is kept
 
 #### Scenario: Nothing declared
@@ -91,7 +96,7 @@ The host SHALL report *Verified* only when a declared hash matches the computed 
 
 ### Requirement: A delivery can be resumed
 
-A prepared delivery SHALL persist its token, destination, scratch folder and partial path. After a restart the plugin SHALL be able to continue the same delivery. A partial file SHALL never be offered as a delivered source. Cancelling SHALL keep or discard the partial as requested.
+A prepared delivery SHALL persist its token, destination, scratch folder and partial path. After a restart the plugin SHALL be able to continue the same delivery. A partial file SHALL never be offered as a delivered source. Cancelling SHALL keep or discard the partial as requested. A partial SHALL expire seven days after its last write.
 
 #### Scenario: Restart mid-transfer
 
@@ -105,7 +110,7 @@ A prepared delivery SHALL persist its token, destination, scratch folder and par
 
 ### Requirement: Free space is checked before a delivery starts
 
-Before granting a token the host SHALL require free space for the declared size plus a reserve of the larger of 512 MiB and five percent, capped at 2 GiB. An undeclared size SHALL require at least 1 GiB. When the operating system cannot report free space the host SHALL ask the user whether to continue anyway.
+Before granting a token the host SHALL require free space for the declared size plus a reserve of the larger of 512 MiB and five percent of the declared size, capped at 2 GiB, on the destination volume and on the scratch volume when they differ. An undeclared size SHALL require at least 1 GiB. When the operating system cannot report free space for a delivery, the host SHALL ask the user whether to continue anyway.
 
 #### Scenario: Enough space
 
@@ -141,9 +146,23 @@ Before promoting a partial to its final name the host SHALL recheck free space o
 - **WHEN** the user frees space and the plugin completes the same delivery again
 - **THEN** the partial is promoted without transferring it again
 
+### Requirement: Completing a delivery never overwrites a file
+
+When the final name already exists in the destination the host SHALL ask the user before replacing it. Declining SHALL keep both the existing file and the partial, so the plugin can propose another name or the user another folder.
+
+#### Scenario: Name already taken
+
+- **WHEN** a file with the delivered name already exists
+- **THEN** the host asks before replacing it and does nothing until the user answers
+
+#### Scenario: Replace declined
+
+- **WHEN** the user declines the replacement
+- **THEN** the existing file and the partial are kept and the delivery is not promoted
+
 ### Requirement: Concurrent deliveries reserve space on their volume
 
-Deliveries in progress on the same volume SHALL reserve their declared size plus the reserve — the 1 GiB minimum when no size was declared — and a new delivery SHALL be refused when the remaining free space cannot satisfy both. A reservation SHALL be released when the delivery completes, is cancelled, or expires.
+Deliveries in progress SHALL reserve the required bytes for their declared size, or the 1 GiB floor when no size was declared, against every volume they will write to — the scratch and the destination, once each when they are the same. A new delivery SHALL be refused when the remaining free space on either cannot satisfy both. A reservation SHALL be released when the delivery completes, is cancelled, or expires.
 
 #### Scenario: Two large deliveries
 
@@ -157,7 +176,7 @@ Deliveries in progress on the same volume SHALL reserve their declared size plus
 
 ### Requirement: Deliveries per plugin are capped
 
-The host SHALL allow at most four concurrent deliveries per plugin by default. At the limit it SHALL offer to allow one more delivery now, or to raise the cap for that plugin. A raised cap SHALL persist and remain editable in the plugin's settings.
+The host SHALL allow at most four concurrent deliveries per plugin by default. At the limit it SHALL offer to allow one more delivery now, without changing the cap and with the volume check still applied, or to raise the cap for that plugin. A raised cap SHALL persist and remain editable in the plugin's settings.
 
 #### Scenario: Default cap reached
 
@@ -171,7 +190,7 @@ The host SHALL allow at most four concurrent deliveries per plugin by default. A
 
 ### Requirement: The download cache checks free space before a fetch
 
-Before downloading a catalog asset or an extraction tool, the host SHALL require free space on the cache volume for the file plus the reserve. The failure SHALL be reported before the transfer starts, with the cache size and a clear-cache action; the cache SHALL NOT ask to continue when free space is unknown.
+Before downloading a catalog asset or an extraction tool, the host SHALL require free space on the cache volume for the file plus the reserve. The failure SHALL be reported before the transfer starts, with the cache folder and its free space plus a clear-cache action; the cache SHALL NOT ask to continue when free space is unknown.
 
 #### Scenario: Cache volume full
 
@@ -185,7 +204,7 @@ Before downloading a catalog asset or an extraction tool, the host SHALL require
 
 ### Requirement: First use requires an explicit consent
 
-The first delivery by a plugin SHALL show a consent naming the plugin and its publisher, the verification expected for that delivery, and that the origin, license and integrity are the plugin's and the user's responsibility. Declining SHALL abort. The acceptance SHALL be remembered per plugin and profile and shown again after the plugin's permissions change.
+The first delivery by a plugin SHALL show a consent naming the plugin and its publisher, that verification is on by default and can be turned off, and that the origin, license and integrity are the plugin's and the user's responsibility. Declining SHALL abort. The acceptance SHALL be remembered per plugin and profile and shown again after the plugin's permissions or the consent text change.
 
 #### Scenario: First delivery
 
@@ -195,7 +214,7 @@ The first delivery by a plugin SHALL show a consent naming the plugin and its pu
 #### Scenario: Decline
 
 - **WHEN** the user declines the consent
-- **THEN** nothing is written and the plugin cannot retry without showing the consent again
+- **THEN** nothing is written and a later attempt shows the consent again
 
 #### Scenario: Permission change
 
@@ -204,7 +223,7 @@ The first delivery by a plugin SHALL show a consent naming the plugin and its pu
 
 ### Requirement: Partial deliveries warn before they expire
 
-The host SHALL warn the user 48 hours before a partial expires and SHALL NOT delete it without confirmation, naming the plugin, the file and the size on disk. While any partial is near expiry or expired the host SHALL show a warning banner; opening it SHALL list the partials with their plugin, file, size and remaining time.
+The host SHALL warn the user 48 hours before a partial expires and SHALL NOT delete it without confirmation, naming the plugin, the file and the size on disk. A partial whose plugin was uninstalled MAY be removed by maintenance, and that removal SHALL be recorded. While any partial is near expiry or expired the host SHALL show a warning banner; opening it SHALL list the partials with their plugin, file, size and remaining time.
 
 #### Scenario: Near expiry
 
@@ -220,6 +239,11 @@ The host SHALL warn the user 48 hours before a partial expires and SHALL NOT del
 
 - **WHEN** a partial passes its expiry without confirmation
 - **THEN** it is listed as expired and is not deleted silently
+
+#### Scenario: Plugin uninstalled
+
+- **WHEN** the plugin that owns a partial is uninstalled
+- **THEN** maintenance may remove the partial without a prompt and records the removal
 
 ### Requirement: The host never executes the delivered file
 

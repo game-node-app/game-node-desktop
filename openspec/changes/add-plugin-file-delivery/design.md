@@ -71,6 +71,7 @@ A prepared delivery is stored with its token, plugin, profile, destination, scra
 partial path, declared size and hash, state (`prepared`, `transferring`, `completed`, `abandoned`)
 and timestamps. `Resume(token)` returns the same partial path after a restart; `List` shows
 resumable entries. `Cancel(keep_partial)` either keeps the partial for a later resume or removes it.
+A partial expires seven days after its last write; D9 defines what happens then.
 
 The host never implements Range, chunking, or protocol retries: the plugin owns the wire.
 
@@ -89,7 +90,8 @@ The delivery dialog carries a checked **"Verificar arquivo após recebê-lo"** o
 
 A source hash is meaningful only because the plugin computed it **at the origin**; the host
 recomputes at the destination and compares. Hashing one side only produces a fingerprint, not a
-proof — the UI says so. When the user unchecks verification, the host skips the read entirely and
+proof — the UI says so. A declared size that does not match fails the delivery the same way a hash
+mismatch does. When the user unchecks verification, the host skips the read entirely and
 the result reports `verification_disabled` with the strongest level still available (size or none).
 The ports install still hashes the supplied file against `accepted`, so turning it off is not a way
 around a recipe's pins.
@@ -112,15 +114,18 @@ required(size) = size + min(max(512 MiB, size / 20), 2 GiB)
 
 ### D6. Reservations are per volume; concurrency is per plugin and user-controlled
 
-An in-memory ledger keyed by the volume that holds a destination (device id on Linux, volume root
-on Windows) holds each in-progress delivery's `required(size)` — the 1 GiB floor when undeclared, so
-repeated unknown-size prepares cannot bypass the check. `Prepare` refuses when
-`free - reserved < required`; entries are released on completion, cancel or expiry.
+An in-memory ledger keyed by the volume that holds each path a delivery will write to (the scratch
+folder and the destination; one key when they are the same) holds the required bytes for that
+delivery's size — the 1 GiB floor when undeclared, so repeated unknown-size prepares cannot bypass
+the check. `Prepare` refuses when `free - reserved < required` on either volume. Entries are
+released on completion, cancellation or expiry. The ledger is advisory: another process can still
+consume the space, which is exactly why `Complete` rechecks.
 
 Independently, a plugin may have at most **four** deliveries in progress. At the limit the host
-offers *allow this one once* or *raise the cap for this plugin*; the raised value persists in the
-plugin's settings and can be changed there. The cap is about a plugin flooding the host with
-tokens; the ledger is about actual disk.
+offers *allow this one once* — which does not change the cap and still passes the volume check — or
+*raise the cap for this plugin*; the raised value persists in the plugin's settings and can be
+changed there. The cap is about a plugin flooding the host with tokens; the ledger is about actual
+disk.
 
 ### D7. The cache volume is checked before every core download
 
@@ -134,8 +139,9 @@ still the existing target-volume check (`space_estimate(asset, supplied)`).
 
 The first `Prepare` by a plugin in a profile shows the consent before the folder picker. The
 acceptance is stored with the plugin id, profile epoch, permission revision and text version, and
-is shown again when either changes. Declining aborts without recording. The consent names the
-publisher, the verification expected for that delivery, and the responsibility split.
+is shown again when either the permission revision or the text version changes. Declining aborts
+without recording. The consent names the publisher, states that verification is on by default and
+can be turned off, and carries the responsibility split.
 
 ### D9. Expiring partials are surfaced, never deleted silently
 
@@ -180,7 +186,15 @@ plugin rule). Rolling back removes the service; partials are removed with the sa
 
 ## Open Questions
 
-- TOFU hash memory for hash-less sources (a local ledger per plugin + declared name). Useful for
-  NAS users; deferred because it needs retention and privacy decisions.
+- **TOFU hash memory for hash-less sources.** A local ledger that records the SHA-256 of the first
+  delivery from a given key and requires later deliveries under that key to match would let a NAS
+  user without a hash list notice a file that changed after they accepted it. It is deferred, not
+  rejected, because the key is a product decision: plugin + declared file name is spoofable by the
+  plugin, origin + name is unavailable when the plugin does not declare an origin, and
+  destination + name breaks as soon as the user picks another folder. It also needs a legitimate
+  "this is a new copy" reset flow, a retention rule, and a clear statement that it cannot vouch for
+  the first copy — only that it has not changed since. Until then the delivery reports
+  `Size checked`/`Unverified` with the computed hash, and the catalog's `accepted` hashes remain
+  the only real pin.
 - Whether progress is reported through the host (a `Progress` call) or left to the plugin's own UI.
   The contract works without it; the banner and `List` cover the states that matter.

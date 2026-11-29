@@ -2,7 +2,8 @@
 
 Guided Linux entries whose release asset is accepted by the installer (after task 2.11) but
 which are not yet marked `linux_reviewed`, so the D14 gate keeps Install disabled. The list
-reflects the live catalog of 2026-11-29; regenerate it after catalog changes.
+reflects the live catalog of 2026-11-29; regenerate it after catalog changes. The upstream README check
+is in [`linux-port-recipe-upstream-check.md`](linux-port-recipe-upstream-check.md).
 
 
 ## How each row was classified
@@ -34,13 +35,13 @@ replaces the upstream one.
 
 ## Summary
 
-- Ready: **79**
-- Windows-shaped slot: **3**
+- Ready: **77**
+- Needs a look: **5**
 - Needs an extractor: **0**
-- Only an ARM Linux asset (also needs task 2.12): **2**
+- Only an ARM Linux asset (also needs task 2.12): **1**
 
 
-### Ready to mark reviewed (79)
+### Ready to mark reviewed (77)
 
 | Entry | Catalog id | Required slots | Chosen Linux asset |
 | --- | --- | --- | --- |
@@ -69,8 +70,6 @@ replaces the upstream one.
 | F-Zero X | `qcat_215e3180-3aca-4896-a3ce-b8892b7835e1` | f-zero-x-rom (file; ext=z64; contains=-; dest=-) | FZeroXRecompiled-v0.1.16-linux-x64.tar.gz |
 | Final Fantasy V | `qcat_d316903a-deb5-49ca-9dd6-870615a6e6d4` | ffv-jp (file; ext=sfc; contains=-; dest=ffv-jp.sfc) | FFV-linux-x86_64 |
 | Golgo 13 | `qcat_e038cf96-ce69-457f-bd80-dc48bcaaa932` | golgo13 (file; ext=zip; contains=-; dest=golgo13.zip); g13knd (file; ext=zip; contains=-; dest=g13knd.zip); g13jnr (file; ext=zip; contains=-; dest=g13jnr.zip) | golgo13-v0.2.2-linux-x64.tar.gz |
-| Gothic 3: The Beginning | `qcat_fa81f166-0deb-40af-b276-33f554ddf267` | gothic-3-the-beginning-jar (file; ext=jar; contains=-; dest=-) | gothic3-0.2.2-linux-x64.tar.gz |
-| Gunman's Proof | `qcat_c482168e-bceb-45b9-acd8-94d5408b8e6e` | gunmansproof (file; ext=sfc; contains=-; dest=GunmansProof.sfc) | GunmansProof-v1.0.0-linux-x86_64.tar.gz |
 | Hybrid Heaven | `qcat_319b6543-5d87-475f-b978-2df921388ed3` | hybrid-heaven-rom (file; ext=z64,n64,v64; contains=-; dest=-) | HybridHeaven-1.0.1-linux-x86_64.tar.gz |
 | James Bond 007: Nightfire | `qcat_7e0a86cd-10d4-4818-b008-42af85802c5f` | nfopen (folder; ext=-; contains=gameinfo.txt; dest=nfopen) | nightfire-open_v7_dedicated_server_linux.tar.gz, nightfire-open_v7_game_linux.tar.gz |
 | Ken's Labyrinth | `qcat_313f2c66-b2d5-46eb-975a-d4ed3aff65ad` | gamedata (folder; ext=-; contains=shared,music,images,TABLES.DAT; dest=gamedata) | kens-labyrinth-linux-386.tar.gz, kens-labyrinth-linux-amd64.tar.gz |
@@ -100,7 +99,6 @@ replaces the upstream one.
 | San Francisco Rush 2049 | `qcat_39ff2268-5a65-4149-8e0a-dff74281ff85` | san-francisco-rush-2049-rom (file; ext=z64; contains=-; dest=-) | Rush2049Recompiled-v0.1.80-linux-x64.tar.gz |
 | Serial Experiments Lain | `qcat_669bc1ea-c33e-48df-8ba9-069401eb69fe` | serial-experiments-lain-disc-1 (file; ext=cue,bin; contains=-; dest=-); serial-experiments-lain-disc-2 (file; ext=cue,bin; contains=-; dest=-) | Lain-linux-x86_64.tar.gz |
 | Sin and Punishment | `qcat_5323cdfd-f4ce-455a-92ef-20b10c5e309b` | sin-and-punishment-rom (file; ext=z64,n64,v64; contains=-; dest=-) | SnPRecompiled-0.2.12-linux-x86_64.tar.gz |
-| Sonic Adventure 2: Battle | `qcat_d8b8b7e6-1d62-4884-b474-8ee08ffb5aa1` | sonic-adventure-2-battle-disc-im (file; ext=iso,gcm; contains=-; dest=-) | SA2BRecompiled-1.1.0-linux-x64.tar.gz |
 | Sonic Riders: Zero Gravity | `qcat_f835fe08-4627-4959-ab63-2284a9af0852` | game-assets (folder; ext=-; contains=sys,files; dest=game_assets) | SR-Source-0.2.5-linux-x86_64.tar.gz |
 | Soulcalibur II | `qcat_5d1c5aa1-b8b5-4380-a54b-ead8c140e8d4` | soulcalibur-ii-usa (file; ext=iso; contains=-; dest=-) | Soulcalibur2Recomp-linux-x86_64.tar.gz |
 | South Park: Let's Go Tower Defense Play! | `qcat_df550c24-2645-4c93-9ab1-e19e38374908` | default (file; ext=xex; contains=-; dest=default.xex) | south-park-recomp-v1.0-linux-amd64.tar.gz |
@@ -124,13 +122,16 @@ replaces the upstream one.
 | Yoshi's Story | `qcat_95c18d2a-5148-40b2-9475-e3f127a7cb1b` | yoshi-s-story-rom (file; ext=z64,n64,v64; contains=-; dest=-) | DinoTale-0.1.9-linux.tar.gz |
 | Zoids Saga | `qcat_30518c8f-e6ce-4227-af23-e64aa3ad6ba1` | revisions (file; ext=md; contains=-; dest=docs/formats/revisions.md) | re-zoids-saga-v0.8.0-linux-x86_64.tar.gz |
 
-### Check the Windows-shaped slot (4)
+| The Elder Scrolls Adventures: Redguard | `qcat_8e91c4df-db8a-4153-8a4a-2a42eef62b76` | redguard (folder; ext=-; contains=RGFX.EXE,maps,fxart; dest=Redguard) | cyrus-raytracing-x86_64-unknown-linux-gnu.tar.gz, cyrus-viewer-x86_64-unknown-linux-gnu.tar.gz |
+### Check — no Linux section or a known gap (5)
 
 | Entry | Catalog id | Required slots | Chosen Linux asset |
 | --- | --- | --- | --- |
 | FINAL FANTASY XIII | `qcat_74586f54-5719-4dc8-9205-b74b0d053fe0` | final-fantasy-xiii (folder; ext=-; contains=ffxiiiimg.exe,white_data; dest=FINAL FANTASY XIII) | WhiteRecompLauncher_linux_arm64 **(arm64)** |
 | MX Unleashed | `qcat_12a33d1d-1205-47b9-bc8a-f2f2a3766d53` | openmx (file; ext=exe,iso; contains=-; dest=openmx.exe) | openmx-linux-x86_64.tar.gz |
-| The Elder Scrolls Adventures: Redguard | `qcat_8e91c4df-db8a-4153-8a4a-2a42eef62b76` | redguard (folder; ext=-; contains=RGFX.EXE,maps,fxart; dest=Redguard) | cyrus-raytracing-x86_64-unknown-linux-gnu.tar.gz, cyrus-viewer-x86_64-unknown-linux-gnu.tar.gz |
+| Gunman's Proof | `qcat_c482168e-bceb-45b9-acd8-94d5408b8e6e` | gunmansproof (file; ext=sfc; contains=-; dest=GunmansProof.sfc) | GunmansProof-v1.0.0-linux-x86_64.tar.gz |
+| Gothic 3: The Beginning | `qcat_fa81f166-0deb-40af-b276-33f554ddf267` | gothic-3-the-beginning-jar (file; ext=jar; contains=-; dest=-) | gothic3-0.2.2-linux-x64.tar.gz |
+| Sonic Adventure 2: Battle | `qcat_d8b8b7e6-1d62-4884-b474-8ee08ffb5aa1` | sonic-adventure-2-battle-disc-im (file; ext=iso,gcm; contains=-; dest=-) | SA2BRecompiled-1.1.0-linux-x64.tar.gz |
 
 ### Resolved during this review
 
@@ -151,4 +152,6 @@ the Windows path keeps the upstream `IsaacRecomp.exe`.
 ### Also blocked by the architecture gap (task 2.12)
 
 - Bloodborne
-- FINAL FANTASY XIII
+
+FINAL FANTASY XIII is not ARM-only: its x86-64 asset is `WhiteRecompLauncher_linux` (architecture
+unknown, no extension), which the filename rule does not recognize yet. See task 2.13.

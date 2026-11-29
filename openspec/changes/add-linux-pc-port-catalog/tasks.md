@@ -251,6 +251,14 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
   - Verify: unit tests for an x86_64 host with an arm64-only release (blocked), an x86_64 asset
     (accepted) and an unknown-architecture asset (accepted), plus the new view reason and i18n.
 
+- [ ] 2.13 **Recognize an extension-less Linux asset as a bare executable (found 2026-11-29).**
+  FINAL FANTASY XIII publishes `WhiteRecompLauncher_linux` for x86-64 with `architecture: unknown`
+  and no extension or architecture suffix. `format_from_name` returns `None`, so selection ignores
+  it and takes the ARM64 asset instead. Treat a Linux asset whose name has no extension as `bin`
+  when nothing else identifies it; Windows keeps its exe/zip/7z rule.
+  - Verify: unit tests for `Launcher_linux` on Linux (`bin`, selected over the arm64 asset), an
+    extension-less Windows asset (still unsupported) and a normal archive name.
+
 ## 3. Review fixes (2026-11-24)
 
 Each task names the decision in `design.md` and needs a regression test; Windows tests stay

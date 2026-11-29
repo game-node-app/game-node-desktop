@@ -366,3 +366,20 @@ launcher = { linux = "Gothic3/bin/Gothic3" }
 
 [entry."qcat_74586f54-5719-4dc8-9205-b74b0d053fe0"]
 linux_reviewed = true
+
+# --- Sonic Adventure 2: Battle, SA2B Recompiled ---------------------------------------------
+#
+# Release notes: unpack the Linux tarball and run SA2BLauncher (x86-64, glibc 2.34+); the recipe's
+# USA disc image is data the launcher builds from.
+
+[entry."qcat_d8b8b7e6-1d62-4884-b474-8ee08ffb5aa1"]
+linux_reviewed = true
+launcher = { linux = "SA2BLauncher" }
+
+# --- Gunman's Proof, Ganpuru Recomp ---------------------------------------------------------
+#
+# Release notes list the Linux build (x86-64, glibc 2.39+, OpenGL) and the ROM slot as data read by
+# the launcher.
+
+[entry."qcat_c482168e-bceb-45b9-acd8-94d5408b8e6e"]
+linux_reviewed = true

@@ -7,8 +7,8 @@ is in [`linux-port-recipe-upstream-check.md`](linux-port-recipe-upstream-check.m
 
 **Applied 2026-11-29.** The 76 ready entries were marked `linux_reviewed` in
 `ports/overlay.toml` (the four with a known Linux launcher also name it). Gothic 3 and FINAL FANTASY
-XIII were resolved separately below (the latter after task 2.13) — 78 in total. Bloodborne's
-ARM64 entry and the three entries under “Check” remain pending. The tables below stay as the review
+XIII, Sonic Adventure 2 and Gunman's Proof were resolved separately below — 80 in total.
+Bloodborne's ARM64 entry and MX Unleashed remain pending. The tables below stay as the review
 record.
 
 
@@ -42,7 +42,7 @@ replaces the upstream one.
 ## Summary
 
 - Ready: **77**
-- Needs a look: **3**
+- Needs a look: **1**
 - Needs an extractor: **0**
 - Only an ARM Linux asset (also needs task 2.12): **1**
 
@@ -129,14 +129,16 @@ replaces the upstream one.
 | Zoids Saga | `qcat_30518c8f-e6ce-4227-af23-e64aa3ad6ba1` | revisions (file; ext=md; contains=-; dest=docs/formats/revisions.md) | re-zoids-saga-v0.8.0-linux-x86_64.tar.gz |
 
 | The Elder Scrolls Adventures: Redguard | `qcat_8e91c4df-db8a-4153-8a4a-2a42eef62b76` | redguard (folder; ext=-; contains=RGFX.EXE,maps,fxart; dest=Redguard) | cyrus-raytracing-x86_64-unknown-linux-gnu.tar.gz, cyrus-viewer-x86_64-unknown-linux-gnu.tar.gz |
-### Check — no Linux section or a known gap (3)
+### Check — needs a recipe change (1)
 
 | Entry | Catalog id | Required slots | Chosen Linux asset |
 | --- | --- | --- | --- |
 | MX Unleashed | `qcat_12a33d1d-1205-47b9-bc8a-f2f2a3766d53` | openmx (file; ext=exe,iso; contains=-; dest=openmx.exe) | openmx-linux-x86_64.tar.gz |
-| Gunman's Proof | `qcat_c482168e-bceb-45b9-acd8-94d5408b8e6e` | gunmansproof (file; ext=sfc; contains=-; dest=GunmansProof.sfc) | GunmansProof-v1.0.0-linux-x86_64.tar.gz |
-| Sonic Adventure 2: Battle | `qcat_d8b8b7e6-1d62-4884-b474-8ee08ffb5aa1` | sonic-adventure-2-battle-disc-im (file; ext=iso,gcm; contains=-; dest=-) | SA2BRecompiled-1.1.0-linux-x64.tar.gz |
 
+
+**MX Unleashed** stays blocked: the Linux build is documented on the release page (`./openmx <iso>`),
+but the upstream recipe copies the supplied file to `openmx.exe` instead of passing the ISO as an
+argument. Fixing it needs a per-platform recipe slot or an overlay slot that does not break Windows.
 ### Resolved during this review
 
 **The Binding of Isaac** (`qcat_eafbde51-ba43-47ea-b23c-795f3494daa8`) is marked reviewed and names
@@ -165,6 +167,14 @@ which the overlay uses as the launcher.
 The Linux asset is the bare `WhiteRecompLauncher_linux` executable (no extension, architecture
 `unknown`); the recipe's only slot is the player's own Steam game folder, which the launcher reads as
 data. Task 2.12 keeps the ARM64 asset from being chosen on x86_64.
+
+
+**Sonic Adventure 2: Battle** (`qcat_d8b8b7e6-1d62-4884-b474-8ee08ffb5aa1`) is marked reviewed. The
+release page (not the README) documents the Linux tarball and `SA2BLauncher` for x86-64/glibc 2.34+;
+the recipe's USA disc image is data. The overlay names the launcher.
+
+**Gunman's Proof** (`qcat_c482168e-bceb-45b9-acd8-94d5408b8e6e`) is marked reviewed. The release page
+lists the Linux build (x86-64, glibc 2.39+, OpenGL) and the ROM slot is data read by the launcher.
 
 ### Also blocked by the architecture gap (task 2.12)
 

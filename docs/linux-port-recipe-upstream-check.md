@@ -34,6 +34,9 @@ default branch). The snippets are what the READMEs say about Linux.
 - **FINAL FANTASY XIII** (resolved after this check): the x86-64 release file is
   `WhiteRecompLauncher_linux` with architecture `unknown` and no extension; tasks 2.13 (extension-less
   Linux asset) and 2.12 (host architecture) now select it and refuse the ARM64 asset on x86_64.
+- **Release pages, not READMEs, document Linux for three of the checked entries.** Sonic Adventure 2
+  names `SA2BLauncher`, Gunman's Proof lists its Linux build, and MX Unleashed documents
+  `./openmx <iso>`. The README-only check missed them; the backlog doc records the resolution.
 - **No Linux section** (asset exists, instructions are Windows-only): Gunman's Proof,
   Gothic 3: The Beginning, MX Unleashed, Sonic Adventure 2: Battle. Moved to “check”.
 

@@ -98,3 +98,12 @@ destination = "diasurgical/devilution/DIABDAT.MPQ"
 
 [entry."qcat_1bf5a701-1370-4430-82e4-f731a871c2d8"]
 linux_reviewed = true
+# --- The Binding of Isaac, IsaacRecomp -------------------------------------------------------
+#
+# The official Linux build ships `isaac`; the game's own Isaac.exe from the player's Steam copy is
+# required as data and is never executed on Linux. The upstream recipe names no Linux launcher, so
+# name it here; the Windows path keeps the upstream executable. Reviewed for Linux.
+
+[entry."qcat_eafbde51-ba43-47ea-b23c-795f3494daa8"]
+linux_reviewed = true
+launcher = { linux = "isaac" }

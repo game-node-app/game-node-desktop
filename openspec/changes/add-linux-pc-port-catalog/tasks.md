@@ -177,6 +177,23 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
     cannot open`, `offers only the extracted folder on Linux`; native dialog behavior belongs to
     the 2.6 packaged run.
 
+- [ ] 2.8 **Resolve every external `catalog_id` through the platform rule (D13).** Since the
+  merge no longer drops entries, `Catalog::entries()` holds entries the running platform does not
+  list, and four callers still read it raw: `PortsService::detail` (so `ports_detail` and the
+  plugin resource can return a hidden entry and its upstream detail), `install_inner` /
+  `prepare_install` (a hidden id reaches the plan and fails later as `NoWindowsAsset`),
+  `check_supplied` (accepts a hidden entry's slot) and `plugin_ports_catalog` (prefetches detail
+  and writes `facts` for an id it then reports as not found).
+  - Change: add a `listed_entry(catalog_id)` helper that applies `view::lists_entry` with
+    `self.config.platform`, and use it in those four paths. A hidden id becomes `None` /
+    `PortsError::Invalid` at the entry point; the plugin resource keeps returning `not_found`
+    without the redundant detail fetch. The view keeps `lists_entry` as the listing authority.
+  - Verify: mixed-catalog tests on both platforms — Windows `detail(linux_only)` is `None`, plugin
+    install returns `not_found` with an unchanged `detail_calls` count, `pick_supplied` refuses the
+    hidden id; Linux still resolves Windows-only entries (listed as blocked) and Linux-only ones.
+  - Scope note: this is a consequence of 3.1, not of the install strategy; no Windows acceptance
+    behavior changes, only which error a hidden id produces.
+
 ## 3. Review fixes (2026-11-24)
 
 Each task names the decision in `design.md` and needs a regression test; Windows tests stay

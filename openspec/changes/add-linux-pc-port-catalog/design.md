@@ -142,6 +142,12 @@ Windows entries). `launcher_executable` and `gameplay_executables` gain per-plat
 (*proposed shape*: `launcher_executable: { windows, linux }`, `gameplay_executables: { windows,
 linux }`, with the old scalar fields read as Windows). Linux never uses a Windows name.
 
+Because entries are no longer removed at merge time, `Catalog::entries()` holds entries the running
+platform does not list. Every caller that accepts an external `catalog_id` — the detail command, the
+install plan, guided-setup picks and the plugin resource — therefore resolves the id through the
+same `lists_entry` predicate and treats a miss as *not found*, so an invisible entry never reaches a
+plan or a fetch (task 2.8).
+
 ### D14. Linux guided setup requires a reviewed recipe
 
 Overlay recipes are Windows-authored. A recipe with required setup files runs on Linux only when

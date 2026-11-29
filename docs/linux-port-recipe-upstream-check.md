@@ -28,6 +28,9 @@ default branch). The snippets are what the READMEs say about Linux.
   the release also publishes `cyrus-raytracing`, `cyrus-viewer` and `cyrus-with-mods` variants.
   Ready, with a note to name the launcher or pin the base variant.
 
+- **Gothic 3: The Beginning** (resolved after this check): the README has no Linux heading, but it
+  documents the portable app image `Gothic3/bin/Gothic3` and the JAR slot; the tarball extracts
+  `Gothic3/` at its root. The backlog doc reflects the resolution.
 - **No Linux section** (asset exists, instructions are Windows-only): Gunman's Proof,
   Gothic 3: The Beginning, MX Unleashed, Sonic Adventure 2: Battle. Moved to “check”.
 

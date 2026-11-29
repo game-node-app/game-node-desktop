@@ -177,7 +177,7 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
     cannot open`, `offers only the extracted folder on Linux`; native dialog behavior belongs to
     the 2.6 packaged run.
 
-- [ ] 2.8 **Resolve every external `catalog_id` through the platform rule (D13).** Since the
+- [x] 2.8 **Resolve every external `catalog_id` through the platform rule (D13).** Since the
   merge no longer drops entries, `Catalog::entries()` holds entries the running platform does not
   list, and four callers still read it raw: `PortsService::detail` (so `ports_detail` and the
   plugin resource can return a hidden entry and its upstream detail), `install_inner` /
@@ -191,10 +191,17 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
   - Verify: mixed-catalog tests on both platforms — Windows `detail(linux_only)` is `None`, plugin
     install returns `not_found` with an unchanged `detail_calls` count, `pick_supplied` refuses the
     hidden id; Linux still resolves Windows-only entries (listed as blocked) and Linux-only ones.
+  - Completion (2026-11-28): `PortsService::listed_entry` filters by `lists_entry`; `detail`,
+    `prepare_install` and `check_supplied` use it, and the plugin resource stops before the detail
+    fetch. `check_supplied` now distinguishes a hidden catalog id (rejected) from the legacy
+    pick without an id (accepted, checked by the picker). Tests:
+    `a_catalog_entry_the_platform_does_not_list_is_not_found_and_is_not_fetched`,
+    `a_hidden_catalog_entry_refuses_a_guided_setup_pick`,
+    `linux_lists_windows_only_entries_and_still_resolves_them`.
   - Scope note: this is a consequence of 3.1, not of the install strategy; no Windows acceptance
     behavior changes, only which error a hidden id produces.
 
-- [ ] 2.9 **Keep the cached catalog readable across versions (D13).** `launcherExecutable` and
+- [x] 2.9 **Keep the cached catalog readable across versions (D13).** `launcherExecutable` and
   `gameplayExecutables` changed from a scalar and a list to `PerPlatform` objects, so a snapshot
   written by an older build (`null` / `[]`) fails to deserialize and is discarded
   (`ports_db.rs` reads an unreadable cache as "never fetched"). Online the catalog refetches at
@@ -205,6 +212,10 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
   - Verify: a unit test parses a fixture with the old field shapes and yields empty per-platform
     values; a cached snapshot from the previous version lists the catalog instead of leaving it
     `Unavailable`.
+  - Completion (2026-11-28): `deserialize_legacy_platform_value` reads the scalar, `null`, list and
+    table shapes; a legacy empty gameplay list becomes "none" rather than a Windows entry with no
+    executables. Tests: `a_cached_snapshot_from_an_older_build_still_loads`,
+    `a_per_platform_table_still_loads`.
 
 ## 3. Review fixes (2026-11-24)
 

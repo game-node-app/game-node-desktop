@@ -32,8 +32,9 @@ use gamenode_plugin_protocol::{models, proto::ProviderOperation};
 use tonic::Status;
 
 use crate::engine::pc_ports::{
-    InstallRunner, PortFiltersPatch, PortInstallRequest, PortPreferencesPatch, PortsError,
-    PortsEvent, PortsService, PortsServiceConfig,
+    InstallRunner, PortFiltersPatch, PortInstallRequest, PortPickSuppliedRequest,
+    PortPreferencesPatch, PortSuppliedPickKind, PortSuppliedStatus, PortsError, PortsEvent,
+    PortsService, PortsServiceConfig,
 };
 
 use super::{FakeApi, FakeCreds, harness};
@@ -43,6 +44,7 @@ struct FakeCatalog {
     detail: Option<CatalogEntry>,
     releases: Vec<PortRelease>,
     gate: Arc<Gate>,
+    detail_calls: Arc<AtomicUsize>,
 }
 
 impl FakeCatalog {
@@ -56,7 +58,12 @@ impl FakeCatalog {
             detail,
             releases,
             gate: Arc::new(Gate::open()),
+            detail_calls: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    fn detail_calls(&self) -> usize {
+        self.detail_calls.load(Ordering::SeqCst)
     }
 }
 
@@ -66,6 +73,7 @@ impl CatalogSource for FakeCatalog {
         Ok(self.entries.clone())
     }
     fn detail(&self, _slug: &str) -> Result<CatalogEntry, QuiverError> {
+        self.detail_calls.fetch_add(1, Ordering::SeqCst);
         self.detail.clone().ok_or(QuiverError::InvalidResponse)
     }
     fn releases(&self, _slug: &str) -> Result<Vec<PortRelease>, QuiverError> {
@@ -244,6 +252,54 @@ fn entry() -> CatalogEntry {
             ..Default::default()
         },
         ..Default::default()
+    }
+}
+
+fn native_entry() -> CatalogEntry {
+    CatalogEntry {
+        catalog_id: "qcat_native".into(),
+        slug: "native-port".into(),
+        name: "Native Port".into(),
+        supported_os: vec!["linux".into()],
+        verified: Some(VerifiedRelease {
+            version: "v1.0.0".into(),
+            released_at: 1,
+            ..Default::default()
+        }),
+        launcher: LauncherRecipe {
+            folder_name: Some("Native Port".into()),
+            preferred_executables: PreferredExecutables {
+                linux: vec!["Native.AppImage".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// A picker that always answers with the same path, for the guided-setup checks.
+struct FixedPicker(&'static str);
+
+impl gamenode_platform::installations::PortFilePicker for FixedPicker {
+    fn folder(
+        &self,
+        _initial: Option<&str>,
+    ) -> Result<Option<String>, gamenode_core::drm_free::LocalError> {
+        Ok(Some(self.0.to_owned()))
+    }
+    fn file(
+        &self,
+        _extensions: &[String],
+        _initial: Option<&str>,
+    ) -> Result<Option<String>, gamenode_core::drm_free::LocalError> {
+        Ok(Some(self.0.to_owned()))
+    }
+    fn executable(
+        &self,
+        _initial: Option<&str>,
+    ) -> Result<Option<String>, gamenode_core::drm_free::LocalError> {
+        Ok(None)
     }
 }
 
@@ -522,6 +578,94 @@ async fn the_catalog_status_carries_seconds_and_the_entries_are_merged() {
     assert_eq!(view.catalog.fetched_at, Some(1_793_220_348));
     assert_eq!(view.catalog.entry_count, 1);
     assert_eq!(view.entries[0].consoles, ["PlayStation 4"]);
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn a_catalog_entry_the_platform_does_not_list_is_not_found_and_is_not_fetched() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![entry(), native_entry()],
+        Some(entry()),
+        vec![],
+    ));
+    let (service, rx) = start(service_config(store, local, catalog.clone()));
+    service.open();
+    let _ = wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+    assert_eq!(catalog.detail_calls(), 0);
+
+    assert!(
+        service.detail("qcat_native").expect("no error").is_none(),
+        "Windows does not list a Linux-only entry"
+    );
+    assert_eq!(catalog.detail_calls(), 0, "a hidden entry is never fetched");
+
+    assert!(service.detail("qcat_lantern").expect("no error").is_some());
+    assert_eq!(catalog.detail_calls(), 1);
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn a_hidden_catalog_entry_refuses_a_guided_setup_pick() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![entry(), native_entry()],
+        Some(entry()),
+        vec![],
+    ));
+    let (service, rx) = start(service_config(store, local, catalog));
+    service.open();
+    let _ = wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+
+    let request = PortPickSuppliedRequest {
+        setup_id: "setup-1".into(),
+        catalog_id: Some("qcat_native".into()),
+        slot_id: "game".into(),
+        kind: PortSuppliedPickKind::File,
+        update: false,
+        extensions: vec!["mpq".into()],
+    };
+    let pick = service
+        .pick_supplied(&request, &FixedPicker("/tmp/copy.mpq"))
+        .expect("no error")
+        .expect("a pick");
+    match pick.status {
+        PortSuppliedStatus::Rejected { message, .. } => {
+            assert!(message.contains("not available"), "{message}");
+        }
+        other => panic!("expected a rejection, got {other:?}"),
+    }
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn linux_lists_windows_only_entries_and_still_resolves_them() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![entry(), native_entry()],
+        Some(entry()),
+        vec![],
+    ));
+    let mut config = service_config(store, local, catalog);
+    config.platform = gamenode_core::ports::PortPlatform::Linux;
+    let (service, rx) = start(config);
+    service.open();
+    let _ = wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+
+    assert!(
+        service.detail("qcat_lantern").expect("no error").is_some(),
+        "Linux lists Windows-only entries as blocked"
+    );
+    assert!(service.detail("qcat_native").expect("no error").is_some());
     service.shutdown();
 }
 

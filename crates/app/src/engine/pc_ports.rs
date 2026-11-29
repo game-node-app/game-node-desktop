@@ -538,12 +538,7 @@ impl PortsService {
     pub fn detail(&self, catalog_id: &str) -> Result<Option<PortDetailView>, PortsError> {
         self.wait_ready();
         let (catalog, overlay) = self.catalog_and_overlay()?;
-        let entry = catalog
-            .entries()
-            .iter()
-            .find(|entry| entry.catalog_id == catalog_id)
-            .cloned();
-        let Some(entry) = entry else {
+        let Some(entry) = self.listed_entry(catalog_id) else {
             return Ok(None);
         };
         let merged_detail = match catalog.detail(&entry.slug) {
@@ -724,13 +719,27 @@ impl PortsService {
     }
 
     fn check_supplied(&self, request: &PortPickSuppliedRequest, path: &str) -> PortSuppliedStatus {
-        let slot = request
-            .catalog_id
-            .as_deref()
-            .and_then(|catalog_id| self.find_slot(catalog_id, &request.slot_id));
+        // A pick without a catalog id (an older caller) can only be checked by the picker filters.
+        let Some(catalog_id) = request.catalog_id.as_deref() else {
+            return PortSuppliedStatus::Accepted;
+        };
+        // A port the running platform does not list is unknown here: never validate its slots.
+        let Some(entry) = self.listed_entry(catalog_id) else {
+            return PortSuppliedStatus::Rejected {
+                message: "this port is not available on this platform".to_owned(),
+                accepted_labels: Vec::new(),
+                packages_found: false,
+            };
+        };
         // A package is validated by running it through the extractor during the install; a pick
-        // without a catalog id (an older caller) can only be checked by the picker filters.
-        let Some(slot) = slot else {
+        // naming a slot the entry does not have is left to the install.
+        let Some(slot) = entry
+            .launcher
+            .setup_files
+            .iter()
+            .find(|slot| slot.id == request.slot_id)
+            .cloned()
+        else {
             return PortSuppliedStatus::Accepted;
         };
         if matches!(request.kind, PortSuppliedPickKind::Package) {
@@ -897,17 +906,12 @@ impl PortsService {
         }
         self.wait_ready();
         let (catalog, overlay) = self.catalog_and_overlay()?;
-        let entry = catalog
-            .entries()
-            .iter()
-            .find(|entry| entry.catalog_id == request.catalog_id)
-            .cloned()
-            .ok_or_else(|| {
-                PortsError::Invalid(format!(
-                    "the catalog entry {:?} does not exist",
-                    request.catalog_id
-                ))
-            })?;
+        let entry = self.listed_entry(&request.catalog_id).ok_or_else(|| {
+            PortsError::Invalid(format!(
+                "the catalog entry {:?} does not exist",
+                request.catalog_id
+            ))
+        })?;
 
         if let Some(retry_job_id) = &request.retry_job_id {
             let previous = self.config.store.job(retry_job_id)?.ok_or_else(|| {
@@ -1276,20 +1280,18 @@ impl PortsService {
         Ok(None)
     }
 
-    fn find_slot(
+    /// The entry a caller on this platform may act on (design D13). A hidden id is treated exactly
+    /// like an unknown one, so it never reaches a detail fetch, a plan or a slot check.
+    fn listed_entry(
         &self,
         catalog_id: &str,
-        slot_id: &str,
-    ) -> Option<gamenode_core::ports::SetupFile> {
+    ) -> Option<gamenode_core::ports::catalog::CatalogEntry> {
         let catalog = lock(&self.inner).catalog.clone()?;
         catalog
             .entries()
             .iter()
-            .find(|entry| entry.catalog_id == catalog_id)?
-            .launcher
-            .setup_files
-            .iter()
-            .find(|slot| slot.id == slot_id)
+            .find(|entry| entry.catalog_id == catalog_id)
+            .filter(|entry| view::lists_entry(entry, self.config.platform))
             .cloned()
     }
 

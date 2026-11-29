@@ -107,3 +107,243 @@ linux_reviewed = true
 [entry."qcat_eafbde51-ba43-47ea-b23c-795f3494daa8"]
 linux_reviewed = true
 launcher = { linux = "isaac" }
+
+# --- Linux recipe review batch (2026-11-29) --------------------------------------------------
+#
+# Guided recipes reviewed against their upstream READMEs (docs/linux-port-recipe-upstream-check.md
+# and docs/linux-port-recipe-review.md). Each slot is a direct file or folder pick from the
+# player's own copy; none depends on the Windows extractor. The four launchers below are named
+# because the upstream recipe has none (or names a bare file that lives inside an extracted
+# folder), which would otherwise stop the install at the executable picker.
+
+[entry."qcat_699f1b12-7ab7-4f1c-b906-f621665b243a"]
+linux_reviewed = true
+
+[entry."qcat_5d68deb6-449b-46a4-accf-416fbdcc738a"]
+linux_reviewed = true
+launcher = { linux = "army-men-sarges-heroes-recomp" }
+
+[entry."qcat_d576fb61-6fa1-4e08-9a86-2f3f1930d547"]
+linux_reviewed = true
+
+[entry."qcat_0695d87e-37f4-4bd9-b74f-74d7c25fa7ca"]
+linux_reviewed = true
+
+[entry."qcat_ccdc3cd0-41f5-494d-8f04-1988807389a5"]
+linux_reviewed = true
+
+[entry."qcat_8aa074e7-6176-4593-bcd6-040d69bf78e7"]
+linux_reviewed = true
+
+[entry."qcat_708ddd46-618e-4f32-9cac-3d0d076a1be2"]
+linux_reviewed = true
+launcher = { linux = "body-harvest-recomp.sh" }
+
+[entry."qcat_5aefc200-789c-4844-b14f-d8e740a1aa1f"]
+linux_reviewed = true
+
+[entry."qcat_ca696b91-f5d9-41c2-ad49-b35eb559f995"]
+linux_reviewed = true
+
+[entry."qcat_d3b11cbd-0a0c-4747-ae4e-7bd4d5620aad"]
+linux_reviewed = true
+
+[entry."qcat_113c922a-e062-4511-b8ff-7881649930af"]
+linux_reviewed = true
+
+[entry."qcat_72c54b2e-fa57-4a92-8d43-f97737e554f8"]
+linux_reviewed = true
+
+[entry."qcat_83f05b42-5cf2-4638-b619-c09dac96d062"]
+linux_reviewed = true
+
+[entry."qcat_a76df449-5000-465f-a935-7801da98dec8"]
+linux_reviewed = true
+
+[entry."qcat_14c1ec16-e335-4889-8e7a-8d2451e5091f"]
+linux_reviewed = true
+
+[entry."qcat_8184512b-2a0f-4473-a515-c3c15a31d7f3"]
+linux_reviewed = true
+
+[entry."qcat_1a21de3b-b6d8-495f-a258-62c48194dfa5"]
+linux_reviewed = true
+
+[entry."qcat_e0960f64-dc1f-427d-86eb-40a3c71ff75e"]
+linux_reviewed = true
+
+[entry."qcat_6de4246f-707e-4c25-ba63-9f893239309a"]
+linux_reviewed = true
+
+[entry."qcat_7cf8aa92-74c9-4f40-983e-0e9625458573"]
+linux_reviewed = true
+
+[entry."qcat_d81b8e02-c41b-4a4c-b628-3cc7aab8f96f"]
+linux_reviewed = true
+
+[entry."qcat_215e3180-3aca-4896-a3ce-b8892b7835e1"]
+linux_reviewed = true
+
+[entry."qcat_d316903a-deb5-49ca-9dd6-870615a6e6d4"]
+linux_reviewed = true
+
+[entry."qcat_e038cf96-ce69-457f-bd80-dc48bcaaa932"]
+linux_reviewed = true
+
+[entry."qcat_319b6543-5d87-475f-b978-2df921388ed3"]
+linux_reviewed = true
+
+[entry."qcat_7e0a86cd-10d4-4818-b008-42af85802c5f"]
+linux_reviewed = true
+
+[entry."qcat_313f2c66-b2d5-46eb-975a-d4ed3aff65ad"]
+linux_reviewed = true
+
+[entry."qcat_469a1cb0-76a5-4506-a139-5e52b1441a9d"]
+linux_reviewed = true
+
+[entry."qcat_df891f73-fd33-499c-a21d-de66d363ca93"]
+linux_reviewed = true
+
+[entry."qcat_d9396564-2ada-427b-9092-c945b4432093"]
+linux_reviewed = true
+
+[entry."qcat_88f61a3a-7fb2-40a8-b690-a5906ba7c2f0"]
+linux_reviewed = true
+
+[entry."qcat_a0702d50-c529-41b5-aca0-4304720f9e69"]
+linux_reviewed = true
+
+[entry."qcat_506cd36e-42eb-4d51-bb79-9e5ca9e69f8f"]
+linux_reviewed = true
+
+[entry."qcat_0eab791c-28cc-494e-87e4-48a35039307a"]
+linux_reviewed = true
+
+[entry."qcat_13b57155-da69-49b9-bfc5-c4b517b67895"]
+linux_reviewed = true
+
+[entry."qcat_da5e1313-d086-4ac7-9e58-869642138cc9"]
+linux_reviewed = true
+
+[entry."qcat_ee5b5bd6-0516-4b24-8cc5-1a51134c3d89"]
+linux_reviewed = true
+
+[entry."qcat_2ac6191f-9a8f-4da3-bb14-bc3ab019dd46"]
+linux_reviewed = true
+
+[entry."qcat_aedd6a76-3d23-4d84-87a1-879459d1acc0"]
+linux_reviewed = true
+
+[entry."qcat_0a45db50-c068-4fff-abd6-5249b5732818"]
+linux_reviewed = true
+
+[entry."qcat_d1363532-5a90-42e5-831a-297e28903a8f"]
+linux_reviewed = true
+
+[entry."qcat_a1eb1c5b-7268-4593-a6e8-cce4c5a3cc49"]
+linux_reviewed = true
+
+[entry."qcat_ab509c9d-2176-44ca-bece-0296220c9a74"]
+linux_reviewed = true
+
+[entry."qcat_1c420a4b-c0f4-43cc-b55a-dfa9b61aef02"]
+linux_reviewed = true
+
+[entry."qcat_cdd7719d-dd72-40a4-8fe6-e1b5d1b38447"]
+linux_reviewed = true
+
+[entry."qcat_54b400cf-4bc5-4a56-be48-39051ab0f7ef"]
+linux_reviewed = true
+
+[entry."qcat_e5a9977b-b055-443f-870a-857a89491fe7"]
+linux_reviewed = true
+launcher = { linux = "LikeTheWind-1.6-linux-x86_64/LikeTheWind.AppImage" }
+
+[entry."qcat_c0e0d480-39a8-449f-9610-c79992070c7a"]
+linux_reviewed = true
+
+[entry."qcat_55624b23-972d-4f15-ab6f-c88b110a6210"]
+linux_reviewed = true
+
+[entry."qcat_382e3812-6b0f-4402-be1a-688786b3f5b5"]
+linux_reviewed = true
+
+[entry."qcat_39ff2268-5a65-4149-8e0a-dff74281ff85"]
+linux_reviewed = true
+
+[entry."qcat_669bc1ea-c33e-48df-8ba9-069401eb69fe"]
+linux_reviewed = true
+
+[entry."qcat_5323cdfd-f4ce-455a-92ef-20b10c5e309b"]
+linux_reviewed = true
+
+[entry."qcat_f835fe08-4627-4959-ab63-2284a9af0852"]
+linux_reviewed = true
+
+[entry."qcat_5d1c5aa1-b8b5-4380-a54b-ead8c140e8d4"]
+linux_reviewed = true
+
+[entry."qcat_df550c24-2645-4c93-9ab1-e19e38374908"]
+linux_reviewed = true
+
+[entry."qcat_7afcbe33-7b21-414e-9d0e-3edbccd202ce"]
+linux_reviewed = true
+
+[entry."qcat_e4796b2b-7fe7-4b31-aa45-aa8c03521002"]
+linux_reviewed = true
+
+[entry."qcat_1a3c80ab-0019-49db-ab0c-5daa98f89b3f"]
+linux_reviewed = true
+
+[entry."qcat_698a920d-7007-41cb-8ddd-e0fd3bd1b56c"]
+linux_reviewed = true
+
+[entry."qcat_f95798d6-aff8-4fe9-b7b4-1eafc303104c"]
+linux_reviewed = true
+
+[entry."qcat_8e91c4df-db8a-4153-8a4a-2a42eef62b76"]
+linux_reviewed = true
+launcher = { linux = "cyrus" }
+
+[entry."qcat_d04e1f29-1d15-476a-8004-f4fb349ee446"]
+linux_reviewed = true
+
+[entry."qcat_29a57455-7f67-4749-818f-eab09994a538"]
+linux_reviewed = true
+
+[entry."qcat_718ebfe9-c952-48ee-abc0-a7ddfeee2e09"]
+linux_reviewed = true
+
+[entry."qcat_6c7a61c1-d3a5-47d6-bf74-8ca79d43a223"]
+linux_reviewed = true
+
+[entry."qcat_a02aa302-b845-48a7-818d-636e27db7f55"]
+linux_reviewed = true
+
+[entry."qcat_3628bfde-fd60-4757-8045-3f969f9f82ab"]
+linux_reviewed = true
+
+[entry."qcat_d779d65e-8aa4-4f8c-bc03-3a80e9fe8a45"]
+linux_reviewed = true
+
+[entry."qcat_90bd0b33-5a82-4aae-9149-e1afc1312611"]
+linux_reviewed = true
+
+[entry."qcat_9b5f085e-04e1-4599-8c48-41fdd15434c1"]
+linux_reviewed = true
+
+[entry."qcat_4de286c2-40b0-4c5f-960c-e5a66fbf716f"]
+linux_reviewed = true
+
+[entry."qcat_afb0b952-0ddc-4a04-be0d-55c2b64976fe"]
+linux_reviewed = true
+
+[entry."qcat_82b2751e-b82f-459a-b1c2-d852a9cd5264"]
+linux_reviewed = true
+
+[entry."qcat_95c18d2a-5148-40b2-9475-e3f127a7cb1b"]
+linux_reviewed = true
+
+[entry."qcat_30518c8f-e6ce-4227-af23-e64aa3ad6ba1"]
+linux_reviewed = true

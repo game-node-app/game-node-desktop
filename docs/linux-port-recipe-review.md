@@ -5,6 +5,11 @@ which are not yet marked `linux_reviewed`, so the D14 gate keeps Install disable
 reflects the live catalog of 2026-11-29; regenerate it after catalog changes. The upstream README check
 is in [`linux-port-recipe-upstream-check.md`](linux-port-recipe-upstream-check.md).
 
+**Applied 2026-11-29.** The 76 ready entries were marked `linux_reviewed` in
+`ports/overlay.toml` (the four with a known Linux launcher also name it). Bloodborne's ARM64
+entry and the five entries under “Check” remain pending. The tables below stay as the review
+record.
+
 
 ## How each row was classified
 

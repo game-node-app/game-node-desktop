@@ -3078,11 +3078,17 @@ async fn uninstalling_a_plugin_removes_its_provider_by_plugin_id_without_a_resta
 
     // A direct provider id still works, and an unknown id changes nothing.
     h.engine.remove_library_provider("packagekit");
+    let remaining = h.engine.lock().library.providers().len();
     h.engine.remove_library_provider("dev.example.unknown");
     let state = h.engine.lock();
     assert!(state.library.provider("packagekit").is_none());
     assert!(
-        state.library.providers().is_empty(),
+        state.library.provider("manual").is_some(),
+        "the DRM-free provider is not a store and stays loaded"
+    );
+    assert_eq!(
+        state.library.providers().len(),
+        remaining,
         "the unknown id added nothing"
     );
 }

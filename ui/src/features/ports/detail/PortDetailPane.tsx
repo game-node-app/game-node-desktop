@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   IconArrowRight,
   IconDownload,
@@ -6,6 +7,7 @@ import {
   IconX,
 } from '@tabler/icons-react';
 import {
+  portDetailQueryKey,
   usePortDetail,
   usePortsView,
   type PortEntryView,
@@ -191,6 +193,31 @@ export const PortDetailPane: React.FC<PortDetailPaneProps> = ({ entry, onClose }
   const releaseDate = formatPortDate(release?.releasedAt, locale);
   const blockReason = installBlockReasonText(entry.installBlockReason, t);
   const declared = entry.availability === 'declared';
+
+  // A catalog or overlay refresh clears the host's per-entry release facts, while React Query
+  // keeps the detail response for its stale time. The entry falls back to `declared` and would
+  // stay there until the cache expires, so refetch once per declared episode and let the host
+  // recompute the facts (task 2.10).
+  const queryClient = useQueryClient();
+  const declaredRefetch = useRef<string | null>(null);
+  useEffect(() => {
+    if (!declared) {
+      declaredRefetch.current = null;
+      return;
+    }
+    if (!detailQuery.data || detailQuery.isFetching) return;
+    if (declaredRefetch.current === entry.catalogId) return;
+    declaredRefetch.current = entry.catalogId;
+    void queryClient.invalidateQueries({
+      queryKey: portDetailQueryKey(entry.catalogId),
+    });
+  }, [
+    declared,
+    detailQuery.data,
+    detailQuery.isFetching,
+    entry.catalogId,
+    queryClient,
+  ]);
 
   return (
     <aside

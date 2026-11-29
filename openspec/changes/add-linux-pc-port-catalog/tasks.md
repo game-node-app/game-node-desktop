@@ -217,6 +217,30 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
     executables. Tests: `a_cached_snapshot_from_an_older_build_still_loads`,
     `a_per_platform_table_still_loads`.
 
+- [x] 2.10 **Leave the declared state after a catalog or overlay refresh (found 2026-11-29).**
+  A catalog or overlay refresh clears the host's per-entry release facts (`pc_ports.rs`), while the
+  detail pane keeps the detail response for its 15-minute stale time. A Linux entry falls back to
+  `declared`, Install stays disabled and "Checking the release files before enabling Install."
+  remains until the cache expires or the app restarts — reproduced after the 15:08 snapshot
+  refresh.
+  - Change: while the pane is open and the entry is `declared`, refetch that entry's detail once
+    per declared episode so the host recomputes the facts. A per-entry guard prevents a refetch
+    loop when the fetch cannot resolve the state.
+  - Verify: `refetches the release details when a catalog refresh leaves the entry declared`
+    (`ports.test.tsx`) and the rest of the ports pane tests.
+  - Note: keeping the facts across a refresh was rejected because a new verified release can
+    change the asset answer; refetching keeps the host as the source of truth.
+
+- [x] 2.11 **Fall back to the filename when the upstream format is malformed (found 2026-11-29).**
+  `pokeheartgold-single-screen` publishes a Linux bare ELF whose `format` field repeats the
+  filename (no extension, architecture suffix). Selection trusted the field, saw an unknown format
+  and blocked the entry as `InstallerOnly`, even though the release has a runnable Linux asset.
+  - Change: accept a declared format only when it is one the installers handle; otherwise derive
+    the format from the filename, including an architecture suffix on a name without an extension.
+  - Verify: `a_malformed_format_field_falls_back_to_the_filename`,
+    `a_wrong_container_format_falls_back_to_the_filename`.
+  - Data: the entry is marked `linux_reviewed` in the overlay; both slots are direct `.nds` files.
+
 ## 3. Review fixes (2026-11-24)
 
 Each task names the decision in `design.md` and needs a regression test; Windows tests stay

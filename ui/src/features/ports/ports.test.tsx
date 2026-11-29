@@ -352,6 +352,28 @@ describe('Ports catalog', () => {
     );
   });
 
+  it('refetches the release details when a catalog refresh leaves the entry declared', async () => {
+    const ports = makePorts();
+    ports.entries = ports.entries.map((item) =>
+      item.catalogId === 'qcat_beyond'
+        ? {
+            ...item,
+            installable: false,
+            installBlockReason: null,
+            availability: 'declared' as const,
+          }
+        : item,
+    );
+    renderPorts(ports);
+
+    fireEvent.click(screen.getByTestId('port-tile-qcat_beyond'));
+
+    await waitFor(() =>
+      expect(vi.mocked(commands.portsDetail)).toHaveBeenCalledTimes(2),
+    );
+    expect(screen.getByTestId('port-install-btn')).toBeDisabled();
+  });
+
   it('hides the platform filter on Windows', async () => {
     vi.spyOn(commands, 'getAppInfo').mockResolvedValue({
       locale: 'en',

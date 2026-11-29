@@ -89,3 +89,12 @@ extensions = ["mpq"]
 root = "data"
 destination = "diasurgical/devilution/DIABDAT.MPQ"
 
+# --- Pokémon HeartGold/SoulSilver, pokeheartgold-single-screen -------------------------------
+#
+# Both required slots are the player's own Nintendo DS dumps, copied as files into the port's
+# folder; nothing in the recipe is Windows-only. The upstream publishes the Linux asset as a bare
+# ELF whose `format` field repeats the filename (with an architecture suffix and no extension), so
+# selection must fall back to the name to see it as an executable. Reviewed for Linux.
+
+[entry."qcat_1bf5a701-1370-4430-82e4-f731a871c2d8"]
+linux_reviewed = true

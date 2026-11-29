@@ -282,9 +282,22 @@ fn best_by_architecture<'a>(assets: impl Iterator<Item = &'a PortAsset>) -> Opti
 /// executable. That last rule keeps arbitrary extensionless files from being mistaken for
 /// executables (design D8).
 fn asset_format(entry: &CatalogEntry, asset: &PortAsset) -> Option<String> {
-    if let Some(format) = asset.normalized_format() {
-        return Some(bare_suffix_format(format));
+    let declared = asset.normalized_format().map(bare_suffix_format);
+    if let Some(format) = &declared
+        && is_install_format(format)
+    {
+        return Some(format.clone());
     }
+    format_from_name(entry, asset).or(declared)
+}
+
+/// The formats the installers handle on either platform. A declared format outside this set is
+/// ignored in favor of the filename, because upstream sometimes sends the filename itself.
+fn is_install_format(format: &str) -> bool {
+    SUPPORTED_FORMATS.contains(&format) || SUPPORTED_LINUX_FORMATS.contains(&format)
+}
+
+fn format_from_name(entry: &CatalogEntry, asset: &PortAsset) -> Option<String> {
     let name = file_name(&asset.filename);
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".tar.gz") {
@@ -296,6 +309,14 @@ fn asset_format(entry: &CatalogEntry, asset: &PortAsset) -> Option<String> {
     match name.rsplit_once('.') {
         Some((_, extension)) if !extension.trim().is_empty() => {
             Some(bare_suffix_format(extension.trim().to_ascii_lowercase()))
+        }
+        // A bare Linux executable often has no extension at all; its architecture suffix is the
+        // only signal, as in `game-setup-linux-x86_64`.
+        _ if BARE_EXECUTABLE_SUFFIXES
+            .iter()
+            .any(|suffix| lower.ends_with(suffix)) =>
+        {
+            Some("bin".to_string())
         }
         _ => preferred_executable(entry, name).then(|| "bin".to_string()),
     }
@@ -1060,6 +1081,38 @@ mod tests {
             Err(PlanError::UnsupportedFormat {
                 format: "rpm".into()
             })
+        );
+    }
+
+    #[test]
+    fn a_malformed_format_field_falls_back_to_the_filename() {
+        use crate::ports::view::PortPlatform;
+        let mut release = verified_release();
+        for asset in &mut release.assets {
+            if asset.is_linux() {
+                // Upstream sends the filename itself as the format for this kind of asset.
+                asset.filename = "port-setup-linux-x86_64".into();
+                asset.format = Some("port-setup-linux-x86_64".into());
+            }
+        }
+        let chosen =
+            select_asset_for(PortPlatform::Linux, &entry(), &release).expect("a bare executable");
+        assert_eq!(chosen.id, "linux");
+    }
+
+    #[test]
+    fn a_wrong_container_format_falls_back_to_the_filename() {
+        use crate::ports::view::PortPlatform;
+        let mut release = verified_release();
+        for asset in &mut release.assets {
+            if asset.is_linux() {
+                asset.filename = "port-linux.tar.gz".into();
+                asset.format = Some("gz".into());
+            }
+        }
+        assert!(
+            select_asset_for(PortPlatform::Linux, &entry(), &release).is_ok(),
+            "the filename still names a supported archive"
         );
     }
 

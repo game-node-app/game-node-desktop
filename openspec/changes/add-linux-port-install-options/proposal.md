@@ -63,7 +63,7 @@ the Linux change already does.
   defaults (search off, no folders).
 - `crates/app`/`crates/core`: new command to search for a slot's copy and its view types; runs on
   a worker thread and reports bounded progress.
-- `crates/platform`: a read-only search module (roots, depth, budget, skip list, symlinks).
+- `crates/platform`: a read-only search module (roots, per-folder modes, skip list, symlinks).
 - `ui`: new Settings → Ports panel, a search entry point in the setup modal, i18n and tests.
 - Windows behavior is unchanged: the preference and the search UI are Linux-only, and Windows
   keeps today's asset ranking.

@@ -64,11 +64,11 @@
       when persistence fails, plus the supporting text about the fallback. Verify with component
       tests for the default state, a successful change, and a failed save.
 - [ ] 3.3 Add the copy-search switch (off by default) and the root list: suggested Downloads and
-      home entries selected until changed, uncheck and remove per root, add through the native
-      folder picker, the ten-root limit with the add action disabled, duplicate refusal, and the
-      empty and missing-folder states. Verify with component tests for the first-open defaults,
-      unchecking a suggested root, adding and removing a root, the disabled add at ten, a refused
-      duplicate, and the empty list message.
+      home entries enabled until changed, uncheck and remove per root, add through the native
+      folder picker, the ten-root limit with the add action disabled, duplicate and app-data
+      folder refusal, and the empty and missing-folder states. Verify with component tests for the
+      first-open defaults, unchecking a suggested root, adding and removing a root, the disabled
+      add at ten, a refused duplicate and a refused app-data folder, and the empty list message.
 - [ ] 3.4 Add the per-root mode select (*Busca rápida* / *Busca normal* / *Busca profunda*, default
       *Busca normal*) to each row, with no numeric fields, and the derived nesting note. Verify
       with component tests for the default on a new root, changing one root without touching

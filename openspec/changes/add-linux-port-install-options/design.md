@@ -107,7 +107,7 @@ never types a number:
 | Symbolic links | Never followed; reported as skipped | Avoids loops and escapes from the listed folder |
 | Unreadable entries | Skipped, counted | A permission error must not fail the search |
 | Writes | None | Read-only by construction; no temp files |
-| Roots | At most 10, absolute, existing directories; roots inside the app data folder are ignored | Prevents searching a copy the app already placed |
+| Roots | At most 10, absolute, existing directories; a root inside the app data folder is refused when added | Prevents searching a copy the app already placed |
 
 Each folder is walked independently with its own mode, so hitting a limit in one never shortens
 another. Matching follows the slot: a `file` slot matches by extension when it declares
@@ -191,13 +191,14 @@ Rejected after review: it added a second interaction layer for a choice users ma
 numbers were the least understandable part.
 
 When a search returns nothing and at least one enabled root is in *Busca rápida*, the empty state
-SHALL offer to run the search again in *Busca profunda*; switching those roots and re-running is
-one action. It SHALL also offer to add another folder while fewer than ten roots are listed. With
-ten roots listed, only the deeper-search action is offered. When no enabled root is quick, the
-empty state offers only the manual picker (and the add-folder action while under the limit).
+offers to run the search again in *Busca profunda*; the user's action switches those roots and
+re-runs, and the switch is persisted like any other mode change. It also offers to add another
+folder while fewer than ten roots are listed. With ten roots listed, only the deeper-search action
+is offered. When no enabled root is quick, the empty state offers only the manual picker (and the
+add-folder action while under the limit).
 
 *Alternative considered:* raising every root automatically. Rejected: it would turn a suggestion
-into a silent, persisted settings change.
+into a silent, persisted settings change, without the user's action.
 
 ### D9. Settings topic is Linux-only and reuses the existing preference command
 

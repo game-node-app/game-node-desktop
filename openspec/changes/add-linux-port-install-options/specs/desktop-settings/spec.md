@@ -50,7 +50,7 @@ O painel Ports SHALL oferecer um controle segmentado com *Automático*, *AppImag
 
 ### Requirement: Busca pela cópia no painel Ports
 
-O painel Ports SHALL oferecer um interruptor para a busca pela cópia do jogador, desligado por padrão, e a lista de pastas onde a busca pode ler. A lista SHALL iniciar com Downloads e a pasta home, marcadas como *Sugeridas* e selecionadas até o usuário alterá-las. Cada pasta SHALL poder ser desmarcada, removida ou adicionada pelo seletor do sistema, até o limite de dez pastas; uma pasta repetida é recusada. Com o interruptor desligado, nenhuma pasta é lida.
+O painel Ports SHALL oferecer um interruptor para a busca pela cópia do jogador, desligado por padrão, e a lista de pastas onde a busca pode ler. A lista SHALL iniciar com Downloads e a pasta home, marcadas como *Sugeridas* e selecionadas até o usuário alterá-las. Cada pasta SHALL poder ser desmarcada, removida ou adicionada pelo seletor do sistema, até o limite de dez pastas; uma pasta repetida ou dentro da área de dados do GameNode é recusada. Com o interruptor desligado, nenhuma pasta é lida.
 
 #### Scenario: Primeira abertura
 - **WHEN** o usuário abre Ports pela primeira vez
@@ -72,6 +72,10 @@ O painel Ports SHALL oferecer um interruptor para a busca pela cópia do jogador
 - **WHEN** o usuário tenta adicionar uma pasta que já está na lista
 - **THEN** o painel recusa a adição e mantém a entrada existente
 
+#### Scenario: Pasta na área de dados do GameNode
+- **WHEN** o usuário tenta adicionar uma pasta que está dentro da área de dados do GameNode
+- **THEN** o painel recusa a adição e explica por quê
+
 #### Scenario: Interruptor desligado
 - **WHEN** o interruptor está desligado e o usuário abre um slot de setup
 - **THEN** nenhuma pasta é lida e o slot oferece apenas a escolha manual
@@ -82,7 +86,7 @@ O painel Ports SHALL oferecer um interruptor para a busca pela cópia do jogador
 
 ### Requirement: Modo de busca por pasta no painel Ports
 
-Cada pasta SHALL ter um seletor compacto com três modos: *Busca rápida*, *Busca normal* e *Busca profunda*. O modo de uma pasta nova SHALL ser *Busca normal*. A linha SHALL mostrar apenas o seletor, sem campos numéricos de profundidade ou de entradas. Alterar o modo SHALL aplicar-se à próxima busca daquela pasta, sem alterar os modos das outras. O painel SHALL indicar quando uma pasta está dentro de outra, explicando que a externa não a visita.
+Cada pasta SHALL ter um seletor compacto com três modos: *Busca rápida*, *Busca normal* e *Busca profunda*. O modo de uma pasta nova SHALL ser *Busca normal*. A linha SHALL oferecer o modo pelo seletor, sem campos numéricos de profundidade ou de entradas. Alterar o modo SHALL aplicar-se à próxima busca daquela pasta, sem alterar os modos das outras. O painel SHALL indicar quando uma pasta está dentro de outra, explicando que a externa não a visita enquanto ela estiver habilitada.
 
 #### Scenario: Modo padrão
 - **WHEN** o usuário adiciona uma pasta

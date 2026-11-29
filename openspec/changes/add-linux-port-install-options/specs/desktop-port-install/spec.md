@@ -10,7 +10,7 @@ inside folders the player lists. Windows behavior is unchanged.
 
 ### Requirement: Native Linux installs use Linux assets
 
-On Linux the host SHALL install AppImages, bare executables, zip and 7z archives, SHALL reject other formats with a translated reason until they are supported, and SHALL reject Windows-only assets before download. When a release offers more than one installable Linux asset for the host, the host SHALL apply the remembered install format preference (see *Linux install format preference*) before the architecture ranking. After copying or extracting the asset, the host SHALL make the registered executable executable before validation. The result SHALL follow the same provenance, playtime, cancellation, recovery and no-partial-registration rules as Windows.
+On Linux the host SHALL install AppImages, bare executables, zip, 7z, tar and gzipped tar archives, SHALL reject other formats with a translated reason until they are supported, and SHALL reject Windows-only assets before download. When a release offers more than one installable Linux asset for the host, the host SHALL apply the remembered install format preference (see *Linux install format preference*) before the architecture ranking. After copying or extracting the asset, the host SHALL make the registered executable executable before validation. The result SHALL follow the same provenance, playtime, cancellation, recovery and no-partial-registration rules as Windows.
 
 #### Scenario: Linux AppImage release
 
@@ -65,7 +65,7 @@ The host SHALL remember how a Linux port install should be taken: *Automatic* (d
 
 ### Requirement: Copy search is opt-in and limited to listed folders
 
-Guided setup SHALL search for a slot's copy only in folders the user lists in Settings. A master switch, off by default, SHALL gate every search; while off, no folder is read. The list SHALL hold at most ten folders, each enabled or not. Settings SHALL pre-list Downloads and the home folder as *Suggested*, selected until changed, and the user SHALL be able to uncheck, remove or add folders. The manual picker SHALL always remain available.
+Guided setup SHALL search for a slot's copy only in folders the user lists in Settings. A master switch, off by default, SHALL gate every search; while off, no folder is read. The list SHALL hold at most ten folders, each enabled or not. Settings SHALL pre-list Downloads and the home folder as *Suggested*, enabled until changed, and the user SHALL be able to uncheck, remove or add folders. The manual picker SHALL always remain available.
 
 #### Scenario: Switch off
 
@@ -94,7 +94,7 @@ Guided setup SHALL search for a slot's copy only in folders the user lists in Se
 
 ### Requirement: Each search folder has its own search mode
 
-Every listed folder SHALL carry one of three modes — *Quick search*, *Normal search* or *Deep search* — that sets how deep and how much that folder's walk reads, and SHALL default to *Normal search*. The modes SHALL cover the range the search supports; no folder SHALL carry a numeric depth or entry value. A change SHALL apply to that folder's next search without changing the other folders, and one folder reaching its mode's limits SHALL NOT shorten another folder's walk.
+Every listed folder SHALL carry one of three modes — *Quick search*, *Normal search* or *Deep search* — that sets how deep and how much that folder's walk reads, and SHALL default to *Normal search*. The three modes SHALL be the only choices, and no folder SHALL carry a numeric depth or entry value. A change SHALL apply to that folder's next search without changing the other folders, and one folder reaching its mode's limits SHALL NOT shorten another folder's walk.
 
 #### Scenario: Different modes
 
@@ -132,14 +132,14 @@ When an enabled folder is inside another enabled folder, the parent's walk SHALL
 
 ### Requirement: An empty quick search offers a wider search
 
-When a search returns no candidate and at least one enabled folder is in *Quick search*, the result SHALL offer to search again in *Deep search*, switching those folders and re-running in one action. While fewer than ten folders are listed, it SHALL also offer to add another folder. With ten folders listed, only the deeper-search offer SHALL appear. When no enabled folder is in *Quick search*, the result SHALL offer neither and SHALL leave the manual picker available.
+When a search returns no candidate and an enabled folder is in *Quick search*, the result SHALL offer to switch those folders to *Deep search* and re-run, as a persisted change. It SHALL also offer to add a folder while fewer than ten are listed; with ten, only the deeper-search offer appears. With no folder in *Quick search*, neither offer appears and the manual picker remains.
 
 #### Scenario: Quick search finds nothing
 
 - **WHEN** a slot's search runs with a *Quick search* folder and returns no candidate
 - **THEN** the result offers *Deep search* and the add-folder action
 
-#### Scenario: Ten folders listed
+#### Scenario: Ten folders and an empty quick search
 
 - **WHEN** the same empty search happens with ten folders listed
 - **THEN** only the *Deep search* action is offered
@@ -148,21 +148,6 @@ When a search returns no candidate and at least one enabled folder is in *Quick 
 
 - **WHEN** every enabled folder is in *Normal search* or *Deep search* and the search is empty
 - **THEN** no deeper-search action is offered and the user can pick the file manually
-
-#### Scenario: Child added later
-
-- **WHEN** the user adds a subfolder of an already listed folder
-- **THEN** the parent stops visiting that subfolder and the new entry walks it
-
-#### Scenario: Nested folder disabled
-
-- **WHEN** a nested folder is listed but disabled
-- **THEN** the parent walks it as part of the parent's search
-
-#### Scenario: Three levels
-
-- **WHEN** A contains B and B contains C, all enabled
-- **THEN** A skips B and C, and B skips C, so each file is visited by one walk
 
 ### Requirement: Copy search is bounded, read-only and on demand
 

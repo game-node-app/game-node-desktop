@@ -241,6 +241,16 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
     `a_wrong_container_format_falls_back_to_the_filename`.
   - Data: the entry is marked `linux_reviewed` in the overlay; both slots are direct `.nds` files.
 
+- [ ] 2.12 **Filter release assets by the host architecture (found 2026-11-29).**
+  `PortAsset::architecture_rank` gives every architecture other than x86_64/x64/amd64/unknown rank
+  2, but selection still takes it when it is the only Linux asset. An ARM-only release therefore
+  enables Install on an x86_64 host and fails at launch. The 2026-11-29 catalog scan found 13 such
+  entries (Forza Horizon, Saints Row, Lemmings, Crash Bandicoot, Monster Hunter 4 Ultimate, …).
+  - Change: compare the host architecture (`std::env::consts::ARCH`) with the asset's, keep
+    `unknown`/universal eligible, and block with a translated reason when no asset can run here.
+  - Verify: unit tests for an x86_64 host with an arm64-only release (blocked), an x86_64 asset
+    (accepted) and an unknown-architecture asset (accepted), plus the new view reason and i18n.
+
 ## 3. Review fixes (2026-11-24)
 
 Each task names the decision in `design.md` and needs a regression test; Windows tests stay

@@ -5,7 +5,8 @@
 Define the contract a plugin uses to hand GameNode a file the user already owns: where it goes, how
 much of it was verified, how it survives a restart, how much space it is granted, and when a
 partial is cleaned up. The host delivers a file; it never installs, executes or endorses what a
-plugin brings.
+plugin brings. The same contract owns the space guarantee for the host's own download cache,
+because both rules answer one question: is there room for the bytes this install will obtain?
 
 ## ADDED Requirements
 
@@ -188,7 +189,7 @@ The host SHALL allow at most four concurrent deliveries per plugin by default. A
 - **WHEN** the user raises the cap for a plugin
 - **THEN** later deliveries use the new cap until the user changes it
 
-### Requirement: The download cache checks free space before a fetch
+### Requirement: The host's download cache checks free space before a fetch
 
 Before downloading a catalog asset or an extraction tool, the host SHALL require free space on the cache volume for the file plus the reserve. The failure SHALL be reported before the transfer starts, with the cache folder and its free space plus a clear-cache action; the cache SHALL NOT ask to continue when free space is unknown.
 

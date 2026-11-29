@@ -62,3 +62,4 @@
 
 - The new service changes the third-party plugin API surface; bump the API minor and publish the feature descriptor before enabling the capability for any plugin.
 - A real large-file resume (a multi-gigabyte file interrupted by a restart) and a cross-volume promotion belong to a packaged run, not to this change's automated tests.
+- TOFU hash memory is a later change with the agreed shape: per-plugin option, off by default, manual reset. Do not add it here.

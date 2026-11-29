@@ -194,6 +194,18 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
   - Scope note: this is a consequence of 3.1, not of the install strategy; no Windows acceptance
     behavior changes, only which error a hidden id produces.
 
+- [ ] 2.9 **Keep the cached catalog readable across versions (D13).** `launcherExecutable` and
+  `gameplayExecutables` changed from a scalar and a list to `PerPlatform` objects, so a snapshot
+  written by an older build (`null` / `[]`) fails to deserialize and is discarded
+  (`ports_db.rs` reads an unreadable cache as "never fetched"). Online the catalog refetches at
+  once; offline the user loses the stale list until a fetch succeeds.
+  - Change: accept the old shapes behind a `deserialize_with` shim (scalar, `null`, list) or a
+    snapshot schema version that invalidates explicitly, and keep the new objects as the written
+    shape.
+  - Verify: a unit test parses a fixture with the old field shapes and yields empty per-platform
+    values; a cached snapshot from the previous version lists the catalog instead of leaving it
+    `Unavailable`.
+
 ## 3. Review fixes (2026-11-24)
 
 Each task names the decision in `design.md` and needs a regression test; Windows tests stay

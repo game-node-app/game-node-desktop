@@ -73,6 +73,13 @@ and timestamps. `Resume(token)` returns the same partial path after a restart; `
 resumable entries. `Cancel(keep_partial)` either keeps the partial for a later resume or removes it.
 A partial expires seven days after its last write; D9 defines what happens then.
 
+The seven days are a resume window, not a storage policy: every write resets the clock, so only
+abandoned or paused transfers age. Seven days covers a NAS transfer resumed over a weekend without
+holding a 30 GB partial for a month. The 48-hour warning (D9) leaves two days to act before the
+host starts asking; deletion still needs confirmation, so the number sets when the conversation
+starts, not when the file disappears. Seven days and 48 hours are confirmed product values and live
+as constants beside the expiry check, not in three places.
+
 The host never implements Range, chunking, or protocol retries: the plugin owns the wire.
 
 *Alternative considered:* host-managed downloads with `Range`/`If-Range` for catalog assets. That
@@ -186,14 +193,15 @@ plugin rule). Rolling back removes the service; partials are removed with the sa
 
 ## Open Questions
 
-- **TOFU hash memory for hash-less sources.** A local ledger that records the SHA-256 of the first
-  delivery from a given key and requires later deliveries under that key to match would let a NAS
-  user without a hash list notice a file that changed after they accepted it. It is deferred, not
-  rejected, because the key is a product decision: plugin + declared file name is spoofable by the
-  plugin, origin + name is unavailable when the plugin does not declare an origin, and
-  destination + name breaks as soon as the user picks another folder. It also needs a legitimate
-  "this is a new copy" reset flow, a retention rule, and a clear statement that it cannot vouch for
-  the first copy — only that it has not changed since. Until then the delivery reports
+- **TOFU hash memory for hash-less sources.** Agreed as a later change, with this shape: a
+  per-plugin option, off by default, that records the SHA-256 of the first delivery from a chosen
+  key and stops a later delivery under that key when the hash differs, plus an explicit manual
+  reset ("this is a new legitimate copy") that records the new hash. It lets a NAS user without a
+  hash list notice a file that changed after they accepted it. It is not in v1 because the key is a
+  product decision — plugin + declared file name is spoofable by the plugin, origin + name is
+  unavailable when the plugin declares no origin, and destination + name breaks when the user picks
+  another folder — and it needs a retention rule and a clear statement that it cannot vouch for the
+  first copy, only that it has not changed since. Until then the delivery reports
   `Size checked`/`Unverified` with the computed hash, and the catalog's `accepted` hashes remain
   the only real pin.
 - Whether progress is reported through the host (a `Progress` call) or left to the plugin's own UI.

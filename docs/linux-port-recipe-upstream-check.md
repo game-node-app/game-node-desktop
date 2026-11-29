@@ -31,6 +31,9 @@ default branch). The snippets are what the READMEs say about Linux.
 - **Gothic 3: The Beginning** (resolved after this check): the README has no Linux heading, but it
   documents the portable app image `Gothic3/bin/Gothic3` and the JAR slot; the tarball extracts
   `Gothic3/` at its root. The backlog doc reflects the resolution.
+- **FINAL FANTASY XIII** (resolved after this check): the x86-64 release file is
+  `WhiteRecompLauncher_linux` with architecture `unknown` and no extension; tasks 2.13 (extension-less
+  Linux asset) and 2.12 (host architecture) now select it and refuse the ARM64 asset on x86_64.
 - **No Linux section** (asset exists, instructions are Windows-only): Gunman's Proof,
   Gothic 3: The Beginning, MX Unleashed, Sonic Adventure 2: Battle. Moved to “check”.
 

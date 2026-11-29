@@ -6,9 +6,9 @@ reflects the live catalog of 2026-11-29; regenerate it after catalog changes. Th
 is in [`linux-port-recipe-upstream-check.md`](linux-port-recipe-upstream-check.md).
 
 **Applied 2026-11-29.** The 76 ready entries were marked `linux_reviewed` in
-`ports/overlay.toml` (the four with a known Linux launcher also name it), and Gothic 3 was
-resolved separately below — 77 in total. Bloodborne's ARM64 entry and the four entries under
-“Check” remain pending. The tables below stay as the review
+`ports/overlay.toml` (the four with a known Linux launcher also name it). Gothic 3 and FINAL FANTASY
+XIII were resolved separately below (the latter after task 2.13) — 78 in total. Bloodborne's
+ARM64 entry and the three entries under “Check” remain pending. The tables below stay as the review
 record.
 
 
@@ -42,7 +42,7 @@ replaces the upstream one.
 ## Summary
 
 - Ready: **77**
-- Needs a look: **4**
+- Needs a look: **3**
 - Needs an extractor: **0**
 - Only an ARM Linux asset (also needs task 2.12): **1**
 
@@ -129,11 +129,10 @@ replaces the upstream one.
 | Zoids Saga | `qcat_30518c8f-e6ce-4227-af23-e64aa3ad6ba1` | revisions (file; ext=md; contains=-; dest=docs/formats/revisions.md) | re-zoids-saga-v0.8.0-linux-x86_64.tar.gz |
 
 | The Elder Scrolls Adventures: Redguard | `qcat_8e91c4df-db8a-4153-8a4a-2a42eef62b76` | redguard (folder; ext=-; contains=RGFX.EXE,maps,fxart; dest=Redguard) | cyrus-raytracing-x86_64-unknown-linux-gnu.tar.gz, cyrus-viewer-x86_64-unknown-linux-gnu.tar.gz |
-### Check — no Linux section or a known gap (4)
+### Check — no Linux section or a known gap (3)
 
 | Entry | Catalog id | Required slots | Chosen Linux asset |
 | --- | --- | --- | --- |
-| FINAL FANTASY XIII | `qcat_74586f54-5719-4dc8-9205-b74b0d053fe0` | final-fantasy-xiii (folder; ext=-; contains=ffxiiiimg.exe,white_data; dest=FINAL FANTASY XIII) | WhiteRecompLauncher_linux_arm64 **(arm64)** |
 | MX Unleashed | `qcat_12a33d1d-1205-47b9-bc8a-f2f2a3766d53` | openmx (file; ext=exe,iso; contains=-; dest=openmx.exe) | openmx-linux-x86_64.tar.gz |
 | Gunman's Proof | `qcat_c482168e-bceb-45b9-acd8-94d5408b8e6e` | gunmansproof (file; ext=sfc; contains=-; dest=GunmansProof.sfc) | GunmansProof-v1.0.0-linux-x86_64.tar.gz |
 | Sonic Adventure 2: Battle | `qcat_d8b8b7e6-1d62-4884-b474-8ee08ffb5aa1` | sonic-adventure-2-battle-disc-im (file; ext=iso,gcm; contains=-; dest=-) | SA2BRecompiled-1.1.0-linux-x64.tar.gz |
@@ -161,9 +160,13 @@ with `--jar`; it is game data for the Java runtime the release bundles, not a pr
 Linux tar extracts `Gothic3/` and the README names the portable app image `Gothic3/bin/Gothic3`,
 which the overlay uses as the launcher.
 
+
+**FINAL FANTASY XIII** (`qcat_74586f54-5719-4dc8-9205-b74b0d053fe0`) is marked reviewed after task 2.13.
+The Linux asset is the bare `WhiteRecompLauncher_linux` executable (no extension, architecture
+`unknown`); the recipe's only slot is the player's own Steam game folder, which the launcher reads as
+data. Task 2.12 keeps the ARM64 asset from being chosen on x86_64.
+
 ### Also blocked by the architecture gap (task 2.12)
 
 - Bloodborne
 
-FINAL FANTASY XIII is not ARM-only: its x86-64 asset is `WhiteRecompLauncher_linux` (architecture
-unknown, no extension), which the filename rule does not recognize yet. See task 2.13.

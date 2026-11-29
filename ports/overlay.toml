@@ -357,3 +357,12 @@ linux_reviewed = true
 [entry."qcat_fa81f166-0deb-40af-b276-33f554ddf267"]
 linux_reviewed = true
 launcher = { linux = "Gothic3/bin/Gothic3" }
+
+# --- FINAL FANTASY XIII, WhiteRecomp --------------------------------------------------------
+#
+# The Linux asset is the bare `WhiteRecompLauncher_linux` executable (architecture `unknown`); the
+# recipe's only slot is the player's own Steam game folder (`ffxiiiimg.exe` + `white_data`), which
+# the launcher reads as data. Reviewed for Linux.
+
+[entry."qcat_74586f54-5719-4dc8-9205-b74b0d053fe0"]
+linux_reviewed = true

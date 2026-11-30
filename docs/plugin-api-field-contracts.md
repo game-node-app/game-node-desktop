@@ -1,7 +1,7 @@
 # Plugin API field contracts
 
 The checked [endpoint field policy fixture](../crates/plugin-protocol/contracts/endpoint_field_policy.json)
-is derived from [OpenSpec design section 18](../openspec/changes/add-third-party-plugins/design.md#18-per-endpoint-typing-and-extensible-catalogs).
+is derived from [OpenSpec design section 18](../openspec/changes/archive/2026-11-29-add-third-party-plugins/design.md#18-per-endpoint-typing-and-extensible-catalogs).
 It records each route's rigid request and response fields, extension or opaque-byte allowance,
 access model, and protobuf contract status.
 The fixture test requires every current `PluginHost`, `ProviderHost`, `ResourceHost`, Saves,

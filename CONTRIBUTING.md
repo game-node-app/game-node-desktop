@@ -54,6 +54,24 @@ with application behavior changes solely because they were edited in the same se
 For related multi-area changes, choose the main area or omit the scope.
 Do not rewrite existing history just to enforce this convention.
 
+### Commit size
+
+A commit holds one logical change that a reviewer can read, revert or bisect on its own.
+
+- Split by kind of change. Application code (with its tests and translations), generated or
+  scraped data, the scripts that produce that data, documentation guides and OpenSpec
+  artifacts each go in their own commit. A data refresh may travel with the script change
+  that produced it when the refresh is the point of the commit.
+- Generated data belongs in its own commit, and its body names the command that regenerates
+  it, so a reviewer can skip the data and check the command instead.
+- When a commit touches more than about 20 files or 1,000 changed lines, not counting
+  generated data and lockfiles, check whether it splits into steps that each build and
+  pass their tests. When it does not, say why in the body.
+- Each commit should build and pass the tests that cover it; do not leave a step that only
+  compiles together with the next one.
+- When several people or agents share a working tree, stage explicit paths instead of
+  `git add -A` or `git commit -a`, so nobody else's work lands in your commit.
+
 Examples of filtering history:
 
 ```sh

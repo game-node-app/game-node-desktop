@@ -219,3 +219,11 @@ Not reported yet: an archive (zip/tar) install, launching from the library
 entry with playtime tracking, cancelling or quitting mid-install, and removing
 the entry. Those items stay open in issue #28.
 
+## Third-party plugins — pending installed-desktop acceptance
+
+`add-third-party-plugins` was archived on 2026-11-29 with its installed-desktop
+Linux acceptance open (tasks 18.2, 18.4 and 18.11). Fixture and focused native
+evidence stays in the archived change's tasks. The remaining checks moved to
+issue #29: the plugin MVP end to end, official providers unchanged across
+third-party registry states, and disable/enable, update/rollback and restart
+after uninstall in one running desktop.

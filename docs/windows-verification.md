@@ -299,3 +299,10 @@ recorded here:
 The Linux ports work changed install code that Windows also runs (planning,
 zip/7z extraction, the job runner and placement), so this acceptance covers it
 as well.
+
+### Third-party plugins native acceptance — pending
+
+`add-third-party-plugins` and `third-party-plugin-data-and-persistence` were
+archived on 2026-11-29 without native Windows runs (tasks 18.3, 20.4-win and
+1.8). They moved to issue #30: the plugin MVP, the database upgrade gate, and
+the shared emulator resource consent, leases and backup/restore locks.

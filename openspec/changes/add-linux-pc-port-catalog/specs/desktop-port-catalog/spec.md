@@ -26,7 +26,7 @@ PC ports SHALL list every merged entry that is not hidden and that supports the 
 - **WHEN** an entry supports only Linux and the application runs on Linux
 - **THEN** it is listed and appears under the Native Linux filter
 
-#### Scenario: Linux-only entry on Windows
+#### Scenario: Linux-only entry
 - **WHEN** an entry supports only Linux and the application runs on Windows
 - **THEN** it is not listed
 

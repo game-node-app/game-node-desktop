@@ -193,10 +193,11 @@ Automated:
 - `pnpm --dir ui test --run` covers the catalog, the platform filter, the blocked
   Install reasons and the setup modal.
 
-Still requires a native Linux packaged run (task 2.6, blocked by 2.7):
+Still requires a native Linux packaged run, tracked in issue #28 since the
+change was archived (formerly task 2.6):
 
 - Install a native port from the user's own files and launch it from the library.
-- Choose the install folder through the Linux picker once task 2.7 lands.
+- Choose the install folder through the Linux picker.
 - Confirm an AppImage, a zip and a 7z install end to end, including playtime and
   removal.
 - Record the results here separately from the Windows acceptance.

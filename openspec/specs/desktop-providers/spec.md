@@ -246,7 +246,7 @@ A failed owned catalog fetch SHALL leave the previous owned facts unchanged. A f
 - **THEN** installed facts stay as they were and owned and family facts update
 
 ### Requirement: Independent installed, owned and family facts
-The library SHALL represent installed, owned, and family-shared as independent facts for the same provider entry. An entry SHALL be visible when at least one fact is true. A completed installed scan, owned sync, or family sync SHALL update only its own fact set.
+The library SHALL represent installed, owned, and shared as independent facts for the same provider entry. The shared fact covers games the account can play through the provider's declared shared access, such as Steam Family, without owning them. An entry SHALL be visible when at least one fact is true. A completed installed scan, owned sync, or shared sync SHALL update only its own fact set.
 
 #### Scenario: Catalog-only game
 - **WHEN** a game is owned but not installed
@@ -257,12 +257,16 @@ The library SHALL represent installed, owned, and family-shared as independent f
 - **THEN** the entry stays visible as owned and is no longer installed
 
 #### Scenario: Installed but not owned
-- **WHEN** an installed Steam game is not in the owned or family catalogs
+- **WHEN** an installed Steam game is not in the owned or shared catalogs
 - **THEN** the entry stays visible as installed
 
 #### Scenario: Failed installed scan
 - **WHEN** the installed scan fails
 - **THEN** installed facts are unchanged, including entries that were installed before the failure
+
+#### Scenario: Provider without shared access
+- **WHEN** a provider that declares no shared access completes a catalog sync
+- **THEN** none of its entries is shared and only its owned facts change
 
 ### Requirement: Catalog entries keep identity and matches
 A catalog entry SHALL use the same `<provider>:<store id>` key as an installed entry for the same app. It SHALL preserve the entry's first-seen time, chosen match, automatic match, cover, and playtime history when facts change or the entry is temporarily invisible. Clearing ownership SHALL NOT delete entries.
@@ -441,3 +445,77 @@ Approved runtime and mod-related overlays SHALL preserve original game/provider 
 #### Scenario: Overlay without official plugin changes
 - **WHEN** a mod-loader/runtime customization is selected for an official provider game
 - **THEN** the host reviews the overlay plan while leaving that official provider implementation and original detected launch target intact
+
+### Requirement: Linux package-manager game discovery
+On Linux, GameNode SHALL expose installed packages as game-provider records only when an installed desktop entry describes a visible application in the Game category and its executable resolves to an existing file. Each record SHALL use a stable package-local id, the desktop entry's display name, the executable's parent directory as its install directory, and package-manager metadata.
+
+#### Scenario: Discover a game installed by pacman
+- **WHEN** an Arch-family Linux system has a visible Game desktop entry owned by an installed pacman package and its executable exists
+- **THEN** the Linux package provider returns one record for that package with the desktop name, executable path, and install directory
+
+#### Scenario: Ignore non-game or hidden applications
+- **WHEN** a desktop entry is not an Application in the Game category, has `NoDisplay=true`, or has no resolvable executable
+- **THEN** it is not returned as a game candidate
+
+#### Scenario: No matching package candidates
+- **WHEN** the package manager query succeeds but no installed packages own eligible game desktop entries
+- **THEN** the provider reports a successful empty scan
+
+### Requirement: Linux package-manager backend selection
+The Linux package provider SHALL use pacman on Arch-family distributions and PackageKit on other Linux distributions. A selected backend's missing service or failed query SHALL fail only that provider scan; GameNode SHALL retain the provider's last successful records and keep the rest of the application usable.
+
+#### Scenario: Select pacman on Arch-family systems
+- **WHEN** the distribution ID or ID_LIKE identifies Arch Linux
+- **THEN** discovery queries pacman package ownership and does not require PackageKit
+
+#### Scenario: Select PackageKit on other distributions
+- **WHEN** the Linux distribution is not identified as Arch-family
+- **THEN** discovery queries installed package ownership through PackageKit
+
+#### Scenario: Backend scan fails
+- **WHEN** the selected package-manager backend is unavailable or returns a query error
+- **THEN** the package provider reports a scan failure, the last successful package records remain unchanged, and other providers continue to work
+
+### Requirement: Linux-only package provider delivery
+The official Linux package provider SHALL be registered only on Linux and SHALL use the shared `provider.context.read` and `library.discovery` plugin capabilities. Its executable SHALL be delivered alongside the Linux desktop host; it SHALL NOT be required, built, or included by Windows packaging.
+
+#### Scenario: Linux package includes provider executable
+- **WHEN** the Linux desktop package is built
+- **THEN** it contains the host and Linux package provider executables, and the package verifier accepts both binaries
+
+#### Scenario: Windows package excludes Linux provider
+- **WHEN** the Windows desktop package is built
+- **THEN** it contains no Linux package provider executable and the application does not require that plugin
+
+### Requirement: Providers declare shared catalog access
+A provider manifest with a catalog MAY declare shared access with a non-empty display label of at most 32 characters and no control characters, such as Steam's `Steam Family`. A manifest that declares shared access without a catalog, or with an invalid label, SHALL be rejected like any other invalid manifest. The label is a proper name: it SHALL be shown as declared and SHALL NOT be translated.
+
+#### Scenario: Steam declares its family label
+- **WHEN** the bundled manifests load
+- **THEN** Steam declares shared access labelled `Steam Family` and Epic declares no shared access
+
+#### Scenario: Shared access without a catalog
+- **WHEN** a manifest declares shared access but no catalog
+- **THEN** that manifest is rejected with a diagnostic and the other providers still load
+
+#### Scenario: Invalid label
+- **WHEN** a manifest declares an empty shared label, a label longer than 32 characters, or a label with a control character
+- **THEN** that manifest is rejected with a diagnostic
+
+### Requirement: Shared catalog data requires declared shared access
+The host SHALL accept shared catalog records and shared catalog failures only from a provider whose manifest declares shared access. If a provider without that declaration sends shared data, the sync SHALL fail as a protocol error, and the previous facts SHALL be kept.
+
+#### Scenario: Undeclared shared records
+- **WHEN** a provider without declared shared access streams shared catalog records
+- **THEN** the sync fails as a protocol error and the previously owned and shared facts stay unchanged
+
+#### Scenario: Declared shared records
+- **WHEN** Steam streams shared catalog records
+- **THEN** they are accepted as shared facts for Steam entries
+
+### Requirement: Stored shared failures survive the rename
+A shared-catalog failure SHALL be recorded under a provider-neutral category. Categories stored by earlier builds under the family name SHALL still be read as the same failure.
+
+#### Scenario: Failure stored by an older build
+- **WHEN** the database holds a shared-catalog failure written by a build that used the family category name
+- **THEN** Stores shows the same shared-catalog warning as for a failure written by this build

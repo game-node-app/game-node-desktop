@@ -52,7 +52,7 @@ The signed-in main view SHALL show the library as a cover grid or a list, which 
 - **THEN** only viewport-visible rows are mounted, covers and artwork decode off the UI thread via `gamenode-asset://`, and scrolling remains responsive without unbounded memory growth
 
 ### Requirement: Filter, search and sort
-A sidebar SHALL list "All games" and each loaded provider, and selecting one SHALL filter the view. The toolbar SHALL offer title search, a filter panel with availability, running, match state, play history, release decade, date added and favorites facets, and active-filter chips. The user SHALL be able to sort by title, provider, match status, release year, playtime, last played or date added, ascending or descending. Sidebar counts SHALL reflect every active filter except the provider selection.
+A sidebar SHALL list "All games" and each loaded provider, and selecting one SHALL filter the view. The toolbar SHALL offer title search, a filter panel with availability, running, match state, play history, release decade, date added and favorites facets, and active-filter chips. The availability facet SHALL offer Installed, Owned and Shared. Shared SHALL be offered only when at least one loaded provider declares shared access. The user SHALL be able to sort by title, provider, match status, release year, playtime, last played or date added, ascending or descending. Sidebar counts SHALL reflect every active filter except the provider selection.
 
 #### Scenario: Filter by provider and search
 - **WHEN** the user selects Steam in the sidebar and types part of a title
@@ -63,8 +63,12 @@ A sidebar SHALL list "All games" and each loaded provider, and selecting one SHA
 - **THEN** only entries matching at least one selected availability fact and every other active facet are shown
 
 #### Scenario: Availability facts are alternatives
-- **WHEN** Installed and Family shared are both selected
-- **THEN** entries that are installed, family shared, or both are shown
+- **WHEN** Installed and Shared are both selected
+- **THEN** entries that are installed, shared, or both are shown
+
+#### Scenario: No provider declares shared access
+- **WHEN** no loaded provider declares shared access, such as on a platform where Steam is not loaded
+- **THEN** the availability facet offers only Installed and Owned
 
 #### Scenario: Match-state facets
 - **WHEN** the user selects Needs review
@@ -155,7 +159,7 @@ Each entry SHALL have a context menu, opened by right-click or the keyboard menu
 - **THEN** single-game actions such as Play, Game tools and Change match are not offered
 
 ### Requirement: Detail pane
-Selecting one entry SHALL show a detail pane with its cover, detected and matched titles, provider, install folder, match status, whether it is running, active installed tools summary (when any game tool such as OptiScaler is installed), and the Play, Install, Game tools, match and Add to GameNode actions. When the entry's provider has no install action (such as DRM-free games), the Install button and its reason SHALL be omitted. Other actions SHALL be disabled with a reason when unavailable, including "Running" for Play and for mutating game tools. For an entry not installed on this PC, the install folder SHALL be replaced by a not-installed statement. A family-shared entry SHALL identify Steam Family as its access.
+Selecting one entry SHALL show a detail pane with its cover, detected and matched titles, provider, install folder, match status, whether it is running, active installed tools summary (when any game tool such as OptiScaler is installed), and the Play, Install, Game tools, match and Add to GameNode actions. When the entry's provider has no install action (such as DRM-free games), the Install button and its reason SHALL be omitted. Other actions SHALL be disabled with a reason when unavailable, including "Running" for Play and for mutating game tools. For an entry not installed on this PC, the install folder SHALL be replaced by a not-installed statement. A shared entry SHALL identify its provider's declared shared-access label as its access.
 
 #### Scenario: Unmatched game
 - **WHEN** the selected game has no GameNode match
@@ -174,16 +178,19 @@ Selecting one entry SHALL show a detail pane with its cover, detected and matche
 - **THEN** the detail pane displays the installed tool summary (such as `OptiScaler v0.7.9 (dxgi.dll)`) and opening `Game tools…` shows the installed state, version switcher, proxy DLL selector, and `Uninstall` action
 
 #### Scenario: Not installed
-- **WHEN** an owned or family-shared Steam game is selected and it is not installed
+- **WHEN** an owned or shared Steam game is selected and it is not installed
 - **THEN** the pane says it is not installed on this PC instead of showing an install folder
 
 #### Scenario: Family-shared details
-- **WHEN** a family-shared Steam game is selected
-- **THEN** the pane identifies it as shared through Steam Family
+- **WHEN** a shared Steam game is selected
+- **THEN** the pane identifies its access as `Steam Family`, the label Steam declares
+
+#### Scenario: Owned Epic game
+- **WHEN** an owned Epic game is selected
+- **THEN** the pane shows no shared-access line and no text naming another store
 
 ### Requirement: Play and Install actions
 Play and Install SHALL use the provider's launch and install rules. Double-clicking an entry or pressing Enter on a focused/selected entry in grid or list view SHALL select it and trigger Play when available, or open its detail pane when Play is unavailable. Play SHALL show progress until the URI is handed to the OS or the executable start request completes, and a failure SHALL show a localized error. Install SHALL open the store client on the game and SHALL be unavailable for manual entries. A game SHALL be tracked the same way whether or not it was started from GameNode; a successful process start alone SHALL not claim that it is running, which SHALL come from tracking.
-
 
 #### Scenario: Play from the detail pane
 - **WHEN** the user presses Play on a Steam game
@@ -208,6 +215,7 @@ Play and Install SHALL use the provider's launch and install rules. Double-click
 #### Scenario: Executable fails to start
 - **WHEN** Windows refuses to start the executable
 - **THEN** launch progress clears with a localized error and no running state or backup is fabricated
+
 ### Requirement: Cover cache
 Covers SHALL be downloaded from the image URL GameNode returns for the matched game and stored under the per-user data directory. A cached cover SHALL be shown without the network. Only HTTPS image URLs on the GameNode image host SHALL be downloaded. A failed download SHALL fall back to the placeholder and be retried on a later scan.
 
@@ -233,6 +241,10 @@ The application SHALL remember the view mode, sidebar selection, filters, sort, 
 #### Scenario: Layout saved before filters existed
 - **WHEN** a layout saved by an older build with "Installed only" on is loaded
 - **THEN** it opens with the Installed availability filter on and every other filter at its default
+
+#### Scenario: Layout saved with the family filter
+- **WHEN** a layout saved by an older build with the Family shared availability filter on is loaded
+- **THEN** it opens with the Shared availability filter on
 
 #### Scenario: Search is not remembered
 - **WHEN** the user searches, closes the application and opens it again
@@ -373,19 +385,23 @@ The library SHALL offer an "Installed only" filter that shows only entries insta
 - **THEN** the library opens with the same filter active
 
 ### Requirement: Ownership indicators
-The grid, list and detail pane SHALL indicate whether an entry is installed on this PC and whether it is shared through Steam Family. Indicators SHALL use an icon or text and SHALL NOT rely on color alone. A family-shared game that is also owned SHALL NOT be labelled as shared.
+The grid, list and detail pane SHALL indicate whether an entry is installed on this PC and whether it is shared through its provider's declared shared access. A shared indicator SHALL name the provider's declared label. Indicators SHALL use an icon or text and SHALL NOT rely on color alone. A shared game that is also owned SHALL NOT be labelled as shared.
 
 #### Scenario: Installed game in the full library
 - **WHEN** an installed Steam game is shown while "Installed only" is off
 - **THEN** its tile or row shows an installed indicator
 
 #### Scenario: Family-shared game
-- **WHEN** a family-shared game is shown or selected
-- **THEN** the grid or list and the detail pane identify it as shared through Steam Family
+- **WHEN** a shared Steam game is shown or selected
+- **THEN** the grid or list and the detail pane identify it as shared through `Steam Family`
 
 #### Scenario: Owned and shared
 - **WHEN** a game is both owned and shared through Steam Family
 - **THEN** it is presented as owned and not as shared
+
+#### Scenario: Translated indicator text
+- **WHEN** the application language is Brazilian Portuguese and a shared Steam game is shown
+- **THEN** the surrounding indicator text is translated and the label `Steam Family` is shown unchanged
 
 ### Requirement: Owned-only Steam actions
 A Steam entry that is owned or family-shared but not installed SHALL keep Play and Install through the provider's declared URIs. Play SHALL ask Steam to run the game, Install SHALL open Steam at the game, and the application SHALL NOT write to the game folder.

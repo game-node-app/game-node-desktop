@@ -34,10 +34,10 @@ O modal SHALL fechar pelo botão de fechar no cabeçalho do painel, pela tecla `
 - **THEN** o modal continua aberto
 
 ### Requirement: Navegação por tópicos
-A navegação lateral do modal SHALL listar, nesta ordem, os tópicos Conta, Lojas, Backups, Ferramentas (`Tools`) e Sobre. Cada tópico tem ícone e rótulo, e exatamente um aparece selecionado. Selecionar um tópico SHALL trocar o painel à direita, mostrando título e descrição do tópico, e levar a rolagem do painel ao topo. O tópico selecionado SHALL ser lembrado enquanto o aplicativo estiver em execução, mas não SHALL ser persistido entre reinícios.
+A navegação lateral do modal SHALL listar, nesta ordem, os tópicos Conta, Lojas, Plugins, Backups, Ferramentas (`Tools`) e Sobre. Cada tópico tem ícone e rótulo, e exatamente um aparece selecionado. Selecionar um tópico SHALL trocar o painel à direita, mostrando título e descrição do tópico, e levar a rolagem do painel ao topo. O tópico selecionado SHALL ser lembrado enquanto o aplicativo estiver em execução, mas não SHALL ser persistido entre reinícios.
 
 #### Scenario: Trocar de tópico
-- **WHEN** o usuário seleciona Backups ou Ferramentas (`Tools`) na navegação lateral
+- **WHEN** o usuário seleciona Plugins, Backups ou Ferramentas (`Tools`) na navegação lateral
 - **THEN** o tópico escolhido aparece selecionado, o painel mostra seu título e descrição, e o conteúdo começa no topo
 
 #### Scenario: Reabrir na mesma execução
@@ -64,11 +64,19 @@ O painel Conta SHALL mostrar o estado da conta conectada: nome de exibição e i
 - **THEN** a saída ocorre como pelo menu do app, e o painel passa a mostrar o estado sem sessão
 
 ### Requirement: Painel Lojas
-O painel Lojas SHALL listar as lojas dos provedores embutidos que esta plataforma carrega. Cada loja aparece com nome, estado da conta quando o provedor tiver catálogo, as quantidades de jogos próprios, compartilhados pelo Steam Family e instalados, e o resultado do último escaneamento: encontrados, nenhum encontrado ou falha. O painel SHALL oferecer Reescanear e a escolha global da fonte de tempo de jogo (Loja/Interno), com o texto de ajuda exigido por `desktop-shell`.
+O painel Lojas SHALL listar as lojas dos provedores embutidos que esta plataforma carrega. Cada loja aparece com nome, estado da conta quando o provedor tiver catálogo, as quantidades de jogos próprios e instalados e o resultado do último escaneamento: encontrados, nenhum encontrado ou falha. A quantidade de jogos compartilhados e o aviso de falha do catálogo compartilhado SHALL aparecer somente para provedores que declaram acesso compartilhado e SHALL usar o rótulo declarado, como `Steam Family`. O painel SHALL oferecer Reescanear e a escolha global da fonte de tempo de jogo (Loja/Interno), com o texto de ajuda exigido por `desktop-shell`.
 
 #### Scenario: Steam encontrada
 - **WHEN** o último escaneamento encontrou 18 jogos instalados e a conta tem 312 jogos próprios e 8 compartilhados
-- **THEN** a linha da Steam mostra as três contagens e o estado da conta
+- **THEN** a linha da Steam mostra as três contagens, com a contagem de compartilhados identificada por `Steam Family`, e o estado da conta
+
+#### Scenario: Loja sem acesso compartilhado
+- **WHEN** a conta Epic está conectada com jogos próprios
+- **THEN** o cartão da Epic mostra as contagens de próprios e instalados e não mostra contagem nem aviso de compartilhados
+
+#### Scenario: Falha do catálogo compartilhado
+- **WHEN** a sincronização do catálogo compartilhado da Steam falha e a dos jogos próprios sincroniza
+- **THEN** o cartão da Steam mostra as contagens atualizadas e um aviso não bloqueante que nomeia `Steam Family`
 
 #### Scenario: Falha de escaneamento de uma loja
 - **WHEN** o último escaneamento de uma loja falhou
@@ -497,8 +505,27 @@ Installation and plugin settings SHALL show declared playtime and pause detectio
 - **THEN** the host shows the application-open warning when applicable and offers a persistent control to disable its accounting
 
 ### Requirement: Public pool permission controls
-Installation and plugin settings SHALL offer independent publication, read, create, update and delete permission choices for the local public pool. The user SHALL be able to select category-wide scopes or individual records. All grants SHALL remain limited to requested, supported operations; persistence SHALL require its separate permission.
+Installation and plugin settings SHALL offer independent publication, read, create, update and delete permission choices for the local public pool. The user SHALL be able to select category-wide scopes or individual records. All grants SHALL remain limited to requested, supported operations; persistence SHALL require its separate permission. The settings SHALL show durable-pool usage and retention per producer without exposing physical paths.
 
 #### Scenario: Read category and update selected record
 - **WHEN** the user grants category-wide read and update on one published runtime record
 - **THEN** the plugin can read that category and update that record but cannot update other records or delete any record without another explicit grant
+
+#### Scenario: Durable usage is visible
+- **WHEN** a producer has durable shared records
+- **THEN** its settings show the retained size, record count and retention limit, and the user can delete the retained data without deleting the plugin
+
+### Requirement: Inventário selecionável de plugins
+O tópico Plugins SHALL listar os plugins disponíveis nesta plataforma e permitir selecionar cada item para consultar seu identificador, origem, estado e sessão do processo. Os detalhes SHALL mostrar as permissões concedidas pela API separadamente dos acessos nativos ao sistema operacional.
+
+#### Scenario: Plugin oficial de pacotes no Linux
+- **WHEN** o usuário abre Plugins num pacote Linux com o plugin de gerenciador de pacotes disponível
+- **THEN** o inventário lista "Gerenciador de pacotes Linux" como oficial e permite consultar `provider.context.read` e `library.discovery`, o estado do executável e seus acessos nativos
+
+#### Scenario: Plugin não disponível nesta plataforma
+- **WHEN** o usuário abre Plugins no Windows
+- **THEN** o inventário não lista o plugin de gerenciador de pacotes Linux
+
+#### Scenario: Selecionar um plugin
+- **WHEN** o usuário seleciona um plugin no inventário
+- **THEN** o item fica marcado como selecionado e os detalhes correspondentes são exibidos

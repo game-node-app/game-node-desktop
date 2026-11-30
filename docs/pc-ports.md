@@ -9,6 +9,20 @@ GameNode never supplies game content, keys or firmware.
 
 Native Linux installs are in progress and have known gaps; see [Linux scope](#linux-scope).
 
+## Work queue
+
+Set on 2026-11-29, after PR #31. Each item starts from an up-to-date `main` once the item
+before it is merged.
+
+1. **Catalog scroll performance:** #22 (the catalog stutters while scrolling).
+2. **Port pipeline safety and integrity:** #23 (a failed or cancelled install can delete a
+   non-empty target folder), #24 (an unverified upstream release installs without
+   confirmation), #25 (Linux rejects non-`.exe` executables and git-archive tarballs) and
+   #26 (archive extraction, permissions and downloads).
+3. **OpenSpec change `add-linux-port-install-options`.**
+4. **OpenSpec change `add-plugin-file-delivery`.** Starts after items 1–3 are complete and
+   merged. Its copy-search rule depends on item 3.
+
 ## Catalog source and credit
 
 The catalog is read from the public Quiver Catalog API at

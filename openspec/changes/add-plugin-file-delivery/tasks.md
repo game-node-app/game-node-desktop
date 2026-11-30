@@ -55,7 +55,7 @@
 - [ ] 8.1 Add `delivery_tokens` to `PortInstallRequest` (at most 16 sources together with `supplied_file_handles`), accepted only for completed deliveries of the calling plugin and profile with `sources.deliver`, resolved to the same `PortPluginSource` review as a file handle. Verify with tests for an accepted token, another plugin's token refused, a non-completed token refused, and both paths producing the same review.
 - [ ] 8.2 Record the delivery's SHA-256 with the file identity (device and inode or volume and file index, size, modification time) and reuse it in guided setup when the identity is unchanged; hash again otherwise. Keep the recipe's `accepted` hashes as the final gate. Verify with an engine test where a size-only delivery is accepted by a slot without hashes and refused by a slot whose `accepted` hash differs, and one where a modified file is hashed again.
 - [ ] 8.3 Keep the existing plugin-source behaviour for file handles unchanged. Verify with the existing ports plugin-source tests still passing.
-- [ ] 8.4 Record in `add-linux-port-install-options` that its copy search skips `.gamenode-partial` folders and `.gamenode-copy-*` files, with a test there. Ask before editing that change's spec.
+- [ ] 8.4 Keep the copy search of `add-linux-port-install-options` skipping `.gamenode-partial` folders and `.gamenode-copy-*` files (its requirement *Copy search skips delivery partials* and task 2.1). Verify with that change's copy-search tests, and add the skip in this change if the copy search lands first.
 
 ## 9. Documentation
 

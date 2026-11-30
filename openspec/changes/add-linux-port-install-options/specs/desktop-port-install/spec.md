@@ -173,6 +173,20 @@ A search SHALL start only on the user's request for one slot, SHALL read only th
 - **WHEN** the user cancels a search in progress
 - **THEN** the search stops and the slot is left unchanged
 
+### Requirement: Copy search skips delivery partials
+
+A search SHALL NOT descend into a `.gamenode-partial` folder and SHALL NOT return a `.gamenode-copy-*` file, so an unfinished plugin delivery is never offered as the user's copy.
+
+#### Scenario: Partial in Downloads
+
+- **WHEN** Downloads holds a plugin delivery partial with the slot's extension under `.gamenode-partial`
+- **THEN** the search does not return it
+
+#### Scenario: Interrupted promotion copy
+
+- **WHEN** a listed folder holds a `.gamenode-copy-*` file left by an interrupted delivery
+- **THEN** the search does not return it
+
 ### Requirement: Copy search results are suggestions
 
 A search SHALL return a short ranked list of candidates with their paths and source folder. The user SHALL choose one explicitly, and the chosen path SHALL go through the same slot validation, accepted checksums and placement rules as a manual pick. The host SHALL NOT select, copy or place a candidate on its own.

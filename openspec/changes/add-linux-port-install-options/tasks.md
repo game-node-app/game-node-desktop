@@ -23,10 +23,11 @@
 - [ ] 2.1 Add `crates/platform/src/ports/copy_search.rs`: a read-only walk over the enabled roots,
       each with its own mode — *Quick* (depth 2, 10 000 entries), *Normal* (depth 4, 50 000) and
       *Deep* (depth 8, 200 000) — a cap of 20 ranked results per search, no symlink following,
-      unreadable entries skipped, and matching by the slot's extensions (file) or all `contains`
-      markers (folder). A slot with neither criterion returns no walk and a reason. Verify with
+      unreadable entries skipped, `.gamenode-partial` folders and `.gamenode-copy-*` files skipped
+      (plugin delivery partials, see `add-plugin-file-delivery`), and matching by the slot's
+      extensions (file) or all `contains` markers (folder). A slot with neither criterion returns no walk and a reason. Verify with
       unit tests on temp trees for each mode's depth and budget, symlink loop, unreadable
-      directory, ranking order, duplicate removal, and the no-criterion case.
+      directory, a delivery partial and a promotion copy never returned, ranking order, duplicate removal, and the no-criterion case.
 - [ ] 2.2 Implement nested-root exclusion before the walk: normalize enabled roots to absolute
       lexical paths, and make each walk skip any other enabled root that is inside it. Verify with
       unit tests for the default Home/Downloads pair, a child added after the parent, a nested

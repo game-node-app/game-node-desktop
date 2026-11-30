@@ -107,6 +107,7 @@ never types a number:
 | Symbolic links | Never followed; reported as skipped | Avoids loops and escapes from the listed folder |
 | Unreadable entries | Skipped, counted | A permission error must not fail the search |
 | Writes | None | Read-only by construction; no temp files |
+| Delivery partials | `.gamenode-partial` folders and `.gamenode-copy-*` files are skipped without being counted as matches | A partial is never a source (`add-plugin-file-delivery`) |
 | Roots | At most 10, absolute, existing directories; a root inside the app data folder is refused when added | Prevents searching a copy the app already placed |
 
 Each folder is walked independently with its own mode, so hitting a limit in one never shortens

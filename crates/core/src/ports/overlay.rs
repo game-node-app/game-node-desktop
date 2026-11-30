@@ -641,6 +641,41 @@ from_package = {{ extractor = "ps4-pkg", title_id = "CUSA03173", needs_update = 
     }
 
     #[test]
+    fn the_bundled_overlay_notes_the_god_of_war_disc() {
+        let overlay = Overlay::parse(include_str!("../../../../ports/overlay.toml"))
+            .expect("the bundled overlay is valid");
+        // Both God of War entries ship a launcher that compiles the game from the player's own
+        // disc. The upstream recipe lists no setup slot, so the edition note is what stops the
+        // detail pane from implying nothing is needed.
+        for catalog_id in [
+            "qcat_a89dcd8c-fcad-42a4-8851-ca5ef3b38cdc",
+            "qcat_be67519d-b76e-463b-83a3-dcd626662623",
+        ] {
+            let entry = &overlay.entry[catalog_id];
+            let edition = entry.edition.as_deref().expect("an edition note");
+            assert!(edition.contains("SCUS-97399"), "{catalog_id}");
+            assert!(
+                edition.contains("no game files are included"),
+                "{catalog_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_bundled_overlay_notes_a_readme_derived_dump_requirement() {
+        let overlay = Overlay::parse(include_str!("../../../../ports/overlay.toml"))
+            .expect("the bundled overlay is valid");
+        // From the 2026-11-29 sweep: the recompiler ships no game data and the README says so.
+        let entry = &overlay.entry["qcat_12d8ce57-d656-480a-8bb5-fd61a2732279"];
+        assert_eq!(
+            entry.edition.as_deref(),
+            Some(
+                "Needs your own 'Splosion Man Xbox 360 game dump. No game files are included; you supply them from your own copy."
+            )
+        );
+    }
+
+    #[test]
     fn a_zero_game_id_is_a_placeholder_not_an_identity() {
         let overlay = Overlay {
             schema_version: 1,

@@ -39,6 +39,9 @@ const cardClass =
 
 export interface PortDetailPaneProps {
   entry: PortEntryView;
+  /** Every catalog port for the same game, including `entry`. */
+  variants?: PortEntryView[];
+  onSelectVariant?: (catalogId: string) => void;
   onClose: () => void;
 }
 
@@ -150,7 +153,12 @@ const RequirementRow: React.FC<{ slot: PortSetupSlot }> = ({ slot }) => {
  * The catalog's detail pane. Static entry data renders immediately; the lazy release
  * detail (`ports_detail`, D3) fills in dates, sizes, withdrawal reasons and updates.
  */
-export const PortDetailPane: React.FC<PortDetailPaneProps> = ({ entry, onClose }) => {
+export const PortDetailPane: React.FC<PortDetailPaneProps> = ({
+  entry,
+  variants = [],
+  onSelectVariant,
+  onClose,
+}) => {
   const ports = usePortsView();
   const { t, locale } = useI18n();
   const detailQuery = usePortDetail(entry.catalogId);
@@ -189,6 +197,10 @@ export const PortDetailPane: React.FC<PortDetailPaneProps> = ({ entry, onClose }
   };
 
   const releaseVersion = versionLabel(release?.version ?? entry.version);
+  const fallbackSameVersion =
+    detail?.fallbackRelease != null &&
+    detail.selectedRelease != null &&
+    detail.fallbackRelease.version === detail.selectedRelease.version;
   const releaseWithdrawn = release?.withdrawn ?? entry.withdrawn;
   const releaseDate = formatPortDate(release?.releasedAt, locale);
   const blockReason = installBlockReasonText(entry.installBlockReason, t);
@@ -358,6 +370,57 @@ export const PortDetailPane: React.FC<PortDetailPaneProps> = ({ entry, onClose }
           </p>
         )}
 
+        {detail?.edition && (
+          <p
+            data-testid="port-detail-edition"
+            className="break-words rounded-xs bg-warning-subtle px-2 py-1 text-xs leading-relaxed text-warning"
+          >
+            {detail.edition}
+          </p>
+        )}
+
+        {variants.length > 1 && (
+          <div data-testid="port-detail-variants" className="flex flex-col gap-1.5">
+            <span className={sectionLabelClass}>
+              {formatI18n(t('Ports::{} ports for this game'), variants.length)}
+            </span>
+            <div className="flex flex-col gap-1">
+              {variants.map((variant) => {
+                const current = variant.catalogId === entry.catalogId;
+                return (
+                  <button
+                    key={variant.catalogId}
+                    type="button"
+                    data-testid={`port-detail-variant-${variant.catalogId}`}
+                    aria-pressed={current}
+                    onClick={() => onSelectVariant?.(variant.catalogId)}
+                    className={`flex min-w-0 items-center gap-2 rounded-sm border px-2 py-1.5 text-left transition-colors ${
+                      current
+                        ? 'border-brand bg-accent-subtle'
+                        : 'border-border-subtle bg-surface hover:border-brand/60'
+                    }`}
+                  >
+                    <span
+                      className="min-w-0 flex-1 truncate text-sm font-medium text-text-default"
+                      title={variant.project?.label ?? variant.slug}
+                    >
+                      {variant.project?.label ?? variant.slug}
+                    </span>
+                    {variant.version && (
+                      <span className="shrink-0 text-[11px] text-text-dimmed">
+                        {versionLabel(variant.version)}
+                      </span>
+                    )}
+                    {variant.installedRegistrationKey && (
+                      <PortPill tone="brand">{t('Ports::Installed')}</PortPill>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {(project || source) && (
           <div data-testid="port-detail-links" className="flex flex-col gap-1">
             {project && (
@@ -468,11 +531,44 @@ export const PortDetailPane: React.FC<PortDetailPaneProps> = ({ entry, onClose }
           )}
         </div>
 
+        {detail?.fallbackRelease && (
+          <div
+            data-testid="port-detail-fallback"
+            className="flex flex-col gap-1 rounded-sm border border-warning bg-warning-subtle px-sm py-compact text-xs"
+          >
+            <span className="font-medium text-warning">
+              {fallbackSameVersion
+                ? formatI18n(
+                    t("Ports::The catalog's release {} has no Linux asset."),
+                    versionLabel(detail.selectedRelease?.version ?? entry.version),
+                  )
+                : formatI18n(
+                    t('Ports::The verified release {} has no Linux build.'),
+                    versionLabel(detail.selectedRelease?.version ?? entry.version),
+                  )}
+            </span>
+            <span className="text-text-default">
+              {fallbackSameVersion
+                ? t(
+                    'Ports::A Linux build of the same version is available from the project; it is not verified by the catalog. GameNode asks before using it.',
+                  )
+                : formatI18n(
+                    t(
+                      'Ports::The newest Linux build is {}; it is not verified by the catalog. GameNode asks before using it.',
+                    ),
+                    versionLabel(detail.fallbackRelease.version),
+                  )}
+            </span>
+          </div>
+        )}
+
         <div data-testid="port-requirements" className="flex flex-col gap-1.5">
           <span className={sectionLabelClass}>{t('Ports::Requirements')}</span>
           {requirements.length === 0 ? (
             <p className="text-sm text-text-dimmed">
-              {t('Ports::This port does not need any files from you.')}
+              {t(
+                "Ports::This port's recipe asks for no files. If it rebuilds the game from your own disc, it asks for it when it first runs.",
+              )}
             </p>
           ) : (
             <ul className="flex flex-col gap-sm">
@@ -515,9 +611,13 @@ export const PortDetailPane: React.FC<PortDetailPaneProps> = ({ entry, onClose }
               )}
             </span>
             <span className="text-xs text-text-default">
-              {t(
-                'Ports::A newer verified release is available. GameNode does not change installed ports; update it from the project page.',
-              )}
+              {detail.updateAvailable.verified
+                ? t(
+                    'Ports::A newer verified release is available. GameNode does not change installed ports; update it from the project page.',
+                  )
+                : t(
+                    'Ports::A newer build that the catalog has not verified is available. GameNode does not change installed ports; update it from the project page.',
+                  )}
             </span>
             {project && (
               <button

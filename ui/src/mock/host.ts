@@ -1659,6 +1659,7 @@ function createMockPortEntries(): PortEntryView[] {
         }),
       ],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_beyond',
@@ -1686,6 +1687,7 @@ function createMockPortEntries(): PortEntryView[] {
       license: null,
       requirements: [],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_clockwork',
@@ -1713,6 +1715,7 @@ function createMockPortEntries(): PortEntryView[] {
       license: 'MIT',
       requirements: [],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_distant',
@@ -1740,6 +1743,7 @@ function createMockPortEntries(): PortEntryView[] {
       license: null,
       requirements: [],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_emberfall',
@@ -1770,6 +1774,7 @@ function createMockPortEntries(): PortEntryView[] {
       license: 'GPL-3.0-only',
       requirements: [],
       installedRegistrationKey: 'drmfree:mock-emberfall',
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_glass',
@@ -1797,6 +1802,7 @@ function createMockPortEntries(): PortEntryView[] {
       license: null,
       requirements: [],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_hollow',
@@ -1843,6 +1849,7 @@ function createMockPortEntries(): PortEntryView[] {
         }),
       ],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
   ];
 }
@@ -1876,6 +1883,10 @@ function mockDetailFor(entry: PortEntryView): PortDetailView {
     project: entry.project,
     source: entry.source,
     art: entry.art,
+    edition:
+      entry.catalogId === 'qcat_mock_clockwork'
+        ? 'Needs your own Clockwork Harbor (USA) disc image: the launcher asks for it on first run.'
+        : null,
     requirements: entry.requirements,
     releases: release ? [release] : [],
     selectedRelease: entry.installable ? release : null,
@@ -1884,6 +1895,7 @@ function mockDetailFor(entry: PortEntryView): PortDetailView {
       : null,
     updateAvailable: installed && release ? release : null,
     noAssetReason: entry.noAssetReason,
+    fallbackRelease: null,
   };
 }
 

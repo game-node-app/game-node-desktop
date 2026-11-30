@@ -37,6 +37,8 @@ pub struct EntryFacts {
     pub no_asset_reason: Option<PortNoAssetReason>,
     /// The selected release was withdrawn upstream.
     pub withdrawn: bool,
+    /// Version of the unverified Linux build that can replace a blocked verified release.
+    pub fallback_release: Option<String>,
 }
 
 /// Whether the catalog lists this entry on `platform` (design D13). Windows lists Windows
@@ -167,6 +169,7 @@ pub fn entry_view(
     let withdrawn = !entry.withdrawn.is_empty() || facts.is_some_and(|facts| facts.withdrawn);
     use gamenode_core::ports::view::{PortAvailability, PortPlatform};
     let no_asset_reason = facts.and_then(|facts| facts.no_asset_reason);
+    let unverified_release_version = facts.and_then(|facts| facts.fallback_release.clone());
     let supported = match platform {
         PortPlatform::Windows => entry.supports_windows(),
         PortPlatform::Linux => entry.supports_linux(),
@@ -202,18 +205,24 @@ pub fn entry_view(
         )
     } else if facts.is_none() {
         (PortAvailability::Declared, false, None)
-    } else if let Some(reason) = no_asset_reason {
-        (
-            PortAvailability::Blocked,
-            false,
-            Some(PortInstallBlockReason::from(reason)),
-        )
     } else if withdrawn {
         (
             PortAvailability::Blocked,
             false,
             Some(PortInstallBlockReason::Withdrawn),
         )
+    } else if let Some(reason) = no_asset_reason {
+        // The verified release cannot be installed here, but the project publishes a Linux build
+        // the user may accept instead. Install stays available; the setup asks before using it.
+        if unverified_release_version.is_some() {
+            (PortAvailability::Native, true, None)
+        } else {
+            (
+                PortAvailability::Blocked,
+                false,
+                Some(PortInstallBlockReason::from(reason)),
+            )
+        }
     } else if !has_release {
         (
             PortAvailability::Blocked,
@@ -259,11 +268,13 @@ pub fn entry_view(
             .map(str::to_owned),
         requirements: setup_slots(entry),
         installed_registration_key,
+        unverified_release_version,
     }
 }
 
-/// Design D5/D14: a required guided slot runs on Linux only when the overlay reviewed the recipe.
-/// A slot with no direct input path needs the Windows console extractor and cannot run at all.
+/// Design D5: a slot with no direct input path needs the Windows console extractor and cannot run
+/// on Linux. A required slot that can be filled directly is installable without a per-recipe
+/// review: the slot validation, the accepted hashes and the user's confirmation carry that risk.
 fn linux_recipe_block(entry: &CatalogEntry) -> Option<PortInstallBlockReason> {
     let required = entry
         .launcher
@@ -277,7 +288,7 @@ fn linux_recipe_block(entry: &CatalogEntry) -> Option<PortInstallBlockReason> {
     if required.iter().any(|slot| slot.packages_only) {
         return Some(PortInstallBlockReason::ConsoleExtraction);
     }
-    (!entry.linux_reviewed).then_some(PortInstallBlockReason::NotReviewed)
+    None
 }
 
 /// The setup slots of a merged recipe, in recipe order.
@@ -644,6 +655,7 @@ pub fn build_detail(
     releases: &[PortRelease],
     installed_version: Option<&str>,
     platform: gamenode_core::ports::view::PortPlatform,
+    fallback: Option<&PortRelease>,
 ) -> (PortDetailView, EntryFacts) {
     let merged = detail.unwrap_or(entry);
     let mut releases = releases.to_vec();
@@ -696,10 +708,17 @@ pub fn build_detail(
             .map(|withdrawn| withdrawn.reason.clone())
             .filter(|reason| !reason.trim().is_empty())
     });
-    let update_available = update_available(merged, &releases, installed_version, platform);
+    let fallback_view = fallback
+        .filter(|release| select_asset_for(platform, merged, release).is_ok())
+        .map(|release| release_view(merged, release, platform));
+    let update_available =
+        update_available(merged, &releases, fallback, installed_version, platform);
     let facts = EntryFacts {
         no_asset_reason,
         withdrawn: selected_withdrawn,
+        fallback_release: fallback_view
+            .as_ref()
+            .map(|release| release.version.clone()),
     };
     let view = PortDetailView {
         catalog_id: merged.catalog_id.clone(),
@@ -713,6 +732,7 @@ pub fn build_detail(
         project: project_link(merged),
         source: None,
         art: art_view(merged),
+        edition: text(merged.edition.as_deref().unwrap_or_default()),
         requirements: setup_slots(merged),
         releases: releases
             .iter()
@@ -722,6 +742,7 @@ pub fn build_detail(
         withdrawal_reason,
         update_available,
         no_asset_reason,
+        fallback_release: fallback_view,
     };
     (view, facts)
 }
@@ -811,28 +832,38 @@ fn normalized_format(asset: &PortAsset) -> Option<String> {
 fn update_available(
     entry: &CatalogEntry,
     releases: &[PortRelease],
+    fallback: Option<&PortRelease>,
     installed_version: Option<&str>,
     platform: gamenode_core::ports::view::PortPlatform,
 ) -> Option<PortReleaseView> {
     let installed_version = installed_version?.trim();
-    let verified = entry.verified.as_ref()?;
-    if verified.version == installed_version {
+    entry.verified.as_ref()?;
+    let mut candidates = releases.to_vec();
+    if let Some(fallback) = fallback
+        && !candidates
+            .iter()
+            .any(|release| release.version == fallback.version)
+    {
+        candidates.push(fallback.clone());
+    }
+    let selected = gamenode_core::ports::plan::select_release_for(
+        platform,
+        entry,
+        &candidates,
+        &entry.withdrawn,
+    )
+    .ok()?;
+    if selected.version == installed_version {
         return None;
     }
-    let verified_release = releases
+    if let Some(installed) = candidates
         .iter()
-        .find(|release| release.version == verified.version)?;
-    let installed_index = releases
-        .iter()
-        .position(|release| release.version == installed_version);
-    let verified_index = releases
-        .iter()
-        .position(|release| release.version == verified.version)?;
-    // The list is newest first. A verified release that precedes the installed one is newer.
-    if installed_index.is_some_and(|index| verified_index > index) {
+        .find(|release| release.version == installed_version)
+        && selected.released_at <= installed.released_at
+    {
         return None;
     }
-    Some(release_view(entry, verified_release, platform))
+    Some(release_view(entry, &selected, platform))
 }
 
 fn text(value: &str) -> Option<String> {
@@ -1110,6 +1141,7 @@ mod tests {
         let facts = EntryFacts {
             no_asset_reason: Some(PortNoAssetReason::InstallerOnly),
             withdrawn: false,
+            fallback_release: None,
         };
         let view = entry_view(
             &withdrawn,
@@ -1233,7 +1265,8 @@ mod tests {
             }],
             ..Default::default()
         };
-        let (detail, facts) = build_detail(&entry, None, &[release], None, PortPlatform::Windows);
+        let (detail, facts) =
+            build_detail(&entry, None, &[release], None, PortPlatform::Windows, None);
         assert_eq!(facts, EntryFacts::default());
         let selected = detail.selected_release.expect("selected");
         assert_eq!(selected.version, "v0.9.38");
@@ -1248,6 +1281,22 @@ mod tests {
             detail.releases[0].released_at.as_deref(),
             Some("2026-10-28")
         );
+    }
+
+    #[test]
+    fn the_detail_shows_the_overlay_edition_note() {
+        let mut entry = entry();
+        entry.edition = Some("Needs your own God of War (USA) ISO.".into());
+        let (detail, _) = build_detail(&entry, None, &[], None, PortPlatform::Windows, None);
+        assert_eq!(
+            detail.edition.as_deref(),
+            Some("Needs your own God of War (USA) ISO.")
+        );
+
+        // A blank note is not shown, so the pane does not render an empty paragraph.
+        entry.edition = Some("   ".into());
+        let (detail, _) = build_detail(&entry, None, &[], None, PortPlatform::Windows, None);
+        assert_eq!(detail.edition, None);
     }
 
     #[test]
@@ -1269,7 +1318,8 @@ mod tests {
             }],
             ..Default::default()
         };
-        let (detail, facts) = build_detail(&entry, None, &[release], None, PortPlatform::Windows);
+        let (detail, facts) =
+            build_detail(&entry, None, &[release], None, PortPlatform::Windows, None);
         assert_eq!(
             facts.no_asset_reason,
             Some(PortNoAssetReason::InstallerOnly)
@@ -1323,6 +1373,7 @@ mod tests {
             &[release(vec![windows.clone(), linux.clone()])],
             None,
             PortPlatform::Linux,
+            None,
         );
         let selected = detail.selected_release.expect("selected");
         assert_eq!(selected.asset_name.as_deref(), Some("port-linux.appimage"));
@@ -1333,6 +1384,7 @@ mod tests {
             &[release(vec![windows.clone(), linux.clone()])],
             None,
             PortPlatform::Windows,
+            None,
         );
         let selected = detail.selected_release.expect("selected");
         assert_eq!(selected.asset_name.as_deref(), Some("port-windows.zip"));
@@ -1357,6 +1409,7 @@ mod tests {
             &[release(assets.clone())],
             None,
             PortPlatform::Windows,
+            None,
         );
         assert_eq!(
             detail
@@ -1366,7 +1419,14 @@ mod tests {
                 .as_deref(),
             None
         );
-        let (detail, _) = build_detail(&entry, None, &[release(assets)], None, PortPlatform::Linux);
+        let (detail, _) = build_detail(
+            &entry,
+            None,
+            &[release(assets)],
+            None,
+            PortPlatform::Linux,
+            None,
+        );
         assert_eq!(
             detail
                 .selected_release
@@ -1375,6 +1435,144 @@ mod tests {
                 .as_deref(),
             Some("a malware scan flagged this file")
         );
+    }
+
+    #[test]
+    fn the_detail_offers_a_bundled_fallback_when_the_verified_release_has_no_linux_asset() {
+        let entry = CatalogEntry {
+            catalog_id: "qcat_astro".into(),
+            slug: "astro".into(),
+            name: "Astro Bot".into(),
+            supported_os: vec!["windows".into(), "linux".into()],
+            verified: Some(VerifiedRelease {
+                version: "v1.2.30".into(),
+                released_at: 1,
+                ..VerifiedRelease::default()
+            }),
+            launcher: LauncherRecipe {
+                folder_name: Some("Astro".into()),
+                ..LauncherRecipe::default()
+            },
+            ..CatalogEntry::default()
+        };
+        let primary = PortRelease {
+            release_id: "rel".into(),
+            version: "v1.2.30".into(),
+            released_at: 1,
+            assets: vec![PortAsset {
+                id: "win".into(),
+                url: "https://example.com/astro-windows.zip".into(),
+                filename: "Astro-windows.zip".into(),
+                os: Some("windows".into()),
+                format: Some("zip".into()),
+                size: 10,
+                checksum: Some(format!("sha256:{}", "b".repeat(64))),
+                ..PortAsset::default()
+            }],
+            ..PortRelease::default()
+        };
+        let fallback = PortRelease {
+            release_id: "fallback".into(),
+            version: "v1.2.33".into(),
+            released_at: 3,
+            assets: vec![PortAsset {
+                id: "linux".into(),
+                url: "https://example.com/astro-linux.tar.gz".into(),
+                filename: "Astro-Linux-x64.tar.gz".into(),
+                os: Some("linux".into()),
+                architecture: Some("x86_64".into()),
+                format: Some("tar.gz".into()),
+                size: 20,
+                checksum: Some(format!("sha256:{}", "c".repeat(64))),
+                ..PortAsset::default()
+            }],
+            ..PortRelease::default()
+        };
+
+        let (detail, facts) = build_detail(
+            &entry,
+            None,
+            &[primary],
+            None,
+            PortPlatform::Linux,
+            Some(&fallback),
+        );
+        assert_eq!(facts.no_asset_reason, Some(PortNoAssetReason::NoLinuxAsset));
+        assert_eq!(facts.fallback_release.as_deref(), Some("v1.2.33"));
+        assert_eq!(
+            detail
+                .fallback_release
+                .as_ref()
+                .map(|release| release.version.as_str()),
+            Some("v1.2.33")
+        );
+        assert_eq!(
+            detail.no_asset_reason,
+            Some(PortNoAssetReason::NoLinuxAsset)
+        );
+    }
+
+    #[test]
+    fn the_bundled_astro_fallback_unblocks_the_entry() {
+        let fallbacks = gamenode_core::ports::fallback::FallbackReleases::parse(
+            gamenode_core::ports::fallback::BUNDLED,
+        )
+        .expect("the bundled fallbacks parse");
+        let fallback = fallbacks
+            .release("qcat_fee39b0e-f110-472d-a917-719a4bc21f2d")
+            .expect("the Astro Bot fallback is bundled");
+        let entry = CatalogEntry {
+            catalog_id: "qcat_fee39b0e-f110-472d-a917-719a4bc21f2d".into(),
+            slug: "astro-bot-astro-bot-pc-port-astrohybrid".into(),
+            name: "Astro Bot".into(),
+            supported_os: vec!["windows".into(), "linux".into()],
+            verified: Some(VerifiedRelease {
+                version: "v1.2.30".into(),
+                released_at: 1,
+                ..VerifiedRelease::default()
+            }),
+            launcher: LauncherRecipe {
+                folder_name: Some("Astro".into()),
+                ..LauncherRecipe::default()
+            },
+            ..CatalogEntry::default()
+        };
+        let primary = PortRelease {
+            release_id: "rel".into(),
+            version: "v1.2.30".into(),
+            released_at: 1,
+            assets: vec![PortAsset {
+                id: "win".into(),
+                url: "https://example.com/astro-windows.zip".into(),
+                filename: "Astro-windows.zip".into(),
+                os: Some("windows".into()),
+                format: Some("zip".into()),
+                size: 10,
+                checksum: Some(format!("sha256:{}", "b".repeat(64))),
+                ..PortAsset::default()
+            }],
+            ..PortRelease::default()
+        };
+
+        let (detail, facts) = build_detail(
+            &entry,
+            None,
+            &[primary],
+            None,
+            PortPlatform::Linux,
+            Some(&fallback),
+        );
+        assert_eq!(facts.fallback_release.as_deref(), Some("v1.2.33"));
+        assert_eq!(
+            detail
+                .fallback_release
+                .as_ref()
+                .map(|release| release.version.as_str()),
+            Some("v1.2.33")
+        );
+        let view = entry_view(&entry, None, Some(&facts), PortPlatform::Linux);
+        assert!(view.installable);
+        assert_eq!(view.unverified_release_version.as_deref(), Some("v1.2.33"));
     }
 
     #[test]
@@ -1403,6 +1601,7 @@ mod tests {
             &[newer, older],
             Some("v0.9.38"),
             PortPlatform::Windows,
+            None,
         );
         assert_eq!(
             detail.update_available.map(|release| release.version),
@@ -1434,7 +1633,8 @@ mod tests {
             }],
             ..Default::default()
         };
-        let (detail, facts) = build_detail(&entry, None, &[release], None, PortPlatform::Windows);
+        let (detail, facts) =
+            build_detail(&entry, None, &[release], None, PortPlatform::Windows, None);
         assert!(facts.withdrawn);
         assert_eq!(
             detail.withdrawal_reason.as_deref(),
@@ -1529,6 +1729,7 @@ mod tests {
         let facts = EntryFacts {
             no_asset_reason: Some(PortNoAssetReason::NoLinuxAsset),
             withdrawn: false,
+            fallback_release: None,
         };
 
         let view = entry_view(&native, None, Some(&facts), PortPlatform::Linux);
@@ -1541,6 +1742,21 @@ mod tests {
     }
 
     #[test]
+    fn a_bundled_fallback_unblocks_a_linux_entry() {
+        let mut native = entry();
+        native.supported_os = vec!["linux".into()];
+        let facts = EntryFacts {
+            no_asset_reason: Some(PortNoAssetReason::NoLinuxAsset),
+            withdrawn: false,
+            fallback_release: Some("v1.2.33".into()),
+        };
+        let view = entry_view(&native, None, Some(&facts), PortPlatform::Linux);
+        assert!(view.installable);
+        assert_eq!(view.unverified_release_version.as_deref(), Some("v1.2.33"));
+        assert_eq!(view.install_block_reason, None);
+    }
+
+    #[test]
     fn windows_stays_optimistic_before_the_details_load() {
         let view = entry_view(&entry(), None, None, PortPlatform::Windows);
         assert!(view.installable);
@@ -1549,7 +1765,7 @@ mod tests {
     }
 
     #[test]
-    fn a_guided_linux_recipe_needs_a_review_and_a_package_only_slot_is_blocked() {
+    fn a_guided_linux_recipe_needs_no_review_and_a_package_only_slot_is_blocked() {
         let mut guided = entry();
         guided.supported_os = vec!["linux".into()];
         guided.linux_reviewed = false;
@@ -1560,22 +1776,9 @@ mod tests {
             Some(&EntryFacts::default()),
             PortPlatform::Linux,
         );
-        assert_eq!(view.availability, PortAvailability::Blocked);
-        assert_eq!(
-            view.install_block_reason,
-            Some(PortInstallBlockReason::NotReviewed)
-        );
-
-        guided.linux_reviewed = true;
-        let view = entry_view(
-            &guided,
-            None,
-            Some(&EntryFacts::default()),
-            PortPlatform::Linux,
-        );
         assert!(
             view.installable,
-            "a reviewed recipe with a direct folder choice can install"
+            "a direct-folder recipe installs without a per-recipe review"
         );
         assert_eq!(view.install_block_reason, None);
 

@@ -3,6 +3,7 @@ import {
   IconLayoutGrid,
   IconLayoutList,
   IconRefresh,
+  IconStack2,
   IconX,
 } from '@tabler/icons-react';
 import type { PortFilters, PortViewMode } from '../../../api/ports';
@@ -26,6 +27,10 @@ export interface PortsToolbarProps {
   /** The platform control exists only where the catalog is read-only (Linux phase 1). */
   showPlatformFilter?: boolean;
   visibleCount: number;
+  /** Games on screen when grouping is active; `null` when each card is one port. */
+  visibleGroups?: number | null;
+  grouped: boolean;
+  onGroupedChange: (value: boolean) => void;
   totalCount: number;
   refreshing: boolean;
   onRefresh: () => void;
@@ -52,6 +57,9 @@ export const PortsToolbar: React.FC<PortsToolbarProps> = ({
   consoles,
   showPlatformFilter = false,
   visibleCount,
+  visibleGroups = null,
+  grouped,
+  onGroupedChange,
   totalCount,
   refreshing,
   onRefresh,
@@ -209,6 +217,18 @@ export const PortsToolbar: React.FC<PortsToolbarProps> = ({
           onFiltersChange({ ...filters, installed: value }),
         )}
 
+        <button
+          type="button"
+          data-testid="ports-group-toggle"
+          aria-pressed={grouped}
+          title={t('Ports::Group ports by game')}
+          onClick={() => onGroupedChange(!grouped)}
+          className={`${toggleBase} shrink-0 ${toggleClass(grouped)}`}
+        >
+          <IconStack2 size={14} stroke={1.75} aria-hidden />
+          {t('Ports::Group by game')}
+        </button>
+
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -251,11 +271,18 @@ export const PortsToolbar: React.FC<PortsToolbarProps> = ({
           className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle bg-chrome px-md py-xs"
         >
           <span data-testid="ports-filtered-count" className="text-xs text-text-dimmed">
-            {formatI18n(
-              t('Ports::Showing {} of {} ports'),
-              visibleCount,
-              totalCount,
-            )}
+            {visibleGroups != null
+              ? formatI18n(
+                  t('Ports::Showing {} games ({} ports) of {} ports'),
+                  visibleGroups,
+                  visibleCount,
+                  totalCount,
+                )
+              : formatI18n(
+                  t('Ports::Showing {} of {} ports'),
+                  visibleCount,
+                  totalCount,
+                )}
           </span>
           {search.length > 0 && (
             <span

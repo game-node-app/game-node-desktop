@@ -46,7 +46,7 @@ function makeEntry(overrides: Partial<PortEntryView> & { catalogId: string }): P
   return {
     slug: overrides.catalogId,
     name: overrides.catalogId,
-    games: ['A game'],
+    games: [overrides.catalogId],
     consoles: ['PlayStation 4'],
     supportedOS: ['windows'],
     verified: true,
@@ -65,6 +65,7 @@ function makeEntry(overrides: Partial<PortEntryView> & { catalogId: string }): P
     license: null,
     requirements: [],
     installedRegistrationKey: null,
+    unverifiedReleaseVersion: null,
     ...overrides,
   };
 }
@@ -122,6 +123,7 @@ function makeEntries(): PortEntryView[] {
       games: ['Emberfall'],
       version: '1.0.5',
       installedRegistrationKey: 'drmfree:emberfall',
+      unverifiedReleaseVersion: null,
     }),
   ];
 }
@@ -184,12 +186,14 @@ function detailForEntry(catalogId: string): PortDetailView {
     project: entry.project,
     source: entry.source,
     art: entry.art,
+    edition: null,
     requirements: entry.requirements,
     releases: release ? [release] : [],
     selectedRelease: entry.installable ? release : null,
     withdrawalReason: null,
     updateAvailable: null,
     noAssetReason: entry.noAssetReason,
+    fallbackRelease: null,
   };
 }
 
@@ -352,7 +356,7 @@ describe('PC ports in Brazilian Portuguese', () => {
     fireEvent.click(screen.getByTestId('port-tile-qcat_beyond'));
     await waitFor(() =>
       expect(screen.getByTestId('port-requirements')).toHaveTextContent(
-        'Este port não precisa de nenhum arquivo seu.',
+        'A receita deste port não pede arquivos. Se ele recompila o jogo a partir do seu próprio disco, pede esse disco na primeira execução.',
       ),
     );
 
@@ -361,7 +365,7 @@ describe('PC ports in Brazilian Portuguese', () => {
       'Port details',
       'Original game',
       'Requirements',
-      'This port does not need any files from you.',
+      "This port's recipe asks for no files. If it rebuilds the game from your own disc, it asks for it when it first runs.",
       'Guided setup',
       'Install',
     ]);

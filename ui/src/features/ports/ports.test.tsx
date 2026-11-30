@@ -53,7 +53,7 @@ function entry(overrides: Partial<PortEntryView> & { catalogId: string }): PortE
   return {
     slug: overrides.catalogId,
     name: overrides.catalogId,
-    games: ['A game'],
+    games: [overrides.catalogId],
     consoles: ['PlayStation 4'],
     supportedOS: ['windows'],
     verified: true,
@@ -72,6 +72,7 @@ function entry(overrides: Partial<PortEntryView> & { catalogId: string }): PortE
     license: null,
     requirements: [],
     installedRegistrationKey: null,
+    unverifiedReleaseVersion: null,
     ...overrides,
   };
 }
@@ -152,6 +153,7 @@ function makeEntries(): PortEntryView[] {
       games: ['Emberfall'],
       version: '1.0.5',
       installedRegistrationKey: 'drmfree:emberfall',
+      unverifiedReleaseVersion: null,
     }),
     entry({
       catalogId: 'qcat_glass',
@@ -228,6 +230,10 @@ function detailForEntry(catalogId: string): PortDetailView {
     project: entry.project,
     source: entry.source,
     art: entry.art,
+    edition:
+      catalogId === 'qcat_clockwork' || catalogId === 'qcat_mock_clockwork'
+        ? 'Needs your own Clockwork Harbor (USA) disc image: the launcher asks for it on first run.'
+        : null,
     requirements: entry.requirements,
     releases: release ? [release] : [],
     selectedRelease: entry.installable ? release : null,
@@ -236,6 +242,7 @@ function detailForEntry(catalogId: string): PortDetailView {
       : null,
     updateAvailable: catalogId === 'qcat_emberfall' ? releaseFor(entry, '1.0.5') : null,
     noAssetReason: entry.noAssetReason,
+    fallbackRelease: null,
   };
 }
 
@@ -325,6 +332,100 @@ describe('Ports catalog', () => {
     expect(screen.getByTestId('port-tile-qcat_noasset')).toBeInTheDocument();
     expect(screen.queryByTestId('port-tile-qcat_linux')).not.toBeInTheDocument();
     expect(screen.queryByTestId('port-tile-qcat_native')).not.toBeInTheDocument();
+  });
+
+  it('shows the overlay note about the files the port asks for itself', async () => {
+    renderPorts(makePorts());
+
+    fireEvent.click(screen.getByTestId('port-tile-qcat_clockwork'));
+
+    expect(await screen.findByTestId('port-detail-edition')).toHaveTextContent(
+      'Needs your own Clockwork Harbor (USA) disc image',
+    );
+  });
+
+  it('keeps the detail pane open when the entry\'s own detail reveals no Linux asset', async () => {
+    const ports = makePorts();
+    ports.preferences.filters.platform = 'nativeLinux';
+    ports.entries = ports.entries.map((item) =>
+      item.catalogId === 'qcat_beyond'
+        ? { ...item, supportedOS: ['windows', 'linux'] }
+        : item,
+    );
+    const { queryClient } = renderPorts(ports);
+
+    fireEvent.click(screen.getByTestId('port-tile-qcat_beyond'));
+    expect(screen.getByTestId('port-detail-close-btn')).toBeInTheDocument();
+
+    // The lazy detail sets the facts; under the native Linux filter that hides the entry. The
+    // pane stays so it can explain the block instead of vanishing under the cursor.
+    const snapshot = queryClient.getQueryData<Snapshot>(SNAPSHOT_QUERY_KEY);
+    expect(snapshot).toBeTruthy();
+    queryClient.setQueryData<Snapshot>(SNAPSHOT_QUERY_KEY, {
+      ...snapshot!,
+      ports: {
+        ...snapshot!.ports,
+        entries: snapshot!.ports.entries.map((item) =>
+          item.catalogId === 'qcat_beyond'
+            ? {
+                ...item,
+                installable: false,
+                installBlockReason: 'noLinuxAsset' as const,
+                availability: 'blocked' as const,
+              }
+            : item,
+        ),
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('port-tile-qcat_beyond')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId('port-detail-close-btn')).toBeInTheDocument();
+  });
+
+  it('groups different ports of one game and keeps every variant reachable', async () => {
+    const first = entry({
+      catalogId: 'qcat_tyrian_a',
+      name: 'Tyrion 2000',
+      games: ['Tyrion 2000'],
+      supportedOS: ['linux'],
+      version: '3.0.0',
+      project: { label: 'OpenTyrian2000', url: 'https://example.invalid/a' },
+    });
+    const second = entry({
+      catalogId: 'qcat_tyrian_b',
+      name: 'Tyrion 2000',
+      games: ['Tyrion 2000'],
+      supportedOS: ['linux'],
+      version: '1.5.3',
+      project: { label: 'OpenTyrian2000 Engaged', url: 'https://example.invalid/b' },
+    });
+    const ports = makePorts({ entries: [...makeEntries(), first, second] });
+    vi.mocked(commands.portsDetail).mockImplementation(async (catalogId) => ({
+      ...detailForEntry('qcat_aster'),
+      catalogId,
+    }));
+
+    renderPorts(ports);
+
+    expect(screen.getByTestId('port-tile-qcat_tyrian_a')).toBeInTheDocument();
+    expect(screen.queryByTestId('port-tile-qcat_tyrian_b')).not.toBeInTheDocument();
+    expect(screen.getByTestId('port-variants-badge-qcat_tyrian_a')).toHaveTextContent('×2');
+
+    fireEvent.click(screen.getByTestId('port-tile-qcat_tyrian_a'));
+    expect(screen.getByTestId('port-detail-variants')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('port-detail-variant-qcat_tyrian_b'));
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('port-detail-variant-qcat_tyrian_b'),
+      ).toHaveAttribute('aria-pressed', 'true'),
+    );
+
+    // Turning grouping off shows each port as its own card again.
+    fireEvent.click(screen.getByTestId('ports-group-toggle'));
+    expect(screen.getByTestId('port-tile-qcat_tyrian_b')).toBeInTheDocument();
   });
 
   it('marks an entry as declared until its release details load', () => {

@@ -20,9 +20,8 @@ pub enum LinuxAssetKind {
 pub fn kind(format: &str) -> Option<LinuxAssetKind> {
     match format.trim().to_ascii_lowercase().as_str() {
         "appimage" | "bin" => Some(LinuxAssetKind::Executable),
-        // Tar is classified here for the platform helper, but selection refuses it until the
-        // in-process tar extractor lands.
-        "tar" | "tar.gz" | "tgz" | "zip" | "7z" => Some(LinuxAssetKind::Archive),
+        "tar" | "tar.gz" | "tgz" | "tar.xz" | "xz" | "tar.zst" | "zst" | "tar.bz2" | "bz2"
+        | "zip" | "7z" | "deb" => Some(LinuxAssetKind::Archive),
         other if gamenode_core::ports::plan::BARE_EXECUTABLE_SUFFIXES.contains(&other) => {
             Some(LinuxAssetKind::Executable)
         }
@@ -58,8 +57,12 @@ mod tests {
         assert_eq!(kind("x86_64"), Some(LinuxAssetKind::Executable));
         assert_eq!(kind("tar.gz"), Some(LinuxAssetKind::Archive));
         assert_eq!(kind("7z"), Some(LinuxAssetKind::Archive));
+        assert_eq!(kind("tar.xz"), Some(LinuxAssetKind::Archive));
+        assert_eq!(kind("tar.zst"), Some(LinuxAssetKind::Archive));
+        assert_eq!(kind("tar.bz2"), Some(LinuxAssetKind::Archive));
+        assert_eq!(kind("deb"), Some(LinuxAssetKind::Archive));
         assert_eq!(kind("run"), None);
-        assert_eq!(kind("deb"), None);
+        assert_eq!(kind("rpm"), None);
         assert_eq!(kind(""), None);
     }
 

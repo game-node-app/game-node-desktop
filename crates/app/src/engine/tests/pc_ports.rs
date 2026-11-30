@@ -384,6 +384,7 @@ fn service_config(
         store,
         local_games,
         catalog,
+        fallbacks: Arc::new(gamenode_core::ports::fallback::FallbackReleases::default()),
         overlay_fetcher: Arc::new(FakeOverlay),
         clock: Arc::new(FakeClock(AtomicI64::new(1_793_220_348_000))),
         data_dir: std::env::temp_dir(),
@@ -704,6 +705,7 @@ async fn linux_serves_the_catalog_and_needs_install_dependencies_for_a_job() {
             supplied: Vec::new(),
             accept_unverified_checksum: false,
             accept_malware_flag: false,
+            accept_unverified_release: false,
             retry_job_id: None,
         })
         .expect_err("no runner in this config");
@@ -962,6 +964,7 @@ async fn an_unverified_checksum_needs_the_request_flag() {
         supplied: Vec::new(),
         accept_unverified_checksum: false,
         accept_malware_flag: false,
+        accept_unverified_release: false,
         retry_job_id: None,
     };
     assert!(service.prepare_install(&request).is_err());
@@ -969,6 +972,82 @@ async fn an_unverified_checksum_needs_the_request_flag() {
     let prepared = service.prepare_install(&request).expect("confirmed plan");
     assert!(prepared.plan.asset.unverified);
     assert_eq!(prepared.plan.asset.sha256, "b".repeat(64));
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn a_bundled_fallback_needs_the_unverified_release_flag() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let verified = PortRelease {
+        release_id: "rel-v1".into(),
+        version: "v1.0.0".into(),
+        released_at: 1,
+        assets: vec![PortAsset {
+            id: "win".into(),
+            url: "https://example.com/native-windows.zip".into(),
+            filename: "Native-windows.zip".into(),
+            os: Some("windows".into()),
+            architecture: Some("x86_64".into()),
+            format: Some("zip".into()),
+            size: 10,
+            checksum: Some(format!("sha256:{}", "d".repeat(64))),
+            ..PortAsset::default()
+        }],
+        ..PortRelease::default()
+    };
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![native_entry()],
+        Some(native_entry()),
+        vec![verified],
+    ));
+    let mut config = service_config(store, local, catalog);
+    config.platform = gamenode_core::ports::PortPlatform::Linux;
+    config.fallbacks = Arc::new(
+        gamenode_core::ports::fallback::FallbackReleases::parse(
+            r#"
+[entry."qcat_native"]
+version = "v1.0.1"
+releasedAt = 2
+repository = "owner/native"
+assets = [
+  { filename = "Native.AppImage", url = "https://github.com/owner/native/releases/download/v1.0.1/Native.AppImage", size = 10, sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", format = "appimage", architecture = "x86_64" },
+]
+"#,
+        )
+        .expect("valid fallbacks"),
+    );
+    let (service, rx) = start(config);
+    service.open();
+    wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+
+    let parent = tempfile::tempdir().unwrap();
+    let mut request = PortInstallRequest {
+        plugin_request_id: None,
+        catalog_id: "qcat_native".into(),
+        parent_folder: parent.path().to_string_lossy().into_owned(),
+        supplied: Vec::new(),
+        accept_unverified_checksum: false,
+        accept_malware_flag: false,
+        accept_unverified_release: false,
+        retry_job_id: None,
+    };
+    assert!(service.prepare_install(&request).is_err());
+
+    request.accept_unverified_release = true;
+    let prepared = service
+        .prepare_install(&request)
+        .expect("confirmed fallback plan");
+    assert_eq!(prepared.plan.release.version, "v1.0.1");
+    assert_eq!(prepared.plan.asset.filename, "Native.AppImage");
+    assert_eq!(
+        prepared.plan.risks,
+        vec![gamenode_core::ports::plan::InstallRisk::UnverifiedRelease {
+            version: "v1.0.1".into()
+        }]
+    );
     service.shutdown();
 }
 
@@ -1030,6 +1109,7 @@ async fn a_package_install_without_its_required_update_is_blocked() {
             }],
             accept_unverified_checksum: false,
             accept_malware_flag: false,
+            accept_unverified_release: false,
             retry_job_id: None,
         })
         .unwrap_err();
@@ -1068,6 +1148,7 @@ async fn retry_reuses_the_stored_plan_and_its_supplied_sources() {
             supplied: Vec::new(),
             accept_unverified_checksum: false,
             accept_malware_flag: false,
+            accept_unverified_release: false,
             retry_job_id: None,
         })
         .expect("plan");
@@ -1100,6 +1181,7 @@ async fn retry_reuses_the_stored_plan_and_its_supplied_sources() {
             supplied: Vec::new(),
             accept_unverified_checksum: false,
             accept_malware_flag: false,
+            accept_unverified_release: false,
             retry_job_id: Some(row.id.clone()),
         })
         .expect("retry plan");
@@ -1716,6 +1798,7 @@ async fn plugin_guided_setup_keeps_the_host_plan_and_waits_for_native_completion
         supplied: vec![],
         accept_unverified_checksum: false,
         accept_malware_flag: false,
+        accept_unverified_release: false,
         retry_job_id: None,
     };
     assert!(h.engine.ports_install(request.clone()).await.is_err());

@@ -5,6 +5,10 @@ which are not yet marked `linux_reviewed`, so the D14 gate keeps Install disable
 reflects the live catalog of 2026-11-29; regenerate it after catalog changes. The upstream README check
 is in [`linux-port-recipe-upstream-check.md`](linux-port-recipe-upstream-check.md).
 
+> **2026-11-29 policy change.** The per-recipe review gate was removed (task 2.14): this
+> document is the record of the catalog review, not a gate. Every guided recipe with direct
+> slots is installable; the marks below remain as history.
+
 **Applied 2026-11-29.** The 76 ready entries were marked `linux_reviewed` in
 `ports/overlay.toml` (the four with a known Linux launcher also name it). Gothic 3 and FINAL FANTASY
 XIII, Sonic Adventure 2 and Gunman's Proof were resolved separately below — 80 in total.

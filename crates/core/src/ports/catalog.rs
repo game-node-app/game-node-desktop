@@ -757,6 +757,14 @@ pub struct PortRelease {
     pub assets: Vec<PortAsset>,
 }
 
+impl PortRelease {
+    /// True when the release came from the bundled one-time Linux fallback table. Its
+    /// `release_id` is `fallback:<version>`; the catalog never uses that prefix.
+    pub fn is_fallback(&self) -> bool {
+        self.release_id.starts_with("fallback:")
+    }
+}
+
 /// One downloadable file of a release.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

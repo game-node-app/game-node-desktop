@@ -22,7 +22,7 @@ import {
 import { useAppInfo } from '../../../api/useSnapshot';
 import { useI18n } from '../../../i18n';
 import { formatI18n } from '../../library/formatters';
-import { formatBytes, formatPortDate } from '../catalog/format';
+import { formatBytes, formatPortDate, versionLabel } from '../catalog/format';
 import { closePortSetup, createSetupId, usePortSetupStore } from './setupStore';
 
 interface SlotSelection {
@@ -515,7 +515,6 @@ export const PortSetupModal: React.FC = () => {
   const pluginReview = ports.pluginRequest?.id === pluginRequestId ? ports.pluginRequest : null;
   const detail = detailQuery.data ?? null;
   const requirements = detail?.requirements ?? entry?.requirements ?? [];
-  const release = detail?.selectedRelease ?? releaseFromEntry(entry);
 
   const [parentFolder, setParentFolder] = useState<string | null>(
     () => ports.preferences.lastParentFolder,
@@ -528,6 +527,7 @@ export const PortSetupModal: React.FC = () => {
   const [pickErrors, setPickErrors] = useState<Record<string, SlotPickError | undefined>>({});
   const [busySlot, setBusySlot] = useState<string | null>(null);
   const [acceptUnverified, setAcceptUnverified] = useState(false);
+  const [acceptUnverifiedRelease, setAcceptUnverifiedRelease] = useState(false);
   const [acceptMalware, setAcceptMalware] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -536,6 +536,18 @@ export const PortSetupModal: React.FC = () => {
   // A fresh id per setup session so hashing progress never leaks between sessions.
   const setupId = useMemo(createSetupId, [session]);
   const progress = usePortProgress(open ? setupId : null);
+
+  // The verified release can be a Windows-only build. The host then offers the project's newest
+  // Linux build, and the user has to opt in before it replaces the verified release.
+  const fallback = detail?.fallbackRelease ?? null;
+  const fallbackSelected = fallback != null && acceptUnverifiedRelease;
+  const fallbackSameVersion =
+    fallback != null &&
+    detail?.selectedRelease != null &&
+    fallback.version === detail.selectedRelease.version;
+  const release = fallbackSelected
+    ? fallback
+    : (detail?.selectedRelease ?? releaseFromEntry(entry));
 
   // The snapshot may arrive after the modal opened; offer the remembered folder then.
   useEffect(() => {
@@ -555,6 +567,7 @@ export const PortSetupModal: React.FC = () => {
     setPickErrors({});
     setBusySlot(null);
     setAcceptUnverified(false);
+    setAcceptUnverifiedRelease(false);
     setAcceptMalware(false);
     setStartError(null);
     setStarting(false);
@@ -573,7 +586,8 @@ export const PortSetupModal: React.FC = () => {
         ? null
         : (entry.installBlockReason ?? 'noVerifiedRelease');
   const prerelease =
-    entry?.prerelease === true || (release != null && !release.verified);
+    entry?.prerelease === true ||
+    (release != null && !release.verified && !fallbackSelected);
   const releaseDate = formatPortDate(release?.releasedAt, locale);
   const missingRequired = retryJobId
     ? []
@@ -583,11 +597,18 @@ export const PortSetupModal: React.FC = () => {
   const needsChecksumGate =
     release?.requiresChecksumConfirmation === true && !acceptUnverified;
   const needsMalwareGate = Boolean(release?.malwareFlag) && !acceptMalware;
+  const needsUnverifiedReleaseGate = fallback != null && !acceptUnverifiedRelease;
+  // The list learned that this entry has a fallback, but the detail (with the release card) is
+  // still loading. Do not let Start skip the consent the card would ask for.
+  const fallbackPending =
+    entry?.unverifiedReleaseVersion != null && fallback == null && detailQuery.isLoading;
   const canStart =
     Boolean(entry) &&
     blockReason == null &&
     Boolean(parentFolder) &&
     missingRequired.length === 0 &&
+    !needsUnverifiedReleaseGate &&
+    !fallbackPending &&
     !needsChecksumGate &&
     !needsMalwareGate &&
     !starting &&
@@ -740,6 +761,7 @@ export const PortSetupModal: React.FC = () => {
         parentFolder,
         supplied: buildSupplied(requirements, selections),
         ...(acceptUnverified ? { acceptUnverifiedChecksum: true } : {}),
+        ...(fallbackSelected ? { acceptUnverifiedRelease: true } : {}),
         ...(acceptMalware ? { acceptMalwareFlag: true } : {}),
         ...(retryJobId ? { retryJobId } : {}),
       });
@@ -820,6 +842,11 @@ export const PortSetupModal: React.FC = () => {
                 {release?.verified && (
                   <span data-testid="port-setup-verified" className={chipStrongClass}>
                     {t('Ports::Verified release')}
+                  </span>
+                )}
+                {fallbackSelected && (
+                  <span data-testid="port-setup-unverified-release" className={chipClass}>
+                    {t('Ports::Not verified')}
                   </span>
                 )}
                 {prerelease && (
@@ -944,6 +971,53 @@ export const PortSetupModal: React.FC = () => {
                   onClear={handleClear}
                 />
               ))}
+            </section>
+          )}
+
+          {fallback && (
+            <section
+              data-testid="port-setup-fallback-gate"
+              className="flex flex-col gap-sm rounded-sm border border-warning bg-warning-subtle p-md"
+            >
+              <h3 className={sectionTitleClass}>
+                {fallbackSameVersion
+                  ? formatI18n(
+                      t("Ports::The catalog's release {} has no Linux asset."),
+                      versionLabel(detail?.selectedRelease?.version ?? entry?.version),
+                    )
+                  : formatI18n(
+                      t('Ports::The verified release {} has no Linux build.'),
+                      versionLabel(detail?.selectedRelease?.version ?? entry?.version),
+                    )}
+              </h3>
+              <p className="text-sm text-text-default">
+                {fallbackSameVersion
+                  ? t(
+                      'Ports::A Linux build of the same version is available from the project. It is not verified by the catalog.',
+                    )
+                  : formatI18n(
+                      t(
+                        'Ports::The newest Linux build is {}. It is not verified by the catalog.',
+                      ),
+                      versionLabel(fallback.version),
+                    )}
+              </p>
+              <label className="flex cursor-pointer items-start gap-2.5 text-sm text-text-default">
+                <input
+                  type="checkbox"
+                  data-testid="port-setup-accept-unverified-release"
+                  checked={acceptUnverifiedRelease}
+                  onChange={(event) =>
+                    setAcceptUnverifiedRelease(event.currentTarget.checked)
+                  }
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-brand"
+                />
+                <span className="break-words">
+                  {t(
+                    'Ports::Use this build even though the catalog has not verified it.',
+                  )}
+                </span>
+              </label>
             </section>
           )}
 

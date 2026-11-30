@@ -73,6 +73,7 @@ function makeEntry(overrides: Partial<PortEntryView> = {}): PortEntryView {
     license: null,
     requirements: [],
     installedRegistrationKey: null,
+    unverifiedReleaseVersion: null,
     ...overrides,
   };
 }
@@ -105,12 +106,14 @@ function makeDetail(
     project: null,
     source: null,
     art: entry.art,
+    edition: null,
     requirements: entry.requirements,
     releases: [makeRelease()],
     selectedRelease: makeRelease(),
     withdrawalReason: null,
     updateAvailable: null,
     noAssetReason: null,
+    fallbackRelease: null,
     ...overrides,
   };
 }
@@ -925,6 +928,55 @@ describe('Port job results', () => {
 
     expect(screen.queryByText('Aster Vale: Revival was installed.')).toBeNull();
     expect(screen.queryByTestId('port-failure-details')).toBeNull();
+  });
+
+  it('requires consent for the unverified fallback release', async () => {
+    const entry = makeEntry({
+      supportedOS: ['windows', 'linux'],
+      unverifiedReleaseVersion: '1.5.0',
+    });
+    const snapshot = makeSnapshot([entry], [], '/home/player/Ports');
+    const detail = makeDetail(entry, {
+      selectedRelease: makeRelease({
+        version: '1.4.2',
+        assetName: null,
+        assetFormat: null,
+        sizeBytes: null,
+        verified: true,
+      }),
+      noAssetReason: 'noLinuxAsset',
+      fallbackRelease: makeRelease({
+        version: '1.5.0',
+        verified: false,
+        assetName: 'test-linux.tar.gz',
+        assetFormat: null,
+        checksumVerified: true,
+        requiresChecksumConfirmation: false,
+      }),
+    });
+    vi.spyOn(commands, 'portsDetail').mockResolvedValue(detail);
+    const install = vi.spyOn(commands, 'portsInstall').mockResolvedValue('job-1');
+
+    renderHost(snapshot);
+    act(() => openPortSetup(entry.catalogId));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('port-setup-fallback-gate')).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId('port-setup-start')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('port-setup-accept-unverified-release'));
+    await waitFor(() => expect(screen.getByTestId('port-setup-start')).toBeEnabled());
+    clickTestId('port-setup-start');
+
+    await waitFor(() =>
+      expect(install).toHaveBeenCalledWith(
+        expect.objectContaining({
+          catalogId: entry.catalogId,
+          acceptUnverifiedRelease: true,
+        }),
+      ),
+    );
   });
 
   it('copies the failure details', async () => {

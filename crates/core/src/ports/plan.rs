@@ -25,11 +25,13 @@ pub const EXTRACTED_SIZE_ESTIMATE: u64 = 2;
 pub const SUPPORTED_FORMATS: [&str; 3] = ["zip", "7z", "exe"];
 
 /// The native Linux formats the installer handles: an AppImage or bare executable is placed and
-/// marked executable, a zip, 7z or tar archive (optionally gzip-compressed) is extracted. A package
-/// format (`.deb`, `.rpm`) is not an install input here; the recipe would have to name its own
-/// extractor, which is a separate review.
-pub const SUPPORTED_LINUX_FORMATS: [&str; 7] =
-    ["appimage", "zip", "7z", "bin", "tar", "tar.gz", "tgz"];
+/// marked executable; zip, 7z, tar with gzip/xz/zstd/bzip2, and a `.deb` data archive are
+/// extracted. RPM, Flatpak and Snap are not install inputs here; their runtimes are a separate
+/// decision.
+pub const SUPPORTED_LINUX_FORMATS: [&str; 14] = [
+    "appimage", "zip", "7z", "bin", "tar", "tar.gz", "tgz", "tar.xz", "xz", "tar.zst", "zst",
+    "tar.bz2", "bz2", "deb",
+];
 
 /// File-name suffixes that name a bare executable's architecture rather than a container format,
 /// such as Godot's `game.x86_64`. A release asset with one of these suffixes and no declared
@@ -177,6 +179,59 @@ pub fn select_release(
         .find(|release| release.version == version)
         .cloned()
         .ok_or(PlanError::ReleaseUnavailable { version })
+}
+
+/// Chooses the release an install uses on a platform (design D15).
+///
+/// Windows keeps the verified (or pinned) release exactly. Linux uses it too when it has an
+/// installable asset; when the verified release was published without a Linux build, Linux falls
+/// back to the newest release (the upstream's own list) that has a usable, checksummed Linux
+/// asset. A pinned release is an explicit overlay choice and never falls back.
+pub fn select_release_for(
+    platform: crate::ports::view::PortPlatform,
+    entry: &CatalogEntry,
+    releases: &[PortRelease],
+    withdrawn: &[WithdrawnRelease],
+) -> Result<PortRelease, PlanError> {
+    use crate::ports::view::PortPlatform;
+    let selected = select_release(entry, releases, withdrawn)?;
+    if platform != PortPlatform::Linux || entry.pinned_release.is_some() {
+        return Ok(selected);
+    }
+    let primary_error = match select_asset_for(platform, entry, &selected) {
+        Ok(_) => return Ok(selected),
+        Err(error) => error,
+    };
+    newest_installable_release(platform, entry, releases, withdrawn, Some(&selected))
+        .ok_or(primary_error)
+}
+
+/// The newest non-withdrawn, non-pre-release release whose selected asset for `platform` can be
+/// installed and carries a checksum. The caller compares it with the verified release to know
+/// whether the install needs the unverified-release confirmation.
+pub fn newest_installable_release(
+    platform: crate::ports::view::PortPlatform,
+    entry: &CatalogEntry,
+    releases: &[PortRelease],
+    withdrawn: &[WithdrawnRelease],
+    exclude: Option<&PortRelease>,
+) -> Option<PortRelease> {
+    let mut candidates: Vec<&PortRelease> = releases
+        .iter()
+        .filter(|release| !release.prerelease)
+        .filter(|release| {
+            !withdrawn
+                .iter()
+                .any(|pulled| pulled.version == release.version)
+        })
+        .filter(|release| exclude.is_none_or(|excluded| release.release_id != excluded.release_id))
+        .collect();
+    candidates.sort_by_key(|release| std::cmp::Reverse(release.released_at));
+    candidates.into_iter().find_map(|release| {
+        let asset = select_asset_for(platform, entry, release).ok()?;
+        let checksummed = asset.verified_sha256().is_some() || asset.unverified_sha256().is_some();
+        checksummed.then(|| release.clone())
+    })
 }
 
 /// Chooses the Windows asset of a release. Kept as the Windows entry point so the installed
@@ -341,6 +396,15 @@ fn format_from_name(entry: &CatalogEntry, asset: &PortAsset) -> Option<String> {
     }
     if lower.ends_with(".tgz") {
         return Some("tgz".to_string());
+    }
+    if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
+        return Some("tar.xz".to_string());
+    }
+    if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
+        return Some("tar.zst".to_string());
+    }
+    if lower.ends_with(".tar.bz2") || lower.ends_with(".tbz2") || lower.ends_with(".tbz") {
+        return Some("tar.bz2".to_string());
     }
     match name.rsplit_once('.') {
         Some((_, extension)) if !extension.trim().is_empty() => {
@@ -589,6 +653,9 @@ pub enum InstallRisk {
         engines: Option<String>,
         url: Option<String>,
     },
+    /// The release is not the one the catalog marks as verified. Linux uses it only when the
+    /// verified release has no build for the platform (design D15).
+    UnverifiedRelease { version: String },
 }
 
 /// Why an install cannot be planned.
@@ -660,10 +727,21 @@ pub fn plan_install(request: &InstallPlanRequest) -> Result<PortInstallPlan, Pla
         PortPlatform::Windows | PortPlatform::Linux => {}
     }
 
-    let release = select_release(entry, &request.releases, &request.withdrawn)?;
+    let release = select_release_for(
+        request.platform,
+        entry,
+        &request.releases,
+        &request.withdrawn,
+    )?;
     let asset = select_asset_for(request.platform, entry, &release)?;
 
     let mut risks = Vec::new();
+    let fallback_release = entry.pinned_release.is_none() && release.is_fallback();
+    if fallback_release {
+        risks.push(InstallRisk::UnverifiedRelease {
+            version: release.version.clone(),
+        });
+    }
     let (sha256, unverified) = match asset.verified_sha256() {
         Some(sha256) => (sha256, false),
         None => match asset.unverified_sha256() {
@@ -1182,11 +1260,9 @@ mod tests {
                 asset.format = Some("deb".into());
             }
         }
-        assert_eq!(
-            select_asset_for(PortPlatform::Linux, &entry(), &release),
-            Err(PlanError::UnsupportedFormat {
-                format: "deb".into()
-            })
+        assert!(
+            select_asset_for(PortPlatform::Linux, &entry(), &release).is_ok(),
+            "a .deb data archive is an install input"
         );
 
         for asset in &mut release.assets {
@@ -1201,6 +1277,29 @@ mod tests {
                 format: "rpm".into()
             })
         );
+    }
+
+    #[test]
+    fn compressed_linux_archives_are_installable() {
+        use crate::ports::view::PortPlatform;
+        for (filename, declared) in [
+            ("port.tar.xz", Some("xz")),
+            ("port.tar.zst", Some("zst")),
+            ("port.tar.bz2", None),
+            ("port.deb", Some("deb")),
+        ] {
+            let mut release = verified_release();
+            for asset in &mut release.assets {
+                if asset.is_linux() {
+                    asset.filename = filename.into();
+                    asset.format = declared.map(str::to_string);
+                }
+            }
+            assert!(
+                select_asset_for(PortPlatform::Linux, &entry(), &release).is_ok(),
+                "{filename}"
+            );
+        }
     }
 
     #[test]
@@ -1267,20 +1366,20 @@ mod tests {
     #[test]
     fn an_installable_format_wins_over_the_best_ranked_one() {
         use crate::ports::view::PortPlatform;
-        // Both assets rank as x86_64; the deb is first upstream. Selection must skip it because a
-        // package format is not installable and pick the AppImage (design D8).
+        // Both assets rank as x86_64; the rpm is first upstream. Selection must skip it because an
+        // rpm is not installable and pick the AppImage (design D8).
         let release = PortRelease {
             release_id: "rel".into(),
             version: "1.0.0".into(),
             released_at: 1,
             assets: vec![
                 PortAsset {
-                    id: "deb".into(),
-                    filename: "devilutionx-linux-x86_64.deb".into(),
-                    url: "https://example.com/devilutionx.deb".into(),
+                    id: "rpm".into(),
+                    filename: "devilutionx-linux-x86_64.rpm".into(),
+                    url: "https://example.com/devilutionx.rpm".into(),
                     os: Some("linux".into()),
                     architecture: Some("x86_64".into()),
-                    format: Some("deb".into()),
+                    format: Some("rpm".into()),
                     size: 1_000,
                     checksum: Some(format!("sha256:{}", digest('a'))),
                     ..PortAsset::default()
@@ -1371,6 +1470,179 @@ mod tests {
             ],
             ..PortRelease::default()
         }
+    }
+
+    #[test]
+    fn linux_falls_back_to_the_newest_release_with_a_linux_asset() {
+        use crate::ports::view::PortPlatform;
+        let mut verified = linux_release();
+        verified.release_id = "rel-1.5.6".into();
+        verified.version = "1.5.6".into();
+        verified.released_at = 1_761_100_000_000;
+        // The catalog's verified release was a Windows-only hotfix.
+        verified.assets.retain(|asset| asset.id == "win");
+
+        let mut older = linux_release();
+        older.release_id = "fallback:1.5.5".into();
+        older.version = "1.5.5".into();
+        older.released_at = 1_761_000_000_000;
+
+        let mut entry = linux_entry();
+        entry.verified = Some(VerifiedRelease {
+            version: "1.5.6".into(),
+            released_at: 1_761_100_000_000,
+            ..VerifiedRelease::default()
+        });
+        let mut request = request(entry, vec![verified, older]);
+        request.platform = PortPlatform::Linux;
+        request.parent = "/home/player/Ports".into();
+
+        // Falling back is a decision the user makes, never a silent downgrade.
+        assert_eq!(
+            plan_install(&request),
+            Err(PlanError::ConfirmationRequired {
+                risks: vec![InstallRisk::UnverifiedRelease {
+                    version: "1.5.5".into()
+                }]
+            })
+        );
+
+        request.confirmed_risk = true;
+        let plan = plan_install(&request).expect("the Linux release plans");
+        assert_eq!(plan.release.version, "1.5.5");
+        assert_eq!(plan.asset.id, "linux");
+        assert_eq!(
+            plan.risks,
+            vec![InstallRisk::UnverifiedRelease {
+                version: "1.5.5".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_same_version_fallback_asset_is_still_an_unverified_release() {
+        use crate::ports::view::PortPlatform;
+        let mut primary = linux_release();
+        primary.release_id = "rel-catalog".into();
+        primary.assets.retain(|asset| asset.id == "win");
+
+        let mut fallback = linux_release();
+        fallback.release_id = "fallback:1.5.5".into();
+        fallback.assets.retain(|asset| asset.id == "linux");
+
+        let mut entry = linux_entry();
+        entry.verified = Some(VerifiedRelease {
+            version: "1.5.5".into(),
+            released_at: 1_761_000_000_000,
+            ..VerifiedRelease::default()
+        });
+        let mut request = request(entry, vec![primary, fallback]);
+        request.platform = PortPlatform::Linux;
+        request.parent = "/home/player/Ports".into();
+
+        assert_eq!(
+            plan_install(&request),
+            Err(PlanError::ConfirmationRequired {
+                risks: vec![InstallRisk::UnverifiedRelease {
+                    version: "1.5.5".into()
+                }]
+            })
+        );
+        request.confirmed_risk = true;
+        let plan = plan_install(&request).expect("the same-version Linux asset plans");
+        assert_eq!(plan.release.version, "1.5.5");
+        assert_eq!(plan.asset.id, "linux");
+        assert_eq!(
+            plan.risks,
+            vec![InstallRisk::UnverifiedRelease {
+                version: "1.5.5".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn windows_never_uses_the_linux_fallback() {
+        let mut verified = linux_release();
+        verified.version = "1.5.6".into();
+        verified.released_at = 1_761_100_000_000;
+        verified.assets.retain(|asset| asset.id == "win");
+
+        let mut older = linux_release();
+        older.version = "1.5.5".into();
+        older.released_at = 1_761_000_000_000;
+
+        let mut entry = self::entry();
+        entry.verified = Some(VerifiedRelease {
+            version: "1.5.6".into(),
+            released_at: 1_761_100_000_000,
+            ..VerifiedRelease::default()
+        });
+        let mut request = request(entry, vec![verified, older]);
+        request.confirmed_risk = true;
+        let plan = plan_install(&request).expect("the Windows release plans");
+        assert_eq!(plan.release.version, "1.5.6");
+        assert!(plan.risks.is_empty());
+    }
+
+    #[test]
+    fn a_pinned_release_does_not_fall_back() {
+        use crate::ports::view::PortPlatform;
+        let mut verified = linux_release();
+        verified.version = "1.5.5".into();
+        verified.released_at = 1_761_000_000_000;
+        verified.assets.retain(|asset| asset.id == "win");
+
+        let mut entry = linux_entry();
+        entry.pinned_release = Some("1.5.5".into());
+        entry.verified = Some(VerifiedRelease {
+            version: "1.5.5".into(),
+            released_at: 1_761_000_000_000,
+            ..VerifiedRelease::default()
+        });
+        let mut request = request(entry, vec![verified]);
+        request.platform = PortPlatform::Linux;
+        request.parent = "/home/player/Ports".into();
+        request.confirmed_risk = true;
+        assert_eq!(plan_install(&request), Err(PlanError::NoLinuxAsset));
+    }
+
+    #[test]
+    fn the_fallback_skips_withdrawn_releases_and_releases_without_a_checksum() {
+        use crate::ports::view::PortPlatform;
+        let mut verified = linux_release();
+        verified.version = "1.5.7".into();
+        verified.released_at = 1_761_200_000_000;
+        verified.assets.retain(|asset| asset.id == "win");
+
+        let mut withdrawn = linux_release();
+        withdrawn.version = "1.5.6".into();
+        withdrawn.released_at = 1_761_100_000_000;
+
+        let mut unchecked = linux_release();
+        unchecked.version = "1.5.5".into();
+        unchecked.released_at = 1_761_000_000_000;
+        for asset in &mut unchecked.assets {
+            if asset.is_linux() {
+                asset.checksum = None;
+            }
+        }
+
+        let mut entry = linux_entry();
+        entry.verified = Some(VerifiedRelease {
+            version: "1.5.7".into(),
+            released_at: 1_761_200_000_000,
+            ..VerifiedRelease::default()
+        });
+        let mut request = request(entry, vec![verified, withdrawn, unchecked]);
+        request.platform = PortPlatform::Linux;
+        request.parent = "/home/player/Ports".into();
+        request.withdrawn = vec![WithdrawnRelease {
+            version: "1.5.6".into(),
+            reason: "pulled".into(),
+            at: 1,
+        }];
+        request.confirmed_risk = true;
+        assert_eq!(plan_install(&request), Err(PlanError::NoLinuxAsset));
     }
 
     #[test]

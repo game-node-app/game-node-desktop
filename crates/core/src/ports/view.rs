@@ -277,6 +277,9 @@ pub struct PortEntryView {
     pub requirements: Vec<PortSetupSlot>,
     /// Registration key of the library entry this install produced, when installed.
     pub installed_registration_key: Option<String>,
+    /// Version of the newest Linux build offered from the project when the verified release has
+    /// no Linux asset. The user must accept this unverified release before installing it.
+    pub unverified_release_version: Option<String>,
 }
 
 /// Provenance for a completed install, keyed by registration key in [`PortsView`].
@@ -491,6 +494,8 @@ pub struct PortDetailView {
     pub project: Option<PortLink>,
     pub source: Option<PortLink>,
     pub art: PortArtView,
+    /// The overlay's edition note, such as what the player must supply from their own copy.
+    pub edition: Option<String>,
     pub requirements: Vec<PortSetupSlot>,
     /// Newest releases first.
     pub releases: Vec<PortReleaseView>,
@@ -499,6 +504,9 @@ pub struct PortDetailView {
     /// Newest verified release newer than the installed version, for the update notice.
     pub update_available: Option<PortReleaseView>,
     pub no_asset_reason: Option<PortNoAssetReason>,
+    /// The newest release with an installable Linux build when the verified release has none. It
+    /// is not catalog-verified; the setup asks before using it (design D15).
+    pub fallback_release: Option<PortReleaseView>,
 }
 
 /// The phases reported on `ports:progress`.
@@ -574,6 +582,7 @@ mod tests {
             license: None,
             requirements: Vec::new(),
             installed_registration_key: None,
+            unverified_release_version: None,
         };
         let json = serde_json::to_value(&entry).expect("serializable");
         assert_eq!(json["catalogId"], "qcat_x");

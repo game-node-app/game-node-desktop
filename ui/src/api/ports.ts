@@ -236,6 +236,11 @@ export interface PortEntryView {
   requirements: PortSetupSlot[];
   /** Registration key of the library entry this install produced, when installed. */
   installedRegistrationKey: string | null;
+  /**
+   * The newest project build with a Linux asset when the catalog's verified release has none.
+   * Install can use it only after the user accepts the unverified release.
+   */
+  unverifiedReleaseVersion: string | null;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -413,6 +418,8 @@ export interface PortDetailView {
   project: PortLink | null;
   source: PortLink | null;
   art: PortArtView;
+  /** The overlay's edition note: what the player must supply from their own copy. */
+  edition: string | null;
   requirements: PortSetupSlot[];
   /** Newest releases first. */
   releases: PortReleaseView[];
@@ -423,6 +430,11 @@ export interface PortDetailView {
   /** Newest verified release newer than the installed version, for the update notice. */
   updateAvailable: PortReleaseView | null;
   noAssetReason: PortNoAssetReason | null;
+  /**
+   * The newest project release with a Linux asset when the verified release has none. It is not
+   * catalog-verified, so the setup asks before using it (design D15).
+   */
+  fallbackRelease: PortReleaseView | null;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -502,6 +514,8 @@ export interface PortInstallRequest {
   acceptUnverifiedChecksum?: boolean;
   /** Confirm an asset a malware scan flagged. */
   acceptMalwareFlag?: boolean;
+  /** Confirm using a release the catalog has not verified (Linux fallback, design D15). */
+  acceptUnverifiedRelease?: boolean;
   /**
    * Set by Retry to reuse the stored plan of a failed, cancelled or interrupted job. Older
    * hosts ignore it and resolve the entry again; verified downloads are still reused (D5).

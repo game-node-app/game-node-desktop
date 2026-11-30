@@ -3,12 +3,19 @@ import { useVirtualizer, observeElementRect } from '@tanstack/react-virtual';
 import type { PortEntryView } from '../../../api/ports';
 import { useI18n } from '../../../i18n';
 import { PortArt } from './PortArt';
-import { PortEntryIcons, PortReleaseBadge } from './PortBadges';
+import {
+  PortEntryIcons,
+  PortReleaseBadge,
+  PortUnverifiedBadge,
+  PortVariantsBadge,
+} from './PortBadges';
 import { versionLabel } from './format';
 
 export interface PortGridProps {
   entries: PortEntryView[];
   selectedId: string | null;
+  /** Variant counts by primary catalog id, when the catalog is grouped by game. */
+  variantCounts?: Record<string, number>;
   onSelect: (catalogId: string) => void;
   className?: string;
   style?: React.CSSProperties;
@@ -29,6 +36,7 @@ function columnsForWidth(width: number): number {
 interface PortTileProps {
   entry: PortEntryView;
   isSelected: boolean;
+  variantCount?: number;
   x: number;
   y: number;
   onSelect: (catalogId: string) => void;
@@ -37,6 +45,7 @@ interface PortTileProps {
 const PortTile = memo(function PortTile({
   entry,
   isSelected,
+  variantCount,
   x,
   y,
   onSelect,
@@ -86,6 +95,8 @@ const PortTile = memo(function PortTile({
 
       <div className="mt-1 flex h-[18px] items-center gap-1 overflow-hidden">
         <PortReleaseBadge entry={entry} />
+        <PortUnverifiedBadge entry={entry} />
+        <PortVariantsBadge count={variantCount} catalogId={entry.catalogId} compact />
         {version && (
           <span title={version} className="truncate text-[11px] text-text-dimmed">
             {version}
@@ -106,6 +117,7 @@ const PortTile = memo(function PortTile({
 export const PortGrid: React.FC<PortGridProps> = ({
   entries,
   selectedId,
+  variantCounts,
   onSelect,
   className,
   style,
@@ -228,6 +240,7 @@ export const PortGrid: React.FC<PortGridProps> = ({
           key={entry.catalogId}
           entry={entry}
           isSelected={selectedId === entry.catalogId}
+          variantCount={variantCounts?.[entry.catalogId]}
           x={GAP + column * (TILE_WIDTH + GAP)}
           y={virtualRow.start + ROW_PADDING_Y}
           onSelect={onSelect}

@@ -41,7 +41,7 @@ The host SHALL download release assets and helper tools over HTTPS only. It SHAL
 - **THEN** the cached verified asset is reused
 
 #### Scenario: Format is checked before architecture
-- **WHEN** a Linux release has `game-x86_64.tar.gz` and `game-x86_64.AppImage` and the host does not install tar archives
+- **WHEN** a Linux release has `game-x86_64.rpm` and `game-x86_64.AppImage` and the host does not install rpm packages
 - **THEN** the AppImage is selected and the install does not fail with an unsupported format
 
 ### Requirement: User chooses the install folder
@@ -89,7 +89,7 @@ A completed install SHALL register one DRM-free entry whose executable is the ov
 ## ADDED Requirements
 
 ### Requirement: Native Linux installs use Linux assets
-On Linux the host SHALL install AppImages, bare executables, zip and 7z archives, SHALL reject other formats with a translated reason until they are supported, and SHALL reject Windows-only assets before download. After copying or extracting the asset, the host SHALL make the registered executable executable before validation. The result SHALL follow the same provenance, playtime, cancellation, recovery and no-partial-registration rules as Windows.
+On Linux the host SHALL install AppImages, bare executables, zip and 7z archives, tar and gzip/xz/zstd/bzip2-compressed tar archives, and `.deb` data archives, SHALL reject other formats with a translated reason until they are supported, and SHALL reject Windows-only assets before download. After copying or extracting the asset, the host SHALL make the registered executable executable before validation. The result SHALL follow the same provenance, playtime, cancellation, recovery and no-partial-registration rules as Windows.
 
 #### Scenario: Linux AppImage release
 - **WHEN** the selected release contains a verified Linux AppImage and the recipe has no Linux-unavailable requirement
@@ -136,12 +136,30 @@ The launch identity recorded for a Linux port SHALL identify the executable file
 - **WHEN** a Linux port rewrites its executable in place and the user plays the entry
 - **THEN** the launch is not refused as a changed target
 
-### Requirement: Linux guided setup runs only reviewed recipes
-On Linux, guided setup SHALL run only for overlay recipes marked as reviewed for Linux. An entry whose recipe has required setup files and no Linux review SHALL be blocked with the not-reviewed reason before any install starts. A release-only entry with no setup files SHALL need no review.
+### Requirement: Linux guided setup does not need a per-recipe review
 
-#### Scenario: Windows-authored recipe on Linux
-- **WHEN** an entry's recipe requires a game folder and is not marked as reviewed for Linux
-- **THEN** the entry is blocked on Linux with the not-reviewed reason and no setup modal opens
+On Linux, a guided recipe with required setup files SHALL be installable when every required slot accepts a direct file or folder. The host SHALL NOT require a separate review mark: the slot markers, the accepted hashes and the user's confirmation are the checks. A required slot that only the Windows console extractor can produce SHALL keep the console-extraction block.
+
+#### Scenario: Windows-authored recipe
+
+- **WHEN** an entry's recipe requires a game folder and accepts a direct folder pick
+- **THEN** the entry is installable on Linux without a review mark
+
+#### Scenario: Package-only slot
+
+- **WHEN** a required slot can only be produced by the Windows console extractor
+- **THEN** the entry stays blocked with the console-extraction reason
+
+### Requirement: Linux fallback releases are explicit and temporary
+On Linux, when the verified release has no installable asset, the app MAY offer the newest stable Linux build from the bundled one-time fallback table (`ports/fallback-releases.toml`). The user MUST explicitly confirm the unverified release, and each fallback asset MUST be verified against its SHA-256. A verified release with an installable Linux asset always wins over the fallback.
+
+#### Scenario: Verified release has no Linux build
+- **WHEN** the verified release publishes only a Windows asset and the bundled fallback table has a newer Linux build with a checksum
+- **THEN** the detail pane offers the fallback, Install asks the user to accept the unverified release, and the confirmed install uses the fallback's Linux asset
+
+#### Scenario: Catalog catches up with the fallback
+- **WHEN** the catalog verifies a release that has an installable Linux asset
+- **THEN** the install uses the catalog's verified release and ignores the bundled fallback
 
 ### Requirement: Windows-only recipes are never executed on Linux
 A Linux install SHALL NOT fetch or execute the Windows PS4 PKG extractor, start Wine/Proton, or substitute a Windows executable. A required slot that can only be filled through the Windows extractor SHALL make the entry unavailable on Linux until a reviewed Linux tool and recipe exist; a slot that also accepts an extracted folder SHALL offer only the folder choice on Linux.

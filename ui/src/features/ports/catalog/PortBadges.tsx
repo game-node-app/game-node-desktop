@@ -5,6 +5,7 @@ import {
 } from '@tabler/icons-react';
 import type { PortEntryView } from '../../../api/ports';
 import { useI18n } from '../../../i18n';
+import { formatI18n } from '../../library/formatters';
 
 type PillTone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger';
 
@@ -78,6 +79,39 @@ export const PortReleaseBadge: React.FC<PortReleaseBadgeProps> = ({
   return null;
 };
 
+/**
+ * The project publishes a Linux build newer than the catalog's verified release, which has no
+ * Linux asset. Install needs the user's explicit consent in the setup.
+ */
+export const PortUnverifiedBadge: React.FC<{ entry: PortEntryView }> = ({ entry }) => {
+  const { t } = useI18n();
+  if (!entry.unverifiedReleaseVersion) return null;
+  return (
+    <PortPill tone="warning" testId="port-badge-unverified">
+      {t('Ports::Unverified build')}
+    </PortPill>
+  );
+};
+
+/** How many catalog ports the card represents when the catalog is grouped by game. */
+export const PortVariantsBadge: React.FC<{
+  count?: number;
+  catalogId?: string;
+  /** The tile uses the short `×2` form; the list has room for the full label. */
+  compact?: boolean;
+}> = ({ count, catalogId, compact = false }) => {
+  const { t } = useI18n();
+  if (!count || count < 2) return null;
+  return (
+    <PortPill
+      tone="neutral"
+      testId={catalogId ? `port-variants-badge-${catalogId}` : 'port-variants-badge'}
+    >
+      {compact ? `×${count}` : formatI18n(t('Ports::{} ports'), count)}
+    </PortPill>
+  );
+};
+
 /** The secondary state icons: guided setup, then installed by GameNode. */
 export const PortEntryIcons: React.FC<{ entry: PortEntryView }> = ({ entry }) => {
   const { t } = useI18n();
@@ -113,6 +147,7 @@ export const PortEntryIcons: React.FC<{ entry: PortEntryView }> = ({ entry }) =>
 export const PortEntryBadges: React.FC<{ entry: PortEntryView }> = ({ entry }) => (
   <div className="flex min-w-0 items-center gap-1 overflow-hidden">
     <PortReleaseBadge entry={entry} />
+    <PortUnverifiedBadge entry={entry} />
     <span className="ml-auto flex shrink-0 items-center gap-1">
       <PortEntryIcons entry={entry} />
     </span>

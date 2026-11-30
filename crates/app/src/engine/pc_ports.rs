@@ -25,8 +25,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use gamenode_core::drm_free::{LocalError, LocalGameStore};
+use gamenode_core::ports::catalog::PortRelease;
 use gamenode_core::ports::plan::{
     InstallPlanRequest, PlanError, SuppliedChoice, SuppliedSource, folder_name, join_folder,
+    select_asset_for,
 };
 use gamenode_core::ports::store::{
     PortJobResume, PortJobRow, PortPreferences, PortStore, PortViewMode,
@@ -142,6 +144,9 @@ pub struct PortsServiceConfig {
     pub store: Arc<dyn PortStore>,
     pub local_games: Arc<dyn LocalGameStore>,
     pub catalog: Arc<dyn CatalogSource>,
+    /// The one-time generated fallback releases, used only when the verified release has no
+    /// usable Linux build (design D15).
+    pub fallbacks: Arc<gamenode_core::ports::fallback::FallbackReleases>,
     pub overlay_fetcher: Arc<dyn OverlayFetcher>,
     pub clock: Arc<dyn Clock>,
     pub data_dir: PathBuf,
@@ -298,6 +303,10 @@ pub struct PortInstallRequest {
     /// Confirm an asset a malware scan flagged.
     #[serde(default)]
     pub accept_malware_flag: bool,
+    /// Confirm installing a release the catalog has not verified, used on Linux when the verified
+    /// release has no Linux build (design D15).
+    #[serde(default)]
+    pub accept_unverified_release: bool,
     /// Reuse the stored plan of a failed, cancelled or interrupted job.
     #[serde(default)]
     pub retry_job_id: Option<String>,
@@ -559,19 +568,52 @@ impl PortsService {
             }
         };
         let installed_version = self.installed_version(catalog_id)?;
-        let (detail, facts) = view::build_detail(
+        let (mut detail, mut facts) = view::build_detail(
             &merged_detail,
             Some(&merged_detail),
             &releases,
             installed_version.as_deref(),
             self.config.platform,
+            None,
         );
+        // A verified release without a usable platform asset can leave Linux players with no
+        // install at all. Offer the project's newest Linux build, but never use it silently.
+        if facts.no_asset_reason.is_some()
+            && !facts.withdrawn
+            && merged_detail.withdrawn.is_empty()
+            && let Some(fallback) = self.fallback_release(&merged_detail)
+        {
+            (detail, facts) = view::build_detail(
+                &merged_detail,
+                Some(&merged_detail),
+                &releases,
+                installed_version.as_deref(),
+                self.config.platform,
+                Some(&fallback),
+            );
+        }
         {
             let mut inner = lock(&self.inner);
             inner.facts.insert(entry.catalog_id.clone(), facts);
         }
         self.emit_view(None);
         Ok(Some(detail))
+    }
+
+    /// The project's releases for the Linux fallback, cached per repository. A failed fetch is
+    /// remembered briefly so browsing blocked entries cannot exhaust GitHub's hourly quota.
+    /// The one-time fallback release for a catalog entry, when the catalog's verified release
+    /// has no usable Linux build. The bundled table is never consulted for Windows.
+    fn fallback_release(
+        &self,
+        entry: &gamenode_core::ports::catalog::CatalogEntry,
+    ) -> Option<PortRelease> {
+        if self.config.platform != PortPlatform::Linux {
+            return None;
+        }
+        let fallback = self.config.fallbacks.release(&entry.catalog_id)?;
+        select_asset_for(PortPlatform::Linux, entry, &fallback).ok()?;
+        Some(fallback)
     }
 
     /// Marks every finished result of one catalog entry seen. Blocking.
@@ -958,7 +1000,7 @@ impl PortsService {
                     PortsError::Unavailable("this port is hidden by the overlay".into())
                 })
             })?;
-        let releases = catalog
+        let mut releases = catalog
             .releases(&entry.slug)
             .map(|releases| (*releases).clone())
             .map_err(|error| {
@@ -968,6 +1010,15 @@ impl PortsService {
                         .into(),
                 )
             })?;
+        if self.config.platform == PortPlatform::Linux
+            && request.accept_unverified_release
+            && let Some(fallback) = self.fallback_release(&merged_detail)
+            && !releases
+                .iter()
+                .any(|known| known.version == fallback.version)
+        {
+            releases.push(fallback);
+        }
 
         let supplied = translate_supplied(&request.supplied)?;
         let job_id = gamenode_platform::random::session_id();
@@ -1013,6 +1064,9 @@ impl PortsService {
                     }
                     gamenode_core::ports::plan::InstallRisk::ScanFlagged { .. } => {
                         request.accept_malware_flag
+                    }
+                    gamenode_core::ports::plan::InstallRisk::UnverifiedRelease { .. } => {
+                        request.accept_unverified_release
                     }
                 });
                 if !confirmed {

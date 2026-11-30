@@ -148,12 +148,18 @@ install plan, guided-setup picks and the plugin resource — therefore resolves 
 same `lists_entry` predicate and treats a miss as *not found*, so an invisible entry never reaches a
 plan or a fetch (task 2.8).
 
-### D14. Linux guided setup requires a reviewed recipe
+### D14. No per-recipe review gate
 
-Overlay recipes are Windows-authored. A recipe with required setup files runs on Linux only when
-the overlay marks it reviewed for Linux (*proposed field*: `linux_reviewed: true`); otherwise the
-entry is blocked with the not-reviewed reason in availability (D1). Release-only entries need no
-review. The final overlay schema is decided in task 3.8.
+A required setup slot that accepts a direct file or folder is installable on Linux without a
+separate review mark. Requiring a human to bless every Windows-authored recipe does not scale with
+the catalog (1589 of 2319 entries never get a mark) and it duplicates checks the install already
+performs: the slot contract rejects a wrong kind or marker, the accepted hashes reject the wrong
+dump, the user confirms the install, and the runtime only sees data paths. `linux_reviewed` stays
+in the overlay as an advisory record of what was looked at, not as a gate. The one remaining
+capability block is a slot that only the Windows console extractor can produce (`ConsoleExtraction`).
+
+*Policy change (2026-11-29):* the earlier reviewed-recipe gate (D14 as first written) was removed
+after the catalog review showed manual per-recipe approval is not maintainable.
 
 ### D15. Rollback switch
 
@@ -178,6 +184,20 @@ left alone" more than Windows does (Windows uses volume + file index only), and 
 `docs/pc-ports.md` claim that in-place rewrites keep working. Recommended: compare device + inode
 only and check the execute bit separately at launch; a replaced file goes through the existing
 repair flow. *Recommended; needs confirmation (task 3.11). The install spec states the behavior.*
+
+### D18. One-time bundled Linux fallback releases
+
+The catalog can mark a Windows-only release as verified (Astro Bot's `v1.2.30` was such a hotfix),
+or verify a release whose Linux asset the catalog has not ingested yet. Install would then have no
+Linux asset even though the project publishes one. The host does not query GitHub at runtime and
+does not keep a second catalog: `ports/fallback-releases.toml` is generated **once** from each
+project's newest stable release with a Linux asset, reviewed and embedded like the overlay
+(`FallbackReleases::BUNDLED`). It is consulted only when the verified release has no asset the
+host can install, only for Linux, and only after the user explicitly accepts the unverified
+release in the setup. Every fallback asset carries GitHub's SHA-256 and is verified like any other
+download. The catalog always wins when its verified release has an installable Linux asset, so a
+later approval of a newer release takes over without touching the fallback table. The table is a
+temporary unblock, not an override; regenerating it is a manual, documented step.
 
 ## Review findings (2026-11-24)
 

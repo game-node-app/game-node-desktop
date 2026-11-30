@@ -9,6 +9,7 @@
 //! submodules; the platform implements [`PortStore`] over SQLite and executes the plan.
 
 pub mod catalog;
+pub mod fallback;
 pub mod job;
 pub mod matching;
 pub mod overlay;
@@ -23,6 +24,7 @@ pub use catalog::{
     RecipeError, ReleaseScan, ScanVerdict, SetupFile, SetupKind, VerifiedRelease, WithdrawnRelease,
     is_safe_relative_path, is_valid_env_name,
 };
+pub use fallback::{FallbackAsset, FallbackEntry, FallbackReleases};
 pub use job::{PortJobPhase, SuppliedStep, TransitionError};
 pub use overlay::{
     Overlay, OverlayEntry, OverlayError, OverlaySetupFile, SUPPORTED_SCHEMA_VERSION,
@@ -30,8 +32,9 @@ pub use overlay::{
 pub use plan::{
     EXTRACTED_SIZE_ESTIMATE, InstallPlanRequest, InstallRisk, PlanError, PlannedAsset,
     PlannedRelease, PlannedSlot, PortInstallPlan, RegistrationTemplate, SUPPORTED_FORMATS,
-    SuppliedChoice, SuppliedSource, folder_name, join_folder, join_relative, plan_install,
-    sanitize_folder_name, select_asset, select_release, space_estimate,
+    SuppliedChoice, SuppliedSource, folder_name, join_folder, join_relative,
+    newest_installable_release, plan_install, sanitize_folder_name, select_asset, select_release,
+    select_release_for, space_estimate,
 };
 pub use store::{
     PortInstallation, PortJobResume, PortJobRow, PortOverlayRow, PortPlatformFilter,

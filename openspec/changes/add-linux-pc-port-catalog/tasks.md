@@ -264,6 +264,16 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
   - Completion (2026-11-29): an extension-less Linux asset is `bin`; the FFXIII x86-64 asset is
     now selected over the ARM64 one. Test: `an_extension_less_linux_asset_is_a_bare_executable`.
 
+- [x] 2.14 **Remove the per-recipe Linux review gate (2026-11-29 policy).** Manual review of every
+  Windows-authored recipe does not scale: a direct file or folder slot is data the host fills, and
+  the slot contract, the accepted hashes and the user's confirmation are the checks. `linux_reviewed`
+  becomes an advisory overlay record, not a gate. A package-only slot still blocks with
+  `ConsoleExtraction`.
+  - Change: `linux_recipe_block` drops the `NotReviewed` branch; the spec requirement becomes
+    *Linux guided setup does not need a per-recipe review*.
+  - Verify: `a_guided_linux_recipe_needs_no_review_and_a_package_only_slot_is_blocked`; the 84
+    entries in the survey stop being blocked by review.
+
 ## 3. Review fixes (2026-11-24)
 
 Each task names the decision in `design.md` and needs a regression test; Windows tests stay
@@ -371,6 +381,18 @@ unchanged (D7).
     host (`aws-lc-sys` compiles its C sources against the host headers and fails for FreeBSD), so
     the exact cfg shape was compiled standalone with `rustc --target x86_64-unknown-freebsd`; it
     emits metadata without errors.
+
+- [x] 3.13 One-time bundled Linux fallback (D18). When the verified release has no installable
+  Linux asset, offer the newest stable Linux build from `ports/fallback-releases.toml`, require
+  the user's explicit consent, verify its SHA-256, and keep the catalog's verified release ahead
+  of it. Generate the table once with `scripts/scrape-fallback-releases.py`; no runtime GitHub
+  calls and no permanent override.
+  - Completion (2026-11-29): `FallbackReleases` parses the bundled table; `select_release_for`
+    falls back only on Linux and only when the verified release is unusable; `plan_install` adds
+    `InstallRisk::UnverifiedRelease`; the detail pane and setup show the newer build and ask
+    before using it. Tests: core `linux_falls_back_to_the_newest_release_with_a_linux_asset`,
+    app `a_bundled_fallback_needs_the_unverified_release_flag`, UI
+    `requires consent for the unverified fallback release`.
 
 ## 4. Artifacts and archive
 

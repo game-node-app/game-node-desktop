@@ -435,6 +435,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         store: Arc::clone(&port_store),
         local_games: local_game_store.clone(),
         catalog: Arc::new(gamenode_platform::ports::QuiverClient::new()?),
+        fallbacks: Arc::new(gamenode_core::ports::fallback::FallbackReleases::parse(
+            gamenode_core::ports::fallback::BUNDLED,
+        )?),
         overlay_fetcher: Arc::new(
             gamenode_platform::ports::overlay_source::HttpOverlayFetcher::new(),
         ),

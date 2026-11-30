@@ -42,6 +42,16 @@ GameNode. Quiver's packages are "All rights reserved", and its trademark policy 
 truthful text references but not its logo. Each entry also credits its port project and
 author as the upstream names them.
 
+### One card per game
+
+The catalog can list several independent ports for the same original game (OpenTyrian2000 and
+OpenTyrian2000 Engaged, the several Bloodborne projects, and so on). By default the grid and list
+show one card per game, with a **2 ports** style badge, so the catalog does not look like it has
+duplicate rows. The detail pane lists every port for that game and switches between them without
+closing; the **Group by game** toolbar toggle turns the grouping off and shows each port as its own
+card. Grouping is a view concern only: every entry is still listed and searchable, and the chosen
+variant is what Install opens.
+
 ### Accepted API risk
 
 The product owner accepts that the upstream API may change shape, add authentication or
@@ -140,8 +150,8 @@ Top level:
 | `gameplay` | no | Gameplay executables relative to the install folder. `[]` clears the upstream list. A scalar list is Windows; `{ windows = [...], linux = [...] }` names each platform. |
 | `license` | no | The port project's licence. The upstream listing has no licence field. |
 | `release` | no | A release version to install instead of the upstream verified one. It must match a release `version` exactly. |
-| `edition` | no | An edition note carried on the merged entry. The current detail pane does not render it yet. |
-| `linux_reviewed` | no | `true` marks a guided recipe as reviewed for Linux. A required recipe without it is blocked on Linux with the not-reviewed reason. Release-only entries need no review. Defaults to `false`. |
+| `edition` | no | A note about the entry carried on the merged entry and shown in the detail pane as a warning, such as what the player must supply from their own copy. The README-derived notes are listed in [`linux-port-edition-notes.md`](linux-port-edition-notes.md). |
+| `linux_reviewed` | no | An advisory record that a guided recipe was looked at for Linux. It is not a gate: any required recipe whose slots accept a direct file or folder installs. Defaults to `false`. |
 | `hidden` | no | `true` removes the entry from the list. Defaults to `false`. |
 | `setup_file` | no | Replaces the upstream setup-file list. |
 
@@ -565,6 +575,13 @@ choice the user made still wins.
   shows the withdrawal reason. A pre-release-only entry still installs its verified
   pre-release and is labelled as such. An entry with no verified release shows why Install
   is unavailable.
+- **Linux can use a one-time fallback build.** When the verified release has no installable
+  Linux asset, the app offers the newest stable Linux build from
+  `ports/fallback-releases.toml`, generated once by
+  `scripts/scrape-fallback-releases.py`. The setup asks before using it, the download is
+  checked against the GitHub SHA-256 recorded in the table, and the catalog's verified
+  release always wins when it has an installable Linux asset. The table is a temporary
+  unblock, not a second catalog; regenerate it only when needed.
 - **Changed checksums need confirmation.** A file whose verified checksum changed upstream
   has only an unverified checksum; the install asks first and then checks the download
   against that checksum. A scan-flagged file asks first and names the engine count.
@@ -679,14 +696,15 @@ What works on Linux:
   asset (task 3.3).
 - Asset selection filters to an installable format before ranking architecture, so an
   unsupported package format cannot win over an AppImage (task 3.4).
-- tar, tar.gz and tgz archives install on Linux with the same checks and mode handling as
-  zip/7z (task 2.1).
+- tar archives install on Linux with the same checks and mode handling as zip/7z, including
+  tar.gz, tar.xz, tar.zst and tar.bz2; a `.deb` is unpacked from its `data.tar.*` member without
+  running package scripts (tasks 2.1 and 2.15).
 - An AppImage, `.bin` or architecture-suffixed/extensionless executable is copied into the
   install folder, made executable and registered (end-to-end runner test).
 - A zip or 7z Linux port installs and registers even when the archive records no execute
   bit; a recorded zip mode is kept and the registered executable gets `0o755` (task 3.5).
-- `.run` is refused in all three format lists, and an extensionless asset is accepted only
-  when the recipe names it or its content is an executable (task 3.9).
+- `.run`, `.rpm`, `.flatpak` and `.snap` are refused; an extensionless Linux asset is a bare
+  executable (tasks 3.9, 2.12 and 2.13).
 - Preferred executables match case-insensitively on Linux, and a placed AppImage/bare asset is
   used when no preferred name exists; the overlay launcher and gameplay executables are per
   platform (tasks 3.6, 3.7).
@@ -696,33 +714,55 @@ What works on Linux:
 - The Windows PS4 package extractor is never run on Linux; a `Packages` source is refused
   at plan time.
 
-### Guided recipes not reviewed for Linux
+### Guided recipes need no per-recipe review
 
-The catalog is authored for Windows. A guided recipe with required setup files runs on Linux
-only when the overlay marks the entry `linux_reviewed = true` (design D14). Until then the
-entry stays listed but **blocked**: the detail pane shows *Disponibilidade: Bloqueada*, the
-Install button is disabled, and the reason is *"This recipe has not been reviewed for Linux."*
-(`notReviewed` in the view contract). This is a safety gate, not a missing asset: the release
-can be verified and the install button is still withheld.
+Earlier builds blocked a guided recipe until the overlay marked it `linux_reviewed` (design D14).
+Since 2026-11-29 the host installs any guided recipe whose required slots accept direct files or
+folders. The slot markers, the accepted hashes and the user's confirmation are the checks; a manual
+review of every Windows-authored recipe does not scale. The overlay keeps `linux_reviewed` as an
+advisory record only, not a gate.
 
-The review confirms that every required slot can be filled on Linux (a direct folder or file,
-no Windows-only extractor), that placements use the XDG roots, and that the launch and gameplay
-executables are the Linux ones. Release-only entries need no review. To unblock, review the
-recipe and add `linux_reviewed = true` to its overlay entry; because the overlay `setup_file`
-list replaces the upstream one, the reviewed slots must be restated there.
+A required slot that only the Windows console extractor can produce still blocks the entry with the
+console-extraction reason. Release-only entries never needed a review.
 
-"Bomberman 64: The Second Attack!" is an example: its N64 ROM slot is cross-platform, but the
-upstream recipe is Windows-authored, so it stays blocked until someone reviews the slot and
-sets the mark. Adding the mark is a reviewed data change, not a UI toggle.
+## Linux fallback releases
+
+The Quiver catalog is authoritative. A verified release can still be a Windows-only build (Astro
+Bot's `v1.2.30` was such a hotfix), leaving Linux with no install even though the project publishes
+a Linux build. `ports/fallback-releases.toml` is a one-time snapshot of each project's newest
+stable release with a Linux asset, embedded with `include_str!` like the overlay.
+
+The app consults it only on Linux, only when the verified release has no installable asset, and
+only after the user ticks *Use this build even though the catalog has not verified it* in the
+setup. Each fallback asset carries GitHub's SHA-256 and is verified before extraction. When the
+catalog verifies a release with an installable Linux asset, the catalog release wins and the
+fallback is ignored; the table never overrides a working verified release.
+
+Regenerate it manually when the catalog changed and the block list is stale:
+
+```sh
+python3 scripts/scrape-fallback-releases.py
+```
+
+The script reads `docs/linux-port-blocked.md`, asks Quiver for each repository, scrapes GitHub's
+latest stable release pages (HTML, no API quota) and writes the TOML. It skips source, SDK, debug
+and non-x86_64 assets, and assets without a digest. Review the diff before rebuilding the app.
+
+The overlay's README-derived `edition` notes are recoverable too: `scripts/data/edition-notes.json`
+records the 546 exact notes and `python3 scripts/restore-overlay-edition-notes.py` puts them back
+into `ports/overlay.toml` without re-scraping. The overlay file itself is versioned, so git history
+is the first recovery path.
 
 Known gaps:
 
-- The detail pane says *"This port does not need any files from you"* whenever the catalog
-  recipe declares no setup slots. That reports the recipe, not a guarantee: ports such as
-  DevilutionX need the player's own game data while the upstream entry lists no slot. The
-  sentence should say that the entry requests no files, and the missing requirement belongs in
-  the overlay (and upstream). Recorded here as a wording/catalog gap, not changed in this
-  session.
+- ~~The detail pane says *"This port does not need any files from you"* whenever the catalog
+  recipe declares no setup slots.~~ Fixed: the sentence now says the recipe asks for no files and
+  that a port which rebuilds the game from the player's own disc asks for it on first run, and the
+  overlay's `edition` note is rendered as a warning in the detail pane. Entries whose upstream
+  recipe is empty while the project README requires a dump are corrected with an `edition` note,
+  because neither the overlay nor the upstream can add a setup slot for a file the port reads
+  itself. The 2026-11-29 sweep marked 546 such entries; the evidence per entry (repository and the
+  matched README sentence) is in [`linux-port-edition-notes.md`](linux-port-edition-notes.md).
 
 ## Implementation notes and spec divergences
 

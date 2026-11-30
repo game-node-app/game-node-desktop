@@ -204,3 +204,18 @@ change was archived (formerly task 2.6):
 
 WSL and isolated test directories do not establish these packaged results.
 
+### User acceptance — 2026-11-29 (partial)
+
+Reported by the project owner on branch `feat/linux-pc-port-catalog`; the exact
+commit and whether the build was packaged or a development run were not
+recorded.
+
+- DevilutionX (Diablo) installed from its Linux AppImage release.
+- Guided setup accepted the user's own Diablo data file, chosen by its exact
+  path.
+- The installed port ran.
+
+Not reported yet: an archive (zip/tar) install, launching from the library
+entry with playtime tracking, cancelling or quitting mid-install, and removing
+the entry. Those items stay open in issue #28.
+

@@ -152,6 +152,7 @@ table). Tasks 2.2, 2.4 and 2.5 were reopened, 1.7 was superseded, and sections 3
 - [ ] 2.6 Run focused Linux install fixtures and a packaged Linux acceptance with at least one
   native port built from the user's own files. Record the evidence separately from Windows
   acceptance.
+  - Moved to issue #28 when the change was archived on 2026-11-29; not run.
 
 - [x] 2.7 **Linux folder and file pickers (acceptance blocker, documented 2026-11-22).** The setup
   modal's **Escolher pasta** does nothing on Linux, so a native install cannot choose its
@@ -401,9 +402,11 @@ unchanged (D7).
   and 14). `openspec validate add-linux-pc-port-catalog --strict` passes.
 - [x] 4.2 Align `proposal.md`, `design.md` (D2, D3, D15–D17, review-findings table) and the
   header and "Linux scope" section of `docs/pc-ports.md` with the code and the review.
-- [ ] 4.3 Archive `add-pc-port-catalog` first (its 10.1 and 10.2 are open), then archive this
+- [x] 4.3 Archive `add-pc-port-catalog` first (its 10.1 and 10.2 are open), then archive this
   change once sections 1–3 and 2.6 are complete. Until the base is archived, the validator warns
   that the MODIFIED/RENAMED requirements have no main spec to apply to; that is expected.
+  - Done on 2026-11-29: both changes were archived with their native acceptance moved to issues
+    #27 (Windows) and #28 (Linux).
 
 ## 5. Future
 

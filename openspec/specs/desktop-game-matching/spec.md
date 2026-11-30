@@ -88,7 +88,7 @@ For DRM-free entries, the application SHALL attempt title inference from executa
 - **THEN** the name does not cause a speculative automatic match and manual search remains available
 
 ### Requirement: Automatic local-evidence matches are conservative
-The first DRM-free matching pass SHALL automatically select a unique GameNode identity only when an evidenced external id maps uniquely or a meaningful evidenced title matches uniquely after conservative normalization. It SHALL preserve sequel numbers and edition distinctions. Conflicting signals, ambiguous results, fuzzy-only similarity and incomplete lookup results SHALL remain unmatched suggestions.
+The first DRM-free matching pass SHALL automatically select a unique GameNode identity only when an evidenced external id maps uniquely, the port overlay names a GameNode game id for a port-installed entry, or a meaningful evidenced title matches uniquely after conservative normalization. It SHALL preserve sequel numbers and edition distinctions. Conflicting signals, ambiguous results, fuzzy-only similarity and incomplete lookup results SHALL remain unmatched suggestions.
 
 #### Scenario: Manifest external identity
 - **WHEN** a strongly identified manifest game has a Steam id that GameNode maps to one game
@@ -105,6 +105,14 @@ The first DRM-free matching pass SHALL automatically select a unique GameNode id
 #### Scenario: Several exact results or truncated search
 - **WHEN** several GameNode identities share the evidenced title or search completeness cannot be established
 - **THEN** the application does not select the first returned result automatically
+
+#### Scenario: Port overlay identity
+- **WHEN** a port install completes for an entry whose overlay names a GameNode game id
+- **THEN** the entry is matched to that game automatically and its cover is requested, unless the user has already chosen a match
+
+#### Scenario: Port without an overlay identity
+- **WHEN** a port install completes for an entry with no GameNode game id in the overlay
+- **THEN** the upstream game title is used as title evidence and the usual conservative rules decide whether to match
 
 ### Requirement: Local matching honors choices and stale-result boundaries
 Local-evidence matching SHALL obey existing account-specific chosen-match and no-match overrides. It SHALL retain valid cached matches on lookup failure and ignore results for superseded executable evidence, removed entries or previous accounts. Match provenance and a way to change it SHALL be visible in details.

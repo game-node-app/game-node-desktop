@@ -669,7 +669,7 @@ bit is checked separately, and a replaced file asks for repair.
 
 ## Linux scope
 
-Change: `openspec/changes/add-linux-pc-port-catalog`. The read-only "Coming Soon" phase has
+Change: `openspec/changes/archive/2026-11-29-add-linux-pc-port-catalog` (archived 2026-11-29). The read-only "Coming Soon" phase has
 been replaced by native installs, which are not yet usable end to end. Task numbers below
 refer to that change's `tasks.md`.
 

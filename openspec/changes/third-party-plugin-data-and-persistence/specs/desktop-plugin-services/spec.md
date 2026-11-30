@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Shared plugin data is private until explicitly granted
-The host MUST keep published datasets private by default and persist common-category and selected-record read grants for the host-authenticated plugin, publisher and profile. Every common-data query MUST explicitly select its category or record, and the same current grants MUST filter all query, projection and subscription paths.
+The host MUST keep published datasets private by default and persist common-category and selected-record read grants for the host-authenticated plugin, publisher and profile. Every common-data query MUST explicitly select its category or record, and the same current grants MUST filter all query, projection and subscription paths. Durable records SHALL be filtered by the current grants on every read, including reads that happen while the producer is offline.
 
 #### Scenario: A query omits an authorized category selector
 - **WHEN** a consumer reads shared data without selecting an authorized category or record scope
@@ -16,6 +16,10 @@ The host MUST keep published datasets private by default and persist common-cate
 #### Scenario: Data list resumes as a watch without a gap
 - **WHEN** a consumer starts `DataWatch` using the snapshot revision returned by `DataList`
 - **THEN** the host starts the bounded subscription after that exact revision or rejects a stale cursor, without silently skipping intervening records
+
+#### Scenario: Durable record read while the producer is stopped
+- **WHEN** a consumer with the applicable grant reads a durable published record and the producer plugin is not running
+- **THEN** the record is returned under the same field projection and revision rules as a session record
 
 ## ADDED Requirements
 

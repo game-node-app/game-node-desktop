@@ -38,6 +38,21 @@ export function filterPortEntries(
       );
       if (!matchesConsole) return false;
     }
+    if (filters.platform === 'nativeLinux') {
+      const native = entry.supportedOS.some(
+        (os) => os.trim().toLowerCase() === 'linux',
+      );
+      // A declared Linux entry whose release has no Linux asset belongs to Windows-only.
+      if (!native || entry.installBlockReason === 'noLinuxAsset') return false;
+    }
+    if (filters.platform === 'windowsOnly') {
+      const declared = entry.supportedOS.map((os) => os.trim().toLowerCase());
+      const windowsOnly =
+        declared.includes('windows') && !declared.includes('linux');
+      if (!windowsOnly && entry.installBlockReason !== 'noLinuxAsset') {
+        return false;
+      }
+    }
     if (filters.guided && !entry.guided) return false;
     if (filters.verified && !entry.verified) return false;
     if (filters.installed && !entry.installedRegistrationKey) return false;
@@ -52,6 +67,7 @@ export function filterPortEntries(
 export function portFiltersAreDefault(filters: PortFilters): boolean {
   return (
     filters.consoles.length === 0 &&
+    (filters.platform ?? 'all') === 'all' &&
     !filters.guided &&
     !filters.verified &&
     !filters.installed
@@ -86,20 +102,51 @@ export function installBlockReasonText(
   t: Translate,
 ): string | null {
   switch (reason) {
+    case null:
+    case undefined:
+      return null;
+    case 'windowsOnly':
+      return t('Ports::This port is Windows-only. Proton support is future work.');
     case 'withdrawn':
       return t('Ports::This port was withdrawn upstream.');
     case 'noVerifiedRelease':
       return t('Ports::No verified release is available, so Install is unavailable.');
+    case 'notReviewed':
+      return t('Ports::This recipe has not been reviewed for Linux.');
+    case 'consoleExtraction':
+      return t(
+        'Ports::This recipe needs the Windows console-package extractor, which is not available on Linux.',
+      );
     case 'installerOnly':
       return t('Ports::The Windows download is an installer, which GameNode does not run.');
     case 'noWindowsAsset':
       return t('Ports::No Windows download is available.');
+    case 'noLinuxAsset':
+      return t('Ports::No native Linux download is available.');
+    case 'noHostArchitecture':
+      return t(
+        "Ports::The release has no build for this computer's architecture.",
+      );
     case 'missingAsset':
       return t('Ports::The Windows download is missing from the release.');
     case 'noExecutable':
       return t("Ports::None of the port's expected executables is available.");
     default:
       return t('Ports::Install is unavailable for this entry.');
+  }
+}
+
+/** A human name for an operating-system id the catalog declares. */
+export function portPlatformName(os: string, t: Translate): string {
+  switch (os.trim().toLowerCase()) {
+    case 'windows':
+      return t('Ports::Windows');
+    case 'linux':
+      return t('Ports::Linux');
+    case 'macos':
+      return t('Ports::macOS');
+    default:
+      return os;
   }
 }
 

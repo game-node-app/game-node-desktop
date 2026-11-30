@@ -33,6 +33,11 @@ semver = "1.0.27"
 base64 = "0.22.1"
 sevenz-rust2 = "0.20"
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+lzma-rs = "0.3"
+zstd = "0.14"
+bzip2 = "0.6"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", features = ["fs", "process", "system", "event"] }

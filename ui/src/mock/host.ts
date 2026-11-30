@@ -1617,6 +1617,7 @@ function createMockPortEntries(): PortEntryView[] {
       noAssetReason: null,
       installable: true,
       installBlockReason: null,
+      availability: 'native',
       art: { capsule: true, hero: true },
       project: {
         label: 'Aster Vale Revival',
@@ -1658,6 +1659,7 @@ function createMockPortEntries(): PortEntryView[] {
         }),
       ],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_beyond',
@@ -1665,7 +1667,7 @@ function createMockPortEntries(): PortEntryView[] {
       name: "Beyond the Pines: Director's Cut",
       games: ['Beyond the Pines'],
       consoles: ['PlayStation 3'],
-      supportedOS: ['windows'],
+      supportedOS: ['linux'],
       verified: true,
       prerelease: false,
       version: '0.9.1',
@@ -1675,6 +1677,7 @@ function createMockPortEntries(): PortEntryView[] {
       noAssetReason: null,
       installable: true,
       installBlockReason: null,
+      availability: 'native',
       art: { capsule: true, hero: false },
       project: {
         label: 'Beyond the Pines port',
@@ -1684,6 +1687,7 @@ function createMockPortEntries(): PortEntryView[] {
       license: null,
       requirements: [],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_clockwork',
@@ -1701,6 +1705,7 @@ function createMockPortEntries(): PortEntryView[] {
       noAssetReason: null,
       installable: false,
       installBlockReason: 'noVerifiedRelease',
+      availability: 'blocked',
       art: { capsule: false, hero: true },
       project: {
         label: 'Clockwork Harbor nightly builds',
@@ -1710,6 +1715,7 @@ function createMockPortEntries(): PortEntryView[] {
       license: 'MIT',
       requirements: [],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_distant',
@@ -1727,6 +1733,7 @@ function createMockPortEntries(): PortEntryView[] {
       noAssetReason: null,
       installable: false,
       installBlockReason: 'withdrawn',
+      availability: 'blocked',
       art: { capsule: false, hero: false },
       project: {
         label: 'Distant Skies recompilation',
@@ -1736,6 +1743,7 @@ function createMockPortEntries(): PortEntryView[] {
       license: null,
       requirements: [],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_emberfall',
@@ -1753,6 +1761,7 @@ function createMockPortEntries(): PortEntryView[] {
       noAssetReason: null,
       installable: true,
       installBlockReason: null,
+      availability: 'native',
       art: { capsule: true, hero: true },
       project: {
         label: 'Emberfall Iron Trail',
@@ -1765,6 +1774,7 @@ function createMockPortEntries(): PortEntryView[] {
       license: 'GPL-3.0-only',
       requirements: [],
       installedRegistrationKey: 'drmfree:mock-emberfall',
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_glass',
@@ -1782,6 +1792,7 @@ function createMockPortEntries(): PortEntryView[] {
       noAssetReason: 'installerOnly',
       installable: false,
       installBlockReason: 'installerOnly',
+      availability: 'blocked',
       art: { capsule: true, hero: false },
       project: {
         label: 'Glass Garden Enhanced',
@@ -1791,6 +1802,7 @@ function createMockPortEntries(): PortEntryView[] {
       license: null,
       requirements: [],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
     {
       catalogId: 'qcat_mock_hollow',
@@ -1808,6 +1820,7 @@ function createMockPortEntries(): PortEntryView[] {
       noAssetReason: null,
       installable: true,
       installBlockReason: null,
+      availability: 'native',
       art: { capsule: false, hero: false },
       project: {
         label: 'Hollow Mountain Deep Delve',
@@ -1836,6 +1849,7 @@ function createMockPortEntries(): PortEntryView[] {
         }),
       ],
       installedRegistrationKey: null,
+      unverifiedReleaseVersion: null,
     },
   ];
 }
@@ -1869,6 +1883,10 @@ function mockDetailFor(entry: PortEntryView): PortDetailView {
     project: entry.project,
     source: entry.source,
     art: entry.art,
+    edition:
+      entry.catalogId === 'qcat_mock_clockwork'
+        ? 'Needs your own Clockwork Harbor (USA) disc image: the launcher asks for it on first run.'
+        : null,
     requirements: entry.requirements,
     releases: release ? [release] : [],
     selectedRelease: entry.installable ? release : null,
@@ -1877,11 +1895,26 @@ function mockDetailFor(entry: PortEntryView): PortDetailView {
       : null,
     updateAvailable: installed && release ? release : null,
     noAssetReason: entry.noAssetReason,
+    fallbackRelease: null,
   };
 }
 
-function createMockPortsView(scenario: 'default' | 'unavailable'): PortsView {
+function createMockPortsView(
+  scenario: 'default' | 'unavailable',
+  platform: 'windows' | 'linux',
+): PortsView {
   const entries = createMockPortEntries();
+  // A Windows-only entry stays visible but blocked on Linux; a Linux entry can install now that
+  // the picker exists (tasks 2.7, 3.2).
+  if (platform === 'linux') {
+    for (const entry of entries) {
+      const linux = entry.supportedOS.some((os) => os.trim().toLowerCase() === 'linux');
+      if (!linux) {
+        entry.installable = false;
+        entry.installBlockReason = 'windowsOnly';
+      }
+    }
+  }
   const unavailable = scenario === 'unavailable';
   const catalog: PortCatalogStatus = unavailable
     ? { state: 'unavailable', fetchedAt: null, entryCount: 0, error: 'unreachable' }
@@ -1928,6 +1961,7 @@ function createMockPortsView(scenario: 'default' | 'unavailable'): PortsView {
         guided: false,
         verified: false,
         installed: false,
+        platform: 'all',
       },
       lastParentFolder: null,
     },
@@ -2487,7 +2521,10 @@ export function createMockHost(options: {
     snapshot.localGames.discoveryCompleted = false;
     snapshot.localGames.discoveryLastCheckedAt = null;
   }
-  const ports = createMockPortsView(options.portsScenario ?? 'default');
+  const ports = createMockPortsView(
+    options.portsScenario ?? 'default',
+    options.platform === 'linux' ? 'linux' : 'windows',
+  );
   snapshot.ports = ports;
   const platform = options.platform ?? 'windows';
   const epicEnabled = platform !== 'linux';

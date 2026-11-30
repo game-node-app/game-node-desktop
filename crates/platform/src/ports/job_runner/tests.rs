@@ -435,7 +435,10 @@ fn entry(catalog_id: &str, name: &str, launcher: &str) -> CatalogEntry {
             },
             ..Default::default()
         },
-        gameplay_executables: vec![launcher.into()],
+        gameplay_executables: gamenode_core::ports::catalog::PerPlatform {
+            windows: Some(vec![launcher.into()]),
+            ..Default::default()
+        },
         ..CatalogEntry::default()
     }
 }
@@ -553,6 +556,7 @@ fn plan_for(
     let setup_files = entry.launcher.setup_files.clone();
     let match_input = PortMatchInput::from_entry(&entry);
     let request = InstallPlanRequest {
+        platform: gamenode_core::ports::view::PortPlatform::Windows,
         entry,
         releases: vec![release(bytes, filename)],
         withdrawn: Vec::new(),
@@ -661,6 +665,325 @@ fn wait_for_rejection(events: &Receiver<JobEvent>, job_id: &str) -> String {
             return reason;
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_entry(launcher: &str) -> CatalogEntry {
+    CatalogEntry {
+        catalog_id: "qcat_devilutionx".into(),
+        slug: "diablo-devilutionx".into(),
+        name: "Diablo".into(),
+        supported_os: vec!["linux".into()],
+        games: vec![CatalogGame {
+            title: "Diablo".into(),
+            ..CatalogGame::default()
+        }],
+        verified: Some(VerifiedRelease {
+            version: "1.5.5".into(),
+            released_at: 1,
+            ..VerifiedRelease::default()
+        }),
+        launcher: gamenode_core::ports::LauncherRecipe {
+            folder_name: Some("Diablo-DevilutionX".into()),
+            preferred_executables: gamenode_core::ports::PreferredExecutables {
+                linux: vec![launcher.into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..CatalogEntry::default()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_release(bytes: &[u8], filename: &str) -> PortRelease {
+    linux_release_as(bytes, filename, "appimage")
+}
+
+#[cfg(target_os = "linux")]
+fn linux_release_as(bytes: &[u8], filename: &str, format: &str) -> PortRelease {
+    PortRelease {
+        release_id: "rel-1.5.5".into(),
+        version: "1.5.5".into(),
+        released_at: 1,
+        assets: vec![PortAsset {
+            id: "linux".into(),
+            url: format!("https://example.invalid/{filename}"),
+            filename: filename.into(),
+            os: Some("linux".into()),
+            architecture: Some("x86_64".into()),
+            format: Some(format.into()),
+            size: bytes.len() as u64,
+            checksum: Some(format!("sha256:{}", compute_bytes_sha256(bytes))),
+            ..PortAsset::default()
+        }],
+        ..PortRelease::default()
+    }
+}
+
+/// A zip whose entries carry no recorded Unix mode, like a Windows tool zipping a Linux port.
+#[cfg(target_os = "linux")]
+fn zip_asset(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, bytes) in entries {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+/// A 7z with one entry at the archive root; 7z records no Unix mode.
+#[cfg(target_os = "linux")]
+fn seven_zip_asset(name: &str, bytes: &[u8]) -> Vec<u8> {
+    let source = tempfile::tempdir().unwrap();
+    let file = source.path().join(name);
+    fs::write(&file, bytes).unwrap();
+    let archive = source.path().join("asset.7z");
+    sevenz_rust2::compress_to_path(&file, &archive).unwrap();
+    fs::read(archive).unwrap()
+}
+
+/// Installs a Linux archive with the real identity check: the entry has no execute bit, so the
+/// job only completes when the runner normalizes the registered executable (design D11).
+#[cfg(target_os = "linux")]
+fn install_linux_archive(
+    job_id: &str,
+    asset_filename: &str,
+    format: &str,
+    bytes: Vec<u8>,
+    executable: &str,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let entry = linux_entry(executable);
+    let match_input = PortMatchInput::from_entry(&entry);
+    let plan = plan_install(&InstallPlanRequest {
+        platform: gamenode_core::ports::view::PortPlatform::Linux,
+        entry,
+        releases: vec![linux_release_as(&bytes, asset_filename, format)],
+        withdrawn: Vec::new(),
+        parent: fixture.parent.display().to_string(),
+        job_id: job_id.into(),
+        target_empty: true,
+        free_space: u64::MAX,
+        library_roots: Vec::new(),
+        supplied: Vec::new(),
+        supplied_bytes: 0,
+        confirmed_risk: false,
+    })
+    .expect("a Linux archive plan");
+    let install_folder = plan.target.clone();
+
+    let (runner, events) =
+        fixture.start(FakeFetcher::new(bytes), Arc::new(SystemExecutableIdentity));
+    runner
+        .enqueue(request(job_id, plan, Vec::new(), match_input))
+        .unwrap();
+    let (job, completion) = wait_for_finished(&events);
+    runner.shutdown();
+
+    assert_eq!(
+        job.phase,
+        PortJobPhase::Completed,
+        "the archive install failed: {:?}",
+        job.error
+    );
+    let installed = Path::new(&install_folder).join(executable);
+    let mode = fs::metadata(&installed).unwrap().permissions().mode();
+    assert_eq!(
+        mode & 0o111,
+        0o111,
+        "the registered executable is executable"
+    );
+    let completion = completion.expect("a completed install");
+    assert_eq!(
+        completion.registration.executable,
+        installed.to_string_lossy()
+    );
+}
+
+/// A tar.gz with one entry at the archive root and no execute bit, like a release tarball.
+#[cfg(target_os = "linux")]
+fn tar_gz_asset(name: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(bytes.len() as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    builder
+        .append_data(&mut header, name, std::io::Cursor::new(bytes))
+        .unwrap();
+    let tar = builder.into_inner().unwrap();
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&tar).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_tar_gz_port_without_a_recorded_mode_registers() {
+    let bytes = tar_gz_asset("devilutionx", b"binary without an execute bit");
+    install_linux_archive(
+        "job-linux-tar",
+        "devilutionx-linux-x86_64.tar.gz",
+        "tar.gz",
+        bytes,
+        "devilutionx",
+    );
+}
+
+/// Installs a placed AppImage whose on-disk name can differ from the recipe's preferred name.
+#[cfg(target_os = "linux")]
+fn install_linux_appimage_named(
+    job_id: &str,
+    preferred: &str,
+    installed: &str,
+    bytes: Vec<u8>,
+) -> (PortJobRow, Option<Box<InstallCompletion>>, String) {
+    let fixture = Fixture::new();
+    let entry = linux_entry(preferred);
+    let match_input = PortMatchInput::from_entry(&entry);
+    let plan = plan_install(&InstallPlanRequest {
+        platform: gamenode_core::ports::view::PortPlatform::Linux,
+        entry,
+        releases: vec![linux_release(&bytes, installed)],
+        withdrawn: Vec::new(),
+        parent: fixture.parent.display().to_string(),
+        job_id: job_id.into(),
+        target_empty: true,
+        free_space: u64::MAX,
+        library_roots: Vec::new(),
+        supplied: Vec::new(),
+        supplied_bytes: 0,
+        confirmed_risk: false,
+    })
+    .expect("a Linux AppImage plan");
+    let target = plan.target.clone();
+    let (runner, events) =
+        fixture.start(FakeFetcher::new(bytes), Arc::new(SystemExecutableIdentity));
+    runner
+        .enqueue(request(job_id, plan, Vec::new(), match_input))
+        .unwrap();
+    let (job, completion) = wait_for_finished(&events);
+    runner.shutdown();
+    (job, completion, target)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_mixed_case_appimage_registers_without_asking() {
+    let (job, completion, target) = install_linux_appimage_named(
+        "job-linux-case",
+        "devilutionx-linux-x86_64.appimage",
+        "DevilutionX-Linux-x86_64.AppImage",
+        b"binary".to_vec(),
+    );
+    assert_eq!(job.phase, PortJobPhase::Completed, "{:?}", job.error);
+    let completion = completion.expect("a completed install");
+    assert_eq!(
+        completion.registration.executable,
+        Path::new(&target)
+            .join("DevilutionX-Linux-x86_64.AppImage")
+            .to_string_lossy()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_single_appimage_falls_back_when_the_preferred_name_misses() {
+    let (job, completion, target) = install_linux_appimage_named(
+        "job-linux-fallback",
+        "missing-name",
+        "port-x86_64.appimage",
+        b"binary".to_vec(),
+    );
+    assert_eq!(job.phase, PortJobPhase::Completed, "{:?}", job.error);
+    let completion = completion.expect("a completed install");
+    assert_eq!(
+        completion.registration.executable,
+        Path::new(&target)
+            .join("port-x86_64.appimage")
+            .to_string_lossy()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_zip_port_without_a_recorded_mode_registers() {
+    let bytes = zip_asset(&[("devilutionx", b"binary without an execute bit")]);
+    install_linux_archive(
+        "job-linux-zip",
+        "devilutionx-linux-x86_64.zip",
+        "zip",
+        bytes,
+        "devilutionx",
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linux_7z_port_without_a_recorded_mode_registers() {
+    let bytes = seven_zip_asset("devilutionx", b"binary without an execute bit");
+    install_linux_archive(
+        "job-linux-7z",
+        "devilutionx-linux-x86_64.7z",
+        "7z",
+        bytes,
+        "devilutionx",
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_native_linux_appimage_installs_and_becomes_executable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let filename = "devilutionx-linux-x86_64.appimage";
+    let bytes = b"not a real appimage, only the extension matters".to_vec();
+    let entry = linux_entry(filename);
+    let match_input = PortMatchInput::from_entry(&entry);
+    let plan = plan_install(&InstallPlanRequest {
+        platform: gamenode_core::ports::view::PortPlatform::Linux,
+        entry,
+        releases: vec![linux_release(&bytes, filename)],
+        withdrawn: Vec::new(),
+        parent: fixture.parent.display().to_string(),
+        job_id: "job-linux".into(),
+        target_empty: true,
+        free_space: u64::MAX,
+        library_roots: Vec::new(),
+        supplied: Vec::new(),
+        supplied_bytes: 0,
+        confirmed_risk: false,
+    })
+    .expect("a Linux plan");
+    assert_eq!(plan.asset.format, "appimage");
+    let install_folder = plan.target.clone();
+
+    let (runner, events) = fixture.start(FakeFetcher::new(bytes.clone()), Arc::new(PathIdentity));
+    runner
+        .enqueue(request("job-linux", plan, Vec::new(), match_input))
+        .unwrap();
+    let (job, completion) = wait_for_finished(&events);
+    runner.shutdown();
+
+    assert_eq!(job.phase, PortJobPhase::Completed);
+    let installed = Path::new(&install_folder).join(filename);
+    assert_eq!(fs::read(&installed).unwrap(), bytes);
+    let mode = fs::metadata(&installed).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111, "the AppImage is executable");
+    let completion = completion.expect("a completed install");
+    assert_eq!(
+        completion.registration.executable,
+        installed.to_string_lossy()
+    );
 }
 
 #[test]

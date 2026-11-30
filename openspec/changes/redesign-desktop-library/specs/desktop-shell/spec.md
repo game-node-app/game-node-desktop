@@ -40,11 +40,15 @@ The shell SHALL use the Version 3.0 values and source selection recorded in `ref
 - **THEN** only its applicable visual treatment and the behavior specified by the desktop capabilities are used in the desktop shell
 
 ### Requirement: Keyboard access
-The shell SHALL provide keyboard access to sign-in, app navigation, Settings controls, sign-out, and Quit with visible focus. It SHALL also provide global shortcuts: Ctrl+K command palette, Ctrl+, Settings, F5 rescan, Ctrl+Q quit, Ctrl+F library search, Ctrl+Shift+F filters, Ctrl+L grid or list, Ctrl+I details panel, Enter play, F favorite, Shift+F10 context menu, Ctrl+A select all, Shift+S sort direction, Esc clear selection, and ? keyboard shortcuts. Shortcuts that type characters SHALL NOT fire while a text field has focus.
+The shell SHALL provide keyboard access to sign-in, app navigation, including the sidebar destinations, Settings controls, sign-out, and Quit with visible focus. It SHALL also provide global shortcuts: Ctrl+K command palette, Ctrl+, Settings, F5 rescan, Ctrl+Q quit, Ctrl+F library search, Ctrl+Shift+F filters, Ctrl+L grid or list, Ctrl+I details panel, Enter play, F favorite, Shift+F10 context menu, Ctrl+A select all, Shift+S sort direction, Esc clear selection, and ? keyboard shortcuts. Shortcuts that type characters SHALL NOT fire while a text field has focus.
 
 #### Scenario: Complete foundation navigation by keyboard
 - **WHEN** the user operates the application with the keyboard
 - **THEN** they can reach and activate every foundation action and identify the focused control
+
+#### Scenario: Reach PC ports by keyboard
+- **WHEN** the user moves focus through the sidebar with the keyboard
+- **THEN** All games, each provider and PC ports are focusable in order and activatable with Enter or Space
 
 #### Scenario: Shortcut while typing
 - **WHEN** the library search has focus and the user types "f"

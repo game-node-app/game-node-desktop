@@ -7,7 +7,19 @@ The application SHALL install third-party plugins only through explicit package 
 
 #### Scenario: Import a valid package
 - **WHEN** a user accepts a valid package review for this platform
-- **THEN** its metadata, license and requested permissions were shown before acceptance, no executable ran during validation, and the host installs the package, applies the reviewed permission decisions and enables the compatible components in the same running session
+- **THEN** its metadata, license and requested permissions were shown before acceptance, no executable ran during validation, and the host installs the package, applies the reviewed permission decisions and enables the compatible components for the active profile in the same running session
+
+#### Scenario: Activation fails after an accepted import
+- **WHEN** an accepted package installs but its process cannot be registered or started
+- **THEN** the package and its reviewed grants remain installed, the import result reports that the package was installed but not activated with the component error, inventory shows it installed and disabled, and the host does not claim the component is running
+
+#### Scenario: Bundle activates every compatible component
+- **WHEN** an accepted bundle review installs a provider and an extension and both are compatible with the host
+- **THEN** every component is registered and enabled for the active profile without a restart, a component that is unavailable on this host stays installed inactive, and the bundle inventory reports each component's own installed, enabled and runtime state
+
+#### Scenario: Import review does not trust UI metadata
+- **WHEN** the user reviews a selected package archive
+- **THEN** the host stages and validates its signed package contents without execution, derives the identity, publisher key, manifest requests and allowed scopes from those verified contents, and requires explicit confirmation of the exact first-use publisher fingerprint before importing it disabled
 
 #### Scenario: Reject an unsafe archive
 - **WHEN** an archive contains traversal, absolute paths, links, duplicate or case-colliding entries, excessive expansion or an unsupported architecture

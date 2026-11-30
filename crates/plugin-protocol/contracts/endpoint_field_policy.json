@@ -1,5 +1,5 @@
 {
-  "source": "openspec/changes/add-third-party-plugins/design.md#18-per-endpoint-typing-and-extensible-catalogs",
+  "source": "openspec/changes/archive/2026-11-29-add-third-party-plugins/design.md#18-per-endpoint-typing-and-extensible-catalogs",
   "columns": [
     "request_policy",
     "response_policy",

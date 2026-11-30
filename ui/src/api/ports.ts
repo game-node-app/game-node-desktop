@@ -110,17 +110,25 @@ export interface PortLink {
 
 export type PortOperatingSystem = 'windows' | 'linux' | 'macos';
 
-/** Why an entry that supports Windows offers no installable Windows asset. */
+/** Why an entry offers no installable asset for the running platform. */
 export type PortNoAssetReason =
   | 'installerOnly'
   | 'noWindowsAsset'
+  | 'noLinuxAsset'
+  | 'noHostArchitecture'
   | 'missingAsset'
   | 'noExecutable';
 
+/** How far the host has confirmed an entry's installability (design D1). */
+export type PortAvailability = 'declared' | 'native' | 'blocked';
+
 /** Why Install is unavailable for an entry. */
 export type PortInstallBlockReason =
+  | 'windowsOnly'
   | 'withdrawn'
   | 'noVerifiedRelease'
+  | 'notReviewed'
+  | 'consoleExtraction'
   | PortNoAssetReason;
 
 export type PortSetupKind = 'file' | 'folder';
@@ -186,7 +194,10 @@ export interface PortSetupSlot {
   packageOption: PortPackageOption | null;
 }
 
-/** One merged catalog entry. Only entries supporting Windows are present. */
+/**
+ * One merged catalog entry the running platform lists. Windows lists Windows entries; Linux
+ * lists Linux or Windows entries, the latter with an install block reason.
+ */
 export interface PortEntryView {
   /** Upstream stable id; also the `port-art` path segment. */
   catalogId: string;
@@ -212,6 +223,8 @@ export interface PortEntryView {
   /** Whether Install can start; the detail pane shows `installBlockReason` when false. */
   installable: boolean;
   installBlockReason: PortInstallBlockReason | null;
+  /** Declared, native or blocked on the running platform (design D1). */
+  availability: PortAvailability;
   art: PortArtView;
   /** The port project (repository or homepage). */
   project: PortLink | null;
@@ -223,6 +236,11 @@ export interface PortEntryView {
   requirements: PortSetupSlot[];
   /** Registration key of the library entry this install produced, when installed. */
   installedRegistrationKey: string | null;
+  /**
+   * The newest project build with a Linux asset when the catalog's verified release has none.
+   * Install can use it only after the user accepts the unverified release.
+   */
+  unverifiedReleaseVersion: string | null;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -306,9 +324,13 @@ export interface PortJobView {
 export type PortViewMode = 'grid' | 'list';
 
 /** Catalog filters; they combine with AND. */
+export type PortPlatformFilter = 'all' | 'nativeLinux' | 'windowsOnly';
+
 export interface PortFilters {
   /** Console names from `PortEntryView.consoles`; empty means every console. */
   consoles: string[];
+  /** Platform slice; only the Linux read-only phase shows the control. */
+  platform?: PortPlatformFilter;
   /** Only entries with guided setup. */
   guided: boolean;
   /** Only entries with a verified release. */
@@ -365,14 +387,14 @@ export interface PortsView {
 
 export type PortAssetFormat = 'zip' | '7z' | 'exe';
 
-/** One release with the Windows asset selection and its safety flags. */
+/** One release with the running platform's asset selection and its safety flags. */
 export interface PortReleaseView {
   version: string;
   /** ISO-8601 date as upstream sends it; null when unknown. */
   releasedAt: string | null;
   verified: boolean;
   withdrawn: boolean;
-  /** Windows asset chosen by the recipe's filter; null when none exists. */
+  /** Asset chosen for the running platform; null when none exists. */
   assetName: string | null;
   assetFormat: PortAssetFormat | null;
   sizeBytes: number | null;
@@ -396,6 +418,8 @@ export interface PortDetailView {
   project: PortLink | null;
   source: PortLink | null;
   art: PortArtView;
+  /** The overlay's edition note: what the player must supply from their own copy. */
+  edition: string | null;
   requirements: PortSetupSlot[];
   /** Newest releases first. */
   releases: PortReleaseView[];
@@ -406,6 +430,11 @@ export interface PortDetailView {
   /** Newest verified release newer than the installed version, for the update notice. */
   updateAvailable: PortReleaseView | null;
   noAssetReason: PortNoAssetReason | null;
+  /**
+   * The newest project release with a Linux asset when the verified release has none. It is not
+   * catalog-verified, so the setup asks before using it (design D15).
+   */
+  fallbackRelease: PortReleaseView | null;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -485,6 +514,8 @@ export interface PortInstallRequest {
   acceptUnverifiedChecksum?: boolean;
   /** Confirm an asset a malware scan flagged. */
   acceptMalwareFlag?: boolean;
+  /** Confirm using a release the catalog has not verified (Linux fallback, design D15). */
+  acceptUnverifiedRelease?: boolean;
   /**
    * Set by Retry to reuse the stored plan of a failed, cancelled or interrupted job. Older
    * hosts ignore it and resolve the entry again; verified downloads are still reused (D5).
@@ -505,6 +536,7 @@ export type PortInstallProblem =
   | { code: 'releaseUnavailable'; version: string }
   | { code: 'noVerifiedRelease' }
   | { code: 'noWindowsAsset' }
+  | { code: 'noLinuxAsset' }
   | { code: 'noMatchingAsset' }
   | { code: 'unknownAssetFormat'; filename: string }
   | { code: 'unsupportedFormat'; format: string }

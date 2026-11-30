@@ -281,3 +281,28 @@ This record proves the native image picker, re-encode, save and clear paths. It
 does not prove browser reopen, the provider achievements page or Ludusavi
 retention on Windows.
 
+### PC ports native acceptance — pending
+
+`add-pc-port-catalog` was archived on 2026-11-29 without a native Windows run.
+The acceptance moved to issue #27 and stays open until its results are
+recorded here:
+
+- Execute the Windows test suite (`cargo test --locked --workspace` on
+  `x86_64-pc-windows-msvc`, natively or with Wine). On 2026-11-22 every Windows
+  test target compiled but none executed. CI only compiles Windows targets.
+- Install a release-only port, a guided port whose upstream recipe lists a file
+  hash, and Lantern Engine from a folder and from packages.
+- Confirm the library entries launch, playtime follows the gameplay executable,
+  cancelling and quitting mid-install leave nothing behind, and removing an
+  entry keeps its files.
+
+The Linux ports work changed install code that Windows also runs (planning,
+zip/7z extraction, the job runner and placement), so this acceptance covers it
+as well.
+
+### Third-party plugins native acceptance — pending
+
+`add-third-party-plugins` and `third-party-plugin-data-and-persistence` were
+archived on 2026-11-29 without native Windows runs (tasks 18.3, 20.4-win and
+1.8). They moved to issue #30: the plugin MVP, the database upgrade gate, and
+the shared emulator resource consent, leases and backup/restore locks.

@@ -12,12 +12,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ports::store::PortViewMode;
+use crate::ports::store::{PortPlatformFilter, PortViewMode};
 
 /// Where the PC ports destination exists. Reported through `AppInfo.platform` as well.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PortPlatform {
+    #[default]
     Windows,
     Linux,
     Macos,
@@ -35,9 +36,9 @@ impl PortPlatform {
         }
     }
 
-    /// True when port installs are supported (Windows first, Linux deferred).
+    /// True when this platform has an install strategy. macOS has none.
     pub const fn supports_installs(self) -> bool {
-        matches!(self, Self::Windows)
+        matches!(self, Self::Windows | Self::Linux)
     }
 }
 
@@ -116,24 +117,50 @@ pub struct PortLink {
     pub url: String,
 }
 
-/// Why an entry that supports Windows offers no installable Windows asset.
+/// Why an entry offers no installable asset for the running platform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PortNoAssetReason {
     InstallerOnly,
     NoWindowsAsset,
+    /// The release has no native Linux asset for the running Linux build.
+    NoLinuxAsset,
+    /// The release has no build for this computer's architecture.
+    NoHostArchitecture,
     MissingAsset,
     NoExecutable,
+}
+
+/// How far the host has confirmed an entry's installability on the running platform (design D1).
+///
+/// The catalog listing has no release assets, so an entry starts `Declared` from `supportedOS`.
+/// Once its release details load it becomes `Native` when a supported asset exists and the recipe
+/// can run, or `Blocked` with a reason. Install is enabled only for `Native`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PortAvailability {
+    #[default]
+    Declared,
+    Native,
+    Blocked,
 }
 
 /// Why Install is unavailable for an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PortInstallBlockReason {
+    /// The entry declares Windows only; native Linux and Proton are not available.
+    WindowsOnly,
     Withdrawn,
     NoVerifiedRelease,
+    /// A guided recipe with required slots was not reviewed for Linux (design D14).
+    NotReviewed,
+    /// A required slot can only be produced by the Windows console-package extractor (design D5).
+    ConsoleExtraction,
     InstallerOnly,
     NoWindowsAsset,
+    NoLinuxAsset,
+    NoHostArchitecture,
     MissingAsset,
     NoExecutable,
 }
@@ -143,6 +170,8 @@ impl From<PortNoAssetReason> for PortInstallBlockReason {
         match reason {
             PortNoAssetReason::InstallerOnly => Self::InstallerOnly,
             PortNoAssetReason::NoWindowsAsset => Self::NoWindowsAsset,
+            PortNoAssetReason::NoLinuxAsset => Self::NoLinuxAsset,
+            PortNoAssetReason::NoHostArchitecture => Self::NoHostArchitecture,
             PortNoAssetReason::MissingAsset => Self::MissingAsset,
             PortNoAssetReason::NoExecutable => Self::NoExecutable,
         }
@@ -218,7 +247,8 @@ pub struct PortSetupSlot {
     pub package_option: Option<PortPackageOption>,
 }
 
-/// One merged catalog entry. Only entries supporting Windows are present.
+/// One merged catalog entry the running platform lists. Windows lists Windows entries; Linux
+/// lists Linux or Windows entries, the latter with an install block reason.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortEntryView {
@@ -238,6 +268,8 @@ pub struct PortEntryView {
     pub no_asset_reason: Option<PortNoAssetReason>,
     pub installable: bool,
     pub install_block_reason: Option<PortInstallBlockReason>,
+    /// Declared, native or blocked on the running platform (design D1).
+    pub availability: PortAvailability,
     pub art: PortArtView,
     pub project: Option<PortLink>,
     pub source: Option<PortLink>,
@@ -245,6 +277,9 @@ pub struct PortEntryView {
     pub requirements: Vec<PortSetupSlot>,
     /// Registration key of the library entry this install produced, when installed.
     pub installed_registration_key: Option<String>,
+    /// Version of the newest Linux build offered from the project when the verified release has
+    /// no Linux asset. The user must accept this unverified release before installing it.
+    pub unverified_release_version: Option<String>,
 }
 
 /// Provenance for a completed install, keyed by registration key in [`PortsView`].
@@ -333,6 +368,8 @@ pub struct PortFiltersView {
     pub guided: bool,
     pub verified: bool,
     pub installed: bool,
+    #[serde(default)]
+    pub platform: PortPlatformFilter,
 }
 
 /// Remembered view state.
@@ -428,7 +465,7 @@ impl PortToolsCacheView {
     }
 }
 
-/// One release with the Windows asset selection and its safety flags.
+/// One release with the running platform's asset selection and its safety flags.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortReleaseView {
@@ -457,6 +494,8 @@ pub struct PortDetailView {
     pub project: Option<PortLink>,
     pub source: Option<PortLink>,
     pub art: PortArtView,
+    /// The overlay's edition note, such as what the player must supply from their own copy.
+    pub edition: Option<String>,
     pub requirements: Vec<PortSetupSlot>,
     /// Newest releases first.
     pub releases: Vec<PortReleaseView>,
@@ -465,6 +504,9 @@ pub struct PortDetailView {
     /// Newest verified release newer than the installed version, for the update notice.
     pub update_available: Option<PortReleaseView>,
     pub no_asset_reason: Option<PortNoAssetReason>,
+    /// The newest release with an installable Linux build when the verified release has none. It
+    /// is not catalog-verified; the setup asks before using it (design D15).
+    pub fallback_release: Option<PortReleaseView>,
 }
 
 /// The phases reported on `ports:progress`.
@@ -530,6 +572,7 @@ mod tests {
             no_asset_reason: None,
             installable: true,
             install_block_reason: None,
+            availability: PortAvailability::Native,
             art: PortArtView {
                 capsule: true,
                 hero: false,
@@ -539,6 +582,7 @@ mod tests {
             license: None,
             requirements: Vec::new(),
             installed_registration_key: None,
+            unverified_release_version: None,
         };
         let json = serde_json::to_value(&entry).expect("serializable");
         assert_eq!(json["catalogId"], "qcat_x");
@@ -570,9 +614,9 @@ mod tests {
     }
 
     #[test]
-    fn platform_capability_is_windows_only() {
+    fn platform_capability_covers_windows_and_linux() {
         assert!(PortPlatform::Windows.supports_installs());
-        assert!(!PortPlatform::Linux.supports_installs());
+        assert!(PortPlatform::Linux.supports_installs());
         assert!(!PortPlatform::Macos.supports_installs());
         assert_eq!(PortPlatform::Linux.to_string(), "linux");
     }

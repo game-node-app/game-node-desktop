@@ -11,17 +11,16 @@
 //! - an overlay `setup_file` list replaces the whole upstream `setupFiles` list, because partial
 //!   merging of recipe slots is too easy to get wrong;
 //! - `hidden = true` removes the entry from the list;
-//! - `launcher` becomes `Registration.executable` and `Registration.launchers`, and `gameplay`
-//!   becomes `Registration.gameplay`;
-//! - only entries that support Windows stay in the listable catalog.
+//! - `launcher` and `gameplay` become the registration executables, per platform (design D13);
+//! - the platform rule is applied by the view, not by this merge.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::ports::catalog::{
-    AcceptedHash, CatalogEntry, CopyRoot, Extractor, FromPackage, LauncherRecipe, RecipeError,
-    SetupFile, SetupKind, is_safe_relative_path,
+    AcceptedHash, CatalogEntry, CopyRoot, Extractor, FromPackage, LauncherRecipe, PlatformValue,
+    RecipeError, SetupFile, SetupKind, is_safe_relative_path,
 };
 
 /// The overlay schema version this build understands.
@@ -51,15 +50,20 @@ pub struct Overlay {
 pub struct OverlayEntry {
     /// The GameNode game id used as matching evidence (design D11).
     pub gamenode_game_id: Option<u64>,
-    /// The launch executable, relative to the install folder.
-    pub launcher: Option<String>,
-    /// Gameplay executables; `[]` clears the upstream list.
-    pub gameplay: Option<Vec<String>>,
+    /// The launch executable, relative to the install folder. A scalar is Windows; a table names
+    /// each platform (design D13).
+    pub launcher: Option<PlatformValue<String>>,
+    /// Gameplay executables; `[]` clears the upstream list. A scalar list is Windows; a table names
+    /// each platform.
+    pub gameplay: Option<PlatformValue<Vec<String>>>,
     pub license: Option<String>,
     /// A release version to install instead of the upstream's verified one.
     pub release: Option<String>,
     /// An edition note shown in the detail pane.
     pub edition: Option<String>,
+    /// Marks a guided recipe as reviewed for Linux (design D14). Required setup files run on
+    /// Linux only when this is true; a release-only recipe needs no review.
+    pub linux_reviewed: Option<bool>,
     /// Removes the entry from the list. Installed copies stay in the library.
     pub hidden: bool,
     /// Replaces the upstream `setupFiles` list. `[]` removes guided setup.
@@ -90,6 +94,9 @@ pub struct OverlaySetupFile {
     pub accepted: Vec<AcceptedHash>,
     pub hash_file: Option<String>,
     pub from_package: Option<FromPackage>,
+    /// True when the slot has no direct input path and needs the console-package extractor
+    /// (design D5).
+    pub packages_only: Option<bool>,
 }
 
 impl OverlaySetupFile {
@@ -119,6 +126,7 @@ impl OverlaySetupFile {
             accepted: self.accepted.clone(),
             hash_file: self.hash_file.clone(),
             from_package: self.from_package.clone(),
+            packages_only: self.packages_only.unwrap_or(false),
         }
     }
 }
@@ -164,21 +172,25 @@ impl Overlay {
             if catalog_id.trim().is_empty() {
                 return Err(OverlayError::MissingCatalogId);
             }
-            if let Some(launcher) = &entry.launcher
-                && !is_safe_relative_path(launcher)
-            {
-                return Err(OverlayError::InvalidPath {
-                    entry: catalog_id.clone(),
-                    path: launcher.clone(),
-                });
-            }
-            if let Some(gameplay) = &entry.gameplay {
-                for executable in gameplay {
-                    if !is_safe_relative_path(executable) {
+            if let Some(launcher) = &entry.launcher {
+                for path in launcher.values() {
+                    if !is_safe_relative_path(path) {
                         return Err(OverlayError::InvalidPath {
                             entry: catalog_id.clone(),
-                            path: executable.clone(),
+                            path: path.clone(),
                         });
+                    }
+                }
+            }
+            if let Some(gameplay) = &entry.gameplay {
+                for executables in gameplay.values() {
+                    for executable in executables {
+                        if !is_safe_relative_path(executable) {
+                            return Err(OverlayError::InvalidPath {
+                                entry: catalog_id.clone(),
+                                path: executable.clone(),
+                            });
+                        }
                     }
                 }
             }
@@ -238,11 +250,11 @@ impl Overlay {
         if let Some(game_id) = overlay.gamenode_game_id.filter(|game_id| *game_id != 0) {
             merged.gamenode_game_id = Some(game_id);
         }
-        if let Some(launcher) = &overlay.launcher {
-            merged.launcher_executable = Some(launcher.clone());
+        if let Some(launcher) = overlay.launcher.clone() {
+            merged.launcher_executable = launcher.expand();
         }
-        if let Some(gameplay) = &overlay.gameplay {
-            merged.gameplay_executables = gameplay.clone();
+        if let Some(gameplay) = overlay.gameplay.clone() {
+            merged.gameplay_executables = gameplay.expand();
         }
         if let Some(license) = &overlay.license {
             merged.license = Some(license.clone());
@@ -252,6 +264,9 @@ impl Overlay {
         }
         if let Some(edition) = &overlay.edition {
             merged.edition = Some(edition.clone());
+        }
+        if let Some(reviewed) = overlay.linux_reviewed {
+            merged.linux_reviewed = reviewed;
         }
         if let Some(slots) = &overlay.setup_file {
             let launcher = std::mem::take(&mut merged.launcher);
@@ -277,13 +292,13 @@ impl Overlay {
         Some(merged)
     }
 
-    /// The listable catalog: the overlay merged into every entry, hidden entries removed and
-    /// entries that do not support Windows dropped.
+    /// The merged catalog: the overlay applied to every entry and hidden entries removed. The
+    /// platform rule is not applied here (design D13): the view decides which entries the running
+    /// platform lists, so a Linux-only entry survives the merge and reaches the Linux catalog.
     pub fn apply(&self, entries: Vec<CatalogEntry>) -> Vec<CatalogEntry> {
         entries
             .into_iter()
             .filter_map(|entry| self.merge(entry))
-            .filter(CatalogEntry::supports_windows)
             .collect()
     }
 }
@@ -406,8 +421,14 @@ from_package = {{ extractor = "ps4-pkg", title_id = "CUSA03173", needs_update = 
 
         let entry = &overlay.entry["qcat_lantern"];
         assert_eq!(entry.gamenode_game_id, Some(2100));
-        assert_eq!(entry.launcher.as_deref(), Some("Lantern Engine.exe"));
-        assert_eq!(entry.gameplay, Some(vec!["Bloodborne.exe".to_string()]));
+        assert_eq!(
+            entry.launcher.as_ref().and_then(PlatformValue::as_scalar),
+            Some(&"Lantern Engine.exe".to_string())
+        );
+        assert_eq!(
+            entry.gameplay.as_ref().and_then(PlatformValue::as_scalar),
+            Some(&vec!["Bloodborne.exe".to_string()])
+        );
         let slots = entry.setup_file.as_ref().expect("setup files");
         assert_eq!(slots.len(), 1);
         let slot = slots[0].to_setup_file();
@@ -512,6 +533,149 @@ from_package = {{ extractor = "ps4-pkg", title_id = "CUSA03173", needs_update = 
     }
 
     #[test]
+    fn the_overlay_marks_linux_review_and_package_only_slots() {
+        let overlay = Overlay {
+            schema_version: 1,
+            entry: BTreeMap::from([(
+                "qcat_lantern".to_string(),
+                OverlayEntry {
+                    linux_reviewed: Some(true),
+                    ..OverlayEntry::default()
+                },
+            )]),
+            ..Overlay::default()
+        };
+        overlay.validate().unwrap();
+        let merged = overlay.merge(upstream_entry()).unwrap();
+        assert!(merged.linux_reviewed);
+
+        let slot = OverlaySetupFile {
+            id: "game".into(),
+            label: Some("Game".into()),
+            from_package: Some(crate::ports::catalog::FromPackage {
+                extractor: "ps4-pkg".into(),
+                title_id: None,
+                needs_update: None,
+            }),
+            packages_only: Some(true),
+            ..OverlaySetupFile::default()
+        };
+        let merged = slot.to_setup_file();
+        assert!(merged.packages_only);
+        assert_eq!(merged.kind, SetupKind::Folder);
+    }
+
+    #[test]
+    fn a_windows_launcher_never_reaches_a_linux_install() {
+        use crate::ports::view::PortPlatform;
+
+        let overlay = Overlay::parse(&overlay_toml()).unwrap();
+        let merged = overlay.merge(upstream_entry()).unwrap();
+
+        let windows = merged.executable_roles_for(PortPlatform::Windows);
+        assert_eq!(windows.executable.as_deref(), Some("Lantern Engine.exe"));
+        assert_eq!(windows.gameplay, vec!["Bloodborne.exe".to_string()]);
+
+        // The scalar overlay fields are Windows-only (design D13).
+        let linux = merged.executable_roles_for(PortPlatform::Linux);
+        assert_eq!(linux.executable, None);
+        assert!(linux.launchers.is_empty());
+        assert!(linux.gameplay.is_empty());
+    }
+
+    #[test]
+    fn the_overlay_can_name_a_launcher_per_platform() {
+        use crate::ports::catalog::{PerPlatform, PlatformValue};
+        use crate::ports::view::PortPlatform;
+
+        let overlay = Overlay {
+            schema_version: 1,
+            entry: BTreeMap::from([(
+                "qcat_lantern".to_string(),
+                OverlayEntry {
+                    launcher: Some(PlatformValue::PerPlatform(PerPlatform {
+                        windows: Some("Lantern Engine.exe".into()),
+                        linux: Some("lantern-linux".into()),
+                        macos: None,
+                    })),
+                    gameplay: Some(PlatformValue::PerPlatform(PerPlatform {
+                        windows: Some(vec!["Game.exe".into()]),
+                        linux: Some(vec!["bb-probe".into()]),
+                        macos: None,
+                    })),
+                    ..OverlayEntry::default()
+                },
+            )]),
+            ..Overlay::default()
+        };
+        overlay.validate().unwrap();
+        let merged = overlay.merge(upstream_entry()).unwrap();
+
+        let linux = merged.executable_roles_for(PortPlatform::Linux);
+        assert_eq!(linux.executable.as_deref(), Some("lantern-linux"));
+        assert_eq!(linux.gameplay, vec!["bb-probe".to_string()]);
+        let windows = merged.executable_roles_for(PortPlatform::Windows);
+        assert_eq!(windows.executable.as_deref(), Some("Lantern Engine.exe"));
+        assert_eq!(windows.gameplay, vec!["Game.exe".to_string()]);
+    }
+
+    #[test]
+    fn the_bundled_overlay_reviews_the_diablo_data_slot_for_linux() {
+        let overlay = Overlay::parse(include_str!("../../../../ports/overlay.toml"))
+            .expect("the bundled overlay is valid");
+        let entry = &overlay.entry["qcat_93d3d262-262c-4094-9cf1-fd0011a101cf"];
+        assert_eq!(entry.linux_reviewed, Some(true));
+        let slot = entry
+            .setup_file
+            .as_ref()
+            .and_then(|slots| slots.first())
+            .expect("the DIABDAT.MPQ slot")
+            .to_setup_file();
+        assert!(slot.required);
+        assert_eq!(slot.extensions, vec!["mpq".to_string()]);
+        assert_eq!(slot.root, Some(CopyRoot::Data));
+        assert_eq!(
+            slot.destination.as_deref(),
+            Some("diasurgical/devilution/DIABDAT.MPQ")
+        );
+    }
+
+    #[test]
+    fn the_bundled_overlay_notes_the_god_of_war_disc() {
+        let overlay = Overlay::parse(include_str!("../../../../ports/overlay.toml"))
+            .expect("the bundled overlay is valid");
+        // Both God of War entries ship a launcher that compiles the game from the player's own
+        // disc. The upstream recipe lists no setup slot, so the edition note is what stops the
+        // detail pane from implying nothing is needed.
+        for catalog_id in [
+            "qcat_a89dcd8c-fcad-42a4-8851-ca5ef3b38cdc",
+            "qcat_be67519d-b76e-463b-83a3-dcd626662623",
+        ] {
+            let entry = &overlay.entry[catalog_id];
+            let edition = entry.edition.as_deref().expect("an edition note");
+            assert!(edition.contains("SCUS-97399"), "{catalog_id}");
+            assert!(
+                edition.contains("no game files are included"),
+                "{catalog_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_bundled_overlay_notes_a_readme_derived_dump_requirement() {
+        let overlay = Overlay::parse(include_str!("../../../../ports/overlay.toml"))
+            .expect("the bundled overlay is valid");
+        // From the 2026-11-29 sweep: the recompiler ships no game data and the README says so.
+        let entry = &overlay.entry["qcat_12d8ce57-d656-480a-8bb5-fd61a2732279"];
+        assert_eq!(
+            entry.edition.as_deref(),
+            Some(
+                "Needs your own 'Splosion Man Xbox 360 game dump. No game files are included; you supply them from your own copy."
+            )
+        );
+    }
+
+    #[test]
     fn a_zero_game_id_is_a_placeholder_not_an_identity() {
         let overlay = Overlay {
             schema_version: 1,
@@ -536,8 +700,8 @@ from_package = {{ extractor = "ps4-pkg", title_id = "CUSA03173", needs_update = 
                 "qcat_lantern".to_string(),
                 OverlayEntry {
                     gamenode_game_id: Some(7),
-                    launcher: Some("Lantern.exe".into()),
-                    gameplay: Some(vec!["Game.exe".into()]),
+                    launcher: Some(PlatformValue::Scalar("Lantern.exe".into())),
+                    gameplay: Some(PlatformValue::Scalar(vec!["Game.exe".into()])),
                     license: Some("MIT".into()),
                     release: Some("v0.9.38".into()),
                     edition: Some("Director's Cut".into()),
@@ -548,15 +712,22 @@ from_package = {{ extractor = "ps4-pkg", title_id = "CUSA03173", needs_update = 
         };
         let merged = overlay.merge(upstream_entry()).unwrap();
         assert_eq!(merged.gamenode_game_id, Some(7));
-        assert_eq!(merged.launcher_executable.as_deref(), Some("Lantern.exe"));
-        assert_eq!(merged.gameplay_executables, vec!["Game.exe".to_string()]);
+        assert_eq!(
+            merged.launcher_executable.windows.as_deref(),
+            Some("Lantern.exe")
+        );
+        assert_eq!(merged.launcher_executable.linux, None);
+        assert_eq!(
+            merged.gameplay_executables.windows,
+            Some(vec!["Game.exe".to_string()])
+        );
         assert_eq!(merged.license.as_deref(), Some("MIT"));
         assert_eq!(merged.pinned_release.as_deref(), Some("v0.9.38"));
         assert_eq!(merged.edition.as_deref(), Some("Director's Cut"));
     }
 
     #[test]
-    fn the_listed_catalog_is_windows_only_and_keeps_order() {
+    fn the_merged_catalog_keeps_every_platform_in_order() {
         let overlay = Overlay::parse(&overlay_toml()).unwrap();
         let linux = CatalogEntry {
             catalog_id: "qcat_linux".into(),
@@ -565,16 +736,23 @@ from_package = {{ extractor = "ps4-pkg", title_id = "CUSA03173", needs_update = 
             supported_os: vec!["linux".into()],
             ..CatalogEntry::default()
         };
-        let unsupported = CatalogEntry {
+        let unknown = CatalogEntry {
             catalog_id: "qcat_unknown".into(),
             slug: "unknown".into(),
             name: "Unknown".into(),
             supported_os: vec!["unknown".into()],
             ..CatalogEntry::default()
         };
-        let listed = overlay.apply(vec![linux, upstream_entry(), unsupported]);
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].catalog_id, "qcat_lantern");
+        // The overlay never applies the platform rule; the view lists what the running platform
+        // can run (design D13).
+        let merged = overlay.apply(vec![linux, upstream_entry(), unknown]);
+        assert_eq!(
+            merged
+                .iter()
+                .map(|entry| entry.catalog_id.as_str())
+                .collect::<Vec<_>>(),
+            ["qcat_linux", "qcat_lantern", "qcat_unknown"]
+        );
     }
 
     #[test]
@@ -693,7 +871,10 @@ from_package = {{ extractor = "ps4-pkg", title_id = "CUSA03173", needs_update = 
             .entry
             .get("qcat_example_port")
             .expect("the example documents a fictional catalog entry");
-        assert_eq!(entry.launcher.as_deref(), Some("Example Game Launcher.exe"));
+        assert_eq!(
+            entry.launcher.as_ref().and_then(PlatformValue::as_scalar),
+            Some(&"Example Game Launcher.exe".to_string())
+        );
         let slot = entry
             .setup_file
             .as_ref()

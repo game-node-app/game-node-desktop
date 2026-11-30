@@ -144,7 +144,9 @@ export function Sidebar({
       typeof navigator !== 'undefined' ? navigator.userAgent : null,
       appInfo?.data?.platform,
     );
-  const showPortsDestination = signedIn && platform === 'windows';
+  // The catalog and native installs exist on Windows and Linux; macOS has no install strategy.
+  const showPortsDestination =
+    signedIn && (platform === 'windows' || platform === 'linux');
 
   const collapsed = library?.layout?.sidebarCollapsed ?? false;
   const storedWidth = library?.layout?.sidebarWidth ?? 240;

@@ -173,3 +173,57 @@ protocol preparation after uninstall, rather than only restoring an existing
 session. It is not a pristine OS/user installation or validation of other Linux
 environments. Graphical error dialogs and the remaining unchecked manual cases
 in the implementation plan still need acceptance.
+
+## PC ports scope
+
+The native Linux PC ports change (`add-linux-pc-port-catalog`) is covered by
+automated checks on this host; its packaged acceptance is still open.
+
+Automated:
+
+- `cargo test --locked -p gamenode-app pc_ports` covers the catalog view, the
+  platform rule, the Linux Install block until the folder picker exists, and the
+  running platform's asset selection.
+- `cargo test --locked -p gamenode-platform ports::` covers the plan hand-off,
+  AppImage/zip/7z installs (including a recorded zip mode and an archive whose
+  executable has no execute bit), cancellation, recovery and the launch identity.
+- `cargo test --locked -p gamenode-core ports::` covers asset selection, the
+  format lists, `.run` refusal and extensionless/architecture-suffixed
+  executables.
+- `pnpm --dir ui test --run` covers the catalog, the platform filter, the blocked
+  Install reasons and the setup modal.
+
+Still requires a native Linux packaged run, tracked in issue #28 since the
+change was archived (formerly task 2.6):
+
+- Install a native port from the user's own files and launch it from the library.
+- Choose the install folder through the Linux picker.
+- Confirm an AppImage, a zip and a 7z install end to end, including playtime and
+  removal.
+- Record the results here separately from the Windows acceptance.
+
+WSL and isolated test directories do not establish these packaged results.
+
+### User acceptance — 2026-11-29 (partial)
+
+Reported by the project owner on branch `feat/linux-pc-port-catalog`; the exact
+commit and whether the build was packaged or a development run were not
+recorded.
+
+- DevilutionX (Diablo) installed from its Linux AppImage release.
+- Guided setup accepted the user's own Diablo data file, chosen by its exact
+  path.
+- The installed port ran.
+
+Not reported yet: an archive (zip/tar) install, launching from the library
+entry with playtime tracking, cancelling or quitting mid-install, and removing
+the entry. Those items stay open in issue #28.
+
+## Third-party plugins — pending installed-desktop acceptance
+
+`add-third-party-plugins` was archived on 2026-11-29 with its installed-desktop
+Linux acceptance open (tasks 18.2, 18.4 and 18.11). Fixture and focused native
+evidence stays in the archived change's tasks. The remaining checks moved to
+issue #29: the plugin MVP end to end, official providers unchanged across
+third-party registry states, and disable/enable, update/rollback and restart
+after uninstall in one running desktop.

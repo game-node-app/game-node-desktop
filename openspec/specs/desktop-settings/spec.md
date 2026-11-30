@@ -34,10 +34,10 @@ O modal SHALL fechar pelo botão de fechar no cabeçalho do painel, pela tecla `
 - **THEN** o modal continua aberto
 
 ### Requirement: Navegação por tópicos
-A navegação lateral do modal SHALL listar, nesta ordem, os tópicos Conta, Lojas, Backups, Ferramentas (`Tools`) e Sobre. Cada tópico tem ícone e rótulo, e exatamente um aparece selecionado. Selecionar um tópico SHALL trocar o painel à direita, mostrando título e descrição do tópico, e levar a rolagem do painel ao topo. O tópico selecionado SHALL ser lembrado enquanto o aplicativo estiver em execução, mas não SHALL ser persistido entre reinícios.
+A navegação lateral do modal SHALL listar, nesta ordem, os tópicos Conta, Lojas, Plugins, Backups, Ferramentas (`Tools`) e Sobre. Cada tópico tem ícone e rótulo, e exatamente um aparece selecionado. Selecionar um tópico SHALL trocar o painel à direita, mostrando título e descrição do tópico, e levar a rolagem do painel ao topo. O tópico selecionado SHALL ser lembrado enquanto o aplicativo estiver em execução, mas não SHALL ser persistido entre reinícios.
 
 #### Scenario: Trocar de tópico
-- **WHEN** o usuário seleciona Backups ou Ferramentas (`Tools`) na navegação lateral
+- **WHEN** o usuário seleciona Plugins, Backups ou Ferramentas (`Tools`) na navegação lateral
 - **THEN** o tópico escolhido aparece selecionado, o painel mostra seu título e descrição, e o conteúdo começa no topo
 
 #### Scenario: Reabrir na mesma execução
@@ -64,11 +64,19 @@ O painel Conta SHALL mostrar o estado da conta conectada: nome de exibição e i
 - **THEN** a saída ocorre como pelo menu do app, e o painel passa a mostrar o estado sem sessão
 
 ### Requirement: Painel Lojas
-O painel Lojas SHALL listar as lojas dos provedores embutidos que esta plataforma carrega. Cada loja aparece com nome, estado da conta quando o provedor tiver catálogo, as quantidades de jogos próprios, compartilhados pelo Steam Family e instalados, e o resultado do último escaneamento: encontrados, nenhum encontrado ou falha. O painel SHALL oferecer Reescanear e a escolha global da fonte de tempo de jogo (Loja/Interno), com o texto de ajuda exigido por `desktop-shell`.
+O painel Lojas SHALL listar as lojas dos provedores embutidos que esta plataforma carrega. Cada loja aparece com nome, estado da conta quando o provedor tiver catálogo, as quantidades de jogos próprios e instalados e o resultado do último escaneamento: encontrados, nenhum encontrado ou falha. A quantidade de jogos compartilhados e o aviso de falha do catálogo compartilhado SHALL aparecer somente para provedores que declaram acesso compartilhado e SHALL usar o rótulo declarado, como `Steam Family`. O painel SHALL oferecer Reescanear e a escolha global da fonte de tempo de jogo (Loja/Interno), com o texto de ajuda exigido por `desktop-shell`.
 
 #### Scenario: Steam encontrada
 - **WHEN** o último escaneamento encontrou 18 jogos instalados e a conta tem 312 jogos próprios e 8 compartilhados
-- **THEN** a linha da Steam mostra as três contagens e o estado da conta
+- **THEN** a linha da Steam mostra as três contagens, com a contagem de compartilhados identificada por `Steam Family`, e o estado da conta
+
+#### Scenario: Loja sem acesso compartilhado
+- **WHEN** a conta Epic está conectada com jogos próprios
+- **THEN** o cartão da Epic mostra as contagens de próprios e instalados e não mostra contagem nem aviso de compartilhados
+
+#### Scenario: Falha do catálogo compartilhado
+- **WHEN** a sincronização do catálogo compartilhado da Steam falha e a dos jogos próprios sincroniza
+- **THEN** o cartão da Steam mostra as contagens atualizadas e um aviso não bloqueante que nomeia `Steam Family`
 
 #### Scenario: Falha de escaneamento de uma loja
 - **WHEN** o último escaneamento de uma loja falhou
@@ -193,7 +201,7 @@ Quando houver suporte a backups locais, o painel Backups SHALL expor os controle
 - **THEN** o campo mostra o erro abaixo dele, o destino anterior continua em uso, e a edição permanece pendente
 
 ### Requirement: Painel Ferramentas (Tools)
-O painel Ferramentas (`Tools`) SHALL listar o catálogo de ferramentas suportadas (iniciando com OptiScaler), exibindo licença (`GPL-3.0`), link do código-fonte, versões em cache e espaço ocupado em disco, além de ações para buscar atualizações (`Check for updates`) e limpar pacotes em cache (`Clear cache`) sem afetar instalações ativas ou backups de reversão.
+O painel Ferramentas (`Tools`) SHALL listar o catálogo de ferramentas suportadas (iniciando com OptiScaler), exibindo licença (`GPL-3.0`), link do código-fonte, versões em cache e espaço ocupado em disco, além de ações para buscar atualizações (`Check for updates`) e limpar pacotes em cache (`Clear cache`) sem afetar instalações ativas ou backups de reversão. O painel SHALL listar também, em grupo próprio, as ferramentas auxiliares de extração usadas pela instalação de ports, com licença, link do código-fonte, versão fixada e espaço em cache, e o espaço ocupado pelos downloads de ports em cache, com `Clear cache` que não afeta ports instalados.
 
 #### Scenario: Inspecionar e limpar o cache de ferramentas
 - **WHEN** o usuário abre o tópico Ferramentas em Settings após baixar versões do OptiScaler e ativa `Clear cache`
@@ -202,6 +210,15 @@ O painel Ferramentas (`Tools`) SHALL listar o catálogo de ferramentas suportada
 #### Scenario: Abrir link do repositório oficial e ver licença
 - **WHEN** o usuário visualiza o cartão do OptiScaler no painel Ferramentas ou no modal da ferramenta
 - **THEN** a licença `GPL-3.0` e a ação para abrir o repositório oficial no navegador do sistema estão visíveis e acessíveis
+
+#### Scenario: Ver a ferramenta de extração de pacotes
+- **WHEN** o usuário abre o tópico Ferramentas depois de uma instalação de port que extraiu um pacote de console
+- **THEN** o grupo de ferramentas auxiliares mostra a ferramenta de extração com licença, versão fixada, link do código-fonte e espaço em cache
+
+#### Scenario: Limpar o cache de ports
+- **WHEN** o usuário ativa `Clear cache` para os downloads de ports
+- **THEN** os arquivos de release e da ferramenta de extração em cache são removidos, e os ports instalados e suas entradas na biblioteca permanecem intactos
+- **AND** a limpeza é recusada enquanto uma instalação de port estiver em andamento
 
 ### Requirement: Painel Sobre
 O painel Sobre SHALL mostrar o nome e a versão instalada do aplicativo, a licença GPL-3.0-only, o resumo das licenças de arte, fonte e runtime, e uma ação para ler os avisos de licença completos em visualização rolável nativa sobre o modal, que funciona sem conexão.
@@ -313,7 +330,7 @@ O modal SHALL usar apenas os tokens de estilo do modal de configurações. Isso 
 - **THEN** não há tópicos ou controles de Premium, edição de perfil, notificações, privacidade, aparência ou MCP vindos da referência web
 
 ### Requirement: Third-party plugin management in Stores
-The Stores panel SHALL extend its plugin inventory with separate official and third-party attribution and actions to import, enable, disable, review permissions, check/review updates and remove third-party packages. It SHALL show active version, publisher fingerprint, compatibility and failure status without adding a new navigation topic.
+The Stores panel SHALL extend its plugin inventory with separate official and third-party attribution and actions to import, enable, disable, review permissions, check/review updates and remove third-party packages. It SHALL show active version, publisher fingerprint, compatibility and failure status without adding a new navigation topic. The MVP activation controls apply to provider packages. An installed provider-free extension whose process runtime is unsupported SHALL remain disabled; the inventory SHALL explain runtime unavailability in the user's locale and SHALL NOT offer activation.
 
 #### Scenario: Import example plugin
 - **WHEN** the user selects Install plugin and chooses a reference package
@@ -326,6 +343,22 @@ The Stores panel SHALL extend its plugin inventory with separate official and th
 #### Scenario: Official plugin selected
 - **WHEN** the user selects Steam in the inventory
 - **THEN** its existing official attribution/details remain and third-party permission or update controls cannot alter its grants or bundled binary
+
+#### Scenario: Import review and publisher trust
+- **WHEN** the user selects a local plugin package
+- **THEN** an asynchronous host command stages and validates the archive without executing its payload, and the UI reviews identity, version, compatibility, license, requested permission scopes and publisher fingerprint before installation; first-key trust requires confirmation of the displayed fingerprint and changed keys require explicit re-trust
+
+#### Scenario: Extension package is installed before runtime support
+- **WHEN** the user selects an installed extension package while provider-free process supervision is unavailable
+- **THEN** the inventory shows that its runtime is unavailable, exposes no enable action, and still permits package removal without implying the package is running
+
+#### Scenario: Permission scopes are host-validated
+- **WHEN** a signed-in user saves permission decisions for a third-party plugin
+- **THEN** the host derives requests and allowed scopes from the active verified manifest, defaults every undecided scope to denied, atomically persists the complete decision set and rejects stale profile or grant-revision writes
+
+#### Scenario: Lifecycle commands fail without optimistic state
+- **WHEN** import, activation, disable, permission replacement or removal fails
+- **THEN** the UI retains the last host-reported inventory and permission snapshot, shows an actionable failure state, and refreshes state from the host instead of presenting the requested mutation as successful
 
 ### Requirement: Actionable platform compatibility review
 Import/details and update review SHALL show the target, mandatory requirements, detected effective environment and typed verdict/reasons. Author-tested coverage SHALL be labelled separately from eligibility. Incompatible or indeterminate mandatory checks SHALL prevent activation/Configure while leaving management/removal available. Unknown facts SHALL remain labelled unknown; compatible SHALL NOT imply safe code or successful execution.
@@ -488,8 +521,27 @@ Installation and plugin settings SHALL show declared playtime and pause detectio
 - **THEN** the host shows the application-open warning when applicable and offers a persistent control to disable its accounting
 
 ### Requirement: Public pool permission controls
-Installation and plugin settings SHALL offer independent publication, read, create, update and delete permission choices for the local public pool. The user SHALL be able to select category-wide scopes or individual records. All grants SHALL remain limited to requested, supported operations; persistence SHALL require its separate permission.
+Installation and plugin settings SHALL offer independent publication, read, create, update and delete permission choices for the local public pool. The user SHALL be able to select category-wide scopes or individual records. All grants SHALL remain limited to requested, supported operations; persistence SHALL require its separate permission. The settings SHALL show durable-pool usage and retention per producer without exposing physical paths.
 
 #### Scenario: Read category and update selected record
 - **WHEN** the user grants category-wide read and update on one published runtime record
 - **THEN** the plugin can read that category and update that record but cannot update other records or delete any record without another explicit grant
+
+#### Scenario: Durable usage is visible
+- **WHEN** a producer has durable shared records
+- **THEN** its settings show the retained size, record count and retention limit, and the user can delete the retained data without deleting the plugin
+
+### Requirement: Inventário selecionável de plugins
+O tópico Plugins SHALL listar os plugins disponíveis nesta plataforma e permitir selecionar cada item para consultar seu identificador, origem, estado e sessão do processo. Os detalhes SHALL mostrar as permissões concedidas pela API separadamente dos acessos nativos ao sistema operacional.
+
+#### Scenario: Plugin oficial de pacotes no Linux
+- **WHEN** o usuário abre Plugins num pacote Linux com o plugin de gerenciador de pacotes disponível
+- **THEN** o inventário lista "Gerenciador de pacotes Linux" como oficial e permite consultar `provider.context.read` e `library.discovery`, o estado do executável e seus acessos nativos
+
+#### Scenario: Plugin não disponível nesta plataforma
+- **WHEN** o usuário abre Plugins no Windows
+- **THEN** o inventário não lista o plugin de gerenciador de pacotes Linux
+
+#### Scenario: Selecionar um plugin
+- **WHEN** o usuário seleciona um plugin no inventário
+- **THEN** o item fica marcado como selecionado e os detalhes correspondentes são exibidos

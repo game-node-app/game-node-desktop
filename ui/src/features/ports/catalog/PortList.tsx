@@ -3,12 +3,14 @@ import { useVirtualizer, observeElementRect } from '@tanstack/react-virtual';
 import type { PortEntryView } from '../../../api/ports';
 import { useI18n } from '../../../i18n';
 import { PortArt } from './PortArt';
-import { PortEntryBadges } from './PortBadges';
+import { PortEntryBadges, PortVariantsBadge } from './PortBadges';
 import { versionLabel } from './format';
 
 export interface PortListProps {
   entries: PortEntryView[];
   selectedId: string | null;
+  /** Variant counts by primary catalog id, when the catalog is grouped by game. */
+  variantCounts?: Record<string, number>;
   onSelect: (catalogId: string) => void;
   className?: string;
   style?: React.CSSProperties;
@@ -21,6 +23,7 @@ const INITIAL_HEIGHT = 600;
 interface PortListRowProps {
   entry: PortEntryView;
   index: number;
+  variantCount?: number;
   size: number;
   start: number;
   isSelected: boolean;
@@ -30,6 +33,7 @@ interface PortListRowProps {
 const PortListRow = memo(function PortListRow({
   entry,
   index,
+  variantCount,
   size,
   start,
   isSelected,
@@ -69,11 +73,14 @@ const PortListRow = memo(function PortListRow({
 
       <div className="flex min-w-0 flex-[1_1_200px] items-center pr-3">
         <div className="min-w-0">
-          <div
-            title={entry.name}
-            className="truncate text-sm font-medium text-text-default"
-          >
-            {entry.name}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span
+              title={entry.name}
+              className="truncate text-sm font-medium text-text-default"
+            >
+              {entry.name}
+            </span>
+            <PortVariantsBadge count={variantCount} catalogId={entry.catalogId} />
           </div>
           <div title={meta} className="truncate text-[11px] text-text-dimmed">
             {meta}
@@ -109,6 +116,7 @@ const PortListRow = memo(function PortListRow({
 export const PortList: React.FC<PortListProps> = ({
   entries,
   selectedId,
+  variantCounts,
   onSelect,
   className,
   style,
@@ -209,6 +217,7 @@ export const PortList: React.FC<PortListProps> = ({
                 key={entry.catalogId}
                 entry={entry}
                 index={virtualRow.index}
+                variantCount={variantCounts?.[entry.catalogId]}
                 size={virtualRow.size}
                 start={virtualRow.start}
                 isSelected={selectedId === entry.catalogId}

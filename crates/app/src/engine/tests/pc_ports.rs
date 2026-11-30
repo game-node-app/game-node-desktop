@@ -32,8 +32,9 @@ use gamenode_plugin_protocol::{models, proto::ProviderOperation};
 use tonic::Status;
 
 use crate::engine::pc_ports::{
-    InstallRunner, PortFiltersPatch, PortInstallRequest, PortPreferencesPatch, PortsError,
-    PortsEvent, PortsService, PortsServiceConfig,
+    InstallRunner, PortFiltersPatch, PortInstallRequest, PortPickSuppliedRequest,
+    PortPreferencesPatch, PortSuppliedPickKind, PortSuppliedStatus, PortsError, PortsEvent,
+    PortsService, PortsServiceConfig,
 };
 
 use super::{FakeApi, FakeCreds, harness};
@@ -43,6 +44,7 @@ struct FakeCatalog {
     detail: Option<CatalogEntry>,
     releases: Vec<PortRelease>,
     gate: Arc<Gate>,
+    detail_calls: Arc<AtomicUsize>,
 }
 
 impl FakeCatalog {
@@ -56,7 +58,12 @@ impl FakeCatalog {
             detail,
             releases,
             gate: Arc::new(Gate::open()),
+            detail_calls: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    fn detail_calls(&self) -> usize {
+        self.detail_calls.load(Ordering::SeqCst)
     }
 }
 
@@ -66,6 +73,7 @@ impl CatalogSource for FakeCatalog {
         Ok(self.entries.clone())
     }
     fn detail(&self, _slug: &str) -> Result<CatalogEntry, QuiverError> {
+        self.detail_calls.fetch_add(1, Ordering::SeqCst);
         self.detail.clone().ok_or(QuiverError::InvalidResponse)
     }
     fn releases(&self, _slug: &str) -> Result<Vec<PortRelease>, QuiverError> {
@@ -247,6 +255,54 @@ fn entry() -> CatalogEntry {
     }
 }
 
+fn native_entry() -> CatalogEntry {
+    CatalogEntry {
+        catalog_id: "qcat_native".into(),
+        slug: "native-port".into(),
+        name: "Native Port".into(),
+        supported_os: vec!["linux".into()],
+        verified: Some(VerifiedRelease {
+            version: "v1.0.0".into(),
+            released_at: 1,
+            ..Default::default()
+        }),
+        launcher: LauncherRecipe {
+            folder_name: Some("Native Port".into()),
+            preferred_executables: PreferredExecutables {
+                linux: vec!["Native.AppImage".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// A picker that always answers with the same path, for the guided-setup checks.
+struct FixedPicker(&'static str);
+
+impl gamenode_platform::installations::PortFilePicker for FixedPicker {
+    fn folder(
+        &self,
+        _initial: Option<&str>,
+    ) -> Result<Option<String>, gamenode_core::drm_free::LocalError> {
+        Ok(Some(self.0.to_owned()))
+    }
+    fn file(
+        &self,
+        _extensions: &[String],
+        _initial: Option<&str>,
+    ) -> Result<Option<String>, gamenode_core::drm_free::LocalError> {
+        Ok(Some(self.0.to_owned()))
+    }
+    fn executable(
+        &self,
+        _initial: Option<&str>,
+    ) -> Result<Option<String>, gamenode_core::drm_free::LocalError> {
+        Ok(None)
+    }
+}
+
 fn release(checksum: Option<String>, unverified: Option<String>) -> PortRelease {
     PortRelease {
         release_id: "rel".into(),
@@ -328,6 +384,7 @@ fn service_config(
         store,
         local_games,
         catalog,
+        fallbacks: Arc::new(gamenode_core::ports::fallback::FallbackReleases::default()),
         overlay_fetcher: Arc::new(FakeOverlay),
         clock: Arc::new(FakeClock(AtomicI64::new(1_793_220_348_000))),
         data_dir: std::env::temp_dir(),
@@ -526,6 +583,140 @@ async fn the_catalog_status_carries_seconds_and_the_entries_are_merged() {
 }
 
 #[tokio::test]
+async fn a_catalog_entry_the_platform_does_not_list_is_not_found_and_is_not_fetched() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![entry(), native_entry()],
+        Some(entry()),
+        vec![],
+    ));
+    let (service, rx) = start(service_config(store, local, catalog.clone()));
+    service.open();
+    let _ = wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+    assert_eq!(catalog.detail_calls(), 0);
+
+    assert!(
+        service.detail("qcat_native").expect("no error").is_none(),
+        "Windows does not list a Linux-only entry"
+    );
+    assert_eq!(catalog.detail_calls(), 0, "a hidden entry is never fetched");
+
+    assert!(service.detail("qcat_lantern").expect("no error").is_some());
+    assert_eq!(catalog.detail_calls(), 1);
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn a_hidden_catalog_entry_refuses_a_guided_setup_pick() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![entry(), native_entry()],
+        Some(entry()),
+        vec![],
+    ));
+    let (service, rx) = start(service_config(store, local, catalog));
+    service.open();
+    let _ = wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+
+    let request = PortPickSuppliedRequest {
+        setup_id: "setup-1".into(),
+        catalog_id: Some("qcat_native".into()),
+        slot_id: "game".into(),
+        kind: PortSuppliedPickKind::File,
+        update: false,
+        extensions: vec!["mpq".into()],
+    };
+    let pick = service
+        .pick_supplied(&request, &FixedPicker("/tmp/copy.mpq"))
+        .expect("no error")
+        .expect("a pick");
+    match pick.status {
+        PortSuppliedStatus::Rejected { message, .. } => {
+            assert!(message.contains("not available"), "{message}");
+        }
+        other => panic!("expected a rejection, got {other:?}"),
+    }
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn linux_lists_windows_only_entries_and_still_resolves_them() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![entry(), native_entry()],
+        Some(entry()),
+        vec![],
+    ));
+    let mut config = service_config(store, local, catalog);
+    config.platform = gamenode_core::ports::PortPlatform::Linux;
+    let (service, rx) = start(config);
+    service.open();
+    let _ = wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+
+    assert!(
+        service.detail("qcat_lantern").expect("no error").is_some(),
+        "Linux lists Windows-only entries as blocked"
+    );
+    assert!(service.detail("qcat_native").expect("no error").is_some());
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn linux_serves_the_catalog_and_needs_install_dependencies_for_a_job() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![entry()],
+        Some(entry()),
+        vec![release(Some(format!("sha256:{}", "a".repeat(64))), None)],
+    ));
+    let mut config = service_config(store, local, catalog);
+    config.platform = gamenode_core::ports::PortPlatform::Linux;
+    assert!(
+        config.install.is_none(),
+        "this test config has no install dependencies"
+    );
+    let (service, rx) = start(config);
+    assert!(service.is_supported(), "Linux has an install strategy");
+    service.open();
+    let view = wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+    assert_eq!(view.catalog.entry_count, 1);
+    assert_eq!(view.entries.len(), 1);
+    assert!(view.jobs.is_empty(), "a read-only build queues no jobs");
+
+    // The catalog is usable without install dependencies; queueing needs the runner production
+    // builds construct when the platform supports installs.
+    let error = service
+        .install(&PortInstallRequest {
+            plugin_request_id: None,
+            catalog_id: "qcat_lantern".into(),
+            parent_folder: std::env::temp_dir().to_string_lossy().into_owned(),
+            supplied: Vec::new(),
+            accept_unverified_checksum: false,
+            accept_malware_flag: false,
+            accept_unverified_release: false,
+            retry_job_id: None,
+        })
+        .expect_err("no runner in this config");
+    assert_eq!(
+        error,
+        PortsError::Unavailable("install worker unavailable".into())
+    );
+    service.shutdown();
+}
+
+#[tokio::test]
 async fn preferences_round_trip_and_reach_the_view() {
     let _serial = serial().lock().await;
     let db = database();
@@ -541,6 +732,7 @@ async fn preferences_round_trip_and_reach_the_view() {
                 guided: Some(true),
                 verified: Some(false),
                 installed: Some(false),
+                platform: Some(gamenode_core::ports::PortPlatformFilter::NativeLinux),
             }),
             last_parent_folder: Some(Some(r"D:\Ports".into())),
         })
@@ -548,6 +740,10 @@ async fn preferences_round_trip_and_reach_the_view() {
     let stored = store.preferences().unwrap();
     assert_eq!(stored.view, PortViewMode::List);
     assert_eq!(stored.consoles, ["PlayStation 4"]);
+    assert_eq!(
+        stored.platform_filter,
+        gamenode_core::ports::PortPlatformFilter::NativeLinux
+    );
     assert!(stored.guided);
     assert_eq!(stored.last_parent.as_deref(), Some(r"D:\Ports"));
     let view = wait_for_view(&rx, |view| {
@@ -768,6 +964,7 @@ async fn an_unverified_checksum_needs_the_request_flag() {
         supplied: Vec::new(),
         accept_unverified_checksum: false,
         accept_malware_flag: false,
+        accept_unverified_release: false,
         retry_job_id: None,
     };
     assert!(service.prepare_install(&request).is_err());
@@ -775,6 +972,82 @@ async fn an_unverified_checksum_needs_the_request_flag() {
     let prepared = service.prepare_install(&request).expect("confirmed plan");
     assert!(prepared.plan.asset.unverified);
     assert_eq!(prepared.plan.asset.sha256, "b".repeat(64));
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn a_bundled_fallback_needs_the_unverified_release_flag() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let verified = PortRelease {
+        release_id: "rel-v1".into(),
+        version: "v1.0.0".into(),
+        released_at: 1,
+        assets: vec![PortAsset {
+            id: "win".into(),
+            url: "https://example.com/native-windows.zip".into(),
+            filename: "Native-windows.zip".into(),
+            os: Some("windows".into()),
+            architecture: Some("x86_64".into()),
+            format: Some("zip".into()),
+            size: 10,
+            checksum: Some(format!("sha256:{}", "d".repeat(64))),
+            ..PortAsset::default()
+        }],
+        ..PortRelease::default()
+    };
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![native_entry()],
+        Some(native_entry()),
+        vec![verified],
+    ));
+    let mut config = service_config(store, local, catalog);
+    config.platform = gamenode_core::ports::PortPlatform::Linux;
+    config.fallbacks = Arc::new(
+        gamenode_core::ports::fallback::FallbackReleases::parse(
+            r#"
+[entry."qcat_native"]
+version = "v1.0.1"
+releasedAt = 2
+repository = "owner/native"
+assets = [
+  { filename = "Native.AppImage", url = "https://github.com/owner/native/releases/download/v1.0.1/Native.AppImage", size = 10, sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", format = "appimage", architecture = "x86_64" },
+]
+"#,
+        )
+        .expect("valid fallbacks"),
+    );
+    let (service, rx) = start(config);
+    service.open();
+    wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+
+    let parent = tempfile::tempdir().unwrap();
+    let mut request = PortInstallRequest {
+        plugin_request_id: None,
+        catalog_id: "qcat_native".into(),
+        parent_folder: parent.path().to_string_lossy().into_owned(),
+        supplied: Vec::new(),
+        accept_unverified_checksum: false,
+        accept_malware_flag: false,
+        accept_unverified_release: false,
+        retry_job_id: None,
+    };
+    assert!(service.prepare_install(&request).is_err());
+
+    request.accept_unverified_release = true;
+    let prepared = service
+        .prepare_install(&request)
+        .expect("confirmed fallback plan");
+    assert_eq!(prepared.plan.release.version, "v1.0.1");
+    assert_eq!(prepared.plan.asset.filename, "Native.AppImage");
+    assert_eq!(
+        prepared.plan.risks,
+        vec![gamenode_core::ports::plan::InstallRisk::UnverifiedRelease {
+            version: "v1.0.1".into()
+        }]
+    );
     service.shutdown();
 }
 
@@ -836,6 +1109,7 @@ async fn a_package_install_without_its_required_update_is_blocked() {
             }],
             accept_unverified_checksum: false,
             accept_malware_flag: false,
+            accept_unverified_release: false,
             retry_job_id: None,
         })
         .unwrap_err();
@@ -874,6 +1148,7 @@ async fn retry_reuses_the_stored_plan_and_its_supplied_sources() {
             supplied: Vec::new(),
             accept_unverified_checksum: false,
             accept_malware_flag: false,
+            accept_unverified_release: false,
             retry_job_id: None,
         })
         .expect("plan");
@@ -906,6 +1181,7 @@ async fn retry_reuses_the_stored_plan_and_its_supplied_sources() {
             supplied: Vec::new(),
             accept_unverified_checksum: false,
             accept_malware_flag: false,
+            accept_unverified_release: false,
             retry_job_id: Some(row.id.clone()),
         })
         .expect("retry plan");
@@ -1300,7 +1576,10 @@ async fn a_completed_install_appears_in_the_library_without_a_manual_rescan() {
         shared.ports.local_games = Some(local_store.clone());
         shared.ports.port_store = Some(ports_store.clone());
         shared.state.get_mut().unwrap().library = gamenode_core::library::LibraryMachine::new(
-            crate::providers::load_bundled(gamenode_core::provider::Platform::Windows).providers,
+            crate::providers::load_bundled(
+                gamenode_core::provider::Platform::current().expect("a supported platform"),
+            )
+            .providers,
             Default::default(),
         );
     }
@@ -1519,6 +1798,7 @@ async fn plugin_guided_setup_keeps_the_host_plan_and_waits_for_native_completion
         supplied: vec![],
         accept_unverified_checksum: false,
         accept_malware_flag: false,
+        accept_unverified_release: false,
         retry_job_id: None,
     };
     assert!(h.engine.ports_install(request.clone()).await.is_err());

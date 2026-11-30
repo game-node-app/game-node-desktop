@@ -25,8 +25,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use gamenode_core::drm_free::{LocalError, LocalGameStore};
+use gamenode_core::ports::catalog::PortRelease;
 use gamenode_core::ports::plan::{
     InstallPlanRequest, PlanError, SuppliedChoice, SuppliedSource, folder_name, join_folder,
+    select_asset_for,
 };
 use gamenode_core::ports::store::{
     PortJobResume, PortJobRow, PortPreferences, PortStore, PortViewMode,
@@ -142,6 +144,9 @@ pub struct PortsServiceConfig {
     pub store: Arc<dyn PortStore>,
     pub local_games: Arc<dyn LocalGameStore>,
     pub catalog: Arc<dyn CatalogSource>,
+    /// The one-time generated fallback releases, used only when the verified release has no
+    /// usable Linux build (design D15).
+    pub fallbacks: Arc<gamenode_core::ports::fallback::FallbackReleases>,
     pub overlay_fetcher: Arc<dyn OverlayFetcher>,
     pub clock: Arc<dyn Clock>,
     pub data_dir: PathBuf,
@@ -175,6 +180,8 @@ pub enum PortInstallProblem {
     NoVerifiedRelease,
     /// The release has no Windows asset.
     NoWindowsAsset,
+    /// The release has no Linux asset.
+    NoLinuxAsset,
     /// No asset matches the recipe's asset filter.
     NoMatchingAsset,
     /// The selected asset has no file format.
@@ -210,6 +217,7 @@ impl From<PlanError> for PortInstallProblem {
             PlanError::ReleaseUnavailable { version } => Self::ReleaseUnavailable { version },
             PlanError::NoVerifiedRelease => Self::NoVerifiedRelease,
             PlanError::NoWindowsAsset => Self::NoWindowsAsset,
+            PlanError::NoLinuxAsset => Self::NoLinuxAsset,
             PlanError::NoMatchingAsset { .. } => Self::NoMatchingAsset,
             PlanError::UnknownAssetFormat { filename } => Self::UnknownAssetFormat { filename },
             PlanError::UnsupportedFormat { format } => Self::UnsupportedFormat { format },
@@ -295,6 +303,10 @@ pub struct PortInstallRequest {
     /// Confirm an asset a malware scan flagged.
     #[serde(default)]
     pub accept_malware_flag: bool,
+    /// Confirm installing a release the catalog has not verified, used on Linux when the verified
+    /// release has no Linux build (design D15).
+    #[serde(default)]
+    pub accept_unverified_release: bool,
     /// Reuse the stored plan of a failed, cancelled or interrupted job.
     #[serde(default)]
     pub retry_job_id: Option<String>,
@@ -380,6 +392,7 @@ pub struct PortFiltersPatch {
     pub guided: Option<bool>,
     pub verified: Option<bool>,
     pub installed: Option<bool>,
+    pub platform: Option<gamenode_core::ports::store::PortPlatformFilter>,
 }
 
 /// Reads `null` as `Some(None)` and a value as `Some(Some(value))`; a missing field stays `None`.
@@ -534,12 +547,7 @@ impl PortsService {
     pub fn detail(&self, catalog_id: &str) -> Result<Option<PortDetailView>, PortsError> {
         self.wait_ready();
         let (catalog, overlay) = self.catalog_and_overlay()?;
-        let entry = catalog
-            .entries()
-            .iter()
-            .find(|entry| entry.catalog_id == catalog_id)
-            .cloned();
-        let Some(entry) = entry else {
+        let Some(entry) = self.listed_entry(catalog_id) else {
             return Ok(None);
         };
         let merged_detail = match catalog.detail(&entry.slug) {
@@ -560,18 +568,52 @@ impl PortsService {
             }
         };
         let installed_version = self.installed_version(catalog_id)?;
-        let (detail, facts) = view::build_detail(
+        let (mut detail, mut facts) = view::build_detail(
             &merged_detail,
             Some(&merged_detail),
             &releases,
             installed_version.as_deref(),
+            self.config.platform,
+            None,
         );
+        // A verified release without a usable platform asset can leave Linux players with no
+        // install at all. Offer the project's newest Linux build, but never use it silently.
+        if facts.no_asset_reason.is_some()
+            && !facts.withdrawn
+            && merged_detail.withdrawn.is_empty()
+            && let Some(fallback) = self.fallback_release(&merged_detail)
+        {
+            (detail, facts) = view::build_detail(
+                &merged_detail,
+                Some(&merged_detail),
+                &releases,
+                installed_version.as_deref(),
+                self.config.platform,
+                Some(&fallback),
+            );
+        }
         {
             let mut inner = lock(&self.inner);
             inner.facts.insert(entry.catalog_id.clone(), facts);
         }
         self.emit_view(None);
         Ok(Some(detail))
+    }
+
+    /// The project's releases for the Linux fallback, cached per repository. A failed fetch is
+    /// remembered briefly so browsing blocked entries cannot exhaust GitHub's hourly quota.
+    /// The one-time fallback release for a catalog entry, when the catalog's verified release
+    /// has no usable Linux build. The bundled table is never consulted for Windows.
+    fn fallback_release(
+        &self,
+        entry: &gamenode_core::ports::catalog::CatalogEntry,
+    ) -> Option<PortRelease> {
+        if self.config.platform != PortPlatform::Linux {
+            return None;
+        }
+        let fallback = self.config.fallbacks.release(&entry.catalog_id)?;
+        select_asset_for(PortPlatform::Linux, entry, &fallback).ok()?;
+        Some(fallback)
     }
 
     /// Marks every finished result of one catalog entry seen. Blocking.
@@ -680,8 +722,12 @@ impl PortsService {
     }
 
     /// Opens the native parent-folder picker and remembers a picked folder. Blocking.
-    pub fn pick_parent(&self, initial: Option<&str>) -> Result<Option<String>, PortsError> {
-        let picked = gamenode_platform::installations::pick_folder_starting_at(initial)?;
+    pub fn pick_parent(
+        &self,
+        initial: Option<&str>,
+        picker: &dyn gamenode_platform::installations::PortFilePicker,
+    ) -> Result<Option<String>, PortsError> {
+        let picked = picker.folder(initial)?;
         if let Some(folder) = &picked {
             let mut preferences = self.config.store.preferences()?;
             preferences.last_parent = Some(folder.clone());
@@ -695,24 +741,13 @@ impl PortsService {
     pub fn pick_supplied(
         self: &Arc<Self>,
         request: &PortPickSuppliedRequest,
+        picker: &dyn gamenode_platform::installations::PortFilePicker,
     ) -> Result<Option<PortSuppliedPick>, PortsError> {
         self.wait_ready();
         let path = match request.kind {
-            PortSuppliedPickKind::File => {
-                gamenode_platform::installations::pick_file_with_extensions(
-                    &request.extensions,
-                    None,
-                )
-            }
-            PortSuppliedPickKind::Folder => {
-                gamenode_platform::installations::pick_folder_starting_at(None)
-            }
-            PortSuppliedPickKind::Package => {
-                gamenode_platform::installations::pick_file_with_extensions(
-                    &["pkg".to_owned()],
-                    None,
-                )
-            }
+            PortSuppliedPickKind::File => picker.file(&request.extensions, None),
+            PortSuppliedPickKind::Folder => picker.folder(None),
+            PortSuppliedPickKind::Package => picker.file(&["pkg".to_owned()], None),
         }?;
         let Some(path) = path else {
             return Ok(None);
@@ -726,13 +761,27 @@ impl PortsService {
     }
 
     fn check_supplied(&self, request: &PortPickSuppliedRequest, path: &str) -> PortSuppliedStatus {
-        let slot = request
-            .catalog_id
-            .as_deref()
-            .and_then(|catalog_id| self.find_slot(catalog_id, &request.slot_id));
+        // A pick without a catalog id (an older caller) can only be checked by the picker filters.
+        let Some(catalog_id) = request.catalog_id.as_deref() else {
+            return PortSuppliedStatus::Accepted;
+        };
+        // A port the running platform does not list is unknown here: never validate its slots.
+        let Some(entry) = self.listed_entry(catalog_id) else {
+            return PortSuppliedStatus::Rejected {
+                message: "this port is not available on this platform".to_owned(),
+                accepted_labels: Vec::new(),
+                packages_found: false,
+            };
+        };
         // A package is validated by running it through the extractor during the install; a pick
-        // without a catalog id (an older caller) can only be checked by the picker filters.
-        let Some(slot) = slot else {
+        // naming a slot the entry does not have is left to the install.
+        let Some(slot) = entry
+            .launcher
+            .setup_files
+            .iter()
+            .find(|slot| slot.id == request.slot_id)
+            .cloned()
+        else {
             return PortSuppliedStatus::Accepted;
         };
         if matches!(request.kind, PortSuppliedPickKind::Package) {
@@ -853,7 +902,11 @@ impl PortsService {
     }
 
     /// The executable follow-up for a job whose recipe had no launchable file. Blocking.
-    pub fn pick_executable(&self, job_id: &str) -> Result<Option<String>, PortsError> {
+    pub fn pick_executable(
+        &self,
+        job_id: &str,
+        picker: &dyn gamenode_platform::installations::PortFilePicker,
+    ) -> Result<Option<String>, PortsError> {
         if !self.is_supported() {
             return Err(PortsError::Unsupported);
         }
@@ -875,7 +928,7 @@ impl PortsService {
             .install_folder
             .clone()
             .ok_or_else(|| PortsError::Invalid("the install has no folder yet".into()))?;
-        let Some(picked) = gamenode_platform::installations::pick_executable_in(&folder)? else {
+        let Some(picked) = picker.executable(Some(&folder))? else {
             return Ok(None);
         };
         let relative = relative_inside(&folder, &picked)?;
@@ -895,17 +948,12 @@ impl PortsService {
         }
         self.wait_ready();
         let (catalog, overlay) = self.catalog_and_overlay()?;
-        let entry = catalog
-            .entries()
-            .iter()
-            .find(|entry| entry.catalog_id == request.catalog_id)
-            .cloned()
-            .ok_or_else(|| {
-                PortsError::Invalid(format!(
-                    "the catalog entry {:?} does not exist",
-                    request.catalog_id
-                ))
-            })?;
+        let entry = self.listed_entry(&request.catalog_id).ok_or_else(|| {
+            PortsError::Invalid(format!(
+                "the catalog entry {:?} does not exist",
+                request.catalog_id
+            ))
+        })?;
 
         if let Some(retry_job_id) = &request.retry_job_id {
             let previous = self.config.store.job(retry_job_id)?.ok_or_else(|| {
@@ -952,7 +1000,7 @@ impl PortsService {
                     PortsError::Unavailable("this port is hidden by the overlay".into())
                 })
             })?;
-        let releases = catalog
+        let mut releases = catalog
             .releases(&entry.slug)
             .map(|releases| (*releases).clone())
             .map_err(|error| {
@@ -962,6 +1010,15 @@ impl PortsService {
                         .into(),
                 )
             })?;
+        if self.config.platform == PortPlatform::Linux
+            && request.accept_unverified_release
+            && let Some(fallback) = self.fallback_release(&merged_detail)
+            && !releases
+                .iter()
+                .any(|known| known.version == fallback.version)
+        {
+            releases.push(fallback);
+        }
 
         let supplied = translate_supplied(&request.supplied)?;
         let job_id = gamenode_platform::random::session_id();
@@ -985,6 +1042,7 @@ impl PortsService {
             .collect();
         let supplied_bytes = supplied_bytes(&supplied);
         let plan_request = InstallPlanRequest {
+            platform: self.config.platform,
             entry: merged_detail.clone(),
             releases,
             withdrawn: merged_detail.withdrawn.clone(),
@@ -1006,6 +1064,9 @@ impl PortsService {
                     }
                     gamenode_core::ports::plan::InstallRisk::ScanFlagged { .. } => {
                         request.accept_malware_flag
+                    }
+                    gamenode_core::ports::plan::InstallRisk::UnverifiedRelease { .. } => {
+                        request.accept_unverified_release
                     }
                 });
                 if !confirmed {
@@ -1237,6 +1298,7 @@ impl PortsService {
             preferences: &preferences,
             facts: &facts,
             active_jobs: &active,
+            platform: self.config.platform,
         }))
     }
 
@@ -1272,20 +1334,18 @@ impl PortsService {
         Ok(None)
     }
 
-    fn find_slot(
+    /// The entry a caller on this platform may act on (design D13). A hidden id is treated exactly
+    /// like an unknown one, so it never reaches a detail fetch, a plan or a slot check.
+    fn listed_entry(
         &self,
         catalog_id: &str,
-        slot_id: &str,
-    ) -> Option<gamenode_core::ports::SetupFile> {
+    ) -> Option<gamenode_core::ports::catalog::CatalogEntry> {
         let catalog = lock(&self.inner).catalog.clone()?;
         catalog
             .entries()
             .iter()
-            .find(|entry| entry.catalog_id == catalog_id)?
-            .launcher
-            .setup_files
-            .iter()
-            .find(|slot| slot.id == slot_id)
+            .find(|entry| entry.catalog_id == catalog_id)
+            .filter(|entry| view::lists_entry(entry, self.config.platform))
             .cloned()
     }
 
@@ -1423,6 +1483,9 @@ fn apply_preferences(preferences: &mut PortPreferences, patch: &PortPreferencesP
         }
         if let Some(installed) = filters.installed {
             preferences.installed = installed;
+        }
+        if let Some(platform) = filters.platform {
+            preferences.platform_filter = platform;
         }
     }
     if let Some(last_parent) = &patch.last_parent_folder {
@@ -1754,24 +1817,28 @@ impl Engine {
     pub async fn ports_pick_parent(
         &self,
         initial_folder: Option<String>,
+        picker: std::sync::Arc<dyn gamenode_platform::installations::PortFilePicker>,
     ) -> Result<Option<String>, PortsError> {
         let Some(service) = self.ports_service() else {
             return Err(PortsError::Unsupported);
         };
-        tokio::task::spawn_blocking(move || service.pick_parent(initial_folder.as_deref()))
-            .await
-            .map_err(|_| PortsError::NotReady)?
+        tokio::task::spawn_blocking(move || {
+            service.pick_parent(initial_folder.as_deref(), picker.as_ref())
+        })
+        .await
+        .map_err(|_| PortsError::NotReady)?
     }
 
     /// Guided-setup picker and validation. Hashing runs on a worker thread and reports progress.
     pub async fn ports_pick_supplied(
         &self,
         request: PortPickSuppliedRequest,
+        picker: std::sync::Arc<dyn gamenode_platform::installations::PortFilePicker>,
     ) -> Result<Option<PortSuppliedPick>, PortsError> {
         let Some(service) = self.ports_service() else {
             return Err(PortsError::Unsupported);
         };
-        tokio::task::spawn_blocking(move || service.pick_supplied(&request))
+        tokio::task::spawn_blocking(move || service.pick_supplied(&request, picker.as_ref()))
             .await
             .map_err(|_| PortsError::NotReady)?
     }
@@ -1805,11 +1872,12 @@ impl Engine {
     pub async fn ports_pick_executable(
         &self,
         job_id: String,
+        picker: std::sync::Arc<dyn gamenode_platform::installations::PortFilePicker>,
     ) -> Result<Option<String>, PortsError> {
         let Some(service) = self.ports_service() else {
             return Err(PortsError::Unsupported);
         };
-        tokio::task::spawn_blocking(move || service.pick_executable(&job_id))
+        tokio::task::spawn_blocking(move || service.pick_executable(&job_id, picker.as_ref()))
             .await
             .map_err(|_| PortsError::NotReady)?
     }

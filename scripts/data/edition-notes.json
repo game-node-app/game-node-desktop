@@ -1,0 +1,3824 @@
+[
+ {
+  "catalogId": "qcat_12d8ce57-d656-480a-8bb5-fd61a2732279",
+  "name": "'Splosion Man",
+  "repo": "thefixinhixon/SplosionManRecomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own 'Splosion Man Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b100a2db-dccb-41cd-91e1-fb6679c1f59c",
+  "name": "13 Sentinels: Aegis Rim",
+  "repo": "saulob/13-sentinels-aegis-rim-pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own 13 Sentinels: Aegis Rim game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d776d4ff-29c0-4a0b-9840-dedaae82a559",
+  "name": "3 on 3 NHL Arcade",
+  "repo": "startupandhold/3on3ArcadeRecomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own 3 on 3 NHL Arcade Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_33fc138a-2eb7-485b-922c-33695f6b1eed",
+  "name": "3D Classics",
+  "repo": "nvd123-YT/3DSClassicsRecompiled",
+  "media": "ROM dump",
+  "edition": "Needs your own 3D Classics: Excitebike ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7209370e-608c-4bd3-a410-14491fa4f7ec",
+  "name": "3D Dot Game Heroes",
+  "repo": "irnutsmurt/Cubic.Heroes",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own 3D Dot Game Heroes disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_561b3874-86f9-441c-a4df-38c3c66a1d07",
+  "name": "Ace Combat 5: The Unsung War",
+  "repo": "Harold0777/eagle_five_recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Ace Combat 5: The Unsung War disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e5abca4e-3c65-4129-8915-cca6002fb08e",
+  "name": "Ace Combat 6: Fires of Liberation",
+  "repo": "Dipshet/GracemeriaRecomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Ace Combat 6: Fires of Liberation Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_93c05b88-d9a8-4068-beba-98dea6357954",
+  "name": "Action Man: Operation Extreme",
+  "repo": "GnomeChimpsky/ActionManRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Action Man: Operation Extreme disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6e5c486f-b9e8-4ff3-b6df-c602a7aa34d5",
+  "name": "ActRaiser",
+  "repo": "DerrickGold/ar-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own ActRaiser ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3d015699-0a60-4f61-b9df-11a2f3b76c65",
+  "name": "Aidyn Chronicles: The First Mage",
+  "repo": "Aquatakat/hbht",
+  "media": "ROM dump",
+  "edition": "Needs your own Aidyn Chronicles: The First Mage ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8be4919c-212b-4614-a035-9804bbcc24b1",
+  "name": "Alien Resurrection",
+  "repo": "DiegoDeDios/AlienReRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Alien Resurrection disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f8e234df-0bac-4f3d-b6a5-c7394fbc1753",
+  "name": "Alienation",
+  "repo": "saulob/alienation-pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Alienation game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_24beba92-0af1-4ddf-8ae5-f90b141169a4",
+  "name": "Alone in the Dark",
+  "repo": "nayo186/AloneInTheDarkClassicReborn",
+  "media": "game data files",
+  "edition": "Needs your own Alone in the Dark game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d37b49fc-c5ce-44ec-862b-fa727e7f1414",
+  "name": "Alone in the Dark",
+  "repo": "spacefarergames/AloneInTheDarkReHaunted",
+  "media": "game data files",
+  "edition": "Needs your own Alone in the Dark game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5268eb1b-34e6-4f57-a8b6-4f8f90579b03",
+  "name": "Amnesia: The Dark Descent",
+  "repo": "OSS-Cosmic/AmnesiaTheDarkDescent",
+  "media": "game data files",
+  "edition": "Needs your own Amnesia: The Dark Descent game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_839e7d18-3cde-48b3-9304-9de753dcbb9e",
+  "name": "Amped 2",
+  "repo": "bertibertig/Amped2-Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Amped 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_cc4a1826-e3e2-4000-a48b-3e8d82be732b",
+  "name": "Amped 2",
+  "repo": "Nico-D-eu/RE-Amped2",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Amped 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ae57739a-fe8d-40ad-9b9c-40cdc5956e98",
+  "name": "Animal Crossing: City Folk",
+  "repo": "rob646464/city-folk-recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Animal Crossing: City Folk disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_217ee4c0-010f-4204-8714-e3fa9c22c4f8",
+  "name": "Animal Crossing: New Horizons",
+  "repo": "Nycolazs/ACNHRecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Animal Crossing: New Horizons game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d05c907f-3e6f-40f2-b097-6daead4908cc",
+  "name": "Ape Escape",
+  "repo": "nvd123-YT/ApeEscapeRecompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Ape Escape disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_185afdb8-98db-45a9-9724-14e9681f6524",
+  "name": "Area 51",
+  "repo": "Source2Spy/area51-pc",
+  "media": "game data files",
+  "edition": "Needs your own Area 51 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7003bf06-157e-4722-9584-1f9af0e8b6f4",
+  "name": "Armored Core",
+  "repo": "NeonLightning/AC1Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Armored Core disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_446874ff-2fa8-4706-8293-efda4fc47e27",
+  "name": "Armored Core V",
+  "repo": "GrayRats/ArmoredcoreV-Port",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Armored Core V Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_249b5cdb-2a7c-4573-9e1e-c2b42baccd92",
+  "name": "Armored Core: Last Raven Portable",
+  "repo": "Sifayne/last-raven-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Armored Core: Last Raven Portable disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6c96b7fb-23da-41ec-a35c-db8ddfb0b871",
+  "name": "Astral Chain",
+  "repo": "captainj-sparrow/astral-chain-pc-recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Astral Chain game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_fee39b0e-f110-472d-a917-719a4bc21f2d",
+  "name": "Astro Bot",
+  "repo": "imnotsharingmyname/pcportastrobot",
+  "media": "decrypted game dump",
+  "edition": "Needs your own Astro Bot decrypted game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3ab196d8-4e50-4a2c-aeca-1f4bb464932f",
+  "name": "Asura's Wrath",
+  "repo": "Redgrave961/Vajra",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Asura's Wrath disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a09f25f4-0087-48b1-af17-ce045884c9ca",
+  "name": "Banished",
+  "repo": "tanepiper/unbanished",
+  "media": "game data files",
+  "edition": "Needs your own Banished game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8fa27cb0-a0dd-4dd9-845f-cd484212c19f",
+  "name": "Baroque",
+  "repo": "goodshepherd23/Baroque-PS1-Recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Baroque disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0dc03a94-7d7d-4b86-8f2d-dba47182e51e",
+  "name": "Battle Arena Toshinden",
+  "repo": "mstan/BattleArenaToshindenRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Battle Arena Toshinden disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_69758d0b-3102-4ab4-be75-693ae989e363",
+  "name": "Battle Engine Aquila",
+  "repo": "dlprentice/onslaught-ce",
+  "media": "game data files",
+  "edition": "Needs your own Battle Engine Aquila game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_2923b145-c522-472a-93e5-ea54fcf825db",
+  "name": "Battlefield 1943",
+  "repo": "papand7/Battlefield-1943-BC-Recompilation",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Battlefield 1943 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_30d1f71a-6cd9-4ad4-924f-343fe5a56419",
+  "name": "Battlefield 1943",
+  "repo": "TekRantGaming/Battlefield-1943-Reborn",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Battlefield 1943 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e5087a20-7aca-492c-9eb9-e9e7b44ddc43",
+  "name": "BattleTanx: Global Assault",
+  "repo": "wootbeer/btgarecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own BattleTanx: Global Assault ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f64702ea-60cc-4540-8aa8-f401d9963275",
+  "name": "BattleTech: The Crescent Hawk's Inception",
+  "repo": "Elthial/Crescent-Hawks-Inception-sdl-port",
+  "media": "game data files",
+  "edition": "Needs your own BattleTech: The Crescent Hawk's Inception game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4e2f9094-2faa-4c1a-a153-fe6bdbcedc01",
+  "name": "Battlezone: Rise of the Black Dogs",
+  "repo": "wootbeer/bzrecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Battlezone: Rise of the Black Dogs ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_72249ddb-a416-49b1-a28d-c0ddf9f98f9a",
+  "name": "Bayonetta 2",
+  "repo": "K0NL/B2recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Bayonetta 2 game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b774aa9e-9d66-48af-89fd-391289b1ae29",
+  "name": "Bayonetta 2",
+  "repo": "Zexyen/Moon-River",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Bayonetta 2 game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1cc7bae3-9a21-4f05-a098-b0acf303bb70",
+  "name": "Bayonetta 3",
+  "repo": "Zexyen/Witch-Time",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Bayonetta 3 game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d9ff3f0c-48d3-40c3-979a-c2a8efb93324",
+  "name": "Beach Spikers: Virtua Beach Volleyball",
+  "repo": "kobayashi90/beach_recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Beach Spikers: Virtua Beach Volleyball disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4b34ac49-ee4a-45e6-96a8-c2de75d78fe9",
+  "name": "Bejeweled Blitz Live",
+  "repo": "thefixinhixon/Re-Jeweled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Bejeweled Blitz Live disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_120a9427-6a9d-48cf-9ee2-d0f6283e1b39",
+  "name": "Betrayal at Krondor",
+  "repo": "stellargames/bakagain",
+  "media": "game data files",
+  "edition": "Needs your own Betrayal at Krondor game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6684ef6e-222a-4b28-baa0-ba04e005fb1e",
+  "name": "Big Red Racing",
+  "repo": "BigRedReport/bigredreport",
+  "media": "game data files",
+  "edition": "Needs your own Big Red Racing game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8755259a-2d72-427a-9e70-705c95b2ec98",
+  "name": "Black",
+  "repo": "Katon17/black-linux",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Black disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e95694e9-9e61-4087-930b-ee4e90b2ad38",
+  "name": "Blast Corps",
+  "repo": "djultra64/Power-Dozer",
+  "media": "ROM dump",
+  "edition": "Needs your own Blast Corps ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e95a19c4-e6d2-41f2-95e2-69b736f58b5d",
+  "name": "Blinx: The Time Sweeper",
+  "repo": "mstan/BlinxRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Blinx: The Time Sweeper disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_648cc15b-c0e9-4096-9daa-35ae72fdb63d",
+  "name": "Blood Money",
+  "repo": "sanviler/BloodCash",
+  "media": "disk image",
+  "edition": "Needs your own Blood Money disk image. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_20b9953d-55f3-4d4f-afe3-26960525414c",
+  "name": "Bloodborne",
+  "repo": "ayozetr/bloodborne_linux",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Bloodborne game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_32d17c13-0ccd-4a58-a8a3-45518eefeb5f",
+  "name": "Bloodborne",
+  "repo": "bhuaysan/bloodborne-linux",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Bloodborne game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_452d124c-25a8-441b-8bc2-3683b0693d7f",
+  "name": "Bloodborne",
+  "repo": "Supermedo/bloodborne_pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Bloodborne game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8451d6b4-1a27-4d8c-8101-6da046a93259",
+  "name": "Bloodborne",
+  "repo": "deadinside28/bloodborne_pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Bloodborne game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5b6c09c3-a2ef-4ab6-8820-0416744fbc85",
+  "name": "Bomberman Online",
+  "repo": "nvd123-YT/BombermanOnlineRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Bomberman Online disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_57634ba0-20a6-4d0d-b636-6b449b37457f",
+  "name": "Brave Fencer Musashi",
+  "repo": "Blizz127/brave-fencer-musashi-decomp-port",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Brave Fencer Musashi disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_09213c73-c0f5-434f-bece-9af1cab9b020",
+  "name": "Burnout 3: Takedown",
+  "repo": "xenophobentx/takedawn",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Burnout 3: Takedown disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f765439d-ca16-4ae3-92e7-8060d44b551c",
+  "name": "Burnout 3: Takedown",
+  "repo": "u0rhs/burnout3-native",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Burnout 3: Takedown disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c512b9a6-9456-4895-912a-052612ef3204",
+  "name": "Burnout Revenge",
+  "repo": "shipa-2/Xerenge",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Burnout Revenge Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e11f85f9-d9fd-4f26-b0e6-bebe7db256fb",
+  "name": "Burnout Revenge",
+  "repo": "secretpray/burnout-revenge",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Burnout Revenge Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a726b86e-94a0-4f38-b112-e039a3ed7bbe",
+  "name": "Butterscotch",
+  "repo": "baliebox4916/Butterscotch",
+  "media": "game data files",
+  "edition": "Needs your own copy of a supported game and its game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_011e5614-0676-46dd-9fa1-4bc6b5078854",
+  "name": "Caligo Chaser",
+  "repo": "rubble-za/Caligo-Chaser-DX",
+  "media": "game data files",
+  "edition": "Needs your own Caligo Chaser game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6b6c71a8-97c7-44bc-ac8a-cb3971233daf",
+  "name": "Carmageddon 2: Carpocalypse Now",
+  "repo": "Link4Electronics/Carpocalypse2",
+  "media": "game data files",
+  "edition": "Needs your own Carmageddon 2: Carpocalypse Now game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_67a62ccb-b0d3-4f8d-9c07-28791bf3d7a7",
+  "name": "Castlevania Chronicles",
+  "repo": "Spicywonda/castlevania-chronicles-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Castlevania Chronicles disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_45a4a334-cec0-4334-bf2b-2742561918c0",
+  "name": "Castlevania: Curse of Darkness",
+  "repo": "sergiomanzur/noble-archimedes",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Castlevania: Curse of Darkness disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_af9b5095-c683-4f4b-bf50-88753e7c8acd",
+  "name": "Castlevania: Curse of Darkness",
+  "repo": "jmafort/CastlevaniaCOD-PC",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Castlevania: Curse of Darkness disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4ebf4892-e965-4506-84de-d0232800b46d",
+  "name": "Castlevania: Rondo of Blood",
+  "repo": "gminustwo/RondoRecomp",
+  "media": "game data files",
+  "edition": "Needs your own Castlevania: Rondo of Blood game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_26ea9666-76ad-4003-bfc7-f6a38bd0eab5",
+  "name": "Castlevania: Symphony of the Night",
+  "repo": "birabittoh/NocturneRecomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Castlevania: Symphony of the Night Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5be560ce-b66d-4d61-92a3-1c9e50b5c614",
+  "name": "Catacomb 3D",
+  "repo": "ArnoAnsems/CatacombGL",
+  "media": "game data files",
+  "edition": "Needs your own Catacomb 3D game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_30eefab4-ebd3-4bee-96ea-1b028a38743c",
+  "name": "Chaos Rings",
+  "repo": "DuIslingr/CR1-U",
+  "media": "game data files",
+  "edition": "Needs your own Chaos Rings game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_358c0ac6-de39-4639-9ef7-f8f7b2ee6213",
+  "name": "Chaos Rings II",
+  "repo": "DuIslingr/CR2-U",
+  "media": "game data files",
+  "edition": "Needs your own Chaos Rings II game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ec0c11dc-14fa-4ee9-a691-4af6a59f9073",
+  "name": "Chaos Rings III",
+  "repo": "DuIslingr/CR3-U",
+  "media": "game data files",
+  "edition": "Needs your own Chaos Rings III game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c86a4c04-135b-48cf-970a-8525673a4447",
+  "name": "Chaos Rings Omega",
+  "repo": "DuIslingr/CRO-U",
+  "media": "game data files",
+  "edition": "Needs your own Chaos Rings Omega game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b2d9715b-9a48-483d-b246-6b9ca3cfb9d3",
+  "name": "ChuChu Rocket!",
+  "repo": "TideGear/ChuChu-Rocket-Re-Nyastered",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own ChuChu Rocket! disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d0a4f899-b899-4628-b7d5-775d6ef4382f",
+  "name": "Civilization Revolution",
+  "repo": "ReRevvedRecomp/rerevved",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Civilization Revolution Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_70e33343-189f-4503-a17f-227a89cbfed2",
+  "name": "ClayFighter 64",
+  "repo": "djultra64/ClayFighter64",
+  "media": "ROM dump",
+  "edition": "Needs your own copy of a supported game and its ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_85240618-a1e5-4d87-b0b6-471335548836",
+  "name": "Colin McRae Rally 04 launcher (rea-colin-mcrae-4)",
+  "repo": "akitaonrails/rea-colin-mcrae-4",
+  "media": "game data files",
+  "edition": "Needs your own Colin McRae Rally 04 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a6aa5fdd-41bb-40da-93dc-771e000a4eb2",
+  "name": "Colin McRae Rally 2005 launcher (rea-colin-mcrae-2005)",
+  "repo": "akitaonrails/rea-colin-mcrae-2005",
+  "media": "game data files",
+  "edition": "Needs your own Colin McRae Rally 2005 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1d91874e-9404-4cb8-a4a4-b10801c60dd8",
+  "name": "Colin McRae Rally 3 launcher (rea-colin-mcrae-3)",
+  "repo": "akitaonrails/rea-colin-mcrae-3",
+  "media": "game data files",
+  "edition": "Needs your own Colin McRae Rally 3 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b3860bb7-0ed0-4b7e-8e3f-9fa52659edf1",
+  "name": "Colin McRae Rally launcher (rea-colin-mcrae)",
+  "repo": "akitaonrails/rea-colin-mcrae",
+  "media": "game data files",
+  "edition": "Needs your own Colin McRae Rally game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_21d1cb65-5625-4e06-8257-e3547ea6a7ea",
+  "name": "Command & Conquer: Generals",
+  "repo": "fbraz3/GeneralsX",
+  "media": "game data files",
+  "edition": "Needs your own Command & Conquer: Generals Zero Hour game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_92201240-363e-4812-ac96-1f90f2e287c7",
+  "name": "Command & Conquer: Red Alert 2",
+  "repo": "YuriPlanet/vera20k",
+  "media": "game data files",
+  "edition": "Needs your own Command & Conquer: Red Alert 2 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_98d4b36e-0758-475e-a3c6-0481c02012ca",
+  "name": "Corridor 7: Alien Invasion",
+  "repo": "jeddhor/EC7Wolf",
+  "media": "game data files",
+  "edition": "Needs your own Corridor 7: Alien Invasion game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_69817c32-14c1-4186-bbb3-cd74bdc5e863",
+  "name": "Crackdown",
+  "repo": "saulob/crackdown-xbox360-recompiled",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Crackdown Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_48a55955-3858-4886-a0ed-8d4a4fd02ff8",
+  "name": "Crash Bandicoot 2: Cortex Strikes Back",
+  "repo": "Alejandro-Estrada-1/crash2-native",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Crash Bandicoot 2: Cortex Strikes Back disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9b2338e2-a27f-4e5a-99e6-07354df31ccc",
+  "name": "Crash Bash",
+  "repo": "jake-r-r-w/crash_bash_decomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Crash Bash disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7e4c8bc1-cb70-459a-a047-172f71f8419a",
+  "name": "Crash of the Titans",
+  "repo": "VitoMiguelF/crashott-pc",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Crash of the Titans Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0038a05f-22ac-4901-99d8-c9c25e11c199",
+  "name": "Crash Tag Team Racing",
+  "repo": "Miguel0827/Crash-Tag-Team-Racing-PC",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Crash Tag Team Racing disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_65fa9415-28da-42de-b32e-13bbc471eaea",
+  "name": "Crash Team Racing Nitro-Fueled",
+  "repo": "Ryu7w7/OCTR-NitroFueled-PC",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Crash Team Racing: Nitro-Fueled game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a136a2bc-3834-4cf3-b5a0-204113715108",
+  "name": "Crash Twinsanity",
+  "repo": "menaman123/TwinsanityEvolved",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Crash Twinsanity disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8e9e663a-74a8-40c9-ac98-372ce1f2c35e",
+  "name": "Crash: Mind over Mutant",
+  "repo": "Maxilure/MindOver-Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Crash: Mind over Mutant disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5372502b-d4f2-456b-a4c2-7269ee0cba85",
+  "name": "Crimson Skies: High Road to Revenge",
+  "repo": "saironbusatto/CrimsonSkiesRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Crimson Skies: High Road to Revenge disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f001830c-2bc9-44a3-a378-7e30917b748e",
+  "name": "Darkest Fear",
+  "repo": "nitanmarcel/darkest-fear-libgdx",
+  "media": "game data files",
+  "edition": "Needs your own Darkest Fear game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e2a3ec90-e400-4dfc-9b49-95655e173c64",
+  "name": "Darkmere",
+  "repo": "sanviler/Lightmere",
+  "media": "disk image",
+  "edition": "Needs your own Darkmere disk image. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_74bde6f0-c153-4baf-8bca-5e1b856d6f0f",
+  "name": "Darkwatch",
+  "repo": "linkssy2/DarkwatchDarkerEdition",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Darkwatch disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_303e326e-f9a6-44ea-8b07-2b70bfd714d9",
+  "name": "Dead Nation",
+  "repo": "rcostanza/dead-nation-ps4-recomp",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Dead Nation game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5e285f36-af2e-4bcc-aca3-1028b801d2e7",
+  "name": "Dead or Alive 2 Ultimate",
+  "repo": "NoRain211/doa2u-re",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Dead or Alive 2 Ultimate disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_199ebdb4-99b9-48f4-a2c9-77d6440be1fc",
+  "name": "Dead or Alive 3",
+  "repo": "NoRain211/doa3-re",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Dead or Alive 3 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8251a1e7-46b0-4c1c-8521-d29d1220d357",
+  "name": "Deception IV: The Nightmare Princess",
+  "repo": "rcostanza/Deception-IV-NightmarePrincess-recomp",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Deception IV: The Nightmare Princess game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3642eb07-e61d-44f4-85d8-bd3d968e76c2",
+  "name": "Def Jam: Fight for NY",
+  "repo": "vyanhursky/DefJamFFNY-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Def Jam: Fight for NY disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_387b55a6-579e-458c-a447-115ae8f8db7a",
+  "name": "Demon's Souls",
+  "repo": "JonathanDC64/Soulbrandt",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Demon's Souls disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6f6beb7b-fc2c-412b-be17-a6dd9237db0e",
+  "name": "Descent 3",
+  "repo": "DescentDevelopers/Descent3",
+  "media": "game data files",
+  "edition": "Needs your own Descent 3 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f325c831-b5a4-4614-b469-7af5da263f84",
+  "name": "Deus Ex",
+  "repo": "Grissyelda/dx-rust",
+  "media": "game data files",
+  "edition": "Needs your own Deus Ex game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3022b5c7-dfc5-483e-83c1-cec69c4f5ef6",
+  "name": "Diablo II: Lord of Destruction",
+  "repo": "psi29a/d2decomped",
+  "media": "game data files",
+  "edition": "Needs your own Diablo II game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_eefb79ce-f848-4081-b2f3-78f8d49ae5e3",
+  "name": "Diablo III: Reaper of Souls – Ultimate Evil Edition",
+  "repo": "CaduGimenes/SanctuaryPort",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Diablo III: Eternal Collection game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5fe6ac91-f6a5-4010-b5ea-2ded04293a21",
+  "name": "Dig Dug",
+  "repo": "TekRantGaming/digdug-native",
+  "media": "ROM dump",
+  "edition": "Needs your own Dig Dug ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ebf9729c-1789-478d-81c7-c564fe4e58d7",
+  "name": "Digimon Rumble Arena 2",
+  "repo": "gabrielmedeiros1337/digimonra2-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Digimon Rumble Arena 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1068049b-4b58-4080-ab02-ee585f888b14",
+  "name": "Digimon World 2",
+  "repo": "Wyrelade/DW2-PC",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Digimon World 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_241e44fb-b495-438f-a6e1-a2074a6e75ae",
+  "name": "Digimon World 3",
+  "repo": "ArmDucks/DigimonWorld3-Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Digimon World 3 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_40b9b7c1-d1b8-427b-ac53-59f3cb63d98a",
+  "name": "Digimon World 4",
+  "repo": "lorransouzaaguiar/Digimon-World-4-Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Digimon World 4 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_910b976c-fb94-428d-9a1d-692b84ffa9a8",
+  "name": "Dinosaur Planet",
+  "repo": "n64hub/dinosaur-planet-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Dinosaur Planet ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_fddd4652-aeb7-47fd-8eb8-3a2488f6a29f",
+  "name": "Colin McRae: DiRT",
+  "repo": "akitaonrails/rea-dirt",
+  "media": "game data files",
+  "edition": "Needs your own DiRT game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_11a0fad3-924b-4f75-8ad6-5437292e4a03",
+  "name": "DiRT Rally launcher (rea-dirt-rally)",
+  "repo": "akitaonrails/rea-dirt-rally",
+  "media": "game data files",
+  "edition": "Needs your own DiRT Rally game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7bd198ac-99b0-4c65-905f-eb4ba8343c30",
+  "name": "Disruptor",
+  "repo": "RecompTeam/DisruptorRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Disruptor disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4c2ff91d-bf4d-4c6c-9583-939c0b52badf",
+  "name": "DJMax Portable 3",
+  "repo": "burnermanx/emotionalsense-p3",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own DJMax Portable 3 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0af4797f-fbc8-4cbd-a7cc-67600b4c2a02",
+  "name": "DoDonPachi",
+  "repo": "CapsLock4284/DoDonPachi-Recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own DoDonPachi ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_575fb2e5-408f-488e-8ab3-ee82db96c8d5",
+  "name": "Dogs of War",
+  "repo": "voodatari/Dogs-of-War-Atari-ST-Recomp",
+  "media": "game data files",
+  "edition": "Needs your own Dogs of War game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_02d67319-e58c-4cf6-aa15-cc7ca70ffe0e",
+  "name": "Donkey Kong Bananza",
+  "repo": "Lucas-blip-png/dkb-pc-recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Donkey Kong Bananza game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_778dc61d-dda9-427e-8008-ccc071affc0c",
+  "name": "DonPachi",
+  "repo": "CapsLock4284/DonPachi-Recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own DonPachi ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ea61b600-15c5-4782-a73f-fbcf7cb34448",
+  "name": "Doom",
+  "repo": "vanessakindell/wadsmoosh-plus",
+  "media": "game data files",
+  "edition": "Needs your own Doom game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1587ca23-4235-4662-9700-b809f372418a",
+  "name": "Doom 3: BFG Edition",
+  "repo": "klaussilveira/chocolate-doom3-bfg",
+  "media": "game data files",
+  "edition": "Needs your own Doom 3: BFG Edition game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ad0e127f-611b-4eeb-b539-1c6231a66de4",
+  "name": "Doom 64",
+  "repo": "atsb/Doom64EX-Plus",
+  "media": "ROM dump",
+  "edition": "Needs your own Doom 64 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c63b96bd-8665-4ab1-ab3b-4716d8bb511d",
+  "name": "Doraemon 3: Nobita no Machi SOS!",
+  "repo": "citrongames/Dora64-3",
+  "media": "ROM dump",
+  "edition": "Needs your own Doraemon 3: Nobita no Machi SOS! ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a34595fe-48a5-4247-a973-815b2122fe98",
+  "name": "Doraemon: Nobita to Mittsu no Seireiseki",
+  "repo": "citrongames/Dora64",
+  "media": "ROM dump",
+  "edition": "Needs your own Doraemon: Nobita to Mittsu no Seireiseki ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_baec76c3-4424-49d2-83c9-3f873074238d",
+  "name": "Double Dragon II: The Revenge",
+  "repo": "gabbycat4/DD2Recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Double Dragon II: The Revenge ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0ab7d6a0-e2d6-472b-a9b3-c9f074773f9d",
+  "name": "Downhill Domination",
+  "repo": "skuza-oss/downhill-revived",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Downhill Domination disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_59ffa851-319e-42dd-8656-1721477a2ef9",
+  "name": "Dragon Ball Z: Budokai Tenkaichi 3",
+  "repo": "z3xox/Tenkaichi3Decomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Dragon Ball Z: Budokai Tenkaichi 3 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3d793f92-43ad-4082-b4f3-07b5578758e9",
+  "name": "Dragon Ball Z: Budokai Tenkaichi 4 Tag Team",
+  "repo": "NauTaro/DBZ-BT4-Tag-Team-Decomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Dragon Ball Z: Budokai Tenkaichi 4 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6859ac32-ae6b-42cf-ae8a-761deb1d273f",
+  "name": "Dragon Ball Z: Burst Limit",
+  "repo": "iExplosiveRage/DBZ-Burst-Limit-Recompiled",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Dragon Ball Z: Burst Limit Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_827d1def-a422-4eaa-b3bb-ef63745d3d7b",
+  "name": "Dragon Quest IX: Sentinels of the Starry Skies",
+  "repo": "sackchief/dqix-enhanced",
+  "media": "ROM dump",
+  "edition": "Needs your own Dragon Quest IX: Sentinels of the Starry Skies ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5fa71e33-cadb-4c04-87d9-d706607ddd8e",
+  "name": "Dragon Quest VIII: Journey of the Cursed King",
+  "repo": "Sinan-Karakaya/DQ8-Recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Dragon Quest VIII: Journey of the Cursed King disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6a5b1a63-ab49-4594-ad28-a28158713dbd",
+  "name": "Dragon's Crown Pro",
+  "repo": "Nezara/OpenCrown-PC",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Dragon's Crown Pro game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ebcc8262-2039-4735-bd53-331643ace53d",
+  "name": "Duke Nukem",
+  "repo": "PaulloDEC/techbot",
+  "media": "game data files",
+  "edition": "Needs your own Duke Nukem game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8f0ab6c7-578b-422e-a830-ac4bf8f0d1d9",
+  "name": "Dune 2000",
+  "repo": "OpenD2K/opend2k",
+  "media": "game data files",
+  "edition": "Needs your own Dune 2000 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ab984e81-aaa6-4039-b338-bebf271c7b75",
+  "name": "Earth 2140",
+  "repo": "OpenE2140/OpenE2140",
+  "media": "game data files",
+  "edition": "Needs your own Earth 2140 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3291d645-97a2-477e-a783-dc36e8eea488",
+  "name": "EarthBound",
+  "repo": "rages4calm/earthbound-companion",
+  "media": "ROM dump",
+  "edition": "Needs your own EarthBound ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f0e306ca-3da5-4a84-9e6c-6c978f438ed2",
+  "name": "Earthsiege 2",
+  "repo": "kevinfoley/Herculan",
+  "media": "game data files",
+  "edition": "Needs your own Earthsiege 2 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7d63bb58-ff5c-4ae8-813e-c1c95336d87b",
+  "name": "Eglantine",
+  "repo": "Eglantine-Community/Eglantine",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own copy of a supported game and its game dump with keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_346398da-0441-42d6-83b7-f5ae6f1a0b44",
+  "name": "El Chavo Kart",
+  "repo": "saulob/el-chavo-kart-recompiled",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own El Chavo Kart Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b731dda9-a7fd-4722-974d-dd6fc814f70f",
+  "name": "Enchanted Arms",
+  "repo": "IAndrewJJ/EnchantedArmsRecomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Enchanted Arms Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6b4fdf1d-fdcd-48d6-809b-2b34ef3cf33f",
+  "name": "Espgaluda II Black Label",
+  "repo": "cerroverb/espgaluda2-recomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Espgaluda II Black Label Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ac2f8a2e-3731-49d6-8b31-36dbcd166427",
+  "name": "F-Zero",
+  "repo": "craigshaw/FZeroRecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own F-Zero ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1f36926e-4cbb-4cb0-a687-6989cedd9e8a",
+  "name": "F-Zero GX",
+  "repo": "Mabec-games/F-ZERO-GLINUX",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own F-Zero GX disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e0c00b08-27e7-42ef-b3fd-c2a812b64f21",
+  "name": "Fable II",
+  "repo": "darokk/Fable-2-Recomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Fable II Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_664760d8-c1b1-4281-ac99-8cb34d8f8549",
+  "name": "FIFA Street",
+  "repo": "samuelit0davila/fifa-street-pc-port",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own FIFA Street Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bc30b26d-ad11-4a78-973a-0c85b461c7bb",
+  "name": "FIFA Street",
+  "repo": "Ken5998/fifa-street-arm64",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own FIFA Street Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1ee12e26-f235-48f5-a7e9-7339e8f7425a",
+  "name": "Fight Night Round 3",
+  "repo": "djultra64/Fight-Night-Round-3-Recomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Fight Night Round 3 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b590e5a0-aabb-4972-8467-861b3f77f76e",
+  "name": "Fighters Megamix",
+  "repo": "tmcleroy/fighters-megamix-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Fighters Megamix disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7dfd5af3-24d9-4f48-868e-f70ecc79a062",
+  "name": "Fighting Vipers",
+  "repo": "tmcleroy/fighting-vipers-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Fighting Vipers disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_54420999-6434-4c85-be10-44513e2d491c",
+  "name": "Final Fantasy III",
+  "repo": "ausnick2001/OpenFF3-Enhanced",
+  "media": "game data files",
+  "edition": "Needs your own Final Fantasy III (3D Remake) game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_32011eaa-d7cd-4674-a294-c6739e5bceb8",
+  "name": "Final Fantasy Tactics Advance",
+  "repo": "DragonautMk/FFTA-DE-ReBuild",
+  "media": "ROM dump",
+  "edition": "Needs your own Final Fantasy Tactics Advance ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6bafd594-4a20-48f6-99b1-f9cfd426e8ed",
+  "name": "Final Fantasy Tactics Advance",
+  "repo": "Jorge262007/FFTARecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Final Fantasy Tactics Advance ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f9c24eec-878a-430c-be21-a17887964315",
+  "name": "Final Fantasy Tactics Advance",
+  "repo": "james2doyle/ffta-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Final Fantasy Tactics Advance ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_29a812c4-4c4e-4aba-851f-c3c792e3309a",
+  "name": "Fire Emblem: Awakening",
+  "repo": "Zelkin1/fe-awakening-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Fire Emblem: Awakening ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_67433f24-a429-4188-bc3a-b77298b584cd",
+  "name": "Fire Emblem: Fortune's Weave",
+  "repo": "metrist38/fefw-recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Fire Emblem: Fortune's Weave game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f111e34b-2412-420d-920a-d2318a21d0cb",
+  "name": "Fire Emblem: Fortune's Weave",
+  "repo": "XiONDiGiTaL/emblemweave",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Fire Emblem: Fortune's Weave game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_44b84240-8c86-4e3c-95a1-65a773c530d2",
+  "name": "Fire Emblem: Three Houses",
+  "repo": "Rio77/fe3h-deck-recomp",
+  "media": "game data files",
+  "edition": "Needs your own Fire Emblem: Three Houses game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5afbddc5-935c-44be-9e87-6dac22705b45",
+  "name": "Fist of the North Star: Lost Paradise",
+  "repo": "ItalianKuze/port-ga-gotoku",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Fist of the North Star: Lost Paradise game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_345cbdad-d747-4fde-937a-1b67153fb0b5",
+  "name": "Forza Horizon",
+  "repo": "FH1-ReImagined/ForzaHorizon1-ReImagined",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Forza Horizon Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_399ed6b4-d99d-4b70-acdf-2c2ccf28cb41",
+  "name": "Forza Horizon",
+  "repo": "arcanite24/pinyon-shift",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Forza Horizon Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e0cbc9d0-4184-4e00-8287-fa3b95b73f43",
+  "name": "Forza Horizon",
+  "repo": "Ken5998/pinyon-shift-arm64",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Forza Horizon disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e7065869-f6a0-4d5e-8cc6-fff581b09c07",
+  "name": "Forza Horizon 1: ReImagined",
+  "repo": "Ken5998/fh1-reimagined-arm64",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Forza Horizon Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_155fe6e5-d244-4d29-84b8-2f5552f42dcf",
+  "name": "Forza Horizon 2",
+  "repo": "Ken5998/fh2-recompiled-arm64",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Forza Horizon 2 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bb79741f-dfcc-48ce-84b3-3864e6bc082b",
+  "name": "Forza Motorsport 2",
+  "repo": "zer0ducksgiven/Forza-Motorsport-2-ReGPU",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Forza Motorsport 2 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f501b3fb-aa59-4121-a437-4ffd2ac7174c",
+  "name": "Forza Motorsport 3",
+  "repo": "braaap-stututu/FM3-ReGPU",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Forza Motorsport 3 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_517a5aa0-3c13-4e3f-a889-7beb986d1e1e",
+  "name": "Fox Ranger",
+  "repo": "second-save/fox-ranger-recomp-translation",
+  "media": "game data files",
+  "edition": "Needs your own Fox Ranger game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d05115f9-10c2-44d7-8740-f06bd8634ab1",
+  "name": "FTL: Faster Than Light",
+  "repo": "naparuba-retro/ftl-ios-recomp",
+  "media": "game data files",
+  "edition": "Needs your own FTL: Faster Than Light game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d8a3a9f5-9647-4249-8ca0-45f29c947fb6",
+  "name": "Future Cop: L.A.P.D.",
+  "repo": "RadiatorTwo/future_rust_cop",
+  "media": "game data files",
+  "edition": "Needs your own Future Cop: L.A.P.D. game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e6f131d2-1496-487f-aa30-fcdaa7635924",
+  "name": "Fuzion Frenzy",
+  "repo": "abilliontokens/fuzionfrenzy-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Fuzion Frenzy disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1b782a26-3926-4df8-a15b-822645833bc9",
+  "name": "Galaxy Angel II",
+  "repo": "ObeseCatLord/Galaxy-Angel-II-PC",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Galaxy Angel II disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_27afc96d-78b1-41db-a499-a39f5b51bef7",
+  "name": "Galerians",
+  "repo": "goodshepherd23/Galerians-Recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Galerians disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_36341a56-f93b-4855-a355-95a59230ea27",
+  "name": "Gauntlet: Dark Legacy",
+  "repo": "jeddhor/GauntletDLRedone",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Gauntlet Dark Legacy disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4fc80653-d981-46b8-b74c-ce52dde2ac3b",
+  "name": "Gauntlet Dark Legacy",
+  "repo": "sabishii-bit/Gauntlet-Dark-Legacy-PC-Port",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Gauntlet Dark Legacy disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7f841eeb-5a71-4f06-aaa6-6318120eed44",
+  "name": "Gears of War 2",
+  "repo": "santiquiroz/gears-of-war-2-pc-port",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Gears of War 2 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4f967b3d-575f-4b9d-a3d2-e84486980b9b",
+  "name": "Gears of War 3",
+  "repo": "GloriousEggroll/squarehole360",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Gears of War 3 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6b8fc823-5366-4c58-920f-607facaf8337",
+  "name": "Genma Onimusha",
+  "repo": "sloppinheimer/genma-onimusha-port",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Genma Onimusha disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_02078c99-3c76-4dc5-b816-7671855c0c09",
+  "name": "Glover",
+  "repo": "ThatGuyMcd/Glover-R",
+  "media": "ROM dump",
+  "edition": "Needs your own Glover ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5ffbfee2-646d-423c-840e-9ad3550d6f22",
+  "name": "God Hand",
+  "repo": "God-Hand-Rearmed/God-Hand-Rearmed",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own God Hand disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1c45c84a-b50b-43af-8847-386aa30d663f",
+  "name": "God of War III Remastered",
+  "repo": "FelipePrado0/SpartanPort",
+  "media": "game package (PKG)",
+  "edition": "Needs your own God of War III Remastered game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8779f7fd-5198-4195-925c-44f2a2eed9a9",
+  "name": "God of War: Sons of Sparta",
+  "repo": "saulob/god-of-war-sons-of-sparta-pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own God of War: Sons of Sparta game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b853758d-2a18-4d83-abf4-0328b60d0b15",
+  "name": "GODZILLA",
+  "repo": "gminustwo/minustwo",
+  "media": "game package (PKG)",
+  "edition": "Needs your own GODZILLA game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6b5a8608-ec3f-4f0a-a5d1-a14d5a5bdf67",
+  "name": "Golden Sun",
+  "repo": "Shmargus/GSRecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Golden Sun ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_876821b9-a6b8-4ad3-9a3b-5751015f71e1",
+  "name": "Golden Sun: Dark Dawn",
+  "repo": "BoneyKK/Bright-Dawn",
+  "media": "ROM dump",
+  "edition": "Needs your own Golden Sun: Dark Dawn ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_48bed05e-358e-4646-bfe3-1b48f34e8ccf",
+  "name": "GoldenEye 007",
+  "repo": "podulator/GoldenEye64Recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own GoldenEye 007 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b8dfb0cd-8ac8-42b4-9091-a58aa696d220",
+  "name": "Gorky 17",
+  "repo": "m1ome/opengorky",
+  "media": "game data files",
+  "edition": "Needs your own Gorky 17 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a3ff7742-6f88-4e27-8fb3-7f8fc73fce48",
+  "name": "Gothic 2: Night of the Raven",
+  "repo": "Try/OpenGothic",
+  "media": "game data files",
+  "edition": "Needs your own Gothic 2: Night of the Raven game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b3120a7d-d53a-4079-9135-bd056b46f1c8",
+  "name": "Gradius",
+  "repo": "truizsanchez/nemesio",
+  "media": "game data files",
+  "edition": "Needs your own Gradius game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e7c65eaa-627a-46e6-9974-6bab73771775",
+  "name": "Gran Turismo 2",
+  "repo": "dubrovskiy-yevhen-stakelogic/gt-2-pc",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Gran Turismo 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4d1d963c-c257-4101-a7fa-ca33946b0a96",
+  "name": "Gran Turismo 3 A-Spec",
+  "repo": "matt-pulsipher/GT3-revisited",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Gran Turismo 3 A-Spec disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_07472613-1582-4916-9898-7453bdf11495",
+  "name": "Gran Turismo 4",
+  "repo": "matt-pulsipher/GT4-revisited",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Gran Turismo 4 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9c34ef19-46d3-416f-99ea-8efe1b834f9f",
+  "name": "Gran Turismo 6",
+  "repo": "Mabec-games/Gran-Turismo-6-PC",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Gran Turismo 6 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7fb9dfcf-4477-4b3b-9367-7ca7c30d03bd",
+  "name": "Grand Prix Circuit",
+  "repo": "UgaTEC/grand-prix-circuit-recomp",
+  "media": "game data files",
+  "edition": "Needs your own Grand Prix Circuit game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_106904e5-9cc5-478e-becb-bd12951a15ea",
+  "name": "Grand Theft Auto",
+  "repo": "Txukie/joyride",
+  "media": "game data files",
+  "edition": "Needs your own Grand Theft Auto game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5a809793-f803-45ba-8a3b-b95f507c00ff",
+  "name": "Grand Theft Auto 2",
+  "repo": "reG2-project/reG2",
+  "media": "game data files",
+  "edition": "Needs your own Grand Theft Auto 2 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ba02d025-baad-4395-9537-8f24ff30c34c",
+  "name": "Grand Theft Auto III",
+  "repo": "leanndroguedes/re3-19feb21",
+  "media": "game data files",
+  "edition": "Needs your own Grand Theft Auto III game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_51789bca-7e53-4f27-8249-2eca78ca9382",
+  "name": "Grand Theft Auto: Chinatown Wars",
+  "repo": "official-kryo-to/ctw-native",
+  "media": "game data files",
+  "edition": "Needs your own Grand Theft Auto: Chinatown Wars game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b44fab10-00e3-42df-a44f-b22c8267b3ea",
+  "name": "Grand Theft Auto: Vice City Stories",
+  "repo": "theurbanninja1993-sketch/vcs-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Grand Theft Auto: Vice City Stories disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0b93229f-54d6-4810-a9ed-57a258c639ff",
+  "name": "Gravity Rush Remastered",
+  "repo": "rodrigojacarei/grr_pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Gravity Rush Remastered game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_94779e01-5c49-45f4-a23e-56a9311d3150",
+  "name": "Gravity Rush Remastered / Gravity Rush 2",
+  "repo": "qnfn/GRport",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Gravity Rush Remastered / Gravity Rush 2 game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0bfd7bc1-b5a0-46da-923b-a84e9a612916",
+  "name": "GTI Club: Corso Italiano",
+  "repo": "spita90/konami-viper-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own GTI Club: Corso Italiano ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9f3f022c-fd39-4047-9add-5a5980acd25f",
+  "name": "GUNDAM VERSUS",
+  "repo": "johnnygentoo/gvport",
+  "media": "game package (PKG)",
+  "edition": "Needs your own GUNDAM VERSUS game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7af8e214-3735-478c-83c9-69bd698d1bd5",
+  "name": "Gunship 2000",
+  "repo": "provector/goship2000-port",
+  "media": "game data files",
+  "edition": "Needs your own Gunship 2000 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_fe0461ab-3e44-47be-af2d-e69fe6155668",
+  "name": "Gunstar Heroes",
+  "repo": "1nputs/gunstars",
+  "media": "game data files",
+  "edition": "Needs your own Gunstar Heroes game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3efe0c25-2a05-4bd5-a1fb-f4dd02092559",
+  "name": "GunZ: The Duel",
+  "repo": "OpenRsG/GunZRs",
+  "media": "game data files",
+  "edition": "Needs your own GunZ: The Duel game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_fe492837-35bd-4f56-9cac-9e068db26f72",
+  "name": "Half-Life",
+  "repo": "FWGS/xash3d-fwgs",
+  "media": "game data files",
+  "edition": "Needs your own Half-Life game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3c0f8992-585f-40e4-813d-9198d6304c4f",
+  "name": "Halo: Combat Evolved",
+  "repo": "OpenCommunityEdition/OpenCE",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Halo: Combat Evolved disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f906983d-3628-46b4-a06c-0756ba58cc31",
+  "name": "Halo: Combat Evolved",
+  "repo": "PeterRichardsonGolf/Halo-CE-Arena-Evolved",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Halo: Combat Evolved disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bb1c9692-8b9c-4ffe-8cf0-d94b4416b3ed",
+  "name": "Harvest Moon: Animal Parade",
+  "repo": "RodoLy/HarvestMoonAnimalParadeRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Harvest Moon: Animal Parade disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_37c3081d-1b83-426e-8f80-a8dd8f55c2cf",
+  "name": "Haunting Ground",
+  "repo": "N900x4/HauntingGround-Recomp-Project",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Haunting Ground disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_492e1e8e-ab73-4227-8372-1a38d547d523",
+  "name": "Hellnight",
+  "repo": "goodshepherd23/Hellnight-Recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Hellnight disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_084b4e48-6963-4869-9286-89f8ba4f7208",
+  "name": "Hot Shots Tennis",
+  "repo": "FIZL0/opentennis",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Hot Shots Tennis disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4a95660a-9185-4eca-929e-5f517e72a0bd",
+  "name": "Hot Wheels: Velocity X",
+  "repo": "Alaxend0l/HWVX-SDL",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Hot Wheels: Velocity X disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_20e66df3-dc4a-4e17-996d-c7bf128342a6",
+  "name": "Hydro Thunder Hurricane",
+  "repo": "monscriser/HydroThunderPORT",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Hydro Thunder Hurricane Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_dce47d94-d1c1-4575-a876-91c218a2d322",
+  "name": "Hyrule Warriors: Age of Calamity",
+  "repo": "Azzulin/EXCUUUUSE-ME-PRINCESS-",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Hyrule Warriors: Age of Calamity game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ff20c988-ee1e-4fb6-ad96-7fe42eae26e6",
+  "name": "Hyrule Warriors: Definitive Edition",
+  "repo": "blocker-3/HWDER",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Hyrule Warriors: Definitive Edition game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c3127ae4-696f-42f7-a0e6-c7e6f89fd6a9",
+  "name": "Icarus: Sanctuary of the Gods",
+  "repo": "second-save/icarus-recomp",
+  "media": "game data files",
+  "edition": "Needs your own Icarus: Sanctuary of the Gods game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5e082333-2d28-4dc7-9f3b-4a075265f591",
+  "name": "ICO",
+  "repo": "nathanialf/ico-pc",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own ICO disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4ace36e8-2adc-417c-bf1a-59b4f992d27e",
+  "name": "Incubation",
+  "repo": "retro-gaming-tools/inc-tiro-twm-rust",
+  "media": "game data files",
+  "edition": "Needs your own Incubation game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_45b180dd-5313-4e74-8cc0-8e789e5820c2",
+  "name": "inFAMOUS First Light",
+  "repo": "VantageEX/infamous-first-light-pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own inFAMOUS First Light game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0298db4c-110c-4238-bed9-d305aa2f1a72",
+  "name": "inFAMOUS Second Son",
+  "repo": "Liondarkz/issn_pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own inFAMOUS Second Son game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8129244c-a5e2-471b-83fa-a7282d28e8c4",
+  "name": "inFAMOUS Second Son",
+  "repo": "HayatoG/iss_pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own inFAMOUS Second Son game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b301c51c-0f67-40d5-86f6-218f834f2b93",
+  "name": "Initial D Arcade Series launcher (rea-teknoparrot-initial-d-series)",
+  "repo": "akitaonrails/rea-teknoparrot-initial-d-series",
+  "media": "ROM dump",
+  "edition": "Needs your own Initial D Arcade Stage 3 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_020a498f-00d8-44d2-961c-8bc8e0f83adb",
+  "name": "International Superstar Soccer 2000",
+  "repo": "djultra64/ISS2000",
+  "media": "ROM dump",
+  "edition": "Needs your own International Superstar Soccer 2000 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b0c73a4a-44f7-41b0-bd0c-79ed45456c85",
+  "name": "International Superstar Soccer Deluxe",
+  "repo": "sergiomanzur/issd-native",
+  "media": "ROM dump",
+  "edition": "Needs your own International Superstar Soccer Deluxe ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_87e862b5-770e-4c67-833b-44912b0339d5",
+  "name": "It Lurks Below",
+  "repo": "SourceCodeDeleted/We_Lurk_below_Mod",
+  "media": "game data files",
+  "edition": "Needs your own It Lurks Below game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_40a724ff-67db-45e6-bfa2-edb660d5c1ff",
+  "name": "James Pond 2: Codename RoboCod",
+  "repo": "griches/JamesPond2RobocodRecomp",
+  "media": "disk image",
+  "edition": "Needs your own James Pond 2: Codename RoboCod disk image. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_65df2f0c-2cb8-4fad-be6f-3489399371b8",
+  "name": "Jane's Fighters Anthology",
+  "repo": "john-overton/T.O.R.E-Fighters",
+  "media": "game data files",
+  "edition": "Needs your own Jane's Fighters Anthology game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3b53096e-2634-46dc-a639-69d3783628c6",
+  "name": "Jet Set Radio Future",
+  "repo": "JuMatt/JetSetRadioFuture-Unleashed",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Jet Set Radio Future disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_631cb7da-ad84-4ca8-9989-7ecd1e29ec54",
+  "name": "Jet Set Radio Future",
+  "repo": "spriteice/JSRF-PC",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Jet Set Radio Future disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e4d15832-64f3-4463-b1b3-0941730e690c",
+  "name": "Justice League Heroes",
+  "repo": "GhostDucky13/Speed-Force-Justice-League-Heroes-Windows-Recompilation",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Justice League Heroes disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6feba1a0-2dbe-4bf9-bc4b-0b4fe52ed40f",
+  "name": "Ken Griffey Jr.'s Slugfest",
+  "repo": "CalenCyr/SlugfestRecompiled",
+  "media": "ROM dump",
+  "edition": "Needs your own Ken Griffey Jr.'s Slugfest ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_be73b093-8f1a-445d-9aed-a5e5a180eb0c",
+  "name": "Kenshi",
+  "repo": "VlcekM/MeitouClient",
+  "media": "game data files",
+  "edition": "Needs your own Kenshi game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_216bbf8a-3469-4608-92bb-0958cd7487bc",
+  "name": "Killer Instinct",
+  "repo": "thefixinhixon/UltraCombo",
+  "media": "ROM dump",
+  "edition": "Needs your own Killer Instinct ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_2f93c8ef-d037-40de-8dd1-653f1b7ac760",
+  "name": "Killzone HD",
+  "repo": "gustavomorinaga/project-vekta",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Killzone disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ab89292f-2fd6-46d3-b339-1b4945827804",
+  "name": "Kirby: Nightmare in Dream Land",
+  "repo": "sweatyeggs69/KNID",
+  "media": "ROM dump",
+  "edition": "Needs your own Kirby: Nightmare in Dream Land ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_cd4687d2-e231-425d-9729-39bff9870749",
+  "name": "Knack",
+  "repo": "AbdelmoumenDeghbouche/knack_pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Knack game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_045f23b1-aaf5-4423-aa6b-7d5e0eb71ad2",
+  "name": "Knack II",
+  "repo": "Hyant4/Knack-II-pc-port",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Knack 2 game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a0efea31-b323-40ad-88b9-69c0b9e2fdcc",
+  "name": "Lagoon",
+  "repo": "rages4calm/LagoonSNESRecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Lagoon ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b20657d7-5a24-4798-ac9e-85b31d7d766c",
+  "name": "Lamborghini",
+  "repo": "trev82usa/Lamborghini-static-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Lamborghini disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_53a17615-0ae6-4822-b5a8-73b9d52f2532",
+  "name": "Legoland",
+  "repo": "facundosterzerforino/legoland-port",
+  "media": "game data files",
+  "edition": "Needs your own Legoland game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e785cc03-32b6-4c6e-9d96-c743de7a7e37",
+  "name": "Lemmings",
+  "repo": "sectroyer/lem_port",
+  "media": "game data files",
+  "edition": "Needs your own Lemmings game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a0137e01-f7de-45f2-bbf8-c8069d4014c9",
+  "name": "Lichii",
+  "repo": "zortos293/Lichii",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own copy of a supported game and its game dump with keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c23cd1ce-9b27-4691-98c8-9b03594a8bd9",
+  "name": "Little Big Adventure 2",
+  "repo": "LBALab/lba2-classic-community",
+  "media": "game data files",
+  "edition": "Needs your own Little Big Adventure 2 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_81e7c01c-ab09-4800-89dd-50819ef4fabc",
+  "name": "LovePlus+",
+  "repo": "gage-marshall/lp-engine",
+  "media": "ROM dump",
+  "edition": "Needs your own LovePlus+ ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_76104801-ed2c-4a17-81bc-99616c45257b",
+  "name": "Luigi's Mansion",
+  "repo": "rob646464/luigis-mansion-recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Luigi's Mansion disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d1db4fff-95a8-45aa-b1ad-d33e165d6840",
+  "name": "Luigi's Mansion 3",
+  "repo": "Zexyen/Hotel-Luigi",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Luigi's Mansion 3 game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_57e032e5-cca0-4192-a073-c2a7571e42e2",
+  "name": "Magic: The Gathering",
+  "repo": "b0realis/ShandalarGodot",
+  "media": "game data files",
+  "edition": "Needs your own Magic: The Gathering game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_900bdcbc-d23d-4af4-9df1-cc817b584b18",
+  "name": "Mario & Luigi: Brothership",
+  "repo": "Coaltergeist/Brothership-Recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Mario & Luigi: Brothership game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a12a5c80-32e7-4dbc-be5a-85f801242aff",
+  "name": "Mario & Luigi: Superstar Saga",
+  "repo": "sweatyeggs69/SuperSaga",
+  "media": "ROM dump",
+  "edition": "Needs your own Mario & Luigi: Superstar Saga ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c89ffdea-05c6-426c-b0a1-dc12325a6b42",
+  "name": "Mario Kart 7",
+  "repo": "nvd123-YT/MK7Recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Mario Kart 7 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_35d7a90a-9ff5-4b36-9e68-7d909804a537",
+  "name": "Mario Kart 8 Deluxe",
+  "repo": "galarianpikachu2021-hue/Racing-8-DX-Recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Mario Kart 8 Deluxe game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7c6914c9-d49c-4a45-8947-49e39da4aab2",
+  "name": "Mario Kart 8 Deluxe",
+  "repo": "Vnnc1/MK8-online",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Mario Kart 8 Deluxe game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9b5f01a8-f65b-40b3-9c89-ca3b5fc871b3",
+  "name": "Nintendo Arcade Launcher",
+  "repo": "akitaonrails/rea-teknoparrot-nintendo-series",
+  "media": "ROM dump",
+  "edition": "Needs your own Mario Kart Arcade GP ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_40620eb7-b310-41b2-9551-ca88c970e661",
+  "name": "Mario Kart DS",
+  "repo": "AlonsoTlol/DS-Kart-Recompiled",
+  "media": "ROM dump",
+  "edition": "Needs your own Mario Kart DS ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d85449e3-cede-4b01-926c-f53576bdb0ab",
+  "name": "Mario Kart Wii",
+  "repo": "dorPXP/driftdroid",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Mario Kart Wii disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c7414162-684b-4d70-a151-4292be32c9b5",
+  "name": "Mario Kart: Double Dash!!",
+  "repo": "slex2jf/Project-Tandem-Linux",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Mario Kart: Double Dash!! disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f1310b86-077c-427b-b9de-c98df88696ae",
+  "name": "Mario Kart: Super Circuit",
+  "repo": "arcanite24/mksc-neo",
+  "media": "ROM dump",
+  "edition": "Needs your own Mario Kart: Super Circuit ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_52cc34ac-da9c-453a-989d-cb48cb1fa124",
+  "name": "Mario Strikers Charged",
+  "repo": "previouslevelgames/recharged",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Mario Strikers Charged disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_40daff00-80c2-46dc-a25a-1480619a9e1d",
+  "name": "Marvel Ultimate Alliance",
+  "repo": "saulob/marvel-ultimate-alliance-bundle-recompiled",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Marvel Ultimate Alliance Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_052d7f5a-c87e-4391-b3fe-f0335e90b66f",
+  "name": "MARVEL ULTIMATE ALLIANCE 3: The Black Order",
+  "repo": "Jazzneo/Marvel-Ultimate-Alliance-3-recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Marvel Ultimate Alliance 3: The Black Order game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b5b1a0e7-3dbf-408f-91ea-d6630d597431",
+  "name": "MDK",
+  "repo": "nautilusbits/mdk-sdl",
+  "media": "game data files",
+  "edition": "Needs your own MDK game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_956b6c88-1c7d-4ba0-a94c-301010d31380",
+  "name": "MechWarrior",
+  "repo": "Elthial/Mechwarrior-sdl-port",
+  "media": "game data files",
+  "edition": "Needs your own MechWarrior game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c55e68e8-1f57-426e-bdee-a6b5aeea13e4",
+  "name": "MechWarrior 3",
+  "repo": "telltaleatheist/mw3-re",
+  "media": "game data files",
+  "edition": "Needs your own MechWarrior 3 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_87be2a16-9562-4e1e-88ee-7218e90a8747",
+  "name": "MediEvil",
+  "repo": "BlackLabelHQ/MediEvilRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own MediEvil disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bb70515d-2387-4969-bedd-fc5f90be787e",
+  "name": "MediEvil",
+  "repo": "BevelTipDrip/medievil_2019_pc_port",
+  "media": "game package (PKG)",
+  "edition": "Needs your own MediEvil game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e70f0abd-267a-40d5-96fe-0226be67ae39",
+  "name": "Megami Ibunroku Persona Digital Collection",
+  "repo": "second-save/persona-digital-collection-recomp",
+  "media": "game data files",
+  "edition": "Needs your own Megami Ibunroku Persona Digital Collection game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3fa856cc-8faa-4b7a-a6cb-65ebf44d4e64",
+  "name": "Metal Gear: Ghost Babel",
+  "repo": "msantana-01/Metal-Gear-Ghost-Babel-Recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Metal Gear: Ghost Babel ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a12ece0c-6294-4ad4-84f9-c5df748880e0",
+  "name": "Metroid Dread",
+  "repo": "yozander2009-stack/Metroid-Dread-Recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Metroid Dread game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_94ca5600-2276-440d-9088-dc0c12f699d2",
+  "name": "Metroid Fusion",
+  "repo": "sweatyeggs69/MetroFuse",
+  "media": "ROM dump",
+  "edition": "Needs your own Metroid Fusion ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a4bc6a48-b0a0-49b9-9a4d-13f4460a195d",
+  "name": "Metroid Prime 4: Beyond",
+  "repo": "linuxopt/mp4-recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Metroid Prime 4: Beyond game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_abc9ee98-04e6-4019-b4df-dcdcc341e211",
+  "name": "Metroid Prime Remastered",
+  "repo": "gminustwo/primerecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Metroid Prime Remastered game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bca509cc-53c0-423d-b5ee-a56c4604a755",
+  "name": "Metroid: Zero Mission",
+  "repo": "sweatyeggs69/MetroZero",
+  "media": "ROM dump",
+  "edition": "Needs your own Metroid: Zero Mission ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_59a19d93-3e36-4934-bfd0-bd71b4d0f6d1",
+  "name": "Micro Maniacs",
+  "repo": "Taktloss/MicroManRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Micro Maniacs disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8635ade0-0d2a-4e02-930c-850aeeebb759",
+  "name": "Midnight Club 3: DUB Edition Remix",
+  "repo": "dea7hsmiless/Midnight-Club-3-ReDUB",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Midnight Club 3: DUB Edition Remix disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e20898d0-b30d-4a7b-b53e-4b963ed9117b",
+  "name": "Midtown Madness 3",
+  "repo": "Ken5998/mm3-recomp-arm64",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Midtown Madness 3 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7c89a28c-a05a-4302-8424-525eb4910308",
+  "name": "Mirror's Edge",
+  "repo": "MoonCellar-Team/Glassline",
+  "media": "game data files",
+  "edition": "Needs your own Mirror's Edge game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_691302e6-58bd-4c9f-ab86-7c097afddc26",
+  "name": "Mizzurna Falls",
+  "repo": "ArnautDaniel/OpenMizzurna",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Mizzurna Falls disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0df12764-9f36-417c-80e5-cb396799dad8",
+  "name": "Mobile Suit Gundam Battle Operation Code Fairy",
+  "repo": "HekamiAeon/GBO-Code-Fairy-PS4RT",
+  "media": "game package (PKG)",
+  "edition": "Needs your own MOBILE SUIT GUNDAM BATTLE OPERATION Code Fairy game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_37c7c69f-b17b-40da-9885-466d75b8df7a",
+  "name": "Monster Hunter 3 Ultimate",
+  "repo": "SilversRayGA/Cha-Cha-Plus",
+  "media": "game dump",
+  "edition": "Needs your own Monster Hunter 3 Ultimate game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_06ea6eab-567a-413e-9543-b9a6391dddc0",
+  "name": "Monster Hunter 4 Ultimate",
+  "repo": "lavilao/4u-native-arm32",
+  "media": "ROM dump",
+  "edition": "Needs your own Monster Hunter 4 Ultimate ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4580e842-e6a1-4391-a07e-e2665fad6b61",
+  "name": "Monster Hunter Freedom Unite",
+  "repo": "Mango77x/MHForever",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Monster Hunter Freedom Unite disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d63109a5-87c9-47f0-b295-9c77ca9b25d2",
+  "name": "MOTHER 3",
+  "repo": "xXGhostPantsXx/Mother3PC",
+  "media": "ROM dump",
+  "edition": "Needs your own MOTHER 3 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e8c645bd-46e6-4074-aeb8-a494d6bc7d31",
+  "name": "Moto Racer",
+  "repo": "segovia-no/MotoRacerRecomp",
+  "media": "game data files",
+  "edition": "Needs your own Moto Racer game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bc79e343-fccf-46fe-9bc4-5ef0820753f2",
+  "name": "Motocross Madness 2",
+  "repo": "crspytopgn/openmcm2",
+  "media": "game data files",
+  "edition": "Needs your own Motocross Madness 2 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d9245f2a-164f-488a-98a7-458a2d4b5fb7",
+  "name": "Motorhead",
+  "repo": "RadiatorTwo/motorhead_rust",
+  "media": "game data files",
+  "edition": "Needs your own Motorhead game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c98f6f51-b4d1-49b2-82f1-5f5faeeb3f99",
+  "name": "Namco 2x Systems",
+  "repo": "spacestate1/namco22-decompile",
+  "media": "ROM dump",
+  "edition": "Needs your own copy of a supported game and its ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_82255113-26be-4741-aea8-650083a35e88",
+  "name": "NANACA†CRASH!!",
+  "repo": "Nyaldee/nanaca-crash",
+  "media": "game data files",
+  "edition": "Needs your own NANACA†CRASH!! game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_df6298fc-5ab4-4ac6-9898-42ea3abc22f8",
+  "name": "Naruto: Clash of Ninja",
+  "repo": "mapleleafjack/ClashOfNinja-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Naruto: Clash of Ninja disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_98a3f9c0-0c0f-4f58-b5a6-edb37606be63",
+  "name": "Streetball Revival",
+  "repo": "luckvj/streetball-revival",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own NBA Street Vol. 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_00307123-3b33-4ae1-b3e9-ef125545cf5d",
+  "name": "Need for Speed: Most Wanted (Black Edition)",
+  "repo": "Katon17/nfsmw-linux",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Need for Speed: Most Wanted disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_cf687012-9faf-4b0d-8534-bcc1b7b47bb8",
+  "name": "Need for Speed: Underground 2",
+  "repo": "j0braun/overbright",
+  "media": "game data files",
+  "edition": "Needs your own Need for Speed: Underground 2 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4ab728cb-e1bf-4eb6-b265-6f21c7413f28",
+  "name": "Neo Drift Out: New Technology",
+  "repo": "Pigmassacre/neodriftenhanced",
+  "media": "ROM dump",
+  "edition": "Needs your own Neo Drift Out: New Technology ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_cb561cce-d930-4c3b-a90b-4165add53cd3",
+  "name": "New Super Mario Bros. 2",
+  "repo": "HassanB48/nsmb2-linux-recompiled",
+  "media": "ROM dump",
+  "edition": "Needs your own New Super Mario Bros. 2 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e69c0894-66ce-4d85-9033-991f349dce8c",
+  "name": "New Super Mario Bros. Wii",
+  "repo": "WitherBlitz/NSMB-Wii-Recompilation",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own New Super Mario Bros. Wii disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_654b6257-3349-47dc-b307-d1de1bddf731",
+  "name": "NFL Blitz 2003",
+  "repo": "8bitninja64/NFLBlitz2003-PC",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own NFL Blitz 2003 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7d9284ee-2552-4528-ab0d-afade4f43d12",
+  "name": "NHL Hitz 2003",
+  "repo": "dalves408/nhlhitz2003recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own NHL Hitz 2003 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3b413683-07cf-4d2a-b054-6e6f5784d453",
+  "name": "NHL Hitz Pro",
+  "repo": "dalves408/nhlhitzpro-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own NHL Hitz Pro disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4d2c3f5f-6b84-44a0-8bb5-3aff6d93bd04",
+  "name": "Nightmare Creatures",
+  "repo": "Heromachine/NightmareCreatures-Recompilation",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Nightmare Creatures disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_927b8bf1-f208-4724-8f1b-5187ba1b2c5c",
+  "name": "Ninja Gaiden Black",
+  "repo": "gamboozino/ngbrecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Ninja Gaiden Black disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a0e43541-54d1-46ff-827f-6323a5741b26",
+  "name": "Ninja Gaiden II",
+  "repo": "gamboozino/ng2recomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Ninja Gaiden II Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_df0c2f68-3114-4ed4-a9c7-72efac78cb64",
+  "name": "Nox",
+  "repo": "opennox/opennox",
+  "media": "game data files",
+  "edition": "Needs your own Nox game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e6932936-9670-423f-a601-590589023d82",
+  "name": "OpenArena",
+  "repo": "Bishop-333/OmegA-engine",
+  "media": "game data files",
+  "edition": "Needs your own OpenArena game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_18674f4c-43bd-4a61-8baa-2994cb4e4b6c",
+  "name": "Operation Body Count",
+  "repo": "jeddhor/OBCR",
+  "media": "game data files",
+  "edition": "Needs your own Operation Body Count game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_51de14b1-c512-4fee-a29d-ff2e4335aae4",
+  "name": "Orbitals",
+  "repo": "Dimi-Sama/OrbitalsPCRecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Orbitals game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a70e1da4-3101-46e2-be87-66a70b8cb83e",
+  "name": "OutRun 2006: Coast 2 Coast launcher (rea-outrun-2006)",
+  "repo": "akitaonrails/rea-outrun-2006",
+  "media": "game data files",
+  "edition": "Needs your own OutRun 2006: Coast 2 Coast game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_235fc3ea-a012-4d88-b318-d04bf1f1ddb5",
+  "name": "OutRunners",
+  "repo": "cheviman/outrunners-port",
+  "media": "ROM dump",
+  "edition": "Needs your own OutRunners ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a10036ae-e5f6-46ea-9ecb-53391c317a8b",
+  "name": "Panzer Dragoon Orta",
+  "repo": "almost-drowned-rat/Orta-Recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Panzer Dragoon Orta disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c66aa0af-2307-4ef5-9809-65823a9f99de",
+  "name": "Paper Mario The Thousand-Year Door",
+  "repo": "LLCOOLT/paper-cut",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Paper Mario The Thousand-Year Door disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_71497311-b1b5-4b87-a252-aa6837ad45a4",
+  "name": "PaRappa The Rapper",
+  "repo": "kirby1237/PaRappaTheRapperRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own PaRappa The Rapper disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_77ca2f5f-bb39-42af-aeb7-fd7a98501961",
+  "name": "Parasite Eve",
+  "repo": "khasinski/parasite-eve-pc",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Parasite Eve disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_15ade23c-707a-4a42-85aa-e0568546afae",
+  "name": "Parasite Eve II",
+  "repo": "khasinski/parasite-eve-ii-pc",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Parasite Eve II disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_2d0b5a7d-ffab-4c70-a4ea-5b34916aec0d",
+  "name": "Perfect Dark",
+  "repo": "n64hub/perfect-dark-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Perfect Dark ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_81f9e1e0-4314-40a2-9e7b-66e3bdd07983",
+  "name": "Phantasy Star IV: The End of the Millennium",
+  "repo": "MotaviaWorks/PSIVRecomp",
+  "media": "game data files",
+  "edition": "Needs your own Phantasy Star IV: The End of the Millennium game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e312d07e-4560-4e65-b3df-cc4d5688d460",
+  "name": "Pharaoh",
+  "repo": "dalerank/Akhenaten",
+  "media": "game data files",
+  "edition": "Needs your own Pharaoh game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_024d60f5-98fe-477e-99ba-edcd237dbdeb",
+  "name": "AmigaRecomp",
+  "repo": "moechofe/AmigaRecomp",
+  "media": "disk image",
+  "edition": "Needs your own copy of a supported game and its disk image. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_fa4f2641-0639-43bf-967f-82c3f51ed4f8",
+  "name": "Plants vs. Zombies",
+  "repo": "wszqkzqk/PvZ-Portable",
+  "media": "game data files",
+  "edition": "Needs your own Plants vs. Zombies game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_dd6f6008-d0ba-44d4-a8a7-e6a026c73bdb",
+  "name": "PlayStation 1",
+  "repo": "stenzek/duckstation",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own copy of a supported game and its ISO or CHD disc image. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_229ae79c-fe87-4b3b-a6ae-545e7c95807a",
+  "name": "Pokemon Black / Pokemon White",
+  "repo": "Project-Holon/eidos",
+  "media": "ROM dump",
+  "edition": "Needs your own Pokemon Black / Pokemon White ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3d772e0e-9f8b-4fbc-a3b2-e8ea3348aa5b",
+  "name": "Pokémon Brilliant Diamond",
+  "repo": "Veemyu/strahlender-xnu",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Pokemon Brilliant Diamond game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_939175ed-d3f6-4c02-ac7b-6b9a68658330",
+  "name": "Pokemon Emerald",
+  "repo": "marcoscodas/bravely-emerald",
+  "media": "ROM dump",
+  "edition": "Needs your own Pokemon Emerald ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_214bde50-5dbf-473c-8001-772d4790e8b7",
+  "name": "Pokémon Fulldex",
+  "repo": "mamesj/fulldex",
+  "media": "ROM dump",
+  "edition": "Needs your own copy of a supported game and its ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_aaf87df2-23ac-48c9-9e26-63fa8639b124",
+  "name": "Pokémon Legends: Arceus",
+  "repo": "fabioschmidt01/PokeL-ARecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Pokemon Legends: Arceus game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d4682998-f1be-47ff-8300-e1892bbf58dc",
+  "name": "Pokémon Legends: Z-A",
+  "repo": "Hexveil404/PokeZ-ARecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Pokemon Legends: Z-A game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9c48d97f-2c62-47d5-a12e-890138da4366",
+  "name": "Pokemon Mystery Dungeon: Red Rescue Team",
+  "repo": "Spacekillerz/PMDRedRescueTeamRecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Pokemon Mystery Dungeon: Red Rescue Team ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bfd7dc57-2b88-419f-b59f-725e9f2e5f63",
+  "name": "Pokémon Platinum",
+  "repo": "xgcModding/platinum",
+  "media": "ROM dump",
+  "edition": "Needs your own Pokemon Platinum ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7833c8f8-6c7a-4d93-ad3d-bb988a8afbe7",
+  "name": "Pokopia",
+  "repo": "Dittobyte/Recompia",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Pokemon Pokopia game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e76f03ea-143f-4e6b-9f8a-0296b77eb824",
+  "name": "Pokemon Stadium",
+  "repo": "team-hippodrome/stadion",
+  "media": "ROM dump",
+  "edition": "Needs your own Pokemon Stadium ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e6973d12-b371-47e7-8c97-0725cceb6f13",
+  "name": "Pokémon Trading Card Game 2: The Invasion of Team GR!",
+  "repo": "brianblakely/pokemon-card-game-2-native-port",
+  "media": "ROM dump",
+  "edition": "Needs your own Pokemon Trading Card Game 2 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c23f7256-a619-4ff5-add8-2e53c7da069e",
+  "name": "Pokemon XD: Gale of Darkness",
+  "repo": "imyourhuckleberryponcho/Pokemon-XD-PC-Port",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Pokemon XD: Gale of Darkness disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f517ea83-cf6f-4e32-8dc9-c0eb4e09f5be",
+  "name": "Pokémon Colosseum",
+  "repo": "chasem-dev/orre-launcher",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Pokémon Colosseum disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_82718451-4b83-4e58-b651-7d1a6440768e",
+  "name": "Pokémon Mystery Dungeon: Explorers of Sky",
+  "repo": "DarthMDev/pmd-sky-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Pokémon Mystery Dungeon: Explorers of Sky ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c58c55a7-df09-4053-b71b-7621b8d867f4",
+  "name": "Pokémon Pinball",
+  "repo": "ReiniShari/Pinball-NS",
+  "media": "ROM dump",
+  "edition": "Needs your own Pokémon Pinball ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_221c73b0-92e7-4a37-a204-a9d30681e306",
+  "name": "Pokemon Scarlet & Violet",
+  "repo": "privacymatters42069-del/PokiNative",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Pokémon Scarlet game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0e4af8d3-06d1-4e08-bb18-213d1e4ab65c",
+  "name": "PokéPark 2: Wonders Beyond",
+  "repo": "eliasm4r/WondersBeyondRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own PokéPark 2: Wonders Beyond disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_634b15eb-9516-43bd-9e40-1d04292cbb1a",
+  "name": "Pool of Radiance",
+  "repo": "retro-ware/por-go",
+  "media": "game data files",
+  "edition": "Needs your own Pool of Radiance game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_121cbbfe-220e-4fc4-854a-5564187d88f7",
+  "name": "Prince of Persia 2: The Shadow and the Flame",
+  "repo": "dmucli/pop2-port",
+  "media": "game data files",
+  "edition": "Needs your own Prince of Persia 2: The Shadow and the Flame game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_77c4aa86-8ffc-4fca-bc46-6434989bd546",
+  "name": "Punch-Out!!",
+  "repo": "Mr-Shizzy/Punch-Drunk",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Punch-Out!! disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_04d151e5-5f72-480c-af26-f26f57635d1d",
+  "name": "Quake III Arena",
+  "repo": "ec-/Quake3e",
+  "media": "game data files",
+  "edition": "Needs your own Quake III Arena game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1ab166ab-2765-45e4-b739-e6fbc67b9360",
+  "name": "Quarantine",
+  "repo": "second-save/quarantine-recomp",
+  "media": "game data files",
+  "edition": "Needs your own Quarantine game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0a190781-3e11-41bb-8606-817ddf9fe178",
+  "name": "Ridge Racer Type 4",
+  "repo": "khasinski/ridge-racer-type-4-pc",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own R4: Ridge Racer Type 4 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a205a071-f88c-4a15-baef-4cdd743c3478",
+  "name": "Ridge Racer Type 4",
+  "repo": "omegakatana92/RidgeRacer4Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own R4: Ridge Racer Type 4 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c9e56a65-a8fe-405c-89b3-c0233e050b4e",
+  "name": "Rad Mobile launcher (rea-rad-mobile)",
+  "repo": "akitaonrails/rea-rad-mobile",
+  "media": "ROM dump",
+  "edition": "Needs your own Rad Mobile ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_840dda1a-92b0-4802-a756-59cd73d774d6",
+  "name": "Rampage: Total Destruction",
+  "repo": "jjmhalew/RampageRE",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Rampage: Total Destruction disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_44ee10fc-6a9d-471c-8a3c-b96d6ce8defa",
+  "name": "Rampage: World Tour",
+  "repo": "sp00nznet/Rampage",
+  "media": "ROM dump",
+  "edition": "Needs your own Rampage: World Tour ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_17dff5a6-a95f-4828-b74c-a425ce0a7811",
+  "name": "Ratchet & Clank",
+  "repo": "re-rac/rerac-launcher",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Ratchet & Clank disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_df613be0-49a8-4ff5-81a2-03e1fc017246",
+  "name": "Ratchet & Clank",
+  "repo": "OpenRAC/OpenRAC",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Ratchet & Clank disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_17477eab-6277-4bd9-b7a5-ea3d614755a1",
+  "name": "Rayman 3 HD",
+  "repo": "MysteriousAeon/rayman3-hd-recompiled",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Rayman 3 HD Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c86bd191-7e13-45f4-9722-bc9936e0a422",
+  "name": "RC Revenge Pro",
+  "repo": "BTTFForever/rc-revenge-pro-re-amped",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own RC Revenge Pro disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_2f396bff-ce83-4bf9-9a75-589f75bf7430",
+  "name": "Real Steel",
+  "repo": "tokeneffortports/ReCompiledSteel",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Real Steel Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d36c4388-ef70-4129-983a-404ffd60bf01",
+  "name": "Recoil",
+  "repo": "RadiatorTwo/rustcoil",
+  "media": "game data files",
+  "edition": "Needs your own Recoil game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c21ff7b8-33b4-4971-8e2c-becb9d91777f",
+  "name": "Resident Evil Code: Veronica X",
+  "repo": "aikatore/recvx-enhanced-port",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Resident Evil Code: Veronica X disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_50f2fc06-bd84-46bd-afa2-7857aad8db87",
+  "name": "Resogun",
+  "repo": "rcostanza/resogun-recomp",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Resogun game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1cf23775-44e0-4fc2-948c-a271fc8c04e1",
+  "name": "Ridge Racer 6",
+  "repo": "Sirhalo23/RidgeRacer6-Recompilation",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Ridge Racer 6 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3538925d-f539-4601-b26c-3e5f945985db",
+  "name": "Ridge Racer V",
+  "repo": "danisandoval/fukami",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Ridge Racer V disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_57557772-d94b-43e4-bf91-e77078efae4e",
+  "name": "Road Rash",
+  "repo": "speedydevil007/road-sdl2-rash",
+  "media": "game data files",
+  "edition": "Needs your own Road Rash game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9b89c615-d78b-4d8b-a866-7ec52b661191",
+  "name": "Robotron 64",
+  "repo": "MGZeroes/Robotron64Recompiled",
+  "media": "ROM dump",
+  "edition": "Needs your own Robotron 64 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_63bfb94e-bbd3-48a5-8539-31c8ff46511f",
+  "name": "Table Tennis",
+  "repo": "Mabec-games/Table-Tennis-Rockstar-Linux",
+  "media": "game data files",
+  "edition": "Needs your own Rockstar Games Presents Table Tennis game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_25206e2a-9674-4d4c-bec9-ebecc7a00afe",
+  "name": "Rude Breaker",
+  "repo": "shmupsbr/rude-breaker",
+  "media": "game data files",
+  "edition": "Needs your own Rude Breaker game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5247f323-8dbf-4516-bd03-58ba2c10932f",
+  "name": "Ryu ga Gotoku Kenzan!",
+  "repo": "IvanBarbosaFilho/Yakuza-Kenzan-Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Ryu ga Gotoku Kenzan! disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_69ddcd1a-d999-4261-b1d1-16a5dedb825e",
+  "name": "Saints Row",
+  "repo": "Ken5998/saints-reborn-arm64",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Saints Row disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a7483b33-51a9-4889-9b97-b95c548b53c0",
+  "name": "Saints Row",
+  "repo": "whompay/SaintsReborn",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Saints Row Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1c7edd49-d646-48ab-a055-ce9c83a80a4a",
+  "name": "Sakura Wars",
+  "repo": "HekamiAeon/Sakura-Wars-PS4RT",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Sakura Wars game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7ead64d1-f96a-432a-97ac-a375ce6fdbc0",
+  "name": "Sakura Wars: So Long, My Love",
+  "repo": "dea7hsmiless/Sakura-Wars-So-Long-My-Love-Rebloom",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Sakura Wars: So Long, My Love disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bb99a67a-b253-445f-8adc-c8d6758e774f",
+  "name": "Screamer Trilogy",
+  "repo": "akitaonrails/rea-screamer-trilogy",
+  "media": "game data files",
+  "edition": "Needs your own Screamer Trilogy game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_085deb97-eeca-4a41-886e-9e9089d45466",
+  "name": "SEAL Team",
+  "repo": "PlasticCog/SealTeam-Source-Port",
+  "media": "game data files",
+  "edition": "Needs your own SEAL Team game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e08536f1-2558-453a-a227-d0d5fb3babc6",
+  "name": "Secret of Evermore",
+  "repo": "PoultryTumor/Evertopia",
+  "media": "ROM dump",
+  "edition": "Needs your own Secret of Evermore ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ed9cad87-5c0a-44f1-8ae9-f904482fb1e7",
+  "name": "Sega Racing Arcade Series Launcher",
+  "repo": "akitaonrails/rea-teknoparrot-sega-series",
+  "media": "ROM dump",
+  "edition": "Needs your own SEGA Rally 3 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_66ee828d-163a-4bbe-b1da-3e1b056a0d9b",
+  "name": "Sega Rally Revo",
+  "repo": "akitaonrails/rea-sega-rally-revo",
+  "media": "game data files",
+  "edition": "Needs your own Sega Rally Revo game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9bb87e1c-8907-424c-ab37-fd28def968c9",
+  "name": "SegaSonic The Hedgehog",
+  "repo": "cheviman/segasonic-port",
+  "media": "ROM dump",
+  "edition": "Needs your own SegaSonic the Hedgehog ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b5cd06a2-821e-46ed-8204-c72e139373aa",
+  "name": "Serious Sam: Next Encounter",
+  "repo": "SashexSRB/SSNE-Native",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Serious Sam: Next Encounter disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6855e77c-fcb9-4c9b-8470-eea2f5a79364",
+  "name": "Sexy Parodius",
+  "repo": "NJH-1001/SexyParoRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Sexy Parodius disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_93e376f3-37d9-40e4-86d2-ed733d871239",
+  "name": "Shadow Fight 2",
+  "repo": "bipinkrish/sf2recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Shadow Fight 2 game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0b9949ea-1d51-4208-bb93-c74a98d2b6ed",
+  "name": "Shadow Fighter",
+  "repo": "sanviler/RadiantFighter",
+  "media": "disk image",
+  "edition": "Needs your own Shadow Fighter disk image. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_487d6039-f42d-4a7f-9d0b-6a17f3aeadcf",
+  "name": "Shadow the Hedgehog",
+  "repo": "FoxWorkshop/ShadowRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Shadow the Hedgehog disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_876e1f75-609e-454f-bcd1-2eb2dbb7a71d",
+  "name": "Shadow the Hedgehog",
+  "repo": "FlyinRabit205/STH-Recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Shadow the Hedgehog disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9bd3c255-2d45-4bde-814b-8886095a288b",
+  "name": "Shadow Tower",
+  "repo": "JFryy/reshadowtower",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Shadow Tower disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_480b5c4f-0658-4c61-bac3-37c5b2f7138d",
+  "name": "Sheep, Dog 'n' Wolf",
+  "repo": "SDW-Community/Sheep-Dog-n-Wolf-Rewooled",
+  "media": "game data files",
+  "edition": "Needs your own Sheep, Dog 'n' Wolf game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_90b540f8-14d8-4b75-82e3-357f1f86c7b4",
+  "name": "Shin Kidō Senki Gundam Wing: Endless Duel",
+  "repo": "TechnicallyComputers/GundamWingEndlessDuelSNESRecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Shin Kidō Senki Gundam Wing: Endless Duel ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_eaf812dd-6bbf-47c7-848f-2b3ebbbb487a",
+  "name": "Shinobi III: Return of the Ninja Master",
+  "repo": "krazyjakee/ninja-master",
+  "media": "game data files",
+  "edition": "Needs your own Shinobi III: Return of the Ninja Master game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c5791b01-aba9-4122-9320-b834c83a0ade",
+  "name": "Shinobido 2: Revenge of Zen",
+  "repo": "vita-recomps/utakata",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Shinobido 2: Revenge of Zen disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bdc3d257-ce6d-41d8-addc-0cd64acb6970",
+  "name": "Silhouette Mirage",
+  "repo": "ijezabella/silhouette-mirage-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Silhouette Mirage disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_37feb702-e924-42e0-8231-b0df3c43c058",
+  "name": "SimCity",
+  "repo": "kandowontu2/UrbanRecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own SimCity ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_663f1ffe-759b-4d99-b7c5-baaad74a13da",
+  "name": "Skate 2",
+  "repo": "skate6743/skate2-rust-port",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Skate 2 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_38ecef7f-0037-4c69-8a61-3ccbbb7cf8b5",
+  "name": "Skies of Arcadia Legends",
+  "repo": "ogdanimal/SkiesOfArcadiaLegends-Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Skies of Arcadia Legends disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3e478a08-2f57-4c9d-8256-87a1c8957a49",
+  "name": "Skylanders: Spyro's Adventure",
+  "repo": "Starkka15/skylanders-sa-pc",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Skylanders: Spyro's Adventure Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6e5b916b-4e95-4eb7-a649-4ebce31f9f35",
+  "name": "Skylanders: Core of Light",
+  "repo": "tsapZ/SkylandersCoreOfLight",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own copy of a supported game and its Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_fc66c8d3-b098-4b52-bf5d-bd6757d59451",
+  "name": "Slave Zero",
+  "repo": "miibrito92/slave-zero-modern",
+  "media": "game data files",
+  "edition": "Needs your own Slave Zero game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e092ac60-1471-4da2-b6c7-339dac81bd1b",
+  "name": "Sly Cooper and the Thievius Raccoonus",
+  "repo": "FridiNaTor1/SafeHouse",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Sly Cooper and the Thievius Raccoonus disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4243e493-5002-4eaf-a5db-652516ff4d73",
+  "name": "Soldier of Fortune",
+  "repo": "sidreshot/openMERC",
+  "media": "game data files",
+  "edition": "Needs your own Soldier of Fortune: Platinum Edition game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ad28b67b-7073-48b0-bfaf-503fb4110100",
+  "name": "Sonic 3 & Knuckles",
+  "repo": "mstan/Sonic3AndKnucklesRecomp",
+  "media": "game data files",
+  "edition": "Needs your own Sonic 3 & Knuckles game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e60b73d6-fa03-46f1-ba86-13b3aa6a0556",
+  "name": "Sonic Colors",
+  "repo": "VoltTMC/SonicColorsRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Sonic Colors disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_06ab1196-6e35-4bba-bca4-0b05b5a360dd",
+  "name": "Sonic Free Riders",
+  "repo": "YuutaTsubasa/Free-Riders-Recompiled",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Sonic Free Riders Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b99f53f0-55be-486b-934a-7f394e0d30e6",
+  "name": "Sonic Riders",
+  "repo": "teclilla18/sonic-riders-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Sonic Riders disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7fd661dc-d316-4f6c-b4fd-9db5825c86b8",
+  "name": "Sonic the Hedgehog (2006)",
+  "repo": "sonicnext-dev/MarathonRecomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Sonic the Hedgehog Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_26bac5fa-a556-445f-a33a-d8085f90b49b",
+  "name": "Sonic the HellFire Saga",
+  "repo": "thebradshaw/hellfire-saga-pc",
+  "media": "game data files",
+  "edition": "Needs your own Sonic the HellFire Saga game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_70f857b7-17b6-4020-a1f1-e10c719d4eea",
+  "name": "Soul Sacrifice Delta",
+  "repo": "vita-recomps/ss-delta",
+  "media": "game data files",
+  "edition": "Needs your own Soul Sacrifice Delta game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b57e95a5-7b3c-48e6-82da-3c932e9c9296",
+  "name": "SoulCalibur",
+  "repo": "enrique363/voldorium",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own SoulCalibur disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d496e185-a32d-4c64-af7d-6f4173b0c077",
+  "name": "Space Station Silicon Valley",
+  "repo": "ThreeToucansInATrenchcoat/SpaceStationSiliconValley-PCPort",
+  "media": "ROM dump",
+  "edition": "Needs your own Space Station Silicon Valley ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d449e100-9177-4d08-937f-b568d0e177d3",
+  "name": "Spider-Man 2",
+  "repo": "JohnSwingMods/sm2-enhanced",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Spider-Man 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_95e28f91-38cd-4aec-b535-76858c204d0b",
+  "name": "Spider-Man: Edge of Time",
+  "repo": "goliathret/EdgeOfTimeRecomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Spider-Man: Edge of Time Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_993f8292-6ea7-4e1b-85ff-8c40a3b5cb39",
+  "name": "Spikeout: Final Edition",
+  "repo": "tastyrepublic/spikeout-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Spikeout: Final Edition ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9b078b10-a696-4f8b-9134-ee0c5fefae1a",
+  "name": "Spy vs. Spy III: Arctic Antics",
+  "repo": "LyndonBlack/antics",
+  "media": "game data files",
+  "edition": "Needs your own Spy vs. Spy III: Arctic Antics game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_514a83da-f96a-4e7e-ae20-d1e5eaedf857",
+  "name": "Spyro the Dragon",
+  "repo": "tyscorp/openpete",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Spyro the Dragon disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3b1b0ccb-0c35-4eeb-a8d7-3c170d013f3d",
+  "name": "SSX",
+  "repo": "AmarilloNL/ssx-recomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own SSX Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_704a237f-868b-45d1-b90c-8a031c5a41b0",
+  "name": "SSX",
+  "repo": "MnkyArts/ProjectAvalanche",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own SSX Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b5ab15d5-45e5-463f-bd28-9ab5582b5249",
+  "name": "SSX 3",
+  "repo": "bertibertig/SSX3-Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own SSX 3 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e2a09fb9-c014-4d67-bf0e-f449e9c32baa",
+  "name": "Star Fox",
+  "repo": "SerenityG4K/SpaceAnimalsRecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Star Fox game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e18f7312-063b-4585-95ff-18b33d4d09f4",
+  "name": "Star Ocean: Integrity and Faithlessness",
+  "repo": "HekamiAeon/Star-Ocean-Integrity-and-Faithlessness-PS4RT",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Star Ocean: Integrity and Faithlessness game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_dfddd438-aab2-4735-bb5a-95a74de23935",
+  "name": "Star Trek: Voyager — Elite Force II",
+  "repo": "imjustadudegamer/Provenance-Elite-Force-II-decomp-Android-linux",
+  "media": "game data files",
+  "edition": "Needs your own Star Trek: Elite Force II game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_15014625-7253-42e4-9f26-83c047fb7933",
+  "name": "Star Trek: Voyager — Elite Force",
+  "repo": "imjustadudegamer/VoyagerSP-Android",
+  "media": "game data files",
+  "edition": "Needs your own Star Trek: Voyager - Elite Force game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_caee5e7d-63fd-4c3f-9c50-3058075459dd",
+  "name": "Jedi Academy",
+  "repo": "taysta/TaystJK",
+  "media": "game data files",
+  "edition": "Needs your own Star Wars Jedi Knight: Jedi Academy game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4fbf4eba-a82a-4ea3-beb2-46ab0e32bb34",
+  "name": "Open-SWR",
+  "repo": "Open-SWR/Open-SWR",
+  "media": "game data files",
+  "edition": "Needs your own Star Wars: Rebellion game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b77513ed-1ae6-4cf8-a66f-fa14aa3d44c1",
+  "name": "Star Wars: Rogue Squadron II – Rogue Leader",
+  "repo": "gminustwo/red_two",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Star Wars: Rogue Squadron II – Rogue Leader disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a23ea51b-7a3d-4a38-8107-9225df648579",
+  "name": "StarTropics",
+  "repo": "jsp244/startropics-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own StarTropics ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_dab53aa9-3d4c-4765-a692-9c5b93deae74",
+  "name": "Street Fighter Alpha 2",
+  "repo": "tmcleroy/cps2recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Street Fighter Alpha 2 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e235dfe5-302d-43c3-8a12-fcdfc92ab812",
+  "name": "Street Fighter Alpha 3",
+  "repo": "irnutsmurt/Street-Alpha-3-Dreamcast-Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Street Fighter Alpha 3 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6d633a33-6dcb-4418-ae68-6fb81414c0aa",
+  "name": "Street Fighter Alpha 3 MAX",
+  "repo": "theweathervane/a3mx",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Street Fighter Alpha 3 MAX disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9c19bd29-38e9-424e-abe3-25e4bfa04305",
+  "name": "Street Fighter III: 3rd Strike",
+  "repo": "tmcleroy/sf3comp",
+  "media": "ROM dump",
+  "edition": "Needs your own Street Fighter III: 3rd Strike [3SXW] ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8451e84a-ac4d-4f0f-9686-a4a2a062cab7",
+  "name": "Street Fighter III: 3rd Strike Online Edition",
+  "repo": "updeshxp/SF3TSOEReborn",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Street Fighter III: 3rd Strike Online Edition Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_78ed676d-f73a-46b5-b431-f1fa6f74bd91",
+  "name": "Stunt Race FX",
+  "repo": "jeff-strutb/stuntracefx",
+  "media": "ROM dump",
+  "edition": "Needs your own Stunt Race FX ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1cb3de27-6bea-411f-9132-df2a295907c3",
+  "name": "Stunts",
+  "repo": "mr-finster/stunts-hd",
+  "media": "game data files",
+  "edition": "Needs your own Stunts game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_11f7c176-2b0d-4463-a06b-d7ce96a719b1",
+  "name": "Super Hang-On",
+  "repo": "chaotix359/Super-Hang-On-Ultimate",
+  "media": "ROM dump",
+  "edition": "Needs your own Super Hang-On ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a5bbc09c-f331-4be2-a4fc-74b65c3bf3f7",
+  "name": "Super Mario All-Stars",
+  "repo": "Darhkfox/SuperMarioAllStars",
+  "media": "ROM dump",
+  "edition": "Needs your own Super Mario All-Stars ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ed01cc52-9720-4187-9c83-02b090233d24",
+  "name": "Super Mario All-Stars",
+  "repo": "TanookiStudios/SuperMarioAllStarsRecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Super Mario All-Stars ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_57edfff4-0b4b-4b9a-86ac-1c02f831a61c",
+  "name": "Super Mario Bros. Wonder",
+  "repo": "vfjoo888/SuperWonders",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Super Mario Bros. Wonder game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e2474dfe-66fc-4ad3-87d8-bb4b99449f85",
+  "name": "Super Mario Land 2: 6 Golden Coins",
+  "repo": "patricksmill/sml2-rs",
+  "media": "ROM dump",
+  "edition": "Needs your own Super Mario Land 2: 6 Golden Coins ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_2dd3b924-85c3-4a1d-87de-2fed172940f7",
+  "name": "Super Mario Odyssey",
+  "repo": "rwwo8/OdysseyRecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Super Mario Odyssey game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4a26cc15-207b-4636-876c-44bcca37d81f",
+  "name": "Super Mario Odyssey",
+  "repo": "dos-ise/power-moon-recomp-k10",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Super Mario Odyssey game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c5d8f1e7-9139-42d5-91a2-4e2a19886fe0",
+  "name": "Super Mario Odyssey",
+  "repo": "Simon3Sarkis/super-odyssey-pc-recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Super Mario Odyssey game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ca1777e5-7fef-4f53-8c1d-0e43ee2ee673",
+  "name": "Super Mario Odyssey",
+  "repo": "yngvifreyr1810/PowerfulMoon",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Super Mario Odyssey game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_990030b4-c588-40f7-9686-4fa90f84b261",
+  "name": "Super Mario RPG",
+  "repo": "Nit3H8wk/smrpg-recompiled-linux",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Super Mario RPG game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5978e105-9c66-4bb0-bec6-35a26f03ef3b",
+  "name": "Super Mario Sunshine",
+  "repo": "chasem-dev/sms-launcher",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Super Mario Sunshine disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_fdba1f15-86db-4109-b038-ff416db1da15",
+  "name": "Super Paper Mario",
+  "repo": "josiahg2502-glitch/NewSuperPaperBros",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Super Paper Mario disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0973f133-4a9b-49f8-b66a-d3c28963db5b",
+  "name": "Super Robot Taisen 64",
+  "repo": "dyzz/srw64-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Super Robot Taisen 64 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_de2c4343-9f1c-4aba-a434-609045891e07",
+  "name": "Super Smash Bros. Brawl",
+  "repo": "josiahg2502-glitch/BrawlRecompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Super Smash Bros. Brawl disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_28b0c36c-aa4a-4169-b9b7-8fe6b5c63c8f",
+  "name": "Super Smash Bros. Melee",
+  "repo": "Mwrnk/desktop-melee",
+  "media": "game data files",
+  "edition": "Needs your own Super Smash Bros. Melee game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9ce6cefa-180e-4065-aee0-c22ff14f16a8",
+  "name": "Super Smash Bros. Melee",
+  "repo": "jonrosner/melee-native",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Super Smash Bros. Melee disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f7a125e3-fe89-4216-8d15-ab19b13e0b97",
+  "name": "Super Smash Bros. Ultimate",
+  "repo": "OpenSmash-Ultimate/OpenSmash-Ultimate",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Super Smash Bros. Ultimate game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_903f3025-b3ac-4cd9-8174-b5455ff8808d",
+  "name": "Super Stardust Ultra VR",
+  "repo": "rcostanza/Super-Stardust-Ultra-VR-PC",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Super Stardust Ultra VR game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0d2711b5-45d2-44bd-91e4-d85d48201ae8",
+  "name": "Tail Concerto",
+  "repo": "alexbeavs-ps1-ports/tail-concerto-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Tail Concerto disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_61dade0f-ea2b-4797-b9dc-57a1ddd057a4",
+  "name": "Tecmo's Deception: Invitation to Darkness",
+  "repo": "dannyowelch/deception-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Tecmo's Deception: Invitation to Darkness disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9156791c-00a5-4388-9a0f-19dca5f64c31",
+  "name": "Teenage Mutant Ninja Turtles",
+  "repo": "naparuba-retro/tmnt-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Teenage Mutant Ninja Turtles ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_860722ac-5136-46cf-9669-fde61a0d38fd",
+  "name": "Tekken Tag Tournament 2 Wii U Edition",
+  "repo": "Petexy/Golden-Fist-Launcher",
+  "media": "game dump",
+  "edition": "Needs your own Tekken Tag Tournament 2 Wii U Edition game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f9e59a6b-f8ea-43f3-917e-10555332b0d9",
+  "name": "Test Drive Unlimited",
+  "repo": "opentestdriveunlimited/OpenTestDriveUnlimited",
+  "media": "game data files",
+  "edition": "Needs your own Test Drive Unlimited game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a20bedf0-c765-4a43-8ed2-e2d00272ae3f",
+  "name": "Tetrisphere",
+  "repo": "djultra64/Blocksphere",
+  "media": "ROM dump",
+  "edition": "Needs your own Tetrisphere ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ffab92f8-9d48-462d-b39c-1ebb19cb2a56",
+  "name": "The Bigs 2",
+  "repo": "mdomangue26/The-Bigs-2-Recompiled",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own The Bigs 2 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6c2e6d7c-326f-41d5-b049-d57732ea7843",
+  "name": "The Elder Scrolls: Arena",
+  "repo": "afritz1/OpenTESArena",
+  "media": "game data files",
+  "edition": "Needs your own The Elder Scrolls: Arena game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_539d94f7-3807-4777-bce1-d6d55b762c70",
+  "name": "The House of the Dead",
+  "repo": "TawhidI-602/The-House-of-the-Dead-ReWrithe",
+  "media": "ROM dump",
+  "edition": "Needs your own The House of the Dead ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_09bf6d18-7969-4628-8cda-4e0051c97a00",
+  "name": "Chihiro XBE Recomp",
+  "repo": "CrownParkComputing/Chihiro-XBERecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own The House of the Dead III ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b528a911-a5d9-468e-9e85-2c7e6c0826d5",
+  "name": "The Legend of Zelda: A Link Between Worlds",
+  "repo": "PaceTea/world-across",
+  "media": "ROM dump",
+  "edition": "Needs your own The Legend of Zelda: A Link Between Worlds ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_2e1c4e06-ef2d-4e97-9a31-8f6b9ff9ec6c",
+  "name": "The Legend of Zelda: A Link to the Past",
+  "repo": "drizztdourden08/relic-of-the-past",
+  "media": "ROM dump",
+  "edition": "Needs your own The Legend of Zelda: A Link to the Past ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bb1ccdd0-0484-4d5d-a8b8-de2322ec5a07",
+  "name": "The Legend of Zelda: A Link to the Past",
+  "repo": "mstan/ZeldaAlttPSNESRecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own The Legend of Zelda: A Link to the Past ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_553521b5-5996-4ae2-a033-95eff3ee9ac2",
+  "name": "The Legend of Zelda: Breath of the Wild",
+  "repo": "Revivedx/SavageWindRecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own The Legend of Zelda: Breath of the Wild game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_41892ec5-ecdd-46ad-9aa1-8ae787cefac7",
+  "name": "The Legend of Zelda: Echoes of Wisdom",
+  "repo": "patrickksmdev/EoWRecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own The Legend of Zelda: Echoes of Wisdom game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_deccb333-a773-42d4-9be2-8b3b3208009a",
+  "name": "The Legend of Zelda: Link's Awakening",
+  "repo": "peiikai/LASRecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own The Legend of Zelda: Link's Awakening game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_64b15f20-e4ca-4c7f-bffd-6b94b8cd0d69",
+  "name": "The Legend of Zelda: Majora's Mask 3D",
+  "repo": "OTPR26/ReMasked",
+  "media": "ROM dump",
+  "edition": "Needs your own The Legend of Zelda: Majora's Mask 3D ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5c3415d2-3db5-41ef-aeaa-9f9a53207563",
+  "name": "The Legend of Zelda: Ocarina of Time",
+  "repo": "tangerineturtle1/NX2navi",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own The Legend of Zelda: Ocarina of Time game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c7126875-92e9-4730-86ba-c94c8370f794",
+  "name": "The Legend of Zelda: Ocarina of Time",
+  "repo": "Unkn0wnAli4n/TOoT-R",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own The Legend of Zelda: Ocarina of Time game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6448fc0b-59b5-458a-b390-cfc111745161",
+  "name": "The Legend of Zelda: Ocarina of Time 3D",
+  "repo": "OTPR26/Ocarina-ReTuned",
+  "media": "ROM dump",
+  "edition": "Needs your own The Legend of Zelda: Ocarina of Time 3D ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_424cb549-5752-4ef9-9e1d-eb6074f4c244",
+  "name": "The Legend of Zelda: Oracle of Ages / Oracle of Seasons",
+  "repo": "kirby-letsgo/oracles-decomp",
+  "media": "ROM dump",
+  "edition": "Needs your own The Legend of Zelda: Oracle of Ages / Oracle of Seasons ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8382ad08-9b32-4d2f-acc0-ba7e1b6d850e",
+  "name": "The Legend of Zelda: Tears of the Kingdom",
+  "repo": "kuraeow/ultratears",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own The Legend of Zelda: Tears of the Kingdom game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ca3f3875-daa5-47c3-839a-d07757d3e934",
+  "name": "The Legend of Zelda: Tears of the Kingdom",
+  "repo": "daniel-madrid-07/weeping-of-the-empire",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own The Legend of Zelda: Tears of the Kingdom game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c71b8af9-f57b-4f0b-ae71-bdf2c6e597c8",
+  "name": "Zelda II: The Adventure of Link",
+  "repo": "troyedwardsjr/z2rs",
+  "media": "ROM dump",
+  "edition": "Needs your own The Legend of Zelda: The Adventure of Link ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0713f383-363c-40b5-8230-7f2471c681b2",
+  "name": "The Legend of Zelda: The Wind Waker",
+  "repo": "chrissotraidis/bluewake",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own The Legend of Zelda: The Wind Waker disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a300c55d-3ee1-4da9-9439-996218273401",
+  "name": "The Legend of Zelda: The Wind Waker HD",
+  "repo": "ZeldaWWHDRecomp/ZeldaWWHDRecomp",
+  "media": "game dump",
+  "edition": "Needs your own The Legend of Zelda: The Wind Waker HD game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_22e70f52-00b3-40c6-b27e-1f299ee2d7e0",
+  "name": "The Legend of Zelda: Twilight Princess",
+  "repo": "JoeyAW/TPVR",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own The Legend of Zelda: Twilight Princess disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7d92853a-8b9c-42ad-a604-97b2024f0855",
+  "name": "The Lord of the Rings: The Two Towers",
+  "repo": "Gumpolas/TooTawersRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own The Lord of the Rings: The Two Towers disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c1b9f4ac-4f36-4c40-b53c-2d5481f765c3",
+  "name": "The Lost Vikings",
+  "repo": "akaWolf/LostVikings",
+  "media": "game data files",
+  "edition": "Needs your own The Lost Vikings game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_cdae69fb-f741-4adb-827d-a773507e9c95",
+  "name": "The Maw",
+  "repo": "thefixinhixon/TheMawRecomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own The Maw Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1d02f8a5-3c77-4729-b9d9-9b0fb776e695",
+  "name": "The Order: 1886",
+  "repo": "JulioCacko/The-Order-1886_pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own The Order: 1886 game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_73eec102-b9f5-49a3-a39e-473cc0f7c9a1",
+  "name": "The Order: 1886",
+  "repo": "DivinusX/a-port-of-the-order-1886-thats-actually-alive",
+  "media": "game package (PKG)",
+  "edition": "Needs your own The Order: 1886 game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b6ba9879-487a-4ed8-8b29-27216d8d3106",
+  "name": "The Settlers",
+  "repo": "Pyrdacor/freeserf.net",
+  "media": "game data files",
+  "edition": "Needs your own The Settlers game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b1187392-6bd1-43a3-8930-50da056d81f6",
+  "name": "The Simpsons Wrestling",
+  "repo": "TekRantGaming/simpsons-wrestling-recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own The Simpsons Wrestling disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bd5e5158-dfef-405b-be94-d81eddf82386",
+  "name": "The Simpsons: Hit & Run",
+  "repo": "zeropaulsy/hit-and-run-linux",
+  "media": "game data files",
+  "edition": "Needs your own The Simpsons: Hit & Run game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_59f01bd2-316e-4e51-95dd-acf5b184c459",
+  "name": "The Sims",
+  "repo": "abilliontokens/sims1-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own The Sims disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_679cd92c-61b3-44fe-874b-80efcdd14483",
+  "name": "The Sims 2",
+  "repo": "abilliontokens/sims2-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own The Sims 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ac39cd21-f0fe-4bcd-a5a3-22d9538183fb",
+  "name": "007: The World Is Not Enough",
+  "repo": "CipherNovaa/twine-pc",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own The World Is Not Enough (PS1) disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9045858f-f868-4871-9e01-a8981bec8656",
+  "name": "The X-Files Game",
+  "repo": "Asterber/shiloh",
+  "media": "game data files",
+  "edition": "Needs your own The X-Files Game game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_eeb92248-959e-482c-a060-d4cc328d85f8",
+  "name": "Theatrhythm Final Bar Line",
+  "repo": "YAPhoa/theatrhythm-fbl-pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Theatrhythm Final Bar Line game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f77b95e1-ed8b-4e4b-a29b-7355fac2596b",
+  "name": "Theme Park World",
+  "repo": "ThemeParkWorldDecomp/tpw-port",
+  "media": "game data files",
+  "edition": "Needs your own Theme Park World game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ccde6427-9fc0-4025-8fba-d4bd7b5db599",
+  "name": "Time Gate: Knight's Chase",
+  "repo": "nayo186/TimeGateClassicReborn",
+  "media": "game data files",
+  "edition": "Needs your own Time Gate: Knight's Chase game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c7613796-e150-4a39-9a08-4d6b7a7a4359",
+  "name": "TimeSplitters 2",
+  "repo": "phobos665/split2-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own TimeSplitters 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_38a0ce42-336a-4a00-8687-5956efe2e232",
+  "name": "TimeSplitters: Future Perfect",
+  "repo": "TheDoffman/timesplitters-future-perfect-pc",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own TimeSplitters: Future Perfect disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f205c727-dc2e-458b-bc83-413e79160dad",
+  "name": "Tobal 2",
+  "repo": "MatheusLeffa/Tobal2Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Tobal 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e9d3da95-bba0-48f5-8b34-2716b5048df3",
+  "name": "Tokyo Mirage Sessions #FE Encore",
+  "repo": "godofknife/TMSRecomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Tokyo Mirage Sessions #FE Encore game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b2eeb40c-7202-49c2-b7ee-1f60d73d305a",
+  "name": "Tomb Raider",
+  "repo": "drakenabarion/tombraider_pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Tomb Raider game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f290a727-f5a0-4b9b-84f6-31d83e043b49",
+  "name": "Tomodachi Life: Living the Dream",
+  "repo": "RussoPhone/tomodachi-ltd-recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Tomodachi Life: Living The Dream game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_d9e82493-d442-4683-98a9-6dca3f9d3b61",
+  "name": "Tony Hawk's Project 8",
+  "repo": "MaxLeiter/project-8-plus",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Tony Hawk's Project 8 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a3f860ae-7df7-4b3d-8f85-ed714a31b0f2",
+  "name": "Tony Hawk's Underground",
+  "repo": "cdleveille/thug-pc-port",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Tony Hawk's Underground disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ef31bd5d-0a95-443d-87af-02ac16af3482",
+  "name": "Top Gear",
+  "repo": "thebradshaw/topgear-pc",
+  "media": "ROM dump",
+  "edition": "Needs your own Top Gear ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4f162d41-729a-417d-a6a7-39c1c08bacd7",
+  "name": "Top Gear 2",
+  "repo": "vittau/top-gear-2-genesis-pc",
+  "media": "game data files",
+  "edition": "Needs your own Top Gear 2 game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0945b104-b153-4456-97c9-17b5aa6f182e",
+  "name": "Top Spin 4",
+  "repo": "Mabec-games/Top-Spin-4-Launcher",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own Top Spin 4 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7abe9968-4ad8-4505-8a11-6a680d24779c",
+  "name": "Total Annihilation",
+  "repo": "open-annihilation/open-annihilation",
+  "media": "game data files",
+  "edition": "Needs your own Total Annihilation game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_bb4f3a28-9ef9-4d38-a2fc-ddf7ceefc9d5",
+  "name": "Total Annihilation: Kingdoms",
+  "repo": "OpenKingdoms/OpenKingdoms",
+  "media": "game data files",
+  "edition": "Needs your own Total Annihilation: Kingdoms game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_21a2a111-9fc4-4afc-beba-313c7e908220",
+  "name": "Toy Story 2: Buzz Lightyear to the Rescue!",
+  "repo": "PeriBluGaming/ToyStory2Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Toy Story 2: Buzz Lightyear to the Rescue! disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0fa89c63-ca7e-499f-a407-7449c653f88c",
+  "name": "Transformers",
+  "repo": "kayliox/transformers-armada-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Transformers disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8289b6b1-4e25-4de1-85fc-2fbe14790885",
+  "name": "Transformers",
+  "repo": "kadraa-png/transformers-ps2-linux",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Transformers disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e008f706-d046-40f0-8d6f-da182d7d4a73",
+  "name": "Tsukihime -A piece of blue glass moon-",
+  "repo": "Take00C/Tsukihime-Native-PC-Port",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Tsukihime -A piece of blue glass moon- game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b116fb3c-f66f-4af5-a8eb-af59d1308400",
+  "name": "Ultima Online",
+  "repo": "ClassicUO/ClassicUO",
+  "media": "game data files",
+  "edition": "Needs your own Ultima Online game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f49873b4-981a-4198-801a-bb45a8125514",
+  "name": "Ultima Underworld: The Stygian Abyss",
+  "repo": "PQMarine/UnderworldRevisited",
+  "media": "game data files",
+  "edition": "Needs your own Ultima Underworld: The Stygian Abyss game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_ac903437-a71a-4c53-b6ef-bc8ecd9eac27",
+  "name": "Um Jammer Lammy",
+  "repo": "mstan/UmJammerLammyRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Um Jammer Lammy disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_26508483-68e4-4c72-98ac-4b4cce1d8c6f",
+  "name": "Umineko no Naku Koro ni Saku ~Nekobako to Musou no Koukyoukyoku~",
+  "repo": "DCNick3/shin",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Umineko no Naku Koro ni Saku ~Nekobako to Musou no Koukyoukyoku~ game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f7f20898-9c78-45e5-9792-8b1e29ac8cb6",
+  "name": "Uncharted: The Nathan Drake Collection",
+  "repo": "RedVorteX-TV/Uncharted-arm",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Uncharted: The Nathan Drake Collection game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_232aea13-0bb8-46ee-8921-e137a33f1cba",
+  "name": "Unicorn Overlord",
+  "repo": "hachi23/unicorn_overlord_pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Unicorn Overlord game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f652b812-5306-46fc-bccf-cac1d2fda6ae",
+  "name": "Urban Chaos",
+  "repo": "UltimaBeaR/OpenChaos",
+  "media": "game data files",
+  "edition": "Needs your own Urban Chaos game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6aed9802-9c53-49bf-a7f5-7d569fdb0d6f",
+  "name": "Urban Chaos: Riot Response",
+  "repo": "linkssy2/UrbanChaosRiotResponseBurnerEdition",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Urban Chaos: Riot Response disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_2cc4054e-d269-4a6a-9854-99c6bf691562",
+  "name": "Urban Reign",
+  "repo": "thiagordsfx/urban-reign-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Urban Reign disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_71491358-1961-4e33-8a90-e7a2dfd5f640",
+  "name": "Valkyria Revolution",
+  "repo": "HekamiAeon/valkyria-revolution-ps4rt",
+  "media": "game package (PKG)",
+  "edition": "Needs your own Valkyria Revolution game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_7d138f52-3ace-486a-8620-88108d20de5b",
+  "name": "Vette!",
+  "repo": "PlasticCog/Vette2026",
+  "media": "game data files",
+  "edition": "Needs your own Vette! game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_5a2c82b4-7177-4afb-9e21-39ea926aba29",
+  "name": "Virtua Fighter",
+  "repo": "mr-finster/vf1-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Virtua Fighter ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b2c0b8df-357f-47a2-a3c5-557d68abcbae",
+  "name": "Virtua Fighter 2",
+  "repo": "mr-finster/vf2-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Virtua Fighter 2 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_fb34ed21-1a7c-4823-8911-4d2ab8310f2e",
+  "name": "Virtua Fighter 3",
+  "repo": "mr-finster/vf3-recomp",
+  "media": "ROM dump",
+  "edition": "Needs your own Virtua Fighter 3 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_c535fb12-5178-44af-8fe9-282d1dbae2f1",
+  "name": "Virtua NBA",
+  "repo": "PocketLucho/Virtua-NBA---Recompilation",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Virtua NBA disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_09dd97f4-0f58-4a9e-9abd-e1effc5e8223",
+  "name": "Virtua Tennis",
+  "repo": "PocketLucho/Virtua-Tennis---Recompilation",
+  "media": "ROM dump",
+  "edition": "Needs your own Virtua Tennis ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_44a3b2fb-3b58-4cfe-b6e9-11da9ac55210",
+  "name": "Wangan Midnight Launcher",
+  "repo": "akitaonrails/rea-teknoparrot-wangan-series",
+  "media": "ROM dump",
+  "edition": "Needs your own Wangan Midnight Maximum Tune 6RR ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9e43a398-2678-4eba-8587-3f5bd19629ed",
+  "name": "War of the Monsters",
+  "repo": "yanm1103/War_of_the_Monsters_recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own War of the Monsters disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_86ae974c-944b-43ea-aa6e-b422579fa5a2",
+  "name": "Wario Blast Featuring Bomberman!",
+  "repo": "gnome41/WarioBlast-SGB",
+  "media": "ROM dump",
+  "edition": "Needs your own Wario Blast Featuring Bomberman! ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9fd3df4f-6cae-4854-a9d6-28f1b03c01b7",
+  "name": "Wario Land 4",
+  "repo": "BioRhythmicStudios/warioland4",
+  "media": "ROM dump",
+  "edition": "Needs your own Wario Land 4 ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_26577624-3be4-4f54-a4d2-28776f5b9606",
+  "name": "WarioWare: Twisted!",
+  "repo": "mstan/WarioWareTwistedRecomp",
+  "media": "ROM dump",
+  "edition": "Needs your own WarioWare: Twisted! ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_b7258357-b42a-4b61-9fd8-f5870ee2ce57",
+  "name": "Warriors of the Eternal Sun",
+  "repo": "gabbycat4/WarriorsOfTheEternalSunRecomp",
+  "media": "game data files",
+  "edition": "Needs your own Warriors of the Eternal Sun game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_1854bf3c-3a55-4b2a-94a9-6135b096da46",
+  "name": "Whiplash",
+  "repo": "devall96/Unchained",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Whiplash disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_9a342f7d-dbae-4b29-9c86-41679ab68a90",
+  "name": "Whiplash",
+  "repo": "FatalDecomp/ROLLER",
+  "media": "game data files",
+  "edition": "Needs your own Whiplash game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_27ecceb3-43dc-4b85-a3e9-2819222e2eee",
+  "name": "Wild 9",
+  "repo": "plinkr/Wild9Recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Wild 9 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0035d083-b2ed-401f-b7f7-813633a00bee",
+  "name": "Wing Commander",
+  "repo": "neuromancer/wc1-re",
+  "media": "game data files",
+  "edition": "Needs your own Wing Commander game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e173a404-518a-4d17-a836-a0603a450a37",
+  "name": "Wing Commander II",
+  "repo": "neuromancer/wc2-re",
+  "media": "game data files",
+  "edition": "Needs your own Wing Commander II game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_75d4d051-4fa5-4bfa-bb0a-15544c2eb48d",
+  "name": "WipEout Omega Collection",
+  "repo": "AbdelmoumenDeghbouche/wipeout_pc",
+  "media": "game package (PKG)",
+  "edition": "Needs your own WipEout Omega Collection game package (PKG). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_8192126d-1941-41cf-9bd0-525496fd8613",
+  "name": "Tsukihime",
+  "repo": "AuroraWright/knife",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own copy of a supported game and its game dump with keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_201135f9-a0c2-4495-9ec0-023c67891e3f",
+  "name": "Woody Woodpecker: Escape from Buzz Buzzard Park",
+  "repo": "jjmhalew/WoodyRE",
+  "media": "game data files",
+  "edition": "Needs your own Woody Woodpecker: Escape from Buzz Buzzard Park game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_993ade43-9be3-4e4d-9519-06b32a388536",
+  "name": "Wreckless: The Yakuza Missions",
+  "repo": "AntAir267/wreckless-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Wreckless: The Yakuza Missions disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_48b135bb-cb71-4f86-a387-8ff96299415b",
+  "name": "WWE 2K14",
+  "repo": "PromethenDev/wwe2k14-recomp",
+  "media": "Xbox 360 game dump",
+  "edition": "Needs your own WWE 2K14 Xbox 360 game dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e0d511a0-3b46-422d-963b-6fba6c70e761",
+  "name": "xbased",
+  "repo": "crazyriddler/xbased",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own copy of a supported game and its ISO or CHD disc image. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f180416c-afdd-41d4-b192-0ea2345482d6",
+  "name": "Xenoblade Chronicles 2",
+  "repo": "AksharDP/xc2-recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Xenoblade Chronicles 2 game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_71803298-e9f1-47c9-943a-be178d82b51b",
+  "name": "Xenoblade Chronicles 3",
+  "repo": "jmars125/xc3-recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Xenoblade Chronicles 3 game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_16884973-2e06-43db-b710-65a353534f4c",
+  "name": "Xenoblade Chronicles X",
+  "repo": "jmars125/xcx-recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Xenoblade Chronicles X: Definitive Edition game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0ab23956-88ef-4474-96ce-9da30f7e5c02",
+  "name": "Xenoblade Chronicles: Definitive Edition",
+  "repo": "brendonbusker/Monado-II",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Xenoblade Chronicles: Definitive Edition game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_20491bd5-a96c-44d0-a0e3-e861fe52e304",
+  "name": "Xenogears",
+  "repo": "Blizz127/xenogears-decomp-port",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Xenogears disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_70a5028e-4af1-430e-b0b2-9edf76bd3216",
+  "name": "Xenogears",
+  "repo": "OpokXeno/xenogears-recomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Xenogears disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_80a43dbf-762b-4dcf-aca5-1b99f5a7371c",
+  "name": "Xenogears",
+  "repo": "EtherAura/xenogears-pc",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Xenogears disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_e46b519a-7909-4f82-9ca7-ecf1fca8c485",
+  "name": "Xenogears",
+  "repo": "brianblakely/xenogears-ex-machina",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Xenogears disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_3134a8f8-17d5-4a62-b432-87e5cd363e61",
+  "name": "Yakuza",
+  "repo": "IvanBarbosaFilho/Yakuza-Pc-Port",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Yakuza disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_01bd13c2-a616-4fe5-bd07-6c7f27d220d2",
+  "name": "Yakuza 2",
+  "repo": "IvanBarbosaFilho/Yakuza-2---PC-Port",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Yakuza 2 disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_0aae4e10-bbab-42f2-811c-833f60f6477b",
+  "name": "Yo-kai Watch",
+  "repo": "watchmakerers/clockwork",
+  "media": "ROM dump",
+  "edition": "Needs your own Yo-kai Watch ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_a3c20e9e-71e4-4d90-abae-e843c2ea5661",
+  "name": "Yo-kai Watch 4",
+  "repo": "ILFforever/YW4Recomp",
+  "media": "game dump, keys and firmware",
+  "edition": "Needs your own Yo-kai Watch 4 game dump, keys and firmware. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6bc4d1f8-2701-4ddd-b5a1-bab2c6c1894d",
+  "name": "Yu-Gi-Oh! Forbidden Memories",
+  "repo": "Unchiga/YuGiOhForbiddenMemoriesRecomp",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Yu-Gi-Oh! Forbidden Memories disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_f4f2d50c-cfb7-4194-982a-62cfefbb4d75",
+  "name": "Yu-Gi-Oh! Forbidden Memories",
+  "repo": "krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Yu-Gi-Oh! Forbidden Memories disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_6a4bf14e-a58d-42d4-a259-b57f43416f00",
+  "name": "Z",
+  "repo": "retro-gaming-tools/z-rust",
+  "media": "game data files",
+  "edition": "Needs your own Z game data files. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_46460aa9-a578-41cc-bd34-728fe45f3b11",
+  "name": "Zombies Ate My Neighbors",
+  "repo": "moshferatu/zombies-ate-my-neighbors-pc-port",
+  "media": "ROM dump",
+  "edition": "Needs your own Zombies Ate My Neighbors ROM dump. No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4384abe8-dc40-4b9a-93a8-ae67467ad97a",
+  "name": "Zone of the Enders",
+  "repo": "omegakatana92/ZOE-Recompiled",
+  "media": "disc image (ISO/CHD)",
+  "edition": "Needs your own Zone of the Enders disc image (ISO/CHD). No game files are included; you supply them from your own copy."
+ },
+ {
+  "catalogId": "qcat_4361804e-4078-4885-be01-96b2ec4c3a22",
+  "name": "Zoo Tycoon 2",
+  "repo": "overyonder/openzt2",
+  "media": "game data files",
+  "edition": "Needs your own Zoo Tycoon 2: Ultimate Collection game data files. No game files are included; you supply them from your own copy."
+ }
+]

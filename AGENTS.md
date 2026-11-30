@@ -9,6 +9,10 @@
 - Choose the commit type by intent and the scope by affected area. Distinguish
   application changes from documentation, repository tooling, builds, and CI.
 - Keep unrelated changes separate and preserve existing contributor work.
+- Commit one logical change at a time, as described in *Commit size* in
+  CONTRIBUTING.md. Keep application code, generated or scraped data, scripts, guides and
+  OpenSpec artifacts in separate commits, and stage explicit paths when the working tree
+  is shared with other agents.
 - These conventions do not authorize committing, pushing, or rewriting history;
   perform those actions only when requested.
 

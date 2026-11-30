@@ -53,7 +53,7 @@ function entry(overrides: Partial<PortEntryView> & { catalogId: string }): PortE
   return {
     slug: overrides.catalogId,
     name: overrides.catalogId,
-    games: ['A game'],
+    games: [overrides.catalogId],
     consoles: ['PlayStation 4'],
     supportedOS: ['windows'],
     verified: true,
@@ -65,12 +65,14 @@ function entry(overrides: Partial<PortEntryView> & { catalogId: string }): PortE
     noAssetReason: null,
     installable: true,
     installBlockReason: null,
+    availability: 'native',
     art: { capsule: true, hero: true },
     project: null,
     source: null,
     license: null,
     requirements: [],
     installedRegistrationKey: null,
+    unverifiedReleaseVersion: null,
     ...overrides,
   };
 }
@@ -133,6 +135,7 @@ function makeEntries(): PortEntryView[] {
       version: '2.0.0-alpha.3',
       installable: false,
       installBlockReason: 'noVerifiedRelease',
+      availability: 'blocked',
     }),
     entry({
       catalogId: 'qcat_distant',
@@ -142,6 +145,7 @@ function makeEntries(): PortEntryView[] {
       withdrawn: true,
       installable: false,
       installBlockReason: 'withdrawn',
+      availability: 'blocked',
     }),
     entry({
       catalogId: 'qcat_emberfall',
@@ -149,6 +153,7 @@ function makeEntries(): PortEntryView[] {
       games: ['Emberfall'],
       version: '1.0.5',
       installedRegistrationKey: 'drmfree:emberfall',
+      unverifiedReleaseVersion: null,
     }),
     entry({
       catalogId: 'qcat_glass',
@@ -159,6 +164,7 @@ function makeEntries(): PortEntryView[] {
       noAssetReason: 'installerOnly',
       installable: false,
       installBlockReason: 'installerOnly',
+      availability: 'blocked',
       art: { capsule: false, hero: false },
     }),
   ];
@@ -224,6 +230,10 @@ function detailForEntry(catalogId: string): PortDetailView {
     project: entry.project,
     source: entry.source,
     art: entry.art,
+    edition:
+      catalogId === 'qcat_clockwork' || catalogId === 'qcat_mock_clockwork'
+        ? 'Needs your own Clockwork Harbor (USA) disc image: the launcher asks for it on first run.'
+        : null,
     requirements: entry.requirements,
     releases: release ? [release] : [],
     selectedRelease: entry.installable ? release : null,
@@ -232,6 +242,7 @@ function detailForEntry(catalogId: string): PortDetailView {
       : null,
     updateAvailable: catalogId === 'qcat_emberfall' ? releaseFor(entry, '1.0.5') : null,
     noAssetReason: entry.noAssetReason,
+    fallbackRelease: null,
   };
 }
 
@@ -268,6 +279,221 @@ describe('Ports catalog', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('filters by the declared platform and persists the choice', () => {
+    const ports = makePorts();
+    ports.entries = [
+      entry({
+        catalogId: 'qcat_linux',
+        supportedOS: ['linux', 'windows'],
+      }),
+      entry({
+        catalogId: 'qcat_windows',
+        supportedOS: ['windows'],
+        installable: false,
+        installBlockReason: 'windowsOnly',
+        availability: 'blocked',
+      }),
+      entry({
+        catalogId: 'qcat_native',
+        supportedOS: ['linux'],
+      }),
+      entry({
+        catalogId: 'qcat_noasset',
+        supportedOS: ['linux'],
+        installable: false,
+        installBlockReason: 'noLinuxAsset',
+        availability: 'blocked',
+      }),
+    ];
+    ports.preferences.filters.platform = 'nativeLinux';
+    const view = renderPorts(ports);
+
+    expect(screen.getByTestId('port-tile-qcat_linux')).toBeInTheDocument();
+    expect(screen.getByTestId('port-tile-qcat_native')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('port-tile-qcat_noasset'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('port-tile-qcat_windows')).not.toBeInTheDocument();
+
+    // The control persists the choice; the host answers with a new snapshot.
+    fireEvent.change(screen.getByTestId('ports-platform-filter'), {
+      target: { value: 'windowsOnly' },
+    });
+    expect(commands.portsSetPreferences).toHaveBeenLastCalledWith({
+      filters: expect.objectContaining({ platform: 'windowsOnly' }),
+    });
+    view.unmount();
+
+    ports.preferences.filters.platform = 'windowsOnly';
+    renderPorts(ports);
+    expect(screen.getByTestId('port-tile-qcat_windows')).toBeInTheDocument();
+    expect(screen.getByTestId('port-tile-qcat_noasset')).toBeInTheDocument();
+    expect(screen.queryByTestId('port-tile-qcat_linux')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('port-tile-qcat_native')).not.toBeInTheDocument();
+  });
+
+  it('shows the overlay note about the files the port asks for itself', async () => {
+    renderPorts(makePorts());
+
+    fireEvent.click(screen.getByTestId('port-tile-qcat_clockwork'));
+
+    expect(await screen.findByTestId('port-detail-edition')).toHaveTextContent(
+      'Needs your own Clockwork Harbor (USA) disc image',
+    );
+  });
+
+  it('keeps the detail pane open when the entry\'s own detail reveals no Linux asset', async () => {
+    const ports = makePorts();
+    ports.preferences.filters.platform = 'nativeLinux';
+    ports.entries = ports.entries.map((item) =>
+      item.catalogId === 'qcat_beyond'
+        ? { ...item, supportedOS: ['windows', 'linux'] }
+        : item,
+    );
+    const { queryClient } = renderPorts(ports);
+
+    fireEvent.click(screen.getByTestId('port-tile-qcat_beyond'));
+    expect(screen.getByTestId('port-detail-close-btn')).toBeInTheDocument();
+
+    // The lazy detail sets the facts; under the native Linux filter that hides the entry. The
+    // pane stays so it can explain the block instead of vanishing under the cursor.
+    const snapshot = queryClient.getQueryData<Snapshot>(SNAPSHOT_QUERY_KEY);
+    expect(snapshot).toBeTruthy();
+    queryClient.setQueryData<Snapshot>(SNAPSHOT_QUERY_KEY, {
+      ...snapshot!,
+      ports: {
+        ...snapshot!.ports,
+        entries: snapshot!.ports.entries.map((item) =>
+          item.catalogId === 'qcat_beyond'
+            ? {
+                ...item,
+                installable: false,
+                installBlockReason: 'noLinuxAsset' as const,
+                availability: 'blocked' as const,
+              }
+            : item,
+        ),
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('port-tile-qcat_beyond')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId('port-detail-close-btn')).toBeInTheDocument();
+  });
+
+  it('groups different ports of one game and keeps every variant reachable', async () => {
+    const first = entry({
+      catalogId: 'qcat_tyrian_a',
+      name: 'Tyrion 2000',
+      games: ['Tyrion 2000'],
+      supportedOS: ['linux'],
+      version: '3.0.0',
+      project: { label: 'OpenTyrian2000', url: 'https://example.invalid/a' },
+    });
+    const second = entry({
+      catalogId: 'qcat_tyrian_b',
+      name: 'Tyrion 2000',
+      games: ['Tyrion 2000'],
+      supportedOS: ['linux'],
+      version: '1.5.3',
+      project: { label: 'OpenTyrian2000 Engaged', url: 'https://example.invalid/b' },
+    });
+    const ports = makePorts({ entries: [...makeEntries(), first, second] });
+    vi.mocked(commands.portsDetail).mockImplementation(async (catalogId) => ({
+      ...detailForEntry('qcat_aster'),
+      catalogId,
+    }));
+
+    renderPorts(ports);
+
+    expect(screen.getByTestId('port-tile-qcat_tyrian_a')).toBeInTheDocument();
+    expect(screen.queryByTestId('port-tile-qcat_tyrian_b')).not.toBeInTheDocument();
+    expect(screen.getByTestId('port-variants-badge-qcat_tyrian_a')).toHaveTextContent('×2');
+
+    fireEvent.click(screen.getByTestId('port-tile-qcat_tyrian_a'));
+    expect(screen.getByTestId('port-detail-variants')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('port-detail-variant-qcat_tyrian_b'));
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('port-detail-variant-qcat_tyrian_b'),
+      ).toHaveAttribute('aria-pressed', 'true'),
+    );
+
+    // Turning grouping off shows each port as its own card again.
+    fireEvent.click(screen.getByTestId('ports-group-toggle'));
+    expect(screen.getByTestId('port-tile-qcat_tyrian_b')).toBeInTheDocument();
+  });
+
+  it('marks an entry as declared until its release details load', () => {
+    const ports = makePorts();
+    ports.entries = ports.entries.map((item) =>
+      item.catalogId === 'qcat_beyond'
+        ? {
+            ...item,
+            installable: false,
+            installBlockReason: null,
+            availability: 'declared' as const,
+          }
+        : item,
+    );
+    renderPorts(ports);
+
+    fireEvent.click(screen.getByTestId('port-tile-qcat_beyond'));
+
+    expect(screen.getByTestId('port-detail-availability')).toHaveTextContent(
+      'Declared (loading release details)',
+    );
+    expect(screen.getByTestId('port-install-btn')).toBeDisabled();
+    expect(screen.getByTestId('port-install-reason')).toHaveTextContent(
+      'Checking the release files before enabling Install.',
+    );
+  });
+
+  it('refetches the release details when a catalog refresh leaves the entry declared', async () => {
+    const ports = makePorts();
+    ports.entries = ports.entries.map((item) =>
+      item.catalogId === 'qcat_beyond'
+        ? {
+            ...item,
+            installable: false,
+            installBlockReason: null,
+            availability: 'declared' as const,
+          }
+        : item,
+    );
+    renderPorts(ports);
+
+    fireEvent.click(screen.getByTestId('port-tile-qcat_beyond'));
+
+    await waitFor(() =>
+      expect(vi.mocked(commands.portsDetail)).toHaveBeenCalledTimes(2),
+    );
+    expect(screen.getByTestId('port-install-btn')).toBeDisabled();
+  });
+
+  it('hides the platform filter on Windows', async () => {
+    vi.spyOn(commands, 'getAppInfo').mockResolvedValue({
+      locale: 'en',
+      version: '0.1.0',
+      backgroundSupported: false,
+      platform: 'windows',
+    });
+    renderPorts(makePorts());
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('ports-platform-filter')).not.toBeInTheDocument(),
+    );
+  });
+
+  it('offers the platform filter on Linux without a read-only note', () => {
+    renderPorts(makePorts());
+
+    expect(screen.getByTestId('ports-platform-filter')).toBeInTheDocument();
+    expect(screen.queryByTestId('banner-ports-coming-soon')).not.toBeInTheDocument();
   });
 
   it('filters by search over names and game titles, and by the persisted toggles', async () => {
@@ -415,6 +641,30 @@ describe('Ports catalog', () => {
     expect(screen.getByTestId('port-install-reason')).toHaveTextContent(
       'The Windows download is an installer, which GameNode does not run.',
     );
+  });
+
+  it('blocks a Windows-only entry on Linux with the Proton note', () => {
+    const ports = makePorts();
+    ports.entries = ports.entries.map((item) =>
+      item.catalogId === 'qcat_aster'
+        ? {
+            ...item,
+            supportedOS: ['windows'],
+            installable: false,
+            installBlockReason: 'windowsOnly' as const,
+            availability: 'blocked',
+          }
+        : item,
+    );
+    renderPorts(ports);
+
+    fireEvent.click(screen.getByTestId('port-tile-qcat_aster'));
+
+    expect(screen.getByTestId('port-install-btn')).toBeDisabled();
+    expect(screen.getByTestId('port-install-reason')).toHaveTextContent(
+      'This port is Windows-only. Proton support is future work.',
+    );
+    expect(screen.getByTestId('port-detail-platforms')).toHaveTextContent('Windows');
   });
 
   it('lists guided requirements with accepted versions, optional slots and the package option', async () => {

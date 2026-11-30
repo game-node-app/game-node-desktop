@@ -1,12 +1,27 @@
 # PC ports
 
 **PC ports** installs community native PC ports and decompilation projects that run on
-Windows. The catalog is browsable on a signed-in Windows build. GameNode downloads the
+Windows, and native Linux builds on Linux. The catalog is browsable on signed-in Windows and
+Linux builds. GameNode downloads the
 port project's own release, asks for the game files the port needs, places or extracts
 them as the recipe says, and registers the result as an ordinary DRM-free library entry.
 GameNode never supplies game content, keys or firmware.
 
-Linux installs are deferred; see [Linux scope](#linux-scope).
+Native Linux installs are in progress and have known gaps; see [Linux scope](#linux-scope).
+
+## Work queue
+
+Set on 2026-11-29, after PR #31. Each item starts from an up-to-date `main` once the item
+before it is merged.
+
+1. **Catalog scroll performance:** #22 (the catalog stutters while scrolling).
+2. **Port pipeline safety and integrity:** #23 (a failed or cancelled install can delete a
+   non-empty target folder), #24 (an unverified upstream release installs without
+   confirmation), #25 (Linux rejects non-`.exe` executables and git-archive tarballs) and
+   #26 (archive extraction, permissions and downloads).
+3. **OpenSpec change `add-linux-port-install-options`.**
+4. **OpenSpec change `add-plugin-file-delivery`.** Starts after items 1–3 are complete and
+   merged. Its copy-search rule depends on item 3.
 
 ## Catalog source and credit
 
@@ -40,6 +55,16 @@ received. There is no Quiver logo or icon, and nothing suggests that Quiver endo
 GameNode. Quiver's packages are "All rights reserved", and its trademark policy allows
 truthful text references but not its logo. Each entry also credits its port project and
 author as the upstream names them.
+
+### One card per game
+
+The catalog can list several independent ports for the same original game (OpenTyrian2000 and
+OpenTyrian2000 Engaged, the several Bloodborne projects, and so on). By default the grid and list
+show one card per game, with a **2 ports** style badge, so the catalog does not look like it has
+duplicate rows. The detail pane lists every port for that game and switches between them without
+closing; the **Group by game** toolbar toggle turns the grouping off and shows each port as its own
+card. Grouping is a view concern only: every entry is still listed and searchable, and the chosen
+variant is what Install opens.
 
 ### Accepted API risk
 
@@ -135,11 +160,12 @@ Top level:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `gamenode_game_id` | no | GameNode game id used as matching evidence. `0` is the "not authored yet" placeholder and is treated as absent. |
-| `launcher` | no | Launch executable relative to the install folder. It becomes both the executable and the launcher. |
-| `gameplay` | no | Gameplay executables relative to the install folder. `[]` clears the upstream list. |
+| `launcher` | no | Launch executable relative to the install folder. It becomes both the executable and the launcher. A scalar is Windows; `{ windows = "...", linux = "..." }` names each platform. |
+| `gameplay` | no | Gameplay executables relative to the install folder. `[]` clears the upstream list. A scalar list is Windows; `{ windows = [...], linux = [...] }` names each platform. |
 | `license` | no | The port project's licence. The upstream listing has no licence field. |
 | `release` | no | A release version to install instead of the upstream verified one. It must match a release `version` exactly. |
-| `edition` | no | An edition note carried on the merged entry. The current detail pane does not render it yet. |
+| `edition` | no | A note about the entry carried on the merged entry and shown in the detail pane as a warning, such as what the player must supply from their own copy. The README-derived notes are listed in [`linux-port-edition-notes.md`](linux-port-edition-notes.md). |
+| `linux_reviewed` | no | An advisory record that a guided recipe was looked at for Linux. It is not a gate: any required recipe whose slots accept a direct file or folder installs. Defaults to `false`. |
 | `hidden` | no | `true` removes the entry from the list. Defaults to `false`. |
 | `setup_file` | no | Replaces the upstream setup-file list. |
 
@@ -153,7 +179,7 @@ Top level:
 | `kind` | no | `file` or `folder`. Defaults to `folder` when `contains` or `from_package` is present, else `file`. |
 | `required` | no | Defaults to `true`. An optional slot can be skipped. |
 | `destination` | no | Relative path under `root` where an accepted choice is copied. |
-| `root` | no | `app` (the port's folder), `data` (`%APPDATA%`), `config` (`%APPDATA%`) or `localData` (`%LOCALAPPDATA%`). Defaults to `app`; only applies with `destination`. |
+| `root` | no | `app` (the port's folder), `data` (Windows `%APPDATA%`, Linux `$XDG_DATA_HOME`), `config` (Windows `%APPDATA%`, Linux `$XDG_CONFIG_HOME`) or `localData` (Windows `%LOCALAPPDATA%`, Linux `$XDG_DATA_HOME`). Defaults to `app`; only applies with `destination`. |
 | `flag` | no | Pass the choice's path to the port after this flag. A flag ending in `=` joins the path (`--iso=<path>`). |
 | `positional` | no | Pass the choice's path as an argument of its own, before flags. Defaults to `false`. |
 | `env` | no | Environment variable the launch receives with the choice's path. |
@@ -162,6 +188,7 @@ Top level:
 | `accepted` | no | Any one of these hashes accepts the choice: a table with `algo` (`sha256` or `sha1`), `value` (hex) and `label` (the dump's name). |
 | `hash_file` | no | Folder file the accepted hashes apply to. Defaults to the first `contains` entry. |
 | `from_package` | no | `{ extractor = "<id>", title_id = "...", needs_update = "..." }` lets console packages produce the folder. |
+| `packages_only` | no | `true` means the slot has no direct input path and needs the console-package extractor. Linux blocks the entry with the console-extraction reason. Defaults to `false`. |
 
 A slot uses exactly one of `destination`, `flag`, `positional` and `env`. With none of
 them the port asks for the choice itself; GameNode only validates it and passes nothing.
@@ -369,15 +396,16 @@ When the user starts, the host loads the entry detail and release list, merges t
 again and plans the install. Planning is pure and every failure happens before a job is
 queued:
 
-- The entry must support Windows.
+- The entry must support the running platform.
 - The release is the overlay's pinned version when it names one, else the upstream
   verified version. A withdrawn release is refused with its reason, and a pinned version
   that no longer exists is refused as unavailable.
-- The Windows asset is chosen by the recipe's `releaseAssetFilter`, then by operating
+- The platform's asset is chosen by the recipe's `releaseAssetFilter`, then by operating
   system, then by architecture: x86-64 first, unknown next, anything else last. An asset
-  without a declared operating system is not assumed to be a Windows one. Only `zip`, `7z`
-  and a bare `.exe` are installable; an installer-only entry is listed but Install is
-  unavailable.
+  without a declared operating system is not assumed to belong to the running platform.
+  The detail pane, the setup modal and the malware confirmation use the same selection.
+  Only `zip`, `7z`, `tar`/`tar.gz`/`tgz` and a bare `.exe` (or a Linux AppImage/bare
+  executable) are installable; an installer-only entry is listed but Install is unavailable.
 - The file needs a checksum. A file whose verified checksum changed upstream, or that a
   malware scan flagged, needs the explicit confirmations the modal asks for. With no
   checksum at all, the install cannot be planned.
@@ -561,6 +589,13 @@ choice the user made still wins.
   shows the withdrawal reason. A pre-release-only entry still installs its verified
   pre-release and is labelled as such. An entry with no verified release shows why Install
   is unavailable.
+- **Linux can use a one-time fallback build.** When the verified release has no installable
+  Linux asset, the app offers the newest stable Linux build from
+  `ports/fallback-releases.toml`, generated once by
+  `scripts/scrape-fallback-releases.py`. The setup asks before using it, the download is
+  checked against the GitHub SHA-256 recorded in the table, and the catalog's verified
+  release always wins when it has an installable Linux asset. The table is a temporary
+  unblock, not a second catalog; regenerate it only when needed.
 - **Changed checksums need confirmation.** A file whose verified checksum changed upstream
   has only an unverified checksum; the install asks first and then checks the download
   against that checksum. A scan-flagged file asks first and names the engine count.
@@ -585,6 +620,46 @@ choice the user made still wins.
 - **No upstream writes.** Install, cancel and failure never send a report, review, check
   or other write request to the catalog upstream.
 
+### Malware gate: possible hardening
+
+The scan verdict is upstream metadata (VirusTotal's verdict, carried on each release
+asset); GameNode does not scan files itself. Only `flagged` currently needs a
+confirmation, and confirming installs the file anyway. These are possible improvements,
+recorded here so they are not mistaken for tasks of the Linux change:
+
+- **Treat `warning` as a gate.** Needs data on how often the upstream reports it; gating a
+  common heuristic verdict would mostly teach users to tick the box unread.
+- **Link the scan report.** The plan already carries the scan URL, but the detail pane and
+  the setup modal only show the engine count. Expose it in `PortReleaseView` and open it
+  as an external link, restricted to HTTPS on the scan provider's host because the URL is
+  untrusted catalog metadata.
+- **Show an unknown verdict.** `missing` and `pending` currently look the same as clean;
+  a neutral "no scan available" badge would be more honest.
+- **Re-evaluate at install time.** The catalog snapshot can be up to a day old, so the
+  verdict shown may not be the current one when the job starts.
+- **Keep the verdict tied to the checksum.** Make sure the scan shown belongs to the exact
+  file hash the plan will download.
+- **Optional local scan or reputation lookup.** ClamAV, Windows Defender, YARA and a
+  VirusTotal hash lookup each carry costs (signature size and updates, Windows packaging,
+  scan time on large archives, API limits and privacy). A hash-only lookup is the cheapest
+  middle ground; a local engine is a larger, ongoing maintenance commitment.
+
+Changing any of these behaviors needs its own OpenSpec change; they are not part of
+`add-pc-port-catalog` or `add-linux-pc-port-catalog`.
+
+## Download cache: possible relocation
+
+The release archive and the pinned extraction tools are cached under
+`<data_dir>/ports/cache`: `%LOCALAPPDATA%\GameNode\Desktop` on Windows and
+`~/.local/share/gamenode-desktop` on Linux. The path is fixed. Settings → Tools shows
+its size and offers **Clear cache**, but neither platform can move it.
+
+A user can install a large port (including the game files copied into its folder) on
+another volume by choosing the parent folder, yet the download cache still lives on the
+system drive. A future change could let Settings choose the cache folder, or default it
+to the volume of the install parent. This is recorded as an improvement, not a task of
+the Linux change.
+
 ## Self-updating ports
 
 Some ports, including Lantern Engine, update themselves through their own launcher.
@@ -601,24 +676,107 @@ The DRM-free repair flow still applies: if the executable moved, **Locate execut
 Game settings repairs the registration without changing its identity. The host also
 records the launch executable's file identity at install time and rechecks it before
 launch. If a self-update replaces that executable file, the launch is refused as a changed
-target and **Locate executable** repairs it. Files overwritten in place normally keep
-their identity and launch normally.
+target and **Locate executable** repairs it. On Windows, files overwritten in place keep
+their identity (volume serial and file index) and launch normally. On Linux the identity
+is device + inode, so an in-place rewrite, `touch` or `chmod` keeps launching; the execute
+bit is checked separately, and a replaced file asks for repair.
 
 ## Linux scope
 
-Windows comes first; Linux installs are deferred.
+Change: `openspec/changes/archive/2026-11-29-add-linux-pc-port-catalog` (archived 2026-11-29). The read-only "Coming Soon" phase has
+been replaced by native installs, which are not yet usable end to end. Task numbers below
+refer to that change's `tasks.md`.
 
-- `PortPlatform::supports_installs()` is true only on Windows. Linux and macOS builds do
-  not start the PC ports service, and the `EXPLORE` destination is hidden on non-Windows
-  signed-in builds (`?platform=linux` in the UI mock shows that state).
-- PC ports lists only upstream entries that support Windows. Linux-only entries are not
-  shown.
-- The install engine is Windows-specific by design: `%APPDATA%` and `%LOCALAPPDATA%`
-  placement roots, Windows file identity for launch validation, `.exe` executables,
-  `CREATE_NO_WINDOW`, job objects and a pinned Windows extraction tool.
-- Supporting Linux installs would need Linux asset selection, placement roots, launcher
-  validation, extractor pins and a Linux extraction tool, plus a review of the overlay
-  recipes. Nothing in this change promises that work.
+What works on Linux:
+
+- `PortPlatform::supports_installs()` is true on Windows and Linux; the service starts the
+  catalog worker and the install runner on Linux. macOS has neither.
+- The `EXPLORE → PC ports` destination is shown on signed-in Linux builds
+  (`?platform=linux` in the UI mock).
+- A persisted platform filter (**All**, **Native Linux**, **Windows-only**) is shown on
+  Linux only.
+- The platform rule lives in the view: Linux lists Linux or Windows entries, so Linux-only
+  entries appear and Windows-only entries stay visible and blocked with a Proton note
+  (task 3.1).
+- Availability starts `declared` from `supportedOS` and becomes `native` or `blocked` when
+  the release details load; a Linux entry whose release has no Linux asset is blocked with
+  its own reason, and the platform filter moves it to Windows-only (task 1.1).
+- Recipe copies follow XDG on Linux: `config` uses `$XDG_CONFIG_HOME`, `data` and
+  `localData` use `$XDG_DATA_HOME`; Windows keeps `%APPDATA%`/`%LOCALAPPDATA%` (tasks 2.2,
+  3.10). Existing installs are not migrated.
+- Install is enabled for a reviewed native entry; the Linux folder and file pickers now use the
+  Tauri dialog plugin, with a typed-path fallback when no picker opens (task 2.7).
+- The detail pane, the setup modal and the malware confirmation select the platform's
+  asset (task 3.3).
+- Asset selection filters to an installable format before ranking architecture, so an
+  unsupported package format cannot win over an AppImage (task 3.4).
+- tar archives install on Linux with the same checks and mode handling as zip/7z, including
+  tar.gz, tar.xz, tar.zst and tar.bz2; a `.deb` is unpacked from its `data.tar.*` member without
+  running package scripts (tasks 2.1 and 2.15).
+- An AppImage, `.bin` or architecture-suffixed/extensionless executable is copied into the
+  install folder, made executable and registered (end-to-end runner test).
+- A zip or 7z Linux port installs and registers even when the archive records no execute
+  bit; a recorded zip mode is kept and the registered executable gets `0o755` (task 3.5).
+- `.run`, `.rpm`, `.flatpak` and `.snap` are refused; an extensionless Linux asset is a bare
+  executable (tasks 3.9, 2.12 and 2.13).
+- Preferred executables match case-insensitively on Linux, and a placed AppImage/bare asset is
+  used when no preferred name exists; the overlay launcher and gameplay executables are per
+  platform (tasks 3.6, 3.7).
+- Guided setup runs on Linux only for a recipe marked `linux_reviewed`; a required
+  package-only slot is blocked with the console-extraction reason, and the setup modal
+  offers only the extracted folder (tasks 2.3, 3.8).
+- The Windows PS4 package extractor is never run on Linux; a `Packages` source is refused
+  at plan time.
+
+### Guided recipes need no per-recipe review
+
+Earlier builds blocked a guided recipe until the overlay marked it `linux_reviewed` (design D14).
+Since 2026-11-29 the host installs any guided recipe whose required slots accept direct files or
+folders. The slot markers, the accepted hashes and the user's confirmation are the checks; a manual
+review of every Windows-authored recipe does not scale. The overlay keeps `linux_reviewed` as an
+advisory record only, not a gate.
+
+A required slot that only the Windows console extractor can produce still blocks the entry with the
+console-extraction reason. Release-only entries never needed a review.
+
+## Linux fallback releases
+
+The Quiver catalog is authoritative. A verified release can still be a Windows-only build (Astro
+Bot's `v1.2.30` was such a hotfix), leaving Linux with no install even though the project publishes
+a Linux build. `ports/fallback-releases.toml` is a one-time snapshot of each project's newest
+stable release with a Linux asset, embedded with `include_str!` like the overlay.
+
+The app consults it only on Linux, only when the verified release has no installable asset, and
+only after the user ticks *Use this build even though the catalog has not verified it* in the
+setup. Each fallback asset carries GitHub's SHA-256 and is verified before extraction. When the
+catalog verifies a release with an installable Linux asset, the catalog release wins and the
+fallback is ignored; the table never overrides a working verified release.
+
+Regenerate it manually when the catalog changed and the block list is stale:
+
+```sh
+python3 scripts/scrape-fallback-releases.py
+```
+
+The script reads `docs/linux-port-blocked.md`, asks Quiver for each repository, scrapes GitHub's
+latest stable release pages (HTML, no API quota) and writes the TOML. It skips source, SDK, debug
+and non-x86_64 assets, and assets without a digest. Review the diff before rebuilding the app.
+
+The overlay's README-derived `edition` notes are recoverable too: `scripts/data/edition-notes.json`
+records the 546 exact notes and `python3 scripts/restore-overlay-edition-notes.py` puts them back
+into `ports/overlay.toml` without re-scraping. The overlay file itself is versioned, so git history
+is the first recovery path.
+
+Known gaps:
+
+- ~~The detail pane says *"This port does not need any files from you"* whenever the catalog
+  recipe declares no setup slots.~~ Fixed: the sentence now says the recipe asks for no files and
+  that a port which rebuilds the game from the player's own disc asks for it on first run, and the
+  overlay's `edition` note is rendered as a warning in the detail pane. Entries whose upstream
+  recipe is empty while the project README requires a dump are corrected with an `edition` note,
+  because neither the overlay nor the upstream can add a setup slot for a file the port reads
+  itself. The 2026-11-29 sweep marked 546 such entries; the evidence per entry (repository and the
+  matched README sentence) is in [`linux-port-edition-notes.md`](linux-port-edition-notes.md).
 
 ## Implementation notes and spec divergences
 

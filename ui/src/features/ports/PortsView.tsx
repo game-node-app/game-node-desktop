@@ -1,10 +1,8 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { commands } from '../../api/commands';
-import {
-  usePortsView,
-  type PortFilters,
-  type PortViewMode,
-} from '../../api/ports';
+import { detectPortPlatform, usePortsView } from '../../api/ports';
+import type { PortFilters, PortViewMode } from '../../api/ports';
+import { useAppInfo } from '../../api/useSnapshot';
 import { useI18n } from '../../i18n';
 import { uiStore, useUiStore } from '../../store/uiStore';
 import { formatI18n } from '../library/formatters';
@@ -20,6 +18,7 @@ import {
   PortsToolbar,
   filterPortEntries,
   formatCatalogAge,
+  groupPortEntries,
   portFiltersAreDefault,
 } from './catalog';
 import { PortDetailPane } from './detail';
@@ -30,6 +29,7 @@ const DEFAULT_FILTERS: PortFilters = {
   guided: false,
   verified: false,
   installed: false,
+  platform: 'all',
 };
 
 /**
@@ -43,11 +43,19 @@ const DEFAULT_FILTERS: PortFilters = {
  */
 export const PortsView: React.FC = () => {
   const ports = usePortsView();
+  const appInfo = useAppInfo();
   const { t, locale } = useI18n();
+  const platform = detectPortPlatform(
+    typeof navigator !== 'undefined' ? navigator.userAgent : null,
+    appInfo?.data?.platform,
+  );
+  const linux = platform === 'linux';
 
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // One card per game by default; the detail pane keeps every port of that game reachable.
+  const [grouped, setGrouped] = useState(true);
   const focusCatalogId = useUiStore((s) => s.portsFocusCatalogId);
 
   // A library entry's provenance link opens PC ports on that catalog entry once.
@@ -58,7 +66,10 @@ export const PortsView: React.FC = () => {
   }, [focusCatalogId]);
 
   const preferences = ports.preferences;
-  const filters = preferences?.filters ?? DEFAULT_FILTERS;
+  const storedFilters = preferences?.filters ?? DEFAULT_FILTERS;
+  // The control only exists in the read-only phase; elsewhere a persisted value must not hide
+  // entries with no way to clear it.
+  const filters = linux ? storedFilters : { ...storedFilters, platform: 'all' as const };
   const view: PortViewMode = preferences?.view ?? 'grid';
   const catalog = ports.catalog;
   const entries = ports.entries;
@@ -75,19 +86,62 @@ export const PortsView: React.FC = () => {
     () => filterPortEntries(entries, deferredSearch, filters),
     [entries, deferredSearch, filters],
   );
+  // Groups of the whole catalog drive the detail pane's variant selector, so a sibling stays
+  // reachable even when the current search or filter hides it. Groups of `filtered` drive the
+  // cards on screen.
+  const allGroups = useMemo(() => groupPortEntries(entries), [entries]);
+  const groups = useMemo(() => groupPortEntries(filtered), [filtered]);
+  const displayed = useMemo(
+    () => (grouped ? groups.map((group) => group.primary) : filtered),
+    [filtered, grouped, groups],
+  );
+  const displaySelectedId = useMemo(() => {
+    if (!grouped || !selectedId) return selectedId;
+    const group = groups.find((candidate) =>
+      candidate.entries.some((entry) => entry.catalogId === selectedId),
+    );
+    return group?.primary.catalogId ?? selectedId;
+  }, [grouped, groups, selectedId]);
+  const variantCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (grouped) {
+      for (const group of groups) {
+        if (group.entries.length > 1) counts[group.primary.catalogId] = group.entries.length;
+      }
+    }
+    return counts;
+  }, [grouped, groups]);
 
   const selectedEntry = useMemo(
     () => entries.find((entry) => entry.catalogId === selectedId) ?? null,
     [entries, selectedId],
   );
+  const selectedVariants = useMemo(
+    () =>
+      selectedId
+        ? (allGroups.find((group) =>
+            group.entries.some((entry) => entry.catalogId === selectedId),
+          )?.entries ?? [])
+        : [],
+    [allGroups, selectedId],
+  );
 
-  // A filter, search or refresh can remove the selected entry; close the pane with it.
+  // The entry's own detail can reveal there is no Linux asset, and the native Linux filter then
+  // hides it. That is not a reason to close the pane the user just opened: the pane explains the
+  // block. A filter or search change still closes it, and so does an entry that leaves the
+  // catalog.
+  const filtersKey = `${deferredSearch}\u0000${JSON.stringify(filters)}`;
+  const filtersKeyRef = useRef(filtersKey);
   useEffect(() => {
+    const filtersChanged = filtersKeyRef.current !== filtersKey;
+    filtersKeyRef.current = filtersKey;
     if (!selectedId) return;
-    if (!filtered.some((entry) => entry.catalogId === selectedId)) {
+    const stillListed = entries.some((entry) => entry.catalogId === selectedId);
+    const stillFiltered = filtered.some((entry) => entry.catalogId === selectedId);
+    if (!stillListed || (filtersChanged && !stillFiltered)) {
       setSelectedId(null);
     }
-  }, [filtered, selectedId]);
+  }, [entries, filtered, filtersKey, selectedId]);
 
   const setFilters = (next: PortFilters) => {
     commands.portsSetPreferences({ filters: next });
@@ -138,7 +192,11 @@ export const PortsView: React.FC = () => {
         view={view}
         onViewChange={setView}
         consoles={consoles}
+        showPlatformFilter={linux}
         visibleCount={filtered.length}
+        visibleGroups={grouped ? groups.length : null}
+        grouped={grouped}
+        onGroupedChange={setGrouped}
         totalCount={entries.length}
         refreshing={refreshing}
         onRefresh={refresh}
@@ -163,7 +221,7 @@ export const PortsView: React.FC = () => {
             />
           ) : loading ? (
             <PortLoadingState label={t('Ports::The port catalog is being prepared.')} />
-          ) : showGridOrList && filtered.length === 0 ? (
+          ) : showGridOrList && displayed.length === 0 ? (
             <PortEmptyState
               totalCount={entries.length}
               hasSearch={hasSearch}
@@ -174,14 +232,16 @@ export const PortsView: React.FC = () => {
             />
           ) : view === 'grid' ? (
             <PortGrid
-              entries={filtered}
-              selectedId={selectedId}
+              entries={displayed}
+              selectedId={displaySelectedId}
+              variantCounts={variantCounts}
               onSelect={setSelectedId}
             />
           ) : (
             <PortList
-              entries={filtered}
-              selectedId={selectedId}
+              entries={displayed}
+              selectedId={displaySelectedId}
+              variantCounts={variantCounts}
               onSelect={setSelectedId}
             />
           )}
@@ -205,6 +265,8 @@ export const PortsView: React.FC = () => {
         {selectedEntry && (
           <PortDetailPane
             entry={selectedEntry}
+            variants={selectedVariants}
+            onSelectVariant={setSelectedId}
             onClose={() => setSelectedId(null)}
           />
         )}

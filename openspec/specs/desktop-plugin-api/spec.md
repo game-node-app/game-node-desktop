@@ -67,9 +67,69 @@ The API SHALL provide paginated library list/get/watch, display-metadata updates
 - **WHEN** a list cursor is stale or no longer matches its original query scope
 - **THEN** the host rejects the page request without returning entries and the caller must restart the list
 
+#### Scenario: Plugin-initiated resource call
+- **WHEN** a plugin calls a library service
+- **THEN** the call carries the host-issued resource context from its API 1.6 session, which is checked against the session, active profile and grants and confers no authority of its own
+
+#### Scenario: Watch after a grant change
+- **WHEN** a plugin's permissions change while it watches the library
+- **THEN** the host ends the watch with the denial instead of delivering further events
+
+#### Scenario: Watch position no longer retained
+- **WHEN** a plugin resumes a watch from a revision older than the retained history
+- **THEN** the host rejects it and the caller must list again
+
 #### Scenario: Metadata revision conflict
 - **WHEN** a plugin updates metadata using an obsolete revision
 - **THEN** the host reports a conflict without overwriting the newer value
+
+#### Scenario: Foreign-provider metadata mutation
+- **WHEN** a plugin updates the display metadata of an installation owned by another provider, even if it holds library.read.all
+- **THEN** the host reports the entry as not found and changes nothing
+
+#### Scenario: Idempotent retry
+- **WHEN** a plugin retries a metadata or favorite mutation with the same idempotency key and the same request
+- **THEN** the host returns the original committed outcome, and a different request under that key is refused
+
+#### Scenario: Favorite of an unmatched game
+- **WHEN** a plugin sets the favorite of a GameNode game that none of its own entries is currently matched to
+- **THEN** the host rejects it as not found and changes no favorite
+
+#### Scenario: Catalog unavailable during search
+- **WHEN** a plugin searches the GameNode catalog without a verified online session, or GameNode cannot answer
+- **THEN** the host reports the catalog as unavailable rather than returning an empty result, and the library and the user's match dialog are unchanged
+
+#### Scenario: Assigning a game nobody offered
+- **WHEN** a plugin assigns an own entry to a GameNode game the host does not know and no plugin search returned
+- **THEN** the host reports the game as not found and changes no match
+
+#### Scenario: Match revision conflict
+- **WHEN** a plugin assigns a match using an obsolete entry revision
+- **THEN** the host reports a conflict with the current revision and stores nothing
+
+#### Scenario: Foreign-provider match assignment
+- **WHEN** a plugin assigns the installation of another provider, even if it holds library.read.all
+- **THEN** the host reports the entry as not found and changes no match
+
+#### Scenario: The user's match choice is protected
+- **WHEN** a plugin assigns an entry whose match the user chose in the match dialog to a different game
+- **THEN** the host refuses the assignment and the user's choice stays, while a plugin's own earlier choice can still be replaced
+
+#### Scenario: Cover set for an own entry
+- **WHEN** a plugin sets a valid image as the cover of one of its own entries
+- **THEN** the host decodes, shrinks and re-encodes it on a worker, shows it as that entry's cover, leaves the matched game's cover and every other entry unchanged, and an empty image restores the game's cover
+
+#### Scenario: Unsafe image refused
+- **WHEN** a plugin sets an image that is not a static PNG, JPEG or WebP, whose declared type does not match its bytes, that is damaged, that exceeds the byte or pixel limits, or whose entry it does not own
+- **THEN** the host refuses it, decodes nothing for a foreign entry, stores nothing and leaves the library artwork unchanged
+
+#### Scenario: Cover revision conflict
+- **WHEN** a plugin sets a cover using an obsolete artwork revision
+- **THEN** the host reports a conflict with the current revision and stores nothing
+
+#### Scenario: Cover read stays on the device
+- **WHEN** a plugin reads the cover of one of its own entries
+- **THEN** the host returns the cover the entry shows within the plugin's byte budget, reports an over-budget image as exhausted instead of truncating it, and downloads nothing
 
 ### Requirement: Scoped utility services
 The API SHALL provide namespaced storage get/put/delete, user-approved filesystem list/read/write/delete, constrained HTTPS fetch and attributed notifications. Services SHALL enforce documented quotas, root/origin scope, timeouts and data bounds. Filesystem roots SHALL be selected by the user and represented by opaque handles.
@@ -78,13 +138,89 @@ The API SHALL provide namespaced storage get/put/delete, user-approved filesyste
 - **WHEN** a requested relative path escapes its granted root through traversal, symlink or junction replacement
 - **THEN** the operation is refused before reading or changing the target
 
+#### Scenario: Declared folder suggestions grant nothing
+- **WHEN** a plugin declares default save or prefix folders in a file-access request
+- **THEN** the host shows them to the user only as folders declared by the plugin and not verified, checks only whether they exist, grants nothing until the user confirms a folder, records whether the chosen folder was one of them, and tells the plugin nothing about which exist or were taken
+
+#### Scenario: Declared folder suggestion cannot apply or is malformed
+- **WHEN** a suggestion uses a placeholder or path of another system, names a missing system folder or a private host folder, or is a relative path, contains `..`, uses an unknown placeholder, exceeds eight for its kind, or is for an installation
+- **THEN** a well-formed suggestion that cannot apply here is dropped without an error, and anything else is refused before the user is asked
+
 #### Scenario: Network redirect leaves granted origin
 - **WHEN** a request redirects to an unapproved origin or a private/local destination
 - **THEN** the host refuses the redirected request without forwarding credentials
 
+#### Scenario: Cover from an approved file handle
+- **WHEN** a plugin sets the cover of its own entry from a file handle
+- **THEN** the host requires `files.read` and a current approval of that same entry, reads the bytes itself under the same size bound, and decodes and stores its own re-encoded picture as for inline bytes
+
+#### Scenario: Cover reference that is not an approved handle
+- **WHEN** the reference is a path, a URL, a forged, expired or other-session handle, a revoked approval, another entry's folder, a directory or a file over the byte limit
+- **THEN** the host refuses it without changing any artwork or fetching anything
+
+#### Scenario: Notification text is untrusted
+- **WHEN** a plugin publishes a notification whose text contains markup, script, a link or control or disguising characters
+- **THEN** the host refuses control and disguising characters, and Core shows everything else as plain text attributed to the authenticated plugin, with no link, markup or action
+
+#### Scenario: Notification rate limit
+- **WHEN** a plugin publishes more notifications than its allowance in the window
+- **THEN** the host reports resource exhaustion with the time to wait, shows nothing more, and the call may be retried after the wait
+
+#### Scenario: Notification localization fallback
+- **WHEN** a notification carries translations and the user's language is not among them exactly
+- **THEN** Core shows the same language if it has one, otherwise the plugin's main text
+
+#### Scenario: Fetch from an origin the user did not approve
+- **WHEN** a plugin holding network.fetch requests a URL whose exact scheme, host and port are not an approved origin, or no origin is approved
+- **THEN** the host sends nothing, denies the request with an audited scope denial, and a revoked or narrowed approval also stops a fetch already running
+
+#### Scenario: Private or local destination
+- **WHEN** an approved origin's host name resolves to, or the URL names, a loopback, private, link-local or otherwise non-public address
+- **THEN** the host refuses before connecting, so no data from that address reaches the plugin and nothing is revealed about where the name resolved
+
+#### Scenario: Fetch bounds
+- **WHEN** a response exceeds the caller's byte budget (at most 8 MiB) or the fetch exceeds its deadline (at most 30 seconds, redirects and body included)
+- **THEN** the host reports resource exhaustion or deadline expiry without returning partial data
+
+#### Scenario: File access without a user-approved folder
+- **WHEN** a plugin holds a files grant but the user has not approved a folder for that plugin and installation, or the approval does not allow the operation
+- **THEN** no handle is issued or the operation is denied, and nothing is read, written or deleted
+
+#### Scenario: Sibling game and shared folder
+- **WHEN** a plugin approved for one game's folder tries to reach another game, or the folder is shared with other games
+- **THEN** only the approved folder is reachable, the user confirms the complete set of games sharing it, and the approval stops covering a changed set until it is approved again
+
+#### Scenario: Host persistence folders are never reachable
+- **WHEN** an approved parent folder contains GameNode's own data or plugin persistence folders
+- **THEN** they are not listed and nothing beneath them can be read, written or deleted, and such a folder cannot itself be approved
+
+#### Scenario: Link or junction replaced after approval
+- **WHEN** a folder inside the approved root is replaced by a symbolic link or junction after the plugin listed it
+- **THEN** the next operation is refused before reading or changing the target, and no path is revealed
+
+#### Scenario: Independent file mutation permissions
+- **WHEN** a plugin is approved to read and write but not to delete, or holds the write grant without the delete grant
+- **THEN** write succeeds and delete is denied
+
 #### Scenario: Storage quota exceeded
 - **WHEN** a plugin writes beyond its documented namespace quota
 - **THEN** the host reports resource exhaustion and preserves previously stored values
+
+#### Scenario: Durable storage write without storage.persist
+- **WHEN** a plugin without storage.persist puts a value with persistent durability
+- **THEN** the host denies it naming storage.persist, stores the value neither in memory nor on disk, and still accepts explicit session-only writes
+
+#### Scenario: Storage isolated by plugin and profile
+- **WHEN** different plugins, different publishers of one plugin id or different account profiles use the same storage key
+- **THEN** each reads, writes, deletes and is charged only in its own namespace, and no response exposes another namespace's keys, usage, revisions or a physical path
+
+#### Scenario: Session-only storage ends with the session
+- **WHEN** a plugin's last open session ends or the account profile changes
+- **THEN** its session-only values are gone while its persistent values remain available to the same plugin in the same profile
+
+#### Scenario: Obsolete storage revision
+- **WHEN** a plugin puts or deletes a key with a revision other than the key's current one
+- **THEN** the host reports the revision conflict with the current revision and changes nothing
 
 ### Requirement: Host-owned execution and installation services
 The API SHALL expose game launch/install requests, backups list/create/restore, tools list/apply/remove and PC ports list/detail/install. These services SHALL reuse host-approved targets and domain workflows, require user intent for execution, preserve confirmations for filesystem changes, and explicitly report unsupported platforms.
@@ -107,6 +243,22 @@ Long-running requests SHALL return caller-owned job identifiers with get/watch/c
 #### Scenario: Another plugin's job
 - **WHEN** a plugin requests another identity's job
 - **THEN** access is denied without exposing its private progress
+
+#### Scenario: Unknown, foreign or forgotten job
+- **WHEN** a plugin names a job id that is unknown, another plugin's, from an earlier profile or already forgotten
+- **THEN** every call answers with the same not-found result, so the id reveals nothing about jobs the caller does not own
+
+#### Scenario: Permission lost while a job runs
+- **WHEN** the plugin loses the permission of the operation that created a job, or its grants change, before the work commits
+- **THEN** get, watch and cancel are denied (an open watch ends with the denial) and the work commits no effect
+
+#### Scenario: Retry after the job was forgotten
+- **WHEN** a plugin retries with an idempotency key whose finished job is no longer kept
+- **THEN** the host refuses the retry instead of running the work a second time
+
+#### Scenario: Cancellation that the work cannot honor
+- **WHEN** a plugin cancels a job whose work cannot stop halfway
+- **THEN** the reply reports the state it is in and the job ends with what the work actually did, never with a cancellation that did not happen
 
 ### Requirement: Explicit unavailable Core resources
 The public API SHALL NOT expose raw SQL, Core credentials, foreign plugin secrets, elevation, arbitrary shell commands, plugin administration or unrestricted frontend execution. Unknown RPCs SHALL fail as unimplemented; unsupported features SHALL NOT be represented as successful no-ops.
@@ -214,6 +366,26 @@ The host SHALL provide working publication, validation, authorized storage, quer
 ### Requirement: Multiple libraries and roots
 Libraries SHALL support create/update/remove, multiple approved roots, individual watch flags and list/get/watch. Existing monitored roots SHALL be preserved. Removing a library/root SHALL stop its monitoring without deleting game files, saves or history; overlapping/aliased roots SHALL not duplicate game observations.
 
+#### Scenario: Approving a plugin root also enables Core discovery
+- **WHEN** the user approves a new plugin/account library root after being informed of automatic executable discovery
+- **THEN** Core enables its existing platform-supported discovery for that root alongside plugin discovery; suggestions alone add no root and trigger no scan, and unsupported discovery is reported explicitly
+
+#### Scenario: Continuing monitoring is independent of CRUD grants
+- **WHEN** library CRUD grants are revoked after a root was explicitly approved and enabled
+- **THEN** public CRUD calls are independently denied while Core monitoring continues under the standing root approval for the active plugin/account, without requiring library.discovery
+
+#### Scenario: Approved monitoring resumes without CRUD access
+- **WHEN** the same plugin/account opens a new authenticated session with no library CRUD grants
+- **THEN** its approved enabled roots resume Core monitoring without a CRUD query, and an old session cannot acquire a new account epoch to resume another account's roots
+
+#### Scenario: Independent monitoring contributions
+- **WHEN** a plugin root is removed, disabled, its approval is revoked or it is fenced by an account/session change
+- **THEN** its monitoring contribution stops without deleting game files/history or disabling an overlapping existing global or independently enabled root
+
+#### Scenario: One volume is unavailable
+- **WHEN** one approved plugin root's volume is disconnected or replaced
+- **THEN** that root is unavailable and contributes no scan while healthy roots continue, and no empty/deleted reconciliation or replacement source directory is created
+
 #### Scenario: Several game folders
 - **WHEN** a plugin proposes a library with three user-approved directories
 - **THEN** each root can be monitored independently and an unavailable external root does not disable the others
@@ -228,6 +400,22 @@ The API SHALL support save-profile CRUD for approved games with scoped files/dir
 #### Scenario: Separate emulator save directories
 - **WHEN** two plugins declare different approved save directories and naming rules for the same ROM
 - **THEN** both profiles remain associated with the same game and their runtime contexts without assuming either directory is beside the ROM
+
+#### Scenario: Folders outside the approvals
+- **WHEN** a plugin creates a profile naming a folder that was not approved for that plugin and game entry, or whose approval was revoked
+- **THEN** the host refuses it and keeps nothing, and a profile whose approval is later revoked keeps its rules but gives the folder no handle
+
+#### Scenario: Distinct runtimes for one game
+- **WHEN** a plugin creates two profiles for one game entry with different runtime ids and save folders
+- **THEN** both exist independently with their own revisions, and the same name for one entry is refused
+
+#### Scenario: Removing a profile
+- **WHEN** a plugin removes a profile
+- **THEN** only the configuration is deleted; no file in the folders and no backup archive is touched, and a profile created afterwards never reuses a revision
+
+#### Scenario: Another plugin's profile
+- **WHEN** a plugin without an explicit grant for a profile another plugin created asks for it, and again with a grant for one operation
+- **THEN** it is not found without the grant, and with it only that operation succeeds, naming the creator, with no folder handles and with the creator's folders unchangeable
 
 ### Requirement: Runtime save descriptors preserve optional compatibility
 Save contracts SHALL support optional versioned descriptors for artifact kind, format/version, content binding, naming and runtime compatibility with attributed evidence. Unknown metadata SHALL remain unknown. Format declarations SHALL NOT authorize conversion or execution. Rich save browsing, platform parsers and converters SHALL remain future capabilities rather than required Core implementations in this delivery.
@@ -250,6 +438,18 @@ Installation, save and runtime locations SHALL expose size, access, modification
 #### Scenario: Directory read-only attribute is insufficient
 - **WHEN** the OS cannot establish effective write permission without modifying a resource
 - **THEN** the API returns unknown with its observation method rather than declaring write access from the attribute alone
+
+#### Scenario: Inspection without file permission
+- **WHEN** a plugin without files.read but with the inspection permission and a standing approval asks for a place's size or times
+- **THEN** it receives metadata only and still cannot list or read the files
+
+#### Scenario: Place that cannot be inspected
+- **WHEN** an approved folder is missing, moved or unreadable
+- **THEN** the result reports its availability with no totals and incomplete, never an empty folder, and nothing is created in its place
+
+#### Scenario: Overlapping folders of a profile
+- **WHEN** a save profile has a folder and another folder inside it
+- **THEN** a file reachable through both is counted once, and only files its naming rules select count
 
 ### Requirement: Fresh bounded content fingerprints
 Fingerprint inspection SHALL support SHA-256 per file and a versioned deterministic tree digest. Fresh comparisons SHALL read content and distinguish changed/unchanged/indeterminate/incomparable, including file additions/deletions. Partial, unstable or unavailable reads SHALL NOT report a complete unchanged result. Large scans SHALL be cancellable background jobs.
@@ -328,7 +528,7 @@ Shared records SHALL carry host-assigned producer identity, declared developer, 
 - **THEN** the host rejects or replaces the claim with authenticated provenance rather than attributing it to the other plugin
 
 ### Requirement: Explicit persistence durability
-Durable publication, received-data copies and private writes SHALL require storage.persist independently of category read permissions. Calls SHALL specify session-only or persistent durability and receive the actual mode/expiry. A denied persistent request SHALL fail explicitly rather than silently losing durability.
+Durable publication, received-data copies and private writes SHALL require storage.persist independently of category read permissions. Calls SHALL specify session-only or persistent durability and receive the actual mode/expiry. A denied persistent request SHALL fail explicitly rather than silently losing durability. A durable publication SHALL survive the producer session and remain readable under the current grants until its expiry, retention limit or removal.
 
 #### Scenario: Persist received performance samples
 - **WHEN** a consumer has data access but lacks storage.persist
@@ -337,6 +537,18 @@ Durable publication, received-data copies and private writes SHALL require stora
 #### Scenario: Revoke access after a copy was retained
 - **WHEN** the user revokes a category read permission after a consumer has durably retained an authorized copy
 - **THEN** future source queries are denied, the retained copy follows its separately authorized retention policy, and the UI explains that already delivered data cannot be recalled automatically
+
+#### Scenario: Publish a durable record
+- **WHEN** a producer with data.publish and storage.persist publishes a custom dataset record as PERSISTENT
+- **THEN** the host stores it with host-assigned provenance and returns PERSISTENT and its expiry, and a consumer with the applicable grant can still read it after the producer session ends
+
+#### Scenario: Persistent publication without its grant
+- **WHEN** a producer requests PERSISTENT publication but lacks storage.persist
+- **THEN** the request fails explicitly and the host does not silently store a session-only copy
+
+#### Scenario: Revocation while the producer is offline
+- **WHEN** the user revokes the consumer's grant after a durable record was published and the producer is not running
+- **THEN** new reads and queued watches are denied or fenced without requiring the producer to reconnect
 
 ### Requirement: API-only isolated persistence
 Plugins SHALL address managed persistence exclusively by their own logical identifiers through the API. No plugin-facing response, error, event or selector SHALL expose or accept physical persistence paths. Authentication SHALL determine namespace ownership; cleanup and policy calls SHALL never address another namespace, including through generic Files APIs.
@@ -467,3 +679,30 @@ Library projections SHALL keep the optional matched GameNode game ID separate fr
 #### Scenario: Match changes do not change installation identity
 - **WHEN** a provider installation is rescanned or its GameNode match changes
 - **THEN** its `installation_id` remains stable while `game_id` reflects the current match
+
+### Requirement: Host-issued user intent for standard launch and install
+The standard launch and install requests SHALL execute only with an explicit user intent held by the host. The plugin SHALL NOT be able to create or alter an intent. Intents SHALL be bound to the authenticated scope, expire and be single use. Missing intent SHALL require a cancellable job awaiting host confirmation. Remembered confirmation MAY replace the intent dialog only within its approved plugin/game scope and SHALL remain revocable.
+
+#### Scenario: Installation intent does not bypass review
+- **WHEN** a plugin presents a valid or remembered install intent
+- **THEN** Core still requires its separate installation preview, validations and explicit confirmation
+
+#### Scenario: Intent binding
+- **WHEN** Core issues an intent for standard launch or install
+- **THEN** it SHALL bind the intent to plugin identity and publisher, profile, game and installation, operation kind and, for launch, the detected-target revision
+
+#### Scenario: Request without intent
+- **WHEN** a plugin with game.launch requests a launch without a user intent id
+- **THEN** the request SHALL return a job that waits while the host asks the user; the user can approve or decline, the plugin can cancel, and nothing starts until the user approves
+
+#### Scenario: Reused or shifted intent
+- **WHEN** a plugin presents an intent that was already used, expired, or issued for another plugin, profile, game, operation or target revision
+- **THEN** the host refuses it without saying which condition failed and starts nothing
+
+#### Scenario: Another provider's game
+- **WHEN** a provider session or an extension session names a game that is neither its own entry nor its selected target
+- **THEN** the host denies the request even if the plugin can read the whole library; provider sessions SHALL name only their own entries and extension sessions only their user-selected target game
+
+#### Scenario: Remembered confirmation
+- **WHEN** the user allowed one plugin to launch one game and that game's detected target is unchanged
+- **THEN** the plugin's request for that game runs without a dialog, while another game, another operation or a changed target asks again; the user MAY revoke the remembered confirmation

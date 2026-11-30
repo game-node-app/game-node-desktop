@@ -26,6 +26,122 @@
 
 use serde::{Deserialize, Serialize};
 
+/// One executable value per platform. The overlay accepts a scalar (read as Windows, design D13)
+/// or this table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PlatformValue<T> {
+    Scalar(T),
+    PerPlatform(PerPlatform<T>),
+}
+
+impl<T: Clone> PlatformValue<T> {
+    /// Expands a scalar into the Windows slot and keeps a table as authored.
+    pub fn expand(self) -> PerPlatform<T> {
+        match self {
+            Self::Scalar(value) => PerPlatform {
+                windows: Some(value),
+                linux: None,
+                macos: None,
+            },
+            Self::PerPlatform(values) => values,
+        }
+    }
+}
+
+impl<T> PlatformValue<T> {
+    /// Every path the overlay names, whatever shape it used.
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        let values: [Option<&T>; 3] = match self {
+            Self::Scalar(value) => [Some(value), None, None],
+            Self::PerPlatform(values) => [
+                values.windows.as_ref(),
+                values.linux.as_ref(),
+                values.macos.as_ref(),
+            ],
+        };
+        values.into_iter().flatten()
+    }
+
+    /// The scalar value, when the overlay used the old single-platform shape.
+    pub fn as_scalar(&self) -> Option<&T> {
+        match self {
+            Self::Scalar(value) => Some(value),
+            Self::PerPlatform(_) => None,
+        }
+    }
+}
+
+/// Values for the three platforms the catalog knows (design D13).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PerPlatform<T> {
+    pub windows: Option<T>,
+    pub linux: Option<T>,
+    pub macos: Option<T>,
+}
+
+impl<T> Default for PerPlatform<T> {
+    fn default() -> Self {
+        Self {
+            windows: None,
+            linux: None,
+            macos: None,
+        }
+    }
+}
+
+impl<T> PerPlatform<T> {
+    /// The value this platform launches.
+    pub fn for_platform(&self, platform: crate::ports::view::PortPlatform) -> Option<&T> {
+        match platform {
+            crate::ports::view::PortPlatform::Windows => self.windows.as_ref(),
+            crate::ports::view::PortPlatform::Linux => self.linux.as_ref(),
+            crate::ports::view::PortPlatform::Macos => self.macos.as_ref(),
+        }
+    }
+}
+
+/// Reads an overlay executable field in every shape a build has written: the current table, the
+/// older scalar, `null`, and a bare list. Older scalar and list values were Windows-only, so they
+/// land in the Windows slot.
+fn deserialize_legacy_platform_value<'de, D, T>(deserializer: D) -> Result<PerPlatform<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Stored<T> {
+        Legacy(Option<T>),
+        Table(PerPlatform<T>),
+    }
+
+    Ok(match Stored::deserialize(deserializer)? {
+        Stored::Legacy(Some(value)) => PerPlatform {
+            windows: Some(value),
+            ..PerPlatform::default()
+        },
+        Stored::Legacy(None) => PerPlatform::default(),
+        Stored::Table(values) => values,
+    })
+}
+
+/// The gameplay list kept its old empty-list shape; an empty Windows list means "none", not a
+/// Windows entry with no entries.
+fn deserialize_legacy_gameplay<'de, D>(
+    deserializer: D,
+) -> Result<PerPlatform<Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut values = deserialize_legacy_platform_value(deserializer)?;
+    if values.windows.as_ref().is_some_and(Vec::is_empty) {
+        values.windows = None;
+    }
+    Ok(values)
+}
+
 /// One catalog entry: a community native PC port or decompilation project.
 ///
 /// The upstream `catalogId` is the stable key that the overlay and the local database use. An entry
@@ -69,12 +185,18 @@ pub struct CatalogEntry {
     pub license: Option<String>,
     /// An edition note from the overlay, such as `Requires the Director's Cut edition`.
     pub edition: Option<String>,
+    /// True when the overlay marks this guided recipe as reviewed for Linux (design D14).
+    pub linux_reviewed: bool,
     /// A release version pinned by the overlay, installed instead of the verified one.
     pub pinned_release: Option<String>,
-    /// The launch executable named by the overlay, relative to the install folder.
-    pub launcher_executable: Option<String>,
-    /// Gameplay executables named by the overlay.
-    pub gameplay_executables: Vec<String>,
+    /// The launch executable named by the overlay, relative to the install folder. Windows reads
+    /// the old scalar; Linux uses its own value and never a Windows name (design D13). A snapshot
+    /// written before the per-platform table still loads (task 2.9).
+    #[serde(default, deserialize_with = "deserialize_legacy_platform_value")]
+    pub launcher_executable: PerPlatform<String>,
+    /// Gameplay executables named by the overlay, per platform (design D13).
+    #[serde(default, deserialize_with = "deserialize_legacy_gameplay")]
+    pub gameplay_executables: PerPlatform<Vec<String>>,
     /// Extraction tools pinned by the overlay for this entry's package slots.
     pub extractors: Vec<Extractor>,
 }
@@ -85,6 +207,13 @@ impl CatalogEntry {
         self.supported_os
             .iter()
             .any(|os| os.eq_ignore_ascii_case("windows"))
+    }
+
+    /// True when the upstream says the entry runs on Linux.
+    pub fn supports_linux(&self) -> bool {
+        self.supported_os
+            .iter()
+            .any(|os| os.eq_ignore_ascii_case("linux"))
     }
 
     /// True when every field the catalog needs is present.
@@ -122,18 +251,39 @@ impl CatalogEntry {
     /// Without one, the first preferred Windows executable is the executable and the whole
     /// preferred list is kept as launchers. The installer still has to confirm that the file
     /// exists after extraction; a missing one falls back to asking the user.
+    /// The Windows executable roles. Kept for the existing Windows plan and tests.
     pub fn executable_roles(&self) -> ExecutableRoles {
-        let preferred = &self.launcher.preferred_executables.windows;
-        match &self.launcher_executable {
+        self.executable_roles_for(crate::ports::view::PortPlatform::Windows)
+    }
+
+    /// The executable roles this platform launches. The overlay may pin a launcher; otherwise the
+    /// platform's preferred list names the executable and its wrappers.
+    pub fn executable_roles_for(
+        &self,
+        platform: crate::ports::view::PortPlatform,
+    ) -> ExecutableRoles {
+        use crate::ports::view::PortPlatform;
+        let preferred = match platform {
+            PortPlatform::Windows => &self.launcher.preferred_executables.windows,
+            PortPlatform::Linux => &self.launcher.preferred_executables.linux,
+            PortPlatform::Macos => &self.launcher.preferred_executables.macos,
+        };
+        let overlay_launcher = self.launcher_executable.for_platform(platform);
+        let overlay_gameplay = self
+            .gameplay_executables
+            .for_platform(platform)
+            .cloned()
+            .unwrap_or_default();
+        match overlay_launcher {
             Some(launcher) => ExecutableRoles {
                 executable: Some(launcher.clone()),
                 launchers: vec![launcher.clone()],
-                gameplay: self.gameplay_executables.clone(),
+                gameplay: overlay_gameplay,
             },
             None => ExecutableRoles {
                 executable: preferred.first().cloned(),
                 launchers: preferred.clone(),
-                gameplay: self.gameplay_executables.clone(),
+                gameplay: overlay_gameplay,
             },
         }
     }
@@ -308,6 +458,9 @@ pub struct SetupFile {
     pub hash_file: Option<String>,
     /// Overlay only: the slot can be produced by extracting console packages (design D8).
     pub from_package: Option<FromPackage>,
+    /// Overlay only: the slot has no direct input path and needs the console-package extractor,
+    /// so a Linux install cannot fill it (design D5, D14).
+    pub packages_only: bool,
 }
 
 impl Default for SetupFile {
@@ -328,6 +481,7 @@ impl Default for SetupFile {
             accepted: Vec::new(),
             hash_file: None,
             from_package: None,
+            packages_only: false,
         }
     }
 }
@@ -420,6 +574,11 @@ impl SetupFile {
             && package.extractor.trim().is_empty()
         {
             return Err(RecipeError::Unnamed {
+                slot: self.id.clone(),
+            });
+        }
+        if self.packages_only && self.from_package.is_none() {
+            return Err(RecipeError::PackageOnlyWithoutPackage {
                 slot: self.id.clone(),
             });
         }
@@ -598,6 +757,14 @@ pub struct PortRelease {
     pub assets: Vec<PortAsset>,
 }
 
+impl PortRelease {
+    /// True when the release came from the bundled one-time Linux fallback table. Its
+    /// `release_id` is `fallback:<version>`; the catalog never uses that prefix.
+    pub fn is_fallback(&self) -> bool {
+        self.release_id.starts_with("fallback:")
+    }
+}
+
 /// One downloadable file of a release.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -621,9 +788,19 @@ impl PortAsset {
     /// True when the file is built for Windows. An asset without an operating system is not
     /// assumed to be one.
     pub fn is_windows(&self) -> bool {
+        self.is_os("windows")
+    }
+
+    /// True when the file is built for Linux. An asset without an operating system is not assumed
+    /// to be one.
+    pub fn is_linux(&self) -> bool {
+        self.is_os("linux")
+    }
+
+    fn is_os(&self, expected: &str) -> bool {
         self.os
             .as_deref()
-            .is_some_and(|os| os.eq_ignore_ascii_case("windows"))
+            .is_some_and(|os| os.eq_ignore_ascii_case(expected))
     }
 
     /// The verified SHA-256 as lowercase hex, when the checksum is one.
@@ -747,6 +924,8 @@ pub enum RecipeError {
     Unnamed { slot: String },
     #[error("setup file {slot:?} is a file slot and cannot be produced from packages")]
     PackageOnFile { slot: String },
+    #[error("setup file {slot:?} has no direct input path but names no package extractor")]
+    PackageOnlyWithoutPackage { slot: String },
 }
 
 /// True when `path` is a relative path that cannot escape its base folder.
@@ -849,6 +1028,80 @@ fn non_empty(value: &Option<String>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cached_snapshot_from_an_older_build_still_loads() {
+        let snapshot: CatalogSnapshot = serde_json::from_str(
+            r#"{
+                "fetchedAt": 1,
+                "entries": [
+                    {
+                        "catalogId": "qcat_old",
+                        "slug": "old",
+                        "name": "Old",
+                        "supportedOS": ["windows"],
+                        "launcherExecutable": null,
+                        "gameplayExecutables": []
+                    },
+                    {
+                        "catalogId": "qcat_scalar",
+                        "slug": "scalar",
+                        "name": "Scalar",
+                        "supportedOS": ["windows"],
+                        "launcherExecutable": "Game.exe",
+                        "gameplayExecutables": ["Game.exe"]
+                    }
+                ]
+            }"#,
+        )
+        .expect("the previous cache shape");
+
+        assert_eq!(
+            snapshot.entries[0].launcher_executable,
+            PerPlatform::default()
+        );
+        assert_eq!(
+            snapshot.entries[0].gameplay_executables,
+            PerPlatform::default()
+        );
+        assert_eq!(
+            snapshot.entries[1].launcher_executable.windows.as_deref(),
+            Some("Game.exe")
+        );
+        assert_eq!(
+            snapshot.entries[1].gameplay_executables.windows.as_deref(),
+            Some(&["Game.exe".to_string()][..])
+        );
+        assert_eq!(snapshot.entries[1].launcher_executable.linux, None);
+    }
+
+    #[test]
+    fn a_per_platform_table_still_loads() {
+        let entry: CatalogEntry = serde_json::from_str(
+            r#"{
+                "catalogId": "qcat_native",
+                "slug": "native",
+                "name": "Native",
+                "supportedOS": ["linux"],
+                "launcherExecutable": {"windows": "Game.exe", "linux": "Game.AppImage"},
+                "gameplayExecutables": {"windows": ["Game.exe"], "linux": ["game"]}
+            }"#,
+        )
+        .expect("the per-platform shape");
+
+        assert_eq!(
+            entry.launcher_executable.windows.as_deref(),
+            Some("Game.exe")
+        );
+        assert_eq!(
+            entry.launcher_executable.linux.as_deref(),
+            Some("Game.AppImage")
+        );
+        assert_eq!(
+            entry.gameplay_executables.linux.as_deref(),
+            Some(&["game".to_string()][..])
+        );
+    }
 
     #[test]
     fn an_upstream_listing_entry_maps_into_the_catalog_model() {

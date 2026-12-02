@@ -4,11 +4,15 @@
 
 ### Requirement: Navegação por tópicos
 
-A navegação lateral do modal SHALL listar, nesta ordem, os tópicos Conta, Lojas, Backups, Ports, Ferramentas (`Tools`) e Sobre. O tópico Ports SHALL existir apenas em builds Linux, onde há instalações de ports; as demais plataformas mantêm a navegação atual. Cada tópico tem ícone e rótulo, e exatamente um aparece selecionado. Selecionar um tópico SHALL trocar o painel à direita, mostrando título e descrição do tópico, e levar a rolagem do painel ao topo. O tópico selecionado SHALL ser lembrado enquanto o aplicativo estiver em execução, mas não SHALL ser persistido entre reinícios.
+A navegação lateral do modal SHALL listar os tópicos em três grupos rotulados, nesta ordem: Conta (Conta e sincronização); Biblioteca (Lojas, Jogos DRM-free, Ports, Backups); Aplicativo (Geral, Ferramentas, Plugins, Sobre). O tópico Ports SHALL existir apenas em builds Linux, porque esta mudança entrega apenas o fluxo de instalação Linux; é a única exceção ao padrão de manter listados os tópicos sem suporte na plataforma. Cada tópico tem ícone e rótulo, e exatamente um aparece selecionado. Selecionar um tópico SHALL trocar o painel à direita, mostrando título e descrição do tópico, e levar a rolagem do painel ao topo. O tópico Plugins SHALL mostrar a quantidade de plugins listados. O rodapé da navegação SHALL mostrar o nome e a versão do aplicativo. O tópico selecionado SHALL ser lembrado enquanto o aplicativo estiver em execução, mas não SHALL ser persistido entre reinícios. Tópicos sem suporte nesta plataforma (Jogos DRM-free, Backups) SHALL continuar listados e explicar no painel que não estão disponíveis neste sistema.
 
 #### Scenario: Trocar de tópico
-- **WHEN** o usuário seleciona Backups, Ports ou Ferramentas (`Tools`) na navegação lateral
+- **WHEN** o usuário seleciona Jogos DRM-free, Ports, Plugins, Backups ou Ferramentas (`Tools`) na navegação lateral
 - **THEN** o tópico escolhido aparece selecionado, o painel mostra seu título e descrição, e o conteúdo começa no topo
+
+#### Scenario: Grupos da navegação
+- **WHEN** o usuário abre as configurações
+- **THEN** a navegação mostra os rótulos Conta, Biblioteca e Aplicativo com seus tópicos na ordem definida, e o rodapé mostra "GameNode Desktop" e a versão instalada
 
 #### Scenario: Reabrir na mesma execução
 - **WHEN** o usuário fecha o modal com Sobre selecionado e o reabre sem reiniciar o aplicativo
@@ -16,11 +20,11 @@ A navegação lateral do modal SHALL listar, nesta ordem, os tópicos Conta, Loj
 
 #### Scenario: Abrir num tópico específico
 - **WHEN** a explicação de sincronização da primeira execução é dispensada com a opção de abrir as configurações
-- **THEN** o modal abre no tópico Conta, que contém "Sync with GameNode"
+- **THEN** o modal abre no tópico Conta e sincronização, que contém "Sync with GameNode"
 
 #### Scenario: Build Windows
 - **WHEN** o usuário abre Settings numa build Windows
-- **THEN** a navegação não mostra o tópico Ports e os demais tópicos continuam na ordem anterior
+- **THEN** a navegação não mostra o tópico Ports e os demais tópicos continuam nos grupos e na ordem definidos
 
 ## ADDED Requirements
 

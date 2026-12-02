@@ -20,10 +20,11 @@ written, and the player can always pick the file manually instead.
   the detail pane and the install plan share, so both always agree. It only breaks ties between
   installable assets: when the chosen kind is absent for a release, architecture, or asset
   filter, selection falls back to today's ranking instead of blocking the install.
-- **Settings → Ports panel.** One new topic in the settings modal holding the install format and
-  the copy-search controls: a master switch (off by default) and a list of up to ten folders the
-  search may read. Downloads and Home are listed as *Suggested* and checked until the user
-  changes them; each can be unchecked or removed, others can be added, and every folder carries
+- **Settings → Ports panel.** One new topic in the settings modal, in the Biblioteca group and on
+  Linux builds only, holding the install format and the copy-search controls: a master switch (off
+  by default) and a list of up to ten folders the search may read. Downloads and Home are listed
+  as *Suggested* and checked until the user changes them; each can be unchecked or removed, others
+  can be added, and every folder carries
   its own search mode (quick, normal or deep). When one listed folder is inside another, the
   parent's search skips it and the nested folder is searched by its own entry, so no file is
   visited twice. The player can always choose the file manually instead.
@@ -35,6 +36,9 @@ written, and the player can always pick the file manually instead.
   picking manually is always available.
 - **No background work.** No indexing, no watcher, no persisted search results, and no scan while
   the master switch is off.
+- **No external suggestion.** The search only reads the folders the user listed and never contacts
+  a source to find game content. The guided-setup requirement that forbids searching for content is
+  amended to allow exactly this requested, local read.
 
 ## Capabilities
 
@@ -45,26 +49,33 @@ None.
 ### Modified Capabilities
 
 - `desktop-port-install`: adds the Linux install format preference used by asset selection, and
-  the opt-in, folder-scoped copy search with its confirmation and safety rules.
+  the opt-in, folder-scoped copy search with its confirmation and safety rules; amends the
+  guided-setup rule so the requested local search is allowed while external suggestions stay
+  forbidden.
 - `desktop-settings`: adds the Ports topic to the settings navigation, with the install format and
   the copy-search switch and folders, including the suggested Downloads and Home entries.
 
-Both capabilities are introduced by changes that are still open (`add-pc-port-catalog` and
-`add-linux-pc-port-catalog`). Until the base change is archived, `desktop-port-install` has no
-main spec to modify; the delta is written against the requirement set those changes deliver, as
-the Linux change already does.
+Both capabilities already have main specs: `add-pc-port-catalog` and `add-linux-pc-port-catalog`
+are archived, and their requirements live in `desktop-port-catalog` and `desktop-port-install`.
+The deltas below modify those main specs. `desktop-settings` is also being restructured by
+`redesign-desktop-settings` (grouped navigation); this change archives **after** that one, so its
+navigation delta is written against the grouped requirement.
 
 ## Impact
 
 - `crates/core/src/ports/plan.rs`: `select_asset_for` gains the install preference as an input;
-  callers in the detail pane and the plan pass the stored preference.
+  the detail pane, the availability check and the plan pass the stored preference, while release
+  selection keeps `Automatic`.
 - `crates/core/src/ports/store.rs`: `PortPreferences` gains the format preference and the
-  copy-search settings, including each folder's search mode; existing rows load with the
-  defaults (search off, no folders).
-- `crates/app`/`crates/core`: new command to search for a slot's copy and its view types; runs on
-  a worker thread and reports bounded progress.
+  copy-search settings, including each folder's search mode.
+- `crates/platform/src/ports_db.rs` + `crates/platform/migrations`: one migration adds the
+  `install_format` and `copy_search_json` columns, and the store reads and writes them.
+- `crates/app`/`crates/core`: new commands to search for a slot's copy, cancel that search, accept
+  a found path, and save the settings panel's preferences while reporting failure; plus the view
+  fields and search types.
 - `crates/platform`: a read-only search module (roots, per-folder modes, skip list, symlinks).
-- `ui`: new Settings → Ports panel, a search entry point in the setup modal, i18n and tests.
+- `ui`: new Settings → Ports panel in the Biblioteca group, the search entry point and its states
+  in the setup modal, the preferences in the view/mock types, i18n and tests.
 - Windows behavior is unchanged: the preference and the search UI are Linux-only, and Windows
-  keeps today's asset ranking.
+  keeps today's asset ranking and navigation.
 - No new dependency, no network access, no change to the download or install safety model.

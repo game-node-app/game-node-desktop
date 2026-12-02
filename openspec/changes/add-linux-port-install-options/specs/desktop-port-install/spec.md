@@ -10,7 +10,7 @@ inside folders the player lists. Windows behavior is unchanged.
 
 ### Requirement: Native Linux installs use Linux assets
 
-On Linux the host SHALL install AppImages, bare executables, zip, 7z, tar and gzipped tar archives, SHALL reject other formats with a translated reason until they are supported, and SHALL reject Windows-only assets before download. When a release offers more than one installable Linux asset for the host, the host SHALL apply the remembered install format preference (see *Linux install format preference*) before the architecture ranking. After copying or extracting the asset, the host SHALL make the registered executable executable before validation. The result SHALL follow the same provenance, playtime, cancellation, recovery and no-partial-registration rules as Windows.
+On Linux the host SHALL install AppImages, bare executables, zip and 7z archives, tar and gzip/xz/zstd/bzip2-compressed tar archives, and `.deb` data archives, SHALL reject other formats with a translated reason until they are supported, and SHALL reject Windows-only assets before download. When a release offers more than one asset the host can install, the host SHALL apply the remembered install format preference (see *Linux install format preference*) after the format and host-architecture checks and before the architecture ranking. After copying or extracting the asset, the host SHALL make the registered executable executable before validation. The result SHALL follow the same provenance, playtime, cancellation, recovery and no-partial-registration rules as Windows.
 
 #### Scenario: Linux AppImage release
 
@@ -37,11 +37,35 @@ On Linux the host SHALL install AppImages, bare executables, zip, 7z, tar and gz
 - **WHEN** the remembered preference is *Extracted files* and a release publishes only a Linux AppImage
 - **THEN** the host installs the AppImage instead of reporting that no asset exists
 
+### Requirement: Guided setup asks for the user's own files
+
+For each setup file in the merged recipe, the install SHALL show its label and prompt and ask the user to choose a file or folder of the declared kind and extensions. A slot that can be produced from console packages SHALL open on its package choice, with the extracted-folder choice as a visible, keyboard-operable alternative. Required slots SHALL block the install until filled. Optional slots SHALL be skippable. The application SHALL NOT download game content and SHALL NOT suggest sources outside the user's own files. On the user's request, and only inside the folders the user listed in Settings, it MAY search the user's own files and offer the matches as choices (see *Copy search is opt-in and limited to listed folders*); it SHALL NOT contact an external source to find or suggest game content.
+
+#### Scenario: Required folder
+
+- **WHEN** a recipe requires a game folder and the user has not chosen one
+- **THEN** Install stays disabled with a caption naming the missing folder
+
+#### Scenario: Package-capable slot
+
+- **WHEN** a recipe slot can be produced from console packages and the user has not chosen a source
+- **THEN** the slot shows the base-package choice first and offers the extracted folder as the other choice of the same control
+
+#### Scenario: Optional file
+
+- **WHEN** a recipe slot is marked not required
+- **THEN** the user can continue without choosing it
+
+#### Scenario: Search stays inside the listed folders
+
+- **WHEN** the user asks for a copy search for a slot
+- **THEN** the host reads only the enabled folders listed in Settings and offers only files or folders it found there, without contacting an external source
+
 ## ADDED Requirements
 
 ### Requirement: Linux install format preference
 
-The host SHALL remember how a Linux port install should be taken: *Automatic* (default), *AppImage* or *Extracted files* (archive). The preference SHALL only order assets already installable for the host, and SHALL NOT change the release, the asset filter, the architecture ranking or availability. When the preferred kind is absent, selection SHALL fall back to *Automatic*. Availability and the plan SHALL use the same preference. Windows SHALL ignore it.
+The host SHALL remember how a Linux port install should be taken: *Automatic* (default), *AppImage* or *Extracted files* (archive). The preference SHALL only order assets the host can already install, and SHALL NOT change the release, the asset filter, the architecture ranking or availability. When the preferred kind is absent, selection SHALL fall back to *Automatic*. Availability and the plan SHALL use the same preference. Windows SHALL ignore it.
 
 #### Scenario: Automatic
 
@@ -52,6 +76,21 @@ The host SHALL remember how a Linux port install should be taken: *Automatic* (d
 
 - **WHEN** the preference is *AppImage*, a release has only a Linux zip, and the entry was installable before
 - **THEN** the entry stays installable and reports no new block reason
+
+#### Scenario: Preferred kind cannot run on the host
+
+- **WHEN** the preference is *AppImage*, the only AppImage is built for ARM64, a Linux x86_64 zip exists, and the host is x86_64
+- **THEN** the host installs the zip instead of reporting the architecture reason
+
+#### Scenario: Extracted files covers every archive format
+
+- **WHEN** the preference is *Extracted files* and the release publishes a `.deb` and an AppImage for the host
+- **THEN** the host installs the `.deb`
+
+#### Scenario: A bare executable is neither kind
+
+- **WHEN** the preference is *AppImage* and the release publishes only a bare Linux executable
+- **THEN** the host installs the executable instead of reporting that no asset exists
 
 #### Scenario: Detail pane and plan agree
 
@@ -129,6 +168,11 @@ When an enabled folder is inside another enabled folder, the parent's walk SHALL
 
 - **WHEN** A contains B and B contains C, all enabled
 - **THEN** A skips B and C, and B skips C, so each file is visited by one walk
+
+#### Scenario: Same folder listed twice
+
+- **WHEN** two entries name the same folder through different lexical paths, such as with `.` or a trailing separator
+- **THEN** the folder is walked once and its files are not reported twice
 
 ### Requirement: An empty quick search offers a wider search
 

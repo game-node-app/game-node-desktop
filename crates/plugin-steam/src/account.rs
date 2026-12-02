@@ -2024,9 +2024,13 @@ mod tests {
         harness
             .client
             .set_session(Ok(session("A", "cassi", "stored-cookie")));
-        let (startup, checked) = tokio::join!(harness.account.startup(), harness.account.check());
-        assert_eq!(startup.state, SteamAccountState::Checking);
+        // The load runs first and finishes before the check, so startup's reload is the late one:
+        // it must report the committed result instead of resetting the state to Checking. Running
+        // the two concurrently made this depend on which blocking task the runtime scheduled first.
+        let checked = harness.account.check().await;
         assert_eq!(checked.status.state, SteamAccountState::Connected);
+        let startup = harness.account.startup().await;
+        assert_eq!(startup.state, SteamAccountState::Connected);
         let status = harness.account.status();
         assert_eq!(status.state, SteamAccountState::Connected);
         assert_eq!(status.last_checked_at, Some(1_000));

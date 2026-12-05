@@ -134,8 +134,10 @@
       folder is enabled or listed (the search then reports that state and offers to open Settings).
       With the switch off the slot keeps only the manual picker. Render the ranked results with
       path, source folder and, for files, size. Starting a search from another slot replaces the
-      running one. Verify with component tests for the visible/hidden gating, the switch-off case,
-      the no-folder state, results in rank order, and a second search replacing the first.
+      running one. While the command runs, show an indeterminate busy state and keep Cancel
+      available; do not add a progress counter or bar. Verify with component tests for the
+      visible/hidden gating, the switch-off case, the no-folder state, results in rank order, the
+      busy state while a search runs, and a second search replacing the first.
 - [ ] 4.2 Wire selecting a result to the acceptance command by candidate id and render its status
       exactly like a manual pick, including a checksum rejection; closing the search or cancelling
       calls the cancel command and leaves the slot's previous selection untouched. Verify with

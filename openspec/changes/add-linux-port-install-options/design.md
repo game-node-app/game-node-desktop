@@ -143,6 +143,10 @@ when cancelled, returns no candidate; the service discards anything a cancelled 
 second command, `ports_cancel_copy_search`, sets the flag, and closing the search panel calls it.
 The slot is cleared when the search ends.
 
+While a search runs, the panel shows an indeterminate busy state and keeps Cancel available. A
+live progress count or a percentage bar is out of scope: the walk's budget is per folder, so there
+is no total to divide by, and the search is short and cancellable.
+
 The command is deliberately separate from `ports_pick_supplied`: picking opens a native dialog and
 returns one path, while searching enumerates candidates. Keeping them apart avoids a request
 enum that both opens dialogs and walks disks.
@@ -311,5 +315,4 @@ back keeps the old columns and ignores the extra JSON.
   copies that change's grouped text, so archiving this one first would bring the groups, the new
   topics and the footer into the main spec through this change. `openspec validate` only compares
   requirement names and cannot catch a stale copy.
-- Whether the search reports a live progress count. A UI detail for implementation.
 - Whether depth 6 and 100 000 entries need tuning after native acceptance on a real profile.

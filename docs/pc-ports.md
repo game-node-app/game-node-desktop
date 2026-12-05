@@ -728,6 +728,39 @@ What works on Linux:
 - The Windows PS4 package extractor is never run on Linux; a `Packages` source is refused
   at plan time.
 
+### Install format preference
+
+Settings → Ports remembers how a Linux port install should be taken: *Automatic* (default),
+*AppImage* or *Extracted files*. The choice only breaks ties between assets the host can already
+install and that carry a checksum; it never changes the release, the asset filter, the architecture
+ranking or availability. When the release has no asset of the chosen kind, selection prefers a
+checksummed asset and otherwise falls back to *Automatic*, so a preferred format never blocks an
+install. *Extracted files* covers every archive the installer unpacks: zip, 7z, tar, tar.gz/tgz,
+tar.xz/xz, tar.zst/zst, tar.bz2/bz2 and deb; a bare executable is neither kind. The detail pane and
+the install plan share the same selector, so the asset named in the pane is the one installed.
+Windows ignores the preference and keeps its ranking.
+
+### Copy search
+
+Settings → Ports also holds the opt-in copy search, off by default. The player lists up to ten
+folders the search may read; Downloads is listed and enabled as a suggestion, and any other folder
+must be added. An unchecked folder is never read, even when it sits inside a checked one, which is
+how the player excludes a subfolder. The host refuses a repeated folder, a symbolic link, the
+filesystem root and `/proc`, `/sys` and `/dev`; folders on other disks are allowed.
+
+A search runs only when the player asks for one slot's copy and reads only the enabled folders. It
+stops at depth 6 and 100 000 entries per folder, keeps the best 20 candidates for the whole search,
+and never stops a folder's walk because another reached its limit. Every directory is read once
+(device and inode), symbolic links are never followed, hidden directories are skipped, and the
+GameNode data folder, `.gamenode-partial` folders and `.gamenode-copy-*` files are never offered.
+Nothing is written, no result is persisted, and no path reaches the logs; only counts do.
+
+One search runs at a time for the whole application; a new request cancels the running one and
+discards its results. The player selects a candidate by its opaque id, never by path, and the host
+re-checks it before the normal slot validation. A checksum rejection reads exactly like a manual
+pick. The panel shows a busy state with Cancel while the search runs; it does not show a progress
+bar.
+
 ### Guided recipes need no per-recipe review
 
 Earlier builds blocked a guided recipe until the overlay marked it `linux_reviewed` (design D14).

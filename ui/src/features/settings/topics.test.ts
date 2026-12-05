@@ -13,11 +13,12 @@ const t = (key: string): string =>
   (ptBR as Record<string, string>)[key] ?? key;
 
 describe('settings topic registry', () => {
-  it('lists the eight topics in specification order', () => {
+  it('lists the nine topics in specification order', () => {
     expect(SETTINGS_TOPICS.map((topic) => topic.id)).toEqual([
       'account',
       'stores',
       'drmFree',
+      'ports',
       'backups',
       'general',
       'tools',
@@ -34,12 +35,15 @@ describe('settings topic registry', () => {
       ]),
     ).toEqual([
       ['settings.shell.navGroup.account', ['account']],
-      ['settings.shell.navGroup.library', ['stores', 'drmFree', 'backups']],
+      [
+        'settings.shell.navGroup.library',
+        ['stores', 'drmFree', 'ports', 'backups'],
+      ],
       ['settings.shell.navGroup.app', ['general', 'tools', 'plugins', 'about']],
     ]);
   });
 
-  it('hides no topic for any platform or missing AppInfo', () => {
+  it('lists Ports only on Linux while keeping every topic available', () => {
     const appInfo = { locale: 'en', version: '0.2.0', backgroundSupported: false };
     for (const definition of SETTINGS_TOPICS) {
       expect(isSettingsTopicAvailable(definition, appInfo)).toBe(true);
@@ -49,6 +53,10 @@ describe('settings topic registry', () => {
       expect(isSettingsTopicAvailable(definition, null)).toBe(true);
     }
     expect(settingsTopicsForSearch('', t)).toHaveLength(8);
+    expect(settingsTopicsForSearch('', t, 'linux')).toHaveLength(9);
+    expect(settingsTopicsForSearch('', t, 'windows').map((topic) => topic.id)).not.toContain(
+      'ports',
+    );
   });
 
   it('normalizes case and diacritics before matching', () => {

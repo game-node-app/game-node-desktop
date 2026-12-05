@@ -33,6 +33,7 @@ import { StoresPanel } from './panels/StoresPanel';
 import { DrmFreePanel } from './panels/DrmFreePanel';
 import { BackupsPanel } from './panels/BackupsPanel';
 import { GeneralPanel } from './panels/GeneralPanel';
+import { PortsPanel } from './panels/PortsPanel';
 import { ToolsPanel } from './panels/ToolsPanel';
 import {
   PluginsPanel,
@@ -250,12 +251,17 @@ export const SettingsModal: React.FC = () => {
     if (discardConfirmOpen) return;
     if (lastAutoSelectedQuery.current === normalized) return;
 
-    const matches = settingsTopicsForSearch(searchQuery, t);
+    const matches = settingsTopicsForSearch(
+      searchQuery,
+      t,
+      appInfo?.platform ?? null,
+    );
     if (matches.length === 0) return;
 
     lastAutoSelectedQuery.current = normalized;
     requestTopicChange(matches[0].id);
   }, [
+    appInfo?.platform,
     discardConfirmOpen,
     requestTopicChange,
     searchQuery,
@@ -393,7 +399,11 @@ export const SettingsModal: React.FC = () => {
     return null;
   }
 
-  const visibleGroups = settingsNavGroupsForSearch(searchQuery, t);
+  const visibleGroups = settingsNavGroupsForSearch(
+    searchQuery,
+    t,
+    appInfo?.platform ?? null,
+  );
   const pluginCount = Array.isArray(plugins) ? plugins.length : undefined;
   const pendingChanges = changedFields.map((field) =>
     t(BACKUP_DRAFT_FIELD_LABEL_KEYS[field]),
@@ -407,6 +417,8 @@ export const SettingsModal: React.FC = () => {
         return <StoresPanel />;
       case 'drmFree':
         return <DrmFreePanel />;
+      case 'ports':
+        return <PortsPanel />;
       case 'backups':
         return <BackupsPanel />;
       case 'general':

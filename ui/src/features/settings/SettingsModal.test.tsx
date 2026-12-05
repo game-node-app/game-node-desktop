@@ -166,6 +166,33 @@ describe('SettingsModal Feature Suite', () => {
       expect(screen.queryByText(/Avançado/i)).toBeNull();
     });
 
+    it('adds the Ports topic on Linux and keeps the group order', () => {
+      openSettingsModal();
+      renderSettings('en', undefined, { platform: 'linux' });
+
+      const nav = screen.getByRole('navigation', { name: 'Settings' });
+      const topicButtons = within(nav).getAllByRole('button');
+      expect(topicButtons.map((btn) => btn.textContent?.trim())).toEqual([
+        'Account & sync',
+        'Stores',
+        'DRM-free games',
+        'Ports',
+        'Backups',
+        'General',
+        'Tools',
+        'Plugins',
+        'About',
+      ]);
+    });
+
+    it('hides the Ports topic on Windows', () => {
+      openSettingsModal();
+      renderSettings('en', undefined, { platform: 'windows' });
+
+      const nav = screen.getByRole('navigation', { name: 'Settings' });
+      expect(within(nav).queryByRole('button', { name: 'Ports' })).toBeNull();
+    });
+
     it('applies the shell size and token classes from the design reference', () => {
       openSettingsModal();
       renderSettings('en');
@@ -811,6 +838,34 @@ describe('SettingsModal Feature Suite', () => {
       expect(screen.queryByTestId('ports-helper-tools')).toBeNull();
       expect(screen.queryByTestId('ports-clear-cache')).toBeNull();
       expect(infoSpy).not.toHaveBeenCalled();
+    });
+
+    it('renders the Ports panel on Linux with the format and the suggested folder', () => {
+      const snapshot = createDefaultSnapshot();
+      snapshot.ports = {
+        ...snapshot.ports,
+        preferences: {
+          ...snapshot.ports.preferences,
+          copySearch: {
+            enabled: false,
+            roots: [
+              {
+                path: '/home/player/Downloads',
+                enabled: true,
+                suggested: true,
+              },
+            ],
+          },
+        },
+      };
+      openSettingsModal('ports');
+      renderSettings('en', snapshot, { platform: 'linux' });
+
+      expect(screen.getByText('Install format')).toBeInTheDocument();
+      expect(screen.getByText('Preferred build')).toBeInTheDocument();
+      expect(screen.getByText('/home/player/Downloads')).toBeInTheDocument();
+      expect(screen.getByText('Suggested')).toBeInTheDocument();
+      expect(screen.getByText('1/10')).toBeInTheDocument();
     });
 
     it('shows the pinned extraction tool and the ports download cache on Windows', async () => {      const infoSpy = vi.spyOn(commands, 'portsToolsCache').mockResolvedValue({

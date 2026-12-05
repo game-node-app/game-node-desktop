@@ -345,6 +345,32 @@ export interface PortPreferences {
   filters: PortFilters;
   /** Offered first by the parent-folder picker; null before the first install. */
   lastParentFolder: string | null;
+  /** The Linux install format this player prefers; Windows ignores it. */
+  installFormat: InstallFormatPreference;
+  /** The copy search, with the suggested default already resolved. */
+  copySearch: CopySearchPreferences;
+}
+
+/** How a Linux port install should be taken when a release offers more than one asset. */
+export type InstallFormatPreference = 'automatic' | 'appImage' | 'archive';
+
+/** The opt-in copy search. */
+export interface CopySearchPreferences {
+  enabled: boolean;
+  roots: CopySearchRoot[];
+}
+
+/** One listed folder; `suggested` marks the Downloads default. */
+export interface CopySearchRoot {
+  path: string;
+  enabled: boolean;
+  suggested: boolean;
+}
+
+/** What a patch may set for one copied folder (the badge is derived, never stored). */
+export interface CopySearchRootPatch {
+  path: string;
+  enabled: boolean;
 }
 
 /** Patch accepted by `commands.portsSetPreferences`; only present fields change. */
@@ -352,6 +378,47 @@ export interface PortPreferencesPatch {
   view?: PortViewMode;
   filters?: Partial<PortFilters>;
   lastParentFolder?: string | null;
+  installFormat?: InstallFormatPreference;
+  copySearch?: {
+    enabled: boolean;
+    roots: CopySearchRootPatch[];
+  };
+}
+
+// ---------------------------------------------------------------------------------------
+// Copy search
+// ---------------------------------------------------------------------------------------
+
+/** One candidate; the UI selects it by `id`, never by path. */
+export interface FoundCopyView {
+  id: string;
+  path: string;
+  size: number | null;
+  /** The listed folder it was found under. */
+  folder: string;
+}
+
+/** Why a slot could not be searched. */
+export type CopySearchReason = 'noCriterion';
+
+/** What one search returned. */
+export interface CopySearchOutcome {
+  searchId: string;
+  matches: FoundCopyView[];
+  reason: CopySearchReason | null;
+}
+
+/** `ports_search_copy` request. */
+export interface PortCopySearchRequest {
+  setupId: string;
+  catalogId: string;
+  slotId: string;
+}
+
+/** `ports_accept_copy` request. */
+export interface PortAcceptCopyRequest {
+  searchId: string;
+  candidateId: string;
 }
 
 // ---------------------------------------------------------------------------------------

@@ -49,11 +49,15 @@ import type {
   WindowGeometry,
 } from './types';
 import type {
+  CopySearchOutcome,
+  PortAcceptCopyRequest,
+  PortCopySearchRequest,
   PortDetailView,
   PortInstallRequest,
   PortPickSuppliedRequest,
   PortPreferencesPatch,
   PortSuppliedPick,
+  PortSuppliedStatus,
   PortToolsCacheView,
 } from './ports';
 import type { RememberedConfirmation } from './pluginConfirmations';
@@ -809,6 +813,29 @@ export const commands = {
   /** Persists remembered view/filters/last folder. Arg: `{ patch }`. */
   portsSetPreferences: (patch: PortPreferencesPatch) =>
     safeInvoke<void>('ports_set_preferences', { patch }, () => undefined),
+
+  /**
+   * Persists the Ports panel preferences and waits, so a control can revert when the write
+   * fails. Arg: `{ patch }`.
+   */
+  portsSavePreferences: (patch: PortPreferencesPatch) =>
+    safeInvoke<void>('ports_save_preferences', { patch }, () => undefined),
+
+  /** Searches the listed folders for one slot's copy. Arg: `{ request }`. */
+  portsSearchCopy: (request: PortCopySearchRequest) =>
+    safeInvoke<CopySearchOutcome>(
+      'ports_search_copy',
+      { request },
+      () => ({ searchId: '', matches: [], reason: null }),
+    ),
+
+  /** Cancels the running copy search. No arguments. */
+  portsCancelCopySearch: () =>
+    safeInvoke<void>('ports_cancel_copy_search', undefined, () => undefined),
+
+  /** Accepts a copy candidate by id. Arg: `{ request }`. */
+  portsAcceptCopy: (request: PortAcceptCopyRequest) =>
+    safeInvoke<PortSuppliedStatus>('ports_accept_copy', { request }, () => 'accepted'),
 
   /**
    * Follow-up for a completed install whose preferred executable is missing. Arg:

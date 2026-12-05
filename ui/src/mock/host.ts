@@ -55,7 +55,10 @@ import {
 } from '../api/types';
 import { groupId, providerCounts, runLibraryQuery, type ProviderRef } from './query';
 import type {
+  CopySearchOutcome,
+  PortAcceptCopyRequest,
   PortCatalogStatus,
+  PortCopySearchRequest,
   PortDetailView,
   PortEntryView,
   PortInstallRequest,
@@ -68,6 +71,7 @@ import type {
   PortReleaseView,
   PortSetupSlot,
   PortSuppliedPick,
+  PortSuppliedStatus,
   PortToolsCacheView,
   PortsView,
 } from '../api/ports';
@@ -1671,7 +1675,7 @@ function createMockPortEntries(): PortEntryView[] {
       verified: true,
       prerelease: false,
       version: '0.9.1',
-      guided: false,
+      guided: true,
       withdrawn: false,
       hasWindowsAsset: true,
       noAssetReason: null,
@@ -1685,7 +1689,22 @@ function createMockPortEntries(): PortEntryView[] {
       },
       source: null,
       license: null,
-      requirements: [],
+      requirements: [
+        mockSlot({
+          id: 'game-iso',
+          label: 'Beyond the Pines (USA) disc image',
+          prompt: 'The disc image from your own copy.',
+          kind: 'file',
+          required: true,
+          extensions: ['.iso'],
+          contains: [],
+          acceptedLabels: [],
+          destination: null,
+          root: null,
+          argument: null,
+          packageOption: null,
+        }),
+      ],
       installedRegistrationKey: null,
       unverifiedReleaseVersion: null,
     },
@@ -1964,6 +1983,11 @@ function createMockPortsView(
         platform: 'all',
       },
       lastParentFolder: null,
+      installFormat: 'automatic',
+      copySearch: {
+        enabled: false,
+        roots: [{ path: 'D:\\Downloads', enabled: true, suggested: true }],
+      },
     },
   };
 }
@@ -3201,6 +3225,18 @@ export function createMockHost(options: {
     }
     if ('lastParentFolder' in patch) {
       ports.preferences.lastParentFolder = patch.lastParentFolder ?? null;
+    }
+    if (patch.installFormat) {
+      ports.preferences.installFormat = patch.installFormat;
+    }
+    if (patch.copySearch) {
+      ports.preferences.copySearch = {
+        enabled: patch.copySearch.enabled,
+        roots: patch.copySearch.roots.map((root) => ({
+          ...root,
+          suggested: root.path === 'D:\\Downloads',
+        })),
+      };
     }
     publish();
   }
@@ -5758,6 +5794,40 @@ export function createMockHost(options: {
         markPortsSeen(args.catalogId as string);
       } else if (cmd === 'ports_set_preferences') {
         applyPortPreferences(args.patch as PortPreferencesPatch);
+      } else if (cmd === 'ports_save_preferences') {
+        applyPortPreferences(args.patch as PortPreferencesPatch);
+      } else if (cmd === 'ports_search_copy') {
+        const request = args.request as PortCopySearchRequest;
+        const linux = (options.platform ?? 'windows') === 'linux';
+        const base = linux ? '/home/player/Dumps' : 'D:\\Dumps';
+        return {
+          searchId: `search-${request.setupId}-${request.slotId}`,
+          matches: [
+            {
+              id: 'c0',
+              path: linux
+                ? `${base}/${request.slotId}.iso`
+                : `${base}\\${request.slotId}.iso`,
+              size: 1024,
+              folder: base,
+            },
+          ],
+          reason: null,
+        } satisfies CopySearchOutcome;
+      } else if (cmd === 'ports_cancel_copy_search') {
+        return undefined;
+      } else if (cmd === 'ports_accept_copy') {
+        const request = args.request as PortAcceptCopyRequest;
+        if (request.candidateId === 'c0') {
+          return 'accepted' satisfies PortSuppliedStatus;
+        }
+        return {
+          rejected: {
+            message: 'the copy is no longer available',
+            acceptedLabels: [],
+            packagesFound: false,
+          },
+        } satisfies PortSuppliedStatus;
       } else if (cmd === 'ports_pick_executable') {
         const job = findPortJob(args.jobId as string);
         return `D:\\Ports\\${job?.slug ?? 'port'}\\port.exe`;
@@ -5937,9 +6007,9 @@ export function mockHostOptionsFromSearch(
         : requestedParams.get('viewWrite') === 'fail'
           ? 'always'
           : 'none',
-    // PC ports are Windows-only in this release. The mock is a Windows signed-in build by
-    // default so the destination is visible in a browser on any OS; `?platform=linux`
-    // exercises the hidden case.
+    // The mock is a Windows signed-in build by default so the PC ports destination is visible
+    // in a browser on any OS. `?platform=linux` reports a Linux build; the fixture also has one
+    // Linux entry, so the Ports panel and the copy search can be checked there.
     platform: requestedParams.get('platform') === 'linux' ? 'linux' : 'windows',
     portsScenario:
       requestedParams.get('ports') === 'unavailable' ? 'unavailable' : 'default',

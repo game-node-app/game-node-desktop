@@ -7,6 +7,8 @@ import {
   usePortDetail,
   usePortProgress,
   usePortsView,
+  type CopySearchOutcome,
+  type FoundCopyView,
   type PortCommandError,
   type PortPluginSource,
   type PortEntryView,
@@ -24,6 +26,7 @@ import { useI18n } from '../../../i18n';
 import { formatI18n } from '../../library/formatters';
 import { formatBytes, formatPortDate, versionLabel } from '../catalog/format';
 import { closePortSetup, createSetupId, usePortSetupStore } from './setupStore';
+import { openSettingsModal } from '../../../store/uiStore';
 
 interface SlotSelection {
   mode: 'direct' | 'package';
@@ -38,6 +41,14 @@ interface SlotPickError {
   acceptedLabels: string[];
   /** The folder holds console packages; point at the package option. */
   packagesFound: boolean;
+}
+
+/** The one copy search the setup modal shows; a new search replaces it. */
+interface CopySearchView {
+  slotId: string;
+  busy: boolean;
+  outcome?: CopySearchOutcome;
+  error?: string;
 }
 
 const cardClass =
@@ -239,6 +250,14 @@ interface RequirementRowProps {
   onClear: (slotId: string) => void;
   /** Linux offers only the extracted folder: the pinned console extractor is Windows-only. */
   allowPackages?: boolean;
+  /** The settings switch; when off, the manual picker is the only way. */
+  copySearchEnabled: boolean;
+  search: CopySearchView | null;
+  onSearch: (slot: PortSetupSlot) => void;
+  onCancelSearch: () => void;
+  onCloseSearch: () => void;
+  onOpenSettings: () => void;
+  onChooseCandidate: (slot: PortSetupSlot, candidate: FoundCopyView) => void;
 }
 
 const RequirementRow: React.FC<RequirementRowProps> = ({
@@ -253,8 +272,15 @@ const RequirementRow: React.FC<RequirementRowProps> = ({
   onModeChange,
   onClear,
   allowPackages = true,
+  copySearchEnabled,
+  search,
+  onSearch,
+  onCancelSearch,
+  onCloseSearch,
+  onOpenSettings,
+  onChooseCandidate,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const packageOption: PortPackageOption | null = allowPackages
     ? slot.packageOption
     : null;
@@ -416,6 +442,18 @@ const RequirementRow: React.FC<RequirementRowProps> = ({
           >
             {slot.kind === 'folder' ? t('Ports::Choose folder') : t('Ports::Choose file')}
           </button>
+          {copySearchEnabled && (
+            <button
+              type="button"
+              data-testid={`port-setup-search-action-${slot.id}`}
+              aria-label={`${t('Ports::Search my folders')}: ${slot.label}`}
+              onClick={() => onSearch(slot)}
+              disabled={anyBusy}
+              className={secondaryButtonClass}
+            >
+              {t('Ports::Search my folders')}
+            </button>
+          )}
           {selection?.path && (
             <button
               type="button"
@@ -427,6 +465,124 @@ const RequirementRow: React.FC<RequirementRowProps> = ({
             >
               {t('Ports::Remove')}
             </button>
+          )}
+        </div>
+      )}
+
+      {search && search.slotId === slot.id && (
+        <div
+          data-testid={`port-setup-search-${slot.id}`}
+          className="flex flex-col gap-1 rounded-sm border border-border-subtle bg-body p-sm"
+        >
+          {search.busy ? (
+            <div className="flex flex-wrap items-center gap-compact text-xs text-text-default">
+              <IconLoader2
+                size={14}
+                stroke={1.75}
+                className="animate-spin text-brand"
+                aria-hidden="true"
+              />
+              <span role="status" aria-live="polite">
+                {t('Ports::Searching your folders…')}
+              </span>
+              <button
+                type="button"
+                data-testid={`port-setup-search-cancel-${slot.id}`}
+                className={secondaryButtonClass}
+                onClick={onCancelSearch}
+              >
+                {t('Ports::Cancel')}
+              </button>
+            </div>
+          ) : search.error ? (
+            <div className="flex flex-col gap-1">
+              <p role="alert" className="break-words text-xs text-danger">
+                {search.error}
+              </p>
+              <div className="flex flex-wrap gap-compact">
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  onClick={onOpenSettings}
+                >
+                  {t('Ports::Open Settings')}
+                </button>
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  onClick={onCloseSearch}
+                >
+                  {t('Ports::Close')}
+                </button>
+              </div>
+            </div>
+          ) : search.outcome?.reason ? (
+            <div className="flex flex-wrap items-center gap-compact">
+              <p className="text-xs text-text-dimmed">
+                {t('Ports::This slot has nothing to search for.')}
+              </p>
+              <button
+                type="button"
+                className={secondaryButtonClass}
+                onClick={onCloseSearch}
+              >
+                {t('Ports::Close')}
+              </button>
+            </div>
+          ) : search.outcome && search.outcome.matches.length === 0 ? (
+            <div className="flex flex-col gap-1">
+              <p className="text-xs text-text-dimmed">
+                {t('Ports::No match found.')}
+              </p>
+              <div className="flex flex-wrap gap-compact">
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  onClick={onOpenSettings}
+                >
+                  {t('Ports::Add folder')}
+                </button>
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  onClick={onCloseSearch}
+                >
+                  {t('Ports::Close')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {search.outcome?.matches.map((candidate) => (
+                <li key={candidate.id}>
+                  <button
+                    type="button"
+                    data-testid={`port-setup-search-result-${slot.id}-${candidate.id}`}
+                    className="flex w-full flex-col gap-0.5 rounded-sm border border-border-subtle bg-raised px-sm py-1 text-left transition-colors hover:bg-surface focus-visible:ring-2 focus-visible:ring-brand focus-visible:outline-none"
+                    onClick={() => onChooseCandidate(slot, candidate)}
+                  >
+                    <span className="min-w-0 break-all text-xs text-text-default">
+                      {candidate.path}
+                    </span>
+                    <span className="text-[11px] text-text-dimmed">
+                      {candidate.folder}
+                      {candidate.size != null
+                        ? ` · ${formatBytes(candidate.size, locale)}`
+                        : ''}
+                    </span>
+                  </button>
+                </li>
+              ))}
+              <li>
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  onClick={onCloseSearch}
+                >
+                  {t('Ports::Close')}
+                </button>
+              </li>
+            </ul>
           )}
         </div>
       )}
@@ -531,6 +687,7 @@ export const PortSetupModal: React.FC = () => {
   const [acceptMalware, setAcceptMalware] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [copySearch, setCopySearch] = useState<CopySearchView | null>(null);
   /** True once the user has touched a source control, so validation is not shown on a fresh form. */
   const [interacted, setInteracted] = useState(false);
   // A fresh id per setup session so hashing progress never leaks between sessions.
@@ -715,6 +872,85 @@ export const PortSetupModal: React.FC = () => {
       delete next[slotId];
       return next;
     });
+  };
+
+  const handleSearch = (slot: PortSetupSlot) => {
+    if (!catalogId) return;
+    setCopySearch({ slotId: slot.id, busy: true });
+    void commands
+      .portsSearchCopy({ setupId, catalogId, slotId: slot.id })
+      .then((outcome) => setCopySearch({ slotId: slot.id, busy: false, outcome }))
+      .catch((cause) =>
+        setCopySearch({
+          slotId: slot.id,
+          busy: false,
+          error:
+            cause instanceof Error
+              ? cause.message
+              : t('Ports::The search could not run.'),
+        }),
+      );
+  };
+
+  /** Cancelling or closing the panel stops the host walk and discards its results. */
+  const closeCopySearch = () => {
+    setCopySearch(null);
+    void commands.portsCancelCopySearch().catch(() => undefined);
+  };
+
+  const chooseCandidate = (slot: PortSetupSlot, candidate: FoundCopyView) => {
+    if (!copySearch?.outcome) return;
+    setCopySearch({ ...copySearch, busy: true });
+    void commands
+      .portsAcceptCopy({
+        searchId: copySearch.outcome.searchId,
+        candidateId: candidate.id,
+      })
+      .then((status) => {
+        if (status === 'accepted') {
+          setSelections((previous) => ({
+            ...previous,
+            [slot.id]: {
+              mode: 'direct',
+              path: candidate.path,
+              updatePath: null,
+            },
+          }));
+          setInteracted(true);
+          setPickErrors((previous) => {
+            const next = { ...previous };
+            delete next[slot.id];
+            return next;
+          });
+          setCopySearch(null);
+          return;
+        }
+        setPickErrors((previous) => ({
+          ...previous,
+          [slot.id]: {
+            message: status.rejected.message,
+            acceptedLabels: status.rejected.acceptedLabels,
+            packagesFound: status.rejected.packagesFound,
+          },
+        }));
+        setCopySearch((current) =>
+          current ? { ...current, busy: false } : current,
+        );
+      })
+      .catch((cause) =>
+        setCopySearch((current) =>
+          current
+            ? {
+                ...current,
+                busy: false,
+                error:
+                  cause instanceof Error
+                    ? cause.message
+                    : t('Ports::The copy could not be accepted.'),
+              }
+            : current,
+        ),
+      );
   };
 
   const handleChooseParent = async () => {
@@ -969,6 +1205,13 @@ export const PortSetupModal: React.FC = () => {
                   }}
                   onModeChange={handleModeChange}
                   onClear={handleClear}
+                  copySearchEnabled={ports.preferences.copySearch.enabled}
+                  search={copySearch}
+                  onSearch={handleSearch}
+                  onCancelSearch={closeCopySearch}
+                  onCloseSearch={closeCopySearch}
+                  onOpenSettings={() => openSettingsModal('ports')}
+                  onChooseCandidate={chooseCandidate}
                 />
               ))}
             </section>

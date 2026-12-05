@@ -1986,7 +1986,13 @@ function createMockPortsView(
       installFormat: 'automatic',
       copySearch: {
         enabled: false,
-        roots: [{ path: 'D:\\Downloads', enabled: true, suggested: true }],
+        roots: [
+          {
+            path: platform === 'linux' ? '/home/player/Downloads' : 'D:\\Downloads',
+            enabled: true,
+            suggested: true,
+          },
+        ],
       },
     },
   };
@@ -3230,11 +3236,14 @@ export function createMockHost(options: {
       ports.preferences.installFormat = patch.installFormat;
     }
     if (patch.copySearch) {
+      const suggested = ports.preferences.copySearch.roots.find(
+        (root) => root.suggested,
+      )?.path;
       ports.preferences.copySearch = {
         enabled: patch.copySearch.enabled,
         roots: patch.copySearch.roots.map((root) => ({
           ...root,
-          suggested: root.path === 'D:\\Downloads',
+          suggested: root.path === suggested,
         })),
       };
     }

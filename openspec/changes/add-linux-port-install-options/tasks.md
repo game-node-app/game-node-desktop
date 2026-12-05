@@ -183,9 +183,9 @@
 - The native packaged Linux acceptance of the search (a real Downloads folder and a real game copy
   on a packaged build) belongs to that later acceptance record, not to this change.
 - Copy search on Windows is out of scope here and belongs to a separate change (for example
-  `add-windows-copy-search`), to be done by a developer with a native Windows environment. It can
-  reuse this change's search and cancel commands, the accept-by-id flow, the folder model and the
-  settings panel, but needs Windows rules for:
+  `add-windows-port-install-options`), to be done by a developer with a native Windows environment.
+  It can reuse this change's search and cancel commands, the accept-by-id flow, the folder model
+  and the settings panel, but needs Windows rules for:
   - **Links:** treat junctions and other reparse points as links. The Windows profile has legacy
     junctions that loop (`Application Data`, `Dados de Aplicativos`).
   - **Hidden folders:** use the hidden and system attributes instead of a leading `.`.

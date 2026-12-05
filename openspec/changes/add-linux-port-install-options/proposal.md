@@ -20,15 +20,16 @@ instead.
 - **Linux install format preference.** Settings → Ports offers *Automatic*, *AppImage* and
   *Extracted files* (archive). The preference is remembered and used by the asset selection that
   the detail pane and the install plan share, so both always agree. It only breaks ties between
-  installable assets: when the chosen kind is absent for a release, architecture, or asset
-  filter, selection falls back to today's ranking instead of blocking the install.
+  installable assets that carry a checksum: when the chosen kind is absent, not runnable, or without
+  a checksum, selection falls back to today's ranking instead of blocking the install.
 - **Settings → Ports panel.** One new topic in the settings modal, in the Biblioteca group and on
   Linux builds only, holding the install format and the copy-search controls: a master switch (off
   by default) and a list of up to ten folders the search may read. Downloads is listed as
   *Suggested* and checked. Each folder can be checked, unchecked, removed or added. An unchecked
   folder is never read, even inside a checked one, which is how the user excludes a subfolder. A
-  folder that is a symbolic link, inside or equal to the app data folder, or inside `/proc`,
-  `/sys` or `/dev` is refused. The player can always choose the file manually instead.
+  folder that is a symbolic link, inside or equal to the app data folder, inside `/proc`, `/sys` or
+  `/dev`, or the filesystem root `/` is refused. The player can always choose the file manually
+  instead.
 - **Find my copy in guided setup.** A file or folder slot offers *Search my folders*. The search
   runs on demand, on a worker thread, inside the enabled folders only, using the slot's extensions
   and `contains` markers and one fixed bound per folder (depth 6, 100 000 entries). It is

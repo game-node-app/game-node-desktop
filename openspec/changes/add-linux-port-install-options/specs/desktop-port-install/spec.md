@@ -104,7 +104,7 @@ The host SHALL remember how a Linux port install should be taken: *Automatic* (d
 
 ### Requirement: Copy search is opt-in and limited to listed folders
 
-On Linux builds, guided setup SHALL search only in folders the user lists and leaves enabled. A master switch, off by default, SHALL gate every search. The list SHALL hold at most ten folders and SHALL refuse a folder that is a symbolic link, resolves to the app-data folder, or resolves inside `/proc`, `/sys` or `/dev`. Settings SHALL pre-list Downloads, enabled and *Suggested*. A disabled folder SHALL NOT be read, even inside an enabled folder. The manual picker SHALL always remain available.
+On Linux builds, guided setup SHALL search only in the folders the list holds and leaves enabled. A master switch, off by default, SHALL gate searches. The list SHALL hold at most ten folders and SHALL refuse one that is a symbolic link, resolves to the app-data folder, is the filesystem root, or resolves inside `/proc`, `/sys` or `/dev`. Settings SHALL pre-list Downloads as *Suggested*, enabled. A disabled folder SHALL NOT be read inside an enabled one. The manual picker SHALL stay available.
 
 #### Scenario: First open
 
@@ -163,12 +163,12 @@ On Linux builds, guided setup SHALL search only in folders the user lists and le
 
 #### Scenario: System folder
 
-- **WHEN** a patch names `/proc`, `/sys`, `/dev` or a folder inside them
+- **WHEN** a patch names `/`, `/proc`, `/sys`, `/dev` or a folder inside the last three
 - **THEN** the entry is refused
 
 ### Requirement: Copy search is bounded, read-only and on demand
 
-A search SHALL run on request only, for one slot, over the enabled folders. Every folder SHALL use the same depth and entry budget; one folder's limits SHALL NOT shorten another's, and the result cap SHALL truncate the list, never a walk. A directory reachable from two enabled folders SHALL be read once. It SHALL NOT follow symbolic links, SHALL skip unreadable folders, SHALL stop on cancel, SHALL NOT write to or persist results, and SHALL NOT log searched paths.
+A search SHALL run on request only, for one slot, over enabled folders. Each folder SHALL use the same depth and entry budget; one folder's limits SHALL NOT shorten another, and the search SHALL keep at most the capped number of candidates while it walks, never stopping a walk. A directory reachable from two folders SHALL be read once. It SHALL NOT follow symbolic links, SHALL skip unreadable folders, SHALL stop on cancel, SHALL NOT write or persist results, and SHALL NOT log searched paths.
 
 #### Scenario: Deep tree
 
@@ -221,7 +221,7 @@ The host SHALL run at most one copy search at a time across the application. A n
 
 ### Requirement: Copy search skips hidden and app-data folders and delivery partials
 
-A search SHALL NOT descend into a directory whose name starts with `.`, into the GameNode app-data folder, into a `.gamenode-partial` folder, or return a `.gamenode-copy-*` file, so private folders, the host's own data and an unfinished plugin delivery are never offered as the user's copy. A hidden folder the user lists as a folder SHALL be searched; its hidden children SHALL NOT be.
+A search SHALL NOT descend into a directory whose name starts with `.`, into the GameNode app-data folder, into a `.gamenode-partial` folder, or return a `.gamenode-copy-*` file, so private folders, the host's own data and an unfinished plugin delivery are never offered as the user's copy. A hidden folder the user adds as a root SHALL be searched; its hidden children SHALL NOT be.
 
 #### Scenario: Hidden folder under an enabled folder
 

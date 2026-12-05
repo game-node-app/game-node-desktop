@@ -22,7 +22,7 @@ See `proposal.md` - Why. The relevant current state:
   `crates/platform/src/ports_db.rs`; only the filter half is JSON (`StoredFilters`, which is
   `#[serde(default)]`). Schema changes follow the versioned migrations in
   `crates/platform/migrations` and the digest list in `crates/platform/src/db.rs`.
-- `PortPreferencesView` (`crates/core/src/ports/view.rs`) is what reaches the UI, typed as
+- `PortPreferencesView` (`crates/core/src/ports/view.rs`) is what reaches the UI, mirrored by
   `PortPreferences` in `ui/src/api/ports.ts`; the in-memory host used by `VITE_UI_MOCK` lives in
   `ui/src/mock/host.ts`.
 - Guided setup validates a picked path in `crates/platform/src/ports/supplied.rs`
@@ -141,7 +141,8 @@ walks at once. Starting a search sets the running search's `AtomicBool` cancel f
 nothing, and installs the new search. The walk checks its flag at every directory boundary and,
 when cancelled, returns no candidate; the service discards anything a cancelled walk produced. A
 second command, `ports_cancel_copy_search`, sets the flag, and closing the search panel calls it.
-The slot is cleared when the search ends.
+The slot is cleared when that search ends, and only if the slot still holds that search's id, so a
+walk that finishes after being replaced cannot clear the search that replaced it.
 
 While a search runs, the panel shows an indeterminate busy state and keeps Cancel available. A
 live progress count or a percentage bar is out of scope: the walk's budget is per folder, so there
@@ -166,9 +167,9 @@ chooses a depth.
 | --- | --- | --- |
 | Depth | 6 per folder | Reaches `Games/<store>/<title>/<sub>` without crawling a whole profile |
 | Entry budget | 100 000 per folder; one folder's budget never stops another | A large folder cannot starve the others |
-| Results | 20 per search, ranked across folders; the cap truncates the returned list, never a walk | A list the user can scan |
+| Results | 20 per search, ranked across folders; only the best 20 are kept while walking, and the cap never stops a walk | A list the user can scan without unbounded memory |
 | Symbolic links | Never followed below a root; a root that is a symbolic link is refused (D6) | Avoids loops and escapes from the listed folder |
-| Hidden directories | A name starting with `.` is never descended. A hidden folder the user lists is walked; only its hidden children are skipped | Keeps `.ssh`, `.config` and `.cache` out of a search of the home folder, while an explicit `~/.steam/...` root still works |
+| Hidden directories | A name starting with `.` is never descended. A hidden folder the user adds as a root is walked; only its hidden children are skipped | Keeps `.ssh`, `.config` and `.cache` out of a search of the home folder, while an explicit `~/.steam/...` root still works |
 | Disabled roots | A listed, disabled folder is skipped with its subtree by every walk | Unchecking a folder is how the user excludes a subfolder; no separate exclusion list |
 | Visited directories | Each directory is recorded by device and inode; one already visited is skipped | An enabled folder inside another enabled folder is read once, with no nesting rules |
 | Walk order | Enabled roots walked from the deepest canonical path to the shallowest | A nested enabled folder gets its full depth before its parent reaches it |
@@ -221,10 +222,10 @@ copy_search: Option<CopySearchPreferences> {
 
 The list is persisted in `copy_search_json` (D1). The patch is validated in the service, not only
 in the panel: at most ten roots; duplicates refused by canonical path; a root refused when it is a
-symbolic link, when its canonical path is inside or equal to the app-data folder, or inside
-`/proc`, `/sys` or `/dev`. Roots outside the home folder are otherwise allowed, because libraries
-on other disks are common. The walk repeats the canonical checks before reading, so a stored root
-that later became a link is skipped.
+symbolic link, when its canonical path is inside or equal to the app-data folder, when it is the
+filesystem root `/`, or when it is inside `/proc`, `/sys` or `/dev`. Roots outside the home folder
+are otherwise allowed, because libraries on other disks are common. The walk repeats the canonical
+checks before reading, so a stored root that later became a link is skipped.
 
 `None` means "never configured": the panel shows the suggested default without writing anything —
 the user's Downloads folder, enabled. The home folder is not suggested: it is the whole profile,
@@ -239,9 +240,9 @@ the panel must be able to show the suggested state without side effects.
 
 ### D7. Panel rows and the empty search result
 
-Each root row shows its enabled checkbox, its path, a *Suggested* badge, and a remove action. A
-disabled row inside an enabled one carries a derived note that the folder is left out of the
-search. The limit is announced as `10/10`, and adding is disabled at ten.
+Each root row shows its enabled checkbox, its path, a *Suggested* badge when it is the default, and
+a remove action. A disabled row inside an enabled one carries a derived note that the folder is
+left out of the search. The limit is announced as `10/10`, and adding is disabled at ten.
 
 When a search returns nothing, the result offers to add a folder while fewer than ten are listed,
 and always offers the manual picker. The empty state also explains that symbolic links are not
@@ -298,16 +299,17 @@ global preferences, not view filters, and the catalog is not visible while a set
   read-modify-write in the service.
 - **New columns break older builds** → the migration gives defaults, older builds ignore the
   columns, and an unreadable search row falls back to the unconfigured state.
-- **A cancelled search leaks a worker or the search slot** → the search clears the slot when it
-  ends, and cancellation only sets a flag.
+- **A cancelled search leaks a worker or the search slot** → the search clears the slot only if it
+  still holds its own id, so a replaced search cannot clear the new one, and cancellation only sets
+  a flag.
 - **Path leakage in logs** → search logs counts and root indexes only, at every level.
 
 ## Migration Plan
 
 One migration adds `install_format TEXT NOT NULL DEFAULT 'automatic'` and `copy_search_json TEXT`
 to `port_preferences`, following the existing versioned migration and digest convention. Existing
-rows read as *Automatic* with no configured search; the panel shows suggested defaults. Rolling
-back keeps the old columns and ignores the extra JSON.
+rows read as *Automatic* with no configured search; the panel shows the suggested default
+(Downloads). Rolling back keeps the old columns and ignores the extra JSON.
 
 ## Open Questions
 

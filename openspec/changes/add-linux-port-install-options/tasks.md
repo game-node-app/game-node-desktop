@@ -38,10 +38,11 @@
 
 - [ ] 2.1 Add `crates/platform/src/ports/copy_search.rs`: a read-only walk over the enabled roots
       with one fixed bound per folder (depth 6, 100 000 entries; one folder's budget never stops
-      another), a cap of 20 ranked results for the whole search that truncates only the returned
-      list, no symlink following, unreadable entries skipped, dot-prefixed children skipped while a
-      hidden root the user listed is still walked, every disabled listed root skipped with its
-      subtree, directories recorded by device and inode so each is read once, enabled roots walked
+      another), a cap of 20 ranked results for the whole search that keeps only the best candidates
+      while walking and never stops a walk, no symlink following, unreadable entries skipped,
+      dot-prefixed children skipped while a hidden root the user listed is still walked, every
+      disabled listed root skipped with its subtree, directories recorded by device and inode so
+      each is read once, enabled roots walked
       from the deepest canonical path to the shallowest, the app-data folder skipped by canonical
       path even when an enabled root contains it, `.gamenode-partial` folders and
       `.gamenode-copy-*` files skipped (see `add-plugin-file-delivery`), matching by the slot's
@@ -49,7 +50,7 @@
       by depth then alphabetical, duplicates removed by canonical path, and no path in any log
       line. A slot with neither criterion returns no walk and a reason. A cancelled walk returns
       no candidate. Verify with unit tests on temp trees for the depth and budget, one folder's
-      budget not stopping another, the cap truncating the list without stopping a walk, symlink
+      budget not stopping another, the cap keeping the best list without stopping a walk, symlink
       loop, unreadable directory, a hidden child and a hidden root, a disabled folder inside an
       enabled one not read, an enabled folder inside another read once and to its full depth,
       app data under an enabled root, a partial and a promotion copy never returned, ranking,
@@ -59,24 +60,27 @@
       the `copy_search_json` column added in 1.1 and read/written by `ports_db.rs`. Validate the
       patch in the service: at most ten roots; duplicates refused by canonical path; a root
       refused when it is a symbolic link, when its canonical path is inside or equal to the app
-      data folder, or inside `/proc`, `/sys` or `/dev`; other roots outside the home folder
-      allowed. Compute the default on read without writing — Downloads, enabled — and store an
-      explicit list (including an empty one) on the first change, materializing the default if
-      still shown. Verify with serde and store tests for `None` versus empty list, the eleven-root
-      refusal, the app-data refusal (inside, equal, and through a symlink), a symlink root, a
-      `/proc` root, a root on another mount accepted, the default list, the materialized list
-      after the first change, and an empty default when Downloads cannot be resolved.
+      data folder, when it is `/`, or when it is inside `/proc`, `/sys` or `/dev`; other roots
+      outside the home folder allowed. Compute the default on read without writing — Downloads,
+      enabled — and store an explicit list (including an empty one) on the first change,
+      materializing the default if still shown. Verify with serde and store tests for `None` versus
+      empty list, the eleven-root refusal, the app-data refusal (inside, equal, and through a
+      symlink), a symlink root, a `/`, `/proc` or `/dev` root, a root on another mount accepted,
+      the default list, the materialized list after the first change, and an empty default when
+      Downloads cannot be resolved.
 - [ ] 2.3 Add the host command that searches for one slot's copy (`setup_id`, `catalog_id`,
       `slot_id`), resolving the slot from the catalog, refusing when the switch is off or no root
       is enabled, re-checking stored roots by canonical path, running the walk on a blocking
       worker, and returning `CopySearchOutcome { search_id, matches, reason }`. The service holds
       one search for the whole application: a new request sets the running search's cancel flag,
       discards its results and starts; `ports_cancel_copy_search` sets the flag; the walk checks
-      it at every directory boundary; the slot is cleared when the search ends. Keep the latest
+      it at every directory boundary; the slot is cleared only if it still holds that search's id,
+      so a replaced walk cannot clear the new one. Keep the latest
       candidates per search with opaque ids. Verify with tests for: switch off, no roots, all
       roots disabled, unknown slot, no criterion returning a reason, a second request (same and
       different setup) cancelling the first and discarding its results, a cancelled search
-      returning no results, matches from two roots, and no slot left after a cancelled search.
+      returning no results, a replaced search finishing without clearing the new slot, matches
+      from two roots, and no slot left after a cancelled search.
 - [ ] 2.4 Add the acceptance command taking `(search_id, candidate_id)`, never a path. Refuse an id
       not from the latest search for that slot; re-check with `symlink_metadata` and
       `canonicalize` that the candidate is not a symbolic link, not inside the app data folder and
@@ -86,11 +90,12 @@
       accepted folder, a checksum rejection producing the same reason as a manual pick, an unknown
       or stale id refused without reading, and a candidate replaced by a symlink refused.
 - [ ] 2.5 Document the search limits and privacy behavior (enabled roots only, ten folders, depth 6
-      and 100 000 entries per folder, the 20-result cap as a list cap, unchecked folders never
+      and 100 000 entries per folder, the 20-result cap as a bounded list, unchecked folders never
       read, each directory read once, no symlinks, no hidden directories, no writes, no persisted
-      results, no paths in logs, app-data subtree skipped, refused roots, accept by id, off by
-      default, one search at a time) in `docs/pc-ports.md`. Verify the document matches the
-      constants and rules implemented in 2.1–2.4.
+      results, no paths in logs, app-data subtree skipped, refused roots including `/` and the
+      virtual filesystems, accept by id, off by default, one search at a time) in
+      `docs/pc-ports.md`. Verify the document matches the constants and rules implemented in
+      2.1–2.4.
 
 ## 3. Ports settings panel
 

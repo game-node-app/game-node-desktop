@@ -2909,6 +2909,36 @@ pub async fn ports_pick_supplied(
         .await?)
 }
 
+/// Searches the folders the player listed for one slot's copy. One search runs at a time.
+#[tauri::command]
+pub async fn ports_search_copy(
+    engine: tauri::State<'_, Engine>,
+    request: crate::engine::pc_ports::PortCopySearchRequest,
+) -> Result<gamenode_core::ports::CopySearchOutcome, PortCommandError> {
+    require_ports(&engine)?;
+    Ok(engine.ports_search_copy(request).await?)
+}
+
+/// Cancels the running copy search, if any.
+#[tauri::command]
+pub async fn ports_cancel_copy_search(
+    engine: tauri::State<'_, Engine>,
+) -> Result<(), PortCommandError> {
+    require_ports(&engine)?;
+    engine.ports_cancel_copy_search();
+    Ok(())
+}
+
+/// Accepts a copy-search candidate by id; the host re-checks the path.
+#[tauri::command]
+pub async fn ports_accept_copy(
+    engine: tauri::State<'_, Engine>,
+    request: crate::engine::pc_ports::PortAcceptCopyRequest,
+) -> Result<crate::engine::pc_ports::PortSuppliedStatus, PortCommandError> {
+    require_ports(&engine)?;
+    Ok(engine.ports_accept_copy(request).await?)
+}
+
 /// Starts a background install. Returns the job id, or `None` when the request was refused.
 #[tauri::command]
 pub async fn ports_install(
@@ -2959,6 +2989,16 @@ pub async fn ports_set_preferences(
     require_ports(&engine)?;
     engine.ports_set_preferences(patch);
     Ok(())
+}
+
+/// Persists the Ports panel preferences and waits, so the panel can revert a control on failure.
+#[tauri::command]
+pub async fn ports_save_preferences(
+    engine: tauri::State<'_, Engine>,
+    patch: crate::engine::pc_ports::PortPreferencesPatch,
+) -> Result<(), PortCommandError> {
+    require_ports(&engine)?;
+    Ok(engine.ports_save_preferences(patch).await?)
 }
 
 /// Follow-up for a completed install whose preferred executable is missing.

@@ -20,27 +20,31 @@ pub mod view;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use gamenode_core::drm_free::{LocalError, LocalGameStore};
-use gamenode_core::ports::catalog::PortRelease;
+use gamenode_core::ports::catalog::{PortRelease, SetupKind};
 use gamenode_core::ports::plan::{
     InstallPlanRequest, PlanError, SuppliedChoice, SuppliedSource, folder_name, join_folder,
     select_asset_for,
 };
 use gamenode_core::ports::store::{
-    PortJobResume, PortJobRow, PortPreferences, PortStore, PortViewMode,
+    CopySearchPreferences, InstallFormatPreference, PortJobResume, PortJobRow, PortPreferences,
+    PortStore, PortViewMode,
 };
 use gamenode_core::ports::view::{
-    PortDetailView, PortHelperToolView, PortProgress, PortProgressPhase, PortToolsCacheView,
-    PortsView,
+    CopySearchOutcome, CopySearchReason, FoundCopyView, PortDetailView, PortHelperToolView,
+    PortProgress, PortProgressPhase, PortToolsCacheView, PortsView,
 };
 use gamenode_core::ports::{PortPlatform, StorageError};
 use gamenode_platform::download::{DownloadFetcher, DownloadUrlPolicy};
 use gamenode_platform::ports::InstallCompletion;
 use gamenode_platform::ports::catalog_worker::{CatalogEvent, CatalogSource, CatalogWorker, Clock};
+use gamenode_platform::ports::copy_search::{
+    CopySearchCriteria, CopySearchLimits, CopySearchRequest as WalkRequest, SearchRoot,
+};
 use gamenode_platform::ports::job_runner::{
     ExecutableIdentity, InstallJobRequest, JobError, JobEvent, JobRunner, JobRunnerConfig,
     PackageExtractor, UserDataRoots, mark_job_seen,
@@ -351,6 +355,23 @@ pub enum PortSuppliedPickKind {
     Package,
 }
 
+/// `ports_search_copy` request: the slot whose copy the player is looking for.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortCopySearchRequest {
+    pub setup_id: String,
+    pub catalog_id: String,
+    pub slot_id: String,
+}
+
+/// `ports_accept_copy` request: a candidate id from the latest search.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortAcceptCopyRequest {
+    pub search_id: String,
+    pub candidate_id: String,
+}
+
 /// `accepted` or the rejection the UI shows next to the slot.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -382,6 +403,8 @@ pub struct PortPreferencesPatch {
     pub filters: Option<PortFiltersPatch>,
     #[serde(deserialize_with = "deserialize_nullable")]
     pub last_parent_folder: Option<Option<String>>,
+    pub install_format: Option<InstallFormatPreference>,
+    pub copy_search: Option<CopySearchPreferences>,
 }
 
 /// The filter half of a preferences patch.
@@ -416,6 +439,28 @@ struct Inner {
     facts: HashMap<String, EntryFacts>,
 }
 
+/// The search that is running, if any. One at a time for the whole application.
+struct RunningSearch {
+    id: String,
+    cancel: Arc<AtomicBool>,
+}
+
+/// The latest finished search and the candidates it accepts, by opaque id.
+#[derive(Clone)]
+struct StoredSearch {
+    search_id: String,
+    setup_id: String,
+    catalog_id: String,
+    slot_id: String,
+    candidates: Vec<StoredCandidate>,
+}
+
+#[derive(Clone)]
+struct StoredCandidate {
+    id: String,
+    path: PathBuf,
+}
+
 /// The engine's event sink for the service.
 type PortsObserver = Arc<dyn Fn(PortsEvent) + Send + Sync>;
 
@@ -433,6 +478,12 @@ pub struct PortsService {
     /// race a job into using files it is deleting, and a job that starts first is visible to the
     /// clear's active check.
     cache_gate: Mutex<()>,
+    /// The copy search that is running, if any.
+    search: Mutex<Option<RunningSearch>>,
+    /// The candidates the latest search accepts, by id.
+    candidates: Mutex<Option<StoredSearch>>,
+    /// Names each search so a replaced walk can recognise that it is stale.
+    search_ids: AtomicU64,
 }
 
 impl PortsService {
@@ -457,6 +508,9 @@ impl PortsService {
             observer: Mutex::new(None),
             view_emit: Mutex::new(()),
             cache_gate: Mutex::new(()),
+            search: Mutex::new(None),
+            candidates: Mutex::new(None),
+            search_ids: AtomicU64::new(0),
         });
         let starting = Arc::clone(&service);
         std::thread::Builder::new()
@@ -568,12 +622,19 @@ impl PortsService {
             }
         };
         let installed_version = self.installed_version(catalog_id)?;
+        let install_format = self
+            .config
+            .store
+            .preferences()
+            .map(|preferences| preferences.install_format)
+            .unwrap_or_default();
         let (mut detail, mut facts) = view::build_detail(
             &merged_detail,
             Some(&merged_detail),
             &releases,
             installed_version.as_deref(),
             self.config.platform,
+            install_format,
             None,
         );
         // A verified release without a usable platform asset can leave Linux players with no
@@ -589,6 +650,7 @@ impl PortsService {
                 &releases,
                 installed_version.as_deref(),
                 self.config.platform,
+                install_format,
                 Some(&fallback),
             );
         }
@@ -612,7 +674,13 @@ impl PortsService {
             return None;
         }
         let fallback = self.config.fallbacks.release(&entry.catalog_id)?;
-        select_asset_for(PortPlatform::Linux, entry, &fallback).ok()?;
+        select_asset_for(
+            PortPlatform::Linux,
+            entry,
+            &fallback,
+            InstallFormatPreference::Automatic,
+        )
+        .ok()?;
         Some(fallback)
     }
 
@@ -632,11 +700,227 @@ impl PortsService {
 
     /// Persists the UI's remembered view, filters and parent folder. Blocking.
     pub fn set_preferences(&self, patch: &PortPreferencesPatch) -> Result<(), PortsError> {
+        if let Some(copy_search) = &patch.copy_search {
+            validate_copy_search(copy_search, &self.config.data_dir)?;
+        }
         let mut preferences = self.config.store.preferences()?;
         apply_preferences(&mut preferences, patch);
         self.config.store.save_preferences(&preferences)?;
         self.emit_view(None);
         Ok(())
+    }
+
+    /// Searches the listed folders for one slot's copy. Blocking: the command runs it on a worker.
+    /// One search runs for the whole application; a new one cancels the previous.
+    pub fn search_copy(
+        &self,
+        request: &PortCopySearchRequest,
+    ) -> Result<CopySearchOutcome, PortsError> {
+        self.wait_ready();
+        let Some(entry) = self.listed_entry(&request.catalog_id) else {
+            return Err(PortsError::Invalid("unknown port entry".into()));
+        };
+        let Some(slot) = entry
+            .launcher
+            .setup_files
+            .iter()
+            .find(|slot| slot.id == request.slot_id)
+            .cloned()
+        else {
+            return Err(PortsError::Invalid("unknown setup slot".into()));
+        };
+        let preferences = self.config.store.preferences()?;
+        let Some(copy_search) = preferences.copy_search else {
+            return Err(PortsError::Unavailable("the copy search is off".into()));
+        };
+        if !copy_search.enabled {
+            return Err(PortsError::Unavailable("the copy search is off".into()));
+        }
+        let roots: Vec<SearchRoot> = copy_search
+            .roots
+            .iter()
+            .map(|root| SearchRoot {
+                path: PathBuf::from(&root.path),
+                enabled: root.enabled,
+            })
+            .collect();
+        if !roots.iter().any(|root| root.enabled) {
+            return Err(PortsError::Unavailable(
+                "no copy search folder is enabled".into(),
+            ));
+        }
+        let criteria = CopySearchCriteria {
+            kind: slot.kind,
+            extensions: slot.extensions.clone(),
+            contains: slot.contains.clone(),
+        };
+        let search_id = format!("search-{}", self.search_ids.fetch_add(1, Ordering::Relaxed));
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut running = lock(&self.search);
+            if let Some(previous) = running.take() {
+                previous.cancel.store(true, Ordering::Relaxed);
+            }
+            *running = Some(RunningSearch {
+                id: search_id.clone(),
+                cancel: Arc::clone(&cancel),
+            });
+        }
+        let outcome = gamenode_platform::ports::copy_search::search(&WalkRequest {
+            roots: &roots,
+            criteria: &criteria,
+            app_data: &self.config.data_dir,
+            cancel: &cancel,
+            limits: CopySearchLimits::default(),
+        });
+        let still_current = {
+            let mut running = lock(&self.search);
+            let current = running
+                .as_ref()
+                .is_some_and(|search| search.id == search_id);
+            if current {
+                *running = None;
+            }
+            current
+        };
+        if !still_current {
+            // A newer search replaced this one while it walked: discard its results and leave the
+            // new search's candidates untouched.
+            return Ok(CopySearchOutcome {
+                search_id,
+                matches: Vec::new(),
+                reason: None,
+            });
+        }
+        let reason = outcome.reason.map(|reason| match reason {
+            gamenode_platform::ports::copy_search::CopySearchReason::NoCriterion => {
+                CopySearchReason::NoCriterion
+            }
+        });
+        let mut matches = Vec::new();
+        let mut candidates = Vec::new();
+        if reason.is_none() && !outcome.cancelled {
+            for (index, found) in outcome.matches.iter().enumerate() {
+                let id = format!("c{index}");
+                matches.push(FoundCopyView {
+                    id: id.clone(),
+                    path: found.path.display().to_string(),
+                    size: found.size,
+                    folder: found.root.display().to_string(),
+                });
+                candidates.push(StoredCandidate {
+                    id,
+                    path: found.path.clone(),
+                });
+            }
+        }
+        *lock(&self.candidates) = Some(StoredSearch {
+            search_id: search_id.clone(),
+            setup_id: request.setup_id.clone(),
+            catalog_id: request.catalog_id.clone(),
+            slot_id: request.slot_id.clone(),
+            candidates,
+        });
+        Ok(CopySearchOutcome {
+            search_id,
+            matches,
+            reason,
+        })
+    }
+
+    /// Cancels the running copy search, if any. Safe from any thread and non-blocking.
+    pub fn cancel_copy_search(&self) {
+        if let Some(running) = lock(&self.search).as_ref() {
+            running.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Accepts one candidate by id. The request never carries a path; the candidate is re-checked
+    /// before the existing slot validation sees it.
+    pub fn accept_copy(
+        &self,
+        request: &PortAcceptCopyRequest,
+    ) -> Result<PortSuppliedStatus, PortsError> {
+        let stored = lock(&self.candidates)
+            .clone()
+            .filter(|stored| stored.search_id == request.search_id)
+            .ok_or_else(|| PortsError::Invalid("the search results are stale".into()))?;
+        let candidate = stored
+            .candidates
+            .iter()
+            .find(|candidate| candidate.id == request.candidate_id)
+            .ok_or_else(|| PortsError::Invalid("unknown copy candidate".into()))?;
+        let path = candidate.path.clone();
+        if let Some(reason) = self.candidate_problem(&path) {
+            return Ok(PortSuppliedStatus::Rejected {
+                message: reason,
+                accepted_labels: Vec::new(),
+                packages_found: false,
+            });
+        }
+        let Some(entry) = self.listed_entry(&stored.catalog_id) else {
+            return Err(PortsError::Invalid("unknown port entry".into()));
+        };
+        let Some(slot) = entry
+            .launcher
+            .setup_files
+            .iter()
+            .find(|slot| slot.id == stored.slot_id)
+        else {
+            return Err(PortsError::Invalid("unknown setup slot".into()));
+        };
+        let kind = match slot.kind {
+            SetupKind::File => PortSuppliedPickKind::File,
+            SetupKind::Folder => PortSuppliedPickKind::Folder,
+        };
+        let pick = PortPickSuppliedRequest {
+            setup_id: stored.setup_id.clone(),
+            catalog_id: Some(stored.catalog_id.clone()),
+            slot_id: stored.slot_id.clone(),
+            kind,
+            update: false,
+            extensions: slot.extensions.clone(),
+        };
+        Ok(self.check_supplied(&pick, &path.display().to_string()))
+    }
+
+    /// Why a candidate found by a search can no longer be accepted, if it cannot.
+    fn candidate_problem(&self, path: &Path) -> Option<String> {
+        let Ok(metadata) = std::fs::symlink_metadata(path) else {
+            return Some("the copy is no longer there".into());
+        };
+        if metadata.file_type().is_symlink() {
+            return Some("the copy is a symbolic link".into());
+        }
+        let Ok(canonical) = std::fs::canonicalize(path) else {
+            return Some("the copy can no longer be read".into());
+        };
+        let app_data = std::fs::canonicalize(&self.config.data_dir)
+            .unwrap_or_else(|_| self.config.data_dir.clone());
+        if canonical.starts_with(&app_data) {
+            return Some("the copy is inside the GameNode data folder".into());
+        }
+        let preferences = match self.config.store.preferences() {
+            Ok(preferences) => preferences,
+            Err(_) => return Some("the copy search is off".into()),
+        };
+        let Some(copy_search) = preferences.copy_search else {
+            return Some("the copy search is off".into());
+        };
+        let inside = copy_search.enabled
+            && copy_search
+                .roots
+                .iter()
+                .filter(|root| root.enabled)
+                .any(|root| {
+                    std::fs::canonicalize(&root.path)
+                        .map(|root| canonical.starts_with(root))
+                        .unwrap_or(false)
+                });
+        if !inside {
+            return Some("the copy is no longer inside a listed folder".into());
+        }
+        None
     }
 
     /// The Settings Tools panel's PC ports cache block: pinned extraction tools, their cache
@@ -1041,8 +1325,15 @@ impl PortsService {
             .map(|registration| registration.root)
             .collect();
         let supplied_bytes = supplied_bytes(&supplied);
+        let install_format = self
+            .config
+            .store
+            .preferences()
+            .map(|preferences| preferences.install_format)
+            .unwrap_or_default();
         let plan_request = InstallPlanRequest {
             platform: self.config.platform,
+            install_format,
             entry: merged_detail.clone(),
             releases,
             withdrawn: merged_detail.withdrawn.clone(),
@@ -1491,6 +1782,29 @@ fn apply_preferences(preferences: &mut PortPreferences, patch: &PortPreferencesP
     if let Some(last_parent) = &patch.last_parent_folder {
         preferences.last_parent = last_parent.clone();
     }
+    if let Some(install_format) = patch.install_format {
+        preferences.install_format = install_format;
+    }
+    if let Some(copy_search) = &patch.copy_search {
+        preferences.copy_search = Some(copy_search.clone());
+    }
+}
+
+/// Checks the folder list with the same rules the search walk applies.
+fn validate_copy_search(
+    preferences: &CopySearchPreferences,
+    app_data: &Path,
+) -> Result<(), PortsError> {
+    let roots: Vec<gamenode_platform::ports::copy_search::SearchRoot> = preferences
+        .roots
+        .iter()
+        .map(|root| gamenode_platform::ports::copy_search::SearchRoot {
+            path: PathBuf::from(&root.path),
+            enabled: root.enabled,
+        })
+        .collect();
+    gamenode_platform::ports::copy_search::validate_roots(&roots, app_data)
+        .map_err(|error| PortsError::Invalid(error.to_string()))
 }
 
 /// Groups the request's choices by slot and turns package pairs into one source.
@@ -1780,6 +2094,19 @@ impl Engine {
         });
     }
 
+    /// Saves preferences and waits for the answer, so a panel control can revert on failure.
+    pub async fn ports_save_preferences(
+        &self,
+        patch: PortPreferencesPatch,
+    ) -> Result<(), PortsError> {
+        let Some(service) = self.ports_service() else {
+            return Err(PortsError::Unsupported);
+        };
+        tokio::task::spawn_blocking(move || service.set_preferences(&patch))
+            .await
+            .map_err(|_| PortsError::NotReady)?
+    }
+
     /// The Tools panel's PC ports cache block. Measuring the cache runs on a worker thread.
     pub async fn ports_tools_cache(&self) -> Result<PortToolsCacheView, PortsError> {
         let Some(service) = self.ports_service() else {
@@ -1839,6 +2166,39 @@ impl Engine {
             return Err(PortsError::Unsupported);
         };
         tokio::task::spawn_blocking(move || service.pick_supplied(&request, picker.as_ref()))
+            .await
+            .map_err(|_| PortsError::NotReady)?
+    }
+
+    /// Searches the listed folders for one slot's copy. The walk runs on a worker.
+    pub async fn ports_search_copy(
+        &self,
+        request: PortCopySearchRequest,
+    ) -> Result<CopySearchOutcome, PortsError> {
+        let Some(service) = self.ports_service() else {
+            return Err(PortsError::Unsupported);
+        };
+        tokio::task::spawn_blocking(move || service.search_copy(&request))
+            .await
+            .map_err(|_| PortsError::NotReady)?
+    }
+
+    /// Cancels the running copy search, if any. Non-blocking.
+    pub fn ports_cancel_copy_search(&self) {
+        if let Some(service) = self.ports_service() {
+            service.cancel_copy_search();
+        }
+    }
+
+    /// Accepts one candidate by id; the host re-checks it before the slot validation.
+    pub async fn ports_accept_copy(
+        &self,
+        request: PortAcceptCopyRequest,
+    ) -> Result<PortSuppliedStatus, PortsError> {
+        let Some(service) = self.ports_service() else {
+            return Err(PortsError::Unsupported);
+        };
+        tokio::task::spawn_blocking(move || service.accept_copy(&request))
             .await
             .map_err(|_| PortsError::NotReady)?
     }

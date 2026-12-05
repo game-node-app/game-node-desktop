@@ -16,7 +16,7 @@ pub struct Migration {
 }
 
 /// The latest supported schema version.
-pub const CURRENT_SCHEMA_VERSION: u32 = 26;
+pub const CURRENT_SCHEMA_VERSION: u32 = 27;
 
 /// Every migration this build knows. Append new ones; never edit or reorder released ones.
 pub const MIGRATIONS: &[Migration] = &[
@@ -149,6 +149,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 26,
         name: "plugin_bundle_history",
         sql: include_str!("../migrations/0026_plugin_bundle_history.sql"),
+    },
+    Migration {
+        version: 27,
+        name: "port_install_options",
+        sql: include_str!("../migrations/0027_port_install_options.sql"),
     },
 ];
 
@@ -858,6 +863,11 @@ mod tests {
                 "plugin_bundle_history",
                 "55793358d3b21538e3ea73bf7389138900d1bc56253ab6844285dd61351f0ddd",
             ),
+            (
+                27,
+                "port_install_options",
+                "ad89371fabc7323f4891be18018a68091c47de8c5b62dba5b84bbf12ff0d9a28",
+            ),
         ];
         assert_eq!(MIGRATIONS.len(), expected.len());
         for (migration, (version, name, digest)) in MIGRATIONS.iter().zip(expected) {
@@ -1179,7 +1189,7 @@ mod tests {
         let conn = store.conn();
         assert_eq!(
             versions(&conn).last(),
-            Some(&(26, "plugin_bundle_history".to_owned()))
+            Some(&(27, "port_install_options".to_owned()))
         );
         let payload: String = conn
             .query_row(
@@ -1222,7 +1232,7 @@ mod tests {
         let conn = store.conn();
         assert_eq!(
             versions(&conn).last(),
-            Some(&(26, "plugin_bundle_history".to_owned()))
+            Some(&(27, "port_install_options".to_owned()))
         );
         let kind: String = conn
             .query_row(
@@ -1319,7 +1329,7 @@ mod tests {
         let store = SqliteSettingsStore::open(&path).unwrap();
         assert_eq!(
             versions(&store.conn()).last(),
-            Some(&(26, "plugin_bundle_history".to_owned()))
+            Some(&(27, "port_install_options".to_owned()))
         );
         assert_eq!(store.load().unwrap().preferences, AppPreferences::default());
 
@@ -2545,10 +2555,10 @@ mod tests {
 
         let store = SqliteSettingsStore::open(&path).unwrap();
         let conn = store.conn();
-        assert_eq!(CURRENT_SCHEMA_VERSION, 26);
+        assert_eq!(CURRENT_SCHEMA_VERSION, 27);
         assert_eq!(
             versions(&conn).last(),
-            Some(&(26, "plugin_bundle_history".to_owned()))
+            Some(&(27, "port_install_options".to_owned()))
         );
         let steam: (String, String, i64, i64, i64) = conn
             .query_row(
@@ -2648,10 +2658,10 @@ mod tests {
 
         let reopened = SqliteSettingsStore::open(&path).unwrap();
         let conn = reopened.conn();
-        assert_eq!(CURRENT_SCHEMA_VERSION, 26);
+        assert_eq!(CURRENT_SCHEMA_VERSION, 27);
         assert_eq!(
             versions(&conn).last(),
-            Some(&(26, "plugin_bundle_history".to_owned()))
+            Some(&(27, "port_install_options".to_owned()))
         );
         assert_eq!(
             conn.query_row(
@@ -2826,10 +2836,10 @@ mod tests {
 
         let store = SqliteSettingsStore::open(&path).unwrap();
         let conn = store.conn();
-        assert_eq!(CURRENT_SCHEMA_VERSION, 26);
+        assert_eq!(CURRENT_SCHEMA_VERSION, 27);
         assert_eq!(
             versions(&conn).last(),
-            Some(&(26, "plugin_bundle_history".to_owned()))
+            Some(&(27, "port_install_options".to_owned()))
         );
 
         // Every table that existed at schema 9 keeps its row.
@@ -3247,10 +3257,10 @@ mod tests {
 
         let store = SqliteSettingsStore::open(&path).unwrap();
         let conn = store.conn();
-        assert_eq!(CURRENT_SCHEMA_VERSION, 26);
+        assert_eq!(CURRENT_SCHEMA_VERSION, 27);
         assert_eq!(
             versions(&conn).last(),
-            Some(&(26, "plugin_bundle_history".to_owned()))
+            Some(&(27, "port_install_options".to_owned()))
         );
         let (name, rarity): (String, Option<i64>) = conn
             .query_row(
@@ -3304,10 +3314,10 @@ mod tests {
 
         let store = SqliteSettingsStore::open(&path).unwrap();
         let conn = store.conn();
-        assert_eq!(CURRENT_SCHEMA_VERSION, 26);
+        assert_eq!(CURRENT_SCHEMA_VERSION, 27);
         assert_eq!(
             versions(&conn).last(),
-            Some(&(26, "plugin_bundle_history".to_owned()))
+            Some(&(27, "port_install_options".to_owned()))
         );
         for table in [
             "plugin_bundles",

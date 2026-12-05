@@ -6,6 +6,7 @@
 
 pub mod cache;
 pub mod catalog_worker;
+pub mod copy_search;
 pub mod extractor;
 pub mod job_runner;
 pub mod linux_asset;

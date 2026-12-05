@@ -557,6 +557,7 @@ fn plan_for(
     let match_input = PortMatchInput::from_entry(&entry);
     let request = InstallPlanRequest {
         platform: gamenode_core::ports::view::PortPlatform::Windows,
+        install_format: gamenode_core::ports::InstallFormatPreference::Automatic,
         entry,
         releases: vec![release(bytes, filename)],
         withdrawn: Vec::new(),
@@ -765,6 +766,7 @@ fn install_linux_archive(
     let match_input = PortMatchInput::from_entry(&entry);
     let plan = plan_install(&InstallPlanRequest {
         platform: gamenode_core::ports::view::PortPlatform::Linux,
+        install_format: gamenode_core::ports::InstallFormatPreference::Automatic,
         entry,
         releases: vec![linux_release_as(&bytes, asset_filename, format)],
         withdrawn: Vec::new(),
@@ -851,6 +853,7 @@ fn install_linux_appimage_named(
     let match_input = PortMatchInput::from_entry(&entry);
     let plan = plan_install(&InstallPlanRequest {
         platform: gamenode_core::ports::view::PortPlatform::Linux,
+        install_format: gamenode_core::ports::InstallFormatPreference::Automatic,
         entry,
         releases: vec![linux_release(&bytes, installed)],
         withdrawn: Vec::new(),
@@ -951,6 +954,7 @@ fn a_native_linux_appimage_installs_and_becomes_executable() {
     let match_input = PortMatchInput::from_entry(&entry);
     let plan = plan_install(&InstallPlanRequest {
         platform: gamenode_core::ports::view::PortPlatform::Linux,
+        install_format: gamenode_core::ports::InstallFormatPreference::Automatic,
         entry,
         releases: vec![linux_release(&bytes, filename)],
         withdrawn: Vec::new(),

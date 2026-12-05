@@ -15,6 +15,7 @@ use crate::ports::catalog::{
     AcceptedHash, CatalogEntry, CopyRoot, Extractor, FromPackage, Placement, PortAsset,
     PortRelease, SetupKind, WithdrawnRelease, is_safe_relative_path,
 };
+use crate::ports::store::InstallFormatPreference;
 
 /// Upstream publishes no extracted size. A game-data archive usually holds at least half its
 /// unpacked size, so estimating twice the download keeps the free-space check on the safe side.
@@ -198,7 +199,12 @@ pub fn select_release_for(
     if platform != PortPlatform::Linux || entry.pinned_release.is_some() {
         return Ok(selected);
     }
-    let primary_error = match select_asset_for(platform, entry, &selected) {
+    let primary_error = match select_asset_for(
+        platform,
+        entry,
+        &selected,
+        InstallFormatPreference::Automatic,
+    ) {
         Ok(_) => return Ok(selected),
         Err(error) => error,
     };
@@ -228,7 +234,8 @@ pub fn newest_installable_release(
         .collect();
     candidates.sort_by_key(|release| std::cmp::Reverse(release.released_at));
     candidates.into_iter().find_map(|release| {
-        let asset = select_asset_for(platform, entry, release).ok()?;
+        let asset =
+            select_asset_for(platform, entry, release, InstallFormatPreference::Automatic).ok()?;
         let checksummed = asset.verified_sha256().is_some() || asset.unverified_sha256().is_some();
         checksummed.then(|| release.clone())
     })
@@ -237,7 +244,12 @@ pub fn newest_installable_release(
 /// Chooses the Windows asset of a release. Kept as the Windows entry point so the installed
 /// Windows path and its tests stay unchanged.
 pub fn select_asset(entry: &CatalogEntry, release: &PortRelease) -> Result<PortAsset, PlanError> {
-    select_asset_for(crate::ports::view::PortPlatform::Windows, entry, release)
+    select_asset_for(
+        crate::ports::view::PortPlatform::Windows,
+        entry,
+        release,
+        InstallFormatPreference::Automatic,
+    )
 }
 
 /// Chooses the asset of a release for one platform: the entry's asset filter, then the operating
@@ -246,6 +258,7 @@ pub fn select_asset_for(
     platform: crate::ports::view::PortPlatform,
     entry: &CatalogEntry,
     release: &PortRelease,
+    preference: InstallFormatPreference,
 ) -> Result<PortAsset, PlanError> {
     use crate::ports::view::PortPlatform;
     let (matches, missing, formats): (fn(&PortAsset) -> bool, PlanError, &[&str]) = match platform {
@@ -320,7 +333,45 @@ pub fn select_asset_for(
     if runnable.is_empty() {
         return Err(PlanError::NoHostArchitecture);
     }
-    let asset = best_by_architecture(runnable.iter().copied())
+    // The preferred kind only orders what is already installable and runnable, and only when it
+    // carries a checksum: `plan_install` refuses an asset without one, so preferring it would make
+    // an entry look installable and then fail. An empty partition falls back to the full list.
+    let preferred: Vec<&PortAsset> = match preference {
+        InstallFormatPreference::Automatic => runnable.clone(),
+        InstallFormatPreference::AppImage => runnable
+            .iter()
+            .copied()
+            .filter(|asset| {
+                carries_checksum(asset) && matches_kind(entry, asset, |format| format == "appimage")
+            })
+            .collect(),
+        InstallFormatPreference::Archive => runnable
+            .iter()
+            .copied()
+            .filter(|asset| {
+                carries_checksum(asset) && matches_kind(entry, asset, is_archive_format)
+            })
+            .collect(),
+    };
+    let candidates = if !preferred.is_empty() {
+        preferred
+    } else if preference == InstallFormatPreference::Automatic {
+        runnable
+    } else {
+        // The preferred kind is gone, but the preference must not select an asset the install
+        // would refuse for a missing checksum while a checksummed alternative exists.
+        let checksummed: Vec<&PortAsset> = runnable
+            .iter()
+            .copied()
+            .filter(|asset| carries_checksum(asset))
+            .collect();
+        if checksummed.is_empty() {
+            runnable
+        } else {
+            checksummed
+        }
+    };
+    let asset = best_by_architecture(candidates.iter().copied())
         .ok_or(missing)?
         .clone();
     Ok(asset)
@@ -366,6 +417,35 @@ fn best_by_architecture<'a>(assets: impl Iterator<Item = &'a PortAsset>) -> Opti
         }
     }
     best
+}
+
+/// Whether the asset carries a checksum an install accepts.
+fn carries_checksum(asset: &PortAsset) -> bool {
+    asset.verified_sha256().is_some() || asset.unverified_sha256().is_some()
+}
+
+/// Whether the asset's detected format matches the preferred kind.
+fn matches_kind(entry: &CatalogEntry, asset: &PortAsset, matches: impl Fn(&str) -> bool) -> bool {
+    asset_format(entry, asset).is_some_and(|format| matches(format.as_str()))
+}
+
+/// The archive formats the Linux installer extracts; a bare executable is not one.
+fn is_archive_format(format: &str) -> bool {
+    matches!(
+        format,
+        "zip"
+            | "7z"
+            | "tar"
+            | "tar.gz"
+            | "tgz"
+            | "tar.xz"
+            | "xz"
+            | "tar.zst"
+            | "zst"
+            | "tar.bz2"
+            | "bz2"
+            | "deb"
+    )
 }
 
 /// The asset's install format. A declared format wins when the installers know it; otherwise the
@@ -453,6 +533,8 @@ fn preferred_executable(entry: &CatalogEntry, filename: &str) -> bool {
 pub struct InstallPlanRequest {
     /// The host platform whose install strategy applies.
     pub platform: crate::ports::view::PortPlatform,
+    /// The remembered Linux install format; Windows ignores it.
+    pub install_format: InstallFormatPreference,
     /// The merged catalog entry, with the overlay already applied.
     pub entry: CatalogEntry,
     /// The entry's releases, as fetched from the upstream.
@@ -733,7 +815,7 @@ pub fn plan_install(request: &InstallPlanRequest) -> Result<PortInstallPlan, Pla
         &request.releases,
         &request.withdrawn,
     )?;
-    let asset = select_asset_for(request.platform, entry, &release)?;
+    let asset = select_asset_for(request.platform, entry, &release, request.install_format)?;
 
     let mut risks = Vec::new();
     let fallback_release = entry.pinned_release.is_none() && release.is_fallback();
@@ -1091,6 +1173,7 @@ mod tests {
     fn request(entry: CatalogEntry, releases: Vec<PortRelease>) -> InstallPlanRequest {
         InstallPlanRequest {
             platform: crate::ports::view::PortPlatform::Windows,
+            install_format: InstallFormatPreference::Automatic,
             entry,
             releases,
             withdrawn: Vec::new(),
@@ -1147,15 +1230,25 @@ mod tests {
         use crate::ports::view::PortPlatform;
         let release = verified_release();
         assert_eq!(
-            select_asset_for(PortPlatform::Linux, &entry(), &release)
-                .expect("a Linux asset")
-                .id,
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::Automatic
+            )
+            .expect("a Linux asset")
+            .id,
             "linux"
         );
         assert_eq!(
-            select_asset_for(PortPlatform::Windows, &entry(), &release)
-                .expect("a Windows asset")
-                .id,
+            select_asset_for(
+                PortPlatform::Windows,
+                &entry(),
+                &release,
+                InstallFormatPreference::Automatic
+            )
+            .expect("a Windows asset")
+            .id,
             "windows-x64",
             "the Windows choice is unchanged"
         );
@@ -1177,9 +1270,14 @@ mod tests {
             ..PortAsset::default()
         }];
         assert_eq!(
-            select_asset_for(PortPlatform::Linux, &entry(), &release)
-                .expect("a bare Linux executable")
-                .id,
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::Automatic
+            )
+            .expect("a bare Linux executable")
+            .id,
             "linux"
         );
     }
@@ -1201,7 +1299,12 @@ mod tests {
             ..PortAsset::default()
         }];
         assert_eq!(
-            select_asset_for(PortPlatform::Linux, &entry(), &release),
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::Automatic
+            ),
             Err(PlanError::NoHostArchitecture)
         );
     }
@@ -1232,9 +1335,14 @@ mod tests {
             },
         ];
         assert_eq!(
-            select_asset_for(PortPlatform::Linux, &entry(), &release)
-                .expect("the host build")
-                .id,
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::Automatic
+            )
+            .expect("the host build")
+            .id,
             "x64"
         );
     }
@@ -1245,7 +1353,12 @@ mod tests {
         let mut release = verified_release();
         release.assets.retain(|asset| !asset.is_linux());
         assert_eq!(
-            select_asset_for(PortPlatform::Linux, &entry(), &release),
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::Automatic
+            ),
             Err(PlanError::NoLinuxAsset)
         );
     }
@@ -1261,7 +1374,13 @@ mod tests {
             }
         }
         assert!(
-            select_asset_for(PortPlatform::Linux, &entry(), &release).is_ok(),
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::Automatic
+            )
+            .is_ok(),
             "a .deb data archive is an install input"
         );
 
@@ -1272,7 +1391,12 @@ mod tests {
             }
         }
         assert_eq!(
-            select_asset_for(PortPlatform::Linux, &entry(), &release),
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::Automatic
+            ),
             Err(PlanError::UnsupportedFormat {
                 format: "rpm".into()
             })
@@ -1296,7 +1420,13 @@ mod tests {
                 }
             }
             assert!(
-                select_asset_for(PortPlatform::Linux, &entry(), &release).is_ok(),
+                select_asset_for(
+                    PortPlatform::Linux,
+                    &entry(),
+                    &release,
+                    InstallFormatPreference::Automatic
+                )
+                .is_ok(),
                 "{filename}"
             );
         }
@@ -1313,8 +1443,13 @@ mod tests {
                 asset.format = Some("port-setup-linux-x86_64".into());
             }
         }
-        let chosen =
-            select_asset_for(PortPlatform::Linux, &entry(), &release).expect("a bare executable");
+        let chosen = select_asset_for(
+            PortPlatform::Linux,
+            &entry(),
+            &release,
+            InstallFormatPreference::Automatic,
+        )
+        .expect("a bare executable");
         assert_eq!(chosen.id, "linux");
     }
 
@@ -1329,7 +1464,13 @@ mod tests {
             }
         }
         assert!(
-            select_asset_for(PortPlatform::Linux, &entry(), &release).is_ok(),
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::Automatic
+            )
+            .is_ok(),
             "the filename still names a supported archive"
         );
     }
@@ -1398,8 +1539,13 @@ mod tests {
             ],
             ..PortRelease::default()
         };
-        let asset = select_asset_for(PortPlatform::Linux, &linux_entry(), &release)
-            .expect("the AppImage is installable");
+        let asset = select_asset_for(
+            PortPlatform::Linux,
+            &linux_entry(),
+            &release,
+            InstallFormatPreference::Automatic,
+        )
+        .expect("the AppImage is installable");
         assert_eq!(asset.id, "appimage");
     }
 
@@ -1409,7 +1555,12 @@ mod tests {
         let mut filtered = entry();
         filtered.launcher.release_asset_filter = Some("AppImage".into());
         assert_eq!(
-            select_asset_for(PortPlatform::Linux, &filtered, &verified_release()),
+            select_asset_for(
+                PortPlatform::Linux,
+                &filtered,
+                &verified_release(),
+                InstallFormatPreference::Automatic
+            ),
             Err(PlanError::NoMatchingAsset {
                 filter: "AppImage".into()
             })
@@ -1469,6 +1620,26 @@ mod tests {
                 },
             ],
             ..PortRelease::default()
+        }
+    }
+
+    fn linux_asset(
+        id: &str,
+        filename: &str,
+        format: &str,
+        architecture: &str,
+        checksum: Option<char>,
+    ) -> PortAsset {
+        PortAsset {
+            id: id.into(),
+            filename: filename.into(),
+            url: format!("https://example.com/{filename}"),
+            os: Some("linux".into()),
+            architecture: Some(architecture.into()),
+            format: Some(format.into()),
+            size: 10,
+            checksum: checksum.map(|seed| format!("sha256:{}", digest(seed))),
+            ..PortAsset::default()
         }
     }
 
@@ -1791,7 +1962,12 @@ mod tests {
     fn macos_has_no_install_strategy() {
         use crate::ports::view::PortPlatform;
         assert_eq!(
-            select_asset_for(PortPlatform::Macos, &entry(), &verified_release()),
+            select_asset_for(
+                PortPlatform::Macos,
+                &entry(),
+                &verified_release(),
+                InstallFormatPreference::Automatic
+            ),
             Err(PlanError::UnsupportedPlatform)
         );
     }
@@ -2445,5 +2621,272 @@ mod tests {
             registration.launchers,
             vec![r"D:\Ports\Bloodborne\Lantern Engine.exe".to_string()]
         );
+    }
+
+    #[test]
+    fn the_appimage_preference_beats_a_checksummed_archive() {
+        use crate::ports::view::PortPlatform;
+        let release = PortRelease {
+            assets: vec![
+                linux_asset(
+                    "archive",
+                    "port-linux-x86_64.tar.gz",
+                    "tar.gz",
+                    "x86_64",
+                    Some('a'),
+                ),
+                linux_asset(
+                    "appimage",
+                    "port-linux-x86_64.AppImage",
+                    "appimage",
+                    "x86_64",
+                    Some('b'),
+                ),
+            ],
+            ..PortRelease::default()
+        };
+        assert_eq!(
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::Automatic
+            )
+            .expect("the upstream order still decides")
+            .id,
+            "archive",
+            "automatic keeps today's ranking"
+        );
+        assert_eq!(
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::AppImage
+            )
+            .expect("an AppImage")
+            .id,
+            "appimage"
+        );
+    }
+
+    #[test]
+    fn the_archive_preference_beats_an_appimage() {
+        use crate::ports::view::PortPlatform;
+        let release = PortRelease {
+            assets: vec![
+                linux_asset(
+                    "appimage",
+                    "port-linux-x86_64.AppImage",
+                    "appimage",
+                    "x86_64",
+                    Some('a'),
+                ),
+                linux_asset(
+                    "tar",
+                    "port-linux-x86_64.tar.gz",
+                    "tar.gz",
+                    "x86_64",
+                    Some('b'),
+                ),
+                linux_asset("deb", "port-linux-x86_64.deb", "deb", "x86_64", Some('c')),
+            ],
+            ..PortRelease::default()
+        };
+        let chosen = select_asset_for(
+            PortPlatform::Linux,
+            &entry(),
+            &release,
+            InstallFormatPreference::Archive,
+        )
+        .expect("an archive");
+        assert!(
+            matches!(chosen.id.as_str(), "tar" | "deb"),
+            "an archive is preferred over the AppImage: {}",
+            chosen.id
+        );
+        assert_ne!(chosen.id, "appimage");
+    }
+
+    #[test]
+    fn a_preference_falls_back_when_the_kind_is_absent() {
+        use crate::ports::view::PortPlatform;
+        let release = PortRelease {
+            assets: vec![linux_asset(
+                "zip",
+                "port-linux-x86_64.zip",
+                "zip",
+                "x86_64",
+                Some('a'),
+            )],
+            ..PortRelease::default()
+        };
+        assert_eq!(
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::AppImage
+            )
+            .expect("the zip is still installable")
+            .id,
+            "zip"
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_preference_falls_back_when_the_kind_cannot_run() {
+        use crate::ports::view::PortPlatform;
+        let release = PortRelease {
+            assets: vec![
+                linux_asset(
+                    "arm-image",
+                    "port-linux-arm64.AppImage",
+                    "appimage",
+                    "arm64",
+                    Some('a'),
+                ),
+                linux_asset("zip", "port-linux-x86_64.zip", "zip", "x86_64", Some('b')),
+            ],
+            ..PortRelease::default()
+        };
+        assert_eq!(
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::AppImage
+            )
+            .expect("the runnable zip")
+            .id,
+            "zip",
+            "a preferred kind that cannot run falls back instead of blocking"
+        );
+    }
+
+    #[test]
+    fn a_preference_without_a_checksum_falls_back() {
+        use crate::ports::view::PortPlatform;
+        let release = PortRelease {
+            assets: vec![
+                linux_asset(
+                    "unchecked",
+                    "port-linux-x86_64.AppImage",
+                    "appimage",
+                    "x86_64",
+                    None,
+                ),
+                linux_asset("zip", "port-linux-x86_64.zip", "zip", "x86_64", Some('a')),
+            ],
+            ..PortRelease::default()
+        };
+        assert_eq!(
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::AppImage
+            )
+            .expect("the checksummed zip")
+            .id,
+            "zip",
+            "an asset without a checksum is not eligible for the preference"
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn the_architecture_ranking_still_applies_within_the_preference() {
+        use crate::ports::view::PortPlatform;
+        let release = PortRelease {
+            assets: vec![
+                linux_asset(
+                    "arm-image",
+                    "port-linux-arm64.AppImage",
+                    "appimage",
+                    "arm64",
+                    Some('a'),
+                ),
+                linux_asset(
+                    "x64-image",
+                    "port-linux-x86_64.AppImage",
+                    "appimage",
+                    "x86_64",
+                    Some('b'),
+                ),
+            ],
+            ..PortRelease::default()
+        };
+        assert_eq!(
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry(),
+                &release,
+                InstallFormatPreference::AppImage
+            )
+            .expect("the x86_64 AppImage")
+            .id,
+            "x64-image"
+        );
+    }
+
+    #[test]
+    fn the_asset_filter_still_wins_within_the_preferred_kind() {
+        use crate::ports::view::PortPlatform;
+        let mut entry = entry();
+        entry.launcher.release_asset_filter = Some("portable".into());
+        let release = PortRelease {
+            assets: vec![
+                linux_asset(
+                    "other",
+                    "other-linux-x86_64.AppImage",
+                    "appimage",
+                    "x86_64",
+                    Some('a'),
+                ),
+                linux_asset(
+                    "portable",
+                    "portable-linux-x86_64.AppImage",
+                    "appimage",
+                    "x86_64",
+                    Some('b'),
+                ),
+            ],
+            ..PortRelease::default()
+        };
+        assert_eq!(
+            select_asset_for(
+                PortPlatform::Linux,
+                &entry,
+                &release,
+                InstallFormatPreference::AppImage
+            )
+            .expect("the filtered AppImage")
+            .id,
+            "portable"
+        );
+    }
+
+    #[test]
+    fn windows_selection_ignores_the_linux_preference() {
+        use crate::ports::view::PortPlatform;
+        for preference in [
+            InstallFormatPreference::AppImage,
+            InstallFormatPreference::Archive,
+        ] {
+            assert_eq!(
+                select_asset_for(
+                    PortPlatform::Windows,
+                    &entry(),
+                    &verified_release(),
+                    preference,
+                )
+                .expect("a Windows asset")
+                .id,
+                "windows-x64",
+                "the preference never applies on Windows"
+            );
+        }
     }
 }

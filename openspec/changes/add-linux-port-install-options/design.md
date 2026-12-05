@@ -104,7 +104,8 @@ checksummed zip, the entry would look installable, and the install would then fa
 `NoChecksum`.
 
 If the partition is empty — the kind is absent, not runnable on the host, or has no checksummed
-asset — keep the full installable list. `best_by_architecture` then ranks
+asset — prefer the installable assets that carry a checksum; when none does, keep the full
+installable list. `best_by_architecture` then ranks
 whatever list survived. Placing the partition before the architecture check would let a preferred
 kind that only has other-architecture builds empty the list and return
 `NoHostArchitecture`, blocking an entry that has a runnable asset of the other kind. The kind is

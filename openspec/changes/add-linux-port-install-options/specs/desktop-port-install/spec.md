@@ -60,7 +60,7 @@ For each setup file in the merged recipe, the install SHALL show its label and p
 
 ### Requirement: Linux install format preference
 
-The host SHALL remember how a Linux port install should be taken: *Automatic* (default), *AppImage* or *Extracted files* (archive). The preference SHALL only order assets the host can already install and that carry a checksum, and SHALL NOT change the release, the asset filter, the architecture ranking or availability. When no asset of the preferred kind qualifies, selection SHALL fall back to *Automatic*. Availability and the plan SHALL use the same preference. Windows SHALL ignore it.
+The host SHALL remember how a Linux port install should be taken: *Automatic* (default), *AppImage* or *Extracted files* (archive). The preference SHALL only order installable, checksummed assets, and SHALL NOT change the release, the asset filter, the architecture ranking or availability. When no asset of the preferred kind qualifies, selection SHALL prefer a checksummed asset and otherwise fall back to *Automatic*. Availability and the plan SHALL agree. Windows SHALL ignore it.
 
 #### Scenario: Automatic
 

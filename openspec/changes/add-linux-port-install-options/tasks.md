@@ -160,7 +160,7 @@
 
 - [x] 5.1 Run `cargo test --locked -p gamenode-core -p gamenode-platform -p gamenode-app` and
       `pnpm --dir ui test --run`; all pass with the new tests included.
-- [ ] 5.2 Extend the UI mock with a Linux ports fixture (Linux assets and a guided setup entry) and
+- [x] 5.2 Extend the UI mock with a Linux ports fixture (Linux assets and a guided setup entry) and
       run `VITE_UI_MOCK=1 pnpm --dir ui dev` with `?platform=linux`: check the Ports topic (format
       change, Downloads suggested and enabled, adding/removing a folder, unchecking a subfolder and
       its exclusion note, the ten-root limit and a refused folder) and the setup modal search

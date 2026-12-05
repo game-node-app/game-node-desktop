@@ -761,6 +761,13 @@ re-checks it before the normal slot validation. A checksum rejection reads exact
 pick. The panel shows a busy state with Cancel while the search runs; it does not show a progress
 bar.
 
+**Mock check (2026-12-05).** `VITE_UI_MOCK=1` with `?platform=linux` showed the Ports topic only on
+Linux, the install-format control, and `/home/player/Downloads` as the suggested folder. Turning the
+search switch on made *Search my folders* appear in the guided setup of the Linux fixture; the
+search returned `/home/player/Dumps/game-iso.iso`, and selecting it filled the slot with no page
+error. The native packaged acceptance with real folders stays with the later acceptance record; the
+mock path is synthetic.
+
 ### Guided recipes need no per-recipe review
 
 Earlier builds blocked a guided recipe until the overlay marked it `linux_reviewed` (design D14).

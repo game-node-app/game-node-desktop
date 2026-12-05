@@ -30,12 +30,7 @@ On Linux the host SHALL install AppImages, bare executables, zip and 7z archives
 #### Scenario: Preferred kind chosen from two installable assets
 
 - **WHEN** a release publishes a Linux AppImage and a Linux tar.gz for the host architecture, and the remembered preference is *AppImage*
-- **THEN** the host installs the AppImage
-
-#### Scenario: Preferred kind absent
-
-- **WHEN** the remembered preference is *Extracted files* and a release publishes only a Linux AppImage
-- **THEN** the host installs the AppImage instead of reporting that no asset exists
+- **THEN** the host installs the AppImage, and the fallback rules of *Linux install format preference* apply when the preferred kind is absent
 
 ### Requirement: Guided setup asks for the user's own files
 
@@ -65,7 +60,7 @@ For each setup file in the merged recipe, the install SHALL show its label and p
 
 ### Requirement: Linux install format preference
 
-The host SHALL remember how a Linux port install should be taken: *Automatic* (default), *AppImage* or *Extracted files* (archive). The preference SHALL only order assets the host can already install, and SHALL NOT change the release, the asset filter, the architecture ranking or availability. When the preferred kind is absent, selection SHALL fall back to *Automatic*. Availability and the plan SHALL use the same preference. Windows SHALL ignore it.
+The host SHALL remember how a Linux port install should be taken: *Automatic* (default), *AppImage* or *Extracted files* (archive). The preference SHALL only order assets the host can already install and that carry a checksum, and SHALL NOT change the release, the asset filter, the architecture ranking or availability. When no asset of the preferred kind qualifies, selection SHALL fall back to *Automatic*. Availability and the plan SHALL use the same preference. Windows SHALL ignore it.
 
 #### Scenario: Automatic
 
@@ -81,6 +76,11 @@ The host SHALL remember how a Linux port install should be taken: *Automatic* (d
 
 - **WHEN** the preference is *AppImage*, the only AppImage is built for ARM64, a Linux x86_64 zip exists, and the host is x86_64
 - **THEN** the host installs the zip instead of reporting the architecture reason
+
+#### Scenario: Preferred kind without a checksum
+
+- **WHEN** the preference is *AppImage*, the release's AppImage has no checksum and a zip has one
+- **THEN** the host installs the zip instead of failing the install with the missing-checksum reason
 
 #### Scenario: Extracted files covers every archive format
 
@@ -104,22 +104,42 @@ The host SHALL remember how a Linux port install should be taken: *Automatic* (d
 
 ### Requirement: Copy search is opt-in and limited to listed folders
 
-Guided setup SHALL search for a slot's copy only in folders the user lists in Settings. A master switch, off by default, SHALL gate every search; while off, no folder is read. The list SHALL hold at most ten folders, each enabled or not. Settings SHALL pre-list Downloads and the home folder as *Suggested*, enabled until changed, and the user SHALL be able to uncheck, remove or add folders. The manual picker SHALL always remain available.
+On Linux builds, guided setup SHALL search for a slot's copy only in folders the user lists in Settings and leaves enabled. A master switch, off by default, SHALL gate every search. The list SHALL hold at most ten folders. The host SHALL refuse a folder that is a symbolic link, that resolves inside or equal to the app-data folder, or that resolves inside `/proc`, `/sys` or `/dev`, comparing resolved (canonical) paths, both when the list is saved and before a search reads it. Folders outside the home folder are otherwise allowed. Settings SHALL pre-list Downloads, enabled and *Suggested*, until the user changes the list. A listed folder that is disabled SHALL NOT be read by any search, including as part of an enabled folder that contains it. The manual picker SHALL always remain available.
+
+#### Scenario: First open
+
+- **WHEN** the user opens Ports for the first time
+- **THEN** Downloads is listed as *Suggested* and enabled, and no other folder is listed
 
 #### Scenario: Switch off
 
 - **WHEN** the copy-search switch is off and the user opens a slot
 - **THEN** no search entry point starts a scan and the manual picker works as today
 
-#### Scenario: Suggested folders removed
+#### Scenario: Suggested folder removed
 
-- **WHEN** the user unchecks Downloads and Home and adds one folder
+- **WHEN** the user removes Downloads from the list and adds one folder
 - **THEN** only that folder is searched
+
+#### Scenario: Disabled folder inside an enabled one
+
+- **WHEN** the user lists and enables the home folder, and lists Downloads but disables it
+- **THEN** the search reads the home folder without reading Downloads or its children
+
+#### Scenario: Folder on another disk
+
+- **WHEN** the user adds `/mnt/games`
+- **THEN** the folder is accepted and searched like any other listed folder
 
 #### Scenario: No listed folder
 
 - **WHEN** the switch is on and the user removes every folder
 - **THEN** the search reports that no folder is listed and offers to open Settings, without reading any path
+
+#### Scenario: No enabled folder
+
+- **WHEN** the switch is on and every listed folder is unchecked
+- **THEN** the search reports that no folder is enabled and reads no path
 
 #### Scenario: Ten folders listed
 
@@ -131,76 +151,44 @@ Guided setup SHALL search for a slot's copy only in folders the user lists in Se
 - **WHEN** the user adds a folder already in the list
 - **THEN** the duplicate is refused and the existing entry is kept
 
-### Requirement: Each search folder has its own search mode
+#### Scenario: Folder inside the app data
 
-Every listed folder SHALL carry one of three modes — *Quick search*, *Normal search* or *Deep search* — that sets how deep and how much that folder's walk reads, and SHALL default to *Normal search*. The three modes SHALL be the only choices, and no folder SHALL carry a numeric depth or entry value. A change SHALL apply to that folder's next search without changing the other folders, and one folder reaching its mode's limits SHALL NOT shorten another folder's walk.
+- **WHEN** the user adds, or a patch names, the app-data folder or one of its children
+- **THEN** the entry is refused
 
-#### Scenario: Different modes
+#### Scenario: Symbolic link to the app data
 
-- **WHEN** one folder is set to *Quick search* and another to *Deep search*, and the copy sits deeper than the quick mode reaches
-- **THEN** the quick folder stops at its own limits and the deep folder is walked deeper
+- **WHEN** a patch names a folder that is a symbolic link resolving to the app-data folder
+- **THEN** the entry is refused, and a stored entry that became such a link is not read
 
-#### Scenario: Limit reached in one folder
+#### Scenario: System folder
 
-- **WHEN** a folder reaches its mode's entry limit before a second folder starts
-- **THEN** the second folder is still searched with its own mode
-
-### Requirement: Nested search folders are searched once
-
-When an enabled folder is inside another enabled folder, the parent's walk SHALL skip the nested folder and its children, and the nested folder SHALL be walked as its own entry with its own mode. The rule SHALL hold regardless of the order the folders were added. A nested folder that is listed but disabled SHALL NOT be skipped by its parent. Two entries naming the same folder SHALL NOT both run.
-
-#### Scenario: Suggested Home and Downloads
-
-- **WHEN** Home and Downloads are enabled and Downloads is inside Home
-- **THEN** Home's walk skips Downloads and Downloads is walked with its own mode
-
-#### Scenario: Child added later
-
-- **WHEN** the user adds a subfolder of an already listed folder
-- **THEN** the parent stops visiting that subfolder and the new entry walks it
-
-#### Scenario: Nested folder disabled
-
-- **WHEN** a nested folder is listed but disabled
-- **THEN** the parent walks it as part of the parent's search
-
-#### Scenario: Three levels
-
-- **WHEN** A contains B and B contains C, all enabled
-- **THEN** A skips B and C, and B skips C, so each file is visited by one walk
-
-#### Scenario: Same folder listed twice
-
-- **WHEN** two entries name the same folder through different lexical paths, such as with `.` or a trailing separator
-- **THEN** the folder is walked once and its files are not reported twice
-
-### Requirement: An empty quick search offers a wider search
-
-When a search returns no candidate and an enabled folder is in *Quick search*, the result SHALL offer to switch those folders to *Deep search* and re-run, as a persisted change. It SHALL also offer to add a folder while fewer than ten are listed; with ten, only the deeper-search offer appears. With no folder in *Quick search*, neither offer appears and the manual picker remains.
-
-#### Scenario: Quick search finds nothing
-
-- **WHEN** a slot's search runs with a *Quick search* folder and returns no candidate
-- **THEN** the result offers *Deep search* and the add-folder action
-
-#### Scenario: Ten folders and an empty quick search
-
-- **WHEN** the same empty search happens with ten folders listed
-- **THEN** only the *Deep search* action is offered
-
-#### Scenario: Already deep
-
-- **WHEN** every enabled folder is in *Normal search* or *Deep search* and the search is empty
-- **THEN** no deeper-search action is offered and the user can pick the file manually
+- **WHEN** a patch names `/proc`, `/sys`, `/dev` or a folder inside them
+- **THEN** the entry is refused
 
 ### Requirement: Copy search is bounded, read-only and on demand
 
-A search SHALL start only on the user's request for one slot, SHALL read only the enabled listed folders, and SHALL limit depth, visited entries and results. It SHALL NOT follow symbolic links, SHALL skip unreadable folders, SHALL stop when the user cancels, SHALL NOT write to the searched folders, and SHALL NOT persist results.
+A search SHALL start only on the user's request for one slot and SHALL read only the enabled listed folders. Each folder's walk SHALL be limited to the same fixed depth and visited-entry budget, and the returned list SHALL be capped; one folder reaching its limits SHALL NOT shorten another folder's walk, and the result cap SHALL truncate the returned list, never a walk. A directory reachable from two enabled folders SHALL be read once. The search SHALL NOT follow symbolic links, SHALL skip unreadable folders, SHALL stop when the user cancels, SHALL NOT write to the searched folders, SHALL NOT persist results, and SHALL NOT write searched paths to the logs.
 
 #### Scenario: Deep tree
 
 - **WHEN** a listed folder holds thousands of nested files and the wanted copy is not among the visited entries
-- **THEN** the search stops at that folder's mode limits and reports no match instead of running unbounded
+- **THEN** the search stops at that folder's limits and reports no match instead of running unbounded
+
+#### Scenario: Limit reached in one folder
+
+- **WHEN** a folder reaches the entry limit before a second folder starts
+- **THEN** the second folder is still searched with its own budget
+
+#### Scenario: Result cap reached
+
+- **WHEN** one folder alone fills the search's result cap
+- **THEN** the remaining folders are still walked, and their matches appear only as far as the cap allows
+
+#### Scenario: Enabled folder inside another enabled folder
+
+- **WHEN** the home folder and Downloads inside it are both enabled
+- **THEN** each file is read once, and Downloads is walked with its full depth from its own entry
 
 #### Scenario: Symbolic link loop
 
@@ -215,11 +203,35 @@ A search SHALL start only on the user's request for one slot, SHALL read only th
 #### Scenario: User cancels
 
 - **WHEN** the user cancels a search in progress
-- **THEN** the search stops and the slot is left unchanged
+- **THEN** the search stops, returns no candidate, and the slot is left unchanged
 
-### Requirement: Copy search skips delivery partials
+#### Scenario: Empty result
 
-A search SHALL NOT descend into a `.gamenode-partial` folder and SHALL NOT return a `.gamenode-copy-*` file, so an unfinished plugin delivery is never offered as the user's copy.
+- **WHEN** a search returns no candidate
+- **THEN** the result offers to add a folder while fewer than ten are listed, and always offers the manual picker
+
+### Requirement: One copy search runs at a time
+
+The host SHALL run at most one copy search at a time across the application. A new search request SHALL cancel the running search, discard its results, and start the requested one.
+
+#### Scenario: Second search while one runs
+
+- **WHEN** a search is running and the user asks for another slot's copy, in the same setup or another one
+- **THEN** the running search stops, its results are discarded, and the requested search starts
+
+### Requirement: Copy search skips hidden and app-data folders and delivery partials
+
+A search SHALL NOT descend into a directory whose name starts with `.`, into the GameNode app-data folder, into a `.gamenode-partial` folder, or return a `.gamenode-copy-*` file, so private folders, the host's own data and an unfinished plugin delivery are never offered as the user's copy. A hidden folder the user lists as a folder SHALL be searched; its hidden children SHALL NOT be.
+
+#### Scenario: Hidden folder under an enabled folder
+
+- **WHEN** an enabled folder contains a hidden directory, such as `.ssh`
+- **THEN** the search does not read it or its children
+
+#### Scenario: App data under an enabled home folder
+
+- **WHEN** an enabled folder contains the GameNode app-data folder
+- **THEN** the search does not read the app-data folder or its children
 
 #### Scenario: Partial in Downloads
 
@@ -233,7 +245,7 @@ A search SHALL NOT descend into a `.gamenode-partial` folder and SHALL NOT retur
 
 ### Requirement: Copy search results are suggestions
 
-A search SHALL return a short ranked list of candidates with their paths and source folder. The user SHALL choose one explicitly, and the chosen path SHALL go through the same slot validation, accepted checksums and placement rules as a manual pick. The host SHALL NOT select, copy or place a candidate on its own.
+A search SHALL return a short ranked list of candidates with their paths, source folder and, for files, size. The host SHALL keep the returned candidates and identify each by an opaque ID. The user SHALL choose one explicitly, and the acceptance request SHALL name the candidate's ID, never a path; the host SHALL refuse an ID that is not from the latest search for that slot, and SHALL re-check before accepting that the candidate is not a symbolic link, is not inside the app-data folder and is inside an enabled listed folder. The accepted path SHALL then go through the same slot validation and accepted checksums as a manual pick; placement happens later in the install job, as for any accepted path. The host SHALL NOT select, copy or place a candidate on its own.
 
 #### Scenario: Match accepted
 
@@ -244,6 +256,16 @@ A search SHALL return a short ranked list of candidates with their paths and sou
 
 - **WHEN** the user selects a found copy whose checksum is not one the catalog accepts
 - **THEN** the slot reports the same rejection a manual pick would and the install stays blocked
+
+#### Scenario: Path not from the search
+
+- **WHEN** an acceptance request names an unknown ID or carries a path instead of an ID
+- **THEN** the host refuses it without reading the path
+
+#### Scenario: Candidate replaced after the search
+
+- **WHEN** a found file is replaced by a symbolic link before the user accepts it
+- **THEN** the acceptance is refused
 
 #### Scenario: Search closed without a choice
 

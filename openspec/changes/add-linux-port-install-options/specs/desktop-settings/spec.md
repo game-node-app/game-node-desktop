@@ -38,7 +38,7 @@ O painel Ports SHALL reunir as opções de instalação de ports nativos: o form
 
 ### Requirement: Formato de instalação no painel Ports
 
-O painel Ports SHALL oferecer um controle segmentado com *Automático*, *AppImage* e *Arquivos extraídos*, com *Automático* como padrão. O texto de apoio SHALL explicar que a escolha só desempata entre arquivos que já poderiam ser instalados e que têm checksum, e que, sem o formato escolhido, a instalação usa o melhor arquivo disponível (ver *Linux install format preference* em `desktop-port-install`). O controle SHALL refletir o valor persistido e SHALL mostrar erro no próprio painel quando a persistência falhar, voltando ao valor salvo.
+O painel Ports SHALL oferecer um controle segmentado com *Automático*, *AppImage* e *Arquivos extraídos*, com *Automático* como padrão. O texto de apoio SHALL explicar que a escolha só desempata entre arquivos instaláveis com checksum e que, sem o formato escolhido, a instalação usa o melhor arquivo disponível. O controle SHALL refletir o valor persistido e SHALL mostrar erro no próprio painel quando a persistência falhar, voltando ao valor salvo.
 
 #### Scenario: Estado inicial
 - **WHEN** o usuário abre Ports pela primeira vez
@@ -50,7 +50,7 @@ O painel Ports SHALL oferecer um controle segmentado com *Automático*, *AppImag
 
 ### Requirement: Busca pela cópia no painel Ports
 
-O painel Ports SHALL oferecer um interruptor para a busca pela cópia do jogador, desligado por padrão, e a lista de pastas onde a busca pode ler. A lista SHALL iniciar só com Downloads, *Sugerida* e selecionada. Cada pasta pode ser marcada, desmarcada, removida ou adicionada pelo seletor do sistema, até dez. Uma pasta desmarcada SHALL continuar listada e não ser lida por nenhuma busca, nem como parte de uma pasta marcada que a contenha; é assim que o usuário exclui uma subpasta. Uma pasta repetida, que seja link simbólico, que esteja dentro ou seja igual à área de dados do GameNode, ou dentro de `/proc`, `/sys` ou `/dev`, é recusada. A primeira alteração grava a lista explícita, com a sugerida. Com o interruptor desligado, nenhuma pasta é lida.
+O painel Ports SHALL oferecer um interruptor para a busca pela cópia do jogador, desligado por padrão, e a lista de pastas onde a busca pode ler. A lista SHALL iniciar só com Downloads, *Sugerida* e selecionada. Cada pasta pode ser marcada, desmarcada, removida ou adicionada até dez. Uma pasta desmarcada SHALL continuar listada e não ser lida, nem como parte de uma pasta marcada que a contenha. A primeira alteração grava a lista explícita. Com o interruptor desligado, nenhuma pasta é lida.
 
 #### Scenario: Primeira abertura
 - **WHEN** o usuário abre Ports pela primeira vez
@@ -76,14 +76,6 @@ O painel Ports SHALL oferecer um interruptor para a busca pela cópia do jogador
 - **WHEN** a lista já tem dez pastas
 - **THEN** a ação de adicionar fica desabilitada e o painel explica o limite
 
-#### Scenario: Pasta repetida
-- **WHEN** o usuário tenta adicionar uma pasta que já está na lista
-- **THEN** o painel recusa a adição e mantém a entrada existente
-
-#### Scenario: Pasta recusada
-- **WHEN** o usuário tenta adicionar um link simbólico, a área de dados do GameNode ou uma pasta dentro dela, ou uma pasta de sistema virtual
-- **THEN** o painel recusa a adição e explica por quê
-
 #### Scenario: Interruptor desligado
 - **WHEN** o interruptor está desligado e o usuário abre um slot de setup
 - **THEN** nenhuma pasta é lida e o slot oferece apenas a escolha manual
@@ -95,3 +87,15 @@ O painel Ports SHALL oferecer um interruptor para a busca pela cópia do jogador
 #### Scenario: Nenhuma pasta habilitada
 - **WHEN** o interruptor está ligado e todas as pastas listadas estão desmarcadas
 - **THEN** o painel explica que nenhuma busca pode rodar sem uma pasta habilitada
+
+### Requirement: Validação das pastas listadas
+
+O painel SHALL recusar uma pasta repetida, um link simbólico, uma pasta dentro ou igual à área de dados do GameNode, ou uma pasta dentro de `/proc`, `/sys` ou `/dev`, comparando caminhos canônicos. Pastas fora da home são aceitas.
+
+#### Scenario: Pasta repetida
+- **WHEN** o usuário tenta adicionar uma pasta que já está na lista
+- **THEN** o painel recusa a adição e mantém a entrada existente
+
+#### Scenario: Pasta recusada
+- **WHEN** o usuário tenta adicionar um link simbólico, a área de dados do GameNode ou uma pasta dentro dela, ou uma pasta de sistema virtual
+- **THEN** o painel recusa a adição e explica por quê

@@ -104,7 +104,7 @@ The host SHALL remember how a Linux port install should be taken: *Automatic* (d
 
 ### Requirement: Copy search is opt-in and limited to listed folders
 
-On Linux builds, guided setup SHALL search for a slot's copy only in folders the user lists in Settings and leaves enabled. A master switch, off by default, SHALL gate every search. The list SHALL hold at most ten folders. The host SHALL refuse a folder that is a symbolic link, that resolves inside or equal to the app-data folder, or that resolves inside `/proc`, `/sys` or `/dev`, comparing resolved (canonical) paths, both when the list is saved and before a search reads it. Folders outside the home folder are otherwise allowed. Settings SHALL pre-list Downloads, enabled and *Suggested*, until the user changes the list. A listed folder that is disabled SHALL NOT be read by any search, including as part of an enabled folder that contains it. The manual picker SHALL always remain available.
+On Linux builds, guided setup SHALL search only in folders the user lists and leaves enabled. A master switch, off by default, SHALL gate every search. The list SHALL hold at most ten folders and SHALL refuse a folder that is a symbolic link, resolves to the app-data folder, or resolves inside `/proc`, `/sys` or `/dev`. Settings SHALL pre-list Downloads, enabled and *Suggested*. A disabled folder SHALL NOT be read, even inside an enabled folder. The manual picker SHALL always remain available.
 
 #### Scenario: First open
 
@@ -168,7 +168,7 @@ On Linux builds, guided setup SHALL search for a slot's copy only in folders the
 
 ### Requirement: Copy search is bounded, read-only and on demand
 
-A search SHALL start only on the user's request for one slot and SHALL read only the enabled listed folders. Each folder's walk SHALL be limited to the same fixed depth and visited-entry budget, and the returned list SHALL be capped; one folder reaching its limits SHALL NOT shorten another folder's walk, and the result cap SHALL truncate the returned list, never a walk. A directory reachable from two enabled folders SHALL be read once. The search SHALL NOT follow symbolic links, SHALL skip unreadable folders, SHALL stop when the user cancels, SHALL NOT write to the searched folders, SHALL NOT persist results, and SHALL NOT write searched paths to the logs.
+A search SHALL run on request only, for one slot, over the enabled folders. Every folder SHALL use the same depth and entry budget; one folder's limits SHALL NOT shorten another's, and the result cap SHALL truncate the list, never a walk. A directory reachable from two enabled folders SHALL be read once. It SHALL NOT follow symbolic links, SHALL skip unreadable folders, SHALL stop on cancel, SHALL NOT write to or persist results, and SHALL NOT log searched paths.
 
 #### Scenario: Deep tree
 
@@ -245,7 +245,7 @@ A search SHALL NOT descend into a directory whose name starts with `.`, into the
 
 ### Requirement: Copy search results are suggestions
 
-A search SHALL return a short ranked list of candidates with their paths, source folder and, for files, size. The host SHALL keep the returned candidates and identify each by an opaque ID. The user SHALL choose one explicitly, and the acceptance request SHALL name the candidate's ID, never a path; the host SHALL refuse an ID that is not from the latest search for that slot, and SHALL re-check before accepting that the candidate is not a symbolic link, is not inside the app-data folder and is inside an enabled listed folder. The accepted path SHALL then go through the same slot validation and accepted checksums as a manual pick; placement happens later in the install job, as for any accepted path. The host SHALL NOT select, copy or place a candidate on its own.
+A search SHALL return a short ranked list with each candidate's path, source folder and, for files, size. The host SHALL keep the candidates and identify each by an opaque ID. The user SHALL choose one explicitly, and the host SHALL NOT select, copy or place a candidate on its own.
 
 #### Scenario: Match accepted
 
@@ -257,6 +257,15 @@ A search SHALL return a short ranked list of candidates with their paths, source
 - **WHEN** the user selects a found copy whose checksum is not one the catalog accepts
 - **THEN** the slot reports the same rejection a manual pick would and the install stays blocked
 
+#### Scenario: Search closed without a choice
+
+- **WHEN** the user closes the search without choosing a match
+- **THEN** the slot keeps whatever selection it had before
+
+### Requirement: An accepted candidate is re-checked
+
+The acceptance request SHALL name a candidate ID, never a path. The host SHALL refuse an ID that is not from the latest search for that slot and, before accepting, SHALL re-check that the candidate is not a symbolic link, is not in the app-data folder and is inside an enabled folder. The accepted path SHALL then go through the same slot validation and checksums as a manual pick; placement stays in the install job.
+
 #### Scenario: Path not from the search
 
 - **WHEN** an acceptance request names an unknown ID or carries a path instead of an ID
@@ -266,8 +275,3 @@ A search SHALL return a short ranked list of candidates with their paths, source
 
 - **WHEN** a found file is replaced by a symbolic link before the user accepts it
 - **THEN** the acceptance is refused
-
-#### Scenario: Search closed without a choice
-
-- **WHEN** the user closes the search without choosing a match
-- **THEN** the slot keeps whatever selection it had before

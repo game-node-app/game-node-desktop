@@ -679,7 +679,9 @@ fn copy_search_view(preferences: &PortPreferences) -> CopySearchPreferencesView 
 /// The list shown before the player changes anything: the switch off and Downloads suggested.
 fn default_copy_search(downloads: Option<PathBuf>) -> CopySearchPreferences {
     CopySearchPreferences {
-        enabled: false,
+        // On by default so the install dialog offers to scan the suggested folder without a
+        // first visit to Settings; the switch turns it off and the search still runs on demand.
+        enabled: true,
         roots: downloads
             .map(|path| {
                 vec![CopySearchRoot {
@@ -2025,9 +2027,9 @@ mod tests {
     }
 
     #[test]
-    fn the_default_copy_search_suggests_downloads_and_keeps_the_switch_off() {
+    fn the_default_copy_search_is_on_and_suggests_downloads() {
         let default = default_copy_search(Some(PathBuf::from("/home/player/Downloads")));
-        assert!(!default.enabled);
+        assert!(default.enabled);
         assert_eq!(default.roots.len(), 1);
         assert_eq!(default.roots[0].path, "/home/player/Downloads");
         assert!(default.roots[0].enabled);
@@ -2054,6 +2056,6 @@ mod tests {
 
         let empty = preferences_view(&PortPreferences::default());
         assert_eq!(empty.install_format, InstallFormatPreference::Automatic);
-        assert!(!empty.copy_search.enabled);
+        assert!(empty.copy_search.enabled);
     }
 }

@@ -31,8 +31,8 @@ use gamenode_core::ports::plan::{
     select_asset_for,
 };
 use gamenode_core::ports::store::{
-    CopySearchPreferences, InstallFormatPreference, PortJobResume, PortJobRow, PortPreferences,
-    PortStore, PortViewMode,
+    CopySearchPreferences, CopySearchRoot, InstallFormatPreference, PortJobResume, PortJobRow,
+    PortPreferences, PortStore, PortViewMode,
 };
 use gamenode_core::ports::view::{
     CopySearchOutcome, CopySearchReason, FoundCopyView, PortDetailView, PortHelperToolView,
@@ -730,9 +730,10 @@ impl PortsService {
             return Err(PortsError::Invalid("unknown setup slot".into()));
         };
         let preferences = self.config.store.preferences()?;
-        let Some(copy_search) = preferences.copy_search else {
-            return Err(PortsError::Unavailable("the copy search is off".into()));
-        };
+        let copy_search = preferences
+            .copy_search
+            .clone()
+            .unwrap_or_else(default_copy_search);
         if !copy_search.enabled {
             return Err(PortsError::Unavailable("the copy search is off".into()));
         }
@@ -904,9 +905,10 @@ impl PortsService {
             Ok(preferences) => preferences,
             Err(_) => return Some("the copy search is off".into()),
         };
-        let Some(copy_search) = preferences.copy_search else {
-            return Some("the copy search is off".into());
-        };
+        let copy_search = preferences
+            .copy_search
+            .clone()
+            .unwrap_or_else(default_copy_search);
         let inside = copy_search.enabled
             && copy_search
                 .roots
@@ -1805,6 +1807,22 @@ fn validate_copy_search(
         .collect();
     gamenode_platform::ports::copy_search::validate_roots(&roots, app_data)
         .map_err(|error| PortsError::Invalid(error.to_string()))
+}
+
+/// What the search uses before the player changes anything: on, suggesting Downloads, so the
+/// install dialog can offer it without a first visit to Settings.
+fn default_copy_search() -> CopySearchPreferences {
+    CopySearchPreferences {
+        enabled: true,
+        roots: gamenode_platform::ports::copy_search::downloads_root()
+            .map(|path| {
+                vec![CopySearchRoot {
+                    path: path.display().to_string(),
+                    enabled: true,
+                }]
+            })
+            .unwrap_or_default(),
+    }
 }
 
 /// Groups the request's choices by slot and turns package pairs into one source.

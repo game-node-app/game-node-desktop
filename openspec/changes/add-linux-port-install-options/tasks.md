@@ -93,8 +93,8 @@
       and 100 000 entries per folder, the 20-result cap as a bounded list, unchecked folders never
       read, each directory read once, no symlinks, no hidden directories, no writes, no persisted
       results, no paths in logs, app-data subtree skipped, refused roots including `/` and the
-      virtual filesystems, accept by id, off by default, one search at a time) in
-      `docs/pc-ports.md`. Verify the document matches the constants and rules implemented in
+      virtual filesystems, accept by id, on by default with the suggested Downloads folder, one
+      search at a time) in `docs/pc-ports.md`. Verify the document matches the constants and rules implemented in
       2.1–2.4.
 
 ## 3. Ports settings panel
@@ -117,7 +117,7 @@
       `ui/src/mock/host.ts`, and add the supporting text about the fallback and the checksum rule.
       Verify with component tests for the default state, a successful change, and a failed save
       that reverts the control.
-- [x] 3.3 Add the copy-search switch (off by default) and the root list: Downloads suggested and
+- [x] 3.3 Add the copy-search switch (on by default) and the root list: Downloads suggested and
       enabled, check and uncheck per root, remove, add through the native folder picker, the
       ten-root limit with the add action disabled, refusal of duplicates, symlinks, app-data
       folders and system folders with the reason shown, the derived note on an unchecked folder
@@ -137,7 +137,9 @@
 - [x] 4.1 Add a *Search my folders* action to eligible file and folder slots in the setup modal,
       visible when the copy-search switch is on and the slot is searchable, including when no
       folder is enabled or listed (the search then reports that state and offers to open Settings).
-      With the switch off the slot keeps only the manual picker. Render the ranked results with
+      Because the switch is on by default, the action appears on the first install without a
+      prior visit to Settings. With the switch off the slot keeps only the manual picker. Render
+      the ranked results with
       path, source folder and, for files, size. Starting a search from another slot replaces the
       running one. While the command runs, show an indeterminate busy state and keep Cancel
       available; do not add a progress counter or bar. Verify with component tests for the
@@ -149,10 +151,12 @@
       component tests for accepted, rejected and cancelled flows.
 - [x] 4.3 Add the explanatory states: search disabled (with a shortcut to open Settings), no
       enabled folder, slot with no searchable criterion, root that no longer exists or was
-      refused, and no match. The empty state offers the add-folder action while fewer than ten
-      roots are listed, explains that symbolic links are not followed, and keeps the manual
-      picker. Verify each state has a test, including the ten-root case, and that the manual
-      picker remains available in all of them.
+      refused, and no match. The search panel also lists the effective folders (defaults and the
+      ones the player added) with an enable toggle, a remove action and add-folder, and re-runs
+      the search after a change; Settings keeps the same editing. It explains that symbolic links
+      are not followed and keeps the manual picker. Verify each state has a test, including the
+      ten-root case, add-from-results, remove-from-dialog, and that the manual picker remains
+      available in all of them.
 - [x] 4.4 Add en and pt-BR strings for the search action, states and result labels. Verify with
       the i18n parity test and a pt-BR render test of the setup modal.
 

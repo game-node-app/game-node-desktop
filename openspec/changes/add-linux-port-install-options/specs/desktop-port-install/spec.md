@@ -104,12 +104,17 @@ The host SHALL remember how a Linux port install should be taken: *Automatic* (d
 
 ### Requirement: Copy search is opt-in and limited to listed folders
 
-On Linux builds, guided setup SHALL search only in the folders the list holds and leaves enabled. A master switch, off by default, SHALL gate searches. The list SHALL hold at most ten folders and SHALL refuse one that is a symbolic link, resolves to the app-data folder, is the filesystem root, or resolves inside `/proc`, `/sys` or `/dev`. Settings SHALL pre-list Downloads as *Suggested*, enabled. A disabled folder SHALL NOT be read inside an enabled one. The manual picker SHALL stay available.
+On Linux builds, guided setup SHALL search only in the folders the list holds and leaves enabled. A master switch, on by default, SHALL gate searches. The list SHALL hold at most ten folders and SHALL refuse one that is a symbolic link, resolves to the app-data folder, is the filesystem root, or resolves inside `/proc`, `/sys` or `/dev`. Settings SHALL pre-list Downloads as *Suggested*, enabled. A disabled folder SHALL NOT be read inside an enabled one. The manual picker SHALL stay available.
 
 #### Scenario: First open
 
 - **WHEN** the user opens Ports for the first time
-- **THEN** Downloads is listed as *Suggested* and enabled, and no other folder is listed
+- **THEN** the switch is on, and Downloads is listed as *Suggested* and enabled with no other folder
+
+#### Scenario: Install before opening Settings
+
+- **WHEN** the player opens a searchable slot before changing anything in Settings
+- **THEN** guided setup offers *Search my folders* and searches the suggested Downloads folder
 
 #### Scenario: Switch off
 
@@ -130,6 +135,16 @@ On Linux builds, guided setup SHALL search only in the folders the list holds an
 
 - **WHEN** the user adds `/mnt/games`
 - **THEN** the folder is accepted and searched like any other listed folder
+
+#### Scenario: Add a folder from the search
+
+- **WHEN** the player searches and wants another folder
+- **THEN** the result offers *Add folder*, which opens the native picker and re-runs the search with that folder enabled
+
+#### Scenario: Edit the list in the install dialog
+
+- **WHEN** the player opens the search for a slot
+- **THEN** the dialog lists every effective folder — the GameNode defaults and the ones the player added — with an enable toggle and a remove action, plus *Add folder*, and re-runs the search after a change
 
 #### Scenario: No listed folder
 

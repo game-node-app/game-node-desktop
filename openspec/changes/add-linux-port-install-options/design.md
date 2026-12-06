@@ -229,25 +229,32 @@ are otherwise allowed, because libraries on other disks are common. The walk rep
 checks before reading, so a stored root that later became a link is skipped.
 
 `None` means "never configured": the panel shows the suggested default without writing anything —
-the user's Downloads folder, enabled. The home folder is not suggested: it is the whole profile,
-and the automatic crawl of home folders was rejected as invasive; the user can add it. An explicit
+the search is on, with the user's Downloads folder enabled. The home folder is not suggested: it is
+the whole profile, and the automatic crawl of home folders was rejected as invasive; the user can
+add it. An explicit
 empty `roots` means the user removed them all. The *Suggested* badge is derived by comparing a
 root's path with the default, so no extra flag is persisted and re-adding Downloads keeps the
 badge. The first change the user makes to the list writes the explicit list, materializing the
 default if it is still shown. When Downloads cannot be resolved, the default list is empty.
 
+The search being on by default is what makes the install dialog offer it without a first visit to
+Settings; the switch still turns it off, and a search only runs on the player's request.
+
 *Alternative considered:* seeding the defaults on first read. Rejected: a read would write, and
 the panel must be able to show the suggested state without side effects.
 
-### D7. Panel rows and the empty search result
+### D7. Panel rows and the search panel
 
 Each root row shows its enabled checkbox, its path, a *Suggested* badge when it is the default, and
 a remove action. A disabled row inside an enabled one carries a derived note that the folder is
 left out of the search. The limit is announced as `10/10`, and adding is disabled at ten.
 
-When a search returns nothing, the result offers to add a folder while fewer than ten are listed,
-and always offers the manual picker. The empty state also explains that symbolic links are not
-followed, so a library behind a link needs its real folder listed.
+The install dialog's search panel shows the same effective list — the GameNode defaults and the
+folders the player added — with an enable toggle, a remove action and *Add folder*. A change saves
+the list and re-runs the search in place, so the player never has to visit Settings; the panel in
+Settings keeps the same editing. The result always offers the manual picker, and the empty state
+explains that symbolic links are not followed, so a library behind a link needs its real folder
+listed.
 
 ### D8. Settings topic is Linux-only, lives in Biblioteca, and saves through a command that waits
 
@@ -274,7 +281,7 @@ global preferences, not view filters, and the catalog is not visible while a set
 ## Risks / Trade-offs
 
 - **A large home folder makes a search slow** → each folder is capped at depth 6 and 100 000
-  entries, searches run on demand only, the master switch defaults to off, and the home folder is
+  entries, searches run on demand only, the default list is just Downloads, and the home folder is
   not suggested. A cancelled search stops at the next directory boundary.
 - **The fixed bound misses a copy deeper than six levels** → the user can list the deeper folder
   itself, which is walked with its own full depth, or pick the file manually.

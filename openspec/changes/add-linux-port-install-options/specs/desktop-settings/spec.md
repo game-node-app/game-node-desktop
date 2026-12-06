@@ -50,11 +50,11 @@ O painel Ports SHALL oferecer um controle segmentado com *Automático*, *AppImag
 
 ### Requirement: Busca pela cópia no painel Ports
 
-O painel Ports SHALL oferecer um interruptor para a busca pela cópia do jogador, desligado por padrão, e a lista de pastas onde a busca pode ler. A lista SHALL iniciar só com Downloads, *Sugerida* e selecionada. Cada pasta pode ser marcada, desmarcada, removida ou adicionada até dez. Uma pasta desmarcada SHALL continuar listada e não ser lida, nem como parte de uma pasta marcada que a contenha. A primeira alteração grava a lista explícita. Com o interruptor desligado, nenhuma pasta é lida.
+O painel Ports SHALL oferecer um interruptor para a busca pela cópia do jogador, ligado por padrão, e a lista de pastas onde a busca pode ler. A lista SHALL iniciar só com Downloads, *Sugerida* e selecionada. Cada pasta pode ser marcada, desmarcada, removida ou adicionada até dez. Uma pasta desmarcada SHALL continuar listada e não ser lida, nem como parte de uma pasta marcada que a contenha. A primeira alteração grava a lista explícita. Com o interruptor desligado, nenhuma pasta é lida.
 
 #### Scenario: Primeira abertura
 - **WHEN** o usuário abre Ports pela primeira vez
-- **THEN** o interruptor está desligado e a lista mostra apenas Downloads, *Sugerida* e selecionada
+- **THEN** o interruptor está ligado e a lista mostra apenas Downloads, *Sugerida* e selecionada
 
 #### Scenario: Desmarcar uma pasta habilitada
 - **WHEN** o usuário desmarca Downloads, que vinha marcada

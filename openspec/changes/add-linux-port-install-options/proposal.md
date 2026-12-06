@@ -9,11 +9,11 @@ their own game copy. Comparing the Linux flow with Quiver Launcher showed both g
 common sources of friction.
 
 Copy discovery was first evaluated as an automatic crawl of the user's home folders and rejected
-as invasive. This change brings it back in a narrower form: **off by default, only in folders the
-user lists, and only when the user asks for it**. Only Downloads is pre-listed; the home folder is
-not suggested, and the user can add it. Nothing is
-scanned in the background, nothing is written, and the player can always pick the file manually
-instead.
+as invasive. This change brings it back in a narrower form: **on by default with the suggested
+Downloads folder, only in folders the list holds, and only when the user asks for it**. Only
+Downloads is pre-listed; the home folder is not suggested, and the user can add it. Nothing is
+scanned in the background, nothing is written when the player does not search, and the player can
+always pick the file manually instead.
 
 ## What Changes
 
@@ -23,7 +23,7 @@ instead.
   installable assets that carry a checksum: when the chosen kind is absent, not runnable, or without
   a checksum, selection falls back to today's ranking instead of blocking the install.
 - **Settings → Ports panel.** One new topic in the settings modal, in the Biblioteca group and on
-  Linux builds only, holding the install format and the copy-search controls: a master switch (off
+  Linux builds only, holding the install format and the copy-search controls: a master switch (on
   by default) and a list of up to ten folders the search may read. Downloads is listed as
   *Suggested* and checked. Each folder can be checked, unchecked, removed or added. An unchecked
   folder is never read, even inside a checked one, which is how the user excludes a subfolder. A

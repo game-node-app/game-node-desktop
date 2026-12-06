@@ -742,7 +742,8 @@ Windows ignores the preference and keeps its ranking.
 
 ### Copy search
 
-Settings → Ports also holds the opt-in copy search, off by default. The player lists up to ten
+Settings → Ports also holds the copy search, on by default with Downloads suggested, so the install
+dialog offers it without a first visit to Settings. The player lists up to ten
 folders the search may read; Downloads is listed and enabled as a suggestion, and any other folder
 must be added. An unchecked folder is never read, even when it sits inside a checked one, which is
 how the player excludes a subfolder. The host refuses a repeated folder, a symbolic link, the
@@ -759,12 +760,14 @@ One search runs at a time for the whole application; a new request cancels the r
 discards its results. The player selects a candidate by its opaque id, never by path, and the host
 re-checks it before the normal slot validation. A checksum rejection reads exactly like a manual
 pick. The panel shows a busy state with Cancel while the search runs; it does not show a progress
-bar.
+bar. The search panel also lists every effective folder — the GameNode defaults and the ones the
+player added — with an enable toggle, a remove action and *Add folder*; a change saves the list and
+re-runs the search in place, and Settings keeps the same editing.
 
 **Mock check (2026-12-05).** `VITE_UI_MOCK=1` with `?platform=linux` showed the Ports topic only on
-Linux, the install-format control, and `/home/player/Downloads` as the suggested folder. Turning the
-search switch on made *Search my folders* appear in the guided setup of the Linux fixture; the
-search returned `/home/player/Dumps/game-iso.iso`, and selecting it filled the slot with no page
+Linux, the install-format control, and `/home/player/Downloads` as the suggested folder with the
+switch on. Guided setup of the Linux fixture offered *Search my folders* without opening Settings;
+the search returned `/home/player/Dumps/game-iso.iso`, and selecting it filled the slot with no page
 error. The native packaged acceptance with real folders stays with the later acceptance record; the
 mock path is synthetic.
 

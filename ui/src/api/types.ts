@@ -2339,6 +2339,11 @@ export function createDefaultPortsView(): PortsView {
         platform: 'all',
       },
       lastParentFolder: null,
+      installFormat: 'automatic',
+      copySearch: {
+        enabled: true,
+        roots: [],
+      },
     },
   };
 }

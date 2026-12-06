@@ -13,16 +13,18 @@ use gamenode_core::drm_free::{LocalGameStore, Registration};
 use gamenode_core::ports::StorageError;
 use gamenode_core::ports::catalog::{
     CatalogArt, CatalogEntry, CatalogProject, CatalogSnapshot, LauncherRecipe, PortAsset,
-    PortRelease, PreferredExecutables, VerifiedRelease,
+    PortRelease, PreferredExecutables, SetupFile, SetupKind, VerifiedRelease,
 };
 use gamenode_core::ports::job::PortJobPhase;
 use gamenode_core::ports::matching::PortMatchInput;
 use gamenode_core::ports::plan::PortInstallPlan;
 use gamenode_core::ports::store::{
-    PortInstallation, PortJobResume, PortJobRow, PortOverlayRow, PortPreferences, PortStore,
-    PortViewMode,
+    CopySearchPreferences, CopySearchRoot, PortInstallation, PortJobResume, PortJobRow,
+    PortOverlayRow, PortPreferences, PortStore, PortViewMode,
 };
-use gamenode_core::ports::view::{PortCatalogState, PortProgress, PortProgressPhase, PortsView};
+use gamenode_core::ports::view::{
+    CopySearchReason, PortCatalogState, PortProgress, PortProgressPhase, PortsView,
+};
 use gamenode_platform::db::SqliteSettingsStore;
 use gamenode_platform::ports::catalog_worker::{CatalogSource, Clock};
 use gamenode_platform::ports::job_runner::{InstallJobRequest, JobError};
@@ -32,9 +34,9 @@ use gamenode_plugin_protocol::{models, proto::ProviderOperation};
 use tonic::Status;
 
 use crate::engine::pc_ports::{
-    InstallRunner, PortFiltersPatch, PortInstallRequest, PortPickSuppliedRequest,
-    PortPreferencesPatch, PortSuppliedPickKind, PortSuppliedStatus, PortsError, PortsEvent,
-    PortsService, PortsServiceConfig,
+    InstallRunner, PortAcceptCopyRequest, PortCopySearchRequest, PortFiltersPatch,
+    PortInstallRequest, PortPickSuppliedRequest, PortPreferencesPatch, PortSuppliedPickKind,
+    PortSuppliedStatus, PortsError, PortsEvent, PortsService, PortsServiceConfig,
 };
 
 use super::{FakeApi, FakeCreds, harness};
@@ -735,10 +737,16 @@ async fn preferences_round_trip_and_reach_the_view() {
                 platform: Some(gamenode_core::ports::PortPlatformFilter::NativeLinux),
             }),
             last_parent_folder: Some(Some(r"D:\Ports".into())),
+            install_format: Some(gamenode_core::ports::store::InstallFormatPreference::Archive),
+            copy_search: None,
         })
         .expect("saved");
     let stored = store.preferences().unwrap();
     assert_eq!(stored.view, PortViewMode::List);
+    assert_eq!(
+        stored.install_format,
+        gamenode_core::ports::store::InstallFormatPreference::Archive
+    );
     assert_eq!(stored.consoles, ["PlayStation 4"]);
     assert_eq!(
         stored.platform_filter,
@@ -757,6 +765,280 @@ async fn preferences_round_trip_and_reach_the_view() {
         view.preferences.last_parent_folder.as_deref(),
         Some(r"D:\Ports")
     );
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn copy_search_preferences_are_validated_and_stored() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let catalog = Arc::new(FakeCatalog::new(vec![entry()], None, Vec::new()));
+    let data = tempfile::tempdir().unwrap();
+    let mut config = service_config(store.clone(), local, catalog);
+    config.data_dir = data.path().to_owned();
+    let (service, _rx) = start(config);
+
+    let valid = CopySearchPreferences {
+        enabled: true,
+        roots: vec![CopySearchRoot {
+            path: "/home/player/Games".into(),
+            enabled: true,
+        }],
+    };
+    service
+        .set_preferences(&PortPreferencesPatch {
+            copy_search: Some(valid.clone()),
+            ..Default::default()
+        })
+        .expect("saved");
+    assert_eq!(store.preferences().unwrap().copy_search, Some(valid));
+
+    let inside = data.path().join("covers");
+    let error = service
+        .set_preferences(&PortPreferencesPatch {
+            copy_search: Some(CopySearchPreferences {
+                enabled: true,
+                roots: vec![CopySearchRoot {
+                    path: inside.display().to_string(),
+                    enabled: true,
+                }],
+            }),
+            ..Default::default()
+        })
+        .expect_err("the app-data folder is refused");
+    assert!(matches!(error, PortsError::Invalid(_)));
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn copy_search_stores_candidates_and_accepts_one_by_id() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let mut catalog_entry = entry();
+    catalog_entry.supported_os = vec!["windows".into(), "linux".into()];
+    catalog_entry.launcher.setup_files = vec![SetupFile {
+        id: "game".into(),
+        label: "Bloodborne (CUSA03173)".into(),
+        kind: SetupKind::Folder,
+        contains: vec!["eboot.bin".into()],
+        ..SetupFile::default()
+    }];
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![catalog_entry.clone()],
+        Some(catalog_entry.clone()),
+        Vec::new(),
+    ));
+    let data = tempfile::tempdir().unwrap();
+    let mut config = service_config(store.clone(), local, catalog);
+    config.data_dir = data.path().join("gamenode-data");
+    let (service, rx) = start(config);
+    service.open();
+    let _ = wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+
+    let games = tempfile::tempdir().unwrap();
+    let game = games.path().join("CUSA03173");
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::write(game.join("eboot.bin"), b"x").unwrap();
+    let search = CopySearchPreferences {
+        enabled: true,
+        roots: vec![CopySearchRoot {
+            path: games.path().display().to_string(),
+            enabled: true,
+        }],
+    };
+    store
+        .save_preferences(&PortPreferences {
+            copy_search: Some(search.clone()),
+            ..PortPreferences::default()
+        })
+        .unwrap();
+
+    let request = PortCopySearchRequest {
+        setup_id: "setup-1".into(),
+        catalog_id: catalog_entry.catalog_id.clone(),
+        slot_id: "game".into(),
+    };
+    let outcome = service.search_copy(&request).expect("a search");
+    assert_eq!(outcome.matches.len(), 1);
+    assert_eq!(outcome.matches[0].size, None);
+    assert_eq!(outcome.matches[0].folder, games.path().to_string_lossy());
+
+    let accepted = service
+        .accept_copy(&PortAcceptCopyRequest {
+            search_id: outcome.search_id.clone(),
+            candidate_id: outcome.matches[0].id.clone(),
+        })
+        .expect("accept");
+    assert_eq!(accepted, PortSuppliedStatus::Accepted);
+
+    let unknown = service
+        .accept_copy(&PortAcceptCopyRequest {
+            search_id: outcome.search_id.clone(),
+            candidate_id: "c99".into(),
+        })
+        .expect_err("an unknown candidate id");
+    assert!(matches!(unknown, PortsError::Invalid(_)));
+
+    let unknown_slot = service
+        .search_copy(&PortCopySearchRequest {
+            setup_id: "setup-1".into(),
+            catalog_id: catalog_entry.catalog_id.clone(),
+            slot_id: "missing".into(),
+        })
+        .expect_err("an unknown slot");
+    assert!(matches!(unknown_slot, PortsError::Invalid(_)));
+
+    // A candidate replaced by a symbolic link after the search is refused.
+    #[cfg(unix)]
+    {
+        std::fs::remove_dir_all(&game).unwrap();
+        std::os::unix::fs::symlink(data.path(), &game).unwrap();
+        let replaced = service
+            .accept_copy(&PortAcceptCopyRequest {
+                search_id: outcome.search_id.clone(),
+                candidate_id: outcome.matches[0].id.clone(),
+            })
+            .expect("a rejection");
+        assert!(matches!(replaced, PortSuppliedStatus::Rejected { .. }));
+        std::fs::remove_file(&game).unwrap();
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("eboot.bin"), b"x").unwrap();
+    }
+
+    // A newer search replaces the candidates; the previous search id is stale.
+    let newer = service.search_copy(&request).expect("a second search");
+    assert_ne!(newer.search_id, outcome.search_id);
+    let stale = service
+        .accept_copy(&PortAcceptCopyRequest {
+            search_id: outcome.search_id,
+            candidate_id: newer.matches[0].id.clone(),
+        })
+        .expect_err("a stale search id");
+    assert!(matches!(stale, PortsError::Invalid(_)));
+
+    // The switch gates every search.
+    store
+        .save_preferences(&PortPreferences {
+            copy_search: Some(CopySearchPreferences {
+                enabled: false,
+                roots: search.roots.clone(),
+            }),
+            ..PortPreferences::default()
+        })
+        .unwrap();
+    let off = service
+        .search_copy(&request)
+        .expect_err("the switch is off");
+    assert!(matches!(off, PortsError::Unavailable(_)));
+
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn copy_search_covers_every_root_and_refuses_an_unsearchable_slot() {
+    let _serial = serial().lock().await;
+    let db = database();
+    let store: Arc<dyn PortStore> = Arc::new(db.ports_store());
+    let local: Arc<dyn LocalGameStore> = Arc::new(db.local_game_store());
+    let mut catalog_entry = entry();
+    catalog_entry.supported_os = vec!["windows".into(), "linux".into()];
+    catalog_entry.launcher.setup_files = vec![
+        SetupFile {
+            id: "game".into(),
+            label: "Bloodborne".into(),
+            kind: SetupKind::Folder,
+            contains: vec!["eboot.bin".into()],
+            ..SetupFile::default()
+        },
+        SetupFile {
+            id: "blank".into(),
+            label: "Anything".into(),
+            kind: SetupKind::File,
+            ..SetupFile::default()
+        },
+    ];
+    let catalog = Arc::new(FakeCatalog::new(
+        vec![catalog_entry.clone()],
+        Some(catalog_entry.clone()),
+        Vec::new(),
+    ));
+    let data = tempfile::tempdir().unwrap();
+    let mut config = service_config(store.clone(), local, catalog);
+    config.data_dir = data.path().join("gamenode-data");
+    let (service, rx) = start(config);
+    service.open();
+    let _ = wait_for_view(&rx, |view| view.catalog.state == PortCatalogState::Ready);
+
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    for (root, name) in [(&first, "Game1"), (&second, "Game2")] {
+        std::fs::create_dir_all(root.path().join(name)).unwrap();
+        std::fs::write(root.path().join(name).join("eboot.bin"), b"x").unwrap();
+    }
+    let roots = vec![
+        CopySearchRoot {
+            path: first.path().display().to_string(),
+            enabled: true,
+        },
+        CopySearchRoot {
+            path: second.path().display().to_string(),
+            enabled: true,
+        },
+    ];
+    store
+        .save_preferences(&PortPreferences {
+            copy_search: Some(CopySearchPreferences {
+                enabled: true,
+                roots: roots.clone(),
+            }),
+            ..PortPreferences::default()
+        })
+        .unwrap();
+
+    let request = PortCopySearchRequest {
+        setup_id: "setup-1".into(),
+        catalog_id: catalog_entry.catalog_id.clone(),
+        slot_id: "game".into(),
+    };
+    let outcome = service.search_copy(&request).expect("a search");
+    assert_eq!(outcome.matches.len(), 2, "both roots are searched");
+
+    let blank = service
+        .search_copy(&PortCopySearchRequest {
+            slot_id: "blank".into(),
+            ..request
+        })
+        .expect("an outcome");
+    assert_eq!(blank.reason, Some(CopySearchReason::NoCriterion));
+
+    let disabled: Vec<CopySearchRoot> = roots
+        .into_iter()
+        .map(|root| CopySearchRoot {
+            enabled: false,
+            ..root
+        })
+        .collect();
+    store
+        .save_preferences(&PortPreferences {
+            copy_search: Some(CopySearchPreferences {
+                enabled: true,
+                roots: disabled,
+            }),
+            ..PortPreferences::default()
+        })
+        .unwrap();
+    let no_root = service
+        .search_copy(&PortCopySearchRequest {
+            setup_id: "setup-1".into(),
+            catalog_id: catalog_entry.catalog_id.clone(),
+            slot_id: "game".into(),
+        })
+        .expect_err("no enabled folder");
+    assert!(matches!(no_root, PortsError::Unavailable(_)));
     service.shutdown();
 }
 
@@ -1528,12 +1810,19 @@ fn a_preferences_patch_distinguishes_a_missing_folder_from_null() {
     use crate::engine::pc_ports::PortPreferencesPatch;
     let missing: PortPreferencesPatch = serde_json::from_str("{}").unwrap();
     assert_eq!(missing.last_parent_folder, None);
+    assert_eq!(missing.install_format, None);
     let cleared: PortPreferencesPatch =
         serde_json::from_str(r#"{"lastParentFolder":null}"#).unwrap();
     assert_eq!(cleared.last_parent_folder, Some(None));
     let set: PortPreferencesPatch =
         serde_json::from_str(r#"{"lastParentFolder":"D:\\Ports"}"#).unwrap();
     assert_eq!(set.last_parent_folder, Some(Some(r"D:\Ports".into())));
+    let format: PortPreferencesPatch =
+        serde_json::from_str(r#"{"installFormat":"archive"}"#).unwrap();
+    assert_eq!(
+        format.install_format,
+        Some(gamenode_core::ports::store::InstallFormatPreference::Archive)
+    );
 }
 
 #[tokio::test]

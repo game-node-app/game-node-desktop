@@ -10,7 +10,7 @@ See `proposal.md` - Why. The relevant current state:
   preconditions decide whether an asset is installable at all; the ranking only orders what
   survives. This change inserts the user preference after both preconditions and before the
   ranking.
-- `select_asset_for` has seven production call sites: `no_asset_reason` and the
+- `select_asset_for` has nine production call sites in eight functions: `no_asset_reason` and the
   `selected_asset`/`release_view`/fallback filter in `crates/app/src/engine/pc_ports/view.rs`,
   `fallback_release` in `crates/app/src/engine/pc_ports.rs`, `select_release_for`,
   `newest_installable_release` and the Windows `select_asset` helper in `plan.rs`, and
@@ -22,7 +22,7 @@ See `proposal.md` - Why. The relevant current state:
   `crates/platform/src/ports_db.rs`; only the filter half is JSON (`StoredFilters`, which is
   `#[serde(default)]`). Schema changes follow the versioned migrations in
   `crates/platform/migrations` and the digest list in `crates/platform/src/db.rs`.
-- `PortPreferencesView` (`crates/core/src/ports/view.rs`) is what reaches the UI, typed as
+- `PortPreferencesView` (`crates/core/src/ports/view.rs`) is what reaches the UI, mirrored by
   `PortPreferences` in `ui/src/api/ports.ts`; the in-memory host used by `VITE_UI_MOCK` lives in
   `ui/src/mock/host.ts`.
 - Guided setup validates a picked path in `crates/platform/src/ports/supplied.rs`
@@ -57,6 +57,8 @@ See `proposal.md` - Why. The relevant current state:
   lists candidates, it does not accept them.
 - New archive formats or Flatpak installs (separate changes).
 - Any Windows behavior change, including a Ports settings topic on Windows or a Windows search.
+- Per-folder search depths, an exclusion list separate from the folder list, or a "search deeper"
+  action; one fixed bound and the enabled flag cover the goal.
 - Changing where an install places files, which release is chosen, or whether an entry is
   available.
 
@@ -71,8 +73,7 @@ JSON blob:
 - A new migration adds `install_format TEXT NOT NULL DEFAULT 'automatic'` and
   `copy_search_json TEXT` to `port_preferences`. `NULL` means "never configured"; `filters_json`
   keeps only the filter half.
-- `ports_db.rs` reads and writes both: an unknown `install_format` becomes `Automatic`, an
-  unknown stored search mode becomes `Normal`, and an unreadable `copy_search_json` becomes
+- `ports_db.rs` reads and writes both: an unknown `install_format` becomes `Automatic`, and an unreadable `copy_search_json` becomes
   `None` with a warning, matching how unreadable filters are handled today.
 - Existing rows load through the migration default, and a downgraded build ignores the new
   columns, so there is no manual migration. `PortPreferences`'s exact-JSON round-trip test in
@@ -96,7 +97,15 @@ supported-format checks, and **after** the host-architecture check
   `tar.gz`/`tgz`, `tar.xz`/`xz`, `tar.zst`/`zst`, `tar.bz2`/`bz2` and `deb`. A bare executable
   (`bin`) is neither kind.
 
-If the partition is empty, keep the full installable list. `best_by_architecture` then ranks
+Only assets that carry a checksum — `verified_sha256` or `unverified_sha256` — are eligible for
+the preferred kind. `plan_install` refuses an asset without any checksum, while release selection
+keeps `Automatic`; without this rule a preferred AppImage without a checksum would replace a
+checksummed zip, the entry would look installable, and the install would then fail with
+`NoChecksum`.
+
+If the partition is empty — the kind is absent, not runnable on the host, or has no checksummed
+asset — prefer the installable assets that carry a checksum; when none does, keep the full
+installable list. `best_by_architecture` then ranks
 whatever list survived. Placing the partition before the architecture check would let a preferred
 kind that only has other-architecture builds empty the list and return
 `NoHostArchitecture`, blocking an entry that has a runnable asset of the other kind. The kind is
@@ -117,187 +126,203 @@ Call sites:
 it would also reorder assets on Windows and would let a preferred but unsupported format look
 selectable before the precondition rejects it.
 
-### D3. Copy search is a separate, cancellable command on a worker thread
+### D3. Copy search is a separate, cancellable command on a worker thread, one at a time
 
-A new host command searches for one slot (`setup_id`, `catalog_id`, `slot_id`) and returns
-`Vec<FoundCopy>`; it never starts by itself. The service resolves the entry and slot from the
-catalog, builds the search parameters from that slot, and runs the walk inside
-`spawn_blocking`.
+A new host command searches for one slot (`setup_id`, `catalog_id`, `slot_id`) and never starts by
+itself. It returns
+`CopySearchOutcome { search_id, matches: Vec<FoundCopy>, reason: Option<CopySearchReason> }`,
+so a slot without a searchable criterion returns no matches and a reason instead of walking. A
+disabled switch or an empty enabled-root set is refused as an error, because the UI already shows
+that state. The service resolves the entry and slot from the catalog, builds the search parameters
+from that slot, and runs the walk inside `spawn_blocking`.
 
-Cancellation is new, because guided setup has no cancellable session today: the service keeps a
-map from a search id (the `setup_id` is reused as the key) to an `AtomicBool`. The walk checks the
-flag at every directory boundary, stops, and returns the results found so far; the UI discards
-them when the user cancelled. A second command, `ports_cancel_copy_search`, flips the flag, and
-closing the search panel calls it. The map entry is removed when the search ends.
+The service holds **one** search slot for the whole application, not one per setup: the
+`setup_id` comes from the UI, so a per-setup limit could be bypassed with fresh ids and run many
+walks at once. Starting a search sets the running search's `AtomicBool` cancel flag, waits for
+nothing, and installs the new search. The walk checks its flag at every directory boundary and,
+when cancelled, returns no candidate; the service discards anything a cancelled walk produced. A
+second command, `ports_cancel_copy_search`, sets the flag, and closing the search panel calls it.
+The slot is cleared when that search ends, and only if the slot still holds that search's id, so a
+walk that finishes after being replaced cannot clear the search that replaced it.
+
+While a search runs, the panel shows an indeterminate busy state and keeps Cancel available. A
+live progress count or a percentage bar is out of scope: the walk's budget is per folder, so there
+is no total to divide by, and the search is short and cancellable.
 
 The command is deliberately separate from `ports_pick_supplied`: picking opens a native dialog and
 returns one path, while searching enumerates candidates. Keeping them apart avoids a request
 enum that both opens dialogs and walks disks.
 
-*Alternative considered:* piggyback the search on the catalog worker. Rejected: the catalog worker
-serialises network and merge work, and a slow disk search would delay catalog refreshes.
+*Alternative considered:* refusing a second search with `SearchInProgress` and asking the user to
+cancel or wait. Rejected: a second dialog for a rare case, and the newest request is what the user
+wants. *Alternative considered:* piggyback the search on the catalog worker. Rejected: the catalog
+worker serialises network and merge work, and a slow disk search would delay catalog refreshes.
 
-### D4. The walk lives in `crates/platform`, with a per-folder search mode
+### D4. The walk lives in `crates/platform`, with one fixed bound
 
-A `copy_search` module in `crates/platform/src/ports/` takes the slot's criteria, the enabled
-roots with their own mode, and the cancel flag. Three modes map to the numeric bounds; the user
-never types a number:
-
-| Mode | Depth | Entry budget | Intended for |
-| --- | --- | --- | --- |
-| *Busca rápida* / *Quick search* | 2 | 10 000 | flat folders such as Downloads |
-| *Busca normal* / *Normal search* (default) | 4 | 50 000 | most game libraries |
-| *Busca profunda* / *Deep search* | 8 | 200 000 | Home, large ROM sets |
+A `copy_search` module in `crates/platform/src/ports/` takes the slot's criteria, the enabled and
+disabled roots, the app-data path and the cancel flag. There are no search modes; the user never
+chooses a depth.
 
 | Rule | Value | Reason |
 | --- | --- | --- |
-| Results | 20 per search, ranked across folders | A list the user can scan |
-| Symbolic links | Never followed; reported as skipped | Avoids loops and escapes from the listed folder |
+| Depth | 6 per folder | Reaches `Games/<store>/<title>/<sub>` without crawling a whole profile |
+| Entry budget | 100 000 per folder; one folder's budget never stops another | A large folder cannot starve the others |
+| Results | 20 per search, ranked across folders; only the best 20 are kept while walking, and the cap never stops a walk | A list the user can scan without unbounded memory |
+| Symbolic links | Never followed below a root; a root that is a symbolic link is refused (D6) | Avoids loops and escapes from the listed folder |
+| Hidden directories | A name starting with `.` is never descended. A hidden folder the user adds as a root is walked; only its hidden children are skipped | Keeps `.ssh`, `.config` and `.cache` out of a search of the home folder, while an explicit `~/.steam/...` root still works |
+| Disabled roots | A listed, disabled folder is skipped with its subtree by every walk | Unchecking a folder is how the user excludes a subfolder; no separate exclusion list |
+| Visited directories | Each directory is recorded by device and inode; one already visited is skipped | An enabled folder inside another enabled folder is read once, with no nesting rules |
+| Walk order | Enabled roots walked from the deepest canonical path to the shallowest | A nested enabled folder gets its full depth before its parent reaches it |
 | Unreadable entries | Skipped, counted | A permission error must not fail the search |
 | Writes | None | Read-only by construction; no temp files |
 | Delivery partials | `.gamenode-partial` folders and `.gamenode-copy-*` files are skipped without being counted as matches | A partial is never a source (`add-plugin-file-delivery`) |
-| Roots | At most 10, absolute, existing directories; duplicates are refused by lexical path and a root inside the app data folder is refused by the preference validation itself | The panel and a forged patch must both be unable to search a copy the app already placed |
+| App data | Every walk skips the app data folder and its children, compared by canonical path, even when a listed root contains it | The app data folder lives under the home folder (`~/.local/share/gamenode-desktop`) |
+| Logs | Counts and root indexes only, at every level; never a path | Paths name the user's files |
 
-Each folder is walked independently with its own mode, so hitting a limit in one never shortens
-another. Matching follows the slot: a `file` slot matches by extension when it declares
-extensions; a `folder` slot matches when it holds every `contains` marker. A slot with neither
-cannot be searched, and the command returns an empty list with a reason the UI explains, instead
-of walking everything.
+Matching follows the slot: a `file` slot matches by extension when it declares extensions; a
+`folder` slot matches when it holds every `contains` marker. A slot with neither cannot be
+searched, and the command returns an empty list with a reason the UI explains, instead of walking
+everything. Files report their size; folders do not, because sizing a folder means walking it.
 
-Ranking: exact filename match first, then extension-only match, then shallower paths, then
-alphabetical order. Duplicates are removed by canonical path.
+Ranking: shallower paths first, then alphabetical order. Duplicates are removed by canonical path.
 
-*Alternative considered:* adding `walkdir` or `ignore`. Rejected: a manual bounded walk is ~100
-lines, avoids a new dependency and makes the depth/budget rules explicit and testable.
+*Alternative considered:* per-folder quick/normal/deep modes with nested-root exclusion. Rejected
+after review: three modes, a nesting rule and a "search deeper" offer added settings, a requirement
+and several tasks for a choice users rarely make, and the nested exclusion conflicted with the rule
+that an unchecked folder is never read. *Alternative considered:* adding `walkdir` or `ignore`.
+Rejected: a manual bounded walk is ~100 lines and keeps the rules explicit and testable.
 
-### D5. Nested folders are excluded from the parent at walk time
+### D5. Candidates are accepted by id, and re-checked
 
-Before walking, the search normalizes every enabled root to an absolute lexical path and computes,
-for each root, the set of other enabled roots that are inside it. While descending, a directory
-that equals one of those nested roots is skipped with its whole subtree. Because the nested root
-is also walked as its own entry, each file is visited once, and the nested folder can use a
-different search mode.
+The service keeps the latest search's candidates, keyed by `search_id`, each with an opaque
+candidate id. Selecting one sends `(search_id, candidate_id)` to a separate acceptance command; the
+request never carries a path. The command refuses an id that is not from the latest search for
+that slot, then re-checks with `symlink_metadata` and `canonicalize` that the candidate is not a
+symbolic link, is not inside the app-data folder and is still inside an enabled root, closing the
+window in which a file could be swapped for a link after the search. It then calls the existing
+`PortsService::check_supplied`, so it reuses the same slot validation and checksum rules as a
+manual pick and returns the same `PortSuppliedStatus`. Placement stays in the install job, so the
+acceptance command does not move files.
 
-The rule is order-independent: adding the child after the parent or the parent after the child
-gives the same exclusion set. Disabled roots are not excluded, so a listed-but-off folder is
-covered by its parent. Comparison uses lexical prefixes after normalizing `.`/`..` and repeated
-separators; symbolic links are not resolved for comparison, matching the walk's no-follow rule.
-Two entries that normalize to the same path are walked once.
+*Alternative considered:* accepting a path. Rejected: the command would let the webview feed any
+path into hashing and later placement, bypassing both the native dialog that a manual pick goes
+through and every folder rule of the search. *Alternative considered:* marking candidates accepted
+in the search response. Rejected: it would bypass hashing and the package/folder checks.
 
-*Alternative considered:* sorting roots and stopping after the first top-level match. Rejected: it
-would deny the nested folder its own limits, which is the point of listing it separately.
-
-### D6. The settings list stores paths, enabled flags and the search mode; "Suggested" is derived
+### D6. The settings list stores paths and enabled flags; "Suggested" is derived
 
 `PortPreferences` gains:
 
 ```
 copy_search: Option<CopySearchPreferences> {
     enabled: bool,
-    roots: Vec<CopySearchRoot { path: String, enabled: bool, mode: SearchMode }>,
+    roots: Vec<CopySearchRoot { path: String, enabled: bool }>,
 }
-// SearchMode = quick | normal | deep   (default normal)
 ```
 
-The mode is stored, not the numeric limits, so the presets can be tuned without migrating stored
-preferences. An unknown mode falls back to `normal` on load. The list is persisted in
-`copy_search_json` (D1), and the maximum of ten and the app-data refusal are validated when the
-patch is applied, not only in the panel.
+The list is persisted in `copy_search_json` (D1). The patch is validated in the service, not only
+in the panel: at most ten roots; duplicates refused by canonical path; a root refused when it is a
+symbolic link, when its canonical path is inside or equal to the app-data folder, when it is the
+filesystem root `/`, or when it is inside `/proc`, `/sys` or `/dev`. Roots outside the home folder
+are otherwise allowed, because libraries on other disks are common. The walk repeats the canonical
+checks before reading, so a stored root that later became a link is skipped.
 
-`None` means "never configured": the panel shows the suggested defaults (the user's Downloads
-folder and home folder, enabled, in *Busca normal*) without writing anything. An explicit empty
-`roots` means the user removed them all. A root's *Suggested* badge is derived by comparing its
-path with the two defaults, so no extra flag is persisted and re-adding an identical path keeps
-the badge.
+`None` means "never configured": the panel shows the suggested default without writing anything —
+the search is on, with the user's Downloads folder enabled. The home folder is not suggested: it is
+the whole profile, and the automatic crawl of home folders was rejected as invasive; the user can
+add it. An explicit
+empty `roots` means the user removed them all. The *Suggested* badge is derived by comparing a
+root's path with the default, so no extra flag is persisted and re-adding Downloads keeps the
+badge. The first change the user makes to the list writes the explicit list, materializing the
+default if it is still shown. When Downloads cannot be resolved, the default list is empty.
 
-The defaults are computed once from the platform's home and download directories; when a default
-cannot be resolved it is simply absent from the list.
+The search being on by default is what makes the install dialog offer it without a first visit to
+Settings; the switch still turns it off, and a search only runs on the player's request.
 
 *Alternative considered:* seeding the defaults on first read. Rejected: a read would write, and
 the panel must be able to show the suggested state without side effects.
 
-### D7. Accepted matches reuse the existing validation
+### D7. Panel rows and the search panel
 
-The search returns candidates only. Selecting one sends its path to a separate acceptance command
-that calls the existing `PortsService::check_supplied`, so it reuses the same slot validation,
-checksum rules and placement checks as a manual pick and returns the same `PortSuppliedStatus`. No
-acceptance logic is duplicated, and a rejected candidate produces the same translated reason as a
-rejected manual pick.
+Each root row shows its enabled checkbox, its path, a *Suggested* badge when it is the default, and
+a remove action. A disabled row inside an enabled one carries a derived note that the folder is
+left out of the search. The limit is announced as `10/10`, and adding is disabled at ten.
 
-*Alternative considered:* marking found candidates as accepted in the search response. Rejected:
-it would let a list-style result bypass hashing and the package/folder checks.
+The install dialog's search panel shows the same effective list — the GameNode defaults and the
+folders the player added — with an enable toggle, a remove action and *Add folder*. A change saves
+the list and re-runs the search in place, so the player never has to visit Settings; the panel in
+Settings keeps the same editing. The result always offers the manual picker, and the empty state
+explains that symbolic links are not followed, so a library behind a link needs its real folder
+listed.
 
-### D8. One search-mode control per folder, and a way out of an empty quick search
-
-Each root row shows its enabled checkbox, its path, a *Suggested* badge or the derived *inside
-<folder>* note, a compact mode select (*Busca rápida* / *Busca normal* / *Busca profunda*), and a
-remove action. There is no disclosure and no numeric field; the mode is the whole control, and
-*Busca normal* is the default for a new row. The mode applies immediately and is persisted with
-the root, the limit is announced as `10/10`, and adding is disabled at ten.
-
-The row stays a single line at ten folders, and the mode names carry their meaning without a help
-text. *Alternative considered:* a numeric depth and entry pair behind a *Limites* disclosure.
-Rejected after review: it added a second interaction layer for a choice users make rarely, and the
-numbers were the least understandable part.
-
-When a search returns nothing and at least one enabled root is in *Busca rápida*, the empty state
-offers to run the search again in *Busca profunda*; the user's action switches those roots and
-re-runs, and the switch is persisted like any other mode change. It also offers to add another
-folder while fewer than ten roots are listed. With ten roots listed, only the deeper-search action
-is offered. When no enabled root is quick, the empty state offers only the manual picker; it does
-not offer the add-folder action either, because the folders already searched are not the reason
-for the empty result.
-
-*Alternative considered:* raising every root automatically. Rejected: it would turn a suggestion
-into a silent, persisted settings change, without the user's action.
-
-### D9. Settings topic is Linux-only, lives in Biblioteca, and saves through a command that waits
+### D8. Settings topic is Linux-only, lives in Biblioteca, and saves through a command that waits
 
 The Ports topic is added to the grouped navigation in `topics.ts` (and the `SettingsTopic` union
 in `uiStore.ts`) in the Biblioteca group, after Jogos DRM-free, only when the build reports a
 Linux platform. It is the one explicit exception to the grouped navigation's rule that a topic
 without platform support stays listed: Windows keeps today's navigation, because this change
-scopes the panel to the Linux install flow. The panel shell owns its title and description, and
-adding roots uses the native folder picker.
+scopes the panel to the Linux install flow. Because the `available` hook only annotates a topic
+and the shell does not consult `isSettingsTopicAvailable`, hiding Ports means filtering the topic
+out of the navigation list for non-Linux builds, not returning `false` from `available`. The panel
+shell owns its title and description, and adding roots uses the native folder picker.
 
 `ports_set_preferences` stays optimistic for the catalog, but the panel needs to revert a control
 and show an inline error when the save fails. The panel therefore uses a new awaited command
 (`ports_save_preferences`) that runs `set_preferences` on a worker and returns the result; a
-failure leaves the stored value in place and the panel shows the error. The limit and the
-nesting note are derived, not persisted.
+failure leaves the stored value in place and the panel shows the error. Both commands read, patch
+and write the same row, so they go through one serialized read-modify-write in the service; a
+catalog filter save and a panel save can then never drop each other's fields. The limit and the
+exclusion note are derived, not persisted.
 
 *Alternative considered:* putting the controls in the ports catalog toolbar. Rejected: they are
 global preferences, not view filters, and the catalog is not visible while a setup modal is open.
 
 ## Risks / Trade-offs
 
-- **A large home folder makes a search slow** → the per-folder mode caps depth and entries
-  (*normal* is 4 and 50 000), searches run on demand only, and the master switch defaults to off.
-  A cancelled search stops at the next directory boundary.
-- **Nested folders double the work** → the parent skips every enabled nested root, so each file is
-  visited once even when Home and Downloads are both listed.
+- **A large home folder makes a search slow** → each folder is capped at depth 6 and 100 000
+  entries, searches run on demand only, the default list is just Downloads, and the home folder is
+  not suggested. A cancelled search stops at the next directory boundary.
+- **The fixed bound misses a copy deeper than six levels** → the user can list the deeper folder
+  itself, which is walked with its own full depth, or pick the file manually.
+- **Overlapping folders double the work** → directories are recorded by device and inode, so each
+  is read once.
 - **Games stored behind symlinks (Steam libraries, SD mounts) are not found** → symlinks are never
   followed; the empty state explains that the real folder should be added, and the manual picker
   remains.
+- **The webview could feed arbitrary paths to acceptance** → acceptance takes a candidate id from
+  the latest search and re-checks the path; it never takes a path.
+- **A link could point a root or a candidate at the app data** → roots that are links are refused,
+  all app-data comparisons use canonical paths, and acceptance re-checks the candidate.
+- **Fresh `setup_id`s could start many walks** → one search runs per application; a new one
+  cancels the old.
 - **Users expect the preference to be a requirement** → the panel's supporting text states the
   fallback, and the inventory shows the asset actually chosen.
 - **A preferred kind could change the release or availability** → release selection and the
   fallback check keep `Automatic`, and the partition happens after both installability checks.
+- **A preferred asset without a checksum could block an entry** → only checksummed assets are
+  eligible for the preference, and selection falls back to *Automatic* when none of the preferred
+  kind is.
+- **Two preference writers could drop a field** → both commands share one serialized
+  read-modify-write in the service.
 - **New columns break older builds** → the migration gives defaults, older builds ignore the
   columns, and an unreadable search row falls back to the unconfigured state.
-- **A cancelled search leaks a worker or a map entry** → the search removes its entry when it
-  ends, and cancellation only sets a flag.
-- **Path leakage in logs** → search logs counts and root indexes only, never full paths, at info
-  level.
+- **A cancelled search leaks a worker or the search slot** → the search clears the slot only if it
+  still holds its own id, so a replaced search cannot clear the new one, and cancellation only sets
+  a flag.
+- **Path leakage in logs** → search logs counts and root indexes only, at every level.
 
 ## Migration Plan
 
 One migration adds `install_format TEXT NOT NULL DEFAULT 'automatic'` and `copy_search_json TEXT`
 to `port_preferences`, following the existing versioned migration and digest convention. Existing
-rows read as *Automatic* with no configured search; the panel shows suggested defaults. Rolling
-back keeps the old columns and ignores the extra JSON.
+rows read as *Automatic* with no configured search; the panel shows the suggested default
+(Downloads). Rolling back keeps the old columns and ignores the extra JSON.
 
 ## Open Questions
 
-None that change the specs or the task breakdown. Whether the search reports a live progress count
-is a UI detail that can be decided during implementation.
+- How the navigation delta is re-based when `redesign-desktop-settings` is archived. This change
+  copies that change's grouped text, so archiving this one first would bring the groups, the new
+  topics and the footer into the main spec through this change. `openspec validate` only compares
+  requirement names and cannot catch a stale copy.
+- Whether depth 6 and 100 000 entries need tuning after native acceptance on a real profile.

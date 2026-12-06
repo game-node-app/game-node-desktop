@@ -14,19 +14,24 @@
 //! have them) adds facts that turn Install off with a reason.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 
 use gamenode_core::ports::catalog::{
     CatalogEntry, CopyRoot, Placement, PortAsset, PortRelease, SetupKind,
 };
 use gamenode_core::ports::job::{PortJobPhase as WorkerJobPhase, SuppliedStep};
 use gamenode_core::ports::plan::{select_asset_for, select_release};
-use gamenode_core::ports::store::{PortInstallation, PortJobRow, PortPreferences};
+use gamenode_core::ports::store::{
+    CopySearchPreferences, CopySearchRoot, InstallFormatPreference, PortInstallation, PortJobRow,
+    PortPreferences,
+};
 use gamenode_core::ports::view::{
-    PortArgumentKind, PortArgumentSpec, PortArtView, PortCatalogError, PortCatalogState,
-    PortCatalogStatus, PortDetailView, PortEntryView, PortFiltersView, PortInstallBlockReason,
-    PortInstallationView, PortJobFailure, PortJobOutcome, PortJobPhaseView, PortJobView, PortLink,
-    PortNoAssetReason, PortPackageOption, PortPlacementRoot, PortPreferencesView, PortProgress,
-    PortProgressPhase, PortReleaseView, PortSetupKind, PortSetupSlot, PortsView,
+    CopySearchPreferencesView, CopySearchRootView, PortArgumentKind, PortArgumentSpec, PortArtView,
+    PortCatalogError, PortCatalogState, PortCatalogStatus, PortDetailView, PortEntryView,
+    PortFiltersView, PortInstallBlockReason, PortInstallationView, PortJobFailure, PortJobOutcome,
+    PortJobPhaseView, PortJobView, PortLink, PortNoAssetReason, PortPackageOption,
+    PortPlacementRoot, PortPreferencesView, PortProgress, PortProgressPhase, PortReleaseView,
+    PortSetupKind, PortSetupSlot, PortsView,
 };
 use gamenode_platform::ports::catalog_worker::{CatalogError, CatalogState, CatalogStatus};
 
@@ -644,6 +649,47 @@ fn preferences_view(preferences: &PortPreferences) -> PortPreferencesView {
             platform: preferences.platform_filter,
         },
         last_parent_folder: preferences.last_parent.clone(),
+        install_format: preferences.install_format,
+        copy_search: copy_search_view(preferences),
+    }
+}
+
+fn copy_search_view(preferences: &PortPreferences) -> CopySearchPreferencesView {
+    let downloads = gamenode_platform::ports::copy_search::downloads_root();
+    let stored = preferences
+        .copy_search
+        .clone()
+        .unwrap_or_else(|| default_copy_search(downloads.clone()));
+    CopySearchPreferencesView {
+        enabled: stored.enabled,
+        roots: stored
+            .roots
+            .into_iter()
+            .map(|root| CopySearchRootView {
+                suggested: downloads
+                    .as_ref()
+                    .is_some_and(|path| path.display().to_string() == root.path),
+                path: root.path,
+                enabled: root.enabled,
+            })
+            .collect(),
+    }
+}
+
+/// The list shown before the player changes anything: the switch off and Downloads suggested.
+fn default_copy_search(downloads: Option<PathBuf>) -> CopySearchPreferences {
+    CopySearchPreferences {
+        // On by default so the install dialog offers to scan the suggested folder without a
+        // first visit to Settings; the switch turns it off and the search still runs on demand.
+        enabled: true,
+        roots: downloads
+            .map(|path| {
+                vec![CopySearchRoot {
+                    path: path.display().to_string(),
+                    enabled: true,
+                }]
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -655,6 +701,7 @@ pub fn build_detail(
     releases: &[PortRelease],
     installed_version: Option<&str>,
     platform: gamenode_core::ports::view::PortPlatform,
+    install_format: InstallFormatPreference,
     fallback: Option<&PortRelease>,
 ) -> (PortDetailView, EntryFacts) {
     let merged = detail.unwrap_or(entry);
@@ -686,10 +733,10 @@ pub fn build_detail(
         });
     let selected_view = selected
         .as_ref()
-        .map(|release| release_view(merged, release, platform));
+        .map(|release| release_view(merged, release, platform, install_format));
     let selected_asset = selected
         .as_ref()
-        .and_then(|release| select_asset_for(platform, merged, release).ok());
+        .and_then(|release| select_asset_for(platform, merged, release, install_format).ok());
     let selected_withdrawn = selected.as_ref().is_some_and(|release| {
         merged
             .withdrawn
@@ -698,7 +745,12 @@ pub fn build_detail(
     });
     let no_asset_reason = match (&selected, &selected_asset) {
         (None, _) | (_, Some(_)) => None,
-        (Some(_), None) => Some(no_asset_reason(merged, selected.as_ref(), platform)),
+        (Some(_), None) => Some(no_asset_reason(
+            merged,
+            selected.as_ref(),
+            platform,
+            install_format,
+        )),
     };
     let withdrawal_reason = configured_version.as_deref().and_then(|version| {
         merged
@@ -709,10 +761,16 @@ pub fn build_detail(
             .filter(|reason| !reason.trim().is_empty())
     });
     let fallback_view = fallback
-        .filter(|release| select_asset_for(platform, merged, release).is_ok())
-        .map(|release| release_view(merged, release, platform));
-    let update_available =
-        update_available(merged, &releases, fallback, installed_version, platform);
+        .filter(|release| select_asset_for(platform, merged, release, install_format).is_ok())
+        .map(|release| release_view(merged, release, platform, install_format));
+    let update_available = update_available(
+        merged,
+        &releases,
+        fallback,
+        installed_version,
+        platform,
+        install_format,
+    );
     let facts = EntryFacts {
         no_asset_reason,
         withdrawn: selected_withdrawn,
@@ -736,7 +794,7 @@ pub fn build_detail(
         requirements: setup_slots(merged),
         releases: releases
             .iter()
-            .map(|release| release_view(merged, release, platform))
+            .map(|release| release_view(merged, release, platform, install_format))
             .collect(),
         selected_release: selected_view,
         withdrawal_reason,
@@ -751,11 +809,12 @@ fn no_asset_reason(
     entry: &CatalogEntry,
     release: Option<&PortRelease>,
     platform: gamenode_core::ports::view::PortPlatform,
+    install_format: InstallFormatPreference,
 ) -> PortNoAssetReason {
     let Some(release) = release else {
         return PortNoAssetReason::NoWindowsAsset;
     };
-    match select_asset_for(platform, entry, release) {
+    match select_asset_for(platform, entry, release, install_format) {
         Ok(_) => PortNoAssetReason::NoExecutable,
         Err(gamenode_core::ports::plan::PlanError::NoWindowsAsset) => {
             PortNoAssetReason::NoWindowsAsset
@@ -778,8 +837,9 @@ fn release_view(
     entry: &CatalogEntry,
     release: &PortRelease,
     platform: gamenode_core::ports::view::PortPlatform,
+    install_format: InstallFormatPreference,
 ) -> PortReleaseView {
-    let asset = select_asset_for(platform, entry, release).ok();
+    let asset = select_asset_for(platform, entry, release, install_format).ok();
     let withdrawn = entry
         .withdrawn
         .iter()
@@ -835,6 +895,7 @@ fn update_available(
     fallback: Option<&PortRelease>,
     installed_version: Option<&str>,
     platform: gamenode_core::ports::view::PortPlatform,
+    install_format: InstallFormatPreference,
 ) -> Option<PortReleaseView> {
     let installed_version = installed_version?.trim();
     entry.verified.as_ref()?;
@@ -863,7 +924,7 @@ fn update_available(
     {
         return None;
     }
-    Some(release_view(entry, &selected, platform))
+    Some(release_view(entry, &selected, platform, install_format))
 }
 
 fn text(value: &str) -> Option<String> {
@@ -1265,8 +1326,15 @@ mod tests {
             }],
             ..Default::default()
         };
-        let (detail, facts) =
-            build_detail(&entry, None, &[release], None, PortPlatform::Windows, None);
+        let (detail, facts) = build_detail(
+            &entry,
+            None,
+            &[release],
+            None,
+            PortPlatform::Windows,
+            InstallFormatPreference::Automatic,
+            None,
+        );
         assert_eq!(facts, EntryFacts::default());
         let selected = detail.selected_release.expect("selected");
         assert_eq!(selected.version, "v0.9.38");
@@ -1287,7 +1355,15 @@ mod tests {
     fn the_detail_shows_the_overlay_edition_note() {
         let mut entry = entry();
         entry.edition = Some("Needs your own God of War (USA) ISO.".into());
-        let (detail, _) = build_detail(&entry, None, &[], None, PortPlatform::Windows, None);
+        let (detail, _) = build_detail(
+            &entry,
+            None,
+            &[],
+            None,
+            PortPlatform::Windows,
+            InstallFormatPreference::Automatic,
+            None,
+        );
         assert_eq!(
             detail.edition.as_deref(),
             Some("Needs your own God of War (USA) ISO.")
@@ -1295,7 +1371,15 @@ mod tests {
 
         // A blank note is not shown, so the pane does not render an empty paragraph.
         entry.edition = Some("   ".into());
-        let (detail, _) = build_detail(&entry, None, &[], None, PortPlatform::Windows, None);
+        let (detail, _) = build_detail(
+            &entry,
+            None,
+            &[],
+            None,
+            PortPlatform::Windows,
+            InstallFormatPreference::Automatic,
+            None,
+        );
         assert_eq!(detail.edition, None);
     }
 
@@ -1318,8 +1402,15 @@ mod tests {
             }],
             ..Default::default()
         };
-        let (detail, facts) =
-            build_detail(&entry, None, &[release], None, PortPlatform::Windows, None);
+        let (detail, facts) = build_detail(
+            &entry,
+            None,
+            &[release],
+            None,
+            PortPlatform::Windows,
+            InstallFormatPreference::Automatic,
+            None,
+        );
         assert_eq!(
             facts.no_asset_reason,
             Some(PortNoAssetReason::InstallerOnly)
@@ -1373,6 +1464,7 @@ mod tests {
             &[release(vec![windows.clone(), linux.clone()])],
             None,
             PortPlatform::Linux,
+            InstallFormatPreference::Automatic,
             None,
         );
         let selected = detail.selected_release.expect("selected");
@@ -1384,6 +1476,7 @@ mod tests {
             &[release(vec![windows.clone(), linux.clone()])],
             None,
             PortPlatform::Windows,
+            InstallFormatPreference::Automatic,
             None,
         );
         let selected = detail.selected_release.expect("selected");
@@ -1409,6 +1502,7 @@ mod tests {
             &[release(assets.clone())],
             None,
             PortPlatform::Windows,
+            InstallFormatPreference::Automatic,
             None,
         );
         assert_eq!(
@@ -1425,6 +1519,7 @@ mod tests {
             &[release(assets)],
             None,
             PortPlatform::Linux,
+            InstallFormatPreference::Automatic,
             None,
         );
         assert_eq!(
@@ -1435,6 +1530,80 @@ mod tests {
                 .as_deref(),
             Some("a malware scan flagged this file")
         );
+    }
+
+    #[test]
+    fn the_detail_and_the_plan_name_the_same_preferred_asset() {
+        use gamenode_core::ports::plan::{InstallPlanRequest, plan_install};
+        let mut entry = entry();
+        entry.supported_os = vec!["linux".into()];
+        entry.launcher.setup_files.clear();
+        entry.launcher.preferred_executables = PreferredExecutables::default();
+        let release = PortRelease {
+            release_id: "rel".into(),
+            version: "v0.9.38".into(),
+            released_at: 1_793_220_348_000,
+            assets: vec![
+                PortAsset {
+                    id: "tar".into(),
+                    url: "https://example.com/port-linux.tar.gz".into(),
+                    filename: "port-linux-x86_64.tar.gz".into(),
+                    os: Some("linux".into()),
+                    architecture: Some("x86_64".into()),
+                    format: Some("tar.gz".into()),
+                    size: 10,
+                    checksum: Some(format!("sha256:{}", "a".repeat(64))),
+                    ..PortAsset::default()
+                },
+                PortAsset {
+                    id: "appimage".into(),
+                    url: "https://example.com/port-linux.AppImage".into(),
+                    filename: "port-linux-x86_64.AppImage".into(),
+                    os: Some("linux".into()),
+                    architecture: Some("x86_64".into()),
+                    format: Some("appimage".into()),
+                    size: 20,
+                    checksum: Some(format!("sha256:{}", "b".repeat(64))),
+                    ..PortAsset::default()
+                },
+            ],
+            ..PortRelease::default()
+        };
+        let (detail, _) = build_detail(
+            &entry,
+            None,
+            std::slice::from_ref(&release),
+            None,
+            PortPlatform::Linux,
+            InstallFormatPreference::AppImage,
+            None,
+        );
+        assert_eq!(
+            detail
+                .selected_release
+                .expect("selected")
+                .asset_name
+                .as_deref(),
+            Some("port-linux-x86_64.AppImage")
+        );
+        let request = InstallPlanRequest {
+            platform: PortPlatform::Linux,
+            install_format: InstallFormatPreference::AppImage,
+            entry: entry.clone(),
+            releases: vec![release],
+            withdrawn: Vec::new(),
+            parent: "/tmp/ports".into(),
+            job_id: "job-1".into(),
+            target_empty: true,
+            free_space: 1_000_000,
+            library_roots: Vec::new(),
+            supplied: Vec::new(),
+            supplied_bytes: 0,
+            confirmed_risk: false,
+        };
+        let plan = plan_install(&request).expect("a plan");
+        assert_eq!(plan.asset.id, "appimage");
+        assert_eq!(plan.asset.filename, "port-linux-x86_64.AppImage");
     }
 
     #[test]
@@ -1495,6 +1664,7 @@ mod tests {
             &[primary],
             None,
             PortPlatform::Linux,
+            InstallFormatPreference::Automatic,
             Some(&fallback),
         );
         assert_eq!(facts.no_asset_reason, Some(PortNoAssetReason::NoLinuxAsset));
@@ -1560,6 +1730,7 @@ mod tests {
             &[primary],
             None,
             PortPlatform::Linux,
+            InstallFormatPreference::Automatic,
             Some(&fallback),
         );
         assert_eq!(facts.fallback_release.as_deref(), Some("v1.2.33"));
@@ -1601,6 +1772,7 @@ mod tests {
             &[newer, older],
             Some("v0.9.38"),
             PortPlatform::Windows,
+            InstallFormatPreference::Automatic,
             None,
         );
         assert_eq!(
@@ -1633,8 +1805,15 @@ mod tests {
             }],
             ..Default::default()
         };
-        let (detail, facts) =
-            build_detail(&entry, None, &[release], None, PortPlatform::Windows, None);
+        let (detail, facts) = build_detail(
+            &entry,
+            None,
+            &[release],
+            None,
+            PortPlatform::Windows,
+            InstallFormatPreference::Automatic,
+            None,
+        );
         assert!(facts.withdrawn);
         assert_eq!(
             detail.withdrawal_reason.as_deref(),
@@ -1845,5 +2024,38 @@ mod tests {
             total: 0,
         };
         assert!(progress_from_job(queued).is_none());
+    }
+
+    #[test]
+    fn the_default_copy_search_is_on_and_suggests_downloads() {
+        let default = default_copy_search(Some(PathBuf::from("/home/player/Downloads")));
+        assert!(default.enabled);
+        assert_eq!(default.roots.len(), 1);
+        assert_eq!(default.roots[0].path, "/home/player/Downloads");
+        assert!(default.roots[0].enabled);
+        assert!(default_copy_search(None).roots.is_empty());
+    }
+
+    #[test]
+    fn the_preferences_view_reports_the_install_format_and_the_resolved_search() {
+        let preferences = PortPreferences {
+            install_format: InstallFormatPreference::Archive,
+            copy_search: Some(CopySearchPreferences {
+                enabled: true,
+                roots: vec![CopySearchRoot {
+                    path: "/games".into(),
+                    enabled: true,
+                }],
+            }),
+            ..PortPreferences::default()
+        };
+        let view = preferences_view(&preferences);
+        assert_eq!(view.install_format, InstallFormatPreference::Archive);
+        assert!(view.copy_search.enabled);
+        assert_eq!(view.copy_search.roots[0].path, "/games");
+
+        let empty = preferences_view(&PortPreferences::default());
+        assert_eq!(empty.install_format, InstallFormatPreference::Automatic);
+        assert!(empty.copy_search.enabled);
     }
 }

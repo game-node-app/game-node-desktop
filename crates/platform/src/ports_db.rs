@@ -26,8 +26,8 @@ use gamenode_core::drm_free::Registration;
 use gamenode_core::ports::catalog::CatalogSnapshot;
 use gamenode_core::ports::job::PortJobPhase;
 use gamenode_core::ports::{
-    PortInstallation, PortJobResume, PortJobRow, PortOverlayRow, PortPlatformFilter,
-    PortPreferences, PortStore, PortViewMode, StorageError,
+    CopySearchPreferences, InstallFormatPreference, PortInstallation, PortJobResume, PortJobRow,
+    PortOverlayRow, PortPlatformFilter, PortPreferences, PortStore, PortViewMode, StorageError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -561,16 +561,26 @@ impl PortStore for SqlitePortStore {
     }
 
     fn preferences(&self) -> Result<PortPreferences, StorageError> {
-        let row: Option<(String, String, Option<String>)> = self
+        type PreferencesRow = (String, String, Option<String>, String, Option<String>);
+        let row: Option<PreferencesRow> = self
             .conn()
             .query_row(
-                "SELECT view_mode, filters_json, install_parent FROM port_preferences WHERE id = 1",
+                "SELECT view_mode, filters_json, install_parent, install_format, copy_search_json
+                 FROM port_preferences WHERE id = 1",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .optional()
             .map_err(failed)?;
-        let Some((view, filters, last_parent)) = row else {
+        let Some((view, filters, last_parent, install_format, copy_search)) = row else {
             return Ok(PortPreferences::default());
         };
         let view = match view.as_str() {
@@ -592,6 +602,18 @@ impl PortStore for SqlitePortStore {
         } else {
             filters.consoles
         };
+        let install_format = InstallFormatPreference::from_stored(&install_format);
+        // An unreadable search row falls back to the unconfigured state instead of blocking ports.
+        let copy_search: Option<CopySearchPreferences> = match copy_search {
+            Some(json) => match serde_json::from_str(&json) {
+                Ok(value) => Some(value),
+                Err(error) => {
+                    tracing::warn!(%error, "ignored unreadable copy search preferences");
+                    None
+                }
+            },
+            None => None,
+        };
         Ok(PortPreferences {
             view,
             consoles,
@@ -600,6 +622,8 @@ impl PortStore for SqlitePortStore {
             installed: filters.installed,
             platform_filter: filters.platform,
             last_parent,
+            install_format,
+            copy_search,
         })
     }
 
@@ -613,20 +637,35 @@ impl PortStore for SqlitePortStore {
             platform: preferences.platform_filter,
         };
         let filters = serde_json::to_string(&filters).map_err(failed)?;
+        let copy_search = preferences
+            .copy_search
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(failed)?;
         let view = match preferences.view {
             PortViewMode::Grid => "grid",
             PortViewMode::List => "list",
         };
         self.conn()
             .execute(
-                "INSERT INTO port_preferences (id, view_mode, filters_json, install_parent)
-                 VALUES (1, ?1, ?2, ?3)
+                "INSERT INTO port_preferences
+                    (id, view_mode, filters_json, install_parent, install_format, copy_search_json)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(id) DO UPDATE SET
                     view_mode = excluded.view_mode,
                     filters_json = excluded.filters_json,
                     install_parent = excluded.install_parent,
+                    install_format = excluded.install_format,
+                    copy_search_json = excluded.copy_search_json,
                     updated_at = unixepoch()",
-                params![view, filters, preferences.last_parent],
+                params![
+                    view,
+                    filters,
+                    preferences.last_parent,
+                    preferences.install_format.as_stored(),
+                    copy_search
+                ],
             )
             .map(drop)
             .map_err(failed)
@@ -666,6 +705,7 @@ where
 mod tests {
     use super::*;
     use gamenode_core::drm_free::LocalGameStore;
+    use gamenode_core::ports::CopySearchRoot;
     use gamenode_core::ports::catalog::CatalogEntry;
     use gamenode_core::ports::job::SuppliedStep;
     use gamenode_core::ports::matching::PortMatchInput;
@@ -1210,6 +1250,14 @@ mod tests {
                 installed: false,
                 platform_filter: PortPlatformFilter::NativeLinux,
                 last_parent: Some(r"D:\Ports".into()),
+                install_format: InstallFormatPreference::Archive,
+                copy_search: Some(CopySearchPreferences {
+                    enabled: true,
+                    roots: vec![CopySearchRoot {
+                        path: "/home/player/Games".into(),
+                        enabled: true,
+                    }],
+                }),
             };
             store.save_preferences(&saved).unwrap();
         }
@@ -1225,6 +1273,14 @@ mod tests {
                     installed: false,
                     platform_filter: PortPlatformFilter::NativeLinux,
                     last_parent: Some(r"D:\Ports".into()),
+                    install_format: InstallFormatPreference::Archive,
+                    copy_search: Some(CopySearchPreferences {
+                        enabled: true,
+                        roots: vec![CopySearchRoot {
+                            path: "/home/player/Games".into(),
+                            enabled: true,
+                        }],
+                    }),
                 }
             );
 
@@ -1259,6 +1315,20 @@ mod tests {
                     [],
                 )
                 .unwrap();
+
+            // A value from a newer build falls back to the default, and unreadable search JSON
+            // becomes the unconfigured state.
+            crate::db::lock(&reopened.conn)
+                .execute(
+                    "UPDATE port_preferences
+                     SET install_format = 'steamdeck', copy_search_json = 'not json'
+                     WHERE id = 1",
+                    [],
+                )
+                .unwrap();
+            let degraded = reopened.preferences().unwrap();
+            assert_eq!(degraded.install_format, InstallFormatPreference::Automatic);
+            assert_eq!(degraded.copy_search, None);
         }
         let recovered = open(&path).ports_store().preferences().unwrap();
         assert_eq!(recovered.view, PortViewMode::List);

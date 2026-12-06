@@ -212,6 +212,9 @@ Rules for every group:
   - Not observed natively: the tray menu relabel on a language switch (the native tray menu is not reachable
     through WebView2; covered by `tray_labels_follow_the_effective_locale`) and close ending a running tracked
     session (no tracked game available on this PC). Task stays open for those two checks.
+  - These two checks need a native Windows environment but do not block the port install options
+    PR; when they are recorded, archive this change, and `add-windows-port-install-options`
+    archives after it.
 
 ## Workflow follow-up
 

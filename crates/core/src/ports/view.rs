@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ports::store::{PortPlatformFilter, PortViewMode};
+use crate::ports::store::{InstallFormatPreference, PortPlatformFilter, PortViewMode};
 
 /// Where the PC ports destination exists. Reported through `AppInfo.platform` as well.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -380,6 +380,56 @@ pub struct PortPreferencesView {
     pub filters: PortFiltersView,
     /// Offered first by the parent-folder picker; `None` before the first install.
     pub last_parent_folder: Option<String>,
+    /// The Linux install format this player prefers; Windows ignores it.
+    #[serde(default)]
+    pub install_format: InstallFormatPreference,
+    /// The copy search, with the suggested default already resolved; never `None` here.
+    #[serde(default)]
+    pub copy_search: CopySearchPreferencesView,
+}
+
+/// The copy search as the panel reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopySearchPreferencesView {
+    pub enabled: bool,
+    pub roots: Vec<CopySearchRootView>,
+}
+
+/// One listed folder; `suggested` marks the Downloads default without persisting it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopySearchRootView {
+    pub path: String,
+    pub enabled: bool,
+    pub suggested: bool,
+}
+
+/// One candidate a copy search found; the UI selects it by `id`, never by path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundCopyView {
+    pub id: String,
+    pub path: String,
+    pub size: Option<u64>,
+    pub folder: String,
+}
+
+/// What one copy search returned.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopySearchOutcome {
+    pub search_id: String,
+    pub matches: Vec<FoundCopyView>,
+    pub reason: Option<CopySearchReason>,
+}
+
+/// Why a slot could not be searched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CopySearchReason {
+    /// The slot declares no extension and no `contains` marker.
+    NoCriterion,
 }
 
 /// `Snapshot.ports`: one payload for the sidebar badge, the catalog and the detail pane.

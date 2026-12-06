@@ -198,6 +198,8 @@ function makePorts(overrides: Partial<PortsViewPayload> = {}): PortsViewPayload 
       view: 'grid',
       filters: { consoles: [], guided: false, verified: false, installed: false },
       lastParentFolder: null,
+      installFormat: 'automatic',
+      copySearch: { enabled: false, roots: [] },
     },
     ...overrides,
   };
@@ -535,6 +537,8 @@ describe('Ports catalog', () => {
           view: 'list',
           filters: { consoles: [], guided: false, verified: false, installed: true },
           lastParentFolder: null,
+          installFormat: 'automatic',
+          copySearch: { enabled: false, roots: [] },
         },
       }),
     );

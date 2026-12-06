@@ -526,8 +526,9 @@ replacement rules and retention.
 
 `VITE_UI_MOCK=1` also presents a fictional Windows signed-in build with a PC ports
 catalog, so the `EXPLORE` destination is visible in a browser running on Linux or
-macOS. `?platform=linux` hides it, matching a real Linux build, and
-`?scenario=signed-out` hides it because the destination requires a session.
+macOS. `?platform=linux` reports a Linux build, which lists the same destination with
+native Linux ports; the fixture also has one Linux entry. `?scenario=signed-out`
+hides the destination because it requires a session.
 
 The catalog fixture has seven fictional entries: a guided recipe with a required
 game folder and a console-package option, a plain release, a pre-release-only

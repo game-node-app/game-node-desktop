@@ -198,6 +198,58 @@ pub enum PortPlatformFilter {
     WindowsOnly,
 }
 
+/// How a Linux port install should be taken when a release offers more than one installable
+/// asset. It only breaks ties; selection always falls back to the full ranking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallFormatPreference {
+    /// Keep the existing ranking.
+    #[default]
+    Automatic,
+    /// Prefer an AppImage.
+    AppImage,
+    /// Prefer an archive the installer extracts.
+    Archive,
+}
+
+impl InstallFormatPreference {
+    /// The value stored in `port_preferences.install_format`.
+    pub fn as_stored(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::AppImage => "appimage",
+            Self::Archive => "archive",
+        }
+    }
+
+    /// Reads the stored column; an unknown value is `Automatic`.
+    pub fn from_stored(value: &str) -> Self {
+        match value {
+            "appimage" => Self::AppImage,
+            "archive" => Self::Archive,
+            _ => Self::Automatic,
+        }
+    }
+}
+
+/// The player's opt-in copy search: the master switch and the folders it may read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopySearchPreferences {
+    /// The master switch; while off, no folder is read.
+    pub enabled: bool,
+    /// The listed folders, at most ten, each enabled or not.
+    pub roots: Vec<CopySearchRoot>,
+}
+
+/// One folder the copy search may read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopySearchRoot {
+    pub path: String,
+    pub enabled: bool,
+}
+
 /// Remembered catalog view, filters and last install parent folder. The search text is not stored.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -215,6 +267,12 @@ pub struct PortPreferences {
     pub platform_filter: PortPlatformFilter,
     /// The parent folder offered first by the next install.
     pub last_parent: Option<String>,
+    /// The Linux install format this player prefers; only breaks ties.
+    #[serde(default)]
+    pub install_format: InstallFormatPreference,
+    /// The opt-in copy search; `None` means never configured.
+    #[serde(default)]
+    pub copy_search: Option<CopySearchPreferences>,
 }
 
 #[cfg(test)]
@@ -268,8 +326,13 @@ mod tests {
         );
         assert_eq!(preferences.last_parent, None);
         assert_eq!(
+            preferences.install_format,
+            InstallFormatPreference::Automatic
+        );
+        assert_eq!(preferences.copy_search, None);
+        assert_eq!(
             serde_json::to_string(&preferences).unwrap(),
-            r#"{"view":"grid","consoles":[],"guided":false,"verified":false,"installed":false,"platformFilter":"all","lastParent":null}"#
+            r#"{"view":"grid","consoles":[],"guided":false,"verified":false,"installed":false,"platformFilter":"all","lastParent":null,"installFormat":"automatic","copySearch":null}"#
         );
     }
 }

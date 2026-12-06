@@ -5,6 +5,7 @@ export type SettingsTopic =
   | 'account'
   | 'stores'
   | 'drmFree'
+  | 'ports'
   | 'backups'
   | 'general'
   | 'tools'

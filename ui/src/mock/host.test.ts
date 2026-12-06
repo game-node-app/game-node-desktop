@@ -809,7 +809,8 @@ describe('mock PC ports catalog', () => {
     expect(guided.guided).toBe(true);
     expect(guided.requirements[0].required).toBe(true);
     expect(guided.requirements[0].packageOption?.extractorId).toBe('ps4-pkg');
-    expect(bySlug.get('beyond-the-pines')?.guided).toBe(false);
+    expect(bySlug.get('beyond-the-pines')?.guided).toBe(true);
+    expect(bySlug.get('beyond-the-pines')?.requirements[0].kind).toBe('file');
     expect(bySlug.get('clockwork-harbor')?.prerelease).toBe(true);
     expect(bySlug.get('distant-skies')?.withdrawn).toBe(true);
     expect(bySlug.get('glass-garden-enhanced')?.noAssetReason).toBe('installerOnly');

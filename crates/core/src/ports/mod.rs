@@ -37,11 +37,13 @@ pub use plan::{
     select_release_for, space_estimate,
 };
 pub use store::{
-    PortInstallation, PortJobResume, PortJobRow, PortOverlayRow, PortPlatformFilter,
-    PortPreferences, PortStore, PortViewMode,
+    CopySearchPreferences, CopySearchRoot, InstallFormatPreference, PortInstallation,
+    PortJobResume, PortJobRow, PortOverlayRow, PortPlatformFilter, PortPreferences, PortStore,
+    PortViewMode,
 };
 pub use view::{
-    PortArgumentKind, PortArgumentSpec, PortArtKind, PortArtView, PortCatalogError,
+    CopySearchOutcome, CopySearchPreferencesView, CopySearchReason, CopySearchRootView,
+    FoundCopyView, PortArgumentKind, PortArgumentSpec, PortArtKind, PortArtView, PortCatalogError,
     PortCatalogState, PortCatalogStatus, PortDetailView, PortEntryView, PortFiltersView,
     PortHelperToolView, PortInstallBlockReason, PortInstallationView, PortJobFailure,
     PortJobOutcome, PortJobPhaseView, PortJobView, PortLink, PortNoAssetReason, PortPackageOption,

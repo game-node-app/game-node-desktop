@@ -3,6 +3,7 @@ import {
   IconDeviceGamepad2,
   IconFolder,
   IconInfoCircle,
+  IconPackage,
   IconPuzzle,
   IconSettings,
   IconTool,
@@ -31,6 +32,11 @@ export interface SettingsTopicDefinition {
    * › Navegação por tópicos). Host capability flags arrive with the panels.
    */
   available: (appInfo: AppInfo | null | undefined) => boolean;
+  /**
+   * The topic exists only on this platform. Unlike `available`, it is removed
+   * from the navigation elsewhere (`desktop-settings` › Navegação por tópicos).
+   */
+  platform?: 'linux';
 }
 
 export interface SettingsNavGroup {
@@ -40,9 +46,9 @@ export interface SettingsNavGroup {
 }
 
 /**
- * The eight topics in the order the specification lists them:
- * Conta (Conta e sincronização) · Biblioteca (Lojas, Jogos DRM-free, Backups) ·
- * Aplicativo (Geral, Ferramentas, Plugins, Sobre).
+ * The nine topics in the order the specification lists them:
+ * Conta (Conta e sincronização) · Biblioteca (Lojas, Jogos DRM-free, Ports, Backups) ·
+ * Aplicativo (Geral, Ferramentas, Plugins, Sobre). Ports exists only on Linux.
  */
 export const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
   {
@@ -101,6 +107,20 @@ export const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
           'settings.drmFree.addFromExecutable',
         ],
         available: () => true,
+      },
+      {
+        id: 'ports',
+        group: 'library',
+        icon: IconPackage,
+        titleKey: 'settings.nav.ports',
+        descriptionKey: 'settings.ports.description',
+        searchableRowKeys: [
+          'settings.ports.installFormat.title',
+          'settings.ports.copySearch.title',
+          'settings.ports.copySearch.addFolder',
+        ],
+        available: () => true,
+        platform: 'linux',
       },
       {
         id: 'backups',
@@ -237,10 +257,14 @@ export function settingsTopicMatches(
 export function settingsTopicsForSearch(
   query: string,
   t: (key: string) => string,
+  platform?: string | null,
 ): SettingsTopicDefinition[] {
+  const supported = SETTINGS_TOPICS.filter(
+    (definition) => !definition.platform || definition.platform === platform,
+  );
   const normalizedQuery = normalizeSettingsSearch(query);
-  if (normalizedQuery.length === 0) return SETTINGS_TOPICS;
-  return SETTINGS_TOPICS.filter((definition) =>
+  if (normalizedQuery.length === 0) return supported;
+  return supported.filter((definition) =>
     settingsTopicMatches(definition, normalizedQuery, t),
   );
 }
@@ -255,9 +279,10 @@ export interface SettingsVisibleNavGroup {
 export function settingsNavGroupsForSearch(
   query: string,
   t: (key: string) => string,
+  platform?: string | null,
 ): SettingsVisibleNavGroup[] {
   const visible = new Set(
-    settingsTopicsForSearch(query, t).map((topic) => topic.id),
+    settingsTopicsForSearch(query, t, platform).map((topic) => topic.id),
   );
   return SETTINGS_NAV_GROUPS.map((group) => ({
     id: group.id,

@@ -1077,6 +1077,138 @@ describe('Port job results', () => {
     });
   });
 
+  it('adds a search folder from the results and searches again in place', async () => {
+    const slot = makeSlot({
+      id: 'game-file',
+      label: 'Game image',
+      kind: 'file',
+      extensions: ['.iso'],
+    });
+    const entry = makeEntry({ requirements: [slot] });
+    const snapshot = makeSnapshot([entry]);
+    snapshot.ports.preferences = {
+      ...snapshot.ports.preferences,
+      copySearch: {
+        enabled: true,
+        roots: [
+          {
+            path: '/home/player/Downloads',
+            enabled: true,
+            suggested: true,
+          },
+        ],
+      },
+    };
+    const search = vi
+      .spyOn(commands, 'portsSearchCopy')
+      .mockResolvedValue({
+        searchId: 's',
+        matches: [
+          {
+            id: 'c0',
+            path: '/home/player/Downloads/game.iso',
+            size: 1024,
+            folder: '/home/player/Downloads',
+          },
+        ],
+        reason: null,
+      });
+    const pick = vi
+      .spyOn(commands, 'portsPickParent')
+      .mockResolvedValue('/data/DADOS_LINUX/geral');
+    const save = vi
+      .spyOn(commands, 'portsSavePreferences')
+      .mockResolvedValue(undefined);
+
+    renderHost(snapshot);
+    act(() => openPortSetup(entry.catalogId));
+    clickTestId('port-setup-search-action-game-file');
+    await waitFor(() =>
+      expect(screen.getByTestId('port-setup-search-add-game-file')).toBeInTheDocument(),
+    );
+
+    clickTestId('port-setup-search-add-game-file');
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({
+        copySearch: {
+          enabled: true,
+          roots: [
+            { path: '/home/player/Downloads', enabled: true },
+            { path: '/data/DADOS_LINUX/geral', enabled: true },
+          ],
+        },
+      }),
+    );
+    expect(pick).toHaveBeenCalled();
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+  });
+
+  it('removes a search folder from the dialog and searches again', async () => {
+    const slot = makeSlot({
+      id: 'game-file',
+      label: 'Game image',
+      kind: 'file',
+      extensions: ['.iso'],
+    });
+    const entry = makeEntry({ requirements: [slot] });
+    const snapshot = makeSnapshot([entry]);
+    snapshot.ports.preferences = {
+      ...snapshot.ports.preferences,
+      copySearch: {
+        enabled: true,
+        roots: [
+          {
+            path: '/home/player/Downloads',
+            enabled: true,
+            suggested: true,
+          },
+          {
+            path: '/data/DADOS_LINUX/geral',
+            enabled: true,
+            suggested: false,
+          },
+        ],
+      },
+    };
+    const search = vi
+      .spyOn(commands, 'portsSearchCopy')
+      .mockResolvedValue({
+        searchId: 's',
+        matches: [
+          {
+            id: 'c0',
+            path: '/data/DADOS_LINUX/geral/DIABDAT.mpq',
+            size: 1024,
+            folder: '/data/DADOS_LINUX/geral',
+          },
+        ],
+        reason: null,
+      });
+    const save = vi
+      .spyOn(commands, 'portsSavePreferences')
+      .mockResolvedValue(undefined);
+
+    renderHost(snapshot);
+    act(() => openPortSetup(entry.catalogId));
+    clickTestId('port-setup-search-action-game-file');
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('port-setup-search-remove-game-file-1'),
+      ).toBeInTheDocument(),
+    );
+
+    clickTestId('port-setup-search-remove-game-file-1');
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({
+        copySearch: {
+          enabled: true,
+          roots: [{ path: '/home/player/Downloads', enabled: true }],
+        },
+      }),
+    );
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+  });
+
   it('hides the copy search action while the switch is off', () => {
     const slot = makeSlot({
       id: 'game-file',
@@ -1085,8 +1217,13 @@ describe('Port job results', () => {
       extensions: ['.iso'],
     });
     const entry = makeEntry({ requirements: [slot] });
+    const snapshot = makeSnapshot([entry]);
+    snapshot.ports.preferences = {
+      ...snapshot.ports.preferences,
+      copySearch: { enabled: false, roots: [] },
+    };
 
-    renderHost(makeSnapshot([entry]));
+    renderHost(snapshot);
     act(() => openPortSetup(entry.catalogId));
 
     expect(screen.getByTestId('port-setup-pick-game-file')).toBeInTheDocument();

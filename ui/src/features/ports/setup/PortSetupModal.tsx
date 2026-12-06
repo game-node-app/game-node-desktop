@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { SegmentedControl } from '@mantine/core';
-import { IconLoader2, IconPackage, IconX } from '@tabler/icons-react';
+import { IconLoader2, IconPackage, IconTrash, IconX } from '@tabler/icons-react';
 import { FloatingModal } from '../../../components/FloatingModal';
+import { Pill, Switch } from '../../../components/ui';
 import { commands } from '../../../api';
 import {
   usePortDetail,
   usePortProgress,
   usePortsView,
   type CopySearchOutcome,
+  type CopySearchRoot,
   type FoundCopyView,
   type PortCommandError,
   type PortPluginSource,
@@ -257,6 +259,13 @@ interface RequirementRowProps {
   onCancelSearch: () => void;
   onCloseSearch: () => void;
   onOpenSettings: () => void;
+  onAddFolder: (slot: PortSetupSlot) => void;
+  /** False once the list holds ten folders. */
+  canAddFolder: boolean;
+  /** The effective list: GameNode defaults plus the folders the player added. */
+  searchRoots: CopySearchRoot[];
+  onToggleSearchRoot: (index: number) => void;
+  onRemoveSearchRoot: (index: number) => void;
   onChooseCandidate: (slot: PortSetupSlot, candidate: FoundCopyView) => void;
 }
 
@@ -278,6 +287,11 @@ const RequirementRow: React.FC<RequirementRowProps> = ({
   onCancelSearch,
   onCloseSearch,
   onOpenSettings,
+  onAddFolder,
+  canAddFolder,
+  searchRoots,
+  onToggleSearchRoot,
+  onRemoveSearchRoot,
   onChooseCandidate,
 }) => {
   const { t, locale } = useI18n();
@@ -474,6 +488,61 @@ const RequirementRow: React.FC<RequirementRowProps> = ({
           data-testid={`port-setup-search-${slot.id}`}
           className="flex flex-col gap-1 rounded-sm border border-border-subtle bg-body p-sm"
         >
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-compact">
+              <span className="text-xs font-semibold text-text-default">
+                {t('Ports::Search folders')}
+              </span>
+              {canAddFolder ? (
+                <button
+                  type="button"
+                  data-testid={`port-setup-search-add-${slot.id}`}
+                  className={secondaryButtonClass}
+                  onClick={() => onAddFolder(slot)}
+                >
+                  {t('Ports::Add folder')}
+                </button>
+              ) : null}
+            </div>
+            {searchRoots.length === 0 ? (
+              <p className="text-xs text-text-dimmed">
+                {t('Ports::No search folder is listed.')}
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-1">
+                {searchRoots.map((root, index) => (
+                  <li
+                    key={root.path}
+                    className="flex flex-wrap items-center gap-compact"
+                  >
+                    <Switch
+                      aria-label={formatI18n(
+                        t('Ports::Search {}'),
+                        root.path,
+                      )}
+                      checked={root.enabled}
+                      onChange={() => onToggleSearchRoot(index)}
+                    />
+                    <span className="min-w-0 flex-1 break-all text-xs text-text-default">
+                      {root.path}
+                    </span>
+                    {root.suggested ? (
+                      <Pill tone="neutral">{t('Ports::Suggested')}</Pill>
+                    ) : null}
+                    <button
+                      type="button"
+                      data-testid={`port-setup-search-remove-${slot.id}-${index}`}
+                      aria-label={`${t('Ports::Remove')}: ${root.path}`}
+                      className={secondaryButtonClass}
+                      onClick={() => onRemoveSearchRoot(index)}
+                    >
+                      <IconTrash size={14} stroke={1.75} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           {search.busy ? (
             <div className="flex flex-wrap items-center gap-compact text-xs text-text-default">
               <IconLoader2
@@ -538,13 +607,6 @@ const RequirementRow: React.FC<RequirementRowProps> = ({
                 <button
                   type="button"
                   className={secondaryButtonClass}
-                  onClick={onOpenSettings}
-                >
-                  {t('Ports::Add folder')}
-                </button>
-                <button
-                  type="button"
-                  className={secondaryButtonClass}
                   onClick={onCloseSearch}
                 >
                   {t('Ports::Close')}
@@ -573,7 +635,7 @@ const RequirementRow: React.FC<RequirementRowProps> = ({
                   </button>
                 </li>
               ))}
-              <li>
+              <li className="flex flex-wrap gap-compact">
                 <button
                   type="button"
                   className={secondaryButtonClass}
@@ -953,6 +1015,86 @@ export const PortSetupModal: React.FC = () => {
       );
   };
 
+  /** Adds a folder through the native picker and re-runs the search in place. */
+  /** Saves the effective list and re-runs the open search in place. */
+  const saveSearchRoots = (roots: CopySearchRoot[]) => {
+    const slot = copySearch
+      ? requirements.find((candidate) => candidate.id === copySearch.slotId)
+      : undefined;
+    void (async () => {
+      try {
+        await commands.portsSavePreferences({
+          copySearch: {
+            enabled: true,
+            roots: roots.map((root) => ({
+              path: root.path,
+              enabled: root.enabled,
+            })),
+          },
+        });
+        if (slot) handleSearch(slot);
+      } catch (cause) {
+        setCopySearch((current) =>
+          current
+            ? {
+                ...current,
+                busy: false,
+                error:
+                  cause instanceof Error
+                    ? cause.message
+                    : t('Ports::The search could not run.'),
+              }
+            : current,
+        );
+      }
+    })();
+  };
+
+  const addSearchFolder = (slot: PortSetupSlot) => {
+    void (async () => {
+      try {
+        const current = ports.preferences.copySearch.roots;
+        if (current.length >= 10) return;
+        const path = await commands.portsPickParent(current[0]?.path ?? null);
+        if (!path) return;
+        if (current.some((root) => root.path === path)) {
+          setCopySearch({
+            slotId: slot.id,
+            busy: false,
+            error: t('settings.ports.copySearch.duplicate'),
+          });
+          return;
+        }
+        saveSearchRoots([...current, { path, enabled: true, suggested: false }]);
+      } catch (cause) {
+        setCopySearch({
+          slotId: slot.id,
+          busy: false,
+          error:
+            cause instanceof Error
+              ? cause.message
+              : t('Ports::The search could not run.'),
+        });
+      }
+    })();
+  };
+
+  const toggleSearchRoot = (index: number) => {
+    saveSearchRoots(
+      ports.preferences.copySearch.roots.map((root, current) =>
+        current === index ? { ...root, enabled: !root.enabled } : root,
+      ),
+    );
+  };
+
+  const removeSearchRoot = (index: number) => {
+    saveSearchRoots(
+      ports.preferences.copySearch.roots.filter(
+        (_, current) => current !== index,
+      ),
+    );
+  };
+
   const handleChooseParent = async () => {
     setPickerError(null);
     try {
@@ -1211,6 +1353,11 @@ export const PortSetupModal: React.FC = () => {
                   onCancelSearch={closeCopySearch}
                   onCloseSearch={closeCopySearch}
                   onOpenSettings={() => openSettingsModal('ports')}
+                  onAddFolder={addSearchFolder}
+                  canAddFolder={ports.preferences.copySearch.roots.length < 10}
+                  searchRoots={ports.preferences.copySearch.roots}
+                  onToggleSearchRoot={toggleSearchRoot}
+                  onRemoveSearchRoot={removeSearchRoot}
                   onChooseCandidate={chooseCandidate}
                 />
               ))}

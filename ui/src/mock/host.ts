@@ -1985,7 +1985,7 @@ function createMockPortsView(
       lastParentFolder: null,
       installFormat: 'automatic',
       copySearch: {
-        enabled: false,
+        enabled: true,
         roots: [
           {
             path: platform === 'linux' ? '/home/player/Downloads' : 'D:\\Downloads',

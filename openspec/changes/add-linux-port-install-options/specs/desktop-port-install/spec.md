@@ -3,8 +3,8 @@
 ## Purpose
 
 This delta adds two Linux install options to the PC ports flow: a remembered preference for the
-kind of Linux build an install uses, and an opt-in search for the player's own copy of a game
-inside folders the player lists. Windows behavior is unchanged.
+kind of Linux build an install uses, and a search for the player's own copy of a game inside
+folders the list holds. Windows behavior is unchanged.
 
 ## MODIFIED Requirements
 
@@ -34,7 +34,7 @@ On Linux the host SHALL install AppImages, bare executables, zip and 7z archives
 
 ### Requirement: Guided setup asks for the user's own files
 
-For each setup file in the merged recipe, the install SHALL show its label and prompt and ask the user to choose a file or folder of the declared kind and extensions. A slot that can be produced from console packages SHALL open on its package choice, with the extracted-folder choice as a visible, keyboard-operable alternative. Required slots SHALL block the install until filled. Optional slots SHALL be skippable. The application SHALL NOT download game content and SHALL NOT suggest sources outside the user's own files. On the user's request, and only inside the folders the user listed in Settings, it MAY search the user's own files and offer the matches as choices (see *Copy search is opt-in and limited to listed folders*); it SHALL NOT contact an external source to find or suggest game content.
+For each setup file in the merged recipe, the install SHALL show its label and prompt and ask the user to choose a file or folder of the declared kind and extensions. A slot that can be produced from console packages SHALL open on its package choice, with the extracted-folder choice as a visible, keyboard-operable alternative. Required slots SHALL block the install until filled. Optional slots SHALL be skippable. The application SHALL NOT download game content and SHALL NOT suggest sources outside the user's own files. On the user's request, and only inside the folders the list holds and leaves enabled (edited in Settings or in the install dialog), it MAY search the user's own files and offer the matches as choices (see *Copy search is limited to listed folders*); it SHALL NOT contact an external source to find or suggest game content.
 
 #### Scenario: Required folder
 
@@ -102,7 +102,7 @@ The host SHALL remember how a Linux port install should be taken: *Automatic* (d
 - **WHEN** the running platform is Windows
 - **THEN** the preference is not applied and asset selection is unchanged
 
-### Requirement: Copy search is opt-in and limited to listed folders
+### Requirement: Copy search is limited to listed folders
 
 On Linux builds, guided setup SHALL search only in the folders the list holds and leaves enabled. A master switch, on by default, SHALL gate searches. The list SHALL hold at most ten folders and SHALL refuse one that is a symbolic link, resolves to the app-data folder, is the filesystem root, or resolves inside `/proc`, `/sys` or `/dev`. Settings SHALL pre-list Downloads as *Suggested*, enabled. A disabled folder SHALL NOT be read inside an enabled one. The manual picker SHALL stay available.
 
@@ -139,7 +139,7 @@ On Linux builds, guided setup SHALL search only in the folders the list holds an
 #### Scenario: Add a folder from the search
 
 - **WHEN** the player searches and wants another folder
-- **THEN** the result offers *Add folder*, which opens the native picker and re-runs the search with that folder enabled
+- **THEN** the search panel offers *Add folder*, which opens the native picker and re-runs the search with that folder enabled
 
 #### Scenario: Edit the list in the install dialog
 
@@ -149,7 +149,7 @@ On Linux builds, guided setup SHALL search only in the folders the list holds an
 #### Scenario: No listed folder
 
 - **WHEN** the switch is on and the user removes every folder
-- **THEN** the search reports that no folder is listed and offers to open Settings, without reading any path
+- **THEN** the search reports that no folder is listed and offers to add a folder or open Settings, without reading any path
 
 #### Scenario: No enabled folder
 

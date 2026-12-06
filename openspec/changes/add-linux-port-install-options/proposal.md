@@ -41,7 +41,8 @@ always pick the file manually instead.
   or picking manually is always available.
 - **No background work.** No indexing, no watcher, no persisted search results, and no scan while
   the master switch is off.
-- **No external suggestion.** The search only reads the folders the user listed and never contacts
+- **No external suggestion.** The search only reads the folders the list holds — the suggested
+  Downloads folder and the ones the player adds — and never contacts
   a source to find game content. The guided-setup requirement that forbids searching for content is
   amended to allow exactly this requested, local read.
 
@@ -55,7 +56,7 @@ None.
 
 - `desktop-port-install`: adds the Linux install format preference used by asset selection, where
   only checksummed assets of the preferred kind are eligible and selection falls back to
-  *Automatic* otherwise, plus the opt-in, folder-scoped copy search with its bounds, safety,
+  *Automatic* otherwise, plus the folder-scoped copy search with its bounds, safety,
   accept-by-id and one-search-at-a-time rules; amends the guided-setup rule so the requested local search is
   allowed while external suggestions stay forbidden.
 - `desktop-settings`: adds the Ports topic to the settings navigation, with the install format and

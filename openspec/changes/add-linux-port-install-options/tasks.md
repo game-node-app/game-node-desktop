@@ -186,28 +186,6 @@
   `.gamenode-partial`/`.gamenode-copy-*` skip here and the cross-reference there.
 - The native packaged Linux acceptance of the search (a real Downloads folder and a real game copy
   on a packaged build) belongs to that later acceptance record, not to this change.
-- Copy search on Windows is out of scope here and belongs to a separate change (for example
-  `add-windows-port-install-options`), to be done by a developer with a native Windows environment.
-  It can reuse this change's search and cancel commands, the accept-by-id flow, the folder model,
-  the settings panel and the install-dialog folder editor, but needs Windows rules for:
-  - **Defaults:** the search is on by default and suggests the user's Downloads folder from the
-    Known Folder (`FOLDERID_Downloads`), not a hard-coded path; the same list is editable in
-    Settings and in the install dialog.
-  - **Links:** treat junctions, symbolic links and other reparse points as links. The Windows
-    profile has legacy junctions that loop (`Application Data`, `Dados de Aplicativos`).
-  - **Hidden folders:** use the hidden and system attributes instead of a leading `.`; a hidden
-    folder the user adds explicitly is still walked.
-  - **Refused roots:** refuse the drive root (`C:\`) like `/`, plus `C:\Windows`, and decide
-    whether `Program Files`, `ProgramData` and the profile root are refused; Windows has no
-    `/proc`, `/sys` or `/dev`.
-  - **App data:** `%APPDATA%` and `%LOCALAPPDATA%` (the GameNode data folder) instead of
-    `~/.local/share`.
-  - **Visited directories:** Windows has no inode; use the volume file index (a Windows API call or
-    a new dependency) or a set of canonical paths, and close junction loops.
-  - **Paths:** `canonicalize` returns `\\?\C:\...`; compare one form, case-insensitively, and
-    handle long paths and UNC roots.
-  - **Navigation:** show the Ports topic on Windows with only the search controls, which removes
-    this change's navigation exception. The install format preference stays Linux-only, because
-    Windows installs only `zip`, `7z` and `exe`.
-  - **Acceptance:** cross-compiled tests are not enough; record a native run in
-    `docs/windows-verification.md`, including the topic, the dialog list editor and a real search.
+- Copy search on Windows is out of scope here and lives in `add-windows-port-install-options`,
+  which owns the plan, the Windows folder rules and the native acceptance, including the Ports
+  topic and the grouped navigation it introduces.

@@ -227,3 +227,16 @@ evidence stays in the archived change's tasks. The remaining checks moved to
 issue #29: the plugin MVP end to end, official providers unchanged across
 third-party registry states, and disable/enable, update/rollback and restart
 after uninstall in one running desktop.
+
+## Steam execution facts — 2026-12-08
+
+Recorded from the reference Linux install while implementing
+`add-steam-linux-execution-view` (not a packaged release):
+
+- `appinfo.vdf` v41 in the native and Flatpak roots; the `compat.vdf` `src` platform and the
+  installed depots agree on the tested games.
+- Dota 2 reported `native` + `sniper 3.0`; Stardew Valley reported `native` + `scout 1.0`;
+  TBH: Task Bar Hero reported `proton` + `Proton-LayeredOverlay` with no native build.
+- Baldur's Gate 3 is not installed on this machine, so its owned entry has no execution facts.
+- No Steam file was modified. The discovery module has no network client; the plugin tests cover
+  the unreadable and first-scan fallbacks. See `docs/steam-acceptance.md` for the full checklist.

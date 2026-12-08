@@ -18,6 +18,7 @@ import {
   createDefaultFilterCounts,
   createDefaultFilters,
   useLibraryView,
+  type ExecutionFilter,
   type FilterCounts,
   type GameNodeStatusFilter,
   type LibraryFilters,
@@ -187,8 +188,60 @@ export const FilterPopover: React.FC<FilterPopoverProps> = ({ children }) => {
       ],
     };
 
-    const storeSection: FilterSection = {
-      id: 'stores',
+    const executionOptions: FilterOption[] = [
+      {
+        id: 'native',
+        label: t('Filters::ExecutionNative'),
+        count: counts.execution.native,
+        selected: filters.execution.includes('native'),
+        onSelect: () =>
+          apply({
+            ...filters,
+            execution: filters.execution.includes('native')
+              ? filters.execution.filter((value) => value !== 'native')
+              : [...filters.execution, 'native' as ExecutionFilter],
+          }),
+      },
+      {
+        id: 'proton',
+        label: t('Filters::ExecutionProton'),
+        count: counts.execution.proton,
+        selected: filters.execution.includes('proton'),
+        onSelect: () =>
+          apply({
+            ...filters,
+            execution: filters.execution.includes('proton')
+              ? filters.execution.filter((value) => value !== 'proton')
+              : [...filters.execution, 'proton' as ExecutionFilter],
+          }),
+      },
+    ];
+    if (counts.execution.unknown > 0 || filters.execution.includes('unknown')) {
+      executionOptions.push({
+        id: 'unknown',
+        label: t('Filters::ExecutionUnknown'),
+        count: counts.execution.unknown,
+        selected: filters.execution.includes('unknown'),
+        onSelect: () =>
+          apply({
+            ...filters,
+            execution: filters.execution.includes('unknown')
+              ? filters.execution.filter((value) => value !== 'unknown')
+              : [...filters.execution, 'unknown' as ExecutionFilter],
+          }),
+      });
+    }
+    const executionSection: FilterSection | null = counts.execution.offered
+      ? {
+          id: 'execution',
+          label: t('Filters::Execution'),
+          column: 1,
+          control: 'checkbox',
+          options: executionOptions,
+        }
+      : null;
+
+    const storeSection: FilterSection = {      id: 'stores',
       label: t('Library::Store'),
       column: 1,
       control: 'checkbox',
@@ -376,6 +429,7 @@ export const FilterPopover: React.FC<FilterPopoverProps> = ({ children }) => {
 
     return [
       availabilitySection,
+      executionSection,
       storeSection,
       shortcutsSection,
       matchSection,
@@ -385,7 +439,7 @@ export const FilterPopover: React.FC<FilterPopoverProps> = ({ children }) => {
       lastPlayedSection,
       releaseSection,
       addedSection,
-    ];
+    ].filter((section): section is FilterSection => section != null);
   }, [counts, filters, t]);
 
   const query = search.trim().toLocaleLowerCase();

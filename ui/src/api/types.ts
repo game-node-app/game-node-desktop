@@ -186,6 +186,21 @@ export interface RowGameNode {
   entryId: string;
 }
 
+export type ExecutionMode = 'native' | 'proton';
+
+/** How the store runs an installed game, as the provider reported it. */
+export interface ExecutionView {
+  mode: ExecutionMode;
+  /** Tool or runtime proper name, e.g. `Proton 9.0` or `Steam Linux Runtime 3.0`. */
+  tool?: string | null;
+  /** Short native form, e.g. `sniper 3.0`. */
+  short?: string | null;
+  /** Whether a native Linux build is published. */
+  nativeBuild?: boolean | null;
+  /** Whether a Windows build is published. */
+  windowsBuild?: boolean | null;
+}
+
 export interface Row {
   playtime: PlaytimeView;
   running: boolean;
@@ -214,6 +229,10 @@ export interface Row {
   hidden: boolean;
   /** The cached GameNode library entry, when the account library has one. */
   gamenode: RowGameNode | null;
+  /** How the store runs this installed game, when it reported it. */
+  execution?: ExecutionView | null;
+  /** The provider declares a details URI that can be filled for this entry. */
+  detailsAvailable?: boolean;
 }
 
 export type SuggestionTone = 'success' | 'warning' | 'neutral';
@@ -501,9 +520,20 @@ export interface LibraryFilters {
   lastPlayed: LastPlayedFilter;
   release: ReleaseFilter;
   added: AddedFilter;
+  execution: ExecutionFilter[];
   favoritesOnly: boolean;
   runningOnly: boolean;
   showHidden: boolean;
+}
+
+export type ExecutionFilter = 'native' | 'proton' | 'unknown';
+
+export interface ExecutionCounts {
+  /** Whether any loaded entry reports execution, so the facet is offered at all. */
+  offered: boolean;
+  native: number;
+  proton: number;
+  unknown: number;
 }
 
 export function createDefaultFilters(): LibraryFilters {
@@ -517,6 +547,7 @@ export function createDefaultFilters(): LibraryFilters {
     lastPlayed: 'any',
     release: 'any',
     added: 'any',
+    execution: [],
     favoritesOnly: false,
     runningOnly: false,
     showHidden: false,
@@ -536,6 +567,7 @@ export function filtersAreDefault(filters: LibraryFilters): boolean {
     filters.lastPlayed === 'any' &&
     filters.release === 'any' &&
     filters.added === 'any' &&
+    filters.execution.length === 0 &&
     !filters.favoritesOnly &&
     !filters.runningOnly &&
     !filters.showHidden
@@ -676,6 +708,7 @@ export interface FilterCounts {
   lastPlayed: LastPlayedCounts;
   release: ReleaseCount[];
   added: AddedCounts;
+  execution: ExecutionCounts;
   favoritesOnly: number;
   runningOnly: number;
   /** How many hidden rows Show hidden would reveal under the active facets. */
@@ -826,6 +859,7 @@ export function createDefaultFilterCounts(): FilterCounts {
       lastYear: 0,
       olderThanYear: 0,
     },
+    execution: { offered: false, native: 0, proton: 0, unknown: 0 },
     favoritesOnly: 0,
     runningOnly: 0,
     showHidden: 0,
@@ -1137,7 +1171,7 @@ export interface LibraryView {
   collectionRun: CollectionRunView | null;
 }
 
-export type LaunchKind = 'play' | 'install';
+export type LaunchKind = 'play' | 'install' | 'details';
 
 export type LaunchError =
   | 'noHandler'

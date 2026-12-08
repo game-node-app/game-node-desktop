@@ -264,3 +264,25 @@ describe('GameTile', () => {
     expect(within(tile).getByText('Oculto')).toBeInTheDocument();
   });
 });
+
+describe('GameTile execution badge', () => {
+  it('overlays the execution badge on the cover and keeps the title below', () => {
+    renderUiWithI18n(
+      <GameTile
+        row={makeRow({
+          execution: {
+            mode: 'proton',
+            tool: 'Proton-GE Latest',
+            nativeBuild: true,
+            windowsBuild: true,
+          },
+        })}
+      />,
+    );
+    const tile = screen.getByTestId('game-tile-steam:1');
+    expect(within(tile).getByTestId('execution-badge')).toHaveTextContent(
+      'Proton-GE Latest',
+    );
+    expect(within(tile).getByText('Emberfall: Iron Trail')).toBeInTheDocument();
+  });
+});

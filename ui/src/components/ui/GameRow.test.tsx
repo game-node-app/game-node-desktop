@@ -354,3 +354,41 @@ describe('GameRow', () => {
     expect(within(row).getByText('Ontem')).toBeInTheDocument();
   });
 });
+
+describe('GameRow execution badge', () => {
+  it('shows the native runtime and its proper name in the accessible label', () => {
+    const row = makeRow({
+      execution: {
+        mode: 'native',
+        tool: 'Steam Linux Runtime 3.0',
+        short: 'sniper 3.0',
+        nativeBuild: true,
+        windowsBuild: true,
+      },
+    });
+    renderUiWithI18n(<GameRow row={row} />);
+    expect(screen.getByText('Native - sniper 3.0')).toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: 'Native · Steam Linux Runtime 3.0' }),
+    ).toHaveAttribute('title', 'Native · Steam Linux Runtime 3.0');
+  });
+
+  it('shows a custom Proton tool and the native-build hint', () => {
+    const row = makeRow({
+      execution: {
+        mode: 'proton',
+        tool: 'Proton-GE Latest',
+        nativeBuild: true,
+        windowsBuild: true,
+      },
+    });
+    renderUiWithI18n(<GameRow row={row} />);
+    expect(screen.getByText('Proton-GE Latest')).toBeInTheDocument();
+    expect(screen.getByText('Native build available')).toBeInTheDocument();
+  });
+
+  it('shows no badge without execution facts', () => {
+    renderUiWithI18n(<GameRow row={makeRow()} />);
+    expect(screen.queryByTestId('execution-badge')).not.toBeInTheDocument();
+  });
+});

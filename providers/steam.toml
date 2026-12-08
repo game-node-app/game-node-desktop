@@ -11,6 +11,8 @@ shared = { label = "Steam Family" }
 achievements = { plugin = "org.gamenode.plugin.steam-discovery" }
 launch = { uri = "steam://rungameid/{id}" }
 install = { uri = "steam://nav/games/details/{id}" }
+# Opens the game's page in the Steam library, where Properties → Compatibility lives.
+details = { uri = "steam://nav/games/details/{id}" }
 match = { external_category = 1 }
 
 # Steam apps that are tools, runtimes or redistributables, not games. This list is best effort:

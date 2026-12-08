@@ -125,18 +125,20 @@ contain the platform data.
 1. `compat.vdf` `platform_overrides/<appid>.src` (`windows` or `linux`, the installed build
    platform) for the most recently used Steam account, when present and matching a build the app
    publishes.
-2. The installed depots: intersect the app manifest's `InstalledDepots` with
+2. The `from_oslist` of the tool selected in `CompatToolMapping/<appid>`, when the user chose one:
+   a Proton tool means the Windows build and a runtime means the Linux build.
+3. The installed depots: intersect the app manifest's `InstalledDepots` with
    `appinfo.depots.<depot>.config.oslist`, considering only platforms the app declares through
    `common.oslist` or a launch option. A game installed on Linux installs one platform's depots.
    Ignore shared depots (`sharedinstall`, `depotfromapp`, `SharedDepots`), DLC-only depots
    (`dlcappid`) and depots without an OS list: Steamworks Common Redistributables would otherwise
    make every native game look like a Windows install. If both platforms remain, prefer the
    platform override, then the Linux build.
-3. The app's own data: `linux` when appinfo declares Linux in `common.oslist` or a Linux launch
+4. The app's own data: `linux` when appinfo declares Linux in `common.oslist` or a Linux launch
    option, otherwise `windows`. A Linux depot alone is never treated as a native build.
 
-If the steps disagree with a build the app does not publish (for example a stale override), the
-game is unknown rather than misclassified.
+If the `src` override and the applied tool disagree, the game is unknown rather than
+misclassified; the same applies to a forced platform the app does not publish.
 
 **Effective tool**
 

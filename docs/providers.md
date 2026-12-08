@@ -96,6 +96,16 @@ Steam stores runtimes, Proton builds and redistributables as apps next to games.
 change in `providers/steam.toml`. It is checked against a real Steam install with Proton during
 acceptance.
 
+## Steam Linux execution facts
+
+On Linux the Steam scan also reports how each installed game runs: the mode (native or Proton),
+the compatibility tool or Linux runtime, and whether the other build exists. The facts use the
+local Steam client, are read-only, never use the network and are documented in
+[steam-linux-execution.md](steam-linux-execution.md). The library shows them as a badge, an
+execution filter and a detail section; they do not rate Proton compatibility, manage Proton or
+change Steam's configuration. `details` additionally opens the game's Steam page from the detail
+pane.
+
 ## Steam discovery plugin
 
 For each approved root the plugin reads `steamapps/libraryfolders.vdf` (falling back to

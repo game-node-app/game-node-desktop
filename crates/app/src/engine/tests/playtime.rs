@@ -1,7 +1,7 @@
 //! Engine integration with synthetic Steam files, scripted processes and mock totals.
 use super::*;
 use gamenode_core::playtime::PlaytimeSource;
-use gamenode_core::ports::ProcessInfo;
+use gamenode_core::ports::{ProcessInfo, StoreApp};
 use std::time::UNIX_EPOCH;
 const ROOT: &str = "/home/me/.steam/steam";
 const CONFIG: &str = "/home/me/.steam/steam/userdata/1/config/localconfig.vdf";
@@ -108,6 +108,12 @@ fn process() -> ProcessInfo {
         created_at: UNIX_EPOCH + Duration::from_secs(super::super::unix_now() as u64 - 30),
         exe_path: format!("{ROOT}/steamapps/common/Portal 2/game.exe"),
         parent: None,
+        // A Steam game on Linux is launched by Steam Linux Runtime or Proton and carries its
+        // store app id in the process tree.
+        store_app: Some(StoreApp {
+            source: "steam".into(),
+            id: "620".into(),
+        }),
     }
 }
 #[tokio::test(flavor = "multi_thread")]

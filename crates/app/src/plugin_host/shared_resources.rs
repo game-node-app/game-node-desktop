@@ -880,6 +880,7 @@ mod tests {
             created_at: std::time::UNIX_EPOCH,
             exe_path: path.into(),
             parent: None,
+            store_app: None,
         }
     }
 

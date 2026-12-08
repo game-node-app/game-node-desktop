@@ -9,6 +9,9 @@ fn entry(key: &str, path: &str) -> Entry {
         counter: false,
         game_id: None,
         title: key.into(),
+        provider: "steam".into(),
+        store_id: key.trim_start_matches("steam:").into(),
+        requires_app_id: false,
     }
 }
 fn process(pid: u32, created: i64, exe: &str) -> ProcessInfo {
@@ -17,6 +20,7 @@ fn process(pid: u32, created: i64, exe: &str) -> ProcessInfo {
         created_at: UNIX_EPOCH + Duration::from_secs(created as u64),
         exe_path: exe.into(),
         parent: None,
+        store_app: None,
     }
 }
 fn apply(tracker: &mut Tracker, input: Input) -> Vec<Effect> {
@@ -780,4 +784,140 @@ fn saved_relative_registration_paths_match_a_running_process_at_its_full_path() 
         let mut other = Tracker::new(true);
         assert!(!running(&mut other, outside), "{outside} must not match");
     }
+}
+
+fn layer_entry(key: &str, path: &str) -> Entry {
+    let mut entry = entry(key, path);
+    entry.requires_app_id = true;
+    entry
+}
+
+fn hosted(pid: u32, created: i64, exe: &str, id: &str) -> ProcessInfo {
+    let mut process = process(pid, created, exe);
+    process.store_app = Some(StoreApp {
+        source: "steam".into(),
+        id: id.into(),
+    });
+    process
+}
+
+fn store_tracker(entries: Vec<Entry>) -> Tracker {
+    let mut tracker = Tracker::new(false);
+    apply(
+        &mut tracker,
+        Input::Library {
+            account: Some("a".into()),
+            entries,
+            at: 100,
+        },
+    );
+    tracker
+}
+
+#[test]
+fn a_proton_process_is_attributed_to_the_game_not_the_tool() {
+    let mut tracker = store_tracker(vec![
+        layer_entry("steam:2379780", "/games/steamapps/common/Balatro"),
+        layer_entry("steam:4628710", "/games/steamapps/common/Proton 11.0"),
+    ]);
+    let wine = hosted(
+        1,
+        100,
+        "/games/steamapps/common/Proton 11.0/files/bin/wine64-preloader",
+        "2379780",
+    );
+    let opened = listed(&mut tracker, 110, vec![wine]);
+    assert!(opened.iter().any(
+        |effect| matches!(effect, Effect::OpenSession(row) if row.entry_key == "steam:2379780")
+    ));
+    assert_eq!(tracker.running(), BTreeSet::from(["steam:2379780".into()]));
+}
+
+#[test]
+fn a_native_game_is_attributed_through_the_runtime_it_runs_in() {
+    let mut tracker = store_tracker(vec![
+        layer_entry("steam:457140", "/games/steamapps/common/OxygenNotIncluded"),
+        layer_entry(
+            "steam:1628350",
+            "/games/steamapps/common/SteamLinuxRuntime_sniper",
+        ),
+    ]);
+    let game = hosted(
+        1,
+        100,
+        "/games/steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point",
+        "457140",
+    );
+    listed(&mut tracker, 110, vec![game]);
+    assert_eq!(tracker.running(), BTreeSet::from(["steam:457140".into()]));
+}
+
+#[test]
+fn the_parent_chain_supplies_the_app_id() {
+    let mut tracker = store_tracker(vec![layer_entry(
+        "steam:2379780",
+        "/games/steamapps/common/Balatro",
+    )]);
+    let reaper = hosted(
+        1,
+        100,
+        "/home/me/.local/share/Steam/steamrt64/reaper",
+        "2379780",
+    );
+    let mut child = process(2, 105, "/opt/overlay/helper");
+    child.parent = Some(crate::ports::ProcessIdentity {
+        pid: 1,
+        created_at: reaper.created_at,
+    });
+    listed(&mut tracker, 110, vec![reaper, child]);
+    assert_eq!(tracker.running(), BTreeSet::from(["steam:2379780".into()]));
+}
+
+#[test]
+fn a_steam_executable_without_layer_evidence_is_not_running() {
+    let mut tracker = store_tracker(vec![layer_entry(
+        "steam:2379780",
+        "/games/steamapps/common/Balatro",
+    )]);
+    let executable = process(1, 100, "/games/steamapps/common/Balatro/Balatro");
+    listed(&mut tracker, 110, vec![executable]);
+    assert!(tracker.running().is_empty());
+}
+
+#[test]
+fn an_id_for_another_app_marks_nothing() {
+    let mut tracker = store_tracker(vec![layer_entry(
+        "steam:2379780",
+        "/games/steamapps/common/Balatro",
+    )]);
+    let other = hosted(
+        1,
+        100,
+        "/games/steamapps/common/Proton 11.0/files/bin/wine64",
+        "620",
+    );
+    listed(&mut tracker, 110, vec![other]);
+    assert!(tracker.running().is_empty());
+}
+
+#[test]
+fn a_reused_pid_does_not_inherit_the_layer_app_id() {
+    let mut tracker = store_tracker(vec![layer_entry(
+        "steam:2379780",
+        "/games/steamapps/common/Balatro",
+    )]);
+    let reaper = hosted(
+        1,
+        100,
+        "/home/me/.local/share/Steam/steamrt64/reaper",
+        "2379780",
+    );
+    listed(&mut tracker, 110, vec![reaper]);
+    let mut unrelated = process(2, 130, "/opt/unrelated/game");
+    unrelated.parent = Some(crate::ports::ProcessIdentity {
+        pid: 1,
+        created_at: UNIX_EPOCH + Duration::from_secs(200),
+    });
+    listed(&mut tracker, 140, vec![unrelated]);
+    assert!(tracker.running().is_empty());
 }

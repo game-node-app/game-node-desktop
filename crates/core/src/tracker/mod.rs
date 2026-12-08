@@ -3,7 +3,7 @@ pub mod runtime_sessions;
 pub mod scripted;
 
 use crate::playtime::Session;
-use crate::ports::ProcessInfo;
+use crate::ports::{ProcessInfo, StoreApp};
 use crate::provider::path::normalize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::UNIX_EPOCH;
@@ -18,6 +18,13 @@ pub struct Entry {
     pub counter: bool,
     pub game_id: Option<u64>,
     pub title: String,
+    /// The provider id, matching `StoreApp::source` on a process the store hosts.
+    pub provider: String,
+    /// The provider-local app id, matching `StoreApp::id`.
+    pub store_id: String,
+    /// When true, only store app-id evidence may mark this entry running; the executable path
+    /// never does. Store games hosted by a launch wrapper or compatibility layer set this.
+    pub requires_app_id: bool,
 }
 #[derive(Clone, Debug)]
 pub enum Input {
@@ -150,6 +157,8 @@ impl Tracker {
                                     new.install_dir != old.install_dir
                                         || new.counter != old.counter
                                         || new.source != old.source
+                                        || new.store_id != old.store_id
+                                        || new.requires_app_id != old.requires_app_id
                                 },
                             )
                         })
@@ -170,6 +179,8 @@ impl Tracker {
                                 && new.source == old.source
                                 && new.game_id == old.game_id
                                 && new.counter == old.counter
+                                && new.store_id == old.store_id
+                                && new.requires_app_id == old.requires_app_id
                         })
                 });
                 self.entries = entries;
@@ -434,6 +445,9 @@ fn match_policy<'a>(
     entries
         .values()
         .filter_map(|entry| {
+            if entry.requires_app_id {
+                return None;
+            }
             let root = compare(&entry.install_dir);
             let prefix = format!(
                 "{}{}",
@@ -464,6 +478,18 @@ fn match_policy<'a>(
         .map(|(_, _, e)| e)
 }
 
+/// A process reports the store app a launch wrapper or compatibility layer hosts. The app id is
+/// authoritative: it names the game even when the executable belongs to a runtime or Proton build.
+fn match_store_app<'a>(
+    entries: &'a BTreeMap<String, Entry>,
+    app: Option<&StoreApp>,
+) -> Option<&'a Entry> {
+    let app = app?;
+    entries.values().find(|entry| {
+        entry.requires_app_id && entry.provider == app.source && entry.store_id == app.id
+    })
+}
+
 /// A launched wrapper can hand execution to a child outside the game's installation folder.
 /// Keep that child with the entry matched by its parent chain, using PID plus creation time so a
 /// reused PID cannot inherit an old game's attribution.
@@ -480,6 +506,9 @@ fn match_process_policy<'a>(
     while let Some(process) = current {
         if !visited.insert((process.pid, process.created_at)) {
             return None;
+        }
+        if let Some(entry) = match_store_app(entries, process.store_app.as_ref()) {
+            return Some(entry);
         }
         if let Some(entry) = match_policy(entries, policies, &process.exe_path, windows) {
             return Some(entry);

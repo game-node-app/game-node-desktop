@@ -610,18 +610,21 @@ async fn gameplay_learning(classified_launcher: bool) {
         created_at: UNIX_EPOCH + Duration::from_secs((start_time - 10) as u64),
         exe_path: outside_path.to_string_lossy().into_owned(),
         parent: None,
+        store_app: None,
     };
     let uninst_proc = ProcessInfo {
         pid: 102,
         created_at: UNIX_EPOCH + Duration::from_secs((start_time - 10) as u64),
         exe_path: uninstall_path.to_string_lossy().into_owned(),
         parent: None,
+        store_app: None,
     };
     let launcher_proc = ProcessInfo {
         pid: 103,
         created_at: UNIX_EPOCH + Duration::from_secs((start_time - 5) as u64),
         exe_path: launcher_canonical.to_string_lossy().into_owned(),
         parent: None,
+        store_app: None,
     };
     h.processes.start(outside_proc.clone());
     h.processes.start(uninst_proc.clone());
@@ -643,6 +646,7 @@ async fn gameplay_learning(classified_launcher: bool) {
             pid: 103,
             created_at: UNIX_EPOCH + Duration::from_secs((start_time - 5) as u64),
         }),
+        store_app: None,
     };
     h.processes.start(game_proc.clone());
 
@@ -708,6 +712,7 @@ async fn gameplay_learning(classified_launcher: bool) {
         created_at: UNIX_EPOCH + Duration::from_secs((now + 30) as u64),
         exe_path: game_canonical.to_string_lossy().into_owned(),
         parent: None,
+        store_app: None,
     };
     h.processes.start(game_proc2.clone());
     h.engine.maintenance_at(now + 55);
@@ -772,6 +777,7 @@ async fn drm_free_session_tracking_restart_recovery_and_no_http_submission() {
         created_at: UNIX_EPOCH + Duration::from_secs((now - 20) as u64),
         exe_path: game_canonical.to_string_lossy().into_owned(),
         parent: None,
+        store_app: None,
     };
     h.processes.start(game_proc.clone());
 

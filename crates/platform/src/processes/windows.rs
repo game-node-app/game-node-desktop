@@ -77,6 +77,7 @@ fn inspect(pid: u32) -> Option<(ProcessInfo, Arc<Handle>)> {
             created_at,
             exe_path,
             parent: None,
+            store_app: None,
         },
         handle,
     ))

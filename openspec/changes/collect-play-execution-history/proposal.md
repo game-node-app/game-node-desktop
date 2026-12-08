@@ -2,79 +2,66 @@
 
 ## Planning status
 
-This proposal is the **next change to plan after `fix-steam-linux-runtime-tracking`**. Only the
-proposal is authored now: design, spec deltas and tasks are left for the next planning session so
-they can build on that change's final layer-detection contract and on the same reference Linux
-install. Everything below is recorded so the next session starts here.
+Fully planned: this proposal is followed by `design.md`, delta specs and `tasks.md`. It builds on
+the shipped `fix-steam-linux-runtime-tracking` change, which identifies a Linux Steam game by the
+app id its runtime or Proton layer reports.
 
 ## Why
 
-The execution facts are already known per installed game, but nothing durable records them per
-play. Today:
+The execution facts are known per installed game, but nothing durable records them per play.
+`StoredEntry.fields` holds the current `execution`, `execution_tool` and `execution_short`; that is
+the game's configuration, not what happened during a session, and a later scan can overwrite it.
 
-- The Steam scan persists `execution` (`native`/`proton`), `execution_tool` (for example
-  `Steam Linux Runtime 3.0`, `Proton 11.0-100`, `Proton-LayeredOverlay`), `execution_short`
-  (`sniper 3.0`, `scout 1.0`), `native_build` and `windows_build` in `StoredEntry.fields`. This is
-  the current configuration of a game, not what happened during a play.
-- `gamenode_core::playtime::Session` carries only `id`, `account_id`, `entry_key`, `game_id`,
-  `source`, `platform_id`, `started_at`, `checkpoint_at`, `ended_at`, persisted in
-  `playtime_sessions` (`crates/platform/migrations/0003_playtime.sql`).
-- `tracker::Entry` is built in `crates/app/src/engine/playtime.rs` from `StoredEntry` without the
-  execution fields, so the tracker and the session it opens cannot see them.
-- The scan can change between two plays — a newly installed Proton build, a user switching a game
-  from Proton to native — so the current entry facts cannot be used afterwards to reconstruct how
-  an earlier session ran.
+The playtime tables cannot answer the question either:
 
-History is only ever available from the moment recording starts: sessions that predate this change
-cannot be backfilled, because nothing recorded them.
+- `playtime_sessions` is written only for providers without a store counter, or when the Internal
+  preference is selected. The spec forbids measured sessions while a counter provider is on Store,
+  which is the default for Steam.
+- `playtime_totals` holds one cumulative number per game, so it says nothing about individual
+  plays or how they ran.
 
-The scope is deliberately **collection only**. The remote boundary is unchanged: sync submits
-provider totals through `PlaytimeApi::submit` (`gameId`, `platformId`, `source`,
-`totalPlaytimeSeconds`, `lastPlayedDate`), and measured sessions have no sender. Adding fields to a
-session therefore cannot leak to GameNode, which makes this a safe preparatory step for a later,
-consented telemetry change.
+So today a Steam game's history is one opaque total. History cannot be reconstructed later: a play
+that was never recorded is gone.
+
+This change records every play locally — including counter-backed Steam games — with the execution
+mode, runtime and tool that hosted it, and shows that history to the user in the game's detail pane.
+It is local-only and does not change totals, submissions or measured sessions.
 
 ## What Changes
 
-- **One immutable execution snapshot per measured session.** When a session opens, record how that
-  play ran: `mode` (`native`, `proton`, `unknown`), the layer `runtime` (normalized, for example
-  `sniper`, `scout`, `steamrt4`), the `tool` label (normalized version of the compatibility tool or
-  runtime that hosted it) and the `evidence` (`live` from the running layer tree, or `configured`
-  from the entry's stored facts). A session is never updated afterwards with a later scan.
-- **Live evidence first, stored facts second.** The layer tree that
-  `fix-steam-linux-runtime-tracking` reads for attribution also names the layer in use. When that
-  evidence exists, the snapshot comes from it; otherwise it falls back to the entry's `execution*`
-  fields. A game with neither is recorded as `unknown`, never guessed.
-- **Daily splits and resumes copy the snapshot.** A session that crosses a day boundary, or is
-  recovered after a restart, keeps the same execution facts so one play does not change mode
-  mid-session.
-- **Local-only storage.** New nullable columns on `playtime_sessions` (and the matching core
-  fields) behind an ordered migration; existing rows read back as `unknown`/`configured` absence.
-  No UI, no totals change, no new database table, no network request.
-- **Bounded, non-identifying labels.** Only the enumeration and short normalized version labels are
-  stored. No path, prefix, `compatdata` folder, environment value, command line, account or
-  hardware detail is retained.
+- **Every play gets a local history row.** When a tracked game starts, record one row per play for
+  the signed-in account: library key, matched game, source, platform 6, start and last checkpoint.
+  This includes counter-backed providers, where no measured session is recorded, so the row is
+  history only and never feeds totals or submissions.
+- **The row names how the play ran.** Capture an immutable execution snapshot at play start:
+  `mode` (`native`, `proton`, `unknown`), a normalized `runtime` (`sniper`, `scout`, `steamrt4`),
+  a normalized `tool` label (`Proton 11.0`, `GE-Proton10-25`, `Proton-LayeredOverlay`) and
+  `evidence` (`live` or `configured`). Live layer evidence wins; the entry's stored facts are the
+  fallback; neither yields `unknown` rather than a guess.
+- **Live evidence comes from the same process tree.** The Linux adapter already reads the app id; it
+  additionally names the layer from `STEAM_COMPAT_TOOL_PATHS`, which the live Proton run reported
+  as `Proton - Experimental:SteamLinuxRuntime_4`.
+- **The user can see their own history.** The game's detail pane gains a history section: the most
+  recent plays with date, duration and `Native · sniper 3.0` / `Proton 11.0` summary, plus a
+  per-mode total for the recorded history. The section is loaded on selection through a local
+  command, not embedded in the library snapshot.
+- **Storage and retention are bounded.** A new local table behind an ordered migration, with at
+  most 500 rows per account, oldest pruned first, and never a running play.
+- **Nothing leaves the machine.** No new request, no sync payload change, no removal of rows.
 
 ## Out of scope
 
-- Sending these facts to GameNode, consent/revocation UI, server contract, aggregation, retention
-  policy or offline upload queue — that is the following change.
-- Any library, status bar, tray or detail-pane presentation of the runtime; the execution view
-  already covers configured facts.
-- Non-Steam launchers (Heroic, Lutris), the Proton runner as an entry, launch behavior, playtime
-  totals, drifting, and rebuilding history that was never recorded.
-- Changing existing table semantics, totals, or the sync payload.
+- Sending history or aggregates to GameNode, consent/revocation UI, server contract and offline
+  upload — the later `report-play-execution-telemetry` change.
+- Replacing or retrofitting `playtime_totals`; the selected source still decides shown playtime.
+- Non-Steam launchers (Heroic, Lutris), the Proton runner as an entry, and launch behavior.
+- Reconstructing plays that happened before this change or before the game was tracked.
+- A global cross-game history browser or charts beyond the per-game detail summary.
 
 ## Ordering
 
-1. Implement, verify and archive `fix-steam-linux-runtime-tracking`; it defines the live layer
-   evidence this change records.
-2. Plan and implement this change. Collection starts here; nothing before it is recoverable.
-3. Then plan `report-play-execution-telemetry`: explicit consent, server contract for per-session
-   execution facts, aggregation by game/mode/runtime and revocation.
-
-Keeping collection separate from reporting means the local schema and the live detection can be
-validated on the reference install before any new data category leaves the machine.
+1. This change: local history collection, read path and detail-pane view.
+2. `report-play-execution-telemetry`: explicit consent, server contract, aggregation, revocation.
 
 ## Capabilities
 
@@ -84,24 +71,25 @@ None.
 
 ### Modified Capabilities
 
-- `desktop-playtime`: a measured session records the execution mode, runtime and tool that hosted
-  it, fixed at session start and preserved across daily splits and recovery.
-- `desktop-local-state`: the playtime session schema gains nullable execution columns through an
-  ordered migration, and existing rows keep working with no execution facts.
+- `desktop-playtime`: every play, including a counter-backed one, is recorded in a local history
+  with an immutable execution snapshot, and the history is bounded and never sent.
+- `desktop-local-state`: play history lives in its own table added by an ordered migration, and
+  existing sessions and totals upgrade untouched.
+- `desktop-library`: the detail pane shows the selected game's recorded plays and a per-mode
+  summary, loaded locally on selection.
 
 ## Impact
 
-- `crates/core/src/playtime/mod.rs`: add the snapshot to `Session` (mode, runtime, tool, evidence).
-- `crates/core/src/tracker/mod.rs`: build the snapshot when a session opens, from live evidence when
-  available and entry facts as fallback; copy it on daily split and recovery.
-- `crates/core/src/tracker/runtime_sessions.rs`: keep the runtime snapshot consistent with the
-  entry that opens the session.
-- `crates/app/src/engine/playtime.rs`: pass the stored execution fields into `tracker::Entry`.
-- `crates/plugin-steam` (or the attribution source settled by the previous change): expose the
-  normalized layer/tool label used for live evidence.
-- `crates/platform`: new `playtime_sessions` columns, migration, `open_session`/`sessions` mapping;
-  new migration tests for an existing database.
-- `crates/api`: no change; the submitter keeps sending totals only.
-- Specs: delta for `desktop-playtime` and `desktop-local-state`.
-- Tests: session snapshot from live and configured evidence, unknown case, daily split, restart
-  recovery, migration of an old database, and a test asserting the sync payload is unchanged.
+- `crates/core/src/ports`: `StoreApp` gains the normalized layer (runtime and tool) read from the
+  process tree; `ProcessInfo` keeps carrying it.
+- `crates/platform/src/processes/linux.rs`: extract and normalize `STEAM_COMPAT_TOOL_PATHS`.
+- `crates/core/src/tracker`: emit play-history start/stop effects for every entry, including
+  counter-backed ones, and carry the execution snapshot from the matched process or entry facts.
+- `crates/core/src/playtime`: the history row type, per-mode summary and retention rule.
+- `crates/app/src/engine`: write and read history on the storage worker; expose a selection-time
+  command for one entry's history.
+- `crates/platform`: new table, migration, queries and migration tests.
+- `crates/api`: unchanged; a test SHALL assert that a recorded play makes no request.
+- `ui`: detail-pane history section, i18n strings, mock data and Tests.
+- Docs: new/extended tracking guide, Linux acceptance record and `docs/development.md` only if the
+  mock needs describing.

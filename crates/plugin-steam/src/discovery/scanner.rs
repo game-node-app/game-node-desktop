@@ -51,7 +51,7 @@ fn listed_libraries(files: &dyn Files, root: &str) -> Vec<String> {
     paths
 }
 
-fn read_game(files: &dyn Files, library: &str, file_name: &str) -> Option<RawRecord> {
+fn read_game(files: &dyn Files, root: &str, library: &str, file_name: &str) -> Option<RawRecord> {
     let steamapps = path::join(library, "steamapps");
     let file = path::join(&steamapps, file_name);
     let text = match files.read_to_string(&file) {
@@ -89,12 +89,21 @@ fn read_game(files: &dyn Files, library: &str, file_name: &str) -> Option<RawRec
         id: Some(id.to_owned()),
         name: state.text("name").map(str::to_owned),
         install_dir: Some(install_dir),
+        steam_root: Some(root.to_owned()),
+        library: Some(library.to_owned()),
         ..RawRecord::default()
     };
     if let Some(flags) = state.text("StateFlags") {
         record
             .fields
             .insert("state_flags".to_owned(), flags.trim().to_owned());
+    }
+    if let Some(depots) = state.get("InstalledDepots") {
+        for (id, _) in depots.entries() {
+            if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) {
+                record.installed_depots.push(id.clone());
+            }
+        }
     }
     Some(record)
 }
@@ -143,7 +152,7 @@ pub fn scan(input: &ScanInput<'_>) -> Result<Scanned, String> {
             for name in names {
                 let lower = name.to_ascii_lowercase();
                 if lower.starts_with("appmanifest_") && lower.ends_with(".acf") {
-                    records.extend(read_game(input.files, &library, &name));
+                    records.extend(read_game(input.files, &root, &library, &name));
                 }
             }
         }

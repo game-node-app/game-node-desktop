@@ -6,6 +6,8 @@ use std::{
     io,
     path::Path,
 };
+pub mod appinfo;
+pub mod compat;
 pub mod counter;
 mod keyvalues;
 #[cfg(test)]
@@ -16,10 +18,15 @@ mod scanner;
 #[cfg(test)]
 mod tests;
 
+pub trait ReadSeek: io::Read + io::Seek {}
+impl<T: io::Read + io::Seek> ReadSeek for T {}
+
 pub trait Files: Send + Sync {
     fn canonicalize(&self, path: &str) -> io::Result<String>;
     fn read_dir(&self, path: &str) -> io::Result<Vec<String>>;
     fn read_to_string(&self, path: &str) -> io::Result<String>;
+    fn read_to_string_bounded(&self, path: &str, max: usize) -> io::Result<String>;
+    fn open(&self, path: &str) -> io::Result<Box<dyn ReadSeek>>;
     fn is_dir(&self, path: &str) -> bool;
 }
 
@@ -28,7 +35,7 @@ pub trait RootResolver {
     fn registry_string(&self, key: &str, value: &str) -> Option<String>;
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
     Windows,
@@ -73,6 +80,9 @@ struct RawRecord {
     name: Option<String>,
     install_dir: Option<String>,
     fields: BTreeMap<String, String>,
+    steam_root: Option<String>,
+    library: Option<String>,
+    installed_depots: Vec<String>,
 }
 
 pub struct ScanInput<'a> {
@@ -135,11 +145,41 @@ impl Manifest {
         files: &dyn Files,
         resolver: &dyn RootResolver,
     ) -> Result<Scan, String> {
+        let mut cache = crate::discovery::compat::LastKnown::default();
+        self.scan_with_location_and_cache(platform, files, resolver, &mut cache)
+    }
+
+    /// Scans and reuses the last facts for games whose required local sources could not be read.
+    pub fn scan_with_location_and_cache(
+        &self,
+        platform: Platform,
+        files: &dyn Files,
+        resolver: &dyn RootResolver,
+        cache: &mut crate::discovery::compat::LastKnown,
+    ) -> Result<Scan, String> {
         let roots = self.resolve_roots(platform, resolver);
         let scanned = scanner::scan(&ScanInput {
             files,
             roots: &roots,
         })?;
+
+        let mut by_root: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for record in &scanned.records {
+            if let (Some(root), Some(id)) = (&record.steam_root, &record.id) {
+                by_root.entry(root.clone()).or_default().push(id.clone());
+            }
+        }
+        let compat: BTreeMap<String, crate::discovery::compat::Compat> = by_root
+            .into_iter()
+            .map(|(root, apps)| {
+                (
+                    root.clone(),
+                    crate::discovery::compat::Compat::read(files, &root, &apps),
+                )
+            })
+            .collect();
+
+        let mut next_cache = crate::discovery::compat::LastKnown::new();
         let mut seen = BTreeSet::new();
         let records = scanned
             .records
@@ -155,6 +195,38 @@ impl Manifest {
                 {
                     return None;
                 }
+                let mut fields = record.fields;
+                if platform == Platform::Linux {
+                    let source = record.steam_root.as_ref().and_then(|root| compat.get(root));
+                    let facts = source
+                        .map(|source| {
+                            let version = record.library.as_ref().and_then(|library| {
+                                files
+                                    .read_to_string_bounded(
+                                        &path::join(
+                                            &path::join(
+                                                &path::join(library, "steamapps"),
+                                                "compatdata",
+                                            ),
+                                            &format!("{id}/version"),
+                                        ),
+                                        256,
+                                    )
+                                    .ok()
+                            });
+                            source.resolve(&id, &record.installed_depots, version.as_deref())
+                        })
+                        .unwrap_or_default();
+                    let resolved = facts.fields();
+                    let degraded = source.is_some_and(|source| source.degraded);
+                    crate::discovery::compat::clear_fact_fields(&mut fields);
+                    let effective =
+                        crate::discovery::compat::effective_facts(cache, &id, resolved, degraded);
+                    fields.extend(effective.clone());
+                    if !effective.is_empty() {
+                        next_cache.insert(id.clone(), effective);
+                    }
+                }
                 Some(Installed {
                     id,
                     install_dir,
@@ -162,10 +234,13 @@ impl Manifest {
                         .name
                         .map(|name| name.trim().to_owned())
                         .filter(|name| !name.is_empty()),
-                    fields: record.fields,
+                    fields,
                 })
             })
             .collect();
+        if platform == Platform::Linux {
+            *cache = next_cache;
+        }
         Ok(Scan {
             records,
             install_root: scanned.install_root,
@@ -210,6 +285,19 @@ impl Files for StdFiles {
     }
     fn read_to_string(&self, path: &str) -> io::Result<String> {
         std::fs::read_to_string(path)
+    }
+    fn read_to_string_bounded(&self, path: &str, max: usize) -> io::Result<String> {
+        let metadata = std::fs::metadata(path)?;
+        if metadata.len() > max as u64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "file is larger than the allowed bound",
+            ));
+        }
+        std::fs::read_to_string(path)
+    }
+    fn open(&self, path: &str) -> io::Result<Box<dyn ReadSeek>> {
+        Ok(Box::new(std::fs::File::open(path)?))
     }
     fn is_dir(&self, path: &str) -> bool {
         Path::new(path).is_dir()

@@ -523,6 +523,7 @@ async fn full_provider_restores_logs_in_syncs_and_handles_failed_then_successful
         account: Mutex::new(None),
         login: LoginAttempt::default(),
         contexts: Mutex::new(Contexts::default()),
+        facts: Arc::new(Mutex::new(crate::discovery::compat::LastKnown::default())),
     });
     let run = tokio::spawn(gamenode_plugin_sdk::run(session, plugin));
     let (init, _) = execute(
@@ -731,6 +732,7 @@ impl Harness {
             account: Mutex::new(None),
             login: LoginAttempt::default(),
             contexts: Mutex::new(Contexts::default()),
+            facts: Arc::new(Mutex::new(crate::discovery::compat::LastKnown::default())),
         });
         let run = tokio::spawn(gamenode_plugin_sdk::run(session, plugin));
         let mut harness = Self {

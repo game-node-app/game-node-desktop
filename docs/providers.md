@@ -68,6 +68,9 @@ Runtime, a Proton build or a soundtrack does not become a game even when a new i
 the list. A record with no usable appinfo falls back to the static `exclude_ids` rule; that same
 list keeps applying to the owned catalog and to the Windows scan, which do not read appinfo types.
 
+Running Steam games on Linux are identified from the app id in the process tree rather than from an
+executable path; see [steam-runtime-tracking.md](steam-runtime-tracking.md).
+
 ## Catalog capability
 
 `catalog = { plugin = "org.gamenode.plugin.steam-discovery" }` declares that the provider can read games beyond what the

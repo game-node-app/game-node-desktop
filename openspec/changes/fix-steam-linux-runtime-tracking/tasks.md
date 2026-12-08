@@ -42,7 +42,7 @@
   Verify: `cargo test --locked -p gamenode-core` covers a Proton process under a Proton folder, a
   native game under SLR via its layer tree, a parent `SteamLaunch` id, a game-versus-tool match, a
   Steam exe with no app id staying unmarked, PID reuse and unchanged manual policies.
-- [ ] 3.2 Feed the store id from `crates/app/src/engine/playtime.rs` and verify the status
+- [x] 3.2 Feed the store id from `crates/app/src/engine/playtime.rs` and verify the status
   bar/tray running title names the game for a Proton process and a native runtime process, and
   never a tool when both are present. Verify: `cargo test --locked -p gamenode-app --lib` and the
   core running-title tests pass.
@@ -52,10 +52,10 @@
 
 ## 4. Integration verification
 
-- [ ] 4.1 Run `cargo test --locked -p gamenode-plugin-steam`, `cargo test --locked -p
+- [x] 4.1 Run `cargo test --locked -p gamenode-plugin-steam`, `cargo test --locked -p
   gamenode-core`, `cargo test --locked -p gamenode-app`, `cargo fmt --check` and the UI suite;
   record the results.
-- [ ] 4.2 Run `cargo xwin check --locked -p gamenode-app --target x86_64-pc-windows-msvc` and
+- [x] 4.2 Run `cargo xwin check --locked -p gamenode-app --target x86_64-pc-windows-msvc` and
   confirm Windows process fixtures still pass with `store_app = None`.
 - [ ] 4.3 On the reference Linux Steam install, confirm Steam Linux Runtime 4.0 and Proton 11.0
   are absent from the library, a Proton game's row and status bar name the game, the native game

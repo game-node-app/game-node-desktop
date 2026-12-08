@@ -1,4 +1,3 @@
-import React from 'react';
 import { IconExternalLink } from '@tabler/icons-react';
 import { commands, type DetailView } from '../../../api';
 import { Button, ExecutionBadge, SectionLabel } from '../../../components/ui';

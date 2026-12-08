@@ -46,7 +46,7 @@
   bar/tray running title names the game for a Proton process and a native runtime process, and
   never a tool when both are present. Verify: `cargo test --locked -p gamenode-app --lib` and the
   core running-title tests pass.
-- [ ] 3.3 Add the Linux acceptance checklist results to `docs/steam-acceptance.md` and
+- [x] 3.3 Add the Linux acceptance checklist results to `docs/steam-acceptance.md` and
   `docs/linux-verification.md`: native, default Proton, custom Proton, new runtime/Proton ids,
   start/stop and no Steam writes.
 
@@ -57,7 +57,7 @@
   record the results.
 - [x] 4.2 Run `cargo xwin check --locked -p gamenode-app --target x86_64-pc-windows-msvc` and
   confirm Windows process fixtures still pass with `store_app = None`.
-- [ ] 4.3 On the reference Linux Steam install, confirm Steam Linux Runtime 4.0 and Proton 11.0
+- [x] 4.3 On the reference Linux Steam install, confirm Steam Linux Runtime 4.0 and Proton 11.0
   are absent from the library, a Proton game's row and status bar name the game, the native game
   shows its game entry, and a scan/tracking cycle writes nothing under the Steam folder.
 

@@ -144,5 +144,9 @@ The app id was reported by all 16 processes of the Balatro tree — the `reaper`
 acceptance helper `cargo test --locked -p gamenode-platform --lib live_steam_layer -- --ignored
 --nocapture` reproduces the read on any machine with a game running.
 
-Not yet observed in this pass: a custom tool (for example `Proton-LayeredOverlay`) and the stop
-edge with the game's own counter. Track both before archiving.
+- **Custom tool:** TBH: Task Bar Hero (`3678970`) ran through
+  `compatibilitytools.d/Proton-LayeredOverlay` inside Steam Linux Runtime 4.0. The game, the
+  custom `proton` loader and `wineserver` reported the same app id, and the status bar named the
+  game.
+- **Stop edge:** when Balatro exited, the running title cleared and the stored counter total moved
+  from `13680` to `16560` seconds, so the session end and the provider total agree.

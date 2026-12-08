@@ -86,7 +86,7 @@ pub fn read(
 ) -> Result<AppInfo, AppInfoError> {
     let mut file = files.open(path).map_err(|_| AppInfoError::Io)?;
     let len = file.seek(SeekFrom::End(0)).map_err(|_| AppInfoError::Io)?;
-    if len < HEADER_LEN || len > MAX_FILE {
+    if !(HEADER_LEN..=MAX_FILE).contains(&len) {
         return Err(AppInfoError::Unsupported);
     }
     file.seek(SeekFrom::Start(0))
@@ -429,7 +429,7 @@ fn parse_dict(
         let key = strings
             .get(key as usize)
             .cloned()
-            .unwrap_or_else(|| String::new());
+            .unwrap_or_else(String::new);
         let value = match kind {
             0x00 => Value::Dict(parse_dict(data, position, strings, depth + 1)?),
             0x01 => {
@@ -465,10 +465,8 @@ fn parse_dict(
                 if end + 1 >= data.len() {
                     return Err(());
                 }
-                let units: Vec<u16> = data[*position..end]
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                    .collect();
+                let (pairs, _) = data[*position..end].as_chunks::<2>();
+                let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
                 let text = String::from_utf16_lossy(&units);
                 *position = end + 2;
                 Value::WideText(text)

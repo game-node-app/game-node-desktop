@@ -195,6 +195,13 @@ impl Manifest {
                 {
                     return None;
                 }
+                if platform == Platform::Linux
+                    && let Some(source) =
+                        record.steam_root.as_ref().and_then(|root| compat.get(root))
+                    && source.is_non_game(&id)
+                {
+                    return None;
+                }
                 let mut fields = record.fields;
                 if platform == Platform::Linux {
                     let source = record.steam_root.as_ref().and_then(|root| compat.get(root));

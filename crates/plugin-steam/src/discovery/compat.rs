@@ -239,6 +239,21 @@ impl Compat {
         }
     }
 
+    /// Whether appinfo identifies the app as a tool, config or DLC rather than a game.
+    pub fn is_non_game(&self, app_id: &str) -> bool {
+        self.appinfo
+            .as_ref()
+            .and_then(|info| {
+                app_id
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .and_then(|id| info.apps.get(&id))
+            })
+            .and_then(|app| app.app_type.as_deref())
+            .is_some_and(|app_type| matches!(app_type, "tool" | "config" | "dlc"))
+    }
+
     fn mapping_tool(
         &self,
         mappings: &[Mapping],

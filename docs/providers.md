@@ -41,7 +41,7 @@ the host resolves them through the provider context and bounded file-access serv
 | `catalog` | no | `{ plugin = "<plugin-id>" }` for a host-approved catalog plugin. A provider without a catalog has no account connection and no owned-library import. |
 | `launch`, `install` | no | `{ uri = "<template>" }`. A provider without one has no Play or Install. |
 | `match` | no | `{ external_category = N }`: the GameNode external-game category of the provider's ids. Without it, games are never matched automatically. |
-| `exclude_ids` | no | Provider ids that are never shown: tools, runtimes and redistributables. |
+| `exclude_ids` | no | Provider ids that are never shown: tools, runtimes and redistributables. The bundled Steam list is best effort and grows as Valve ships new runtimes and Proton builds; `4183110` (Steam Linux Runtime 4.0) and `4628710` (Proton 11.0) are the latest additions. |
 | `roots.windows`, `roots.linux` | no | Declarative provider roots for host implementations that use them. Plugin policy may instead keep OS-specific roots in trusted plugin data and query them through host services. |
 
 Registry roots are only valid under `roots.windows` and must start with `HKCU\` or `HKLM\`. A root
@@ -59,6 +59,14 @@ without a usable id or name is dropped and logged, repeated ids keep the first r
 `exclude_ids` applies to catalog records as well. A catalog-only entry is not installed, so its
 install folder is empty; installing the game later makes the same entry installed and keeps its
 match and cover.
+
+### Non-game Steam apps
+
+Steam classifies every installed app in `appinfo.vdf`. On Linux the bundled scan reads that type and
+drops `tool`, `config` and `dlc` records after the explicit `exclude_ids` check, so a Steam Linux
+Runtime, a Proton build or a soundtrack does not become a game even when a new id is missing from
+the list. A record with no usable appinfo falls back to the static `exclude_ids` rule; that same
+list keeps applying to the owned catalog and to the Windows scan, which do not read appinfo types.
 
 ## Catalog capability
 

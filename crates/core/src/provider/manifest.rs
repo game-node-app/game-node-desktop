@@ -52,6 +52,10 @@ pub struct Manifest {
     pub launch: Option<UriAction>,
     #[serde(default)]
     pub install: Option<UriAction>,
+    /// A URI that opens the game in the provider's own client (for example its store page).
+    /// URI-only: an executable details action is invalid.
+    #[serde(default)]
+    pub details: Option<UriAction>,
     #[serde(default, rename = "match")]
     pub matching: Option<MatchSpec>,
     /// Provider-local ids that are never shown (tools, runtimes, redistributables).

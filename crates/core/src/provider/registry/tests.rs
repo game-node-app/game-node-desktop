@@ -903,3 +903,38 @@ fn the_epic_login_policy_is_cookie_free_and_reads_only_the_authorization_code() 
     assert!(policy.probe_script.contains("authorization_code"));
     assert!(!policy.probe_script.to_ascii_lowercase().contains("cookie"));
 }
+
+#[test]
+fn details_is_an_optional_uri_action_and_executable_details_is_rejected() {
+    let text = format!(
+        "{}\ndetails = {{ uri = \"test://details/{{id}}\" }}",
+        minimal("shop")
+    );
+    let loaded = load(&[("shop.toml", &text)], Platform::Linux);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let provider = loaded.get("shop").unwrap();
+    assert!(provider.has_details());
+    let record = Record {
+        id: "42".into(),
+        name: None,
+        install_dir: "/games/42".into(),
+        fields: Default::default(),
+    };
+    assert_eq!(
+        provider.details_uri(&record).unwrap().as_str(),
+        "test://details/42"
+    );
+    assert!(provider.can_details(&record));
+
+    let bad = format!(
+        "{}\ndetails = {{ executable = \"manual\" }}",
+        minimal("shop")
+    );
+    let loaded = load(&[("shop.toml", &bad)], Platform::Linux);
+    assert_eq!(loaded.diagnostics.len(), 1);
+    assert!(
+        loaded.diagnostics[0]
+            .problem
+            .contains("executable details actions are unsupported")
+    );
+}

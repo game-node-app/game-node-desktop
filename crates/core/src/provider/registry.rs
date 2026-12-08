@@ -110,6 +110,7 @@ pub struct Provider {
     scanner: ScanFn,
     launch: Option<Template>,
     install: Option<Template>,
+    details: Option<Template>,
     roots: Vec<(Platform, Root)>,
 }
 
@@ -204,6 +205,10 @@ impl Provider {
         self.install.is_some()
     }
 
+    pub fn has_details(&self) -> bool {
+        self.details.is_some()
+    }
+
     /// The URI that plays the game. Fails if the provider has no launch template or the record
     /// lacks a field the template needs.
     pub fn launch_uri(&self, record: &Record) -> Result<Url, ActionError> {
@@ -223,6 +228,15 @@ impl Provider {
             .fill(record)?)
     }
 
+    /// The URI that opens the game in the provider's own client.
+    pub fn details_uri(&self, record: &Record) -> Result<Url, ActionError> {
+        Ok(self
+            .details
+            .as_ref()
+            .ok_or(ActionError::Unsupported)?
+            .fill(record)?)
+    }
+
     /// Whether the launch template can be filled from the record.
     pub fn can_launch(&self, record: &Record) -> bool {
         (self.is_manual_executable() && record.field("available") == Some("true"))
@@ -231,6 +245,10 @@ impl Provider {
 
     pub fn can_install(&self, record: &Record) -> bool {
         self.install.as_ref().is_some_and(|t| t.applies_to(record))
+    }
+
+    pub fn can_details(&self, record: &Record) -> bool {
+        self.details.as_ref().is_some_and(|t| t.applies_to(record))
     }
 
     pub fn resolve_roots(&self, platform: Platform, resolver: &dyn RootResolver) -> Vec<String> {
@@ -423,12 +441,6 @@ fn validate(
     {
         return Err("invalid or unauthorized achievement backend declaration".into());
     }
-    if let Some(id) = &manifest.scan.plugin
-        && (manifest.launch.is_some() || manifest.install.is_some())
-        && !plugin(id)?.actions
-    {
-        return Err("provider plugin actions are not authorized".into());
-    }
     let executable = matches!(
         manifest.launch,
         Some(super::manifest::UriAction::Executable { .. })
@@ -450,8 +462,21 @@ fn validate(
     ) {
         return Err("executable install actions are unsupported".into());
     }
+    if matches!(
+        manifest.details,
+        Some(super::manifest::UriAction::Executable { .. })
+    ) {
+        return Err("executable details actions are unsupported".into());
+    }
+    if let Some(id) = &manifest.scan.plugin
+        && (manifest.launch.is_some() || manifest.install.is_some() || manifest.details.is_some())
+        && !plugin(id)?.actions
+    {
+        return Err("provider plugin actions are not authorized".into());
+    }
     let launch = template(&manifest.launch, "launch")?;
     let install = template(&manifest.install, "install")?;
+    let details = template(&manifest.details, "details")?;
     if manifest.exclude_ids.iter().any(|id| id.trim().is_empty()) {
         return Err("`exclude_ids` contains an empty id".to_owned());
     }
@@ -461,6 +486,7 @@ fn validate(
         scanner,
         launch,
         install,
+        details,
         roots,
     })
 }

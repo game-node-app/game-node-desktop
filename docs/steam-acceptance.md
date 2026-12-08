@@ -83,3 +83,42 @@ Suggested manual pass (when available):
    games first, and a restart shows the cached catalog before the network finishes.
 
 Record the four results in the change notes before archiving.
+
+## Linux execution facts (change `add-steam-linux-execution-view`)
+
+The provider records whether an installed Steam game runs natively or through Proton, its tool or
+runtime, and whether the other build exists. The contract is in
+[steam-linux-execution.md](steam-linux-execution.md). Check on a real Linux Steam install:
+
+| Check | Expected |
+| --- | --- |
+| Native game | `execution=native`, the runtime name, and `execution_short` such as `sniper 3.0` |
+| Proton game | `execution=proton` and the tool name, including a custom GE or patched build |
+| Dual-build game run through Proton | `execution=proton` and `native_build=available` |
+| Forced platform | The `compat.vdf` `src` build platform wins over the app default |
+| Tool outside the Steam root | Falls back to the sanitized mapping id rather than a generic `Proton` |
+| Game never launched | The installed depots still classify it |
+| Unreadable `appinfo.vdf` | The last known facts survive; a first degraded scan reports none |
+| Steam files | Nothing under the Steam folder changes |
+| Network | The discovery path makes no request |
+
+### Result — 2026-12-08
+
+Run against the reference Linux install with the development test
+`resolves_the_reference_steam_library` (ignored by default) plus a manual read of the Steam
+configuration:
+
+- `appcache/appinfo.vdf` is v41 (`0x07564429`) in both the native and the Flatpak roots; no older
+  version is present.
+- Dota 2: `native`, `Steam Linux Runtime 3.0`, `sniper 3.0`, native and Windows builds available.
+- Stardew Valley: `native`, `Steam Linux Runtime 1.0`, `scout 1.0`.
+- TBH: Task Bar Hero: `proton`, `Proton-LayeredOverlay`, native build unavailable. Its
+  `compatibilitytools.d` manifest is inside the Steam root.
+- Baldur's Gate 3: no app manifest is currently installed, so it has no execution facts; the
+  owned entry stays without a badge until it is installed.
+- Custom tools `Proton-GE Latest` and `Proton-LayeredOverlay` are in
+  `<steam root>/compatibilitytools.d`; no system path or `STEAM_EXTRA_COMPAT_TOOLS_PATHS` is used.
+- `userdata/<account>/config/compat.vdf` exists with `platform_overrides` entries whose `src` is
+  `windows` for the Windows builds; the field is read-only.
+- The unreadable-cache and first-degraded-scan cases are covered by the plugin tests; the reader
+  never writes to the Steam folder and the discovery module has no network client.

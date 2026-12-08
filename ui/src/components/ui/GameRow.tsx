@@ -12,6 +12,7 @@ import {
 import { coverAssetUrl, type Row } from '../../api';
 import { useI18n } from '../../i18n';
 import { Checkbox } from './Checkbox';
+import { ExecutionBadge } from './ExecutionBadge';
 import { GameCover } from './GameCover';
 import { Pill } from './Pill';
 import { cx } from './cx';
@@ -164,6 +165,14 @@ export function GameRow({
     : t('Library::Add to favorites');
 
   const flags: React.ReactNode[] = [];
+  if (row.execution) {
+    flags.push(
+      <ExecutionBadge
+        key="execution"
+        execution={row.execution}
+      />,
+    );
+  }
   if (row.running) {
     flags.push(
       <Flag
@@ -200,6 +209,16 @@ export function GameRow({
         label={t('Library::Family shared')}
         iconClassName="text-text-secondary"
       />,
+    );
+  }
+  if (
+    row.execution?.mode === 'proton' &&
+    row.execution.nativeBuild === true
+  ) {
+    flags.push(
+      <span key="native-available" className="text-success">
+        {t('Library::Native build available')}
+      </span>,
     );
   }
   if (row.hidden) {

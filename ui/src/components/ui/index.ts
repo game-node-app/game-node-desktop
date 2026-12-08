@@ -12,6 +12,12 @@ export { Kbd, KbdCombo } from './Kbd';
 export type { KbdComboProps, KbdProps } from './Kbd';
 export { Pill, PILL_TONE_CLASSES } from './Pill';
 export type { PillProps, PillTone } from './Pill';
+export {
+  ExecutionBadge,
+  executionFullText,
+  executionText,
+} from './ExecutionBadge';
+export type { ExecutionBadgeProps } from './ExecutionBadge';
 export { Switch } from './Switch';
 export type { SwitchProps } from './Switch';
 export { Checkbox } from './Checkbox';

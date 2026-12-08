@@ -169,6 +169,16 @@ pub enum PlayedFilter {
     Unplayed,
 }
 
+/// One execution mode the library can be narrowed to. `Unknown` means a provider that reports
+/// execution for other entries did not report it for this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExecutionFilter {
+    Native,
+    Proton,
+    Unknown,
+}
+
 /// A relative window over the entry's last played time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -272,6 +282,9 @@ pub struct LibraryFilters {
     pub added: AddedFilter,
     pub favorites_only: bool,
     pub running_only: bool,
+    /// Execution modes; empty means every mode. Several values are alternatives.
+    #[serde(default)]
+    pub execution: Vec<ExecutionFilter>,
     /// Reveal hidden entries in the library, counts and navigation.
     pub show_hidden: bool,
     /// The old single match state, folded into `match_states` by [`Self::normalized`]. Never
@@ -298,6 +311,7 @@ struct LibraryFiltersSeed {
     added: AddedFilter,
     favorites_only: bool,
     running_only: bool,
+    execution: Vec<ExecutionFilter>,
     show_hidden: bool,
     /// The previous build stored one value under this key; `any` meant no filter.
     #[serde(rename = "matchState")]
@@ -319,6 +333,7 @@ impl<'de> Deserialize<'de> for LibraryFilters {
             added: seed.added,
             favorites_only: seed.favorites_only,
             running_only: seed.running_only,
+            execution: seed.execution,
             show_hidden: seed.show_hidden,
             legacy_match_state: seed.legacy_match_state,
             legacy_played: seed.playtime.played(),

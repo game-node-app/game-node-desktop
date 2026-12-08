@@ -41,6 +41,7 @@ describe('library filter defaults', () => {
       lastPlayed: 'any',
       release: 'any',
       added: 'any',
+      execution: [],
       favoritesOnly: false,
       runningOnly: false,
       showHidden: false,

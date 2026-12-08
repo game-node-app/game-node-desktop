@@ -11,6 +11,7 @@ mod catalog;
 pub mod cover;
 mod cover_queue;
 pub mod custom_launch;
+pub mod execution;
 pub mod favorites;
 pub mod launch;
 pub mod launch_plan;
@@ -43,6 +44,7 @@ pub use custom_launch::{
     CustomLaunchModLayer, CustomLaunchMutation, CustomLaunchRecipe, LaunchRecipeSelection,
     LaunchRecipeSelectionWrite,
 };
+pub use execution::{ExecutionMode, ExecutionView};
 pub use launch::{
     LaunchError, LaunchKind, LaunchState, LaunchStateView, LaunchStatus, open_action,
 };
@@ -51,7 +53,7 @@ pub use launch_plan::{
     LaunchPlanTarget,
 };
 pub use layout::{
-    AddedFilter, AvailabilityFilter, CoverSize, DAY_SECONDS, FIRST_RELEASE_DECADE,
+    AddedFilter, AvailabilityFilter, CoverSize, DAY_SECONDS, ExecutionFilter, FIRST_RELEASE_DECADE,
     GameNodeStatusFilter, GroupBy, LastPlayedFilter, LibraryFilters, LibraryLayout, LibraryScope,
     MatchFilterValue, PlayedFilter, PlaytimeThreshold, ProviderFilter, RECENT_DAYS, ReleaseFilter,
     SidebarSelection, Sort, SortDirection, SortField, SortKey, SortOrder, ViewMode, YEAR_SECONDS,

@@ -12,6 +12,7 @@ import { coverAssetUrl, type CoverSize, type Row } from '../../api';
 import { useI18n } from '../../i18n';
 import { cx } from './cx';
 import { GameCover } from './GameCover';
+import { ExecutionBadge } from './ExecutionBadge';
 import {
   MATCH_DOT_CLASSES,
   formatCopy,
@@ -257,6 +258,12 @@ export function GameTile({
           >
             <IconStarFilled size={12} aria-hidden="true" className="text-warning" />
           </span>
+        ) : null}
+
+        {row.execution ? (
+          <div className="pointer-events-none absolute bottom-[6px] left-[6px] z-10 max-w-[148px]">
+            <ExecutionBadge execution={row.execution} compact />
+          </div>
         ) : null}
 
         {showPrimary ? (

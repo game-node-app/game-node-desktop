@@ -340,6 +340,20 @@ export function buildFilterChips(
     });
   }
 
+  if (filters.execution.length > 0) {
+    const labels = {
+      native: t('Filters::ExecutionNative'),
+      proton: t('Filters::ExecutionProton'),
+      unknown: t('Filters::ExecutionUnknown'),
+    };
+    chips.push({
+      id: 'execution',
+      label: facetLabel(t, 'Filters::Execution'),
+      value: filters.execution.map((value) => labels[value]).join(', '),
+      remove: () => ({ ...filters, execution: [] }),
+    });
+  }
+
   if (filters.favoritesOnly) {
     chips.push({
       id: 'favorites',

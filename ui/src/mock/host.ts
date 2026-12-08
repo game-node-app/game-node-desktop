@@ -270,6 +270,32 @@ const allRows: Row[] = titles.map((title, index) => {
     running: index === 0, status: index === 2 ? 'unmatched' : { matched: { gameId: index + 1, source: 'automatic' } },
     sessionStartedAt: index === 0 ? NOW - 2530 : null,
     coverFile: `mock-${index}.svg`,
+    execution:
+      steam && installed
+        ? index === 0
+          ? {
+              mode: 'native' as const,
+              tool: 'Steam Linux Runtime 3.0',
+              short: 'sniper 3.0',
+              nativeBuild: true,
+              windowsBuild: true,
+            }
+          : index === 2
+            ? {
+                mode: 'proton' as const,
+                tool: 'Proton-GE Latest',
+                nativeBuild: true,
+                windowsBuild: true,
+              }
+            : {
+                mode: 'native' as const,
+                tool: 'Steam Linux Runtime 1.0',
+                short: 'scout 1.0',
+                nativeBuild: true,
+                windowsBuild: true,
+              }
+        : null,
+    detailsAvailable: provider === 'steam',
     playtime: {
       seconds: index * 3720,
       source: 'store',
@@ -943,6 +969,23 @@ function createLargeLibraryRows(): Row[] {
       running: false,
       status: index % 5 === 0 ? 'unmatched' : { matched: { gameId: index + 1, source: 'automatic' } },
       coverFile: `mock-${index % 12}.svg`,
+      execution: installed
+        ? index % 3 === 0
+          ? {
+              mode: 'native' as const,
+              tool: 'Steam Linux Runtime 3.0',
+              short: 'sniper 3.0',
+              nativeBuild: true,
+              windowsBuild: true,
+            }
+          : {
+              mode: 'proton' as const,
+              tool: 'Proton 9.0',
+              nativeBuild: index % 3 === 1,
+              windowsBuild: true,
+            }
+        : null,
+      detailsAvailable: true,
       playtime: { seconds: installed ? index * 600 : null, source: 'store', lastPlayedAt: installed ? NOW - index * 3600 : null },
       releaseYear: 2000 + (index % 25),
       addedAt: NOW - index * DAY,
@@ -3286,6 +3329,7 @@ export function createMockHost(options: {
         stores: filters.stores,
         matchStates: filters.matchStates,
         gamenodeStatus: filters.gamenodeStatus,
+        execution: filters.execution,
         playtime: filters.playtime,
         played: filters.played,
         lastPlayed: filters.lastPlayed,

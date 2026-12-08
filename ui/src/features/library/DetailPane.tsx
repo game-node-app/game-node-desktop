@@ -22,6 +22,7 @@ import { MatchSection } from './detail/MatchSection';
 import { AchievementsSection } from './detail/AchievementsSection';
 import { MultiSelectionPane } from './detail/MultiSelectionPane';
 import { OnThisPcSection } from './detail/OnThisPcSection';
+import { ExecutionSection } from './detail/ExecutionSection';
 import { LaunchRecipeSelector } from './detail/LaunchRecipeSelector';
 import {
   entryRegistrationId,
@@ -123,7 +124,9 @@ export const DetailPane: React.FC = () => {
     if (launch.state === 'opening') {
       return launch.kind === 'play'
         ? t('Library::Opening the game in its store…')
-        : t('Library::Opening the store to install…');
+        : launch.kind === 'details'
+          ? t('Library::Opening the game page in its store…')
+          : t('Library::Opening the store to install…');
     }
     if (typeof launch.state === 'object' && 'failed' in launch.state) {
       switch (launch.state.failed) {
@@ -395,6 +398,8 @@ export const DetailPane: React.FC = () => {
                 isRunning={isRunning}
                 portProvenance={portProvenance ?? null}
               />
+
+              <ExecutionSection detail={detail} />
 
               {isDrmFree ? (
                 <LocalGameSections

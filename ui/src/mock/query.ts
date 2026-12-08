@@ -5,6 +5,7 @@
  * the engine. `host.test.ts` exercises it directly with custom rows.
  */
 import type {
+  ExecutionFilter,
   FilterCounts,
   GameNodeStatusFilter,
   GroupBy,
@@ -38,7 +39,12 @@ const FACET_RELEASE = 1 << 7;
 const FACET_ADDED = 1 << 8;
 const FACET_FAVORITES = 1 << 9;
 const FACET_RUNNING = 1 << 10;
-const ALL_FACETS = (1 << 11) - 1;
+const FACET_EXECUTION = 1 << 11;
+const ALL_FACETS = (1 << 12) - 1;
+
+const EXECUTION_NATIVE = 1 << 0;
+const EXECUTION_PROTON = 1 << 1;
+const EXECUTION_UNKNOWN = 1 << 2;
 
 const MATCH_MATCHED = 1 << 0;
 const MATCH_AMBIGUOUS = 1 << 1;
@@ -86,6 +92,7 @@ export interface RowFacts {
   played: number;
   lastPlayed: number;
   added: number;
+  execution: number;
   isFavorite: boolean;
   running: boolean;
 }
@@ -269,7 +276,13 @@ function contains(row: Row, needle: string): boolean {
   );
 }
 
-export function buildRowFacts(row: Row, filters: LibraryFilters, needle: string, now: number): RowFacts {
+export function buildRowFacts(
+  row: Row,
+  filters: LibraryFilters,
+  needle: string,
+  now: number,
+  providerReportsExecution = false,
+): RowFacts {
   const availability =
     (row.installed ? 1 : 0) | (row.owned ? 2 : 0) | (row.shared ? 4 : 0);
   const matchStates = matchMask(row);
@@ -278,6 +291,14 @@ export function buildRowFacts(row: Row, filters: LibraryFilters, needle: string,
   const played = playedMask(row.playtime.seconds);
   const lastPlayed = windowMask(row.playtime.lastPlayedAt, now);
   const added = windowMask(row.addedAt, now);
+  const execution =
+    row.execution?.mode === 'native'
+      ? EXECUTION_NATIVE
+      : row.execution?.mode === 'proton'
+        ? EXECUTION_PROTON
+        : providerReportsExecution
+          ? EXECUTION_UNKNOWN
+          : 0;
 
   let facetPass = 0;
   if (matchesAvailability(filters, row)) facetPass |= FACET_AVAILABILITY;
@@ -291,6 +312,7 @@ export function buildRowFacts(row: Row, filters: LibraryFilters, needle: string,
   if (matchesWindow(filters.added, added)) facetPass |= FACET_ADDED;
   if (!filters.favoritesOnly || row.isFavorite) facetPass |= FACET_FAVORITES;
   if (!filters.runningOnly || row.running) facetPass |= FACET_RUNNING;
+  if (matchesExecution(filters.execution, execution)) facetPass |= FACET_EXECUTION;
 
   return {
     facetPass,
@@ -303,9 +325,23 @@ export function buildRowFacts(row: Row, filters: LibraryFilters, needle: string,
     played,
     lastPlayed,
     added,
+    execution,
     isFavorite: row.isFavorite,
     running: row.running,
   };
+}
+
+function matchesExecution(filters: ExecutionFilter[], mask: number): boolean {
+  return (
+    filters.length === 0 ||
+    filters.some((filter) =>
+      filter === 'native'
+        ? (mask & EXECUTION_NATIVE) !== 0
+        : filter === 'proton'
+          ? (mask & EXECUTION_PROTON) !== 0
+          : (mask & EXECUTION_UNKNOWN) !== 0,
+    )
+  );
 }
 
 export function scopeMatches(scope: LibraryScope, row: Row, now: number): boolean {
@@ -592,6 +628,7 @@ function emptyCounts(): FilterCounts {
     },
     favoritesOnly: 0,
     runningOnly: 0,
+    execution: { offered: false, native: 0, proton: 0, unknown: 0 },
     showHidden: 0,
   };
 }
@@ -613,7 +650,16 @@ export function runLibraryQuery(input: QueryInput): QueryResult {
         excluded.has(row.provider)
       ),
   );
-  const prepared = rows.map((row) => ({ row, facts: buildRowFacts(row, filters, needle, now) }));
+  const prepared = rows.map((row) => ({
+    row,
+    facts: buildRowFacts(
+      row,
+      filters,
+      needle,
+      now,
+      rows.some((candidate) => candidate.execution && candidate.provider === row.provider),
+    ),
+  }));
   const hiddenAllowed = (facts: RowFacts) => filters.showHidden || !facts.hidden;
   const scoped = (row: Row, facts: RowFacts) =>
     hiddenAllowed(facts) && facts.search && scopeMatches(scope, row, now);
@@ -638,6 +684,7 @@ export function runLibraryQuery(input: QueryInput): QueryResult {
     name: provider.name,
     count: storeCounts.get(provider.id) ?? 0,
   }));
+  filterCounts.execution.offered = rows.some((row) => row.execution != null);
 
   let showHidden = 0;
   for (const { row, facts } of prepared) {
@@ -694,6 +741,11 @@ export function runLibraryQuery(input: QueryInput): QueryResult {
     }
     if (facts.running && passesOthers(facts, FACET_RUNNING)) {
       filterCounts.runningOnly += 1;
+    }
+    if (passesOthers(facts, FACET_EXECUTION)) {
+      if (facts.execution & EXECUTION_NATIVE) filterCounts.execution.native += 1;
+      if (facts.execution & EXECUTION_PROTON) filterCounts.execution.proton += 1;
+      if (facts.execution & EXECUTION_UNKNOWN) filterCounts.execution.unknown += 1;
     }
   }
 

@@ -62,6 +62,7 @@ function counts(change: (next: FilterCounts) => void = () => undefined): FilterC
     lastYear: 90,
     olderThanYear: 158,
   };
+  next.execution = { offered: true, native: 12, proton: 341, unknown: 6 };
   next.favoritesOnly = 12;
   next.runningOnly = 1;
   next.showHidden = 4;
@@ -118,6 +119,7 @@ describe('FilterPopover', () => {
 
     for (const id of [
       'availability',
+      'execution',
       'stores',
       'shortcuts',
       'match',
@@ -142,6 +144,9 @@ describe('FilterPopover', () => {
     expect(screen.getByTestId('filter-option-last-played-last30Days')).toHaveTextContent('47');
     expect(screen.getByTestId('filter-option-release-decade:2020')).toHaveTextContent('30');
     expect(screen.getByTestId('filter-option-added-last30Days')).toHaveTextContent('21');
+    expect(screen.getByTestId('filter-option-execution-native')).toHaveTextContent('12');
+    expect(screen.getByTestId('filter-option-execution-proton')).toHaveTextContent('341');
+    expect(screen.getByTestId('filter-option-execution-unknown')).toHaveTextContent('6');
   });
 
   it('constrains the whole surface to the available height and keeps the footer reachable', async () => {
@@ -194,8 +199,24 @@ describe('FilterPopover', () => {
     expect(inputs.some((entry) => typeof entry === 'object' && 'setScope' in entry)).toBe(false);
   });
 
-  it('adds and removes several stores as alternatives', async () => {
+  it('treats several execution choices as alternatives', async () => {
     const input = spyLibraryInput();
+    renderPopover(
+      popoverLibrary(filters((next) => (next.execution = ['native']))),
+    );
+    await openPopover();
+    fireEvent.click(
+      within(screen.getByTestId('filter-option-execution-proton')).getByRole('checkbox'),
+    );
+
+    const inputs = setInputs(input).filter(
+      (entry): entry is { setFilters: LibraryFilters } =>
+        typeof entry === 'object' && entry !== null && 'setFilters' in entry,
+    );
+    expect(inputs.at(-1)?.setFilters.execution).toEqual(['native', 'proton']);
+  });
+
+  it('adds and removes several stores as alternatives', async () => {    const input = spyLibraryInput();
     renderPopover(popoverLibrary(filters((next) => { next.stores = ['steam']; })));
     await openPopover();
     const view = screen.getByTestId('filter-option-stores-epic');

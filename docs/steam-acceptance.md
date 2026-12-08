@@ -122,3 +122,27 @@ configuration:
   `windows` for the Windows builds; the field is read-only.
 - The unreadable-cache and first-degraded-scan cases are covered by the plugin tests; the reader
   never writes to the Steam folder and the discovery module has no network client.
+
+## Steam runtime tracking — 2026-12-08
+
+Run on the reference Linux install, with `fix-steam-linux-runtime-tracking` built locally:
+
+| Check | Result |
+| --- | --- |
+| Steam Linux Runtime 4.0 (`4183110`) and Proton 11.0 (`4628710`) in the library | Absent: the scan marks both `installed = 0` |
+| Proton game attribution | Balatro (`2379780`) under Proton Experimental |
+| Native game attribution | Oxygen Not Included (`457140`) under Steam Linux Runtime 3.0 |
+| Status bar while running | `Em execução: Balatro · 0:34:08`, the game and not the layer |
+| Live app id sources | `STEAM_COMPAT_APP_ID`, `SteamAppId`, `SteamGameId`, `STEAM_COMPAT_DATA_PATH`, `SteamLaunch AppId=` |
+| Tool label source | `STEAM_COMPAT_TOOL_PATHS` names `Proton - Experimental` and `SteamLinuxRuntime_4` |
+| Configured facts vs live run | Stored entry said `Proton 9.0-203`; the live tree used Proton Experimental |
+| Steam files | Only Steam wrote `appmanifest_2379780.acf`; `compatdata/2379780` unchanged |
+| Windows | Unchanged: store app matching is Linux-only and Windows fixtures pass |
+
+The app id was reported by all 16 processes of the Balatro tree — the `reaper`, `pv-adverb`, the
+`proton` loader, `wineserver`, `winedevice.exe`, `xalia.exe`, `steam.exe` and the game. The
+acceptance helper `cargo test --locked -p gamenode-platform --lib live_steam_layer -- --ignored
+--nocapture` reproduces the read on any machine with a game running.
+
+Not yet observed in this pass: a custom tool (for example `Proton-LayeredOverlay`) and the stop
+edge with the game's own counter. Track both before archiving.

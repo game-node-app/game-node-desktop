@@ -240,3 +240,18 @@ Recorded from the reference Linux install while implementing
 - Baldur's Gate 3 is not installed on this machine, so its owned entry has no execution facts.
 - No Steam file was modified. The discovery module has no network client; the plugin tests cover
   the unreadable and first-scan fallbacks. See `docs/steam-acceptance.md` for the full checklist.
+
+## Steam runtime tracking — 2026-12-08
+
+Built and run with Balatro open on the reference install while implementing
+`fix-steam-linux-runtime-tracking`:
+
+- The status bar named `Balatro` with its real elapsed time, never `Proton - Experimental` or
+  `Steam Linux Runtime 4.0`.
+- All 16 processes of the launched tree reported `steam:2379780`, so the game is identified from
+  the layer's app id and not from an executable path.
+- Steam Linux Runtime 4.0 and Proton 11.0 are no longer installed library entries.
+- The saved execution facts were stale (`Proton 9.0-203`) while the live tree ran Proton
+  Experimental, which is why tracking reads the live environment.
+- Nothing under the Steam folder was written by GameNode. See `docs/steam-runtime-tracking.md`
+  for the extraction rules and `docs/steam-acceptance.md` for the checklist.

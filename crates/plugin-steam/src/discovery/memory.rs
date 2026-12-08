@@ -12,6 +12,7 @@ use super::{Files as HostFiles, RootResolver};
 #[derive(Clone, Debug, Default)]
 pub struct MemoryFiles {
     files: BTreeMap<String, String>,
+    binaries: BTreeMap<String, Vec<u8>>,
     dirs: BTreeSet<String>,
     links: BTreeMap<String, String>,
     unreadable: BTreeSet<String>,
@@ -60,6 +61,15 @@ impl MemoryFiles {
     /// Adds a file and every folder above it.
     pub fn with_file(mut self, path: &str, contents: &str) -> Self {
         self.files.insert(key(path), contents.to_owned());
+        if let Some(dir) = parent(path) {
+            self.add_dirs(&dir);
+        }
+        self
+    }
+
+    /// Adds a binary file and every folder above it.
+    pub fn with_binary(mut self, path: &str, contents: Vec<u8>) -> Self {
+        self.binaries.insert(key(path), contents);
         if let Some(dir) = parent(path) {
             self.add_dirs(&dir);
         }
@@ -118,10 +128,36 @@ impl HostFiles for MemoryFiles {
         if self.unreadable.contains(&key(&resolved)) {
             return Err(Error::new(ErrorKind::PermissionDenied, "denied"));
         }
+        if self.binaries.contains_key(&key(&resolved)) {
+            return Err(Error::new(ErrorKind::InvalidData, "binary file"));
+        }
         self.files
             .get(&key(&resolved))
             .cloned()
             .ok_or_else(not_found)
+    }
+
+    fn read_to_string_bounded(&self, path: &str, max: usize) -> Result<String> {
+        let text = self.read_to_string(path)?;
+        if text.len() > max {
+            return Err(Error::new(ErrorKind::InvalidData, "file is too large"));
+        }
+        Ok(text)
+    }
+
+    fn open(&self, path: &str) -> Result<Box<dyn super::ReadSeek>> {
+        let resolved = self.resolve(path);
+        if self.unreadable.contains(&key(&resolved)) {
+            return Err(Error::new(ErrorKind::PermissionDenied, "denied"));
+        }
+        let k = key(&resolved);
+        if let Some(bytes) = self.binaries.get(&k) {
+            return Ok(Box::new(std::io::Cursor::new(bytes.clone())));
+        }
+        if let Some(text) = self.files.get(&k) {
+            return Ok(Box::new(std::io::Cursor::new(text.clone().into_bytes())));
+        }
+        Err(not_found())
     }
 
     fn read_dir(&self, path: &str) -> Result<Vec<String>> {
@@ -135,7 +171,12 @@ impl HostFiles for MemoryFiles {
         let wanted = key(&resolved);
         let mut names = BTreeSet::new();
         // Windows-style entries are stored lowercase, so their listed names are lowercase too.
-        for candidate in self.files.keys().chain(&self.dirs) {
+        for candidate in self
+            .files
+            .keys()
+            .chain(self.binaries.keys())
+            .chain(&self.dirs)
+        {
             if let Some(name) = child_name(candidate, &wanted) {
                 names.insert(name);
             }
@@ -150,7 +191,7 @@ impl HostFiles for MemoryFiles {
     fn canonicalize(&self, path: &str) -> Result<String> {
         let resolved = self.resolve(path);
         let k = key(&resolved);
-        if self.dirs.contains(&k) || self.files.contains_key(&k) {
+        if self.dirs.contains(&k) || self.files.contains_key(&k) || self.binaries.contains_key(&k) {
             Ok(resolved)
         } else {
             Err(not_found())
@@ -280,6 +321,28 @@ mod tests {
                 .unwrap_err()
                 .kind(),
             ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn binary_files_open_and_bounded_text_reads_refuse_oversized_files() {
+        let files = MemoryFiles::new()
+            .with_binary("/steam/appcache/appinfo.vdf", vec![1, 2, 3])
+            .with_file("/steam/config/config.vdf", "0123456789");
+        let mut opened = files.open("/steam/appcache/appinfo.vdf").unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut opened, &mut bytes).unwrap();
+        assert_eq!(bytes, [1, 2, 3]);
+        assert!(
+            files
+                .read_to_string_bounded("/steam/config/config.vdf", 4)
+                .is_err()
+        );
+        assert_eq!(
+            files
+                .read_to_string_bounded("/steam/config/config.vdf", 10)
+                .unwrap(),
+            "0123456789"
         );
     }
 

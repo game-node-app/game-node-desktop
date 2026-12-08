@@ -28,6 +28,7 @@ pub struct SteamPlugin {
     account: Mutex<Option<Arc<SteamAccount>>>,
     login: LoginAttempt,
     contexts: Mutex<Contexts>,
+    facts: Arc<Mutex<crate::discovery::compat::LastKnown>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -41,6 +42,7 @@ impl SteamPlugin {
             account: Mutex::new(None),
             login: LoginAttempt::default(),
             contexts: Mutex::new(Contexts::default()),
+            facts: Arc::new(Mutex::new(crate::discovery::compat::LastKnown::default())),
         })
     }
 
@@ -152,9 +154,11 @@ impl ProviderPlugin for SteamPlugin {
             _ => return Err(Error::Protocol),
         };
         if kind == ProviderOperation::Discover {
+            let facts = self.facts.clone();
             return tokio::task::spawn_blocking(move || {
+                let mut cache = lock(&facts);
                 manifest
-                    .scan_with_location(platform, &StdFiles, &SystemRoots)
+                    .scan_with_location_and_cache(platform, &StdFiles, &SystemRoots, &mut cache)
                     .map(|scan| OperationResult {
                         discovery: Some(DiscoveryResult {
                             provider_id: "steam".into(),

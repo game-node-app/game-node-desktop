@@ -19,23 +19,23 @@
 
 ## 2. Read the store app a compatibility-layer process hosts
 
-- [ ] 2.1 Add the typed `StoreApp { source, id }` value and `ProcessInfo.store_app` in
+- [x] 2.1 Add the typed `StoreApp { source, id }` value and `ProcessInfo.store_app` in
   `crates/core/src/ports`, then update every constructor (Windows, Linux, tests and scripted
   process fixtures) to pass `None`. Verify: `cargo test --locked -p gamenode-core` and
   `cargo test --locked -p gamenode-app --lib` pass.
-- [ ] 2.2 In the Linux process adapter, extract the Steam app id for processes under a Steam
-  `steamapps/common` tree, the launch/reaper wrapper and compatibility-layer processes, from
+- [x] 2.2 In the Linux process adapter, extract the Steam app id for processes under a Steam
+  `steamapps` tree and the named wrapper/Wine executables, from `STEAM_COMPAT_APP_ID`,
   `SteamAppId`, `SteamGameId`, `STEAM_COMPAT_DATA_PATH` or a `SteamLaunch AppId=` command line,
   bounded to 64 KiB per file, numeric values only and with no logging of other environment
   contents. Verify: focused adapter tests cover each source, a non-Steam process, an unreadable
   file, an oversized file and no id.
-- [ ] 2.3 Document the extraction order, candidate rule, bounds and privacy rule in a new
+- [x] 2.3 Document the extraction order, candidate rule, bounds and privacy rule in a new
   `docs/steam-runtime-tracking.md`, linked from `docs/providers.md`; verify the document names the
   exact fields the adapter emits with a test or a checked example.
 
 ## 3. Attribute the process to the game and keep the game's title
 
-- [ ] 3.1 Add `Entry.store_id` fed from `StoredEntry.store_id` and `Entry.requires_app_id` for
+- [x] 3.1 Add `Entry.store_id` fed from `StoredEntry.store_id` and `Entry.requires_app_id` for
   Steam entries. For those entries only `ProcessInfo.store_app` may mark a game running; the
   executable/folder rule shall not identify a Steam game. Match the app id through the process
   and parent chain before other rules, and keep non-Steam/manual entries on the existing rules.

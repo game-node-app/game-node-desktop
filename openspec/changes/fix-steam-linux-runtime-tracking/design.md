@@ -71,18 +71,27 @@ pub struct ProcessInfo {
 }
 ```
 
-On Linux the adapter fills it for every process under a Steam `steamapps/common` tree, the
-Steam launch/reaper wrapper, Steam Linux Runtime and Wine/Proton processes. That covers the layer
-itself and the game process, which usually inherits the id. It reads at most 64 KiB of
-`/proc/<pid>/environ` and `/proc/<pid>/cmdline` and extracts, in order:
+On Linux the adapter fills it for processes under a Steam `steamapps` tree and for the named
+Steam runtime, Proton and Wine executables, which covers the game process and every layer process
+that inherits its environment. It reads at most 64 KiB of `/proc/<pid>/environ` and
+`/proc/<pid>/cmdline` and extracts, in order:
 
-1. `SteamAppId=<digits>` from the environment;
-2. `SteamGameId=<digits>`;
-3. `STEAM_COMPAT_DATA_PATH=.../compatdata/<digits>/...`;
-4. `AppId=<digits>` in the `SteamLaunch` command line.
+1. `STEAM_COMPAT_APP_ID=<digits>` from the environment;
+2. `SteamAppId=<digits>`;
+3. `SteamGameId=<digits>`;
+4. `STEAM_COMPAT_DATA_PATH=.../compatdata/<digits>`;
+5. `AppId=<digits>` in a command line that also contains `SteamLaunch`.
 
-The source is `steam`; the value is a numeric id. No other variable is read, stored or logged, and
-an unreadable file simply yields `None`. Windows leaves the field `None`.
+The source is `steam`; the value is a numeric id of at most ten digits. No other variable is read,
+stored or logged, and an unreadable file simply yields `None`. Windows leaves the field `None`.
+
+Evidence from a live Proton run (Balatro, `2379780`, Proton Experimental in Steam Linux Runtime
+4.0): all 16 processes of the tree — `reaper`, `pv-adverb`, the `proton` loader, `wineserver`,
+`winedevice.exe`, `xalia.exe`, `steam.exe` and the game — reported the same app id, and each also
+carried `STEAM_COMPAT_TOOL_PATHS` naming `Proton - Experimental` and `SteamLinuxRuntime_4`. The
+stored entry still said `Proton 9.0-203`, so the live environment, not the saved facts, is the
+authority for a running game. The same variable gives the later execution-history change its live
+tool label.
 
 *Alternative considered:* matching the Wine prefix path directly in core. Rejected: core would
 learn Steam's folder layout and would still need the environment read. Keeping the extraction in
@@ -93,11 +102,12 @@ privacy exposure and cost. Only compatibility-layer candidates are inspected.
 
 ### D3. The layer's app id is the only Steam game identity
 
-`tracker::Entry` gains `store_id: String` (filled from `StoredEntry.store_id`) and
-`requires_app_id: bool` (true for Steam entries). Matching walks a process and its parents; at
-each step it first looks for an entry with the same `(source, store_id)` as
-`ProcessInfo.store_app`. For an entry that requires an app id, **only** this evidence can mark it
-running: the executable/folder rule SHALL NOT identify a Steam game. This makes the Wine process,
+`tracker::Entry` gains `provider: String` (filled from `StoredEntry.provider`), `store_id:
+String` (filled from `StoredEntry.store_id`) and `requires_app_id: bool` (true for Steam entries
+on Linux). Matching walks a process and its parents; at each step it first looks for an entry
+whose `(provider, store_id)` equals `ProcessInfo.store_app` `(source, id)`. For an entry that
+requires an app id, **only** this evidence can mark it running: the executable/folder rule SHALL
+NOT identify a Steam game. This makes the Wine process,
 the SLR wrapper and every descendant attribute to the game, never to the layer's tool, without
 depending on where the game executable lives. A Steam game with no readable app id is not marked
 rather than guessed.

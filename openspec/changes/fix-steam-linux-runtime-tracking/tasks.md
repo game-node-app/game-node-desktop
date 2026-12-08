@@ -2,18 +2,18 @@
 
 ## 1. Stop showing Steam tools as games
 
-- [ ] 1.1 Add `4183110` (Steam Linux Runtime 4.0) and `4628710` (Proton 11.0) to
+- [x] 1.1 Add `4183110` (Steam Linux Runtime 4.0) and `4628710` (Proton 11.0) to
   `providers/steam.toml` and extend the bundled-manifest test so both ids are excluded from the
   installed scan and the owned catalog. Verify: `cargo test --locked -p gamenode-core
   providers::registry` and `cargo test --locked -p gamenode-plugin-steam` pass, including a
   fixture that would otherwise produce both records.
-- [ ] 1.2 Expose the appinfo `common.type` through the compatibility context and make the Linux
+- [x] 1.2 Expose the appinfo `common.type` through the compatibility context and make the Linux
   scan drop `tool`, `config` and `dlc` records after the explicit `exclude_ids` check. A `game`
   type stays, and a missing or unsupported appinfo falls back to the static list. Verify:
   `cargo test --locked -p gamenode-plugin-steam` covers a tool record, a config record, a DLC
   record, a game record, a missing appinfo and a catalog id; no non-game fixture reaches the
   returned records.
-- [ ] 1.3 Update `docs/providers.md`'s exclude-list section with the two ids, the appinfo type
+- [x] 1.3 Update `docs/providers.md`'s exclude-list section with the two ids, the appinfo type
   fallback and the catalog/non-Linux static rule; verify the links resolve and the documented
   behavior matches the test fixtures.
 

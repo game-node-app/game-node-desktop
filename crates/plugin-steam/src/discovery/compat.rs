@@ -852,6 +852,34 @@ mod tests {
     }
 
     #[test]
+    fn the_most_recently_used_account_supplies_the_platform_override() {
+        let files = crate::discovery::memory::MemoryFiles::new()
+            .with_file(
+                "/steam/userdata/1/config/localconfig.vdf",
+                r#""UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" {
+                    "570" { "LastPlayed" "100" "Playtime" "1" }
+                } } } } }"#,
+            )
+            .with_file(
+                "/steam/userdata/1/config/compat.vdf",
+                r#""platform_overrides" { "570" { "dest" "linux" "src" "linux" } }"#,
+            )
+            .with_file(
+                "/steam/userdata/2/config/localconfig.vdf",
+                r#""UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" {
+                    "570" { "LastPlayed" "200" "Playtime" "1" }
+                } } } } }"#,
+            )
+            .with_file(
+                "/steam/userdata/2/config/compat.vdf",
+                r#""platform_overrides" { "570" { "dest" "linux" "src" "windows" } }"#,
+            );
+        let (overrides, degraded) = read_platform_overrides(&files, "/steam");
+        assert!(!degraded);
+        assert_eq!(overrides["570"], Some(Platform::Windows));
+    }
+
+    #[test]
     fn config_and_overrides_parse_case_insensitively() {
         let files = crate::discovery::memory::MemoryFiles::new()
             .with_file(

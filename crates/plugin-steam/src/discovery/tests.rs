@@ -474,6 +474,10 @@ fn fixture_appinfo(app: FixtureNode) -> Vec<u8> {
 }
 
 fn fixture_game(native: bool) -> FixtureNode {
+    fixture_game_type(native, "game")
+}
+
+fn fixture_game_type(native: bool, app_type: &'static str) -> FixtureNode {
     let oslist = if native { "windows,linux" } else { "windows" };
     let launch = if native { "linux" } else { "windows" };
     FixtureNode::Dict(vec![(
@@ -483,7 +487,7 @@ fn fixture_game(native: bool) -> FixtureNode {
                 "common",
                 FixtureNode::Dict(vec![
                     ("name", FixtureNode::Text("Fixture Game")),
-                    ("type", FixtureNode::Text("game")),
+                    ("type", FixtureNode::Text(app_type)),
                     ("oslist", FixtureNode::Text(oslist)),
                 ]),
             ),
@@ -557,6 +561,32 @@ fn cache_scan(
         fields.get("execution_tool").cloned().unwrap_or_default(),
         fields.get("native_build").cloned().unwrap_or_default(),
     ]
+}
+
+#[test]
+fn an_appinfo_type_decides_whether_the_record_is_a_game() {
+    let root = "/home/me/.steam/steam";
+    let roots = FixedRoots::with_home("/home/me");
+    for (app_type, expected) in [("tool", 0), ("config", 0), ("dlc", 0), ("game", 1)] {
+        let files = MemoryFiles::new()
+            .with_file(
+                &format!("{root}/steamapps/appmanifest_570.acf"),
+                &acf("570", "Fixture Game", "Fixture Game"),
+            )
+            .with_dir(&format!("{root}/steamapps/common/Fixture Game"))
+            .with_binary(
+                &format!("{root}/appcache/appinfo.vdf"),
+                fixture_appinfo(fixture_game_type(true, app_type)),
+            );
+        let scan = steam_provider(Platform::Linux)
+            .scan_with_location(Platform::Linux, &files, &roots)
+            .unwrap();
+        assert_eq!(
+            scan.records.len(),
+            expected,
+            "an appinfo type of {app_type} must yield {expected} record(s)"
+        );
+    }
 }
 
 #[test]

@@ -160,6 +160,14 @@ fn loads_the_bundled_steam_manifest() {
         Some("org.gamenode.plugin.steam-discovery")
     );
     assert!(steam.manifest().exclude_ids.contains(&"228980".to_owned()));
+    assert!(
+        steam.manifest().exclude_ids.contains(&"4183110".to_owned()),
+        "Steam Linux Runtime 4.0 must be excluded"
+    );
+    assert!(
+        steam.manifest().exclude_ids.contains(&"4628710".to_owned()),
+        "Proton 11.0 must be excluded"
+    );
     assert_eq!(steam.manifest().roots.windows.len(), 1);
     assert_eq!(steam.manifest().roots.linux.len(), 3);
 }

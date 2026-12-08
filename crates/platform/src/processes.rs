@@ -34,6 +34,7 @@ mod unsupported {
                 created_at: std::time::UNIX_EPOCH,
                 exe_path: "/bin/test".into(),
                 parent: None,
+                store_app: None,
             };
             assert_eq!(
                 HostProcesses.watch(&process, Box::new(|_| panic!("unavailable"))),

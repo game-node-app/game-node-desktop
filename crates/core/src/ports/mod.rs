@@ -219,6 +219,17 @@ pub struct ProcessInfo {
     pub created_at: std::time::SystemTime,
     pub exe_path: String,
     pub parent: Option<ProcessIdentity>,
+    /// The store app a launch wrapper or compatibility layer reports for this process.
+    pub store_app: Option<StoreApp>,
+}
+
+/// The store app an execution wrapper reports for the process it hosts.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StoreApp {
+    /// The provider id, matching `StoredEntry.provider`.
+    pub source: String,
+    /// The provider-local app id, matching `StoredEntry.store_id`.
+    pub id: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

@@ -1048,6 +1048,7 @@ mod tests {
                         pid: 1,
                         created_at: std::time::SystemTime::now(),
                     }),
+                    store_app: None,
                 })
                 .collect();
             Ok(procs)

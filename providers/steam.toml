@@ -40,6 +40,8 @@ exclude_ids = [
     "2348590", # Proton 8.0
     "2805730", # Proton 9.0
     "3658110", # Proton 10.0
+    "4183110", # Steam Linux Runtime 4.0
+    "4628710", # Proton 11.0
 ]
 
 playtime = { plugin = "org.gamenode.plugin.steam-discovery" }

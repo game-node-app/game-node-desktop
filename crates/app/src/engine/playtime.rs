@@ -185,6 +185,11 @@ impl Engine {
                         .uses_counter(provider.is_some_and(|p| p.manifest().playtime.is_some())),
                     game_id: state.library.match_status(e).game_id(),
                     title: e.name.clone().unwrap_or_else(|| e.store_id.clone()),
+                    provider: e.provider.clone(),
+                    store_id: e.store_id.clone(),
+                    // Steam games on Linux always run behind Steam Linux Runtime or Proton, so the
+                    // store app id in the process tree is their only identity.
+                    requires_app_id: cfg!(target_os = "linux") && e.provider == "steam",
                 }
             })
             .collect();

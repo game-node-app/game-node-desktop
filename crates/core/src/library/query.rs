@@ -22,9 +22,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::layout::{
-    AddedFilter, AvailabilityFilter, DAY_SECONDS, FIRST_RELEASE_DECADE, GroupBy, LastPlayedFilter,
-    LibraryFilters, LibraryLayout, LibraryScope, MatchFilterValue, PlayedFilter, PlaytimeThreshold,
-    RECENT_DAYS, ReleaseFilter, Sort, SortDirection, SortKey, YEAR_SECONDS,
+    AddedFilter, AvailabilityFilter, DAY_SECONDS, ExecutionFilter, FIRST_RELEASE_DECADE, GroupBy,
+    LastPlayedFilter, LibraryFilters, LibraryLayout, LibraryScope, MatchFilterValue, PlayedFilter,
+    PlaytimeThreshold, RECENT_DAYS, ReleaseFilter, Sort, SortDirection, SortKey, YEAR_SECONDS,
 };
 use super::machine::LibraryMachine;
 use super::matching::{self, MatchStatus};
@@ -80,6 +80,12 @@ pub struct Row {
     /// "not in library".
     #[serde(default)]
     pub gamenode: Option<RowGameNode>,
+    /// How the store runs this installed game, when it reported it.
+    #[serde(default)]
+    pub execution: Option<super::execution::ExecutionView>,
+    /// The provider declares a details URI that can be filled for this entry.
+    #[serde(default)]
+    pub details_available: bool,
 }
 
 /// The part of one cached GameNode library entry a row shows.
@@ -205,6 +211,18 @@ pub struct AddedCounts {
     pub older_than_year: usize,
 }
 
+/// The execution facet, including whether any loaded entry reports it. `unknown` counts only
+/// entries whose provider reports execution for other entries, so unrelated stores are not swept
+/// in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionCounts {
+    pub offered: bool,
+    pub native: usize,
+    pub proton: usize,
+    pub unknown: usize,
+}
+
 /// One release option the popover offers. Only options with at least one row are listed; the
 /// decades come newest first, then `Earlier` and `Unknown`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,6 +246,7 @@ pub struct FilterCounts {
     pub last_played: LastPlayedCounts,
     pub release: Vec<ReleaseCount>,
     pub added: AddedCounts,
+    pub execution: ExecutionCounts,
     pub favorites_only: usize,
     pub running_only: usize,
     /// How many currently hidden rows the Show hidden option would reveal, under the active
@@ -408,6 +427,10 @@ impl LibraryMachine {
             is_favorite,
             hidden: self.hidden.contains(&entry.key),
             gamenode,
+            execution: super::execution::from_fields(&entry.fields),
+            details_available: self
+                .provider(&entry.provider)
+                .is_some_and(|provider| provider.can_details(&entry.record())),
         }
     }
 
@@ -596,7 +619,8 @@ const FACET_RELEASE: u16 = 1 << 7;
 const FACET_ADDED: u16 = 1 << 8;
 const FACET_FAVORITES: u16 = 1 << 9;
 const FACET_RUNNING: u16 = 1 << 10;
-const F_ALL: u16 = (1 << 11) - 1;
+const FACET_EXECUTION: u16 = 1 << 11;
+const F_ALL: u16 = (1 << 12) - 1;
 
 const AVAILABILITY_INSTALLED: u8 = 1 << 0;
 const AVAILABILITY_OWNED: u8 = 1 << 1;
@@ -621,6 +645,10 @@ const PLAYTIME_100H: u8 = 1 << 1;
 const PLAYED: u8 = 1 << 0;
 const UNPLAYED: u8 = 1 << 1;
 
+const EXECUTION_NATIVE: u8 = 1 << 0;
+const EXECUTION_PROTON: u8 = 1 << 1;
+const EXECUTION_UNKNOWN: u8 = 1 << 2;
+
 const WINDOW_7_DAYS: u8 = 1 << 0;
 const WINDOW_30_DAYS: u8 = 1 << 1;
 const WINDOW_90_DAYS: u8 = 1 << 2;
@@ -641,13 +669,20 @@ struct RowFacts {
     played: u8,
     last_played: u8,
     added: u8,
+    execution: u8,
     release_year: Option<i32>,
     is_favorite: bool,
     running: bool,
 }
 
 impl RowFacts {
-    fn new(row: &Row, filters: &LibraryFilters, needle: &str, now: i64) -> Self {
+    fn new(
+        row: &Row,
+        filters: &LibraryFilters,
+        needle: &str,
+        now: i64,
+        provider_reports_execution: bool,
+    ) -> Self {
         let availability = (u8::from(row.installed) * AVAILABILITY_INSTALLED)
             | (u8::from(row.owned) * AVAILABILITY_OWNED)
             | (u8::from(row.shared) * AVAILABILITY_SHARED);
@@ -662,6 +697,12 @@ impl RowFacts {
         let played = played_mask(row.playtime.seconds);
         let last_played = window_mask(row.playtime.last_played_at, now);
         let added = window_mask(Some(row.added_at), now);
+        let execution = match row.execution.as_ref().map(|execution| execution.mode) {
+            Some(super::execution::ExecutionMode::Native) => EXECUTION_NATIVE,
+            Some(super::execution::ExecutionMode::Proton) => EXECUTION_PROTON,
+            None if provider_reports_execution => EXECUTION_UNKNOWN,
+            None => 0,
+        };
 
         let mut facet_pass = 0;
         if matches_availability(filters.availability, row) {
@@ -697,6 +738,9 @@ impl RowFacts {
         if !filters.running_only || row.running {
             facet_pass |= FACET_RUNNING;
         }
+        if matches_execution(&filters.execution, execution) {
+            facet_pass |= FACET_EXECUTION;
+        }
 
         Self {
             facet_pass,
@@ -709,6 +753,7 @@ impl RowFacts {
             played,
             last_played,
             added,
+            execution,
             release_year: row.release_year,
             is_favorite: row.is_favorite,
             running: row.running,
@@ -741,11 +786,24 @@ impl<'a> Prepared<'a> {
         now: i64,
     ) -> Self {
         let needle = search.trim().to_lowercase();
+        let execution_providers: BTreeSet<&str> = rows
+            .iter()
+            .filter(|row| row.execution.is_some())
+            .map(|row| row.provider.as_str())
+            .collect();
         Self {
             rows,
             facts: rows
                 .iter()
-                .map(|row| RowFacts::new(row, filters, &needle, now))
+                .map(|row| {
+                    RowFacts::new(
+                        row,
+                        filters,
+                        &needle,
+                        now,
+                        execution_providers.contains(row.provider.as_str()),
+                    )
+                })
                 .collect(),
             filters,
             scope,
@@ -813,6 +871,10 @@ impl<'a> Prepared<'a> {
             gamenode_status: GameNodeStatusCounts {
                 available: gamenode_available,
                 ..GameNodeStatusCounts::default()
+            },
+            execution: ExecutionCounts {
+                offered: self.rows.iter().any(|row| row.execution.is_some()),
+                ..ExecutionCounts::default()
             },
             ..FilterCounts::default()
         };
@@ -941,6 +1003,17 @@ impl<'a> Prepared<'a> {
             }
             if facts.running && facts.passes_others(FACET_RUNNING) {
                 counts.running_only += 1;
+            }
+            if facts.passes_others(FACET_EXECUTION) {
+                if facts.execution & EXECUTION_NATIVE != 0 {
+                    counts.execution.native += 1;
+                }
+                if facts.execution & EXECUTION_PROTON != 0 {
+                    counts.execution.proton += 1;
+                }
+                if facts.execution & EXECUTION_UNKNOWN != 0 {
+                    counts.execution.unknown += 1;
+                }
             }
         }
 
@@ -1113,6 +1186,15 @@ fn matches_availability(filter: AvailabilityFilter, row: &Row) -> bool {
 
 fn matches_stores(stores: &[String], row: &Row) -> bool {
     stores.is_empty() || stores.iter().any(|store| store == &row.provider)
+}
+
+fn matches_execution(filters: &[ExecutionFilter], mask: u8) -> bool {
+    filters.is_empty()
+        || filters.iter().any(|filter| match filter {
+            ExecutionFilter::Native => mask & EXECUTION_NATIVE != 0,
+            ExecutionFilter::Proton => mask & EXECUTION_PROTON != 0,
+            ExecutionFilter::Unknown => mask & EXECUTION_UNKNOWN != 0,
+        })
 }
 
 fn matches_match_masks(filters: &[MatchFilterValue], mask: u8) -> bool {

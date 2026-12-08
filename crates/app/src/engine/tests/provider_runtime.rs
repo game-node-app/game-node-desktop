@@ -58,6 +58,22 @@ impl discovery::Files for Files {
     fn read_to_string(&self, path: &str) -> std::io::Result<String> {
         self.0.read_to_string(path)
     }
+    fn read_to_string_bounded(&self, path: &str, max: usize) -> std::io::Result<String> {
+        let text = self.0.read_to_string(path)?;
+        if text.len() > max {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "file is too large",
+            ));
+        }
+        Ok(text)
+    }
+    fn open(&self, _path: &str) -> std::io::Result<Box<dyn discovery::ReadSeek>> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no binary file in this fixture",
+        ))
+    }
     fn is_dir(&self, path: &str) -> bool {
         self.0.is_dir(path)
     }

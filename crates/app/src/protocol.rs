@@ -1565,6 +1565,8 @@ mod tests {
                 is_favorite: false,
                 hidden: false,
                 gamenode: None,
+                execution: None,
+                details_available: false,
             }),
             install_dir: "/games/portal2".into(),
             release_year: Some(2011),

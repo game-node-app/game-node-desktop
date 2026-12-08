@@ -32,6 +32,8 @@ fn row(provider: &str, id: &str, title: &str, status: MatchStatus) -> Row {
         is_favorite: false,
         hidden: false,
         gamenode: None,
+        execution: None,
+        details_available: false,
     }
 }
 
@@ -2525,4 +2527,68 @@ fn shared_exclusion_ignores_other_providers_and_their_shared_entries() {
     assert_eq!((steam.count, steam.shared_count), (0, 1));
     let shop = counts.iter().find(|count| count.id == "shop").unwrap();
     assert_eq!(shop.count, 1);
+}
+
+#[test]
+fn execution_facet_narrows_counts_and_does_not_sweep_other_providers() {
+    use crate::library::execution::{ExecutionMode, ExecutionView};
+
+    let mut native = row("steam", "1", "Native", matched(1));
+    native.execution = Some(ExecutionView {
+        mode: ExecutionMode::Native,
+        tool: Some("Steam Linux Runtime 3.0".into()),
+        short: Some("sniper 3.0".into()),
+        native_build: Some(true),
+        windows_build: Some(true),
+    });
+    let mut proton = row("steam", "2", "Proton", matched(2));
+    proton.execution = Some(ExecutionView {
+        mode: ExecutionMode::Proton,
+        tool: Some("Proton 9.0".into()),
+        short: None,
+        native_build: Some(false),
+        windows_build: Some(true),
+    });
+    let unknown = row("steam", "3", "Unknown", matched(3));
+    let epic = row("epic", "4", "Epic", matched(4));
+    let rows = vec![native, proton, unknown, epic];
+
+    let native_only = filters(|f| f.execution = vec![ExecutionFilter::Native]);
+    assert_eq!(
+        keys(&filter(&rows, &LibraryScope::All, &native_only, "", 0)),
+        ["steam:1"]
+    );
+    let proton_only = filters(|f| f.execution = vec![ExecutionFilter::Proton]);
+    assert_eq!(
+        keys(&filter(&rows, &LibraryScope::All, &proton_only, "", 0)),
+        ["steam:2"]
+    );
+    let unknown_only = filters(|f| f.execution = vec![ExecutionFilter::Unknown]);
+    assert_eq!(
+        keys(&filter(&rows, &LibraryScope::All, &unknown_only, "", 0)),
+        ["steam:3"]
+    );
+
+    let counts = prepared(&rows, &LibraryScope::All, &LibraryFilters::default(), "", 0)
+        .filter_counts(&providers(), true);
+    assert!(counts.execution.offered);
+    assert_eq!(counts.execution.native, 1);
+    assert_eq!(counts.execution.proton, 1);
+    assert_eq!(counts.execution.unknown, 1);
+}
+
+#[test]
+fn execution_facet_is_hidden_without_any_reported_execution() {
+    let rows = vec![
+        row("epic", "1", "One", matched(1)),
+        row("epic", "2", "Two", matched(2)),
+    ];
+    let counts = prepared(&rows, &LibraryScope::All, &LibraryFilters::default(), "", 0)
+        .filter_counts(&providers(), true);
+    assert!(!counts.execution.offered);
+    assert_eq!(counts.execution.native, 0);
+    assert_eq!(counts.execution.proton, 0);
+    assert_eq!(counts.execution.unknown, 0);
+    let unknown = filters(|f| f.execution = vec![ExecutionFilter::Unknown]);
+    assert!(filter(&rows, &LibraryScope::All, &unknown, "", 0).is_empty());
 }

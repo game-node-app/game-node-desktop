@@ -100,6 +100,8 @@ fn test_detail_view_serialization_and_artwork_omission() {
         is_favorite: false,
         hidden: false,
         gamenode: None,
+        execution: None,
+        details_available: false,
     });
 
     let raw_bytes: &[u8] = &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
@@ -399,6 +401,7 @@ fn test_library_input_serialization() {
             "lastPlayed": "any",
             "release": "any",
             "added": "any",
+            "execution": [],
             "favoritesOnly": false,
             "runningOnly": false,
             "showHidden": false
@@ -594,6 +597,7 @@ fn query_view_types_serialize_with_the_keys_the_ui_reads() {
                 "lastYear": 0,
                 "olderThanYear": 0
             },
+            "execution": { "offered": false, "native": 0, "proton": 0, "unknown": 0 },
             "favoritesOnly": 0,
             "runningOnly": 0,
             "showHidden": 0

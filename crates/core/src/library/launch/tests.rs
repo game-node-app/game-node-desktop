@@ -31,9 +31,14 @@ fn play_opens_the_launch_uri_and_install_the_install_uri() {
     let portal = record("620", "Portal 2", "/g/Portal 2");
     open_action(&opener, &steam(), &portal, LaunchKind::Play).unwrap();
     open_action(&opener, &steam(), &portal, LaunchKind::Install).unwrap();
+    open_action(&opener, &steam(), &portal, LaunchKind::Details).unwrap();
     assert_eq!(
         *opener.opened.lock().unwrap(),
-        ["steam://rungameid/620", "steam://nav/games/details/620"]
+        [
+            "steam://rungameid/620",
+            "steam://nav/games/details/620",
+            "steam://nav/games/details/620"
+        ]
     );
 }
 

@@ -774,9 +774,16 @@ async fn play_and_install_open_the_providers_links_without_blocking() {
     h.engine
         .open_entry("steam:620".to_owned(), LaunchKind::Install);
     h.until("done", |s| s.launch.is_none()).await;
+    h.engine
+        .open_entry("steam:620".to_owned(), LaunchKind::Details);
+    h.until("details done", |s| s.launch.is_none()).await;
     assert_eq!(
         *h.uri.opened.lock().unwrap(),
-        ["steam://rungameid/620", "steam://nav/games/details/620"]
+        [
+            "steam://rungameid/620",
+            "steam://nav/games/details/620",
+            "steam://nav/games/details/620"
+        ]
     );
 }
 

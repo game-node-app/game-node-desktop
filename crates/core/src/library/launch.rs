@@ -13,6 +13,8 @@ use crate::provider::{ActionError, FillError, Provider, Record};
 pub enum LaunchKind {
     Play,
     Install,
+    /// Opens the provider's own game page; it never starts or installs anything.
+    Details,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
@@ -64,6 +66,7 @@ pub fn open_action(
     let uri = match kind {
         LaunchKind::Play => provider.launch_uri(record),
         LaunchKind::Install => provider.install_uri(record),
+        LaunchKind::Details => provider.details_uri(record),
     }
     .map_err(|error| match error {
         ActionError::Unsupported => LaunchError::Unsupported,

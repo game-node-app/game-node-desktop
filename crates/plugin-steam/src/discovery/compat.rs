@@ -368,6 +368,23 @@ fn proton_from_prefix(value: &str) -> Option<String> {
                 return Some(format!("Proton {version}"));
             }
         }
+        // Steam writes a bare `<version>-<build>` in the prefix for the default Proton,
+        // for example `11.0-100` or `9.0-203`.
+        if token
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_digit())
+            && token.contains('.')
+            && token.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
+            })
+        {
+            return Some(format!("Proton {token}"));
+        }
+        // A custom build's version file may name it directly (`GE-Proton11-1`).
+        if token.contains("Proton") && !token.chars().any(char::is_control) {
+            return Some(token.to_owned());
+        }
     }
     None
 }
@@ -835,6 +852,11 @@ mod tests {
         let facts = compat.resolve("1", &["10".into()], Some("1795447021 proton-11.0-3-x86_64"));
         assert_eq!(facts.execution, Some(Execution::Proton));
         assert_eq!(facts.tool.as_deref(), Some("Proton 11.0-3"));
+
+        let bare = compat.resolve("1", &["10".into()], Some("11.0-100"));
+        assert_eq!(bare.tool.as_deref(), Some("Proton 11.0-100"));
+        let old = compat.resolve("1", &["10".into()], Some("9.0-203"));
+        assert_eq!(old.tool.as_deref(), Some("Proton 9.0-203"));
     }
 
     #[test]

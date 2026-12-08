@@ -378,7 +378,7 @@ fn resolves_the_reference_steam_library() {
         .scan_with_location(Platform::Linux, &super::StdFiles, &super::SystemRoots)
         .unwrap();
     for record in &scan.records {
-        if ["570", "1086940", "3678970", "413150"].contains(&record.id.as_str()) {
+        if record.fields.contains_key("execution") {
             println!("{} {:?} {:?}", record.id, record.name, record.fields);
         }
     }

@@ -30,11 +30,11 @@ SHALL follow the app-id requirement below.
 
 ### Requirement: Compatibility-layer games are attributed by store app id
 
-On Linux a process hosted by a platform compatibility layer SHALL be attributed to the game whose
-store app id it reports — from `SteamAppId`/`SteamGameId`, `SteamLaunch AppId=` or its
-compatibility prefix — before executable-folder matching. The game, not the layer's tool, SHALL be
-running. Without that evidence the existing folder and parent rules SHALL apply; unreadable
-metadata SHALL mark nothing. A compatibility layer is not a plugin runtime session.
+Every Steam game on Linux is launched through Steam Linux Runtime or Proton. Its store app id
+SHALL be read from the launch/layer process tree — `SteamAppId`, `SteamGameId`,
+`SteamLaunch AppId=` or `STEAM_COMPAT_DATA_PATH` — and used to mark the game. A Steam game SHALL
+NOT be identified by an executable under its install folder. Without that evidence it SHALL NOT
+be marked. A compatibility layer is not a plugin runtime session.
 
 #### Scenario: A Proton game runs
 - **WHEN** Wine processes run under a Proton tool folder while reporting the game's Steam app id
@@ -42,20 +42,20 @@ metadata SHALL mark nothing. A compatibility layer is not a plugin runtime sessi
 
 #### Scenario: A native game runs under Steam Linux Runtime
 - **WHEN** a native game's executable and its runtime wrappers run
-- **THEN** the game's entry is running and the runtime is not a running game
+- **THEN** the game's entry is running through the layer evidence and the runtime is not a running game
 
 #### Scenario: The id comes from the parent
-- **WHEN** the Wine child has no app id but its `SteamLaunch` parent reports `AppId=<id>`
+- **WHEN** the game or Wine child has no app id but its `SteamLaunch` parent reports `AppId=<id>`
 - **THEN** the parent chain attributes the child to that game
 
 #### Scenario: A custom Proton tool
 - **WHEN** a game runs through a compatibility tool declared under `compatibilitytools.d`
 - **THEN** the game is running and the custom tool is not a running game
 
-#### Scenario: No evidence
-- **WHEN** neither the process nor its parent reports a store app id
-- **THEN** only the existing executable and folder rules apply, and nothing is attributed by guess
+#### Scenario: A Steam exe without layer identity
+- **WHEN** a process runs from a Steam game folder but no layer or parent reports an app id
+- **THEN** the Steam game is not marked running
 
-#### Scenario: Unreadable metadata
-- **WHEN** the process environment or command line cannot be read
-- **THEN** no compatibility-layer attribution is made and the process does not start a session by itself
+#### Scenario: Non-Steam games
+- **WHEN** a manual or DRM-free game runs
+- **THEN** the existing executable and policy rules still identify it

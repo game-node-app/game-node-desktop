@@ -16,13 +16,20 @@ See `proposal.md` for the two symptoms. The current implementation:
   executable under the game folder. Native games under Steam Linux Runtime also run runtime
   wrapper processes under the runtime folder.
 
+**Assumption for this change:** every Steam game on Linux is launched through Steam Linux Runtime
+or Proton. The launch wrapper and the layer process are always in the process tree, and the game
+id is available there — inherited in the environment or in the wrapper's `SteamLaunch AppId=`.
+The layer/process tree is therefore the identification source for a Steam game; the location of a
+game executable inside its install folder is not.
+
 ## Goals / Non-Goals
 
 **Goals**
 
 - Keep tool, runtime and Proton app records out of the library even when Valve ships new ids.
-- Attribute a Proton-hosted game to its own library entry, not to the Proton tool.
-- Keep native executable matching and every manual/DRM-free policy unchanged.
+- Identify every Steam game through its Steam Linux Runtime or Proton layer/process tree, not
+  through the game executable inside its install folder.
+- Keep non-Steam and manual/DRM-free matching unchanged.
 - Keep the running title on the game, with deterministic behavior when several games run.
 - Read only the minimum process metadata, never retain or log unrelated environment values.
 
@@ -64,10 +71,10 @@ pub struct ProcessInfo {
 }
 ```
 
-On Linux the adapter fills it only for processes that can be a compatibility-layer participant:
-the executable path or basename matches Wine/Proton/Steam Linux Runtime, or the command line
-contains `SteamLaunch`. It reads at most 64 KiB of `/proc/<pid>/environ` and `/proc/<pid>/cmdline`
-and extracts, in order:
+On Linux the adapter fills it for every process under a Steam `steamapps/common` tree, the
+Steam launch/reaper wrapper, Steam Linux Runtime and Wine/Proton processes. That covers the layer
+itself and the game process, which usually inherits the id. It reads at most 64 KiB of
+`/proc/<pid>/environ` and `/proc/<pid>/cmdline` and extracts, in order:
 
 1. `SteamAppId=<digits>` from the environment;
 2. `SteamGameId=<digits>`;
@@ -84,18 +91,20 @@ the Linux adapter preserves the provider-agnostic core and lets the process fact
 *Alternative considered:* reading every process's environment each listing. Rejected: needless
 privacy exposure and cost. Only compatibility-layer candidates are inspected.
 
-### D3. App-id evidence wins over executable-folder evidence
+### D3. The layer's app id is the only Steam game identity
 
-`tracker::Entry` gains `store_id: String` (filled from `StoredEntry.store_id`). Matching walks a
-process and its parents; at each step it first looks for an entry with the same
-`(source, store_id)` as `ProcessInfo.store_app`, then applies the existing executable/policy
-rules. This makes a Wine process under the Proton folder attribute to the game, and a native
-game's app-id-bearing wrapper attribute to the game rather than the runtime. The process
-attribution cache keeps the same identity `(pid, created_at)` and is invalidated exactly as it is
-today.
+`tracker::Entry` gains `store_id: String` (filled from `StoredEntry.store_id`) and
+`requires_app_id: bool` (true for Steam entries). Matching walks a process and its parents; at
+each step it first looks for an entry with the same `(source, store_id)` as
+`ProcessInfo.store_app`. For an entry that requires an app id, **only** this evidence can mark it
+running: the executable/folder rule SHALL NOT identify a Steam game. This makes the Wine process,
+the SLR wrapper and every descendant attribute to the game, never to the layer's tool, without
+depending on where the game executable lives. A Steam game with no readable app id is not marked
+rather than guessed.
 
-The existing exe/parent rules remain the fallback for native games and DRM-free/manual entries.
-A process with no `store_app` never gains an attribution from one.
+Entries that do not require an app id — manual, DRM-free and other providers — keep the existing
+executable/policy rules unchanged. The process attribution cache keeps the same identity `(pid,
+created_at)` and is invalidated exactly as it is today.
 
 ### D4. Tool apps are not entries, so the running title cannot name them
 
@@ -111,7 +120,8 @@ known new ids and a fresh appinfo type.
 ### D5. Failure stays local and silent
 
 - Missing or unreadable appinfo: static `exclude_ids` only.
-- Missing or unreadable process environment: no `store_app`; the exe/parent fallback runs.
+- Missing or unreadable process environment: no `store_app`; a Steam entry is not marked, and
+  non-Steam entries keep their executable rules.
 - A process that reports an id no entry owns: not attributed.
 - A tool that is still visible because no source can identify it: nothing is guessed; it may show
   until the static list or appinfo catches up.
@@ -122,19 +132,19 @@ credentials. Environment values are reduced to a numeric id before they leave th
 
 ## Risks / Trade-offs
 
-- **Some Proton builds may not expose `SteamAppId` on every Wine process** → the parent-chain
-  `SteamLaunch AppId=` and `STEAM_COMPAT_DATA_PATH` fallbacks cover those shapes; a process with
-  no evidence stays unattributed, which is safer than a false positive. Acceptance records which
-  sources worked on the reference install.
+- **Some Steam layer builds may not expose an id on every process** → the launch wrapper's
+  `SteamLaunch AppId=` and `STEAM_COMPAT_DATA_PATH` are read as fallbacks across the process
+  tree. A Steam game with no readable evidence stays unmarked by design, which is safer than a
+  false attribution. Acceptance records which sources worked on the reference install.
 - **Appinfo type may be missing for a newly shipped tool** → the static ids and the next scan
   update cover the known cases; an unknown tool may appear briefly.
 - **`/proc/<pid>/environ` contents are sensitive** → the adapter reads a bounded prefix, extracts
   only the listed keys, discards the bytes and logs nothing.
-- **More process metadata work per poll** → reading is limited to compatibility-layer candidates
-  and bounded; the core matching remains linear in entries and processes.
-- **A native game plus its runtime wrapper both match while the runtime entry is stale** → the
-  static/appinfo exclusion removes the runtime entry, and the app-id evidence prefers the game if
-  both remain.
+- **More process metadata work per poll** → reading is limited to `steamapps/common`, the launch
+  wrapper and compatibility-layer candidates and is bounded; the core matching remains linear in
+  entries and processes.
+- **A game exe under a Steam folder has no app id** → it is not marked as Steam-running; the
+  layer/launch wrapper is the required evidence. This is the deliberate assumption of the change.
 
 ## Migration Plan
 
@@ -148,11 +158,11 @@ behind.
 - Plugin fixtures: installed app with appinfo type `tool`, `config`, `dlc` and `game`; explicit
   ids; missing appinfo; catalog tool record.
 - Linux adapter fixtures: process with `SteamAppId`, `SteamGameId`, compatibility path and
-  `SteamLaunch AppId=`; unreadable/oversized metadata; a non-candidate process with no
-  `store_app`.
+  `SteamLaunch AppId=`; unreadable/oversized metadata; a non-Steam process with no `store_app`.
 - Tracker fixtures: Proton process under a Proton folder attributed to the game; native game under
-  SLR; game and tool entries both present; app-id match beats exe; parent chain supplies the id;
-  manual/DRM-free policy unchanged; PID reuse.
+  SLR attributed through its launch/layer tree; game and tool entries both present; app-id match
+  beats exe; parent chain supplies the id; a Steam exe inside its folder with no app id is not
+  marked; manual/DRM-free policy unchanged; PID reuse.
 - Library/status-bar test: the running title is the game, not the layer.
 - Acceptance: a real Linux Steam install with native, Proton, custom-Proton and new runtime apps;
   verify exclusions, running title, playtime start/stop, no writes and bounded reads.

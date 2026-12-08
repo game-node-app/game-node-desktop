@@ -23,23 +23,25 @@
   `crates/core/src/ports`, then update every constructor (Windows, Linux, tests and scripted
   process fixtures) to pass `None`. Verify: `cargo test --locked -p gamenode-core` and
   `cargo test --locked -p gamenode-app --lib` pass.
-- [ ] 2.2 In the Linux process adapter, extract the Steam app id for compatibility-layer
-  candidates only, from `SteamAppId`, `SteamGameId`, `STEAM_COMPAT_DATA_PATH` or a `SteamLaunch
-  AppId=` command line, bounded to 64 KiB per file, numeric values only and with no logging of
-  other environment contents. Verify: focused adapter tests cover each source, a non-candidate
-  process, an unreadable file, an oversized file and no id.
+- [ ] 2.2 In the Linux process adapter, extract the Steam app id for processes under a Steam
+  `steamapps/common` tree, the launch/reaper wrapper and compatibility-layer processes, from
+  `SteamAppId`, `SteamGameId`, `STEAM_COMPAT_DATA_PATH` or a `SteamLaunch AppId=` command line,
+  bounded to 64 KiB per file, numeric values only and with no logging of other environment
+  contents. Verify: focused adapter tests cover each source, a non-Steam process, an unreadable
+  file, an oversized file and no id.
 - [ ] 2.3 Document the extraction order, candidate rule, bounds and privacy rule in a new
   `docs/steam-runtime-tracking.md`, linked from `docs/providers.md`; verify the document names the
   exact fields the adapter emits with a test or a checked example.
 
 ## 3. Attribute the process to the game and keep the game's title
 
-- [ ] 3.1 Add `Entry.store_id` fed from `StoredEntry.store_id`, and match `ProcessInfo.store_app`
-  against `(source, store_id)` before the executable and parent rules at every parent step. The
-  app-id evidence wins when both a game and a tool entry match. Verify: `cargo test --locked -p
-  gamenode-core` covers a Proton process under a Proton folder, a native game under SLR, a parent
-  `SteamLaunch` id, a game-versus-tool match, no evidence, PID reuse and unchanged manual
-  policies.
+- [ ] 3.1 Add `Entry.store_id` fed from `StoredEntry.store_id` and `Entry.requires_app_id` for
+  Steam entries. For those entries only `ProcessInfo.store_app` may mark a game running; the
+  executable/folder rule shall not identify a Steam game. Match the app id through the process
+  and parent chain before other rules, and keep non-Steam/manual entries on the existing rules.
+  Verify: `cargo test --locked -p gamenode-core` covers a Proton process under a Proton folder, a
+  native game under SLR via its layer tree, a parent `SteamLaunch` id, a game-versus-tool match, a
+  Steam exe with no app id staying unmarked, PID reuse and unchanged manual policies.
 - [ ] 3.2 Feed the store id from `crates/app/src/engine/playtime.rs` and verify the status
   bar/tray running title names the game for a Proton process and a native runtime process, and
   never a tool when both are present. Verify: `cargo test --locked -p gamenode-app --lib` and the

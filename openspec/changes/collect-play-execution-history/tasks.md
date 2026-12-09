@@ -44,8 +44,11 @@
   latest 20 rows and the per-mode summary for the signed-in account. Verify: command tests for a
   known entry, an unknown entry and an account switch.
 
-## 4. Show the history in the detail pane
+## 4. Show the history
 
+- [ ] 4.0 Settle the surface with the open decision in `design.md`: the detail pane keeps a compact
+  preview and the full list opens in a `FloatingModal` (or a dedicated view it hosts). Update the
+  `desktop-library` delta and the mock before implementing.
 - [ ] 4.1 Add the history section to the library detail pane: rows with date, duration and
   `Native · sniper 3.0` / `Proton 11.0`, the per-mode total, an empty state and translations.
   Verify: `pnpm --dir ui test --run` covers rows, summary, empty state and account switch; `tsc -b`

@@ -157,3 +157,21 @@ asserts zero HTTP calls while plays are recorded and read.
 - App: recording a play issues no request; `play_history` returns rows for the current account and
   nothing after an account switch.
 - UI: history rows and summary, empty state, running-game invalidation, translations and mock data.
+
+## Open decision — where the history lives (2026-12-08)
+
+Feedback after the first visual mockup: the section reads well in the detail pane at small scale,
+but the pane is **not** a good home once the history grows. Keeping it there would push the actions
+down and turn a fixed panel into an ever-longer scroll.
+
+Direction to settle before the UI task, keeping the recorded data and read command unchanged:
+
+- the detail pane keeps only a **compact preview**: the latest two or three plays, the per-mode
+  summary and a `See full history` action;
+- the full list opens in its own surface — the shared `FloatingModal` (draggable, resizable, its own
+  scroll, filter by mode/period) — or a dedicated history view that the modal hosts;
+- this changes only the `desktop-library` delta and the UI tasks, not the storage, tracker or
+  command design.
+
+This decision stays open; the spec delta still describes the detail-pane section until it is
+settled.

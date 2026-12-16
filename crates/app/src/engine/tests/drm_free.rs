@@ -546,7 +546,12 @@ async fn gameplay_learning(classified_launcher: bool) {
         let shared = Arc::get_mut(&mut h.engine.shared).unwrap();
         shared.ports.local_games = Some(store.clone());
         shared.ports.installations = Some(host.clone());
-        shared.state.get_mut().unwrap().library = LibraryMachine::new(
+        let state = shared.state.get_mut().unwrap();
+        #[cfg(windows)]
+        {
+            state.playtime = crate::engine::playtime::Playtime::new(Platform::Windows);
+        }
+        state.library = LibraryMachine::new(
             crate::providers::load_bundled(Platform::Windows).providers,
             Default::default(),
         );
@@ -665,7 +670,8 @@ async fn gameplay_learning(classified_launcher: bool) {
         updated_reg
             .gameplay
             .iter()
-            .any(|p| p == &game_canonical.to_string_lossy())
+            .any(|p| gamenode_core::provider::path::normalize(p)
+                == gamenode_core::provider::path::normalize(&game_canonical.to_string_lossy()))
     );
 
     // 3. Game process exits. Launcher persists.
@@ -742,7 +748,12 @@ async fn drm_free_session_tracking_restart_recovery_and_no_http_submission() {
         shared.ports.local_games = Some(store.clone());
         shared.ports.installations = Some(host.clone());
         shared.ports.playtime = playtime_store.clone();
-        shared.state.get_mut().unwrap().library = LibraryMachine::new(
+        let state = shared.state.get_mut().unwrap();
+        #[cfg(windows)]
+        {
+            state.playtime = crate::engine::playtime::Playtime::new(Platform::Windows);
+        }
+        state.library = LibraryMachine::new(
             crate::providers::load_bundled(Platform::Windows).providers,
             Default::default(),
         );
@@ -823,7 +834,12 @@ async fn drm_free_session_tracking_restart_recovery_and_no_http_submission() {
         shared.ports.playtime = playtime_store.clone();
         shared.ports.processes = h.processes.clone();
         shared.ports.library = h.engine.shared.ports.library.clone();
-        shared.state.get_mut().unwrap().library = LibraryMachine::new(
+        let state = shared.state.get_mut().unwrap();
+        #[cfg(windows)]
+        {
+            state.playtime = crate::engine::playtime::Playtime::new(Platform::Windows);
+        }
+        state.library = LibraryMachine::new(
             crate::providers::load_bundled(Platform::Windows).providers,
             Default::default(),
         );
@@ -954,10 +970,13 @@ async fn reviewed_candidate_lifecycle_ignores_approval_and_watch_removal() {
         .into_iter()
         .find(|r| !r.removed)
         .unwrap();
-    assert_eq!(active_reg.executable, game_canonical.to_string_lossy());
+    let expected = gamenode_platform::host::strip_verbatim_prefix(
+        game_canonical.to_string_lossy().into_owned(),
+    );
+    assert_eq!(active_reg.executable, expected);
     assert_eq!(
         store.candidates().unwrap()[0].selected_target.as_deref(),
-        Some(game_canonical.to_string_lossy().as_ref())
+        Some(expected.as_str())
     );
 
     // 2. Dismissing the discovery banner clears `recently_added`
@@ -2944,6 +2963,48 @@ async fn check_at_startup_reconciles_once_with_real_time_watching_off() {
     );
 }
 
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn realtime_watching_waits_for_a_change_when_the_startup_check_is_off() {
+    let (mut h, store) = local_discovery_harness();
+    let fixture = tempfile::tempdir().unwrap();
+    store
+        .save_watch(&WatchRoot {
+            id: "w".into(),
+            path: fixture.path().to_string_lossy().into_owned(),
+            enabled: true,
+            ..Default::default()
+        })
+        .unwrap();
+    h.engine
+        .set_app_preference(gamenode_core::settings::AppPreferencePatch::DiscoveryOnStart(false))
+        .unwrap();
+    h.signed_out().await;
+
+    // The watcher debounces changes for five seconds. Registering the directory must not
+    // queue a scan during that window.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    let scan_started = |s: &Snapshot| {
+        s.local_games.discovery_scanning || s.local_games.discovery_last_checked_at.is_some()
+    };
+    let scanned_at_startup = scan_started(&h.engine.snapshot());
+
+    std::fs::create_dir(fixture.path().join("new-directory")).unwrap();
+    let changed = tokio::time::timeout(Duration::from_secs(20), async {
+        h.snapshots.wait_for(scan_started).await.is_ok()
+    })
+    .await;
+    h.engine.shutdown();
+    assert!(
+        !scanned_at_startup,
+        "a Windows watcher alone does not start a scan"
+    );
+    assert!(
+        matches!(changed, Ok(true)),
+        "the filesystem change triggers a check"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn watched_folders_report_their_count_last_check_and_availability() {
     use gamenode_core::settings::AppPreferencePatch;
@@ -3072,13 +3133,19 @@ async fn backup_settings_save_the_default_retention_with_the_other_fields() {
         let shared = Arc::get_mut(&mut h.engine.shared).unwrap();
         shared.ports.local_games = Some(store.clone());
     }
+    let fixture = tempfile::tempdir().unwrap();
+    let destination = fixture
+        .path()
+        .join("backups")
+        .to_string_lossy()
+        .into_owned();
     h.engine
-        .set_local_backup_settings(false, "/backups".into(), 20)
+        .set_local_backup_settings(false, destination.clone(), 20)
         .await
         .unwrap();
     let settings = store.backup_settings().unwrap();
     assert!(!settings.automatic);
-    assert_eq!(settings.destination, "/backups");
+    assert_eq!(settings.destination, destination);
     assert_eq!(settings.retention, 20);
 
     // An unsupported count is refused and leaves every saved field alone.
@@ -3090,7 +3157,7 @@ async fn backup_settings_save_the_default_retention_with_the_other_fields() {
     );
     let settings = store.backup_settings().unwrap();
     assert!(!settings.automatic);
-    assert_eq!(settings.destination, "/backups");
+    assert_eq!(settings.destination, destination);
     assert_eq!(settings.retention, 20);
 }
 

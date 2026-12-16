@@ -2020,44 +2020,45 @@ impl Engine {
     /// Checks one watched folder on the bounded discovery worker. An unavailable folder keeps
     /// its entries and is not traversed.
     pub fn check_local_watch(&self, id: String) {
-        use std::sync::atomic::Ordering;
-        if self.shared.local_discovering.load(Ordering::Acquire) {
-            return;
-        }
-        {
-            let mut state = self.lock();
-            let Some(watch) = state
-                .local
-                .watches
-                .iter_mut()
-                .find(|watch| watch.id == id && watch.enabled)
-            else {
-                return;
-            };
-            if watch.state == gamenode_core::drm_free::WatchState::Unavailable {
-                return;
-            }
-            watch.state = gamenode_core::drm_free::WatchState::Checking;
-            if let Ok(mut ids) = self.shared.local_checking.lock() {
-                ids.insert(id.clone());
-            }
-            self.publish(&mut state);
-        }
         self.start_local_rescan(Some(id));
     }
 
     fn start_local_rescan(&self, only: Option<String>) {
         use std::sync::atomic::Ordering;
-        if self.shared.local_discovering.swap(true, Ordering::AcqRel) {
-            if only.is_none() {
-                self.shared
-                    .local_discovery_again
-                    .store(true, Ordering::Release);
-            }
-            return;
-        }
         {
             let mut state = self.lock();
+            let watch = if let Some(id) = &only {
+                let Some(watch) = state.local.watches.iter_mut().find(|watch| {
+                    &watch.id == id
+                        && watch.enabled
+                        && watch.state != gamenode_core::drm_free::WatchState::Unavailable
+                }) else {
+                    return;
+                };
+                Some(watch)
+            } else {
+                None
+            };
+            if self.shared.local_discovering.swap(true, Ordering::AcqRel) {
+                match &only {
+                    Some(only) => {
+                        if let Ok(mut ids) = self.shared.local_checking.lock() {
+                            ids.remove(only);
+                        }
+                    }
+                    None => self
+                        .shared
+                        .local_discovery_again
+                        .store(true, Ordering::Release),
+                }
+                return;
+            }
+            if let Some(watch) = watch {
+                watch.state = gamenode_core::drm_free::WatchState::Checking;
+                if let Ok(mut ids) = self.shared.local_checking.lock() {
+                    ids.insert(watch.id.clone());
+                }
+            }
             state.local.discovery_scanning = true;
             state.local.discovery_error = None;
             self.publish(&mut state);
@@ -2067,13 +2068,7 @@ impl Engine {
             use gamenode_core::drm_free::*;
             let finish = |engine: &Engine| {
                 if let Ok(mut ids) = engine.shared.local_checking.lock() {
-                    if only.is_some() {
-                        if let Some(only) = &only {
-                            ids.remove(only);
-                        }
-                    } else {
-                        ids.clear();
-                    }
+                    ids.clear();
                 }
             };
             let Some(store) = &engine.shared.ports.local_games else {
@@ -2748,7 +2743,8 @@ impl Engine {
         #[cfg(windows)]
         {
             use std::sync::atomic::Ordering;
-            if !self.shared.local_realtime.load(Ordering::Acquire)
+            if self.shared.local_cancel.load(Ordering::Relaxed)
+                || !self.shared.local_realtime.load(Ordering::Acquire)
                 || self.shared.local_watcher.swap(true, Ordering::AcqRel)
             {
                 return;
@@ -2766,6 +2762,7 @@ impl Engine {
                 // The startup reconcile already ran when the preference asked for it; the
                 // watcher only reacts to changes and to the periodic safety reconcile.
                 let mut reconcile = Instant::now() + Duration::from_secs(30 * 60);
+                let mut initial_roots = true;
                 let mut changed = None;
                 let mut was_scanning = false;
                 let mut last_scan_end: Option<Instant> = None;
@@ -2776,7 +2773,10 @@ impl Engine {
                     if shared.local_cancel.load(Ordering::Relaxed)
                         || !shared.local_realtime.load(Ordering::Acquire)
                     {
-                        shared.local_watcher.store(false, Ordering::Release);
+                        drop(watchers);
+                        shared.local_watcher.swap(false, Ordering::AcqRel);
+                        // A re-enable may have seen this worker before it released the slot.
+                        Engine { shared }.start_local_discovery();
                         break;
                     }
                     let now = Instant::now();
@@ -2795,7 +2795,9 @@ impl Engine {
                                     if let Err(error) = store.save_watch(root) {
                                         tracing::warn!(%error, "could not save watch availability");
                                     }
-                                    changed = Some(now);
+                                    if !initial_roots {
+                                        changed = Some(now);
+                                    }
                                 }
                             }
                             watchers.retain(|id, _| roots.iter().any(|r| r.enabled && r.id == *id));
@@ -2812,11 +2814,12 @@ impl Engine {
                                             &root.path,
                                         )
                                         .ok();
-                                    if entry.1.is_some() {
+                                    if entry.1.is_some() && !initial_roots {
                                         changed = Some(now);
                                     }
                                 }
                             }
+                            initial_roots = false;
                         }
                         next_roots = now + Duration::from_secs(5);
                     }

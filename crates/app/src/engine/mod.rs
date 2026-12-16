@@ -368,6 +368,7 @@ struct Shared {
     /// Whether the user wants real-time watched-folder monitoring (Settings › Jogos DRM-free).
     local_realtime: AtomicBool,
     /// One filesystem watcher thread, started and stopped by the preference.
+    #[cfg(windows)]
     local_watcher: AtomicBool,
     /// The last automatic tool update check, or `None` before the first one.
     tool_auto_check_last: Mutex<Option<Instant>>,
@@ -496,6 +497,7 @@ impl Engine {
             catalog_syncs: Mutex::new(std::collections::HashMap::new()),
             local_checking: Mutex::new(std::collections::BTreeSet::new()),
             local_realtime: AtomicBool::new(discovery_realtime),
+            #[cfg(windows)]
             local_watcher: AtomicBool::new(false),
             tool_auto_check_last: Mutex::new(None),
             tool_auto_check_running: AtomicBool::new(false),
@@ -2574,11 +2576,6 @@ impl Engine {
                     // Turning it back on resumes monitoring and reconciles missed changes once.
                     self.start_local_discovery();
                     self.rescan_local_folders();
-                } else if !*enabled {
-                    // The watcher thread observes this and ends without waiting for a restart.
-                    self.shared
-                        .local_watcher
-                        .store(false, std::sync::atomic::Ordering::Release);
                 }
             }
             AppPreferencePatch::ToolAutoCheck(true) => {

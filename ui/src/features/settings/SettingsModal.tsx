@@ -286,11 +286,11 @@ export const SettingsModal: React.FC = () => {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
+      if (discardConfirmOpen || licenseModalOpen) return;
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
 
       const key = event.key.toLowerCase();
       if (key === 'f' && !event.shiftKey) {
-        if (discardConfirmOpen || licenseModalOpen) return;
         event.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();

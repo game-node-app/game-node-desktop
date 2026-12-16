@@ -519,6 +519,7 @@ describe('SettingsModal Feature Suite', () => {
 
   describe('Dirty-State Discard Confirmation & Esc Handling', () => {
     it('lists the pending fields, focuses Keep editing, and Discard runs the pending topic change', async () => {
+      const backupSpy = vi.spyOn(commands, 'setLocalBackupSettings');
       openSettingsModal('backups');
       renderSettings('en', {
         localGames: {
@@ -555,6 +556,12 @@ describe('SettingsModal Feature Suite', () => {
       expect(within(discardDialog).getByText('Backup destination')).toBeInTheDocument();
       await waitFor(() => expect(screen.getByTestId('discard-keep-editing')).toHaveFocus());
       expect(uiStore.state.settingsTopic).toBe('backups');
+
+      fireEvent.keyDown(screen.getByTestId('discard-keep-editing'), {
+        key: 's',
+        ctrlKey: true,
+      });
+      expect(backupSpy).not.toHaveBeenCalled();
 
       // Keep editing: dialog closes, still on backups and input still dirty
       fireEvent.click(within(discardDialog).getByTestId('discard-keep-editing'));

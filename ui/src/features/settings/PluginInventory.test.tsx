@@ -473,9 +473,9 @@ describe('PluginInventory', () => {
     }));
     renderInventory();
 
-    const periodicCheckbox = await screen.findByRole('checkbox', { name: /Check periodically/ });
-    await waitFor(() => expect(periodicCheckbox).toBeEnabled());
-    fireEvent.click(periodicCheckbox);
+    const periodicSwitch = await screen.findByRole('switch', { name: /Check periodically/ });
+    await waitFor(() => expect(periodicSwitch).toBeEnabled());
+    fireEvent.click(periodicSwitch);
     await waitFor(() => expect(setPeriodic).toHaveBeenCalledWith(true));
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates now' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Review version 2.0.0' }));
@@ -485,7 +485,7 @@ describe('PluginInventory', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve update' }));
     await waitFor(() => expect(approve).toHaveBeenCalledWith(plugin.pluginId, '2.0.0'));
     expect(screen.getByRole('button', { name: 'Approve update' })).toBeDisabled();
-    expect(periodicCheckbox).toBeEnabled();
+    expect(periodicSwitch).toBeEnabled();
     finish();
     if (fails) {
       expect(await screen.findByText('Active version: 1.0.0')).toBeInTheDocument();
@@ -558,12 +558,12 @@ describe('PluginInventory', () => {
     vi.spyOn(commands, 'pluginUpdateSetPeriodicChecks').mockRejectedValue(new Error('disk full'));
     renderInventory();
 
-    const periodicCheckbox = await screen.findByRole('checkbox', { name: /Check periodically/ });
-    await waitFor(() => expect(periodicCheckbox).toBeChecked());
-    fireEvent.click(periodicCheckbox);
+    const periodicSwitch = await screen.findByRole('switch', { name: /Check periodically/ });
+    await waitFor(() => expect(periodicSwitch).toBeChecked());
+    fireEvent.click(periodicSwitch);
 
     await waitFor(() => {
-      expect(periodicCheckbox).toBeChecked();
+      expect(periodicSwitch).toBeChecked();
       expect(screen.getByText(/Could not check or review this update/)).toBeInTheDocument();
     });
   });

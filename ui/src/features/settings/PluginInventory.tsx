@@ -6,6 +6,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { useAuth } from '../../api/useSnapshot';
 import { commands, isTauriRuntime, type AvailablePluginUpdate, type BundleUninstallOutcome, type ExtensionReadinessSelection, type PluginBundleImportReview, type PluginImportReview, type PluginInfo, type PluginPermissionSnapshot, type PluginPlaytimeInfo, type PluginSharedDataSnapshot, type PluginUpdateReview } from '../../api';
 import { AppModal } from '../../components/AppModal';
+import { Button, Checkbox, Radio, RadioGroup, Switch, TextInput } from '../../components/ui';
 import { pluginQueryKeys } from '../../api/pluginQueryKeys';
 import { useI18n } from '../../i18n';
 import { RememberedConfirmations } from './RememberedConfirmations';
@@ -634,11 +635,28 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
       {managed && selectedPlugin.pluginKind === 'extension' && selectedPlugin.status !== 'incompatible' && selectedPlugin.runtimeAvailable !== true && <p className={settingsRowDescription} role="status">{t('plugins.import.extensionRuntimeUnavailable')}</p>}
       {managed && profileId === null && <p className={settingsRowDescription} role="status">{t('plugins.signInRequired')}</p>}
       {(canManageRuntime || canManageAccount) && <div className="mt-compact flex flex-wrap gap-compact">
-        {canManageRuntime && (selectedPlugin.enabled ? <button type="button" className="rounded-sm border border-border-subtle px-sm py-1 text-sm" disabled={busy} onClick={() => void setPluginEnabled(selectedPlugin.pluginId, false)}>{t('plugins.disable')}</button> : <button type="button" className="rounded-sm border border-border-subtle px-sm py-1 text-sm" disabled={busy || selectedPlugin.status === 'incompatible'} onClick={() => void setPluginEnabled(selectedPlugin.pluginId, true)}>{t('plugins.enable')}</button>)}
-        {canManageAccount && <button type="button" className="rounded-sm border border-warning px-sm py-1 text-sm" disabled={busy} onClick={() => {
-          setDeletePluginData(false);
-          setConfirmRemove(true);
-        }}>{t('plugins.remove')}</button>}
+        {canManageRuntime && (selectedPlugin.enabled ? (
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void setPluginEnabled(selectedPlugin.pluginId, false)}>
+            {t('plugins.disable')}
+          </Button>
+        ) : (
+          <Button variant="secondary" size="sm" disabled={busy || selectedPlugin.status === 'incompatible'} onClick={() => void setPluginEnabled(selectedPlugin.pluginId, true)}>
+            {t('plugins.enable')}
+          </Button>
+        ))}
+        {canManageAccount && (
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              setDeletePluginData(false);
+              setConfirmRemove(true);
+            }}
+          >
+            {t('plugins.remove')}
+          </Button>
+        )}
       </div>}
       {managed && profileId && permissionSnapshot && permissionSnapshot.pluginId === selectedPlugin.pluginId && <div className="mt-compact border-t border-border-subtle pt-compact" aria-label={t('plugins.permissionScopes')}>
         <p className={settingsRowTitle}>{t('plugins.permissionScopes')}</p>
@@ -650,28 +668,42 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
             const key = scopeChoiceKey(permissionSnapshot, request.permission_id, scope);
             const effective = permissionSnapshot.effectiveGrants.find((grant) => grant.permission_id === request.permission_id && JSON.stringify(grant.scope) === JSON.stringify(scope));
             const active = effective?.state === 'granted';
-            return <label key={key} className="flex items-center gap-compact py-1 text-sm">
-              <input type="checkbox" disabled={!canManageRuntime || busy} checked={scopeChoices[key] ?? active} onChange={(event) => {
-                const checked = event.currentTarget.checked;
-                setScopeChoices((current) => ({ ...current, [key]: checked }));
-              }} />
-              <span>{scope.scope}{'category' in scope ? ` · ${scope.category}` : 'value' in scope ? ` · ${scope.value}` : ''} · {t('plugins.permissionEffective')}: {t(`plugins.permissionState.${effective?.state ?? 'denied'}`)}</span>
-            </label>;
+            return (
+              <Checkbox
+                key={key}
+                className="py-1"
+                disabled={!canManageRuntime || busy}
+                checked={scopeChoices[key] ?? active}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
+                  setScopeChoices((current) => ({ ...current, [key]: checked }));
+                }}
+                label={`${scope.scope}${'category' in scope ? ` · ${scope.category}` : 'value' in scope ? ` · ${scope.value}` : ''} · ${t('plugins.permissionEffective')}: ${t(`plugins.permissionState.${effective?.state ?? 'denied'}`)}`}
+              />
+            );
           })}
         </fieldset>)}
-        <button type="button" className="mt-compact rounded-sm border border-border-subtle px-sm py-1 text-sm" disabled={!canManageRuntime || busy} onClick={() => void savePermissions(permissionSnapshot)}>{t('plugins.permissions.save')}</button>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="mt-compact self-start"
+          disabled={!canManageRuntime || busy}
+          onClick={() => void savePermissions(permissionSnapshot)}
+        >
+          {t('plugins.permissions.save')}
+        </Button>
       </div>}
 
       {managed && selectedPlugin.pluginKind === 'provider' && <div className="mt-compact border-t border-border-subtle pt-compact">
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="sm"
           aria-expanded={reviewingPluginId === selectedPlugin.pluginId}
           aria-controls={`plugin-activation-review-${selectedPlugin.pluginId}`}
-          className="rounded-sm border border-border-subtle px-sm py-1 text-sm hover:bg-[#2e2e2e]"
           onClick={() => setReviewingPluginId((current) => current === selectedPlugin.pluginId ? null : selectedPlugin.pluginId)}
         >
           {t('plugins.activation.openReview')}
-        </button>
+        </Button>
         {reviewingPluginId === selectedPlugin.pluginId && (
           <div id={`plugin-activation-review-${selectedPlugin.pluginId}`} className="mt-compact border-t border-border-subtle pt-compact">
             <p className={`${settingsRowDescription} mb-compact`}>
@@ -755,14 +787,31 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
           <div className="block text-sm">
             <label className={settingsRowTitle} htmlFor="plugin-import-path">{t('plugins.import.title')}</label>
             <p className={`${settingsRowDescription} mt-1`}>{t('plugins.import.description')}</p>
-            <div className="mt-1 flex gap-compact">
-              <input id="plugin-import-path" className="min-w-0 flex-1 rounded-sm border border-border-subtle bg-raised px-sm py-1" value={archivePath} onChange={(event) => setArchivePath(event.currentTarget.value)} placeholder={t('plugins.import.path')} aria-label={t('plugins.import.path')} />
-              <button type="button" className="shrink-0 rounded-sm border border-border-subtle px-sm py-1 text-sm hover:bg-[#2e2e2e]" disabled={busy} onClick={() => void pickArchive()}>{t('plugins.import.chooseFile')}</button>
+            <div className="mt-1 flex items-center gap-compact">
+              <TextInput
+                id="plugin-import-path"
+                className="h-[32px] min-w-0 flex-1 bg-raised"
+                value={archivePath}
+                onChange={(event) => setArchivePath(event.currentTarget.value)}
+                placeholder={t('plugins.import.path')}
+                aria-label={t('plugins.import.path')}
+              />
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => void pickArchive()}>
+                {t('plugins.import.chooseFile')}
+              </Button>
             </div>
             {pickerError && <p className="mt-compact text-sm text-warning" role="alert">{t('plugins.import.pickFailed')}</p>}
           </div>
           {profileId === null && <p className={`${settingsRowDescription} mt-compact`} role="status">{t('plugins.signInRequired')}</p>}
-          <button type="submit" className="mt-compact rounded-sm border border-border-subtle px-sm py-1 text-sm hover:bg-[#2e2e2e]" disabled={busy || !archivePath.trim() || profileId === null}>{t('plugins.import.review')}</button>
+          <Button
+            type="submit"
+            variant="secondary"
+            size="sm"
+            className="mt-compact"
+            disabled={busy || !archivePath.trim() || profileId === null}
+          >
+            {t('plugins.import.review')}
+          </Button>
         </form>
         {importReview && <article className="mt-compact border-t border-border-subtle pt-compact" aria-label={t('plugins.import.reviewTitle')}>
           <header className="flex flex-col gap-1">
@@ -794,16 +843,34 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
           </section>
           <section className="mt-md" aria-label={t('plugins.nativeAccess')}>
             <p className={settingsRowDescription}>{t('plugins.nativeAccess')}: {importReview.nativeAccess.join(', ') || '—'}</p>
-            {importReview.nativeAccess.length > 0 && <label className="mt-compact flex items-start gap-compact text-sm">
-              <input type="checkbox" checked={nativeCodeConsent} disabled={busy} onChange={(event) => setNativeCodeConsent(event.currentTarget.checked)} />
-              <span>{t('plugins.import.nativeConsent')}</span>
-            </label>}
+            {importReview.nativeAccess.length > 0 && (
+              <Checkbox
+                className="mt-compact"
+                checked={nativeCodeConsent}
+                disabled={busy}
+                onChange={(event) => setNativeCodeConsent(event.currentTarget.checked)}
+                label={t('plugins.import.nativeConsent')}
+              />
+            )}
           </section>
-          {importReview.trust !== 'trusted' ? <button type="button" className="mt-compact rounded-sm border border-border-subtle px-sm py-1 text-sm" disabled={busy || profileId === null || importReview.compatibility !== 'compatible'} onClick={() => {
-            setBusy(true);
-            setManagementError(false);
-            void commands.pluginImportConfirmPublisher(importReview.token, importReview.publisherFingerprint).then(setImportReview).catch(() => setManagementError(true)).finally(() => setBusy(false));
-          }}>{importReview.trust === 'changed' ? t('plugins.import.retrust') : t('plugins.import.trust')}</button> : <p className={`${settingsRowDescription} mt-compact`} role="status">{t('plugins.import.publisherTrusted')}</p>}
+          {importReview.trust !== 'trusted' ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-compact self-start"
+              disabled={busy || profileId === null || importReview.compatibility !== 'compatible'}
+              onClick={() => {
+                setBusy(true);
+                setManagementError(false);
+                void commands.pluginImportConfirmPublisher(importReview.token, importReview.publisherFingerprint)
+                  .then(setImportReview)
+                  .catch(() => setManagementError(true))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {importReview.trust === 'changed' ? t('plugins.import.retrust') : t('plugins.import.trust')}
+            </Button>
+          ) : <p className={`${settingsRowDescription} mt-compact`} role="status">{t('plugins.import.publisherTrusted')}</p>}
           <details className="mt-md text-sm">
             <summary className="cursor-pointer text-[var(--settings-text-secondary)]">{t('plugins.import.technicalDetails')}</summary>
             <div className="mt-compact flex flex-col gap-1">
@@ -822,18 +889,37 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
               {[...new Set([...importReview.licenseFiles, ...importReview.licenseNotices])].map((file) => (
                 <details key={file} className="mt-1 text-sm">
                   <summary className="cursor-pointer">{file}</summary>
-                  {licenseText[file] === undefined ? <button type="button" className="mt-1 underline" disabled={busy} onClick={() => {
-                    setBusy(true);
-                    void commands.pluginImportLicenseText(importReview.token, file)
-                      .then((text) => setLicenseText((current) => ({ ...current, [file]: text })))
-                      .catch(() => setManagementError(true))
-                      .finally(() => setBusy(false));
-                  }}>{t('plugins.import.viewLicense')}</button> : <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded-sm bg-raised p-sm">{licenseText[file]}</pre>}
+                  {licenseText[file] === undefined ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="mt-1"
+                      disabled={busy}
+                      onClick={() => {
+                        setBusy(true);
+                        void commands.pluginImportLicenseText(importReview.token, file)
+                          .then((text) => setLicenseText((current) => ({ ...current, [file]: text })))
+                          .catch(() => setManagementError(true))
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      {t('plugins.import.viewLicense')}
+                    </Button>
+                  ) : <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded-sm bg-raised p-sm">{licenseText[file]}</pre>}
                 </details>
               ))}
             </div>
           </details>
-          <button type="button" className="mt-md w-full rounded-sm border border-brand bg-brand px-md py-compact text-base font-semibold text-white transition-colors hover:bg-brand-4 disabled:cursor-not-allowed disabled:opacity-50" disabled={busy || profileId === null || importReview.trust !== 'trusted' || importReview.compatibility !== 'compatible' || (importReview.nativeAccess.length > 0 && !nativeCodeConsent)} onClick={() => void installImport()}>{t('plugins.import.acceptInstall')}</button>
+          <Button
+            variant="primary"
+            size="md"
+            fullWidth
+            className="mt-md"
+            disabled={busy || profileId === null || importReview.trust !== 'trusted' || importReview.compatibility !== 'compatible' || (importReview.nativeAccess.length > 0 && !nativeCodeConsent)}
+            onClick={() => void installImport()}
+          >
+            {t('plugins.import.acceptInstall')}
+          </Button>
         </article>}
         {bundleReview && <article className="mt-compact border-t border-border-subtle pt-compact" aria-label={t('plugins.bundle.reviewTitle')}>
           <header className="flex flex-col gap-1">
@@ -937,14 +1023,15 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
             </div>
           </details>
           {bundleReview.trust !== 'trusted' ? (
-            <button
-              type="button"
-              className="mt-compact rounded-sm border border-border-subtle px-sm py-1 text-sm disabled:opacity-50"
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-compact self-start"
               disabled={busy || profileId === null}
               onClick={() => void confirmBundlePublisher()}
             >
               {bundleReview.trust === 'changed' ? t('plugins.import.retrust') : t('plugins.import.trust')}
-            </button>
+            </Button>
           ) : (
             <p className={`${settingsRowDescription} mt-compact`} role="status">
               {t('plugins.bundle.publisherConfirmed')}
@@ -952,19 +1039,17 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
           )}
           <div className="mt-md flex flex-col gap-compact">
             {bundleReview.components.some((component) => component.review.nativeAccess.length > 0) && (
-              <label className="flex items-start gap-compact text-sm">
-                <input
-                  type="checkbox"
-                  checked={bundleNativeConsent}
-                  disabled={busy}
-                  onChange={(event) => setBundleNativeConsent(event.currentTarget.checked)}
-                />
-                <span>{t('plugins.import.nativeConsent')}</span>
-              </label>
+              <Checkbox
+                checked={bundleNativeConsent}
+                disabled={busy}
+                onChange={(event) => setBundleNativeConsent(event.currentTarget.checked)}
+                label={t('plugins.import.nativeConsent')}
+              />
             )}
-            <button
-              type="button"
-              className="w-full rounded-sm border border-brand bg-brand px-md py-compact text-base font-semibold text-white transition-colors hover:bg-brand-4 disabled:cursor-not-allowed disabled:opacity-50"
+            <Button
+              variant="primary"
+              size="md"
+              fullWidth
               disabled={
                 busy
                 || profileId === null
@@ -976,7 +1061,7 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
               onClick={() => void installBundle()}
             >
               {t('plugins.import.acceptInstall')}
-            </button>
+            </Button>
           </div>
         </article>}
       </div>
@@ -995,39 +1080,49 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
       )}
       <div className={`${settingsCard} mb-compact`}>
         <p className={`${settingsRowDescription} mb-compact`}>{t('plugins.updates.description')}</p>
-        <label className="flex items-center gap-compact text-sm">
-          <input
-            type="checkbox"
-            checked={periodicChecks}
-            disabled={savingPreferences || !updatePreferences}
-            onChange={(event) => {
-              const enabled = event.currentTarget.checked;
-              setSavingPreferences(true);
-              setUpdateError(false);
-              void commands.pluginUpdateSetPeriodicChecks(enabled)
-                .then((saved) => {
-                  queryClient.setQueryData(pluginQueryKeys.updatePreferences, saved);
-                })
-                .catch(() => {
-                  setUpdateError(true);
-                  void queryClient.invalidateQueries({ queryKey: pluginQueryKeys.updatePreferences });
-                })
-                .finally(() => setSavingPreferences(false));
-            }}
-          />
-          <span>{t('plugins.updates.optIn')}</span>
-        </label>
-        <button type="button" className="mt-compact rounded-sm border border-border-subtle px-sm py-1 text-sm hover:bg-[#2e2e2e]" disabled={updateOperation !== null} onClick={() => void checkUpdates()}>
+        <Switch
+          checked={periodicChecks}
+          disabled={savingPreferences || !updatePreferences}
+          label={t('plugins.updates.optIn')}
+          onChange={(event) => {
+            const enabled = event.currentTarget.checked;
+            setSavingPreferences(true);
+            setUpdateError(false);
+            void commands.pluginUpdateSetPeriodicChecks(enabled)
+              .then((saved) => {
+                queryClient.setQueryData(pluginQueryKeys.updatePreferences, saved);
+              })
+              .catch(() => {
+                setUpdateError(true);
+                void queryClient.invalidateQueries({ queryKey: pluginQueryKeys.updatePreferences });
+              })
+              .finally(() => setSavingPreferences(false));
+          }}
+        />
+        <Button
+          variant="secondary"
+          size="sm"
+          className="mt-compact self-start"
+          loading={updateOperation === 'check'}
+          disabled={updateOperation !== null}
+          onClick={() => void checkUpdates()}
+        >
           {updateOperation === 'check' ? t('plugins.updates.checking') : t('plugins.updates.checkNow')}
-        </button>
+        </Button>
         {updates.map((update) => (
           <div key={update.pluginId} className="mt-compact border-t border-border-subtle pt-compact">
             <p className={settingsRowTitle}>{update.name}: {update.installedVersion}</p>
             <div className="flex flex-wrap gap-1">
               {update.versions.map((version) => (
-                <button key={version} type="button" className="rounded-sm border border-border-subtle px-sm py-1 text-sm hover:bg-[#2e2e2e]" disabled={updateOperation !== null} onClick={() => void reviewUpdate(update.pluginId, version)}>
+                <Button
+                  key={version}
+                  variant="secondary"
+                  size="sm"
+                  disabled={updateOperation !== null}
+                  onClick={() => void reviewUpdate(update.pluginId, version)}
+                >
                   {t('plugins.updates.reviewVersion', { version })}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -1038,9 +1133,15 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
             <p className={settingsRowDescription}>{t('plugins.updates.rollbackDescription')}</p>
             <div className="flex flex-wrap gap-1">
               {pkg.versions.map((version) => (
-                <button key={version} type="button" className="rounded-sm border border-border-subtle px-sm py-1 text-sm hover:bg-[#2e2e2e]" disabled={updateOperation !== null} onClick={() => void reviewRollback(pkg.pluginId, version)}>
+                <Button
+                  key={version}
+                  variant="secondary"
+                  size="sm"
+                  disabled={updateOperation !== null}
+                  onClick={() => void reviewRollback(pkg.pluginId, version)}
+                >
                   {t('plugins.updates.reviewRollback', { version })}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -1065,10 +1166,12 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
             <h3 className={settingsRowTitle}>{reviewIsRollback ? t('plugins.updates.rollbackReviewTitle') : t('plugins.updates.reviewTitle')}: {review.installedVersion} → {review.candidateVersion}</h3>
             {review.compatibilityDetails && <PluginCompatibilityReview details={review.compatibilityDetails} />}
             {reviewIsRollback && (
-              <label className="my-compact flex items-start gap-compact text-sm">
-                <input type="checkbox" checked={rollbackConfirmed} onChange={(event) => setRollbackConfirmed(event.currentTarget.checked)} />
-                <span>{t('plugins.updates.rollbackConfirm')}</span>
-              </label>
+              <Checkbox
+                className="my-compact"
+                checked={rollbackConfirmed}
+                onChange={(event) => setRollbackConfirmed(event.currentTarget.checked)}
+                label={t('plugins.updates.rollbackConfirm')}
+              />
             )}
             <p className={settingsRowDescription}>{t('plugins.grants')}: +{review.addedPermissions.join(', ') || '—'}; {t('plugins.updates.changed')}: {review.changedPermissions.join(', ') || '—'}; −{review.removedPermissions.join(', ') || '—'}</p>
             {review.permissionChanges.map((change) => <p key={change.id} className={settingsRowDescription}>{change.id}: {change.installedScope} → {change.candidateScope}</p>)}
@@ -1084,8 +1187,20 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
                 <p className={`${settingsRowDescription} break-all`}>{t('plugins.updates.publisherFingerprint')}: {review.publisherFingerprint}</p>
                 {!publisherRetrusted ? (
                   <div className="mt-compact flex flex-wrap items-center gap-compact">
-                    <input aria-label={t('plugins.updates.publisherFingerprintConfirm')} className="min-w-64 rounded-sm border border-border-subtle bg-raised px-sm py-1 text-sm" value={retrustFingerprint} onChange={(event) => setRetrustFingerprint(event.currentTarget.value)} />
-                    <button type="button" className="rounded-sm border border-border-subtle px-sm py-1 text-sm hover:bg-[#2e2e2e]" disabled={updateOperation !== null || retrustFingerprint !== review.publisherFingerprint} onClick={() => void retrustPublisher()}>{t('plugins.updates.publisherRetrust')}</button>
+                    <TextInput
+                      aria-label={t('plugins.updates.publisherFingerprintConfirm')}
+                      className="h-[32px] min-w-64 bg-raised"
+                      value={retrustFingerprint}
+                      onChange={(event) => setRetrustFingerprint(event.currentTarget.value)}
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={updateOperation !== null || retrustFingerprint !== review.publisherFingerprint}
+                      onClick={() => void retrustPublisher()}
+                    >
+                      {t('plugins.updates.publisherRetrust')}
+                    </Button>
                   </div>
                 ) : <p className={`${settingsRowDescription} mt-compact`} role="status">{t('plugins.updates.publisherRetrusted')}</p>}
               </div>
@@ -1095,15 +1210,29 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
             {review.changedDataSchemas.length > 0 && <p className={settingsRowDescription}>{t('plugins.updates.dataSchemaChanged')}: {review.changedDataSchemas.join(', ')}. {t('plugins.updates.versionedDataKeysRequired')}</p>}
             <p className={settingsRowDescription}>{t('plugins.updates.newPermissionsDenied')}</p>
             <div className="mt-compact flex gap-compact">
-              <button type="button" className="rounded-sm border border-border-subtle px-sm py-1 text-sm hover:bg-[#2e2e2e]" disabled={updateOperation !== null} onClick={() => void declineUpdate()}>{t('plugins.updates.decline')}</button>
-              <button type="button" className="rounded-sm border border-brand bg-brand px-sm py-1 text-sm text-white hover:brightness-110" disabled={updateOperation !== null || (reviewIsRollback && !rollbackConfirmed) || (review.publisherChanged && !publisherRetrusted)} onClick={() => {
-                if (review.extensionTargets) {
-                  setReadinessTargetId('');
-                  setChoosingReadinessTarget(true);
-                } else {
-                  void approveUpdate();
-                }
-              }}>{review.extensionTargets ? t('plugins.updates.chooseTarget') : approveLabel}</button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={updateOperation !== null}
+                onClick={() => void declineUpdate()}
+              >
+                {t('plugins.updates.decline')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={updateOperation !== null || (reviewIsRollback && !rollbackConfirmed) || (review.publisherChanged && !publisherRetrusted)}
+                onClick={() => {
+                  if (review.extensionTargets) {
+                    setReadinessTargetId('');
+                    setChoosingReadinessTarget(true);
+                  } else {
+                    void approveUpdate();
+                  }
+                }}
+              >
+                {review.extensionTargets ? t('plugins.updates.chooseTarget') : approveLabel}
+              </Button>
             </div>
           </article>
         )}
@@ -1183,8 +1312,12 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
               </label>
             ) : <p role="status" className={settingsRowDescription}>{t('plugins.updates.noTargets')}</p>}
             <div className="flex justify-end gap-compact">
-              <button type="button" className="rounded-sm border border-border-subtle px-sm py-1 text-sm" disabled={updateOperation !== null} onClick={() => void declineUpdate()}>{t('plugins.cancel')}</button>
-              <button type="button" className="rounded-sm border border-brand bg-brand px-sm py-1 text-sm text-white" disabled={updateOperation !== null || !readinessTarget} onClick={() => void approveUpdate(readinessTarget)}>{approveLabel}</button>
+              <Button variant="secondary" size="sm" disabled={updateOperation !== null} onClick={() => void declineUpdate()}>
+                {t('plugins.cancel')}
+              </Button>
+              <Button variant="primary" size="sm" disabled={updateOperation !== null || !readinessTarget} onClick={() => void approveUpdate(readinessTarget)}>
+                {approveLabel}
+              </Button>
             </div>
           </AppModal.Body>
         </AppModal.Content>
@@ -1201,28 +1334,23 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
             <p className={settingsRowDescription}>{t('plugins.removeConfirm')}</p>
             <fieldset className="mt-compact flex flex-col gap-1">
               <legend className={settingsRowTitle}>{t('plugins.bundle.retention.title')}</legend>
-              <label className="flex items-start gap-compact text-sm">
-                <input
-                  type="radio"
-                  name="plugin-data-retention"
-                  checked={!deletePluginData}
-                  onChange={() => setDeletePluginData(false)}
-                />
-                <span>{t('plugins.bundle.retention.keepChoice')}</span>
-              </label>
-              <label className="flex items-start gap-compact text-sm">
-                <input
-                  type="radio"
-                  name="plugin-data-retention"
-                  checked={deletePluginData}
-                  onChange={() => setDeletePluginData(true)}
-                />
-                <span>{t('plugins.bundle.retention.deleteChoice')}</span>
-              </label>
+              <RadioGroup
+                name="plugin-data-retention"
+                value={deletePluginData ? 'delete' : 'keep'}
+                onChange={(value) => setDeletePluginData(value === 'delete')}
+                className="flex flex-col gap-1"
+              >
+                <Radio value="keep" label={t('plugins.bundle.retention.keepChoice')} />
+                <Radio value="delete" label={t('plugins.bundle.retention.deleteChoice')} />
+              </RadioGroup>
             </fieldset>
             <div className="flex justify-end gap-compact">
-              <button type="button" className="rounded-sm border border-border-subtle px-sm py-1 text-sm" onClick={() => setConfirmRemove(false)}>{t('plugins.cancel')}</button>
-              <button type="button" className="rounded-sm border border-warning px-sm py-1 text-sm" disabled={busy} onClick={() => void removePlugin()}>{t('plugins.remove')}</button>
+              <Button variant="secondary" size="sm" onClick={() => setConfirmRemove(false)}>
+                {t('plugins.cancel')}
+              </Button>
+              <Button variant="danger" size="sm" disabled={busy} onClick={() => void removePlugin()}>
+                {t('plugins.remove')}
+              </Button>
             </div>
           </AppModal.Body>
         </AppModal.Content>
@@ -1238,28 +1366,23 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
             <p className={settingsRowDescription}>{t('plugins.bundle.uninstallConfirm')}</p>
             <fieldset className="mt-compact flex flex-col gap-1">
               <legend className={settingsRowTitle}>{t('plugins.bundle.retention.title')}</legend>
-              <label className="flex items-start gap-compact text-sm">
-                <input
-                  type="radio"
-                  name="bundle-data-retention"
-                  checked={!deleteBundleData}
-                  onChange={() => setDeleteBundleData(false)}
-                />
-                <span>{t('plugins.bundle.retention.keepChoice')}</span>
-              </label>
-              <label className="flex items-start gap-compact text-sm">
-                <input
-                  type="radio"
-                  name="bundle-data-retention"
-                  checked={deleteBundleData}
-                  onChange={() => setDeleteBundleData(true)}
-                />
-                <span>{t('plugins.bundle.retention.deleteChoice')}</span>
-              </label>
+              <RadioGroup
+                name="bundle-data-retention"
+                value={deleteBundleData ? 'delete' : 'keep'}
+                onChange={(value) => setDeleteBundleData(value === 'delete')}
+                className="flex flex-col gap-1"
+              >
+                <Radio value="keep" label={t('plugins.bundle.retention.keepChoice')} />
+                <Radio value="delete" label={t('plugins.bundle.retention.deleteChoice')} />
+              </RadioGroup>
             </fieldset>
             <div className="mt-compact flex justify-end gap-compact">
-              <button type="button" className="rounded-sm border border-border-subtle px-sm py-1 text-sm" onClick={() => setConfirmRemoveBundle(false)}>{t('plugins.cancel')}</button>
-              <button type="button" className="rounded-sm border border-warning px-sm py-1 text-sm" disabled={busy} onClick={() => void uninstallBundle()}>{t('plugins.bundle.uninstall')}</button>
+              <Button variant="secondary" size="sm" onClick={() => setConfirmRemoveBundle(false)}>
+                {t('plugins.cancel')}
+              </Button>
+              <Button variant="danger" size="sm" disabled={busy} onClick={() => void uninstallBundle()}>
+                {t('plugins.bundle.uninstall')}
+              </Button>
             </div>
           </AppModal.Body>
         </AppModal.Content>
@@ -1284,15 +1407,13 @@ export const PluginInventory: React.FC<PluginInventoryProps> = ({ renderCards })
                 {plugin.playtime.identifiesGameplay && !plugin.playtime.identifiesPauses && plugin.playtime.withoutPauseDetection === 'application_open' && (
                   <p className={`${settingsRowDescription} mt-1`} role="note">{t('plugins.playtime.applicationOpenWarning')}</p>
                 )}
-                <label className="mt-compact flex items-center gap-compact text-sm">
-                  <input
-                    type="checkbox"
-                    checked={plugin.accountingEnabled}
-                    disabled={!plugin.playtime.identifiesGameplay || (plugin.playtime.withoutPauseDetection === 'disabled' && !plugin.playtime.identifiesPauses)}
-                    onChange={(event) => void setPlaytimeAccounting(plugin, event.currentTarget.checked)}
-                  />
-                  <span>{t('plugins.playtime.enabled')}</span>
-                </label>
+                <Checkbox
+                  className="mt-compact"
+                  checked={plugin.accountingEnabled}
+                  disabled={!plugin.playtime.identifiesGameplay || (plugin.playtime.withoutPauseDetection === 'disabled' && !plugin.playtime.identifiesPauses)}
+                  onChange={(event) => void setPlaytimeAccounting(plugin, event.currentTarget.checked)}
+                  label={t('plugins.playtime.enabled')}
+                />
               </article>
             ))}
           </div>

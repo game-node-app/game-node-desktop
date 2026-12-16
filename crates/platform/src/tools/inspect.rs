@@ -829,7 +829,10 @@ mod tests {
         let (canon, rel) =
             validate_target_within_install_dir(&install_dir, valid_exe.to_str().unwrap())
                 .expect("absolute path inside install_dir succeeds");
-        assert_eq!(canon, valid_exe.canonicalize().unwrap());
+        assert_eq!(
+            canon,
+            strip_verbatim_prefix(&valid_exe.canonicalize().unwrap())
+        );
         assert_eq!(rel, "valid.exe");
 
         let err = validate_target_within_install_dir(&install_dir, secret_exe.to_str().unwrap())

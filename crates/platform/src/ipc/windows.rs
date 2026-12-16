@@ -419,6 +419,24 @@ mod plugin_pipe_tests {
         }
         assert!(PrivatePipeListener::bind(&name).is_err());
         drop(listener);
-        assert!(PrivatePipeListener::bind(&name).is_ok());
+        // Windows can finish closing outstanding overlapped I/O after a handle is dropped.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match PrivatePipeListener::bind(&name) {
+                    Ok(_) => break,
+                    Err(error)
+                        if matches!(
+                            error.raw_os_error(),
+                            Some(ERROR_ACCESS_DENIED | ERROR_PIPE_BUSY)
+                        ) =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("could not rebind the released pipe: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("the pipe name becomes available after the last listener is dropped");
     }
 }

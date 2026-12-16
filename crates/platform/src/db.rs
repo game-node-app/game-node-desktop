@@ -323,7 +323,9 @@ fn create_verified_migration_snapshot(
             ));
         }
         drop(snapshot_conn);
-        std::fs::File::open(&temporary)
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&temporary)
             .and_then(|file| file.sync_all())
             .map_err(failed)?;
         std::fs::rename(&temporary, &snapshot).map_err(failed)?;

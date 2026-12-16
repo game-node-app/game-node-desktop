@@ -142,20 +142,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
     };
-    let mut owner = owner.serve(runtime.handle());
+    let owner = owner.serve(runtime.handle());
 
     let paths = DataPaths::resolve().ok_or("Could not locate your application data directory")?;
     paths.ensure_data_dir()?;
-    let plugin_updates = gamenode_app::plugin_host::updates::PluginUpdateService::open(&paths)?;
     let logging = gamenode_app::logging::init(&paths);
+    let log_location = logging.location().clone();
+    let result = run_desktop(runtime, paths, endpoint, owner, startup, log_location);
+    if let Err(ref error) = result {
+        tracing::error!(%error, "GameNode Desktop failed to start");
+    }
+    drop(logging);
+    match result {
+        Ok(0) => Ok(()),
+        Ok(exit_code) => std::process::exit(exit_code),
+        Err(error) => Err(error),
+    }
+}
+
+fn run_desktop(
+    runtime: tokio::runtime::Runtime,
+    paths: DataPaths,
+    endpoint: ipc::Endpoint,
+    mut owner: ipc::OwnerGuard,
+    startup: StartupArguments,
+    log_location: gamenode_app::logging::LogLocation,
+) -> Result<i32, Box<dyn std::error::Error>> {
+    let _ = &endpoint;
+    let incoming = startup.incoming.clone();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
         data_dir = %paths.data_dir().display(),
-        logs_dir = %logging.location().directory.display(),
+        logs_dir = %log_location.directory.display(),
         "GameNode Desktop starting"
     );
+    let plugin_updates = gamenode_app::plugin_host::updates::PluginUpdateService::open(&paths)?;
     let store = Arc::new(SqliteSettingsStore::open(&paths.database_file())?);
     plugin_updates.set_bundle_store(store.bundle_store());
     let initial_settings = store.load()?;
@@ -565,7 +588,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     builder = builder.manage(shared_resources);
     builder = builder.manage(plugin_approvals);
     builder = builder.manage(plugin_updates.clone());
-    builder = builder.manage(logging.location().clone());
+    builder = builder.manage(log_location);
     // Serves `gamenode-asset://localhost/port-art/<catalogId>/<capsule|hero>`; without this state
     // every port artwork request is answered 404.
     builder = builder.manage(gamenode_app::protocol::PortArtState::production(
@@ -1036,10 +1059,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     runtime.shutdown_timeout(Duration::from_secs(1));
-    if exit_code != 0 {
-        std::process::exit(exit_code);
-    }
-    Ok(())
+    Ok(exit_code)
 }
 
 #[cfg(test)]

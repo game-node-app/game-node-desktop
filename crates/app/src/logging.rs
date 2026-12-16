@@ -22,8 +22,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 /// Default filter: our crates at `info`, noisy third-party crates at `warn`.
-const DEFAULT_FILTER: &str =
-    "warn,gamenode_app=info,gamenode_api=info,gamenode_core=info,gamenode_platform=info";
+const DEFAULT_FILTER: &str = "warn,gamenode=info,gamenode_app=info,gamenode_api=info,gamenode_core=info,gamenode_platform=info";
 
 /// How many daily log files are kept. Older files are removed at startup.
 const KEPT_LOG_FILES: usize = 10;
@@ -198,5 +197,19 @@ mod tests {
     fn the_logs_directory_is_under_the_data_directory() {
         let paths = DataPaths::at("/data");
         assert_eq!(paths.logs_dir(), Path::new("/data").join(LOGS_DIR));
+    }
+
+    #[test]
+    fn default_filter_allows_desktop_binary_and_app_info_logs() {
+        let subscriber = tracing_subscriber::registry()
+            .with(EnvFilter::new(DEFAULT_FILTER))
+            .with(tracing_subscriber::fmt::layer().with_writer(std::io::sink));
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(tracing::enabled!(target: "gamenode", tracing::Level::INFO));
+            assert!(tracing::enabled!(target: "gamenode_app", tracing::Level::INFO));
+            assert!(!tracing::enabled!(target: "gamenode", tracing::Level::DEBUG));
+            assert!(!tracing::enabled!(target: "third_party", tracing::Level::INFO));
+            assert!(tracing::enabled!(target: "third_party", tracing::Level::WARN));
+        });
     }
 }

@@ -160,6 +160,7 @@ export const PortsView: React.FC = () => {
   };
 
   const refreshing = catalog.state === 'refreshing';
+  const showRefreshingBanner = refreshing && entries.length > 0;
   const unavailable = catalog.state === 'unavailable' && entries.length === 0;
   const loading =
     entries.length === 0 &&
@@ -171,12 +172,12 @@ export const PortsView: React.FC = () => {
   const age = formatCatalogAge(catalog.fetchedAt, locale);
 
   const statusText = (() => {
-    if (refreshing) return t('Ports::Refreshing the catalog');
+    if (refreshing && !showRefreshingBanner) return t('Ports::Refreshing the catalog');
     if (catalog.state === 'unavailable') return t('Ports::Catalog unavailable');
     if (catalog.fetchedAt != null && age) {
       return formatI18n(t('Ports::Last updated {}'), age);
     }
-    return t('Ports::Catalog ready');
+    return showRefreshingBanner ? '' : t('Ports::Catalog ready');
   })();
 
   return (
@@ -204,7 +205,7 @@ export const PortsView: React.FC = () => {
 
       <div className="flex min-h-0 w-full flex-1 overflow-hidden">
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {refreshing && entries.length > 0 && <PortRefreshingBanner />}
+          {showRefreshingBanner && <PortRefreshingBanner />}
           {catalog.state === 'stale' && (
             <PortStaleBanner
               fetchedAt={catalog.fetchedAt}
@@ -251,14 +252,16 @@ export const PortsView: React.FC = () => {
             className="flex shrink-0 flex-wrap items-center justify-between gap-compact border-t border-border-subtle bg-chrome px-md py-compact"
           >
             <PortCredit />
-            <span
-              data-testid="ports-catalog-status"
-              data-state={catalog.state}
-              role="status"
-              className="text-xs text-text-dimmed"
-            >
-              {statusText}
-            </span>
+            {statusText ? (
+              <span
+                data-testid="ports-catalog-status"
+                data-state={catalog.state}
+                role="status"
+                className="text-xs text-text-dimmed"
+              >
+                {statusText}
+              </span>
+            ) : null}
           </footer>
         </div>
 

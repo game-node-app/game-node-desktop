@@ -774,4 +774,26 @@ describe('Ports catalog', () => {
       'Catálogo de ports do quiverlauncher.com',
     );
   });
+
+  it('shows the refreshing label once when the banner is visible', () => {
+    renderPorts(
+      makePorts({
+        catalog: {
+          state: 'refreshing',
+          fetchedAt: NOW - 3600,
+          entryCount: 6,
+          error: null,
+        },
+      }),
+      'pt-BR',
+    );
+
+    expect(screen.getByTestId('banner-ports-refreshing')).toHaveTextContent(
+      'Atualizando o catálogo',
+    );
+    expect(screen.getAllByText('Atualizando o catálogo')).toHaveLength(1);
+    expect(screen.getByTestId('ports-catalog-status')).not.toHaveTextContent(
+      'Atualizando o catálogo',
+    );
+  });
 });

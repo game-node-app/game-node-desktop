@@ -98,6 +98,7 @@ impl AppPreferences {
     /// through the normal layout path.
     pub fn apply_start_scope(&self, mut layout: LibraryLayout) -> LibraryLayout {
         if let Some(scope) = self.start_scope.layout_scope() {
+            layout = layout.normalized();
             layout.scope = scope;
         }
         layout
@@ -302,6 +303,22 @@ mod tests {
             .apply_start_scope(remembered.clone());
             assert_eq!(layout.scope, expected, "{preference:?}");
         }
+    }
+
+    #[test]
+    fn a_fixed_start_scope_survives_legacy_sidebar_migration() {
+        let remembered: LibraryLayout =
+            serde_json::from_str(r#"{"view":"list","sidebar":{"provider":"steam"}}"#).unwrap();
+        let layout = AppPreferences {
+            start_scope: StartScope::Installed,
+            ..AppPreferences::default()
+        }
+        .apply_start_scope(remembered)
+        .normalized();
+
+        assert_eq!(layout.scope, LibraryScope::Installed);
+        assert_eq!(layout.filters.stores, ["steam"]);
+        assert_eq!(layout.view, crate::library::ViewMode::List);
     }
 
     #[test]

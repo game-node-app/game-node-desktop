@@ -119,4 +119,83 @@ describe('FloatingModal defaults', () => {
     );
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
+
+  it('closes only the topmost child FloatingModal on the first Escape while keeping the parent open', async () => {
+    const user = userEvent.setup();
+
+    function NestedHarness() {
+      const [parentOpen, setParentOpen] = useState(true);
+      const [childOpen, setChildOpen] = useState(false);
+
+      return (
+        <>
+          <FloatingModal.Root
+            opened={parentOpen}
+            onClose={() => setParentOpen(false)}
+            defaultSize={{ width: 720, height: 520 }}
+            minSize={{ width: 480, height: 360 }}
+            zIndex={1000}
+          >
+            <FloatingModal.Overlay />
+            <FloatingModal.Content aria-label="Parent dialog">
+              <FloatingModal.Header>
+                <FloatingModal.Title>Parent dialog</FloatingModal.Title>
+                <FloatingModal.CloseButton />
+              </FloatingModal.Header>
+              <FloatingModal.Body>
+                <button type="button" onClick={() => setChildOpen(true)}>
+                  Open child
+                </button>
+              </FloatingModal.Body>
+            </FloatingModal.Content>
+          </FloatingModal.Root>
+
+          {childOpen && (
+            <FloatingModal.Root
+              opened
+              onClose={() => setChildOpen(false)}
+              defaultSize={{ width: 520, height: 380 }}
+              minSize={{ width: 360, height: 280 }}
+              zIndex={1010}
+            >
+              <FloatingModal.Overlay />
+              <FloatingModal.Content aria-label="Child dialog">
+                <FloatingModal.Header>
+                  <FloatingModal.Title>Child dialog</FloatingModal.Title>
+                  <FloatingModal.CloseButton data-autofocus />
+                </FloatingModal.Header>
+                <FloatingModal.Body tabIndex={0}>
+                  Child license text
+                </FloatingModal.Body>
+              </FloatingModal.Content>
+            </FloatingModal.Root>
+          )}
+        </>
+      );
+    }
+
+    renderUiWithI18n(<NestedHarness />);
+    const parentTrigger = screen.getByRole('button', { name: 'Open child' });
+    await user.click(parentTrigger);
+
+    expect(screen.getByRole('dialog', { name: 'Parent dialog' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Child dialog' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Child dialog' }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole('dialog', { name: 'Parent dialog' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Parent dialog' }),
+      ).not.toBeInTheDocument(),
+    );
+  });
 });

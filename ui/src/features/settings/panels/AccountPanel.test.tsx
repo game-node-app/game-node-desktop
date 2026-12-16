@@ -299,4 +299,62 @@ describe('AccountPanel', () => {
     expect(screen.getByRole('button', { name: 'Abrir perfil' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sair' })).toBeInTheDocument();
   });
+
+  it('uses singular and plural sync summary counts in en and pt-BR', () => {
+    const completedAt = Math.floor(Date.now() / 1000) - 60;
+    const { unmount } = renderPanel(
+      signedInSnapshot({
+        sync: {
+          enabled: true,
+          explained: true,
+          summary: {
+            completedAt,
+            acceptedGames: 1,
+            stores: 1,
+            held: 1,
+          },
+          running: false,
+        },
+      }),
+    );
+    expect(screen.getByText('1 game · 1 store · 1 pending')).toBeInTheDocument();
+    unmount();
+
+    const second = renderPanel(
+      signedInSnapshot({
+        sync: {
+          enabled: true,
+          explained: true,
+          summary: {
+            completedAt,
+            acceptedGames: 98,
+            stores: 1,
+            held: 0,
+          },
+          running: false,
+        },
+      }),
+      'pt-BR',
+    );
+    expect(screen.getByText('98 jogos · 1 loja · nenhum erro')).toBeInTheDocument();
+    second.unmount();
+
+    renderPanel(
+      signedInSnapshot({
+        sync: {
+          enabled: true,
+          explained: true,
+          summary: {
+            completedAt,
+            acceptedGames: 1,
+            stores: 1,
+            held: 1,
+          },
+          running: false,
+        },
+      }),
+      'pt-BR',
+    );
+    expect(screen.getByText('1 jogo · 1 loja · 1 pendente')).toBeInTheDocument();
+  });
 });

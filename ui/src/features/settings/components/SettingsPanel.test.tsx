@@ -26,6 +26,7 @@ describe('SettingsPanel', () => {
     expect(title).toHaveClass(
       'text-heading',
       'font-semibold',
+      'leading-[26px]',
       'text-text-primary',
     );
     expect(region).toHaveAttribute('aria-labelledby', title.id);
@@ -33,7 +34,7 @@ describe('SettingsPanel', () => {
       screen.getByText(
         'Your GameNode account and what this PC sends to it.',
       ),
-    ).toHaveClass('text-body', 'text-text-secondary');
+    ).toHaveClass('text-body', 'leading-note', 'text-text-secondary');
     expect(screen.getByText('Panel content')).toBeInTheDocument();
   });
 

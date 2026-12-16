@@ -7,6 +7,7 @@ import {
   APP_INFO_QUERY_KEY,
   SNAPSHOT_QUERY_KEY,
   commands,
+  createDefaultLibraryView,
   createDefaultSnapshot,
   type BackupUsage,
   type Snapshot,
@@ -239,5 +240,57 @@ describe('BackupsPanel', () => {
     expect(screen.getByTestId('settings-backups-copies')).toHaveTextContent('10 cópias');
     expect(await screen.findByText('3 MB · 4 cópias')).toBeInTheDocument();
     expect(screen.getByText('Proteção automática')).toBeInTheDocument();
+  });
+
+  it('uses singular copy text and prefers matched GameNode titles from library rows', async () => {
+    vi.mocked(commands.localBackupUsage).mockResolvedValue({
+      totalBytes: 1024 * 1024,
+      totalVersions: 1,
+      games: [
+        {
+          entryKey: 'manual:sb',
+          title: 'SB',
+          coverFile: null,
+          bytes: 1024 * 1024,
+          versions: 1,
+        },
+      ],
+    });
+    const baseLibrary = createDefaultLibraryView();
+    renderPanel(
+      {
+        library: {
+          ...baseLibrary,
+          rows: [
+            {
+              playtime: { seconds: 0, source: 'internal', lastPlayedAt: null },
+              running: false,
+              key: 'manual:sb',
+              title: 'SB',
+              detectedName: 'SB',
+              matchedName: 'Stellar Blade',
+              provider: 'manual',
+              providerName: 'DRM-free',
+              installed: true,
+              owned: true,
+              shared: false,
+              status: { matched: { gameId: 42, source: 'chosen' } },
+              coverFile: null,
+              releaseYear: 2024,
+              addedAt: 1,
+              isFavorite: false,
+              hidden: false,
+              gamenode: null,
+            },
+          ],
+        },
+      },
+      'windows',
+      'pt-BR',
+    );
+
+    expect(await screen.findByText('Stellar Blade')).toBeInTheDocument();
+    expect(screen.queryByText('SB')).not.toBeInTheDocument();
+    expect(screen.getAllByText('1 MB · 1 cópia')).toHaveLength(2);
   });
 });

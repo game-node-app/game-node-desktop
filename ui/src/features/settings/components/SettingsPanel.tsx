@@ -35,12 +35,14 @@ export function SettingsPanel({
     <>
       <h2
         id={titleId}
-        className="text-heading font-semibold text-text-primary"
+        className="text-heading font-semibold leading-[26px] text-text-primary"
       >
         {title}
       </h2>
       {description ? (
-        <p className="text-body text-text-secondary">{description}</p>
+        <p className="text-body leading-note text-text-secondary">
+          {description}
+        </p>
       ) : null}
     </>
   );

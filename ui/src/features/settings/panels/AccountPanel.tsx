@@ -140,19 +140,17 @@ export const AccountPanel: React.FC = () => {
     summary && syncEnabled
       ? formatRelativeTime(summary.completedAt, now, t)
       : null;
+  const formatCount = (count: number, oneKey: string, otherKey: string) =>
+    t(count === 1 ? oneKey : otherKey, { n: count });
+
   const summaryText = !syncEnabled
     ? t('settings.account.syncOff')
     : summary
-      ? summary.held > 0
-        ? t('settings.account.lastSyncSummaryPending', {
-            games: summary.acceptedGames,
-            stores: summary.stores,
-            pending: summary.held,
-          })
-        : t('settings.account.lastSyncSummaryOk', {
-            games: summary.acceptedGames,
-            stores: summary.stores,
-          })
+      ? `${formatCount(summary.acceptedGames, 'settings.account.games.one', 'settings.account.games.other')} · ${formatCount(summary.stores, 'settings.account.stores.one', 'settings.account.stores.other')} · ${
+          summary.held > 0
+            ? formatCount(summary.held, 'settings.account.pending.one', 'settings.account.pending.other')
+            : t('settings.account.noErrors')
+        }`
       : t('settings.account.neverSynced');
 
   return (

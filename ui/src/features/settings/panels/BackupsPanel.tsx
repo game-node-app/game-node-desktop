@@ -5,6 +5,7 @@ import {
   commands,
   coverAssetUrl,
   useAppInfo,
+  useLibraryView,
   useLocalGames,
 } from '../../../api';
 import { SelectField, Pill, Switch } from '../../../components/ui';
@@ -41,6 +42,7 @@ function localFeaturesSupported(platform: string | null | undefined): boolean {
 export const BackupsPanel: React.FC = () => {
   const { t, locale } = useI18n();
   const localGames = useLocalGames();
+  const library = useLibraryView();
   const { data: appInfo } = useAppInfo();
   const queryClient = useQueryClient();
   const draft = useUiStore((state) => state.settingsDraft);
@@ -120,6 +122,21 @@ export const BackupsPanel: React.FC = () => {
   const data = usage.data;
   const totalBytes = data?.totalBytes ?? 0;
   const totalVersions = data?.totalVersions ?? 0;
+  const matchedTitles = new Map(
+    (library?.rows ?? [])
+      .filter((row) => row.matchedName)
+      .map((row) => [row.key, row.matchedName as string]),
+  );
+  const usageLine = (bytes: number, versions: number) =>
+    t(
+      versions === 1
+        ? 'settings.backups.usageLine.one'
+        : 'settings.backups.usageLine.other',
+      {
+        size: formatBytes(bytes, locale),
+        n: versions,
+      },
+    );
 
   return (
     <SettingsPanel
@@ -214,13 +231,11 @@ export const BackupsPanel: React.FC = () => {
         ) : (
           <>
             <p className="border-t border-border-subtle px-md py-sm text-sm font-semibold text-text-primary">
-              {t('settings.backups.usageLine', {
-                size: formatBytes(totalBytes, locale),
-                n: totalVersions,
-              })}
+              {usageLine(totalBytes, totalVersions)}
             </p>
             {data.games.map((game) => {
               const src = coverAssetUrl(game.coverFile);
+              const displayTitle = matchedTitles.get(game.entryKey) ?? game.title;
               return (
                 <div
                   key={game.entryKey}
@@ -238,13 +253,10 @@ export const BackupsPanel: React.FC = () => {
                     ) : null}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-body text-text-default">
-                    {game.title}
+                    {displayTitle}
                   </span>
                   <span className="shrink-0 text-xs text-text-dimmed">
-                    {t('settings.backups.usageLine', {
-                      size: formatBytes(game.bytes, locale),
-                      n: game.versions,
-                    })}
+                    {usageLine(game.bytes, game.versions)}
                   </span>
                 </div>
               );

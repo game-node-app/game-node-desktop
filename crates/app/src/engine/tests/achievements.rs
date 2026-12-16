@@ -972,26 +972,17 @@ async fn a_failed_execute_is_requeued_and_reads_the_same_game_after_recovery() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rate_limit_pause_still_runs_selected_work_but_holds_import_work() {
     let _guard = ACHIEVEMENT_TEST_LOCK.lock().await;
-    let mut h = harness(FakeApi::new(), FakeCreds::with(Some("stored")));
+    let h = harness(FakeApi::new(), FakeCreds::with(Some("stored")));
     *h.store.cache.lock().unwrap() = cache(&["620", "70"]);
     h.store.store_accounts.lock().unwrap().push(store_account());
     h.engine.start();
-    h.until("the cached library", |snapshot| {
-        snapshot
-            .library
-            .as_ref()
-            .is_some_and(|library| library.rows.len() == 2)
-    })
-    .await;
-    // Let the startup import finish first: a batch still in flight would save "70" after the
-    // pause below is installed and look like import work that ignored it.
-    let imported = tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(5), async {
         while h.achievements.load_summaries("steam", "A").unwrap().len() < 2 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
-    .await;
-    imported.expect("the startup import saves both games");
+    .await
+    .expect("the startup import completes before the test pauses the queue");
     wait_worker_idle(&h).await;
     h.achievements.delete_account("steam", "A").unwrap();
     {

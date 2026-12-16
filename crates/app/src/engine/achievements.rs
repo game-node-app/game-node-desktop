@@ -13,6 +13,7 @@ use gamenode_core::achievements::{
 use gamenode_core::library::CatalogError;
 use gamenode_plugin_protocol::models;
 use gamenode_plugin_protocol::proto::OperationDisposition;
+use tokio::sync::futures::OwnedNotified;
 
 use super::*;
 
@@ -356,26 +357,24 @@ impl Engine {
 
     async fn run_achievement_worker(self, provider: String) {
         enum Next {
-            Stop,
-            Idle,
-            Wait(Duration, Arc<tokio::sync::Notify>),
+            Wait(Duration, OwnedNotified),
             Run,
         }
         loop {
             let next = {
-                let queues = self
+                let mut queues = self
                     .shared
                     .achievement_queues
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let Some(queue) = queues.get(&provider) else {
+                let Some(queue) = queues.get_mut(&provider) else {
                     return;
                 };
-                if queue.stopped {
-                    Next::Stop
-                } else if queue.pending.is_empty() {
-                    Next::Idle
-                } else if let Some(until) = queue.paused_until
+                if queue.stopped || queue.pending.is_empty() {
+                    queue.running = false;
+                    return;
+                }
+                if let Some(until) = queue.paused_until
                     && until > Instant::now()
                 {
                     // Rate limiting pauses background work only. Selected and game-exit jobs
@@ -390,11 +389,11 @@ impl Engine {
                         Some(due) if due <= Instant::now() => Next::Run,
                         Some(due) => Next::Wait(
                             due.min(until).saturating_duration_since(Instant::now()),
-                            queue.notify.clone(),
+                            queue.notify.clone().notified_owned(),
                         ),
                         None => Next::Wait(
                             until.saturating_duration_since(Instant::now()),
-                            queue.notify.clone(),
+                            queue.notify.clone().notified_owned(),
                         ),
                     }
                 } else {
@@ -407,7 +406,7 @@ impl Engine {
                     if due > Instant::now() {
                         Next::Wait(
                             due.saturating_duration_since(Instant::now()),
-                            queue.notify.clone(),
+                            queue.notify.clone().notified_owned(),
                         )
                     } else {
                         Next::Run
@@ -415,39 +414,10 @@ impl Engine {
                 }
             };
             match next {
-                Next::Stop => {
-                    // Clearing `running` in the same critical section avoids stranding a job
-                    // enqueued after an earlier idle check.
-                    let mut queues = self
-                        .shared
-                        .achievement_queues
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    if let Some(queue) = queues.get_mut(&provider) {
-                        queue.running = false;
-                    }
-                    return;
-                }
-                Next::Idle => {
-                    let mut queues = self
-                        .shared
-                        .achievement_queues
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let Some(queue) = queues.get_mut(&provider) else {
-                        return;
-                    };
-                    if !queue.pending.is_empty() {
-                        // A job arrived between the decision and this lock: keep running.
-                        continue;
-                    }
-                    queue.running = false;
-                    return;
-                }
-                Next::Wait(wait, notify) => {
+                Next::Wait(wait, notified) => {
                     tokio::select! {
                         _ = tokio::time::sleep(wait) => {}
-                        _ = notify.notified() => {}
+                        _ = notified => {}
                     }
                 }
                 Next::Run => {
@@ -460,6 +430,10 @@ impl Engine {
                         let Some(queue) = queues.get_mut(&provider) else {
                             return;
                         };
+                        if queue.stopped {
+                            queue.running = false;
+                            return;
+                        }
                         queue
                             .pending
                             .sort_by_key(|job| (job.priority, job.due, job.sequence));

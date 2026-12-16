@@ -521,6 +521,7 @@ describe('Sidebar', () => {
 
     expect(screen.getByText('Seu espaço')).toBeInTheDocument();
     expect(screen.getByText('Todos os jogos')).toBeInTheDocument();
+    expect(screen.getByText('Jogados recentemente')).toBeInTheDocument();
     expect(screen.getByText('Coleções e visões')).toBeInTheDocument();
     expect(screen.getByText('Ports para PC')).toBeInTheDocument();
     expect(screen.getByText('Adicionar jogo DRM-free')).toBeInTheDocument();

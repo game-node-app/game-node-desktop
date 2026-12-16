@@ -152,6 +152,7 @@ export function Sidebar({
   const storedWidth = library?.layout?.sidebarWidth ?? 240;
   const rawWidth = dragWidth ?? storedWidth;
   const clampedWidth = Math.min(360, Math.max(160, Math.round(rawWidth)));
+  const expandedNavClassName = collapsed ? undefined : 'gap-[8px] px-[8px]';
 
   const onLibraryDestination = destination === 'library';
   const onCatalogDestination = destination === 'catalog';
@@ -298,7 +299,7 @@ export function Sidebar({
 
       <div
         className={`flex h-full min-w-0 flex-1 flex-col overflow-hidden ${
-          collapsed ? 'px-sm py-md' : 'px-[12px] pb-[12px] pt-[16px]'
+          collapsed ? 'px-sm py-md' : 'px-[8px] pb-[12px] pt-[16px]'
         }`}
       >
         {collapsed && (
@@ -324,6 +325,7 @@ export function Sidebar({
               count={scopeCounts?.all ?? 0}
               active={isAllActive}
               collapsed={collapsed}
+              className={expandedNavClassName}
               onClick={() => handleSelectScope('all')}
             />
             <NavItem
@@ -332,6 +334,7 @@ export function Sidebar({
               count={scopeCounts?.installed ?? 0}
               active={isScopeActive('installed')}
               collapsed={collapsed}
+              className={expandedNavClassName}
               onClick={() => handleSelectScope('installed')}
             />
             <NavItem
@@ -340,6 +343,7 @@ export function Sidebar({
               count={scopeCounts?.favorites ?? 0}
               active={isScopeActive('favorites')}
               collapsed={collapsed}
+              className={expandedNavClassName}
               onClick={() => handleSelectScope('favorites')}
             />
             <NavItem
@@ -348,6 +352,7 @@ export function Sidebar({
               count={scopeCounts?.recent ?? 0}
               active={isScopeActive('recent')}
               collapsed={collapsed}
+              className={expandedNavClassName}
               onClick={() => handleSelectScope('recent')}
             />
             <NavItem
@@ -356,6 +361,7 @@ export function Sidebar({
               count={scopeCounts?.running ?? 0}
               active={isScopeActive('running')}
               collapsed={collapsed}
+              className={expandedNavClassName}
               onClick={() => handleSelectScope('running')}
             />
           </DestinationGroup>
@@ -380,6 +386,7 @@ export function Sidebar({
                     active={isProviderActive(provider.id)}
                     collapsed={collapsed}
                     warning={warning}
+                    className={expandedNavClassName}
                     onClick={() => handleSelectProvider(provider.id)}
                   />
                   {collapsed && warning && (
@@ -414,6 +421,7 @@ export function Sidebar({
                   count={collection.count}
                   active={isCollectionActive(collection.id)}
                   collapsed={collapsed}
+                  className={expandedNavClassName}
                   onClick={() => handleSelectCollection(collection.id)}
                 />
               </div>
@@ -428,6 +436,7 @@ export function Sidebar({
                       count={view.count}
                       active={isSavedViewActive(view.id, view.active)}
                       collapsed={collapsed}
+                      className={expandedNavClassName}
                       onClick={() => handleSelectSavedView(view.id)}
                     />
                   </div>
@@ -454,7 +463,7 @@ export function Sidebar({
             {!collapsed && collections.length === 0 && savedViews.length === 0 && (
               <p
                 data-testid="sidebar-views-empty"
-                className="px-[10px] py-[4px] text-xs font-normal text-text-dimmed"
+                className="px-[8px] py-[4px] text-xs font-normal text-text-dimmed"
               >
                 {t('Sidebar::No collections or views yet')}
               </p>
@@ -470,6 +479,7 @@ export function Sidebar({
                   count={candidates.length}
                   countTone="brand"
                   collapsed={collapsed}
+                  className={expandedNavClassName}
                   onClick={handleOpenDiscovery}
                 />
               </div>
@@ -480,6 +490,7 @@ export function Sidebar({
                 label={t('Sidebar::Explore GameNode')}
                 active={onCatalogDestination}
                 collapsed={collapsed}
+                className={expandedNavClassName}
                 onClick={handleOpenCatalog}
               />
             )}
@@ -492,6 +503,7 @@ export function Sidebar({
                   collapsed={collapsed}
                   count={collapsed && unseenInstalls > 0 ? unseenInstalls : undefined}
                   countTone="brand"
+                  className={expandedNavClassName}
                   trailing={
                     !collapsed && unseenInstalls > 0 ? (
                       <span
@@ -543,8 +555,9 @@ export function Sidebar({
               icon={IconSettings}
               label={t('Sidebar::Settings')}
               collapsed={collapsed}
+              className={expandedNavClassName}
               onClick={handleOpenSettings}
-              trailing={!collapsed ? <KbdCombo keys={['Ctrl', ',']} /> : undefined}
+              trailing={!collapsed ? <KbdCombo keys={['Ctrl', ',']} className="gap-[3px] [&_kbd]:px-[4px]" /> : undefined}
             />
           </div>
         </div>

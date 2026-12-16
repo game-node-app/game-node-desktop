@@ -948,6 +948,35 @@ async fn sync_now_disabled_while_waiting_sends_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_totals_read_does_not_clear_a_new_sync_pass() {
+    let mut h = ready().await;
+    h.engine.dismiss_sync_explanation();
+    h.until("the automatic pass ends", |s| !s.sync.running)
+        .await;
+    settled(&mut h).await;
+
+    let (resume, pause) = std::sync::mpsc::channel();
+    let storage = &h.engine.shared.storage;
+    storage.submit(move || {
+        let _ = pause.recv_timeout(Duration::from_secs(5));
+    });
+    h.engine.submit_totals(&mut h.engine.lock());
+
+    // Observe the engine after the cancelled read answers, before the next read can run.
+    let (report, running) = tokio::sync::oneshot::channel();
+    let engine = h.engine.clone();
+    storage.submit(move || {
+        let _ = report.send(engine.snapshot().sync.running);
+    });
+    h.engine.set_sync(true);
+    assert!(h.engine.snapshot().sync.running);
+    resume.send(()).unwrap();
+
+    assert!(running.await.unwrap());
+    h.until("the newer pass ends", |s| !s.sync.running).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sync_now_account_change_while_waiting_sends_nothing_for_the_old_account() {
     let mut h = ready().await;
     h.engine.dismiss_sync_explanation();

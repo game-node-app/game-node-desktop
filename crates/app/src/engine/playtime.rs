@@ -635,11 +635,11 @@ impl Engine {
                 }
             }
             let mut state = engine.lock();
-            state.playtime.reading = false;
             if generation != state.playtime.generation
                 || state.library.account().map(|a| a.id.as_str()) != Some(account.as_str())
                 || state.playtime.stopped
             {
+                state.playtime.reading = false;
                 engine.read_counters(&mut state);
                 return;
             }
@@ -672,6 +672,16 @@ impl Engine {
                     tracing::warn!(%error,"could not save store totals");
                 }
                 let mut state = engine2.lock();
+                // The read stays in flight through storage. A sync waiting for a post-scan
+                // import must never be released by the preceding read's storage callback.
+                state.playtime.reading = false;
+                if generation != state.playtime.generation
+                    || state.library.account().map(|a| a.id.as_str()) != Some(account.as_str())
+                    || state.playtime.stopped
+                {
+                    engine2.read_counters(&mut state);
+                    return;
+                }
                 if state.playtime.sync_now_awaiting_counters {
                     if std::mem::take(&mut state.playtime.sync_now_counters_again) {
                         // The import that was in flight started before the scan finished. Read
@@ -723,17 +733,19 @@ impl Engine {
             let totals = store.totals(&account);
             let mut state = engine.lock();
             if generation != state.playtime.generation || state.playtime.stopped {
-                state.playtime.pass_running = false;
-                state.playtime.sync_now_running = false;
-                state.playtime.sync_now_retry_allowed = false;
                 return;
             }
-            let Ok(totals) = totals else {
-                state.playtime.submitting = false;
-                state.playtime.pass_running = false;
-                state.playtime.sync_now_running = false;
-                state.playtime.sync_now_retry_allowed = false;
-                return;
+            let totals = match totals {
+                Ok(totals) => totals,
+                Err(error) => {
+                    tracing::warn!(%error, "could not load playtime totals for sync");
+                    state.playtime.pass_running = false;
+                    state.playtime.sync_now_running = false;
+                    state.playtime.sync_now_retry_allowed = false;
+                    state.playtime.resubmit = false;
+                    engine.publish(&mut state);
+                    return;
+                }
             };
             // Entries of one provider matched to the same game are submitted as one total, so
             // their values replace each other on the server instead of overwriting.
@@ -794,16 +806,16 @@ impl Engine {
             state.playtime.sync_now_retry_allowed = false;
             return;
         };
+        let generation = state.playtime.generation;
         let engine = self.clone();
         let store = self.shared.ports.playtime.clone();
         self.shared.storage.submit(move || {
             let totals = store.totals(&account);
             let mut state = engine.lock();
-            if state.playtime.stopped
+            if generation != state.playtime.generation
+                || state.playtime.stopped
                 || state.library.account().map(|a| a.id.as_str()) != Some(account.as_str())
             {
-                state.playtime.pass_running = false;
-                state.playtime.sync_now_running = false;
                 return;
             }
             let mut summary = None;
@@ -837,7 +849,13 @@ impl Engine {
                     stores: u32::try_from(stores.len()).unwrap_or(u32::MAX),
                     held,
                 };
-                if let Err(error) = store.save_sync_summary(&account, recorded) {
+                drop(state);
+                let saved = store.save_sync_summary(&account, recorded);
+                state = engine.lock();
+                if generation != state.playtime.generation || state.playtime.stopped {
+                    return;
+                }
+                if let Err(error) = saved {
                     tracing::warn!(%error, "could not save the last sync summary");
                 }
                 summary = Some(recorded);

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { IconUsersGroup, IconX } from '@tabler/icons-react';
 import { artworkAssetUrl, getMatchedGameId, type DetailView } from '../../../api';
 import { IconButton } from '../../../components/ui';
@@ -16,19 +17,25 @@ export function DetailHero({ detail, sharedLabel, onClose }: DetailHeroProps) {
   const gameId = getMatchedGameId(detail.row.status);
   const artwork =
     detail.hasArtwork && gameId != null ? artworkAssetUrl(gameId) : null;
+  const [artworkFailed, setArtworkFailed] = useState(false);
+
+  useEffect(() => {
+    setArtworkFailed(false);
+  }, [artwork]);
 
   return (
     <div
       data-testid="detail-artwork-container"
       className="relative h-[196px] w-full shrink-0 overflow-hidden bg-surface"
     >
-      {artwork ? (
+      {artwork && !artworkFailed ? (
         <img
           data-testid="detail-artwork-img"
           src={artwork}
           alt={detail.row.title}
           loading="lazy"
           decoding="async"
+          onError={() => setArtworkFailed(true)}
           className="block h-full w-full object-cover"
         />
       ) : (
@@ -39,7 +46,7 @@ export function DetailHero({ detail, sharedLabel, onClose }: DetailHeroProps) {
         />
       )}
 
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent to-secondary" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/30 via-black/10 to-secondary" />
 
       <div className="absolute right-[12px] top-[12px]">
         <IconButton

@@ -121,4 +121,57 @@ describe('DetailActions', () => {
     expect(screen.queryByTestId('detail-extension-play-btn')).not.toBeInTheDocument();
     expect(available).not.toHaveBeenCalled();
   });
+
+  it('sizes primary buttons with flex-1 and shrink without w-full overflow over sibling actions', async () => {
+    vi.spyOn(commands, 'availablePluginExtensions').mockResolvedValue([extension]);
+
+    const first = renderControls(
+      <DetailActions
+        detail={detail}
+        actions={{ ...actions, play: 'available' }}
+        installPath="/games/Game"
+        isRunning={false}
+        isDrmFree={false}
+        inLibrary={false}
+        gameId={42}
+        tools={[]}
+        onViewAchievements={() => {}}
+      />,
+    );
+
+    const playBtn = screen.getByTestId('detail-play-btn');
+    expect(playBtn).toHaveClass('min-w-0', 'flex-1', 'shrink');
+    expect(playBtn).not.toHaveClass('w-full');
+    expect(screen.getByTestId('detail-favorite-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('detail-open-folder-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('detail-more-btn')).toBeInTheDocument();
+    first.unmount();
+
+    const second = renderControls(
+      <DetailActions
+        detail={{ ...detail, row: { ...row, installed: false } }}
+        actions={actions}
+        installPath={null}
+        isRunning={false}
+        isDrmFree={false}
+        inLibrary={false}
+        gameId={42}
+        tools={[]}
+        onViewAchievements={() => {}}
+      />,
+    );
+
+    const installBtn = screen.getByTestId('detail-install-btn');
+    expect(installBtn).toHaveClass('min-w-0', 'flex-1', 'shrink');
+    expect(installBtn).not.toHaveClass('w-full');
+    expect(screen.getByTestId('detail-favorite-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('detail-more-btn')).toBeInTheDocument();
+    second.unmount();
+
+    renderActions();
+
+    const extensionBtn = await screen.findByTestId('detail-extension-play-btn');
+    expect(extensionBtn).toHaveClass('min-w-0', 'flex-1', 'shrink');
+    expect(extensionBtn).not.toHaveClass('w-full');
+  });
 });

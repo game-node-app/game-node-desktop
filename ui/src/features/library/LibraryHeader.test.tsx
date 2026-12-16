@@ -113,7 +113,22 @@ describe('LibraryHeader', () => {
       }),
     );
     expect(screen.getByTestId('library-header-subtitle')).toHaveTextContent(
-      '248 games · 37 installed on this PC · 1 stores · 2 selected',
+      '248 games · 37 installed on this PC · 1 store · 2 selected',
+    );
+  });
+
+  it('uses singular forms for 1 game, 1 installed, 1 store and 1 selected', () => {
+    renderControls(
+      <LibraryHeader />,
+      makeLibrary({
+        total: 1,
+        installedTotal: 1,
+        providers: [provider('steam', 'Steam')],
+        selected: ['a'],
+      }),
+    );
+    expect(screen.getByTestId('library-header-subtitle')).toHaveTextContent(
+      '1 game · 1 installed on this PC · 1 store · 1 selected',
     );
   });
 
@@ -156,6 +171,7 @@ describe('LibraryHeader', () => {
         total: 248,
         installedTotal: 37,
         providers: [provider('steam', 'Steam')],
+        selected: ['a'],
         titleSource: { kind: 'scope', id: 'recent' },
       }),
       'pt-BR',
@@ -163,7 +179,7 @@ describe('LibraryHeader', () => {
 
     expect(screen.getByTestId('library-header-title')).toHaveTextContent('Jogados recentemente');
     expect(screen.getByTestId('library-header-subtitle')).toHaveTextContent(
-      '248 jogos · 37 instalados neste PC · 1 lojas',
+      '248 jogos · 37 instalados neste PC · 1 loja · 1 selecionado',
     );
     expect(screen.getByTestId('library-header-rescan')).toHaveTextContent('Verificar novamente');
     expect(screen.getByTestId('library-header-add')).toHaveTextContent('Adicionar ao GameNode');

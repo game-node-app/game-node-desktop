@@ -33,6 +33,17 @@ import {
 
 const MIN_WIDTH = 260;
 const MAX_WIDTH = 520;
+const MIN_CENTER_WIDTH = 400;
+const DEFAULT_SIDEBAR_WIDTH = 240;
+const MIN_SIDEBAR_WIDTH = 160;
+const MAX_SIDEBAR_WIDTH = 360;
+const COLLAPSED_SIDEBAR_WIDTH = 72;
+
+function readViewportWidth(): number {
+  return typeof window !== 'undefined' && typeof window.innerWidth === 'number'
+    ? window.innerWidth
+    : 1280;
+}
 
 export const DetailPane: React.FC = () => {
   const library = useLibraryView();
@@ -44,16 +55,38 @@ export const DetailPane: React.FC = () => {
   const [achievementsOpen, setAchievementsOpen] = React.useState(false);
   const [targetActionBusy, setTargetActionBusy] = React.useState(false);
   const [targetActionFailed, setTargetActionFailed] = React.useState(false);
+  const [viewportWidth, setViewportWidth] = React.useState(readViewportWidth);
   const detailDragWidth = useUiStore((s) => s.detailDragWidth);
+  const sidebarDragWidth = useUiStore((s) => s.sidebarDragWidth);
   const { t } = useI18n();
+
+  React.useEffect(() => {
+    const handleResize = () => setViewportWidth(readViewportWidth());
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   const layout = library?.layout;
   const detail = library?.detail;
   const actions = library?.actions;
   const selectedCount = library?.selected?.length ?? 0;
 
+  const sidebarWidth = layout?.sidebarCollapsed
+    ? COLLAPSED_SIDEBAR_WIDTH
+    : Math.min(
+        MAX_SIDEBAR_WIDTH,
+        Math.max(
+          MIN_SIDEBAR_WIDTH,
+          Math.round(sidebarDragWidth ?? layout?.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH),
+        ),
+      );
+  const effectiveMaxWidth = Math.max(
+    MIN_WIDTH,
+    Math.min(MAX_WIDTH, viewportWidth - sidebarWidth - MIN_CENTER_WIDTH),
+  );
   const currentWidth = detailDragWidth ?? layout?.detailWidth ?? 360;
-  const clampedWidth = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, currentWidth));
+  const clampedWidth = Math.max(MIN_WIDTH, Math.min(effectiveMaxWidth, currentWidth));
 
   // Pointer drag for resizing
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -68,7 +101,7 @@ export const DetailPane: React.FC = () => {
     const onPointerMove = (ev: MouseEvent | PointerEvent) => {
       const clientX = typeof ev.clientX === 'number' && !isNaN(ev.clientX) ? ev.clientX : startX;
       const delta = startX - clientX; // Dragging left expands pane
-      pendingW = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(startW + delta)));
+      pendingW = Math.max(MIN_WIDTH, Math.min(effectiveMaxWidth, Math.round(startW + delta)));
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
@@ -91,7 +124,7 @@ export const DetailPane: React.FC = () => {
       const finalDelta = startX - clientX;
       const finalW = Math.max(
         MIN_WIDTH,
-        Math.min(MAX_WIDTH, Math.round(startW + finalDelta)),
+        Math.min(effectiveMaxWidth, Math.round(startW + finalDelta)),
       );
       uiStore.setState((prev) => ({ ...prev, detailDragWidth: null }));
       commands.libraryInput({ setDetailWidth: finalW });
@@ -105,7 +138,7 @@ export const DetailPane: React.FC = () => {
 
   const handleHandleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowLeft') {
-      const nextW = Math.min(MAX_WIDTH, clampedWidth + 16);
+      const nextW = Math.min(effectiveMaxWidth, clampedWidth + 16);
       commands.libraryInput({ setDetailWidth: nextW });
       e.preventDefault();
     } else if (e.key === 'ArrowRight') {
@@ -238,10 +271,10 @@ export const DetailPane: React.FC = () => {
       <div
         data-testid="detail-resize-handle"
         role="slider"
-        aria-label="Resize details pane"
+        aria-label={t('Detail::Resize details pane')}
         aria-valuenow={clampedWidth}
         aria-valuemin={MIN_WIDTH}
-        aria-valuemax={MAX_WIDTH}
+        aria-valuemax={effectiveMaxWidth}
         tabIndex={0}
         onPointerDown={handlePointerDown}
         onKeyDown={handleHandleKeyDown}

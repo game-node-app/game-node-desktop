@@ -22,23 +22,31 @@ function subtitle(library: LibraryView, t: Translate): string {
   const selected = library.selected.length;
   const group = library.layout.group;
 
+  const gamesPart =
+    total === 1 ? t('Library::1 game') : formatI18n(t('Library::{} games'), total);
+  const selectedPart =
+    selected === 1
+      ? t('Library::1 selected')
+      : formatI18n(t('Library::{} selected'), selected);
+
   if (group !== 'none') {
-    return formatI18n(
-      t('Library::{} games · grouped by {} · {} selected'),
-      total,
+    const groupedPart = formatI18n(
+      t(total === 1 ? 'Library::grouped by {} (singular)' : 'Library::grouped by {}'),
       groupByLabel(group, t),
-      selected,
     );
+    return `${gamesPart} · ${groupedPart} · ${selectedPart}`;
   }
 
-  const normal = formatI18n(
-    t('Library::{} games · {} installed on this PC · {} stores'),
-    total,
-    installed,
-    stores,
-  );
+  const installedPart =
+    installed === 1
+      ? t('Library::1 installed on this PC')
+      : formatI18n(t('Library::{} installed on this PC'), installed);
+  const storesPart =
+    stores === 1 ? t('Library::1 store') : formatI18n(t('Library::{} stores'), stores);
+  const normal = `${gamesPart} · ${installedPart} · ${storesPart}`;
+
   if (selected > 0) {
-    return `${normal} · ${formatI18n(t('Library::{} selected'), selected)}`;
+    return `${normal} · ${selectedPart}`;
   }
   return normal;
 }

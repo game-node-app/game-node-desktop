@@ -83,7 +83,7 @@ export function LocalGameSections({
               </span>
             ) : undefined
           }
-          emptyLabel={t('Detail::None')}
+          emptyLabel={t('Detail::No arguments')}
         />
         <KeyValueRow
           label={t('Detail::Save folder')}

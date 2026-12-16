@@ -113,9 +113,9 @@ describe('FilterPopover', () => {
     const popover = await openPopover();
 
     // Mantine numbers are rem; the px intent is passed as a calc string so the
-    // reference 760×565 stays exact under the 14px root font size.
-    expect(popover.style.width).toBe('calc(760px)');
-    expect(popover).toHaveClass('h-[565px]', 'w-[760px]');
+    // 840×565 width stays exact under the 14px root font size.
+    expect(popover.style.width).toBe('calc(840px)');
+    expect(popover).toHaveClass('h-[565px]', 'w-[840px]', 'max-w-[calc(100vw-16px)]');
 
     for (const id of [
       'availability',
@@ -164,7 +164,7 @@ describe('FilterPopover', () => {
       shift: true,
       size: { padding: { top: 8, bottom: 8 } },
     });
-    expect(popover).toHaveClass('flex', 'h-[565px]', 'w-[760px]', 'flex-col');
+    expect(popover).toHaveClass('flex', 'h-[565px]', 'w-[840px]', 'max-w-[calc(100vw-16px)]', 'flex-col');
     expect(popover).not.toHaveClass('max-h-[calc(100vh_-_120px)]');
 
     // Header and footer stay at their intrinsic height; only the body shrinks
@@ -429,9 +429,13 @@ describe('FilterPopover', () => {
     await openPopover();
 
     expect(screen.getByTestId('filter-section-availability')).toHaveTextContent('Disponibilidade');
+    expect(screen.getByTestId('filter-option-availability-shared')).toHaveTextContent(
+      'Compartilhado pela família',
+    );
     expect(screen.getByTestId('filter-section-stores')).toHaveTextContent('Loja');
     expect(screen.getByTestId('filter-section-playtime')).toHaveTextContent('Tempo de jogo');
     expect(screen.getByTestId('filter-section-played')).toHaveTextContent('Histórico');
+    expect(screen.getByTestId('filter-section-played')).toHaveTextContent('Nunca jogados16');
     expect(screen.getByTestId('filter-section-last-played')).toHaveTextContent('Última sessão');
     expect(screen.getByTestId('filter-section-release')).toHaveTextContent('Lançamento');
     expect(screen.getByTestId('filter-section-added')).toHaveTextContent('Adicionado');

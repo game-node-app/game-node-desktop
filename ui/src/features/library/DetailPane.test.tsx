@@ -20,7 +20,7 @@ import {
   type SaveProfile,
   type Snapshot,
 } from '../../api';
-import { I18nProvider } from '../../i18n';
+import { catalogs, I18nProvider } from '../../i18n';
 import { resetUiStore, uiStore } from '../../store/uiStore';
 import { DetailPane } from './DetailPane';
 
@@ -882,5 +882,121 @@ describe('DetailPane', () => {
       'aria-label',
       'Mais ações',
     );
+    const expectedResizeLabel =
+      (catalogs['pt-BR'] as Record<string, string>)['Detail::Resize details pane'] ??
+      'Detail::Resize details pane';
+    expect(screen.getByTestId('detail-resize-handle')).toHaveAttribute(
+      'aria-label',
+      expectedResizeLabel,
+    );
+  });
+
+  it('localizes the resize handle label in English', () => {
+    renderDetail(createSnapshot(createLibrary([createRow()], createDetail())), 'en');
+    const expectedResizeLabel =
+      (catalogs.en as Record<string, string>)['Detail::Resize details pane'] ??
+      'Detail::Resize details pane';
+    expect(screen.getByTestId('detail-resize-handle')).toHaveAttribute(
+      'aria-label',
+      expectedResizeLabel,
+    );
+  });
+
+  it('clamps rendered width on compact viewports without overwriting saved detailWidth', () => {
+    const originalWidth = window.innerWidth;
+    const libraryInput = vi.spyOn(commands, 'libraryInput');
+    const setViewportWidth = (width: number) => {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: width,
+      });
+    };
+
+    try {
+      setViewportWidth(1000);
+      const library = createLibrary([createRow()], createDetail());
+      library.layout.detailWidth = 520;
+      library.layout.sidebarWidth = 240;
+
+      renderDetail(createSnapshot(library));
+
+      const pane = screen.getByTestId('detail-pane');
+      const handle = screen.getByTestId('detail-resize-handle');
+      expect(pane).toHaveStyle({ width: '360px' });
+      expect(handle).toHaveAttribute('aria-valuenow', '360');
+      expect(handle).toHaveAttribute('aria-valuemax', '360');
+      expect(libraryInput).not.toHaveBeenCalled();
+
+      act(() => {
+        setViewportWidth(700);
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(pane).toHaveStyle({ width: '260px' });
+      expect(handle).toHaveAttribute('aria-valuenow', '260');
+      expect(handle).toHaveAttribute('aria-valuemax', '260');
+
+      act(() => {
+        setViewportWidth(1400);
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(pane).toHaveStyle({ width: '520px' });
+      expect(handle).toHaveAttribute('aria-valuenow', '520');
+      expect(handle).toHaveAttribute('aria-valuemax', '520');
+      expect(libraryInput).not.toHaveBeenCalled();
+    } finally {
+      setViewportWidth(originalWidth);
+    }
+  });
+
+  it('falls back to CoverImage when hero artwork fails and resets for a new game', async () => {
+    const firstRow = createRow({
+      key: 'steam:620',
+      title: 'Emberfall: Iron Trail',
+      coverFile: null,
+      status: { matched: { gameId: 42, source: 'automatic' } },
+    });
+    const firstDetail = createDetail({ row: firstRow, hasArtwork: true });
+    const snapshot = createSnapshot(createLibrary([firstRow], firstDetail));
+
+    const queryClient = createAppQueryClient();
+    queryClient.setQueryData(SNAPSHOT_QUERY_KEY, snapshot);
+    const tree = (
+      <QueryClientProvider client={queryClient}>
+        <MantineProvider>
+          <I18nProvider initialLocale="en">
+            <DetailPane />
+          </I18nProvider>
+        </MantineProvider>
+      </QueryClientProvider>
+    );
+
+    render(tree);
+
+    const img = screen.getByTestId('detail-artwork-img');
+    expect(img).toHaveAttribute('loading', 'lazy');
+    expect(img).toHaveAttribute('decoding', 'async');
+    fireEvent.error(img);
+
+    expect(screen.queryByTestId('detail-artwork-img')).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('detail-artwork-container')).getByTestId('cover-placeholder'),
+    ).toHaveTextContent('Emberfall: Iron Trail');
+
+    const secondRow = createRow({
+      key: 'steam:621',
+      title: 'Frostpeak',
+      coverFile: null,
+      status: { matched: { gameId: 43, source: 'automatic' } },
+    });
+    const secondDetail = createDetail({ row: secondRow, hasArtwork: true });
+    act(() => {
+      queryClient.setQueryData(
+        SNAPSHOT_QUERY_KEY,
+        createSnapshot(createLibrary([secondRow], secondDetail)),
+      );
+    });
+
+    expect(await screen.findByTestId('detail-artwork-img')).toBeInTheDocument();
   });
 });

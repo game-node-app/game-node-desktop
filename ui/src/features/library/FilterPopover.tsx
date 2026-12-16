@@ -113,21 +113,21 @@ interface FilterPopoverProps {
  * Floating UI's `size` middleware measures the space actually available on the
  * chosen side of the Filters button and Mantine applies it as the dropdown's
  * max-height. The 8 px padding keeps the surface clear of the window edge.
- * With enough room the fixed 565 px height still wins, so the 760×565
- * reference is unchanged; at the 960×600 minimum the body scrolls and the
+ * With enough room the fixed 565 px height still wins, so the 840×565
+ * reference stays consistent; at the 960×600 minimum the body scrolls and the
  * header and footer stay reachable. `flip` and `shift` keep the whole surface
  * on screen when the toolbar button sits low in the window.
  */
 export const FILTER_POPOVER_MIDDLEWARES = {
   flip: true,
   shift: true,
-  // Vertical only: the 760 px width already fits above the 960 px minimum,
+  // Vertical only: the 840 px width already fits below the 960 px minimum,
   // while the height must follow the space the trigger leaves.
   size: { padding: { top: 8, bottom: 8 } },
 } as const;
 
 /**
- * 760×565 three-column filter popover. Every option reads its count from the
+ * 840×565 three-column filter popover. Every option reads its count from the
  * engine's faceted `filterCounts`; nothing is inferred from the visible rows.
  * Changes apply immediately through `libraryInput`, and the shared
  * `uiStore.filtersOpen` keeps Ctrl+Shift+F and the toolbar button in sync.
@@ -574,6 +574,10 @@ export const FilterPopover: React.FC<FilterPopoverProps> = ({ children }) => {
           fullWidth
           value={section.options.find((option) => option.selected)?.id ?? section.options[0]?.id}
           onChange={(id) => section.options.find((option) => option.id === id)?.onSelect()}
+          classNames={{
+            control: 'flex-auto',
+            label: 'px-[5px]',
+          }}
           data={section.options.map((option) => ({
             value: option.id,
             disabled: option.disabled,
@@ -605,7 +609,7 @@ export const FilterPopover: React.FC<FilterPopoverProps> = ({ children }) => {
         if (!next) setSearch('');
       }}
       position="bottom-start"
-      width="calc(760px)"
+      width="calc(840px)"
       middlewares={FILTER_POPOVER_MIDDLEWARES}
       withinPortal
       hideDetached={false}
@@ -620,7 +624,7 @@ export const FilterPopover: React.FC<FilterPopoverProps> = ({ children }) => {
       <Popover.Dropdown
         data-testid="library-filters-popover"
         aria-label={t('Library::Filters')}
-        className="flex h-[565px] w-[760px] flex-col"
+        className="flex h-[565px] w-[840px] max-w-[calc(100vw-16px)] flex-col"
       >
         <div
           data-testid="filter-popover-header"
@@ -645,7 +649,7 @@ export const FilterPopover: React.FC<FilterPopoverProps> = ({ children }) => {
 
         <div
           data-testid="filter-popover-body"
-          className="grid min-h-0 flex-1 grid-cols-3 gap-[18px] overflow-y-auto p-[16px]"
+          className="grid min-h-0 flex-1 grid-cols-[1.15fr_0.9fr_1.25fr] gap-[18px] overflow-y-auto p-[16px]"
         >
           {visibleSections.length === 0 ? (
             <p

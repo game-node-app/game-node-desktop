@@ -23,7 +23,7 @@ export interface ButtonProps
 }
 
 const BASE =
-  'inline-flex shrink-0 items-center justify-center gap-[6px] whitespace-nowrap rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-body disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex items-center justify-center gap-[6px] whitespace-nowrap rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-body disabled:cursor-not-allowed disabled:opacity-50';
 
 /**
  * Reference heights are px, not rem: the app root keeps its pre-existing 14px
@@ -77,6 +77,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       className={cx(
         BASE,
+        !className?.includes('shrink') && !className?.includes('flex-1') && 'shrink-0',
         SIZES[size],
         VARIANTS[variant],
         fullWidth && 'w-full',

@@ -125,7 +125,7 @@ export function DetailActions({
           <>
             <Button
               variant="primary"
-              fullWidth
+              className="min-w-0 flex-1 shrink"
               data-testid="detail-install-btn"
               disabled={!installAvailable}
               leftIcon={IconDownload}
@@ -146,7 +146,7 @@ export function DetailActions({
         ) : playExtensions.length > 0 && !playReady ? (
           <Button
             variant="primary"
-            fullWidth
+            className="min-w-0 flex-1 shrink"
             data-testid="detail-extension-play-btn"
             disabled={startingExtension}
             leftIcon={IconPlayerPlayFilled}
@@ -157,7 +157,7 @@ export function DetailActions({
         ) : (
           <Button
             variant="primary"
-            fullWidth
+            className="min-w-0 flex-1 shrink"
             data-testid="detail-play-btn"
             disabled={!playReady}
             leftIcon={IconPlayerPlayFilled}

@@ -12,15 +12,13 @@ pub fn os_version() -> String {
         let product = crate::host::registry::read_string(key, "ProductName");
         let edition = crate::host::registry::read_string(key, "DisplayVersion");
         let build = crate::host::registry::read_string(key, "CurrentBuildNumber");
-        let mut name = product.unwrap_or_else(|| "Windows".to_owned());
-        if let Some(edition) = edition.filter(|edition| !edition.trim().is_empty()) {
-            name.push(' ');
-            name.push_str(edition.trim());
-        }
-        if let Some(build) = build.filter(|build| !build.trim().is_empty()) {
-            name.push_str(&format!(" (build {})", build.trim()));
-        }
-        return name;
+        let installation = crate::host::registry::read_string(key, "InstallationType");
+        return windows_version_label(
+            product.as_deref(),
+            installation.as_deref(),
+            edition.as_deref(),
+            build.as_deref(),
+        );
     }
     #[cfg(target_os = "linux")]
     {
@@ -45,6 +43,38 @@ pub fn os_version() -> String {
     {
         std::env::consts::OS.to_owned()
     }
+}
+
+#[cfg(any(windows, test))]
+fn windows_version_label(
+    product: Option<&str>,
+    installation: Option<&str>,
+    edition: Option<&str>,
+    build: Option<&str>,
+) -> String {
+    let product = product.map(str::trim).filter(|value| !value.is_empty());
+    let build = build.map(str::trim).filter(|value| !value.is_empty());
+    let mut name = product.unwrap_or("Windows").to_owned();
+    // Windows 11 client installs can retain the Windows 10 ProductName in the registry.
+    if installation == Some("Client")
+        && build
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|value| value >= 22000)
+    {
+        if let Some(suffix) = name.strip_prefix("Windows 10") {
+            name = format!("Windows 11{suffix}");
+        } else if product.is_none() {
+            name = "Windows 11".to_owned();
+        }
+    }
+    if let Some(edition) = edition.map(str::trim).filter(|value| !value.is_empty()) {
+        name.push(' ');
+        name.push_str(edition);
+    }
+    if let Some(build) = build {
+        name.push_str(&format!(" (build {build})"));
+    }
+    name
 }
 
 /// The build target architecture, as reported by the Rust compiler.
@@ -181,18 +211,49 @@ mod tests {
 
     #[test]
     fn profile_paths_are_replaced_in_both_slash_spellings() {
+        let placeholder = if cfg!(windows) { "%USERPROFILE%" } else { "~" };
         let text = "Steam at /home/me/Games/Steam and C:\\Users\\me\\Games";
         let redacted = redact_profile_paths(text, Some("/home/me"));
         assert!(!redacted.contains("/home/me"));
-        assert!(redacted.contains("~/Games/Steam"));
+        assert!(redacted.contains(&format!("{placeholder}/Games/Steam")));
 
         let windows = redact_profile_paths("C:\\Users\\me\\Games", Some("C:\\Users\\me"));
-        let placeholder = if cfg!(windows) { "%USERPROFILE%" } else { "~" };
         assert!(!windows.contains("Users\\me"));
         assert!(windows.contains(&format!("{placeholder}\\Games")));
 
         let mixed = redact_profile_paths("C:/Users/me/Games", Some("C:\\Users\\me"));
         assert!(!mixed.contains("Users/me"));
+    }
+
+    #[test]
+    fn windows_client_build_distinguishes_windows_10_and_11() {
+        assert_eq!(
+            windows_version_label(
+                Some("Windows 10 Pro"),
+                Some("Client"),
+                Some("25H2"),
+                Some("26200")
+            ),
+            "Windows 11 Pro 25H2 (build 26200)"
+        );
+        assert_eq!(
+            windows_version_label(
+                Some("Windows 10 Pro"),
+                Some("Client"),
+                Some("22H2"),
+                Some("19045")
+            ),
+            "Windows 10 Pro 22H2 (build 19045)"
+        );
+        assert_eq!(
+            windows_version_label(
+                Some("Windows Server 2025 Standard"),
+                Some("Server"),
+                None,
+                Some("26100")
+            ),
+            "Windows Server 2025 Standard (build 26100)"
+        );
     }
 
     #[test]

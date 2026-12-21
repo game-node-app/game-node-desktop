@@ -473,6 +473,52 @@ fn fixture_appinfo(app: FixtureNode) -> Vec<u8> {
     file
 }
 
+fn fixture_appinfo_shard(apps: Vec<(u32, FixtureNode)>) -> Vec<u8> {
+    let mut keys = Vec::new();
+    let mut blobs = Vec::new();
+    for (id, app) in apps {
+        let mut blob = Vec::new();
+        write_fixture(&app, &mut keys, &mut blob);
+        blob.push(0x08);
+        blobs.push((id, blob));
+    }
+    let mut strings = Vec::new();
+    for key in &keys {
+        strings.extend_from_slice(key.as_bytes());
+        strings.push(0);
+    }
+    let mut data = Vec::new();
+    let mut entries = Vec::new();
+    for (id, blob) in &blobs {
+        let offset = data.len() as u32;
+        let size = (20 + blob.len()) as u32;
+        data.extend_from_slice(&[0u8; 20]);
+        data.extend_from_slice(blob);
+        entries.push((*id, offset, size));
+    }
+    let mut file = Vec::new();
+    file.extend_from_slice(&0x0756_442au32.to_le_bytes());
+    file.extend_from_slice(&1u32.to_le_bytes());
+    file.extend_from_slice(&0u32.to_le_bytes());
+    file.extend_from_slice(&0x100u32.to_le_bytes());
+    file.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    file.extend_from_slice(&((entries.len() as u64 * 80) as u32).to_le_bytes());
+    file.extend_from_slice(&(keys.len() as u32).to_le_bytes());
+    file.extend_from_slice(&(strings.len() as u32).to_le_bytes());
+    file.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    file.extend_from_slice(&[0u8; 8]);
+    for (id, offset, size) in &entries {
+        file.extend_from_slice(&id.to_le_bytes());
+        file.extend_from_slice(&offset.to_le_bytes());
+        file.extend_from_slice(&size.to_le_bytes());
+        file.extend_from_slice(&0x40u32.to_le_bytes());
+        file.extend_from_slice(&[0u8; 64]);
+    }
+    file.extend_from_slice(&strings);
+    file.extend_from_slice(&data);
+    file
+}
+
 fn fixture_game(native: bool) -> FixtureNode {
     fixture_game_type(native, "game")
 }
@@ -587,6 +633,46 @@ fn an_appinfo_type_decides_whether_the_record_is_a_game() {
             "an appinfo type of {app_type} must yield {expected} record(s)"
         );
     }
+}
+
+#[test]
+fn a_sharded_appinfo_cache_resolves_native_execution_facts() {
+    let root = "/home/me/.steam/steam";
+    let files = MemoryFiles::new()
+        .with_file(
+            &format!("{root}/steamapps/appmanifest_570.acf"),
+            &acf("570", "Fixture Game", "Fixture Game"),
+        )
+        .with_dir(&format!("{root}/steamapps/common/Fixture Game"))
+        .with_binary(
+            &format!("{root}/appcache/appinfo/appinfo_00.vdf"),
+            fixture_appinfo_shard(vec![(570, fixture_game(true))]),
+        )
+        .with_binary(
+            &format!("{root}/appcache/appinfo/appinfo_01.vdf"),
+            fixture_appinfo_shard(vec![(891_390, steamplay_fixture())]),
+        );
+    let roots = FixedRoots::with_home("/home/me");
+    let scan = steam_provider(Platform::Linux)
+        .scan_with_location(Platform::Linux, &files, &roots)
+        .unwrap();
+    let record = scan
+        .records
+        .iter()
+        .find(|record| record.id == "570")
+        .expect("the installed game is scanned");
+    assert_eq!(
+        record.fields.get("execution").map(String::as_str),
+        Some("native")
+    );
+    assert_eq!(
+        record.fields.get("execution_tool").map(String::as_str),
+        Some("Steam Linux Runtime 1.0")
+    );
+    assert_eq!(
+        record.fields.get("native_build").map(String::as_str),
+        Some("available")
+    );
 }
 
 #[test]

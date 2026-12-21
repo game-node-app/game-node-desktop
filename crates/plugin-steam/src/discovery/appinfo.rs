@@ -1,6 +1,7 @@
-//! Minimal reader for Steam's binary `appcache/appinfo.vdf` (v41).
+//! Minimal reader for Steam's binary appinfo cache (`appcache/appinfo.vdf` v41 and the sharded
+//! `appcache/appinfo/appinfo_XX.vdf` v42 layout).
 //!
-//! The cache is a large, undocumented, user-writable file. This reader seeks over the entries it
+//! The cache is a large, undocumented, user-writable cache. This reader seeks over the entries it
 //! does not need, parses only the requested app ids plus the SteamPlay manifest app (`891390`),
 //! and enforces bounds on every length it trusts. A different magic, a truncated file or an
 //! unknown value type is reported as unsupported rather than guessed at; the scan then keeps the
@@ -11,11 +12,18 @@ use std::{
     io::{Read, Seek, SeekFrom},
 };
 
-use super::Files;
+use super::{Files, path::join};
 
 const MAGIC: u32 = 0x0756_4429;
+const SHARD_MAGIC: u32 = 0x0756_442a;
 const HEADER_LEN: u64 = 16;
 const ENTRY_FIXED: u64 = 60;
+const SHARD_VERSION: u32 = 1;
+const SHARD_HEADER_LEN: u64 = 44;
+/// Entry prefix: app id, data offset, data size and tail length.
+const SHARD_ENTRY_PREFIX_LEN: u64 = 16;
+const SHARD_HASH_LEN: u64 = 20;
+const MAX_SHARD_FILES: usize = 1024;
 const MAX_FILE: u64 = 512 * 1024 * 1024;
 const MAX_STRING_TABLE: u64 = 64 * 1024 * 1024;
 const MAX_ENTRY: u64 = 64 * 1024 * 1024;
@@ -163,6 +171,217 @@ pub fn read(
         }
     }
     Ok(info)
+}
+
+/// Reads the appinfo cache under one Steam `root`, preferring the v42 sharded layout when its
+/// directory is present and falling back to the legacy v41 `appcache/appinfo.vdf` file.
+pub fn read_cache(
+    files: &dyn Files,
+    root: &str,
+    wanted: &BTreeSet<u32>,
+) -> Result<AppInfo, AppInfoError> {
+    let directory = join(&join(root, "appcache"), "appinfo");
+    if files.is_dir(&directory) {
+        let mut shards: Vec<String> = files
+            .read_dir(&directory)
+            .map_err(|_| AppInfoError::Io)?
+            .into_iter()
+            .filter(|name| is_shard_name(name))
+            .collect();
+        if shards.len() > MAX_SHARD_FILES {
+            return Err(AppInfoError::Unsupported);
+        }
+        shards.sort();
+        if !shards.is_empty() {
+            return read_shards(files, &directory, &shards, wanted);
+        }
+    }
+    read(files, &join(&join(root, "appcache"), "appinfo.vdf"), wanted)
+}
+
+fn is_shard_name(name: &str) -> bool {
+    name.strip_prefix("appinfo_")
+        .and_then(|rest| rest.strip_suffix(".vdf"))
+        .is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
+fn read_shards(
+    files: &dyn Files,
+    directory: &str,
+    shards: &[String],
+    wanted: &BTreeSet<u32>,
+) -> Result<AppInfo, AppInfoError> {
+    let mut info = AppInfo::default();
+    let mut any_valid = false;
+    let mut first_error = None;
+    for name in shards {
+        if wanted.iter().all(|id| info.apps.contains_key(id)) {
+            break;
+        }
+        let path = join(directory, name);
+        match read_shard(files, &path, wanted) {
+            Ok(Some(part)) => {
+                any_valid = true;
+                info.degraded |= part.degraded;
+                info.tools.extend(part.tools);
+                info.mappings.extend(part.mappings);
+                info.apps.extend(part.apps);
+            }
+            Ok(None) => any_valid = true,
+            Err(error) => {
+                info.degraded = true;
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+    }
+    if !any_valid {
+        return Err(first_error.unwrap_or(AppInfoError::Malformed));
+    }
+    Ok(info)
+}
+
+fn read_shard(
+    files: &dyn Files,
+    path: &str,
+    wanted: &BTreeSet<u32>,
+) -> Result<Option<AppInfo>, AppInfoError> {
+    let mut file = files.open(path).map_err(|_| AppInfoError::Io)?;
+    let len = file.seek(SeekFrom::End(0)).map_err(|_| AppInfoError::Io)?;
+    if !(SHARD_HEADER_LEN..=MAX_FILE).contains(&len) {
+        return Err(AppInfoError::Unsupported);
+    }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|_| AppInfoError::Io)?;
+    let mut header = [0u8; SHARD_HEADER_LEN as usize];
+    file.read_exact(&mut header)
+        .map_err(|_| AppInfoError::Malformed)?;
+    let u32_at = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
+    if u32_at(0) != SHARD_MAGIC || u32_at(4) != SHARD_VERSION {
+        return Err(AppInfoError::Unsupported);
+    }
+    let entry_count = u64::from(u32_at(16));
+    let entry_bytes = u64::from(u32_at(20));
+    if entry_count
+        .checked_mul(SHARD_ENTRY_PREFIX_LEN)
+        .is_none_or(|min| min > entry_bytes)
+    {
+        return Err(AppInfoError::Malformed);
+    }
+    let string_count = u32_at(24);
+    if string_count > MAX_STRINGS {
+        return Err(AppInfoError::Malformed);
+    }
+    let string_len = u64::from(u32_at(28));
+    if string_len > MAX_STRING_TABLE {
+        return Err(AppInfoError::Unsupported);
+    }
+    let data_len = u64::from(u32_at(32));
+    let string_start = SHARD_HEADER_LEN
+        .checked_add(entry_bytes)
+        .ok_or(AppInfoError::Malformed)?;
+    let data_start = string_start
+        .checked_add(string_len)
+        .ok_or(AppInfoError::Malformed)?;
+    let end = data_start
+        .checked_add(data_len)
+        .ok_or(AppInfoError::Malformed)?;
+    if end > len {
+        return Err(AppInfoError::Malformed);
+    }
+
+    let mut wanted_entries = Vec::new();
+    file.seek(SeekFrom::Start(SHARD_HEADER_LEN))
+        .map_err(|_| AppInfoError::Io)?;
+    let mut position = SHARD_HEADER_LEN;
+    for _ in 0..entry_count {
+        let end = position
+            .checked_add(SHARD_ENTRY_PREFIX_LEN)
+            .ok_or(AppInfoError::Malformed)?;
+        if end > string_start {
+            return Err(AppInfoError::Malformed);
+        }
+        let mut entry = [0u8; SHARD_ENTRY_PREFIX_LEN as usize];
+        file.read_exact(&mut entry)
+            .map_err(|_| AppInfoError::Malformed)?;
+        let app_id = u32::from_le_bytes(entry[0..4].try_into().unwrap());
+        let offset = u64::from(u32::from_le_bytes(entry[4..8].try_into().unwrap()));
+        let size = u64::from(u32::from_le_bytes(entry[8..12].try_into().unwrap()));
+        let tail = u64::from(u32::from_le_bytes(entry[12..16].try_into().unwrap()));
+        if tail > MAX_ENTRY {
+            return Err(AppInfoError::Malformed);
+        }
+        let next = end.checked_add(tail).ok_or(AppInfoError::Malformed)?;
+        if next > string_start {
+            return Err(AppInfoError::Malformed);
+        }
+        if !(SHARD_HASH_LEN..=SHARD_HASH_LEN + MAX_ENTRY).contains(&size) {
+            return Err(AppInfoError::Malformed);
+        }
+        let entry_end = offset.checked_add(size).ok_or(AppInfoError::Malformed)?;
+        if entry_end > data_len {
+            return Err(AppInfoError::Malformed);
+        }
+        if wanted.contains(&app_id) {
+            wanted_entries.push((app_id, offset, size));
+        }
+        if tail > 0 {
+            file.seek(SeekFrom::Current(
+                i64::try_from(tail).map_err(|_| AppInfoError::Malformed)?,
+            ))
+            .map_err(|_| AppInfoError::Io)?;
+        }
+        position = next;
+    }
+    if position != string_start {
+        return Err(AppInfoError::Malformed);
+    }
+    if wanted_entries.is_empty() {
+        return Ok(None);
+    }
+
+    file.seek(SeekFrom::Start(string_start))
+        .map_err(|_| AppInfoError::Io)?;
+    let string_len = usize::try_from(string_len).map_err(|_| AppInfoError::Unsupported)?;
+    let mut table = vec![0u8; string_len];
+    file.read_exact(&mut table)
+        .map_err(|_| AppInfoError::Malformed)?;
+    let strings = parse_shard_string_table(&table, string_count).ok_or(AppInfoError::Malformed)?;
+
+    let mut info = AppInfo::default();
+    for (app_id, offset, size) in wanted_entries {
+        let size = usize::try_from(size).map_err(|_| AppInfoError::Unsupported)?;
+        let mut blob = vec![0u8; size];
+        file.seek(SeekFrom::Start(data_start + offset))
+            .map_err(|_| AppInfoError::Io)?;
+        file.read_exact(&mut blob)
+            .map_err(|_| AppInfoError::Malformed)?;
+        match parse_app(&blob[SHARD_HASH_LEN as usize..], &strings) {
+            Some(parsed) => {
+                if app_id == STEAMPLAY_APP_ID {
+                    info.tools = parsed.tools;
+                    info.mappings = parsed.global_mappings.into_iter().collect();
+                }
+                info.apps.insert(app_id, parsed.app);
+            }
+            None => info.degraded = true,
+        }
+    }
+    Ok(Some(info))
+}
+
+fn parse_shard_string_table(bytes: &[u8], count: u32) -> Option<Vec<String>> {
+    let mut position = 0;
+    let mut strings = Vec::with_capacity((count as usize).min(64 * 1024));
+    for _ in 0..count {
+        let end = bytes.get(position..)?.iter().position(|byte| *byte == 0)?;
+        strings.push(String::from_utf8_lossy(&bytes[position..position + end]).into_owned());
+        position += end + 1;
+    }
+    Some(strings)
 }
 
 struct ParsedApp {
@@ -570,6 +789,61 @@ mod tests {
         file
     }
 
+    fn appinfo_shard_fixture(apps: Vec<(u32, Node)>) -> Vec<u8> {
+        appinfo_shard_fixture_with_extras(apps, &[])
+    }
+
+    fn appinfo_shard_fixture_with_extras(apps: Vec<(u32, Node)>, extras: &[usize]) -> Vec<u8> {
+        let mut keys = Vec::new();
+        let mut blobs = Vec::new();
+        for (id, tree) in apps {
+            let mut blob = Vec::new();
+            write_dict(&tree, &mut keys, &mut blob);
+            blob.push(0x08);
+            blobs.push((id, blob));
+        }
+        let mut strings = Vec::new();
+        for key in &keys {
+            strings.extend_from_slice(key.as_bytes());
+            strings.push(0);
+        }
+        let mut data = Vec::new();
+        let mut entries = Vec::new();
+        for (index, (id, blob)) in blobs.iter().enumerate() {
+            let offset = data.len() as u32;
+            let size = (SHARD_HASH_LEN as usize + blob.len()) as u32;
+            data.extend_from_slice(&[0u8; SHARD_HASH_LEN as usize]);
+            data.extend_from_slice(blob);
+            let tail = 0x40u32 + extras.get(index).copied().unwrap_or(0) as u32;
+            entries.push((*id, offset, size, tail));
+        }
+        let entry_bytes: u64 = entries
+            .iter()
+            .map(|(_, _, _, tail)| SHARD_ENTRY_PREFIX_LEN + u64::from(*tail))
+            .sum();
+        let mut file = Vec::new();
+        file.extend_from_slice(&SHARD_MAGIC.to_le_bytes());
+        file.extend_from_slice(&SHARD_VERSION.to_le_bytes());
+        file.extend_from_slice(&0u32.to_le_bytes());
+        file.extend_from_slice(&0x100u32.to_le_bytes());
+        file.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        file.extend_from_slice(&(entry_bytes as u32).to_le_bytes());
+        file.extend_from_slice(&(keys.len() as u32).to_le_bytes());
+        file.extend_from_slice(&(strings.len() as u32).to_le_bytes());
+        file.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        file.extend_from_slice(&[0u8; 8]);
+        for (id, offset, size, tail) in &entries {
+            file.extend_from_slice(&id.to_le_bytes());
+            file.extend_from_slice(&offset.to_le_bytes());
+            file.extend_from_slice(&size.to_le_bytes());
+            file.extend_from_slice(&tail.to_le_bytes());
+            file.resize(file.len() + *tail as usize, 0);
+        }
+        file.extend_from_slice(&strings);
+        file.extend_from_slice(&data);
+        file
+    }
+
     fn game_app() -> Node {
         Node::Dict(vec![(
             "appinfo",
@@ -665,6 +939,82 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_sharded_v42_cache_and_steamplay_metadata() {
+        let files = MemoryFiles::new()
+            .with_binary(
+                "/steam/appcache/appinfo/appinfo_00.vdf",
+                appinfo_shard_fixture(vec![(570, game_app())]),
+            )
+            .with_binary(
+                "/steam/appcache/appinfo/appinfo_01.vdf",
+                appinfo_shard_fixture(vec![(891390, steamplay_app()), (999, game_app())]),
+            )
+            .with_file("/steam/appcache/appinfo/not-a-shard.txt", "ignored");
+        let wanted = BTreeSet::from([570, 891390]);
+        let info = read_cache(&files, "/steam", &wanted).unwrap();
+        assert!(!info.degraded);
+        assert_eq!(info.apps[&570].name.as_deref(), Some("Game"));
+        assert!(info.apps[&570].launch_oslist.contains("linux"));
+        assert!(
+            info.apps[&570].depots["10"]
+                .oslist
+                .iter()
+                .any(|os| os == "linux")
+        );
+        assert!(
+            info.tools["steamlinuxruntime_sniper"]
+                .display_name
+                .as_deref()
+                .is_some_and(|name| name.contains("3.0"))
+        );
+        assert_eq!(info.mappings[&570].tool, "steamlinuxruntime_sniper");
+        assert!(!info.apps.contains_key(&999));
+    }
+
+    #[test]
+    fn skips_variable_entry_tails_and_reads_later_entries() {
+        let files = MemoryFiles::new().with_binary(
+            "/steam/appcache/appinfo/appinfo_00.vdf",
+            appinfo_shard_fixture_with_extras(
+                vec![(570, game_app()), (891390, steamplay_app())],
+                &[2],
+            ),
+        );
+        let info = read_cache(&files, "/steam", &BTreeSet::from([570, 891390])).unwrap();
+        assert!(!info.degraded);
+        assert_eq!(info.apps[&570].name.as_deref(), Some("Game"));
+        assert_eq!(info.mappings[&570].tool, "steamlinuxruntime_sniper");
+    }
+
+    #[test]
+    fn a_malformed_shard_is_degraded_without_hiding_other_shards() {
+        let files = MemoryFiles::new()
+            .with_binary("/steam/appcache/appinfo/appinfo_00.vdf", b"nope".to_vec())
+            .with_binary(
+                "/steam/appcache/appinfo/appinfo_01.vdf",
+                appinfo_shard_fixture(vec![(570, game_app())]),
+            );
+        let info = read_cache(&files, "/steam", &BTreeSet::from([570])).unwrap();
+        assert!(info.degraded);
+        assert_eq!(info.apps[&570].name.as_deref(), Some("Game"));
+
+        let broken = MemoryFiles::new()
+            .with_binary("/steam/appcache/appinfo/appinfo_00.vdf", b"nope".to_vec());
+        assert!(matches!(
+            read_cache(&broken, "/steam", &BTreeSet::from([570])),
+            Err(AppInfoError::Unsupported | AppInfoError::Malformed)
+        ));
+    }
+
+    #[test]
+    fn falls_back_to_the_legacy_v41_file_when_the_shard_directory_is_absent() {
+        let file = appinfo_fixture(vec![(570, game_app())]);
+        let files = MemoryFiles::new().with_binary("/steam/appcache/appinfo.vdf", file);
+        let info = read_cache(&files, "/steam", &BTreeSet::from([570])).unwrap();
+        assert_eq!(info.apps[&570].name.as_deref(), Some("Game"));
+    }
+
+    #[test]
     fn rejects_unknown_magic_and_truncation() {
         let files = MemoryFiles::new().with_binary("/appinfo", b"nope".to_vec());
         assert!(matches!(
@@ -718,12 +1068,12 @@ mod tests {
         let Some(home) = dirs::home_dir() else {
             return;
         };
-        let path = home.join(".local/share/Steam/appcache/appinfo.vdf");
-        let Some(path) = path.to_str() else {
+        let root = home.join(".local/share/Steam");
+        let Some(root) = root.to_str() else {
             return;
         };
         let wanted = BTreeSet::from([570, 1_086_940, 891_390]);
-        let info = read(&crate::discovery::StdFiles, path, &wanted).unwrap();
+        let info = read_cache(&crate::discovery::StdFiles, root, &wanted).unwrap();
         assert_eq!(info.apps[&570].name.as_deref(), Some("Dota 2"));
         assert!(info.apps[&570].launch_oslist.contains("linux"));
         assert!(

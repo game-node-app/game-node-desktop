@@ -122,7 +122,7 @@ impl Compat {
             .filter_map(|id| id.trim().parse::<u32>().ok())
             .chain(std::iter::once(STEAMPLAY_APP_ID))
             .collect();
-        match appinfo::read(files, &join(root, "appcache/appinfo.vdf"), &wanted) {
+        match appinfo::read_cache(files, root, &wanted) {
             Ok(info) => {
                 compat.degraded |= info.degraded;
                 compat.appinfo = Some(info);

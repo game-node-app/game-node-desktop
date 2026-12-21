@@ -98,7 +98,7 @@ runtime, and whether the other build exists. The contract is in
 | Forced platform | The `compat.vdf` `src` build platform wins over the app default |
 | Tool outside the Steam root | Falls back to the sanitized mapping id rather than a generic `Proton` |
 | Game never launched | The installed depots still classify it |
-| Unreadable `appinfo.vdf` | The last known facts survive; a first degraded scan reports none |
+| Unreadable appinfo cache | The last known facts survive; a first degraded scan reports none |
 | Steam files | Nothing under the Steam folder changes |
 | Network | The discovery path makes no request |
 
@@ -150,3 +150,17 @@ acceptance helper `cargo test --locked -p gamenode-platform --lib live_steam_lay
   game.
 - **Stop edge:** when Balatro exited, the running title cleared and the stored counter total moved
   from `13680` to `16560` seconds, so the session end and the provider total agree.
+
+## Steam appinfo v42 shards — 2026-12-21
+
+A Steam client update on 2026-12-19/21 replaced the single `appcache/appinfo.vdf` (v41) with 256
+shard files under `appcache/appinfo/` (v42, magic `0x0756442a`). The old reader treated the missing
+v41 file as degraded, so Proton games still resolved from `compat.vdf` while native games lost
+their execution facts.
+
+- The reader now loads v42 shards, reads only installed app ids plus `891390`, and falls back to
+  the legacy v41 file when the shard directory is absent.
+- On the reference install, Dota 2 is back to `native` + `Steam Linux Runtime 3.0` (`sniper 3.0`),
+  Stardew Valley to `native` + `Steam Linux Runtime 1.0` (`scout 1.0`), Oxygen Not Included to
+  `native` + `Steam Linux Runtime 3.0` (`sniper 3.0`, after parsing a variable-length shard
+  entry), and TBH: Task Bar Hero stays `proton` + `Proton-LayeredOverlay`.

@@ -255,3 +255,16 @@ Built and run with Balatro open on the reference install while implementing
   Experimental, which is why tracking reads the live environment.
 - Nothing under the Steam folder was written by GameNode. See `docs/steam-runtime-tracking.md`
   for the extraction rules and `docs/steam-acceptance.md` for the checklist.
+
+## Steam appinfo v42 shards — 2026-12-21
+
+Steam switched the appinfo cache to `appcache/appinfo/appinfo_XX.vdf` shards (v42, magic
+`0x0756442a`), removing `appcache/appinfo.vdf`. The plugin now reads the shards and keeps the
+legacy v41 fallback.
+
+- The reference scan restored native execution facts for every installed native game: Dota 2
+  `native` + `sniper 3.0`, Stardew Valley `native` + `scout 1.0`, Tavern Master `native` + `scout
+  1.0`, and Oxygen Not Included `native` + `sniper 3.0` once its shard's variable-length entry
+  tail was parsed; Proton games keep their tool names.
+- `reads_the_reference_steam_library` and `reads_the_reference_steam_cache` pass against the live
+  cache; the plugin's unit suite and Clippy pass with the new v42 fixtures.

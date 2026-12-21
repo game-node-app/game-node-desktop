@@ -62,10 +62,10 @@ match and cover.
 
 ### Non-game Steam apps
 
-Steam classifies every installed app in `appinfo.vdf`. On Linux the bundled scan reads that type and
-drops `tool`, `config` and `dlc` records after the explicit `exclude_ids` check, so a Steam Linux
-Runtime, a Proton build or a soundtrack does not become a game even when a new id is missing from
-the list. A record with no usable appinfo falls back to the static `exclude_ids` rule; that same
+Steam classifies every installed app in its appinfo cache. On Linux the bundled scan reads that
+type and drops `tool`, `config` and `dlc` records after the explicit `exclude_ids` check, so a
+Steam Linux Runtime, a Proton build or a soundtrack does not become a game even when a new id is
+missing from the list. The reader supports both the sharded v42 cache and the legacy v41 file. A record with no usable appinfo falls back to the static `exclude_ids` rule; that same
 list keeps applying to the owned catalog and to the Windows scan, which do not read appinfo types.
 
 Running Steam games on Linux are identified from the app id in the process tree rather than from an

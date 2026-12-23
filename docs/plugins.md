@@ -149,8 +149,35 @@ See the examples for complete files. An unknown field is an error.
 | `resident`, `events`, `configuration` | Only an extension |
 | `source_url`, `update_url` | https addresses |
 
-Only the plugins that come with the app may have a sign-in window, store addresses, a number in GameNode's
-list of stores, or play time.
+Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
+`install`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
+are optional:
+
+| Field | Type | Contents |
+|---|---|---|
+| `category` | number | The number of the store in GameNode's list of external games |
+| `uid_field` | text | The name in a record's `fields` that has the id for `category`. Without it, the app uses the `id` of the game |
+| `shared_label` | text | The name of the games that others share with the account, such as `Steam Family`. With it, the app asks for `shared` |
+| `save_list` | text, empty by default | The part of the public list of save folders that has the ids of this store, such as `steam`. Needs `category`; at most 48 small letters, digits, `-` and `_` |
+| `process_rules` | object | How the processes of a game tell its id on Linux; see below |
+
+### `process_rules`
+
+With these rules, the app knows a running game on Linux only by the id that its processes carry. Windows
+ignores them. The app looks at a process when `programs` or `paths` names it. The first valid id wins, in the
+order `variables`, `path_variables`, `argument`.
+
+| Field | Default | Contents |
+|---|---|---|
+| `programs` | `[]` | Exact file names of programs, without `/` |
+| `paths` | `[]` | Parts of the full path of a program |
+| `variables` | `[]` | Environment variables whose value is the id |
+| `path_variables` | `[]` | Environment variables with a folder whose last part is the id |
+| `argument_marker`, `argument` | empty | Both or none. When `argument_marker` is an argument of the process, the id is the rest of the argument that starts with `argument` |
+| `digits` | `0` | An id is a number with at most this many digits, up to 20. `0` also allows letters, `-`, `_` and `.` |
+
+The rules need at least one of `programs` and `paths`, and at least one of `variables`, `path_variables` and
+`argument`. Each list has at most 16 values. `packages/plugin_steam/plugin.json` is a complete example.
 
 ## What the permissions do and do not do
 

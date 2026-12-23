@@ -48,19 +48,32 @@ All values are sRGB. The constants are in `packages/uikit/theme.blood`.
 | Secondary | `#1A1A1A` | `COLOR_SECONDARY` | Detail pane, cards |
 | Raised | `#222222` | `COLOR_RAISED` | Selected navigation item, secondary button |
 | Surface | `#262525` | `COLOR_SURFACE` | Hover fill, badges, empty covers |
+| Tooltip | `#2E2E2E` | `COLOR_TOOLTIP` | Fill of a tooltip |
+| Switch track, off | `#2E2E2E` | `COLOR_SWITCH_TRACK_OFF` | Switch that is off or disabled |
+| Chrome border | `#202020` | `COLOR_CHROME_BORDER` | Line under the top bar |
 | Subtle border | `#2A2A2A` | `COLOR_BORDER_SUBTLE` | Dividers, card and input borders |
+| Overlay border | `#333333` | `COLOR_BORDER_OVERLAY` | Menus, popovers, modals, toasts |
+| Floating border | `#3A3A3A` | `COLOR_BORDER_FLOATING` | Selection bar, line above the save bar in settings |
+| Menu line | `#424242` | `COLOR_BORDER_MENU` | Lines between the items of a menu |
+| Strong border | `#4A4A4A` | `COLOR_BORDER_STRONG` | Border under the pointer, empty check box |
 | Primary text | `#FFFFFF` | `COLOR_TEXT_PRIMARY` | Titles, primary button labels |
 | Default text | `#D9D9D9` | `COLOR_TEXT_DEFAULT` | Body text and controls |
 | Secondary text | `#ADADAD` | `COLOR_TEXT_SECONDARY` | Descriptions, ghost buttons |
 | Dimmed text | `#808080` | `COLOR_TEXT_DIMMED` | Metadata, counts, placeholders |
 | Muted text | `#7A7A7A` | `COLOR_TEXT_MUTED` | Group headers, switch knob that is off |
+| Text on primary | `#EDEDED` | `COLOR_ON_PRIMARY` | Counts on an orange fill |
+| Brand | `#F15025` | `COLOR_BRAND` | Logo colour: text links, selection and focus of tiles and rows |
+| Brand hover | `#F36742` | `COLOR_BRAND_4` | Text link under the pointer |
 | Success | `#3DD68C` | `COLOR_SUCCESS` | Signed in, matched, running, saved |
 | Warning | `#F5A524` | `COLOR_WARNING` | Ambiguous match, sync failure, unsaved changes |
 | Danger | `#E5484D` | `COLOR_DANGER` | Destructive actions, errors |
+| Scroll bar | `#FFFFFF` | `COLOR_SCROLLBAR` | Thumb, with `SCROLLBAR_THUMB_ALPHA` (0.22) or, under the pointer, `SCROLLBAR_HOVER_ALPHA` (0.4) |
+| Shade | `#000000` | `COLOR_SHADE` | Veils over pictures, with `rgba` |
 
-- `subtle(colour)` gives the quiet tint of a status colour (`1F` alpha, about 12 %, the value in Figma).
+- `subtle(colour)` gives the quiet tint of a status colour (`SUBTLE_ALPHA`, `1F` alpha, about 12 %, the value in Figma).
 - The GPU mixes colours in linear light, and Figma mixes encoded values. Use `rgba`, `over`, `veil` and
-  `scrim` from the theme for transparent colours, so that the result looks as in Figma.
+  `scrim` from the theme for transparent colours, and `faded` for opacity, so that the result looks as in Figma.
+- `gradient_avatar()` goes from `#F15025` to `#872C13`. It fills the avatar only.
 - Pair a status colour with an icon or text. Colour alone is never the only signal.
 - The switch knob that is off is `#7A7A7A`, not the `#1D1D1D` of the source, which has a contrast of
   only 1.2:1 against its track. The minimum is 3:1 (WCAG 1.4.11).
@@ -82,7 +95,8 @@ colour). A line without a height of its own is 1.4 times its size.
 | Small | 12 | Store name, play time, counts, field labels |
 | Group header | 10–11, semibold, upper case, spaced | "YOUR SPACE", labels of figures |
 
-- Letter spacing is only for upper-case labels (`label_caps`).
+- Letter spacing is only for upper-case labels (`label_caps`): 0.8 px (`LETTER_SPACING_LABEL`) for group headers,
+  0.6 px (`LETTER_SPACING_OVERLINE`) for labels of figures, headings in menus and table headers.
 - A line that does not fit ends with an ellipsis. Titles in tiles have two lines at most.
 
 ---
@@ -90,11 +104,32 @@ colour). A line without a height of its own is 1.4 times its size.
 ## 4. Spacing, radii and elevation
 
 - The spacing steps are 8, 10, 12, 16, 20, 24 and 32 px. Use 2–6 px only inside a control.
-- Radii: 4 px (`RADIUS_SM`) for buttons, 6 (`RADIUS_CONTROL`) for icon buttons and inputs, 8 (`RADIUS_MD`)
-  for navigation items and tiles, 10 (`RADIUS_POPOVER`) for popovers, 12 (`RADIUS_DIALOG`) for dialogs.
+- Take radii from the table below. For pills, circles and bars, `radius_round(height)` gives half the height.
 - Control heights: 36 px, and 32 px in toolbars and rows. Icon buttons are 28 px.
-- The UI is flat. Borders separate panels; only layers that float have a shadow (`SHADOW_*`).
+- The UI is flat. Borders separate panels; only layers that float have a shadow. `shadow(style, token)` adds it.
 - Sizes are logical pixels. The system scale applies to all of them.
+
+| Radius | Constant | Use |
+| --- | --- | --- |
+| 2 px | `RADIUS_XS` | Small marks and tags, the smallest covers |
+| 3 px | `RADIUS_THUMB` | Small covers in rows |
+| 4 px | `RADIUS_SM` | Buttons, check boxes, key labels |
+| 5 px | `RADIUS_SEGMENT` | Segments inside a segmented control |
+| 6 px | `RADIUS_CONTROL` | Icon buttons, inputs, navigation and menu items, tooltips |
+| 8 px | `RADIUS_MD` | Cards, tiles, notices, menus, toasts |
+| 10 px | `RADIUS_POPOVER` | Popovers, command palette, selection bar |
+| 12 px | `RADIUS_DIALOG` | Modals and questions |
+| 16 px | `RADIUS_LG` | The note about a missing match |
+
+Shadows use the values of CSS: vertical offset, blur, alpha.
+
+| Shadow | Constant | Use |
+| --- | --- | --- |
+| 10, 28, 0.45 | `SHADOW_NOTIFICATION` | Toasts |
+| 12, 32, 0.5 | `SHADOW_TOAST` | Menus, selection bar |
+| 16, 40, 0.55 | `SHADOW_POPOVER` | Popovers |
+| 20, 48, 0.55 | `SHADOW_DIALOG` | Modals, command palette |
+| 24, 64, 0.6 | `SHADOW_ALERT` | Questions (`confirm`) |
 
 ---
 

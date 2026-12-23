@@ -1,7 +1,8 @@
 # Steam playtime counter
 
-The `steam` provider reads `userdata/<accountid>/config/localconfig.vdf` under
-its canonical Steam roots through the same read-only host-file port as scans.
+The Steam plugin (`packages/plugin_steam/counter.blood`) answers `counters` from
+`userdata/<accountid>/config/localconfig.vdf`. It reads the file directly, under the
+Steam roots that the app gives it at the start, the same ones as for `scan`.
 The account folder identifies a local Steam account; it is independent of the
 signed-in GameNode account, which owns the imported totals in GameNode's database.
 

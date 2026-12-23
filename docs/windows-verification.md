@@ -109,3 +109,21 @@ Memory with the saved data: 9.5 MB started in the tray, 47 MB with the window op
 the window was closed.
 The first download of achievements used 32–35 MB in the tray, without a window, and memory went back to
 11 MB when it ended.
+
+## Architecture cleanup — 2026-12-23
+
+Dev staged build (`scripts/gnb stage --windows`) and `pluginlab` (`scripts/gnb plugin-test --windows`),
+cross-built on WSL2 and copied into a temporary folder on Windows 11 Pro 26H2 (build 26300), with a
+temporary `GAMENODE_DATA_DIR` and no real GameNode account.
+
+Verified:
+
+- `pluginlab.exe`: 15 checks good, 0 bad (Epic, Steam with 5 installed games, manual, `com.example.shelf`,
+  `com.example.diary`, launch approval, session count, extension form and settings, tampered-file refusal,
+  and removal).
+- `gamenode.exe --background`: starts in the tray, creates `gamenode.sqlite3` and its daily log cleanly.
+- Second start of `gamenode.exe`: forwards activation to the first process and exits; the first process
+  opens the `GameNode` window, and closing the main window hides back to the tray.
+
+Not verified in this run: clipboard copy from a live UI click on Windows, real signed-in library interaction,
+and `gn.fieldlab`.

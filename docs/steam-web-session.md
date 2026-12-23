@@ -24,10 +24,8 @@ Two details keep it equivalent to Playnite's sign-in browser, which is the refer
   same URL and `Set-Cookie`; the client keeps a request-local cookie jar across those bounces (see
   "Validate the session" below). Playnite's browser has that jar already.
 
-When a store page does not match the parsed contract the client logs a secret-free shape:
-status, `Content-Type`, `Content-Encoding`, body size and whether the `application_config`,
-`data-userinfo` and `data-store_user_config` markers were present. Bodies, cookies and tokens are
-never logged.
+When a store page does not match the parsed contract the plugin answers with the code `changed`. It
+logs nothing about the page: bodies, cookies and tokens never go into errors or logs.
 
 ## Sign-in window
 
@@ -75,19 +73,21 @@ GET https://store.steampowered.com/explore/
 Cookie: <stored header>
 ```
 
-- Uses the same authenticated store page as Playnite's web login flow. Follows at most 10 redirects;
-  only Steam hosts (and loopback hosts for tests) are followed, with repeated destinations stopped.
+- Uses the same authenticated store page as Playnite's web login flow. One page takes at most 12
+  requests, so the client follows at most 11 redirects, and only to HTTPS addresses of Steam hosts.
 - Steam bootstraps a session-less client with a redirect to the **same URL** plus `Set-Cookie` for
   `steamCountry`, `browserid` and `Steam_Language`. That self-redirect is not a loop: the client
   merges every `Set-Cookie` from the response into a request-local cookie header and resends the
-  same URL, up to three times. Those frontend cookies are never persisted; only
+  same URL, within the same limit of 12 requests. It stops with `changed` when the answer brings no
+  new cookie. Those frontend cookies are never persisted; only
   `steamLoginSecure`/`sessionid` rotate into the stored credential.
 
   This is why a client without a cookie jar sees a 302 on every store request (and a browser
   does not): the bootstrap cookies are the difference between the 302 and the real page.
 - A final URL under `/login` means the session expired. So does a redirect whose `Location` is
   under `/login`, even one the client does not follow (another scheme or host).
-- Reads at most 4 MiB of decoded UTF-8.
+- Reads at most 16 MiB, before and after decompression. A larger transfer is `changed`. The text must
+  be UTF-8.
 - Finds the `<div id="application_config" ...>` start tag and reads:
   - `data-userinfo` JSON: `logged_in`, `steamid`, `account_name`.
   - `data-store_user_config` JSON: `webapi_token`.
@@ -192,10 +192,10 @@ GET https://api.steampowered.com/IFamilyGroupsService/GetSharedLibraryApps/v1/
 ```
 
 - Keeps entries with a numeric app id, a non-empty cleaned name and `exclude_reason == 0`.
-- Excluded apps are counted in a debug log but neither their names nor the response are logged.
+- Excluded apps are left out, and nothing about them is logged.
 - Duplicates are removed. The app merge treats owned as winning over family-shared.
 - A family failure is isolated: owned catalog updates still apply, and the app reports the
-  family error as `familyUnavailable` without failing the owned category.
+  family error on its own, without failing the owned category.
 
 ## Achievements
 
@@ -281,7 +281,7 @@ joined by the schema `name` and the player `apiname`.
 | Stats but no achievements | 200 with `availableGameStats.stats` only, no `achievements` key | 200 `{"playerstats":{"steamID","gameName","success":true}}`, no `achievements` key | none |
 | Private profile / undisclosed game details | 403 JSON `{"game":{}}` | 403 JSON `{"playerstats":{"error":"Profile is not public","success":false}}` | privacy |
 | Invalid or expired token | 403 `text/html`, body starts `<html><head><title>Forbidden</title>... Access is denied. Retrying will not help.` | same | expired |
-| Rate limiting / server error | 429 or 5xx after the shared bounded retries | same | rateLimited / server |
+| Rate limiting / server error | 429 or 5xx after the shared bounded retries | same | `rate_limited` / `server` |
 | Unexpected body or shape | 200 with an unparseable or incomplete body | any | changed |
 
 An unlocked achievement with `unlocktime` 0 was not reproduced live in the first 100 games of the
@@ -310,31 +310,30 @@ impossible.
 
 ## Retries and error categories
 
-All Steam requests share the retry policy:
+All Steam requests except the one for the public profile name share the retry policy:
 
 - 429 and 5xx are retried at most three times (four attempts total) with a 100 ms, 200 ms, 400 ms
   backoff.
-- A numeric `Retry-After` is honored up to five seconds; a long or date-valued header falls back to
-  the backoff.
-- After the retries: 429 is `rateLimited`, 5xx is `server`.
+- A `Retry-After` header replaces the backoff: a number of seconds is capped at five, and a value that
+  is not a number, such as a date, waits one second.
+- After the retries: 429 is `rate_limited`, 5xx is `server`.
 
-Failure categories (`CatalogError` in `packages/contract`):
+The plugin answers with an error code of the plugin protocol ([plugins.md](plugins.md)):
 
-| Category | Meaning |
+| Code | Meaning |
 | --- | --- |
 | `unreachable` | Connection failed or timed out |
-| `rateLimited` | 429 after the bounded retries |
-| `server` | 5xx or another unexpected HTTP status after retries, including a redirect that left the Steam hosts or exceeded the limit |
+| `rate_limited` | 429 after the bounded retries |
+| `server` | 5xx or another unexpected HTTP status after retries |
 | `expired` | Login redirect, `logged_in == false`, empty fallback data, or 401/403 |
 | `privacy` | 200 owned response without a disclosed library |
-| `changed` | The store page or JSON no longer matches the parsed contract |
-| `invalidCookies` | The stored cookie header is not a valid HTTP header value |
+| `changed` | The store page or JSON no longer matches the parsed contract, a 404 (`server` for achievements), or a redirect that left the Steam hosts or exceeded the limit |
+| `invalid_credential` | The stored cookie header is empty or has a line break |
 
-`SteamError` maps to the stable catalog categories; family failures use `FamilyUnavailable`.
-Errors and logs contain the endpoint path (never the query string), the HTTP status and the
-category. They never contain the cookie, the token, a full URL, a header or a page body. The one
-location detail is a redirect the client did not follow: its host and path are logged as
-`Steam redirect was not followed`, without the query string.
+`fault` in `packages/plugin_steam/main.blood` makes the code from the error of `web.blood`, and
+`catalog_error` in `packages/engine/stores.blood` turns it into the `CatalogError` that the screens
+show. A family failure uses the same codes; the engine keeps it apart from the owned catalog, as
+`shared_error`. The answer has only the code: no cookie, token, address, header or page body.
 
 ## Breakage behavior
 

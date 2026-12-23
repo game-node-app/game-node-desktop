@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Build the example plugins and the check of the plugins, pack the examples, and run the check.
+
+    scripts/plugin-test             on this computer, with the plugins of dist/linux/GameNode
+    scripts/plugin-test --windows   only makes dist/plugin-test/windows, for a Windows computer
+
+Run `scripts/stage-app` before it, for the plugins of the app. The key of the packages is new each
+time and only for tests.
+"""
+import concurrent.futures, json, os, re, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "dist/plugin-test"
+EXAMPLES = ("shelf", "diary")
+
+
+def run(*command, **more):
+    done = subprocess.run(list(map(str, command)), capture_output=True, text=True, **more)
+    if done.returncode:
+        sys.exit(f"{command}\n{done.stdout}{done.stderr}")
+    return done.stdout
+
+
+def main():
+    windows = "--windows" in sys.argv
+    system, end = ("windows", ".exe") if windows else ("linux", "")
+    target = OUT / system
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
+    tool = OUT / "gnplugin"
+    more = ["--windows", "--dev"] if windows else ["--dev"]
+    jobs = [("gn.plugin_tool", tool, ["--dev"]), ("gn.pluginlab", target / f"pluginlab{end}", more)]
+    jobs += [(f"example.{n}", target / f"{n}{end}", more) for n in EXAMPLES]
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        list(pool.map(lambda j: run(ROOT / "scripts/gnb", "build", j[0], "-o", j[1], *j[2]), jobs))
+    with tempfile.TemporaryDirectory() as folder:
+        key = Path(folder) / "key.json"
+        public = re.search(r"public_key: (\S+)", run(tool, "keygen", key, "--development")).group(1)
+        for name in EXAMPLES:
+            source, package = ROOT / "examples/plugins" / name, Path(folder) / name
+            manifest = json.loads((source / "plugin.json").read_text())
+            manifest["publisher"]["public_key"] = public
+            manifest["targets"] = [t for t in manifest["targets"] if t["os"] == system]
+            program = package / manifest["targets"][0]["entrypoint"]
+            program.parent.mkdir(parents=True)
+            shutil.copyfile(target / f"{name}{end}", program)
+            shutil.copyfile(source / "LICENSE", package / "LICENSE")
+            (package / "plugin.json").write_text(json.dumps(manifest, indent=2))
+            print(run(tool, "pack", package, target / f"{name}.gnplugin", "--key", key), end="", flush=True)
+    if windows:
+        print(target)
+        return
+    env = dict(os.environ)
+    with tempfile.TemporaryDirectory() as folder:
+        sys.exit(subprocess.run([target / "pluginlab", folder, ROOT / "dist/linux/GameNode/plugins", target / "shelf.gnplugin", target / "diary.gnplugin"], env=env, timeout=240).returncode)
+
+
+main()

@@ -1,0 +1,221 @@
+/// Runs the plugins of the app and the example packages as real programs.
+///
+///     pluginlab FOLDER PLUGINS SHELF.gnplugin DIARY.gnplugin
+///
+/// FOLDER is a new folder for everything the check writes. PLUGINS has the plugins of the app: they
+/// look for the stores of this computer, and only read them. No account, browser or secret of the
+/// user is touched: GameNode's server and the secret storage are made up here.
+namespace gn.pluginlab
+
+struct Desk { picked: str = "", secrets: Map<str, str> = Map.new(), attempt: str = "" }
+
+layer gn.net.Http.Room(desk: std.sync.Shared<std.sync.Mutex<Desk>>): gn.net.Http {
+    fn progress(slot: u64) -> u64 { 0u64 }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        let out = ""
+        if request.url.contains("auth/sign-in/social") {
+            let body = std.text.from_utf8(request.body.clone()) ?? ""
+            let cut = body.find("desktop_attempt=") ?? body.len()
+            let id = ""
+            for c in body[std.num.min(cut + 16u64, body.len())..body.len()].chars() { if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') { id.push_char(c) } else { break } }
+            std.sync.Shared.with_mutex(desk, |mut d| { d.attempt = id.clone() })
+            out = "{\"url\":\"https://accounts.example/x\"}"
+        } else if request.url.contains("auth/get-session") { out = "{\"user\":{\"id\":\"u1\",\"name\":\"Ana\"}}" }
+        else if request.url.contains("collections/library") { out = "[]" }
+        else if request.url.contains("collections-entries") { out = "{\"data\":[]}" }
+        else if request.url.starts_with("https://api.example") { out = "{}" }
+        else { return gn.net.Response { status: 503u32 } }
+        gn.net.Response { status: 200u32, body: std.bytes.of_str(out) }
+    }
+}
+
+/// The computer, without what belongs to the person at it.
+layer gn.os.Desk.Room(desk: std.sync.Shared<std.sync.Mutex<Desk>>): gn.os.Desk needs { gn.os.Desk } {
+    fn secret_get(name: str) -> str fails { gn.os.DeskError } { match std.sync.Shared.with_mutex(desk, |mut l| l.secrets.lookup(name)) { .Some(s) => s.clone(), .None => fail gn.os.DeskError.NotFound } }
+    fn secret_set(name: str, value: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(desk, |mut l| l.secrets.insert(name.clone(), value.clone())) }
+    fn secret_delete(name: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(desk, |mut l| { let _ = l.secrets.remove(name) }) }
+    fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { std.sync.Shared.with_mutex(desk, |mut l| l.picked.clone()) }
+    fn pick_folder(title: str) -> str fails { gn.os.DeskError } { std.sync.Shared.with_mutex(desk, |mut l| l.picked.clone()) }
+    fn processes() -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes()? }
+    fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
+    fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
+    fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { gn.os.Desk.programs(folder)? }
+    fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { fail gn.os.DeskError.Failed }
+    fn run(dir: str, args: Vec<str>) -> (i64, str) fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
+    fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { gn.os.Desk.spawn(dir, args.clone())? }
+    fn stop(pid: u32) -> () fails { gn.os.DeskError } { gn.os.Desk.stop(pid)? }
+    fn open(target: str) -> () fails { gn.os.DeskError } {}
+    fn reg_get(key: str, name: str) -> Option<str> { gn.os.Desk.reg_get(key, name) }
+    fn reg_set(key: str, name: str, value: str) -> () fails { gn.os.DeskError } {}
+    fn reg_delete(key: str, name: str) -> () fails { gn.os.DeskError } {}
+}
+
+struct Count { good: u64 = 0, bad: u64 = 0 }
+
+fn say(mut n: Count, name: str, ok: bool, note: str) needs { std.sys.Stdio } {
+    if ok { n.good += 1u64; std.sys.Stdio.eprintln("ok    $name") } else { n.bad += 1u64; std.sys.Stdio.eprintln("FAIL  $name  $note") }
+}
+
+fn order(move c: gn.contract.Command) needs { gn.contract.Backend } { gn.contract.Backend.send(move c) }
+
+fn plugin(s: gn.contract.Snapshot, id: str) -> gn.contract.PluginInfo { for p in s.plugins { if p.plugin_id == id { return p.clone() } }; gn.contract.PluginInfo { plugin_id: "", name: "" } }
+
+/// Waits until the picture for the interface is as wanted, and gives the last one.
+fn wait(mut now: gn.contract.Snapshot, enough: |gn.contract.Snapshot| -> bool) -> bool needs { gn.contract.Backend, std.tasks.Tasks } {
+    for _ in 0..240u64 {
+        if gn.contract.Backend.revision() != now.revision { now = gn.contract.Backend.snapshot() }
+        if enough(now) { return true }
+        try { std.tasks.sleep(std.time.millis(50))? } catch { _ => return false }
+    }
+    false
+}
+
+fn rows(s: gn.contract.Snapshot, store: str) -> u64 { let n: u64 = 0; if s.library is .Some(l) { for r in l.rows { if r.provider == store { n += 1u64 } } }; n }
+
+fn form_open(s: gn.contract.Snapshot) -> bool { if s.plugin_view.form is .Some(f) { !f.loading } else { false } }
+
+/// A plugin that did not come with the app is there.
+fn others(s: gn.contract.Snapshot) -> bool { s.plugins.any(|p| !p.official) }
+
+fn ready(s: gn.contract.Snapshot) -> bool { if s.library is .Some(l) { !l.scanning } else { false } }
+
+fn auth_name(s: gn.contract.Snapshot) -> str { match s.auth { .SignedIn(_) => "signed in", .Pending { .. } => "pending", .Starting => "starting", .Verifying => "verifying", .RestoreFailed => "restore failed", _ => "signed out" } }
+
+fn runs(s: gn.contract.Snapshot, key: str) -> bool { if s.library is .Some(l) { for r in l.rows { if r.key == key && r.running { return true } } }; false }
+
+fn state(s: gn.contract.Snapshot) -> str { std.text.join([("${p.plugin_id} running=${p.running} busy=${p.busy} problem=${p.problem}") for p in s.plugins], "; ") }
+
+fn put_in(mut now: gn.contract.Snapshot, desk: std.sync.Shared<std.sync.Mutex<Desk>>, file: str, id: str, mut n: Count) needs { gn.contract.Backend, std.tasks.Tasks, std.sys.Stdio } {
+    std.sync.Shared.with_mutex(desk, |mut d| { d.picked = file.clone() })
+    order(.Plugin(.Import))
+    let seen = wait(mut now, |s| s.plugin_view.review is .Some(_) || !s.plugin_view.problem.is_empty())
+    let review = now.plugin_view.review.clone()
+    say(mut n, "$id is ready for review", seen && review is .Some(r) && r.problem.is_empty(), "${now.plugin_view.problem} ${match review { .Some(r) => r.problem.clone(), .None => "none" }}")
+    let granted: Vec<(str, str)> = []
+    if review is .Some(r) { for x in r.parts { for p in x.permissions { granted.push((x.plugin_id.clone(), p.id.clone())) } } }
+    order(.Plugin(.Install { granted }))
+    let done = wait(mut now, |s| s.plugin_view.review is .None && plugin(s, id).running)
+    say(mut n, "$id is installed", done, "${now.plugin_view.problem} ${state(now)}")
+}
+
+fn check(desk: std.sync.Shared<std.sync.Mutex<Desk>>, msgs: std.sync.Channel<gn.engine.Msg>, dir: str, exe: str, shelf: str, diary: str, mut n: Count) needs { gn.contract.Backend, gn.os.Native, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
+    let now = gn.contract.Snapshot {}
+    let s = gn.os.separator()
+    let end = if std.os.windows() { ".exe" } else { "" }
+    order(.Watch(true))
+    let own = wait(mut now, |x| !x.plugins.is_empty())
+    say(mut n, "the plugins of the app are there", own && !now.plugins.any(|p| !p.official || !p.running), state(now))
+
+    // The app answers a sign-in only after it read its own saved state.
+    let _ = wait(mut now, |x| x.auth is .SignedOut)
+    order(.Auth(.StartSignIn(.Google)))
+    for _ in 0..100u64 { if !std.sync.Shared.with_mutex(desk, |mut d| d.attempt.is_empty()) { break }; let _ = try { std.tasks.sleep(std.time.millis(50))?; true } catch { _ => false } }
+    let attempt = std.sync.Shared.with_mutex(desk, |mut d| d.attempt.clone())
+    let _ = std.sync.Channel.send(msgs, gn.engine.Msg.Outside("app.gamenode://home?desktop_attempt=$attempt&cookie=better-auth.session_token%3Dtok.sig%3B%20Path%3D%2F"))
+    say(mut n, "the made-up account is signed in", wait(mut now, |x| x.auth is .SignedIn(_)), "attempt ${attempt.len()} ${auth_name(now)}")
+    say(mut n, "the plugins of the app answer", wait(mut now, |x| ready(x)) && !now.plugins.any(|p| !p.problem.is_empty()), state(now))
+    if now.library is .Some(l) { for p in l.providers { std.sys.Stdio.eprintln("      ${p.id}: ${p.count} games") } }
+
+    let game = "$dir${s}ExampleShelf${s}tiny"
+    let _ = try { std.sys.Fs.make_dir_all(game)?; std.sys.Fs.write("$game${s}quest$end", std.sys.Fs.read(exe)?)?; let _ = gn.os.Native.chmod("$game${s}quest$end", 493u32); std.sys.Fs.write("$game${s}game.json", std.bytes.of_str("{\"name\":\"Tiny Quest\",\"program\":\"quest$end\"}"))?; true } catch { _ => false }
+    put_in(mut now, desk, shelf, "com.example.shelf", mut n)
+    order(.Library(.Scan))
+    say(mut n, "the store of the example has its game", wait(mut now, |x| rows(x, "example-shelf") == 1u64), "${rows(now, "example-shelf")}")
+
+    put_in(mut now, desk, diary, "com.example.diary", mut n)
+    let key = "example-shelf:tiny"
+    order(.Launch { key: key.clone(), kind: .Play })
+    say(mut n, "a program that the user did not approve does not start", wait(mut now, |x| x.launch is .Some(l) && l.failed is .Some(.Incomplete)), "")
+    order(.DismissLaunch)
+    order(.ApproveTarget { key: key.clone(), revision: 1u64 })
+    order(.Launch { key: key.clone(), kind: .Play })
+    say(mut n, "the game of the example runs", wait(mut now, |x| runs(x, key)), if now.launch is .Some(l) { "launch failed=${l.failed is .Some(_)}" } else { "started" })
+    order(.StopGame(key.clone()))
+    let told = wait(mut now, |x| !x.plugin_view.notes.is_empty())
+    say(mut n, "the extension counts the session and says so", told && now.plugin_view.notes[0].title == "Tiny Quest: session 1", if told { now.plugin_view.notes[0].title.clone() } else { state(now) })
+
+    order(.Plugin(.OpenForm("com.example.diary")))
+    let form = wait(mut now, |x| form_open(x))
+    say(mut n, "the extension gives its form", form && now.plugin_view.form is .Some(f) && f.fields.len() == 2u64, "")
+    order(.Plugin(.SaveForm([("tell", "false"), ("every", "1")])))
+    let _ = wait(mut now, |x| x.plugin_view.form is .None)
+    order(.Launch { key: key.clone(), kind: .Play })
+    let _ = wait(mut now, |x| runs(x, key))
+    order(.StopGame(key.clone()))
+    let _ = wait(mut now, |x| !runs(x, key))
+    let _ = try { std.tasks.sleep(std.time.millis(1500))?; true } catch { _ => false }
+    say(mut n, "the extension follows its settings", now.plugin_view.notes.len() == 1u64, "${now.plugin_view.notes.len()}")
+
+    // Somebody changes the program after the installation.
+    let home = "$dir${s}data${s}plugins${s}packages${s}com.example.shelf"
+    let changed: u64 = 0
+    for e in (std.sys.Fs.list(home) ?? []) { if try { std.sys.Fs.write("$home${s}${e.name}${s}LICENSE", std.bytes.of_str("other"))?; true } catch { _ => false } { changed += 1u64 } }
+    order(.Library(.Scan))
+    say(mut n, "a changed plugin does not start", changed == 1u64 && wait(mut now, |x| plugin(x, "com.example.shelf").problem == "changed_files"), "$changed ${state(now)}")
+
+    order(.Plugin(.Remove { plugin_id: "com.example.shelf", keep_data: false }))
+    order(.Plugin(.Remove { plugin_id: "com.example.diary", keep_data: false }))
+    let gone = wait(mut now, |x| !others(x) && rows(x, "example-shelf") == 0u64)
+    for _ in 0..100u64 { if (std.sys.Fs.list(home) ?? []).is_empty() { break }; let _ = try { std.tasks.sleep(std.time.millis(50))?; true } catch { _ => false } }
+    say(mut n, "the plugins and their files are removed", gone && (std.sys.Fs.list(home) ?? []).is_empty(), state(now))
+}
+
+fn room(args: Vec<str>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, mut n: Count) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let dir = args[0].clone()
+    let paths = gn.os.DataPaths.at("$dir${gn.os.separator()}data")
+    let _ = try { paths.ensure_data_dir()?; true } catch { _ => false }
+    let exe = gn.os.own_path()
+    let info = gn.contract.AppInfo { version: "0.1.0", arch: "x86_64", windows: std.os.windows(), data_directory: paths.data_dir() }
+    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, info, storage: .PrivateFile, exe: exe.clone(), home: dir.clone(), api: "https://api.example", web: "https://www.example", official_dir: args[1].clone() }
+    let board = gn.engine.board()
+    let msgs = std.sync.Channel.new<gn.engine.Msg>(8000u64)
+    let quick = std.sync.Channel.new<gn.engine.Job>(4000u64)
+    let slow = std.sync.Channel.new<gn.engine.Job>(1000u64)
+    let stays = std.sync.Channel.new<gn.engine.Job>(1000u64)
+    let keep = std.sync.Channel.new<gn.engine.StoreJob>(4000u64)
+    let busy = std.sync.Shared.new_atomic<u64>(0u64)
+    let exchange = gn.engine.exchange()
+    let names = gn.engine.system_places()
+    names.insert("USERPROFILE", dir.clone())
+    provide { gn.plugin_host.Services.Engine("${paths.data_dir()}${gn.os.separator()}plugins", exchange, msgs) } { provide { gn.engine.Stores.Live(names) } {
+        scope {
+            let core = fork { gn.engine.core_task(setup, board, msgs, quick, slow, stays, keep, exchange) }
+            let store = fork { gn.engine.keep_task(paths.database_file(), keep, msgs) }
+            let short = fork { gn.engine.crew_task(quick, msgs, 6u64, busy, exchange) }
+            let long = fork { gn.engine.crew_task(slow, msgs, 4u64, busy, exchange) }
+            let open = fork { gn.engine.crew_task(stays, msgs, 16u64, busy, exchange) }
+            provide { gn.contract.Backend.Engine(board, msgs) } { check(desk, msgs, dir, exe, args[2], args[3], mut n) }
+            let _ = std.sync.Channel.send(msgs, gn.engine.Msg.Quit)
+            std.tasks.Task.join_ok(move core)
+            std.tasks.Task.join_ok(move store)
+            std.tasks.Task.join_ok(move short)
+            std.tasks.Task.join_ok(move long)
+            std.tasks.Task.join_ok(move open)
+        }
+    } }
+    std.sync.Channel.release(move quick)
+    std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move stays)
+    std.sync.Channel.release(move keep)
+    std.sync.Channel.release(move msgs)
+    std.sync.Shared.release_atomic(move busy)
+    std.sync.Shared.release_mutex(move board)
+    std.sync.Shared.release_mutex(move exchange)
+}
+
+pub fn main() -> u8 {
+    provide { gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
+        // The check starts a copy of this program as the game.
+        if gn.os.own_path().contains("quest") { let _ = try { std.tasks.sleep(std.time.millis(60000))?; true } catch { _ => false }; return 0u8 }
+        let args = std.os.args()
+        if args.len() != 4u64 { std.sys.Stdio.eprintln("pluginlab FOLDER PLUGINS SHELF.gnplugin DIARY.gnplugin"); return 2u8 }
+        let desk: std.sync.Shared<std.sync.Mutex<Desk>> = std.sync.Shared.new_mutex(Desk {})
+        let n = Count {}
+        provide { gn.os.Desk.Live("${args[0]}${gn.os.separator()}private", "GameNode Desktop plugin check") } {
+            provide { gn.net.Http.Room(desk), gn.os.Desk.Room(desk) } { room(args, desk, mut n) }
+        }
+        std.sync.Shared.release_mutex(move desk)
+        std.sys.Stdio.eprintln("${n.good} good, ${n.bad} bad")
+        if n.bad == 0u64 { 0u8 } else { 1u8 }
+    }
+}

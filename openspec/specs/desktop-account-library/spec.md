@@ -38,7 +38,11 @@ Add to GameNode SHALL open a dialog where the user picks one status (Playing, Fi
 - **THEN** a localized error is shown, the dialog keeps the user's choices, and the user can retry
 
 ### Requirement: Explicit editing of a detected game
-The application SHALL offer Edit for a selected store-detected matched game already in the account library, prefilled with its status and collections. Confirming SHALL save those choices while preserving owned platforms and passing through the completion date under the server’s date rules. Cancelling SHALL send no mutation. The full GameNode account library SHALL be read only to show the state of games that have local entries and to mark catalog results; games that exist only in the account library SHALL NOT be shown as library entries.
+The application SHALL offer Edit for a matched entry already in the GameNode library, filled with its
+status and its collections. Confirming SHALL write those choices and keep the platforms and the
+completion date as they were read. The GameNode library SHALL be read only to show the state of the
+games that have a local entry and to mark catalogue results; a game that exists only at GameNode
+SHALL NOT become an entry.
 
 #### Scenario: Edit an existing detected game
 - **WHEN** the user changes a detected game’s status and collections and confirms Edit

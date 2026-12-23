@@ -7,7 +7,11 @@ Provide the native GameNode Desktop shell that hosts authentication and foundati
 ## Requirements
 
 ### Requirement: Foundation shell and navigation
-The application SHALL provide a native window drawn without the OS title bar, with its own top bar, sidebar, main view and status bar. The top bar SHALL show the GameNode wordmark, a command-search field, the GameNode sync status, the signed-in user's account menu, and minimize, maximize or restore, and close controls; empty top-bar space SHALL move the window and double-clicking it SHALL maximize or restore. The signed-in main view SHALL be the library described by `desktop-library`. Settings/About SHALL open as the modal described by `desktop-settings`, over the main view, without replacing it. The app menu SHALL include Add a game, Rescan, Settings, Keyboard shortcuts, About and licenses, Sign out and Quit. Quit in the app menu SHALL stop the application, while closing the window, including with the top bar's close control, follows `desktop-lifecycle`.
+The application SHALL open a native window drawn without the title bar of the system, with its own top
+bar, sidebar, main view and status bar. The top bar SHALL show the wordmark, a command search, the
+state of the GameNode connection, the account menu, and the controls to minimize, maximize or restore
+and close. The main view of a signed-in user SHALL be the library of `desktop-library`, and Settings
+SHALL open as the modal of `desktop-settings` over it.
 
 #### Scenario: Signed-in foundation
 - **WHEN** a valid session becomes available
@@ -78,8 +82,24 @@ The screens SHALL send commands to the engine and draw the snapshot that it publ
 - **WHEN** the engine publishes several snapshot updates during a library scan or authentication verification
 - **THEN** the UI receives coalesced snapshot updates without blocking user input, menu navigation, or window resizing
 
+### Requirement: The app menu
+The app menu of the top bar SHALL hold Library, Add a game, Rescan library, Settings, Keyboard
+shortcuts, About and licenses, Sign out while a user is signed in, and Quit GameNode. Quit SHALL stop
+the application; closing the window with the top bar's close control SHALL follow `desktop-lifecycle`.
+
+#### Scenario: Quit from the menu
+- **WHEN** the user chooses Quit GameNode
+- **THEN** the application stops, whatever the preference for the tray says
+
+#### Scenario: Without a session
+- **WHEN** no user is signed in
+- **THEN** the menu holds no Sign out item and the rest of the items stay
+
 ### Requirement: English and Brazilian Portuguese
-The application SHALL provide English and Brazilian Portuguese translations for every foundation screen, app menu, and user-facing status or error. The interface language SHALL follow the "Language" preference: System language (the default) selects the OS language when supported and otherwise English; English or Português (Brasil) selects that language regardless of the OS. Changing the preference SHALL switch the interface immediately without restarting the application or interrupting running games, and SHALL be kept across restarts.
+The application SHALL provide English and Brazilian Portuguese for every screen, menu and message.
+The language SHALL follow the preference: System language, the default, takes the language of the
+system when it is one of the two and otherwise English. A change SHALL apply at once, without a
+restart and without stopping a running game, and SHALL be kept across restarts.
 
 #### Scenario: Brazilian Portuguese desktop
 - **WHEN** the application starts with a Brazilian Portuguese OS locale and the language preference at System language
@@ -105,7 +125,11 @@ Settings/About SHALL display the application version, the repository's GPL-3.0-o
 - **THEN** Settings explains that the session token is stored in a file readable only by the current user
 
 ### Requirement: Keyboard access
-The shell SHALL provide keyboard access to sign-in, app navigation, including the sidebar destinations, Settings controls, sign-out, and Quit with visible focus. It SHALL also provide global shortcuts: Ctrl+K command palette, Ctrl+, Settings, F5 rescan, Ctrl+Q quit, Ctrl+F library search, Ctrl+Shift+F filters, Ctrl+L grid or list, Ctrl+I details panel, Enter play, F favorite, Shift+F10 context menu, Ctrl+A select all, Shift+S sort direction, Esc clear selection, and ? keyboard shortcuts. Shortcuts that type characters SHALL NOT fire while a text field has focus.
+The shell SHALL reach every action from the keyboard, with a visible focus ring, and SHALL provide
+`Ctrl+K` for the command palette, `Ctrl+,` for Settings, `F5` to rescan, `Ctrl+Q` to quit, `Ctrl+F`
+for the library search, `Ctrl+Shift+F` for the filters, `Ctrl+L` for grid or list, `Ctrl+I` for the
+detail pane, `Enter` to play, `F` for favourites, `Shift+F10` for the context menu, `Ctrl+A` to select
+all, `Shift+S` for the sort direction, `Esc` to clear the selection and `?` for the shortcut list.
 
 #### Scenario: Complete foundation navigation by keyboard
 - **WHEN** the user operates the application with the keyboard

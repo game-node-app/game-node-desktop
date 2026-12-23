@@ -18,7 +18,10 @@ Settings SHALL offer a "Sync with GameNode" switch. It SHALL be on by default, S
 - **THEN** the switch is still off and no playtime is sent
 
 ### Requirement: What leaves the PC while sync is off
-While sync is off, the application SHALL NOT send playtime totals, sessions, detected games or favorite changes to GameNode. It SHALL still send the requests that sign-in, matching, match suggestions, game and catalog search, covers, reading the user's GameNode library and collections, and the actions the user explicitly confirms (Add to GameNode, Edit, Undo of an add, Change status and Add to collection) need. Playtime SHALL keep being recorded locally and favorites SHALL keep being stored locally.
+While sync is off, the application SHALL NOT send play time totals, sessions, detected games or
+favourite changes to GameNode. It SHALL still send what sign-in, matching, suggestions, search,
+covers, reading the GameNode library and collections, and the actions the user confirms need. Play
+time and favourites SHALL keep being kept on this PC.
 
 #### Scenario: Play with sync off
 - **WHEN** the user plays a matched Steam game while sync is off
@@ -45,7 +48,10 @@ While sync is off, the application SHALL NOT send playtime totals, sessions, det
 - **THEN** the user's GameNode library is still read so statuses and collections are shown, and a batch status change the user confirms is sent
 
 ### Requirement: Sync is explained on first use
-After the first successful sign-in on this PC, the application SHALL show once what "Sync with GameNode" sends (playtime and sessions, the games detected on this PC and their matches, and favorites), what stays on this PC (save files, install paths and executables), that it is on, and where to turn it off. It SHALL offer keeping sync on and turning it off directly. Until the user dismisses it, it SHALL be shown again the next time the window opens, and neither playtime nor favorites SHALL be sent before it is dismissed.
+After the first successful sign-in on this PC, the application SHALL show once what "Sync with
+GameNode" sends and what stays on this PC, that it is on, and where to turn it off. It SHALL offer
+keeping it on or turning it off there. Until it is dismissed it SHALL open again the next time the
+window opens, and no play time and no favourite SHALL be sent before that.
 
 #### Scenario: First sign-in
 - **WHEN** a user signs in for the first time on this PC

@@ -7,7 +7,7 @@ Link each detected game to the GameNode game it is, automatically by store id wh
 ## Requirements
 
 ### Requirement: Automatic match by store id
-For a provider whose descriptor has an external category, the application SHALL look up its detected ids with GameNode's existing external-game lookup, in batches within the server's limits. An id that maps to exactly one GameNode game SHALL be matched to it automatically. Steam uses category 1.
+For a store whose manifest names an external `category`, the application SHALL look up its detected ids with the existing external-game lookup of GameNode, in batches within the limits of the server. An id that maps to exactly one game SHALL be matched to it. Steam names category 1, and Epic names 1001 with the id in `namespace`.
 
 #### Scenario: Steam game known to GameNode
 - **WHEN** a scan detects a Steam app id that GameNode maps to one game

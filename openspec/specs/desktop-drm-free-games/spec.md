@@ -91,7 +91,11 @@ Monitoring SHALL process only selected roots, coalesce filesystem events and rec
 - **THEN** the folder is shown as unavailable, entries and review decisions are retained, and discovery resumes after reconnection
 
 ### Requirement: Repair and remove local entries
-Unavailable manual entries SHALL remain visible with Locate executable and Remove actions. Repair SHALL retain identity, matches, playtime and backup history. Removal SHALL only remove the registration; it SHALL NOT delete installed game files, live saves or backup archives. Remove SHALL offer two explicit choices, each describing its consequence: remove and suppress rediscovery until explicitly reconsidered (the default), or only remove so a later scan can find it again. Removing a watch SHALL stop discovery without removing approved games.
+An unavailable DRM-free entry SHALL stay visible with Locate executable and Remove. Repairing it SHALL
+keep its identity, its match, its play time and its backup history. Removing it SHALL take away the
+registration only: the game files, the live saves and the backups SHALL stay. Remove SHALL offer two
+choices, each with its consequence written next to it. Removing a watched folder SHALL stop the
+discovery and SHALL keep the games already approved.
 
 #### Scenario: Move a game
 - **WHEN** an executable has moved and the user locates its new path

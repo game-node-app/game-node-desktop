@@ -86,7 +86,11 @@ Started with `--background`, the application SHALL start tracking and show the t
 - **THEN** the second instance exits without showing the window of the running one
 
 ### Requirement: Autostart at login
-On Windows, the application SHALL register itself to start at login through a value under the current user's `Run` key while the "Start with Windows" preference is on, which it is by default. The value SHALL carry `--background` only while start minimized is on. It SHALL rewrite the value at each start with its current executable path and current arguments, and SHALL NOT override the user disabling the entry in Windows' startup settings. Turning the preference off SHALL remove the value. Uninstalling SHALL remove the value.
+On Windows, while "Start with Windows" is on, the application SHALL write a value under the `Run` key
+of the current user, with its own path and, only while start minimized is on, `--background`. It
+SHALL write that value again at each start, SHALL NOT undo the user turning the entry off in the
+startup settings of Windows, and SHALL remove the value when the preference goes off or the
+application is uninstalled.
 
 #### Scenario: First start after install
 - **WHEN** the installed application starts for the first time

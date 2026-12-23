@@ -17,27 +17,43 @@ Each detected game SHALL be one library entry with the key `<provider>:<id>`. Th
 - **WHEN** a Steam game's install folder changes between scans
 - **THEN** its entry keeps its key, match and cover, and shows the new folder
 
-### Requirement: Scans run on start, window open and demand
-The application SHALL scan all loaded providers when it starts, when the window is opened, when the user asks for a rescan, and every 30 minutes while it runs in the background. Scans SHALL run off the UI thread. Only one scan SHALL run at a time, and a request made during a scan SHALL cause one more scan after it. The UI SHALL show that a scan is running and, for each provider and the DRM-free folders, whether it is waiting, scanning or done and how many games it has found so far.
+### Requirement: Scans run when a library opens and on demand
+The application SHALL scan all loaded providers when the library of a signed-in account finishes
+loading, when the user asks for a rescan, and every 30 minutes while the library is open. Scans SHALL
+run outside the interface thread, one at a time. A request made during a scan SHALL cause exactly one
+more scan after it.
 
 #### Scenario: Rescan on demand
-- **WHEN** the user chooses Rescan from the library header, the app menu, the command palette or its keyboard shortcut
+- **WHEN** the user chooses Rescan from the library header, the app menu, the command palette or `F5`
 - **THEN** a scan runs while the library stays usable, and new or removed games appear when it ends
 
 #### Scenario: Repeated requests
 - **WHEN** several rescans are requested while a scan is running
 - **THEN** at most one further scan runs after the current one
 
-#### Scenario: Game installed while GameNode is in the background
-- **WHEN** the user installs a Steam game while GameNode runs in the background with its window closed
-- **THEN** the game is in the library and tracked after the next periodic scan, without the window being opened
+#### Scenario: Game installed while the application is in the background
+- **WHEN** the user installs a Steam game while the application runs with its window closed
+- **THEN** the game is in the library and tracked after the next periodic scan
+
+### Requirement: A scan shows its progress
+The library SHALL show that a scan is running, and for each provider and for the DRM-free folders,
+whether it is waiting, scanning or done and how many games it has found so far, while the rows that
+are already known stay usable below.
 
 #### Scenario: Scanning progress
 - **WHEN** a scan is running with Steam done, Epic scanning and DRM-free folders waiting
-- **THEN** the scanning panel shows each source with its state and found count, and the rows already known stay usable below it
+- **THEN** the panel shows each source with its state and its found count, and the known rows stay
+  usable below it
+
+#### Scenario: Store that failed
+- **WHEN** a store's scan fails
+- **THEN** the panel names that store with a failure and the other stores keep their progress
 
 ### Requirement: Grid and list views
-The signed-in main view SHALL show the library as a cover grid or a list, which the user can switch between with the segmented control or Ctrl+L. Both views SHALL virtualize their visible rows so that only the entries inside the viewport (plus a bounded overscan) are drawn. Grid tiles SHALL have a fixed size and show the cover, title, playtime or install state, and indicators for installed, running, family-shared, favorite and hidden. The list SHALL show a selection checkbox, cover, title with its subtitle, store, GameNode status, match, playtime, last session and favorite, and its column headers SHALL sort by their column. Each entry SHALL show its GameNode cover when one is cached and a titled placeholder otherwise. Cached covers and detail-pane landscape artwork SHALL be decoded by a worker, so that image loading never blocks the UI thread, and the number of decoded pictures in memory SHALL be bounded.
+The signed-in main view SHALL show the library as a cover grid or a list, which the user switches
+with the segmented control or `Ctrl+L`. Both views SHALL draw only the rows inside the viewport and a
+bounded overscan. A grid tile SHALL show the cover, the title and indicators for installed, running,
+shared, favourite and hidden.
 
 #### Scenario: Switch views
 - **WHEN** the user switches from grid to list
@@ -47,87 +63,123 @@ The signed-in main view SHALL show the library as a cover grid or a list, which 
 - **WHEN** an entry is unmatched or its cover is not cached
 - **THEN** it shows a placeholder with the detected title
 
-#### Scenario: Installed and shared indicators
-- **WHEN** the list shows an installed entry and a family-shared entry
-- **THEN** each row identifies its installed or family-shared state with text or an icon
-
 #### Scenario: Running tile
 - **WHEN** a game is running
-- **THEN** its tile shows a Running badge with the session time and its row shows Running in place of its last session
+- **THEN** its tile shows a Running badge with the session time
+
+#### Scenario: Scroll a large library
+- **WHEN** the user scrolls rapidly through hundreds of games
+- **THEN** only the visible rows are drawn, covers decode outside the interface thread, and scrolling
+  stays responsive with a bounded number of decoded pictures
+
+### Requirement: The list shows columns that sort
+The list SHALL show a selection checkbox, the cover, the title with its subtitle and flags, the
+store, the GameNode status, the match, the play time and the last session, with a favourite control
+on each row. Clicking a column header SHALL sort by that column and clicking it again SHALL reverse
+the order.
 
 #### Scenario: Sort from a column header
-- **WHEN** the user clicks the Time column header in the list, then clicks it again
-- **THEN** rows sort by playtime most first, then least first, and the header shows the sort direction
+- **WHEN** the user clicks the Time header, then clicks it again
+- **THEN** the rows sort by play time with the most played first, then the least played first, and the
+  header marks the direction
 
-#### Scenario: Scroll a large library with cached covers and artwork
-- **WHEN** the user scrolls rapidly through hundreds of games in grid or list view or selects a game with high-resolution landscape artwork
-- **THEN** only viewport-visible rows are drawn, covers and artwork decode off the UI thread, and scrolling remains responsive without unbounded memory growth
+#### Scenario: Installed and shared flags
+- **WHEN** a row is installed, or shared through its store
+- **THEN** its flag line says Installed or the shared label with an icon, never by colour alone
 
 ### Requirement: Filter, search and sort
-The sidebar SHALL offer scopes and store shortcuts as described by "Sidebar scopes and store shortcuts". The toolbar SHALL offer title search, a filter popover with availability, store, shortcuts (favorites only, running only, show hidden), match state, GameNode status, playtime, history, last session, release decade and date added facets, and active-filter chips. Store, match state and GameNode status SHALL allow several choices, which are alternatives within their facet. The user SHALL be able to sort by title, store, match status, GameNode status, release year, playtime, last played or date added, ascending or descending, from the Sort menu, the list headers or Shift+S for the direction.
+The sidebar SHALL offer the scopes and the store shortcuts described under "Sidebar scopes and store
+shortcuts". The toolbar SHALL offer a title search, a filter popover and one chip for each active
+facet, and SHALL offer a single action that clears every filter.
 
-#### Scenario: Filter by provider and search
-- **WHEN** the user selects Steam under Stores in the sidebar and types part of a title
+#### Scenario: Filter by store and search
+- **WHEN** the user selects Steam under Stores and types part of a title
 - **THEN** only Steam entries whose detected or matched title contains that text are shown
 
 #### Scenario: Combine facets
-- **WHEN** the user selects Installed and In library in Availability, Last session: 30 days, and a release decade
-- **THEN** only entries matching at least one selected availability fact and every other active facet are shown
+- **WHEN** the user chooses Installed, Last session: 30 days and a release decade
+- **THEN** only entries that fit every active facet are shown
 
 #### Scenario: Availability facts are alternatives
-- **WHEN** Installed and Family shared are both selected
-- **THEN** entries that are installed, family shared, or both are shown
+- **WHEN** Installed and Shared are both chosen
+- **THEN** entries that are installed, shared, or both are shown
 
 #### Scenario: Several stores
-- **WHEN** Steam and Epic are both checked in the Store facet
-- **THEN** entries from either store are shown and no store item in the sidebar is highlighted
+- **WHEN** Steam and Epic are both chosen in the Store facet
+- **THEN** entries of either store are shown and no store item in the sidebar is highlighted
 
 #### Scenario: Match-state facets
-- **WHEN** the user selects Needs review
-- **THEN** only entries whose match is ambiguous are shown, and Marked as not a game remains a separate choice
+- **WHEN** the user chooses Needs review
+- **THEN** only entries whose match is ambiguous are shown, and Marked as not a game stays a separate
+  choice
 
-#### Scenario: GameNode status facet
-- **WHEN** the user checks Playing and Not on GameNode
-- **THEN** entries whose game is in the GameNode library as Playing and entries not in it (including unmatched entries) are shown
-
-#### Scenario: Play history facets
-- **WHEN** the user selects History: Never played and Playtime: Any
-- **THEN** only entries whose selected playtime source reports zero are shown, and entries with unknown playtime are not presented as unplayed
+#### Scenario: Play-history facets
+- **WHEN** the user chooses History: Never played and Play time: Any
+- **THEN** only entries whose source reports zero are shown, and an unknown play time is not shown as
+  unplayed
 
 #### Scenario: Release decades follow the library
-- **WHEN** the library has games from the 2000s and 2020s only
-- **THEN** the Release facet offers Any, 2020s and 2000s, plus Before 1990 or Unknown only when they have games
+- **WHEN** the library holds games of the 2000s and the 2020s only
+- **THEN** the Release facet offers Any, 2020s and 2000s, and offers Before 1990 or Unknown only when
+  such a game exists
 
-#### Scenario: Sort by a new key
-- **WHEN** the user chooses Playtime
-- **THEN** rows are ordered by playtime with the most played first by default, and entries with unknown playtime come last
+### Requirement: Sort keys and directions
+The user SHALL be able to sort by title, store, match state, GameNode status, release year, play
+time, last played or date added, from the Sort menu, the list headers, or `Shift+S` for the
+direction. A key SHALL start in its natural direction and only the leading order SHALL flip.
+
+#### Scenario: Sort by play time
+- **WHEN** the user chooses Play time
+- **THEN** the rows are ordered with the most played first, and entries without a value come last
 
 #### Scenario: Sort by GameNode status
 - **WHEN** the user sorts by GameNode status
-- **THEN** rows order Playing, Ongoing, Planned, Finished, Dropped, in library without status, then not on GameNode, with ties by title
+- **THEN** the rows order Playing, Ongoing, Planned, Finished, Dropped, in the library without a
+  status, then not on GameNode, with ties by title
 
-#### Scenario: Choosing a key uses its natural direction
+#### Scenario: Natural direction
 - **WHEN** the user chooses Release year, Last played or Date added
-- **THEN** the order starts newest first, while choosing Title or Store starts A → Z
+- **THEN** the order starts newest first, while Title and Store start A to Z
 
-#### Scenario: Sort direction
+#### Scenario: Direction
 - **WHEN** the user changes the sort direction
-- **THEN** only the leading order flips, the direction control names the resulting order for the chosen key, and ties keep their deterministic order
+- **THEN** only the leading order flips, the control names the resulting order, and ties keep their
+  order
 
-#### Scenario: Nothing matches
-- **WHEN** the filters and search exclude every entry
-- **THEN** the view states that nothing matches, says how many filters may be hiding results, and offers Clear filters and Search GameNode
-
-#### Scenario: No provider declares shared access
-- **WHEN** no loaded provider declares shared access, such as on a platform where Steam is not loaded
+#### Scenario: No shared access anywhere
+- **WHEN** no loaded store declares shared access
 - **THEN** the availability facet offers only Installed and Owned
 
+### Requirement: The facets of the filter popover
+The popover SHALL offer availability, store, shortcuts (favourites only, running only, show hidden),
+match state, GameNode status, play time, history, last session, release decade, date added and, on
+Linux, execution. Store, match state and GameNode status SHALL accept several choices, which are
+alternatives inside their facet, and the facets SHALL intersect.
+
+#### Scenario: Faceted counts
+- **WHEN** Store: Steam is active and the user looks at the Match facet
+- **THEN** each match option shows how many Steam entries it would leave, and the Store options show
+  counts computed without the Store facet
+
+#### Scenario: Search inside the popover
+- **WHEN** the user types "steam" in the popover's search
+- **THEN** only the options and sections whose label contains it stay visible
+
+#### Scenario: No installed games
+- **WHEN** Installed is the only fact chosen and no entry is installed
+- **THEN** the view explains that nothing is installed for that store instead of showing a generic
+  no-match message
+
 ### Requirement: Filter feedback and clearing
-The library SHALL show how many entries the active filters and search leave, SHALL show one removable chip per active facet, and SHALL offer a single action that clears all filters. Every filter option SHALL show how many entries it would leave given the scope, the search and every other active facet. The Filters button SHALL show the number of active facets. Clearing filters SHALL NOT clear the search text unless the user chooses the search-specific action.
+The library SHALL show how many entries the active filters and the search leave, SHALL show one
+removable chip per active facet, and SHALL offer one action that clears them all. Each option of the
+popover SHALL show how many entries it would leave with the other facets applied. The Filters button
+SHALL show the number of active facets, and clearing the filters SHALL keep the search text.
 
 #### Scenario: Active filters
 - **WHEN** several filters are active
-- **THEN** each has a chip, the Filters button shows their number, and the header shows the filtered count out of the total
+- **THEN** each has a chip, the Filters button shows their number, and the header shows the filtered
+  count of the total
 
 #### Scenario: Remove one filter
 - **WHEN** the user removes one chip
@@ -135,38 +187,29 @@ The library SHALL show how many entries the active filters and search leave, SHA
 
 #### Scenario: Clear all
 - **WHEN** the user chooses Clear filters
-- **THEN** every filter returns to its default and the search text stays as it was
-
-#### Scenario: Faceted counts
-- **WHEN** Store: Steam is active and the user looks at the Match facet
-- **THEN** each match option shows how many Steam entries it would leave, and the Store options show counts computed without the Store facet
+- **THEN** every filter returns to its default and the search text stays
 
 #### Scenario: Counts never promise hidden rows
 - **WHEN** a filter hides most of a store's games
-- **THEN** the sidebar count for that store matches the rows the view would show for it
-
-#### Scenario: Search a filter
-- **WHEN** the user types "steam" in the popover's filter search
-- **THEN** only options and sections whose label contains it stay visible
-
-#### Scenario: No installed games
-- **WHEN** Installed is the only availability fact selected and no entry is installed
-- **THEN** the view explains that no games are installed for the selected store instead of showing a generic no-match message
+- **THEN** the sidebar count of that store matches the rows that the view would show for it
 
 ### Requirement: Empty library guidance
-When the installed scan and the catalog find no games, the library SHALL show a first-run guide with three steps (sign in to GameNode, connect a store, add a DRM-free folder), each showing whether it is done and offering its action, and SHALL offer Rescan. When the Installed filter hides every entry but the library has games, the view SHALL offer to show all games. On Windows the empty library SHALL explain that local DRM-free games can be added from a folder or an executable without selecting a GameNode match first.
+When a scan finds no game and no store is connected and no folder is watched, the library SHALL show
+a first-run guide with three steps: sign in to GameNode, connect a store, add a DRM-free folder.
+Each step SHALL show whether it is done and offer its action, and the guide SHALL offer Rescan.
 
-#### Scenario: No supported store found
-- **WHEN** a scan completes with no installed or catalog games from any provider
-- **THEN** the library shows the first-run guide with sign-in marked done for a signed-in user and offers Connect and Choose folder
+#### Scenario: A new installation
+- **WHEN** the library is empty, no store account is connected and no folder is watched
+- **THEN** the library shows the first-run guide, marks the sign-in step done for a signed-in user, and
+  offers Connect and Choose folder
 
-#### Scenario: No installed games but owned games
-- **WHEN** the Installed filter is on and the library has owned or family-shared games but none installed
+#### Scenario: No game found but a store is connected
+- **WHEN** a scan finishes with no game and a store account is already connected
+- **THEN** the library says that no game was found, names the stores it looked in, and offers Rescan
+
+#### Scenario: No installed games but other games
+- **WHEN** the Installed filter is on and the library holds games that are not installed
 - **THEN** the library explains that nothing is installed and offers to show all games
-
-#### Scenario: Empty Steam library
-- **WHEN** Steam is connected and the account owns and shares no games
-- **THEN** the library says that the Steam library is empty and offers Rescan
 
 ### Requirement: Keyboard navigation and multi-select
 The library SHALL support keyboard navigation in both views, opening the selected game's details, Play from the keyboard, and multi-select with Ctrl/Shift and the mouse or keyboard, the list checkboxes, Ctrl+A to select every visible row and Esc to clear the selection. Focus SHALL always be visible.
@@ -184,22 +227,30 @@ The library SHALL support keyboard navigation in both views, opening the selecte
 - **THEN** every visible row of expanded groups is selected, then the selection is cleared
 
 ### Requirement: Context menus
-Each entry SHALL have a context menu, opened by right-click or the keyboard menu key, grouped into play, GameNode, organization, tools and danger sections, with the actions available for that entry: Play, Install (omitted when the provider has no install action, such as DRM-free entries), Open install folder (installed entries), Add to GameNode or Edit on GameNode, Match or Change match, Add to or Remove from favorites, Add to collection, Game tools, Local save protection, View achievements, Hide from library or Show in library, Game settings and Locate executable (DRM-free), and Remove from library (DRM-free). With several entries selected, the menu SHALL offer only the actions that work on several games.
+Each entry SHALL have a context menu, opened by right-click or by the keyboard menu key, grouped
+into play, GameNode, organisation, tools and danger sections. It SHALL hold only the actions that
+apply to that entry, and Install SHALL be left out for a store without an install address.
 
-#### Scenario: Context menu on one game
-- **WHEN** the user opens the context menu on a matched, installed Steam game that is in the GameNode library
-- **THEN** Play, Open install folder, Edit on GameNode, Change match, the favorite action, Add to collection, Game tools, View achievements and Hide from library are offered
+#### Scenario: The actions of one game
+- **WHEN** the menu opens on a matched, installed Steam game
+- **THEN** it offers Play, Open install folder, Edit on GameNode, Change match, the favourite action,
+  Add to collection, Game tools, View achievements and Hide from library
 
-#### Scenario: Context menu on a DRM-free game
-- **WHEN** the user opens the context menu on a DRM-free game
-- **THEN** Play, Game tools, Game settings, Locate executable, Remove from library, Local save protection, Match or Change match, and Add to GameNode are offered, and Install is not shown
+#### Scenario: A DRM-free game
+- **WHEN** the menu opens on a DRM-free game
+- **THEN** it offers Play, Game tools, Game settings, Locate executable, Remove from library, Local
+  save protection, Match or Change match and Add to GameNode, and no Install
 
-#### Scenario: Context menu on a multi-selection
+#### Scenario: Several games
 - **WHEN** several games are selected
-- **THEN** single-game actions such as Play, Game tools and Change match are not offered, while Add to GameNode, Change status, favorites, Add to collection and Hide from library are
+- **THEN** Play, Game tools and Change match are not offered, while Add to GameNode, Change status,
+  favourites, Add to collection and Hide from library are
 
 ### Requirement: Detail pane
-Selecting one entry SHALL show a detail pane with a hero image, title, store and release year, the primary Play or Install action, a favorite toggle, a more-actions menu, state pills (installed or not, match, DRM-free, saves protected), stat cards (playtime with its source, last session, achievements or saves), and sections for On GameNode (status and collections), Match, Achievements (when the provider has an achievement backend), On this PC (install folder and playtime counter) and Game tools. When the entry's provider has no install action (such as DRM-free games), the Install button and its reason SHALL be omitted. Other actions SHALL be disabled with a reason when unavailable, including "Running" for Play and for mutating game tools. For an entry not installed on this PC, the install folder SHALL be replaced by a not-installed statement. A family-shared entry SHALL identify Steam Family as its access.
+Selecting one entry SHALL show a detail pane with a hero image, the title, the store and the release
+year, the primary Play or Install action, a favourite control, a menu of more actions and the state
+pills. It SHALL hold stat cards for play time with its source, the last session and achievements or
+saves, and sections for GameNode, Match, Achievements, this PC and Game tools.
 
 #### Scenario: Unmatched game
 - **WHEN** the selected game has no GameNode match
@@ -234,7 +285,10 @@ Selecting one entry SHALL show a detail pane with a hero image, title, store and
 - **THEN** the pane shows no shared-access line and no text naming another store
 
 ### Requirement: Play and Install actions
-Play and Install SHALL use the provider's launch and install rules. Double-clicking an entry or pressing Enter on a focused/selected entry in grid or list view SHALL select it and trigger Play when available, or open its detail pane when Play is unavailable. Play SHALL show progress until the URI is handed to the OS or the executable start request completes, and a failure SHALL show a localized error. Install SHALL open the store client on the game and SHALL be unavailable for manual entries. A game SHALL be tracked the same way whether or not it was started from GameNode; a successful process start alone SHALL not claim that it is running, which SHALL come from tracking.
+Play SHALL open the launch address of the store's manifest, or start the approved executable of a
+DRM-free game, as one argument without a shell. Install SHALL open the install address of the
+manifest and SHALL be unavailable for a DRM-free entry. Both SHALL show progress until the system
+takes the request, and a failure SHALL show a localized error.
 
 #### Scenario: Play from the detail pane
 - **WHEN** the user presses Play on a Steam game
@@ -261,45 +315,54 @@ Play and Install SHALL use the provider's launch and install rules. Double-click
 - **THEN** launch progress clears with a localized error and no running state or backup is fabricated
 
 ### Requirement: Cover cache
-Covers SHALL be downloaded from the image URL GameNode returns for the matched game and stored under the per-user data directory. A cached cover SHALL be shown without the network. Only HTTPS image URLs on the GameNode image host SHALL be downloaded. A failed download SHALL fall back to the placeholder and be retried on a later scan.
+A cover SHALL be downloaded only from the image address that the application builds itself from the
+IGDB picture of the matched game, and only while GameNode is reachable. It SHALL be kept in the
+account's folder on this PC and SHALL be shown without the network after that. An address that does
+not fit the expected shape SHALL NOT be requested.
 
 #### Scenario: Open the library offline
 - **WHEN** the application starts without network access after covers were cached
 - **THEN** the library shows the cached covers
 
-#### Scenario: Cover URL on an unexpected host
-- **WHEN** a cover URL is not HTTPS or not on the expected image host
-- **THEN** it is not downloaded and the entry shows the placeholder
+#### Scenario: An address of another host
+- **WHEN** a reported picture address is not on the IGDB image host or is not a `.jpg`
+- **THEN** it is not requested and the entry shows the placeholder
+
+#### Scenario: A failed download
+- **WHEN** a cover cannot be downloaded
+- **THEN** the entry shows the placeholder and the download is tried again later
 
 #### Scenario: Match changes
 - **WHEN** an entry's match changes to another GameNode game
 - **THEN** the new game's cover replaces the old one
 
 ### Requirement: Remembered layout
-The application SHALL remember the view mode, sidebar scope, filters, sort, grouping and collapsed groups, the size of the sidebar and detail pane, and whether the detail pane and sidebar are open, and SHALL restore them on the next start. The search text SHALL NOT be remembered. A layout saved by an older build SHALL load with its provider selection turned into the equivalent store filter and its single match state, playtime and release choices turned into their new equivalents.
+The application SHALL remember, for each account, the view mode, the cover size, the scope, the
+filters, the sort, the grouping and the collapsed groups, the width of the sidebar and of the detail
+pane, and whether each is open, and SHALL restore them at the next start. The search text SHALL NOT
+be remembered. A collection or a saved view that no longer exists SHALL become All games.
 
 #### Scenario: Restart with a changed layout
 - **WHEN** the user switches to list view, sets filters, sorts by playtime, groups by store, resizes the detail pane and restarts
 - **THEN** the library opens in list view with the same filters, sort and grouping, and the same pane size
 
-#### Scenario: Layout saved before filters existed
-- **WHEN** a layout saved by an older build with "Installed only" on is loaded
-- **THEN** it opens with the Installed availability filter on and every other filter at its default
-
-#### Scenario: Layout saved with a provider selection
-- **WHEN** a layout saved with Steam selected in the old sidebar is loaded
-- **THEN** it opens on All games with Store: Steam active and the Steam store item highlighted
-
 #### Scenario: Search is not remembered
 - **WHEN** the user searches, closes the application and opens it again
 - **THEN** the search box is empty and the saved filters and sort still apply
 
-#### Scenario: Layout saved with the family filter
-- **WHEN** a layout saved by an older build with the Family shared availability filter on is loaded
-- **THEN** it opens with the Shared availability filter on
+#### Scenario: A collection that is gone
+- **WHEN** the remembered scope is a collection that was deleted at GameNode
+- **THEN** the library opens on All games
+
+#### Scenario: Each account keeps its own layout
+- **WHEN** another GameNode account signs in
+- **THEN** the library opens with that account's own saved layout
 
 ### Requirement: Library opens from local data
-The library SHALL be shown from local data before any network request finishes. It SHALL remain usable while GameNode or Steam is unreachable. Matching, game search and Add to GameNode SHALL be disabled with an explanation until a verified session and the network are available. Cached installed, owned and family facts SHALL remain visible when a Steam request fails.
+The library SHALL be shown from local data before any network request finishes, and SHALL stay usable
+while GameNode or a store is unreachable. Matching, the GameNode search and Add to GameNode SHALL be
+unavailable, with an explanation, until the session is verified and the network is up. Cached
+installed, owned and shared facts SHALL stay visible after a failed store request.
 
 #### Scenario: Offline after a verified session
 - **WHEN** GameNode becomes unreachable while the user is signed in
@@ -328,11 +391,11 @@ An entry whose game is running SHALL show a "Running" indicator in the grid, in 
 - **WHEN** tracking is unavailable on this platform
 - **THEN** no entry shows Running and nothing indicates an error
 
-### Requirement: Visible playtime
-Each installed game SHALL show its selected source's playtime in the grid, list and
-detail pane. Details SHALL identify the source. Internal totals SHALL include the
-current session and refresh while running. Missing store data SHALL appear as unknown,
-not zero. Account changes SHALL clear old display values before loading the new account.
+### Requirement: Visible play time
+Each game SHALL show the play time of the selected source in the grid, the list and the detail pane,
+and the details SHALL name the source. An internal total SHALL include the running session. A value
+that the source does not have SHALL be unknown, never zero, and an account change SHALL clear the
+previous values first.
 
 #### Scenario: Imported Steam total
 - **WHEN** Steam records 754 minutes for a game and Store is selected
@@ -347,7 +410,10 @@ not zero. Account changes SHALL clear old display values before loading the new 
 - **THEN** the view shows an unavailable value rather than a fabricated zero
 
 ### Requirement: DRM-free details expose protection and maintenance
-A DRM-free game's detail pane and context menu SHALL expose applicable launch editing, Locate executable, Remove, matching and save-protection actions. Details SHALL show the automatic-match provenance, tracking configuration and save-protection status. Controls SHALL be keyboard accessible and all user-facing strings SHALL be available in English and Brazilian Portuguese.
+The detail pane and the menu of a DRM-free game SHALL offer the launch editing, Locate executable,
+Remove, matching and save protection that apply to it, and SHALL show the tracking configuration and
+the state of the save protection. Every control SHALL work from the keyboard and every text SHALL
+exist in English and Brazilian Portuguese.
 
 #### Scenario: Known game with saves
 - **WHEN** a supported DRM-free game is selected

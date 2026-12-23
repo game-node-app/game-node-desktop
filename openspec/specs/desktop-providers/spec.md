@@ -2,53 +2,93 @@
 
 ## Purpose
 
-Describe each game source (a store or manual adds) with one descriptor, turn what is on disk into plain game records, and keep launch and install limited to what each descriptor declares.
+Describe each game source (a store plugin or manual adds) with one manifest, turn what is on disk or in the account into plain game records, and keep launch and install limited to what each manifest declares.
 
 ## Requirements
 
-### Requirement: Built-in store descriptors
-Every store SHALL be described by one descriptor in the program: its id, name, platforms, action templates, excluded ids, icon hosts, sign-in policy, and whether it has a catalog, a playtime counter and achievements. A new store SHALL need only its descriptor and its implementation; the screens SHALL read descriptors and SHALL NOT name a store. Descriptors SHALL NOT be loaded or overridden from user-writable locations.
+### Requirement: Every store is a plugin
+
+Every store SHALL be a separate program in `packages/plugin_*` with a `plugin.json`, started by
+the application for a job and ended after the answer. The manifest SHALL give the store's id, name,
+icon, platforms, launch, install and details addresses, excluded and protected ids, image hosts,
+sign-in policy, and whether it has a catalogue, a playtime counter and achievements. The engine,
+the contract and the screens SHALL name no store: a new store SHALL need only its own package.
 
 #### Scenario: Steam on a supported platform
-- **WHEN** the application starts on Windows or Linux
-- **THEN** Steam is available without a separate installation
+- **WHEN** the application starts on Windows or Linux with the Steam package present
+- **THEN** Steam is listed as a store without a separate installation
 
 #### Scenario: Store for another platform
-- **WHEN** a descriptor does not list the current platform
+- **WHEN** a plugin's manifest names no target of the current system
 - **THEN** that store is not loaded and not shown as a filter
 
+#### Scenario: No store in the engine
+- **WHEN** the engine, the contract and the screens are read
+- **THEN** none of them contains a store name, address or rule
+
 #### Scenario: Stopped store
-- **WHEN** the user stops a store in Settings
-- **THEN** its scans, account actions and sync stop, its saved games stay in the library, and the choice is kept after a restart
+- **WHEN** the user stops a store in Settings › Plugins
+- **THEN** its scans, account actions and events stop, its saved games stay in the library, and the
+  choice is kept after a restart
+
+### Requirement: Bundled plugins and their systems
+
+A store that comes with the application SHALL be an official plugin in the `plugins` folder beside
+the program, and SHALL be loaded only where its manifest names a target. Steam SHALL name Windows
+and Linux; Epic Games SHALL name Windows only; the package manager plugin SHALL name Linux only.
+
+#### Scenario: Epic on Linux
+- **WHEN** the application starts on Linux
+- **THEN** Epic Games is not loaded, not listed as a store and not available for an account
+
+#### Scenario: Epic on Windows
+- **WHEN** the application starts on Windows with the Epic package present
+- **THEN** Epic Games is listed as a store with an account, installed games and play time
+
 
 ### Requirement: Scanners return plain records
-Each scan SHALL produce records with a provider-local `id`, an optional `name`, an `install_dir`, and further named text fields. Every store SHALL produce the same record shape, so the engine treats them alike. A record without a usable `id` or `install_dir` SHALL be dropped and logged.
+Each scan SHALL produce records with a provider-local `id`, an optional `name`, an `install_dir`
+that may be empty, and further named text fields. Every store SHALL produce the same shape, so the
+engine treats them alike. A record without a usable `id` SHALL be dropped and logged, and an `id`
+that repeats within one answer SHALL be kept once.
 
 #### Scenario: Scanner output
 - **WHEN** the Steam scanner reads an installed game
 - **THEN** the engine receives a record with that game's app id, name and install folder
 
 #### Scenario: Incomplete record
-- **WHEN** a scanner encounters a game entry with no id or no install folder
+- **WHEN** a scanner encounters a game entry with no usable id
 - **THEN** that entry is left out of the library and the rest of the scan continues
 
-### Requirement: Placeholder filling
-The engine SHALL fill a descriptor's `{placeholder}` values from the record's fields. A template that refers to a field the record lacks SHALL NOT produce a launch or install target. Filled values SHALL be percent-encoded and SHALL NOT change the URI's scheme, authority or path structure.
+#### Scenario: Record without a folder
+- **WHEN** a provider reports a game that is not installed on this PC
+- **THEN** the record is kept with an empty install folder and the entry is not shown as installed
 
-#### Scenario: Fill a launch URI
-- **WHEN** a Steam record with id `620` is launched with template `steam://rungameid/{id}`
+### Requirement: Placeholder filling
+The application SHALL fill a store's `{id}` in its launch, install and details addresses from the
+record's id. An id that holds anything other than letters, digits, `-`, `_` and `.`, or that is
+longer than 200 characters, SHALL NOT produce an address. An address template with no usable value
+SHALL leave its action unavailable.
+
+#### Scenario: Fill a launch address
+- **WHEN** a Steam record with id `620` is launched with `steam://rungameid/{id}`
 - **THEN** the target is `steam://rungameid/620`
 
 #### Scenario: Value with reserved characters
-- **WHEN** a field value contains `/`, `?`, `#`, `%`, whitespace or control characters
-- **THEN** the value is encoded or rejected, and the filled URI cannot gain extra path segments, queries or schemes
+- **WHEN** a record id contains `/`, `?`, `#`, `%`, whitespace or control characters
+- **THEN** the action is unavailable and nothing is opened
 
-#### Scenario: Missing field
-- **WHEN** a template refers to a field that the record does not have
+#### Scenario: Missing id
+- **WHEN** the record has no id for the address
 - **THEN** the action is unavailable for that game and nothing is opened
 
 ### Requirement: Approved URI and executable game launch
-URI Play and Install SHALL open only a filled URI whose scheme is the scheme of the descriptor's own template, passed as one argument without a shell. The manual provider SHALL additionally permit Play through a user-approved executable inside its registered game folder, with a stored argument list and working directory. Manual entries SHALL have no Install action. Executable targets SHALL be revalidated before each launch.
+Play, Install and Details SHALL open only the addressed URI of the store's own manifest, passed as
+one argument without a shell. The DRM-free provider SHALL additionally permit Play through a
+user-approved executable inside its registered game folder, with a stored argument list and working
+directory. DRM-free entries SHALL have no Install action. Executable targets SHALL be revalidated
+before each launch.
+
 
 #### Scenario: Play a Steam game
 - **WHEN** the user plays a detected Steam game
@@ -70,8 +110,11 @@ URI Play and Install SHALL open only a filled URI whose scheme is the scheme of 
 - **WHEN** an executable resolves through a replaced junction outside its registered game folder
 - **THEN** launch is refused and the entry offers repair
 
-### Requirement: Steam roots
-The Steam provider SHALL find Steam at the Windows registry value `HKCU\Software\Valve\Steam\SteamPath`, and on Linux at the native locations `~/.steam/steam` and `~/.local/share/Steam` and at Flatpak Steam's data folder. Locations that resolve to the same folder SHALL be scanned once. A missing location SHALL NOT be an error.
+### Requirement: Store roots come from the manifest
+A store's manifest SHALL name the places to look for it, for each system: a path with `~` or a
+`%NAME%` of the system, or a value of the Windows registry. The application SHALL fill the real
+places into the context of the plugin, which decides how to read them. A missing place SHALL NOT be
+an error, and places that resolve to the same folder SHALL be given once.
 
 #### Scenario: Native and Flatpak Steam on one Linux PC
 - **WHEN** both native and Flatpak Steam are installed with different games
@@ -82,11 +125,29 @@ The Steam provider SHALL find Steam at the Windows registry value `HKCU\Software
 - **THEN** each game appears once
 
 #### Scenario: Steam not installed
-- **WHEN** no Steam location exists
+- **WHEN** no Steam place exists
 - **THEN** the scan finishes with no Steam games and no error message
 
+#### Scenario: Registry place of Epic
+- **WHEN** the Epic plugin runs on Windows
+- **THEN** its manifest names the registry value and the ProgramData folder where the launcher keeps
+  its games
+
+### Requirement: Steam roots
+The Steam provider SHALL look at the Windows registry value `HKCU\Software\Valve\Steam\SteamPath`,
+and on Linux at `~/.steam/steam`, `~/.local/share/Steam` and Flatpak Steam's data folder, as its
+manifest names them.
+
+#### Scenario: Only the manifest says where
+- **WHEN** the Steam manifest is read
+- **THEN** those places are in its `provider.roots` and no other part of the application names them
+
 ### Requirement: Steam library scanning
-The Steam scanner SHALL read every library folder that `libraryfolders.vdf` lists and each `appmanifest_*.acf` in it. A game SHALL be included when its app manifest has a numeric app id and its install folder exists. Steam runtimes, Proton builds and redistributables that the manifest lists as excluded SHALL NOT appear.
+The Steam scanner SHALL read every library folder that `libraryfolders.vdf` lists and each
+`appmanifest_*.acf` in it. A game SHALL be included when its app manifest has a numeric app id and
+its install folder exists. Steam runtimes, Proton builds and redistributables SHALL NOT appear, from
+the manifest's excluded ids and from the app type in Steam's own app info.
+
 
 #### Scenario: Games across several library folders
 - **WHEN** Steam has games in its main folder and on a second drive
@@ -101,7 +162,10 @@ The Steam scanner SHALL read every library folder that `libraryfolders.vdf` list
 - **THEN** they are not shown as games
 
 ### Requirement: Store playtime counter
-A store descriptor SHALL state whether the store has a playtime counter. With Store selected, a store with a counter SHALL use it. With Internal selected, or without a counter, measured sessions SHALL be used. A counter that cannot read a game's total SHALL leave that game's total unchanged, not set it to zero.
+A store's manifest SHALL state whether it has a playtime counter and the name that GameNode knows
+the store by for play time. With Store selected, a store with a counter SHALL use it. With Internal
+selected, or without a counter, measured sessions SHALL be used. A counter that cannot read a
+game's total SHALL leave that game's total unchanged, not set it to zero.
 
 #### Scenario: Provider without a counter
 - **WHEN** a store has no counter
@@ -110,6 +174,7 @@ A store descriptor SHALL state whether the store has a playtime counter. With St
 #### Scenario: Counter cannot read a game
 - **WHEN** the counter's file is missing, unreadable or has no entry for a game
 - **THEN** no total is submitted for that game and the failure is logged without file contents
+
 
 ### Requirement: Steam playtime counter
 The Steam integration SHALL read each Steam account's per-game total and last-played time from that account's `localconfig.vdf` under every discovered Steam root when its counter is requested. A game's total SHALL come from the Steam account that played it most recently. Fields SHALL follow `docs/steam-playtime-counter.md`: Playtime minutes converted to seconds and LastPlayed Unix seconds. Core SHALL retain attribution and submission policy.
@@ -126,8 +191,12 @@ The Steam integration SHALL read each Steam account's per-game total and last-pl
 - **WHEN** one account's `localconfig.vdf` is malformed
 - **THEN** that account is skipped and logged, and the other accounts' totals are still read
 
-### Requirement: Built-in DRM-free provider
-Windows SHALL include a manual provider whose scan reads approved local registrations, whose display name is DRM-free and whose playtime source is `manual`. Its ids SHALL be installation identities rather than catalog or save-manifest ids. Unapproved folder discoveries SHALL never be scanner records. It SHALL not declare a store counter.
+### Requirement: The DRM-free provider is part of the application
+The application SHALL have one provider of its own, not a plugin: id `manual`, display name
+DRM-free, playtime source `manual`. On Windows its scan SHALL read approved local registrations;
+on other systems it SHALL list nothing. Its ids SHALL be installation identities rather than
+catalog or save-manifest ids. Unapproved folder discoveries SHALL never be scanner records. It
+SHALL not declare a store counter, an install action or an account.
 
 #### Scenario: Scan manual registrations
 - **WHEN** a scan runs after an executable was manually added
@@ -137,11 +206,17 @@ Windows SHALL include a manual provider whose scan reads approved local registra
 - **WHEN** the GameNode match or Ludusavi profile changes
 - **THEN** the provider id, installation id and `manual` playtime source stay unchanged
 
+#### Scenario: DRM-free outside Windows
+- **WHEN** the application runs on Linux
+- **THEN** the DRM-free provider lists no games and Settings shows its panel as unavailable
+
 ### Requirement: Store catalog capability
-A store descriptor SHALL state whether the store has a catalog. A store without a catalog SHALL have no account connection or owned-library import. Catalog records SHALL carry a store-local id and a non-empty name and SHALL support a family-shared category; the descriptor's `exclude_ids` SHALL apply to them.
+A store's manifest SHALL state whether the store has a catalogue, by the `library.catalog`
+permission. A store without it SHALL have no account connection or owned-library import. Catalog
+records SHALL carry a store-local id and a name; the manifest's `exclude_ids` SHALL apply to them.
 
 #### Scenario: Steam declares a catalog
-- **WHEN** the Steam descriptor declares a catalog
+- **WHEN** the Steam manifest has the `library.catalog` permission
 - **THEN** Steam can list owned and family-shared games in addition to installed games
 
 #### Scenario: Empty catalog record
@@ -149,7 +224,7 @@ A store descriptor SHALL state whether the store has a catalog. A store without 
 - **THEN** that entry is dropped and logged and the rest of the catalog is kept
 
 #### Scenario: Excluded app
-- **WHEN** an owned or family-shared app id appears in the descriptor's `exclude_ids`
+- **WHEN** an owned or family-shared app id appears in the manifest's `exclude_ids`
 - **THEN** it does not become a library entry
 
 ### Requirement: Steam owned catalog
@@ -263,11 +338,17 @@ A catalog sync SHALL be requested for every scan of a provider with a catalog an
 - **THEN** no second request starts and the running result is used
 
 ### Requirement: Stores declare shared catalog access
-A store descriptor with a catalog MAY declare shared access with a display label, such as Steam's `Steam Family`. Shared games and shared-catalog failures SHALL be shown only for a store that declares it. The label is a proper name: it SHALL be shown as declared and SHALL NOT be translated.
+A store's manifest with a catalogue MAY name shared access with its `shared_label`, such as Steam's
+`Steam Family`. The application SHALL show shared games and shared-catalogue failures only for a
+store whose manifest names it.
 
 #### Scenario: Steam declares its family label
-- **WHEN** the store descriptors load
-- **THEN** Steam declares shared access labelled `Steam Family`
+- **WHEN** the Steam manifest names `shared_label` as `Steam Family`
+- **THEN** the application shows family-shared Steam games under that label
+
+#### Scenario: A store without shared access
+- **WHEN** a store's manifest names no `shared_label`
+- **THEN** the application asks for no shared games and shows no shared group
 
 ### Requirement: Steam Linux execution facts
 
@@ -350,25 +431,25 @@ facts, including removing a fact that no longer applies.
 
 ### Requirement: Provider details action
 
-A store descriptor MAY declare an optional `details` URI action. The application SHALL open only the
-URI that template produces, as one argument without a shell, and SHALL refuse to open when the
-descriptor declares none or a required field is missing. Details SHALL NOT change Play or Install.
+A store's manifest MAY name an optional `details` address. The application SHALL open only the URI
+that template produces, as one argument without a shell, and SHALL refuse to open when the manifest
+names none or a required field is missing. Details SHALL NOT change Play or Install.
 
 #### Scenario: Steam game page
-- **WHEN** the Steam provider declares its details action and the user opens a game's details
+- **WHEN** the Steam manifest names its details address and the user opens a game's details
 - **THEN** the OS opens `steam://nav/games/details/<id>` and nothing else runs
 
 #### Scenario: No details declaration
-- **WHEN** a store descriptor has no details action
+- **WHEN** a store's manifest names no details address
 - **THEN** no details entry point is offered for its games
 
 #### Scenario: Missing template field
-- **WHEN** the details template needs a field the record lacks
+- **WHEN** the details address needs a field the record lacks
 - **THEN** the action is unavailable, explains why, and nothing is opened
 
 #### Scenario: Reserved characters
-- **WHEN** a details template value contains reserved characters
-- **THEN** the value is encoded and the URI keeps its scheme, authority and structure
+- **WHEN** a details value contains reserved characters
+- **THEN** the application refuses the address and nothing is opened
 
 #### Scenario: Missing handler
 - **WHEN** the OS has no handler for the details scheme or opening fails
@@ -377,14 +458,14 @@ descriptor declares none or a required field is missing. Details SHALL NOT chang
 ### Requirement: Steam tool apps never become games
 
 On Linux the Steam scan SHALL exclude an installed app whose appinfo `common.type` is `tool`,
-`config` or `dlc` even when its id is absent from the descriptor's `exclude_ids`, and SHALL keep
-`exclude_ids` authoritative for catalog records and non-Linux scans. A missing or unsupported
+`config` or `dlc` even when its id is absent from the manifest's `exclude_ids`, and SHALL keep
+`exclude_ids` authoritative for catalogue records and non-Linux scans. A missing or unsupported
 appinfo SHALL fall back to `exclude_ids`; an app of type `game` SHALL never be hidden by the type
 rule.
 
 #### Scenario: A new Steam Linux Runtime is installed
 - **WHEN** Steam installs Steam Linux Runtime 4.0 (`4183110`) and Proton 11.0 (`4628710`)
-- **THEN** neither appears as a library entry, from the installed scan or from the owned catalog
+- **THEN** neither appears as a library entry, from the installed scan or from the owned catalogue
 
 #### Scenario: Appinfo identifies a tool
 - **WHEN** an installed app's appinfo `common.type` is `tool`, `config` or `dlc` and its id is not listed
@@ -392,14 +473,17 @@ rule.
 
 #### Scenario: A game keeps its game type
 - **WHEN** an installed app's appinfo `common.type` is `game`
-- **THEN** the type rule keeps it and the rest of the scan business is unchanged
+- **THEN** the type rule keeps it and the rest of the scan is unchanged
 
 #### Scenario: Appinfo is unavailable
 - **WHEN** the appinfo cache is missing, unreadable or an unsupported version
-- **THEN** only the descriptor's `exclude_ids` apply and an unknown app is not hidden by a guessed type
+- **THEN** only the manifest's `exclude_ids` apply and an unknown app is not hidden by a guessed type
 
 ### Requirement: Store detection reports its location
-A provider's scan MAY report where the store is installed and how many library folders it uses. When reported, the host SHALL keep the latest values with the scan result and show them in Settings. A provider that does not report them SHALL be shown with its installed count only. The values SHALL be informational and SHALL NOT change which folders are scanned.
+A provider's scan MAY report where the store is installed and how many library folders it uses. When
+reported, the application SHALL keep the latest values with the scan result and show them in
+Settings. A provider that does not report them SHALL be shown with its installed count only. The
+values SHALL be informational and SHALL NOT change which folders are scanned.
 
 #### Scenario: Steam with several libraries
 - **WHEN** the Steam scan reads `libraryfolders.vdf` under `C:\Program Files (x86)\Steam` with four library folders

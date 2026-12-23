@@ -83,7 +83,10 @@ A favorite change that cannot be sent SHALL stay applied locally and SHALL be re
 - **THEN** its pending favorite is sent without the user toggling it again
 
 ### Requirement: Favorites in the library view
-The library SHALL show a favorite indicator in grid and list, offer Add to favorites or Remove from favorites in the context menu, the detail pane, the list's favorite column and the F shortcut, and provide favorites through the Favorites scope and the Favorites only filter. With several entries selected, it SHALL offer Favorite all, or Unfavorite all when every selected matched entry is a favorite, applied to the selected matched entries only. The actions and the filter SHALL be keyboard accessible and available in English and Brazilian Portuguese.
+The library SHALL show a favourite mark in the grid and in the list, and SHALL offer Add to
+favourites or Remove from favourites in the context menu, in the detail pane, in the column of the
+list and with the `F` key. The Favorites scope and the favourites filter SHALL use the same choice.
+With several entries selected, the action SHALL apply to the matched ones among them only.
 
 #### Scenario: Indicator
 - **WHEN** a favorited game is visible in grid or list

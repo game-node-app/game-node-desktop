@@ -2,167 +2,219 @@
 
 ## Purpose
 
-Connect store accounts through an isolated web sign-in, protect and refresh the resulting
-credential, and expose a clear connection status without affecting installed games.
+Connect a store account through an isolated web sign-in, protect and refresh the resulting
+credential, and show a clear connection state without affecting installed games. The sign-in, the
+credential and the games are the store's plugin; the application runs the account for any provider
+whose manifest declares one.
 
 ## Requirements
 
-### Requirement: Store account connection is opt-in
-The application SHALL offer a store account connection only for a loaded provider that declares a
-catalog. It SHALL NOT start a sign-in automatically, and an account SHALL NOT be required to list
-installed games.
+### Requirement: The manifest decides which store has an account
+
+The application SHALL offer an account only for a loaded provider whose manifest declares `login`.
+A store whose manifest declares none SHALL show no account card and no sign-in action. An account
+SHALL NOT be needed to list the games installed on this PC.
 
 #### Scenario: No account connected
-- **WHEN** a provider with a catalog has no stored credential
+- **WHEN** a provider with a `login` block has no stored credential
 - **THEN** its account is shown as not connected and sign-in is offered
 
-#### Scenario: Provider without a catalog
-- **WHEN** a loaded provider declares no catalog
-- **THEN** no account control or sign-in action is shown for it
+#### Scenario: Provider without a login
+- **WHEN** a loaded provider declares no `login` block
+- **THEN** no account card or sign-in action is shown for it
 
 #### Scenario: Installed games without an account
 - **WHEN** no store account is connected
 - **THEN** the provider still lists the games installed on this PC
 
+#### Scenario: Epic Games on Linux
+- **WHEN** the application runs on Linux
+- **THEN** the Epic provider is not loaded, so no Epic account card exists
+
 ### Requirement: Isolated web sign-in window
-The application SHALL perform store sign-in in a separate application window that loads the
-store's own HTTPS login page. The main window SHALL NOT render store content. The sign-in window
-SHALL have no access to application commands, SHALL use a dedicated ephemeral profile, and SHALL
-allow navigation only within the store's sign-in flow.
+
+Store sign-in SHALL happen in a window of a separate helper program that the application starts for
+that attempt, so that the application itself never loads a web engine. The window SHALL load the
+store's own HTTPS page, SHALL use a temporary profile that is deleted afterwards, and SHALL allow
+navigation only to the hosts that the manifest names.
 
 #### Scenario: Successful sign-in
 - **WHEN** the user starts Steam sign-in and completes Steam's login, including any Steam Guard step
-- **THEN** the window is closed, the session is validated, and the account becomes connected
+- **THEN** the window closes, the session is checked, and the account becomes connected
 
 #### Scenario: User cancels or closes
 - **WHEN** the user closes the sign-in window, chooses Cancel, or the attempt expires
-- **THEN** no credential is saved and the previous account state is unchanged
+- **THEN** no credential is saved and the previous account state returns
 
 #### Scenario: External link
-- **WHEN** the sign-in page navigates to a non-Steam HTTPS link
-- **THEN** the link opens in the system browser and the sign-in window stays on Steam
+- **WHEN** the sign-in page opens a link of a host that the manifest does not name
+- **THEN** the link opens in the system browser and the sign-in window stays on the store
+
+#### Scenario: Main window
+- **WHEN** a store page is shown during sign-in
+- **THEN** it is shown in the sign-in window only, never in the main window
+
+### Requirement: The credential comes from the manifest
+
+The plugin SHALL give back the store credential, which is either the cookies that the manifest names,
+at the addresses it names, or the value of the manifest's page script, as Epic's authorization code
+is. A credential that the store refuses SHALL NOT be kept when it can be used only once.
+
+#### Scenario: Steam cookies
+- **WHEN** Steam sign-in ends at the store page
+- **THEN** the plugin returns the named cookies as one credential
+
+#### Scenario: Epic authorization code
+- **WHEN** the Epic sign-in page reaches the redirect page with an authorization code
+- **THEN** the plugin returns that code and the session behind it
 
 ### Requirement: Protected session credential
-On a successful sign-in the application SHALL read the store session cookie from the sign-in
-window and store it in a credential slot separate from the GameNode session. On Windows it SHALL
-use Credential Manager; on Linux it SHALL use Secret Service or, when no Secret Service exists, a
-private file readable only by the current user. The credential SHALL NOT be written to the
-settings database, logs, errors, or snapshots.
+
+On a successful sign-in the application SHALL keep the credential in a slot separate from the
+GameNode session: the Windows Credential Manager on Windows, the Secret Service on Linux, or, when
+no Secret Service exists, a private file readable only by the current user. The credential SHALL NOT
+be written to the settings database, a log, an error message or a snapshot.
 
 #### Scenario: OS keyring available
 - **WHEN** sign-in succeeds and the OS credential service is available
-- **THEN** the cookie is stored there and Stores identifies keyring storage
+- **THEN** the credential is stored there and Stores names the keyring
 
 #### Scenario: Linux without Secret Service
 - **WHEN** sign-in succeeds on Linux with no Secret Service
-- **THEN** the cookie is stored in a user-only private file and Stores warns that it is not encrypted
+- **THEN** the credential is stored in a user-only private file and Stores warns that it is not
+  encrypted
 
 #### Scenario: Credential cannot be saved
 - **WHEN** storing the credential fails or the service is locked
-- **THEN** the connection works for this run only, Stores reports that it will not be restored, and no plaintext fallback is written on Windows
+- **THEN** the connection works for this run only, Stores reports that it will not be restored, and
+  no unencrypted fallback is written on Windows
 
 ### Requirement: Automatic session refresh
-On startup and before each catalog sync the application SHALL validate the stored cookie against
-the store's authenticated page. It SHALL derive the account identity and a short-lived API token
-from that page, update the stored cookie if the store rotates it, and SHALL NOT persist the
-short-lived token.
+
+On startup with a stored credential, and before each catalogue sync, the application SHALL ask the
+plugin to check the session. The plugin SHALL give back the account identity and the credential to
+keep, which may be a rotated one. The application SHALL keep a checked session for a short time and
+reuse it instead of checking again.
 
 #### Scenario: Restart with a valid session
-- **WHEN** the application starts with a stored cookie that Steam still accepts
-- **THEN** the account becomes connected without another sign-in and the catalog sync starts
+- **WHEN** the application starts with a credential that the store still accepts
+- **THEN** the account becomes connected without another sign-in and the catalogue sync starts
 
 #### Scenario: Rotated cookie
-- **WHEN** the store returns a new session cookie
-- **THEN** the new value replaces the stored one before the sync completes
+- **WHEN** the store returns a new credential while checking
+- **THEN** the new value replaces the stored one
 
 #### Scenario: Expired or revoked session
-- **WHEN** Steam reports the session as logged out or rejects the API token
-- **THEN** the account becomes expired, the dead credential is removed, and the cached library remains visible
+- **WHEN** the store reports the session as logged out or refuses the credential
+- **THEN** the account becomes expired, the dead credential is deleted, and the saved library stays
 
-#### Scenario: Steam unreachable
-- **WHEN** the store page cannot be reached or returns a server error
-- **THEN** the credential is kept, the account becomes unreachable, and the cached library remains visible
+#### Scenario: Store unreachable
+- **WHEN** the store page or API cannot be reached
+- **THEN** the credential is kept, the account becomes unreachable, and the saved library stays
 
 ### Requirement: Account status and actions
-The application SHALL expose one connection state per catalog provider: not connected, checking,
-signing in, connected, expired, unreachable, or credential error. It SHALL show the account
-identity, the last successful check, the available actions, and the credential storage method.
-State SHALL be conveyed by text and icon, not color alone.
+
+The application SHALL expose one state per store account: not connected, checking, signing in,
+connected, expired, unreachable, or credential error. It SHALL show the account identity, the last
+check, the available actions and the credential storage method. State SHALL be shown by text and
+icon, never by colour alone.
 
 #### Scenario: Connected
 - **WHEN** the account is connected
-- **THEN** Stores shows the account name, last check, storage method, and offers Sync now and Sign out
+- **THEN** Stores shows the account name, the last check, the storage method, and offers Sync now
+  and Sign out
 
 #### Scenario: Expired
 - **WHEN** the session has expired
-- **THEN** Stores explains that installed games still work and offers Sign in again and Sign out
+- **THEN** Stores explains that installed games still work and offers Sign in again and Remove saved
+  sign-in
 
 #### Scenario: Unreachable
-- **WHEN** Steam cannot be reached
+- **WHEN** the store cannot be reached
 - **THEN** Stores explains that the saved library is shown and offers Try again
 
 #### Scenario: Credential error
 - **WHEN** the saved credential cannot be read or the keyring is locked
-- **THEN** Stores offers Retry and explains how to unlock or replace the credential
+- **THEN** Stores offers Try again, Sign in again and Remove saved sign-in
+
+#### Scenario: While signing in
+- **WHEN** a sign-in window is open
+- **THEN** the card offers Show sign-in window and Cancel
 
 ### Requirement: Status checks are fresh and non-blocking
-The application SHALL check the stored session when Stores is opened if the last check is older
-than a short interval, and when the user asks. Checks and catalog syncs SHALL run off the UI
-thread, SHALL coalesce while one is running, and SHALL NOT block other settings topics or the
-library.
+
+The application SHALL check the stored session when Stores is opened if the last check is older than
+five minutes, and when the user asks. A check or a catalogue sync SHALL run outside the interface
+thread, SHALL NOT start a second one while it runs, and SHALL NOT block another topic or the library.
 
 #### Scenario: Stores opened after a while
-- **WHEN** the user opens Stores and the last check is older than the interval
+- **WHEN** the user opens Stores and the last check is older than five minutes
 - **THEN** a check starts and the card shows progress until it finishes
 
-#### Scenario: Stores opened immediately after a check
-- **WHEN** the user opens Stores within the interval
-- **THEN** the cached status is shown without another request
+#### Scenario: Stores opened right after a check
+- **WHEN** the user opens Stores within five minutes of a check
+- **THEN** the stored state is shown without another request
 
 #### Scenario: Repeated refresh
-- **WHEN** the user triggers refresh while a check is running
+- **WHEN** the user asks for a refresh while a check runs
 - **THEN** no second request starts and the running result is used
 
 ### Requirement: Sign-out clears the store account
-Sign-out SHALL delete the stored credential, clear the in-memory session, and clear the account's
-owned and family-shared facts from the library while keeping installed games, matches, and covers.
-A failed deletion SHALL be reported, and the application SHALL NOT claim that a restart will stay
-signed out.
+
+Sign-out SHALL delete the stored credential and the session in memory. When the manifest's `login`
+declares a sign-out, the application SHALL also ask the plugin to end the session at the store. The
+owned and shared games of that account SHALL leave the library, and installed games, matches and
+covers SHALL stay. A failed deletion SHALL be reported, and the application SHALL NOT claim that a
+restart stays signed out.
 
 #### Scenario: Sign-out succeeds
 - **WHEN** the user signs out of Steam
-- **THEN** the account is not connected, owned and family-shared games leave the library, and installed Steam games remain
+- **THEN** the account is not connected, owned and shared Steam games leave the library, and
+  installed Steam games remain
 
 #### Scenario: Sign-out deletion fails
 - **WHEN** the credential cannot be deleted
-- **THEN** the account remains connected for this run and Stores reports the failure
+- **THEN** Stores reports the failure and does not say that the account was forgotten
 
 #### Scenario: Late sign-in result
-- **WHEN** a sign-in window from an earlier attempt reports success after sign-out
+- **WHEN** a sign-in window from an earlier attempt reports success after a sign-out
 - **THEN** it does not reconnect the account
 
-### Requirement: Account changes replace the catalog
-When a refresh identifies a different store account than the stored one, the application SHALL
-replace the stored credential and clear the previous account's owned and family-shared facts before
-applying the new catalog. A failure after the identity change SHALL NOT leave the previous
-account's games visible as owned.
+### Requirement: Account changes replace the catalogue
+
+When a check or a sync identifies a different store account than the stored one, the application
+SHALL clear the previous account's owned, shared and achievement facts before applying the new
+catalogue. A failure after the identity change SHALL NOT leave the previous account's games visible
+as owned.
 
 #### Scenario: Switch accounts
 - **WHEN** the user signs in with a different Steam account
-- **THEN** the previous account's owned and family-shared games are cleared and the new account's catalog is applied
+- **THEN** the previous account's owned and shared games and achievements are cleared and the new
+  catalogue is applied
 
-#### Scenario: New account cannot load its catalog
-- **WHEN** the account changes but the catalog request then fails
-- **THEN** the previous account's owned and family-shared games are not shown
+#### Scenario: New account cannot load its catalogue
+- **WHEN** the account changes but the catalogue request then fails
+- **THEN** the previous account's owned and shared games are not shown
+
+### Requirement: A stopped plugin has no account actions
+
+A store plugin that the user stopped SHALL keep its saved games and its account card, but its
+sign-in, checks and catalogue syncs SHALL NOT run until the user starts it again.
+
+#### Scenario: Stopped store
+- **WHEN** the user stops the Steam plugin and then opens Stores
+- **THEN** the account card shows the stored state and its actions do not start a check or a sign-in
 
 ### Requirement: Credential failures are secret-free
-Errors, logs, and snapshots SHALL identify the failure category without including the cookie, the
-short-lived token, the full store response, or the complete account URL.
+
+Errors, logs and snapshots SHALL name the failure without the credential, the session, the full
+store response or the complete account address.
 
 #### Scenario: Store page cannot be parsed
-- **WHEN** the authenticated store page does not contain the expected data
-- **THEN** the account shows a localized "Steam changed its response" error and the log contains no token or cookie
+- **WHEN** the store page or the JSON no longer has the expected shape
+- **THEN** the account shows a localized "the store changed its response" message and the log holds
+  no token or cookie
 
 #### Scenario: Network failure
-- **WHEN** a Steam request fails
-- **THEN** the error identifies a connection problem and no request headers are logged
+- **WHEN** a store request fails
+- **THEN** the error names a connection problem and no request header is logged

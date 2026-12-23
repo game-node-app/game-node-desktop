@@ -19,7 +19,7 @@ and writes lines of text.
 
 ```sh
 scripts/gnb test example.shelf
-scripts/plugin-test             # packs both, and runs them with the whole engine and a made-up account
+scripts/gnb plugin-test         # packs both, and runs them with the whole engine and a made-up account
 ```
 
 A provider in Blood only has to give `scan`:
@@ -184,4 +184,4 @@ Settings › Plugins, looks for updates there, and can go back to the version be
 ## A plugin that comes with the app
 
 Make `packages/plugin_NAME` with a `plugin.json` that has an `org.gamenode.` id and the entrypoint
-`gamenode-plugin-NAME`. `scripts/stage-app` finds, builds and packs it; the app and the screens need no change.
+`gamenode-plugin-NAME`. `scripts/gnb stage` finds, builds and packs it; the app and the screens need no change.

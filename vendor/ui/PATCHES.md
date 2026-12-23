@@ -3,7 +3,7 @@
 This folder is a copy of `ui` from the Blood 0.0.19 toolchain (MIT, see `LICENSE`). Its tests and the
 sources for other platforms are left out. To update it, copy
 the new version and apply these changes again. The native libraries in `linux/third_party/wgpu/lib`
-are downloaded by `scripts/fetch-native-deps.sh`.
+are downloaded by `scripts/gnb deps`.
 
 | Topic | Change | Files |
 |---|---|---|

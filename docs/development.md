@@ -19,16 +19,16 @@ On Linux, closing the window quits.
 ## Build and run
 
 ```sh
-scripts/fetch-native-deps.sh                 # once; add --windows-sdk to build for Windows
-scripts/stage-app                            # dist/linux/GameNode
-scripts/stage-app --windows                  # dist/windows/GameNode
-scripts/stage-app --release --archive        # also a .tar.gz (or .zip) in dist/
+scripts/gnb deps                             # once; add --windows-sdk to build for Windows
+scripts/gnb stage                            # dist/linux/GameNode
+scripts/gnb stage --windows                  # dist/windows/GameNode
+scripts/gnb stage --release --archive        # also a .tar.gz (or .zip) in dist/
 ```
 
 A release build takes about two minutes. Requirements: Blood 0.0.19 in `~/.blood`, Clang 16 or newer, and
 on Linux the development files of GTK 3, WebKitGTK 4.1, libsoup 3, FreeType, HarfBuzz, Fontconfig,
-Wayland, XCB and xkbcommon. The Windows build also
-needs `lld` and `llvm-rc`; it is a cross-build from Linux.
+Wayland, XCB and xkbcommon. The Windows build is a cross-build from Linux, and also needs `lld` and
+`llvm-rc`. Downloads need `curl`; the SHA-256 of each file is checked before its use.
 
 Only Ubuntu 26.04 x86-64 was used to build and run the Linux edition. The program needs the libraries
 above at run time too, except that WebKitGTK is only for the store sign-in.
@@ -56,18 +56,20 @@ covers, and a daily log.
 
 ## Check and test
 
-Run Blood only through `scripts/gnb`, never at the repository root.
+Run Blood only through `scripts/gnb`, never at the repository root. It is a small shell script that builds and
+starts `gn.dev` (`packages/devtool`), where all the tasks of the repository are. Each package is built in its
+own copy of the sources, so that an error in one package does not stop work on another.
 
 ```sh
 scripts/gnb check gn.engine
 scripts/gnb test gn.engine
 scripts/gnb build gn.demo --dev              # every screen with fictional data
-scripts/plugin-test                          # the engine with real plugin programs and a made-up account
+scripts/gnb plugin-test                      # the engine with real plugin programs and a made-up account
 ```
 
 Packages that link the UI need `LD_LIBRARY_PATH=$PWD/dist/dev/lib` for their tests. `blood test` cannot
 run on Windows; `gn.fieldlab` is a program that checks the Windows services there, and
-`scripts/plugin-test --windows` makes the plugin check for a run there.
+`scripts/gnb plugin-test --windows` makes the plugin check for a run there.
 
 ## Packages
 
@@ -90,7 +92,8 @@ run on Windows; `gn.fieldlab` is a program that checks the Windows services ther
 | `gn.net` | HTTPS through the operating system: WinHTTP or libsoup 3 |
 | `gn.os` | Saved sign-ins, tray, single instance, processes, files, pickers (small C parts) |
 | `gn.login` | `gamenode-login`: the store sign-in window, WebView2 or WebKitGTK, in its own process |
-| `gn.i18n`, `gn.text` | Texts (`texts.json`; run `scripts/generate-i18n.mjs` after a change) and text rules |
+| `gn.i18n`, `gn.text` | Texts (`texts.json`; run `scripts/gnb texts` after a change) and text rules |
+| `gn.dev` | The tasks behind `scripts/gnb`: checks, builds, packages, texts and icons |
 | `gamenode` | The program |
 | `gn.windowlab`, `gn.fieldlab`, `gn.pluginlab`, `gn.uikit_gallery` | Programs for checks |
 

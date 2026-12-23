@@ -77,7 +77,7 @@ license notices with its fictional text. The full notices were not opened in the
 
 ## Stores as plugins — 2026-12-23
 
-`pluginlab` (`scripts/plugin-test --windows`) ran in a temporary folder with the plugin programs of the
+`pluginlab` (`scripts/gnb plugin-test --windows`) ran in a temporary folder with the plugin programs of the
 release build and a made-up account: 15 checks good, none bad. They cover installing a provider and an extension from signed
 packages, the scan, the approval of an unknown program, start and stop of a game, the event and the form of
 the extension, the refusal of changed files, and removal.

@@ -161,7 +161,7 @@ Motion is minimal. Do not animate layout, covers or scrolling.
 
 ## 8. Icons and brand
 
-- **Icons** are Tabler paths in `packages/uikit/icons.json`; run `scripts/generate-icons.py` after a change.
+- **Icons** are Tabler paths in `packages/uikit/icons.json`; run `scripts/gnb icons` after a change.
   Sizes: 12 px in tiles, 14–16 px in buttons, menus and navigation, 18 px in row tiles.
 - **Wordmark:** `packages/uikit/assets/gamenode-logo.svg` is the exact Figma export. Keep its 72.8:28 ratio and
   do not redraw or recolour it.
@@ -182,7 +182,7 @@ Motion is minimal. Do not animate layout, covers or scrolling.
 ## 10. Content and languages
 
 - All texts are in `packages/i18n/texts.json`, in English and Brazilian Portuguese; run
-  `scripts/generate-i18n.mjs` after a change. The system language decides, with English as the fallback, and the
+  `scripts/gnb texts` after a change. The system language decides, with English as the fallback, and the
   user can choose in settings.
 - Portuguese is 20–30 % longer than English. Labels wrap or end with an ellipsis; they never overflow.
 - Show game titles, collection names and store data exactly as received.

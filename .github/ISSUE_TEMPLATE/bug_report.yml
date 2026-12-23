@@ -122,7 +122,7 @@ body:
       options:
         - Pacote Windows (ZIP com install.ps1)
         - Pacote Linux (tar.gz com install.sh)
-        - Compilação local — scripts/stage-app
+        - Compilação local — scripts/gnb stage
         - Outra (especifique no ambiente)
     validations:
       required: true
@@ -150,7 +150,7 @@ body:
       placeholder: |
         Blood: 0.0.19
         clang --version: ...
-        Comando: scripts/stage-app --windows
+        Comando: scripts/gnb stage --windows
       render: shell
   - type: textarea
     id: logs

@@ -39,11 +39,12 @@ Read [docs/development.md](docs/development.md) for the build steps and the pack
 - **Stores are plugins**: separate programs in `packages/plugin_*`, described by `plugin.json`
   ([docs/plugins.md](docs/plugins.md)). No store name, address or rule belongs in the engine, the contract or
   the screens. A new need of a store is a field of the manifest or a message, not a condition in the core.
-- **Our code is Blood**, plugins and SDK too. The protocol stays open to plugins in other languages.
+- **Our code is Blood**, plugins, SDK and repository tasks too (`packages/devtool`, started by `scripts/gnb`). Do not
+  add Python, Node or other scripts. The protocol stays open to plugins in other languages.
 - **Controls** come from `gn.uikit`: buttons, inputs, menus, `modal`, `confirm`. Do not build focus, Escape or
   layer behaviour again. Colours, radii and shadows come from `packages/uikit/theme.blood`.
 - **Texts** are in `packages/i18n/texts.json`, in English and Portuguese. **Icons** are in
-  `packages/uikit/icons.json`. Run the generator in `scripts/` after a change.
+  `packages/uikit/icons.json`. Run `scripts/gnb texts` or `scripts/gnb icons` after a change.
 - **`vendor/ui`** is Blood's own package with our changes. Record each change in `vendor/ui/PATCHES.md`.
 - Never log tokens, cookies, credentials or request headers.
 
@@ -53,13 +54,13 @@ Read [docs/development.md](docs/development.md) for the build steps and the pack
 export LD_LIBRARY_PATH=$PWD/dist/dev/lib       # for packages that link the UI
 scripts/gnb test gn.engine                     # the package that you changed
 scripts/gnb check gamenode                     # the whole program
-scripts/plugin-test                            # after a change to plugins, their host or the SDK
-node scripts/generate-i18n.mjs --check
-python3 scripts/generate-icons.py --check
+scripts/gnb plugin-test                        # after a change to plugins, their host or the SDK
+scripts/gnb texts --check
+scripts/gnb icons --check
 ```
 
-`scripts/gnb build gn.demo --dev` builds every screen with fictional data. `scripts/net-test` runs the network
-tests against a local server. Tests use temporary folders and local servers, never real accounts.
+`scripts/gnb build gn.demo --dev` builds every screen with fictional data. Tests use temporary folders
+and local servers, never real accounts.
 
 A cross-build shows only that the Windows program compiles. Record native runs in
 [docs/windows-verification.md](docs/windows-verification.md), and do not claim a check that was not run.

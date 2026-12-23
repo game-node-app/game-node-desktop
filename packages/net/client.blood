@@ -1,0 +1,162 @@
+/// HTTP over the TLS stack of the operating system. A transfer runs on its own C thread; the task
+/// that asked for it sleeps between looks, so it never holds a worker.
+namespace gn.net
+
+shareable extern service Native {
+    @target(os = "linux", os = "windows")
+    fn start(url: [u8], method: [u8], headers: [u8], body: [u8], agent: [u8], file: [u8], proxy: i32, connect_ms: u32, total_ms: u32, max_bytes: u64, slot: u64) -> u64 = "blood_net_start"
+    @target(os = "linux", os = "windows")
+    fn done(id: u64) -> i32 = "blood_net_done"
+    @target(os = "linux", os = "windows")
+    fn received(slot: u64) -> u64 = "blood_net_received"
+    @target(os = "linux", os = "windows")
+    fn result(id: u64) -> i32 = "blood_net_result"
+    @target(os = "linux", os = "windows")
+    fn stop(id: u64) -> () = "blood_net_stop"
+    @target(os = "linux", os = "windows")
+    fn take(id: u64, part: i32, mut out: [u8]) -> u64 = "blood_net_take"
+    @target(os = "linux", os = "windows")
+    fn free(id: u64) -> () = "blood_net_free"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Failure { Protocol, Timeout, Tls, Dns, Connect, Cancelled, TooLarge, Denied, BadUrl, Io, Unsupported, Encoding, Redirect }
+
+pub struct NetError { pub why: Failure }
+
+pub struct Request {
+    pub url: str
+    pub method: str = "GET"
+    pub headers: Vec<(str, str)> = []
+    pub body: Vec<u8> = []
+    pub agent: str = "GameNode-Desktop"
+    /// Receives the body of a successful answer in place of `Response.body`.
+    pub file: str = ""
+    pub max_bytes: u64 = 8_388_608
+    pub connect_ms: u32 = 10_000
+    pub total_ms: u32 = 30_000
+    /// How many redirects to follow. Every step must keep https unless it started without it.
+    pub redirects: u64 = 0
+    /// A number from 1 to 15 that names this transfer for `Http.progress`; 0 for none.
+    pub slot: u64 = 0
+}
+
+pub struct Response {
+    pub status: u32
+    /// Lower-case names, in order; a repeated header stays repeated.
+    pub headers: Vec<(str, str)> = []
+    pub body: Vec<u8> = []
+    /// The address that answered, after redirects.
+    pub url: str = ""
+}
+
+pub fn Response.ok(r: Response) -> bool { r.status >= 200u32 && r.status < 300u32 }
+
+pub fn Response.header(r: Response, name: str) -> Option<str> {
+    for h in r.headers { if h.0 == name { return .Some(h.1.clone()) } }
+    .None
+}
+
+pub fn Response.text(r: Response) -> str { std.text.from_utf8(r.body.clone()) ?? "" }
+
+/// Sends requests. The memory layer in tests replaces it.
+pub shareable service Http {
+    fn send(request: Request) -> Response fails { NetError }
+    /// Body bytes that arrived so far for the transfer that uses `slot`.
+    fn progress(slot: u64) -> u64
+}
+
+pub fn get(url: str) -> Response needs { Http } fails { NetError } { Http.send(Request { url: url.clone() })? }
+
+fn failure(code: i32) -> Failure {
+    match code {
+        -2 => .Timeout, -3 => .Tls, -4 => .Dns, -5 => .Connect, -6 => .Cancelled, -7 => .TooLarge
+        -8 => .Denied, -9 => .BadUrl, -10 => .Io, -11 => .Unsupported, _ => .Protocol
+    }
+}
+
+fn header_lines(list: Vec<(str, str)>) -> str fails { NetError } {
+    let out = ""
+    for h in list {
+        if h.0.contains("\n") || h.1.contains("\n") || h.0.contains("\r") || h.1.contains("\r") { fail NetError { why: .Denied } }
+        out.push("${h.0}: ${h.1}\n")
+    }
+    out
+}
+
+fn parse_headers(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in text.split("\n") {
+        let at = line.find(":") ?? 0u64
+        if at == 0u64 { continue }
+        let name: str = line[0..at].clone()
+        let value: str = line[at + 1u64..line.len()].clone()
+        out.push((ascii_lower(name.trim()), value.trim().clone()))
+    }
+    out
+}
+
+fn take_part(id: u64, part: i32) -> Vec<u8> needs { Native } {
+    let none: Vec<u8> = []
+    let size = Native.take(id, part, mut none)
+    if size == 0u64 { return [] }
+    let out: Vec<u8> = Vec.zeroed_u8(size)
+    let _ = Native.take(id, part, mut out)
+    out
+}
+
+fn once(r: Request, url: str) -> Response needs { Native, std.tasks.Tasks } fails { NetError } {
+    let lines = header_lines(r.headers)?
+    let id = Native.start(url, r.method, lines, r.body, r.agent, r.file, 1i32, r.connect_ms, r.total_ms, r.max_bytes, r.slot)
+    if id == 0u64 { fail NetError { why: .Io } }
+    let wait: i64 = 2
+    let stopped = false
+    while Native.done(id) == 0i32 {
+        try { std.tasks.sleep(std.time.millis(wait))? } catch { std.tasks.Cancelled {} => { if !stopped { stopped = true; Native.stop(id) } } }
+        if wait < 16 { wait += 2 }
+    }
+    let code = Native.result(id)
+    let head = std.text.from_utf8(take_part(id, 0i32)) ?? ""
+    let body = take_part(id, 1i32)
+    Native.free(id)
+    if code <= 0i32 { fail NetError { why: failure(code) } }
+    Response { status: code.to_u32(), headers: parse_headers(head), body, url: url.clone() }
+}
+
+/// Undoes the content encoding. Servers compress even when nobody asked for it.
+fn decode(move r: Response, max: u64) -> Response fails { NetError } {
+    let how = ascii_lower(r.header("content-encoding") ?? "")
+    if how.is_empty() || how == "identity" || r.body.is_empty() { return r }
+    let body = try {
+        match how {
+            "gzip" | "x-gzip" => std.compress.gzip.decompress(r.body, max)?
+            "br" => brotli.decompress(r.body, max)?
+            "deflate" => std.compress.deflate.inflate_raw(r.body, max)?
+            _ => fail NetError { why: .Encoding }
+        }
+    } catch { _ => fail NetError { why: .Encoding } }
+    Response { body, ..move r }
+}
+
+fn is_redirect(status: u32) -> bool { status == 301u32 || status == 302u32 || status == 303u32 || status == 307u32 || status == 308u32 }
+
+pub layer Http.Live: Http needs { Native, std.tasks.Tasks } {
+    fn progress(slot: u64) -> u64 { Native.received(slot) }
+    fn send(request: Request) -> Response fails { NetError } {
+        let url = request.url.clone()
+        let left = request.redirects
+        loop {
+            let r = once(request, url)?
+            if !is_redirect(r.status) || left == 0u64 { return decode(move r, request.max_bytes)? }
+            left -= 1u64
+            let .Some(to) = r.header("location") else { return move r }
+            let next = try { Url.parse(url)?.join(to)? } catch { _ => fail NetError { why: .Redirect } }
+            let text = next.to_str()
+            if url.starts_with("https://") && !text.starts_with("https://") { fail NetError { why: .Redirect } }
+            // A credential must not follow a redirect to another host.
+            let same = try { Url.parse(url)?.host == next.host } catch { _ => false }
+            if !same && request.headers.any(|h| { let n = ascii_lower(h.0); n == "authorization" || n == "cookie" }) { fail NetError { why: .Redirect } }
+            url = text
+        }
+    }
+}

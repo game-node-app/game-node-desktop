@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Runs the tests of `gn.net` against a local HTTP server."""
+import gzip, os, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body=b"", **headers):
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path == "/gzip":
+            self.answer(200, gzip.compress(b"packed text"), Content_Encoding="gzip")
+        elif self.path == "/big":
+            self.answer(200, b"x" * 2_000_000)
+        elif self.path == "/slow":
+            time.sleep(1.5)
+            self.answer(200)
+        elif self.path == "/go":
+            self.answer(302, Location="/echo")
+        else:
+            text = f"{self.command} {self.headers.get('X-One', '')} ".encode() + body
+            self.answer(201 if self.command == "POST" else 200, text, X_Answer="yes")
+
+    do_POST = do_GET
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+env = dict(os.environ, GN_NET_TEST=f"http://127.0.0.1:{server.server_port}")
+gnb = Path(__file__).resolve().parent / "gnb"
+sys.exit(subprocess.run([gnb, "test", "gn.net", *sys.argv[1:]], env=env).returncode)

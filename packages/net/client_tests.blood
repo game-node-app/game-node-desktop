@@ -1,0 +1,54 @@
+/// These need the local server of `scripts/net-test`; without its address they do nothing.
+namespace gn.net
+
+fn server() -> str needs { std.sys.Env } { std.os.env("GN_NET_TEST") ?? "" }
+
+fn why(r: Request) -> Option<Failure> needs { Http } {
+    try { let _ = Http.send(r)?; Option<Failure>.None } catch { NetError { why } => .Some(why) }
+}
+
+test "a transfer returns the status, headers and body" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native } { provide { Http.Live } {
+        let at = server()
+        if at.is_empty() { return }
+        let r = Http.send(Request { url: "$at/echo", method: "POST", headers: [("X-One", "1")], body: ['h', 'i'] })?
+        assert r.status == 201u32
+        assert r.text() == "POST 1 hi"
+        assert r.header("x-answer") == .Some("yes")
+    } }
+}
+
+test "gzip bodies are unpacked" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native } { provide { Http.Live } {
+        let at = server()
+        if at.is_empty() { return }
+        assert get("$at/gzip")?.text() == "packed text"
+    } }
+}
+
+test "limits, time and redirects are enforced" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native } { provide { Http.Live } {
+        let at = server()
+        if at.is_empty() { return }
+        assert why(Request { url: "$at/big", max_bytes: 1000 }) == .Some(.TooLarge)
+        assert why(Request { url: "$at/slow", total_ms: 300 }) == .Some(.Timeout)
+        let closed = why(Request { url: "http://127.0.0.1:9/", connect_ms: 400 })
+        assert closed == .Some(.Connect) || closed == .Some(.Timeout)
+        assert Http.send(Request { url: "$at/go" })?.status == 302u32
+        assert Http.send(Request { url: "$at/go", redirects: 2 })?.text() == "GET  "
+    } }
+}
+
+test "a file receives a large body" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native } { provide { Http.Live } {
+        let at = server()
+        if at.is_empty() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-net")?
+        defer dir.close()?
+        let file = dir.join("big.bin")?
+        let r = Http.send(Request { url: "$at/big", file: file.clone(), slot: 3 })?
+        assert r.body.is_empty()
+        assert std.sys.Fs.read(file)?.len() == 2_000_000u64
+        assert Http.progress(3) == 2_000_000u64
+    } }
+}

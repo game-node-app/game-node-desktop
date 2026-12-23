@@ -67,3 +67,10 @@ could stay empty after a long scroll.
 
 Start at login: the installed program now writes its Run value at each start. The
 value was checked in the real registry; a login to Windows was not tried.
+
+## After the removal of the old edition — 2026-12-23
+
+The release build made from this branch was installed over the previous one. It opened the saved library
+with the same accounts (1385 games, 5 installed), with its covers, icons and Portuguese texts, and used
+9.8 MB in the tray. `gn.demo` showed the settings pages for tools, plugins and about, and the window for
+license notices with its fictional text. The full notices were not opened in the installed program.

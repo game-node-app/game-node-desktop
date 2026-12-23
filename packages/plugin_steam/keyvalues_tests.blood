@@ -1,0 +1,43 @@
+namespace gn.steam
+
+fn first(text: str) -> str fails { ParseError } { let all = parse(text)?; match all[0].1 { .Text(t) => t.clone(), _ => "block" } }
+fn refused(text: str) -> Option<ParseError> { try { let _ = parse(text)?; Option<ParseError>.None } catch { e => Option.Some(e) } }
+
+test "valid documents are read" {
+    assert parse("  \n\t ")?.is_empty()
+    assert first("\"a\" \"b\"")? == "b"
+    assert first("a b")? == "b"
+    assert first("\"a\"\t\t\"b c\"")? == "b c"
+    assert first("\u{feff}\"a\" \"b\"")? == "b"
+    let p = parse_root("\"P\" { \"x\" \"1\" \"y\" { \"z\" \"2\" } }", "p")?
+    assert plain(p, "X") == "1"
+    assert plain(inner(p, "y"), "z") == "2"
+    assert plain(p, "missing") == ""
+    let comments = parse("// header\n\"a\" \"1\" // trailing\n// more\n\"b\" \"2\"")?
+    assert comments.len() == 2u64 && comments[1].0 == "b"
+    assert first("\"a\" [$$X360] \"1\"")? == "1"
+    assert parse("\"a\" \"1\" [$$WIN32]\n\"b\" \"2\"")?.len() == 2u64
+    assert first("\"path\" \"D:\\\\Games\\\\Steam\"")? == "D:\\Games\\Steam"
+    assert first("\"a\" \"line\\nbreak\\t\\\"q\\\"\"")? == "line\nbreak\t\"q\""
+    assert first("\"a\" \"D:\\Games\"")? == "D:\\Games"
+    assert first("\"名前\" \"ゲーム\"")? == "ゲーム"
+    assert first("\"url\" \"http://x/y\"")? == "http://x/y"
+}
+
+test "malformed documents fail as a whole" {
+    for t in ["\"a", "\"a\" \"b", "\"a\" \"b\\"] { assert refused(t) == .Some(.Unterminated) }
+    for t in ["}", "\"a\" \"1\" }", "{ }"] { assert refused(t) == .Some(.UnexpectedClose) }
+    for t in ["\"a\"", "\"a\" }"] { assert refused(t) == .Some(.MissingValue) }
+    for t in ["\"a\" {", "\"a\" { \"b\" \"1\""] { assert refused(t) == .Some(.Unclosed) }
+    let deep = ""
+    for _ in 0..10_000 { deep.push("\"a\" {") }
+    assert refused(deep) == .Some(.TooDeep)
+    assert (try { let _ = parse_root("\"other\" { }", "AppState")?; false } catch { _ => true })
+    assert (try { let _ = parse_root("\"AppState\" \"text\"", "AppState")?; false } catch { _ => true })
+}
+
+test "paths of both systems have one spelling" {
+    for c in [("C:/Program Files (x86)/Steam", "C:\\Program Files (x86)\\Steam"), ("D:\\Games\\", "D:\\Games"), ("C:", "C:\\"), ("\\\\nas\\games\\steam", "\\\\nas\\games\\steam"), ("/home/me//.steam/", "/home/me/.steam"), ("/", "/"), ("\\\\?\\F:\\Games\\X", "F:\\Games\\X"), ("\\\\?\\UNC\\server\\games\\", "\\\\server\\games")] { assert normalize(c.0) == c.1 }
+    assert join("C:/Steam", "steamapps") == "C:\\Steam\\steamapps"
+    assert join("/a", "") == "/a"
+}

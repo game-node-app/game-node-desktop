@@ -1,0 +1,99 @@
+/// Valve's KeyValues text (`.vdf`, `.acf`): quoted or bare words, `{ }` blocks, `//` comments and
+/// `[$CONDITION]` tags, which are ignored. A malformed file fails as a whole.
+namespace gn.steam
+
+pub enum Value { Text(str), Block(Vec<(str, Value)>) }
+
+@derive(Eq, Show)
+pub enum ParseError { Unterminated, UnexpectedClose, MissingValue, Unclosed, TooDeep, NotText }
+
+enum Token { Word(str), Open, Close, End }
+
+struct Lexer { src: Vec<u8>, at: u64 = 0 }
+
+fn blank(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' || b == '\n' }
+
+fn skip_blank(mut l: Lexer) {
+    while l.at < l.src.len() {
+        let b = l.src[l.at]
+        if blank(b) { l.at += 1u64; continue }
+        let comment = b == '/' && l.at + 1u64 < l.src.len() && l.src[l.at + 1u64] == '/'
+        if !comment && b != '[' { return }
+        let stop: u8 = if comment { '\n' } else { ']' }
+        while l.at < l.src.len() && l.src[l.at] != stop { l.at += 1u64 }
+        if l.at < l.src.len() { l.at += 1u64 }
+    }
+}
+
+fn token(mut l: Lexer) -> Token fails { ParseError } {
+    skip_blank(mut l)
+    if l.at >= l.src.len() { return .End }
+    let b = l.src[l.at]
+    if b == '{' { l.at += 1u64; return .Open }
+    if b == '}' { l.at += 1u64; return .Close }
+    let out: Vec<u8> = []
+    if b != '"' {
+        while l.at < l.src.len() {
+            let c = l.src[l.at]
+            if blank(c) || c == '{' || c == '}' || c == '"' { break }
+            out.push(c)
+            l.at += 1u64
+        }
+        return .Word(std.text.from_utf8(out) ?? fail ParseError.NotText)
+    }
+    l.at += 1u64
+    loop {
+        if l.at >= l.src.len() { fail ParseError.Unterminated }
+        let c = l.src[l.at]
+        l.at += 1u64
+        if c == '"' { return .Word(std.text.from_utf8(out) ?? fail ParseError.NotText) }
+        if c == '\\' && l.at < l.src.len() {
+            let e = l.src[l.at]
+            l.at += 1u64
+            let real: u8 = if e == 'n' { '\n' } else if e == 't' { '\t' } else { e }
+            if !(e == 'n' || e == 't' || e == '"' || e == '\\') { out.push(c) }
+            out.push(real)
+        } else { out.push(c) }
+    }
+}
+
+fn entries(mut l: Lexer, depth: u64) -> Vec<(str, Value)> fails { ParseError } {
+    if depth > 32u64 { fail ParseError.TooDeep }
+    let out: Vec<(str, Value)> = []
+    loop {
+        let key = match token(mut l)? {
+            .Word(w) => w.clone()
+            .Open => fail ParseError.UnexpectedClose
+            .Close => { if depth == 0u64 { fail ParseError.UnexpectedClose }; return out }
+            .End => { if depth > 0u64 { fail ParseError.Unclosed }; return out }
+        }
+        match token(mut l)? {
+            .Word(w) => out.push((key, .Text(w.clone())))
+            .Open => out.push((key, .Block(entries(mut l, depth + 1u64)?)))
+            _ => fail ParseError.MissingValue
+        }
+    }
+}
+
+pub fn parse(text: str) -> Vec<(str, Value)> fails { ParseError } {
+    let body: str = if text.starts_with("\u{feff}") { text[3..text.len()].clone() } else { text.clone() }
+    let l = Lexer { src: std.bytes.of_str(body) }
+    entries(mut l, 0u64)?
+}
+
+/// The block `name` at the top of the file.
+pub fn parse_root(text: str, name: str) -> Value fails { ParseError } {
+    for e in parse(text)? { if e.0.eq_ignore_ascii_case(name) && e.1 is .Block(_) { return e.1.clone() } }
+    fail ParseError.MissingValue
+}
+
+fn find(v: Value, key: str) -> Option<Value> {
+    if v is .Block(all) { for e in all { if e.0.eq_ignore_ascii_case(key) { return .Some(e.1.clone()) } } }
+    .None
+}
+fn is_block(v: Value) -> bool { v is .Block(_) }
+/// The trimmed text at `key`, or `""`.
+pub fn plain(v: Value, key: str) -> str { match find(v, key) { .Some(x) => match x { .Text(t) => t.trim(), _ => "" }, .None => "" } }
+/// The block at `key`, or an empty one.
+pub fn inner(v: Value, key: str) -> Value { match find(v, key) { .Some(x) => if is_block(x) { x.clone() } else { .Block([]) }, .None => .Block([]) } }
+pub fn list(v: Value) -> Vec<(str, Value)> { match v { .Block(all) => all.clone(), _ => [] } }

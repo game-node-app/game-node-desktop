@@ -1,0 +1,24 @@
+/// Text rules for the paths in Steam's files. They work for both systems on either one.
+namespace gn.steam
+
+pub fn is_windows_path(p: str) -> bool { p.len() >= 2u64 && std.text.is_ascii_alpha(p.byte(0u64)) && p.byte(1u64) == ':' || p.starts_with("\\\\") }
+
+fn parts(p: str, both: bool) -> Vec<str> {
+    let text = if both { std.text.replace(p, "\\", "/") } else { p.clone() }
+    [x.clone() for x in text.split("/") if !x.is_empty()]
+}
+
+/// One spelling for a folder: single separators, no end separator, no `\\?\` head.
+pub fn normalize(p: str) -> str {
+    if p.starts_with("\\\\?\\") {
+        let rest: str = p[4..p.len()].clone()
+        if rest.starts_with("UNC\\") { let tail: str = rest[4..rest.len()].clone(); return normalize("\\\\$tail") }
+        if is_windows_path(rest) { return normalize(rest) }
+    }
+    if !is_windows_path(p) { let text = std.text.join(parts(p, false), "/"); return if p.starts_with("/") { "/$text" } else { text } }
+    let body = parts(p, true)
+    let text = std.text.join(body, "\\")
+    if p.starts_with("\\\\") { "\\\\$text" } else if body.len() == 1u64 && text.ends_with(":") { "$text\\" } else { text }
+}
+
+pub fn join(base: str, child: str) -> str { let sep = if is_windows_path(base) { "\\" } else { "/" }; normalize("$base$sep$child") }

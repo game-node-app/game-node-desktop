@@ -1,0 +1,30 @@
+/// The play time Steam counts itself, from `userdata/<account>/config/localconfig.vdf`.
+namespace gn.steam
+
+fn whole(s: str) -> Option<i64> { try { let n = std.num.parse_i64(s.trim())?; if n < 0 { Option<i64>.None } else { .Some(n) } } catch { _ => Option<i64>.None } }
+
+/// Store id, seconds and the last start in Unix seconds. The account that played a game last wins.
+pub fn counters(roots: Vec<str>) -> Vec<(str, i64, Option<i64>)> needs { std.sys.Fs } {
+    let best: Map<str, (i64, i64)> = Map.new()
+    let seen: Set<str> = Set.new()
+    for r in roots {
+        let root = real(r)
+        if root.is_empty() || !seen.insert(std.text.lower(root)) { continue }
+        for account in names_in(join(root, "userdata")) {
+            if !is_number(account) { continue }
+            let file = join(root, "userdata/$account/config/localconfig.vdf")
+            let (config, _) = tree(file, "UserLocalConfigStore")
+            for app in list(inner(inner(inner(inner(config, "Software"), "Valve"), "Steam"), "apps")) {
+                if !is_number(app.0) || app.0.len() > 20u64 { continue }
+                let .Some(minutes) = whole(plain(app.1, "Playtime")) else { continue }
+                let .Some(at) = whole(plain(app.1, "LastPlayed")) else { continue }
+                if minutes > 100_000_000 { continue }
+                if best.lookup(app.0) is .Some(old) { if old.1 >= at { continue } }
+                best.insert(app.0.clone(), (minutes * 60, at))
+            }
+        }
+    }
+    let out: Vec<(str, i64, Option<i64>)> = []
+    for (id, v) in best.entries() { out.push((id.clone(), v.0, if v.1 == 0 { .None } else { .Some(v.1) })) }
+    out
+}

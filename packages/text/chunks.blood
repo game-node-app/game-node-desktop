@@ -1,0 +1,28 @@
+namespace gn.text
+
+/// Breaks `text` into lines of at most `room` characters, after a space where there is one. The
+/// space stays at the end of its line; a longer word breaks where the line ends.
+pub fn chunks(text: str, room: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    let word = ""
+    let (have, more): (u64, u64) = (0u64, 0u64)
+    for c in text.chars() {
+        if c == ' ' {
+            line.push(word)
+            line.push_char(c)
+            have += more + 1u64
+            word = ""
+            more = 0u64
+            continue
+        }
+        if have + more >= room {
+            if have > 0u64 { out.push(move line); line = ""; have = 0u64 } else { out.push(move word); word = ""; more = 0u64 }
+        }
+        word.push_char(c)
+        more += 1u64
+    }
+    line.push(word)
+    out.push(move line)
+    out
+}

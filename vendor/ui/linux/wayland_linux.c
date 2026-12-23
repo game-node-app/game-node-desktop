@@ -444,36 +444,132 @@ static const struct wl_keyboard_listener kbd_l = {
     .key = kbd_key, .modifiers = kbd_mods, .repeat_info = kbd_repeat,
 };
 
+// libwayland-cursor is loaded on demand: the shell works without it, with the compositor's cursor.
+typedef struct WlCursorImage {
+    uint32_t width, height, hotspot_x, hotspot_y, delay;
+} WlCursorImage;
+typedef struct WlCursor {
+    unsigned int    image_count;
+    WlCursorImage **images;
+    char           *name;
+} WlCursor;
+static struct {
+    bool tried;
+    void *(*theme_load)(const char *, int, struct wl_shm *);
+    void (*theme_destroy)(void *);
+    WlCursor *(*get_cursor)(void *, const char *);
+    struct wl_buffer *(*get_buffer)(WlCursorImage *);
+} g_wl_cursor_api;
+
+static bool wl_cursor_api_ready(void) {
+    if (!g_wl_cursor_api.tried) {
+        g_wl_cursor_api.tried = true;
+        void *lib = dlopen("libwayland-cursor.so.0", RTLD_NOW | RTLD_LOCAL);
+        if (lib) {
+            *(void **)&g_wl_cursor_api.theme_load = dlsym(lib, "wl_cursor_theme_load");
+            *(void **)&g_wl_cursor_api.theme_destroy = dlsym(lib, "wl_cursor_theme_destroy");
+            *(void **)&g_wl_cursor_api.get_cursor = dlsym(lib, "wl_cursor_theme_get_cursor");
+            *(void **)&g_wl_cursor_api.get_buffer = dlsym(lib, "wl_cursor_image_get_buffer");
+        }
+    }
+    return g_wl_cursor_api.theme_load && g_wl_cursor_api.theme_destroy && g_wl_cursor_api.get_cursor && g_wl_cursor_api.get_buffer;
+}
+
+static const char *const k_cursor_names[8][3] = {
+    [UI_CURSOR_DEFAULT] = { "default", "left_ptr", "arrow" },
+    [UI_CURSOR_POINTER] = { "pointer", "hand2", "hand1" },
+    [UI_CURSOR_TEXT] = { "text", "xterm", "ibeam" },
+    [UI_CURSOR_RESIZE_EW] = { "ew-resize", "sb_h_double_arrow", "col-resize" },
+    [UI_CURSOR_RESIZE_NS] = { "ns-resize", "sb_v_double_arrow", "row-resize" },
+    [UI_CURSOR_RESIZE_NWSE] = { "nwse-resize", "bottom_right_corner", "size_fdiag" },
+    [UI_CURSOR_RESIZE_NESW] = { "nesw-resize", "bottom_left_corner", "size_bdiag" },
+    [UI_CURSOR_NOT_ALLOWED] = { "not-allowed", "crossed_circle", "forbidden" },
+};
+
+UI_LINUX_INTERNAL void wayland_apply_cursor(LinuxShell *s, uint32_t kind) {
+    if (!s->wl_ptr || !s->wl_shm || !s->wl_comp || kind > UI_CURSOR_NOT_ALLOWED || !wl_cursor_api_ready()) return;
+    int32_t bs = s->wl_buffer_scale > 0 ? s->wl_buffer_scale : 1;
+    if (!s->wl_cursors) {
+        const char *size_text = getenv("XCURSOR_SIZE");
+        int size = size_text ? atoi(size_text) : 0;
+        if (size < 8 || size > 256) size = 24;
+        s->wl_cursors = g_wl_cursor_api.theme_load(getenv("XCURSOR_THEME"), size * bs, s->wl_shm);
+        if (!s->wl_cursors) return;
+    }
+    WlCursor *cur = NULL;
+    for (int i = 0; i < 3 && !cur; i++) cur = g_wl_cursor_api.get_cursor(s->wl_cursors, k_cursor_names[kind][i]);
+    if (!cur) cur = g_wl_cursor_api.get_cursor(s->wl_cursors, "left_ptr");
+    if (!cur || cur->image_count == 0u) return;
+    WlCursorImage *img = cur->images[0];
+    struct wl_buffer *buf = g_wl_cursor_api.get_buffer(img);
+    if (!buf) return;
+    if (!s->wl_cursor_surf) s->wl_cursor_surf = wl_compositor_create_surface(s->wl_comp);
+    if (!s->wl_cursor_surf) return;
+    if (s->wl_comp_ver >= 3u) wl_surface_set_buffer_scale(s->wl_cursor_surf, bs);
+    wl_surface_attach(s->wl_cursor_surf, buf, 0, 0);
+    wl_surface_damage(s->wl_cursor_surf, 0, 0, INT32_MAX, INT32_MAX);
+    wl_surface_commit(s->wl_cursor_surf);
+    wl_pointer_set_cursor(s->wl_ptr, s->ptr_enter_serial, s->wl_cursor_surf,
+                          (int32_t)img->hotspot_x / bs, (int32_t)img->hotspot_y / bs);
+    s->cursor_shown = kind;
+}
+
+// The resize border shows its own cursor; everywhere else the app's choice applies.
+static void ptr_refresh_cursor(LinuxShell *s) {
+    uint32_t edge = frameless_edge(s, s->ptr_x, s->ptr_y);
+    uint32_t want = edge != 0u ? edge_cursor(edge) : s->cursor_kind;
+    if (want != s->cursor_shown) wayland_apply_cursor(s, want);
+}
+
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {
-    (void)p; (void)ser; (void)sf;
+    (void)p; (void)sf;
     LinuxShell *s = d;
     double us = (double)ui_scale_of(s);
     s->ptr_x = wl_fixed_to_double(x) / us;
     s->ptr_y = wl_fixed_to_double(y) / us;
+    s->ptr_enter_serial = ser;
+    s->pointer_in = true;
+    s->cursor_shown = UINT32_MAX; // every enter starts with an undefined cursor
+    ptr_refresh_cursor(s);
+    push_point(s, EV_MOVE, s->ptr_x, s->ptr_y);
 }
-static void ptr_leave(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf) { (void)d; (void)p; (void)ser; (void)sf; }
+static void ptr_leave(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf) {
+    (void)p; (void)ser; (void)sf;
+    push_pointer_left((LinuxShell *)d);
+}
 static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
     (void)p; (void)t;
     LinuxShell *s = d;
     double us = (double)ui_scale_of(s);
     s->ptr_x = wl_fixed_to_double(x) / us;
     s->ptr_y = wl_fixed_to_double(y) / us;
+    ptr_refresh_cursor(s);
     push_point(s, EV_MOVE, s->ptr_x, s->ptr_y);
 }
 // A press and a release carry the point they happened at, so the host can tell a click from a drag.
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, uint32_t button, uint32_t state) {
     (void)p; (void)t;
     LinuxShell *s = d;
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
-    if (button == 0x110u) push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, s->ptr_x, s->ptr_y);
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        wl_clip_set_serial(s, ser);
+        s->ptr_button_serial = ser;
+        uint32_t edge = button == 0x110u ? frameless_edge(s, s->ptr_x, s->ptr_y) : 0u;
+        if (edge != 0u && s->xdg_top && s->wl_seat) {
+            xdg_toplevel_resize(s->xdg_top, s->wl_seat, ser, edge);
+            return;
+        }
+    }
+    // 0x110 left, 0x111 right, 0x112 middle
+    if (button >= 0x110u && button <= 0x112u) push_button(s, state == WL_POINTER_BUTTON_STATE_PRESSED, button == 0x111u ? UI_MOD_BUTTON_RIGHT : button == 0x112u ? UI_MOD_BUTTON_MIDDLE : 0u, s->ptr_x, s->ptr_y);
 }
-// Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
+// Wayland scrolls down by positive points; the Mac's deltas run the other way. A wheel
+// notch is about 10 of its points and scrolls 60 here, as WebKitGTK does; a touchpad is 1:1.
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
     (void)p; (void)t;
     LinuxShell *s = d;
-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
-    double dy = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
-    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .b = clamp_fp16(dy), .t_ns = mono_ns() });
+    int32_t delta = clamp_fp16(-wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 6.0));
+    bool vertical = axis == WL_POINTER_AXIS_VERTICAL_SCROLL;
+    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = pointer_mods(s), .a = vertical ? 0 : delta, .b = vertical ? delta : 0, .t_ns = mono_ns() });
 }
 static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
 static void ptr_source(void *d, struct wl_pointer *p, uint32_t source) {
@@ -583,9 +679,11 @@ static void top_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h,
     s->pending_w = w;
     s->pending_h = h;
     s->pending_full = false;
+    s->pending_max = false;
     const uint32_t *st;
     wl_array_for_each(st, states) {
         if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) s->pending_full = true;
+        if (*st == XDG_TOPLEVEL_STATE_MAXIMIZED) s->pending_max = true;
     }
 }
 static void top_close(void *d, struct xdg_toplevel *t) {
@@ -597,15 +695,21 @@ static const struct xdg_toplevel_listener top_l = { .configure = top_configure, 
 static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
     LinuxShell *s = d;
     xdg_surface_ack_configure(xs, ser);
+    bool was_big = s->fullscreen || s->maximized;
     s->fullscreen = s->pending_full;
+    s->maximized = s->pending_max;
     s->configured = true;
-    if (s->pending_w > 0 && s->pending_h > 0) {
+    if (s->pending_w <= 0 || s->pending_h <= 0) {
+        // 0x0 leaves the size to the client: going back from maximized, that is the old size.
+        if (was_big && !s->fullscreen && !s->maximized && s->float_w > 0u) set_size(s, s->float_w, s->float_h);
+    } else {
         float ui_sc = ui_scale_of(s);
         long rw = lroundf((float)s->pending_w / ui_sc);
         long rh = lroundf((float)s->pending_h / ui_sc);
         uint32_t w_pt = rw < 1L ? 1u : (rw > 16384L ? 16384u : (uint32_t)rw);
         uint32_t h_pt = rh < 1L ? 1u : (rh > 16384L ? 16384u : (uint32_t)rh);
         set_size(s, w_pt, h_pt);
+        note_float_size(s);
     }
 }
 static const struct xdg_surface_listener surf_l = { .configure = surf_configure };
@@ -727,6 +831,8 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
                 wl_clip_ensure_device(s);
             }
         }
+    } else if (strcmp(iface, wl_shm_interface.name) == 0 && !s->wl_shm) {
+        s->wl_shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
     } else if (strcmp(iface, wl_seat_interface.name) == 0 && !s->wl_seat) {
         uint32_t bind_ver = ver < 5u ? ver : 5u;
         s->wl_seat = wl_registry_bind(reg, name, &wl_seat_interface, bind_ver);
@@ -772,6 +878,9 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     if (s->wl_surf) { wl_surface_destroy(s->wl_surf); s->wl_surf = NULL; }
     release_wl_keyboard(s);
     release_wl_pointer(s);
+    if (s->wl_cursor_surf) { wl_surface_destroy(s->wl_cursor_surf); s->wl_cursor_surf = NULL; }
+    if (s->wl_cursors) { g_wl_cursor_api.theme_destroy(s->wl_cursors); s->wl_cursors = NULL; }
+    if (s->wl_shm) { wl_shm_destroy(s->wl_shm); s->wl_shm = NULL; }
     if (s->wl_seat) {
         if (s->wl_seat_ver >= 5u) wl_seat_release(s->wl_seat);
         else wl_seat_destroy(s->wl_seat);
@@ -843,7 +952,7 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
         s->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(s->deco_mgr, s->xdg_top);
         if (s->deco) {
             zxdg_toplevel_decoration_v1_add_listener(s->deco, &deco_l, s);
-            uint32_t mode = s->is_panel
+            uint32_t mode = s->is_panel || s->frameless
                 ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
                 : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
             zxdg_toplevel_decoration_v1_set_mode(s->deco, mode);
@@ -861,6 +970,10 @@ UI_LINUX_INTERNAL bool open_wayland(LinuxShell *s) {
             wl_surface_set_input_region(s->wl_surf, empty);
             wl_region_destroy(empty);
         }
+    }
+    if (s->show_maximized && ui_shell_core_is_visible(&s->core)) {
+        xdg_toplevel_set_maximized(s->xdg_top);
+        s->show_maximized = false;
     }
     wl_surface_commit(s->wl_surf);
     for (int i = 0; i < 50 && !s->configured; i++) {
@@ -985,7 +1098,12 @@ UI_LINUX_INTERNAL uint64_t wayland_set_visible(LinuxShell *s) {
         wl_surface_commit(s->wl_surf);
         if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return 0; }
         s->configured = false;
-    } else if (!s->configured) {
+        // Unmapping drops the maximized state: ask for it again when the window comes back.
+        s->show_maximized = s->show_maximized || s->maximized;
+    } else if (!s->configured || s->show_maximized) {
+        s->configured = false;
+        if (s->show_maximized && s->xdg_top) xdg_toplevel_set_maximized(s->xdg_top);
+        s->show_maximized = false;
         wl_surface_commit(s->wl_surf);
         for (int i = 0; i < 50 && !s->configured; i++) {
             if (wl_display_roundtrip(s->wl_dpy) < 0) { ui_shell_core_set_visible(&s->core, false); shell_die(s); return 0; }
@@ -999,6 +1117,23 @@ UI_LINUX_INTERNAL void wayland_set_title(LinuxShell *s) {
     if (!s || !s->xdg_top) return;
     xdg_toplevel_set_title(s->xdg_top, s->title);
     if (s->wl_dpy && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
+}
+
+UI_LINUX_INTERNAL uint64_t wayland_window_command(LinuxShell *s, uint64_t command) {
+    if (!s->xdg_top) return 0u;
+    switch (command) {
+        case UI_WINDOW_CMD_MINIMIZE: xdg_toplevel_set_minimized(s->xdg_top); break;
+        case UI_WINDOW_CMD_MAXIMIZE: xdg_toplevel_set_maximized(s->xdg_top); break;
+        case UI_WINDOW_CMD_RESTORE:  xdg_toplevel_unset_maximized(s->xdg_top); break;
+        case UI_WINDOW_CMD_START_DRAG:
+            if (!s->wl_seat) return 0u;
+            xdg_toplevel_move(s->xdg_top, s->wl_seat, s->ptr_button_serial);
+            break;
+        // Raising a window needs an activation token from the app that has focus.
+        default: return 0u;
+    }
+    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return 0u; }
+    return 1u;
 }
 
 UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s) {

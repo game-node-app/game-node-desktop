@@ -55,6 +55,7 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
 //   [20 .. 275] : MAX_IMAGES(256) uploaded image SRVs (t7)
 //   [276 .. 339]: UI_MAX_EXTERNAL(64) external texture SRVs (t7)
 #define SRV_RING_STRIDE    6u
+#define RING_PARTS         SRV_RING_STRIDE
 #define SRV_SLOT_ATLAS     (RING_COUNT * SRV_RING_STRIDE)
 #define SRV_SLOT_DUMMY     (SRV_SLOT_ATLAS + 1u)
 #define SRV_SLOT_IMAGES    (SRV_SLOT_DUMMY + 1u)
@@ -482,6 +483,7 @@ struct UiGpu {
     HANDLE                      fence_ev;
     uint64_t                    fence_next;
     uint64_t                    ring_fence[RING_COUNT];
+    uint32_t                    ring_cap[RING_PARTS]; // Elements each array of a slot holds.
     uint64_t                    atlas_fence;
     uint32_t                    ring_ix;
 
@@ -501,10 +503,14 @@ struct UiGpu {
     ID3D12Resource             *atlas_tex;
     ID3D12Resource             *atlas_upload;
     uint8_t                    *atlas_upload_ptr;
+    uint32_t                    atlas_upload_rows; // Rows the upload buffer holds; it grows on demand.
     ID3D12Resource             *dummy_tex;
 
     // Uploaded & external image slots.
     TexSlot                     images[MAX_IMAGES];
+    // Every upload waits for the GPU, so one buffer serves all of them. It grows on demand.
+    ID3D12Resource             *stage;
+    uint64_t                    stage_cap;
     TexSlot                     externals[UI_MAX_EXTERNAL];
 
     // Render targets: headless offscreen target OR swapchain backbuffers.
@@ -789,16 +795,21 @@ static bool upload_rgba_to_tex(
 
     uint32_t aligned_pitch = (uint32_t)align_up((uint64_t)w * 4uLL, (uint64_t)D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
     uint64_t stage_bytes = (uint64_t)aligned_pitch * (uint64_t)h;
-    ID3D12Resource *stage = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, stage_bytes, D3D12_RESOURCE_STATE_GENERIC_READ);
-    if (!stage) {
-        COM_RELEASE(tex);
-        return false;
+    if (!g->stage || g->stage_cap < stage_bytes) {
+        COM_RELEASE(g->stage);
+        g->stage_cap = align_up(stage_bytes, 65536uLL);
+        g->stage = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, g->stage_cap, D3D12_RESOURCE_STATE_GENERIC_READ);
+        if (!g->stage) {
+            g->stage_cap = 0u;
+            COM_RELEASE(tex);
+            return false;
+        }
     }
+    ID3D12Resource *stage = g->stage;
 
     uint8_t *mapped = NULL;
     D3D12_RANGE zero_r = { 0u, 0u };
     if (FAILED(ID3D12Resource_Map(stage, 0u, &zero_r, (void **)&mapped)) || !mapped) {
-        COM_RELEASE(stage);
         COM_RELEASE(tex);
         return false;
     }
@@ -812,7 +823,6 @@ static bool upload_rgba_to_tex(
     wait_gpu_idle(g);
     ID3D12CommandAllocator *alloc = g->allocs[0];
     if (FAILED(ID3D12CommandAllocator_Reset(alloc)) || FAILED(ID3D12GraphicsCommandList_Reset(g->cmd, alloc, NULL))) {
-        COM_RELEASE(stage);
         COM_RELEASE(tex);
         return false;
     }
@@ -838,14 +848,12 @@ static bool upload_rgba_to_tex(
     ID3D12GraphicsCommandList_CopyTextureRegion(g->cmd, &dst_loc, 0u, 0u, 0u, &src_loc, NULL);
     barrier_transition(g->cmd, tex, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     if (FAILED(ID3D12GraphicsCommandList_Close(g->cmd))) {
-        COM_RELEASE(stage);
         COM_RELEASE(tex);
         return false;
     }
     ID3D12CommandList *lists[1] = { (ID3D12CommandList *)g->cmd };
     ID3D12CommandQueue_ExecuteCommandLists(g->shared->queue, 1u, lists);
     wait_gpu_idle(g);
-    COM_RELEASE(stage);
     *out_tex = tex;
     return true;
 }
@@ -854,6 +862,8 @@ static void release_gpu_objects(UiGpu *g, bool skip_wait) {
     if (!skip_wait) wait_gpu_idle(g);
     drop_targets(g);
     COM_RELEASE(g->swapchain);
+    COM_RELEASE(g->stage);
+    g->stage_cap = 0u;
     for (uint32_t i = 0u; i < MAX_IMAGES; i++) {
         COM_RELEASE(g->images[i].tex);
         memset(&g->images[i], 0, sizeof(g->images[i]));
@@ -868,6 +878,7 @@ static void release_gpu_objects(UiGpu *g, bool skip_wait) {
         g->atlas_upload_ptr = NULL;
     }
     COM_RELEASE(g->atlas_upload);
+    g->atlas_upload_rows = 0u;
     COM_RELEASE(g->atlas_tex);
     if (g->ring_buf && g->ring_ptr) {
         ID3D12Resource_Unmap(g->ring_buf, 0u, NULL);
@@ -879,6 +890,77 @@ static void release_gpu_objects(UiGpu *g, bool skip_wait) {
     COM_RELEASE(g->fence);
     COM_RELEASE(g->rtv_heap);
     COM_RELEASE(g->srv_heap);
+}
+
+// The arrays of a ring slot, in the order of their SRVs (t0..t5), and the most one frame may use.
+static const uint32_t RING_STRIDE[RING_PARTS] = { sizeof(QuadInst), sizeof(TriInst), sizeof(GlyphInst), sizeof(ClipRect), sizeof(StrokeInst), sizeof(ImageInst) };
+static const uint32_t RING_MOST[RING_PARTS] = { MAX_QUADS, MAX_TRIS, MAX_GLYPHS, MAX_CLIPS, MAX_STROKES, MAX_IMAGE_INSTS };
+
+// Makes every ring slot hold `need` elements of each array. A new ring starts with the double, so
+// this seldom happens; the first call makes exactly `need`. Every section is aligned to 1280 bytes.
+static bool ring_room(UiGpu *g, const uint32_t need[RING_PARTS]) {
+    uint32_t cap[RING_PARTS];
+    bool fits = true;
+    for (uint32_t i = 0u; i < RING_PARTS; i++) {
+        cap[i] = g->ring_cap[i];
+        if (need[i] <= cap[i]) continue;
+        fits = false;
+        cap[i] = g->ring_buf ? need[i] * 2u : need[i];
+        if (cap[i] > RING_MOST[i]) cap[i] = RING_MOST[i];
+    }
+    if (fits) return true;
+
+    ID3D12Device *dev = g->shared->device;
+    uint64_t at[RING_PARTS], off = align_up_any(256uLL, RING_ALIGN);
+    for (uint32_t i = 0u; i < RING_PARTS; i++) {
+        at[i] = off;
+        off = align_up_any(off + (uint64_t)cap[i] * RING_STRIDE[i], RING_ALIGN);
+    }
+    ID3D12Resource *buf = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, off * RING_COUNT, D3D12_RESOURCE_STATE_GENERIC_READ);
+    uint8_t *ptr = NULL;
+    D3D12_RANGE zero_r = { 0u, 0u };
+    if (!buf || FAILED(ID3D12Resource_Map(buf, 0u, &zero_r, (void **)&ptr)) || !ptr) {
+        COM_RELEASE(buf);
+        return false;
+    }
+    if (g->ring_buf) {
+        wait_gpu_idle(g);
+        if (g->ring_ptr) ID3D12Resource_Unmap(g->ring_buf, 0u, NULL);
+        COM_RELEASE(g->ring_buf);
+    }
+    g->ring_buf = buf;
+    g->ring_ptr = ptr;
+    g->ring_gpu = ID3D12Resource_GetGPUVirtualAddress(buf);
+    g->ring_slot_bytes = off;
+    g->off_uni = 0uLL;
+    g->off_quads = at[0]; g->off_tris = at[1]; g->off_glyphs = at[2];
+    g->off_clips = at[3]; g->off_strokes = at[4]; g->off_images = at[5];
+    memcpy(g->ring_cap, cap, sizeof(cap));
+    for (uint32_t ri = 0u; ri < RING_COUNT; ri++) {
+        for (uint32_t i = 0u; i < RING_PARTS; i++) {
+            write_buf_srv(dev, buf, (uint64_t)ri * off + at[i], cap[i], RING_STRIDE[i], srv_cpu(g, ri * SRV_RING_STRIDE + i));
+        }
+    }
+    return true;
+}
+
+// Makes the atlas upload buffer hold `rows` rows. The GPU must not read the old one any more.
+static bool atlas_upload_room(UiGpu *g, uint32_t rows) {
+    if (g->atlas_upload_ptr && g->atlas_upload_rows >= rows) return true;
+    rows = (rows + 127u) & ~127u;
+    ID3D12Resource *buf = create_buffer(g->shared->device, D3D12_HEAP_TYPE_UPLOAD, (uint64_t)rows * UI_ATLAS_DIM, D3D12_RESOURCE_STATE_GENERIC_READ);
+    uint8_t *ptr = NULL;
+    D3D12_RANGE zero_r = { 0u, 0u };
+    if (!buf || FAILED(ID3D12Resource_Map(buf, 0u, &zero_r, (void **)&ptr)) || !ptr) {
+        COM_RELEASE(buf);
+        return false;
+    }
+    if (g->atlas_upload && g->atlas_upload_ptr) ID3D12Resource_Unmap(g->atlas_upload, 0u, NULL);
+    COM_RELEASE(g->atlas_upload);
+    g->atlas_upload = buf;
+    g->atlas_upload_ptr = ptr;
+    g->atlas_upload_rows = rows;
+    return true;
 }
 
 static bool create_gpu_objects(UiGpu *g) {
@@ -919,39 +1001,14 @@ static bool create_gpu_objects(UiGpu *g) {
     }
     (void)ID3D12GraphicsCommandList_Close(g->cmd);
 
-    // 3. Persistent triple-buffered UPLOAD ring (every section aligned to 1280 bytes).
-    uint64_t off = 0uLL;
-    g->off_uni     = off; off = align_up_any(off + 256uLL, RING_ALIGN);
-    g->off_quads   = off; off = align_up_any(off + (uint64_t)MAX_QUADS * sizeof(QuadInst), RING_ALIGN);
-    g->off_tris    = off; off = align_up_any(off + (uint64_t)MAX_TRIS * sizeof(TriInst), RING_ALIGN);
-    g->off_glyphs  = off; off = align_up_any(off + (uint64_t)MAX_GLYPHS * sizeof(GlyphInst), RING_ALIGN);
-    g->off_clips   = off; off = align_up_any(off + (uint64_t)MAX_CLIPS * sizeof(ClipRect), RING_ALIGN);
-    g->off_strokes = off; off = align_up_any(off + (uint64_t)MAX_STROKES * sizeof(StrokeInst), RING_ALIGN);
-    g->off_images  = off; off = align_up_any(off + (uint64_t)MAX_IMAGE_INSTS * sizeof(ImageInst), RING_ALIGN);
-    g->ring_slot_bytes = off;
+    // 3. Persistent triple-buffered UPLOAD ring: small at first, it grows with the largest frame.
+    const uint32_t first[RING_PARTS] = { 1024u, 512u, 4096u, 1024u, 512u, 128u };
+    memset(g->ring_cap, 0, sizeof(g->ring_cap));
+    if (!ring_room(g, first)) return false;
 
-    g->ring_buf = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, g->ring_slot_bytes * RING_COUNT, D3D12_RESOURCE_STATE_GENERIC_READ);
-    if (!g->ring_buf) return false;
-    D3D12_RANGE zero_r = { 0u, 0u };
-    if (FAILED(ID3D12Resource_Map(g->ring_buf, 0u, &zero_r, (void **)&g->ring_ptr)) || !g->ring_ptr) return false;
-    g->ring_gpu = ID3D12Resource_GetGPUVirtualAddress(g->ring_buf);
-
-    for (uint32_t ri = 0u; ri < RING_COUNT; ri++) {
-        uint64_t base = (uint64_t)ri * g->ring_slot_bytes;
-        uint32_t s = ri * SRV_RING_STRIDE;
-        write_buf_srv(dev, g->ring_buf, base + g->off_quads,   MAX_QUADS,       sizeof(QuadInst),    srv_cpu(g, s + 0u));
-        write_buf_srv(dev, g->ring_buf, base + g->off_tris,    MAX_TRIS,        sizeof(TriInst),     srv_cpu(g, s + 1u));
-        write_buf_srv(dev, g->ring_buf, base + g->off_glyphs,  MAX_GLYPHS,      sizeof(GlyphInst),   srv_cpu(g, s + 2u));
-        write_buf_srv(dev, g->ring_buf, base + g->off_clips,   MAX_CLIPS,       sizeof(ClipRect),    srv_cpu(g, s + 3u));
-        write_buf_srv(dev, g->ring_buf, base + g->off_strokes, MAX_STROKES,     sizeof(StrokeInst),  srv_cpu(g, s + 4u));
-        write_buf_srv(dev, g->ring_buf, base + g->off_images,  MAX_IMAGE_INSTS, sizeof(ImageInst),   srv_cpu(g, s + 5u));
-    }
-
-    // 4. R8 2048x2048 glyph atlas texture + upload buffer.
+    // 4. R8 2048x2048 glyph atlas texture + upload buffer for some rows.
     g->atlas_tex = create_tex2d(dev, UI_ATLAS_DIM, UI_ATLAS_DIM, DXGI_FORMAT_R8_UNORM, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL);
-    g->atlas_upload = create_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, (uint64_t)UI_ATLAS_DIM * UI_ATLAS_DIM, D3D12_RESOURCE_STATE_GENERIC_READ);
-    if (!g->atlas_tex || !g->atlas_upload) return false;
-    if (FAILED(ID3D12Resource_Map(g->atlas_upload, 0u, &zero_r, (void **)&g->atlas_upload_ptr)) || !g->atlas_upload_ptr) return false;
+    if (!g->atlas_tex || !atlas_upload_room(g, 128u)) return false;
     write_tex_srv(dev, g->atlas_tex, DXGI_FORMAT_R8_UNORM, srv_cpu(g, SRV_SLOT_ATLAS));
 
     // 5. Dummy 1x1 transparent RGBA8 texture (bound when no image slot is selected).
@@ -1481,6 +1538,9 @@ uint64_t ui_gpu_render(
     g->ring_ix = (g->ring_ix + 1u) % RING_COUNT;
     wait_fence_value(g, g->ring_fence[ri]);
 
+    const uint32_t need[RING_PARTS] = { qn, tn, gn, upload_cn, sn, in_n };
+    if (!ring_room(g, need)) return 0uLL;
+
     // Copy frame data directly into the persistently mapped UPLOAD ring slot.
     uint8_t *slot_cpu = g->ring_ptr + (size_t)ri * (size_t)g->ring_slot_bytes;
     D3D12_GPU_VIRTUAL_ADDRESS slot_gpu = g->ring_gpu + (uint64_t)ri * g->ring_slot_bytes;
@@ -1559,7 +1619,12 @@ uint64_t ui_gpu_render(
     if (atlas_dirty && dy1 > dy0) {
         wait_fence_value(g, g->atlas_fence);
         uint32_t rows = dy1 - dy0;
-        memcpy(g->atlas_upload_ptr + (size_t)dy0 * UI_ATLAS_DIM, ui_text_atlas(g->text) + (size_t)dy0 * UI_ATLAS_DIM, (size_t)rows * UI_ATLAS_DIM);
+        if (!atlas_upload_room(g, rows)) {
+            ui_text_mark_dirty_range(g->text, dy0, dy1);
+            (void)ID3D12GraphicsCommandList_Close(g->cmd);
+            return 0uLL;
+        }
+        memcpy(g->atlas_upload_ptr, ui_text_atlas(g->text) + (size_t)dy0 * UI_ATLAS_DIM, (size_t)rows * UI_ATLAS_DIM);
         barrier_transition(g->cmd, g->atlas_tex, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
         D3D12_TEXTURE_COPY_LOCATION dst_loc = {
             .pResource = g->atlas_tex,
@@ -1570,7 +1635,7 @@ uint64_t ui_gpu_render(
             .pResource = g->atlas_upload,
             .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
             .PlacedFootprint = {
-                .Offset = (uint64_t)dy0 * UI_ATLAS_DIM,
+                .Offset = 0uLL,
                 .Footprint = {
                     .Format = DXGI_FORMAT_R8_UNORM,
                     .Width = UI_ATLAS_DIM,

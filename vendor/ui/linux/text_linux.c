@@ -134,11 +134,18 @@ static bool fc_find(const char *object, const char *name, int weight, bool exact
     return ok;
 }
 
+// Rows of the atlas that hold glyphs: only these are cleared and uploaded.
+static uint32_t atlas_rows(const UiText *t) {
+    uint32_t rows = t->shelf_y == 0u ? 0u : t->shelf_y + t->shelf_h + 1u;
+    return rows > UI_ATLAS_DIM ? UI_ATLAS_DIM : rows;
+}
+
 static void forget_glyphs(UiText *t) {
     memset(t->glyphs, 0, sizeof(t->glyphs));
-    memset(t->atlas, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM);
+    uint32_t rows = atlas_rows(t);
+    memset(t->atlas, 0, (size_t)rows * UI_ATLAS_DIM);
     t->shelf_x = 1; t->shelf_y = 1; t->shelf_h = 0;
-    t->dirty_y0 = 0; t->dirty_y1 = UI_ATLAS_DIM;
+    t->dirty_y0 = rows > 0u ? 0u : UI_ATLAS_DIM; t->dirty_y1 = rows;
     t->atlas_full = false;
 }
 

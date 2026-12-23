@@ -55,6 +55,10 @@ pub enum SurfaceMode {
         start_hidden: bool = false
         unified_toolbar: bool = false
         tabbed: bool = false
+        /// No system title bar: the app draws its own. Resize borders, shadow and snapping stay native.
+        frameless: bool = false
+        /// First shown maximized (`WindowHost.set_visible` honours it for a window opened hidden).
+        maximized: bool = false
         min_w_pt: f32 = 0.0
         min_h_pt: f32 = 0.0
     }
@@ -105,7 +109,55 @@ pub enum PointerCursor {
     ResizeEW
     /// Vertical north-south resize cursor for horizontal splitters (`UI_CURSOR_RESIZE_NS`).
     ResizeNS
+    /// Diagonal cursor for a bottom-right or top-left corner (`UI_CURSOR_RESIZE_NWSE`).
+    ResizeNWSE
+    /// Diagonal cursor for a bottom-left or top-right corner (`UI_CURSOR_RESIZE_NESW`).
+    ResizeNESW
+    /// The control does not accept the pointer (`UI_CURSOR_NOT_ALLOWED`).
+    NotAllowed
 }
+
+/// Window management requests for `WindowHost.window_command` (`UI_WINDOW_CMD_*`).
+@derive(Eq, Show, Copy)
+pub enum WindowCommand {
+    Minimize
+    Maximize
+    Restore
+    ToggleMaximize
+    /// Unminimizes and asks the desktop to give the window focus.
+    Focus
+    /// Hands the current press to the desktop as a title-bar drag; a second one within the
+    /// double-click time toggles maximize instead.
+    StartDrag
+    /// Asks the window to close, exactly as the system close button does (`EV_QUIT`).
+    Close
+    /// Opens the system window menu at the pointer (Windows).
+    SystemMenu
+}
+
+@budget(max_heap_allocs: 0)
+pub fn WindowCommand.raw(c: ui.WindowCommand) -> u64 {
+    match c {
+        ui.WindowCommand.Minimize => 1u64
+        ui.WindowCommand.Maximize => 2u64
+        ui.WindowCommand.Restore => 3u64
+        ui.WindowCommand.ToggleMaximize => 4u64
+        ui.WindowCommand.Focus => 5u64
+        ui.WindowCommand.StartDrag => 6u64
+        ui.WindowCommand.Close => 7u64
+        ui.WindowCommand.SystemMenu => 8u64
+    }
+}
+
+/// `WindowHost.window_state` bits (`UI_WINDOW_STATE_*`).
+pub const WINDOW_STATE_MAXIMIZED: u64 = 1u64
+pub const WINDOW_STATE_MINIMIZED: u64 = 2u64
+pub const WINDOW_STATE_VISIBLE: u64 = 4u64
+pub const WINDOW_STATE_FOCUSED: u64 = 8u64
+pub const WINDOW_STATE_FULLSCREEN: u64 = 16u64
+
+/// How many numbers `WindowHost.window_frame` fills.
+pub const WINDOW_FRAME_LEN: u64 = 9u64
 
 /// Base surface kind discriminants in `WindowHost.open` (`UI_WINDOW_*`, bits 0..6).
 priv const WINDOW_KIND_STANDARD: u64 = 0u64
@@ -131,6 +183,10 @@ pub const WINDOW_LIGHT: u64 = 16384u64
 /// FFI bitmask flag in `WindowHost.open` (`UI_WINDOW_TABBED`): routes `Cmd+W` to the app and
 /// moves the macOS `Window -> Close` menu item to `Close Window` (`Cmd+Shift+W`) while key.
 pub const WINDOW_TABBED: u64 = 32768u64
+/// FFI bitmask flag in `WindowHost.open` (`UI_WINDOW_FRAMELESS`): the app draws the title bar.
+pub const WINDOW_FRAMELESS: u64 = 65536u64
+/// FFI bitmask flag in `WindowHost.open` (`UI_WINDOW_MAXIMIZED`): first shown maximized.
+pub const WINDOW_MAXIMIZED: u64 = 131072u64
 /// Maximum simultaneous native windows (`UI_MAX_WINDOWS` in `ui_host_abi.h`).
 pub const MAX_WINDOWS: u64 = 16u64
 /// Flag bit in `WindowHost.present_frame` (`UI_PRESENT_OFFSCREEN`) to render into the offscreen
@@ -277,11 +333,13 @@ impl std.Default for ui.SurfaceMode {
 @budget(max_heap_allocs: 0)
 pub fn SurfaceMode.open_bits(m: ui.SurfaceMode) -> u64 {
     match m {
-        ui.SurfaceMode.Standard { start_hidden, unified_toolbar, tabbed, .. } => {
+        ui.SurfaceMode.Standard { start_hidden, unified_toolbar, tabbed, frameless, maximized, .. } => {
             WINDOW_KIND_STANDARD
                 | (if start_hidden { ui.WINDOW_START_HIDDEN } else { 0u64 })
                 | (if unified_toolbar { ui.WINDOW_UNIFIED_TOOLBAR } else { 0u64 })
                 | (if tabbed { ui.WINDOW_TABBED } else { 0u64 })
+                | (if frameless { ui.WINDOW_FRAMELESS } else { 0u64 })
+                | (if maximized { ui.WINDOW_MAXIMIZED } else { 0u64 })
         }
         ui.SurfaceMode.FloatingPanel { start_hidden, focus, ignores_mouse, .. } => {
             let focus_bit: u64 = match focus {
@@ -356,6 +414,9 @@ pub fn PointerCursor.raw(c: ui.PointerCursor) -> u32 {
         ui.PointerCursor.Text => 2u32
         ui.PointerCursor.ResizeEW => 3u32
         ui.PointerCursor.ResizeNS => 4u32
+        ui.PointerCursor.ResizeNWSE => 5u32
+        ui.PointerCursor.ResizeNESW => 6u32
+        ui.PointerCursor.NotAllowed => 7u32
     }
 }
 
@@ -368,6 +429,9 @@ pub fn PointerCursor.from_raw(raw: u32) -> Option<ui.PointerCursor> {
         2u32 => Option.Some(ui.PointerCursor.Text)
         3u32 => Option.Some(ui.PointerCursor.ResizeEW)
         4u32 => Option.Some(ui.PointerCursor.ResizeNS)
+        5u32 => Option.Some(ui.PointerCursor.ResizeNWSE)
+        6u32 => Option.Some(ui.PointerCursor.ResizeNESW)
+        7u32 => Option.Some(ui.PointerCursor.NotAllowed)
         _ => Option.None
     }
 }
@@ -428,6 +492,17 @@ pub extern service WindowHost {
     /// are interactive non-blocking overlay hits. Rejects `blocking_len > rects.len`.
     fn set_overlay_hits(host: u64, rects: [ui.engine.ClipRect], blocking_len: u64) -> u64 = "blood_ui_set_overlay_hits"
     fn toggle_fullscreen(host: u64) -> u64 = "blood_ui_toggle_fullscreen"
+    /// The first live window's handle, or `0`: lets a handler reach the window of a one-window app.
+    fn main_window() -> u64 = "blood_ui_main_window"
+    /// Runs a `WindowCommand`; `1` when the desktop accepted it.
+    fn window_command(host: u64, command: u64) -> u64 = "blood_ui_window_command"
+    /// `WINDOW_STATE_*` bits.
+    fn window_state(host: u64) -> u64 = "blood_ui_window_state"
+    /// Fills `[x, y, w, h, work_x, work_y, work_w, work_h, scale]` in logical points, where `w` and
+    /// `h` are the content size. Returns `1`, `2` when the desktop hides positions (Wayland), or `0`.
+    fn window_frame(host: u64, mut out: [f32]) -> u64 = "blood_ui_window_frame"
+    /// Sets the window and taskbar icon from straight-alpha RGBA8 pixels.
+    fn set_window_icon(host: u64, rgba: [u8], w: u64, h: u64) -> u64 = "blood_ui_set_window_icon"
     fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
     fn poll(host: u64, wait_ms: u64, mut ev: [ui.engine.HostEvent]) -> u64 = "blood_ui_poll"
     fn poll_live(
@@ -541,7 +616,7 @@ priv fn host_abi_c_protos() -> str {
 }
 
 /// `ui_host_abi_gen.h`: the C declarations for `DisplayMetrics`, `A11yNode`, `ImeCursor`, and
-/// the 59 `WindowHost` `blood_ui_*` prototypes, derived from Blood via `@derive(abi.C)`.
+/// the 64 `WindowHost` `blood_ui_*` prototypes, derived from Blood via `@derive(abi.C)`.
 /// `window_host_tests.blood` verifies the checked-in header matches this output byte-for-byte.
 pub fn host_abi_c_header() -> str {
     let dm: Option<ui.DisplayMetrics> = .None

@@ -879,7 +879,9 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
                 let open_h = clamp_open_dim(sz.h, mn.h)
                 let want_vis = kind_visible(decl_spec.kind)
                 let defer_reveal = on_macos && !r.headless && want_vis
-                let start_hidden = !want_vis || defer_reveal
+                // A window with a saved place opens hidden, moves there, and only then shows.
+                let place_first = want_vis && !defer_reveal && !r.headless && kind_origin(decl_spec.kind) is .Some(_)
+                let start_hidden = !want_vis || defer_reveal || place_first
                 let mode = if r.headless {
                     decl_spec.kind.headless_mode(r.headless_scale)
                 } else {
@@ -907,6 +909,10 @@ pub fn Runner.reconcile_windows<WinId: std.Copy + std.Eq, Msg>(mut r: ui.app.Run
                     }
                     copy_bytes(shell_title_slice(r.sh, di), mut lw.title_bytes)
                     apply_initial_props(mut lw, r.fonts)
+                    if place_first {
+                        lw.sh.set_visible(true)
+                        lw.host_vis = .Visible
+                    }
                     let open_now = sample_host_clock(mut r)
                     if open_now > 0u64 { lw.session.sync_clock(open_now) }
                     r.live.push(move lw)
@@ -1941,6 +1947,20 @@ priv fn pump_to_turn<Msg>(slot: u64, move p: ui.engine.Pump<Msg>) -> ui.app.Turn
     }
 }
 
+/// What the window itself does with the pointer: the title-bar drag of a frameless window, and the
+/// pointer shape for the control under it.
+priv fn route_window_pointer<WinId, Msg>(mut lw: ui.app.WindowSlot<WinId, Msg>, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+    let x = ev.a.to_f32() / 16.0
+    let y = ev.b.to_f32() / 16.0
+    if ev.kind == ui.engine.EV_MOVE {
+        let _ = lw.sh.set_cursor(lw.session.scene.cursor_at(x, y))
+        return
+    }
+    let caption_h = kind_caption_h(lw.spec.kind)
+    if caption_h <= 0.0 || y < 0.0 || y >= caption_h || !(ui.engine.button_from_mods(ev.mods) is ui.Button.Left) { return }
+    if lw.session.scene.pick(.Control, x, y) is .None { let _ = lw.sh.command(ui.WindowCommand.StartDrag) }
+}
+
 priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Runner<WinId, Msg>) -> ui.app.TurnPump<Msg> needs { ui.WindowHost } {
     while r.ev_i < r.ev_n {
         let ev = r.ev_buf.get(r.ev_i)
@@ -2020,6 +2040,7 @@ priv fn advance_route<WinId: std.Copy + std.Eq, Msg: std.Clone>(mut r: ui.app.Ru
             r.live[ix].focused = false
             queue_window_change_for(mut r, ix)
         }
+        if ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_MOVE { route_window_pointer(mut r.live[ix], ev) }
         let (rd, pump) = ui.engine.RouteDriver.begin_step(mut r.live[ix].sh, ev, mut r.live[ix].session.scene)
         if !(pump is .Done) {
             r.route = move rd

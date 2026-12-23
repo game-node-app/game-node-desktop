@@ -4,7 +4,4 @@
 Package {
     name: "ui.inbox"
     caps: []
-    batches: [
-        Batch { name: "ui.inbox", include: ["vendor/ui/inbox/*.blood"], exclude: ["vendor/ui/inbox/*_tests.blood"] }
-    ]
 }

@@ -180,6 +180,13 @@ pub struct Id {
     bits: u64,
 }
 
+/// The identity as a number, to keep it outside a frame, such as in an atomic cell.
+@budget(max_heap_allocs: 0)
+pub fn Id.raw(id: ui.Id) -> u64 { id.bits }
+/// The identity that `Id.raw` gave.
+@budget(max_heap_allocs: 0)
+pub fn Id.from_raw(bits: u64) -> ui.Id { ui.Id { bits } }
+
 impl std.Eq for Id {
     @inline(always)
     fn eq(a: Id, b: Id) -> bool { a.bits == b.bits }

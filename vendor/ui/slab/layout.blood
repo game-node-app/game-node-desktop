@@ -737,8 +737,9 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
             stretch_w(decl, widths, i, x0, room, align, mut laid)
         }
         ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } | ui.engine.Kind.Stack => {
+            let left: f32 = if decl.kind[i] is ui.engine.Kind.List { at } { decl.lists[at.to_u64()].left } else { 0.0 }
             let room = if unnarrowed && px > 0.0 { more(inner_w, widest(decl, i, laid)) } else { inner_w }
-            stretch_w(decl, widths, i, x0, room, ui.Align.Start, mut laid)
+            stretch_w(decl, widths, i, x0 - left, room, ui.Align.Start, mut laid)
         }
         ui.engine.Kind.Button => {
             if !(heights[i] is ui.Sizing.Fixed { pt: _ }) && decl.text_len[i] != 0u32 && is_multiline_field(decl, i) {

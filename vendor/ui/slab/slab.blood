@@ -394,6 +394,9 @@ pub struct Style {
     /// or presses inside the nearest interactive ancestor's subtree (or direct parent's subtree if
     /// no ancestor is interactive). `FOCUS` is never inherited.
     inherit_hover: bool = false
+    /// Pointer shape while this control is under the pointer. `.None` picks one: a hand on controls,
+    /// an I-beam on text fields.
+    cursor: Option<ui.PointerCursor> = Option.None
     /// Presentation-only opacity window over the resolved presence opacity.
     opacity_window: ui.OpacityWindow = ui.OpacityWindow {}
     /// Local transition override, resolved via `ui.motion.Curve.resolve` (`Reduced` keeps fade and scroll lanes animated and snaps geometry; `Instant` snaps all). `.Inherit` uses the property default, `.Snap` lands immediately (and suppresses the node's own exit ghost), and `.Curve(spring)` uses an explicit spring and opts into FLIP/style motion; that exit curve applies to the node itself and is not inherited into descendant `Style.transition`.
@@ -494,6 +497,9 @@ pub fn Style.with_hover_opacity(s: ui.Style, hover_opacity: f32) -> ui.Style { u
 
 @budget(max_heap_allocs: 0)
 pub fn Style.with_pressed_opacity(s: ui.Style, pressed_opacity: f32) -> ui.Style { ui.Style { pressed_opacity: .Some(pressed_opacity), ..s } }
+
+@budget(max_heap_allocs: 0)
+pub fn Style.with_cursor(s: ui.Style, cursor: ui.PointerCursor) -> ui.Style { ui.Style { cursor: .Some(cursor), ..s } }
 
 @budget(max_heap_allocs: 0)
 pub fn Style.with_inherit_hover(s: ui.Style, inherit_hover: bool) -> ui.Style { ui.Style { inherit_hover, ..s } }

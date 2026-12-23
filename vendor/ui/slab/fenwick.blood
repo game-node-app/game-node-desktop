@@ -235,9 +235,10 @@ pub struct Sticky { row: u64, y: f32 }
 /// What `draw` needs to declare a list: the rows `first..end` to realize, the anchor row and
 /// its top against the list's top (layout places the other rows from it, so a wrong estimate
 /// above the anchor never moves it), the header to pin, and how many rows the list has in all,
-/// which a screen reader says as each row's set size.
+/// which a screen reader says as each row's set size. `left` moves the rows left, for a table
+/// that is wider than its window.
 @derive(Copy)
-pub struct ListAt { first: u64, end: u64, anchor: u64, top: f32, sticky: Option<ui.Sticky>, count: u64 }
+pub struct ListAt { first: u64, end: u64, anchor: u64, top: f32, sticky: Option<ui.Sticky>, count: u64, left: f32 = 0.0 }
 
 pub fn ListAt.none() -> ui.ListAt {
     ui.ListAt { first: 0, end: 0, anchor: 0, top: 0.0, sticky: Option<ui.Sticky>.None, count: 0 }

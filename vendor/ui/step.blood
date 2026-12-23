@@ -1610,7 +1610,8 @@ priv enum ProbeRole {
     MoveHover { target: InputTarget, x: f32, y: f32 }
     UpCaptured { target: InputTarget, button: ui.Button, started_on_top: bool, x: f32, y: f32 }
     CancelCaptured
-    Wheel { x: f32, y: f32 }
+    /// `at` is the place of the asked handler in the pointer routes; the next one is below it.
+    Wheel { x: f32, y: f32, at: u64, mods: ui.Mods }
     Key
     Composing { key: u64, empty: bool }
     CommitText { key: u64 }
@@ -1896,6 +1897,20 @@ priv fn start_probe<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>, key: u64, rol
     d.phase = .AfterInputProbe
     ui.begin_input_request(mut w, key, move event)
     .Draw
+}
+
+/// Offers a wheel turn that a handler passed on to the next handler below it, for example from an
+/// item of a list to the list. A scroll view between the two comes first.
+priv fn next_wheel_probe<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>, x: f32, y: f32, at: u64, mods: ui.Mods) -> Option<Pump<Msg>> from {} {
+    let .Some((p, rect, next)) = w.pick_input_below(x, y, at) else { return .None }
+    if w.scroll_range_below(x, y, at) is .Some((s, view)) && view > next && s.most > 0.0 { return .None }
+    let kind: ui.InputKind = match w.input_stashed {
+        .Some(ui.Input.Wheel { dx, dy, precise, .. }) => .Wheel { dx, dy, precise }
+        .Some(ui.Input.Pan { dy, .. }) => .Wheel { dx: 0.0, dy, precise: true }
+        _ => return .None
+    }
+    let ev = make_pos_ev(move kind, x, y, rect, mods, w.now_ns)
+    .Some(start_probe(mut d, mut w, p.target.owner.key, .Wheel { x, y, at: next, mods }, move ev))
 }
 
 priv fn try_sync_input_focus<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>) -> Option<Pump<Msg>> from {} {
@@ -2653,9 +2668,9 @@ fn InputDriver.begin_input_with_meta<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: u
             return (move d, move p)
         }
         ui.Input.Wheel { x, y, dy, dx, precise, .. } => {
-            if w.pick_input_below(x, y, w.pointer_routes_len()) is .Some((p, rect, _)) {
+            if w.pick_input_below(x, y, w.pointer_routes_len()) is .Some((p, rect, at)) {
                 w.input_stashed = .Some(clone_input(ev))
-                let pr = start_probe(mut d, mut w, p.target.owner.key, .Wheel { x, y }, make_pos_ev(.Wheel { dx, dy, precise }, x, y, rect, meta.mods, meta.time_ns))
+                let pr = start_probe(mut d, mut w, p.target.owner.key, .Wheel { x, y, at, mods: meta.mods }, make_pos_ev(.Wheel { dx, dy, precise }, x, y, rect, meta.mods, meta.time_ns))
                 return (move d, move pr)
             }
             let plan = ui.input_begin(mut w, ev, serial)
@@ -2663,9 +2678,9 @@ fn InputDriver.begin_input_with_meta<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: u
             return (move d, move p)
         }
         ui.Input.Pan { x, y, dy } => {
-            if w.pick_input_below(x, y, w.pointer_routes_len()) is .Some((p, rect, _)) {
+            if w.pick_input_below(x, y, w.pointer_routes_len()) is .Some((p, rect, at)) {
                 w.input_stashed = .Some(clone_input(ev))
-                let pr = start_probe(mut d, mut w, p.target.owner.key, .Wheel { x, y }, make_pos_ev(.Wheel { dx: 0.0, dy, precise: true }, x, y, rect, meta.mods, meta.time_ns))
+                let pr = start_probe(mut d, mut w, p.target.owner.key, .Wheel { x, y, at, mods: meta.mods }, make_pos_ev(.Wheel { dx: 0.0, dy, precise: true }, x, y, rect, meta.mods, meta.time_ns))
                 return (move d, move pr)
             }
             let plan = ui.input_begin(mut w, ev, serial)
@@ -3000,7 +3015,7 @@ fn InputDriver.after_draw<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<Ms
                         return .On { msg: move msg }
                     }
                 }
-                .Wheel { x, y } => {
+                .Wheel { x, y, at, mods } => {
                     if handled {
                         w.input_stashed = .None
                         w.eph.pointer_x = x
@@ -3010,6 +3025,7 @@ fn InputDriver.after_draw<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<Ms
                             return .On { msg: move msg }
                         }
                     } else {
+                        if next_wheel_probe(mut d, mut w, x, y, at, mods) is .Some(p) { return p }
                         let st = std.mem.replace(mut w.input_stashed, .None)
                         if st is .Some(ev) {
                             let plan = ui.input_begin(mut w, ev, d.input_serial)
@@ -3482,6 +3498,14 @@ fn bound_owned_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u
 
 @budget(max_heap_allocs: 0)
 priv fn bound_scope_key_slot<Msg>(w: Scene<Msg>, key: KeyIn, mods: Mods) -> Option<(u64, u32)> {
+    // GameNode: a shortcut that is a plain character or an editing key never takes it from a text field.
+    if !mods.ctrl && !mods.cmd && !mods.opt && w.field_route(w.eph.focus) is .Some(_) {
+        match key {
+            .Backspace | .Space | .Delete | .Home | .End | .Left | .Right => return .None
+            .Char { .. } => return .None
+            _ => {}
+        }
+    }
     let .Some(b) = w.routing.displayed.block else { return .None }
     let top_modal = w.routing.displayed.top_modal
     let layers = w.routing.displayed.keys

@@ -4,7 +4,4 @@
 Package {
     name: "ui.tokens"
     caps: []
-    batches: [
-        Batch { name: "ui.tokens", include: ["vendor/ui/tokens/*.blood"], exclude: ["vendor/ui/tokens/*_tests.blood"] }
-    ]
 }

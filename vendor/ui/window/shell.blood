@@ -220,6 +220,77 @@ pub fn Window.set_cursor(mut sh: ui.Window, cursor: ui.PointerCursor) -> bool ne
     ok
 }
 
+/// Asks the desktop to minimize, maximize, focus, move or close this window.
+@budget(max_heap_allocs: 0)
+pub fn Window.command(sh: ui.Window, command: ui.WindowCommand) -> bool needs { ui.WindowHost } {
+    ui.window_command(sh.core.host_handle(), command)
+}
+
+/// Asks the desktop to minimize, maximize, focus, move or close the window `host`.
+@budget(max_heap_allocs: 0)
+pub fn window_command(host: u64, command: ui.WindowCommand) -> bool needs { ui.WindowHost } {
+    host != 0u64 && ui.WindowHost.window_command(host, command.raw()) == 1u64
+}
+
+/// Maximized, minimized, visible, focused and full-screen state of a window.
+@derive(Copy, Eq, Show, std.Default)
+pub struct WindowState {
+    pub maximized: bool
+    pub minimized: bool
+    pub visible: bool
+    pub focused: bool
+    pub fullscreen: bool
+}
+
+@budget(max_heap_allocs: 0)
+pub fn window_state(host: u64) -> ui.WindowState needs { ui.WindowHost } {
+    let bits: u64 = if host == 0u64 { 0u64 } else { ui.WindowHost.window_state(host) }
+    ui.WindowState {
+        maximized: (bits & ui.WINDOW_STATE_MAXIMIZED) != 0u64
+        minimized: (bits & ui.WINDOW_STATE_MINIMIZED) != 0u64
+        visible: (bits & ui.WINDOW_STATE_VISIBLE) != 0u64
+        focused: (bits & ui.WINDOW_STATE_FOCUSED) != 0u64
+        fullscreen: (bits & ui.WINDOW_STATE_FULLSCREEN) != 0u64
+    }
+}
+
+/// Where a window is, in logical points. `w` and `h` are the content size; while the window is
+/// maximized or minimized this is the place and size it returns to.
+@derive(Copy, Eq)
+pub struct WindowFrame {
+    /// `.None` on desktops that do not tell a window its position (Wayland).
+    pub origin: Option<(f32, f32)>
+    pub w: f32
+    pub h: f32
+    /// Work area of the window's monitor.
+    pub work: ui.Rect
+    pub scale: f32
+}
+
+pub fn window_frame(host: u64) -> Option<ui.WindowFrame> needs { ui.WindowHost } {
+    if host == 0u64 { return .None }
+    let out: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let known = ui.WindowHost.window_frame(host, mut out)
+    if known == 0u64 { return .None }
+    .Some(ui.WindowFrame {
+        origin: if known == 1u64 { .Some((out[0], out[1])) } else { .None }
+        w: out[2]
+        h: out[3]
+        work: ui.Rect { x: out[4], y: out[5], w: out[6], h: out[7] }
+        scale: out[8]
+    })
+}
+
+/// Sets the window and taskbar icon from straight-alpha RGBA8 pixels, at most 512 by 512.
+/// `false` where the desktop takes it from the desktop entry instead (Wayland).
+pub fn set_window_icon(host: u64, rgba: [u8], w: u64, h: u64) -> bool needs { ui.WindowHost } {
+    host != 0u64 && ui.WindowHost.set_window_icon(host, rgba, w, h) == 1u64
+}
+
+/// The window of a one-window app, for handlers that do not hold the `Window`; `0` when none is open.
+@budget(max_heap_allocs: 0)
+pub fn main_window() -> u64 needs { ui.WindowHost } { ui.WindowHost.main_window() }
+
 /// Enqueues a `HostEvent` on this window's thread-safe inbox and wakes `poll`.
 @budget(max_heap_allocs: 0)
 pub fn Window.post_event(sh: ui.Window, kind: u32, mods: u32, a: i32, b: i32) -> bool needs { ui.WindowHost } {

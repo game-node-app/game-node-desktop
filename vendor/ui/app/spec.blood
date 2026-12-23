@@ -83,6 +83,12 @@ pub enum WindowKind {
         pub close: ui.app.ClosePolicy = .Close
         pub visible: bool = true
         pub tabbed: bool = false
+        /// The app draws the title bar. `caption_h` is the height of the top strip that moves the
+        /// window: a press there that lands on no control drags it, and a double press maximizes.
+        pub frameless: bool = false
+        pub caption_h: f32 = 0.0
+        /// Show the window maximized the first time.
+        pub maximized: bool = false
     }
     FloatingPanel {
         pub size: ui.app.Size
@@ -258,6 +264,14 @@ priv fn kind_origin(k: ui.app.WindowKind) -> Option<ui.app.Point> {
 }
 
 @budget(max_heap_allocs: 0)
+priv fn kind_caption_h(k: ui.app.WindowKind) -> f32 {
+    match k {
+        .Standard { frameless, caption_h, .. } => if frameless { caption_h } else { 0.0 }
+        _ => 0.0
+    }
+}
+
+@budget(max_heap_allocs: 0)
 priv fn kind_level(k: ui.app.WindowKind) -> Option<ui.WindowLevel> {
     match k {
         .OverlayHud { level, .. } => .Some(level)
@@ -270,10 +284,12 @@ priv fn kind_level(k: ui.app.WindowKind) -> Option<ui.WindowLevel> {
 pub fn WindowKind.surface_mode(k: ui.app.WindowKind, start_hidden: bool) -> ui.SurfaceMode {
     let mn = kind_min_size(k)
     match k {
-        .Standard { toolbar, tabbed, .. } => .Standard {
+        .Standard { toolbar, tabbed, frameless, maximized, .. } => .Standard {
             start_hidden
             unified_toolbar: !(toolbar is .None)
             tabbed
+            frameless
+            maximized
             min_w_pt: mn.w
             min_h_pt: mn.h
         }

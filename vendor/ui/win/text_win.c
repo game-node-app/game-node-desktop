@@ -48,8 +48,8 @@ _Static_assert(FACE_ID_CAP >= UI_FACE_SLOTS && FACE_ID_CAP <= 0x3FFFu, "face_cac
 // Bounded <= 4 MB shaped-glyph + width cache (~3.59 MB total footprint).
 #define SHAPE_CACHE_BITS      11u
 #define SHAPE_CACHE_SLOTS     (1u << SHAPE_CACHE_BITS)
-#define SHAPE_CACHE_GLYPH_CAP 98304u
-#define SHAPE_CACHE_TEXT_CAP  524288u
+#define SHAPE_CACHE_GLYPH_CAP 24576u
+#define SHAPE_CACHE_TEXT_CAP  131072u
 #define SHAPE_CACHE_PROBES    16u
 
 #define DW_RELEASE(p) do { if (p) { (p)->lpVtbl->Release(p); (p) = NULL; } } while (0)
@@ -395,15 +395,22 @@ static uint16_t intern_face(UiText *t, IDWriteFontFace *face, DWRITE_FONT_METRIC
     return id;
 }
 
+// Rows of the atlas that hold glyphs: only these are cleared and uploaded.
+static uint32_t atlas_rows(const UiText *t) {
+    uint32_t rows = t->shelf_y == 0u ? 0u : t->shelf_y + t->shelf_h + 1u;
+    return rows > UI_ATLAS_DIM ? UI_ATLAS_DIM : rows;
+}
+
 static void forget_glyphs(UiText *t) {
     clear_shape_cache(t);
     memset(t->glyphs, 0, sizeof(t->glyphs));
-    memset(t->atlas, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM);
+    uint32_t rows = atlas_rows(t);
+    memset(t->atlas, 0, (size_t)rows * UI_ATLAS_DIM);
     t->shelf_x = 1u;
     t->shelf_y = 1u;
     t->shelf_h = 0u;
-    t->dirty_y0 = 0u;
-    t->dirty_y1 = UI_ATLAS_DIM;
+    t->dirty_y0 = rows > 0u ? 0u : UI_ATLAS_DIM;
+    t->dirty_y1 = rows;
     t->atlas_full = false;
     clear_face_cache(t);
     for (uint32_t i = 0u; i < UI_FACE_SLOTS; i++) {
@@ -1384,7 +1391,7 @@ const uint8_t *ui_text_atlas(const UiText *t) {
 void ui_text_mark_all_dirty(UiText *t) {
     if (!t) return;
     t->dirty_y0 = 0u;
-    t->dirty_y1 = UI_ATLAS_DIM;
+    t->dirty_y1 = atlas_rows(t);
 }
 
 void ui_text_mark_dirty_range(UiText *t, uint32_t y0, uint32_t y1) {

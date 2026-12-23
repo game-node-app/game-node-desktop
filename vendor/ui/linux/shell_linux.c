@@ -25,6 +25,7 @@ UI_LINUX_DEP_LIB("xcb-randr");
 #ifndef UI_LINUX_A11Y_ENABLED
 #define UI_LINUX_A11Y_ENABLED 0
 #endif
+#include "../ui_clips.h"
 #include "../ui_host_table.h"
 #include "../ui_shell_core.h"
 
@@ -286,8 +287,62 @@ UI_LINUX_INTERNAL int32_t clamp_fp16(double v) {
     return (int32_t)llround(scaled);
 }
 
+// The keys that are down now, for pointer events: a click with Ctrl or Shift means something else.
+UI_LINUX_INTERNAL uint32_t pointer_mods(const LinuxShell *s) {
+    if (s->xwin != 0u) {
+        uint32_t on = s->x11_state; // Shift, Control, Mod1 (Alt), Mod4 (Super)
+        return ((on & 1u) ? MOD_SHIFT : 0u) | ((on & 4u) ? MOD_PRIMARY : 0u) | ((on & 8u) ? MOD_ALT : 0u) | ((on & 64u) ? MOD_SUPER : 0u);
+    }
+    return s->xkb_st ? xkb_mods(s->xkb_st) : 0u;
+}
+
+UI_LINUX_INTERNAL void push_button(LinuxShell *s, bool down, uint32_t button, double x_pt, double y_pt) {
+    push(s, (HostEvent){ .kind = down ? EV_DOWN : EV_UP, .mods = pointer_mods(s) | button, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
+}
+
 UI_LINUX_INTERNAL void push_point(LinuxShell *s, uint32_t kind, double x_pt, double y_pt) {
-    push(s, (HostEvent){ .kind = kind, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
+    push(s, (HostEvent){ .kind = kind, .mods = pointer_mods(s), .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
+}
+
+UI_LINUX_INTERNAL void push_pointer_left(LinuxShell *s) {
+    s->pointer_in = false;
+    push_point(s, EV_MOVE, -1.0, -1.0);
+}
+
+UI_LINUX_INTERNAL uint32_t frameless_edge(const LinuxShell *s, double x_pt, double y_pt) {
+    if (!s->frameless || s->maximized || s->fullscreen) return 0u;
+    double w = (double)s->w_pt, h = (double)s->h_pt, band = (double)UI_FRAMELESS_RESIZE_PT;
+    if (x_pt < 0.0 || y_pt < 0.0 || x_pt > w || y_pt > h) return 0u;
+    // Corners reach further along the border than the border is thick, so they are easy to hit.
+    double corner = band * 3.0;
+    bool on_x = x_pt < band || x_pt >= w - band, on_y = y_pt < band || y_pt >= h - band;
+    if (!on_x && !on_y) return 0u;
+    double rx = on_y ? corner : band, ry = on_x ? corner : band;
+    uint32_t edge = 0u;
+    if (y_pt < ry) edge |= 1u;
+    else if (y_pt >= h - ry) edge |= 2u;
+    if (x_pt < rx) edge |= 4u;
+    else if (x_pt >= w - rx) edge |= 8u;
+    return edge;
+}
+
+UI_LINUX_INTERNAL uint32_t edge_cursor(uint32_t edge) {
+    switch (edge) {
+        case 1u: case 2u:  return UI_CURSOR_RESIZE_NS;
+        case 4u: case 8u:  return UI_CURSOR_RESIZE_EW;
+        case 5u: case 10u: return UI_CURSOR_RESIZE_NWSE;
+        case 6u: case 9u:  return UI_CURSOR_RESIZE_NESW;
+        default:           return UI_CURSOR_DEFAULT;
+    }
+}
+
+UI_LINUX_INTERNAL void note_float_size(LinuxShell *s) {
+    if (s->maximized || s->fullscreen || (s->float_w == s->w_pt && s->float_h == s->h_pt)) return;
+    s->float_prev_w = s->float_w;
+    s->float_prev_h = s->float_h;
+    s->float_w = s->w_pt;
+    s->float_h = s->h_pt;
+    s->float_ns = mono_ns();
 }
 
 UI_LINUX_INTERNAL float ui_scale_of(const LinuxShell *s) {
@@ -628,6 +683,8 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
     s->no_key = (kind & UI_WINDOW_NO_KEY) != 0 || s->is_overlay;
     s->ignores_mouse = (kind & UI_WINDOW_IGNORES_MOUSE) != 0;
     s->activating = (kind & UI_WINDOW_ACTIVATING) != 0 && !s->no_key;
+    s->frameless = (kind & UI_WINDOW_FRAMELESS) != 0 && !s->is_panel;
+    s->show_maximized = (kind & UI_WINDOW_MAXIMIZED) != 0 && !s->is_panel;
     if ((kind & UI_WINDOW_HEADLESS_DAEMON) != 0) {
         s->headless_daemon = true;
         s->custom_headless = true;
@@ -648,6 +705,8 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
     }
     s->w_pt = w == 0uLL ? 800u : (w > 16384uLL ? 16384u : (uint32_t)w);
     s->h_pt = h == 0uLL ? 600u : (h > 16384uLL ? 16384u : (uint32_t)h);
+    s->float_w = s->w_pt;
+    s->float_h = s->h_pt;
     s->ui_scale = 1.0f;
     s->script_len = 240;
     s->rep_rate = 25;
@@ -710,6 +769,9 @@ static uint64_t headless_next_event(LinuxShell *s, HostEvent *ev_buf) {
     memset(&ev, 0, sizeof(ev));
     ev.t_ns = 1000000000uLL + (uint64_t)s->script_step * TICK_NS;
     int step = s->script_step++;
+    // UI_HEADLESS_STILL=1: no made-up input, only frames, for pictures of a given state.
+    // Each frame takes 10 ms, so work on other threads can end before the picture is saved.
+    if (getenv("UI_HEADLESS_STILL")) { if (step < 7) step = 7; (void)poll(NULL, 0, 10); }
     switch (step) {
         case 0: ev.kind = EV_MOVE; ev.a = (int32_t)(s->w_pt * 8u); ev.b = (int32_t)(s->h_pt * 8u); break;
         case 1: ev.kind = EV_KEY; ev.a = 9; break;
@@ -890,9 +952,490 @@ uint64_t blood_linux_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, ui
     return drain_inbox(s, ev_buf, ev_cap);
 }
 
+// Lower `IconRun` entries into centered `TextRun`s (face 0) reusing per-shell scratch buffers.
+// `UI_CAP_ICONS` stays unset because full-color BGRA8 icon atlasing and `blood_ui_evict_icon` are
+// not implemented yet; this keeps SF Symbols, file icons, and emoji visible on Linux without adding
+// a private PUA face slot.
+typedef struct LinuxIconMap {
+    const char *name;
+    const char *utf8; // Standard Unicode glyph covered by system sans / DejaVu Sans
+} LinuxIconMap;
+
+static const LinuxIconMap k_linux_icon_map[] = {
+    { "star",                       "\xE2\x98\x86" }, // ☆
+    { "star.fill",                  "\xE2\x98\x85" }, // ★
+    { "folder",                     "\xE2\x96\xA1" }, // □
+    { "folder.fill",                "\xE2\x96\xA0" }, // ■
+    { "doc",                        "\xE2\x96\xA1" }, // □
+    { "doc.fill",                   "\xE2\x96\xA0" }, // ■
+    { "doc.text",                   "\xE2\x96\xA1" }, // □
+    { "doc.on.doc",                 "\xE2\x96\xA1" }, // □
+    { "arrow.up",                   "\xE2\x86\x91" }, // ↑
+    { "arrow.down",                 "\xE2\x86\x93" }, // ↓
+    { "arrow.left",                 "\xE2\x86\x90" }, // ←
+    { "arrow.right",                "\xE2\x86\x92" }, // →
+    { "arrow.clockwise",            "\xE2\x86\xBB" }, // ↻
+    { "arrow.counterclockwise",     "\xE2\x86\xBA" }, // ↺
+    { "arrow.up.message.fill",      "\xE2\x86\x91" }, // ↑
+    { "arrow.down.circle",          "\xE2\x86\x93" }, // ↓
+    { "chevron.up",                 "\xE2\x96\xB4" }, // ▴
+    { "chevron.down",               "\xE2\x96\xBE" }, // ▾
+    { "chevron.left",               "\xE2\x97\x82" }, // ◂
+    { "chevron.right",              "\xE2\x96\xB8" }, // ▸
+    { "chevron.down.square.fill",   "\xE2\x96\xBE" }, // ▾
+    { "chevron.right.square.fill",  "\xE2\x96\xB8" }, // ▸
+    { "plus",                       "+" },
+    { "plus.circle",                "+" },
+    { "plus.circle.fill",           "+" },
+    { "minus",                      "-" },
+    { "minus.circle",               "-" },
+    { "xmark",                      "\xC3\x97" },     // ×
+    { "xmark.circle",               "\xC3\x97" },     // ×
+    { "xmark.circle.fill",          "\xC3\x97" },     // ×
+    { "checkmark",                  "\xE2\x9C\x93" }, // ✓
+    { "checkmark.circle",           "\xE2\x9C\x93" }, // ✓
+    { "checkmark.circle.fill",      "\xE2\x9C\x93" }, // ✓
+    { "magnifyingglass",            "?" },
+    { "gear",                       "\xE2\x9A\x99" }, // ⚙
+    { "gearshape",                  "\xE2\x9A\x99" }, // ⚙
+    { "gearshape.fill",             "\xE2\x9A\x99" }, // ⚙
+    { "trash",                      "\xC3\x97" },     // ×
+    { "trash.fill",                 "\xC3\x97" },     // ×
+    { "pencil",                     "\xE2\x9C\x8E" }, // ✎
+    { "square.and.pencil",          "\xE2\x9C\x8E" }, // ✎
+    { "paperplane",                 "\xE2\x96\xB8" }, // ▸
+    { "paperplane.fill",            "\xE2\x96\xB8" }, // ▸
+    { "bell",                       "!" },
+    { "bell.fill",                  "!" },
+    { "sparkles",                   "*" },
+    { "bolt",                       "\xE2\x9A\xA1" }, // ⚡
+    { "bolt.fill",                  "\xE2\x9A\xA1" }, // ⚡
+    { "flame",                      "*" },
+    { "flame.fill",                 "*" },
+    { "pin",                        "\xE2\x97\x86" }, // ◆
+    { "pin.fill",                   "\xE2\x97\x86" }, // ◆
+    { "slider.horizontal.3",        "\xE2\x89\xA1" }, // ≡
+    { "rectangle.split.2x1.fill",   "\xE2\x97\xAB" }, // ◫
+    { "text.alignleft",             "\xE2\x98\xB0" }, // ☰
+    { "message",                    "\xE2\x80\xA2" }, // •
+    { "message.fill",               "\xE2\x80\xA2" }, // •
+    { "bubble.left",                "\xE2\x80\xA2" }, // •
+    { "bubble.left.fill",           "\xE2\x80\xA2" }, // •
+    { "info.circle",                "\xE2\x84\xB9" }, // ℹ
+    { "exclamationmark.triangle",   "\xE2\x9A\xA0" }, // ⚠
+    { "play.fill",                  "\xE2\x96\xB6" }, // ▶
+    { "pause.fill",                 "=" },
+    { "stop.fill",                  "\xE2\x96\xA0" }, // ■
+    { "ellipsis",                   "\xE2\x80\xA6" }, // …
+    { "line.3.horizontal",          "\xE2\x98\xB0" }, // ☰
+    { "sidebar.left",               "\xE2\x97\xAB" }, // ◫
+    { "terminal",                   ">" },
+    { "terminal.fill",              ">" },
+    { "lock",                       "\xE2\x80\xA2" }, // •
+    { "lock.fill",                  "\xE2\x80\xA2" }, // •
+    { "eye",                        "o" },
+    { "eye.slash",                  "-" },
+    { "link",                       "#" },
+    { "globe",                      "o" },
+    { "clock",                      "o" },
+    { "calendar",                   "#" },
+    { "person",                     "o" },
+    { "person.fill",                "o" },
+    { "house",                      "^" },
+    { "house.fill",                 "^" },
+    { "square.and.arrow.up",        "^" },
+    { "tray",                       "=" },
+};
+
+static void *linux_ensure_buf(void *ptr, size_t *cap, size_t need, size_t elem_size) {
+    if (need <= *cap) return ptr;
+    if (need > SIZE_MAX / elem_size) return NULL;
+    size_t next = *cap ? *cap : 16u;
+    while (next < need) {
+        if (next > SIZE_MAX / 2u) { next = need; break; }
+        next *= 2u;
+    }
+    if (next > SIZE_MAX / elem_size) next = need;
+    void *grown = realloc(ptr, next * elem_size);
+    if (!grown) return NULL;
+    *cap = next;
+    return grown;
+}
+
+static bool linux_icon_is_folder(const uint8_t *name, uint32_t len) {
+    if (len == 6u && memcmp(name, "folder", 6u) == 0) return true;
+    return len > 0u && (name[len - 1u] == '/' || name[len - 1u] == '\\');
+}
+
+static bool linux_utf8_valid(const uint8_t *s, size_t len) {
+    return ui_utf8_clamp(s, len, len) == len;
+}
+
+static bool linux_is_ascii_keycap(const uint8_t *s, size_t len) {
+    if (!s || len < 4u) return false;
+    bool base = (s[0] == '#' || s[0] == '*' || (s[0] >= '0' && s[0] <= '9'));
+    if (!base) return false;
+    if (len == 4u) return s[1] == 0xE2u && s[2] == 0x83u && s[3] == 0xA3u; // [0-9#*] + U+20E3
+    if (len == 7u) return s[1] == 0xEFu && s[2] == 0xB8u && s[3] == 0x8Fu
+                       && s[4] == 0xE2u && s[5] == 0x83u && s[6] == 0xA3u; // [0-9#*] + VS16 + U+20E3
+    return false;
+}
+
+static bool linux_caller_run_valid(const TextRun *tr, const uint8_t *text_bytes, uint64_t text_len, uint32_t orig_cn) {
+    if (tr->size_milli == 0u || tr->rgba[3] == 0u) return false;
+    if (!isfinite(tr->rect[0]) || !isfinite(tr->rect[1]) || !isfinite(tr->rect[2]) || !isfinite(tr->rect[3])) return false;
+    if (!(tr->rect[2] > 1.0f) || !(tr->rect[3] > 1.0f)) return false;
+    if (tr->byte_len == 0u || !text_bytes || (uint64_t)tr->byte_off + (uint64_t)tr->byte_len > text_len) return false;
+    if ((tr->align & UI_RUN_CLIP_INDEX) != 0u) {
+        uint32_t ref_ix = 0u;
+        memcpy(&ref_ix, &tr->clip, sizeof(ref_ix));
+        bool banded = (tr->align & UI_RUN_BANDED) != 0u;
+        if (!(banded && ref_ix == UI_NO_CLIP) && ref_ix >= orig_cn) return false;
+    }
+    return true;
+}
+
+static const char *linux_lookup_symbol(const uint8_t *name, uint32_t len) {
+    size_t n = sizeof(k_linux_icon_map) / sizeof(k_linux_icon_map[0]);
+    for (size_t i = 0u; i < n; i++) {
+        size_t kl = strlen(k_linux_icon_map[i].name);
+        if (kl == (size_t)len && memcmp(k_linux_icon_map[i].name, name, kl) == 0) {
+            return k_linux_icon_map[i].utf8;
+        }
+    }
+    return "\xE2\x80\xA2"; // • neutral fallback for unmapped SF Symbols
+}
+
+static uint16_t linux_pack_size_milli(float pt) {
+    if (!(pt >= 1.0f)) pt = 1.0f;
+    if (pt > 4095.9375f) pt = 4095.9375f;
+    long sm = lroundf(pt * 16.0f);
+    if (sm < 1L) sm = 1L;
+    if (sm > (long)UINT16_MAX) sm = (long)UINT16_MAX;
+    return (uint16_t)sm;
+}
+
+typedef struct LinuxOobFilter {
+    QuadInst   *quads;
+    TriInst    *tris;
+    ImageInst  *images;
+    StrokeInst *strokes;
+} LinuxOobFilter;
+
+static void linux_oob_filter_free(LinuxOobFilter *f) {
+    free(f->quads);
+    free(f->tris);
+    free(f->images);
+    free(f->strokes);
+}
+
+// Only called when synthesized banded-icon clips expanded `eff_cn` past `orig_cn`.
+// Zero copies on valid frames; on malformed frames with OOB clip indices in [orig_cn, eff_cn),
+// drops the OOB entries into temporary buffers (or returns false on OOM to drop synthesized clips).
+static bool linux_filter_oob_caller_clips(
+    uint32_t orig_cn,
+    const QuadInst **quads, uint32_t *qn,
+    const TriInst **tris, uint32_t *tn,
+    const ImageInst **images, uint32_t *in_n,
+    const StrokeInst **strokes, uint32_t *sn,
+    LinuxOobFilter *owned
+) {
+    if (*quads && *qn > 0u) {
+        uint32_t keep = 0u;
+        for (uint32_t i = 0u; i < *qn; i++) if (inst_clip_ok((*quads)[i].flags, orig_cn)) keep++;
+        if (keep < *qn) {
+            if (keep > 0u) {
+                owned->quads = (QuadInst *)malloc((size_t)keep * sizeof(QuadInst));
+                if (!owned->quads) return false;
+                uint32_t w = 0u;
+                for (uint32_t i = 0u; i < *qn; i++) if (inst_clip_ok((*quads)[i].flags, orig_cn)) owned->quads[w++] = (*quads)[i];
+                *quads = owned->quads;
+            }
+            *qn = keep;
+        }
+    }
+    if (*tris && *tn > 0u) {
+        uint32_t keep = 0u;
+        for (uint32_t i = 0u; i < *tn; i++) if (clip_ok((*tris)[i].meta[0], orig_cn)) keep++;
+        if (keep < *tn) {
+            if (keep > 0u) {
+                owned->tris = (TriInst *)malloc((size_t)keep * sizeof(TriInst));
+                if (!owned->tris) return false;
+                uint32_t w = 0u;
+                for (uint32_t i = 0u; i < *tn; i++) if (clip_ok((*tris)[i].meta[0], orig_cn)) owned->tris[w++] = (*tris)[i];
+                *tris = owned->tris;
+            }
+            *tn = keep;
+        }
+    }
+    if (*images && *in_n > 0u) {
+        uint32_t keep = 0u;
+        for (uint32_t i = 0u; i < *in_n; i++) if (inst_clip_ok((*images)[i].flags, orig_cn)) keep++;
+        if (keep < *in_n) {
+            if (keep > 0u) {
+                owned->images = (ImageInst *)malloc((size_t)keep * sizeof(ImageInst));
+                if (!owned->images) return false;
+                uint32_t w = 0u;
+                for (uint32_t i = 0u; i < *in_n; i++) if (inst_clip_ok((*images)[i].flags, orig_cn)) owned->images[w++] = (*images)[i];
+                *images = owned->images;
+            }
+            *in_n = keep;
+        }
+    }
+    if (*strokes && *sn > 0u) {
+        uint32_t keep = 0u;
+        for (uint32_t i = 0u; i < *sn; i++) if (clip_ok((*strokes)[i].meta[0], orig_cn)) keep++;
+        if (keep < *sn) {
+            if (keep > 0u) {
+                owned->strokes = (StrokeInst *)malloc((size_t)keep * sizeof(StrokeInst));
+                if (!owned->strokes) return false;
+                uint32_t w = 0u;
+                for (uint32_t i = 0u; i < *sn; i++) if (clip_ok((*strokes)[i].meta[0], orig_cn)) owned->strokes[w++] = (*strokes)[i];
+                *strokes = owned->strokes;
+            }
+            *sn = keep;
+        }
+    }
+    return true;
+}
+
+static void linux_lower_icons(
+    LinuxShell *s,
+    const IconRun *icons, uint64_t icon_count,
+    const TextRun *runs, uint32_t rn,
+    const uint8_t *text_bytes, uint64_t text_len,
+    const ClipRect *clips, uint32_t cn,
+    const QuadInst **eff_quads, uint32_t *eff_qn,
+    const TriInst **eff_tris, uint32_t *eff_tn,
+    const ImageInst **eff_images, uint32_t *eff_in,
+    const StrokeInst **eff_strokes, uint32_t *eff_sn,
+    const TextRun **eff_runs, uint32_t *eff_rn,
+    const uint8_t **eff_text, uint64_t *eff_tlen,
+    const ClipRect **eff_clips, uint32_t *eff_cn,
+    uint32_t *out_ic_prefix,
+    LinuxOobFilter *oob_owned
+) {
+    if (!s || !icons || icon_count == 0uLL) return;
+    if (!text_bytes && text_len > 0uLL) text_len = 0uLL;
+    if (text_len > (uint64_t)SIZE_MAX) return;
+    uint32_t in_n = (uint32_t)(icon_count < (uint64_t)UINT32_MAX ? icon_count : (uint64_t)UINT32_MAX);
+    float scale = effective_scale(s);
+    UiText *txt = ui_gpu_text(s->gpu);
+    bool copied_text = false;
+    bool copied_clips = false;
+    uint32_t ic_out = 0u;
+    size_t out_tlen = (size_t)text_len;
+    uint32_t orig_cn = (clips && cn > 0u) ? (cn < UI_CLIP_CAP ? cn : UI_CLIP_CAP) : 0u;
+    uint32_t out_cn = orig_cn;
+    uint32_t caller_rn = (runs && rn > 0u) ? rn : 0u;
+    uint32_t caller_res = 0u;
+    for (uint32_t i = 0u; i < caller_rn && caller_res < UI_CLIP_CAP; i++) {
+        if (linux_caller_run_valid(&runs[i], text_bytes, text_len, orig_cn)) caller_res++;
+    }
+
+    for (uint32_t i = 0u; i < in_n; i++) {
+        // Stop once even a single 0-clip lowered icon would displace a valid caller TextRun.
+        if ((uint64_t)out_cn + (uint64_t)ic_out + (uint64_t)caller_res + 1uLL > (uint64_t)UI_CLIP_CAP) break;
+        const IconRun *ic = &icons[i];
+        uint8_t base_kind = ic->kind & UI_ICON_KIND_MASK;
+        if (base_kind == UI_ICON_PREWARM || ic->rgba[3] == 0u) continue;
+        if (ic->byte_len == 0u || !text_bytes || (uint64_t)ic->byte_off + (uint64_t)ic->byte_len > text_len) continue;
+        if (!isfinite(ic->rect[0]) || !isfinite(ic->rect[1]) ||
+            !isfinite(ic->rect[2]) || !isfinite(ic->rect[3])) continue;
+        if (!(ic->rect[2] > 1.0f) || !(ic->rect[3] > 1.0f)) continue;
+
+        TextRun tr;
+        memset(&tr, 0, sizeof(tr));
+        tr.rect = ic->rect;
+        tr.align = 1u | UI_RUN_TRIM_CAP | (((ic->kind & UI_ICON_OVERLAY) != 0u) ? UI_RUN_OVERLAY : 0u);
+
+        // Validate clip and draw band without committing out_cn until all allocations succeed.
+        bool clip_indexed = (ic->kind & UI_ICON_CLIP_INDEX) != 0u;
+        uint32_t band = ui_icon_band(ic);
+        bool need_synth_clip = false;
+        uint32_t reuse_synth_slot = UI_NO_CLIP;
+        if (clip_indexed) {
+            uint32_t ref_ix = 0u;
+            memcpy(&ref_ix, &ic->clip, sizeof(ref_ix));
+            // Reject every indexed icon with ref_ix >= orig_cn (including UI_NO_CLIP).
+            if (ref_ix >= orig_cn) continue;
+            tr.align |= (uint8_t)(UI_RUN_CLIP_INDEX | (band != 0u ? UI_RUN_BANDED : 0u));
+            memcpy(&tr.clip, &ref_ix, sizeof(ref_ix));
+            memcpy((uint8_t *)&tr.clip + sizeof(uint32_t), &band, sizeof(band));
+        } else {
+            bool has_clip = (ic->clip[0] != 0.0f || ic->clip[1] != 0.0f ||
+                             ic->clip[2] != 0.0f || ic->clip[3] != 0.0f);
+            if (has_clip) {
+                if (!isfinite(ic->clip[0]) || !isfinite(ic->clip[1]) ||
+                    !isfinite(ic->clip[2]) || !isfinite(ic->clip[3]) ||
+                    !(ic->clip[2] > 0.0f) || !(ic->clip[3] > 0.0f)) continue;
+            }
+            if (band != 0u) {
+                if (has_clip) {
+                    if (copied_clips && out_cn > orig_cn) {
+                        uint32_t scan_lo = (out_cn - orig_cn > 64u) ? (out_cn - 64u) : orig_cn;
+                        for (uint32_t k = out_cn; k > scan_lo; k--) {
+                            uint32_t idx = k - 1u;
+                            if (s->icon_clips[idx].rect[0] == ic->clip[0] && s->icon_clips[idx].rect[1] == ic->clip[1] &&
+                                s->icon_clips[idx].rect[2] == ic->clip[2] && s->icon_clips[idx].rect[3] == ic->clip[3]) {
+                                reuse_synth_slot = idx;
+                                break;
+                            }
+                        }
+                    }
+                    if (reuse_synth_slot != UI_NO_CLIP) {
+                        tr.align |= (uint8_t)(UI_RUN_CLIP_INDEX | UI_RUN_BANDED);
+                        memcpy(&tr.clip, &reuse_synth_slot, sizeof(reuse_synth_slot));
+                        memcpy((uint8_t *)&tr.clip + sizeof(uint32_t), &band, sizeof(band));
+                    } else {
+                        need_synth_clip = true;
+                    }
+                } else {
+                    uint32_t none = UI_NO_CLIP;
+                    tr.align |= (uint8_t)(UI_RUN_CLIP_INDEX | UI_RUN_BANDED);
+                    memcpy(&tr.clip, &none, sizeof(none));
+                    memcpy((uint8_t *)&tr.clip + sizeof(uint32_t), &band, sizeof(band));
+                }
+            } else {
+                tr.clip = ic->clip;
+            }
+        }
+
+        if ((uint64_t)out_cn + (uint64_t)ic_out + (uint64_t)caller_res + (need_synth_clip ? 2uLL : 1uLL) > (uint64_t)UI_CLIP_CAP) {
+            continue;
+        }
+
+        // Native-tinted file/emoji/multicolor icons encode rgb=(0,0,0) with alpha; use theme ink.
+        memcpy(tr.rgba, ic->rgba, 4u);
+        bool native_tint = (base_kind == UI_ICON_FILE || base_kind == UI_ICON_EMOJI ||
+                            (ic->weight & UI_ICON_MULTICOLOR) != 0u);
+        if (native_tint && tr.rgba[0] == 0u && tr.rgba[1] == 0u && tr.rgba[2] == 0u) {
+            uint8_t ink = s->theme_light ? 28u : 235u;
+            tr.rgba[0] = ink; tr.rgba[1] = ink; tr.rgba[2] = ink;
+        }
+
+        const uint8_t *name = text_bytes + ic->byte_off;
+        const char *glyph = NULL;
+        bool passthrough = (base_kind == UI_ICON_EMOJI)
+                        || (base_kind == UI_ICON_SYMBOL && ((name[0] & 0x80u) != 0u || linux_is_ascii_keycap(name, ic->byte_len)));
+        if (passthrough) {
+            if (!linux_utf8_valid(name, ic->byte_len)) continue;
+            tr.byte_off = ic->byte_off;
+            tr.byte_len = ic->byte_len;
+        } else if (base_kind == UI_ICON_FILE) {
+            glyph = linux_icon_is_folder(name, ic->byte_len) ? "\xE2\x96\xA0" : "\xE2\x96\xA1";
+        } else {
+            glyph = linux_lookup_symbol(name, ic->byte_len);
+        }
+        tr.face = 0u;
+
+        // File and emoji icons ignore size_milli (matching macOS). Symbol icons clamp explicit
+        // size_milli to 0.95*side, and glyphs are fitted against actual shaped advance so wide
+        // emoji/VS16/keycap sequences never ellipsize while narrow symbols keep their full size.
+        float side = fminf(ic->rect[2], ic->rect[3]);
+        float pt;
+        if (base_kind == UI_ICON_SYMBOL && ic->size_milli != 0u) {
+            float cap_pt = fmaxf(side * 0.95f, 1.0f);
+            float req_pt = (float)ic->size_milli / 16.0f;
+            pt = req_pt < cap_pt ? req_pt : cap_pt;
+        } else {
+            pt = side * ((base_kind == UI_ICON_EMOJI) ? 0.65f : 0.8f);
+        }
+        if (txt && side > 1.0f) {
+            const uint8_t *gb = glyph ? (const uint8_t *)glyph : name;
+            uint64_t gl_m = glyph ? (uint64_t)strlen(glyph) : (uint64_t)ic->byte_len;
+            float fit_pt = pt < 1.0f ? 1.0f : (pt > 4095.9375f ? 4095.9375f : pt);
+            float adv = ui_text_measure(txt, scale, gb, gl_m, fit_pt, 0u, NULL, 0u);
+            if (isfinite(adv) && adv > side) pt = fit_pt * (side * 0.96f) / adv;
+        }
+        tr.size_milli = linux_pack_size_milli(pt);
+
+        size_t gl = glyph ? strlen(glyph) : 0u;
+        if (ic_out == UINT32_MAX || (gl > 0u && out_tlen > (size_t)UINT32_MAX - gl)) break;
+
+        TextRun *nr = (TextRun *)linux_ensure_buf(s->icon_runs, &s->icon_runs_cap, (size_t)ic_out + 1u, sizeof(TextRun));
+        if (!nr) break;
+        s->icon_runs = nr;
+
+        if (gl > 0u) {
+            uint8_t *nt = (uint8_t *)linux_ensure_buf(s->icon_text, &s->icon_text_cap, out_tlen + gl, 1u);
+            if (!nt) break;
+            s->icon_text = nt;
+        }
+
+        if (need_synth_clip) {
+            ClipRect *nc = (ClipRect *)linux_ensure_buf(s->icon_clips, &s->icon_clips_cap, (size_t)out_cn + 1u, sizeof(ClipRect));
+            if (!nc) break;
+            s->icon_clips = nc;
+            if (!copied_clips) {
+                if (clips && orig_cn > 0u) memcpy(s->icon_clips, clips, (size_t)orig_cn * sizeof(ClipRect));
+                copied_clips = true;
+            }
+            uint32_t slot = out_cn++;
+            s->icon_clips[slot] = (ClipRect){ .rect = ic->clip, .radii = { 0.0f, 0.0f, 0.0f, 0.0f } };
+            tr.align |= (uint8_t)(UI_RUN_CLIP_INDEX | UI_RUN_BANDED);
+            memcpy(&tr.clip, &slot, sizeof(slot));
+            memcpy((uint8_t *)&tr.clip + sizeof(uint32_t), &band, sizeof(band));
+        }
+
+        if (gl > 0u) {
+            if (!copied_text) {
+                if (text_bytes && text_len > 0uLL) memcpy(s->icon_text, text_bytes, (size_t)text_len);
+                copied_text = true;
+            }
+            memcpy(s->icon_text + out_tlen, glyph, gl);
+            tr.byte_off = (uint32_t)out_tlen;
+            tr.byte_len = (uint32_t)gl;
+            out_tlen += gl;
+        }
+        s->icon_runs[ic_out++] = tr;
+    }
+
+    if (ic_out == 0u) return;
+    uint32_t lowered_count = ic_out;
+
+    // Place lowered icon runs ahead of caller TextRuns (RANK_ICON < RANK_GLYPH) while validating
+    // caller runs against the original text_len and orig_cn so OOB runs cannot alias appended data.
+    if (caller_rn > UINT32_MAX - ic_out) return;
+    if (caller_rn > 0u) {
+        TextRun *nr = (TextRun *)linux_ensure_buf(s->icon_runs, &s->icon_runs_cap, (size_t)ic_out + (size_t)caller_rn, sizeof(TextRun));
+        if (!nr) return;
+        s->icon_runs = nr;
+        for (uint32_t i = 0u; i < caller_rn; i++) {
+            if (!linux_caller_run_valid(&runs[i], text_bytes, text_len, orig_cn)) continue;
+            s->icon_runs[ic_out++] = runs[i];
+        }
+    }
+
+    *eff_runs = s->icon_runs;
+    *eff_rn = ic_out;
+    if (out_ic_prefix) *out_ic_prefix = lowered_count;
+    if (copied_text) {
+        *eff_text = s->icon_text;
+        *eff_tlen = (uint64_t)out_tlen;
+    }
+    if (copied_clips && out_cn > orig_cn) {
+        const QuadInst *fq = *eff_quads; uint32_t fqn = *eff_qn;
+        const TriInst *ft = *eff_tris; uint32_t ftn = *eff_tn;
+        const ImageInst *fi = *eff_images; uint32_t fin = *eff_in;
+        const StrokeInst *fs = *eff_strokes; uint32_t fsn = *eff_sn;
+        if (linux_filter_oob_caller_clips(orig_cn, &fq, &fqn, &ft, &ftn, &fi, &fin, &fs, &fsn, oob_owned)) {
+            *eff_quads = fq; *eff_qn = fqn;
+            *eff_tris = ft; *eff_tn = ftn;
+            *eff_images = fi; *eff_in = fin;
+            *eff_strokes = fs; *eff_sn = fsn;
+            *eff_clips = s->icon_clips;
+            *eff_cn = out_cn;
+        } else {
+            linux_oob_filter_free(oob_owned);
+            memset(oob_owned, 0, sizeof(*oob_owned));
+        }
+    }
+}
 // Every slice is lent for this call only: ui_gpu_render copies them, and keeps no pointer.
 static uint64_t present_scene(
     const TriInst *tris, uint64_t tri_count,
+    const IconRun *icons, uint64_t icon_count,
     uint64_t host,
     const QuadInst *quads, uint64_t quad_count,
     const TextRun *runs, uint64_t run_count,
@@ -935,12 +1478,38 @@ static uint64_t present_scene(
         if (!wayland_frame_ready(s) || s->w_pt != w || s->h_pt != h) return 0;
         wayland_request_frame(s);
     }
+    uint32_t tn = (uint32_t)(tri_count < UINT32_MAX ? tri_count : UINT32_MAX);
     uint32_t qn = (uint32_t)(quad_count < UINT32_MAX ? quad_count : UINT32_MAX);
     uint32_t rn = (uint32_t)(run_count < UINT32_MAX ? run_count : UINT32_MAX);
     uint32_t sn = (uint32_t)(stroke_count < UINT32_MAX ? stroke_count : UINT32_MAX);
     uint32_t in = (uint32_t)(image_count < UINT32_MAX ? image_count : UINT32_MAX);
     uint32_t cn = (uint32_t)(clip_count < UINT32_MAX ? clip_count : UINT32_MAX);
-    uint64_t us = ui_gpu_render_scene(s->gpu, tris, (uint32_t)(tri_count < UINT32_MAX ? tri_count : UINT32_MAX), quads, qn, runs, rn, text_bytes, text_len, strokes, sn, images, in, clips, cn, (float)sidebar_w_milli / 256.0f);
+    const QuadInst *eff_quads = quads; uint32_t eff_qn = qn;
+    const TriInst *eff_tris = tris; uint32_t eff_tn = tn;
+    const ImageInst *eff_images = images; uint32_t eff_in = in;
+    const StrokeInst *eff_strokes = strokes; uint32_t eff_sn = sn;
+    const TextRun *eff_runs = runs; uint32_t eff_rn = rn;
+    const uint8_t *eff_text = text_bytes; uint64_t eff_tlen = text_len;
+    const ClipRect *eff_clips = clips; uint32_t eff_cn = cn;
+    uint32_t ic_prefix = 0u;
+    LinuxOobFilter oob_owned;
+    memset(&oob_owned, 0, sizeof(oob_owned));
+    if (icons && icon_count > 0uLL) {
+        linux_lower_icons(
+            s, icons, icon_count,
+            runs, rn, text_bytes, text_len, clips, cn,
+            &eff_quads, &eff_qn, &eff_tris, &eff_tn,
+            &eff_images, &eff_in, &eff_strokes, &eff_sn,
+            &eff_runs, &eff_rn, &eff_text, &eff_tlen,
+            &eff_clips, &eff_cn, &ic_prefix, &oob_owned
+        );
+    }
+    ui_gpu_set_icon_run_prefix(s->gpu, ic_prefix);
+    uint64_t us = ui_gpu_render_scene(
+        s->gpu, eff_tris, eff_tn, eff_quads, eff_qn, eff_runs, eff_rn, eff_text, eff_tlen,
+        eff_strokes, eff_sn, eff_images, eff_in, eff_clips, eff_cn, (float)sidebar_w_milli / 256.0f
+    );
+    linux_oob_filter_free(&oob_owned);
     // No frame, no commit: the compositor will never answer this request.
     if (us == 0 && s->kind == UI_SURFACE_WAYLAND) wayland_drop_frame(s);
     if (s->kind == UI_SURFACE_WAYLAND && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) {
@@ -979,7 +1548,7 @@ uint64_t blood_linux_present(
     uint64_t flags,
     uint64_t sidebar_w_milli
 ) {
-    return present_scene(NULL, 0, host, quads, quad_count, runs, run_count, text_bytes, text_len,
+    return present_scene(NULL, 0, NULL, 0, host, quads, quad_count, runs, run_count, text_bytes, text_len,
                          strokes, stroke_count, images, image_count, clips, clip_count, flags, sidebar_w_milli);
 }
 
@@ -1105,6 +1674,9 @@ static void destroy_shell(LinuxShell *s, bool save_png) {
         }
     }
     pthread_mutex_unlock(&g_linux_slot_mu);
+    free(s->icon_runs);
+    free(s->icon_text);
+    free(s->icon_clips);
     if (s->mu_init) pthread_mutex_destroy(&s->mu);
     free(s);
 }
@@ -1258,6 +1830,7 @@ uint64_t blood_ui_set_title(uint64_t host, const uint8_t *title, uint64_t title_
 uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
     BORROW_SHELL(s, host);
     if (!s || s->dead || light > 1uLL) return 0u;
+    s->theme_light = light != 0uLL;
     return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
 }
 
@@ -1310,10 +1883,111 @@ uint64_t blood_ui_set_min_size(uint64_t host, float min_w_pt, float min_h_pt) {
 }
 
 uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind) {
-    if (kind > UI_CURSOR_RESIZE_NS) return 0u;
+    if (kind > UI_CURSOR_NOT_ALLOWED) return 0u;
     BORROW_SHELL(s, host);
     if (!s || s->dead) return 0u;
-    return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
+    s->cursor_kind = kind;
+    if (s->kind == UI_SURFACE_WAYLAND) {
+        if (s->pointer_in && kind != s->cursor_shown && frameless_edge(s, s->ptr_x, s->ptr_y) == 0u) {
+            wayland_apply_cursor(s, kind);
+            (void)wl_display_flush(s->wl_dpy);
+        }
+    } else if (s->kind == UI_SURFACE_XCB && kind != s->cursor_shown) {
+        x11_apply_cursor(s, kind);
+    }
+    return 1u;
+}
+
+// Window management (UI_WINDOW_CMD_*, UI_WINDOW_STATE_*).
+static bool match_any_window(void *ptr, void *ctx) {
+    (void)ptr; (void)ctx;
+    return true;
+}
+
+uint64_t blood_ui_main_window(void) {
+    UiHostBorrow b __attribute__((cleanup(ui_host_borrow_end))) = { &g_shells, 0uLL, NULL };
+    b.ptr = ui_host_table_borrow_matching(&g_shells, match_any_window, NULL, &b.handle);
+    return b.ptr ? b.handle : 0uLL;
+}
+
+uint64_t blood_ui_window_command(uint64_t host, uint64_t command) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead) return 0u;
+    if (command == UI_WINDOW_CMD_CLOSE) {
+        push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = mono_ns() });
+        signal_wake(s);
+        return 1u;
+    }
+    if (s->kind == UI_SURFACE_HEADLESS) return 1u;
+    bool shown = ui_shell_core_is_visible(&s->core);
+    if (command == UI_WINDOW_CMD_TOGGLE_MAXIMIZE) {
+        bool big = shown ? s->maximized : s->show_maximized;
+        command = big ? UI_WINDOW_CMD_RESTORE : UI_WINDOW_CMD_MAXIMIZE;
+    }
+    if (!shown) {
+        if (command != UI_WINDOW_CMD_MAXIMIZE && command != UI_WINDOW_CMD_RESTORE) return 0u;
+        s->show_maximized = command == UI_WINDOW_CMD_MAXIMIZE;
+        return 1u;
+    }
+    if (command == UI_WINDOW_CMD_START_DRAG) {
+        double x = s->ptr_x, y = s->ptr_y;
+        if (s->kind == UI_SURFACE_XCB) { x = s->x11_press_x; y = s->x11_press_y; }
+        uint64_t now = mono_ns();
+        bool again = s->drag_ns != 0uLL && now - s->drag_ns < 400000000uLL && fabs(x - s->drag_x) < 5.0 && fabs(y - s->drag_y) < 5.0;
+        s->drag_ns = again ? 0uLL : now;
+        s->drag_x = x;
+        s->drag_y = y;
+        // The desktop takes the pointer and its release: finish the click for the app here.
+        push_point(s, EV_UP, x, y);
+        if (again) command = s->maximized ? UI_WINDOW_CMD_RESTORE : UI_WINDOW_CMD_MAXIMIZE;
+    }
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_window_command(s, command);
+    return x11_window_command(s, command);
+}
+
+uint64_t blood_ui_window_state(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead) return 0u;
+    if (s->kind == UI_SURFACE_HEADLESS) return UI_WINDOW_STATE_VISIBLE | UI_WINDOW_STATE_FOCUSED;
+    uint64_t bits = 0u;
+    if (s->maximized || s->show_maximized) bits |= UI_WINDOW_STATE_MAXIMIZED;
+    if (s->minimized) bits |= UI_WINDOW_STATE_MINIMIZED;
+    if (ui_shell_core_is_visible(&s->core)) bits |= UI_WINDOW_STATE_VISIBLE;
+    if (s->focused) bits |= UI_WINDOW_STATE_FOCUSED;
+    if (s->fullscreen) bits |= UI_WINDOW_STATE_FULLSCREEN;
+    return bits;
+}
+
+uint64_t blood_ui_window_frame(uint64_t host, float *out, uint64_t out_len) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || !out || out_len < (uint64_t)UI_WINDOW_FRAME_LEN) return 0u;
+    float sc = s->scale > 0.0f ? s->scale : 1.0f;
+    bool big = s->maximized || s->fullscreen;
+    float vals[UI_WINDOW_FRAME_LEN] = {
+        0.0f, 0.0f, (float)(big ? s->float_w : s->w_pt), (float)(big ? s->float_h : s->h_pt), 0.0f, 0.0f, 0.0f, 0.0f, sc,
+    };
+    uint64_t known = 1u;
+    UiDisplayMetrics dm;
+    if (s->kind == UI_SURFACE_WAYLAND) {
+        known = 2u;
+        if (fill_wayland_display(s, &dm) != 0u) for (int i = 0; i < 4; i++) vals[4 + i] = dm.visible[i];
+    } else if (s->kind == UI_SURFACE_XCB) {
+        int32_t x = 0, y = 0;
+        if (!x11_window_origin(s, &x, &y)) return 0u;
+        vals[0] = (float)x / sc;
+        vals[1] = (float)y / sc;
+        if (fill_x11_display(s, false, &dm) != 0u) for (int i = 0; i < 4; i++) vals[4 + i] = dm.visible[i];
+    }
+    memcpy(out, vals, sizeof(vals));
+    return known;
+}
+
+uint64_t blood_ui_set_window_icon(uint64_t host, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || !rgba || w == 0uLL || h == 0uLL || w > 512uLL || h > 512uLL || rgba_len < w * h * 4uLL) return 0u;
+    if (s->kind == UI_SURFACE_HEADLESS) return 1u;
+    // Wayland takes the icon from the desktop entry that matches the app id.
+    return s->kind == UI_SURFACE_XCB ? x11_set_icon(s, rgba, (uint32_t)w, (uint32_t)h) : 0u;
 }
 
 uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_t rects_len, uint64_t blocking_len) {
@@ -1405,8 +2079,7 @@ uint64_t blood_ui_present_frame(
     uint64_t flags, uint64_t sidebar_w_milli
 ) {
     // Full CAP_TRIS requires analytic edge antialiasing too.
-    (void)icons; (void)icon_count;
-    return present_scene(tris, tri_count,
+    return present_scene(tris, tri_count, icons, icon_count,
         host, quads, quad_count, runs, run_count, text_bytes, text_len,
         strokes, stroke_count, images, image_count, clips, clip_count, flags, sidebar_w_milli
     );
@@ -1501,7 +2174,11 @@ uint64_t blood_ui_panel_has_key_focus(uint64_t host) { (void)host; return 0u; }
 uint64_t blood_ui_panel_origin(uint64_t host, float *xy_out, uint64_t xy_cap) {
     (void)host; (void)xy_out; (void)xy_cap; return 0u;
 }
-uint64_t blood_ui_set_panel_origin(uint64_t host, float x, float y) { (void)host; (void)x; (void)y; return 0u; }
+uint64_t blood_ui_set_panel_origin(uint64_t host, float x, float y) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || !isfinite(x) || !isfinite(y)) return 0u;
+    return s->kind == UI_SURFACE_XCB ? x11_set_origin(s, x, y) : 0u;
+}
 uint64_t blood_ui_hide_to_app(uint64_t host, int32_t target_pid) { (void)host; (void)target_pid; return 0u; }
 int32_t  blood_ui_launch_prev_pid(uint64_t host) { (void)host; return 0; }
 uint64_t blood_ui_reload_shaders(uint64_t host, const uint8_t *msl_src, uint64_t msl_len) {
@@ -1792,6 +2469,13 @@ uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_
     (void)host; (void)rects; (void)rects_len; (void)blocking_len; errno = ENOSYS; return 0uLL;
 }
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return blood_linux_toggle_fullscreen(host); }
+uint64_t blood_ui_main_window(void) { return 0uLL; }
+uint64_t blood_ui_window_command(uint64_t host, uint64_t command) { (void)host; (void)command; return 0u; }
+uint64_t blood_ui_window_state(uint64_t host) { (void)host; return 0u; }
+uint64_t blood_ui_window_frame(uint64_t host, float *out, uint64_t out_len) { (void)host; (void)out; (void)out_len; return 0u; }
+uint64_t blood_ui_set_window_icon(uint64_t host, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h) {
+    (void)host; (void)rgba; (void)rgba_len; (void)w; (void)h; return 0u;
+}
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
     return blood_linux_post_event(host, kind, mods, a, b);
 }

@@ -653,6 +653,21 @@ pub fn Scene.pick<Msg>(w: Scene<Msg>, lane: ui.authority.Lane, x: f32, y: f32) -
     if ui.engine.has_live_route(w.latch.routes(), lane, p.target) { .Some(p) } else { .None }
 }
 
+/// The pointer shape for the topmost control at `(x, y)`: its `Style.cursor`, else an I-beam on a
+/// text field and a hand on any other control.
+pub fn Scene.cursor_at<Msg>(w: Scene<Msg>, x: f32, y: f32) -> ui.PointerCursor {
+    let hit = w.pick(.Control, x, y)
+    let target = match hit {
+        .Some(p) => p.target
+        .None => return ui.PointerCursor.Default
+    }
+    if w.slab.v.decl.find(ui.Id { bits: target.owner.key }) is .Some(node) {
+        let i = node.to_u64()
+        if i < w.slab.shown.style.len() && w.slab.shown.style[i].cursor is .Some(c) { return c }
+    }
+    if w.pointer_displayed_field(target) is .Some(_) { ui.PointerCursor.Text } else { ui.PointerCursor.Pointer }
+}
+
 @budget(max_heap_allocs: 0)
 pub fn Scene.field_route<Msg>(w: Scene<Msg>, id: ui.Id) -> Option<ui.authority.FieldRoute> {
     if id != w.eph.focus { return .None }

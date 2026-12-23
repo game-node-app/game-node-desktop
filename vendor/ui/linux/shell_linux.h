@@ -15,6 +15,7 @@
 #endif
 #include "../ui_host_table.h"
 #include "../ui_shell_core.h"
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -102,6 +103,19 @@ typedef struct LinuxShell {
     bool          no_key;
     bool          ignores_mouse;
     bool          activating;
+    // Window management (GameNode patch, see PATCHES.md).
+    bool          frameless;       // the app draws the title bar
+    bool          maximized;
+    bool          minimized;       // X11 only: Wayland does not report it
+    bool          show_maximized;  // applied when the window is next shown
+    uint32_t      float_w, float_h;           // size to return to from maximized or fullscreen
+    uint32_t      float_prev_w, float_prev_h; // the one before, for a WM that resizes first
+    uint64_t      float_ns;
+    uint32_t      cursor_kind;     // UI_CURSOR_* the app asked for
+    uint32_t      cursor_shown;    // UI_CURSOR_* on screen (a resize border overrides the app's)
+    bool          pointer_in;
+    uint64_t      drag_ns;         // last title-bar press, for double-click detection
+    double        drag_x, drag_y;
     uint64_t      next_tick_ns;
     char          title[256];
 
@@ -160,6 +174,12 @@ typedef struct LinuxShell {
     int32_t               pending_w, pending_h;
     bool                  pending_full;
     double                ptr_x, ptr_y;
+    bool                  pending_max;
+    uint32_t              ptr_enter_serial;
+    uint32_t              ptr_button_serial;
+    struct wl_shm        *wl_shm;
+    void                 *wl_cursors;      // wl_cursor_theme, from libwayland-cursor when present
+    struct wl_surface    *wl_cursor_surf;
     bool                  axis_fine;
 
     // Keyboard: xkbcommon state, and key repeat on Wayland (X11 repeats on its own).
@@ -178,6 +198,11 @@ typedef struct LinuxShell {
     xcb_window_t      xroot;
     uint16_t          xscr_w, xscr_h;
     xcb_atom_t        wm_protocols, wm_delete, net_state, net_full, net_above, net_workarea;
+    xcb_atom_t        net_max_v, net_max_h, net_hidden;
+    int16_t           x11_press_x, x11_press_y; // root coordinates of the last left press
+    uint32_t x11_state; // modifier bits of the last pointer event
+    xcb_cursor_t      x11_cursors[8];
+    void             *x11_cursor_ctx;           // xcb_cursor_context_t, from libxcb-cursor when present
     uint32_t          x11_last_rel_time;
     uint8_t           x11_last_rel_detail;
     bool              x11_has_rel;
@@ -227,6 +252,16 @@ typedef struct LinuxShell {
     UiImeCommitQueue ime_commits;
 #endif
 
+    bool      theme_light;
+
+    // Reusable per-shell scratch buffers for lowering IconRun entries into TextRuns.
+    TextRun  *icon_runs;
+    size_t    icon_runs_cap;
+    uint8_t  *icon_text;
+    size_t    icon_text_cap;
+    ClipRect *icon_clips;
+    size_t    icon_clips_cap;
+
     // Headless telemetry: frames by kind, and GPU submit samples (microseconds).
     uint32_t  paint_n, relayout_n, rebuild_n;
     uint64_t  gpu_us[BENCH_MAX];
@@ -251,6 +286,8 @@ UI_LINUX_INTERNAL void     drain_wake(LinuxShell *s);
 UI_LINUX_INTERNAL void     set_focus(LinuxShell *s, bool on);
 UI_LINUX_INTERNAL int32_t  clamp_fp16(double v);
 UI_LINUX_INTERNAL void     push_point(LinuxShell *s, uint32_t kind, double x_pt, double y_pt);
+UI_LINUX_INTERNAL void     push_button(LinuxShell *s, bool down, uint32_t button, double x_pt, double y_pt);
+UI_LINUX_INTERNAL uint32_t pointer_mods(const LinuxShell *s);
 UI_LINUX_INTERNAL float    ui_scale_of(const LinuxShell *s);
 UI_LINUX_INTERNAL float    effective_scale(const LinuxShell *s);
 UI_LINUX_INTERNAL void     ui_linux_wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t *gh_out, float *es_out);
@@ -265,7 +302,16 @@ UI_LINUX_INTERNAL void     key_down_repeat(LinuxShell *s, uint32_t key, bool is_
 UI_LINUX_INTERNAL void     ui_linux_ime_queue_commit_locked(LinuxShell *s, const uint8_t *bytes, uint32_t len, bool composed, uint64_t ts);
 #endif
 
+// Which border of a frameless window a point is on: bits top 1, bottom 2, left 4, right 8 (the
+// xdg_toplevel resize_edge values), 0 inside; and the UI_CURSOR_* that border shows.
+UI_LINUX_INTERNAL uint32_t frameless_edge(const LinuxShell *s, double x_pt, double y_pt);
+UI_LINUX_INTERNAL uint32_t edge_cursor(uint32_t edge);
+UI_LINUX_INTERNAL void     note_float_size(LinuxShell *s);
+UI_LINUX_INTERNAL void     push_pointer_left(LinuxShell *s);
+
 // Wayland backend (wayland_linux.c).
+UI_LINUX_INTERNAL void     wayland_apply_cursor(LinuxShell *s, uint32_t kind);
+UI_LINUX_INTERNAL uint64_t wayland_window_command(LinuxShell *s, uint64_t command);
 UI_LINUX_INTERNAL void     sync_wayland_min_size(LinuxShell *s);
 UI_LINUX_INTERNAL void     teardown_wayland(LinuxShell *s);
 UI_LINUX_INTERNAL bool     open_wayland(LinuxShell *s);
@@ -283,6 +329,11 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
 #endif
 
 // X11/XCB backend (x11_linux.c).
+UI_LINUX_INTERNAL void     x11_apply_cursor(LinuxShell *s, uint32_t kind);
+UI_LINUX_INTERNAL uint64_t x11_window_command(LinuxShell *s, uint64_t command);
+UI_LINUX_INTERNAL bool     x11_window_origin(LinuxShell *s, int32_t *x, int32_t *y);
+UI_LINUX_INTERNAL uint64_t x11_set_origin(LinuxShell *s, float x, float y);
+UI_LINUX_INTERNAL uint64_t x11_set_icon(LinuxShell *s, const uint8_t *rgba, uint32_t w, uint32_t h);
 UI_LINUX_INTERNAL void     configure_x11_window_size(LinuxShell *s);
 UI_LINUX_INTERNAL void     sync_x11_min_size(LinuxShell *s);
 UI_LINUX_INTERNAL bool     open_x11(LinuxShell *s);

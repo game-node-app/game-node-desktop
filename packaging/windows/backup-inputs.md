@@ -18,5 +18,3 @@ The pinned CLI help is also verified as a release input. The adapter contract
 requires isolated `--config`, `--no-manifest-update`, backup/restore
 `--no-cloud-sync`, `--preview`, JSON `--api`, selected restore `--backup`, and
 `--full-limit` / `--differential-limit`. Always scope operations to one title.
-These release inputs do not activate backup support by themselves; package and
-adapter wiring are tracked separately in the OpenSpec change.

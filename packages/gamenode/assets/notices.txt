@@ -1,5 +1,5 @@
-GameNode Desktop (Blood): notices of the bundled parts
-=======================================================
+GameNode Desktop: notices of the bundled parts
+===============================================
 
 Blood toolchain, standard library, `ui` and `bsqlite` 0.0.19: MIT
 Tabler Icons 3.50.0 (the icon shapes): MIT
@@ -9,8 +9,8 @@ LZMA SDK 25.01 by Igor Pavlov (7z decoder): public domain
 Ludusavi and its manifest (Windows): MIT, see backup-assets
 Roboto: OFL-1.1
 
-The full texts follow. The list after them comes from the Rust edition of GameNode Desktop; it
-also has the notices of the libraries inside wgpu-native, and the text of the Roboto license.
+The full texts follow. The list after them has the notices of the libraries inside wgpu-native, and
+the text of the Roboto license.
 
 
 Blood

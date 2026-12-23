@@ -1,59 +1,51 @@
 #!/usr/bin/env bash
+# Installs GameNode Desktop (Blood) for the current user. The released GameNode Desktop has another
+# folder, menu entry and data, so both can stay installed. The sign-in address (app.gamenode) is not
+# registered here: the program takes it during a sign-in and gives it back afterwards.
 set -euo pipefail
-
-integration_force=false
-case "${1:-}" in
-    --force) integration_force=true; shift ;;
-    --help)
-        echo 'Usage: ./install.sh [--force]'
-        echo '  --force  Explicitly replace the current per-user protocol association.'
-        exit 0 ;;
-esac
-[[ $# == 0 ]] || { echo 'Usage: ./install.sh [--force]' >&2; exit 1; }
+fail() { echo "install.sh: $*" >&2; exit 1; }
+[[ $# == 0 ]] || fail 'this program takes no arguments (GAMENODE_INSTALL_DIR sets the folder)'
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-install_dir=${GAMENODE_INSTALL_DIR:-"$HOME/.local/opt/gamenode-desktop"}
-[[ "$install_dir" == /* && ! -L "$install_dir" ]] || {
-    echo 'Use an absolute, non-symlink installation directory.' >&2
-    exit 1
-}
-files=(libexec gamenode.sh desktop-integration.sh VERSION build-manifest.json LICENSE README.md licenses gamenode.png install.sh uninstall.sh)
-for name in "${files[@]}"; do
-    [[ -e "$source_dir/$name" ]] || { echo "Package is missing $name" >&2; exit 1; }
+install_dir=${GAMENODE_INSTALL_DIR:-$HOME/.local/opt/gamenode-desktop-blood}
+marker=$install_dir/.gamenode-desktop-install
+entry=${XDG_DATA_HOME:-$HOME/.local/share}/applications/gamenode.desktop
+names=(gamenode gamenode-login lib assets gamenode.png LICENSE.txt install.sh uninstall.sh)
+
+# Look at everything before the first change, so a bad package leaves the installed copy as it is.
+[[ $install_dir == /* && ! -L $install_dir ]] || fail 'use an absolute folder that is not a link'
+[[ $install_dir != *[$'\n\r\t"`$%\\']* ]] || fail 'use a folder without quotes, $, %, \, tabs and line breaks'
+[[ $source_dir != "$install_dir" ]] || fail 'start it from the extracted package, not from the installed folder'
+for name in "${names[@]}"; do [[ -e $source_dir/$name ]] || fail "the package does not contain $name"; done
+if [[ -d $install_dir ]]; then
+    if [[ -f $marker ]]; then
+        grep -Fxq 'product=app.gamenode.desktop.blood' "$marker" || fail "$install_dir belongs to another program"
+    elif [[ -n $(ls -A -- "$install_dir") ]]; then fail "$install_dir is not empty and was not made by this installer"; fi
+elif [[ -e $install_dir ]]; then fail "$install_dir is not a folder"; fi
+if [[ -L $entry ]] || { [[ -e $entry ]] && ! grep -Fxq 'X-GameNode-Owner=app.gamenode.desktop.blood' "$entry"; }; then
+    fail "$entry belongs to another program"
+fi
+
+mkdir -p -- "$install_dir" "$(dirname -- "$entry")"
+# The mark comes first: an installation that stops halfway can be repeated or removed.
+printf 'product=app.gamenode.desktop.blood\nentry=%s\n' "$entry" > "$marker"
+# A program that runs keeps the old files: they are removed, not overwritten.
+for name in "${names[@]}"; do
+    rm -rf -- "${install_dir:?}/$name"
+    cp -R -- "$source_dir/$name" "$install_dir/"
 done
-[[ -x "$source_dir/libexec/gamenode" ]] || { echo 'Package is missing executable libexec/gamenode' >&2; exit 1; }
-if [[ -e "$install_dir" ]]; then
-    marker="$install_dir/.gamenode-desktop-install"
-    [[ ! -L "$marker" && -f "$marker" ]] &&
-        grep -Fxq 'product=app.gamenode.desktop' "$marker" || {
-            echo "Refusing to adopt unowned directory: $install_dir" >&2
-            exit 1
-        }
-fi
-integration_dir=$(realpath -m -- "$install_dir")
-integration_mode=installed
-source "$source_dir/desktop-integration.sh"
-integration_prepare
-mkdir -p "$integration_dir"
-[[ ! -L "$integration_dir/libexec" && ! -L "$integration_dir/libexec/gamenode" && ! -L "$integration_dir/gamenode" ]] || {
-    echo 'Refusing symlink binary installation paths.' >&2
-    exit 1
-}
-if [[ "$source_dir" != "$integration_dir" ]]; then
-    for name in "${files[@]}"; do
-        [[ ! -L "$integration_dir/$name" ]] || {
-            echo "Refusing symlink installation file: $integration_dir/$name" >&2
-            exit 1
-        }
-    done
-    for name in "${files[@]}"; do
-        cp -R -- "$source_dir/$name" "$integration_dir/"
-    done
-fi
-chmod 755 "$integration_dir/libexec/gamenode" "$integration_dir/gamenode.sh" \
-    "$integration_dir/install.sh" "$integration_dir/uninstall.sh"
-integration_register
-# Retire the managed flat-layout binary when upgrading an owned installation.
-if [[ -f "$integration_dir/gamenode" ]]; then
-    rm -f -- "$integration_dir/gamenode"
-fi
-printf 'Installed: %s\n' "$integration_dir/gamenode.sh"
+chmod 755 "$install_dir"/{gamenode,gamenode-login,install.sh,uninstall.sh}
+cat > "$entry" <<EOF
+[Desktop Entry]
+Type=Application
+Name=GameNode Desktop (Blood)
+Comment=Your game library
+Exec="$install_dir/gamenode"
+Icon=$install_dir/gamenode.png
+Terminal=false
+Categories=Game;
+StartupWMClass=gamenode
+X-GameNode-Owner=app.gamenode.desktop.blood
+X-GameNode-Directory=$install_dir
+EOF
+if command -v update-desktop-database >/dev/null; then update-desktop-database "$(dirname -- "$entry")" 2>/dev/null || true; fi
+echo "Installed: $install_dir/gamenode"

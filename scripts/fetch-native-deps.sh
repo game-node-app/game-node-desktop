@@ -28,7 +28,7 @@ if [[ ! -f $dest/x64/WebView2Loader.dll || ! -f packages/login/shim/windows/webv
     unzip -qo -j "$tmp2/webview2.zip" build/native/x64/WebView2Loader.dll -d "$dest/x64"
     unzip -qo -j "$tmp2/webview2.zip" build/native/include/WebView2.h LICENSE.txt -d packages/login/shim/windows/webview2
 fi
-if [[ ${1:-} == --windows-sdk && ! -d ${GNB_XWIN:-$HOME/.cache/cargo-xwin/xwin}/sdk ]]; then
-    command -v xwin >/dev/null || { echo 'Install xwin first: cargo install xwin --locked' >&2; exit 1; }
-    xwin --accept-license --arch x86_64 splat --output "${GNB_XWIN:-$HOME/.cache/cargo-xwin/xwin}"
+if [[ ${1:-} == --windows-sdk && ! -d ${GNB_XWIN:-$HOME/.cache/xwin}/sdk ]]; then
+    command -v xwin >/dev/null || { echo 'Install xwin first: https://github.com/Jake-Shadle/xwin/releases' >&2; exit 1; }
+    xwin --accept-license --arch x86_64 splat --output "${GNB_XWIN:-$HOME/.cache/xwin}"
 fi

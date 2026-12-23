@@ -132,9 +132,10 @@ def main():
     stamp = os.environ.get("SOURCE_DATE_EPOCH")
     day = datetime.datetime.fromtimestamp(int(stamp), datetime.timezone.utc) if stamp else datetime.datetime.now(datetime.timezone.utc)
     (assets / "version.txt").write_text(f"{VERSION}\n{day:%Y-%m-%d}\n")
-    for file in (ROOT / "packaging/blood" / ("windows" if windows else "linux")).iterdir():
-        copy(file, out / file.name)
-        (out / file.name).chmod(0o755)
+    for name in ("install", "uninstall"):
+        file = f"{name}.ps1" if windows else f"{name}.sh"
+        copy(ROOT / "packaging" / ("windows" if windows else "linux") / file, out / file)
+        (out / file).chmod(0o755)
     if not windows:
         copy(ROOT / "packages/gamenode/assets/gamenode.png", out / "gamenode.png")
     print(out)

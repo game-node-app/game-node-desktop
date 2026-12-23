@@ -1,0 +1,1252 @@
+/// The library state machine. It owns no clock, thread, file or socket: the host sends inputs and
+/// events, then executes the effects in `fx`. Same rules as crates/core/src/library/*.rs.
+namespace gn.library
+
+const LOOKUP_MAX_AGE: i64 = 86400
+const COVER_RETRY: i64 = 300
+const MAX_COVERS: u64 = 4
+
+pub enum Phase { Inactive, Loading, Ready }
+
+pub enum SearchState { Idle, Running(u64), Done, Failed(gn.contract.SearchFailure) }
+
+pub struct MatchDialog {
+    pub open: bool = false
+    pub key: str = ""
+    pub query: str = ""
+    pub search: SearchState = .Idle
+    pub games: Vec<Game> = []
+    pub platform: Option<gn.contract.MatchPlatformFilter> = .None
+    pub selected: Option<u64> = .None
+    pub by_hand: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum ListState { Loading, Loaded, Failed(gn.contract.ApiError) }
+@derive(Copy, Eq)
+pub enum Stage { Editing, Running, Done }
+
+pub struct NewCollection {
+    pub open: bool = false
+    pub name: str = ""
+    pub op: u64 = 0
+    pub created: bool = false
+    pub before: Vec<str> = []
+    pub error: Option<gn.contract.NewCollectionError> = .None
+}
+
+pub struct AddDialog {
+    pub open: bool = false
+    pub targets: Vec<gn.contract.AddTarget> = []
+    pub mode: gn.contract.AddMode = .Library
+    pub editing_existing: bool = false
+    pub status: gn.contract.EntryStatus = .Playing
+    pub picked: Vec<str> = []
+    pub list_op: u64 = 0
+    pub state: ListState = .Loading
+    pub list: Vec<Collection> = []
+    pub stage: Stage = .Editing
+    pub error: Option<gn.contract.ApiError> = .None
+    pub fresh: NewCollection = NewCollection {}
+}
+
+pub struct CatalogSession {
+    pub query: str = ""
+    pub status: gn.contract.CatalogStatus = .Idle
+    pub op: u64 = 0
+    pub games: Vec<Game> = []
+    pub incomplete: bool = false
+    pub focused: Option<u64> = .None
+}
+
+pub struct Machine {
+    pub providers: Vec<ProviderRef> = []
+    pub phase: Phase = .Inactive
+    pub account: str = ""
+    pub access: gn.contract.Access = .Unverified
+    pub layout: gn.contract.LibraryLayout = gn.contract.LibraryLayout {}
+    pub search: str = ""
+    pub now: i64 = 0
+    pub fx: Vec<Effect> = []
+    pub op: u64 = 0
+
+    pub entries: Map<str, Entry> = Map.new()
+    pub scans: Map<str, Scan> = Map.new()
+    pub autos: Map<str, AutoMatch> = Map.new()
+    pub chosen: Map<str, Chosen> = Map.new()
+    pub games: Map<u64, Game> = Map.new()
+    pub favorites: Map<u64, Favorite> = Map.new()
+    pub excluded: Set<str> = Set.new()
+    pub hidden: Set<str> = Set.new()
+    pub shared_excluded: Vec<str> = []
+    pub covers: Map<str, str> = Map.new()
+    pub names: Map<str, str> = Map.new()
+    pub inferred: Map<str, u64> = Map.new()
+    pub playtime: Map<str, gn.contract.PlaytimeView> = Map.new()
+    pub running: Map<str, i64> = Map.new()
+    pub saved_views: Vec<gn.contract.SavedView> = []
+    pub applied: Option<gn.contract.SavedView> = .None
+    pub view_saves: Vec<(u64, gn.contract.SavedView)> = []
+    pub view_error: Option<gn.contract.ViewError> = .None
+    pub last_saved_view: Option<gn.contract.SavedViewNotice> = .None
+    pub last_hidden: Option<gn.contract.HiddenNotice> = .None
+
+    pub account_ready: bool = false
+    pub account_read_at: i64 = 0
+    pub account_entries: Map<u64, AccountEntry> = Map.new()
+    pub collections: Vec<Collection> = []
+    pub account_op: u64 = 0
+    pub account_writes: Set<u64> = Set.new()
+    /// The complete entries read one at a time; they carry the platforms and the finish date.
+    pub read: Map<u64, AccountEntry> = Map.new()
+    pub membership: Map<u64, gn.contract.Membership> = Map.new()
+    pub membership_ops: Map<u64, u64> = Map.new()
+    pub membership_focus: u64 = 0
+
+    pub scan_op: u64 = 0
+    pub scan_waiting: Vec<str> = []
+    pub scan_again: bool = false
+    pub scan_progress: Vec<gn.contract.ScanProgress> = []
+    pub discovery_scanning: bool = false
+    pub catalog_ops: Map<str, u64> = Map.new()
+    pub lookups: Map<u64, (u64, Vec<str>)> = Map.new()
+    pub favorites_active: bool = false
+    pub favorites_wanted: bool = false
+    pub favorites_op: u64 = 0
+    pub favorite_pushes: Map<u64, u64> = Map.new()
+    pub cover_waiting: Vec<u64> = []
+    pub cover_running: Vec<u64> = []
+    pub artwork_op: u64 = 0
+    pub artwork_game: u64 = 0
+    pub artwork_known: Map<u64, bool> = Map.new()
+    pub suggestions: Map<str, Vec<gn.contract.SuggestionView>> = Map.new()
+    pub suggest_op: u64 = 0
+    pub suggest_key: str = ""
+
+    pub selected: Set<str> = Set.new()
+    pub anchor: str = ""
+    pub focus: str = ""
+    pub columns: u64 = 1
+    pub reveal: str = ""
+    pub dialog: MatchDialog = MatchDialog {}
+    pub add: AddDialog = AddDialog {}
+    pub catalog: CatalogSession = CatalogSession {}
+    pub runs: Vec<Run> = []
+    pub last_add: Option<gn.contract.AddSummary> = .None
+    pub last_created: Vec<(u64, str)> = []
+    pub add_notice: Option<gn.contract.AddNotice> = .None
+    pub undo: Option<gn.contract.UndoAddView> = .None
+    pub bulk_run: Option<gn.contract.BulkRunView> = .None
+
+    pub rows: Vec<gn.contract.Row> = []
+    pub q: Query = Query {}
+    pub rows_stale: bool = true
+    pub query_stale: bool = true
+    pub generation: u64 = 0
+}
+
+pub fn Machine.next_op(mut m: Machine) -> u64 {
+    m.op += 1u64
+    m.op
+}
+
+pub fn Machine.active(m: Machine) -> bool { !(m.phase is .Inactive) }
+fn ready(m: Machine) -> bool { m.phase is .Ready }
+fn online(m: Machine) -> bool { m.access is .Verified && ready(m) }
+
+pub fn Machine.provider(m: Machine, id: str) -> Option<ProviderRef> {
+    for p in m.providers { if p.id == id { return .Some(p.clone()) } }
+    .None
+}
+
+pub fn Machine.network_block(m: Machine) -> Option<gn.contract.Reason> {
+    match m.access { .Unverified => .Some(.NeedsVerifiedSession), .Offline => .Some(.Offline), .Verified => .None }
+}
+
+/// The match category and the id GameNode knows the entry by, as one text key.
+fn lookup_uid(m: Machine, e: Entry) -> Option<(u64, str)> {
+    for p in m.providers {
+        if p.id != e.provider { continue }
+        let .Some(category) = p.category else { return .None }
+        if p.uid_field is .Some(f) {
+            let uid = e.field(f)
+            return if uid.is_empty() { .None } else { .Some((category, uid)) }
+        }
+        return .Some((category, e.store_id.clone()))
+    }
+    .None
+}
+
+fn auto_key(category: u64, uid: str) -> str { "$category:$uid" }
+
+pub fn Machine.match_status(m: Machine, e: Entry) -> gn.contract.MatchStatus {
+    if m.chosen.get_view(e.key) is .Some(c) {
+        return match c.game_id { .Some(game_id) => .Matched { game_id, source: .Chosen }, .None => .NoGame }
+    }
+    if lookup_uid(m, e) is .Some(k) {
+        if m.autos.get_view(auto_key(k.0, k.1)) is .Some(a) {
+            if a.game_ids.len() == 1u64 { return .Matched { game_id: a.game_ids[0], source: .Automatic } }
+            if a.game_ids.len() > 1u64 { return .Ambiguous { candidates: a.game_ids.clone() } }
+        }
+    }
+    match m.inferred.lookup(e.key) { .Some(game_id) => .Matched { game_id, source: .Automatic }, .None => .Unmatched }
+}
+
+fn status_of_key(m: Machine, key: str) -> gn.contract.MatchStatus {
+    match m.entries.get_view(key) { .Some(e) => m.match_status(e), .None => .Unmatched }
+}
+
+fn candidates(s: gn.contract.MatchStatus) -> Vec<u64> {
+    match s { .Ambiguous { candidates } => candidates.clone(), _ => [] }
+}
+
+fn execution_of(e: Entry) -> Option<gn.contract.ExecutionView> {
+    let text = e.field("execution")
+    let mode: gn.contract.ExecutionMode = if text == "native" { .Native } else if text == "proton" { .Proton } else { return .None }
+    .Some(gn.contract.ExecutionView { mode, tool: some_text(e.field("execution_tool")), short: some_text(e.field("execution_short")), native_build: build_known(e.field("native_build")), windows_build: build_known(e.field("windows_build")) })
+}
+
+fn some_text(move s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(move s) } }
+fn build_known(s: str) -> Option<bool> { if s == "available" { .Some(true) } else if s == "unavailable" { .Some(false) } else { .None } }
+
+fn row_of(m: Machine, e: Entry) -> gn.contract.Row {
+    let status = m.match_status(e)
+    let detected_name = match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }
+    let matched_name: Option<str> = .None
+    let game_cover_file: Option<str> = .None
+    let release_year: Option<i64> = .None
+    let is_favorite = false
+    let gamenode: Option<gn.contract.RowGameNode> = .None
+    if status.game_id() is .Some(id) {
+        if m.games.get_view(id) is .Some(g) {
+            matched_name = some_text(g.name.clone())
+            game_cover_file = g.cover_file.clone()
+            release_year = g.release_year
+        }
+        if m.favorites.lookup(id) is .Some(f) { is_favorite = f.on }
+        if m.account_ready {
+            if m.account_entries.lookup(id) is .Some(a) { gamenode = .Some(gn.contract.RowGameNode { status: a.status, collection_ids: a.collection_ids.clone(), entry_id: a.id.clone() }) }
+        }
+    }
+    let title = match m.names.lookup(e.key) { .Some(n) => n.clone(), .None => match matched_name { .Some(n) => n.clone(), .None => detected_name.clone() } }
+    let provider_name = e.provider.clone()
+    let details_available = false
+    for p in m.providers { if p.id == e.provider { provider_name = p.name.clone(); details_available = p.can_details } }
+    let cover_file = match m.covers.lookup(e.key) { .Some(c) => Option.Some(c.clone()), .None => game_cover_file.clone() }
+    gn.contract.Row {
+        key: e.key.clone(), title: move title, detected_name: move detected_name, matched_name: move matched_name
+        provider: e.provider.clone(), provider_name: move provider_name
+        installed: e.installed, owned: e.owned, shared: e.shared && !e.owned
+        status: move status, cover_file: move cover_file, game_cover_file: move game_cover_file, release_year
+        added_at: e.first_seen, is_favorite, hidden: m.hidden.contains(e.key), gamenode: move gamenode
+        execution: execution_of(e), details_available
+        playtime: m.playtime.lookup(e.key).unwrap_or(gn.contract.PlaytimeView { source: .Internal })
+        running: m.running.contains(e.key), session_started_at: m.running.lookup(e.key)
+    }
+}
+
+pub fn Machine.effective_scope(m: Machine) -> gn.contract.LibraryScope {
+    if m.layout.scope is .SavedView(id) {
+        if m.applied is .Some(a) { if a.id == id { return a.payload.scope.clone() } }
+    }
+    m.layout.scope.clone()
+}
+
+/// Brings the rows and the query up to date with the facts.
+pub fn Machine.refresh(mut m: Machine) {
+    if m.rows_stale {
+        // The old rows go first, so that two lists are never in the memory.
+        m.rows = []
+        let rows: Vec<gn.contract.Row> = Vec.with_capacity(m.entries.len())
+        for e in m.entries.values_view() {
+            if !e.visible() || m.excluded.contains(e.key) { continue }
+            if !m.providers.any(|p| p.id == e.provider) { continue }
+            let row = row_of(m, e)
+            if is_excluded(row, m.shared_excluded) { continue }
+            rows.push(move row)
+        }
+        m.rows = move rows
+        m.rows_stale = false
+        m.query_stale = true
+    }
+    if m.query_stale {
+        let layout = gn.contract.LibraryLayout { scope: m.effective_scope(), ..m.layout.clone() }
+        let q = run(m.rows, layout, m.search, m.now, m.providers, m.account_ready, [])
+        m.q = move q
+        m.query_stale = false
+        m.generation += 1u64
+    }
+}
+
+/// Forgets the rows; the next one that needs them makes them again.
+pub fn Machine.drop_rows(mut m: Machine) {
+    m.rows = []
+    m.q = Query {}
+    m.rows_stale = true
+}
+
+/// The title of a game that runs now.
+pub fn Machine.running_title(m: Machine) -> Option<str> {
+    if m.running.is_empty() { return .None }
+    for e in m.entries.values_view() { if m.running.contains(e.key) && e.visible() { return .Some(row_of(m, e).title.clone()) } }
+    .None
+}
+
+pub fn Machine.visible_keys(mut m: Machine) -> Vec<str> {
+    m.refresh()
+    [m.rows[n].key.clone() for n in m.q.order]
+}
+
+pub fn Machine.selected_keys(mut m: Machine) -> Vec<str> {
+    m.refresh()
+    let out: Vec<str> = []
+    if m.selected.len() == 0u64 { return out }
+    for n in m.q.order { let r = m.rows[n]; if m.selected.contains(r.key) { out.push(r.key.clone()) } }
+    out
+}
+
+fn only_selected(mut m: Machine) -> str {
+    let keys = m.selected_keys()
+    if keys.len() == 1u64 { keys[0].clone() } else { "" }
+}
+
+fn selected_game(mut m: Machine) -> Option<u64> {
+    let key = only_selected(mut m)
+    if key.is_empty() { .None } else { status_of_key(m, key).game_id() }
+}
+
+fn index_of(keys: Vec<str>, key: str) -> Option<u64> {
+    for n in 0..keys.len() { if keys[n] == key { return .Some(n) } }
+    .None
+}
+
+// --- selection ---------------------------------------------------------------------------------
+
+fn select_only(mut m: Machine, key: str) {
+    m.selected = Set.new()
+    m.selected.insert(key.clone())
+    m.anchor = key.clone()
+    m.focus = key.clone()
+}
+
+fn select_to(mut m: Machine, key: str, keys: Vec<str>) {
+    let .Some(a) = index_of(keys, m.anchor) else { select_only(mut m, key); return }
+    let .Some(b) = index_of(keys, key) else { return }
+    m.selected = Set.new()
+    for n in std.num.min(a, b)..=std.num.max(a, b) { m.selected.insert(keys[n].clone()) }
+    m.focus = key.clone()
+}
+
+fn select(mut m: Machine, key: str, mode: gn.contract.SelectMode) {
+    let keys = m.visible_keys()
+    if index_of(keys, key) is .None { return }
+    match mode {
+        .Replace => select_only(mut m, key)
+        .Toggle => {
+            if m.selected.contains(key) { let _ = m.selected.remove(key) } else { m.selected.insert(key.clone()) }
+            m.anchor = key.clone()
+            m.focus = key.clone()
+        }
+        .Range => select_to(mut m, key, keys)
+    }
+}
+
+/// Lines of the grid: a group always starts a new line.
+fn lines_of(m: Machine, columns: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    let sizes: Vec<u64> = []
+    for g in m.q.groups { if !g.collapsed { sizes.push(g.count) } }
+    if sizes.is_empty() { sizes.push(m.q.order.len()) }
+    for size in sizes {
+        let left = size
+        while left > 0u64 {
+            let n = std.num.min(left, columns)
+            out.push((start, n))
+            start += n
+            left -= n
+        }
+    }
+    out
+}
+
+fn step(mut m: Machine, to: gn.contract.Direction, extend: bool) {
+    let keys = m.visible_keys()
+    if keys.is_empty() { return }
+    let last = keys.len() - 1u64
+    let columns = if m.layout.view == gn.contract.ViewMode.Grid { std.num.max(m.columns, 1u64) } else { 1u64 }
+    let grouped = m.layout.group != gn.contract.GroupBy.None && columns > 1u64
+    let target: u64 = 0
+    match index_of(keys, m.focus) {
+        .None => { if to == gn.contract.Direction.Up || to == gn.contract.Direction.End { target = last } }
+        .Some(at) => {
+            let lines = lines_of(m, columns)
+            let line: u64 = 0
+            for n in 0..lines.len() { if at >= lines[n].0 && at < lines[n].0 + lines[n].1 { line = n } }
+            let column = at - lines[line].0
+            target = match to {
+                .Home => 0u64
+                .End => last
+                .Left => if grouped && column == 0u64 || at == 0u64 { at } else { at - 1u64 }
+                .Right => if grouped && column + 1u64 >= lines[line].1 { at } else { std.num.min(at + 1u64, last) }
+                .Up => if line == 0u64 { at } else { let l = lines[line - 1u64]; l.0 + std.num.min(column, l.1 - 1u64) }
+                .Down => if line + 1u64 >= lines.len() { at } else { let l = lines[line + 1u64]; l.0 + std.num.min(column, l.1 - 1u64) }
+            }
+        }
+    }
+    let key = keys[target].clone()
+    if extend { select_to(mut m, key, keys) } else { select_only(mut m, key) }
+}
+
+/// Drops the selection of games that `keep` refuses.
+fn unselect(mut m: Machine, gone: Vec<str>) {
+    for key in gone {
+        let _ = m.selected.remove(key)
+        if m.anchor == key { m.anchor = "" }
+        if m.focus == key { m.focus = "" }
+    }
+}
+
+fn prune_selection(mut m: Machine) {
+    let gone: Vec<str> = []
+    for key in m.selected.items_view() {
+        let kept = match m.entries.get_view(key) { .Some(e) => e.visible() && !m.excluded.contains(key), .None => false }
+        if !kept { gone.push(key.clone()) }
+    }
+    unselect(mut m, gone)
+}
+
+fn prune_collapsed(mut m: Machine) {
+    let by = m.layout.group
+    if by == gn.contract.GroupBy.None { return }
+    m.refresh()
+    let gone: Vec<str> = []
+    for r in m.rows {
+        if !m.selected.contains(r.key) { continue }
+        let id = group_id(r, by)
+        if m.layout.collapsed_groups.any(|g| g.by == by && g.id == id) { gone.push(r.key.clone()) }
+    }
+    unselect(mut m, gone)
+}
+
+fn reveal_pending(mut m: Machine) {
+    if m.reveal.is_empty() { return }
+    let key = m.reveal.clone()
+    if index_of(m.visible_keys(), key) is .None { return }
+    m.reveal = ""
+    select_only(mut m, key)
+    m.layout.detail_open = true
+    m.fx.push(.SaveLayout)
+}
+
+pub fn Machine.reveal_entry(mut m: Machine, key: str) {
+    m.search = ""
+    m.layout.scope = .All
+    m.layout.filters = gn.contract.LibraryFilters {}
+    layout_changed(mut m)
+    m.reveal = key.clone()
+    reveal_pending(mut m)
+}
+
+// --- layout and saved views --------------------------------------------------------------------
+
+fn layout_changed(mut m: Machine) {
+    m.query_stale = true
+    reconcile_applied(mut m)
+    m.fx.push(.SaveLayout)
+}
+
+pub fn payload_of(l: gn.contract.LibraryLayout, move scope: gn.contract.LibraryScope) -> gn.contract.SavedViewPayload {
+    gn.contract.SavedViewPayload { scope: if scope is .SavedView(_) { .All } else { move scope }, filters: l.filters.clone(), sort: l.sort, group: l.group, view: l.view }
+}
+
+/// A saved view stays active until the user changes a filter, the order, the groups or the view mode.
+fn reconcile_applied(mut m: Machine) {
+    let .SavedView(id) = m.layout.scope.clone() else { m.applied = .None; return }
+    let .Some(a) = m.applied.clone() else { return }
+    if a.id != id { m.applied = .None; return }
+    if payload_of(m.layout, a.payload.scope.clone()) != a.payload {
+        m.layout.scope = a.payload.scope.clone()
+        m.applied = .None
+    }
+}
+
+fn reconcile_scope(mut m: Machine) {
+    match m.layout.scope.clone() {
+        .Collection(id) => {
+            if m.account_ready && !m.collections.any(|c| c.id == id) {
+                m.layout.scope = .All
+                m.fx.push(.SaveLayout)
+            }
+        }
+        .SavedView(id) => {
+            let found: Option<gn.contract.SavedView> = .None
+            for v in m.saved_views { if v.id == id { found = .Some(v.clone()) } }
+            match found {
+                .None => { m.applied = .None; m.layout.scope = .All; m.fx.push(.SaveLayout) }
+                .Some(v) => {
+                    if payload_of(m.layout, v.payload.scope.clone()) == v.payload { m.applied = .Some(v.clone()) }
+                    else { m.applied = .None; m.layout.scope = v.payload.scope.clone(); m.fx.push(.SaveLayout) }
+                }
+            }
+        }
+        _ => { m.applied = .None }
+    }
+    m.query_stale = true
+}
+
+fn apply_view(mut m: Machine, id: u64) {
+    for n in 0..m.saved_views.len() {
+        if m.saved_views[n].id != id { continue }
+        let v = m.saved_views[n].clone()
+        m.layout.scope = .SavedView(id)
+        m.layout.filters = v.payload.filters.clone()
+        m.layout.sort = v.payload.sort
+        m.layout.group = v.payload.group
+        m.layout.view = v.payload.view
+        m.applied = .Some(move v)
+        layout_changed(mut m)
+        return
+    }
+}
+
+pub fn Machine.can_save_view(m: Machine) -> bool { payload_of(m.layout, m.effective_scope()) != gn.contract.SavedViewPayload {} }
+
+/// The trimmed name, or why it cannot be used.
+pub fn view_name(name: str, views: Vec<gn.contract.SavedView>, except: u64) -> Result<str, gn.contract.ViewError> {
+    let t = name.trim()
+    if t.is_empty() { return .Err(.Empty) }
+    let folded = gn.text.lower(t)
+    for v in views { if v.id != except && gn.text.lower(v.name.trim()) == folded { return .Err(.Duplicate) } }
+    .Ok(t)
+}
+
+fn write_view(mut m: Machine, id: u64, name: str) {
+    if !ready(m) { return }
+    m.view_error = .None
+    let view = gn.contract.SavedView { id: 0u64, name: "", payload: payload_of(m.layout, m.effective_scope()), created_at: m.now }
+    if id == 0u64 {
+        if !m.can_save_view() { return }
+        for v in m.saved_views { view.position = std.num.max(view.position, v.position + 1u64) }
+    } else {
+        let known = false
+        for v in m.saved_views { if v.id == id { view = v.clone(); known = true } }
+        if !known { return }
+    }
+    match view_name(name, m.saved_views, id) {
+        .Err(e) => { m.view_error = .Some(e) }
+        .Ok(n) => {
+            view.name = n.clone()
+            let op = m.next_op()
+            m.view_saves.push((op, view.clone()))
+            m.fx.push(.SaveView { op, view: move view })
+        }
+    }
+}
+
+fn delete_view(mut m: Machine, id: u64) {
+    if !m.saved_views.any(|v| v.id == id) { return }
+    m.saved_views.retain(|v| v.id != id)
+    m.view_saves.retain(|v| v.1.id != id)
+    m.fx.push(.DeleteView(id))
+    if m.layout.scope == gn.contract.LibraryScope.SavedView(id) {
+        m.layout.scope = m.effective_scope()
+        if m.layout.scope is .SavedView(_) { m.layout.scope = .All }
+        layout_changed(mut m)
+    }
+}
+
+fn view_saved(mut m: Machine, op: u64, id: Option<u64>) {
+    let saved: Option<gn.contract.SavedView> = .None
+    for s in m.view_saves { if s.0 == op { saved = .Some(s.1.clone()) } }
+    m.view_saves.retain(|s| s.0 != op)
+    let .Some(v) = saved else { return }
+    let .Some(new_id) = id else { m.view_error = .Some(.Failed); return }
+    if v.id == 0u64 {
+        m.last_saved_view = .Some(gn.contract.SavedViewNotice { id: new_id, name: v.name.clone(), run: op })
+        m.saved_views.push(gn.contract.SavedView { id: new_id, ..v.clone() })
+        return
+    }
+    for n in 0..m.saved_views.len() { if m.saved_views[n].id == v.id { m.saved_views[n] = v.clone() } }
+}
+
+fn set_hidden(mut m: Machine, keys: Vec<str>, hidden: bool) {
+    let changed: Vec<str> = []
+    for k in keys { if m.hidden.contains(k) != hidden && !changed.contains(k) { changed.push(k.clone()) } }
+    if changed.is_empty() { return }
+    for k in changed { if hidden { m.hidden.insert(k.clone()) } else { let _ = m.hidden.remove(k) } }
+    m.rows_stale = true
+    m.fx.push(.SaveHidden { keys: changed.clone(), hidden })
+    if hidden {
+        unselect(mut m, changed)
+        let op = m.next_op()
+        m.last_hidden = .Some(gn.contract.HiddenNotice { keys: move changed, hidden, run: op })
+    }
+}
+
+fn collapse_all(mut m: Machine, collapsed: bool) {
+    let by = m.layout.group
+    if by == gn.contract.GroupBy.None { return }
+    m.refresh()
+    m.layout.collapsed_groups.retain(|g| g.by != by)
+    if collapsed { for g in m.q.groups { m.layout.collapsed_groups.push(gn.contract.CollapsedGroup { by, id: g.id.clone() }) } }
+    layout_changed(mut m)
+    prune_collapsed(mut m)
+}
+
+fn toggle_group(mut m: Machine, id: str) {
+    let by = m.layout.group
+    if by == gn.contract.GroupBy.None { return }
+    let was = m.layout.collapsed_groups.any(|g| g.by == by && g.id == id)
+    if was { m.layout.collapsed_groups.retain(|g| !(g.by == by && g.id == id)) } else { m.layout.collapsed_groups.push(gn.contract.CollapsedGroup { by, id: id.clone() }) }
+    layout_changed(mut m)
+    prune_collapsed(mut m)
+}
+
+// --- account, cache and scans ------------------------------------------------------------------
+
+/// Signs the library in or out. An empty id stops it.
+pub fn Machine.set_account(mut m: Machine, id: str) {
+    if m.account == id && m.active() != id.is_empty() { return }
+    let kept = Machine {
+        providers: std.mem.take(mut m.providers), layout: m.layout.clone(), access: m.access, now: m.now, op: m.op
+        playtime: std.mem.take(mut m.playtime), running: std.mem.take(mut m.running), inferred: Map.new()
+        covers: Map.new(), shared_excluded: m.shared_excluded.clone(), favorites_active: m.favorites_active
+        generation: m.generation, columns: m.columns, fx: std.mem.take(mut m.fx), account: id.clone()
+    }
+    m = move kept
+    if id.is_empty() { return }
+    m.phase = .Loading
+    let op = m.next_op()
+    m.fx.push(.LoadCache { op, account_id: id.clone() })
+}
+
+fn cache_loaded(mut m: Machine, op: u64, move cache: Cache) {
+    if !(m.phase is .Loading) || op != m.op { return }
+    let c = move cache
+    let entries = std.mem.take(mut c.entries)
+    for e in move entries { m.entries.insert(e.key.clone(), move e) }
+    for s in c.scans { m.scans.insert(s.provider.clone(), s.clone()) }
+    let auto_matches = std.mem.take(mut c.auto_matches)
+    for a in move auto_matches { m.autos.insert(auto_key(a.category, a.uid), move a) }
+    for x in c.chosen { m.chosen.insert(x.entry_key.clone(), x.clone()) }
+    let games = std.mem.take(mut c.games)
+    for g in move games { m.games.insert(g.id, move g) }
+    for f in c.favorites { m.favorites.insert(f.0, f.1) }
+    for k in c.excluded { m.excluded.insert(k.clone()) }
+    for k in c.hidden { m.hidden.insert(k.clone()) }
+    for x in c.covers { m.covers.insert(x.0.clone(), x.1.clone()) }
+    for x in c.names { m.names.insert(x.0.clone(), x.1.clone()) }
+    m.saved_views = c.saved_views.clone()
+    if c.account_read_at is .Some(at) {
+        m.account_ready = true
+        m.account_read_at = at
+        let account_entries = std.mem.take(mut c.account_entries)
+        for a in move account_entries { m.account_entries.insert(a.game_id, move a) }
+        m.collections = c.collections.clone()
+    }
+    m.rows_stale = true
+    m.phase = .Ready
+    reconcile_scope(mut m)
+    start_scan(mut m)
+    m.favorites_wanted = m.favorites_active
+    plan_favorites(mut m)
+}
+
+fn start_scan(mut m: Machine) {
+    let op = m.next_op()
+    m.scan_again = false
+    m.scan_op = op
+    m.scan_progress = []
+    m.scan_waiting = []
+    for p in m.providers {
+        m.scan_waiting.push(p.id.clone())
+        m.scan_progress.push(gn.contract.ScanProgress { provider: p.id.clone(), name: p.name.clone(), state: .Waiting })
+        m.fx.push(.Scan { op, provider: p.id.clone() })
+    }
+    m.request_catalog()
+    sync_account(mut m)
+}
+
+/// Asks every store that has an account for the owned and shared games.
+pub fn Machine.request_catalog(mut m: Machine) {
+    if !ready(m) { return }
+    let ids: Vec<str> = []
+    for p in m.providers { if p.has_catalog { ids.push(p.id.clone()) } }
+    for provider in move ids {
+        let op = m.next_op()
+        m.catalog_ops.insert(provider.clone(), op)
+        m.fx.push(.SyncCatalog { op, provider })
+    }
+}
+
+fn sync_account(mut m: Machine) {
+    if !online(m) { return }
+    let op = m.next_op()
+    m.account_op = op
+    m.account_writes = Set.new()
+    m.fx.push(.SyncAccount(op))
+}
+
+fn set_progress(mut m: Machine, provider: str, state: gn.contract.ScanState, found: Option<u64>) {
+    for p in mut m.scan_progress { if p.provider == provider { p.state = state; p.found = found } }
+}
+
+fn change_entries(mut m: Machine, provider: str, f: |mut Entry| -> ()) {
+    for key in m.entries.keys() {
+        let .Some(e) = m.entries.lookup(key) else { continue }
+        if e.provider != provider { continue }
+        let next = e.clone()
+        f(mut next)
+        m.entries.insert(key.clone(), move next)
+    }
+}
+
+fn scan_of(m: Machine, provider: str) -> Scan {
+    match m.scans.lookup(provider) { .Some(s) => s.clone(), .None => Scan { provider: provider.clone() } }
+}
+
+fn scanned(mut m: Machine, op: u64, provider: str, records: Vec<Record>, error: Option<str>) {
+    if op != m.scan_op || !m.scan_waiting.contains(provider) { return }
+    m.scan_waiting.retain(|p| p != provider)
+    let scan = scan_of(m, provider)
+    match error {
+        .Some(e) => {
+            scan.last_error = .Some(e.clone())
+            set_progress(mut m, provider, .Failed, .None)
+        }
+        .None => {
+            set_progress(mut m, provider, .Done, .Some(records.len()))
+            scan.last_success_at = .Some(m.now)
+            scan.last_error = .None
+            scan.detected = .Some(scan.install_root is .Some(_) || !records.is_empty())
+            merge_scan(mut m, provider, records)
+        }
+    }
+    m.scans.insert(provider.clone(), move scan)
+    m.rows_stale = true
+    m.fx.push(.SaveProvider(provider.clone()))
+    prune_selection(mut m)
+    reveal_pending(mut m)
+    if m.scan_waiting.is_empty() {
+        if m.scan_again { start_scan(mut m) } else {
+            plan_lookups(mut m)
+            plan_covers(mut m, true)
+        }
+    }
+}
+
+fn merge_scan(mut m: Machine, provider: str, records: Vec<Record>) {
+    let now = m.now
+    let old: Map<str, Target> = Map.new()
+    for e in m.entries.values_view() { if e.provider == provider { if e.target is .Some(t) { old.insert(e.key.clone(), t.clone()) } } }
+    change_entries(mut m, provider, |mut e| {
+        e.installed = false
+        if e.target is .Some(t) { e.target = .Some(Target { available: false, reported_at: now, ..t.clone() }) }
+    })
+    for r in records {
+        let key = entry_key(provider, r.id)
+        let e = Entry { key: key.clone(), provider: provider.clone(), store_id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), fields: r.fields.clone(), installed: true, first_seen: now, last_seen: now }
+        if m.entries.get_view(key) is .Some(was) {
+            e.owned = was.owned
+            e.shared = was.shared
+            e.first_seen = was.first_seen
+        }
+        if r.target is .Some(spec) {
+            let t = Target { spec: spec.clone(), reported_at: now }
+            if old.get_view(key) is .Some(was) {
+                if was.spec.same(spec) { t.revision = was.revision; t.approved = was.approved } else { t.revision = was.revision + 1u64 }
+            }
+            e.target = .Some(move t)
+        }
+        m.entries.insert(move key, move e)
+    }
+}
+
+fn catalog_synced(mut m: Machine, op: u64, provider: str, owned: CatalogResult, shared: CatalogResult) {
+    if m.catalog_ops.lookup(provider) != Option.Some(op) { return }
+    let _ = m.catalog_ops.remove(provider)
+    merge_catalog(mut m, provider, owned, false)
+    merge_catalog(mut m, provider, shared, true)
+    m.rows_stale = true
+    m.fx.push(.SaveProvider(provider.clone()))
+    prune_selection(mut m)
+    plan_lookups(mut m)
+    plan_covers(mut m, false)
+}
+
+fn merge_catalog(mut m: Machine, provider: str, result: CatalogResult, shared: bool) {
+    let scan = scan_of(m, provider)
+    let now = m.now
+    match result {
+        .Skipped => { return }
+        .Failed(e) => { if shared { scan.shared_error = .Some(e) } else { scan.catalog_error = .Some(e) } }
+        .Loaded(records) => {
+            if shared { scan.last_shared_at = .Some(now); scan.shared_error = .None } else { scan.last_catalog_at = .Some(now); scan.catalog_error = .None }
+            change_entries(mut m, provider, |mut e| { if shared { e.shared = false } else { e.owned = false } })
+            let skip: Vec<str> = match m.provider(provider) { .Some(p) => p.exclude_ids.clone(), .None => [] }
+            for r in records {
+                let id = r.id.trim()
+                let name = r.name.trim()
+                if id.is_empty() || name.is_empty() || skip.contains(id) { continue }
+                let key = entry_key(provider, id)
+                let e = match m.entries.lookup(key) { .Some(x) => x.clone(), .None => Entry { key: key.clone(), provider: provider.clone(), store_id: id.clone(), first_seen: now } }
+                if shared { e.shared = !e.owned } else { e.owned = true }
+                let nameless = match e.name { .Some(n) => n.trim().is_empty(), .None => true }
+                if !e.installed && nameless { e.name = .Some(name.clone()) }
+                for f in r.fields.keys_view() { if !e.fields.contains(f) { e.fields.insert(f.clone(), r.fields.lookup(f).unwrap_or("")) } }
+                e.last_seen = now
+                m.entries.insert(move key, move e)
+            }
+        }
+    }
+    m.scans.insert(provider.clone(), move scan)
+}
+
+fn clear_catalog(mut m: Machine, provider: str) {
+    change_entries(mut m, provider, |mut e| { e.owned = false; e.shared = false })
+    let scan = scan_of(m, provider)
+    scan.last_catalog_at = .None
+    scan.catalog_error = .None
+    scan.last_shared_at = .None
+    scan.shared_error = .None
+    m.scans.insert(provider.clone(), move scan)
+    let _ = m.catalog_ops.remove(provider)
+    m.rows_stale = true
+    m.fx.push(.SaveProvider(provider.clone()))
+    prune_selection(mut m)
+}
+
+/// Replaces the store list. The games of a store that is gone leave the lists.
+pub fn Machine.set_providers(mut m: Machine, move providers: Vec<ProviderRef>) {
+    m.scan_waiting.retain(|id| providers.any(|p| p.id == id))
+    m.providers = move providers
+    m.rows_stale = true
+}
+
+pub fn Machine.request_scan(mut m: Machine) {
+    if !ready(m) { return }
+    if m.scan_waiting.is_empty() { start_scan(mut m) } else { m.scan_again = true }
+}
+
+pub fn Machine.set_access(mut m: Machine, access: gn.contract.Access) {
+    let became = access is .Verified && !(m.access is .Verified)
+    m.access = access
+    plan_lookups(mut m)
+    plan_covers(mut m, false)
+    if became { sync_account(mut m) }
+    if !(access is .Verified) { stop_adding(mut m) }
+    settle(mut m)
+}
+
+fn account_synced(mut m: Machine, op: u64, entries: Vec<AccountEntry>, collections: Vec<Collection>, error: Option<gn.contract.ApiError>) {
+    if op != m.account_op { return }
+    m.account_op = 0u64
+    if error is .Some(_) { return }
+    let next: Map<u64, AccountEntry> = Map.new()
+    for e in entries { next.insert(e.game_id, e.clone()) }
+    // Changes made while the list was on its way are newer than the list.
+    for id in m.account_writes.items_view() {
+        match m.account_entries.lookup(id) { .Some(e) => next.insert(id, e.clone()), .None => { let _ = next.remove(id) } }
+    }
+    m.account_writes = Set.new()
+    m.account_entries = move next
+    m.collections = collections.clone()
+    m.account_ready = true
+    m.account_read_at = m.now
+    m.rows_stale = true
+    m.fx.push(.SaveAccount)
+}
+
+// --- games, matches and covers -----------------------------------------------------------------
+
+fn merge_games(mut m: Machine, games: Vec<Game>) {
+    let ids: Vec<u64> = []
+    for g in games {
+        let next = g.clone()
+        next.cover_file = .None
+        next.cover_failed_at = .None
+        if m.games.get_view(g.id) is .Some(was) {
+            if next.name.is_empty() { next.name = was.name.clone() }
+            if next.platforms.is_empty() { next.platforms = was.platforms.clone() }
+            if was.cover_url == next.cover_url { next.cover_file = was.cover_file.clone(); next.cover_failed_at = was.cover_failed_at }
+        }
+        m.games.insert(g.id, move next)
+        if !ids.contains(g.id) { ids.push(g.id) }
+    }
+    if ids.is_empty() { return }
+    m.rows_stale = true
+    m.fx.push(.SaveGames(move ids))
+}
+
+fn plan_lookups(mut m: Machine) {
+    if !online(m) || !m.scan_waiting.is_empty() { return }
+    let wanted: Map<u64, Vec<str>> = Map.new()
+    for e in m.entries.values_view() {
+        if !e.visible() || m.excluded.contains(e.key) { continue }
+        let .Some(k) = lookup_uid(m, e) else { continue }
+        if m.lookups.contains(k.0) { continue }
+        let fresh = match m.autos.get_view(auto_key(k.0, k.1)) { .Some(a) => m.now - a.checked_at <= LOOKUP_MAX_AGE, .None => false }
+        if !fresh { wanted.push_entry(k.0, k.1.clone()) }
+    }
+    for category in wanted.keys() {
+        let uids = wanted.lookup(category).unwrap_or([])
+        let op = m.next_op()
+        m.lookups.insert(category, (op, uids.clone()))
+        m.fx.push(.Lookup { op, category, uids })
+    }
+}
+
+fn looked_up(mut m: Machine, op: u64, category: u64, found: Vec<(str, Game)>, error: Option<gn.contract.ApiError>) {
+    let .Some(asked) = m.lookups.lookup(category) else { return }
+    if asked.0 != op { return }
+    let _ = m.lookups.remove(category)
+    if error is .Some(_) { return }
+    let by_uid: Map<str, Vec<u64>> = Map.new()
+    let games: Vec<Game> = []
+    for f in found {
+        let ids = by_uid.lookup(f.0).unwrap_or([])
+        if !ids.contains(f.1.id) { by_uid.push_entry(f.0.clone(), f.1.id) }
+        games.push(f.1.clone())
+    }
+    merge_games(mut m, games)
+    for uid in asked.1 { m.autos.insert(auto_key(category, uid), AutoMatch { category, uid: uid.clone(), game_ids: by_uid.lookup(uid).unwrap_or([]), checked_at: m.now }) }
+    m.rows_stale = true
+    m.fx.push(.SaveMatches { category, uids: asked.1.clone() })
+    plan_lookups(mut m)
+    plan_covers(mut m, false)
+}
+
+/// The large cover of an image on the IGDB host; other addresses are never requested.
+pub fn cover_address(reported: str) -> Option<str> { image_address(reported, "t_cover_big") }
+pub fn artwork_address(reported: str) -> Option<str> { image_address(reported, "t_screenshot_big") }
+
+fn image_address(reported: str, size: str) -> Option<str> {
+    let url = reported.trim()
+    if url.starts_with("//") { url = "https:$url" }
+    let head = "https://images.igdb.com/igdb/image/upload/t_"
+    if !url.starts_with(head) || !url.ends_with(".jpg") { return .None }
+    let tail: str = url[head.len()..url.len() - 4u64].clone()
+    let parts = tail.split("/")
+    if parts.len() != 2u64 { return .None }
+    for part in parts {
+        if part.is_empty() { return .None }
+        for n in 0..part.len() { let c = part.byte(n); if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') { return .None } }
+    }
+    .Some("https://images.igdb.com/igdb/image/upload/$size/${parts[1]}.jpg")
+}
+
+fn wants_cover(m: Machine, id: u64, retry: bool) -> bool {
+    let .Some(g) = m.games.get_view(id) else { return false }
+    if g.cover_file is .Some(_) { return false }
+    if g.cover_failed_at is .Some(at) { if !retry || m.now - at < COVER_RETRY { return false } }
+    match g.cover_url { .Some(u) => cover_address(u) is .Some(_), .None => false }
+}
+
+fn plan_covers(mut m: Machine, retry: bool) {
+    if !online(m) { return }
+    let ids: Vec<u64> = []
+    for e in m.entries.values_view() {
+        if !e.visible() || m.excluded.contains(e.key) { continue }
+        if m.match_status(e).game_id() is .Some(id) { if wants_cover(m, id, retry) { ids.push(id) } }
+    }
+    queue_covers(mut m, ids)
+}
+
+fn queue_covers(mut m: Machine, ids: Vec<u64>) {
+    if !online(m) { return }
+    for id in ids { if wants_cover(m, id, true) && !m.cover_running.contains(id) && !m.cover_waiting.contains(id) { m.cover_waiting.push(id) } }
+    start_covers(mut m)
+}
+
+fn start_covers(mut m: Machine) {
+    while m.cover_running.len() < MAX_COVERS && !m.cover_waiting.is_empty() {
+        let game_id = m.cover_waiting[0]
+        m.cover_waiting.retain(|x| x != game_id)
+        let url: str = ""
+        if m.games.get_view(game_id) is .Some(g) { if g.cover_url is .Some(u) { url = cover_address(u).unwrap_or("") } }
+        if url.is_empty() { continue }
+        m.cover_running.push(game_id)
+        m.fx.push(.FetchCover { game_id, url })
+    }
+}
+
+fn cover_done(mut m: Machine, game_id: u64, file: Option<str>) {
+    m.cover_running.retain(|x| x != game_id)
+    if m.games.lookup(game_id) is .Some(g) {
+        let next = g.clone()
+        if file is .Some(_) { next.cover_file = file.clone(); next.cover_failed_at = .None } else { next.cover_failed_at = .Some(m.now) }
+        m.games.insert(game_id, move next)
+        m.fx.push(.SaveGames([game_id]))
+        m.rows_stale = true
+    }
+    start_covers(mut m)
+}
+
+fn plan_artwork(mut m: Machine) {
+    if !online(m) { return }
+    let want = match m.catalog.focused { .Some(id) => Option.Some(id), .None => if m.layout.detail_open { selected_game(mut m) } else { Option<u64>.None } }
+    m.artwork_game = want.unwrap_or(0u64)
+    if m.artwork_game == 0u64 || m.artwork_op != 0u64 || m.artwork_known.contains(m.artwork_game) { return }
+    let op = m.next_op()
+    m.artwork_op = op
+    m.fx.push(.FetchArtwork { op, game_id: m.artwork_game })
+}
+
+// --- favourites --------------------------------------------------------------------------------
+
+pub fn Machine.set_favorites_sync(mut m: Machine, active: bool) {
+    if m.favorites_active == active { return }
+    m.favorites_active = active
+    m.favorites_wanted = active
+    if !active { m.favorites_op = 0u64; m.favorite_pushes = Map.new() }
+    plan_favorites(mut m)
+}
+
+pub fn Machine.request_favorites(mut m: Machine) {
+    if !m.favorites_active { return }
+    m.favorites_wanted = true
+    plan_favorites(mut m)
+}
+
+fn plan_favorites(mut m: Machine) {
+    if !m.favorites_active || !ready(m) { return }
+    if m.favorites_wanted && m.favorites_op == 0u64 && m.favorite_pushes.is_empty() {
+        let op = m.next_op()
+        m.favorites_op = op
+        m.favorites_wanted = false
+        m.fx.push(.SyncFavorites(op))
+    }
+    if m.favorites_op != 0u64 { return }
+    let due: Vec<(u64, bool)> = []
+    for id in m.favorites.keys_view() {
+        let f = m.favorites.lookup(id).unwrap_or(Favorite {})
+        if f.pending && !m.favorite_pushes.contains(id) { due.push((id, f.on)) }
+    }
+    for d in due {
+        let op = m.next_op()
+        m.favorite_pushes.insert(d.0, op)
+        m.fx.push(.PushFavorite { op, game_id: d.0, favorite: d.1 })
+    }
+}
+
+fn put_favorite(mut m: Machine, id: u64, on: bool, pending: bool) {
+    m.favorites.insert(id, Favorite { on, pending })
+    m.rows_stale = true
+    m.fx.push(.SaveFavorite(id))
+}
+
+fn set_favorites(mut m: Machine, keys: Vec<str>, favorite: bool) {
+    let seen: Set<u64> = Set.new()
+    for key in keys { if status_of_key(m, key).game_id() is .Some(id) { if seen.insert(id) { put_favorite(mut m, id, favorite, true) } } }
+    if seen.len() > 0u64 { plan_favorites(mut m) }
+}
+
+fn favorites_synced(mut m: Machine, op: u64, ids: Vec<u64>, error: Option<gn.contract.ApiError>) {
+    if op != m.favorites_op { return }
+    m.favorites_op = 0u64
+    if error is .None {
+        for id in ids {
+            let f = m.favorites.lookup(id).unwrap_or(Favorite {})
+            if !f.pending && !f.on { put_favorite(mut m, id, true, false) }
+        }
+        for id in m.favorites.keys() {
+            let f = m.favorites.lookup(id).unwrap_or(Favorite {})
+            if f.on && !f.pending && !ids.contains(id) { put_favorite(mut m, id, false, false) }
+        }
+    }
+    plan_favorites(mut m)
+}
+
+fn favorite_pushed(mut m: Machine, op: u64, game_id: u64, favorite: bool, error: Option<FavoriteError>) {
+    if m.favorite_pushes.lookup(game_id) != Option.Some(op) { return }
+    let _ = m.favorite_pushes.remove(game_id)
+    if error is .Some(_) { return }
+    let f = m.favorites.lookup(game_id).unwrap_or(Favorite {})
+    if f.on == favorite && f.pending { put_favorite(mut m, game_id, favorite, false) }
+    plan_favorites(mut m)
+}
+
+// --- removing ----------------------------------------------------------------------------------
+
+fn remove_entry(mut m: Machine, key: str, allow_rediscovery: bool) {
+    if m.dialog.open && m.dialog.key == key { m.dialog = MatchDialog {} }
+    if allow_rediscovery {
+        if m.entries.lookup(key) is .Some(found) {
+            m.entries.insert(key.clone(), Entry { installed: false, ..found.clone() })
+            m.fx.push(.SaveProvider(found.provider.clone()))
+        }
+    } else {
+        m.excluded.insert(key.clone())
+        m.fx.push(.SaveExcluded)
+    }
+    m.rows_stale = true
+    prune_selection(mut m)
+}
+
+/// Drops the entries of a store that the host manages itself, for example removed DRM-free games.
+pub fn Machine.set_running(mut m: Machine, move running: Map<str, i64>) { m.running = move running; m.rows_stale = true }
+pub fn Machine.set_playtime(mut m: Machine, move playtime: Map<str, gn.contract.PlaytimeView>) { m.playtime = move playtime; m.rows_stale = true }
+
+pub fn Machine.set_cover(mut m: Machine, key: str, file: Option<str>) {
+    match file { .Some(f) => m.covers.insert(key.clone(), f.clone()), .None => { let _ = m.covers.remove(key) } }
+    m.rows_stale = true
+}
+
+pub fn Machine.set_inferred(mut m: Machine, key: str, game: Option<Game>) {
+    match game {
+        .Some(g) => { m.inferred.insert(key.clone(), g.id); merge_games(mut m, [g.clone()]) }
+        .None => { let _ = m.inferred.remove(key) }
+    }
+    m.rows_stale = true
+    plan_covers(mut m, false)
+}
+
+pub fn Machine.approve_target(mut m: Machine, key: str, revision: u64) -> bool {
+    let done = false
+    if m.entries.lookup(key) is .Some(found) {
+        let e = found.clone()
+        if e.target is .Some(t) { if t.revision == revision && t.available { e.target = .Some(Target { approved: true, ..t.clone() }); done = true } }
+        m.entries.insert(key.clone(), move e)
+    }
+    if done { m.rows_stale = true; m.fx.push(.SaveTarget(key.clone())) }
+    done
+}
+
+// --- inputs and events -------------------------------------------------------------------------
+
+/// What follows from the new selection: membership, suggestions and artwork.
+fn settle(mut m: Machine) {
+    plan_membership(mut m)
+    plan_suggestions(mut m)
+    plan_artwork(mut m)
+}
+
+pub fn Machine.apply(mut m: Machine, input: gn.contract.LibraryInput) {
+    if !m.active() { return }
+    dispatch(mut m, input)
+    settle(mut m)
+}
+
+fn dispatch(mut m: Machine, input: gn.contract.LibraryInput) {
+    match input {
+        .Scan => m.request_scan()
+        .OpenMatch => open_match(mut m)
+        .CloseMatch => { m.dialog = MatchDialog {} }
+        .SetMatchQuery(q) => { m.dialog.query = q.clone() }
+        .SetMatchPlatformFilter(on) => platform_filter(mut m, on)
+        .SearchMatch => search_match(mut m)
+        .SelectMatch(id) => select_match(mut m, id)
+        .ConfirmMatch => confirm_match(mut m)
+        .MarkNoGame => mark_no_game(mut m)
+        .ClearMatch => clear_match(mut m)
+        .Select { key, mode } => { m.reveal = ""; select(mut m, key, mode) }
+        .Move { direction, extend } => { m.reveal = ""; step(mut m, direction, extend) }
+        .SetColumns(n) => { m.columns = std.num.max(n, 1u64) }
+        .SetView(v) => { m.layout.view = v; layout_changed(mut m) }
+        .SetCoverSize(s) => { m.layout.cover_size = s; layout_changed(mut m) }
+        .SetStore(id) => {
+            m.layout.scope = .All
+            m.layout.filters.stores = if id.is_empty() { [] } else { [id.clone()] }
+            layout_changed(mut m)
+        }
+        .SetScope(s) => {
+            if s is .SavedView(id) { apply_view(mut m, id) } else { m.layout.scope = s.clone(); layout_changed(mut m) }
+        }
+        .SetGroup(g) => { m.layout.group = g; layout_changed(mut m); prune_collapsed(mut m) }
+        .ToggleGroup(id) => toggle_group(mut m, id)
+        .SetAllGroupsCollapsed(c) => collapse_all(mut m, c)
+        .SetSearch(text) => { m.reveal = ""; m.search = text.clone(); m.query_stale = true }
+        .SetSort(s) => { m.layout.sort = s; layout_changed(mut m) }
+        .SetFilters(f) => { m.layout.filters = f.clone(); layout_changed(mut m) }
+        .SaveView(name) => write_view(mut m, 0u64, name)
+        .RenameView { id, name } => write_view(mut m, id, name)
+        .DeleteView(id) => delete_view(mut m, id)
+        .ApplyView(id) => apply_view(mut m, id)
+        .SetHidden { keys, hidden } => set_hidden(mut m, keys, hidden)
+        .SelectAll => {
+            let keys = m.visible_keys()
+            m.selected = Set.new()
+            for k in keys { m.selected.insert(k.clone()) }
+            if index_of(keys, m.focus) is .None { m.focus = if keys.is_empty() { "" } else { keys[0].clone() } }
+            m.anchor = m.focus.clone()
+        }
+        .ClearSelection => { m.selected = Set.new(); m.anchor = ""; m.focus = "" }
+        .SetFavorites { keys, favorite } => set_favorites(mut m, keys, favorite)
+        .SetSidebarWidth(w) => { m.layout.sidebar_width = std.num.clamp(w, 160u64, 360u64); m.fx.push(.SaveLayout) }
+        .SetSidebarCollapsed(c) => { m.layout.sidebar_collapsed = c; m.fx.push(.SaveLayout) }
+        .SetDetailWidth(w) => { m.layout.detail_width = std.num.clamp(w, 280u64, 640u64); m.fx.push(.SaveLayout) }
+        .SetDetailOpen(o) => { m.layout.detail_open = o; m.fx.push(.SaveLayout) }
+        .RefreshMembership => {
+            m.membership_focus = 0u64
+            if selected_game(mut m) is .Some(id) { if m.membership.lookup(id) is .Some(s) { if s is .Unavailable { let _ = m.membership.remove(id) } } }
+        }
+        .OpenAdd => open_add(mut m)
+        .CloseAdd => close_add(mut m, false)
+        .HideAdd => close_add(mut m, true)
+        .SetAddStatus(s) => { if m.add.stage == Stage.Editing { m.add.status = s } }
+        .ToggleAddCollection(id) => {
+            if m.add.stage == Stage.Editing && m.add.list.any(|c| c.id == id) {
+                if m.add.picked.contains(id) { m.add.picked.retain(|p| p != id) } else { m.add.picked.push(id.clone()) }
+            }
+        }
+        .RetryCollections => retry_collections(mut m)
+        .StartNewCollection => { if m.add.stage == Stage.Editing && !m.add.fresh.open { m.add.fresh = NewCollection { open: true } } }
+        .SetNewCollectionName(name) => { if m.add.fresh.op == 0u64 && !m.add.fresh.created { m.add.fresh.name = name.clone(); m.add.fresh.error = .None } }
+        .CreateCollection => create_collection(mut m)
+        .CancelNewCollection => { m.add.fresh = NewCollection {} }
+        .ConfirmAdd => confirm_add(mut m)
+        .DismissAddNotice => { m.add_notice = .None }
+        .UndoAdd(run) => undo_add(mut m, run)
+        .SetStatus { keys, status } => bulk(mut m, .Status, keys, status, "")
+        .AddToCollection { keys, collection_id } => bulk(mut m, .Collection, keys, .Playing, collection_id)
+        .UseSuggestion { key, game_id } => use_suggestion(mut m, key, game_id)
+        .CatalogSearch(q) => catalog_search(mut m, q)
+        .CatalogClear => { m.catalog = CatalogSession {} }
+        .CatalogFocus(id) => {
+            m.catalog.focused = .None
+            if id is .Some(g) { if m.catalog.games.any(|x| x.id == g) { m.catalog.focused = .Some(g) } }
+        }
+        .OpenAddForGame { game_id, title, cover_url } => add_catalog_game(mut m, game_id, title, cover_url)
+        .ResetExcluded => { if !m.excluded.is_empty() { m.excluded = Set.new(); m.fx.push(.SaveExcluded); m.rows_stale = true } }
+        .RemoveEntry { key, allow_rediscovery } => remove_entry(mut m, key, allow_rediscovery)
+    }
+}
+
+pub fn Machine.event(mut m: Machine, move ev: Event) {
+    match move ev {
+        .CacheLoaded { op, cache } => cache_loaded(mut m, op, move cache)
+        .ScanStarted { op, provider } => { if op == m.scan_op && m.scan_waiting.contains(provider) { set_progress(mut m, provider, .Scanning, .None) } }
+        .Located { op, provider, install_root, library_folders } => {
+            if op == m.scan_op {
+                let scan = scan_of(m, provider)
+                scan.install_root = install_root.clone()
+                scan.library_folders = library_folders
+                m.scans.insert(provider.clone(), move scan)
+            }
+        }
+        .Scanned { op, provider, records, error } => scanned(mut m, op, provider, records, error)
+        .CatalogSynced { op, provider, owned, shared } => catalog_synced(mut m, op, provider, owned, shared)
+        .CatalogCleared(provider) => clear_catalog(mut m, provider)
+        .AccountSynced { op, entries, collections, error } => account_synced(mut m, op, entries, collections, error)
+        .FavoritesSynced { op, ids, error } => favorites_synced(mut m, op, ids, error)
+        .FavoritePushed { op, game_id, favorite, error } => favorite_pushed(mut m, op, game_id, favorite, error)
+        .LookedUp { op, category, found, error } => looked_up(mut m, op, category, found, error)
+        .Searched { op, purpose, games, complete, error } => match purpose {
+            .Match => match_searched(mut m, op, games, error)
+            .Suggest => suggestions_found(mut m, op, games, error)
+            .Catalog => catalog_searched(mut m, op, games, complete, error)
+        }
+        .EntryRead { op, game_id, entry, error } => entry_read(mut m, op, game_id, entry, error)
+        .EntryWritten { op, game_id, error } => entry_written(mut m, op, game_id, error)
+        .CollectionsListed { op, list, error } => collections_listed(mut m, op, list, error)
+        .CollectionCreated { op, error } => collection_created(mut m, op, error)
+        .CoverDone { game_id, file } => cover_done(mut m, game_id, file)
+        .ArtworkDone { op, game_id, found, ok } => {
+            if op == m.artwork_op { m.artwork_op = 0u64; if ok { m.artwork_known.insert(game_id, found) } }
+            if !ok && m.artwork_game == game_id { m.artwork_known.insert(game_id, false) }
+        }
+        .ViewSaved { op, id } => view_saved(mut m, op, id)
+    }
+    settle(mut m)
+}

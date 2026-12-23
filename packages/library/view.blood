@@ -1,0 +1,220 @@
+/// The view the UI draws, built from the machine's facts.
+namespace gn.library
+
+fn rule(allowed: bool, missing: gn.contract.Reason) -> gn.contract.Availability { if allowed { .Available } else { .Disabled(missing) } }
+
+pub fn Machine.actions(mut m: Machine) -> gn.contract.Actions {
+    let keys = m.selected_keys()
+    if keys.is_empty() { return gn.contract.Actions {} }
+    let block = m.network_block()
+    if keys.len() > 1u64 {
+        let matched = keys.any(|k| status_of_key(m, k).game_id() is .Some(_))
+        return gn.contract.Actions {
+            selected: keys.len(), play: .Disabled(.MultipleSelected), install: .Disabled(.MultipleSelected), match_game: .Disabled(.MultipleSelected)
+            add_to_gamenode: match block { .Some(r) => .Disabled(r), .None => rule(matched, .NoMatchedGames) }
+        }
+    }
+    let .Some(e) = m.entries.lookup(keys[0]) else { return gn.contract.Actions {} }
+    let p = m.provider(e.provider)
+    let play: gn.contract.Availability = if m.running.contains(e.key) { .Disabled(.Running) } else {
+        match e.target {
+            .Some(t) => if !t.available { .Disabled(.TargetUnavailable) } else if !t.approved { .Disabled(.TargetNeedsApproval) } else { .Available }
+            .None => rule(match p { .Some(x) => x.can_launch, .None => false }, .NoLaunchRule)
+        }
+    }
+    let status = m.match_status(e)
+    let add: gn.contract.Availability = match block {
+        .Some(r) => .Disabled(r)
+        .None => match status.game_id() {
+            .None => .Disabled(.NotMatched)
+            .Some(id) => match m.membership.lookup(id).unwrap_or(gn.contract.Membership.NotChecked) {
+                .NotChecked | .Checking => .Disabled(.CheckingMembership)
+                .Unavailable => .Disabled(.MembershipUnavailable)
+                _ => .Available
+            }
+        }
+    }
+    gn.contract.Actions {
+        selected: 1u64, play, install: rule(match p { .Some(x) => x.can_install, .None => false }, .NoInstallRule)
+        match_game: match block { .Some(r) => .Disabled(r), .None => .Available }
+        add_to_gamenode: add, change_match: status is .Matched { .. } || status is .NoGame
+    }
+}
+
+fn target_view(t: Target) -> gn.contract.DetectedTargetView {
+    let summary = ""
+    match t.spec {
+        .Uri(u) => { summary = u.clone() }
+        .Executable { root, path, arguments, .. } => {
+            summary = if root.is_empty() { path.clone() } else { "$root/$path" }
+            for a in arguments { summary.push(" "); summary.push(a) }
+        }
+    }
+    gn.contract.DetectedTargetView { summary, uri: t.spec is .Uri(_), revision: t.revision, approved: t.approved, available: t.available }
+}
+
+fn detail_of(m: Machine, row: gn.contract.Row) -> gn.contract.DetailView {
+    let d = gn.contract.DetailView { row: row.clone(), running: row.running, release_year: row.release_year }
+    if m.entries.get_view(row.key) is .Some(e) {
+        d.install_dir = e.install_dir.clone()
+        if e.target is .Some(t) { d.detected_target = .Some(target_view(t)) }
+    }
+    if row.status.game_id() is .Some(id) {
+        d.membership = m.membership_of(id)
+        d.has_artwork = m.artwork_known.lookup(id).unwrap_or(false)
+    } else if m.access is .Verified && !(row.status is .NoGame) {
+        for s in m.suggestions.lookup(row.key).unwrap_or([]) {
+            let cover: Option<str> = match m.games.get_view(s.game_id) { .Some(g) => g.cover_file.clone(), .None => .None }
+            d.suggestions.push(gn.contract.SuggestionView { cover_file: move cover, ..s.clone() })
+        }
+    }
+    d
+}
+
+fn providers_view(m: Machine) -> Vec<gn.contract.ProviderCount> {
+    let out: Vec<gn.contract.ProviderCount> = []
+    for s in m.q.counts.stores {
+        let p = gn.contract.ProviderCount { id: s.0.clone(), name: s.1.clone(), count: s.2 }
+        for r in m.rows {
+            if r.provider != s.0 || r.hidden && !m.layout.filters.show_hidden { continue }
+            if r.installed { p.installed_count += 1u64 }
+            if r.owned { p.owned_count += 1u64 } else if r.shared { p.shared_count += 1u64 }
+        }
+        if m.provider(s.0) is .Some(info) { p.shared_label = info.shared_label.clone() }
+        if m.scans.get_view(s.0) is .Some(scan) {
+            p.install_root = scan.install_root.clone()
+            p.library_folders = scan.library_folders
+            p.detected = scan.detected.unwrap_or(false)
+        }
+        out.push(move p)
+    }
+    out
+}
+
+fn empty_of(m: Machine) -> Option<gn.contract.EmptyState> {
+    let a = m.layout.filters.availability
+    let scope = m.effective_scope()
+    if m.q.total == 0u64 {
+        let everywhere = !m.providers.any(|p| !m.scans.contains(p.id))
+        return if m.scan_waiting.is_empty() && everywhere { .Some(.NoGames { stores: [p.name.clone() for p in m.providers] }) } else { .None }
+    }
+    if (a.installed && !a.owned && !a.shared || scope is .Installed) && m.q.installed_in_scope == 0u64 {
+        return .Some(.NoInstalled { provider: if m.layout.filters.stores.len() == 1u64 { .Some(m.layout.filters.stores[0].clone()) } else { .None } })
+    }
+    if m.q.visible_count == 0u64 { .Some(.NothingMatches) } else { .None }
+}
+
+fn match_view(m: Machine) -> Option<gn.contract.MatchDialogView> {
+    if !m.dialog.open { return .None }
+    let .Some(e) = m.entries.get_view(m.dialog.key) else { return .None }
+    let all = match_options(m)
+    let v = gn.contract.MatchDialogView {
+        entry_key: e.key.clone(), detected_name: match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }
+        provider_name: match m.provider(e.provider) { .Some(p) => p.name.clone(), .None => "" }
+        query: m.dialog.query.clone(), searching: m.dialog.search is .Running(_)
+        platform_filter: m.dialog.platform.clone(), search_blocked: m.network_block()
+        no_results: m.dialog.search is .Done && all.0.is_empty() && all.1.is_empty()
+        current: m.match_status(e), can_clear: m.chosen.contains(e.key)
+    }
+    if m.dialog.search is .Failed(f) { v.error = .Some(f) }
+    if m.dialog.selected is .Some(id) { v.selected = dialog_option(m, id) }
+    for o in all.0 { if platform_shows(m, o) { v.candidates.push(o.clone()) } else { v.filtered_out += 1u64 } }
+    for o in all.1 { if platform_shows(m, o) { v.results.push(o.clone()) } else { v.filtered_out += 1u64 } }
+    .Some(move v)
+}
+
+fn add_view(m: Machine) -> Option<gn.contract.AddDialogView> {
+    let a = m.add
+    if !a.open { return .None }
+    let applied = applied_status(a)
+    let v = gn.contract.AddDialogView {
+        mode: a.mode, editing_existing: a.editing_existing, status: a.status, applied_status: applied.0, applied_from: applied.1.clone()
+        error: a.error, can_confirm: can_confirm(m), blocked: m.network_block()
+    }
+    for t in a.targets {
+        let info = target_info(m, t)
+        v.targets.push(gn.contract.AddTargetView { target: t.clone(), entry_key: if t is .Row(k) { .Some(k.clone()) } else { .None }, title: info.0.clone(), cover_file: target_cover(m, t), matched: info.1 != 0u64 })
+    }
+    v.collections = match a.state {
+        .Loading => .Loading
+        .Failed(e) => .Failed(e)
+        .Loaded => {
+            let list: Vec<gn.contract.CollectionOption> = []
+            for c in a.list { list.push(gn.contract.CollectionOption { id: c.id.clone(), name: c.name.clone(), default_status: c.default_status, picked: a.picked.contains(c.id), entry_count: if m.account_ready { .Some(collection_size(m, c.id)) } else { .None } }) }
+            .Loaded(move list)
+        }
+    }
+    if a.stage == Stage.Running {
+        for r in m.runs { if r.kind is .Add { v.items = item_views(r); v.progress = .Some((r.items.len() - count(r, .Waiting) - count(r, .Adding), r.items.len())) } }
+    }
+    if a.stage == Stage.Done { if m.last_add is .Some(s) { v.items = s.items.clone(); v.progress = .Some((s.items.len(), s.items.len())); v.summary = .Some(add_summary(m, s)) } }
+    if a.fresh.open {
+        let creating = a.fresh.op != 0u64 || a.fresh.created
+        v.new_collection = .Some(gn.contract.NewCollectionView { name: a.fresh.name.clone(), creating, can_create: !creating && !a.fresh.name.trim().is_empty(), error: a.fresh.error })
+    }
+    .Some(move v)
+}
+
+fn add_summary(m: Machine, s: gn.contract.AddSummary) -> gn.contract.AddSummary { gn.contract.AddSummary { undoable: !m.last_created.is_empty(), ..s.clone() } }
+
+/// The finished add run, with the undo offer as it is now.
+pub fn Machine.notice(m: Machine) -> Option<gn.contract.AddNotice> {
+    match m.add_notice { .Some(n) => .Some(gn.contract.AddNotice { batch: n.batch, summary: add_summary(m, n.summary) }), .None => .None }
+}
+
+fn collection_size(m: Machine, id: str) -> u64 {
+    let n: u64 = 0
+    for e in m.account_entries.values_view() { if e.collection_ids.contains(id) { n += 1u64 } }
+    n
+}
+
+fn catalog_view(m: Machine) -> gn.contract.CatalogView {
+    let v = gn.contract.CatalogView { query: m.catalog.query.clone(), status: if m.catalog.status is .Idle || m.access is .Verified { m.catalog.status } else { .Offline }, incomplete: m.catalog.incomplete, focused: m.catalog.focused }
+    if m.catalog.games.is_empty() { return v }
+    let local: Map<u64, str> = Map.new()
+    for r in m.rows { if r.status.game_id() is .Some(id) { if !local.contains(id) { local.insert(id, r.key.clone()) } } }
+    for g in m.catalog.games {
+        v.results.push(gn.contract.CatalogResult {
+            game_id: g.id, title: g.name.clone(), year: g.release_year, cover_url: g.cover_url.clone()
+            cover_file: match m.games.get_view(g.id) { .Some(k) => k.cover_file.clone(), .None => .None }
+            has_artwork: m.artwork_known.lookup(g.id).unwrap_or(false)
+            in_library: m.account_ready && m.account_entries.contains(g.id), local_key: local.lookup(g.id)
+        })
+    }
+    v
+}
+
+pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
+    if !m.active() { return .None }
+    let actions = m.actions()
+    let selected = m.selected_keys()
+    let v = gn.contract.LibraryView {
+        generation: m.generation, layout: m.layout.clone(), search: m.search.clone(), access: m.access
+        total: m.q.total, installed_total: m.q.installed_total, providers: providers_view(m), rows: [m.rows[n].clone() for n in m.q.order]
+        filter_counts: m.q.counts.clone(), scope_counts: m.q.scopes, groups: m.q.groups.clone()
+        view_error: m.view_error, last_saved_view: m.last_saved_view.clone(), last_hidden: m.last_hidden.clone(), can_save_view: m.can_save_view()
+        catalog: catalog_view(m), scanning: !m.scan_waiting.is_empty(), actions, empty: empty_of(m)
+        match_dialog: match_view(m), add_dialog: add_view(m), undo: m.undo, bulk_run: m.bulk_run.clone()
+        selected: move selected
+    }
+    for s in m.saved_views {
+        let layout = gn.contract.LibraryLayout { scope: s.payload.scope.clone(), filters: s.payload.filters.clone() }
+        v.saved_views.push(gn.contract.SavedViewCount { id: s.id, name: s.name.clone(), count: run(m.rows, layout, "", m.now, [], false, []).visible_count, active: m.layout.scope == gn.contract.LibraryScope.SavedView(s.id) })
+    }
+    if m.account_ready {
+        for c in m.collections {
+            let n: u64 = 0
+            for r in m.rows { if !r.hidden || m.layout.filters.show_hidden { if in_scope(.Collection(c.id.clone()), r, m.now) { n += 1u64 } } }
+            v.collections.push(gn.contract.CollectionCount { id: c.id.clone(), name: c.name.clone(), count: n })
+        }
+    }
+    for p in m.scan_progress { if p.provider != "manual" { v.scan_progress.push(p.clone()) } }
+    let found: Option<u64> = .None
+    for p in m.scan_progress { if p.provider == "manual" { found = p.found } }
+    v.scan_progress.push(gn.contract.ScanProgress { provider: "drm-free", name: "DRM-free folders", state: if m.discovery_scanning { .Scanning } else { .Done }, found })
+    for r in m.rows { if !r.hidden { v.palette.push(gn.contract.PaletteEntry { key: r.key.clone(), title: r.title.clone(), provider_name: r.provider_name.clone(), installed: r.installed, seconds: r.playtime.seconds }) } }
+    for p in m.providers { if m.scans.get_view(p.id) is .Some(s) { if s.last_error is .Some(_) { v.failed_providers.push(p.name.clone()) } } }
+    if !m.focus.is_empty() && v.rows.any(|r| r.key == m.focus) { v.focused = .Some(m.focus.clone()) }
+    if v.selected.len() == 1u64 { for r in v.rows { if r.key == v.selected[0] { v.detail = .Some(detail_of(m, r)) } } }
+    .Some(move v)
+}

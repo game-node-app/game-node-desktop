@@ -1,0 +1,7 @@
+Package {
+    name: "gn.library"
+    deps: [
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.text" }
+    ]
+}

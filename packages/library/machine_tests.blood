@@ -1,0 +1,138 @@
+namespace gn.library
+
+fn t_library(n: u64) -> Machine {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam", category: .Some(1u64), has_catalog: true }])
+    m.set_account("ana")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    let records: Vec<Record> = []
+    for i in 0..n { records.push(Record { id: "$i", name: .Some("Game ${i + 10u64}") }) }
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records, error: .None })
+    m
+}
+
+/// The last effect that `want` accepts, as its operation number.
+fn t_read_op(m: Machine) -> u64 {
+    let out: u64 = 0
+    for f in m.fx { match f { .ReadEntry { op, .. } => { out = op }, _ => {} } }
+    out
+}
+fn t_write_op(m: Machine) -> u64 {
+    let out: u64 = 0
+    for f in m.fx { match f { .CreateEntry { op, .. } => { out = op }, .UpdateEntry { op, .. } => { out = op }, .DeleteEntry { op, .. } => { out = op }, _ => {} } }
+    out
+}
+fn t_lookup_op(m: Machine) -> u64 {
+    let out: u64 = 0
+    for f in m.fx { match f { .Lookup { op, .. } => { out = op }, _ => {} } }
+    out
+}
+fn t_match_all(mut m: Machine, n: u64) {
+    let found: Vec<(str, Game)> = []
+    for i in 0..n { found.push(("$i", Game { id: 100u64 + i, name: "Match ${i + 10u64}" })) }
+    m.event(.LookedUp { op: t_lookup_op(m), category: 1u64, found, error: .None })
+}
+fn t_view(mut m: Machine) -> gn.contract.LibraryView { match m.view() { .Some(v) => v.clone(), .None => gn.contract.LibraryView {} } }
+
+test "a scan fills the library and starts a lookup" {
+    let m = t_library(3u64)
+    let v = t_view(mut m)
+    assert v.total == 3u64 && v.installed_total == 3u64 && !v.scanning
+    assert t_lookup_op(m) != 0u64
+    t_match_all(mut m, 3u64)
+    assert t_view(mut m).rows[0].title == "Match 10"
+}
+
+test "the grid moves by lines and extends from the anchor" {
+    let m = t_library(7u64)
+    m.apply(.SetColumns(3u64))
+    m.apply(.Move { direction: .Down, extend: false })
+    assert t_view(mut m).selected == ["steam:0"]
+    m.apply(.Move { direction: .Down, extend: false })
+    m.apply(.Move { direction: .Down, extend: true })
+    assert t_view(mut m).selected == ["steam:3", "steam:4", "steam:5", "steam:6"]
+    m.apply(.Move { direction: .Down, extend: false })
+    assert t_view(mut m).focused == Option.Some("steam:6")
+    m.apply(.Select { key: "steam:1", mode: .Toggle })
+    assert t_view(mut m).actions.selected == 2u64
+}
+
+test "a view is saved, applied and left when a filter changes" {
+    let m = t_library(2u64)
+    m.apply(.SaveView("Nothing"))
+    assert m.view_saves.is_empty()
+    m.apply(.SetSort(gn.contract.Sort { key: .Playtime, direction: .Descending }))
+    m.apply(.SaveView("  Long games "))
+    let op = m.view_saves[0].0
+    m.event(.ViewSaved { op, id: .Some(9u64) })
+    m.apply(.SaveView("long GAMES"))
+    assert t_view(mut m).view_error == Option.Some(gn.contract.ViewError.Duplicate)
+    m.apply(.SetScope(.SavedView(9u64)))
+    assert t_view(mut m).saved_views[0].active
+    m.apply(.SetView(.List))
+    assert t_view(mut m).layout.scope is .All
+}
+
+test "hidden games leave the list and the selection" {
+    let m = t_library(2u64)
+    m.apply(.SelectAll)
+    m.apply(.SetHidden { keys: ["steam:0"], hidden: true })
+    let v = t_view(mut m)
+    assert v.rows.len() == 1u64 && v.selected == ["steam:1"] && v.filter_counts.show_hidden == 1u64
+}
+
+test "one game is added, read back and undone" {
+    let m = t_library(2u64)
+    t_match_all(mut m, 2u64)
+    m.apply(.Select { key: "steam:0", mode: .Replace })
+    assert t_view(mut m).actions.add_to_gamenode is .Disabled(.CheckingMembership)
+    m.event(.EntryRead { op: t_read_op(m), game_id: 100u64, entry: .None, error: .None })
+    assert t_view(mut m).actions.add_to_gamenode.ok()
+    m.apply(.OpenAdd)
+    m.event(.CollectionsListed { op: m.add.list_op, list: [Collection { id: "c1", name: "Backlog", default_status: .Some(.Planned) }], error: .None })
+    m.apply(.ToggleAddCollection("c1"))
+    let d = t_view(mut m).add_dialog
+    assert d is .Some(x) && x.can_confirm && x.applied_status == gn.contract.EntryStatus.Planned
+    m.apply(.ConfirmAdd)
+    m.event(.EntryRead { op: t_read_op(m), game_id: 100u64, entry: .None, error: .None })
+    m.event(.EntryWritten { op: t_write_op(m), game_id: 100u64, error: .None })
+    m.event(.EntryRead { op: t_read_op(m), game_id: 100u64, entry: .Some(AccountEntry { id: "e1", game_id: 100u64, status: .Some(.Planned) }), error: .None })
+    let n = m.notice()
+    assert n is .Some(a) && a.summary.added == 1u64 && a.summary.undoable
+    let run_id = match m.last_add { .Some(s) => s.run_id, .None => 0u64 }
+    m.apply(.CloseAdd)
+    m.apply(.UndoAdd(run_id))
+    m.event(.EntryWritten { op: t_write_op(m), game_id: 100u64, error: .None })
+    assert t_view(mut m).undo is .Some(u) && u.state == gn.contract.UndoState.Done && u.deleted == 1u64
+}
+
+test "a bulk status skips games outside the library" {
+    let m = t_library(3u64)
+    t_match_all(mut m, 3u64)
+    m.account_op = 77u64
+    m.event(.AccountSynced { op: 77u64, entries: [AccountEntry { id: "e", game_id: 101u64, status: .Some(.Playing) }], collections: [], error: .None })
+    m.apply(.SetStatus { keys: ["steam:0", "steam:1", "steam:2"], status: .Finished })
+    let e = AccountEntry { id: "e", game_id: 101u64, status: .Some(.Playing) }
+    m.event(.EntryRead { op: t_read_op(m), game_id: 101u64, entry: .Some(e.clone()), error: .None })
+    m.event(.EntryWritten { op: t_write_op(m), game_id: 101u64, error: .None })
+    m.event(.EntryRead { op: t_read_op(m), game_id: 101u64, entry: .Some(AccountEntry { status: .Some(.Finished), ..e.clone() }), error: .None })
+    assert t_view(mut m).bulk_run is .Some(b) && b.changed == 1u64 && b.skipped == 2u64 && b.failed == 0u64
+}
+
+test "a match chosen by the user wins over the lookup" {
+    let m = t_library(1u64)
+    t_match_all(mut m, 1u64)
+    m.apply(.Select { key: "steam:0", mode: .Replace })
+    m.apply(.OpenMatch)
+    let .Running(op) = m.dialog.search else { assert false; return }
+    m.event(.Searched { op, purpose: .Match, games: [Game { id: 5u64, name: "Game 10" }], complete: true, error: .None })
+    m.apply(.SelectMatch(5u64))
+    m.apply(.ConfirmMatch)
+    assert t_view(mut m).rows[0].status == gn.contract.MatchStatus.Matched { game_id: 5u64, source: .Chosen }
+}
+
+test "cover addresses stay on the image host" {
+    assert cover_address("//images.igdb.com/igdb/image/upload/t_thumb/co1a.jpg") == Option.Some("https://images.igdb.com/igdb/image/upload/t_cover_big/co1a.jpg")
+    assert cover_address("https://example.com/igdb/image/upload/t_thumb/co1a.jpg") is .None
+    assert cover_address("//images.igdb.com/igdb/image/upload/t_thumb/../x.jpg") is .None
+}

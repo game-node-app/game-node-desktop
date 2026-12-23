@@ -1,0 +1,25 @@
+/// `gamenode-login`: one store sign-in window in its own process, so the app starts without a web
+/// engine and a crash of the engine cannot take the app with it.
+Package {
+    name: "gn.login"
+    entry: "gn.login.main"
+    ffi: Ffi {
+        symbols: ["gnlogin_*"]
+        common: Link { include_dirs: [".", "shim"] }
+        linux: Link {
+            c_sources: ["shim/linux/login.c"]
+            c_flags: [
+                "-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wno-deprecated-declarations", "-pthread"
+                "-I/usr/include/webkitgtk-4.1", "-I/usr/include/libsoup-3.0", "-I/usr/include/gtk-3.0", "-I/usr/include/pango-1.0"
+                "-I/usr/include/harfbuzz", "-I/usr/include/freetype2", "-I/usr/include/libpng16", "-I/usr/include/fribidi", "-I/usr/include/cairo", "-I/usr/include/pixman-1"
+                "-I/usr/include/gdk-pixbuf-2.0", "-I/usr/include/atk-1.0", "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/lib/glib-2.0/include"
+            ]
+            libs: ["webkit2gtk-4.1", "gtk-3", "javascriptcoregtk-4.1", "soup-3.0", "gio-2.0", "gobject-2.0", "glib-2.0"]
+        }
+        windows: Link {
+            c_sources: ["shim/windows/login.c"]
+            c_flags: ["-std=c11", "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-Wall", "-Wno-unused-function", "-Ishim/windows/webview2"]
+            libs: ["user32", "shell32", "ole32", "gdi32", "kernel32"]
+        }
+    }
+}

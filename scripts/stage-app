@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Build GameNode Desktop and put everything it needs in one folder.
+
+    scripts/stage-app [--windows] [--release] [--no-build] [--archive]
+
+The result is dist/linux/GameNode or dist/windows/GameNode. The folder can be moved: the program
+looks for its files beside itself, and install.ps1 / install.sh in it installs it for one user.
+--archive also makes dist/GameNode-Desktop-Blood-<version>-<system>.zip or .tar.gz. Run `scripts/fetch-native-deps.sh` once before the first build.
+"""
+import concurrent.futures, datetime, os, shutil, struct, subprocess, sys, tarfile, zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+VERSION = "0.1.0"
+
+
+def windowed(path):
+    """Marks a Windows program as one with windows, so that no console opens with it."""
+    data = bytearray(path.read_bytes())
+    head = struct.unpack_from("<I", data, 0x3C)[0]
+    assert data[head:head + 4] == b"PE\0\0", path
+    struct.pack_into("<H", data, head + 0x5C, 2)
+    path.write_bytes(data)
+
+
+RESOURCE = """1 ICON "{icon}"
+1 24 "{manifest}"
+1 VERSIONINFO
+FILEVERSION {comma}
+PRODUCTVERSION {comma}
+FILEOS 0x40004
+FILETYPE 0x1
+{{
+  BLOCK "StringFileInfo" {{ BLOCK "040904B0" {{
+    VALUE "CompanyName", "GameNode"
+    VALUE "FileDescription", "{name}"
+    VALUE "FileVersion", "{version}"
+    VALUE "InternalName", "{file}"
+    VALUE "OriginalFilename", "{file}"
+    VALUE "ProductName", "GameNode Desktop"
+    VALUE "ProductVersion", "{version}"
+  }} }}
+  BLOCK "VarFileInfo" {{ VALUE "Translation", 0x409, 1200 }}
+}}
+"""
+
+
+def resource(name, file):
+    """Compiles the icon and the version of a Windows program."""
+    folder = ROOT / "dist/resources"
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / f"{file}.rc"
+    comma = ",".join((VERSION.split(".") + ["0"] * 4)[:4])
+    icon = ROOT / "packages/gamenode/assets/gamenode.ico"
+    script.write_text(RESOURCE.format(icon=icon, manifest=icon.with_name("gamenode.manifest"), comma=comma, version=VERSION, name=name, file=file))
+    tool = shutil.which("llvm-rc") or sys.exit("stage-app: llvm-rc is missing (package llvm)")
+    subprocess.run([tool, "/no-preprocess", "/fo", script.with_suffix(".res"), script], check=True, stdout=subprocess.DEVNULL)
+    return script.with_suffix(".res")
+
+
+def build(package, out, windows, release):
+    command = [ROOT / "scripts/gnb", "build", package, "-o", out]
+    command += (["--windows"] if windows else []) + ([] if release else ["--dev"])
+    env = dict(os.environ)
+    if windows:
+        name = "GameNode Desktop" if package == "gamenode" else "GameNode Desktop sign-in"
+        env["GNB_RESOURCE"] = str(resource(name, Path(out).name))
+    done = subprocess.run(list(map(str, command)), capture_output=True, text=True, env=env)
+    if done.returncode:
+        sys.exit(f"{package}:\n{done.stdout}{done.stderr}")
+    if windows:
+        windowed(out)
+
+
+def copy(source, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+
+
+def archive(folder, windows):
+    """Puts the folder in one file. The .pdb files stay out: they are only for a debugger."""
+    name = f"GameNode-Desktop-Blood-{VERSION}-" + ("windows-x64.zip" if windows else "linux-x64.tar.gz")
+    target = folder.parent.parent / name
+    files = [f for f in sorted(folder.rglob("*")) if f.is_file() and f.suffix != ".pdb"]
+    if windows:
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as pack:
+            for file in files:
+                pack.write(file, file.relative_to(folder.parent))
+    else:
+        def nobody(info):
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            return info
+        with tarfile.open(target, "w:gz", compresslevel=6) as pack:
+            for file in files:
+                pack.add(file, file.relative_to(folder.parent), filter=nobody)
+    print(f"{target} ({target.stat().st_size / 1e6:.1f} MB)")
+
+
+def main():
+    known = {"--windows", "--release", "--no-build", "--archive"}
+    if not set(sys.argv[1:]) <= known:
+        sys.exit(__doc__)
+    windows, release = "--windows" in sys.argv, "--release" in sys.argv
+    out = ROOT / "dist" / ("windows" if windows else "linux") / "GameNode"
+    out.mkdir(parents=True, exist_ok=True)
+    end = ".exe" if windows else ""
+    if "--no-build" not in sys.argv:
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            jobs = [pool.submit(build, p, out / f"{n}{end}", windows, release)
+                    for p, n in (("gamenode", "gamenode"), ("gn.login", "gamenode-login"))]
+            for job in jobs:
+                job.result()
+    if windows:
+        copy(ROOT / "vendor/webview2/x64/WebView2Loader.dll", out / "WebView2Loader.dll")
+        # Ludusavi copies the saves of DRM-free games, and its list of save places names them.
+        cache = ROOT / "dist/backup-assets"
+        subprocess.run([sys.executable, ROOT / "scripts/prepare-backup-assets.py", cache], check=True)
+        for file in cache.iterdir():
+            if file.name != "build-inputs.json":
+                copy(file, out / "backup-assets" / file.name)
+    else:
+        copy(ROOT / "vendor/ui/linux/third_party/wgpu/lib/libwgpu_native.so", out / "lib/libwgpu_native.so")
+    assets = out / "assets"
+    for file in (ROOT / "packages/uikit/assets").rglob("*"):
+        if file.is_file() and file.suffix in (".ttf", ".jpg"):
+            copy(file, assets / file.relative_to(ROOT / "packages/uikit/assets"))
+    copy(ROOT / "packages/gamenode/assets/tray.rgba", assets / "tray.rgba")
+    (assets / "licenses.txt").write_bytes(b"".join((ROOT / f).read_bytes() for f in (
+        "packages/gamenode/assets/notices.txt", "licenses/THIRD-PARTY-NOTICES.txt")))
+    copy(ROOT / "LICENSE", out / "LICENSE.txt")
+    stamp = os.environ.get("SOURCE_DATE_EPOCH")
+    day = datetime.datetime.fromtimestamp(int(stamp), datetime.timezone.utc) if stamp else datetime.datetime.now(datetime.timezone.utc)
+    (assets / "version.txt").write_text(f"{VERSION}\n{day:%Y-%m-%d}\n")
+    for file in (ROOT / "packaging/blood" / ("windows" if windows else "linux")).iterdir():
+        copy(file, out / file.name)
+        (out / file.name).chmod(0o755)
+    if not windows:
+        copy(ROOT / "packages/gamenode/assets/gamenode.png", out / "gamenode.png")
+    print(out)
+    if "--archive" in sys.argv:
+        archive(out, windows)
+
+
+main()

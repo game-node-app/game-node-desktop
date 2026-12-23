@@ -87,27 +87,15 @@ pub fn path_part(name: str) -> str {
 
 // --- games that refuse tools ----------------------------------------------------------------------
 
-/// Competitive games that must not get changed files, by entry key.
-pub const BLOCKED_GAMES: [(str, str); 11] = [
-    ("steam:1172470", "Apex Legends")
-    ("steam:1085660", "Destiny 2")
-    ("steam:578080", "PUBG: BATTLEGROUNDS")
-    ("steam:359550", "Tom Clancy's Rainbow Six Siege")
-    ("steam:252490", "Rust")
-    ("steam:1938090", "Call of Duty")
-    ("steam:1240440", "Halo Infinite")
-    ("steam:1517290", "Battlefield 2042")
-    ("steam:553850", "Helldivers 2")
-    ("steam:730", "Counter-Strike 2")
-    ("epic:Fortnite", "Fortnite")
-]
+/// Competitive games that must not get changed files, by name. A plugin also lists the ids of its store.
 const BLOCKED_TITLES: [str; 13] = ["apex legends", "destiny 2", "pubg", "rainbow six siege", "tom clancy's rainbow six siege", "rust", "call of duty", "halo infinite", "battlefield 2042", "helldivers 2", "counter-strike 2", "fortnite", "valorant"]
 
-/// Looks for anti-cheat programs in the names of a game's files.
-pub fn anticheat(entry: str, title: str, paths: Vec<str>) -> gn.contract.AntiCheatReport {
+/// Looks for anti-cheat programs in the names of a game's files. `listed` is for a game that the plugin
+/// of its store names.
+pub fn anticheat(listed: bool, title: str, paths: Vec<str>) -> gn.contract.AntiCheatReport {
     let (eac, battle, blocked) = (false, false, false)
     let evidence: Vec<str> = []
-    for g in BLOCKED_GAMES { if g.0 == entry { blocked = true; evidence.push("Entry $entry matches known competitive title: ${g.1}") } }
+    if listed { blocked = true; evidence.push("The store lists '$title' as a game with anti-cheat") }
     let plain = gn.text.lower(title.trim())
     for t in BLOCKED_TITLES { if plain.contains(t) { blocked = true; evidence.push("Title '$title' matches blocklist entry '$t'"); break } }
     for path in paths {

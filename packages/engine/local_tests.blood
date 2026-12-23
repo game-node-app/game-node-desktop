@@ -4,7 +4,7 @@ fn put(path: str, text: str, run: bool) needs { std.sys.Fs, gn.os.Native } { let
 fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 
 /// Signs in with the memory server, so that the library is open.
-fn enter(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+fn enter(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     settle_all(mut c, lab)
     c.nonce = "n1"
     c.handle(.Command(.Auth(.StartSignIn(.Google))))
@@ -22,7 +22,7 @@ test "DRM-free games are added, found in folders, edited, claimed and removed" {
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab) } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/tool/manifest.yaml", RULES, false)
             put("$dir/watched/Portal/Portal.exe", "a", true)
@@ -70,15 +70,15 @@ test "DRM-free games are added, found in folders, edited, claimed and removed" {
             settle_all(mut c, lab)
             assert c.snap.local.registrations.len() == 1u64 && c.snap.local.registrations[0].id == id
             // A picked program inside a store folder asks first.
-            c.m.entries.insert("steam:77", gn.library.Entry { key: "steam:77", provider: "steam", store_id: "77", name: .Some("Hades"), install_dir: "$dir/other/Hades", installed: true })
+            c.m.entries.insert("shop:77", gn.library.Entry { key: "shop:77", provider: "shop", store_id: "77", name: .Some("Hades"), install_dir: "$dir/other/Hades", installed: true })
             let .Some(f) = program("$dir/other/Hades/Hades.exe") else { assert false; return }
             c.handle(.Local(.Picked { replace: "", game: .Some(new_game(f)), error: "" }))
             c.publish()
-            assert c.snap.local.pending_claim is .Some(p) && p.store_key == "steam:77" && p.local_title == "Hades"
+            assert c.snap.local.pending_claim is .Some(p) && p.store_key == "shop:77" && p.local_title == "Hades"
             c.handle(.Command(.Local(.ResolveClaim { keep_both: true })))
             settle_all(mut c, lab)
             assert c.snap.local.pending_claim is .None && c.snap.local.registrations.len() == 2u64
-            assert transferred_keys(c) == ["steam:77"]
+            assert transferred_keys(c) == ["shop:77"]
             // It all comes back after a restart.
             let again = Core.new(Setup { windows: true, ..setup("$dir/data") }, 2000)
             settle_all(mut again, lab)
@@ -96,7 +96,7 @@ test "saves are copied, listed and brought back" {
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab) } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/tool/manifest.yaml", RULES, false)
             put("$dir/watched/Portal/Portal.exe", "a", true)

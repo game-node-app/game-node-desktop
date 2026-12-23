@@ -2,6 +2,7 @@
 ///
 ///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|empty|no-installed]
 ///             [--scanning] [--discoveries] [--claim] [--sync-first] [--offline] [--linux] [--pending]
+///             [--plugin review|refused|bundle|folder|launch|form|note]
 ///             [--go STEP]...
 ///
 /// `--go` opens a part of the interface at the start, for pictures; see `step`.
@@ -28,6 +29,9 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "licenses" => .Show(.Licenses)
         "log" => .Show(.Log)
         "discard" => .Show(.DiscardDraft)
+        "remove-plugin" => .Show(.RemovePlugin(value.clone()))
+        // Makes a window taller, for a picture of a long page.
+        "tall" => .Float { name: value.clone(), d: gn.uikit.FloatDrag { kind: .Start, resize: true, dx: 0.0, dy: 3000.0, base: gn.uikit.Float { w: 960.0, h: 720.0 } } }
         "sync" => .Show(.SyncInfo)
         "catalog" => if value.is_empty() { .Go(.Catalog) } else { .All([.Go(.Catalog), .Fill { name: "catalog", text: value.clone() }]) }
         "search" => .Fill { name: "search", text: value.clone() }
@@ -74,6 +78,7 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--library" => { f.scenario.library = move next }
             "--steam" => { f.scenario.steam = match next { "expired" => .Expired, "unreachable" => .Unreachable, "none" => .NotConnected, "signing" => .SigningIn, "error" => .CredentialError, _ => .Connected } }
             "--size" => { let at = next.find("x") ?? 0u64; f.w = (std.num.parse_u64(next[0..at]) ?? 1280u64).to_u32(); f.h = (std.num.parse_u64(next[at + 1u64..next.len()]) ?? 800u64).to_u32() }
+            "--plugin" => { f.scenario.plugin = move next }
             "--root" => { f.root = move next }
             "--go" => {
                 let at = next.find(":") ?? next.len()

@@ -26,10 +26,10 @@ test "releases, checksums and installs follow the rules of the tool" {
     assert (try { let _ = plan_install(tool, entries, "Game.exe", "kernel32")?; false } catch { _ => true })
     assert (try { let _ = plan_install(tool, [gn.os.Packed { path: "readme.txt" }], "Game.exe", "dxgi")?; false } catch { _ => true })
 
-    assert anticheat("steam:1172470", "X", []).detected == [.Blocklisted]
-    assert anticheat("a:1", "Rust 2", []).detected == [.Blocklisted]
-    assert anticheat("a:1", "Portal", ["bin/EasyAntiCheat/x.sys", "BEService_x64.exe", "notbattleye/readme.txt"]).detected == [.EasyAntiCheat, .BattlEye]
-    assert anticheat("a:1", "Portal", ["bin/game.exe"]).detected.is_empty()
+    assert anticheat(true, "X", []).detected == [.Blocklisted]
+    assert anticheat(false, "Rust 2", []).detected == [.Blocklisted]
+    assert anticheat(false, "Portal", ["bin/EasyAntiCheat/x.sys", "BEService_x64.exe", "notbattleye/readme.txt"]).detected == [.EasyAntiCheat, .BattlEye]
+    assert anticheat(false, "Portal", ["bin/game.exe"]).detected.is_empty()
 
     let list: Vec<GameProgram> = [GameProgram { path: "Game.exe", wide: true }, GameProgram { path: "GameLauncher.exe", wide: true }, GameProgram { path: "G/Binaries/Win64/Game-Win64-Shipping.exe", wide: true }, GameProgram { path: "bin/old.exe", wide: false }]
     order_programs(mut list, "", [])
@@ -75,7 +75,7 @@ test "a tool goes into a game folder and leaves it as it was" {
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
         let packs = "${std.os.env("PWD") ?? "."}/packages/os/fixtures"
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab) } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             let game = "$dir/Steam Game"
             fake_program("$game/bin/Game.exe")
@@ -87,7 +87,7 @@ test "a tool goes into a game folder and leaves it as it was" {
             enter(mut c, lab)
             c.tools.releases.insert("optiscaler/stable", [have_package("$dir/data", "2.0", "$packs/two.7z"), have_package("$dir/data", "1.0", "$packs/one.7z")])
             c.tools.fetched.insert("optiscaler/stable", c.now)
-            c.m.event(.Scanned { op: c.m.op, provider: "steam", records: [], error: .None })
+            c.m.event(.Scanned { op: c.m.op, provider: "shop", records: [], error: .None })
             open_at(mut c, game)
             settle_all(mut c, lab)
             let .Some(m) = c.snap.tools.modal else { assert false; return }
@@ -113,11 +113,11 @@ test "a tool goes into a game folder and leaves it as it was" {
 
             // While the game runs nothing changes.
             std.sync.Shared.with_mutex(lab, |mut l| l.sent = [])
-            c.play.runs.insert("steam:77", Run { started: 1, last_seen: 1, first: 1 })
+            c.play.runs.insert("shop:77", Run { started: 1, last_seen: 1, first: 1 })
             c.handle(.Command(.Tool(.Uninstall)))
             c.publish()
             assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Failed { .. }
-            let _ = c.play.runs.remove("steam:77")
+            let _ = c.play.runs.remove("shop:77")
 
             // A bad package changes nothing and the old version stays.
             c.tools.releases.insert("optiscaler/stable", [have_package("$dir/data", "3.0", "$packs/up.7z")])
@@ -163,7 +163,7 @@ fn show_again(mut c: Core) { if c.tools.modal.clone() is .Some(open) { let m = o
 
 /// Opens the window for one store game in this folder.
 fn open_at(mut c: Core, dir: str) {
-    let e = gn.library.Entry { key: "steam:77", provider: "steam", store_id: "77", installed: true, install_dir: dir.clone() }
-    c.m.entries.insert("steam:77", e)
-    c.handle(.Command(.Tool(.Open("steam:77"))))
+    let e = gn.library.Entry { key: "shop:77", provider: "shop", store_id: "77", installed: true, install_dir: dir.clone() }
+    c.m.entries.insert("shop:77", e)
+    c.handle(.Command(.Tool(.Open("shop:77"))))
 }

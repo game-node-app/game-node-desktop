@@ -35,6 +35,7 @@ fn account_at(c: Core, store: str) -> Option<u64> { c.stores.find_index(|a| a.in
 pub fn StoreAccount.owner(a: StoreAccount) -> str { match a.saved { .Some(s) => s.id.clone(), .None => "" } }
 
 fn boot_accounts(mut c: Core, b: Boot) {
+    for p in mut c.plugins { p.enabled = !c.disabled.contains(p.manifest.id) }
     for a in mut c.stores {
         a.enabled = !b.disabled.contains(a.info.plugin_id)
         for s in b.accounts { if s.0 == a.info.id { a.saved = .Some(s.1.clone()) } }
@@ -44,9 +45,10 @@ fn boot_accounts(mut c: Core, b: Boot) {
 }
 
 fn ask_check(mut c: Core, n: u64) {
-    if !c.stores[n].enabled { return }
+    if !c.stores[n].enabled || c.stores[n].syncing { return }
     c.stores[n].state = .Checking
-    c.jobs.push(.Check { store: c.stores[n].info.id.clone(), gen: c.stores[n].gen, credential: c.stores[n].credential.clone() })
+    let .Some(start) = start_of(c, c.stores[n].info.plugin_id) else { return }
+    c.jobs.push(.Check { store: c.stores[n].info.id.clone(), start, gen: c.stores[n].gen, credential: c.stores[n].credential.clone() })
 }
 
 fn save_account(mut c: Core, n: u64) {
@@ -97,9 +99,10 @@ fn sync_store(mut c: Core, op: u64, store: str) {
     let a = c.stores[n].clone()
     if !a.enabled || !a.info.has_catalog || a.credential.is_empty() { c.m.event(move skip); return }
     if a.state is .Checking | .SigningIn || a.syncing { c.stores[n].waiting = .Some(op); return }
+    let .Some(start) = start_of(c, a.info.plugin_id) else { c.m.event(move skip); return }
     c.stores[n].syncing = true
     let fresh = if c.now - a.session_at < SESSION_FRESH { a.session.clone() } else { Option<StoreSession>.None }
-    c.jobs.push(.Sync { store: store.clone(), gen: a.gen, op, credential: a.credential.clone(), session: fresh })
+    c.long.push(.Sync { store: store.clone(), start, gen: a.gen, op, credential: a.credential.clone(), session: fresh, shared: a.info.has_shared })
 }
 
 fn go_on(mut c: Core, n: u64) {
@@ -113,7 +116,7 @@ fn store_event(mut c: Core, e: StoreEvent) {
             let .Some(n) = account_at(c, store) else { return }
             if c.stores[n].gen != gen || !(c.stores[n].state is .Checking) { return }
             match result {
-                .Ok(s) => { c.stores[n].catalog_error = .None; connected(mut c, n, s) }
+                .Ok(s) => { c.stores[n].catalog_error = .None; connected(mut c, n, s); if c.stores[n].info.counter_account { read_counters(mut c) } }
                 .Err(why) => refused(mut c, n, why)
             }
             go_on(mut c, n)
@@ -145,6 +148,7 @@ fn store_event(mut c: Core, e: StoreEvent) {
             }
             c.m.event(.CatalogSynced { op, provider: store.clone(), owned: owned.clone(), shared: shared.clone() })
             ach_import(mut c, store)
+            if c.stores[n].info.counter_account && c.stores[n].session is .Some(_) { read_counters(mut c) }
             go_on(mut c, n)
         }
         .SignedIn { store, gen, end } => {
@@ -162,6 +166,8 @@ fn store_event(mut c: Core, e: StoreEvent) {
                 // Keep a new sign-in that could not be checked, so "Try again" does not need the window.
                 .Refused { credential, why } => {
                     c.stores[n].gen += 1u64
+                    // A code that works once is of no use later.
+                    if credential.is_empty() { c.stores[n].state = c.stores[n].before; c.stores[n].catalog_error = .Some(why); go_on(mut c, n); return }
                     c.stores[n].credential = credential.clone()
                     if !(why is .Expired | .InvalidCookies | .InvalidCredential) { c.writes.push(.SaveSecret { store: store.clone(), gen: c.stores[n].gen, value: credential.clone() }) }
                     refused(mut c, n, why)
@@ -193,9 +199,10 @@ fn account_input(mut c: Core, input: gn.contract.AccountInput) {
             if state is .SigningIn | .Checking { return }
             let .Some(policy) = c.stores[n].info.login.clone() else { return }
             c.stores[n].before = state
+            let .Some(start) = start_of(c, c.stores[n].info.plugin_id) else { return }
             c.stores[n].gen += 1u64
             c.stores[n].state = .SigningIn
-            c.long.push(.SignIn { store: store.clone(), gen: c.stores[n].gen, policy, helper: c.setup.login_helper.clone(), paths: c.setup.paths.clone() })
+            c.long.push(.SignIn { store: store.clone(), start, gen: c.stores[n].gen, policy, helper: c.setup.login_helper.clone(), paths: c.setup.paths.clone() })
         }
         .Focus(_) => { if state is .SigningIn { c.jobs.push(.LoginControl { store, gen: c.stores[n].gen, word: "focus", paths: c.setup.paths.clone() }) } }
         .Cancel(_) => {
@@ -212,6 +219,7 @@ fn account_input(mut c: Core, input: gn.contract.AccountInput) {
         }
         .SignOut(_) | .RemoveCredential(_) => {
             if state is .NotConnected { return }
+            if c.stores[n].info.login is .Some(l) && l.sign_out && c.stores[n].session is .Some(s) { if start_of(c, c.stores[n].info.plugin_id) is .Some(start) { c.jobs.push(.EndSession { start, session: s.clone() }) } }
             if state is .SigningIn { c.jobs.push(.LoginControl { store: store.clone(), gen: c.stores[n].gen, word: "close", paths: c.setup.paths.clone() }) }
             c.stores[n].gen += 1u64
             c.stores[n].state = if state is .SigningIn { c.stores[n].before } else { state }

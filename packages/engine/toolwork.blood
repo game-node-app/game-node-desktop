@@ -8,6 +8,8 @@ const LOOK_LIMIT: u64 = 10_000
 const RECORD: str = "record.json"
 
 pub struct ToolWish {
+    /// The plugin of the store names this game as one with anti-cheat.
+    pub listed: bool = false
     pub entry: str
     pub title: str
     pub root: str
@@ -23,7 +25,7 @@ pub enum ToolJob {
     /// Takes back what a sudden end cut, and reads what is installed and downloaded.
     Load(gn.os.DataPaths)
     Fetch { tool: str, channel: gn.contract.ToolChannel }
-    Inspect { seq: u64, entry: str, title: str, root: str, chosen: str, names: SaveTool }
+    Inspect { seq: u64, entry: str, listed: bool, title: str, root: str, chosen: str, names: SaveTool }
     Pick { seq: u64, root: str, title: str, kind: str }
     Install { seq: u64, wish: ToolWish }
     Remove { seq: u64, entry: str, tool: str, root: str, paths: gn.os.DataPaths }
@@ -55,7 +57,7 @@ pub fn tool_job(j: ToolJob) needs { Inbox, gn.net.Http, gn.os.Desk, std.sys.Fs, 
             let got: Option<Vec<gn.contract.ToolRelease>> = match tool_named(tool) { .Some(t) => fetch(t, channel), .None => .None }
             report(.Fetched { tool: tool.clone(), channel: channel.clone(), releases: got })
         }
-        .Inspect { seq, entry, title, root, chosen, names } => report(.Inspected { seq, found: try { Option.Some(inspect_game(entry, title, root, chosen, names)?) } catch { _ => .None } })
+        .Inspect { seq, entry, listed, title, root, chosen, names } => report(.Inspected { seq, found: try { Option.Some(inspect_game(entry, listed, title, root, chosen, names)?) } catch { _ => .None } })
         .Pick { seq, root, title, kind } => {
             let path = ""
             let error: Option<gn.contract.ToolOperation> = .None
@@ -285,7 +287,7 @@ fn look_through(root: str) -> (Vec<str>, Vec<GameProgram>) needs { std.sys.Fs } 
     (paths, programs)
 }
 
-fn inspect_game(entry: str, title: str, root: str, chosen: str, names: SaveTool) -> gn.contract.TargetInspection needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
+fn inspect_game(entry: str, listed: bool, title: str, root: str, chosen: str, names: SaveTool) -> gn.contract.TargetInspection needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
     let at = open_root(root)?
     let mine = if chosen.is_empty() { "" } else { target_in(at, chosen)? }
     let (paths, programs) = look_through(at)
@@ -298,7 +300,7 @@ fn inspect_game(entry: str, title: str, root: str, chosen: str, names: SaveTool)
     order_programs(mut programs, mine, hints)
     let candidates: Vec<gn.contract.TargetCandidate> = []
     for n in 0..programs.len() { candidates.push(candidate(programs[n], n == 0u64)) }
-    gn.contract.TargetInspection { entry_key: entry.clone(), install_dir: at, selected_exe: if programs.is_empty() { .None } else { .Some(programs[0].path.clone()) }, candidates, anticheat: anticheat(entry, title, paths) }
+    gn.contract.TargetInspection { entry_key: entry.clone(), install_dir: at, selected_exe: if programs.is_empty() { .None } else { .Some(programs[0].path.clone()) }, candidates, anticheat: anticheat(listed, title, paths) }
 }
 
 // --- install and removal --------------------------------------------------------------------------
@@ -365,7 +367,7 @@ fn install(w: ToolWish, temp: str) -> () needs { gn.net.Http, gn.os.Desk, std.sy
     let target = target_in(root, w.target)?
     if !w.confirmed {
         let (names, _) = look_through(root)
-        let seen = anticheat(w.entry, w.title, names)
+        let seen = anticheat(w.listed, w.title, names)
         if !seen.detected.is_empty() { fail ToolError { text: "Anti-cheat warning unconfirmed: ${std.text.join(seen.evidence, "; ")}" } }
     }
     let package = package_of(w.release, w.paths)?

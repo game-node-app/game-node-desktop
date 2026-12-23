@@ -310,6 +310,8 @@ pub enum Access { Unverified, Offline, Verified }
 pub struct ProviderCount {
     pub id: str
     pub name: str
+    /// The name of a picture of the icon set.
+    pub icon: str = ""
     pub count: u64 = 0
     pub installed_count: u64 = 0
     pub owned_count: u64 = 0

@@ -9,7 +9,9 @@ Package {
         Dep { name: "gn.library" }
         Dep { name: "gn.net", allow_ffi: true }
         Dep { name: "gn.os", allow_ffi: true }
-        Dep { name: "gn.steam" }
+        Dep { name: "gn.plugin" }
+        Dep { name: "gn.plugin_host", caps: [.Clock, .Fs, .Process] }
+        Dep { name: "gn.plugin_pack" }
         Dep { name: "gn.store", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "gn.text" }
         Dep { name: "zip", source: .Blood }

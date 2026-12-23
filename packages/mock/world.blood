@@ -29,6 +29,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     if w.s.sync_first { w.snap.sync.explained = false }
     for n in 0..12u64 { w.snap.mural.push(cover(n)) }
     w.snap.plugins = plugins()
+    w.snap.plugin_view = plugin_view(w.s.plugin)
     w.snap.tools = gn.contract.ToolsView {
         installed: if w.s.first_run || w.s.library != "" { [] } else { [("epic:6", installed_tool()), ("epic:8", installed_tool())] }
         catalog: [gn.contract.ToolCatalogItem { id: "optiscaler", name: "OptiScaler", summary: "Upscaler & frame generation middleware (DLSS / XeSS / FSR 2/3/4)", license: "GPL-3.0", source_url: "https://github.com/optiscaler/OptiScaler" }]
@@ -238,10 +239,25 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .ResetCover(key) => w.m.set_cover(key, .None)
         .SetPluginEnabled { plugin_id, enabled } => { for p in mut w.snap.plugins { if p.plugin_id == plugin_id { p.enabled = enabled; p.running = enabled } } }
         .RestartPlugin(id) => { for p in mut w.snap.plugins { if p.plugin_id == id { p.running = true } } }
+        .Plugin(i) => plugin(mut w, i)
         .LoadLog => { w.snap.log_state = .Ready; w.snap.log = ["2026-11-15T12:00:00Z INFO gamenode: started", "2026-11-15T12:00:01Z INFO gamenode: library loaded entries=13"] }
         _ => {}
     }
     publish(mut w)
+}
+
+fn plugin(mut w: World, i: gn.contract.PluginInput) {
+    match i {
+        .Import => { w.snap.plugin_view = plugin_view("review") }
+        .CloseReview | .Install { .. } => { w.snap.plugin_view.review = .None }
+        .Answer { .. } => { w.snap.plugin_view.question = .None }
+        .OpenForm(_) => { w.snap.plugin_view.form = plugin_view("form").form }
+        .CloseForm | .SaveForm(_) => { w.snap.plugin_view.form = .None }
+        .Remove { plugin_id, .. } => { w.snap.plugins.retain(|p| p.plugin_id != plugin_id) }
+        .RemoveGrant { plugin_id, id } => { for p in mut w.snap.plugins { if p.plugin_id == plugin_id { let all = std.mem.take(mut p.grants); all.retain(|g| g.id != id); p.grants = move all } } }
+        .SetPermission { plugin_id, permission, on } => { for p in mut w.snap.plugins { if p.plugin_id == plugin_id { for x in mut p.permissions { if x.id == permission { x.granted = on } } } } }
+        _ => {}
+    }
 }
 
 fn auth(mut w: World, a: gn.contract.AuthInput) {
@@ -285,7 +301,7 @@ fn add_local(mut w: World, r: gn.contract.Registration) {
     let known = w.snap.local.registrations.find_index(|x| x.id == r.id)
     if known is .Some(n) { w.snap.local.registrations[n] = r.clone() } else { w.snap.local.registrations.push(r.clone()) }
     let key = "manual:${r.id}"
-    if w.m.provider("manual") is .None { let list = w.m.providers.clone(); list.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", can_install: false }); w.m.set_providers(move list) }
+    if w.m.provider("manual") is .None { let list = w.m.providers.clone(); list.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", icon: "folder", can_install: false }); w.m.set_providers(move list) }
     w.m.entries.insert(key.clone(), gn.library.Entry { key: key.clone(), provider: "manual", store_id: r.id.clone(), name: .Some(r.title.clone()), install_dir: r.root.clone(), installed: true, owned: true, first_seen: w.snap.now })
     w.m.rows_stale = true
 }

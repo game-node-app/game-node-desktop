@@ -10,19 +10,24 @@ fn event(move e: gn.library.Event) needs { Inbox } { Inbox.put(.Lib(move e)) }
 
 fn rejected(e: Option<gn.contract.ApiError>) needs { Inbox } { if e is .Some(.Rejected) { Inbox.put(.Auth(.Rejected)) } }
 
-pub fn run_job(move job: Job) needs { Inbox, Stores, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     match move job {
         .Auth { api, effect } => auth_job(api, effect)
         .Lib { api, covers, effect } => library_job(api, covers, effect)
-        .Scan { op, store, last } => {
+        .Scan { op, store, start, last } => {
             event(.ScanStarted { op, provider: store.clone() })
-            let s = Stores.scan(store, last)
+            let s = Stores.scan(start, last)
             if s.error is .None { event(.Located { op, provider: store.clone(), install_root: s.root.clone(), library_folders: s.folders }) }
+            if s.error is .Some(code) { if broken(code) { tell_plugin(.Broken { plugin: start.context.plugin_id.clone(), error: code.clone() }) } }
             event(.Scanned { op, provider: store.clone(), records: s.records, error: s.error })
         }
-        .Check { store, gen, credential } => Inbox.put(.Store(.Checked { store: store.clone(), gen, result: open(store, credential) }))
-        .Sync { store, gen, op, credential, session } => sync_job(store, gen, op, credential, session)
-        .SignIn { store, gen, policy, helper, paths } => Inbox.put(.Store(.SignedIn { store: store.clone(), gen, end: sign_in(store, gen, policy, helper, paths) }))
+        .Check { store, start, gen, credential } => Inbox.put(.Store(.Checked { store: store.clone(), gen, result: try { .Ok(Stores.session(start, credential)?) } catch { e => .Err(e) } }))
+        .Sync { store, start, gen, op, credential, session, shared } => {
+            let s = Stores.sync(start, credential, session, shared)
+            Inbox.put(.Store(.Synced { store: store.clone(), gen, op, session: s.session.clone(), owned: s.owned.clone(), shared: s.shared.clone() }))
+        }
+        .EndSession { start, session } => Stores.sign_out(start, session)
+        .SignIn { store, start, gen, policy, helper, paths } => Inbox.put(.Store(.SignedIn { store: store.clone(), gen, end: sign_in(store, start, gen, policy, helper, paths) }))
         .LoginControl { store, gen, word, paths } => login_control(store, gen, word, paths)
         .ClearLogins(paths) => { let _ = try { std.sys.Fs.remove_tree(paths.login_dir())?; true } catch { _ => false } }
         .OpenGame { seq, address } => {
@@ -39,12 +44,9 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.net.Http, gn.os.Desk, gn
         .StopGame(pids) => { for p in pids { let _ = try { gn.os.Desk.stop(p)?; true } catch { _ => false } } }
         .Mural(dir) => Inbox.put(.Mural(mural(dir)))
         .Processes => Inbox.put(.Processes(try { .Some(gn.os.Desk.processes()?) } catch { _ => Option<Vec<gn.os.Process>>.None }))
-        .Counters { gen, stores } => Inbox.put(.Counters { gen, list: [(s.clone(), Stores.counters(s)) for s in stores] })
+        .Counters { gen, stores } => Inbox.put(.Counters { gen, list: [(s.store.clone(), Stores.counters(s.start, s.session)) for s in stores] })
         .Submit { gen, api, list } => submit_job(gen, api, list)
-        .Achievements { store, gen, session, ids, pt_br } => {
-            let results = [AchResult { id: id.clone(), answer: achievements_of(store, session, id, pt_br) } for id in ids]
-            Inbox.put(.Achievements { store: store.clone(), gen, results })
-        }
+        .Achievements { store, start, gen, session, ids, pt_br } => Inbox.put(.Achievements { store: store.clone(), gen, results: Stores.achievements(start, session, ids, pt_br) })
         .Icons { covers, hosts, urls } => {
             Inbox.put(.Icons([(u.clone(), icon(u, covers, hosts)) for u in urls]))
             Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS")))
@@ -55,6 +57,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.net.Http, gn.os.Desk, gn
         .ReadLog(dir) => Inbox.put(.LogLines(log_tail(dir)))
         .Local(j) => local_job(j)
         .Tool(j) => tool_job(j)
+        .Plugin(j) => plugin_job(move j)
     }
 }
 
@@ -166,25 +169,7 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
     rejected(error)
 }
 
-// --- stores ------------------------------------------------------------------------------------
-
-fn open(store: str, credential: str) -> SessionResult needs { Stores } { try { .Ok(Stores.session(store, credential)?) } catch { e => .Err(e) } }
-
-fn sync_job(store: str, gen: u64, op: u64, credential: str, known: Option<StoreSession>) needs { Inbox, Stores } {
-    let result = match known { .Some(s) => SessionResult.Ok(s.clone()), .None => open(store, credential) }
-    let owned: gn.library.CatalogResult = .Skipped
-    let shared: gn.library.CatalogResult = .Skipped
-    match result {
-        .Err(e) => { owned = .Failed(if e is .InvalidCookies { .Expired } else { e }) }
-        .Ok(s) => {
-            owned = try { .Loaded(Stores.owned(store, s)?) } catch { e => .Failed(e) }
-            // The family answers on its own; a hidden game list says nothing about it.
-            let ask = match owned { .Loaded(_) => true, .Failed(e) => e is .Privacy | .Changed | .SharedUnavailable, .Skipped => false }
-            if ask { shared = try { .Loaded(Stores.shared(store, s)?) } catch { _ => .Failed(.SharedUnavailable) } }
-        }
-    }
-    Inbox.put(.Store(.Synced { store: store.clone(), gen, op, session: result, owned, shared }))
-}
+// --- play time and pictures ----------------------------------------------------------------------
 
 fn submit_job(gen: u64, api: gn.account.Api, list: Vec<Submission>) needs { Inbox, gn.net.Http } {
     let results: Vec<SubmitResult> = []
@@ -202,20 +187,6 @@ fn submit_job(gen: u64, api: gn.account.Api, list: Vec<Submission>) needs { Inbo
 
 const ICONS: str = "achievement-icons"
 const MAX_ICON: u64 = 1_048_576
-
-fn achievements_of(store: str, session: StoreSession, id: str, pt_br: bool) -> AchAnswer needs { Stores } {
-    let found = try { Stores.achievements(store, session, id, pt_br)? } catch { e => return .Failed(e) }
-    let .Some(list) = found else { return .None }
-    let out = list.clone()
-    let n: u64 = 0
-    for r in mut out {
-        r.position = n
-        n += 1u64
-        // Only the address of the picture the list shows now; the file comes when the list opens.
-        if r.unlocked { r.icon_gray_file = .None } else { r.icon_file = .None }
-    }
-    .Ready(out)
-}
 
 /// Keeps one picture under its address hash. Only hosts the store names are asked.
 fn icon(url: str, covers: str, hosts: Vec<str>) -> Option<str> needs { gn.net.Http, std.sys.Fs } {

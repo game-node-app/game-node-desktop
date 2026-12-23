@@ -9,6 +9,8 @@ namespace gamenode
 /// At most this many workers for short jobs, and workers for scans, store synchronisation and sign-in windows.
 const QUICK: u64 = 6
 const SLOW: u64 = 4
+/// And for the extensions that stay open.
+const STAYS: u64 = 16
 /// How long the end waits for jobs that still run.
 const PATIENCE: u64 = 40
 
@@ -77,11 +79,18 @@ fn server(name: str, usual: str) -> Option<str> needs { std.sys.Env } {
     .Some(given)
 }
 
-fn run(start: Start, paths: gn.os.DataPaths, assets: str, home: str, exe: str, api: str, web: str) -> u8 needs { ui.WindowHost, gn.os.Native, gn.net.Http, gn.os.Desk, gn.engine.Stores, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+/// Workers with everything a job can need: the stores, and what the plugins may ask for.
+fn crew(jobs: std.sync.Channel<gn.engine.Job>, msgs: std.sync.Channel<gn.engine.Msg>, most: u64, busy: std.sync.Shared<std.sync.Atomic<u64>>, exchange: std.sync.Shared<std.sync.Mutex<gn.engine.Exchange>>, data: str, names: Map<str, str>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    provide { gn.plugin_host.Services.Engine(gn.os.join(data, "plugins"), exchange, msgs) } {
+        provide { gn.engine.Stores.Live(names) } { gn.engine.crew_task(jobs, msgs, most, busy, exchange) }
+    }
+}
+
+fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: str, exe: str, api: str, web: str) -> u8 needs { ui.WindowHost, gn.os.Native, gn.net.Http, gn.os.Desk, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let info = app_info(paths, assets)
     let helper = "${folder(exe)}${gn.os.separator()}gamenode-login"
     if info.windows { helper.push(".exe") }
-    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, info: info.clone(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), home: home.clone(), api: api.clone(), web: web.clone(), login_helper: helper, save_tool: gn.engine.SaveTool.beside(gn.engine.folder_of(gn.os.own_path()), paths.data_dir()) }
+    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, info: info.clone(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), home: home.clone(), api: api.clone(), web: web.clone(), login_helper: helper, official_dir: plugins.clone(), save_tool: gn.engine.SaveTool.beside(gn.engine.folder_of(gn.os.own_path()), paths.data_dir()) }
     // Until the tray answers, a start without a window must not open one.
     if start.background { setup.info.background_supported = true }
     icon(assets)
@@ -91,15 +100,19 @@ fn run(start: Start, paths: gn.os.DataPaths, assets: str, home: str, exe: str, a
     let msgs = std.sync.Channel.new<gn.engine.Msg>(8000u64)
     let quick = std.sync.Channel.new<gn.engine.Job>(4000u64)
     let slow = std.sync.Channel.new<gn.engine.Job>(1000u64)
+    let stays = std.sync.Channel.new<gn.engine.Job>(1000u64)
+    let exchange = gn.engine.exchange()
+    let names = gn.engine.system_places()
     let keep = std.sync.Channel.new<gn.engine.StoreJob>(4000u64)
     let busy = std.sync.Shared.new_atomic<u64>(0u64)
     if !start.address.is_empty() { let _ = std.sync.Channel.send(msgs, gn.engine.Msg.Outside(start.address.clone())) }
     let code: u8 = 0
     scope {
-        let core = fork { gn.engine.core_task(setup, board, msgs, quick, slow, keep) }
-        let store = fork { gn.engine.keep_task(paths.database_file(), keep, msgs, ["steam"]) }
-        let short = fork { gn.engine.crew_task(quick, msgs, QUICK, busy) }
-        let long = fork { gn.engine.crew_task(slow, msgs, SLOW, busy) }
+        let core = fork { gn.engine.core_task(setup, board, msgs, quick, slow, stays, keep, exchange) }
+        let store = fork { gn.engine.keep_task(paths.database_file(), keep, msgs) }
+        let short = fork { crew(quick, msgs, QUICK, busy, exchange, paths.data_dir(), names) }
+        let long = fork { crew(slow, msgs, SLOW, busy, exchange, paths.data_dir(), names) }
+        let open = fork { crew(stays, msgs, STAYS, busy, exchange, paths.data_dir(), names) }
         let probe = fork { if !info.windows && !gn.os.has_secret_storage() { let _ = std.sync.Channel.send(msgs, gn.engine.Msg.Storage(.PrivateFile)) } }
         provide { gn.contract.Backend.Engine(board, msgs) } {
             code = gn.app.run(gn.app.Options { assets: assets.clone(), notices: "$assets/licenses.txt", hidden: start.background })
@@ -116,14 +129,17 @@ fn run(start: Start, paths: gn.os.DataPaths, assets: str, home: str, exe: str, a
         gn.os.Native.leave(code.to_i32())
         std.tasks.Task.join_ok(move short)
         std.tasks.Task.join_ok(move long)
+        std.tasks.Task.join_ok(move open)
         std.tasks.Task.join_ok(move probe)
     }
     std.sync.Channel.release(move quick)
     std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move stays)
     std.sync.Channel.release(move keep)
     std.sync.Channel.release(move msgs)
     std.sync.Shared.release_atomic(move busy)
     std.sync.Shared.release_mutex(move board)
+    std.sync.Shared.release_mutex(move exchange)
     code
 }
 
@@ -137,6 +153,8 @@ pub fn main() -> u8 {
         if gn.os.claim_instance(paths.data_dir(), asked) is .Forwarded { return 0u8 }
         let exe = gn.os.own_path()
         let assets = std.sys.Env.var_non_empty("GAMENODE_ASSETS") ?? gn.os.join(folder(exe), "assets")
+        // The plugins of the app: one folder each.
+        let plugins = std.sys.Env.var_non_empty("GAMENODE_PLUGINS") ?? gn.os.join(folder(exe), "plugins")
         let home = std.sys.Env.var_non_empty(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
         let api = match server("GAMENODE_SERVER_URL", gn.account.SERVER_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_SERVER_URL is not a valid address"); return 1u8 } }
         let web = match server("GAMENODE_WEB_URL", gn.account.WEB_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_WEB_URL is not a valid address"); return 1u8 } }
@@ -144,7 +162,7 @@ pub fn main() -> u8 {
         let other = std.sys.Env.var_non_empty("GAMENODE_DATA_DIR")
         let service = if other is .Some(d) { "${gn.os.SECRET_SERVICE} $d" } else { gn.os.SECRET_SERVICE.clone() }
         provide { gn.net.Http.Live, gn.os.Desk.Live(paths.private_dir(), service) } {
-            provide { gn.engine.Stores.Live(home) } { run(start, paths, assets, home, exe, api, web) }
+            run(start, paths, assets, plugins, home, exe, api, web)
         }
     }
 }

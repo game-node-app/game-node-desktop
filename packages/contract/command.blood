@@ -158,6 +158,7 @@ pub enum Command {
     ResetCover(str)
     SetPluginEnabled { plugin_id: str, enabled: bool }
     RestartPlugin(str)
+    Plugin(PluginInput)
     SaveWindow(WindowGeometry)
     /// Whether a window shows the snapshots. Without one, they come without the library.
     Watch(bool)

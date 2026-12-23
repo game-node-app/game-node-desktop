@@ -8,7 +8,7 @@ fn login_name(store: str, gen: u64) -> str { "$store-$gen" }
 
 fn control_file(store: str, gen: u64, paths: gn.os.DataPaths) -> str { gn.os.join(paths.login_dir(), "${login_name(store, gen)}.control") }
 
-fn login_arguments(p: LoginPolicy, helper: str, profile: str, control: str) -> Vec<str> {
+fn login_arguments(p: gn.plugin.Login, helper: str, profile: str, control: str) -> Vec<str> {
     let parts: Vec<str> = [p.title.clone(), p.start.clone(), profile.clone(), std.text.join(p.hosts, "\n"), std.text.join(p.cookie_urls, "\n"), std.text.join(p.cookies, "\n"), p.origin.clone(), p.script.clone(), control.clone()]
     [helper.clone(), std.text.join(parts, PART), "${p.width}", "${p.height}", "${p.timeout}"]
 }
@@ -16,7 +16,7 @@ fn login_arguments(p: LoginPolicy, helper: str, profile: str, control: str) -> V
 /// How a sign-in window ended.
 enum SignInEnd {
     Session(StoreSession)
-    /// The window gave cookies and the store did not take them now.
+    /// The window gave what it should, and the store did not take it now.
     Refused { credential: str, why: gn.contract.CatalogError }
     Closed
     TimedOut
@@ -25,7 +25,7 @@ enum SignInEnd {
 }
 
 /// Waits until the window ends.
-fn sign_in(store: str, gen: u64, p: LoginPolicy, helper: str, paths: gn.os.DataPaths) -> SignInEnd needs { Stores, gn.os.Desk, gn.os.Native, gn.net.Http, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+fn sign_in(store: str, start: gn.plugin_host.Start, gen: u64, p: gn.plugin.Login, helper: str, paths: gn.os.DataPaths) -> SignInEnd needs { Stores, gn.os.Desk, gn.os.Native, gn.net.Http, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     let name = login_name(store, gen)
     let control = control_file(store, gen, paths)
     let end: SignInEnd = try {
@@ -33,7 +33,7 @@ fn sign_in(store: str, gen: u64, p: LoginPolicy, helper: str, paths: gn.os.DataP
         let (code, text) = gn.os.Desk.run("", login_arguments(p, helper, profile, control))?
         let credential = text.trim()
         if code == 1 { .Closed } else if code == 2 { .TimedOut } else if code != 0 || credential.is_empty() { .Failed }
-        else { try { .Session(Stores.session(store, credential)?) } catch { why => .Refused { credential: credential.clone(), why } } }
+        else { try { .Session(Stores.session(start, credential)?) } catch { why => .Refused { credential: if p.cookies.is_empty() { "" } else { credential.clone() }, why } } }
     } catch { _ => .Failed }
     // The web engine may hold its files for a moment after the window ends.
     for _ in 0..20u64 {

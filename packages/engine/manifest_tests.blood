@@ -6,7 +6,7 @@ test "the manifest answers by title, alias, folder and program" {
     let m = Manifest.parse(SMALL.clone()) ?? Manifest {}
     assert m.exact("a \"b\": c").len() == 1u64
     let g = m.exact("OLD  name")[0].clone()
-    assert g.title == "A \"B\": C" && g.steam == "12" && g.gog == "34" && g.hints.len() == 1u64
+    assert g.title == "A \"B\": C" && g.ids == [(1u64, "12"), (5u64, "34")] && g.hints.len() == 1u64
     let more = m.corroborate([gn.contract.Evidence { kind: .Folder, value: "x" }], "x", "bin\\ABC.exe")
     assert more.len() == 2u64 && more[1].strong && more[1].value == g.title
     let rules = execution_rules(g.title, g.definition, "C:\\Games\\My [Game]") ?? ""
@@ -35,7 +35,7 @@ test "the real manifest is read whole" {
         let found = read_manifest(path)
         if found is .Some(m) {
             assert m.games.len() > 50_000u64
-            assert m.exact("Hades")[0].steam == "1145360"
+            assert m.exact("Hades")[0].ids.contains((1u64, "1145360"))
         } else { assert !(std.sys.Fs.exists(path) ?? false) }
     }
 }

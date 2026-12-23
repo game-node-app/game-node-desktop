@@ -15,8 +15,9 @@ pub fn capital(s: str) -> str {
     "$first$rest"
 }
 
-pub fn provider_icon(id: str) -> gn.uikit.IconName {
-    if id == "steam" { .BrandSteam } else if id == "manual" || id == "drm-free" { .Folder } else { .DeviceGamepad2 }
+pub fn provider_icon(a: App, id: str) -> gn.uikit.IconName {
+    if a.snap.library is .Some(l) { for p in l.providers { if p.id == id { return gn.uikit.IconName.named(p.icon) ?? .DeviceGamepad2 } } }
+    if id == "manual" || id == "drm-free" { .Folder } else { .DeviceGamepad2 }
 }
 
 /// What a double click, Enter or the round button of a tile does.

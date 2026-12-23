@@ -7,7 +7,7 @@ namespace gn.engine
 pub const MANIFEST_SOURCE: str = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml"
 pub const MANIFEST_LIMIT: u64 = 33_554_432
 
-pub struct ManifestGame { pub title: str, pub hints: Vec<str> = [], pub steam: str = "", pub gog: str = "", pub definition: str = "" }
+pub struct ManifestGame { pub title: str, pub hints: Vec<str> = [], pub ids: Vec<(u64, str)> = [], pub definition: str = "" }
 
 struct Chunk { title: str, from: u64, to: u64 }
 
@@ -153,6 +153,9 @@ fn value_after(text: str, after: u64, stop: u64) -> (str, u64) {
     scalar(text, n, stop)
 }
 
+/// The parts of the file with the number of a game in a catalog, and the same catalog at GameNode.
+const LISTS: [(str, u64); 2] = [("steam", 1u64), ("gog", 5u64)]
+
 /// The games with exactly this title or alias.
 pub fn Manifest.exact(m: Manifest, title: str) -> Vec<ManifestGame> { [m.game(id) for id in (m.names.lookup(plain_title(title)) ?? [])] }
 
@@ -171,7 +174,7 @@ fn Manifest.game(m: Manifest, id: u64) -> ManifestGame {
         else if room == 4u64 && part == "launch" { g.hints.push(name) }
         else if room == 4u64 && name == "id" {
             let (id, _) = value_after(line, after, line.len())
-            if part == "steam" { g.steam = id } else if part == "gog" { g.gog = id }
+            for x in LISTS { if x.0 == part { g.ids.push((x.1, id.clone())) } }
         }
     }
     g

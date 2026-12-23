@@ -106,6 +106,14 @@ static void probed(GObject *o, GAsyncResult *r, gpointer data) {
     Login *l = data;
     JSCValue *v = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(o), r, NULL);
     gboolean yes = v && !jsc_value_is_null(v) && !jsc_value_is_undefined(v) && at_origin(l);
+    if (yes && (!l->names[0] || !*l->names[0])) {
+        char *text = jsc_value_to_json(v, 0);
+        size_t n = text ? strlen(text) : 0;
+        if (n && n < l->room) { memcpy(l->out, text, n + 1); finish(l, 0); } else l->asking = FALSE;
+        g_free(text);
+        g_object_unref(v);
+        return;
+    }
     if (v) g_object_unref(v);
     if (yes) collect(l); else l->asking = FALSE;
 }

@@ -24,6 +24,7 @@ fn read_boot(stores: Vec<str>) -> Boot needs { sql.Db, gn.os.Desk } fails { sql.
     for id in stores { b.secrets.push((id.clone(), secret("$SECRET_PREFIX$id"))) }
     b.local = read_local()?
     b.tools = read_tools()?
+    b.plugins = PluginDocs { installed: [d.1.clone() for d in gn.store.read_docs<InstalledPlugin>("plugins")?], rights: [d.1.clone() for d in gn.store.read_docs<PluginRights>("plugin_rights")?] }
     b
 }
 
@@ -53,9 +54,9 @@ fn save_achievements(set: str, games: Vec<AchSave>) -> bool needs { sql.Db } {
 /// Lines of the log need no database.
 fn log_job(job: StoreJob) needs { std.sys.Fs } { if job is .Log { dir, name, lines } { write_log(dir, name, lines) } }
 
-pub fn run_store(job: StoreJob, stores: Vec<str>) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
+pub fn run_store(job: StoreJob) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
     match job {
-        .Boot => Inbox.put(.Boot(try { gn.store.prepare()?; read_boot(stores)? } catch { _ => Boot { broken: true } }))
+        .Boot(stores) => Inbox.put(.Boot(try { gn.store.prepare()?; read_boot(stores)? } catch { _ => Boot { broken: true } }))
         .Library { op, account } => {
             let cache = gn.library.Cache {}
             let layout: Option<gn.contract.LibraryLayout> = .None

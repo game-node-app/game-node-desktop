@@ -1,0 +1,304 @@
+/// The work behind the plugins that the user installs: packages, updates, and the programs that run.
+namespace gn.engine
+
+/// One version of a plugin on the disk. Its folder is `packages/<plugin>/<dir>`.
+@derive(Eq, std.Json)
+pub struct Kept { pub dir: str, pub digest: str, pub manifest: gn.plugin.Manifest }
+
+/// A plugin that the user installed.
+@derive(Eq, std.Json)
+pub struct InstalledPlugin {
+    pub now: Kept
+    /// The version before this one, for a way back.
+    pub before: Option<Kept> = .None
+    /// The key of the publisher. An update with another key is refused.
+    pub key: str
+    pub development: bool = false
+    pub bundle: str = ""
+    pub bundle_name: str = ""
+    /// The number of the last update list.
+    pub sequence: u64 = 0
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum PlaceKind { Folder, Program }
+
+/// A folder or a program that the user chose for a plugin.
+@derive(Eq, std.Json)
+pub struct Place { pub id: str, pub kind: PlaceKind, pub path: str }
+
+/// A game that a plugin may start with a program that the user chose.
+@derive(Eq, std.Json)
+pub struct CustomLaunch { pub key: str, pub program: str, pub arguments: Vec<str> = [] }
+
+/// The name that a plugin shows for a game.
+@derive(Eq, std.Json)
+pub struct GivenName { pub key: str, pub name: str }
+
+/// What one GameNode account allows a plugin, and the names it gave there.
+@derive(Eq, std.Json)
+pub struct PluginRights { pub plugin: str, pub account: str, pub granted: Vec<str> = [], pub places: Vec<Place> = [], pub launches: Vec<CustomLaunch> = [], pub names: Vec<GivenName> = [] }
+
+pub struct PluginDocs { pub installed: Vec<InstalledPlugin> = [], pub rights: Vec<PluginRights> = [] }
+
+/// A package that waits for the user. Its files stay in `file` until the installation.
+pub struct PackageOffer { pub file: str, pub sha256: str, pub bundle: str = "", pub bundle_name: str = "", pub packs: Vec<OfferedPack> }
+pub struct OfferedPack { pub manifest: gn.plugin.Manifest, pub digest: str, pub development: bool, pub license_text: str = "" }
+
+pub enum PluginJob {
+    /// Asks for a file and reads it.
+    Pick { title: str, kind: str }
+    /// Installs the package `file`, which must still be the same.
+    Install { file: str, sha256: str, root: str }
+    /// Removes versions, and the private files when `data` is set.
+    Clean { root: str, plugin: str, dirs: Vec<str>, data: bool }
+    /// Reads the update list of the publisher.
+    Look { plugin: str, url: str, key: str, last: u64, have: str, arch: str }
+    Download { plugin: str, release: gn.plugin_pack.Release, root: str }
+    Form { plugin: str, start: gn.plugin_host.Start, root: str }
+    Configure { plugin: str, start: gn.plugin_host.Start }
+    SaveForm { plugin: str, path: str, text: str }
+    /// Opens an extension for one event.
+    Event { plugin: str, start: gn.plugin_host.Start, name: str, data: str }
+    /// Keeps an extension open until the core ends it.
+    Stay { plugin: str, run: u64, start: gn.plugin_host.Start }
+    AskPlace { ticket: u64, plugin: str, kind: PlaceKind, title: str }
+    Search { ticket: u64, api: gn.account.Api, query: str }
+    /// Keeps a picture that a plugin gave as the cover of a game.
+    Cover { ticket: u64, key: str, dir: str, name: str, bytes: Vec<u8> }
+    ReadCover { ticket: u64, path: str }
+    /// Removes files of an import that did not go on.
+    Forget(str)
+}
+
+pub enum PluginEvent {
+    Offered { offer: PackageOffer, update: str }
+    /// The file window was closed.
+    NoOffer
+    Refused { code: str, part: str }
+    Installed { packs: Vec<(Kept, bool)> }
+    InstallFailed(str)
+    Looked { plugin: str, sequence: u64, release: Option<gn.plugin_pack.Release>, error: str }
+    Formed { plugin: str, fields: Vec<gn.contract.PluginField>, error: str }
+    FormSaved { plugin: str, ok: bool }
+    Told { plugin: str, error: str }
+    /// The program could not run, or its files are not the ones of the package.
+    Broken { plugin: str, error: str }
+    /// An extension that stayed open ended. `error` is empty when the core wanted it.
+    Ended { plugin: str, run: u64, error: str }
+    Placed { ticket: u64, path: str }
+    Reply { ticket: u64, reply: Reply }
+    Covered { ticket: u64, key: str, file: str }
+}
+
+fn tell_plugin(move e: PluginEvent) needs { Inbox } { Inbox.put(.PluginDone(move e)) }
+
+pub fn plugin_packages(root: str) -> str { gn.os.join(root, "packages") }
+fn incoming(root: str) -> str { gn.os.join(root, "incoming") }
+fn version_dir(m: gn.plugin.Manifest, digest: str) -> str { "${m.version}-${digest[0u64..12u64]}" }
+
+fn text_file(files: Vec<(str, Vec<u8>)>, name: str) -> str { for f in files { if f.0 == name && f.1.len() < 262_144u64 { return std.text.from_utf8(f.1.clone()) ?? "" } }; "" }
+
+fn read_offer(file: str) -> PackageOffer needs { std.sys.Fs } fails { gn.plugin.Bad } {
+    let size = try { std.sys.Fs.stat(file)?.len } catch { _ => fail gn.plugin.Bad { code: "file" } }
+    if size > gn.plugin_pack.MAX_PACKED { fail gn.plugin.Bad { code: "too_large" } }
+    let bytes = try { std.sys.Fs.read(file)? } catch { _ => fail gn.plugin.Bad { code: "file" } }
+    let d = gn.plugin_pack.read(bytes)?
+    let packs = [OfferedPack { manifest: p.manifest.clone(), digest: p.digest.clone(), development: p.development, license_text: std.text.join([text_file(p.files, f) for f in p.manifest.license.files], "\n\n") } for p in d.packs]
+    match d.bundle { .Some(b) => PackageOffer { file: file.clone(), sha256: d.sha256.clone(), bundle: b.id.clone(), bundle_name: b.name.clone(), packs }, .None => PackageOffer { file: file.clone(), sha256: d.sha256.clone(), packs } }
+}
+
+fn offer_file(file: str, update: str) needs { Inbox, std.sys.Fs } {
+    let r: Result<PackageOffer, gn.plugin.Bad> = try { .Ok(read_offer(file)?) } catch { gn.plugin.Bad { code, part } => .Err(gn.plugin.Bad { code, part }) }
+    match move r { .Ok(offer) => tell_plugin(.Offered { offer, update: update.clone() }), .Err(b) => tell_plugin(.Refused { code: b.code.clone(), part: b.part.clone() }) }
+}
+
+fn put_files(p: gn.plugin_pack.Pack, to: str) needs { std.sys.Fs, gn.os.Native } fails { std.sys.IoError } {
+    for f in p.files {
+        let path = to.clone()
+        for part in f.0.split("/") { path = gn.os.join(path, part) }
+        std.sys.Fs.make_dir_all(folder_of(path))?
+        std.sys.Fs.write(path, f.1.clone())?
+        if p.manifest.targets.any(|t| t.entrypoint == f.0) { let _ = gn.os.Native.chmod(path, 493u32) }
+    }
+}
+
+fn install_packs(file: str, sha256: str, root: str) -> Vec<(Kept, bool)> needs { std.sys.Fs, gn.os.Native } fails { gn.plugin.Bad } {
+    let bytes = try { std.sys.Fs.read(file)? } catch { _ => fail gn.plugin.Bad { code: "file" } }
+    let d = gn.plugin_pack.read(bytes)?
+    // The user looked at another file.
+    if d.sha256 != sha256 { fail gn.plugin.Bad { code: "changed" } }
+    let out: Vec<(Kept, bool)> = []
+    for p in d.packs {
+        let dir = version_dir(p.manifest, p.digest)
+        let home = gn.os.join(plugin_packages(root), p.manifest.id)
+        let to = gn.os.join(home, dir)
+        let coming = gn.os.join(home, "new")
+        try {
+            if std.sys.Fs.exists(coming)? { std.sys.Fs.remove_tree(coming)? }
+            put_files(p, coming)?
+            if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
+            std.sys.Fs.rename(coming, to)?
+        } catch { _ => fail gn.plugin.Bad { code: "disk" } }
+        out.push((Kept { dir, digest: p.digest.clone(), manifest: p.manifest.clone() }, p.development))
+    }
+    out
+}
+
+/// Whether the files of an installed plugin are still the ones of the package.
+pub fn untouched(dir: str, digest: str) -> bool needs { std.sys.Fs } {
+    let raw = try { std.sys.Fs.read(gn.os.join(dir, gn.plugin_pack.INTEGRITY))? } catch { _ => return false }
+    if gn.plugin_pack.sum(raw) != digest { return false }
+    let list = try { std.json.Cursor.new(raw).field("files")?.decode<Map<str, str>>()? } catch { std.json.Bad { .. } => return false }
+    for name in list.keys() {
+        let path = dir.clone()
+        for part in name.split("/") { path = gn.os.join(path, part) }
+        let bytes = try { std.sys.Fs.read(path)? } catch { _ => return false }
+        if gn.plugin_pack.sum(bytes) != (list.lookup(name) ?? "") { return false }
+    }
+    true
+}
+
+/// Opens a plugin, and checks before that nobody changed its files.
+pub fn open_plugin(start: gn.plugin_host.Start) -> gn.plugin_host.Live needs { std.sys.Process, std.sys.Fs } fails { gn.plugin.Fault } {
+    if !start.check.is_empty() && !untouched(start.dir, start.check) { fail gn.plugin.fault("changed_files", start.context.plugin_id) }
+    move gn.plugin_host.open(start)?
+}
+
+fn ask_plugin(start: gn.plugin_host.Start, method: str, params: str, longest: u64) -> str needs { gn.plugin_host.Services, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { gn.plugin.Fault } {
+    let live = open_plugin(start)?
+    let r: Result<str, gn.plugin.Fault> = try { .Ok(live.ask(method, params, longest)?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+    gn.plugin_host.Live.close(move live)
+    match move r { .Ok(value) => value, .Err(f) => fail f }
+}
+
+@derive(std.Json)
+struct RawField { key: str, label: str = "", help: str = "", @std.Json(rename: "type") kind: str = "text", options: Vec<RawOption> = [], value: str = "" }
+@derive(std.Json)
+struct RawOption { value: str, label: str = "" }
+@derive(std.Json)
+struct RawForm { fields: Vec<RawField> = [] }
+
+const FORM_FIELDS: u64 = 64
+
+/// The form of a plugin with the values that the user saved.
+fn form_fields(text: str, saved: Map<str, str>) -> Vec<gn.contract.PluginField> fails { gn.plugin.Fault } {
+    let f = gn.plugin.decode<RawForm>(text)?
+    let out: Vec<gn.contract.PluginField> = []
+    for x in f.fields {
+        if out.len() >= FORM_FIELDS || !plain_name(std.text.lower(x.key)) || out.any(|o| o.key == x.key) { fail gn.plugin.fault("changed", x.key) }
+        let kind: gn.contract.PluginFieldKind = match x.kind { "toggle" => .Toggle, "number" => .Number, "choice" => .Choice, "text" => .Text, _ => fail gn.plugin.fault("changed", x.key) }
+        if kind is .Choice && x.options.is_empty() { fail gn.plugin.fault("changed", x.key) }
+        out.push(gn.contract.PluginField { key: x.key.clone(), label: if x.label.is_empty() { x.key.clone() } else { x.label.clone() }, help: x.help.clone(), kind, options: [(o.value.clone(), if o.label.is_empty() { o.value.clone() } else { o.label.clone() }) for o in x.options], value: saved.lookup(x.key) ?? x.value.clone() })
+    }
+    out
+}
+
+fn saved_values(path: str) -> Map<str, str> needs { std.sys.Fs } { try { std.json.decode<Map<str, str>>(std.sys.Fs.read_text(path)?)? } catch { _ => Map.new() } }
+
+const SHORT: u64 = 60_000_000_000
+/// The longest time for an event, and for the user in the plugin's own window.
+const EVENT: u64 = 120_000_000_000
+const WINDOW: u64 = 1_800_000_000_000
+const TURN: u64 = 400_000_000
+
+/// Keeps an extension open: gives it the events and answers its calls.
+fn stay(start: gn.plugin_host.Start, exchange: std.sync.Shared<std.sync.Mutex<Exchange>>) -> str needs { gn.plugin_host.Services, std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let id = start.context.plugin_id.clone()
+    let live = try { open_plugin(start)? } catch { gn.plugin.Fault { code, .. } => return code }
+    let why = ""
+    loop {
+        let (events, ends) = std.sync.Shared.with_mutex(exchange, |mut x| (x.events.remove(id) ?? [], x.closed || x.stops.contains(id)))
+        if ends { break }
+        for e in events { live.say(.Event { method: e.0.clone(), params: e.1.clone() }) }
+        let heard: Result<Option<gn.plugin.Message>, gn.plugin.Fault> = try { .Ok(live.hear(TURN)?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+        match move heard {
+            .Ok(m) => { if m is .Some(.Ask { id: n, method, params }) { live.serve(n, method, params) } }
+            .Err(f) => { why = f.code.clone(); break }
+        }
+        continue
+    }
+    gn.plugin_host.Live.close(move live)
+    std.sync.Shared.with_mutex(exchange, |mut x| { let _ = x.events.remove(id); let _ = x.stops.remove(id) })
+    why
+}
+
+/// Gets a file from the publisher. A redirect may go to another host, because the hash is known.
+fn download(url: str, to: str, size: u64) -> bool needs { gn.net.Http, std.sys.Fs } {
+    if public_origin(url).is_empty() || size > gn.plugin_pack.MAX_PACKED { return false }
+    try {
+        std.sys.Fs.make_dir_all(folder_of(to))?
+        let r = gn.net.Http.send(gn.net.Request { url: url.clone(), file: to.clone(), max_bytes: size + 1u64, total_ms: 600_000u32, redirects: 5u64 })?
+        r.ok()
+    } catch { _ => false }
+}
+
+pub fn plugin_job(move j: PluginJob) needs { std.tasks.Tasks, Inbox, gn.plugin_host.Services, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    match move j {
+        .Pick { title, kind } => {
+            let file = try { gn.os.Desk.pick_file(title, kind, "*.gnplugin;*.gnbundle")? } catch { _ => { tell_plugin(.NoOffer); return } }
+            offer_file(file, "")
+        }
+        .Install { file, sha256, root } => {
+            let r: Result<Vec<(Kept, bool)>, str> = try { .Ok(install_packs(file, sha256, root)?) } catch { gn.plugin.Bad { code, .. } => .Err(code) }
+            if file.starts_with(incoming(root)) { let _ = try { std.sys.Fs.remove(file)?; true } catch { _ => false } }
+            match move r { .Ok(packs) => tell_plugin(.Installed { packs }), .Err(code) => tell_plugin(.InstallFailed(code)) }
+        }
+        .Clean { root, plugin, dirs, data } => {
+            let home = gn.os.join(plugin_packages(root), plugin)
+            // A program that is ending can hold its files for a moment.
+            for d in dirs { for _ in 0..20u64 { if try { std.sys.Fs.remove_tree(gn.os.join(home, d))?; true } catch { _ => !(std.sys.Fs.exists(gn.os.join(home, d)) ?? false) } { break }; let _ = try { std.tasks.sleep(std.time.millis(250))?; true } catch { _ => false } } }
+            if data {
+                let _ = try { std.sys.Fs.remove_tree(gn.os.join(gn.os.join(root, "data"), plugin))?; true } catch { _ => false }
+                let shared = gn.os.join(root, "shared")
+                for a in (std.sys.Fs.list(shared) ?? []) { for k in (std.sys.Fs.list(gn.os.join(shared, a.name)) ?? []) { let _ = try { std.sys.Fs.remove(gn.os.join(gn.os.join(gn.os.join(shared, a.name), k.name), "$plugin.json"))?; true } catch { _ => false } } }
+            }
+        }
+        .Look { plugin, url, key, last, have, arch } => {
+            let now = std.sys.Clock.wall().ns / 1_000_000_000
+            let r: Result<gn.plugin_pack.Index, str> = try {
+                if public_origin(url).is_empty() { fail gn.plugin.Bad { code: "feed" } }
+                let a = gn.net.Http.send(gn.net.Request { url: url.clone(), max_bytes: 1_500_000u64 })?
+                if !a.ok() { fail gn.plugin.Bad { code: "feed" } }
+                .Ok(gn.plugin_pack.read_index(a.body, plugin, key, last, now)?)
+            } catch { gn.plugin.Bad { code, .. } => .Err(code), _ => .Err("feed") }
+            match move r {
+                .Ok(x) => tell_plugin(.Looked { plugin: plugin.clone(), sequence: x.sequence, release: x.newest(have, system_name(), arch), error: "" })
+                .Err(code) => tell_plugin(.Looked { plugin: plugin.clone(), sequence: last, release: .None, error: code })
+            }
+        }
+        .Download { plugin, release, root } => {
+            let to = gn.os.join(incoming(root), if release.bundle { "$plugin.gnbundle" } else { "$plugin.gnplugin" })
+            let good = download(release.package_url, to, release.package_size)
+            if good { good = try { gn.plugin_pack.sum(std.sys.Fs.read(to)?) == release.package_sha256 } catch { _ => false } }
+            if good { offer_file(to, plugin) } else { let _ = try { std.sys.Fs.remove(to)?; true } catch { _ => false }; tell_plugin(.Refused { code: "download", part: "" }) }
+        }
+        .Form { plugin, start, root } => {
+            let path = gn.os.join(plugin_data(root, plugin, start.account), "settings.json")
+            let r: Result<Vec<gn.contract.PluginField>, str> = try { .Ok(form_fields(ask_plugin(start, "settings.form", "{}", SHORT)?, saved_values(path))?) } catch { gn.plugin.Fault { code, .. } => .Err(code) }
+            match move r { .Ok(fields) => tell_plugin(.Formed { plugin: plugin.clone(), fields, error: "" }), .Err(code) => tell_plugin(.Formed { plugin: plugin.clone(), fields: [], error: code }) }
+        }
+        .SaveForm { plugin, path, text } => tell_plugin(.FormSaved { plugin: plugin.clone(), ok: try { write_whole(path, std.bytes.of_str(text))?; true } catch { gn.plugin.Fault { .. } => false } })
+        .Configure { plugin, start } => tell_plugin(.Told { plugin: plugin.clone(), error: try { let _ = ask_plugin(start, "configure", "{}", WINDOW)?; "" } catch { gn.plugin.Fault { code, .. } => code } })
+        .Event { plugin, start, name, data } => tell_plugin(.Told { plugin: plugin.clone(), error: try { let _ = ask_plugin(start, "event", "{\"name\":${std.json.encode(name)},\"data\":$data}", EVENT)?; "" } catch { gn.plugin.Fault { code, .. } => code } })
+        // `do_job` has it.
+        .Stay { .. } => {}
+        .AskPlace { ticket, plugin: _, kind, title } => {
+            let path = try { if kind is .Folder { gn.os.Desk.pick_folder(title)? } else { gn.os.Desk.pick_file(title, "", "")? } } catch { _ => "" }
+            tell_plugin(.Placed { ticket, path })
+        }
+        .Search { ticket, api, query } => {
+            let r = try {
+                let (games, _) = api.search(query)?
+                Reply { value: "{\"games\":[${std.text.join(["{\"id\":${g.id},\"name\":${std.json.encode(g.name)}}" for g in games], ",")}]}" }
+            } catch { gn.contract.ApiError.Rejected => { rejected(.Some(.Rejected)); Reply { code: "account" } }, _ => Reply { code: "network" } }
+            tell_plugin(.Reply { ticket, reply: r })
+        }
+        .Cover { ticket, key, dir, name, bytes } => tell_plugin(.Covered { ticket, key: key.clone(), file: if save_picture(dir, name, bytes) { name.clone() } else { "" } })
+        .ReadCover { ticket, path } => {
+            let data = std.sys.Fs.read(path) ?? []
+            tell_plugin(.Reply { ticket, reply: if data.is_empty() { Reply { code: "not_found" } } else { Reply { value: "{\"base64\":\"${std.enc.base64_str(data, .Standard)}\"}" } } })
+        }
+        .Forget(file) => { let _ = try { std.sys.Fs.remove(file)?; true } catch { _ => false } }
+    }
+}

@@ -21,6 +21,8 @@ pub struct Scenario {
     pub sync_first: bool = false
     pub offline: bool = false
     pub linux: bool = false
+    /// What is open for the plugins; see `plugin_view`.
+    pub plugin: str = ""
     pub sign_in_pending: bool = false
     pub steam: gn.contract.StoreAccountState = .Connected
 }
@@ -39,12 +41,12 @@ fn execution(mode: str, tool: str, short: str) -> Map<str, str> {
 
 fn providers(s: Scenario) -> Vec<gn.library.ProviderRef> {
     let out: Vec<gn.library.ProviderRef> = [
-        gn.library.ProviderRef { id: "steam", name: "Steam", shared_label: .Some("Steam Family"), can_details: true, has_catalog: true }
+        gn.library.ProviderRef { id: "steam", name: "Steam", icon: "brand-steam", shared_label: .Some("Steam Family"), can_details: true, has_catalog: true }
         gn.library.ProviderRef { id: "gog", name: "GOG" }
         gn.library.ProviderRef { id: "epic", name: "Epic Games Store", has_catalog: true }
     ]
     if s.library == "variants" {
-        out.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", can_install: false })
+        out.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", icon: "folder", can_install: false })
         out.push(gn.library.ProviderRef { id: "dolphin", name: "Dolphin", can_install: false })
     }
     out
@@ -212,10 +214,54 @@ fn achievements(now: i64) -> Vec<gn.contract.AchievementRecord> {
     out
 }
 
-fn plugins() -> Vec<gn.contract.PluginInfo> {
+fn allowed(id: str, reason: str) -> gn.contract.PluginPermission { gn.contract.PluginPermission { id: id.clone(), granted: true, required: true, reason: reason.clone() } }
+
+fn mod_permissions() -> Vec<gn.contract.PluginPermission> {
     [
-        gn.contract.PluginInfo { plugin_id: "io.gamenode.steam", provider_id: .Some("steam"), name: "Steam", version: "0.1.0", publisher: "GameNode", license: "Proprietary", running: true, capabilities: ["discovery", "account", "catalog", "playtime", "achievements"], native_access: ["files", "network"] }
-        gn.contract.PluginInfo { plugin_id: "io.gamenode.gog", provider_id: .Some("gog"), name: "GOG", version: "0.1.0", publisher: "GameNode", license: "Proprietary", running: true, capabilities: ["discovery"], native_access: ["files"] }
-        gn.contract.PluginInfo { plugin_id: "io.gamenode.epic", provider_id: .Some("epic"), name: "Epic Games Store", version: "0.1.0", publisher: "GameNode", license: "Proprietary", running: false, enabled: false, capabilities: ["discovery", "account", "catalog"], native_access: ["files", "network"] }
+        gn.contract.PluginPermission { risk: .Medium, ..allowed("library.read", "To list the games that can have mods.") }
+        gn.contract.PluginPermission { risk: .Medium, limits: ["https://api.mods.example"], ..allowed("network.fetch", "To read the list of mods.") }
+        gn.contract.PluginPermission { id: "files.write", risk: .High, reason: "To put mods in the folder of the game.", impact: "You copy the files yourself." }
+        gn.contract.PluginPermission { id: "notifications.publish", granted: true, reason: "To say when a mod has a new version." }
     ]
+}
+
+fn plugins() -> Vec<gn.contract.PluginInfo> {
+    let store: Vec<gn.contract.PluginPermission> = [allowed("library.discovery", "To find the installed games."), allowed("account.session", "To read your own library."), allowed("library.catalog", "To list the games that you own.")]
+    [
+        gn.contract.PluginInfo { plugin_id: "io.gamenode.steam", provider_id: .Some("steam"), name: "Steam", icon: "brand-steam", version: "0.1.0", publisher: "GameNode", license: "GPL-3.0-only", running: true, permissions: store.clone(), native_access: ["files", "network"] }
+        gn.contract.PluginInfo { plugin_id: "io.gamenode.gog", provider_id: .Some("gog"), name: "GOG", version: "0.1.0", publisher: "GameNode", license: "GPL-3.0-only", running: true, permissions: [allowed("library.discovery", "To find the installed games.")], native_access: ["files"] }
+        gn.contract.PluginInfo { plugin_id: "io.gamenode.epic", provider_id: .Some("epic"), name: "Epic Games Store", icon: "device-gamepad-2", version: "0.1.0", publisher: "GameNode", license: "GPL-3.0-only", running: false, enabled: false, permissions: store, native_access: ["files", "network"] }
+        gn.contract.PluginInfo {
+            plugin_id: "com.example.mods", name: "Mod Shelf", version: "1.2.0", description: "Lists the mods of your games and tells you when they change.", official: false, publisher: "Example Studio", fingerprint: "9F2C 41AB 77D0 E613", license: "MIT", source_url: "https://example.com/mods"
+            running: true, permissions: mod_permissions(), native_access: ["network"], has_form: true, can_update: true, update: "1.3.0", before: "1.1.4"
+            grants: [gn.contract.PluginGrant { id: "place-1", kind: .Folder, label: "D:\\Games\\Fictional Mods" }, gn.contract.PluginGrant { id: "place-2", kind: .Program, label: "D:\\Tools\\loader.exe" }]
+        }
+        gn.contract.PluginInfo { plugin_id: "com.example.notes", name: "Session Notes", version: "0.3.0", official: false, publisher: "Example Studio", fingerprint: "9F2C 41AB 77D0 E613", development: true, license: "MIT", status: .Failed, problem: "crashed", permissions: [allowed("game.launch", "To know when a game starts.")] }
+    ]
+}
+
+/// What the demo opens for `--plugin`.
+fn plugin_view(name: str) -> gn.contract.PluginsView {
+    let v = gn.contract.PluginsView {}
+    match name {
+        "review" | "refused" | "bundle" => {
+            let part = gn.contract.PluginPart { plugin_id: "com.example.mods", name: "Mod Shelf", version: "1.3.0", installed: if name == "review" { "1.2.0" } else { "" }, description: "Lists the mods of your games and tells you when they change.", license: "MIT", license_text: "MIT License\n\nCopyright (c) 2026 Example Studio\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.", platforms: ["windows x86_64", "linux x86_64"], native_access: ["network", "files"], permissions: mod_permissions() }
+            let parts: Vec<gn.contract.PluginPart> = [part.clone()]
+            if name == "bundle" { parts.push(gn.contract.PluginPart { plugin_id: "com.example.shop", name: "Example Shop", provider: true, permissions: [allowed("library.discovery", "To find the installed games.")], ..part }) }
+            v.review = .Some(gn.contract.PluginReview { name: if name == "bundle" { "Example Collection" } else { "Mod Shelf" }, bundle: name == "bundle", publisher: "Example Studio", fingerprint: "9F2C 41AB 77D0 E613", development: name == "bundle", parts, problem: if name == "refused" { "publisher_changed" } else { "" } })
+        }
+        "folder" => { v.question = .Some(gn.contract.PluginQuestion { ticket: 1u64, plugin: "Mod Shelf", kind: .Folder, reason: "The folder where you keep your mods." }) }
+        "launch" => { v.question = .Some(gn.contract.PluginQuestion { ticket: 1u64, plugin: "Mod Shelf", kind: .Launch, reason: "The mods need the loader.", game: "Stellar Drift", detail: "D:\\Tools\\loader.exe --game stellar" }) }
+        "form" => {
+            v.form = .Some(gn.contract.PluginForm { plugin_id: "com.example.mods", name: "Mod Shelf", fields: [
+                gn.contract.PluginField { key: "notify", label: "Tell me about new versions", help: "At most once a day.", kind: .Toggle, value: "true" }
+                gn.contract.PluginField { key: "source", label: "Where to look", kind: .Choice, options: [("all", "All mods"), ("mine", "Only mine")], value: "mine" }
+                gn.contract.PluginField { key: "name", label: "Your name there", help: "Leave it empty to stay anonymous." }
+                gn.contract.PluginField { key: "days", label: "Days between checks", kind: .Number, value: "7" }
+            ] })
+        }
+        "note" => { v.notes = [gn.contract.PluginNote { serial: 1u64, plugin: "Mod Shelf", title: "Two mods have new versions", body: "Fictional Textures and Quiet Menus" }]; v.problem = "signature"; v.problems = 1u64 }
+        _ => {}
+    }
+    v
 }

@@ -427,6 +427,3 @@ pub fn achievements(s: Session, id: str, language: str) -> Option<Vec<gn.contrac
     .Some(move out)
 }
 
-/// Hosts that may serve achievement pictures.
-pub const ICON_HOSTS: [str; 5] = ["cdn.akamai.steamstatic.com", "cdn.cloudflare.steamstatic.com", "shared.akamai.steamstatic.com", "steamcdn-a.akamaihd.net", "media.steampowered.com"]
-

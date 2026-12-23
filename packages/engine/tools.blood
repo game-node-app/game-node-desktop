@@ -76,7 +76,7 @@ fn open_tools(mut c: Core, key: str) {
     show_versions(c, mut m)
     refresh_old(mut c, tool, m.selected_channel)
     c.tools.seq += 1u64
-    c.jobs.push(.Tool(.Inspect { seq: c.tools.seq, entry: key.clone(), title, root, chosen, names: c.setup.save_tool.clone() }))
+    c.jobs.push(.Tool(.Inspect { seq: c.tools.seq, entry: key.clone(), listed: is_protected(c, key), title, root, chosen, names: c.setup.save_tool.clone() }))
     c.tools.modal = .Some(m)
 }
 
@@ -140,7 +140,7 @@ fn install_tool(mut c: Core, mut m: gn.contract.ToolModalView, update: bool) {
     let name = match tool_named(m.active_tool_id) { .Some(t) => t.name.clone(), .None => m.active_tool_id.clone() }
     m.operation = .Some(if update { .Updating { percent: .None, message: "Updating $name to $version..." } } else { .Installing { percent: .None, message: "Installing $name $version..." } })
     c.tools.seq += 1u64
-    c.long.push(.Tool(.Install { seq: c.tools.seq, wish: ToolWish { entry: m.entry_key.clone(), title: m.title.clone(), root: m.install_dir.clone(), target, proxy: m.selected_proxy.clone(), reset: m.reset_config, confirmed: m.anticheat_confirmed, release, paths: c.setup.paths.clone() } }))
+    c.long.push(.Tool(.Install { seq: c.tools.seq, wish: ToolWish { entry: m.entry_key.clone(), listed: is_protected(c, m.entry_key), title: m.title.clone(), root: m.install_dir.clone(), target, proxy: m.selected_proxy.clone(), reset: m.reset_config, confirmed: m.anticheat_confirmed, release, paths: c.setup.paths.clone() } }))
 }
 
 fn tool_event(mut c: Core, e: ToolEvent) {

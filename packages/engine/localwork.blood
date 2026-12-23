@@ -17,7 +17,7 @@ pub enum LocalJob {
     DropCovers { dir: str, files: Vec<str> }
     Learn { game: LocalGame, programs: Vec<str> }
     Launch { seq: u64, game: LocalGame }
-    Infer { api: gn.account.Api, account: str, id: str, revision: u64, who: Identity, steam: str, gog: str }
+    Infer { api: gn.account.Api, account: str, id: str, revision: u64, who: Identity, ids: Vec<(u64, str)> }
     Suggest { api: gn.account.Api, title: str, years: Vec<i64> }
     RefreshManifest { tool: SaveTool, now: i64 }
     PickSave { id: str, folder: bool, title: str }
@@ -135,8 +135,8 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
             }
             Inbox.put(.Launched { seq, error })
         }
-        .Infer { api, account, id, revision, who, steam, gog } => {
-            let answer = try { Option.Some(catalog_game(api, who, steam, gog)?) } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected)); return }, _ => Option<Option<gn.library.Game>>.None }
+        .Infer { api, account, id, revision, who, ids } => {
+            let answer = try { Option.Some(catalog_game(api, who, ids)?) } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected)); return }, _ => Option<Option<gn.library.Game>>.None }
             if answer is .Some(game) { tell(.Inferred { id: id.clone(), revision, account: account.clone(), game }) }
         }
         .Suggest { api, title, years } => {
@@ -191,11 +191,10 @@ fn same_game(g: LocalGame, programs: Vec<str>) -> Vec<str> needs { gn.os.Desk } 
 }
 
 /// The catalog game: the store numbers of the manifest decide, else the one exact title.
-fn catalog_game(api: gn.account.Api, who: Identity, steam: str, gog: str) -> Option<gn.library.Game> needs { gn.net.Http } fails { gn.contract.ApiError } {
+fn catalog_game(api: gn.account.Api, who: Identity, ids: Vec<(u64, str)>) -> Option<gn.library.Game> needs { gn.net.Http } fails { gn.contract.ApiError } {
     let (games, complete) = api.search(who.title)?
     let known: Vec<gn.library.Game> = []
-    if !steam.is_empty() { for f in api.lookup(1u64, [steam.clone()])? { known.push(f.1.clone()) } }
-    if !gog.is_empty() { for f in api.lookup(5u64, [gog.clone()])? { known.push(f.1.clone()) } }
+    for x in ids { for f in api.lookup(x.0, [x.1.clone()])? { known.push(f.1.clone()) } }
     if !known.is_empty() { return if known.any(|g| g.id != known[0].id) { .None } else { .Some(known[0].clone()) } }
     if only_match(who, games, complete) is .Some(id) { for g in games { if g.id == id { return .Some(g.clone()) } } }
     .None

@@ -79,7 +79,7 @@ pub fn reveal(mut a: App) {
 }
 
 pub fn group_label(a: App, by: gn.contract.GroupBy, id: str) -> (str, gn.uikit.IconName) {
-    let name: gn.uikit.IconName = match by { .Store => provider_icon(id), .GameNodeStatus => .Bookmark, .MatchState => .Link, .Installation => .DeviceDesktop, .ReleaseDecade => .Calendar, .None => .Books }
+    let name: gn.uikit.IconName = match by { .Store => provider_icon(a, id), .GameNodeStatus => .Bookmark, .MatchState => .Link, .Installation => .DeviceDesktop, .ReleaseDecade => .Calendar, .None => .Books }
     let text = match by {
         .Store => if id == "other" { a.t("Library::Unknown") } else { provider_name(a, id) }
         .ReleaseDecade => if id == "earlier" { a.t("Library::Before 1990") } else if id == "unknown" { a.t("Library::Unknown release") } else { a.t1("Library::{}s", id) }
@@ -507,7 +507,7 @@ fn tile(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.contract.
             v.row("m", ui.Box { h: .Fixed { pt: 18.0 }, gap: 6.0, align: .Center }, |mut v| {
                 let i = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
                 dot(mut v, "d", 6.0, match_dot(r.status))
-                gn.uikit.icon(mut v, "i", provider_icon(r.provider), 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                gn.uikit.icon(mut v, "i", provider_icon(a, r.provider), 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
                 gn.uikit.txt_fill(mut v, "p", provider_name(a, r.provider), i)
                 gn.uikit.txt(mut v, "h", short_time(a, r.playtime.seconds), i)
             })
@@ -613,7 +613,7 @@ fn table_row(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.cont
             })
         })
         v.row("s", ui.Box { w: .Fixed { pt: 130.0 }, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
-            gn.uikit.icon(mut v, "i", provider_icon(r.provider), 14.0, gn.uikit.rgb(dimmed), 2.0)
+            gn.uikit.icon(mut v, "i", provider_icon(a, r.provider), 14.0, gn.uikit.rgb(dimmed), 2.0)
             gn.uikit.txt_fill(mut v, "t", provider_name(a, r.provider), body)
         })
         v.row("g", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug, align: .Center }, |mut v| {
@@ -683,7 +683,7 @@ fn first_run(a: App, mut v: ui.View<Msg>) {
         v.col("steps", ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 2.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY)), radius: 8.0, pad: ui.Insets.all(6.0) }) }, |mut v| {
             let who = user_name(a)
             step_row(mut v, 0u64, a.signed_in(), a.t("Library::Sign in to GameNode"), if who.is_empty() { "" } else { a.t1("Library::Account {} connected", who) }, "", false, .None)
-            step_row(mut v, 1u64, false, a.t("Library::Connect a store"), a.t("library.firstStore"), a.t("Library::Connect"), true, .Settings(.Stores))
+            step_row(mut v, 1u64, false, a.t("Library::Connect a store"), first_store(a), a.t("Library::Connect"), true, .Settings(.Stores))
             step_row(mut v, 2u64, false, a.t("Library::Add a DRM-free folder"), a.t("Library::GameNode finds the executables"), a.t("Library::Choose folder…"), false, .Do(.Local(.AddWatch)))
         })
         gn.uikit.button(mut v, "r", a.t("Library::Rescan"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Lib(.Scan))
@@ -749,4 +749,11 @@ fn batch_bar(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
             }
         })
     })
+}
+
+/// The first store of this computer, as an example for a new library.
+fn first_store(a: App) -> str {
+    if a.snap.library is .Some(l) { for p in l.providers { if p.id != "manual" && p.id != "drm-free" { return provider_name(a, p.id) } } }
+    for p in a.snap.plugins { if p.provider_id is .Some(_) { return p.name.clone() } }
+    ""
 }

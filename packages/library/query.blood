@@ -25,6 +25,8 @@ const F_ALL: u32 = 4095
 pub struct ProviderRef {
     pub id: str
     pub name: str
+    /// The name of a picture of the app's icon set.
+    pub icon: str = ""
     pub shared_label: Option<str> = .None
     pub install_root: Option<str> = .None
     pub library_folders: Option<u64> = .None

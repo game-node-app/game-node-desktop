@@ -9,8 +9,6 @@ pub const NOT_GAMES: [str; 24] = [
 
 fn not_game(id: str) -> bool { for n in NOT_GAMES { if n == id { return true } }; false }
 
-pub fn linux_roots(home: str) -> Vec<str> { ["$home/.steam/steam", "$home/.local/share/Steam", "$home/.var/app/com.valvesoftware.Steam/.local/share/Steam"] }
-
 pub struct Scan {
     pub records: Vec<gn.library.Record> = []
     pub root: Option<str> = .None

@@ -1,4 +1,4 @@
-/// Shows one sign-in window and prints the cookies the app asked for. Exit codes: see `shim/login.h`.
+/// Shows one sign-in window and prints what the app asked for: the cookies, or the value of a script. Exit codes: see `shim/login.h`.
 namespace gn.login
 
 shareable extern service Window {

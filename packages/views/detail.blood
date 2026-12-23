@@ -71,7 +71,7 @@ fn one(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.D
         launch_note(a, mut v, d, room)
         pills(a, mut v, d, room)
         stats(a, mut v, d, room)
-        if r.shared && !r.owned { gn.uikit.callout(mut v, "family", .Neutral, .InfoCircle, "", a.t("Detail::This game comes from Steam Family. Playtime and achievements are your own; access may pause while the owner is playing."), room) }
+        if r.shared && !r.owned { let from = r.provider_name.clone(); for p in l.providers { if p.id == r.provider && p.shared_label is .Some(s) { from = s.clone() } }; gn.uikit.callout(mut v, "family", .Neutral, .InfoCircle, "", a.t1("Detail::Shared game note", from), room) }
         v.col("gn", ui.Box { h: .Hug, gap: 8.0 }, |mut v| { on_gamenode(a, mut v, l, d, room) })
         v.col("ma", ui.Box { h: .Hug, gap: 8.0 }, |mut v| { matching(a, mut v, l, d, room) })
         if d.achievement_backend { v.col("ac", ui.Box { h: .Hug, gap: 6.0 }, |mut v| { achievements(a, mut v, d, room) }) }
@@ -191,7 +191,7 @@ fn stats(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     let local = is_local(r.key)
     let each = (room - 16.0) / 3.0
     v.row("stats", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
-        let source = if !(r.playtime.source is .Store) { a.t("Detail::Internal counter") } else if r.provider == "steam" { a.t("Detail::Steam counter") } else { a.t1("Library::Imported from {}", r.provider_name) }
+        let source = if !(r.playtime.source is .Store) { a.t("Detail::Internal counter") } else { a.t1("Detail::Store counter", r.provider_name) }
         stat(mut v, "a", a.t(if local { "Detail::Time" } else { "Detail::Playtime" }), long_time(a, r.playtime.seconds), source, .None, each)
         if d.running || r.running {
             let started = r.session_started_at
@@ -381,14 +381,14 @@ fn execution(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract.Exe
                 v.col("d", ui.Box { w: .Fixed { pt: 6.0 }, h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { dot(mut v, "d", 6.0, gn.uikit.COLOR_SUCCESS) })
                 v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
                     gn.uikit.txt_fill(mut v, "a", a.t("Detail::Native build available"), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_SUCCESS })
-                    gn.uikit.para(mut v, "b", a.t("Detail::Native build description"), in_w - 30.0, gn.uikit.Ink { size: 10.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                    gn.uikit.para(mut v, "b", a.t1("Detail::Native build description", r.provider_name), in_w - 30.0, gn.uikit.Ink { size: 10.0, color: gn.uikit.COLOR_TEXT_DIMMED })
                 })
             })
         }
         if native && e.windows_build is .Some(true) { gn.uikit.para(mut v, "w", a.t("Detail::Windows build available"), in_w, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
         v.row("f", ui.Box { h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }, |mut v| {
-            gn.uikit.para(mut v, "p", a.t("Detail::Execution hint"), std.num.min<f32>(200.0, in_w), gn.uikit.Ink { size: 10.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 13.5 })
-            if r.details_available { gn.uikit.button(mut v, "o", a.t("Detail::Open in Steam"), gn.uikit.Btn { h: 32.0, icon: .Some(.ExternalLink) }, .Do(.Launch { key: r.key.clone(), kind: .Details })) }
+            gn.uikit.para(mut v, "p", a.t1("Detail::Execution hint", r.provider_name), std.num.min<f32>(200.0, in_w), gn.uikit.Ink { size: 10.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 13.5 })
+            if r.details_available { gn.uikit.button(mut v, "o", a.t1("Detail::Open in {}", r.provider_name), gn.uikit.Btn { h: 32.0, icon: .Some(.ExternalLink) }, .Do(.Launch { key: r.key.clone(), kind: .Details })) }
         })
     })
 }

@@ -95,7 +95,7 @@ fn store_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoreAccountView, w: f
     let inner = w - 2.0
     let (tone, label, mark, spins) = store_pill(a, x, name)
     v.row("h", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.all(16.0) }, |mut v| {
-        icon_box(mut v, "i", provider_icon(x.provider), false)
+        icon_box(mut v, "i", provider_icon(a, x.provider), false)
         let acts = store_acts(x)
         let main = if acts.is_empty() { "" } else { a.t(acts[0].label) }
         let side = gn.uikit.measure(mut v, label, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 33.0 + 14.0 + (if acts.is_empty() { 0.0 } else { btn_w(mut v, main, true) + 14.0 }) + (if acts.len() > 1u64 { 44.0 } else { 0.0 })
@@ -191,7 +191,7 @@ fn stores_page(a: App, mut v: ui.View<Msg>, w: f32) {
                 else if p.installed_count > 0u64 { a.tp("settings.stores.detected.installedOnly", [("n", "${p.installed_count}")]) } else { "" }
             let state = a.t(if bad { "settings.stores.detected.state.scanFailed" } else if p.detected { "settings.stores.detected.state.detected" } else { "settings.stores.detected.state.notFound" })
             let side_state = pill_w(mut v, state)
-            line(a, mut v, p.id, w, SettingLine { low: true, icon: .Some(provider_icon(p.id)), label: p.name.clone(), help, side: side_state }, |mut v| {
+            line(a, mut v, p.id, w, SettingLine { low: true, icon: .Some(provider_icon(a, p.id)), label: p.name.clone(), help, side: side_state }, |mut v| {
                 if bad { gn.uikit.pill(mut v, "p", state, .Warning, .Some(.AlertTriangle)) }
                 else if p.detected { gn.uikit.pill(mut v, "p", state, .Neutral, .Some(.Check)) }
                 else { gn.uikit.pill(mut v, "p", state, .Neutral) }
@@ -418,97 +418,4 @@ fn tools_page(a: App, mut v: ui.View<Msg>, w: f32) {
     })
     let none = t.total_cache_archives == 0u64
     group(mut v, "cache", a.t("settings.tools.downloadCache"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.tools.clearCache"), gn.uikit.Btn { h: 32.0, icon: .Some(.Trash), disabled: none }, .All([.Do(.Tool(.ClearCache)), .Say("settings.toolCacheCleared")]))), |mut v, _| { cache_list(a, mut v) })
-}
-
-// ---- Plugins ------------------------------------------------------------------------------------
-
-fn plugin_filters(a: App) -> Vec<str> {
-    let own: u64 = 0
-    for p in a.snap.plugins { if p.official { own += 1u64 } }
-    let all = a.snap.plugins.len()
-    [a.tp("settings.plugins.filter.all", [("n", "$all")]), a.tp("settings.plugins.filter.official", [("n", "$own")]), a.tp("settings.plugins.filter.community", [("n", "${all - own}")])]
-}
-
-fn plugin_filter(a: App, mut v: ui.View<Msg>) {
-    let now = match a.value("plugin-origin") { "official" => 1u64, "community" => 2u64, _ => 0u64 }
-    let names = plugin_filters(a)
-    gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: names[0].clone() }, gn.uikit.Segment { label: names[1].clone() }, gn.uikit.Segment { label: names[2].clone() }], now, 10.0, false, |n| .Set { name: "plugin-origin", value: if n == 1u64 { "official" } else if n == 2u64 { "community" } else { "" } })
-}
-
-fn native_pill(a: App, x: str) -> (str, Option<gn.uikit.IconName>) {
-    match x {
-        "network" => (a.t("settings.plugins.native.network"), .Some(.World))
-        "files" => (a.t("settings.plugins.native.files"), .Some(.Folder))
-        "process" => (a.t("settings.plugins.native.processes"), .Some(.Cpu))
-        "registry" => (a.t("settings.plugins.native.registry"), .Some(.Database))
-        "dbus" => (a.t("settings.plugins.native.dbus"), .Some(.PlugConnected))
-        _ => (x.clone(), .None)
-    }
-}
-
-fn plugin_card(a: App, mut v: ui.View<Msg>, p: gn.contract.PluginInfo, w: f32) {
-    let open = a.value("plugin-open") == p.plugin_id
-    let provider = p.provider_id.clone() ?? ""
-    let expired = a.snap.store_accounts.any(|x| x.provider == provider && x.state is .Expired | .CredentialError)
-    let card = open_card(mut v, p.plugin_id, w, if expired { gn.uikit.COLOR_WARNING } else if open { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE })
-    let dim = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
-    v.row("h", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.all(16.0) }, |mut v| {
-        icon_box(mut v, "i", if p.official { provider_icon(provider) } else { .Puzzle }, false)
-        v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
-            v.row("n", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                gn.uikit.txt(mut v, "n", p.name, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
-                gn.uikit.txt(mut v, "v", p.version, dim)
-                gn.uikit.pill(mut v, "o", a.t(if p.official { "settings.plugins.origin.official" } else { "settings.plugins.origin.community" }), if p.official { .Brand } else { .Neutral }, .Some(if p.official { .ShieldCheck } else { .UsersGroup }))
-            })
-            v.row("id", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
-                v.on_click(.All([.Do(.CopyText(p.plugin_id.clone())), .Say("Copied to the clipboard.")]))
-                gn.uikit.icon(mut v, "i", .Copy, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
-                gn.uikit.txt(mut v, "t", p.plugin_id, gn.uikit.Ink { hover: gn.uikit.COLOR_TEXT_DEFAULT, ..dim })
-            })
-        })
-        if p.status is .Installed { gn.uikit.pill(mut v, "s", a.t(if p.running { "settings.plugins.session.active" } else { "settings.plugins.session.stopped" }), if p.running { .Success } else { .Neutral }, .Some(if p.running { .CircleCheck } else { .CircleX })) }
-        else if p.status is .Unavailable { gn.uikit.pill(mut v, "s", a.t("settings.plugins.session.unavailable"), .Neutral) }
-        else { gn.uikit.pill(mut v, "s", a.t(match p.status { .Failed => "settings.plugins.session.failed", .Incompatible => "settings.plugins.session.incompatible", _ => "settings.plugins.session.missing" }), .Warning, .Some(.AlertTriangle)) }
-        if p.status is .Installed && p.provider_id is .Some(_) {
-            act(mut v, "b", a.t(if p.running { "settings.plugins.stop" } else { "settings.plugins.start" }), gn.uikit.Btn { icon: .Some(if p.running { .Square } else { .PlayerPlay }) }, .Do(.SetPluginEnabled { plugin_id: p.plugin_id.clone(), enabled: !p.running }))
-        } else if p.status is .Failed { act(mut v, "b", a.t("settings.plugins.start"), gn.uikit.Btn { icon: .Some(.Refresh) }, .Do(.RestartPlugin(p.plugin_id.clone()))) }
-    })
-    if expired {
-        gn.uikit.hr(mut v, "he")
-        v.row("e", ui.Box { h: .Hug, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_WARNING, 0.12, gn.uikit.COLOR_SECONDARY))), pad: ui.Insets.xy(16.0, 10.0) }) }, |mut v| {
-            v.on_click(.Settings(.Stores))
-            gn.uikit.icon(mut v, "i", .AlertTriangle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
-            gn.uikit.para(mut v, "t", a.t("settings.plugins.expiredSession"), w - 56.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT, lh: 17.0 })
-        })
-    }
-    if !p.problem.is_empty() { amber_line(mut v, "why", p.problem, w - 2.0) }
-    gn.uikit.hr(mut v, "hp")
-    v.row("p", ui.Box { h: .Fixed { pt: 42.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
-        gn.uikit.txt(mut v, "l", a.t("settings.plugins.permissions"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
-        for x in p.native_access { let (label, mark) = native_pill(a, x); gn.uikit.pill(mut v, x, label, .Neutral, mark) }
-        gn.uikit.flex(mut v, "f")
-        link_button(mut v, "d", a.t(if open { "settings.plugins.hideDetails" } else { "settings.plugins.details" }), 12.0, false, .Set { name: "plugin-open", value: if open { "" } else { p.plugin_id.clone() } })
-    })
-    if open {
-        gn.uikit.hr(mut v, "hd")
-        v.col("d", ui.Box { h: .Hug, gap: 12.0, pad: ui.Insets.xy(16.0, 12.0) }, |mut v| {
-            let head = gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY }
-            v.col("a", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
-                gn.uikit.txt(mut v, "h", a.t("settings.plugins.apiPermissions"), head)
-                pill_lines(mut v, [PillText { text: x.clone(), tone: .Neutral } for x in p.capabilities], w - 34.0)
-            })
-            v.col("n", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
-                gn.uikit.txt(mut v, "h", a.t("settings.plugins.nativeAccess"), head)
-                v.row("r", ui.Box { h: .Hug, gap: 8.0 }, |mut v| { for x in p.native_access { let (label, mark) = native_pill(a, x); gn.uikit.pill(mut v, x, label, .Neutral, mark) } })
-            })
-        })
-    }
-    v.end(move card)
-}
-
-fn plugins_page(a: App, mut v: ui.View<Msg>, w: f32) {
-    if a.snap.plugins.is_empty() { gn.uikit.para(mut v, "none", a.t("plugins.empty"), w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
-    let only = a.value("plugin-origin")
-    for p in a.snap.plugins { if only.is_empty() || p.official == (only == "official") { plugin_card(a, mut v, p, w) } }
-    gn.uikit.callout(mut v, "note", .Neutral, .InfoCircle, "", a.t("settings.plugins.communityNote"), w)
 }

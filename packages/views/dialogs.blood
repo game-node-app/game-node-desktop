@@ -24,10 +24,12 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
             .Licenses => licenses(a, mut v)
             .Log => recent_log(a, mut v)
             .DiscardDraft => discard_draft(a, mut v)
+            .RemovePlugin(id) => remove_plugin(a, mut v, id)
         }
     }
     if a.snap.local.pending_claim is .Some(c) { claim(a, mut v, c) }
-    if a.menu is .Select(name) && !a.showing(.Settings) { pick_menu(a, mut v, name) }
+    plugin_dialogs(a, mut v)
+    if a.menu is .Select(name) && (!a.showing(.Settings) || name.starts_with("plugin-choice:")) { pick_menu(a, mut v, name) }
     if a.signed_in() && !a.snap.sync.explained && !a.showing(.SyncInfo) { sync_info(a, mut v) }
 }
 
@@ -57,6 +59,7 @@ fn pick_menu(a: App, mut v: ui.View<Msg>, name: str) {
             let p = profile_of(a, rest)
             for n in KEEP { items.push(choice_item(a.tp("drmFree.mostRecentCopies", [("n", "$n")]), n == retention_of(a, p), if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .None, retention: .Some(n) })) } else { .None })) }
         }
+        "plugin-choice" => { if a.snap.plugin_view.form is .Some(f) { for x in f.fields { if x.key == rest { for o in x.options { items.push(choice_item(o.1, o.0 == a.value(form_name(rest)), .Set { name: form_name(rest), value: o.0.clone() })) } } } } }
         "tool-version" => { if a.snap.tools.modal is .Some(t) { for n in 0..t.available_versions.len() { let r = t.available_versions[n].version.clone(); items.push(choice_item(tool_release_label(a, t, n), t.selected_version is .Some(x) && x == r, .Do(.Tool(.SelectVersion(r))))) } } }
         "tool-proxy" => { if a.snap.tools.modal is .Some(t) { for d in gn.contract.PROXY_DLLS { items.push(choice_item("$d.dll", d == t.selected_proxy, .Do(.Tool(.SelectProxy(d.clone()))))) } } }
         _ => {}

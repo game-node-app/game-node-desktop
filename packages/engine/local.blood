@@ -594,7 +594,7 @@ fn enrich(mut c: Core) {
 }
 
 /// What the files say about one game.
-pub struct Enriched { pub id: str, pub revision: u64, pub who: Option<Identity> = .None, pub steam: str = "", pub gog: str = "", pub save: Option<Save> = .None }
+pub struct Enriched { pub id: str, pub revision: u64, pub who: Option<Identity> = .None, pub ids: Vec<(u64, str)> = [], pub save: Option<Save> = .None }
 
 fn enriched(mut c: Core, list: Vec<Enriched>) {
     for x in list {
@@ -603,7 +603,7 @@ fn enriched(mut c: Core, list: Vec<Enriched>) {
         if x.save is .Some(s) { if !c.local.saves.any(|y| y.p.installation == x.id) { put_save(mut c, s) } }
         let .Some(who) = x.who.clone() else { continue }
         if !(c.auth.verified() is .Some(_)) || c.m.account.is_empty() { let _ = c.local.tried.remove(x.id); continue }
-        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), id: x.id.clone(), revision: x.revision, who, steam: x.steam.clone(), gog: x.gog.clone() }))
+        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), id: x.id.clone(), revision: x.revision, who, ids: x.ids.clone() }))
     }
 }
 

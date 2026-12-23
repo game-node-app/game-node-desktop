@@ -130,10 +130,11 @@ fn ach_next(mut c: Core, k: u64) {
     let ids: Vec<str> = []
     for w in ready { if urgent && w.level > 2u64 { continue }; if ids.len() < if urgent { 20u64 } else { 5u64 } { ids.push(w.id.clone()) } }
     if ids.is_empty() { return }
+    let .Some(start) = start_of(c, a.info.plugin_id) else { return }
     c.ach.stores[k].queue = [w.clone() for w in c.ach.stores[k].queue if !ids.contains(w.id)]
     c.ach.stores[k].busy = true
     if !urgent { c.ach.stores[k].next = now + ids.len().to_i64() }
-    c.long.push(.Achievements { store, gen: a.gen, session, ids, pt_br: pt_br(c) })
+    c.long.push(.Achievements { store, start, gen: a.gen, session, ids, pt_br: pt_br(c) })
 }
 
 /// A missing rarity keeps the last known one.

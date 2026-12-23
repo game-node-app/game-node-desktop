@@ -153,7 +153,7 @@ fn claim(a: App, mut v: ui.View<Msg>, c: gn.contract.PendingClaim) {
     let p = gn.uikit.confirm(mut v, "claim", .Warning, .Link, a.t("drmFree.thisGameIsAlreadyTrackedByA"), a.t("drmFree.useTheExistingEntryOrTransferTracking"), 0.0, stop, 520.0)
     let store = provider_name(a, c.store_provider)
     v.row("c", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
-        claim_card(a, mut v, "s", c.store_cover, c.store_title, provider_icon(c.store_provider), if c.store_seconds is .Some(_) { "$store · ${long_time(a, c.store_seconds)}" } else { store.clone() })
+        claim_card(a, mut v, "s", c.store_cover, c.store_title, provider_icon(a, c.store_provider), if c.store_seconds is .Some(_) { "$store · ${long_time(a, c.store_seconds)}" } else { store.clone() })
         gn.uikit.icon(mut v, "i", .ChevronRight, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0)
         claim_card(a, mut v, "l", c.local_cover, c.local_title, .Folder, a.tp("drmFree.drmFreeWithPath", [("path", c.local_root.clone())]))
     })

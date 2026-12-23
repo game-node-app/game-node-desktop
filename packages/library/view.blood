@@ -80,7 +80,7 @@ fn providers_view(m: Machine) -> Vec<gn.contract.ProviderCount> {
             if r.installed { p.installed_count += 1u64 }
             if r.owned { p.owned_count += 1u64 } else if r.shared { p.shared_count += 1u64 }
         }
-        if m.provider(s.0) is .Some(info) { p.shared_label = info.shared_label.clone() }
+        if m.provider(s.0) is .Some(info) { p.shared_label = info.shared_label.clone(); p.icon = info.icon.clone() }
         if m.scans.get_view(s.0) is .Some(scan) {
             p.install_root = scan.install_root.clone()
             p.library_folders = scan.library_folders

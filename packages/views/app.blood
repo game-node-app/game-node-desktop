@@ -19,7 +19,7 @@ pub enum Menu { None, App, Sort, Group, Filters, SavedView(u64), Game, More, Sta
 pub enum Dialog {
     Settings, Palette, Shortcuts, SaveView, RenameView(u64), DeleteView(u64)
     Discovery, LocalEditor(str), RemoveLocal(str), Saves(str)
-    Licenses, Log, DiscardDraft, SyncInfo
+    Licenses, Log, DiscardDraft, SyncInfo, RemovePlugin(str)
 }
 
 pub struct Toast {
@@ -201,6 +201,8 @@ pub fn App.set_text(mut a: App, name: str, text: str) {
 /// Something over the page owns the keyboard.
 pub fn App.covered(a: App) -> bool {
     if !a.dialogs.is_empty() || !(a.menu is .None) { return true }
+    let x = a.snap.plugin_view
+    if x.review is .Some(_) || x.question is .Some(_) || x.form is .Some(_) { return true }
     if a.snap.tools.modal is .Some(_) || a.snap.achievements is .Some(_) || a.snap.local.pending_claim is .Some(_) { return true }
     a.snap.library is .Some(l) && (l.match_dialog is .Some(_) || l.add_dialog is .Some(_))
 }
@@ -229,6 +231,7 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     else if a.value("draft-destination") != "1" && a.text("backup-destination") != s.local.settings.destination { a.set_text("backup-destination", s.local.settings.destination) }
     let had_match = a.snap.library is .Some(l) && l.match_dialog is .Some(_)
     notices(mut a, s)
+    plugin_changes(mut a, s)
     if s.achievements is .None { let _ = a.values.remove("ach-filter"); let _ = a.values.remove("ach-sort"); a.scrolls.insert("ach", 0.0) }
     a.snap = move s
     for d in a.dialogs.clone() { if d is .LocalEditor(key) { fill_editor(mut a, key, false) } }

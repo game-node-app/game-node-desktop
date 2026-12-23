@@ -18,6 +18,9 @@ pub struct Setup {
     pub save_tool: SaveTool = SaveTool {}
     pub api: str = gn.account.SERVER_URL
     pub web: str = gn.account.WEB_URL
+    pub plugins: Vec<Plugin> = []
+    /// The folder of the plugins that came with the app.
+    pub official_dir: str = ""
 }
 
 pub struct Core {
@@ -31,6 +34,10 @@ pub struct Core {
     pub writes: Vec<StoreJob> = []
     /// Log lines that wait for the keeper.
     lines: Vec<str> = []
+    pub plugins: Vec<Plugin> = []
+    pub px: PluginState = PluginState {}
+    /// Plugins that the user turned off.
+    disabled: Vec<str> = []
     pub stores: Vec<StoreAccount> = []
     pub play: Play = Play {}
     pub ach: Ach = Ach {}
@@ -58,12 +65,13 @@ pub fn Core.new(move setup: Setup, now: i64) -> Core {
     c.snap.info = c.setup.info.clone()
     c.snap.storage = c.setup.storage.clone()
     c.snap.now = now
-    for info in known_stores(c.setup.windows) { c.stores.push(StoreAccount { info: info.clone() }) }
+    c.plugins = c.setup.plugins.clone()
+    for p in c.plugins { if StoreInfo.of(p.manifest) is .Some(info) { c.stores.push(StoreAccount { info }) } }
     c.m.now = now
     c.m.layout.detail_open = true
     show_providers(mut c)
     info(mut c, "GameNode Desktop ${c.setup.info.version} starts on ${c.setup.info.os_version} (${c.setup.info.arch})")
-    c.writes.push(.Boot)
+    c.writes.push(.Boot([s.info.id.clone() for s in c.stores]))
     c.jobs.push(.ClearLogins(c.setup.paths.clone()))
     c.jobs.push(.Mural(c.setup.paths.covers_dir()))
     c.jobs.push(.MeasureIcons(c.setup.paths.covers_dir()))
@@ -73,7 +81,7 @@ pub fn Core.new(move setup: Setup, now: i64) -> Core {
 fn show_providers(mut c: Core) {
     let list: Vec<gn.library.ProviderRef> = []
     for s in c.stores { if s.enabled { list.push(s.info.provider()) } }
-    list.push(gn.library.ProviderRef { id: MANUAL.clone(), name: "DRM-free", can_install: false })
+    list.push(gn.library.ProviderRef { id: MANUAL.clone(), name: "DRM-free", icon: "folder", can_install: false })
     c.m.set_providers(move list)
 }
 
@@ -133,6 +141,9 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .SchemeClaimed(before) => { c.scheme_before = before.clone(); if !before.is_empty() { c.writes.push(.Write([gn.store.put("app", "scheme", before)])) } }
         .Storage(kind) => { c.snap.storage = kind; c.dirty = true }
         .Note(_) => {}
+        .Plugin(q) => plugin_call(mut c, q)
+        .PluginGone(ticket) => { c.px.questions.retain(|q| q.ticket != ticket); c.dirty = true }
+        .PluginDone(e) => { plugin_event(mut c, move e); c.dirty = true }
         .Quit => { c.quit = true }
     }
     flow(mut c)
@@ -172,8 +183,10 @@ fn boot(mut c: Core, b: Boot) {
     c.play.source = b.source.clone()
     c.scheme_before = b.scheme.clone()
     start_at_login(mut c, .None)
+    c.disabled = b.disabled.clone()
     boot_accounts(mut c, b)
     show_providers(mut c)
+    plugins_boot(mut c, b.plugins)
     local_boot(mut c, b.local)
     tool_boot(mut c, b.tools)
     c.auth.start()
@@ -222,6 +235,7 @@ fn follow_session(mut c: Core) {
         play_reset(mut c)
         c.m.set_account(id)
         c.snap.achievements = .None
+        plugins_account(mut c)
     }
     if access != c.m.access { c.m.set_access(access) }
     favorites_gate(mut c)
@@ -254,7 +268,8 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
             if provider == MANUAL { local_scan(mut c, op); return }
             let last: Map<str, Map<str, str>> = Map.new()
             for x in c.m.entries.values_view() { if x.provider == provider && x.installed { last.insert(x.store_id.clone(), x.fields.clone()) } }
-            c.jobs.push(.Scan { op, store: provider.clone(), last })
+            let .Some(start) = store_start(c, provider) else { c.m.event(.Scanned { op, provider: provider.clone(), records: [], error: .Some("no plugin") }); return }
+            c.jobs.push(.Scan { op, store: provider.clone(), start, last })
         }
         .SyncCatalog { op, provider } => sync_store(mut c, op, provider.clone())
         .SaveView { op, view } => {
@@ -306,12 +321,11 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .PickCover(key) => local_pick_cover(mut c, key)
         .ResetCover(key) => local_reset_cover(mut c, key)
         .SetPluginEnabled { plugin_id, enabled } => {
-            for s in mut c.stores { if s.info.plugin_id == plugin_id { s.enabled = enabled } }
-            c.writes.push(.Write([if enabled { .Drop { set: "disabled", key: plugin_id.clone() } } else { gn.store.put("disabled", plugin_id, true) }]))
-            show_providers(mut c)
+            switch_plugin(mut c, plugin_id, enabled)
             c.m.request_scan()
         }
-        .RestartPlugin(id) => { for n in 0..c.stores.len() { if c.stores[n].info.plugin_id == id && !c.stores[n].credential.is_empty() { ask_check(mut c, n) } }; c.m.request_scan() }
+        .RestartPlugin(id) => { for n in 0..c.stores.len() { if c.stores[n].info.plugin_id == id && !c.stores[n].credential.is_empty() { ask_check(mut c, n) } }; let _ = c.px.falls.remove(id); restart_run(mut c, id); c.m.request_scan() }
+        .Plugin(input) => plugin_input(mut c, input)
         .Watch(on) => { c.watched = on }
         .SaveWindow(g) => {
             c.settings.window = .Some(g)
@@ -392,13 +406,20 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
     c.launch_seq += 1u64
     let seq = c.launch_seq
     c.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: key.clone(), kind })
+    if kind is .Play { if custom_start(c, key) is .Some(s) { c.jobs.push(.StartGame { seq, dir: s.0.clone(), args: s.1.clone() }); return } }
     if e.provider == MANUAL {
         if kind is .Play { local_launch(mut c, seq, e.store_id) } else { launched(mut c, seq, .Some(.Unsupported)) }
         return
     }
     if kind is .Play && e.target is .Some(t) {
         if !t.available || !t.approved { launched(mut c, seq, .Some(.Incomplete)); return }
-        if t.spec is .Uri(address) { c.jobs.push(.OpenGame { seq, address: address.clone() }) } else { launched(mut c, seq, .Some(.Unsupported)) }
+        match t.spec {
+            .Uri(address) => c.jobs.push(.OpenGame { seq, address: address.clone() })
+            .Executable { root, path, arguments, working_directory } => {
+                let dir = if working_directory.is_empty() { root.clone() } else { working_directory.clone() }
+                c.jobs.push(.StartGame { seq, dir, args: program_line(root.clone(), path.clone(), arguments, c.setup.windows) })
+            }
+        }
         return
     }
     for s in c.stores {
@@ -410,6 +431,15 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
         c.jobs.push(.OpenGame { seq, address })
         return
     }
+}
+
+/// A program and its arguments, as the system starts them.
+fn program_line(root: str, path: str, arguments: Vec<str>, windows: bool) -> Vec<str> {
+    let own = path.clone()
+    if windows { own = std.text.replace(path, "/", "\\").clone() }
+    let out: Vec<str> = [gn.os.join(root, own).clone()]
+    for a in arguments { out.push(a.clone()) }
+    out
 }
 
 fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>) {
@@ -441,6 +471,7 @@ pub fn Core.publish(mut c: Core) {
     c.snap.preferences = c.settings.preferences.clone()
     local_publish(mut c)
     c.m.discovery_scanning = c.snap.local.discovery_scanning
+    plugin_names(mut c)
     // Nobody looks at the rows while the app rests in the tray, and a large library has many.
     c.snap.library = match move watched_view(mut c.m, c.watched) {
         .Some(v) => {
@@ -459,14 +490,6 @@ pub fn Core.publish(mut c: Core) {
     c.snap.playtime_error = c.play.error
     c.snap.tracking_available = c.play.available
     c.snap.store_accounts = account_views(c)
-    c.snap.plugins = plugin_views(c)
+    plugins_publish(mut c)
     tool_publish(mut c)
-}
-
-fn plugin_views(c: Core) -> Vec<gn.contract.PluginInfo> {
-    let out: Vec<gn.contract.PluginInfo> = []
-    for s in c.stores {
-        out.push(gn.contract.PluginInfo { plugin_id: s.info.plugin_id.clone(), provider_id: .Some(s.info.id.clone()), name: s.info.name.clone(), version: s.info.version.clone(), publisher: "GameNode", license: "MIT", running: s.enabled, enabled: s.enabled, capabilities: s.info.capabilities.clone(), native_access: s.info.native_access.clone() })
-    }
-    out
 }

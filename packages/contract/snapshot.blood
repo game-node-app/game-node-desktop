@@ -36,28 +36,6 @@ pub struct StoreAccountView {
     pub can_remove_credential: bool = false
 }
 
-@derive(Copy, Eq, Show)
-pub enum PluginStatus { Installed, Missing, Unavailable, Failed, Incompatible }
-
-/// One installed plugin, as the settings show it.
-@derive(Eq)
-pub struct PluginInfo {
-    pub plugin_id: str
-    pub provider_id: Option<str> = .None
-    pub name: str
-    pub version: str = ""
-    pub official: bool = true
-    pub publisher: str = ""
-    pub license: str = ""
-    pub status: PluginStatus = .Installed
-    pub running: bool = false
-    pub enabled: bool = true
-    pub capabilities: Vec<str> = []
-    pub native_access: Vec<str> = []
-    /// Why the plugin is not usable; empty when it is.
-    pub problem: str = ""
-}
-
 @derive(Eq)
 pub enum AuthView {
     Starting
@@ -117,6 +95,7 @@ pub struct Snapshot {
     pub tools: ToolsView = ToolsView {}
     pub store_accounts: Vec<StoreAccountView> = []
     pub plugins: Vec<PluginInfo> = []
+    pub plugin_view: PluginsView = PluginsView {}
     pub sync: SyncView = SyncView { enabled: true, explained: true, running: false }
     pub playtime_source: PlaytimeSource = .Internal
     pub playtime_error: bool = false

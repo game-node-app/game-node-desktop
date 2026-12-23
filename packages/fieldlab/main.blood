@@ -28,9 +28,9 @@ fn say(mut n: Count, name: str, ok: bool, note: str) needs { std.sys.Stdio } {
     if ok { n.good += 1u64; std.sys.Stdio.eprintln("ok    $name") } else { n.bad += 1u64; std.sys.Stdio.eprintln("FAIL  $name  $note") }
 }
 
-fn settle(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>) needs { gn.engine.Inbox, gn.engine.Stores, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+fn settle(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>) needs { gn.engine.Inbox, gn.engine.Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     for _ in 0..200u64 {
-        for w in std.mem.take(mut c.writes) { gn.engine.run_store(w, ["steam"]) }
+        for w in std.mem.take(mut c.writes) { gn.engine.run_store(w) }
         for j in std.mem.take(mut c.jobs) { gn.engine.run_job(j.clone()) }
         for j in std.mem.take(mut c.long) { gn.engine.run_job(j.clone()) }
         let got = std.sync.Shared.with_mutex(b, |mut l| std.mem.take(mut l.inbox))
@@ -47,7 +47,7 @@ fn why(c: gn.engine.Core) -> str { match c.snap.local.error { .Some(e) => e.clon
 
 const RULES: str = "Portal:\n  files:\n    \"<base>/save/*.sav\":\n      tags:\n        - save\n  installDir:\n    Portal: {}\n"
 
-fn games(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: str, program: str, mut n: Count) needs { gn.engine.Inbox, gn.engine.Stores, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+fn games(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: str, program: str, mut n: Count) needs { gn.engine.Inbox, gn.engine.Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     let s = gn.os.separator()
     let game = "$dir${s}watched${s}Portal"
     let save = "$game${s}save${s}ação [1].sav"
@@ -97,7 +97,7 @@ fn games(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: st
     settle(mut c, b)
 }
 
-fn tool(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: str, program: str, package: str, mut n: Count) needs { gn.engine.Inbox, gn.engine.Stores, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+fn tool(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: str, program: str, package: str, mut n: Count) needs { gn.engine.Inbox, gn.engine.Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     let s = gn.os.separator()
     let game = "$dir${s}Store Game"
     copy(program, "$game${s}bin${s}Game.exe")
@@ -108,8 +108,8 @@ fn tool(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: str
     let sum = std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read(kept) ?? []))
     c.handle(.Tool(.Loaded { records: [], cache: [gn.engine.CachedPackage { tool: "optiscaler", channel: .Stable, version: "1.0", path: kept }] }))
     c.handle(.Tool(.Fetched { tool: "optiscaler", channel: .Stable, releases: .Some([gn.contract.ToolRelease { tool_id: "optiscaler", version: "1.0", asset_name: "o.7z", sha256: .Some(sum) }]) }))
-    c.m.entries.insert("steam:77", gn.library.Entry { key: "steam:77", provider: "steam", store_id: "77", installed: true, install_dir: game.clone() })
-    c.handle(.Command(.Tool(.Open("steam:77"))))
+    c.m.entries.insert("shop:77", gn.library.Entry { key: "shop:77", provider: "shop", store_id: "77", installed: true, install_dir: game.clone() })
+    c.handle(.Command(.Tool(.Open("shop:77"))))
     settle(mut c, b)
     let target = match c.snap.tools.modal { .Some(m) => match m.inspection { .Some(i) => match i.selected_exe { .Some(x) => x.clone(), .None => "" }, .None => "" }, .None => "" }
     say(mut n, "the game program is found", target == "bin/Game.exe", target)
@@ -132,7 +132,7 @@ pub fn main() -> u8 {
         let n = Count {}
         let s = gn.os.separator()
         let done = try {
-            provide { gn.os.Desk.Live("${args[0]}${s}private", gn.os.SECRET_SERVICE), sql.sqlite.Memory, gn.engine.Inbox.Field(b), gn.net.Http.Field, gn.engine.Stores.Live("${args[0]}${s}home") } {
+            provide { gn.os.Desk.Live("${args[0]}${s}private", gn.os.SECRET_SERVICE), sql.sqlite.Memory, gn.engine.Inbox.Field(b), gn.net.Http.Field, gn.plugin_host.Services.Nothing } { provide { gn.engine.Stores.Live(Map.new()) } {
                 let dir = gn.os.Desk.folder(args[0])?
                 put("$dir${s}tool${s}manifest.yaml", RULES)
                 let save_tool = gn.engine.SaveTool { helper: "${args[2]}${s}ludusavi.exe", manifest: "$dir${s}tool${s}manifest.yaml", data: "$dir${s}data" }
@@ -147,7 +147,7 @@ pub fn main() -> u8 {
                 settle(mut c, b)
                 games(mut c, b, dir, args[1], mut n)
                 tool(mut c, b, dir, args[1], args[3], mut n)
-            }
+            } }
             true
         } catch { _ => false }
         if !done { std.sys.Stdio.eprintln("FAIL  the check could not start"); n.bad += 1u64 }

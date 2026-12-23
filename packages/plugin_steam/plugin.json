@@ -1,0 +1,157 @@
+{
+  "schema": 1,
+  "id": "org.gamenode.plugin.steam-discovery",
+  "kind": "provider",
+  "provider_id": "steam",
+  "name": "Steam",
+  "version": "1.0.0",
+  "description": "Installed games, the games of the account and of its family, play time and achievements.",
+  "api": {
+    "min": "2.0.0",
+    "max": "2.0.0"
+  },
+  "targets": [
+    {
+      "os": "windows",
+      "arch": "x86_64",
+      "abi": "msvc",
+      "entrypoint": "gamenode-plugin-steam.exe"
+    },
+    {
+      "os": "linux",
+      "arch": "x86_64",
+      "abi": "gnu",
+      "entrypoint": "gamenode-plugin-steam"
+    }
+  ],
+  "publisher": {
+    "name": "GameNode"
+  },
+  "license": {
+    "expression": "GPL-3.0-only"
+  },
+  "permissions": [
+    {
+      "id": "library.discovery",
+      "required": true,
+      "reason": "Finds the installed games in the files of Steam."
+    },
+    {
+      "id": "library.catalog",
+      "reason": "Lists the games of the account and of its family."
+    },
+    {
+      "id": "account.session",
+      "reason": "Keeps the sign-in of the Steam account."
+    },
+    {
+      "id": "playtime.counter",
+      "reason": "Reads the play time that Steam counts."
+    },
+    {
+      "id": "achievements.read",
+      "reason": "Reads the achievements of the account."
+    }
+  ],
+  "native_access": [
+    "files",
+    "network",
+    "registry"
+  ],
+  "provider": {
+    "shared_label": "Steam Family",
+    "category": 1,
+    "icon": "brand-steam",
+    "launch": "steam://rungameid/{id}",
+    "install": "steam://nav/games/details/{id}",
+    "details": "steam://nav/games/details/{id}",
+    "achievements_page": "https://steamcommunity.com/stats/{id}/achievements",
+    "playtime": {
+      "source": "steam"
+    },
+    "process_app_id": true,
+    "icon_hosts": [
+      "cdn.akamai.steamstatic.com",
+      "cdn.cloudflare.steamstatic.com",
+      "shared.akamai.steamstatic.com",
+      "steamcdn-a.akamaihd.net",
+      "media.steampowered.com"
+    ],
+    "exclude_ids": [
+      "228980",
+      "1007",
+      "1070560",
+      "1391110",
+      "1628350",
+      "1493710",
+      "2180100",
+      "1826330",
+      "1161040",
+      "858280",
+      "930400",
+      "961940",
+      "996580",
+      "1054830",
+      "1113280",
+      "1245040",
+      "1420170",
+      "1580130",
+      "1887720",
+      "2348590",
+      "2805730",
+      "3658110",
+      "4183110",
+      "4628710"
+    ],
+    "protected_ids": [
+      "1172470",
+      "1085660",
+      "578080",
+      "359550",
+      "252490",
+      "1938090",
+      "1240440",
+      "1517290",
+      "553850",
+      "730"
+    ],
+    "roots": {
+      "windows": [
+        {
+          "registry": "HKCU\\Software\\Valve\\Steam",
+          "value": "SteamPath"
+        }
+      ],
+      "linux": [
+        {
+          "path": "~/.steam/steam"
+        },
+        {
+          "path": "~/.local/share/Steam"
+        },
+        {
+          "path": "~/.var/app/com.valvesoftware.Steam/.local/share/Steam"
+        }
+      ]
+    },
+    "login": {
+      "start": "https://store.steampowered.com/explore/",
+      "title": "Steam",
+      "hosts": [
+        "steampowered.com",
+        "steamcommunity.com",
+        "steamstatic.com"
+      ],
+      "cookie_urls": [
+        "https://store.steampowered.com/",
+        "https://login.steampowered.com/"
+      ],
+      "cookies": [
+        "steamLoginSecure",
+        "sessionid",
+        "steamRefresh_steam"
+      ],
+      "origin": "https://store.steampowered.com"
+    }
+  }
+}

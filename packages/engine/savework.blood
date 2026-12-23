@@ -386,8 +386,7 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
                     if row.who is .Some(who) && who.strong && !who.conflict {
                         let list = m.exact(who.title)
                         if list.len() == 1u64 {
-                            row.steam = list[0].steam.clone()
-                            row.gog = list[0].gog.clone()
+                            row.ids = list[0].ids.clone()
                             if blank.contains(g.r.id) { try { row.save = .Some(preview(tool, g, save_for(g, list[0], m.hash), dest)?) } catch { _ => {} } }
                         }
                     }

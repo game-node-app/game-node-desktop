@@ -22,12 +22,26 @@ const STEP: u64 = 200_000_000
 
 fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
-fn hand_out(mut c: Core, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>) {
+fn hand_out(mut c: Core, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
     if take_lines(mut c) is .Some(j) { c.writes.push(move j) }
     for j in std.mem.take(mut c.writes) { let _ = std.sync.Channel.send(keep, j.clone()) }
     for j in std.mem.take(mut c.jobs) { let _ = std.sync.Channel.send(quick, j.clone()) }
     for j in std.mem.take(mut c.long) { let _ = std.sync.Channel.send(slow, j.clone()) }
+    let replies = std.mem.take(mut c.px.replies)
+    let posts = std.mem.take(mut c.px.posts)
+    let halts = std.mem.take(mut c.px.halts)
+    if !replies.is_empty() || !posts.is_empty() || !halts.is_empty() {
+        std.sync.Shared.with_mutex(ex, |mut x| {
+            for r in replies { x.leave(r.0, r.1) }
+            for p in posts { let list = x.events.remove(p.0) ?? []; if list.len() < EVENTS_WAIT { list.push((p.1.clone(), p.2.clone())) }; x.events.insert(p.0.clone(), move list) }
+            for h in halts { let _ = x.stops.insert(h.clone()) }
+        })
+    }
+    for j in std.mem.take(mut c.px.stays) { let _ = std.sync.Channel.send(stays, j.clone()) }
 }
+
+/// Events that an extension may leave unread.
+const EVENTS_WAIT: u64 = 100
 
 /// The tray icon's title, and its two menu lines.
 fn tray_text(c: Core) -> (str, str, str) {
@@ -46,12 +60,14 @@ fn hand_over(mut c: Core) -> gn.contract.Snapshot {
 }
 
 /// Owns the state until `Msg.Quit`. It closes the job channels when it ends.
-pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>) needs { gn.os.Native, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    let c = Core.new(setup.clone(), seconds())
+pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { gn.os.Native, gn.os.Desk, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let full = setup.clone()
+    if full.plugins.is_empty() { full.plugins = official_plugins(full.official_dir, full.info.arch) }
+    let c = Core.new(move full, seconds())
     let ticked: i64 = 0
     let shown: u64 = 0
     let labels = ("", "", "")
-    hand_out(mut c, quick, slow, keep)
+    hand_out(mut c, quick, slow, stays, keep, ex)
     while !c.quit {
         let batch: Vec<Msg> = []
         if std.sync.Channel.recv_timeout(msgs, STEP) is .Ok(m) { batch.push(move m) }
@@ -65,7 +81,7 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
             c.handle(move m)
         }
         if c.now != ticked { ticked = c.now; c.tick() }
-        hand_out(mut c, quick, slow, keep)
+        hand_out(mut c, quick, slow, stays, keep, ex)
         let at = std.sys.Clock.now()
         if c.dirty && (asked || at - shown >= CALM) {
             shown = at
@@ -76,13 +92,15 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
         }
     }
     info(mut c, "GameNode Desktop stops")
-    hand_out(mut c, quick, slow, keep)
+    hand_out(mut c, quick, slow, stays, keep, ex)
     let left: Vec<Job> = []
     let _ = std.sync.Channel.drain(quick, mut left)
     let _ = std.sync.Channel.drain(slow, mut left)
     for j in open_logins(c) { let _ = std.sync.Channel.send(quick, j.clone()) }
+    close_exchange(ex)
     std.sync.Channel.close(quick)
     std.sync.Channel.close(slow)
+    std.sync.Channel.close(stays)
     std.sync.Channel.close(keep)
 }
 
@@ -94,7 +112,7 @@ const SOON: u64 = 50_000_000
 /// Answers jobs until the channel closes, with at most `most` workers. A worker exists only while
 /// there is work, because its thread keeps all the memory that its largest job needed. `busy`
 /// counts the workers.
-pub fn crew_task(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, most: u64, busy: std.sync.Shared<std.sync.Atomic<u64>>) needs { Stores, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+pub fn crew_task(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, most: u64, busy: std.sync.Shared<std.sync.Atomic<u64>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     let ready = std.sync.Channel.unbounded<Job>()
     let here = std.sync.Shared.new_atomic<u64>(0u64)
     let idle = std.sync.Shared.new_atomic<u64>(0u64)
@@ -108,7 +126,7 @@ pub fn crew_task(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, most:
             if count >= most || std.sync.Channel.len(ready) <= std.sync.Shared.with(idle, |a| a.load(.SeqCst)) { continue }
             let _ = std.sync.Shared.with(here, |a| a.fetch_add(1u64, .SeqCst))
             let _ = std.sync.Shared.with(busy, |a| a.fetch_add(1u64, .SeqCst))
-            hands.push(fork { worker(ready, msgs, idle); let _ = std.sync.Shared.with(busy, |a| a.fetch_sub(1u64, .SeqCst)); let _ = std.sync.Shared.with(here, |a| a.fetch_sub(1u64, .SeqCst)) })
+            hands.push(fork { worker(ready, msgs, idle, ex); let _ = std.sync.Shared.with(busy, |a| a.fetch_sub(1u64, .SeqCst)); let _ = std.sync.Shared.with(here, |a| a.fetch_sub(1u64, .SeqCst)) })
         }
         std.sync.Channel.close(ready)
         for h in move hands { std.tasks.Task.join_ok(move h) }
@@ -118,17 +136,23 @@ pub fn crew_task(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, most:
     std.sync.Shared.release_atomic(move idle)
 }
 
+/// An extension that stays open keeps its worker; it hears its events at the exchange.
+fn do_job(move job: Job, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    if job is .Plugin(.Stay { plugin, run, start }) { tell_plugin(.Ended { plugin: plugin.clone(), run, error: stay(start, ex) }); return }
+    run_job(move job)
+}
+
 /// Answers jobs until none came for `REST`.
-fn worker(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, idle: std.sync.Shared<std.sync.Atomic<u64>>) needs { Stores, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+fn worker(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, idle: std.sync.Shared<std.sync.Atomic<u64>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     provide { Inbox.Live(msgs) } {
         loop {
             let _ = std.sync.Shared.with(idle, |a| a.fetch_add(1u64, .SeqCst))
             let next = std.sync.Channel.recv_timeout(jobs, REST)
             let _ = std.sync.Shared.with(idle, |a| a.fetch_sub(1u64, .SeqCst))
             match move next {
-                .Ok(job) => run_job(move job)
+                .Ok(job) => do_job(move job, ex)
                 // A job may have come between the timeout and the count above.
-                .Err(_) => match std.sync.Channel.try_recv(jobs) { .Ok(job) => run_job(move job), .Err(_) => return }
+                .Err(_) => match std.sync.Channel.try_recv(jobs) { .Ok(job) => do_job(move job, ex), .Err(_) => return }
             }
         }
     }
@@ -137,7 +161,7 @@ fn worker(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, idle: std.sy
 /// Owns the database file `path`. The work happens in a task that ends when there is no more of it:
 /// the file is open, and its memory is in use, only until then. When the file cannot be opened, the
 /// app works without a memory.
-pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, stores: Vec<str>) needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>) needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let ready = std.sync.Channel.unbounded<StoreJob>()
     let here = std.sync.Shared.new_atomic<u64>(0u64)
     scope {
@@ -152,31 +176,31 @@ pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Cha
             if std.sync.Channel.len(ready) == 0u64 || std.sync.Shared.with(here, |a| a.load(.SeqCst)) != 0u64 { continue }
             while hands.len() > 0u64 { try { std.tasks.Task.join_ok(hands.pop()?) } catch { std.NotFound { .. } => break } }
             let _ = std.sync.Shared.with(here, |a| a.fetch_add(1u64, .SeqCst))
-            hands.push(fork { keep(path, ready, msgs, stores, REST); let _ = std.sync.Shared.with(here, |a| a.fetch_sub(1u64, .SeqCst)) })
+            hands.push(fork { keep(path, ready, msgs, REST); let _ = std.sync.Shared.with(here, |a| a.fetch_sub(1u64, .SeqCst)) })
         }
         std.sync.Channel.close(ready)
         for h in move hands { std.tasks.Task.join_ok(move h) }
         // What the last task did not see any more.
-        if std.sync.Channel.len(ready) > 0u64 { keep(path, ready, msgs, stores, 0u64) }
+        if std.sync.Channel.len(ready) > 0u64 { keep(path, ready, msgs, 0u64) }
     }
     std.sync.Channel.release(move ready)
     std.sync.Shared.release_atomic(move here)
 }
 
-fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, stores: Vec<str>, rest: u64) needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Clock } {
+fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, rest: u64) needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Clock } {
     provide { Inbox.Live(msgs) } {
         let first: Option<StoreJob> = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => .Some(move job), .Err(_) => return }
         if first is .Some(job) && job is .Log { .. } && std.sync.Channel.len(jobs) == 0u64 { log_job(job); return }
-        let done = try { provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { keep_loop(mut first, jobs, stores, rest) }; true } catch { _ => false }
-        if !done { try { provide { sql.sqlite.Memory } { let _ = Inbox.put(.Note("could not open the database; this run keeps nothing")); keep_loop(mut first, jobs, stores, YEAR) } } catch { _ => {} } }
+        let done = try { provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { keep_loop(mut first, jobs, rest) }; true } catch { _ => false }
+        if !done { try { provide { sql.sqlite.Memory } { let _ = Inbox.put(.Note("could not open the database; this run keeps nothing")); keep_loop(mut first, jobs, YEAR) } } catch { _ => {} } }
         let _ = std.mem.trim_heap()
     }
 }
 
 /// Answers `first` and then more jobs, until none came for `rest` or the channel closed.
-fn keep_loop(mut first: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, stores: Vec<str>, rest: u64) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
-    if std.mem.take(mut first) is .Some(job) { run_store(job, stores) }
+fn keep_loop(mut first: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, rest: u64) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
+    if std.mem.take(mut first) is .Some(job) { run_store(job) }
     loop {
-        match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => run_store(job, stores), .Err(_) => return }
+        match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => run_store(job), .Err(_) => return }
     }
 }

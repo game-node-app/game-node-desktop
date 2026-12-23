@@ -158,6 +158,13 @@ static void collect(Login *l) {
 static HRESULT STDMETHODCALLTYPE scripted(ICoreWebView2ExecuteScriptCompletedHandler *self, HRESULT hr, LPCWSTR json) {
     Login *l = ((Handler *)self)->login;
     if (FAILED(hr) || !json || !wcscmp(json, L"null") || !at_origin(l)) { l->asking = 0; return S_OK; }
+    if (!*l->part[5]) {
+        char *text = narrow(json);
+        size_t n = strlen(text);
+        if (n < l->room) { memcpy(l->out, text, n + 1); finish(l, 0); } else l->asking = 0;
+        free(text);
+        return S_OK;
+    }
     collect(l);
     return S_OK;
 }

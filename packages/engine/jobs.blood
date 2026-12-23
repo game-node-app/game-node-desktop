@@ -25,6 +25,7 @@ pub struct Boot {
     pub scheme: str = ""
     pub local: LocalDocs = LocalDocs {}
     pub tools: ToolDocs = ToolDocs {}
+    pub plugins: PluginDocs = PluginDocs {}
     /// The database could not be read.
     pub broken: bool = false
 }
@@ -39,7 +40,7 @@ pub enum Msg {
     Launched { seq: u64, error: Option<gn.contract.LaunchError> }
     Mural(Vec<str>)
     Processes(Option<Vec<gn.os.Process>>)
-    Counters { gen: u64, list: Vec<(str, Vec<(str, Counter)>)> }
+    Counters { gen: u64, list: Vec<(str, StoreCounters)> }
     Submitted { gen: u64, results: Vec<SubmitResult>, stopped: SubmitStop }
     Achievements { store: str, gen: u64, results: Vec<AchResult> }
     /// The saved games, without their lists.
@@ -60,16 +61,25 @@ pub enum Msg {
     Storage(gn.contract.StorageMethod)
     /// A failure that only the log tells.
     Note(str)
+    /// A question of a plugin, and one that nobody waits for any more.
+    Plugin(PluginCall)
+    PluginGone(u64)
+    PluginDone(PluginEvent)
     Quit
 }
+
+/// A counter to read, with the session of the account when the store wants one.
+pub struct CounterAsk { pub store: str, pub start: gn.plugin_host.Start, pub session: Option<StoreSession> = .None }
 
 pub enum Job {
     Auth { api: gn.account.Api, effect: gn.account.AuthEffect }
     Lib { api: gn.account.Api, covers: str, effect: gn.library.Effect }
-    Scan { op: u64, store: str, last: Map<str, Map<str, str>> }
-    Check { store: str, gen: u64, credential: str }
-    Sync { store: str, gen: u64, op: u64, credential: str, session: Option<StoreSession> }
-    SignIn { store: str, gen: u64, policy: LoginPolicy, helper: str, paths: gn.os.DataPaths }
+    Scan { op: u64, store: str, start: gn.plugin_host.Start, last: Map<str, Map<str, str>> }
+    Check { store: str, start: gn.plugin_host.Start, gen: u64, credential: str }
+    Sync { store: str, start: gn.plugin_host.Start, gen: u64, op: u64, credential: str, session: Option<StoreSession>, shared: bool }
+    /// Ends the session at the store. Nobody waits for it.
+    EndSession { start: gn.plugin_host.Start, session: StoreSession }
+    SignIn { store: str, start: gn.plugin_host.Start, gen: u64, policy: gn.plugin.Login, helper: str, paths: gn.os.DataPaths }
     LoginControl { store: str, gen: u64, word: str, paths: gn.os.DataPaths }
     /// Removes what a sign-in window left behind when the program stopped suddenly.
     ClearLogins(gn.os.DataPaths)
@@ -81,9 +91,9 @@ pub enum Job {
     StopGame(Vec<u32>)
     Mural(str)
     Processes
-    Counters { gen: u64, stores: Vec<str> }
+    Counters { gen: u64, stores: Vec<CounterAsk> }
     Submit { gen: u64, api: gn.account.Api, list: Vec<Submission> }
-    Achievements { store: str, gen: u64, session: StoreSession, ids: Vec<str>, pt_br: bool }
+    Achievements { store: str, start: gn.plugin_host.Start, gen: u64, session: StoreSession, ids: Vec<str>, pt_br: bool }
     /// Gets the achievement pictures of these addresses.
     Icons { covers: str, hosts: Vec<str>, urls: Vec<str> }
     ClearIcons(str)
@@ -93,11 +103,13 @@ pub enum Job {
     ReadLog(str)
     Local(LocalJob)
     Tool(ToolJob)
+    Plugin(PluginJob)
 }
 
 /// Work for the one task that owns the database and the secrets. It runs in order.
 pub enum StoreJob {
-    Boot
+    /// Reads everything the core needs, with the secrets of these stores.
+    Boot(Vec<str>)
     Library { op: u64, account: str }
     Write(Vec<gn.store.Change>)
     /// Writes a saved view and answers with its id.

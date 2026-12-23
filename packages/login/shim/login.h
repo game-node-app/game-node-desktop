@@ -6,7 +6,8 @@
 // `text` ends with a NUL that `len` counts, and holds, separated by 0x1e: title, start address, profile folder, hosts, cookie addresses,
 // cookie names (each list separated by new lines), origin, script, control file.
 // The window ends when a page of the origin is open and the first cookie name has a value. A script
-// that is not empty must also give a value that is not null.
-// The control file may hold `focus` or `close`. Results: 0 signed in (the cookies are in `out` as
-// `name=value; name=value`), 1 closed, 2 too late, 3 the window could not open.
+// that is not empty must also give a value that is not null. Without cookie names, that value is the
+// answer.
+// The control file may hold `focus` or `close`. Results: 0 signed in (`out` holds the cookies as
+// `name=value; name=value`, or the value of the script as JSON), 1 closed, 2 too late, 3 the window could not open.
 int gnlogin_run(const char *text, size_t len, uint32_t width, uint32_t height, uint32_t seconds, char *out, size_t room);

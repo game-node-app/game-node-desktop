@@ -23,7 +23,7 @@ fn sections(a: App, l: gn.contract.LibraryView) -> Vec<Section> {
         let next: Vec<str> = [s.clone() for s in f.stores if s != id]
         if next.len() == f.stores.len() { next.push(id.clone()) }
         let _ = name
-        stores.push(Option_ { label: provider_name(a, id), count: n, on: f.stores.contains(id), icon: .Some(provider_icon(id)), set: gn.contract.LibraryFilters { stores: move next, ..f.clone() } })
+        stores.push(Option_ { label: provider_name(a, id), count: n, on: f.stores.contains(id), icon: .Some(provider_icon(a, id)), set: gn.contract.LibraryFilters { stores: move next, ..f.clone() } })
     }
     out.push(Section { id: "availability", label: a.t("Library::Availability"), column: 0, control: .Check, options: [
         Option_ { label: a.t("Library::Installed on this PC"), count: c.installed, on: v.installed, icon: .Some(.DeviceDesktop), set: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { installed: !v.installed, ..v }, ..f.clone() } }

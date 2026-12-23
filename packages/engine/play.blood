@@ -204,6 +204,7 @@ fn close_run(mut c: Core, key: str, at: i64) {
     let r = run.clone()
     if !r.session.is_empty() { end_session(mut c, r.session, at) }
     let _ = c.play.runs.remove(key)
+    game_event(mut c, "game.stopped", key)
     c.play.floor = std.num.max(c.play.floor, at)
     if uses_counter(c, provider_of(key)) { c.play.retries.push(c.now + 60); c.play.retries.push(c.now + 300) }
     ach_exited(mut c, key)
@@ -232,6 +233,7 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
                 let start = std.num.max(first, std.num.min(c.play.floor, now))
                 let session = if w.counter { "" } else { open_session(mut c, w, start) }
                 c.play.runs.insert(w.key.clone(), Run { started: start, first: start, last_seen: now, session, pids: pids.clone() })
+                game_event(mut c, "game.started", w.key)
             }
             .Some(old) => {
                 let r = old.clone()
@@ -325,16 +327,23 @@ fn processes_answer(mut c: Core, list: Option<Vec<gn.os.Process>>) {
 fn read_counters(mut c: Core) {
     if c.m.account.is_empty() { return }
     if c.play.reading { c.play.read_again = true; return }
+    let list: Vec<CounterAsk> = []
+    for s in c.stores {
+        if !s.info.has_counter || !s.enabled || (s.info.counter_account && s.session is .None) { continue }
+        if start_of(c, s.info.plugin_id) is .Some(start) { list.push(CounterAsk { store: s.info.id.clone(), start, session: if s.info.counter_account { s.session.clone() } else { Option<StoreSession>.None } }) }
+    }
     c.play.reading = true
-    c.jobs.push(.Counters { gen: c.play.gen, stores: [s.info.id.clone() for s in c.stores if s.info.has_counter && s.enabled] })
+    c.jobs.push(.Counters { gen: c.play.gen, stores: list })
 }
 
-fn counters_read(mut c: Core, gen: u64, list: Vec<(str, Vec<(str, Counter)>)>) {
+fn counters_read(mut c: Core, gen: u64, list: Vec<(str, StoreCounters)>) {
     if gen != c.play.gen { return }
     c.play.reading = false
     let changes: Vec<gn.store.Change> = []
     for one in list {
-        for x in one.1 {
+        // A session that got old in memory is opened again; the answer reads the counters once more.
+        if one.1.error is .Some(why) && why is .Expired { if account_at(c, one.0) is .Some(n) { if c.stores[n].state is .Connected && c.now - c.stores[n].session_at > SESSION_FRESH { ask_check(mut c, n) } } }
+        for x in one.1.list {
             let key = gn.library.entry_key(one.0, x.0)
             let .Some(e) = c.m.entries.get_view(key) else { continue }
             let game_id = c.m.match_status(e).game_id()
@@ -457,6 +466,7 @@ fn scan_finished(mut c: Core) {
     c.play.waiting_scan = false
     show_play(mut c)
     read_counters(mut c)
+    tell_extensions(mut c, "library.changed", "{}")
 }
 
 fn sync_view(c: Core) -> gn.contract.SyncView { gn.contract.SyncView { enabled: c.play.prefs.enabled, explained: c.play.prefs.explained, summary: c.play.summary.clone(), running: c.play.submitting || c.play.sync_now } }

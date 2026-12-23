@@ -1,0 +1,227 @@
+/// The sign-in state machine. The host feeds it inputs and executes the effects; a late answer has
+/// an old operation id and changes nothing. Same rules as crates/core/src/auth.rs.
+namespace gn.account
+
+/// How long a browser sign-in may take, in seconds.
+const ATTEMPT_TTL: i64 = 600
+
+@derive(Copy, Eq, Show)
+pub enum SessionError { Rejected, Unreachable }
+@derive(Copy, Eq, Show)
+pub enum SignInFailure { BrowserLaunch, ServerUnavailable }
+
+pub enum Checked { Ok(gn.contract.User), Err(SessionError) }
+pub enum Loaded { None, Found(SessionCredential), Unreadable }
+
+pub enum AuthEffect {
+    LoadCredential(u64)
+    BeginSignIn { op: u64, provider: gn.contract.Provider, success: str, failure: str }
+    OpenBrowser(str)
+    Verify { op: u64, credential: SessionCredential }
+    Store { op: u64, credential: SessionCredential }
+    DeleteCredential
+    SignOut { op: u64, credential: Option<SessionCredential> }
+}
+
+pub enum AuthEvent {
+    Loaded { op: u64, found: Loaded }
+    BrowserOpened { op: u64, url: str }
+    SignInFailed { op: u64, why: SignInFailure }
+    ReopenFailed(str)
+    Callback(str)
+    Checked { op: u64, result: Checked }
+    Stored { op: u64, ok: bool }
+    SignedOut { op: u64, confirmed: bool, deleted: bool }
+    Deleted(bool)
+    /// A request of the signed-in account was refused with 401.
+    Rejected
+}
+
+enum State {
+    Starting
+    SignedOut
+    Pending { provider: gn.contract.Provider, url: str, reopen_failed: bool }
+    Verifying { restore: bool }
+    SignedIn(gn.contract.User)
+    RestoreFailed
+    SigningOut
+}
+
+pub struct Auth {
+    state: State = .Starting
+    credential: Option<SessionCredential> = .None
+    nonce: str = ""
+    started: i64 = 0
+    pub notice: Option<gn.contract.Notice> = .None
+    op: u64 = 0
+    pub fx: Vec<AuthEffect> = []
+    pub now: i64 = 0
+}
+
+fn next(mut a: Auth) -> u64 { a.op += 1u64; a.op }
+
+fn drop_to_signed_out(mut a: Auth, why: gn.contract.Notice) {
+    a.nonce = ""
+    a.credential = .None
+    a.state = .SignedOut
+    a.notice = .Some(why.clone())
+}
+
+pub fn Auth.start(mut a: Auth) { let op = next(mut a); a.fx.push(.LoadCredential(op)) }
+
+pub fn Auth.user(a: Auth) -> Option<gn.contract.User> { match a.state { .SignedIn(u) => .Some(u.clone()), _ => .None } }
+
+/// The credential of the verified session; requests for the account use it.
+pub fn Auth.verified(a: Auth) -> Option<SessionCredential> { match a.state { .SignedIn(_) => a.credential.clone(), _ => .None } }
+
+/// The saved session is being checked, so the last account is still the right one to show.
+pub fn Auth.restoring(a: Auth) -> bool { a.state is .Verifying { restore: true } | .RestoreFailed }
+
+pub fn Auth.view(a: Auth) -> gn.contract.AuthView {
+    match a.state {
+        .Starting => .Starting
+        .SignedOut => .SignedOut
+        .Pending { provider, url, reopen_failed } => .Pending { provider: provider.clone(), awaiting_browser: !url.is_empty(), can_reopen: !url.is_empty(), reopen_failed }
+        .Verifying { .. } => .Verifying
+        .SignedIn(u) => .SignedIn(u.clone())
+        .RestoreFailed => .RestoreFailed
+        .SigningOut => .SigningOut
+    }
+}
+
+/// `nonce` is a fresh random value; only `StartSignIn` uses it.
+pub fn Auth.apply(mut a: Auth, input: gn.contract.AuthInput, nonce: str) {
+    match input {
+        .StartSignIn(provider) => {
+            if !(a.state is .SignedOut | .Pending { .. }) { return }
+            a.nonce = nonce.clone()
+            a.started = a.now
+            a.notice = .None
+            a.state = .Pending { provider: provider.clone(), url: "", reopen_failed: false }
+            let op = next(mut a)
+            a.fx.push(.BeginSignIn { op, provider: provider.clone(), success: success_url(nonce), failure: failure_url(nonce) })
+        }
+        .CancelSignIn => { if a.state is .Pending { .. } { a.op += 1u64; drop_to_signed_out(mut a, .SignInCancelled) } }
+        .ReopenBrowser => {
+            if a.state is .Pending { provider, url, .. } {
+                if url.is_empty() { return }
+                let (p, u) = (provider.clone(), url.clone())
+                a.fx.push(.OpenBrowser(u.clone()))
+                a.state = .Pending { provider: p, url: u, reopen_failed: false }
+            }
+        }
+        .RetryRestore => {
+            if !(a.state is .RestoreFailed) { return }
+            let .Some(credential) = a.credential.clone() else { return }
+            a.notice = .None
+            a.state = .Verifying { restore: true }
+            let op = next(mut a)
+            a.fx.push(.Verify { op, credential })
+        }
+        .SignOut => {
+            if a.state is .Starting | .SignedOut | .SigningOut { return }
+            let credential = std.mem.take(mut a.credential)
+            a.nonce = ""
+            a.notice = .None
+            a.state = .SigningOut
+            let op = next(mut a)
+            a.fx.push(.SignOut { op, credential })
+        }
+        .DismissNotice => { a.notice = .None }
+    }
+}
+
+pub fn Auth.tick(mut a: Auth) {
+    if !a.nonce.is_empty() && a.now - a.started >= ATTEMPT_TTL { a.op += 1u64; drop_to_signed_out(mut a, .AttemptExpired) }
+}
+
+fn same_text(x: str, y: str) -> bool {
+    if x.len() != y.len() { return false }
+    let diff: u8 = 0
+    for n in 0..x.len() { diff = diff | (x.byte(n) ^ y.byte(n)) }
+    diff == 0u8
+}
+
+fn callback(mut a: Auth, raw: str) {
+    let got = try { parse_callback(raw)? } catch { _ => return }
+    let waiting = match a.state { .Pending { url, .. } => !url.is_empty(), _ => false }
+    if !waiting || a.nonce.is_empty() { return }
+    if a.now - a.started >= ATTEMPT_TTL { a.op += 1u64; drop_to_signed_out(mut a, .AttemptExpired); return }
+    if !same_text(a.nonce, got.nonce) { return }
+    match got.outcome {
+        .Failure => { a.op += 1u64; drop_to_signed_out(mut a, .ProviderRejected) }
+        .Success(credential) => {
+            a.nonce = ""
+            a.credential = .Some(credential.clone())
+            a.state = .Verifying { restore: false }
+            a.notice = .None
+            let op = next(mut a)
+            a.fx.push(.Verify { op, credential: credential.clone() })
+        }
+    }
+}
+
+fn checked(mut a: Auth, op: u64, result: Checked) {
+    let .Verifying { restore } = a.state else { return }
+    if op != a.op { return }
+    match result {
+        .Ok(user) => {
+            a.state = .SignedIn(user.clone())
+            a.notice = .None
+            if !restore { if a.credential.clone() is .Some(c) { a.fx.push(.Store { op, credential: c.clone() }) } }
+        }
+        .Err(.Rejected) => {
+            drop_to_signed_out(mut a, if restore { .SessionRejected } else { .SignInRejected })
+            if restore { a.fx.push(.DeleteCredential) }
+        }
+        .Err(.Unreachable) => {
+            // A restored credential stays: the user can try again or sign out.
+            if restore { a.state = .RestoreFailed; a.notice = .Some(.ConnectionProblem) } else { drop_to_signed_out(mut a, .ConnectionProblem) }
+        }
+    }
+}
+
+pub fn Auth.event(mut a: Auth, ev: AuthEvent) {
+    match ev {
+        .Loaded { op, found } => {
+            if !(a.state is .Starting) || op != a.op { return }
+            match found {
+                .None => { a.state = .SignedOut }
+                .Unreadable => drop_to_signed_out(mut a, .CredentialUnreadable)
+                .Found(credential) => {
+                    a.credential = .Some(credential.clone())
+                    a.state = .Verifying { restore: true }
+                    let op = next(mut a)
+                    a.fx.push(.Verify { op, credential: credential.clone() })
+                }
+            }
+        }
+        .BrowserOpened { op, url } => {
+            if a.state is .Pending { provider, url: old, .. } { if op == a.op && old.is_empty() { let p = provider.clone(); a.state = .Pending { provider: p, url: url.clone(), reopen_failed: false } } }
+        }
+        .SignInFailed { op, why } => {
+            if a.state is .Pending { .. } && op == a.op {
+                a.op += 1u64
+                drop_to_signed_out(mut a, if why is .BrowserLaunch { .BrowserLaunchFailed } else { .SignInUnavailable })
+            }
+        }
+        .ReopenFailed(url) => {
+            if a.state is .Pending { provider, url: open, .. } { if open == url { let p = provider.clone(); a.state = .Pending { provider: p, url: url.clone(), reopen_failed: true } } }
+        }
+        .Callback(raw) => callback(mut a, raw)
+        .Checked { op, result } => checked(mut a, op, result)
+        .Stored { op, ok } => { if op == a.op && !ok && a.state is .SignedIn(_) { a.notice = .Some(.PersistFailed) } }
+        .SignedOut { op, confirmed, deleted } => {
+            if !(a.state is .SigningOut) || op != a.op { return }
+            a.state = .SignedOut
+            a.notice = if !deleted { .Some(.CredentialDeleteFailed) } else if !confirmed { .Some(.SignOutNotConfirmed) } else { .None }
+        }
+        .Deleted(ok) => { if !ok && a.state is .SignedOut { a.notice = .Some(.CredentialDeleteFailed) } }
+        .Rejected => {
+            if !(a.state is .SignedIn(_)) { return }
+            a.op += 1u64
+            drop_to_signed_out(mut a, .SessionRejected)
+            a.fx.push(.DeleteCredential)
+        }
+    }
+}

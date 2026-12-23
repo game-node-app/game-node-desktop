@@ -1,0 +1,8 @@
+Package {
+    name: "gn.account"
+    deps: [
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.library" }
+        Dep { name: "gn.net", allow_ffi: true }
+    ]
+}

@@ -74,3 +74,20 @@ The release build made from this branch was installed over the previous one. It 
 with the same accounts (1385 games, 5 installed), with its covers, icons and Portuguese texts, and used
 9.8 MB in the tray. `gn.demo` showed the settings pages for tools, plugins and about, and the window for
 license notices with its fictional text. The full notices were not opened in the installed program.
+
+## Stores as plugins — 2026-12-23
+
+`pluginlab` (`scripts/plugin-test --windows`) ran in a temporary folder with the plugin programs of the
+release build and a made-up account: 15 checks good, none bad. They cover installing a provider and an extension from signed
+packages, the scan, the approval of an unknown program, start and stop of a game, the event and the form of
+the extension, the refusal of changed files, and removal.
+
+The release build was then installed over the previous one. With the real accounts, the Steam plugin
+restored the saved sign-in and gave the same library (1385 games, 5 installed) with its play time; a running game was
+seen. The pages for stores and plugins were opened. The sign-in window of the Epic Games Store loaded its page and
+was closed without a sign-in. Memory: 10.3 MB started in the tray, 12.6 MB in the tray after the window was
+closed, 47 MB with the settings open.
+
+Not verified: a real Epic account and installed Epic games (this computer has none), the file window for
+importing a plugin in the installed app, a plugin's own window, and an update from a real server.
+`gn.fieldlab` was not run again.

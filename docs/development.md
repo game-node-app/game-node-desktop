@@ -7,11 +7,11 @@ Linux from the same source, in `packages/`.
 
 The app has account sign-in, the library with all its views, collections, search and command palette,
 game details and artwork, catalog matching, playtime and sessions, achievements, sync, DRM-free games and
-folder checks, save backups, game tools, settings, notices, tray, and the Steam connection.
+folder checks, save backups, game tools, settings, notices, tray, and plugins.
 
-| Not available | State |
-|---|---|
-| Epic Games Store | No connection. A store is one `StoreInfo` descriptor plus one arm in `Stores.Live` (`packages/engine`); the screens read descriptors and never name a store |
+Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games (Windows) and the
+packages of Linux distributions come with the app. [plugins.md](plugins.md) tells how they work and how to
+write one.
 
 These parts work only on Windows: DRM-free games, folder checks and save backups.
 On Linux, closing the window quits.
@@ -62,10 +62,12 @@ Run Blood only through `scripts/gnb`, never at the repository root.
 scripts/gnb check gn.engine
 scripts/gnb test gn.engine
 scripts/gnb build gn.demo --dev              # every screen with fictional data
+scripts/plugin-test                          # the engine with real plugin programs and a made-up account
 ```
 
 Packages that link the UI need `LD_LIBRARY_PATH=$PWD/dist/dev/lib` for their tests. `blood test` cannot
-run on Windows; `gn.fieldlab` is a program that checks the Windows services there.
+run on Windows; `gn.fieldlab` is a program that checks the Windows services there, and
+`scripts/plugin-test --windows` makes the plugin check for a run there.
 
 ## Packages
 
@@ -76,7 +78,13 @@ run on Windows; `gn.fieldlab` is a program that checks the Windows services ther
 | `gn.mock`, `gn.demo` | The same service with fictional data, to look at the screens without an account |
 | `gn.views`, `gn.uikit`, `gn.app` | Screens, controls, window |
 | `gn.library` | Rules for the library: sorting, filters, merging |
-| `gn.steam` | Steam: local games, account, playtime, achievements |
+| `gn.plugin` | What the app and a plugin share: `plugin.json`, permissions, messages |
+| `gn.plugin_host` | Starts a plugin and talks to it |
+| `gn.plugin_pack` | Packages: read, check, make and sign |
+| `gn.plugin_sdk` | The plugin's side, to write one in Blood |
+| `gn.plugin_tool` | `gnplugin`: makes keys, packages and update lists |
+| `gn.steam`, `gn.epic`, `gn.packages` | The plugins that come with the app, in `packages/plugin_*`. No other package uses them |
+| `example.shelf`, `example.diary` | Example plugins, in `examples/plugins` |
 | `gn.account` | The GameNode API |
 | `gn.store` | Documents in SQLite |
 | `gn.net` | HTTPS through the operating system: WinHTTP or libsoup 3 |
@@ -84,7 +92,7 @@ run on Windows; `gn.fieldlab` is a program that checks the Windows services ther
 | `gn.login` | `gamenode-login`: the store sign-in window, WebView2 or WebKitGTK, in its own process |
 | `gn.i18n`, `gn.text` | Texts (`texts.json`; run `scripts/generate-i18n.mjs` after a change) and text rules |
 | `gamenode` | The program |
-| `gn.windowlab`, `gn.fieldlab`, `gn.uikit_gallery` | Programs for manual checks |
+| `gn.windowlab`, `gn.fieldlab`, `gn.pluginlab`, `gn.uikit_gallery` | Programs for checks |
 
 ## Memory
 

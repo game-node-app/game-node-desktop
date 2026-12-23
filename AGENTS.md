@@ -36,7 +36,10 @@ Read [docs/development.md](docs/development.md) for the build steps and the pack
   message. Workers end when they have no work, so that an app in the tray stays small.
 - **Memory** is a feature. Compare with the table in docs/development.md when you change the engine, the
   picture loading or `vendor/ui`.
-- **Stores** are one `StoreInfo` descriptor and one arm in `Stores.Live`. Screens never name a store.
+- **Stores are plugins**: separate programs in `packages/plugin_*`, described by `plugin.json`
+  ([docs/plugins.md](docs/plugins.md)). No store name, address or rule belongs in the engine, the contract or
+  the screens. A new need of a store is a field of the manifest or a message, not a condition in the core.
+- **Our code is Blood**, plugins and SDK too. The protocol stays open to plugins in other languages.
 - **Controls** come from `gn.uikit`: buttons, inputs, menus, `modal`, `confirm`. Do not build focus, Escape or
   layer behaviour again. Colours, radii and shadows come from `packages/uikit/theme.blood`.
 - **Texts** are in `packages/i18n/texts.json`, in English and Portuguese. **Icons** are in
@@ -50,6 +53,7 @@ Read [docs/development.md](docs/development.md) for the build steps and the pack
 export LD_LIBRARY_PATH=$PWD/dist/dev/lib       # for packages that link the UI
 scripts/gnb test gn.engine                     # the package that you changed
 scripts/gnb check gamenode                     # the whole program
+scripts/plugin-test                            # after a change to plugins, their host or the SDK
 node scripts/generate-i18n.mjs --check
 python3 scripts/generate-icons.py --check
 ```

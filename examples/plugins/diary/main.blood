@@ -1,0 +1,76 @@
+/// Play Diary: counts the sessions of each game and says the number when a session ends.
+///
+/// The app opens this program for the event `game.stopped` and closes it when it has the answer. The
+/// program keeps nothing in memory: its numbers are in its private storage at the app.
+namespace example.diary
+
+/// The event gives the key of the game.
+@derive(std.Json)
+struct Stopped { key: str }
+@derive(std.Json)
+struct Event { name: str, data: Stopped }
+@derive(std.Json)
+struct Game { title: str }
+@derive(std.Json)
+struct Kept { value: Option<Map<str, u64>> = .None }
+@derive(std.Json)
+struct Settings { values: Map<str, str> = Map.new() }
+
+const FORM: str = "{\"fields\":[{\"key\":\"tell\",\"label\":\"Tell me after each session\",\"type\":\"toggle\",\"value\":\"true\"},{\"key\":\"every\",\"label\":\"Tell me every how many sessions\",\"help\":\"1 is each session.\",\"type\":\"number\",\"value\":\"1\"}]}"
+
+fn stopped(key: str) -> () needs { gn.plugin_sdk.Link } fails { gn.plugin.Fault } {
+    let kept = gn.plugin.decode<Kept>(gn.plugin_sdk.Link.call("storage.get", "{\"key\":\"sessions\"}")?)?
+    let counts = kept.value ?? Map.new()
+    let n = (counts.lookup(key) ?? 0u64) + 1u64
+    counts.insert(key.clone(), n)
+    let _ = gn.plugin_sdk.Link.call("storage.put", "{\"key\":\"sessions\",\"value\":${gn.plugin.encode(counts)}}")?
+    let s = gn.plugin.decode<Settings>(gn.plugin_sdk.Link.call("settings.get", "{}")?)?
+    let every = std.num.max<u64>(1u64, std.num.parse_u64(s.values.lookup("every") ?? "1") ?? 1u64)
+    if s.values.lookup("tell") == Option.Some("false") || n % every != 0u64 { return }
+    // Without the permission the app answers `permission_denied`; the diary works without messages.
+    if !gn.plugin.one_of("notifications.publish", gn.plugin_sdk.Link.context().granted) { return }
+    let g = gn.plugin.decode<Game>(gn.plugin_sdk.Link.call("library.get", "{\"key\":${gn.plugin.encode(key.clone())}}")?)?
+    let title = if gn.plugin_sdk.Link.context().locale == "pt-BR" { "${g.title}: sessão $n" } else { "${g.title}: session $n" }
+    let _ = gn.plugin_sdk.Link.call("notifications.publish", "{\"title\":${gn.plugin.encode(title)}}")?
+}
+
+layer gn.plugin_sdk.Plugin.Diary: gn.plugin_sdk.Plugin needs { gn.plugin_sdk.Link } {
+    fn ask(method: str, params: str) -> str fails { gn.plugin.Fault } {
+        match method {
+            "event" => { let e = gn.plugin.decode<Event>(params)?; if e.name == "game.stopped" { stopped(e.data.key)? }; "{}" }
+            "settings.form" => FORM.clone()
+            _ => fail gn.plugin.fault("unsupported", method)
+        }
+    }
+    fn event(method: str, params: str) -> () { }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { provide { gn.plugin_sdk.Link.Pipes } { provide { gn.plugin_sdk.Plugin.Diary } { gn.plugin_sdk.serve() } } }
+    0u8
+}
+
+/// An app that remembers one value and what the plugin said.
+layer gn.plugin_sdk.Link.Fake(said: std.sync.Shared<std.sync.Mutex<Vec<str>>>): gn.plugin_sdk.Link needs {} {
+    fn next() -> Option<gn.plugin_sdk.Incoming> { .None }
+    fn answer(id: u64, result: Result<str, gn.plugin.Fault>) -> () { }
+    fn call(method: str, params: str) -> str fails { gn.plugin.Fault } {
+        match method {
+            "storage.get" => "{\"value\":{\"a:1\":4}}"
+            "settings.get" => "{\"values\":{}}"
+            "library.get" => "{\"key\":\"a:1\",\"title\":\"Tiny Quest\"}"
+            _ => { std.sync.Shared.with_mutex(said, |mut s| s.push("$method $params")); "null" }
+        }
+    }
+    fn context() -> gn.plugin.Context { gn.plugin.Context { api: gn.plugin.API, plugin_id: "com.example.diary", os: "linux", granted: ["notifications.publish"] } }
+}
+
+test "a session is counted and told" {
+    let said: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move said)
+    provide { gn.plugin_sdk.Link.Fake(said) } { provide { gn.plugin_sdk.Plugin.Diary } {
+        assert gn.plugin_sdk.Plugin.ask("event", "{\"name\":\"game.stopped\",\"data\":{\"key\":\"a:1\"}}")? == "{}"
+        let all = std.sync.Shared.with_mutex(said, |mut s| s.clone())
+        assert all == ["storage.put {\"key\":\"sessions\",\"value\":{\"a:1\":5}}", "notifications.publish {\"title\":\"Tiny Quest: session 5\"}"]
+    } }
+}

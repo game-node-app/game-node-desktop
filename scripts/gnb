@@ -22,7 +22,7 @@ DEP = re.compile(r'Dep\s*\{\s*name:\s*"([^"]+)"([^}]*)\}')
 
 def packages():
     found = {}
-    for base in ("packages", "vendor"):
+    for base in ("packages", "vendor", "examples"):
         for manifest in sorted((ROOT / base).rglob("package.blood")):
             text = manifest.read_text()
             name = re.search(r'^\s*name:\s*"([^"]+)"', text, re.M)
@@ -59,7 +59,7 @@ def sync(name):
         subprocess.run(["rsync", "-a", "--delete", *excludes, f"{ROOT / member}/", f"{view / member}/"], check=True)
         keep.add(member)
     # Drop packages that are no longer in the dependency closure.
-    for manifest in list(view.glob("packages/**/package.blood")) + list(view.glob("vendor/**/package.blood")):
+    for manifest in list(view.glob("packages/**/package.blood")) + list(view.glob("vendor/**/package.blood")) + list(view.glob("examples/**/package.blood")):
         if manifest.parent.relative_to(view) not in keep:
             shutil.rmtree(manifest.parent, ignore_errors=True)
     listing = ", ".join(f'"{m}"' for m in sorted(members))

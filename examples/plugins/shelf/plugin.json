@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "com.example.shelf",
+  "kind": "provider",
+  "provider_id": "example-shelf",
+  "name": "Example Shelf",
+  "version": "1.0.0",
+  "description": "The games of a store that does not exist.",
+  "api": { "min": "2.0.0", "max": "2.9.9" },
+  "targets": [
+    { "os": "windows", "arch": "x86_64", "abi": "msvc", "entrypoint": "bin/windows/shelf.exe" },
+    { "os": "linux", "arch": "x86_64", "abi": "gnu", "entrypoint": "bin/linux/shelf" }
+  ],
+  "publisher": { "name": "Example Studio", "key_id": "main", "public_key": "" },
+  "license": { "expression": "MIT", "files": ["LICENSE"] },
+  "permissions": [
+    { "id": "library.discovery", "required": true, "reason": "Finds the games in the folder of the store." }
+  ],
+  "native_access": ["files"],
+  "provider": {
+    "roots": {
+      "windows": [{ "path": "%USERPROFILE%\\ExampleShelf" }],
+      "linux": [{ "path": "~/ExampleShelf" }]
+    }
+  }
+}

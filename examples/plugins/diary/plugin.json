@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "com.example.diary",
+  "kind": "extension",
+  "name": "Play Diary",
+  "version": "1.0.0",
+  "description": "Counts how often you play each game and tells you when a session ends.",
+  "api": { "min": "2.0.0", "max": "2.9.9" },
+  "targets": [
+    { "os": "windows", "arch": "x86_64", "abi": "msvc", "entrypoint": "bin/windows/diary.exe" },
+    { "os": "linux", "arch": "x86_64", "abi": "gnu", "entrypoint": "bin/linux/diary" }
+  ],
+  "publisher": { "name": "Example Studio", "key_id": "main", "public_key": "" },
+  "license": { "expression": "MIT", "files": ["LICENSE"] },
+  "permissions": [
+    { "id": "storage.private", "required": true, "reason": "Keeps the number of sessions." },
+    { "id": "library.read", "required": true, "reason": "Reads the name of the game." },
+    { "id": "notifications.publish", "reason": "Tells you the number after a session.", "impact_if_disabled": "The diary counts, but does not tell you." }
+  ],
+  "configuration": { "declarative": true },
+  "events": ["game.stopped"]
+}

@@ -1,0 +1,10 @@
+/// `example.shelf`: a store plugin for a made-up store that keeps each game in a folder of its own.
+Package {
+    name: "example.shelf"
+    entry: "example.shelf.main"
+    deps: [
+        Dep { name: "gn.plugin" }
+        Dep { name: "gn.plugin_sdk", caps: [.Scheduler] }
+    ]
+    test_caps: [.Fs, .Random, .Clock, .Process, .Env, .Scheduler]
+}

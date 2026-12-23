@@ -1,0 +1,54 @@
+/// Example Shelf: the games of a store that does not exist.
+///
+/// The store keeps each game in a folder with a `game.json`: `{"name":"Tiny Quest","program":"quest"}`.
+/// The manifest says where to look, and the app gives the places that exist in `Link.context().roots`.
+namespace example.shelf
+
+@derive(std.Json)
+struct Game { name: str, program: str = "" }
+
+/// Reads one game; `.None` when the folder is not one.
+fn read_game(root: str, id: str) -> Option<gn.plugin.Record> needs { std.sys.Fs } {
+    let dir = "$root/$id"
+    let g = try { std.json.decode<Game>(std.sys.Fs.read_text("$dir/game.json")?)? } catch { _ => return .None }
+    let r = gn.plugin.Record { id: id.clone(), name: .Some(g.name.clone()), install_dir: dir.clone() }
+    // A program inside the folder. A store with its own address would give `uri` instead.
+    if !g.program.is_empty() { r.target = .Some(gn.plugin.LaunchTarget { root: dir, path: g.program.clone() }) }
+    .Some(r)
+}
+
+pub fn games(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } {
+    let out = gn.plugin.ScanAnswer {}
+    for root in roots {
+        for e in (std.sys.Fs.list(root) ?? []) {
+            if !(e.kind is .Dir) || out.records.any(|r| r.id == e.name) { continue }
+            if read_game(root, e.name) is .Some(r) { out.records.push(r.clone()) }
+        }
+        if out.root is .None { out.root = .Some(root.clone()) }
+    }
+    out
+}
+
+/// Only `scan` is necessary. A store with accounts also has `session`, `owned` and so on.
+layer gn.plugin_sdk.Store.Shelf: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, std.sys.Fs } {
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { games(gn.plugin_sdk.Link.context().roots) }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { provide { gn.plugin_sdk.Link.Pipes } { provide { gn.plugin_sdk.Store.Shelf } { provide { gn.plugin_sdk.Plugin.Provider } { gn.plugin_sdk.serve() } } } }
+    0u8
+}
+
+test "each folder with a game.json is a game" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("shelf")?
+        defer dir.close()?
+        std.sys.Fs.make_dir_all("${dir.path()}/tiny")?
+        std.sys.Fs.make_dir_all("${dir.path()}/empty")?
+        std.sys.Fs.write("${dir.path()}/tiny/game.json", std.bytes.of_str("{\"name\":\"Tiny Quest\",\"program\":\"quest\"}"))?
+        let a = games([dir.path()])
+        assert a.records.len() == 1u64 && a.records[0].id == "tiny" && a.records[0].name == Option.Some("Tiny Quest")
+        assert a.records[0].target is .Some(t) && t.path == "quest"
+        assert games([]).records.is_empty()
+    }
+}

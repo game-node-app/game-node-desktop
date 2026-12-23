@@ -1,0 +1,33 @@
+/// The program of the Epic plugin. The app starts it, asks, and closes it.
+namespace gn.epic
+
+const COUNTERS: str = "counters"
+
+@derive(std.Json)
+struct Put { key: str, value: Map<str, str> }
+@derive(std.Json)
+struct Got { value: Option<Map<str, str>> = .None }
+
+layer gn.plugin_sdk.Store.Epic: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, gn.net.Http, std.sys.Fs } {
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { scan(gn.plugin_sdk.Link.context().roots)? }
+    fn session(credential: str) -> gn.plugin.Session fails { gn.plugin.Fault } { open_session(Hosts {}, credential)? }
+    fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } {
+        let g = owned_games(Hosts {}, session.token)?
+        // The play time comes later, in another start of this program.
+        let _ = try { let _ = gn.plugin_sdk.Link.call("storage.put", gn.plugin.encode(Put { key: COUNTERS, value: g.counters.clone() }))?; true } catch { _ => false }
+        g.list
+    }
+    fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [] }
+    fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } {
+        let .Some(s) = session else { return [] }
+        let saved = gn.plugin.decode<Got>(gn.plugin_sdk.Link.call("storage.get", "{\"key\":\"$COUNTERS\"}")?)?.value ?? return []
+        play_time(Hosts {}, s, saved)?
+    }
+    fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { gn.plugin.AchievementsAnswer { known: false } }
+    fn sign_out(session: gn.plugin.Session) -> () { end_session(Hosts {}, session) }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { gn.net.Http.Live, gn.plugin_sdk.Link.Pipes } { provide { gn.plugin_sdk.Store.Epic } { provide { gn.plugin_sdk.Plugin.Provider } { gn.plugin_sdk.serve() } } } }
+    0u8
+}

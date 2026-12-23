@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "id": "org.gamenode.plugin.epic",
+  "kind": "provider",
+  "provider_id": "epic",
+  "name": "Epic Games Store",
+  "version": "1.0.0",
+  "description": "Installed games, the games of the account and the play time that Epic counts.",
+  "api": {
+    "min": "2.0.0",
+    "max": "2.0.0"
+  },
+  "targets": [
+    {
+      "os": "windows",
+      "arch": "x86_64",
+      "abi": "msvc",
+      "entrypoint": "gamenode-plugin-epic.exe"
+    }
+  ],
+  "publisher": {
+    "name": "GameNode"
+  },
+  "license": {
+    "expression": "GPL-3.0-only"
+  },
+  "permissions": [
+    {
+      "id": "library.discovery",
+      "required": true,
+      "reason": "Finds the installed games in the files of the Epic Games Launcher."
+    },
+    {
+      "id": "library.catalog",
+      "reason": "Lists the games of the account."
+    },
+    {
+      "id": "account.session",
+      "reason": "Keeps the sign-in of the Epic account."
+    },
+    {
+      "id": "playtime.counter",
+      "reason": "Reads the play time that Epic counts."
+    },
+    {
+      "id": "storage.private",
+      "reason": "Keeps which Epic number belongs to which game, for the play time."
+    }
+  ],
+  "native_access": [
+    "files",
+    "network",
+    "registry"
+  ],
+  "provider": {
+    "category": 1001,
+    "uid_field": "namespace",
+    "icon": "device-gamepad-2",
+    "launch": "com.epicgames.launcher://apps/{id}?action=launch&silent=true",
+    "install": "com.epicgames.launcher://apps/{id}?action=install",
+    "playtime": {
+      "source": "epicgames",
+      "needs_account": true
+    },
+    "protected_ids": [
+      "Fortnite"
+    ],
+    "roots": {
+      "windows": [
+        {
+          "registry": "HKLM\\SOFTWARE\\WOW6432Node\\Epic Games\\EpicGamesLauncher",
+          "value": "AppDataPath"
+        },
+        {
+          "path": "%ProgramData%\\Epic\\EpicGamesLauncher\\Data"
+        }
+      ]
+    },
+    "login": {
+      "start": "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode",
+      "title": "Epic Games",
+      "hosts": [
+        "epicgames.com",
+        "epicgames.dev",
+        "unrealengine.com",
+        "hcaptcha.com"
+      ],
+      "origin": "https://www.epicgames.com",
+      "script": "(() => {\n  if (window.location.origin !== 'https://www.epicgames.com') return null;\n  if (window.location.pathname !== '/id/api/redirect') return null;\n  try {\n    const body = JSON.parse(document.body ? document.body.innerText : '');\n    if (!body || typeof body.authorizationCode !== 'string' || body.authorizationCode.length === 0) return null;\n    return { authorization_code: body.authorizationCode };\n  } catch (_) {\n    return null;\n  }\n})()",
+      "sign_out": true
+    }
+  }
+}

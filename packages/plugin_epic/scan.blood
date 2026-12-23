@@ -1,0 +1,59 @@
+/// The installed games: one `Manifests/*.item` file for each, in JSON.
+namespace gn.epic
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+struct Item {
+    app_name: Option<str> = .None
+    display_name: Option<str> = .None
+    install_location: Option<str> = .None
+    @std.Json(rename: "bIsIncompleteInstall")
+    incomplete: bool = false
+    main_game_app_name: Option<str> = .None
+    app_categories: Vec<str> = []
+    catalog_namespace: Option<str> = .None
+    @std.Json(rename: "Namespace")
+    space: Option<str> = .None
+    catalog_item_id: Option<str> = .None
+}
+
+fn text(s: Option<str>) -> str { match s { .Some(x) => x.trim().clone(), .None => "" } }
+
+/// The game of one file; `.None` for add-ons, the engine, other programs and unfinished downloads.
+fn game(bytes: Vec<u8>) -> Option<gn.plugin.Record> {
+    let i = try { std.json.Cursor.new(bytes).decode<Item>()? } catch { _ => return .None }
+    let id = text(i.app_name)
+    let dir = text(i.install_location)
+    let main = text(i.main_game_app_name)
+    if id.is_empty() || dir.is_empty() || i.incomplete || (!main.is_empty() && main != id) || !i.app_categories.contains("games") { return .None }
+    let space = text(i.catalog_namespace)
+    if std.text.lower(space) == "ue" || std.text.lower(text(i.space)) == "ue" { return .None }
+    let name = text(i.display_name)
+    let r = gn.plugin.Record { id, install_dir: dir, name: if name.is_empty() { .None } else { .Some(name) } }
+    if !space.is_empty() { r.fields.insert("namespace", space) }
+    let item = text(i.catalog_item_id)
+    if !item.is_empty() { r.fields.insert("catalog_item_id", item) }
+    .Some(r)
+}
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
+
+/// Reads the first data folder that exists. No launcher gives no games; a folder that cannot be read
+/// is a failure, so that the app keeps what it knew.
+pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    for root in roots {
+        if !is_folder(root) { continue }
+        let out = gn.plugin.ScanAnswer { root: .Some(root.clone()) }
+        let dir = std.path.join(root, "Manifests")
+        if !is_folder(dir) { return out }
+        let names = try { [e.name.clone() for e in std.sys.Fs.list(dir)? if std.text.lower(e.name).ends_with(".item")] } catch { _ => fail gn.plugin.fault("unreadable", "the folder of the launcher could not be read") }
+        names.sort()
+        let seen: Set<str> = Set.new()
+        for n in names {
+            let bytes = try { std.sys.Fs.read(std.path.join(dir, n))? } catch { _ => continue }
+            if game(bytes) is .Some(r) { if seen.insert(r.id.clone()) { out.records.push(r.clone()) } }
+        }
+        return out
+    }
+    gn.plugin.ScanAnswer {}
+}

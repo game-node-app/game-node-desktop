@@ -1,0 +1,154 @@
+/// Epic's servers. Epic has no public description of them; these are the calls of its own launcher.
+/// Tokens, codes and account ids never go into errors or logs.
+namespace gn.epic
+
+/// Where the servers are; a test gives its own.
+pub struct Hosts {
+    pub account: str = "https://account-public-service-prod03.ol.epicgames.com"
+    pub library: str = "https://library-service.live.use1a.on.epicgames.com"
+    pub catalog: str = "https://catalog-public-service-prod06.ol.epicgames.com"
+}
+
+/// The public name of Epic's launcher, the same in every installation. It is no secret of a person.
+const CLIENT: str = "34a02cf8f4414e29b15921876da36f9a:daafbccc737745039dffe53d94fc76cf"
+const SMALL: u64 = 65_536
+const LARGE: u64 = 16_777_216
+const MOST_PAGES: u64 = 1000
+const IDS_AT_ONCE: u64 = 40
+
+fn no<T>(code: str) -> T fails { gn.plugin.Fault } { fail gn.plugin.fault(code, "") }
+
+/// Sends a request and gives the body of a good answer. Nothing follows a redirect: it could carry the
+/// token to another host.
+fn ask(r: gn.net.Request) -> Vec<u8> needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let got = try { gn.net.Http.send(gn.net.Request { total_ms: 20_000u32, redirects: 0u64, ..r.clone() })? } catch { gn.net.NetError { why } => return no(if why is .TooLarge { "changed" } else { "unreachable" })? }
+    if got.ok() { return got.body }
+    let old = got.status == 400u32 && r.url.contains("/oauth/token") && std.text.lower(std.text.from_utf8(got.body) ?? "").contains("invalid_grant")
+    no(if got.status == 401u32 || got.status == 403u32 || old { "expired" } else if got.status == 429u32 { "rate_limited" } else if got.status >= 500u32 { "server" } else { "changed" })?
+}
+
+fn parsed<T: std.Json>(body: Vec<u8>) -> T fails { gn.plugin.Fault } { try { std.json.Cursor.new(body).decode<T>()? } catch { std.json.Bad { .. } => fail gn.plugin.fault("changed", "") } }
+
+fn get(url: str, token: str, most: u64) -> Vec<u8> needs { gn.net.Http } fails { gn.plugin.Fault } { ask(gn.net.Request { url: url.clone(), headers: [("authorization", "Bearer $token"), ("accept", "application/json")], max_bytes: most })? }
+
+@derive(std.Json)
+struct Token { access_token: str = "", refresh_token: str = "", account_id: str = "", @std.Json(rename: "displayName") display_name: Option<str> = .None }
+
+@derive(std.Json)
+struct Code { authorization_code: str }
+
+/// Opens a session with the code of the sign-in window, or with the text that the last session kept.
+/// Epic gives a new text every time, and the old one stops working.
+pub fn open_session(h: Hosts, credential: str) -> gn.plugin.Session needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let fields = if credential.starts_with("{") { let c = parsed<Code>(std.bytes.of_str(credential))?; "grant_type=authorization_code&code=${gn.net.form_encode(c.authorization_code)}" } else { "grant_type=refresh_token&refresh_token=${gn.net.form_encode(credential)}" }
+    let r = gn.net.Request { url: "${h.account}/account/api/oauth/token", method: "POST", headers: [("authorization", "Basic ${std.enc.base64_str(std.bytes.of_str(CLIENT), .Standard)}"), ("content-type", "application/x-www-form-urlencoded"), ("accept", "application/json")], body: std.bytes.of_str("$fields&token_type=eg1"), max_bytes: SMALL }
+    let t = parsed<Token>(ask(r)?)?
+    if t.access_token.is_empty() || t.refresh_token.is_empty() || t.account_id.is_empty() { return no("changed")? }
+    let name = text(t.display_name)
+    gn.plugin.Session { id: t.account_id.clone(), name: if name.is_empty() { .None } else { .Some(name) }, token: t.access_token.clone(), credential: t.refresh_token.clone() }
+}
+
+/// Ends the session at Epic. It may fail; the text is gone from this computer anyway.
+pub fn end_session(h: Hosts, s: gn.plugin.Session) needs { gn.net.Http } {
+    let _ = try { let _ = gn.net.Http.send(gn.net.Request { url: "${h.account}/account/api/oauth/sessions/kill/${gn.net.percent_encode(s.token)}", method: "DELETE", headers: [("authorization", "Bearer ${s.token}")], max_bytes: SMALL, total_ms: 3_000u32 })?; true } catch { _ => false }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Owned { app_name: Option<str> = .None, @std.Json(rename: "namespace") space: Option<str> = .None, catalog_item_id: Option<str> = .None, artifact_id: Option<str> = .None }
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct PageEnd { next_cursor: Option<str> = .None }
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Page { response_metadata: Option<PageEnd> = .None, records: Option<Vec<Owned>> = .None }
+
+fn library(h: Hosts, token: str) -> Vec<Owned> needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let out: Vec<Owned> = []
+    let cursor = ""
+    let seen: Set<str> = Set.new()
+    for _ in 0..MOST_PAGES {
+        let url = "${h.library}/library/api/public/items?includeMetadata=true"
+        if !cursor.is_empty() { url = "$url&cursor=${gn.net.percent_encode(cursor)}" }
+        let p = parsed<Page>(get(url, token, LARGE)?)?
+        let .Some(list) = p.records else { return no("changed")? }
+        for x in list { out.push(x.clone()) }
+        cursor = match p.response_metadata { .Some(m) => text(m.next_cursor), .None => "" }
+        if cursor.is_empty() { return out }
+        // The same page again would never end.
+        if !seen.insert(cursor.clone()) { return no("changed")? }
+    }
+    no("changed")?
+}
+
+@derive(std.Json)
+struct Category { path: Option<str> = .None }
+@derive(std.Json)
+struct Title { id: Option<str> = .None, title: Option<str> = .None, categories: Vec<Category> = [], @std.Json(rename: "mainGameItem") main: Option<std.json.Value> = .None }
+
+/// The names of games of one namespace, by catalog number. Add-ons and programs have none.
+fn titles(h: Hosts, token: str, space: str, ids: Vec<str>) -> Map<str, str> needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let list = std.text.join([gn.net.percent_encode(i) for i in ids], ",")
+    let body = get("${h.catalog}/catalog/api/shared/namespace/${gn.net.percent_encode(space)}/bulk/items?id=$list&includeMainGameDetails=true&country=US&locale=en-US", token, LARGE)?
+    let out: Map<str, str> = Map.new()
+    for (key, t) in parsed<Map<str, Title>>(body)?.entries() {
+        let name = text(t.title)
+        if t.main is .Some(m) && !m.is_null() || name.is_empty() || !t.categories.any(|c| c.path == .Some("games")) { continue }
+        let id = text(t.id)
+        out.insert(if id.is_empty() { key.clone() } else { id }, name)
+    }
+    out
+}
+
+/// The games of the account, and which play time number belongs to which game.
+pub struct Games { pub list: Vec<gn.plugin.Owned> = [], pub counters: Map<str, str> = Map.new() }
+
+pub fn owned_games(h: Hosts, token: str) -> Games needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let out = Games {}
+    let spaces: Map<str, Vec<(str, str)>> = Map.new()
+    let seen: Set<str> = Set.new()
+    for x in library(h, token)? {
+        let (app, space, item, counter) = (text(x.app_name), text(x.space), text(x.catalog_item_id), text(x.artifact_id))
+        if app.is_empty() { continue }
+        if !counter.is_empty() && !out.counters.contains(counter) { out.counters.insert(counter, app.clone()) }
+        if space.is_empty() || item.is_empty() || std.text.lower(space) == "ue" || !seen.insert(app.clone()) { continue }
+        let list = spaces.lookup(space) ?? []
+        list.push((app, item))
+        spaces.insert(space, list)
+    }
+    let names = spaces.keys()
+    names.sort()
+    for space in names {
+        let list = spaces.lookup(space) ?? []
+        let at: u64 = 0
+        while at < list.len() {
+            let some = list[at..std.num.min(at + IDS_AT_ONCE, list.len())].to_vec()
+            at += IDS_AT_ONCE
+            let found = titles(h, token, space, [x.1.clone() for x in some])?
+            for x in some {
+                if found.lookup(x.1) is .Some(name) {
+                    let g = gn.plugin.Owned { id: x.0.clone(), name: name.clone() }
+                    g.fields.insert("namespace", space.clone())
+                    g.fields.insert("catalog_item_id", x.1.clone())
+                    out.list.push(g)
+                }
+            }
+        }
+    }
+    out
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Played { artifact_id: Option<str> = .None, total_time: i64 = 0 }
+
+/// The play time of each game, in seconds. Epic does not say when a game was played last.
+pub fn play_time(h: Hosts, s: gn.plugin.Session, counters: Map<str, str>) -> Vec<gn.plugin.Count> needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let sums: Map<str, i64> = Map.new()
+    for x in parsed<Vec<Played>>(get("${h.library}/library/api/public/playtime/account/${gn.net.percent_encode(s.id)}/all", s.token, LARGE)?)? {
+        let .Some(app) = counters.lookup(text(x.artifact_id)) else { continue }
+        if x.total_time < 0 { continue }
+        sums.insert(app.clone(), (sums.lookup(app) ?? 0) + x.total_time)
+    }
+    [gn.plugin.Count { id: k.clone(), seconds: v } for (k, v) in sums.entries()]
+}

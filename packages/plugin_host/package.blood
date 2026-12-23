@@ -1,10 +1,9 @@
-/// `gn.plugin_host`: runs plugins as programs of their own, checks their packages, and decides what
-/// they may do. It knows the messages and the manifest, and no store.
+/// `gn.plugin_host`: runs plugins as programs of their own, and decides what they may ask of the app.
+/// It knows the messages and the manifest, and no store. `gn.plugin_pack` checks the packages.
 Package {
     name: "gn.plugin_host"
     deps: [
         Dep { name: "gn.plugin" }
-        Dep { name: "zip", source: .Blood }
     ]
     test_caps: [.Fs, .Clock, .Process, .Scheduler, .Random, .Env]
 }

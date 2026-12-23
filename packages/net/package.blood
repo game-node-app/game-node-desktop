@@ -36,8 +36,4 @@ Package {
             libs: ["winhttp", "kernel32"]
         }
     }
-    batches: [
-        Batch { name: "net", include: ["packages/net/*.blood"], exclude: ["packages/net/*_tests.blood"] }
-        Batch { name: "tests", marks: [.Test, .Leaf], include: ["packages/net/*_tests.blood"] }
-    ]
 }

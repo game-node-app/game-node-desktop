@@ -1,7 +1,7 @@
 /// The line to the app: questions come in, answers and calls go out.
 ///
 /// A plugin reads its standard input and writes its standard output, so it must print nothing else
-/// there. The standard error is for the log.
+/// there. The app does not keep the standard error: use `log.write` for the log.
 namespace gn.plugin_sdk
 
 pub enum Incoming { Ask { id: u64, method: str, params: str }, Event { method: str, params: str } }

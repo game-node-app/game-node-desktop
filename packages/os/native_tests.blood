@@ -1,0 +1,36 @@
+namespace gn.os
+
+test "the shim is linked and reports its version" {
+    provide { Native } {
+        assert Native.abi_version() == 1i32
+    }
+}
+
+test "the shim reports the machine architecture" {
+    provide { Native } {
+        provide { std.mem.Arena } {
+            let buffer: [u8] = std.slice.new<u8>(256u64, 0u8)
+            let len: u64 = Native.arch(mut buffer)
+            assert len > 0u64
+            let text: str = std.text.from_utf8(buffer[0u64..len].to_vec()) ?? ""
+            assert !text.is_empty()
+        }
+    }
+}
+
+test "the shim reads a bounded file without following a link" {
+    provide { Native } {
+        provide { std.sys.Host } {
+            let dir = std.r#test.TempDir.with_prefix("gnos-native")?
+            defer dir.close()?
+            let file: str = dir.join("note.txt")?
+            std.sys.Fs.write(file, std.bytes.of_str("hello"))?
+            provide { std.mem.Arena } {
+                let buffer: [u8] = std.slice.new<u8>(64u64, 0u8)
+                let got: i64 = Native.read_bounded(file, mut buffer)
+                assert got == 5i64
+                assert buffer[0u64] == 'h'
+            }
+        }
+    }
+}

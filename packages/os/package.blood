@@ -1,0 +1,42 @@
+/// `gn.os`: the operating-system adapters of GameNode Desktop.
+///
+/// Slow calls run on C threads (`shim/work.c`), so they never hold a Blood worker.
+Package {
+    name: "gn.os"
+    src: "."
+    test_caps: [.Scheduler, .Net, .Clock, .Env, .Fs, .Process, .Random, .Stdio]
+    ffi: Ffi {
+        symbols: ["gnos_*"]
+        common: Link {
+            include_dirs: [".", "shim"]
+            c_sources: [
+                "shim/work.c", "shim/unpack.c"
+                "shim/lzma/7zAlloc.c", "shim/lzma/7zArcIn.c", "shim/lzma/7zBuf.c", "shim/lzma/7zCrc.c", "shim/lzma/7zCrcOpt.c", "shim/lzma/7zDec.c", "shim/lzma/7zStream.c", "shim/lzma/Bcj2.c"
+                "shim/lzma/Bra.c", "shim/lzma/Bra86.c", "shim/lzma/BraIA64.c", "shim/lzma/CpuArch.c", "shim/lzma/Delta.c", "shim/lzma/Lzma2Dec.c", "shim/lzma/LzmaDec.c"
+            ]
+        }
+        linux: Link {
+            c_sources: ["shim/linux/core.c", "shim/linux/desktop.c", "shim/linux/tray.c", "shim/linux/files.c"]
+            c_flags: [
+                "-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Wno-unused-parameter"
+                "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/lib/glib-2.0/include", "-I/usr/include/gio-unix-2.0"
+            ]
+            libs: ["gio-2.0", "gobject-2.0", "glib-2.0"]
+        }
+        windows: Link {
+            c_sources: ["shim/windows/core.c", "shim/windows/desktop.c", "shim/windows/files.c"]
+            c_flags: [
+                "-std=c11",
+                "-DWIN32_LEAN_AND_MEAN",
+                "-DNOMINMAX",
+                "-DUNICODE",
+                "-D_CRT_SECURE_NO_WARNINGS",
+                "-D_UNICODE",
+                "-Wall",
+                "-Wextra",
+                "-Wno-unused-parameter",
+            ]
+            libs: ["advapi32", "shell32", "ole32", "uuid", "user32", "gdi32", "kernel32", "iphlpapi", "version"]
+        }
+    }
+}

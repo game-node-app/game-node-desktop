@@ -1,0 +1,580 @@
+/* Windows: Credential Manager, file dialogs, processes, registry, tray and the single instance. */
+#include "../work.h"
+
+#include <windows.h>
+#include <initguid.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#include <tlhelp32.h>
+#include <wincred.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static wchar_t *wide_n(const char *text, size_t len) {
+    int n = len == 0 ? 0 : MultiByteToWideChar(CP_UTF8, 0, text, (int)len, NULL, 0);
+    wchar_t *out = calloc((size_t)n + 1, sizeof(wchar_t));
+    if (out != NULL && n > 0) MultiByteToWideChar(CP_UTF8, 0, text, (int)len, out, n);
+    return out;
+}
+static wchar_t *wide(const char *text) { return wide_n(text, strlen(text)); }
+
+static void add_wide(GnosBuffer *out, const wchar_t *text) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0, NULL, NULL);
+    if (n <= 1) return;
+    char *narrow = malloc((size_t)n);
+    if (narrow == NULL) return;
+    WideCharToMultiByte(CP_UTF8, 0, text, -1, narrow, n, NULL, NULL);
+    gnos_buffer_add(out, narrow, (size_t)n - 1);
+    free(narrow);
+}
+
+static int32_t status_of(DWORD error) {
+    switch (error) {
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_NOT_FOUND:
+            return GNOS_ERR_NOT_FOUND;
+        case ERROR_ACCESS_DENIED:
+        case ERROR_CANCELLED:
+            return GNOS_ERR_DENIED;
+        default:
+            return GNOS_ERR_FAILED;
+    }
+}
+
+/* --- Credential Manager ----------------------------------------------------------------------- */
+
+static wchar_t *credential_target(const char *service, const char *key) {
+    char text[512];
+    snprintf(text, sizeof text, "%s/%s", service, key);
+    return wide(text);
+}
+
+/* Credential Manager keeps at most 2560 bytes per item, so a longer value takes more items. */
+#define PIECE CRED_MAX_CREDENTIAL_BLOB_SIZE
+
+static int32_t secret_delete(const char *service, const char *key) {
+    char name[256];
+    for (int n = 0; n < 8; n++) {
+        snprintf(name, sizeof name, n == 0 ? "%s" : "%s#%d", key, n);
+        wchar_t *target = credential_target(service, name);
+        BOOL ok = CredDeleteW(target, CRED_TYPE_GENERIC, 0);
+        DWORD error = GetLastError();
+        free(target);
+        if (!ok && error != ERROR_NOT_FOUND) return status_of(error);
+        if (!ok) break;
+    }
+    return GNOS_OK;
+}
+
+static int32_t secret_set(const char *service, const char *key, const char *value) {
+    size_t len = strlen(value);
+    if (len > PIECE * 8) return GNOS_ERR_TOO_LARGE;
+    int32_t cleared = secret_delete(service, key);
+    if (cleared != GNOS_OK) return cleared;
+    char name[256];
+    for (int n = 0; n == 0 || (size_t)n * PIECE < len; n++) {
+        snprintf(name, sizeof name, n == 0 ? "%s" : "%s#%d", key, n);
+        size_t from = (size_t)n * PIECE, size = len - from < PIECE ? len - from : PIECE;
+        CREDENTIALW item = {0};
+        item.Type = CRED_TYPE_GENERIC;
+        item.TargetName = credential_target(service, name);
+        item.UserName = wide(key);
+        item.CredentialBlob = (BYTE *)value + from;
+        item.CredentialBlobSize = (DWORD)size;
+        item.Persist = CRED_PERSIST_LOCAL_MACHINE;
+        BOOL ok = CredWriteW(&item, 0);
+        DWORD error = GetLastError();
+        free(item.TargetName);
+        free(item.UserName);
+        if (!ok) return status_of(error);
+    }
+    return GNOS_OK;
+}
+
+static int32_t secret_get(const char *service, const char *key, GnosBuffer *out) {
+    char name[256];
+    for (int n = 0; n < 8; n++) {
+        snprintf(name, sizeof name, n == 0 ? "%s" : "%s#%d", key, n);
+        wchar_t *target = credential_target(service, name);
+        CREDENTIALW *item = NULL;
+        BOOL ok = CredReadW(target, CRED_TYPE_GENERIC, 0, &item);
+        DWORD error = GetLastError();
+        free(target);
+        if (!ok) {
+            if (error == ERROR_NOT_FOUND) return n == 0 ? GNOS_ERR_NOT_FOUND : GNOS_OK;
+            return status_of(error);
+        }
+        DWORD size = item->CredentialBlobSize;
+        gnos_buffer_add(out, item->CredentialBlob, size);
+        SecureZeroMemory(item->CredentialBlob, size);
+        CredFree(item);
+        if (size < PIECE) break;
+    }
+    return GNOS_OK;
+}
+
+/* --- file dialogs ----------------------------------------------------------------------------- */
+
+static BOOL CALLBACK own_window(HWND window, LPARAM data) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (pid == GetCurrentProcessId() && IsWindowVisible(window) && GetWindow(window, GW_OWNER) == NULL) {
+        *(HWND *)data = window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static int32_t pick(const char *title, const char *kind, const char *patterns, int folder, GnosBuffer *out) {
+    HRESULT started = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    IFileOpenDialog *dialog = NULL;
+    int32_t status = GNOS_ERR_FAILED;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&dialog))) {
+        wchar_t *caption = wide(title), *label = wide(kind), *spec = wide(patterns);
+        COMDLG_FILTERSPEC filter = {label, spec};
+        FILEOPENDIALOGOPTIONS options = 0;
+        dialog->lpVtbl->GetOptions(dialog, &options);
+        dialog->lpVtbl->SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+        dialog->lpVtbl->SetTitle(dialog, caption);
+        if (patterns[0] != 0) dialog->lpVtbl->SetFileTypes(dialog, 1, &filter);
+        HWND owner = NULL;
+        EnumWindows(own_window, (LPARAM)&owner);
+        HRESULT shown = dialog->lpVtbl->Show(dialog, owner);
+        if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) status = GNOS_ERR_CANCELLED;
+        IShellItem *item = NULL;
+        if (SUCCEEDED(shown) && SUCCEEDED(dialog->lpVtbl->GetResult(dialog, &item))) {
+            PWSTR path = NULL;
+            if (SUCCEEDED(item->lpVtbl->GetDisplayName(item, SIGDN_FILESYSPATH, &path))) {
+                add_wide(out, path);
+                CoTaskMemFree(path);
+                status = GNOS_OK;
+            }
+            item->lpVtbl->Release(item);
+        }
+        dialog->lpVtbl->Release(dialog);
+        free(caption);
+        free(label);
+        free(spec);
+    }
+    if (SUCCEEDED(started)) CoUninitialize();
+    return status;
+}
+
+/* --- processes -------------------------------------------------------------------------------- */
+
+/* One line per process: pid, parent, start time in milliseconds, empty, executable. */
+static int32_t processes(GnosBuffer *out) {
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (all == INVALID_HANDLE_VALUE) return GNOS_ERR_FAILED;
+    PROCESSENTRY32W item = {.dwSize = sizeof item};
+    wchar_t *path = malloc(32768 * sizeof(wchar_t));
+    for (BOOL more = Process32FirstW(all, &item); more && path != NULL; more = Process32NextW(all, &item)) {
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, item.th32ProcessID);
+        if (process == NULL) continue;
+        DWORD len = 32768;
+        FILETIME made, ended, kernel, user;
+        if (QueryFullProcessImageNameW(process, 0, path, &len) && GetProcessTimes(process, &made, &ended, &kernel, &user)) {
+            unsigned long long at = ((unsigned long long)made.dwHighDateTime << 32 | made.dwLowDateTime) / 10000ull;
+            char head[96];
+            snprintf(head, sizeof head, "%lu\t%lu\t%llu\t\t", item.th32ProcessID, item.th32ParentProcessID,
+                     at > 11644473600000ull ? at - 11644473600000ull : 0ull);
+            gnos_buffer_text(out, head);
+            add_wide(out, path);
+            gnos_buffer_text(out, "\n");
+        }
+        CloseHandle(process);
+    }
+    free(path);
+    CloseHandle(all);
+    return GNOS_OK;
+}
+
+/* Quotes one argument the way the Microsoft C runtime reads it back. */
+static void add_argument(GnosBuffer *line, const char *text) {
+    if (line->len > 0) gnos_buffer_text(line, " ");
+    if (text[0] != 0 && strpbrk(text, " \t\n\v\"") == NULL) {
+        gnos_buffer_text(line, text);
+        return;
+    }
+    gnos_buffer_text(line, "\"");
+    size_t slashes = 0;
+    for (const char *at = text;; at++) {
+        if (*at == '\\') {
+            slashes++;
+            continue;
+        }
+        size_t copies = *at == '"' || *at == 0 ? slashes * 2 : slashes;
+        while (copies-- > 0) gnos_buffer_text(line, "\\");
+        slashes = 0;
+        if (*at == 0) break;
+        if (*at == '"') gnos_buffer_text(line, "\\");
+        gnos_buffer_add(line, at, 1);
+    }
+    gnos_buffer_text(line, "\"");
+}
+
+static wchar_t *command_line(char **arg, int from, int count) {
+    GnosBuffer line = {0};
+    for (int n = from; n < count; n++) add_argument(&line, arg[n]);
+    wchar_t *out = line.data != NULL ? wide((char *)line.data) : NULL;
+    free(line.data);
+    return out;
+}
+
+/* A program that runs this long without an end, or tells this much, is stopped. */
+#define RUN_LIMIT_MS (300u * 1000)
+#define RUN_LIMIT_BYTES (16u * 1024 * 1024)
+
+static void CALLBACK run_too_long(void *process, BOOLEAN late) { if (late) TerminateProcess((HANDLE)process, 1); }
+
+static int32_t run_program(char **arg, int count, GnosBuffer *out) {
+    SECURITY_ATTRIBUTES shared = {sizeof shared, NULL, TRUE};
+    HANDLE from = NULL, to = NULL;
+    if (!CreatePipe(&from, &to, &shared, 0)) return GNOS_ERR_FAILED;
+    SetHandleInformation(from, HANDLE_FLAG_INHERIT, 0);
+    HANDLE none = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &shared, OPEN_EXISTING, 0, NULL);
+    STARTUPINFOW start = {.cb = sizeof start, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = none, .hStdOutput = to, .hStdError = none};
+    PROCESS_INFORMATION info = {0};
+    wchar_t *line = command_line(arg, 1, count), *dir = arg[0][0] != 0 ? wide(arg[0]) : NULL;
+    BOOL ok = CreateProcessW(NULL, line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, dir, &start, &info);
+    DWORD error = GetLastError();
+    free(line);
+    free(dir);
+    CloseHandle(to);
+    CloseHandle(none);
+    int32_t status = ok ? GNOS_OK : status_of(error);
+    if (ok) {
+        GnosBuffer text = {0};
+        char part[4096];
+        DWORD got = 0, code = 1;
+        HANDLE limit = NULL;
+        RegisterWaitForSingleObject(&limit, info.hProcess, run_too_long, info.hProcess, RUN_LIMIT_MS, WT_EXECUTEONLYONCE);
+        while (ReadFile(from, part, sizeof part, &got, NULL) && got > 0) {
+            if (text.len > RUN_LIMIT_BYTES) TerminateProcess(info.hProcess, 1); else gnos_buffer_add(&text, part, got);
+        }
+        WaitForSingleObject(info.hProcess, INFINITE);
+        if (limit != NULL) UnregisterWaitEx(limit, INVALID_HANDLE_VALUE);
+        GetExitCodeProcess(info.hProcess, &code);
+        char head[24];
+        snprintf(head, sizeof head, "%ld\n", (long)code);
+        gnos_buffer_text(out, head);
+        gnos_buffer_add(out, text.data, text.len);
+        free(text.data);
+        CloseHandle(info.hThread);
+        CloseHandle(info.hProcess);
+    }
+    CloseHandle(from);
+    return status;
+}
+
+static int32_t spawn_program(char **arg, int count, GnosBuffer *out) {
+    wchar_t *line = command_line(arg, 1, count), *exe = wide(arg[1]), *dir = arg[0][0] != 0 ? wide(arg[0]) : NULL;
+    STARTUPINFOW start = {.cb = sizeof start};
+    PROCESS_INFORMATION info = {0};
+    DWORD pid = 0;
+    int32_t status = GNOS_OK;
+    if (CreateProcessW(exe, line, NULL, NULL, FALSE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB, NULL, dir, &start, &info) ||
+        CreateProcessW(exe, line, NULL, NULL, FALSE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, NULL, dir, &start, &info)) {
+        pid = info.dwProcessId;
+        AllowSetForegroundWindow(pid);
+        CloseHandle(info.hThread);
+        CloseHandle(info.hProcess);
+    } else if (GetLastError() == ERROR_ELEVATION_REQUIRED) {
+        wchar_t *rest = command_line(arg, 2, count);
+        SHELLEXECUTEINFOW run = {.cbSize = sizeof run, .fMask = SEE_MASK_NOCLOSEPROCESS, .lpFile = exe, .lpParameters = rest, .lpDirectory = dir, .nShow = SW_SHOWNORMAL};
+        if (ShellExecuteExW(&run)) {
+            if (run.hProcess != NULL) {
+                pid = GetProcessId(run.hProcess);
+                CloseHandle(run.hProcess);
+            }
+        } else {
+            status = status_of(GetLastError());
+        }
+        free(rest);
+    } else {
+        status = status_of(GetLastError());
+    }
+    free(line);
+    free(exe);
+    free(dir);
+    char head[24];
+    snprintf(head, sizeof head, "%lu", pid);
+    if (status == GNOS_OK) gnos_buffer_text(out, head);
+    return status;
+}
+
+int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait);
+
+int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
+    if (op == GNOS_OP_PROCESSES) return processes(out);
+    if (op == GNOS_OP_SECRET_GET && count == 2) return secret_get(arg[0], arg[1], out);
+    if (op == GNOS_OP_SECRET_SET && count == 3) return secret_set(arg[0], arg[1], arg[2]);
+    if (op == GNOS_OP_SECRET_DELETE && count == 2) return secret_delete(arg[0], arg[1]);
+    if (op == GNOS_OP_PICK_FILE && count == 3) return pick(arg[0], arg[1], arg[2], 0, out);
+    if (op == GNOS_OP_PICK_FOLDER && count >= 1) return pick(arg[0], "", "", 1, out);
+    if (op == GNOS_OP_INSPECT && count == 1) return gnos_inspect(arg[0], out);
+    if (op == GNOS_OP_FOLDER && count == 1) return gnos_folder(arg[0], out);
+    if (op == GNOS_OP_PROGRAMS && count == 1) return gnos_programs(arg[0], out);
+    if (op == GNOS_OP_RUN && count > 1) return run_program(arg, count, out);
+    if (op == GNOS_OP_SPAWN && count > 1) return spawn_program(arg, count, out);
+    if (op == GNOS_OP_OPEN && count == 1) {
+        HRESULT started = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        int32_t status = gnos_open((const uint8_t *)arg[0], strlen(arg[0]), 1);
+        if (SUCCEEDED(started)) CoUninitialize();
+        return status;
+    }
+    return GNOS_ERR_FAILED;
+}
+
+static BOOL CALLBACK close_window(HWND window, LPARAM data) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (pid == (DWORD)data && IsWindowVisible(window)) PostMessageW(window, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+
+/* Asks the program to close; one without a window is ended. */
+int32_t gnos_kill(uint32_t pid) {
+    HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+    if (process == NULL) return status_of(GetLastError());
+    EnumWindows(close_window, (LPARAM)pid);
+    int32_t status = GNOS_OK;
+    if (WaitForSingleObject(process, 1500) == WAIT_TIMEOUT && !TerminateProcess(process, 1)) status = status_of(GetLastError());
+    CloseHandle(process);
+    return status;
+}
+
+/* --- registry --------------------------------------------------------------------------------- */
+
+/* `HKLM\...` reads the machine hive; every other key is in the current user's hive. */
+static HKEY hive_of(const uint8_t **key, size_t *len) {
+    if (*len > 5 && memcmp(*key, "HKLM\\", 5) == 0) {
+        *key += 5;
+        *len -= 5;
+        return HKEY_LOCAL_MACHINE;
+    }
+    if (*len > 5 && memcmp(*key, "HKCU\\", 5) == 0) {
+        *key += 5;
+        *len -= 5;
+    }
+    return HKEY_CURRENT_USER;
+}
+
+int64_t gnos_reg_get(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len, uint8_t *out, size_t room) {
+    HKEY hive = hive_of(&key, &key_len);
+    wchar_t *path = wide_n((const char *)key, key_len), *value = wide_n((const char *)name, name_len);
+    wchar_t text[4096];
+    DWORD size = sizeof text;
+    LSTATUS status = RegGetValueW(hive, path, value, RRF_RT_REG_SZ, NULL, text, &size);
+    if (status != 0) status = RegGetValueW(hive, path, value, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY, NULL, text, (size = sizeof text, &size));
+    free(path);
+    free(value);
+    if (status != 0) return -1;
+    GnosBuffer b = {0};
+    add_wide(&b, text);
+    int64_t len = b.len <= room ? (int64_t)b.len : -1;
+    if (len > 0) memcpy(out, b.data, b.len);
+    free(b.data);
+    return len;
+}
+
+int32_t gnos_reg_set(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len, const uint8_t *value, size_t value_len) {
+    if (hive_of(&key, &key_len) != HKEY_CURRENT_USER) return GNOS_ERR_DENIED;
+    wchar_t *path = wide_n((const char *)key, key_len), *label = wide_n((const char *)name, name_len), *text = wide_n((const char *)value, value_len);
+    LSTATUS status = RegSetKeyValueW(HKEY_CURRENT_USER, path, label, REG_SZ, text, (DWORD)((wcslen(text) + 1) * sizeof(wchar_t)));
+    free(path);
+    free(label);
+    free(text);
+    return status == 0 ? GNOS_OK : status_of((DWORD)status);
+}
+
+/* Deletes one value, or with an empty `name` the whole key. */
+int32_t gnos_reg_delete(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len) {
+    if (hive_of(&key, &key_len) != HKEY_CURRENT_USER || key_len < 12) return GNOS_ERR_DENIED;
+    wchar_t *path = wide_n((const char *)key, key_len), *label = wide_n((const char *)name, name_len);
+    LSTATUS status = name_len == 0 ? RegDeleteTreeW(HKEY_CURRENT_USER, path) : RegDeleteKeyValueW(HKEY_CURRENT_USER, path, label);
+    free(path);
+    free(label);
+    return status == 0 || status == ERROR_FILE_NOT_FOUND ? GNOS_OK : status_of((DWORD)status);
+}
+
+/* 1 when Windows shows Portuguese. */
+int32_t gnos_portuguese(void) { return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE; }
+
+/* --- single instance -------------------------------------------------------------------------- */
+
+static wchar_t pipe_name[128];
+
+static void serve(void *data) {
+    HANDLE pipe = data;
+    static char text[8400];
+    for (;;) {
+        if (ConnectNamedPipe(pipe, NULL) || GetLastError() == ERROR_PIPE_CONNECTED) {
+            DWORD len = 0, got = 0;
+            while (len < sizeof text && ReadFile(pipe, text + len, sizeof text - len, &got, NULL) && got > 0) len += got;
+            if (len < sizeof text) gnos_event_push(text, len);
+            SecureZeroMemory(text, sizeof text);
+        }
+        DisconnectNamedPipe(pipe);
+    }
+}
+
+int32_t gnos_instance(const uint8_t *dir, size_t dir_len, const uint8_t *text, size_t text_len) {
+    unsigned long long hash = 1469598103934665603ull;
+    for (size_t n = 0; n < dir_len; n++) hash = (hash ^ dir[n]) * 1099511628211ull;
+    swprintf(pipe_name, 128, L"\\\\.\\pipe\\gamenode-desktop-%016llx", hash);
+    HANDLE pipe = CreateNamedPipeW(pipe_name, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                   PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 8400, 0, NULL);
+    if (pipe != INVALID_HANDLE_VALUE) return gnos_thread(serve, pipe) ? 1 : -1;
+    for (int attempt = 0; attempt < 40; attempt++) {
+        HANDLE to = CreateFileW(pipe_name, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        if (to != INVALID_HANDLE_VALUE) {
+            ULONG owner = 0;
+            if (GetNamedPipeServerProcessId(to, &owner)) AllowSetForegroundWindow(owner);
+            DWORD sent = 0;
+            BOOL ok = WriteFile(to, text, (DWORD)text_len, &sent, NULL) && sent == text_len;
+            CloseHandle(to);
+            return ok ? 0 : -1;
+        }
+        WaitNamedPipeW(pipe_name, 50);
+        Sleep(20);
+    }
+    return -1;
+}
+
+/* --- tray ------------------------------------------------------------------------------------- */
+
+#define TRAY_MESSAGE (WM_APP + 1)
+#define TRAY_TEXT (WM_APP + 2)
+
+struct tray_text { wchar_t title[64], open[128], quit[128]; };
+
+static struct {
+    HICON icon;
+    HWND window;
+    wchar_t title[64], open[128], quit[128];
+} tray;
+
+static void push(const char *name) { gnos_event_push(name, strlen(name)); }
+
+static NOTIFYICONDATAW tray_data(void) {
+    NOTIFYICONDATAW d = {.cbSize = sizeof d, .hWnd = tray.window, .uID = 1};
+    d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    d.uCallbackMessage = TRAY_MESSAGE;
+    d.hIcon = tray.icon;
+    wcsncpy(d.szTip, tray.title, 63);
+    return d;
+}
+
+static LRESULT CALLBACK tray_window(HWND window, UINT message, WPARAM w, LPARAM l) {
+    static UINT restarted = 0;
+    if (message == WM_CREATE) restarted = RegisterWindowMessageW(L"TaskbarCreated");
+    if (restarted != 0 && message == restarted) {
+        NOTIFYICONDATAW d = tray_data();
+        Shell_NotifyIconW(NIM_ADD, &d);
+    }
+    if (message == TRAY_TEXT) {
+        struct tray_text *next = (struct tray_text *)l;
+        memcpy(tray.title, next->title, sizeof tray.title);
+        memcpy(tray.open, next->open, sizeof tray.open);
+        memcpy(tray.quit, next->quit, sizeof tray.quit);
+        free(next);
+        NOTIFYICONDATAW d = tray_data();
+        Shell_NotifyIconW(NIM_MODIFY, &d);
+        return 0;
+    }
+    if (message == TRAY_MESSAGE && (LOWORD(l) == WM_LBUTTONUP || LOWORD(l) == WM_LBUTTONDBLCLK)) push("show");
+    if (message == TRAY_MESSAGE && LOWORD(l) == WM_RBUTTONUP) {
+        HMENU menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, 1, tray.open);
+        AppendMenuW(menu, MF_STRING, 2, tray.quit);
+        POINT at;
+        GetCursorPos(&at);
+        SetForegroundWindow(window);
+        int id = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, NULL);
+        DestroyMenu(menu);
+        if (id == 1) push("show");
+        if (id == 2) push("quit");
+    }
+    return DefWindowProcW(window, message, w, l);
+}
+
+static void run_tray(void *data) {
+    (void)data;
+    WNDCLASSW kind = {.lpfnWndProc = tray_window, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"GameNodeTray"};
+    RegisterClassW(&kind);
+    tray.window = CreateWindowExW(WS_EX_TOOLWINDOW, L"GameNodeTray", L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, kind.hInstance, NULL);
+    NOTIFYICONDATAW d = tray_data();
+    push(tray.window != NULL && Shell_NotifyIconW(NIM_ADD, &d) ? "tray on" : "tray off");
+    MSG m;
+    while (GetMessageW(&m, NULL, 0, 0) > 0) DispatchMessageW(&m);
+}
+
+static void put(wchar_t *to, size_t room, const uint8_t *text, size_t len) {
+    wchar_t *from = wide_n((const char *)text, len);
+    if (from != NULL) wcsncpy(to, from, room - 1);
+    free(from);
+}
+
+static HICON icon_from(const uint8_t *rgba, int side) {
+    BITMAPV5HEADER head = {.bV5Size = sizeof head, .bV5Width = side, .bV5Height = -side, .bV5Planes = 1, .bV5BitCount = 32, .bV5Compression = BI_BITFIELDS};
+    head.bV5RedMask = 0x00FF0000, head.bV5GreenMask = 0x0000FF00, head.bV5BlueMask = 0x000000FF, head.bV5AlphaMask = 0xFF000000;
+    void *bits = NULL;
+    HDC screen = GetDC(NULL);
+    HBITMAP color = CreateDIBSection(screen, (BITMAPINFO *)&head, DIB_RGB_COLORS, &bits, NULL, 0);
+    ReleaseDC(NULL, screen);
+    HBITMAP mask = CreateBitmap(side, side, 1, 1, NULL);
+    if (color == NULL || mask == NULL) return NULL;
+    uint8_t *to = bits;
+    for (int n = 0; n < side * side; n++) {
+        to[n * 4] = rgba[n * 4 + 2];
+        to[n * 4 + 1] = rgba[n * 4 + 1];
+        to[n * 4 + 2] = rgba[n * 4];
+        to[n * 4 + 3] = rgba[n * 4 + 3];
+    }
+    ICONINFO info = {TRUE, 0, 0, mask, color};
+    HICON icon = CreateIconIndirect(&info);
+    DeleteObject(color);
+    DeleteObject(mask);
+    return icon;
+}
+
+int32_t gnos_tray(const uint8_t *pixels, size_t pixels_len, uint32_t side, const uint8_t *title, size_t title_len,
+                  const uint8_t *open, size_t open_len, const uint8_t *quit, size_t quit_len) {
+    if (side == 0 || side > 256 || pixels_len != (size_t)side * side * 4 || tray.icon != NULL) return GNOS_ERR_FAILED;
+    tray.icon = icon_from(pixels, (int)side);
+    if (tray.icon == NULL) return GNOS_ERR_FAILED;
+    put(tray.title, 64, title, title_len);
+    put(tray.open, 128, open, open_len);
+    put(tray.quit, 128, quit, quit_len);
+    return gnos_thread(run_tray, NULL) ? GNOS_OK : GNOS_ERR_FAILED;
+}
+
+void gnos_tray_text(const uint8_t *title, size_t title_len, const uint8_t *open, size_t open_len, const uint8_t *quit, size_t quit_len) {
+    struct tray_text *next = tray.window != NULL ? calloc(1, sizeof *next) : NULL;
+    if (next == NULL) return;
+    put(next->title, 64, title, title_len);
+    put(next->open, 128, open, open_len);
+    put(next->quit, 128, quit, quit_len);
+    if (!PostMessageW(tray.window, TRAY_TEXT, 0, (LPARAM)next)) free(next);
+}
+
+void gnos_tray_end(void) {
+    if (tray.window == NULL) return;
+    NOTIFYICONDATAW d = tray_data();
+    Shell_NotifyIconW(NIM_DELETE, &d);
+}
+
+/* --- this program ----------------------------------------------------------------------------- */
+
+uint64_t gnos_exe(uint8_t *out, size_t cap) {
+    static wchar_t path[32768];
+    DWORD n = GetModuleFileNameW(NULL, path, 32768);
+    if (n == 0 || n >= 32768) return 0;
+    int len = WideCharToMultiByte(CP_UTF8, 0, path, (int)n, (char *)out, (int)cap, NULL, NULL);
+    return len > 0 ? (uint64_t)len : 0;
+}
+
+void gnos_leave(int32_t code) { ExitProcess((UINT)code); }

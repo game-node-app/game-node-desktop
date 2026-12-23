@@ -1,0 +1,110 @@
+namespace gn.os
+
+test "locations follow the documented layout" {
+    let paths: DataPaths = DataPaths.in_base("/base")
+    if std.os.target() is .Windows {
+        assert paths.data_dir() == "\\base\\GameNode\\Desktop Blood" || paths.data_dir().contains("Desktop Blood")
+        assert paths.database_file().ends_with("gamenode.sqlite3")
+        assert paths.covers_dir().ends_with("covers")
+        assert paths.tools_cache_dir().ends_with("tools\\cache")
+        assert paths.tool_backups_dir().ends_with("private\\tool-backups")
+        assert paths.plugin_shared_data_file().ends_with("plugin-shared-data.gnpersistence")
+        assert paths.credential_file().ends_with("session-token")
+        assert paths.login_profile_dir("steam").ends_with("login\\steam")
+        return
+    }
+    assert paths.data_dir() == "/base/gamenode-blood"
+    assert paths.database_file() == "/base/gamenode-blood/gamenode.sqlite3"
+    assert paths.covers_dir() == "/base/gamenode-blood/covers"
+    assert paths.credential_file() == "/base/gamenode-blood/private/session-token"
+    assert paths.login_profile_dir("steam") == "/base/gamenode-blood/private/login/steam"
+    assert paths.tools_cache_dir() == "/base/gamenode-blood/tools/cache"
+    assert paths.tool_backups_dir() == "/base/gamenode-blood/private/tool-backups"
+    assert paths.plugin_shared_data_file() == "/base/gamenode-blood/plugin-shared-data.gnpersistence"
+    assert paths.logs_dir() == "/base/gamenode-blood/logs"
+    assert paths.log_file_name("2026-12-22") == "gamenode.2026-12-22.log"
+}
+
+test "the data directory follows XDG, then HOME, and GAMENODE_DATA_DIR wins" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("GAMENODE_DATA_DIR", "/tmp/gn-override")
+        assert DataPaths.from_env().data_dir() == "/tmp/gn-override"
+        std.sys.Env.Test.unset("GAMENODE_DATA_DIR")
+        if std.os.target() is .Windows {
+            std.sys.Env.Test.set("LOCALAPPDATA", "C:\\Users\\me\\AppData\\Local")
+            let resolved: str = DataPaths.from_env().data_dir()
+            assert resolved.starts_with("C:\\Users\\me\\AppData\\Local")
+            assert resolved.ends_with("Desktop Blood")
+            return
+        }
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/data")
+        assert DataPaths.from_env().data_dir() == "/data/gamenode-blood"
+        // A relative XDG_DATA_HOME is not a location: the documented default wins.
+        std.sys.Env.Test.set("XDG_DATA_HOME", "relative")
+        assert DataPaths.from_env().data_dir() == "/home/me/.local/share/gamenode-blood"
+        std.sys.Env.Test.unset("XDG_DATA_HOME")
+        assert DataPaths.from_env().data_dir() == "/home/me/.local/share/gamenode-blood"
+    }
+}
+
+test "joining keeps one separator and never loses a component" {
+    if std.os.target() is .Windows {
+        assert join("C:\\Users\\me", "Games") == "C:\\Users\\me\\Games"
+        return
+    }
+    assert join("/a", "b") == "/a/b"
+    assert join("/a/", "b") == "/a/b"
+    assert join("", "b") == "b"
+    assert join("/a", "") == "/a"
+}
+
+test "a provider login profile is owner only and removable" {
+    provide { std.sys.Host } {
+        provide { Native } {
+            let dir = std.r#test.TempDir.with_prefix("gnos-paths")?
+            defer dir.close()?
+            let paths: DataPaths = DataPaths.at(dir.join("data")?)
+            let profile: str = paths.ensure_login_profile_dir("fixture")?
+            assert profile == paths.login_profile_dir("fixture")
+            if std.os.target() is .Linux {
+                let private = try { std.sys.Fs.stat(paths.private_dir())? } catch { std.sys.IoError { .. } => fail PathError.Failed }
+                assert private.mode & 0o777u32.to_u16() == 448u16
+                let profile_meta = try { std.sys.Fs.stat(profile)? } catch { std.sys.IoError { .. } => fail PathError.Failed }
+                assert profile_meta.mode & 0o777u32.to_u16() == 448u16
+                let login = try { std.sys.Fs.stat(paths.login_dir())? } catch { std.sys.IoError { .. } => fail PathError.Failed }
+                assert login.mode & 0o777u32.to_u16() == 448u16
+            }
+            std.sys.Fs.write(join(profile, "Cookies"), std.bytes.of_str("profile data"))?
+
+            paths.remove_login_profile_dir("fixture")?
+            assert !(std.sys.Fs.exists(paths.login_profile_dir("fixture"))?)
+            paths.remove_login_profile_dir("fixture")?
+            let escaped = try { paths.ensure_login_profile_dir("../escape")? } catch { _ => "refused" }
+            assert escaped == "refused"
+            let other: bool = try { paths.remove_login_profile_dir("other/provider")?
+                true
+            } catch { _ => false }
+            assert !other
+        }
+    }
+}
+
+test "a link standing where a private directory belongs is refused" {
+    if std.os.target() is .Windows {
+        return
+    }
+    provide { std.sys.Host } {
+        provide { Native } {
+            let dir = std.r#test.TempDir.with_prefix("gnos-paths-link")?
+            defer dir.close()?
+            let paths: DataPaths = DataPaths.at(dir.join("data")?)
+            let target: str = dir.join("elsewhere")?
+            std.sys.Fs.make_dir_all(target)?
+            std.sys.Fs.make_dir_all(paths.data_dir())?
+            std.sys.Fs.symlink(target, paths.private_dir())?
+            let linked = try { paths.ensure_login_profile_dir("fixture")? } catch { _ => "refused" }
+            assert linked == "refused"
+        }
+    }
+}

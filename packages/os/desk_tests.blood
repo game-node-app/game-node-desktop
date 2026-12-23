@@ -1,0 +1,105 @@
+namespace gn.os
+
+test "this test process is in the list with its parent" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
+        let me = std.sys.Process.pid()
+        let list = Desk.processes()?
+        let mine = list.filter(|p| p.pid == me)
+        assert mine.len() == 1u64
+        assert mine[0].started > 1_700_000_000_000
+        assert mine[0].parent > 0u32
+    } }
+}
+
+test "a program runs with its arguments as they are" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
+        if std.os.windows() { return }
+        let (code, out) = Desk.run("/", ["sh", "-c", "printf '%s|' \"$@\"; pwd; exit 3", "x", "a b", "\"q\""])?
+        assert code == 3
+        assert out == "a b|\"q\"|/\n"
+        assert (try { let _ = Desk.spawn("/", ["/no/such/program"])?; false } catch { DeskError.NotFound => true, _ => false })
+        assert Desk.spawn("/", ["true"])? > 0u32
+    } }
+}
+
+test "a session without a keyring keeps secrets in a private file" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-desk")?
+        defer dir.close()?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood tests") } {
+            if std.os.windows() || (std.os.env("DBUS_SESSION_BUS_ADDRESS") ?? "") != "none:" { return }
+            assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.NotFound => true, _ => false })
+            Desk.secret_set("token", "a.b")?
+            assert Desk.secret_get("token")? == "a.b"
+            Desk.secret_delete("token")?
+            assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.NotFound => true, _ => false })
+        }
+    }
+}
+
+test "a second process gives its text to the first" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-one")?
+        defer dir.close()?
+        assert claim_instance(dir.path(), "x") == .First
+        assert claim_instance(dir.path(), "link app.gamenode://home") == .Forwarded
+        let seen = ""
+        for _ in 0..100u64 { if next_event() is .Some(e) { seen = e; break }; std.tasks.sleep(std.time.millis(10))? }
+        assert seen == "link app.gamenode://home"
+    }
+}
+
+test "a file and a folder tell who they are" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-files")?
+        defer dir.close()?
+        let game = dir.join("Game")?
+        std.sys.Fs.make_dir_all("$game/bin/deep")?
+        let head: Vec<u8> = Vec.zeroed_u8(512u64)
+        head[0] = 'M'
+        head[1] = 'Z'
+        std.sys.Fs.write("$game/bin/Play.exe", head)?
+        std.sys.Fs.write("$game/bin/deep/notes.txt", std.bytes.of_str("x"))?
+        std.sys.Fs.write("$game/bin/deep/other.EXE", std.bytes.of_str("not a program"))?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood tests") } {
+            let a = Desk.inspect("$game/bin/Play.exe")?
+            assert a.path.ends_with("Play.exe") && !a.identity.is_empty()
+            assert a.size == "512"
+            std.sys.Fs.rename("$game/bin/Play.exe", "$game/Play.exe")?
+            assert Desk.inspect("$game/Play.exe")?.identity == a.identity
+            assert (try { let _ = Desk.inspect("$game/none.exe")?; false } catch { DeskError.NotFound => true, _ => false })
+            assert Desk.folder("$game/bin/..")? .ends_with("Game")
+            assert (try { let _ = Desk.folder("$game/Play.exe")?; false } catch { _ => true })
+            let (list, cut) = Desk.programs(game)?
+            assert !cut
+            assert list.filter(|f| f.program).len() == (if std.os.windows() { 1u64 } else { 0u64 })
+        }
+    }
+}
+
+test "a 7z package is opened, and a dangerous one is refused" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        let packs = "${std.os.env("PWD") ?? "."}/packages/os/fixtures"
+        if std.os.windows() || !(std.sys.Fs.exists(packs)?) { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-7z")?
+        defer dir.close()?
+        provide { Desk.Live("${dir.path()}/private", "GameNode Desktop Blood tests") } {
+            let list = Desk.unpack("$packs/one.7z", "${dir.path()}/out", 1_000u64)?
+            assert list.len() == 6u64 && list[0].folder
+            assert std.sys.Fs.read_text("${dir.path()}/out/Opti 1.0/D3D12_OptiScaler/core.dll")? == "core one"
+            for (name, word) in [("up.7z", "forbidden path"), ("link.7z", "symbolic link"), ("one.7z", "limit")] {
+                let said = try { let _ = Desk.unpack("$packs/$name", "${dir.path()}/bad", if name == "one.7z" { 10u64 } else { 1_000u64 })?; "" } catch { BadPackage { why } => why, _ => "?" }
+                assert said.contains(word)
+            }
+            assert !(std.sys.Fs.exists("${dir.path()}/out.dll")?)
+            assert (try { let _ = Desk.unpack("$packs/none.7z", "", 10u64)?; false } catch { DeskError.NotFound => true, _ => false })
+            // A real release, when the test run names one.
+            let real = std.os.env("GN_TEST_PACKAGE") ?? ""
+            if !real.is_empty() {
+                let list = Desk.unpack(real, "${dir.path()}/real", 2_000_000_000u64)?
+                assert list.any(|p| p.path.ends_with("OptiScaler.dll"))
+                for p in list { if !p.folder { assert std.sys.Fs.stat("${dir.path()}/real/${p.path}")?.len == p.size } }
+            }
+        }
+    }
+}

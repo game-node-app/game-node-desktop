@@ -177,7 +177,7 @@ fn lookup_uid(m: Machine, e: Entry) -> Option<(u64, str)> {
     .None
 }
 
-fn auto_key(category: u64, uid: str) -> str { "$category:$uid" }
+pub fn auto_key(category: u64, uid: str) -> str { "$category:$uid" }
 
 pub fn Machine.match_status(m: Machine, e: Entry) -> gn.contract.MatchStatus {
     if m.chosen.get_view(e.key) is .Some(c) {
@@ -635,8 +635,6 @@ fn cache_loaded(mut m: Machine, op: u64, move cache: Cache) {
     for f in c.favorites { m.favorites.insert(f.0, f.1) }
     for k in c.excluded { m.excluded.insert(k.clone()) }
     for k in c.hidden { m.hidden.insert(k.clone()) }
-    for x in c.covers { m.covers.insert(x.0.clone(), x.1.clone()) }
-    for x in c.names { m.names.insert(x.0.clone(), x.1.clone()) }
     m.saved_views = c.saved_views.clone()
     if c.account_read_at is .Some(at) {
         m.account_ready = true
@@ -746,7 +744,7 @@ fn merge_scan(mut m: Machine, provider: str, records: Vec<Record>) {
     })
     for r in records {
         let key = entry_key(provider, r.id)
-        let e = Entry { key: key.clone(), provider: provider.clone(), store_id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), fields: r.fields.clone(), installed: true, first_seen: now, last_seen: now }
+        let e = Entry { key: key.clone(), provider: provider.clone(), store_id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), fields: r.fields.clone(), installed: true, first_seen: now }
         if m.entries.get_view(key) is .Some(was) {
             e.owned = was.owned
             e.shared = was.shared
@@ -795,7 +793,6 @@ fn merge_catalog(mut m: Machine, provider: str, result: CatalogResult, shared: b
                 let nameless = match e.name { .Some(n) => n.trim().is_empty(), .None => true }
                 if !e.installed && nameless { e.name = .Some(name.clone()) }
                 for f in r.fields.keys_view() { if !e.fields.contains(f) { e.fields.insert(f.clone(), r.fields.lookup(f).unwrap_or("")) } }
-                e.last_seen = now
                 m.entries.insert(move key, move e)
             }
         }

@@ -1,0 +1,164 @@
+/// The rows of the program itself: preferences, accounts, tools and plugins.
+namespace gn.store
+
+@derive(sql.Row)
+struct PreferenceRow { start_with_windows: bool, start_minimized: bool, close_to_tray: bool, locale: str, show_status_bar: bool, start_scope: str, discovery_on_start: bool, discovery_realtime: bool, tool_auto_check: bool, tool_default_channel: str }
+@derive(sql.Row)
+struct WindowRow { x: Option<i32>, y: Option<i32>, width: u32, height: u32, maximized: bool }
+@derive(sql.Row)
+struct PlaytimeRow { sync_enabled: bool, sync_explained: bool, source: str }
+@derive(sql.Row)
+struct BackupRow { automatic: bool, destination: str, retention: u64 }
+@derive(sql.Row)
+struct StateRow { previous_scheme_handler: Option<str>, folders_checked_at: Option<i64> }
+@derive(sql.Row)
+struct UserRow { id: str, name: str, email: Option<str>, image: Option<str> }
+@derive(sql.Row)
+struct StoreAccountRow { store: str, account_id: str, name: Option<str>, verified_at: Option<i64>, synced_at: Option<i64> }
+@derive(sql.Row)
+struct ReleaseRow { tool: str, channel: str, version: str, tag_name: str, published_at: str, download_url: str, asset_name: str, size_bytes: u64, sha256: Option<str>, cached_path: Option<str> }
+
+fn save_settings(tx: sql.Tx, s: gn.contract.Settings) needs { sql.Db } fails { sql.Error } {
+    let p = s.preferences.clone()
+    run(tx, sql"INSERT INTO preferences (id, start_with_windows, start_minimized, close_to_tray, locale, show_status_bar, start_scope, discovery_on_start, discovery_realtime, tool_auto_check, tool_default_channel) VALUES (1, ${p.start_with_windows}, ${p.start_minimized}, ${p.close_to_tray}, ${word(p.locale)}, ${p.show_status_bar}, ${word(p.start_scope)}, ${p.discovery_on_start}, ${p.discovery_realtime}, ${p.tool_auto_check}, ${word(p.tool_default_channel)}) ON CONFLICT (id) DO UPDATE SET start_with_windows = excluded.start_with_windows, start_minimized = excluded.start_minimized, close_to_tray = excluded.close_to_tray, locale = excluded.locale, show_status_bar = excluded.show_status_bar, start_scope = excluded.start_scope, discovery_on_start = excluded.discovery_on_start, discovery_realtime = excluded.discovery_realtime, tool_auto_check = excluded.tool_auto_check, tool_default_channel = excluded.tool_default_channel")?
+    run(tx, sql"DELETE FROM shared_excluded_stores")?
+    for x in p.shared_excluded { run(tx, sql"INSERT OR IGNORE INTO shared_excluded_stores (store) VALUES (${x})")? }
+    match s.window {
+        .Some(w) => { run(tx, sql"INSERT OR REPLACE INTO window_state (id, x, y, width, height, maximized) VALUES (1, ${w.x}, ${w.y}, ${w.width}, ${w.height}, ${w.maximized})")? }
+        .None => { run(tx, sql"DELETE FROM window_state")? }
+    }
+}
+
+fn load_settings(tx: sql.Tx) -> gn.contract.Settings needs { sql.Db } fails { sql.Error } {
+    let out = gn.contract.Settings {}
+    if tx.query_opt<PreferenceRow>(sql"SELECT * FROM preferences")? is .Some(p) {
+        out.preferences = gn.contract.AppPreferences {
+            start_with_windows: p.start_with_windows, start_minimized: p.start_minimized, close_to_tray: p.close_to_tray, locale: unword<gn.contract.LocalePreference>(p.locale)?
+            show_status_bar: p.show_status_bar, start_scope: unword<gn.contract.StartScopePreference>(p.start_scope)?, discovery_on_start: p.discovery_on_start, discovery_realtime: p.discovery_realtime
+            tool_auto_check: p.tool_auto_check, tool_default_channel: unword<gn.contract.ToolChannel>(p.tool_default_channel)?, shared_excluded: texts_of(tx, sql"SELECT store AS value FROM shared_excluded_stores ORDER BY store")?
+        }
+    }
+    if tx.query_opt<WindowRow>(sql"SELECT * FROM window_state")? is .Some(w) { out.window = .Some(gn.contract.WindowGeometry { x: w.x, y: w.y, width: w.width, height: w.height, maximized: w.maximized }) }
+    out
+}
+
+@derive(sql.Row)
+struct Text { value: str }
+fn texts_of(tx: sql.Tx, q: sql.Query) -> Vec<str> needs { sql.Db } fails { sql.Error } { [t.value.clone() for t in tx.query_as<Text>(q)?] }
+
+/// An account must exist before something can belong to it.
+fn need_account(tx: sql.Tx, id: str) needs { sql.Db } fails { sql.Error } { run(tx, sql"INSERT INTO accounts (id) VALUES (${id}) ON CONFLICT (id) DO NOTHING")? }
+
+fn save_user(tx: sql.Tx, user: Option<gn.contract.User>) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"UPDATE accounts SET is_current = 0, name = NULL, email = NULL, image = NULL WHERE is_current = 1")?
+    if user is .Some(u) { run(tx, sql"INSERT INTO accounts (id, is_current, name, email, image) VALUES (${u.id}, 1, ${u.name}, ${u.email}, ${u.image}) ON CONFLICT (id) DO UPDATE SET is_current = 1, name = excluded.name, email = excluded.email, image = excluded.image")? }
+}
+
+fn save_store_account(tx: sql.Tx, store: str, saved: Option<SavedAccount>) needs { sql.Db } fails { sql.Error } {
+    match saved {
+        .Some(a) => { run(tx, sql"INSERT OR REPLACE INTO store_accounts (store, account_id, name, verified_at, synced_at) VALUES (${store}, ${a.id}, ${a.name}, ${a.verified_at}, ${a.synced_at})")? }
+        .None => { run(tx, sql"DELETE FROM store_accounts WHERE store = ${store}")? }
+    }
+}
+
+fn save_tools(tx: sql.Tx, t: ToolList) needs { sql.Db } fails { sql.Error } {
+    let channel = word(t.channel)
+    run(tx, sql"DELETE FROM tool_releases WHERE tool = ${t.tool} AND channel = ${channel}")?
+    for n in 0..t.releases.len() {
+        let r = t.releases[n].clone()
+        run(tx, sql"INSERT INTO tool_releases (tool, channel, position, version, tag_name, published_at, download_url, asset_name, size_bytes, sha256, cached_path) VALUES (${t.tool}, ${channel}, ${n}, ${r.version}, ${r.tag_name}, ${r.published_at}, ${r.download_url}, ${r.asset_name}, ${r.size_bytes}, ${r.sha256}, ${r.cached_path})")?
+    }
+}
+
+fn load_tools(tx: sql.Tx) -> Vec<ToolList> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<ToolList> = []
+    for r in tx.query_as<ReleaseRow>(sql"SELECT * FROM tool_releases ORDER BY tool, channel, position")? {
+        let channel = unword<gn.contract.ToolChannel>(r.channel)?
+        if out.is_empty() || out[out.len() - 1u64].tool != r.tool || out[out.len() - 1u64].channel != channel { out.push(ToolList { tool: r.tool.clone(), channel: channel.clone() }) }
+        let last = out.len() - 1u64
+        out[last].releases.push(gn.contract.ToolRelease { tool_id: r.tool.clone(), channel, version: r.version.clone(), tag_name: r.tag_name.clone(), published_at: r.published_at.clone(), download_url: r.download_url.clone(), asset_name: r.asset_name.clone(), size_bytes: r.size_bytes, sha256: r.sha256.clone(), cached_path: r.cached_path.clone() })
+    }
+    out
+}
+
+// --- plugins -----------------------------------------------------------------------------------
+
+@derive(sql.Row)
+struct PluginRow { id: str, publisher_key: str, development: bool, bundle_id: Option<str>, bundle_name: Option<str>, update_sequence: u64 }
+@derive(sql.Row)
+struct VersionRow { plugin_id: str, slot: str, folder: str, digest: str, manifest: str }
+@derive(sql.Row)
+struct GrantRow { account_id: str, plugin_id: str }
+@derive(sql.Row)
+struct PlaceRow { id: str, kind: str, path: str }
+@derive(sql.Row)
+struct LaunchRow { entry_key: str, place_id: str }
+@derive(sql.Row)
+struct NameRow { entry_key: str, name: str }
+
+fn save_version(tx: sql.Tx, id: str, slot: str, k: Kept) needs { sql.Db } fails { sql.Error } { run(tx, sql"INSERT INTO plugin_versions (plugin_id, slot, folder, digest, manifest) VALUES (${id}, ${slot}, ${k.dir}, ${k.digest}, ${std.json.encode(k.manifest)})")? }
+
+fn save_plugin(tx: sql.Tx, x: InstalledPlugin) needs { sql.Db } fails { sql.Error } {
+    let id = x.now.manifest.id.clone()
+    let bundle = filled(x.bundle)
+    let bundle_name: Option<str> = if x.bundle.is_empty() { .None } else { .Some(x.bundle_name.clone()) }
+    run(tx, sql"INSERT INTO installed_plugins (id, publisher_key, development, bundle_id, bundle_name, update_sequence) VALUES (${id}, ${x.key}, ${x.development}, ${bundle}, ${bundle_name}, ${x.sequence}) ON CONFLICT (id) DO UPDATE SET publisher_key = excluded.publisher_key, development = excluded.development, bundle_id = excluded.bundle_id, bundle_name = excluded.bundle_name, update_sequence = excluded.update_sequence")?
+    run(tx, sql"DELETE FROM plugin_versions WHERE plugin_id = ${id}")?
+    save_version(tx, id, "current", x.now)?
+    if x.before is .Some(b) { save_version(tx, id, "previous", b)? }
+}
+
+fn save_rights(tx: sql.Tx, r: PluginRights) needs { sql.Db } fails { sql.Error } {
+    let (a, p) = (r.account.clone(), r.plugin.clone())
+    need_account(tx, a)?
+    run(tx, sql"DELETE FROM plugin_grants WHERE account_id = ${a} AND plugin_id = ${p}")?
+    run(tx, sql"INSERT INTO plugin_grants (account_id, plugin_id) VALUES (${a}, ${p})")?
+    for x in r.granted { run(tx, sql"INSERT OR IGNORE INTO plugin_permissions (account_id, plugin_id, permission) VALUES (${a}, ${p}, ${x})")? }
+    for x in r.places { run(tx, sql"INSERT INTO plugin_places (account_id, plugin_id, id, kind, path) VALUES (${a}, ${p}, ${x.id}, ${word(x.kind)}, ${x.path})")? }
+    for x in r.launches {
+        run(tx, sql"INSERT INTO plugin_launches (account_id, plugin_id, entry_key, place_id) VALUES (${a}, ${p}, ${x.key}, ${x.program})")?
+        for n in 0..x.arguments.len() { run(tx, sql"INSERT INTO plugin_launch_arguments (account_id, plugin_id, entry_key, position, value) VALUES (${a}, ${p}, ${x.key}, ${n}, ${x.arguments[n]})")? }
+    }
+    for x in r.names { run(tx, sql"INSERT INTO plugin_game_names (account_id, plugin_id, entry_key, name) VALUES (${a}, ${p}, ${x.key}, ${x.name})")? }
+}
+
+fn load_plugins(tx: sql.Tx) -> PluginDocs needs { sql.Db } fails { sql.Error } {
+    let out = PluginDocs {}
+    let versions: Map<str, Kept> = Map.new()
+    for v in tx.query_as<VersionRow>(sql"SELECT * FROM plugin_versions")? {
+        let manifest = try { std.json.decode<gn.plugin.Manifest>(v.manifest)? } catch { std.json.Bad { .. } => fail sql.Error.Decode }
+        versions.insert("${v.slot} ${v.plugin_id}", Kept { dir: v.folder.clone(), digest: v.digest.clone(), manifest })
+    }
+    for r in tx.query_as<PluginRow>(sql"SELECT * FROM installed_plugins ORDER BY id")? {
+        let .Some(now) = versions.lookup("current ${r.id}") else { fail sql.Error.Decode }
+        out.installed.push(InstalledPlugin { now, before: versions.lookup("previous ${r.id}"), key: r.publisher_key.clone(), development: r.development, bundle: r.bundle_id.clone() ?? "", bundle_name: r.bundle_name.clone() ?? "", sequence: r.update_sequence })
+    }
+    for g in tx.query_as<GrantRow>(sql"SELECT * FROM plugin_grants ORDER BY account_id, plugin_id")? {
+        let (a, p) = (g.account_id.clone(), g.plugin_id.clone())
+        let r = PluginRights { plugin: p.clone(), account: a.clone(), granted: texts_of(tx, sql"SELECT permission AS value FROM plugin_permissions WHERE account_id = ${a} AND plugin_id = ${p} ORDER BY permission")? }
+        for x in tx.query_as<PlaceRow>(sql"SELECT id, kind, path FROM plugin_places WHERE account_id = ${a} AND plugin_id = ${p} ORDER BY id")? { r.places.push(Place { id: x.id.clone(), kind: unword<PlaceKind>(x.kind)?, path: x.path.clone() }) }
+        let arguments = lines_of(tx.query_as<Line>(sql"SELECT entry_key AS owner, value FROM plugin_launch_arguments WHERE account_id = ${a} AND plugin_id = ${p} ORDER BY entry_key, position")?)
+        for x in tx.query_as<LaunchRow>(sql"SELECT entry_key, place_id FROM plugin_launches WHERE account_id = ${a} AND plugin_id = ${p} ORDER BY entry_key")? { r.launches.push(CustomLaunch { key: x.entry_key.clone(), program: x.place_id.clone(), arguments: arguments.lookup(x.entry_key) ?? [] }) }
+        for x in tx.query_as<NameRow>(sql"SELECT entry_key, name FROM plugin_game_names WHERE account_id = ${a} AND plugin_id = ${p} ORDER BY entry_key")? { r.names.push(GivenName { key: x.entry_key.clone(), name: x.name.clone() }) }
+        out.rights.push(r)
+    }
+    out
+}
+
+// --- everything at the start -------------------------------------------------------------------
+
+/// What the app needs before an account is open. It reads one state of the database.
+pub fn load_start() -> Start needs { sql.Db } fails { sql.Error } {
+    sql.tx(|mut tx| {
+        let out = Start { settings: load_settings(tx)?, tools: load_tools(tx)?, plugins: load_plugins(tx)?, local: load_local(tx)?, disabled: texts_of(tx, sql"SELECT plugin_id AS value FROM disabled_plugins ORDER BY plugin_id")? }
+        if tx.query_opt<UserRow>(sql"SELECT id, name, email, image FROM accounts WHERE is_current = 1")? is .Some(u) { out.user = .Some(gn.contract.User { id: u.id.clone(), name: u.name.clone(), email: u.email.clone(), image: u.image.clone() }) }
+        if tx.query_opt<PlaytimeRow>(sql"SELECT * FROM playtime_preferences")? is .Some(p) {
+            out.sync = SyncPrefs { enabled: p.sync_enabled, explained: p.sync_explained }
+            out.source = unword<gn.contract.PlaytimeSource>(p.source)?
+        }
+        if tx.query_opt<BackupRow>(sql"SELECT * FROM backup_preferences")? is .Some(b) { out.local.settings = .Some(gn.contract.BackupSettings { automatic: b.automatic, destination: b.destination.clone(), retention: b.retention }) }
+        if tx.query_opt<StateRow>(sql"SELECT * FROM app_state")? is .Some(s) { out.scheme = s.previous_scheme_handler.clone() ?? ""; out.local.checked = s.folders_checked_at }
+        for a in tx.query_as<StoreAccountRow>(sql"SELECT * FROM store_accounts ORDER BY store")? { out.accounts.push((a.store.clone(), SavedAccount { id: a.account_id.clone(), name: a.name.clone(), verified_at: a.verified_at, synced_at: a.synced_at })) }
+        out
+    })?
+}

@@ -10,63 +10,51 @@ fn secret(name: str) -> SecretLoad needs { gn.os.Desk } {
 fn set_secret(name: str, value: str) -> bool needs { gn.os.Desk } { try { gn.os.Desk.secret_set(name, value)?; true } catch { _ => false } }
 fn drop_secret(name: str) -> bool needs { gn.os.Desk } { try { gn.os.Desk.secret_delete(name)?; true } catch { gn.os.DeskError.NotFound => true, _ => false } }
 
-fn saved(changes: Vec<gn.store.Change>) -> bool needs { sql.Db } { try { gn.store.write(changes)?; true } catch { _ => false } }
+/// Whether the core may save. After a read that failed it may not to the end of the run: it then has less
+/// than the file, and its next change would replace what could not be read.
+@derive(Copy, Eq)
+pub enum Saving { Works, NotNow, Never }
 
-fn read_boot(stores: Vec<str>) -> Boot needs { sql.Db, gn.os.Desk } fails { sql.Error } {
-    let b = Boot {}
-    if gn.store.read_doc<gn.contract.Settings>("app", "settings")? is .Some(s) { b.settings = s.clone() }
-    b.user = gn.store.read_doc<gn.contract.User>("app", "user")?
-    if gn.store.read_doc<SyncPrefs>("app", "sync")? is .Some(s) { b.sync = s }
-    if gn.store.read_doc<gn.contract.PlaytimeSource>("app", "source")? is .Some(s) { b.source = s.clone() }
-    b.accounts = gn.store.read_docs<SavedAccount>("stores")?
-    b.scheme = gn.store.read_doc<str>("app", "scheme")? ?? ""
-    b.disabled = [d.0.clone() for d in gn.store.read_docs<bool>("disabled")?]
-    for id in stores { b.secrets.push((id.clone(), secret("$SECRET_PREFIX$id"))) }
-    b.local = read_local()?
-    b.tools = read_tools()?
-    b.plugins = PluginDocs { installed: [d.1.clone() for d in gn.store.read_docs<InstalledPlugin>("plugins")?], rights: [d.1.clone() for d in gn.store.read_docs<PluginRights>("plugin_rights")?] }
-    b
+fn unread(e: sql.Error, mut saving: Saving) needs { Inbox } {
+    saving = .Never
+    Inbox.put(.Trouble(if e is .MigrationMismatch { .. } { .Newer } else { .Unreadable }))
 }
 
-fn read_play(account: str) -> PlayDocs needs { sql.Db } fails { sql.Error } {
-    PlayDocs {
-        sessions: [d.1.clone() for d in gn.store.read_docs<PlaySession>(play_set(account, "sessions"))?]
-        totals: [d.1.clone() for d in gn.store.read_docs<Total>(play_set(account, "totals"))?]
-        sent: [d.1.clone() for d in gn.store.read_docs<Sent>(play_set(account, "sent"))?]
-        summary: gn.store.read_doc<gn.contract.SyncSummary>(play_set(account, "state"), "summary")?
-        names: gn.store.read_docs<Inferred>("local/names/$account")?
-    }
+/// Saves all changes or none.
+fn saved(changes: Vec<gn.store.Change>, saving: Saving) -> bool needs { Inbox, sql.Db } {
+    let ok = saving is .Works && try { gn.store.write(changes)?; true } catch { _ => false }
+    if !ok { Inbox.put(.Trouble(.NotSaved)) }
+    ok
 }
 
-/// The core has no lists, so what an answer does not bring comes from the saved document.
-fn save_achievements(set: str, games: Vec<AchSave>) -> bool needs { sql.Db } {
-    let changes: Vec<gn.store.Change> = []
-    for g in games {
-        let next = g.game.clone()
-        if g.keep_list || next.list.any(|r| r.global_centi is .None) {
-            if (gn.store.read_doc<AchGame>(set, g.id) ?? .None) is .Some(old) { if g.keep_list { next.list = old.list.clone() } else { keep_rarity(mut next.list, old.list) } }
-        }
-        changes.push(gn.store.put(set, g.id, next))
-    }
-    saved(changes)
+fn read_boot(saving: Saving) -> gn.store.Start needs { sql.Db } fails { sql.Error } {
+    if !(saving is .Works) { fail sql.Error.Connection }
+    gn.store.prepare()?
+    gn.store.load_start()?
+}
+
+fn read_library(account: str, saving: Saving) -> gn.store.Library needs { sql.Db } fails { sql.Error } {
+    if !(saving is .Works) { fail sql.Error.Connection }
+    gn.store.load_library(account)?
 }
 
 /// Lines of the log need no database.
 fn log_job(job: StoreJob) needs { std.sys.Fs } { if job is .Log { dir, name, lines } { write_log(dir, name, lines) } }
 
-pub fn run_store(job: StoreJob) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
+/// Does one job. `saving` says whether the database may change.
+pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
     match job {
-        .Boot(stores) => Inbox.put(.Boot(try { gn.store.prepare()?; read_boot(stores)? } catch { _ => Boot { broken: true } }))
+        .Boot(stores) => {
+            let data = try { read_boot(saving)? } catch { e => { unread(e, mut saving); gn.store.Start {} } }
+            Inbox.put(.Boot(Boot { data: move data, secrets: [(id.clone(), secret("$SECRET_PREFIX$id")) for id in stores] }))
+        }
         .Library { op, account } => {
-            let cache = gn.library.Cache {}
-            let layout: Option<gn.contract.LibraryLayout> = .None
-            let play = PlayDocs {}
-            try { let (a, b) = gn.store.load_library(account)?; cache = move a; layout = move b; play = read_play(account)? } catch { _ => {} }
+            let gn.store.Library { cache, layout, play } = try { read_library(account, saving)? } catch { e => { unread(e, mut saving); gn.store.Library {} } }
             Inbox.put(.Library { op, cache, layout, play })
         }
-        .Write(changes) => { if !saved(changes) { Inbox.put(.Note("could not save a change in the database")) } }
-        .View { op, id, changes } => event(.ViewSaved { op, id: if saved(changes) { .Some(id) } else { .None } })
-        .Settings { changes, before } => { if !saved(changes) { Inbox.put(.SettingFailed(before.clone())) } }
+        .Write(changes) => { let _ = saved(changes, saving) }
+        .View { op, id, change } => event(.ViewSaved { op, id: if saved([change.clone()], saving) { .Some(id) } else { .None } })
+        .Settings { settings, before } => { if !saved([.Settings(settings.clone())], saving) { Inbox.put(.SettingFailed(before.clone())) } }
         .LoadSession(op) => {
             let found: gn.account.Loaded = match secret(SESSION_SECRET) { .None => .None, .Unreadable => .Unreadable, .Found(t) => match gn.account.SessionCredential.new(t.clone()) { .Some(k) => .Found(k), .None => .None } }
             Inbox.put(.Auth(.Loaded { op, found }))
@@ -81,15 +69,17 @@ pub fn run_store(job: StoreJob) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, 
         .DeleteSecret { store, gen, account } => {
             let ok = drop_secret("$SECRET_PREFIX$store")
             if account.is_empty() { return }
-            if ok { ok = saved([.Drop { set: "stores", key: store.clone() }, .Clear("achievements/$store/$account")]) }
+            if ok { ok = saved([.StoreAccount { store: store.clone(), saved: .None }, .DropAchievements { store: store.clone(), account: account.clone() }], saving) }
             Inbox.put(.Store(.Forgotten { store: store.clone(), gen, ok }))
         }
-        .LoadAchievements { store, account } => Inbox.put(.AchievementCache { store: store.clone(), account: account.clone(), games: gn.store.read_docs_without<AchGame>("achievements/$store/$account", "list") ?? [] })
-        .ReadAchievements { store, account, id } => {
-            let found = gn.store.read_doc<AchGame>("achievements/$store/$account", id) ?? .None
-            Inbox.put(.AchievementList { store: store.clone(), account: account.clone(), id: id.clone(), list: match found { .Some(g) => g.list.clone(), .None => [] } })
+        .LoadAchievements { store, account } => {
+            let games = try { gn.store.load_achievements(store, account)? } catch { e => { unread(e, mut saving); [] } }
+            Inbox.put(.AchievementCache { store: store.clone(), account: account.clone(), games })
         }
-        .SaveAchievements { store, account, games } => { if !save_achievements("achievements/$store/$account", games) { Inbox.put(.Note("could not save a change in the database")) } }
+        .ReadAchievements { store, account, id } => {
+            let list = try { gn.store.load_achievement_list(store, account, id)? } catch { e => { unread(e, mut saving); [] } }
+            Inbox.put(.AchievementList { store: store.clone(), account: account.clone(), id: id.clone(), list })
+        }
         .Log { dir, name, lines } => write_log(dir, name, lines)
     }
 }

@@ -1,58 +1,275 @@
 namespace gn.store
 
-fn world() -> gn.library.Machine {
-    let m = gn.library.Machine { account: "u1", phase: .Ready, now: 100, account_read_at: 90 }
+fn ready() needs { sql.Db } fails { sql.Error } { prepare()?; prepare()? }
+fn count(q: sql.Query) -> i64 needs { sql.Db } fails { sql.Error } { q.scalar<i64>()? }
+fn json<T: std.Json>(x: T) -> str { std.json.encode(x) }
+
+fn entry(id: str) -> gn.library.Entry {
     let fields: Map<str, str> = Map.new()
     fields.insert("execution", "proton")
-    m.entries.insert("steam:1", gn.library.Entry { key: "steam:1", provider: "steam", store_id: "1", name: .Some("Ação \"x\""), fields: move fields, installed: true, target: .Some(gn.library.Target { spec: .Uri("steam://run/1"), approved: true }) })
-    m.scans.insert("steam", gn.library.Scan { provider: "steam", last_catalog_at: .Some(5), catalog_error: .Some(.Expired) })
-    m.games.insert(7u64, gn.library.Game { id: 7u64, name: "Game", platforms: ["PC"] })
-    m.favorites.insert(7u64, gn.library.Favorite { on: true, pending: true })
-    m.hidden.insert("steam:1")
-    m.account_entries.insert(7u64, gn.library.AccountEntry { id: "e", game_id: 7u64, status: .Some(.Playing) })
-    m.layout.scope = .Collection("c1")
-    m.layout.collapsed_groups = [gn.contract.CollapsedGroup { by: .Store, id: "steam" }]
-    m
+    gn.library.Entry { key: "shop:$id", provider: "shop", store_id: id.clone(), name: .Some("Ação \"$id\""), install_dir: "/g/$id", fields: move fields, installed: true, owned: true, first_seen: 7, target: .Some(gn.library.Target { spec: .Uri("shop://run/$id"), approved: true, reported_at: 9 }) }
 }
 
-fn round_trip() -> () needs { sql.Db } fails { sql.Error } {
-    prepare()?
-    prepare()?
-    let m = world()
-    let effects: Vec<gn.library.Effect> = [.SaveLayout, .SaveProvider("steam"), .SaveGames([7u64]), .SaveFavorite(7u64), .SaveHidden { keys: [], hidden: true }, .SaveAccount]
-    for f in effects { write(library_changes(m, f))? }
-    write([put(library_set("u1", "views"), "3", gn.contract.SavedView { id: 3u64, name: "V", payload: gn.contract.SavedViewPayload { filters: gn.contract.LibraryFilters { release: .Decade(1990) } } })])?
-    let (c, layout) = load_library("u1")?
-    assert c.entries.len() == 1u64
-    assert c.entries[0].name == .Some("Ação \"x\"")
-    assert c.entries[0].field("execution") == "proton"
-    assert c.entries[0].target is .Some(t) && t.approved && t.spec.same(.Uri("steam://run/1"))
-    assert c.scans[0].catalog_error == .Some(.Expired)
-    assert c.games[0].platforms == ["PC"]
-    assert c.favorites[0].1.pending
-    assert c.hidden == ["steam:1"]
-    assert c.account_read_at == .Some(90)
-    assert c.account_entries[0].status == .Some(.Playing)
-    assert c.saved_views[0].payload.filters.release == .Decade(1990)
-    assert layout == .Some(m.layout.clone())
-    let (none, no_layout) = load_library("u2")?
-    assert none.entries.is_empty() && no_layout is .None
-    write([.Drop { set: library_set("u1", "views"), key: "3" }, .Clear(library_set("u1", "games"))])?
-    let (after, _) = load_library("u1")?
-    assert after.games.is_empty() && after.saved_views.is_empty()
+fn all_filters() -> gn.contract.LibraryFilters {
+    gn.contract.LibraryFilters {
+        availability: gn.contract.AvailabilityFilter { installed: true, owned: true, shared: true }, stores: ["shop", "other"], match_states: [.Matched, .Ambiguous, .Unmatched, .NoGame]
+        gamenode_status: [.Playing, .Finished, .Planned, .Ongoing, .Dropped, .InLibrary, .NotInLibrary], playtime: .AtLeast100h, played: .Unplayed, last_played: .OlderThanYear, release: .Decade(1990), added: .Last7Days
+        execution: [.Native, .Proton, .Unknown], favorites_only: true, running_only: true, show_hidden: true
+    }
 }
 
-test "the library cache survives the database" { provide { sql.sqlite.Memory } { round_trip()? } }
+fn library_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let m = gn.library.Machine { account: "u1", phase: .Ready, now: 100, account_read_at: 90 }
+    m.entries.insert("shop:1", entry("1"))
+    let program = entry("2")
+    program.target = .Some(gn.library.Target { spec: .Executable { root: "/g", path: "b.exe", arguments: ["-a", "", "b c"], working_directory: "/g" }, revision: 3u64, available: false })
+    m.entries.insert("shop:2", program)
+    m.entries.insert("shop:gone", gn.library.Entry { key: "shop:gone", provider: "shop", store_id: "gone" })
+    m.scans.insert("shop", gn.library.Scan { provider: "shop", last_success_at: .Some(4), last_catalog_at: .Some(5), catalog_error: .Some(.Expired), library_folders: .Some(2u64), detected: .Some(false) })
+    m.games.insert(7u64, gn.library.Game { id: 7u64, name: "Game", release_year: .Some(1999), platforms: ["PC", "Mac"], cover_file: .Some("c.webp") })
+    m.favorites.insert(7u64, gn.library.Favorite { on: false, pending: true })
+    m.favorites.insert(8u64, gn.library.Favorite { on: true })
+    m.autos.insert(gn.library.auto_key(1u64, "1"), gn.library.AutoMatch { category: 1u64, uid: "1", game_ids: [7u64, 8u64], checked_at: 3 })
+    m.autos.insert(gn.library.auto_key(1u64, "2"), gn.library.AutoMatch { category: 1u64, uid: "2", game_ids: [], checked_at: 3 })
+    m.chosen.insert("shop:1", gn.library.Chosen { entry_key: "shop:1", game_id: .None, chosen_at: 6, by_plugin: true })
+    m.excluded.insert("shop:9")
+    m.account_entries.insert(7u64, gn.library.AccountEntry { id: "e", game_id: 7u64, status: .Some(.Playing), collection_ids: ["c2", "c1"], platform_ids: [6u64, 5u64], finished_at: .Some("2020-01-01") })
+    m.collections = [gn.library.Collection { id: "c2", name: "Z", default_status: .Some(.Ongoing) }, gn.library.Collection { id: "c1", name: "A" }]
+    m.layout = gn.contract.LibraryLayout { view: .List, cover_size: .Large, scope: .Collection("c1"), sort: gn.contract.Sort { key: .Playtime, direction: .Descending }, filters: all_filters(), group: .ReleaseDecade, collapsed_groups: [gn.contract.CollapsedGroup { by: .Store, id: "shop" }, gn.contract.CollapsedGroup { by: .MatchState, id: "x" }], sidebar_width: 200u64, detail_width: 300u64, detail_open: false, sidebar_collapsed: true }
+    let effects: Vec<gn.library.Effect> = [.SaveLayout, .SaveProvider("shop"), .SaveGames([7u64]), .SaveMatches { category: 1u64, uids: ["1", "2"] }, .SaveChoice("shop:1"), .SaveFavorite(7u64), .SaveFavorite(8u64), .SaveHidden { keys: ["shop:1", "shop:2"], hidden: true }, .SaveHidden { keys: ["shop:2"], hidden: false }, .SaveExcluded, .SaveAccount]
+    // Twice, because every change must also replace itself.
+    for _ in 0..2 { for f in effects { match library_change(m, f) { .Some(c) => write([c])?, .None => assert false } } }
+    let view = gn.contract.SavedView { id: 3u64, name: "V", position: 1u64, created_at: 8, payload: gn.contract.SavedViewPayload { scope: .SavedView(2u64), filters: gn.contract.LibraryFilters { release: .Unknown } } }
+    write([.View { account: "u1", view: view.clone() }])?
 
-test "a file keeps its documents and a bad one is skipped" {
+    let l = load_library("u1")?
+    assert l.cache.entries.len() == 2u64
+    for e in l.cache.entries { match m.entries.lookup(e.key) { .Some(was) => assert same_entry(e, was), .None => assert false } }
+    assert json(l.cache.scans[0]) == json(m.scans.lookup("shop"))
+    assert json(l.cache.games[0]) == json(m.games.lookup(7u64))
+    assert l.cache.favorites.len() == 2u64 && l.cache.favorites[0].1.pending && !l.cache.favorites[0].1.on && l.cache.favorites[1].1.on
+    assert l.cache.auto_matches[0].game_ids == [7u64, 8u64] && l.cache.auto_matches[1].game_ids.is_empty()
+    assert l.cache.chosen[0].by_plugin && l.cache.chosen[0].game_id is .None
+    assert l.cache.hidden == ["shop:1"] && l.cache.excluded == ["shop:9"]
+    assert l.cache.account_read_at == .Some(90)
+    assert json(l.cache.account_entries[0]) == json(m.account_entries.lookup(7u64))
+    assert json(l.cache.collections) == json(m.collections)
+    assert l.cache.saved_views == [view]
+    assert l.layout == .Some(m.layout.clone())
+
+    // Another account sees nothing of it, and a game out of the store leaves with its parts.
+    let other = load_library("u2")?
+    assert other.cache.entries.is_empty() && other.layout is .None && other.cache.account_read_at is .None
+    let _ = m.entries.remove("shop:2")
+    let none: Vec<gn.library.AccountEntry> = []
+    m.favorites.insert(7u64, gn.library.Favorite {})
+    let next: Vec<gn.library.Effect> = [.SaveTarget("shop:1"), .ForgetChoice("shop:1"), .DeleteView(3u64), .SaveFavorite(7u64)]
+    for f in next { match library_change(m, f) { .Some(c) => write([c])?, .None => assert false } }
+    write([.AccountEntry { account: "u1", game: 7u64, entry: .None }, .Account { account: "u1", read_at: 91, entries: none, collections: [] }])?
+    let after = load_library("u1")?
+    assert after.cache.entries.len() == 1u64 && after.cache.chosen.is_empty() && after.cache.saved_views.is_empty() && after.cache.account_entries.is_empty() && after.cache.collections.is_empty()
+    assert after.cache.favorites.len() == 1u64
+    assert count(sql"SELECT (SELECT count(*) FROM library_entry_fields) + (SELECT count(*) FROM library_entry_target_arguments) + (SELECT count(*) FROM account_entry_platforms)")? == 1
+}
+test "the library of an account survives the database" { provide { sql.sqlite.Memory } { library_round_trip()? } }
+
+fn quiet_scan() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let list: Vec<gn.library.Entry> = [entry("1"), entry("2")]
+    write([.StoreEntries { account: "u", store: "shop", entries: list.clone(), scan: .None }])?
+    // A trigger counts what the next scan writes.
+    sql"CREATE TABLE touched (key TEXT)".exec()?
+    sql"CREATE TRIGGER t AFTER INSERT ON library_entries BEGIN INSERT INTO touched VALUES (new.entry_key); END".exec()?
+    write([.StoreEntries { account: "u", store: "shop", entries: list.clone(), scan: .None }])?
+    assert count(sql"SELECT count(*) FROM touched")? == 0
+    list[1].install_dir = "/moved"
+    write([.StoreEntries { account: "u", store: "shop", entries: list, scan: .None }])?
+    assert count(sql"SELECT count(*) FROM touched WHERE key = 'shop:2'")? == 1 && count(sql"SELECT count(*) FROM touched")? == 1
+}
+test "a scan writes only the games that changed" { provide { sql.sqlite.Memory } { quiet_scan()? } }
+
+/// Every word of every enum that has a CHECK or that comes back from a text.
+fn words() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let scopes: Vec<gn.contract.LibraryScope> = [.All, .Installed, .Favorites, .Recent, .Running, .Collection("c"), .SavedView(4u64)]
+    let keys: Vec<gn.contract.SortKey> = [.Title, .Provider, .MatchStatus, .GameNodeStatus, .ReleaseYear, .Playtime, .LastPlayed, .DateAdded]
+    let groups: Vec<gn.contract.GroupBy> = [.None, .Store, .GameNodeStatus, .MatchState, .Installation, .ReleaseDecade]
+    let ages: Vec<gn.contract.AgeFilter> = [.Any, .Last7Days, .Last30Days, .Last90Days, .LastYear, .OlderThanYear]
+    let releases: Vec<gn.contract.ReleaseFilter> = [.Any, .Earlier, .Unknown, .Decade(2010)]
+    let times: Vec<gn.contract.PlaytimeThreshold> = [.Any, .AtLeast10h, .AtLeast100h]
+    let played: Vec<gn.contract.PlayedFilter> = [.Any, .Played, .Unplayed]
+    let sizes: Vec<gn.contract.CoverSize> = [.Small, .Medium, .Large]
+    for n in 0..8u64 {
+        let filters = gn.contract.LibraryFilters { last_played: ages[n % 6u64], added: ages[(n + 1u64) % 6u64], release: releases[n % 4u64], playtime: times[n % 3u64], played: played[n % 3u64] }
+        let l = gn.contract.LibraryLayout { scope: scopes[n % 7u64].clone(), sort: gn.contract.Sort { key: keys[n] }, group: groups[n % 6u64], cover_size: sizes[n % 3u64], filters, collapsed_groups: [gn.contract.CollapsedGroup { by: groups[n % 6u64], id: "g" }] }
+        write([.Layout { account: "u", layout: l.clone() }])?
+        assert load_library("u")?.layout == .Some(l)
+    }
+    let statuses = gn.contract.ENTRY_STATUSES
+    for s in statuses { write([.AccountEntry { account: "u", game: 1u64, entry: .Some(gn.library.AccountEntry { id: "e", game_id: 1u64, status: .Some(s) }) }])?; assert load_library("u")?.cache.account_entries[0].status == .Some(s) }
+
+    let locales: Vec<gn.contract.LocalePreference> = [.System, .En, .PtBr]
+    let starts: Vec<gn.contract.StartScopePreference> = [.Last, .All, .Installed, .Favorites, .Recent]
+    let channels: Vec<gn.contract.ToolChannel> = [.Stable, .Nightly]
+    for n in 0..5u64 {
+        let s = gn.contract.Settings { preferences: gn.contract.AppPreferences { locale: locales[n % 3u64], start_scope: starts[n], tool_default_channel: channels[n % 2u64], shared_excluded: ["a", "b"], start_with_windows: n % 2u64 == 0u64, show_status_bar: n % 2u64 == 1u64 }, window: if n == 4u64 { .None } else { .Some(gn.contract.WindowGeometry { x: .Some(-5), y: .None, width: 900u32, height: 600u32, maximized: true }) } }
+        write([.Settings(s.clone())])?
+        assert load_start()?.settings == s
+    }
+    let sources: Vec<gn.contract.PlaytimeSource> = [.Internal, .Store]
+    for s in sources { write([.Source(s.clone())])?; assert load_start()?.source == s }
+}
+test "every word of the model has its place" { provide { sql.sqlite.Memory } { words()? } }
+
+fn program_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let empty = load_start()?
+    assert empty.settings == gn.contract.Settings {} && empty.user is .None && empty.sync.enabled && empty.scheme.is_empty() && empty.local.settings is .None
+    let user = gn.contract.User { id: "u", name: "Ana", email: .Some("a@b") }
+    let release = gn.contract.ToolRelease { tool_id: "tool", channel: .Nightly, version: "2", tag_name: "v2", published_at: "2026", download_url: "https://x", asset_name: "a.zip", size_bytes: 5u64, sha256: .Some("ab") }
+    let older = gn.contract.ToolRelease { version: "1", ..release.clone() }
+    let changes: Vec<Change> = [
+        .User(.Some(user.clone())), .Sync(SyncPrefs { enabled: false, explained: true }), .Source(.Internal), .Scheme("old.exe"), .FoldersChecked(50), .Backups(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
+        .StoreAccount { store: "shop", saved: .Some(SavedAccount { id: "7", name: .Some("ana"), synced_at: .Some(3) }) }, .PluginOn { id: "x", on: false }, .PluginOn { id: "y", on: false }, .PluginOn { id: "y", on: true }
+        .Tools(ToolList { tool: "tool", channel: .Nightly, releases: [release.clone(), older.clone()] })
+    ]
+    write(changes.clone())?
+    write(changes)?
+    let s = load_start()?
+    assert s.user == .Some(user) && !s.sync.enabled && s.sync.explained && s.source is .Internal && s.scheme == "old.exe" && s.local.checked == .Some(50) && s.disabled == ["x"]
+    assert s.local.settings == .Some(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
+    assert s.accounts.len() == 1u64 && s.accounts[0].0 == "shop" && s.accounts[0].1.name == .Some("ana")
+    assert s.tools.len() == 1u64 && s.tools[0].releases == [release, older]
+    // The next user takes the place; a sign-out leaves nobody, and no name behind.
+    write([.User(.Some(gn.contract.User { id: "v", name: "Bia" }))])?
+    assert load_start()?.user is .Some(u) && u.id == "v"
+    write([.User(.None), .Scheme(""), .StoreAccount { store: "shop", saved: .None }])?
+    let out = load_start()?
+    assert out.user is .None && out.scheme.is_empty() && out.accounts.is_empty()
+    assert count(sql"SELECT count(*) FROM accounts WHERE name IS NOT NULL OR email IS NOT NULL")? == 0 && count(sql"SELECT count(*) FROM accounts")? == 2
+}
+test "the program keeps its own data" { provide { sql.sqlite.Memory } { program_round_trip()? } }
+
+fn play_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let a = "u"
+    let running = PlaySession { id: "s2", key: "shop:1", started_at: 20, checkpoint_at: 25, game_id: .Some(7u64) }
+    let summary = gn.contract.SyncSummary { completed_at: 9, accepted_games: 2u64, stores: 1u64, held: 0u64 }
+    let changes: Vec<Change> = [
+        .Session { account: a.clone(), session: PlaySession { id: "s1", key: "shop:1", started_at: 10, ended_at: .Some(15), checkpoint_at: 15 } }, .Session { account: a.clone(), session: running.clone() }
+        .Totals { account: a.clone(), list: [Total { key: "shop:1", provider: "shop", seconds: 60, last_played: .Some(15) }] }
+        .Sent { account: a.clone(), list: [Sent { provider: "shop", game_id: 7u64, accepted: .Some(60) }, Sent { provider: "shop", game_id: 8u64, rejected: .Some(6) }] }, .Summary { account: a.clone(), summary: summary.clone() }
+    ]
+    write(changes.clone())?
+    write(changes)?
+    let p = load_library(a)?.play
+    assert p.sessions.len() == 2u64 && json(p.sessions[1]) == json(running) && p.sessions[0].ended_at == .Some(15)
+    assert p.totals.len() == 1u64 && p.totals[0].provider == "shop" && p.totals[0].last_played == .Some(15)
+    assert p.sent.len() == 2u64 && p.sent[0].accepted == .Some(60) && p.sent[1].rejected == .Some(6)
+    assert p.summary == .Some(summary)
+
+    let first = gn.contract.AchievementRecord { id: "a", name: "First", unlocked: true, unlocked_at: .Some(4), global_centi: .Some(120u64), position: 0u64 }
+    let second = gn.contract.AchievementRecord { id: "b", name: "Second", hidden: true, icon_file: .Some("i"), global_centi: .Some(5u64), position: 1u64 }
+    let sum = gn.contract.AchievementSummary { state: .Ready, unlocked: 1u64, total: 2u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "a", name: "First", unlocked_at: .Some(4) }), last_success_at: .Some(8) }
+    write([.Achievements { store: "shop", account: "7", games: [AchSave { id: "1", game: AchGame { summary: sum.clone(), pt_br: true, attempt_at: 8, list: [first.clone(), second.clone()] } }] }])?
+    assert load_achievement_list("shop", "7", "1")? == [first.clone(), second.clone()]
+    let g = load_achievements("shop", "7")?
+    assert g.len() == 1u64 && g[0].1.summary == sum && g[0].1.pt_br && g[0].1.list.is_empty()
+    // A failure keeps the list, and an answer without rarity keeps the rarity that is known.
+    let failed = gn.contract.AchievementSummary { state: .Failed, failure: .Some(.Privacy), ..sum.clone() }
+    write([.Achievements { store: "shop", account: "7", games: [AchSave { id: "1", game: AchGame { summary: failed.clone() }, keep_list: true }] }])?
+    assert load_achievement_list("shop", "7", "1")?.len() == 2u64 && load_achievements("shop", "7")?[0].1.summary == failed
+    let renamed = gn.contract.AchievementRecord { name: "Um", global_centi: .None, ..first.clone() }
+    write([.Achievements { store: "shop", account: "7", games: [AchSave { id: "1", game: AchGame { summary: sum, list: [renamed] } }] }])?
+    let list = load_achievement_list("shop", "7", "1")?
+    assert list.len() == 1u64 && list[0].name == "Um" && list[0].global_centi == .Some(120u64)
+    write([.DropAchievements { store: "shop", account: "7" }])?
+    assert count(sql"SELECT count(*) FROM achievements")? == 0
+}
+test "play time and achievements survive the database" { provide { sql.sqlite.Memory } { play_round_trip()? } }
+
+fn local_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a", root: "/g", working_directory: "/g", arguments: ["-x"], gameplay: ["a", "b"], launchers: ["l"], revision: 2u64, removed: true, custom_cover: .Some("c"), available: true }, identity: "1:2", rediscovery: true, transferred: "shop:1" }
+    let watch = Watch { id: "w", path: "/g", checked: .Some(5) }
+    let found = gn.contract.Candidate { fingerprint: "f", watch: "w", root: "/g", title: "F", targets: ["b", "a"], selected_target: .Some("a"), evidence: [gn.contract.Evidence { kind: .Product, value: "P", strong: true }, gn.contract.Evidence { kind: .ExternalId, value: "1", strong: false }], suggestion: .Some(gn.contract.SuggestionView { game_id: 7u64, title: "S", year: .Some(1999), confidence: 80u64, tone: .Warning }) }
+    let save = Save { p: gn.contract.SaveProfile { id: "p", installation: "g", revision: 1u64, title: "P", files: ["/s/2", "/s/1"], registry: ["HKCU"], support: .Supported, automatic: .Some(false), retention: .Some(3u64) }, hash: "h", definition: "d" }
+    let job = Work { j: gn.contract.BackupJob { id: "j", installation: "g", profile: "p", destination: "/b", state: .Queued, attempts: 1u64, ready_at: 5 }, revision: 1u64, period: "s", seconds: 60 }
+    let meta = Meta { installation: "g", profile: "p_recovery", backup: "1", reason: .Recovery, created: 4 }
+    let inferred = Inferred { revision: 2u64, game: .Some(gn.library.Game { id: 7u64, name: "Seven", platforms: ["PC"] }) }
+    let changes: Vec<Change> = [.LocalGame(game.clone()), .Watch(watch.clone()), .Found(found.clone()), .Found(gn.contract.Candidate { fingerprint: "z", watch: "", suggestion: .None, ..found.clone() }), .DropFound("z"), .SaveProfile(save.clone()), .SaveProfile(Save { p: gn.contract.SaveProfile { id: "newer", ..save.p.clone() }, ..save.clone() }), .Backup(job.clone()), .BackupVersion(meta.clone()), .LocalMatch { account: "u", id: "g", inferred: inferred.clone() }]
+    write(changes.clone())?
+    write(changes)?
+    let l = load_start()?.local
+    assert l.games.len() == 1u64 && json(l.games[0]) == json(game)
+    assert l.watches.len() == 1u64 && json(l.watches[0]) == json(watch)
+    assert l.found == [found.clone()]
+    assert l.saves.len() == 2u64 && json(l.saves[0]) == json(save) && l.saves[1].p.id == "newer"
+    assert l.works.len() == 1u64 && json(l.works[0]) == json(job)
+    assert l.metas.len() == 1u64 && json(l.metas[0]) == json(meta)
+    let names = load_library("u")?.play.names
+    assert names.len() == 1u64 && names[0].0 == "g" && json(names[0].1) == json(inferred)
+
+    let states: Vec<gn.contract.JobState> = [.Running, .Unchanged, .Successful, .Partial, .Failed, .Cancelled]
+    for s in states { write([.Backup(Work { j: gn.contract.BackupJob { state: s, ..job.j.clone() }, ..job.clone() })])?; assert load_start()?.local.works[0].j.state == s }
+    let kinds: Vec<gn.contract.EvidenceKind> = [.Description, .Executable, .Folder, .Manifest]
+    for k in kinds { write([.Found(gn.contract.Candidate { evidence: [gn.contract.Evidence { kind: k, value: "v", strong: true }], ..found.clone() })])? }
+    let support: Vec<gn.contract.SaveSupport> = [.NeedsSelection, .Unsupported, .NoSaves]
+    for s in support { write([.SaveProfile(Save { p: gn.contract.SaveProfile { support: s, ..save.p.clone() }, ..save.clone() })])? }
+    let reasons: Vec<gn.contract.BackupReason> = [.AfterSession, .Manual]
+    for r in reasons { write([.BackupVersion(Meta { reason: r, ..meta.clone() })])? }
+    write([.DropBackup("j")])?
+    assert load_start()?.local.works.is_empty()
+}
+test "DRM-free games and saves survive the database" { provide { sql.sqlite.Memory } { local_round_trip()? } }
+
+fn plugin_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let manifest = try { std.json.decode<gn.plugin.Manifest>("{\"schema\":1,\"id\":\"org.shop\",\"kind\":\"provider\",\"name\":\"Shop\",\"version\":\"1.0.0\",\"api\":{\"min\":\"1\",\"max\":\"1\"},\"targets\":[],\"license\":{\"expression\":\"MIT\"}}")? } catch { std.json.Bad { .. } => fail sql.Error.Decode }
+    let kept = Kept { dir: "1", digest: "d", manifest }
+    let plugin = InstalledPlugin { now: kept.clone(), before: .Some(Kept { dir: "0", ..kept.clone() }), key: "k", bundle: "b", bundle_name: "", sequence: 3u64 }
+    let rights = PluginRights { plugin: "org.shop", account: "u", granted: ["library.read", "library.write"], places: [Place { id: "1", kind: .Folder, path: "/a" }, Place { id: "2", kind: .Program, path: "/b" }], launches: [CustomLaunch { key: "shop:1", program: "2", arguments: ["b", "a"] }], names: [GivenName { key: "shop:1", name: "N" }] }
+    let bare = PluginRights { plugin: "org.shop", account: "v" }
+    let changes: Vec<Change> = [.Plugin(plugin.clone()), .Rights(rights.clone()), .Rights(bare.clone())]
+    write(changes.clone())?
+    write(changes)?
+    // An update of the plugin keeps what the accounts allowed.
+    write([.Plugin(plugin.clone())])?
+    let p = load_start()?.plugins
+    assert p.installed == [plugin] && p.rights == [rights, bare]
+    write([.DropPlugin("org.shop")])?
+    let gone = load_start()?.plugins
+    assert gone.installed.is_empty() && gone.rights.is_empty() && count(sql"SELECT count(*) FROM plugin_launch_arguments")? == 0
+}
+test "plugins and their rights survive the database" { provide { sql.sqlite.Memory } { plugin_round_trip()? } }
+
+fn fails(changes: Vec<Change>) -> bool needs { sql.Db } { try { write(changes)?; false } catch { _ => true } }
+
+fn whole_or_nothing() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    assert fails([.Scheme("x"), .DropFound("f"), .Rights(PluginRights { plugin: "nobody", account: "u" })])
+    assert load_start()?.scheme.is_empty()
+    write([.StoreEntries { account: "u", store: "shop", entries: [], scan: .Some(gn.library.Scan { provider: "shop" }) }])?
+    let _ = sql"UPDATE store_scans SET catalog_error = 'Moon'".exec()?
+    assert (try load_library("u")) is .Err(_)
+}
+test "a change is written whole, and a wrong value is an error" { provide { sql.sqlite.Memory } { whole_or_nothing()? } }
+
+fn newer() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    sql"INSERT INTO schema_migrations (version, name, checksum) VALUES (999, 'later', '')".exec()?
+    assert (try prepare()) is .Err(_)
+}
+test "a database of a newer version is refused" { provide { sql.sqlite.Memory } { newer()? } }
+
+test "a file keeps its data for the next start" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("gn-db")?
         defer dir.close()?
         let path = dir.join("a.sqlite3")?
-        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { round_trip()?; write([.Put { set: "x", key: "bad", value: "{" }, put("x", "good", 5u64)])? }
-        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
-            assert read_docs<u64>("x")? == [("good", 5u64)]
-            assert load_library("u1")?.0.entries.len() == 1u64
-        }
+        let list: Vec<gn.library.Entry> = [entry("1")]
+        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { ready()?; write([.StoreEntries { account: "u", store: "shop", entries: list, scan: .None }])? }
+        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { prepare()?; assert load_library("u")?.cache.entries.len() == 1u64 }
     }
 }

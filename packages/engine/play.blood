@@ -10,27 +10,6 @@ const LONGEST_SESSION: i64 = 86400
 const MANUAL_SETTLE: i64 = 10
 const REJECTED_RETRY: i64 = 300
 
-@derive(Copy, std.Json)
-pub struct SyncPrefs { pub enabled: bool = true, pub explained: bool = false }
-
-@derive(std.Json)
-pub struct PlaySession { pub id: str, pub key: str, pub started_at: i64, pub ended_at: Option<i64> = .None, pub checkpoint_at: i64 = 0, pub game_id: Option<u64> = .None }
-
-/// The counter of one library entry, with what GameNode accepted or refused last.
-@derive(std.Json)
-pub struct Total { pub key: str, pub provider: str, pub seconds: i64, pub last_played: Option<i64> = .None, pub game_id: Option<u64> = .None }
-
-@derive(std.Json)
-pub struct Sent { pub id: str, pub game_id: u64, pub accepted: Option<i64> = .None, pub rejected: Option<i64> = .None }
-
-pub struct PlayDocs {
-    pub sessions: Vec<PlaySession> = []
-    pub totals: Vec<Total> = []
-    pub sent: Vec<Sent> = []
-    pub summary: Option<gn.contract.SyncSummary> = .None
-    pub names: Vec<(str, Inferred)> = []
-}
-
 pub struct Submission { pub provider: str, pub source: str, pub game_id: u64, pub seconds: i64, pub last_played: Option<i64> = .None }
 pub struct SubmitResult { pub provider: str, pub game_id: u64, pub seconds: i64, pub ok: bool }
 @derive(Copy, Eq)
@@ -42,15 +21,15 @@ struct Run { started: i64, last_seen: i64, session: str = "", pids: Vec<u32> = [
 struct Watched { key: str, dir: str, provider: str, store_id: str, by_app: bool, manual: bool, gameplay: Vec<str> = [], launchers: Vec<str> = [], counter: bool, game_id: Option<u64>, depth: u64 = 0 }
 
 pub struct Play {
-    pub prefs: SyncPrefs = SyncPrefs {}
+    pub prefs: gn.store.SyncPrefs = gn.store.SyncPrefs {}
     pub source: gn.contract.PlaytimeSource = .Store
     pub available: bool = true
     pub error: bool = false
     pub summary: Option<gn.contract.SyncSummary> = .None
     runs: Map<str, Run> = Map.new()
-    pub sessions: Vec<PlaySession> = []
-    pub totals: Map<str, Total> = Map.new()
-    pub sent: Map<str, Sent> = Map.new()
+    pub sessions: Vec<gn.store.PlaySession> = []
+    pub totals: Map<str, gn.store.Total> = Map.new()
+    pub sent: Map<str, gn.store.Sent> = Map.new()
     owners: Map<u32, str> = Map.new()
     floor: i64 = 0
     gen: u64 = 0
@@ -72,17 +51,15 @@ pub struct Play {
     serial: u64 = 0
 }
 
-fn play_set(account: str, part: str) -> str { "play/$account/$part" }
-
-fn put_session(mut c: Core, s: PlaySession) { c.writes.push(.Write([gn.store.put(play_set(c.m.account, "sessions"), s.id, s)])) }
+fn put_session(mut c: Core, s: gn.store.PlaySession) { c.writes.push(.Write([.Session { account: c.m.account.clone(), session: s.clone() }])) }
 
 /// Takes over the stored play time of the account that was opened.
-fn play_loaded(mut c: Core, d: PlayDocs) {
+fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
     c.play.sessions = d.sessions.clone()
     c.play.totals = Map.new()
     for t in d.totals { c.play.totals.insert(t.key.clone(), t.clone()) }
     c.play.sent = Map.new()
-    for s in d.sent { c.play.sent.insert(s.id.clone(), s.clone()) }
+    for s in d.sent { c.play.sent.insert(sent_key(s.provider, s.game_id), s.clone()) }
     c.play.summary = d.summary.clone()
     c.local.inferred = Map.new()
     for n in d.names { c.local.inferred.insert(n.0.clone(), n.1.clone()) }
@@ -184,7 +161,7 @@ fn attribute(list: Vec<gn.os.Process>, all: Vec<Watched>, before: Map<u32, str>)
 
 fn open_session(mut c: Core, w: Watched, at: i64) -> str {
     c.play.serial += 1u64
-    let s = PlaySession { id: "${c.now}-${c.play.serial}-${std.text.replace(w.key, ":", "-")}", key: w.key.clone(), started_at: at, checkpoint_at: at, game_id: w.game_id }
+    let s = gn.store.PlaySession { id: "${c.now}-${c.play.serial}-${std.text.replace(w.key, ":", "-")}", key: w.key.clone(), started_at: at, checkpoint_at: at, game_id: w.game_id }
     put_session(mut c, s)
     let id = s.id.clone()
     c.play.sessions.push(move s)
@@ -339,7 +316,7 @@ fn read_counters(mut c: Core) {
 fn counters_read(mut c: Core, gen: u64, list: Vec<(str, StoreCounters)>) {
     if gen != c.play.gen { return }
     c.play.reading = false
-    let changes: Vec<gn.store.Change> = []
+    let next: Vec<gn.store.Total> = []
     for one in list {
         // A session that got old in memory is opened again; the answer reads the counters once more.
         if one.1.error is .Some(why) && why is .Expired { if account_at(c, one.0) is .Some(n) { if c.stores[n].state is .Connected && c.now - c.stores[n].session_at > SESSION_FRESH { ask_check(mut c, n) } } }
@@ -347,14 +324,14 @@ fn counters_read(mut c: Core, gen: u64, list: Vec<(str, StoreCounters)>) {
             let key = gn.library.entry_key(one.0, x.0)
             let .Some(e) = c.m.entries.get_view(key) else { continue }
             let game_id = c.m.match_status(e).game_id()
-            let t = Total { key: key.clone(), provider: one.0.clone(), seconds: x.1.seconds, last_played: x.1.last_played, game_id }
+            let t = gn.store.Total { key: key.clone(), provider: one.0.clone(), seconds: x.1.seconds, last_played: x.1.last_played, game_id }
             let same = match c.play.totals.get_view(key) { .Some(o) => o.seconds == t.seconds && o.last_played == t.last_played && o.game_id == t.game_id, .None => false }
             if same { continue }
-            changes.push(gn.store.put(play_set(c.m.account, "totals"), key, t))
+            next.push(t.clone())
             c.play.totals.insert(key, move t)
         }
     }
-    if !changes.is_empty() { c.writes.push(.Write(changes)); show_play(mut c) }
+    if !next.is_empty() { c.writes.push(.Write([.Totals { account: c.m.account.clone(), list: move next }])); show_play(mut c) }
     c.dirty = true
     if c.play.read_again { c.play.read_again = false; read_counters(mut c); return }
     c.play.waiting_counters = false
@@ -427,22 +404,22 @@ fn pass_done(mut c: Core) {
     c.play.summary = .Some(summary.clone())
     c.play.accepted_now = 0u64
     c.play.sync_now = false
-    c.writes.push(.Write([gn.store.put(play_set(c.m.account, "state"), "summary", summary)]))
+    c.writes.push(.Write([.Summary { account: c.m.account.clone(), summary }]))
     c.dirty = true
 }
 
 fn submitted(mut c: Core, gen: u64, results: Vec<SubmitResult>, stopped: SubmitStop) {
     if gen != c.play.gen { return }
     c.play.submitting = false
-    let changes: Vec<gn.store.Change> = []
+    let sent: Vec<gn.store.Sent> = []
     for r in results {
         let id = sent_key(r.provider, r.game_id)
-        let s = match c.play.sent.lookup(id) { .Some(x) => x.clone(), .None => Sent { id: id.clone(), game_id: r.game_id } }
+        let s = match c.play.sent.lookup(id) { .Some(x) => x.clone(), .None => gn.store.Sent { provider: r.provider.clone(), game_id: r.game_id } }
         if r.ok { s.accepted = .Some(r.seconds); s.rejected = .None; c.play.accepted_now += 1u64 } else { s.rejected = .Some(r.seconds); c.play.retry_at = c.now + REJECTED_RETRY }
-        changes.push(gn.store.put(play_set(c.m.account, "sent"), id, s))
+        sent.push(s.clone())
         c.play.sent.insert(id, move s)
     }
-    if !changes.is_empty() { c.writes.push(.Write(changes)) }
+    if !sent.is_empty() { c.writes.push(.Write([.Sent { account: c.m.account.clone(), list: move sent }])) }
     c.dirty = true
     match stopped {
         .Finished => { c.play.error = false; pass_done(mut c) }
@@ -474,16 +451,16 @@ fn sync_view(c: Core) -> gn.contract.SyncView { gn.contract.SyncView { enabled: 
 fn set_source(mut c: Core, s: gn.contract.PlaytimeSource) {
     if c.play.source == s { return }
     c.play.source = s.clone()
-    c.writes.push(.Write([gn.store.put("app", "source", s)]))
+    c.writes.push(.Write([.Source(s.clone())]))
     close_all(mut c)
     c.play.floor = c.now
     show_play(mut c)
     submit(mut c)
 }
 
-fn set_sync(mut c: Core, next: SyncPrefs) {
+fn set_sync(mut c: Core, next: gn.store.SyncPrefs) {
     c.play.prefs = next
-    c.writes.push(.Write([gn.store.put("app", "sync", next)]))
+    c.writes.push(.Write([.Sync(next)]))
     favorites_gate(mut c)
     submit(mut c)
 }

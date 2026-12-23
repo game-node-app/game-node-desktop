@@ -5,18 +5,6 @@ const HOUR: i64 = 3600
 const RECONCILE_EVERY: i64 = 21600
 const ICONS_AT_ONCE: u64 = 12
 
-@derive(std.Json)
-pub struct AchGame {
-    pub summary: gn.contract.AchievementSummary
-    pub pt_br: bool = false
-    pub attempt_at: i64 = 0
-    /// Only in the database and on the way to it. All lists of a large library take more than 40 MB.
-    pub list: Vec<gn.contract.AchievementRecord> = []
-}
-
-/// A game to save. With `keep_list` the saved list stays.
-pub struct AchSave { pub id: str, pub game: AchGame, pub keep_list: bool = false }
-
 pub enum AchAnswer { Ready(Vec<gn.contract.AchievementRecord>), None, Failed(gn.contract.CatalogError) }
 pub struct AchResult { pub id: str, pub answer: AchAnswer }
 
@@ -25,7 +13,7 @@ enum Why { Selected, Exit, Import, Reconcile }
 
 struct Want { id: str, level: u64, due: i64, order: u64 }
 
-struct AchStore { store: str, games: Map<str, AchGame> = Map.new(), queue: Vec<Want> = [], busy: bool = false, paused: i64 = 0, wait: i64 = 0, stopped: bool = false, next: i64 = 0, owner: str = "" }
+struct AchStore { store: str, games: Map<str, gn.store.AchGame> = Map.new(), queue: Vec<Want> = [], busy: bool = false, paused: i64 = 0, wait: i64 = 0, stopped: bool = false, next: i64 = 0, owner: str = "" }
 
 pub struct Ach { stores: Vec<AchStore> = [], order: u64 = 0, reconcile_at: i64 = 0, last_selected: str = "", open: str = "", list: Option<Vec<gn.contract.AchievementRecord>> = .None, icons: Map<str, str> = Map.new(), asked: Set<str> = Set.new() }
 
@@ -48,7 +36,7 @@ fn ach_account(mut c: Core, n: u64) {
     c.writes.push(.LoadAchievements { store, account: owner })
 }
 
-fn ach_loaded(mut c: Core, store: str, account: str, games: Vec<(str, AchGame)>) {
+fn ach_loaded(mut c: Core, store: str, account: str, games: Vec<(str, gn.store.AchGame)>) {
     let .Some(k) = ach_at(c, store) else { return }
     if c.ach.stores[k].owner != account { return }
     for g in games { if !c.ach.stores[k].games.contains(g.0) { c.ach.stores[k].games.insert(g.0.clone(), g.1.clone()) } }
@@ -56,14 +44,14 @@ fn ach_loaded(mut c: Core, store: str, account: str, games: Vec<(str, AchGame)>)
     c.dirty = true
 }
 
-fn retry_soon(g: AchGame) -> bool {
+fn retry_soon(g: gn.store.AchGame) -> bool {
     let s = g.summary
     if !(s.state is .Failed) { return false }
     if s.failure is .Some(f) { if f is .RateLimited | .Unreachable | .Server { return true }; if f is .Privacy | .Expired { return false } }
     s.last_success_at is .None
 }
 
-fn ach_stale(found: Option<AchGame>, why: Why, now: i64, pt_br: bool) -> bool {
+fn ach_stale(found: Option<gn.store.AchGame>, why: Why, now: i64, pt_br: bool) -> bool {
     let .Some(g) = found else { return !(why is .Reconcile) }
     let age = match g.summary.last_success_at { .Some(at) => now - at, .None => std.i64.MAX }
     let tried = now - g.attempt_at
@@ -162,7 +150,7 @@ fn ach_answer(mut c: Core, store: str, gen: u64, results: Vec<AchResult>) {
     c.ach.stores[k].busy = false
     let .Some(n) = account_at(c, store) else { return }
     if c.stores[n].gen != gen || c.stores[n].owner() != c.ach.stores[k].owner { return }
-    let saves: Vec<AchSave> = []
+    let saves: Vec<gn.store.AchSave> = []
     let slow = false
     for r in results {
         let old = c.ach.stores[k].games.lookup(r.id)
@@ -173,25 +161,25 @@ fn ach_answer(mut c: Core, store: str, gen: u64, results: Vec<AchResult>) {
                     if c.ach.list.clone() is .Some(shown) { keep_rarity(mut next, shown) }
                     c.ach.list = .Some(next.clone())
                 }
-                AchGame { summary: summarize(next, c.now), pt_br: pt_br(c), attempt_at: c.now, list: next }
+                gn.store.AchGame { summary: summarize(next, c.now), pt_br: pt_br(c), attempt_at: c.now, list: next }
             }
-            .None => AchGame { summary: gn.contract.AchievementSummary { state: .None, last_success_at: .Some(c.now) }, pt_br: pt_br(c), attempt_at: c.now }
+            .None => gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .None, last_success_at: .Some(c.now) }, pt_br: pt_br(c), attempt_at: c.now }
             .Failed(why) => {
                 if why is .RateLimited { slow = true }
                 if why is .Expired | .InvalidCredential { refused(mut c, n, .Expired); c.ach.stores[k].stopped = true }
-                let kept = match old { .Some(o) => o.clone(), .None => AchGame { summary: gn.contract.AchievementSummary { state: .Failed } } }
+                let kept = match old { .Some(o) => o.clone(), .None => gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .Failed } } }
                 kept.summary.failure = .Some(why)
                 if kept.summary.total == 0u64 { kept.summary.state = .Failed }
                 kept.attempt_at = c.now
                 kept
             }
         }
-        let head = AchGame { summary: g.summary.clone(), pt_br: g.pt_br, attempt_at: g.attempt_at }
-        saves.push(AchSave { id: r.id.clone(), game: move g, keep_list: r.answer is .Failed(_) })
+        let head = gn.store.AchGame { summary: g.summary.clone(), pt_br: g.pt_br, attempt_at: g.attempt_at }
+        saves.push(gn.store.AchSave { id: r.id.clone(), game: move g, keep_list: r.answer is .Failed(_) })
         c.ach.stores[k].games.insert(r.id.clone(), move head)
     }
     if slow { c.ach.stores[k].wait = std.num.clamp(c.ach.stores[k].wait * 2, 60, HOUR); c.ach.stores[k].paused = c.now + c.ach.stores[k].wait } else { c.ach.stores[k].wait = 0 }
-    if !saves.is_empty() { c.writes.push(.SaveAchievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), games: move saves }) }
+    if !saves.is_empty() { c.writes.push(.Write([.Achievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), games: move saves }])) }
     if c.snap.achievements is .Some(v) { if provider_of(v.entry_key) == store && results.any(|r| r.id == store_id_of(v.entry_key)) { ach_open(mut c, v.entry_key.clone()) } }
     c.dirty = true
 }

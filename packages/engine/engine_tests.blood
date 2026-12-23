@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], expired: bool = false, procs: Vec<gn.os.Process> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "" }
+struct Lab { saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], expired: bool = false, procs: Vec<gn.os.Process> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "" }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -93,15 +93,19 @@ fn setup(dir: str) -> Setup { Setup { paths: gn.os.DataPaths.at(dir), storage: .
 
 /// Runs the core and all its jobs in this task until nothing is left.
 fn settle_all(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let saving = std.sync.Shared.with_mutex(lab, |mut l| l.saving)
     for _ in 0..200u64 {
-        for w in std.mem.take(mut c.writes) { run_store(w) }
+        for w in std.mem.take(mut c.writes) { run_store(w, mut saving) }
         for j in std.mem.take(mut c.jobs) { run_job(j.clone()) }
         for j in std.mem.take(mut c.long) { run_job(j.clone()) }
         let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
         if got.is_empty() && c.jobs.is_empty() && c.writes.is_empty() && c.long.is_empty() { break }
         for m in got { c.nonce = "abc"; c.handle(m.clone()) }
     }
+    std.sync.Shared.with_mutex(lab, |mut l| { l.saving = saving })
     c.publish()
+    // Every change that a test makes must fit the tables.
+    assert saving is .Never || c.snap.storage_problem is .None
 }
 
 fn state_of(c: Core) -> gn.contract.StoreAccountState { c.snap.store_accounts[0].state }
@@ -255,5 +259,34 @@ test "a store sign-in that could not be checked is kept and checked again" {
             assert state_of(c) is .Connected
             assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("store/shop")) == .Some("who=me+")
         }
+    }
+}
+
+/// Something in the file that nobody can read, and what the program does then.
+fn unreadable(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } fails { sql.Error } {
+    gn.store.prepare()?
+    gn.store.write([.Source(.Internal)])?
+    // An installed plugin without a version.
+    let _ = sql"INSERT INTO installed_plugins (id, publisher_key, development, update_sequence) VALUES ('x', 'k', 0, 0)".exec()?
+    let c = Core.new(setup(dir), 1000)
+    settle_all(mut c, lab)
+    assert c.snap.ready && c.snap.storage_problem is .Some(.Unreadable)
+    let errors = c.snap.preference_errors
+    c.handle(.Command(.Preference(.CloseToTray(!c.snap.preferences.close_to_tray))))
+    c.handle(.Command(.SetPlaytimeSource(.Store)))
+    settle_all(mut c, lab)
+    assert c.snap.preference_errors == errors + 1u64
+    assert c.snap.storage_problem is .Some(.Unreadable)
+    assert sql"SELECT count(*) FROM preferences".scalar<i64>()? == 0
+    assert sql"SELECT source FROM playtime_preferences".scalar<str>()? == "Internal"
+}
+
+test "saved data that cannot be read stays as it is" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { unreadable(dir.path(), lab)? }
     }
 }

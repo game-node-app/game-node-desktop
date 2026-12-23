@@ -30,6 +30,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     for n in 0..12u64 { w.snap.mural.push(cover(n)) }
     w.snap.plugins = plugins()
     w.snap.plugin_view = plugin_view(w.s.plugin)
+    w.snap.storage_problem = w.s.storage
     w.snap.tools = gn.contract.ToolsView {
         installed: if w.s.first_run || w.s.library != "" { [] } else { [("epic:6", installed_tool()), ("epic:8", installed_tool())] }
         catalog: [gn.contract.ToolCatalogItem { id: "optiscaler", name: "OptiScaler", summary: "Upscaler & frame generation middleware (DLSS / XeSS / FSR 2/3/4)", license: "GPL-3.0", source_url: "https://github.com/optiscaler/OptiScaler" }]
@@ -61,6 +62,7 @@ fn sign_in(mut w: World) {
     for e in made.cache.account_entries { w.entries.insert(e.game_id, e.clone()) }
     w.m.fx = []
     w.m.event(.CacheLoaded { op: w.m.op, cache: made.cache.clone() })
+    for x in made.covers { w.m.set_cover(x.0, .Some(x.1.clone())) }
     w.m.set_playtime(made.playtime.clone())
     w.m.set_running(made.running.clone())
     w.snap.store_accounts = accounts(w)

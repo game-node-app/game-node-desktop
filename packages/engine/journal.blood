@@ -38,8 +38,12 @@ fn journal(mut c: Core, msg: Msg) {
             if x is .Library(.Scan) { info(mut c, "scan requested") }
         }
         .Boot(b) => {
-            if b.broken { warn(mut c, "could not read the saved data; the program starts empty") }
             for s in b.secrets { if s.1 is .Unreadable { warn(mut c, "could not read the saved ${s.0} credential") } }
+        }
+        .Trouble(p) => match p {
+            .Newer => warn(mut c, "the saved data is of a newer version; this run changes nothing in it")
+            .Unreadable => warn(mut c, "could not read the saved data; this run changes nothing in it")
+            .NotSaved => { if c.snap.storage_problem is .None { warn(mut c, "could not save a change in the database") } }
         }
         .Lib(e) => library_line(mut c, e)
         .Auth(e) => match e {

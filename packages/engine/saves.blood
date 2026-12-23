@@ -7,45 +7,28 @@ const KEEP: [u64; 4] = [5u64, 10u64, 20u64, 50u64]
 const KEEP_USUAL: u64 = 10
 const KEPT_JOBS: u64 = 200
 
-/// Which files belong to a game, and the rule that finds them.
-@derive(std.Json)
-pub struct Save { pub p: gn.contract.SaveProfile, pub hash: str = "", pub definition: str = "" }
-
-@derive(std.Json)
-pub struct Work {
-    pub j: gn.contract.BackupJob
-    pub revision: u64 = 1
-    /// The play session that asked for this copy; empty when the user did.
-    pub period: str = ""
-    pub seconds: i64 = 0
-}
-
-/// Why a stored copy was made.
-@derive(std.Json)
-pub struct Meta { pub installation: str, pub profile: str, pub backup: str, pub reason: gn.contract.BackupReason, pub seconds: Option<i64> = .None, pub created: i64 = 0 }
-
 fn keep_valid(n: u64) -> bool { for k in KEEP { if k == n { return true } }; false }
 
-fn put_save(mut c: Core, s: Save) {
+fn put_save(mut c: Core, s: gn.store.Save) {
     let known = c.local.saves.find_index(|x| x.p.id == s.p.id)
     if known is .Some(n) { c.local.saves[n] = s.clone() } else { c.local.saves.push(s.clone()) }
-    c.writes.push(.Write([gn.store.put("local/saves", s.p.id, s)]))
+    c.writes.push(.Write([.SaveProfile(s.clone())]))
 }
 
-fn put_work(mut c: Core, w: Work) {
+fn put_work(mut c: Core, w: gn.store.Work) {
     let known = c.local.works.find_index(|x| x.j.id == w.j.id)
     if known is .Some(n) { c.local.works[n] = w.clone() } else { c.local.works.push(w.clone()) }
-    c.writes.push(.Write([gn.store.put("local/works", w.j.id, w)]))
+    c.writes.push(.Write([.Backup(w.clone())]))
 }
 
-fn put_meta(mut c: Core, m: Meta) {
+fn put_meta(mut c: Core, m: gn.store.Meta) {
     c.local.metas.retain(|x| !(x.installation == m.installation && x.profile == m.profile && x.backup == m.backup))
     c.local.metas.push(m.clone())
-    c.writes.push(.Write([gn.store.put("local/versions", "${m.installation}|${m.profile}|${m.backup}", m)]))
+    c.writes.push(.Write([.BackupVersion(m.clone())]))
 }
 
 /// The rule in use: the newest one of the game.
-fn save_of(c: Core, id: str) -> Option<Save> { let out: Option<Save> = .None; for s in c.local.saves { if s.p.installation == id { out = .Some(s.clone()) } }; out }
+fn save_of(c: Core, id: str) -> Option<gn.store.Save> { let out: Option<gn.store.Save> = .None; for s in c.local.saves { if s.p.installation == id { out = .Some(s.clone()) } }; out }
 
 /// Work with the backup program waits for its turn, because two copies of it share one folder.
 fn lane(mut c: Core, move j: LocalJob) { c.local.lane.push(move j); next_in_lane(mut c) }
@@ -58,7 +41,7 @@ fn next_in_lane(mut c: Core) {
     c.long.push(.Local(all[0].clone()))
 }
 
-fn exec_of(c: Core, g: LocalGame, s: Save, dest: str) -> Exec {
+fn exec_of(c: Core, g: gn.store.LocalGame, s: gn.store.Save, dest: str) -> Exec {
     let keep = s.p.retention ?? c.local.settings.retention
     Exec { tool: c.setup.save_tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone(), keep: if keep_valid(keep) { keep } else { KEEP_USUAL } }
 }
@@ -85,7 +68,7 @@ fn saves_input(mut c: Core, i: gn.contract.LocalInput) {
                 let p = s.p.clone()
                 if automatic is .Some(_) { p.automatic = automatic }
                 if retention is .Some(n) { if keep_valid(n) { p.retention = retention } }
-                put_save(mut c, Save { p, ..s.clone() })
+                put_save(mut c, gn.store.Save { p, ..s.clone() })
                 if automatic is .Some(false) { cancel_works(mut c, s.p.installation) }
             }
         }
@@ -106,17 +89,17 @@ fn make_save(mut c: Core, id: str, wish: SaveWish) {
 }
 
 fn cancel_works(mut c: Core, id: str) {
-    for w in c.local.works.clone() { if (id.is_empty() || w.j.installation == id) && !w.period.is_empty() && w.j.state is .Queued { put_work(mut c, Work { j: gn.contract.BackupJob { state: .Cancelled, ..w.j.clone() }, ..w.clone() }) } }
+    for w in c.local.works.clone() { if (id.is_empty() || w.j.installation == id) && !w.period.is_empty() && w.j.state is .Queued { put_work(mut c, gn.store.Work { j: gn.contract.BackupJob { state: .Cancelled, ..w.j.clone() }, ..w.clone() }) } }
 }
 
 fn work_id(mut c: Core) -> str { c.local.serial += 1u64; "b${c.now}-${c.local.serial}" }
 
 fn back_up(mut c: Core, id: str) {
     if !start(mut c) { return }
-    let ready: Option<Save> = match save_of(c, id) { .Some(s) => if s.p.support is .Supported | .NoSaves { .Some(s) } else { .None }, .None => .None }
+    let ready: Option<gn.store.Save> = match save_of(c, id) { .Some(s) => if s.p.support is .Supported | .NoSaves { .Some(s) } else { .None }, .None => .None }
     let .Some(s) = ready else { finish(mut c, BAD_TARGET); return }
     let job = work_id(mut c)
-    put_work(mut c, Work { j: gn.contract.BackupJob { id: job, installation: id.clone(), profile: s.p.id.clone(), destination: c.local.settings.destination.clone(), state: .Queued, ready_at: c.now }, revision: s.p.revision })
+    put_work(mut c, gn.store.Work { j: gn.contract.BackupJob { id: job, installation: id.clone(), profile: s.p.id.clone(), destination: c.local.settings.destination.clone(), state: .Queued, ready_at: c.now }, revision: s.p.revision })
     finish(mut c, "")
     drive_backups(mut c)
 }
@@ -130,10 +113,10 @@ fn local_stopped(mut c: Core, key: str, period: str, at: i64, seconds: i64) {
     for w in c.local.works.clone() {
         if w.j.installation != g.r.id || w.j.profile != s.p.id { continue }
         if w.revision == s.p.revision && w.period == period { return }
-        if !w.period.is_empty() && w.j.state is .Queued { put_work(mut c, Work { j: gn.contract.BackupJob { state: .Cancelled, ..w.j.clone() }, ..w.clone() }) }
+        if !w.period.is_empty() && w.j.state is .Queued { put_work(mut c, gn.store.Work { j: gn.contract.BackupJob { state: .Cancelled, ..w.j.clone() }, ..w.clone() }) }
     }
     let job = work_id(mut c)
-    put_work(mut c, Work { j: gn.contract.BackupJob { id: job, installation: g.r.id.clone(), profile: s.p.id.clone(), destination: c.local.settings.destination.clone(), state: .Queued, ready_at: at + SETTLE_AFTER_PLAY }, revision: s.p.revision, period: period.clone(), seconds })
+    put_work(mut c, gn.store.Work { j: gn.contract.BackupJob { id: job, installation: g.r.id.clone(), profile: s.p.id.clone(), destination: c.local.settings.destination.clone(), state: .Queued, ready_at: at + SETTLE_AFTER_PLAY }, revision: s.p.revision, period: period.clone(), seconds })
     c.dirty = true
 }
 
@@ -147,7 +130,7 @@ fn drive_backups(mut c: Core) {
         for s in c.local.saves.clone() {
             if s.p.id != w.j.profile || s.p.revision != w.revision { continue }
             if !w.period.is_empty() && (!c.local.settings.automatic || s.p.automatic == Option.Some(false)) { continue }
-            let next = Work { j: gn.contract.BackupJob { state: .Running, ..w.j.clone() }, ..w.clone() }
+            let next = gn.store.Work { j: gn.contract.BackupJob { state: .Running, ..w.j.clone() }, ..w.clone() }
             put_work(mut c, next)
             c.local.backing_up = true
             c.dirty = true
@@ -157,7 +140,7 @@ fn drive_backups(mut c: Core) {
     }
 }
 
-fn backed_up(mut c: Core, w: Work, meta: Option<Meta>) {
+fn backed_up(mut c: Core, w: gn.store.Work, meta: Option<gn.store.Meta>) {
     c.local.backing_up = false
     let done = w.clone()
     if done.j.state is .Failed {
@@ -171,7 +154,7 @@ fn backed_up(mut c: Core, w: Work, meta: Option<Meta>) {
         let first = c.local.works[0].clone()
         if first.j.state is .Queued | .Running { break }
         c.local.works.retain(|x| x.j.id != first.j.id)
-        c.writes.push(.Write([.Drop { set: "local/works", key: first.j.id.clone() }]))
+        c.writes.push(.Write([.DropBackup(first.j.id.clone())]))
     }
     load_history(mut c, w.j.installation)
     drive_backups(mut c)
@@ -201,10 +184,10 @@ fn history_read(mut c: Core, id: str, versions: Vec<gn.contract.BackupVersion>) 
 
 fn version_exec(c: Core, v: gn.contract.BackupVersion) -> Option<Exec> {
     let .Some(g) = active_game(c, v.installation) else { return .None }
-    let base: Option<Save> = save_of(c, v.installation)
+    let base: Option<gn.store.Save> = save_of(c, v.installation)
     for s in c.local.saves { if s.p.id == v.profile || v.profile.starts_with("${s.p.id}_recovery_") { base = .Some(s.clone()) } }
     let .Some(s) = base else { return .None }
-    .Some(exec_of(c, g, Save { p: gn.contract.SaveProfile { id: v.profile.clone(), ..s.p.clone() }, ..s.clone() }, v.destination))
+    .Some(exec_of(c, g, gn.store.Save { p: gn.contract.SaveProfile { id: v.profile.clone(), ..s.p.clone() }, ..s.clone() }, v.destination))
 }
 
 fn preview_restore(mut c: Core, id: str, backup: str) {
@@ -234,7 +217,7 @@ fn saves_event(mut c: Core, e: LocalEvent) {
         .SettingsChecked { settings, error } => {
             if error.is_empty() {
                 c.local.settings = settings.clone()
-                c.writes.push(.Write([gn.store.put("app", "backups", settings)]))
+                c.writes.push(.Write([.Backups(settings.clone())]))
                 if !settings.automatic { cancel_works(mut c, "") }
             }
             finish(mut c, error)

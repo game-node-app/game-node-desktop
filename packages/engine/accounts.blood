@@ -1,14 +1,11 @@
 /// The account of one game store: sign in, check, list the games, sign out.
 namespace gn.engine
 
-@derive(std.Json)
-pub struct SavedAccount { pub id: str, pub name: Option<str> = .None, pub verified_at: Option<i64> = .None, pub synced_at: Option<i64> = .None }
-
 pub struct StoreAccount {
     pub info: StoreInfo
     pub state: gn.contract.StoreAccountState = .NotConnected
     pub credential: str = ""
-    pub saved: Option<SavedAccount> = .None
+    pub saved: Option<gn.store.SavedAccount> = .None
     pub persist_failed: bool = false
     pub catalog_error: Option<gn.contract.CatalogError> = .None
     pub shared_error: Option<gn.contract.CatalogError> = .None
@@ -37,8 +34,8 @@ pub fn StoreAccount.owner(a: StoreAccount) -> str { match a.saved { .Some(s) => 
 fn boot_accounts(mut c: Core, b: Boot) {
     for p in mut c.plugins { p.enabled = !c.disabled.contains(p.manifest.id) }
     for a in mut c.stores {
-        a.enabled = !b.disabled.contains(a.info.plugin_id)
-        for s in b.accounts { if s.0 == a.info.id { a.saved = .Some(s.1.clone()) } }
+        a.enabled = !b.data.disabled.contains(a.info.plugin_id)
+        for s in b.data.accounts { if s.0 == a.info.id { a.saved = .Some(s.1.clone()) } }
         for s in b.secrets { if s.0 == a.info.id { match s.1 { .None => {}, .Unreadable => { a.state = .CredentialError }, .Found(text) => { a.credential = text.clone(); a.state = .Checking } } } }
     }
     for n in 0..c.stores.len() { if c.stores[n].state is .Checking { ask_check(mut c, n) } }
@@ -53,7 +50,7 @@ fn ask_check(mut c: Core, n: u64) {
 
 fn save_account(mut c: Core, n: u64) {
     let id = c.stores[n].info.id.clone()
-    match c.stores[n].saved.clone() { .Some(s) => c.writes.push(.Write([gn.store.put("stores", id, s)])), .None => c.writes.push(.Write([.Drop { set: "stores", key: id }])) }
+    c.writes.push(.Write([.StoreAccount { store: id, saved: c.stores[n].saved.clone() }]))
 }
 
 /// Takes over a checked session: the renewed secret and the identity.
@@ -64,7 +61,7 @@ fn connected(mut c: Core, n: u64, s: StoreSession) {
         c.writes.push(.SaveSecret { store: store.clone(), gen: c.stores[n].gen, value: s.credential.clone() })
     }
     let was = c.stores[n].saved.clone()
-    let next = SavedAccount { id: s.id.clone(), name: s.name.clone(), verified_at: .Some(c.now) }
+    let next = gn.store.SavedAccount { id: s.id.clone(), name: s.name.clone(), verified_at: .Some(c.now) }
     let changed = false
     if was is .Some(w) {
         if w.id == s.id { if next.name is .None { next.name = w.name.clone() }; next.synced_at = w.synced_at } else { changed = true }
@@ -139,7 +136,7 @@ fn store_event(mut c: Core, e: StoreEvent) {
                         else { c.stores[n].catalog_error = .Some(why) }
                     }
                     if owned is .Loaded(_) {
-                        if c.stores[n].saved.clone() is .Some(a) { c.stores[n].saved = .Some(SavedAccount { synced_at: .Some(c.now), ..a.clone() }) }
+                        if c.stores[n].saved.clone() is .Some(a) { c.stores[n].saved = .Some(gn.store.SavedAccount { synced_at: .Some(c.now), ..a.clone() }) }
                         save_account(mut c, n)
                     }
                     c.stores[n].shared_error = match shared { .Failed(why) => .Some(why), .Loaded(_) => .None, .Skipped => c.stores[n].shared_error }

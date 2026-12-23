@@ -138,9 +138,10 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Local(e) => { local_event(mut c, e); c.dirty = true }
         .Tool(e) => { tool_event(mut c, e); c.dirty = true }
         .Outside(line) => { outside(mut c, line); c.dirty = true }
-        .SchemeClaimed(before) => { c.scheme_before = before.clone(); if !before.is_empty() { c.writes.push(.Write([gn.store.put("app", "scheme", before)])) } }
+        .SchemeClaimed(before) => { c.scheme_before = before.clone(); if !before.is_empty() { c.writes.push(.Write([.Scheme(before.clone())])) } }
         .Storage(kind) => { c.snap.storage = kind; c.dirty = true }
         .Note(_) => {}
+        .Trouble(p) => { if !(c.snap.storage_problem is .Some(.Newer | .Unreadable)) { c.snap.storage_problem = .Some(p) }; c.dirty = true }
         .Plugin(q) => plugin_call(mut c, q)
         .PluginGone(ticket) => { c.px.questions.retain(|q| q.ticket != ticket); c.dirty = true }
         .PluginDone(e) => { plugin_event(mut c, move e); c.dirty = true }
@@ -175,20 +176,20 @@ fn start_at_login(mut c: Core, before: Option<gn.contract.Settings>) {
 
 fn boot(mut c: Core, b: Boot) {
     c.booted = true
-    c.settings = b.settings.clone()
-    c.snap.window = b.settings.window.clone()
+    c.settings = b.data.settings.clone()
+    c.snap.window = b.data.settings.window.clone()
     c.snap.ready = true
-    c.user = b.user.clone()
-    c.play.prefs = b.sync
-    c.play.source = b.source.clone()
-    c.scheme_before = b.scheme.clone()
+    c.user = b.data.user.clone()
+    c.play.prefs = b.data.sync
+    c.play.source = b.data.source.clone()
+    c.scheme_before = b.data.scheme.clone()
     start_at_login(mut c, .None)
-    c.disabled = b.disabled.clone()
+    c.disabled = b.data.disabled.clone()
     boot_accounts(mut c, b)
     show_providers(mut c)
-    plugins_boot(mut c, b.plugins)
-    local_boot(mut c, b.local)
-    tool_boot(mut c, b.tools)
+    plugins_boot(mut c, b.data.plugins)
+    local_boot(mut c, b.data.local)
+    tool_boot(mut c, b.data.tools)
     c.auth.start()
 }
 
@@ -197,7 +198,7 @@ fn flow(mut c: Core) {
     if !c.scheme_before.is_empty() && c.booted && !(c.auth.view() is .Pending { .. }) {
         c.jobs.push(.ReleaseScheme(c.scheme_before.clone()))
         c.scheme_before = ""
-        c.writes.push(.Write([.Drop { set: "app", key: "scheme" }]))
+        c.writes.push(.Write([.Scheme("")]))
     }
     for _ in 0..200u64 {
         follow_session(mut c)
@@ -229,7 +230,7 @@ fn follow_session(mut c: Core) {
     let id = match user { .Some(u) => u.id.clone(), .None => "" }
     if user != c.user && !(c.auth.view() is .Verifying | .RestoreFailed) {
         c.user = user.clone()
-        c.writes.push(.Write([match user { .Some(u) => gn.store.put("app", "user", u), .None => .Drop { set: "app", key: "user" } }]))
+        c.writes.push(.Write([.User(user.clone())]))
     }
     if id != c.m.account {
         play_reset(mut c)
@@ -276,13 +277,12 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
             let id = view.id
             if id == 0u64 { for v in c.m.saved_views { id = std.num.max(id, v.id) }; id = std.num.max(id, c.view_op) + 1u64; c.view_op = id }
             let v = gn.contract.SavedView { id, ..view.clone() }
-            c.writes.push(.View { op, id, changes: [gn.store.put(gn.store.library_set(c.m.account, "views"), "$id", v)] })
+            c.writes.push(.View { op, id, change: .View { account: c.m.account.clone(), view: v } })
         }
         .SyncAccount(_) | .SyncFavorites(_) | .PushFavorite { .. } | .Lookup { .. } | .Search { .. } | .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. }
         | .ListCollections(_) | .CreateCollection { .. } | .FetchCover { .. } | .FetchArtwork { .. } => c.jobs.push(.Lib { api: api_of(c), covers: c.setup.paths.covers_dir(), effect: move e })
         _ => {
-            let changes = gn.store.library_changes(c.m, e)
-            if !changes.is_empty() { c.writes.push(.Write(changes)) }
+            if gn.store.library_change(c.m, e) is .Some(x) { c.writes.push(.Write([x])) }
             if e is .SaveChoice(_) | .ForgetChoice(_) { read_counters(mut c) }
         }
     }
@@ -303,8 +303,8 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Account(input) => account_input(mut c, input)
         .Preference(p) => preference(mut c, p)
         .SetPlaytimeSource(s) => set_source(mut c, s)
-        .SetSyncEnabled(on) => set_sync(mut c, SyncPrefs { enabled: on, ..c.play.prefs })
-        .MarkSyncExplained => set_sync(mut c, SyncPrefs { explained: true, ..c.play.prefs })
+        .SetSyncEnabled(on) => set_sync(mut c, gn.store.SyncPrefs { enabled: on, ..c.play.prefs })
+        .MarkSyncExplained => set_sync(mut c, gn.store.SyncPrefs { explained: true, ..c.play.prefs })
         .SyncNow => sync_now(mut c)
         .Launch { key, kind } => launch(mut c, key, kind)
         .DismissLaunch => { c.launch_seq += 1u64; c.snap.launch = .None }
@@ -330,7 +330,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .SaveWindow(g) => {
             c.settings.window = .Some(g)
             c.snap.window = c.settings.window.clone()
-            c.writes.push(.Write([gn.store.put("app", "settings", c.settings)]))
+            c.writes.push(.Write([.Settings(c.settings.clone())]))
         }
         .CopyText(_) => {}
         .OpenToolSource(id) => tool_source(mut c, id)
@@ -372,7 +372,7 @@ fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
     }
     if next == c.settings.preferences { return }
     c.settings.preferences = move next
-    c.writes.push(.Settings { changes: [gn.store.put("app", "settings", c.settings)], before: before.clone() })
+    c.writes.push(.Settings { settings: c.settings.clone(), before: before.clone() })
     if p is .StartWithWindows(_) | .StartMinimized(_) { start_at_login(mut c, .Some(before)) }
     if p is .SharedExcluded(_) { c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.m.rows_stale = true }
     if p is .DiscoveryRealtime(true) { local_check_watches(mut c) }

@@ -7,8 +7,8 @@ namespace gn.engine
 pub struct Question { pub ticket: u64, pub plugin: str, pub kind: gn.contract.PluginQuestionKind, pub reason: str = "", pub key: str = "", pub program: str = "", pub arguments: Vec<str> = [], pub asked: bool = false }
 
 pub struct PluginState {
-    pub installed: Vec<InstalledPlugin> = []
-    pub rights: Vec<PluginRights> = []
+    pub installed: Vec<gn.store.InstalledPlugin> = []
+    pub rights: Vec<gn.store.PluginRights> = []
     offer: Option<PackageOffer> = .None
     /// The permissions that the user chose in the review.
     chosen: Vec<(str, str)> = []
@@ -41,24 +41,28 @@ const QUESTIONS: u64 = 8
 pub fn plugins_root(c: Core) -> str { gn.os.join(c.setup.paths.data_dir(), "plugins") }
 
 fn plugin_named(c: Core, id: str) -> Option<Plugin> { for p in c.plugins { if p.manifest.id == id { return .Some(p.clone()) } }; .None }
-fn installed_of(c: Core, id: str) -> Option<InstalledPlugin> { for x in c.px.installed { if x.now.manifest.id == id { return .Some(x.clone()) } }; .None }
+fn installed_of(c: Core, id: str) -> Option<gn.store.InstalledPlugin> { for x in c.px.installed { if x.now.manifest.id == id { return .Some(x.clone()) } }; .None }
 
 /// What the present account allows a plugin.
-fn rights_of(c: Core, id: str) -> PluginRights {
+fn rights_of(c: Core, id: str) -> gn.store.PluginRights {
     for r in c.px.rights { if r.plugin == id && r.account == c.m.account { return r.clone() } }
-    PluginRights { plugin: id.clone(), account: c.m.account.clone() }
+    gn.store.PluginRights { plugin: id.clone(), account: c.m.account.clone() }
 }
 
-fn put_rights(mut c: Core, r: PluginRights) {
+fn put_rights(mut c: Core, given: gn.store.PluginRights) {
+    let r = given.clone()
     c.px.rights.retain(|x| x.plugin != r.plugin || x.account != r.account)
+    // A game cannot start with a program that is not there any more.
+    r.launches.retain(|l| r.places.any(|p| p.id == l.program))
     c.px.rights.push(r.clone())
-    c.writes.push(.Write([gn.store.put("plugin_rights", "${r.account}|${r.plugin}", r)]))
+    if r.account.is_empty() { return }
+    c.writes.push(.Write([.Rights(r.clone())]))
 }
 
-fn put_installed(mut c: Core, x: InstalledPlugin) {
+fn put_installed(mut c: Core, x: gn.store.InstalledPlugin) {
     c.px.installed.retain(|y| y.now.manifest.id != x.now.manifest.id)
     c.px.installed.push(x.clone())
-    c.writes.push(.Write([gn.store.put("plugins", x.now.manifest.id, x)]))
+    c.writes.push(.Write([.Plugin(x.clone())]))
 }
 
 fn target_here(c: Core, m: gn.plugin.Manifest) -> Option<gn.plugin.Target> { for t in m.targets { if t.os == system_name() && (c.setup.info.arch.is_empty() || t.arch == c.setup.info.arch) { return .Some(t.clone()) } }; .None }
@@ -160,7 +164,7 @@ fn tell_extension(mut c: Core, id: str, name: str, data: str) {
 
 fn game_event(mut c: Core, name: str, key: str) { tell_extensions(mut c, name, "{\"key\":${std.json.encode(key)}}") }
 
-fn plugins_boot(mut c: Core, d: PluginDocs) {
+fn plugins_boot(mut c: Core, d: gn.store.PluginDocs) {
     c.px.installed = d.installed.clone()
     c.px.rights = d.rights.clone()
     collect_plugins(mut c)
@@ -267,7 +271,7 @@ fn plugin_input(mut c: Core, i: gn.contract.PluginInput) {
             for s in siblings(c, id) {
                 let .Some(x) = installed_of(c, s) else { continue }
                 let .Some(old) = x.before.clone() else { continue }
-                put_installed(mut c, InstalledPlugin { now: old, before: .Some(x.now.clone()), ..x.clone() })
+                put_installed(mut c, gn.store.InstalledPlugin { now: old, before: .Some(x.now.clone()), ..x.clone() })
                 let _ = c.px.updates.remove(s)
                 let _ = c.px.problems.remove(s)
                 if c.px.runs.contains(s) { c.px.halts.push(s.clone()) }
@@ -280,11 +284,9 @@ fn plugin_input(mut c: Core, i: gn.contract.PluginInput) {
                 let .Some(x) = installed_of(c, id) else { continue }
                 if c.px.runs.contains(id) { c.px.halts.push(id.clone()) }
                 c.px.installed.retain(|y| y.now.manifest.id != id)
-                let changes: Vec<gn.store.Change> = [.Drop { set: "plugins", key: id.clone() }, .Drop { set: "disabled", key: id.clone() }]
-                for r in c.px.rights { if r.plugin == id { changes.push(.Drop { set: "plugin_rights", key: "${r.account}|${r.plugin}" }) } }
                 c.px.rights.retain(|r| r.plugin != id)
                 c.disabled.retain(|d| d != id)
-                c.writes.push(.Write(changes))
+                c.writes.push(.Write([.DropPlugin(id.clone()), .PluginOn { id: id.clone(), on: true }]))
                 let dirs: Vec<str> = [x.now.dir.clone()]
                 if x.before is .Some(b) { dirs.push(b.dir.clone()) }
                 c.long.push(.Plugin(.Clean { root: plugins_root(c), plugin: id.clone(), dirs, data: !keep_data }))
@@ -353,7 +355,7 @@ fn switch_plugin(mut c: Core, id: str, on: bool) {
     for p in mut c.plugins { if p.manifest.id == id { p.enabled = on } }
     c.disabled.retain(|d| d != id)
     if !on { c.disabled.push(id.clone()); drop_questions(mut c, id) }
-    c.writes.push(.Write([if on { .Drop { set: "disabled", key: id.clone() } } else { gn.store.put("disabled", id, true) }]))
+    c.writes.push(.Write([.PluginOn { id: id.clone(), on }]))
     let _ = c.px.problems.remove(id)
     let _ = c.px.falls.remove(id)
     refresh_plugins(mut c)
@@ -368,13 +370,13 @@ fn answer_question(mut c: Core, ticket: u64, allow: bool) {
     match q.kind {
         .Folder | .Program => {
             for x in mut c.px.questions { if x.ticket == ticket { x.asked = true } }
-            let kind: PlaceKind = if q.kind is .Folder { .Folder } else { .Program }
+            let kind: gn.store.PlaceKind = if q.kind is .Folder { .Folder } else { .Program }
             c.jobs.push(.Plugin(.AskPlace { ticket, plugin: q.plugin.clone(), kind, title: if q.kind is .Folder { local_word(c, "Choose a folder", "Escolha uma pasta") } else { local_word(c, "Choose a program", "Escolha um programa") } }))
         }
         .Launch => {
             let r = rights_of(c, q.plugin)
             r.launches.retain(|l| l.key != q.key)
-            r.launches.push(CustomLaunch { key: q.key.clone(), program: q.program.clone(), arguments: q.arguments.clone() })
+            r.launches.push(gn.store.CustomLaunch { key: q.key.clone(), program: q.program.clone(), arguments: q.arguments.clone() })
             put_rights(mut c, r)
             end_question(mut c, ticket, Reply {})
         }
@@ -415,7 +417,7 @@ fn plugin_event(mut c: Core, move e: PluginEvent) {
         .Looked { plugin, sequence, release, error } => {
             let _ = c.px.busy.remove(plugin)
             if !error.is_empty() { warn(mut c, "update of $plugin: $error"); plugin_trouble(mut c, error); return }
-            if installed_of(c, plugin) is .Some(x) { if sequence > x.sequence { put_installed(mut c, InstalledPlugin { sequence, ..x.clone() }) } }
+            if installed_of(c, plugin) is .Some(x) { if sequence > x.sequence { put_installed(mut c, gn.store.InstalledPlugin { sequence, ..x.clone() }) } }
             match release { .Some(r) => c.px.updates.insert(plugin.clone(), r.clone()), .None => plugin_trouble(mut c, "up_to_date") }
         }
         .Formed { plugin, fields, error } => { if c.px.view.form is .Some(f) { if f.plugin_id == plugin { c.px.view.form = .Some(gn.contract.PluginForm { loading: false, problem: error.clone(), fields: fields.clone(), ..f.clone() }) } } }
@@ -442,12 +444,12 @@ fn plugin_event(mut c: Core, move e: PluginEvent) {
             for q in c.px.questions { if q.ticket == ticket { found = .Some(q.clone()) } }
             let .Some(q) = found else { return }
             if path.is_empty() { end_question(mut c, ticket, Reply { code: "denied" }); return }
-            let kind: PlaceKind = if q.kind is .Folder { .Folder } else { .Program }
+            let kind: gn.store.PlaceKind = if q.kind is .Folder { .Folder } else { .Program }
             let r = rights_of(c, q.plugin)
             c.px.serial += 1u64
             let id = "p${c.now}-${c.px.serial}"
             for p in r.places { if p.path == path && p.kind == kind { id = p.id.clone() } }
-            if !r.places.any(|p| p.id == id) { r.places.push(Place { id: id.clone(), kind, path: path.clone() }); put_rights(mut c, r) }
+            if !r.places.any(|p| p.id == id) { r.places.push(gn.store.Place { id: id.clone(), kind, path: path.clone() }); put_rights(mut c, r) }
             end_question(mut c, ticket, Reply { value: "{\"id\":${std.json.encode(id)},\"name\":${std.json.encode(last_part(path))}}" })
         }
         .Reply { ticket, reply: r } => reply(mut c, ticket, r)
@@ -455,7 +457,7 @@ fn plugin_event(mut c: Core, move e: PluginEvent) {
             let game = active_game(c, store_id_of(key))
             if file.is_empty() { reply(mut c, ticket, Reply { code: "storage" }); return }
             let .Some(g) = game else { reply(mut c, ticket, Reply { code: "not_found" }); return }
-            put_game(mut c, LocalGame { r: gn.contract.Registration { custom_cover: .Some(file.clone()), revision: g.r.revision + 1u64, ..g.r.clone() }, ..g.clone() })
+            put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { custom_cover: .Some(file.clone()), revision: g.r.revision + 1u64, ..g.r.clone() }, ..g.clone() })
             if g.r.custom_cover is .Some(old) { if old != file { drop_covers(mut c, [old.clone()]) } }
             reply(mut c, ticket, Reply {})
         }
@@ -469,7 +471,7 @@ fn tell_settings(mut c: Core, plugin: str) {
 
 fn last_part(path: str) -> str { let parts = slashes(path).split("/"); parts[parts.len() - 1u64].clone() }
 
-fn installed(mut c: Core, packs: Vec<(Kept, bool)>) {
+fn installed(mut c: Core, packs: Vec<(gn.store.Kept, bool)>) {
     let o = c.px.offer.clone()
     c.px.offer = .None
     c.px.view.review = .None
@@ -477,7 +479,7 @@ fn installed(mut c: Core, packs: Vec<(Kept, bool)>) {
     for (k, development) in packs {
         let id = k.manifest.id.clone()
         let had = installed_of(c, id)
-        let next = InstalledPlugin { now: k.clone(), key: k.manifest.publisher.public_key.clone(), development, bundle: match o { .Some(x) => x.bundle.clone(), .None => "" }, bundle_name: match o { .Some(x) => x.bundle_name.clone(), .None => "" } }
+        let next = gn.store.InstalledPlugin { now: k.clone(), key: k.manifest.publisher.public_key.clone(), development, bundle: match o { .Some(x) => x.bundle.clone(), .None => "" }, bundle_name: match o { .Some(x) => x.bundle_name.clone(), .None => "" } }
         if had is .Some(x) {
             next.sequence = x.sequence
             next.before = .Some(x.now.clone())
@@ -591,7 +593,7 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
             if name.len() > 256u64 || !good_line(name) { return no_reply("bad_params") }
             r.names.retain(|n| n.key != key)
             // An empty name takes the name back.
-            if !name.is_empty() { r.names.push(GivenName { key: key.clone(), name }) }
+            if !name.is_empty() { r.names.push(gn.store.GivenName { key: key.clone(), name }) }
             put_rights(mut c, r)
             // The next call of the plugin sees the name.
             plugin_names(mut c)
@@ -640,7 +642,7 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
         "runtimes.request" => question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Program, reason: cut_text(given_text(at, "reason"), 300u64) })
         "files.request" => question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Folder, reason: cut_text(given_text(at, "reason"), 300u64) })
         "runtimes.list" | "files.places" => {
-            let kind: PlaceKind = if q.method == "files.places" { .Folder } else { .Program }
+            let kind: gn.store.PlaceKind = if q.method == "files.places" { .Folder } else { .Program }
             .Some(Reply { value: "{\"items\":[${std.text.join(["{\"id\":${std.json.encode(x.id)},\"name\":${std.json.encode(last_part(x.path))}}" for x in r.places if x.kind == kind], ",")}]}" })
         }
         "runtimes.remove" => { let id = given_text(at, "id"); r.places.retain(|x| x.id != id); r.launches.retain(|l| l.program != id); put_rights(mut c, r); done_reply() }
@@ -723,7 +725,7 @@ fn question_view(c: Core) -> Option<gn.contract.PluginQuestion> {
     .None
 }
 
-fn grants_view(c: Core, r: PluginRights) -> Vec<gn.contract.PluginGrant> {
+fn grants_view(c: Core, r: gn.store.PluginRights) -> Vec<gn.contract.PluginGrant> {
     let out: Vec<gn.contract.PluginGrant> = [gn.contract.PluginGrant { id: p.id.clone(), kind: if p.kind is .Folder { .Folder } else { .Program }, label: p.path.clone() } for p in r.places]
     for l in r.launches { out.push(gn.contract.PluginGrant { id: l.key.clone(), kind: .Launch, label: match c.m.entries.get_view(l.key) { .Some(e) => game_line(c, e).title, .None => l.key.clone() } }) }
     out

@@ -4,8 +4,6 @@ namespace gn.engine
 const RELEASES_FRESH: i64 = 3600
 const TOOLS_AGAIN: i64 = 86400
 
-pub struct ToolDocs { pub releases: Map<str, Vec<gn.contract.ToolRelease>> = Map.new() }
-
 pub struct Tools {
     icon_bytes: u64 = 0
     next_check: i64 = 0
@@ -22,14 +20,8 @@ pub struct Tools {
 
 fn releases_key(tool: str, channel: gn.contract.ToolChannel) -> str { "$tool/${channel_word(channel)}" }
 
-fn read_tools() -> ToolDocs needs { sql.Db } fails { sql.Error } {
-    let out = ToolDocs {}
-    for d in gn.store.read_docs<Vec<gn.contract.ToolRelease>>("tools")? { out.releases.insert(d.0.clone(), d.1.clone()) }
-    out
-}
-
-fn tool_boot(mut c: Core, d: ToolDocs) {
-    c.tools.releases = d.releases.clone()
+fn tool_boot(mut c: Core, lists: Vec<gn.store.ToolList>) {
+    for l in lists { c.tools.releases.insert(releases_key(l.tool, l.channel), l.releases.clone()) }
     c.long.push(.Tool(.Load(c.setup.paths.clone())))
 }
 
@@ -66,7 +58,7 @@ fn refresh_old(mut c: Core, tool: str, channel: gn.contract.ToolChannel) {
 fn open_tools(mut c: Core, key: str) {
     if c.tools.modal is .Some(m) { if busy_tool(m) { return } }
     let (title, root, chosen) = ("", "", "")
-    let mine = if provider_of(key) == MANUAL { active_game(c, store_id_of(key)) } else { Option<LocalGame>.None }
+    let mine = if provider_of(key) == MANUAL { active_game(c, store_id_of(key)) } else { Option<gn.store.LocalGame>.None }
     if mine is .Some(g) { title = g.r.title.clone(); root = g.r.root.clone(); chosen = g.r.executable.clone() }
     else if c.m.entries.get_view(key) is .Some(e) { title = match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }; root = e.install_dir.clone() }
     if root.trim().is_empty() { return }
@@ -154,7 +146,7 @@ fn tool_event(mut c: Core, e: ToolEvent) {
                 let old: Vec<gn.contract.ToolRelease> = match c.tools.releases.lookup(key) { .Some(l) => l.clone(), .None => [] }
                 let next = offered(list, old, c.tools.cache)
                 c.tools.fetched.insert(key.clone(), c.now)
-                c.writes.push(.Write([gn.store.put("tools", key, next)]))
+                c.writes.push(.Write([.Tools(gn.store.ToolList { tool: tool.clone(), channel: channel.clone(), releases: next.clone() })]))
                 c.tools.releases.insert(key, next)
             }
         }

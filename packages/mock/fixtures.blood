@@ -24,6 +24,7 @@ pub struct Scenario {
     /// What is open for the plugins; see `plugin_view`.
     pub plugin: str = ""
     pub sign_in_pending: bool = false
+    pub storage: Option<gn.contract.StorageProblem> = .None
     pub steam: gn.contract.StoreAccountState = .Connected
 }
 
@@ -52,10 +53,10 @@ fn providers(s: Scenario) -> Vec<gn.library.ProviderRef> {
     out
 }
 
-struct Made { cache: gn.library.Cache, playtime: Map<str, gn.contract.PlaytimeView>, running: Map<str, i64> }
+struct Made { cache: gn.library.Cache, covers: Vec<(str, str)> = [], playtime: Map<str, gn.contract.PlaytimeView>, running: Map<str, i64> }
 
 fn put(mut c: Made, move e: gn.library.Entry, cover_n: u64, seconds: Option<i64>, last: Option<i64>) {
-    c.cache.covers.push((e.key.clone(), cover(cover_n)))
+    c.covers.push((e.key.clone(), cover(cover_n)))
     c.playtime.insert(e.key.clone(), gn.contract.PlaytimeView { seconds, source: .Store, last_played_at: last })
     c.cache.entries.push(move e)
 }
@@ -93,7 +94,7 @@ fn world(s: Scenario, now: i64) -> Made {
         let e = gn.library.Entry {
             key: "$provider:${n + 1u64}", provider: provider.clone(), store_id: "${n + 1u64}", name: .Some(TITLES[n].clone()), fields: move fields
             install_dir: if installed { "D:\\Games\\${TITLES[n]}" } else { "" }, installed, owned: !gog && n != 6u64, shared: n == 6u64
-            first_seen: now - n.to_i64() * 3 * DAY, last_seen: now
+            first_seen: now - n.to_i64() * 3 * DAY
         }
         if n != 2u64 {
             choose(mut c, e.key, .Some(n + 1u64), true)

@@ -4,10 +4,10 @@ namespace gn.engine
 pub enum SaveWish { Path(str), Title(str) }
 
 pub enum LocalJob {
-    Records { op: u64, games: Vec<LocalGame> }
+    Records { op: u64, games: Vec<gn.store.LocalGame> }
     PickGame { replace: str, title: str, kind: str }
     /// Makes the paths of an edited game real, or says that one is wrong.
-    Check { game: LocalGame, was: u64, fresh: bool }
+    Check { game: gn.store.LocalGame, was: u64, fresh: bool }
     Discover { watches: Vec<(str, str)>, tool: SaveTool, everything: bool }
     Review(Vec<(str, str)>)
     Look(Vec<(str, str)>)
@@ -15,8 +15,8 @@ pub enum LocalJob {
     PickWatch(str)
     PickCover { id: str, epoch: u64, dir: str, title: str, kind: str }
     DropCovers { dir: str, files: Vec<str> }
-    Learn { game: LocalGame, programs: Vec<str> }
-    Launch { seq: u64, game: LocalGame }
+    Learn { game: gn.store.LocalGame, programs: Vec<str> }
+    Launch { seq: u64, game: gn.store.LocalGame }
     Infer { api: gn.account.Api, account: str, id: str, revision: u64, who: Identity, ids: Vec<(u64, str)> }
     Suggest { api: gn.account.Api, title: str, years: Vec<i64> }
     RefreshManifest { tool: SaveTool, now: i64 }
@@ -25,10 +25,10 @@ pub enum LocalJob {
     CheckSettings { settings: gn.contract.BackupSettings, guarded: Vec<str> }
     MeasureUsage { dest: str, names: Vec<(str, str)> }
     // These own the backup program, one after the other.
-    Enrich { games: Vec<LocalGame>, blank: Vec<str>, dest: str, tool: SaveTool }
-    MakeSave { game: LocalGame, wish: SaveWish, dest: str, tool: SaveTool }
-    Backup { work: Work, exec: Exec }
-    ReadHistory { id: str, list: Vec<Exec>, metas: Vec<Meta> }
+    Enrich { games: Vec<gn.store.LocalGame>, blank: Vec<str>, dest: str, tool: SaveTool }
+    MakeSave { game: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool }
+    Backup { work: gn.store.Work, exec: Exec }
+    ReadHistory { id: str, list: Vec<Exec>, metas: Vec<gn.store.Meta> }
     PlanRestore { version: gn.contract.BackupVersion, exec: Exec }
     Restore { version: gn.contract.BackupVersion, exec: Exec, now: i64 }
 }
@@ -44,11 +44,11 @@ fn ask_folder(title: str) -> (str, str) needs { gn.os.Desk } { try { (gn.os.Desk
 fn ask_file(title: str, kind: str, patterns: str) -> (str, str) needs { gn.os.Desk } { try { (gn.os.Desk.pick_file(title, kind, patterns)?, "") } catch { gn.os.DeskError.Cancelled => ("", ""), gn.os.DeskError.Unsupported => ("", NOT_HERE.clone()), _ => ("", "local operation failed: file picker failed") } }
 
 /// The game that a program is, with a new id.
-fn new_game(f: gn.os.FileFacts) -> LocalGame needs { std.sys.Random } {
+fn new_game(f: gn.os.FileFacts) -> gn.store.LocalGame needs { std.sys.Random } {
     let title = stem_of(f.path)
     let dir = folder_of(f.path)
     let starts = is_launcher(title)
-    LocalGame {
+    gn.store.LocalGame {
         r: gn.contract.Registration {
             id: random_text(16u64), title: title.clone(), executable: f.path.clone(), root: dir.clone(), working_directory: dir.clone()
             gameplay: if starts || is_maintenance(title) { [] } else { [f.path.clone()] }, launchers: if starts { [f.path.clone()] } else { [] }
@@ -61,7 +61,7 @@ fn program(path: str) -> Option<gn.os.FileFacts> needs { gn.os.Desk } { try { le
 fn real_folder(path: str) -> Option<str> needs { gn.os.Desk } { try { Option.Some(gn.os.Desk.folder(path)?) } catch { _ => .None } }
 
 /// The game with every path resolved, when all of them exist inside its folder.
-fn real_game(g: LocalGame, fresh: bool) -> Option<LocalGame> needs { gn.os.Desk } {
+fn real_game(g: gn.store.LocalGame, fresh: bool) -> Option<gn.store.LocalGame> needs { gn.os.Desk } {
     let .Some(f) = program(g.r.executable) else { return .None }
     let .Some(root) = real_folder(g.r.root) else { return .None }
     let .Some(work) = real_folder(if g.r.working_directory.is_empty() { g.r.root } else { g.r.working_directory }) else { return .None }
@@ -72,7 +72,7 @@ fn real_game(g: LocalGame, fresh: bool) -> Option<LocalGame> needs { gn.os.Desk 
     for p in g.r.launchers { let .Some(x) = program(p) else { return .None }; if !holds(root, x.path) || play.contains(x.path) { return .None }; if !starters.contains(x.path) { starters.push(x.path.clone()) } }
     play.sort()
     starters.sort()
-    .Some(LocalGame { r: gn.contract.Registration { executable: f.path.clone(), root, working_directory: work, gameplay: play, launchers: starters, ..g.r.clone() }, identity: f.identity.clone(), ..g.clone() })
+    .Some(gn.store.LocalGame { r: gn.contract.Registration { executable: f.path.clone(), root, working_directory: work, gameplay: play, launchers: starters, ..g.r.clone() }, identity: f.identity.clone(), ..g.clone() })
 }
 
 pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
@@ -89,7 +89,7 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
         }
         .PickGame { replace, title, kind } => {
             let (path, error) = ask_file(title, kind, "*.exe")
-            let game: Option<LocalGame> = .None
+            let game: Option<gn.store.LocalGame> = .None
             if !path.is_empty() { match program(path) { .Some(f) => { game = .Some(new_game(f)) }, .None => { error = BAD_TARGET.clone() } } }
             tell(.Picked { replace: replace.clone(), game, error })
         }
@@ -99,7 +99,7 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
         }
         .Discover { watches, tool, everything } => tell(.Found { reports: search_folders(watches, tool), everything })
         .Review(picks) => {
-            let games: Vec<(str, LocalGame)> = []
+            let games: Vec<(str, gn.store.LocalGame)> = []
             let error = ""
             for p in picks { match program(p.1) { .Some(f) => games.push((p.0.clone(), new_game(f))), .None => { error = BAD_TARGET.clone() } } }
             tell(.Reviewed { games, error })
@@ -176,7 +176,7 @@ fn keep_cover(id: str, path: str, dir: str) -> (str, Option<gn.contract.CoverErr
 }
 
 /// The programs that say they are the same game as the one the user added.
-fn same_game(g: LocalGame, programs: Vec<str>) -> Vec<str> needs { gn.os.Desk } {
+fn same_game(g: gn.store.LocalGame, programs: Vec<str>) -> Vec<str> needs { gn.os.Desk } {
     let out: Vec<str> = []
     let .Some(own) = program(g.r.executable) else { return out }
     let .Some(who) = infer(evidence_of(own, g.r.root)) else { return out }

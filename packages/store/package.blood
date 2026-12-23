@@ -1,9 +1,10 @@
-/// The local database: one SQLite file with small JSON documents, grouped by name.
+/// The local database: the tables of the app in one SQLite file, and the changes that write them.
 Package {
     name: "gn.store"
     deps: [
         Dep { name: "gn.contract" }
         Dep { name: "gn.library" }
+        Dep { name: "gn.plugin" }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
     ]

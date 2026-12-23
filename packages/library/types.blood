@@ -39,7 +39,6 @@ pub struct Entry {
     pub owned: bool = false
     pub shared: bool = false
     pub first_seen: i64 = 0
-    pub last_seen: i64 = 0
     pub target: Option<Target> = .None
 }
 
@@ -115,8 +114,6 @@ pub struct Cache {
     pub excluded: Vec<str> = []
     pub hidden: Vec<str> = []
     pub saved_views: Vec<gn.contract.SavedView> = []
-    pub covers: Vec<(str, str)> = []
-    pub names: Vec<(str, str)> = []
     pub account_read_at: Option<i64> = .None
     pub account_entries: Vec<AccountEntry> = []
     pub collections: Vec<Collection> = []

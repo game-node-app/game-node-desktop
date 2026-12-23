@@ -14,26 +14,12 @@ pub enum StoreEvent {
 }
 
 /// Everything the core reads at the start.
-pub struct Boot {
-    pub settings: gn.contract.Settings = gn.contract.Settings {}
-    pub user: Option<gn.contract.User> = .None
-    pub sync: SyncPrefs = SyncPrefs {}
-    pub source: gn.contract.PlaytimeSource = .Store
-    pub accounts: Vec<(str, SavedAccount)> = []
-    pub secrets: Vec<(str, SecretLoad)> = []
-    pub disabled: Vec<str> = []
-    pub scheme: str = ""
-    pub local: LocalDocs = LocalDocs {}
-    pub tools: ToolDocs = ToolDocs {}
-    pub plugins: PluginDocs = PluginDocs {}
-    /// The database could not be read.
-    pub broken: bool = false
-}
+pub struct Boot { pub data: gn.store.Start = gn.store.Start {}, pub secrets: Vec<(str, SecretLoad)> = [] }
 
 pub enum Msg {
     Command(gn.contract.Command)
     Boot(Boot)
-    Library { op: u64, cache: gn.library.Cache, layout: Option<gn.contract.LibraryLayout>, play: PlayDocs }
+    Library { op: u64, cache: gn.library.Cache, layout: Option<gn.contract.LibraryLayout>, play: gn.store.PlayDocs }
     Lib(gn.library.Event)
     Auth(gn.account.AuthEvent)
     Store(StoreEvent)
@@ -44,7 +30,7 @@ pub enum Msg {
     Submitted { gen: u64, results: Vec<SubmitResult>, stopped: SubmitStop }
     Achievements { store: str, gen: u64, results: Vec<AchResult> }
     /// The saved games, without their lists.
-    AchievementCache { store: str, account: str, games: Vec<(str, AchGame)> }
+    AchievementCache { store: str, account: str, games: Vec<(str, gn.store.AchGame)> }
     /// The saved list of the game that the interface opened.
     AchievementList { store: str, account: str, id: str, list: Vec<gn.contract.AchievementRecord> }
     Opened(bool)
@@ -59,6 +45,8 @@ pub enum Msg {
     /// A line of the tray or of a second process.
     Outside(str)
     Storage(gn.contract.StorageMethod)
+    /// The saved data has a problem that the user must know about.
+    Trouble(gn.contract.StorageProblem)
     /// A failure that only the log tells.
     Note(str)
     /// A question of a plugin, and one that nobody waits for any more.
@@ -113,9 +101,9 @@ pub enum StoreJob {
     Library { op: u64, account: str }
     Write(Vec<gn.store.Change>)
     /// Writes a saved view and answers with its id.
-    View { op: u64, id: u64, changes: Vec<gn.store.Change> }
+    View { op: u64, id: u64, change: gn.store.Change }
     /// Writes settings, and tells when that failed.
-    Settings { changes: Vec<gn.store.Change>, before: gn.contract.Settings }
+    Settings { settings: gn.contract.Settings, before: gn.contract.Settings }
     LoadSession(u64)
     SaveSession { op: u64, value: str }
     DeleteSession
@@ -125,6 +113,5 @@ pub enum StoreJob {
     DeleteSecret { store: str, gen: u64, account: str }
     LoadAchievements { store: str, account: str }
     ReadAchievements { store: str, account: str, id: str }
-    SaveAchievements { store: str, account: str, games: Vec<AchSave> }
     Log { dir: str, name: str, lines: Vec<str> }
 }

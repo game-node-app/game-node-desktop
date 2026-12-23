@@ -2,6 +2,11 @@ namespace gn.contract
 
 // Store accounts, plugins, the snapshot the UI draws, and the backend service that publishes it.
 
+/// The saved data is of a newer version or cannot be read, so this run saves nothing; or one change was
+/// not saved.
+@derive(Copy, Eq, Show)
+pub enum StorageProblem { Newer, Unreadable, NotSaved }
+
 @derive(Copy, Eq, Show, std.Json)
 pub enum CatalogError {
     Unreachable, RateLimited, Server, Expired, Privacy, Changed, InvalidCredential, InvalidCookies
@@ -111,6 +116,8 @@ pub struct Snapshot {
     pub raise: u64 = 0
     /// The app must end, for example from the tray menu.
     pub quit: bool = false
+    /// What is wrong with the saved data. It stays to the end of the run.
+    pub storage_problem: Option<StorageProblem> = .None
     /// Grows each time a setting could not be saved or applied.
     pub preference_errors: u64 = 0
     /// The program that could not open an address: it grows with every failure.

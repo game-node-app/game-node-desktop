@@ -4,7 +4,7 @@ namespace gn.engine
 
 const HELPER_VERSION: str = "ludusavi 0.31.0"
 
-pub struct Exec { pub tool: SaveTool, pub game: LocalGame, pub save: Save, pub dest: str, pub keep: u64 = 10 }
+pub struct Exec { pub tool: SaveTool, pub game: gn.store.LocalGame, pub save: gn.store.Save, pub dest: str, pub keep: u64 = 10 }
 
 enum SaveOp { Preview, Copy, History, PlanRestore(str), Restore(str) }
 
@@ -93,7 +93,7 @@ fn has_failure(v: std.json.Value) -> bool {
     }
 }
 
-fn stopped(g: LocalGame) -> () needs { gn.os.Desk } fails { LocalError } {
+fn stopped(g: gn.store.LocalGame) -> () needs { gn.os.Desk } fails { LocalError } {
     let list = try { gn.os.Desk.processes()? } catch { _ => fail bad("cannot confirm game is stopped") }
     for p in list { for exe in g.r.gameplay { if same_text(exe, p.exe) { fail bad("game is running") } } }
 }
@@ -223,7 +223,7 @@ fn keep_present(x: Exec, backup: str, active: str) -> () needs { gn.os.Desk, std
     let keys = names_of(part(game, "registry"))
     if !keys.is_empty() { rules.push("registry:\n"); for k in keys { rules.push("  ${quoted(k)}: {}\n") } }
     let id = recovery_id(x.save.p.id)
-    let kept = execute(Exec { save: Save { p: gn.contract.SaveProfile { id: id.clone(), ..x.save.p.clone() }, definition: rules, ..x.save.clone() }, ..x.clone() }, .Copy, "")?
+    let kept = execute(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: id.clone(), ..x.save.p.clone() }, definition: rules, ..x.save.clone() }, ..x.clone() }, .Copy, "")?
     if !(kept.state is .Successful | .Unchanged) { fail bad("recovery backup failed; restore aborted") }
     make_folder(active)?
     write_file(gn.os.join(active, ".gamenode-restore-recovery.json"), "{\"backup\":${quoted(backup)},\"recovery\":${quoted(copies_at(x.dest, x.game.r.id, id)?)},\"state\":\"${if kept.state is .Unchanged { "unchanged" } else { "successful" }}\"}")?
@@ -236,7 +236,7 @@ fn recovery_id(profile: str) -> str needs { std.sys.Random } { let at = profile.
 // --- jobs --------------------------------------------------------------------------------------
 
 /// Finds the files that a rule covers now.
-fn preview(tool: SaveTool, g: LocalGame, move s: Save, dest: str) -> Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+fn preview(tool: SaveTool, g: gn.store.LocalGame, move s: gn.store.Save, dest: str) -> gn.store.Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     let r = execute(Exec { tool: tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone() }, .Preview, "")?
     if r.state is .Partial { fail bad("save preview failed") }
     let game = part(part(r.value, "games"), s.p.title)
@@ -244,14 +244,14 @@ fn preview(tool: SaveTool, g: LocalGame, move s: Save, dest: str) -> Save needs 
     p.files = names_of(part(game, "files"))
     p.registry = names_of(part(game, "registry"))
     p.support = if p.files.is_empty() && p.registry.is_empty() { .NoSaves } else { .Supported }
-    Save { p: move p, ..move s }
+    gn.store.Save { p: move p, ..move s }
 }
 
-fn save_for(g: LocalGame, x: ManifestGame, hash: str) -> Save needs { std.sys.Random } {
-    Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: x.title.clone(), support: .Supported }, hash: hash.clone(), definition: x.definition.clone() }
+fn save_for(g: gn.store.LocalGame, x: ManifestGame, hash: str) -> gn.store.Save needs { std.sys.Random } {
+    gn.store.Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: x.title.clone(), support: .Supported }, hash: hash.clone(), definition: x.definition.clone() }
 }
 
-fn make_one(g: LocalGame, wish: SaveWish, dest: str, tool: SaveTool) -> Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+fn make_one(g: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool) -> gn.store.Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     match wish {
         .Title(title) => {
             let .Some(m) = load_manifest(tool) else { fail bad("the list of games is missing") }
@@ -265,7 +265,7 @@ fn make_one(g: LocalGame, wish: SaveWish, dest: str, tool: SaveTool) -> Save nee
             let place = match folder { .Some(f) => f.clone(), .None => try { gn.os.Desk.inspect(path)?.path } catch { _ => fail LocalError { text: BAD_TARGET.clone() } } }
             let why = overlap(dest, [place.clone(), g.r.root.clone()])
             if !why.is_empty() { fail LocalError { text: why } }
-            let s = Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: g.r.title.clone() }, hash: "custom", definition: own_rules(place, whole) }
+            let s = gn.store.Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: g.r.title.clone() }, hash: "custom", definition: own_rules(place, whole) }
             preview(tool, g, s, dest)?
         }
     }
@@ -279,9 +279,9 @@ fn newest(v: std.json.Value, title: str) -> str {
     best.1
 }
 
-fn back_up_now(w: Work, x: Exec) -> (Work, Option<Meta>) needs { gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+fn back_up_now(w: gn.store.Work, x: Exec) -> (gn.store.Work, Option<gn.store.Meta>) needs { gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } {
     let j = w.j.clone()
-    let meta: Option<Meta> = .None
+    let meta: Option<gn.store.Meta> = .None
     try {
         let r = execute(x, .Copy, j.id)?
         j.state = r.state
@@ -289,10 +289,10 @@ fn back_up_now(w: Work, x: Exec) -> (Work, Option<Meta>) needs { gn.os.Desk, std
         if r.state is .Successful | .Unchanged {
             let id = newest(execute(x, .History, "")?.value, x.save.p.title)
             if !id.is_empty() { j.backup_id = .Some(id.clone()) }
-            if r.state is .Successful && !id.is_empty() { meta = .Some(Meta { installation: j.installation.clone(), profile: j.profile.clone(), backup: id, reason: if w.period.is_empty() { .Manual } else { .AfterSession }, seconds: if w.period.is_empty() { .None } else { .Some(w.seconds) }, created: seconds() }) }
+            if r.state is .Successful && !id.is_empty() { meta = .Some(gn.store.Meta { installation: j.installation.clone(), profile: j.profile.clone(), backup: id, reason: if w.period.is_empty() { .Manual } else { .AfterSession }, seconds: if w.period.is_empty() { .None } else { .Some(w.seconds) }, created: seconds() }) }
         }
     } catch { LocalError { text } => { j.state = .Failed; j.error = .Some(text) } }
-    (Work { j, ..w.clone() }, meta)
+    (gn.store.Work { j, ..w.clone() }, meta)
 }
 
 /// `2024-01-31T10:20:30…` in seconds since 1970.
@@ -310,7 +310,7 @@ pub fn copy_time(t: str) -> Option<i64> {
     .Some(days * 86_400 + n[3] * 3_600 + n[4] * 60 + n[5])
 }
 
-fn read_versions(x: Exec, metas: Vec<Meta>, mut out: Vec<gn.contract.BackupVersion>) -> () needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+fn read_versions(x: Exec, metas: Vec<gn.store.Meta>, mut out: Vec<gn.contract.BackupVersion>) -> () needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     let r = execute(x, .History, "")?
     if part(part(part(r.value, "games"), x.save.p.title), "backups") is .List { items } {
         for n in 0..items.len() {
@@ -325,14 +325,14 @@ fn read_versions(x: Exec, metas: Vec<Meta>, mut out: Vec<gn.contract.BackupVersi
     }
 }
 
-fn history(list: Vec<Exec>, metas: Vec<Meta>) -> Vec<gn.contract.BackupVersion> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+fn history(list: Vec<Exec>, metas: Vec<gn.store.Meta>) -> Vec<gn.contract.BackupVersion> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     let out: Vec<gn.contract.BackupVersion> = []
     for x in list {
         read_versions(x, metas, mut out)?
         // The copies made before a restore stand beside the rule they came from.
         let dir = gn.os.join(gn.os.join(x.dest, MANUAL), x.game.r.id)
         for e in (std.sys.Fs.list(dir) ?? []) {
-            if e.kind is .Dir && e.name.starts_with("${x.save.p.id}_recovery_") && plain_id(e.name) { read_versions(Exec { save: Save { p: gn.contract.SaveProfile { id: e.name.clone(), ..x.save.p.clone() }, ..x.save.clone() }, ..x.clone() }, metas, mut out)? }
+            if e.kind is .Dir && e.name.starts_with("${x.save.p.id}_recovery_") && plain_id(e.name) { read_versions(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: e.name.clone(), ..x.save.p.clone() }, ..x.save.clone() }, ..x.clone() }, metas, mut out)? }
         }
     }
     out.sort_by(|a, b| { let c = (b.created_at ?? 0).cmp(a.created_at ?? 0); if c != Ordering.Equal { c } else { b.label.cmp(a.label) } })
@@ -412,16 +412,16 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
         }
         .Restore { version, exec, now } => {
             let error = ""
-            let meta: Option<Meta> = .None
+            let meta: Option<gn.store.Meta> = .None
             try {
                 let before = recovery_names(exec)
                 let r = execute(exec, .Restore(version.id.clone()), "")?
                 if r.state is .Partial { error = bad("restore partially completed; recovery snapshot retained in the backup namespace").text }
                 for name in recovery_names(exec) {
                     if before.contains(name) { continue }
-                    let kept = Exec { save: Save { p: gn.contract.SaveProfile { id: name.clone(), ..exec.save.p.clone() }, ..exec.save.clone() }, ..exec.clone() }
+                    let kept = Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: name.clone(), ..exec.save.p.clone() }, ..exec.save.clone() }, ..exec.clone() }
                     let id = newest(execute(kept, .History, "")?.value, exec.save.p.title)
-                    if !id.is_empty() { meta = .Some(Meta { installation: version.installation.clone(), profile: name.clone(), backup: id, reason: .Recovery, created: now }) }
+                    if !id.is_empty() { meta = .Some(gn.store.Meta { installation: version.installation.clone(), profile: name.clone(), backup: id, reason: .Recovery, created: now }) }
                 }
             } catch { LocalError { text } => { error = text } }
             tell(.Restored { id: version.installation.clone(), meta, error })

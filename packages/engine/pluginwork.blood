@@ -1,46 +1,6 @@
 /// The work behind the plugins that the user installs: packages, updates, and the programs that run.
 namespace gn.engine
 
-/// One version of a plugin on the disk. Its folder is `packages/<plugin>/<dir>`.
-@derive(Eq, std.Json)
-pub struct Kept { pub dir: str, pub digest: str, pub manifest: gn.plugin.Manifest }
-
-/// A plugin that the user installed.
-@derive(Eq, std.Json)
-pub struct InstalledPlugin {
-    pub now: Kept
-    /// The version before this one, for a way back.
-    pub before: Option<Kept> = .None
-    /// The key of the publisher. An update with another key is refused.
-    pub key: str
-    pub development: bool = false
-    pub bundle: str = ""
-    pub bundle_name: str = ""
-    /// The number of the last update list.
-    pub sequence: u64 = 0
-}
-
-@derive(Copy, Eq, std.Json)
-pub enum PlaceKind { Folder, Program }
-
-/// A folder or a program that the user chose for a plugin.
-@derive(Eq, std.Json)
-pub struct Place { pub id: str, pub kind: PlaceKind, pub path: str }
-
-/// A game that a plugin may start with a program that the user chose.
-@derive(Eq, std.Json)
-pub struct CustomLaunch { pub key: str, pub program: str, pub arguments: Vec<str> = [] }
-
-/// The name that a plugin shows for a game.
-@derive(Eq, std.Json)
-pub struct GivenName { pub key: str, pub name: str }
-
-/// What one GameNode account allows a plugin, and the names it gave there.
-@derive(Eq, std.Json)
-pub struct PluginRights { pub plugin: str, pub account: str, pub granted: Vec<str> = [], pub places: Vec<Place> = [], pub launches: Vec<CustomLaunch> = [], pub names: Vec<GivenName> = [] }
-
-pub struct PluginDocs { pub installed: Vec<InstalledPlugin> = [], pub rights: Vec<PluginRights> = [] }
-
 /// A package that waits for the user. Its files stay in `file` until the installation.
 pub struct PackageOffer { pub file: str, pub sha256: str, pub bundle: str = "", pub bundle_name: str = "", pub packs: Vec<OfferedPack> }
 pub struct OfferedPack { pub manifest: gn.plugin.Manifest, pub digest: str, pub development: bool, pub license_text: str = "" }
@@ -62,7 +22,7 @@ pub enum PluginJob {
     Event { plugin: str, start: gn.plugin_host.Start, name: str, data: str }
     /// Keeps an extension open until the core ends it.
     Stay { plugin: str, run: u64, start: gn.plugin_host.Start }
-    AskPlace { ticket: u64, plugin: str, kind: PlaceKind, title: str }
+    AskPlace { ticket: u64, plugin: str, kind: gn.store.PlaceKind, title: str }
     Search { ticket: u64, api: gn.account.Api, query: str }
     /// Keeps a picture that a plugin gave as the cover of a game.
     Cover { ticket: u64, key: str, dir: str, name: str, bytes: Vec<u8> }
@@ -76,7 +36,7 @@ pub enum PluginEvent {
     /// The file window was closed.
     NoOffer
     Refused { code: str, part: str }
-    Installed { packs: Vec<(Kept, bool)> }
+    Installed { packs: Vec<(gn.store.Kept, bool)> }
     InstallFailed(str)
     Looked { plugin: str, sequence: u64, release: Option<gn.plugin_pack.Release>, error: str }
     Formed { plugin: str, fields: Vec<gn.contract.PluginField>, error: str }
@@ -123,12 +83,12 @@ fn put_files(p: gn.plugin_pack.Pack, to: str) needs { std.sys.Fs, gn.os.Native }
     }
 }
 
-fn install_packs(file: str, sha256: str, root: str) -> Vec<(Kept, bool)> needs { std.sys.Fs, gn.os.Native } fails { gn.plugin.Bad } {
+fn install_packs(file: str, sha256: str, root: str) -> Vec<(gn.store.Kept, bool)> needs { std.sys.Fs, gn.os.Native } fails { gn.plugin.Bad } {
     let bytes = try { std.sys.Fs.read(file)? } catch { _ => fail gn.plugin.Bad { code: "file" } }
     let d = gn.plugin_pack.read(bytes)?
     // The user looked at another file.
     if d.sha256 != sha256 { fail gn.plugin.Bad { code: "changed" } }
-    let out: Vec<(Kept, bool)> = []
+    let out: Vec<(gn.store.Kept, bool)> = []
     for p in d.packs {
         let dir = version_dir(p.manifest, p.digest)
         let home = gn.os.join(plugin_packages(root), p.manifest.id)
@@ -140,7 +100,7 @@ fn install_packs(file: str, sha256: str, root: str) -> Vec<(Kept, bool)> needs {
             if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
             std.sys.Fs.rename(coming, to)?
         } catch { _ => fail gn.plugin.Bad { code: "disk" } }
-        out.push((Kept { dir, digest: p.digest.clone(), manifest: p.manifest.clone() }, p.development))
+        out.push((gn.store.Kept { dir, digest: p.digest.clone(), manifest: p.manifest.clone() }, p.development))
     }
     out
 }
@@ -240,7 +200,7 @@ pub fn plugin_job(move j: PluginJob) needs { std.tasks.Tasks, Inbox, gn.plugin_h
             offer_file(file, "")
         }
         .Install { file, sha256, root } => {
-            let r: Result<Vec<(Kept, bool)>, str> = try { .Ok(install_packs(file, sha256, root)?) } catch { gn.plugin.Bad { code, .. } => .Err(code) }
+            let r: Result<Vec<(gn.store.Kept, bool)>, str> = try { .Ok(install_packs(file, sha256, root)?) } catch { gn.plugin.Bad { code, .. } => .Err(code) }
             if file.starts_with(incoming(root)) { let _ = try { std.sys.Fs.remove(file)?; true } catch { _ => false } }
             match move r { .Ok(packs) => tell_plugin(.Installed { packs }), .Err(code) => tell_plugin(.InstallFailed(code)) }
         }

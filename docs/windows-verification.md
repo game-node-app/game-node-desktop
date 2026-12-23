@@ -306,3 +306,71 @@ as well.
 archived on 2026-11-29 without native Windows runs (tasks 18.3, 20.4-win and
 1.8). They moved to issue #30: the plugin MVP, the database upgrade gate, and
 the shared emulator resource consent, leases and backup/restore locks.
+
+# Blood MVP on Windows — 2026-12-23
+
+Version 0.1.0 from uncommitted sources, cross-built on WSL2 with Blood 0.0.19 (`docs/blood-migration.md`).
+The programs ran natively on Windows at 150 % scale, with a local test server, a temporary data folder and a
+separate credential name. No real account or Steam library was used.
+
+Verified:
+
+- The release build starts signed in from Windows Credential Manager, syncs with the test server and
+  uses about 130 MB.
+- A watched folder check finds a DRM-free game. Matching it, adding it to favorites (sent to the server),
+  starting it, the running state and the session timer work.
+- Command palette with typed text, detail panel, settings, menus.
+- Close to tray; a second start raises the window, and with `--background` does not.
+- `gn.fieldlab`: 12 service checks good, none bad. The `gamenode-login` window opens.
+- `install.ps1` and `uninstall.ps1` in a temporary folder: install, install again, refusal while the
+  program runs, refusal of another program's folder, complete removal, Run key unchanged.
+- Both programs have the icon, version and DPI manifest.
+
+First run with a real account on the same day: browser sign-in to GameNode worked. The Steam window stayed
+open after the sign-in, because it waited for data that the page did not give. The window now ends when
+Steam sets its session cookie.
+
+## Run with real accounts — 2026-12-23
+
+The installed release build, signed in to GameNode and to Steam (1385 games, 5 installed), at 150 % scale.
+A script sent window messages to the program, so this is not a check by hand with a mouse. Nothing was
+added, installed, started or changed in the accounts.
+
+Worked: Steam connection and its restore after a restart, family games, playtime, achievements with
+pictures, search, filters, sort, groups, grid and list, selection of several games, context menu and "…"
+menu, match window with server results, catalog search, command palette, every settings page, license
+notices, game tools with the real OptiScaler versions, the native file picker (opened and cancelled), close
+to tray, second start, minimize, maximize and restore. Memory stopped growing at about 360 MB in use after
+scrolling through the library twice.
+
+Defects found and corrected:
+
+- The window always opened with its first size: it opened before the saved settings were read.
+- The window place was saved only at a normal exit.
+- Fast typing in a search lost letters.
+- The wheel did not scroll with the pointer over a cover, and the right button did nothing.
+- A click on an empty part of a panel closed the panel.
+- Achievement pictures of every game were downloaded; now only those of the open list.
+- The Steam account showed no name.
+- The bar for several selected games cut its labels in a narrow window, and offered "Change status" for
+  games that are not on GameNode.
+- Secondary buttons had a border that the React edition does not show.
+- License notices broke lines inside words.
+- `install.ps1` failed when started in the usual way.
+- An engine test opened a page of the GameNode server in the browser of the person who ran the tests.
+
+Not verified: adding a game to GameNode, sync, starting and installing Steam games, the end of a play
+session, start at login in the real registry, clicks on the tray menu, moving and resizing panels with a
+real mouse, live folder-change notices, and installing OptiScaler.
+This is not acceptance of the MVP on Windows.
+
+## Memory work — 2026-12-23
+
+The installed release build with the same real accounts, driven by window messages. `docs/blood-migration.md`
+has the numbers and the limits. Worked after the changes: grid and list with all 1385 games, scrolling to the
+end and back, detail panel, settings, achievements, license notices, close to tray and reopen with a second
+start. Defect found and corrected: the app kept up to 260 pictures but the renderer has 256 places, so covers
+could stay empty after a long scroll.
+
+Start at login: the installed program now writes its Run value at each start, as the Rust edition does. The
+value was checked in the real registry; a login to Windows was not tried.

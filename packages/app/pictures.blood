@@ -1,0 +1,54 @@
+/// Reads and scales pictures on worker threads. The UI thread only uploads finished pixels.
+namespace gn.app
+
+/// With `text`, the file is the license notices instead of a picture.
+pub struct Job { file: str, path: str, w: u32, h: u32, text: bool = false }
+
+/// `w` is 0 when the picture could not be read.
+pub struct Picture { file: str, pixels: Vec<u8>, w: u32, h: u32, lines: Vec<str> = [] }
+
+struct BadPicture {}
+
+/// Cuts the middle of `source` to the shape `w`:`h` and scales it to that size.
+fn fit(move source: image.Image, w: u32, h: u32) -> image.Image fails { image.Error } {
+    let cut_w = source.w
+    let cut_h = source.h
+    if source.w.to_u64() * h.to_u64() > source.h.to_u64() * w.to_u64() { cut_w = std.num.max<u32>(1u32, (source.h.to_u64() * w.to_u64() / h.to_u64()).to_u32()) }
+    else { cut_h = std.num.max<u32>(1u32, (source.w.to_u64() * h.to_u64() / w.to_u64()).to_u32()) }
+    let whole = cut_w == source.w && cut_h == source.h
+    let picture = if whole { move source } else {
+        let x0 = ((source.w - cut_w) / 2u32).to_u64()
+        let y0 = ((source.h - cut_h) / 2u32).to_u64()
+        let out: Vec<u8> = Vec.zeroed_u8(cut_w.to_u64() * cut_h.to_u64() * 4u64)
+        for y in 0..cut_h.to_u64() {
+            let at = ((y0 + y) * source.w.to_u64() + x0) * 4u64
+            let n = cut_w.to_u64() * 4u64
+            out.copy_from_slice(y * n, source.pixels, at, n)
+        }
+        image.Image { w: cut_w, h: cut_h, pixels: move out }
+    }
+    if picture.w <= w { move picture } else { image.resize(picture, w, h)? }
+}
+
+/// `path` as pixels of the shape `w`:`h`, at most that size.
+pub fn load_picture(path: str, w: u32, h: u32) -> image.Image needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    fit(image.decode(bytes, image.Caps.default())?, w, h)?
+}
+
+/// How long a reader waits for the next picture before it ends.
+const REST: u64 = 2_000_000_000
+
+fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Picture>) needs { std.sys.Fs } {
+    loop {
+        let job = match jobs.recv_timeout(REST) { .Ok(j) => move j, .Err(_) => return }
+        if job.text {
+            let text = try { std.sys.Fs.read_text(job.path)? } catch { _ => "" }
+            if done.send(Picture { file: "", pixels: [], w: 0u32, h: 0u32, lines: gn.views.notice_lines(text) }) is .Err(_) { return }
+            continue
+        }
+        let made = try { load_picture(job.path, job.w, job.h)? } catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
+        let image.Image { w, h, pixels } = move made
+        if done.send(Picture { file: job.file.clone(), pixels: move pixels, w, h }) is .Err(_) { return }
+    }
+}

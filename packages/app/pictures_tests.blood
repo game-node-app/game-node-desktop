@@ -1,0 +1,9 @@
+/// The pictures of the sign-in page are progressive JPEG files, as the covers of the servers are.
+namespace gn.app
+
+test "a progressive picture loads" {
+    provide { std.sys.SystemFs } {
+        let p = load_picture("packages/uikit/assets/signin/hades.jpg", 360, 480)?
+        assert p.w == 264u32 && p.h == 352u32
+    }
+}

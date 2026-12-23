@@ -9,7 +9,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 install_dir=${GAMENODE_INSTALL_DIR:-$HOME/.local/opt/gamenode-desktop-blood}
 marker=$install_dir/.gamenode-desktop-install
 entry=${XDG_DATA_HOME:-$HOME/.local/share}/applications/gamenode.desktop
-names=(gamenode gamenode-login lib assets gamenode.png LICENSE.txt install.sh uninstall.sh)
+names=(gamenode gamenode-login lib plugins assets gamenode.png LICENSE.txt install.sh uninstall.sh)
 
 # Look at everything before the first change, so a bad package leaves the installed copy as it is.
 [[ $install_dir == /* && ! -L $install_dir ]] || fail 'use an absolute folder that is not a link'
@@ -33,7 +33,7 @@ for name in "${names[@]}"; do
     rm -rf -- "${install_dir:?}/$name"
     cp -R -- "$source_dir/$name" "$install_dir/"
 done
-chmod 755 "$install_dir"/{gamenode,gamenode-login,install.sh,uninstall.sh}
+chmod 755 "$install_dir"/{gamenode,gamenode-login,install.sh,uninstall.sh} "$install_dir"/plugins/*/gamenode-plugin-*
 cat > "$entry" <<EOF
 [Desktop Entry]
 Type=Application

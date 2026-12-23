@@ -11,8 +11,8 @@ $marker = Join-Path $InstallDirectory '.gamenode-desktop-install.json'
 $binary = Join-Path $InstallDirectory 'gamenode.exe'
 if (!(Test-Path -LiteralPath $marker)) { throw "GameNode Desktop is not installed in $InstallDirectory" }
 if ((Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json).product -ne 'app.gamenode.desktop.blood') { throw "$InstallDirectory belongs to another program" }
-foreach ($process in @(Get-Process -Name 'gamenode', 'gamenode-login' -ErrorAction SilentlyContinue)) {
-    if ($process.Path -and (Split-Path $process.Path) -eq $InstallDirectory) { throw 'GameNode Desktop is running. Quit it from the tray icon, then try again' }
+foreach ($process in @(Get-Process -Name 'gamenode', 'gamenode-*' -ErrorAction SilentlyContinue)) {
+    if ($process.Path -and $process.Path.StartsWith($InstallDirectory.TrimEnd('\') + '\', 'OrdinalIgnoreCase')) { throw 'GameNode Desktop is running. Quit it from the tray icon, then try again' }
 }
 
 # Each mark on the computer goes only when it names this copy.
@@ -25,7 +25,7 @@ if ((Test-Path $command) -and (Get-Item $command).GetValue('') -eq ('"' + $binar
 $link = Join-Path $ShortcutDirectory 'GameNode Desktop (Blood).lnk'
 if ((Test-Path -LiteralPath $link) -and (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq $binary) { Remove-Item -LiteralPath $link }
 
-foreach ($name in @('gamenode.exe', 'gamenode-login.exe', 'WebView2Loader.dll', 'assets', 'backup-assets', 'LICENSE.txt', 'install.ps1', 'uninstall.ps1', '.gamenode-desktop-install.json')) {
+foreach ($name in @('gamenode.exe', 'gamenode-login.exe', 'WebView2Loader.dll', 'plugins', 'assets', 'backup-assets', 'LICENSE.txt', 'install.ps1', 'uninstall.ps1', '.gamenode-desktop-install.json')) {
     $path = Join-Path $InstallDirectory $name
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
 }

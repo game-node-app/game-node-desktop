@@ -14,7 +14,7 @@ sign_in=$HOME/.local/share/applications/gamenode-blood.desktop
 if [[ -f $sign_in ]] && grep -Fxq "Exec=\"$install_dir/gamenode\" %u" "$sign_in"; then rm -f -- "$sign_in"; fi
 if command -v update-desktop-database >/dev/null; then update-desktop-database "$(dirname -- "$entry")" 2>/dev/null || true; fi
 
-for name in gamenode gamenode-login lib assets gamenode.png LICENSE.txt install.sh uninstall.sh .gamenode-desktop-install; do
+for name in gamenode gamenode-login lib plugins assets gamenode.png LICENSE.txt install.sh uninstall.sh .gamenode-desktop-install; do
     rm -rf -- "${install_dir:?}/$name"
 done
 rmdir -- "$install_dir" 2>/dev/null || echo "Other files stay in $install_dir"

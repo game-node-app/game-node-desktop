@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 does not know $PSScriptRoot yet while it reads the parameters.
 if (!$SourceDirectory) { $SourceDirectory = $PSScriptRoot }
 $product = 'app.gamenode.desktop.blood'
-$names = @('gamenode.exe', 'gamenode-login.exe', 'WebView2Loader.dll', 'assets', 'backup-assets', 'LICENSE.txt', 'install.ps1', 'uninstall.ps1')
+$names = @('gamenode.exe', 'gamenode-login.exe', 'WebView2Loader.dll', 'plugins', 'assets', 'backup-assets', 'LICENSE.txt', 'install.ps1', 'uninstall.ps1')
 $marker = Join-Path $InstallDirectory '.gamenode-desktop-install.json'
 $binary = Join-Path $InstallDirectory 'gamenode.exe'
 
@@ -28,8 +28,8 @@ if (Test-Path -LiteralPath $InstallDirectory) {
         if ((Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json).product -ne $product) { throw "$InstallDirectory belongs to another program" }
     } elseif (Get-ChildItem -LiteralPath $InstallDirectory -Force) { throw "$InstallDirectory is not empty and was not made by this installer" }
 }
-foreach ($process in @(Get-Process -Name 'gamenode', 'gamenode-login' -ErrorAction SilentlyContinue)) {
-    if ($process.Path -and (Split-Path $process.Path) -eq $InstallDirectory) { throw 'GameNode Desktop is running. Quit it from the tray icon, then start the installer again' }
+foreach ($process in @(Get-Process -Name 'gamenode', 'gamenode-*' -ErrorAction SilentlyContinue)) {
+    if ($process.Path -and $process.Path.StartsWith($InstallDirectory.TrimEnd('\') + '\', 'OrdinalIgnoreCase')) { throw 'GameNode Desktop is running. Quit it from the tray icon, then start the installer again' }
 }
 
 New-Item -ItemType Directory -Path $InstallDirectory -Force | Out-Null

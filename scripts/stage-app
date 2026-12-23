@@ -7,7 +7,7 @@ The result is dist/linux/GameNode or dist/windows/GameNode. The folder can be mo
 looks for its files beside itself, and install.ps1 / install.sh in it installs it for one user.
 --archive also makes dist/GameNode-Desktop-Blood-<version>-<system>.zip or .tar.gz. Run `scripts/fetch-native-deps.sh` once before the first build.
 """
-import concurrent.futures, datetime, os, shutil, struct, subprocess, sys, tarfile, zipfile
+import concurrent.futures, datetime, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,12 +58,22 @@ def resource(name, file):
     return script.with_suffix(".res")
 
 
-def build(package, out, windows, release):
+def plugins(windows):
+    """The plugins of this repository that work on the system: the folder, the package and the program."""
+    system = "windows" if windows else "linux"
+    for file in sorted((ROOT / "packages").glob("plugin_*/plugin.json")):
+        manifest = json.loads(file.read_text())
+        for target in manifest["targets"]:
+            if target["os"] == system:
+                package = re.search(r'name: "([^"]+)"', file.with_name("package.blood").read_text()).group(1)
+                yield file, package, manifest["name"], target["entrypoint"]
+
+
+def build(package, out, windows, release, name):
     command = [ROOT / "scripts/gnb", "build", package, "-o", out]
     command += (["--windows"] if windows else []) + ([] if release else ["--dev"])
     env = dict(os.environ)
     if windows:
-        name = "GameNode Desktop" if package == "gamenode" else "GameNode Desktop sign-in"
         env["GNB_RESOURCE"] = str(resource(name, Path(out).name))
     done = subprocess.run(list(map(str, command)), capture_output=True, text=True, env=env)
     if done.returncode:
@@ -107,10 +117,16 @@ def main():
     end = ".exe" if windows else ""
     if "--no-build" not in sys.argv:
         with concurrent.futures.ThreadPoolExecutor() as pool:
-            jobs = [pool.submit(build, p, out / f"{n}{end}", windows, release)
-                    for p, n in (("gamenode", "gamenode"), ("gn.login", "gamenode-login"))]
+            jobs = [pool.submit(build, p, out / f"{n}{end}", windows, release, name)
+                    for p, n, name in (("gamenode", "gamenode", "GameNode Desktop"), ("gn.login", "gamenode-login", "GameNode Desktop sign-in"))]
+            for file, package, name, program in plugins(windows):
+                target = out / "plugins" / Path(program).stem / program
+                target.parent.mkdir(parents=True, exist_ok=True)
+                jobs.append(pool.submit(build, package, target, windows, release, f"GameNode plugin: {name}"))
             for job in jobs:
                 job.result()
+    for file, _, _, program in plugins(windows):
+        copy(file, out / "plugins" / Path(program).stem / "plugin.json")
     if windows:
         copy(ROOT / "vendor/webview2/x64/WebView2Loader.dll", out / "WebView2Loader.dll")
         # Ludusavi copies the saves of DRM-free games, and its list of save places names them.

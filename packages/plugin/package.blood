@@ -1,0 +1,5 @@
+/// `gn.plugin`: what the app and a plugin say to each other. The manifest of a package, the
+/// permissions, and the messages. It does no I/O, and it knows no store.
+Package {
+    name: "gn.plugin"
+}

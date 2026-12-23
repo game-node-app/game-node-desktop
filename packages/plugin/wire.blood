@@ -1,0 +1,168 @@
+/// The messages. Each one is a JSON object in one line of UTF-8.
+///
+/// Both sides ask and answer: `{"id":1,"method":"scan","params":{}}`, then `{"id":1,"result":{}}` or
+/// `{"id":1,"error":{"code":"changed","message":""}}`. A message with a method and no id is an event;
+/// nobody answers it.
+namespace gn.plugin
+
+/// The longest line, in bytes.
+pub const MAX_LINE: u64 = 16_777_216
+
+/// Why something did not work. A program compares only `code`.
+@derive(Eq, std.Json)
+pub struct Fault { pub code: str, pub message: str = "" }
+
+pub fn fault(code: str, message: str) -> Fault { Fault { code: code.clone(), message: message.clone() } }
+
+pub enum Message {
+    Ask { id: u64, method: str, params: str }
+    Event { method: str, params: str }
+    Result { id: u64, value: str }
+    Error { id: u64, fault: Fault }
+}
+
+fn raw_text(c: std.json.Cursor, key: str, usual: str) -> str fails { std.json.Bad } {
+    match c.opt_field(key)? { .Some(v) => std.text.from_utf8(v.raw()?.to_vec()) ?? usual, .None => usual.clone() }
+}
+
+pub fn Message.read(line: [u8]) -> Message fails { Fault } { try { read_message(line)? } catch { std.json.Bad { .. } => fail fault("bad_message", "the line is not a message") } }
+
+fn read_message(line: [u8]) -> Message fails { std.json.Bad } {
+    let _ = std.json.Value.parse_bytes(line)?
+    let c = std.json.Cursor.new(line)
+    let id = c.opt_u64("id")?
+    if c.opt_str("method")? is .Some(method) {
+        let params = raw_text(c, "params", "{}")?
+        return match id { .Some(n) => .Ask { id: n, method, params }, .None => .Event { method, params } }
+    }
+    let n = c.field("id")?.as_u64()?
+    match c.opt_field("error")? {
+        .Some(e) => .Error { id: n, fault: e.decode<Fault>()? }
+        .None => .Result { id: n, value: raw_text(c, "result", "null")? }
+    }
+}
+
+fn quoted(s: str) -> str { std.json.encode(s) }
+
+/// The line of a message, with its end. A line end inside a value would cut the message, so it becomes a space.
+pub fn Message.line(m: Message) -> str {
+    let one = match m {
+        .Ask { id, method, params } => "{\"id\":$id,\"method\":${quoted(method)},\"params\":$params}"
+        .Event { method, params } => "{\"method\":${quoted(method)},\"params\":$params}"
+        .Result { id, value } => "{\"id\":$id,\"result\":$value}"
+        .Error { id, fault } => "{\"id\":$id,\"error\":${std.json.encode(fault)}}"
+    }
+    let flat = if one.contains("\n") || one.contains("\r") { std.text.replace(std.text.replace(one, "\r", " "), "\n", " ") } else { one }
+    flat.push("\n")
+    flat
+}
+
+/// Collects bytes into lines.
+pub struct Lines { data: Vec<u8> = [], looked: u64 = 0 }
+
+pub fn Lines.add(mut l: Lines, bytes: [u8]) { l.data.push_bytes(bytes) }
+
+/// The next whole line, without its end.
+pub fn Lines.next(mut l: Lines) -> Option<Vec<u8>> {
+    for n in l.looked..l.data.len() {
+        if l.data[n] != '\n' { continue }
+        let line = l.data[0u64..n].to_vec()
+        l.data = l.data[n + 1u64..l.data.len()].to_vec()
+        l.looked = 0u64
+        return .Some(line)
+    }
+    l.looked = l.data.len()
+    .None
+}
+
+pub fn Lines.too_long(l: Lines) -> bool { l.data.len() > MAX_LINE }
+
+// --- what the app asks a store -------------------------------------------------------------------
+
+/// The first message, an event with the name `start`.
+@derive(std.Json)
+pub struct Context {
+    pub api: str
+    pub app_version: str = ""
+    pub plugin_id: str
+    /// `en` or `pt-BR`.
+    pub locale: str = "en"
+    pub os: str
+    pub home: str = ""
+    /// The places of the store on this computer that the manifest names. Not all of them exist.
+    pub roots: Vec<str> = []
+    /// The permissions that the user gave.
+    pub granted: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct LaunchTarget {
+    /// An address for the system, or a program with its arguments.
+    pub uri: str = ""
+    pub root: str = ""
+    pub path: str = ""
+    pub arguments: Vec<str> = []
+    pub working_directory: str = ""
+}
+
+/// An installed game.
+@derive(std.Json)
+pub struct Record {
+    pub id: str
+    pub name: Option<str> = .None
+    pub install_dir: str = ""
+    pub fields: Map<str, str> = Map.new()
+    pub target: Option<LaunchTarget> = .None
+}
+
+/// `scan`. `last` has the fields of the games that the last scan found.
+@derive(std.Json)
+pub struct ScanAsk { pub last: Map<str, Map<str, str>> = Map.new() }
+@derive(std.Json)
+pub struct ScanAnswer { pub records: Vec<Record> = [], pub root: Option<str> = .None, pub folders: Option<u64> = .None }
+
+/// `session`. `credential` is what the sign-in window gave, or what the last session asked to keep.
+@derive(std.Json)
+pub struct SessionAsk { pub credential: str }
+/// `token` stays in memory. `credential` goes to the secret storage of the system.
+@derive(std.Json)
+pub struct Session { pub id: str, pub name: Option<str> = .None, pub token: str = "", pub credential: str }
+
+/// `owned`, `shared`, `counters` and `sign_out`.
+@derive(std.Json)
+pub struct SessionGiven { pub session: Option<Session> = .None }
+
+@derive(std.Json)
+pub struct Owned { pub id: str, pub name: str, pub fields: Map<str, str> = Map.new() }
+@derive(std.Json)
+pub struct OwnedAnswer { pub games: Vec<Owned> = [] }
+
+@derive(std.Json)
+pub struct Count { pub id: str, pub seconds: i64, pub last_played: Option<i64> = .None }
+@derive(std.Json)
+pub struct CountersAnswer { pub counters: Vec<Count> = [] }
+
+/// `achievements`, for one game. `known` is false for a game without achievements.
+@derive(std.Json)
+pub struct AchievementsAsk { pub session: Session, pub id: str, pub locale: str }
+@derive(std.Json)
+pub struct Achievement {
+    pub id: str
+    pub name: str
+    pub description: str = ""
+    pub hidden: bool = false
+    pub icon: Option<str> = .None
+    pub icon_gray: Option<str> = .None
+    pub unlocked: bool = false
+    pub unlocked_at: Option<i64> = .None
+    /// Hundredths of a percent: 1234 is 12.34%.
+    pub global_centi: Option<u64> = .None
+}
+@derive(std.Json)
+pub struct AchievementsAnswer { pub known: bool = true, pub achievements: Vec<Achievement> = [] }
+
+/// The codes a store answers with when its account or server does not work.
+pub const STORE_CODES: [str; 8] = ["unreachable", "rate_limited", "server", "expired", "privacy", "changed", "invalid_credential", "shared_unavailable"]
+
+pub fn encode<T: std.Json>(x: T) -> str { std.json.encode(x) }
+pub fn decode<T: std.Json>(text: str) -> T fails { Fault } { try { std.json.Cursor.new(std.bytes.of_str(text)).decode<T>()? } catch { std.json.Bad { .. } => fail fault("bad_message", "the values are not the ones of this message") } }

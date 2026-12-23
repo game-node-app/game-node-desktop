@@ -1,0 +1,49 @@
+/// The loop of a plugin, and the questions of the app as functions.
+namespace gn.plugin_sdk
+
+/// A plugin that answers questions and events itself. Most providers use `Store` instead.
+pub shareable service Plugin {
+    /// Answers one question with JSON.
+    fn ask(method: str, params: str) -> str fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", method) }
+    fn event(method: str, params: str) -> () { }
+}
+
+/// What a provider gives. An operation that the store does not have keeps its usual answer.
+pub shareable service Store {
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault }
+    fn session(credential: str) -> gn.plugin.Session fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "session") }
+    fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "owned") }
+    fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { fail gn.plugin.fault("shared_unavailable", "") }
+    fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } { [] }
+    fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { gn.plugin.AchievementsAnswer { known: false } }
+    fn sign_out(session: gn.plugin.Session) -> () { }
+}
+
+fn signed_in(params: str) -> gn.plugin.Session fails { gn.plugin.Fault } { gn.plugin.decode<gn.plugin.SessionGiven>(params)?.session ?? fail gn.plugin.fault("expired", "") }
+
+/// Gives the questions about a store to `Store`.
+pub layer Plugin.Provider: Plugin needs { Store } {
+    fn ask(method: str, params: str) -> str fails { gn.plugin.Fault } {
+        match method {
+            "scan" => gn.plugin.encode(Store.scan(gn.plugin.decode<gn.plugin.ScanAsk>(params)?.last)?)
+            "session" => gn.plugin.encode(Store.session(gn.plugin.decode<gn.plugin.SessionAsk>(params)?.credential)?)
+            "owned" => gn.plugin.encode(gn.plugin.OwnedAnswer { games: Store.owned(signed_in(params)?)? })
+            "shared" => gn.plugin.encode(gn.plugin.OwnedAnswer { games: Store.shared(signed_in(params)?)? })
+            "counters" => gn.plugin.encode(gn.plugin.CountersAnswer { counters: Store.counters(gn.plugin.decode<gn.plugin.SessionGiven>(params)?.session)? })
+            "achievements" => gn.plugin.encode(Store.achievements(gn.plugin.decode<gn.plugin.AchievementsAsk>(params)?)?)
+            "sign_out" => { Store.sign_out(signed_in(params)?); "{}" }
+            _ => fail gn.plugin.fault("unsupported", method)
+        }
+    }
+    fn event(method: str, params: str) -> () { }
+}
+
+/// Answers the app until it closes the line.
+pub fn serve() needs { Link, Plugin } {
+    while Link.next() is .Some(m) {
+        match m {
+            .Ask { id, method, params } => Link.answer(id, try { Result.Ok(Plugin.ask(method, params)?) } catch { gn.plugin.Fault { code, message } => Result<str, gn.plugin.Fault>.Err(gn.plugin.Fault { code, message }) })
+            .Event { method, params } => Plugin.event(method, params)
+        }
+    }
+}

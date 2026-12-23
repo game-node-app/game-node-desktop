@@ -1,0 +1,10 @@
+/// `gn.plugin_host`: runs plugins as programs of their own, checks their packages, and decides what
+/// they may do. It knows the messages and the manifest, and no store.
+Package {
+    name: "gn.plugin_host"
+    deps: [
+        Dep { name: "gn.plugin" }
+        Dep { name: "zip", source: .Blood }
+    ]
+    test_caps: [.Fs, .Clock, .Process, .Scheduler, .Random, .Env]
+}

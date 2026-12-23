@@ -1,0 +1,119 @@
+namespace gn.contract
+
+// Game tools (ReShade, OptiScaler, ...). Mirrors crates/core/src/tools.
+
+@derive(Copy, Eq, Show)
+pub enum ToolInstallState { Installing, Installed, Updating, Uninstalling }
+
+pub const PROXY_DLLS: [str; 7] = ["dxgi", "winmm", "version", "dbghelp", "d3d12", "wininet", "winhttp"]
+
+@derive(Eq)
+pub struct GameToolView {
+    pub tool_id: str
+    pub name: str
+    pub channel: ToolChannel = .Stable
+    pub version: str = ""
+    pub proxy_dll: Option<str> = .None
+    pub target_exe: str = ""
+    pub state: ToolInstallState = .Installed
+    pub summary: str = ""
+}
+
+@derive(Eq)
+pub struct TargetCandidate {
+    pub relative_exe: str
+    pub label: str
+    pub architecture: str = ""
+    pub preferred: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum AntiCheatSystem { EasyAntiCheat, BattlEye, Blocklisted }
+
+@derive(Eq)
+pub struct AntiCheatReport {
+    pub detected: Vec<AntiCheatSystem> = []
+    pub evidence: Vec<str> = []
+}
+
+@derive(Eq)
+pub struct TargetInspection {
+    pub entry_key: str
+    pub install_dir: str
+    pub candidates: Vec<TargetCandidate> = []
+    pub selected_exe: Option<str> = .None
+    pub anticheat: AntiCheatReport = AntiCheatReport {}
+}
+
+@derive(Eq, std.Json)
+pub struct ToolRelease {
+    pub tool_id: str
+    pub channel: ToolChannel = .Stable
+    pub version: str
+    pub tag_name: str = ""
+    pub published_at: str = ""
+    pub download_url: str = ""
+    pub asset_name: str = ""
+    pub size_bytes: u64 = 0
+    pub sha256: Option<str> = .None
+    pub cached_path: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ToolErrorCode { PickerUnsupported, PickerFailed, TargetOutsideInstallDir, TargetExeNotFound, InstallDirNotFound }
+
+@derive(Eq)
+pub enum ToolOperation {
+    Installing { percent: Option<u64>, message: str }
+    Updating { percent: Option<u64>, message: str }
+    Uninstalling
+    Failed { message: str, code: Option<ToolErrorCode> }
+}
+
+@derive(Eq)
+pub struct ToolModalView {
+    pub entry_key: str
+    pub title: str
+    pub install_dir: str = ""
+    pub inspection: Option<TargetInspection> = .None
+    pub tools: Vec<GameToolView> = []
+    pub active_tool_id: str = ""
+    pub selected_channel: ToolChannel = .Stable
+    pub available_versions: Vec<ToolRelease> = []
+    pub selected_version: Option<str> = .None
+    pub selected_proxy: str = "dxgi"
+    pub anticheat_confirmed: bool = false
+    pub reset_config: bool = false
+    pub operation: Option<ToolOperation> = .None
+}
+
+@derive(Eq)
+pub struct ToolCatalogItem {
+    pub id: str
+    pub name: str
+    pub summary: str = ""
+    pub license: str = ""
+    pub source_url: str = ""
+}
+
+@derive(Eq)
+pub struct ToolCacheEntry {
+    pub tool_id: str
+    pub version: str
+    pub channel: ToolChannel = .Stable
+    pub bytes: u64 = 0
+    pub sha256_verified: bool = false
+    pub in_use: bool = false
+}
+
+@derive(Eq)
+pub struct ToolsView {
+    /// Tools installed per library entry key.
+    pub installed: Vec<(str, GameToolView)> = []
+    pub modal: Option<ToolModalView> = .None
+    pub total_cache_bytes: u64 = 0
+    pub total_cache_archives: u64 = 0
+    pub achievement_icon_cache_bytes: u64 = 0
+    pub catalog: Vec<ToolCatalogItem> = []
+    pub cache_entries: Vec<ToolCacheEntry> = []
+}

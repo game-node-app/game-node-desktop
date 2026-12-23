@@ -1,0 +1,188 @@
+namespace gn.contract
+
+// DRM-free games, watched folders, saves and backups. Mirrors crates/core/src/drm_free*.rs.
+
+@derive(Eq, std.Json)
+pub struct Registration {
+    pub id: str
+    pub title: str
+    pub executable: str
+    pub root: str
+    pub working_directory: str = ""
+    pub arguments: Vec<str> = []
+    pub gameplay: Vec<str> = []
+    pub launchers: Vec<str> = []
+    pub revision: u64 = 1
+    pub removed: bool = false
+    pub custom_cover: Option<str> = .None
+    pub available: bool = true
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum EvidenceKind { Product, Description, Executable, Folder, Manifest, ExternalId }
+
+@derive(Eq, std.Json)
+pub struct Evidence {
+    pub kind: EvidenceKind
+    pub value: str
+    pub strong: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct Candidate {
+    pub fingerprint: str
+    pub watch: str = ""
+    pub root: str
+    pub title: str
+    pub targets: Vec<str> = []
+    pub selected_target: Option<str> = .None
+    pub evidence: Vec<Evidence> = []
+    pub ignored: bool = false
+    pub incomplete: bool = false
+    pub suggestion: Option<SuggestionView> = .None
+    pub likely_non_game: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum WatchState { Idle, Checking, Unavailable }
+
+@derive(Eq)
+pub struct WatchView {
+    pub id: str
+    pub path: str
+    pub enabled: bool = true
+    pub entry_count: u64 = 0
+    pub last_checked_at: Option<i64> = .None
+    pub state: WatchState = .Idle
+    pub unavailable_since: Option<i64> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum SaveSupport { Supported, NeedsSelection, Unsupported, NoSaves }
+
+@derive(Eq, std.Json)
+pub struct SaveProfile {
+    pub id: str
+    pub installation: str
+    pub revision: u64 = 1
+    pub title: str
+    pub files: Vec<str> = []
+    pub registry: Vec<str> = []
+    pub support: SaveSupport = .NeedsSelection
+    pub automatic: Option<bool> = .None
+    pub retention: Option<u64> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum JobState { Queued, Running, Unchanged, Successful, Partial, Failed, Cancelled }
+
+@derive(Eq, std.Json)
+pub struct BackupJob {
+    pub id: str
+    pub installation: str
+    pub profile: str
+    pub destination: str = ""
+    pub state: JobState
+    pub attempts: u64 = 0
+    pub ready_at: i64 = 0
+    pub backup_id: Option<str> = .None
+    pub error: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum BackupReason { AfterSession, Manual, Recovery }
+
+@derive(Eq, std.Json)
+pub struct BackupSettings {
+    pub automatic: bool = true
+    pub destination: str = ""
+    pub retention: u64 = 10
+}
+
+@derive(Eq)
+pub struct BackupUsageGame {
+    pub entry_key: str
+    pub title: str
+    pub cover_file: Option<str> = .None
+    pub bytes: u64 = 0
+    pub versions: u64 = 0
+}
+
+@derive(Eq)
+pub struct BackupUsage {
+    pub total_bytes: u64 = 0
+    pub total_versions: u64 = 0
+    pub games: Vec<BackupUsageGame> = []
+}
+
+@derive(Eq, std.Json)
+pub struct BackupVersion {
+    pub installation: str
+    pub profile: str
+    pub destination: str = ""
+    pub id: str
+    pub label: str
+    pub bytes: u64 = 0
+    pub created_at: Option<i64> = .None
+    pub reason: Option<BackupReason> = .None
+    pub play_seconds: Option<i64> = .None
+}
+
+/// A restore the user must confirm: the files that would be replaced.
+@derive(Eq)
+pub struct RestorePlan {
+    pub installation: str
+    pub profile: str
+    pub backup: str
+    pub targets: Vec<str> = []
+}
+
+@derive(Eq)
+pub struct PendingClaim {
+    pub store_key: str
+    pub store_title: str
+    pub store_provider: str
+    pub store_cover: Option<str> = .None
+    pub store_seconds: Option<i64> = .None
+    pub local_title: str
+    pub local_root: str
+    pub local_cover: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct LocalView {
+    pub pending_claim: Option<PendingClaim> = .None
+    pub recently_added: Vec<str> = []
+    pub discovery_scanning: bool = false
+    pub discovery_completed: bool = false
+    pub discovery_error: Option<str> = .None
+    /// Watched folders that could not be read completely.
+    pub discovery_incomplete: Vec<str> = []
+    pub discovery_last_checked_at: Option<i64> = .None
+    pub watches: Vec<WatchView> = []
+    pub versions: Vec<BackupVersion> = []
+    pub history_bytes: u64 = 0
+    pub history_count: u64 = 0
+    pub restore: Option<RestorePlan> = .None
+    pub busy: bool = false
+    pub error: Option<str> = .None
+    pub registrations: Vec<Registration> = []
+    pub candidates: Vec<Candidate> = []
+    pub profiles: Vec<SaveProfile> = []
+    pub jobs: Vec<BackupJob> = []
+    pub settings: BackupSettings = BackupSettings {}
+    /// The folder of the last `PickBackupDestination`, and how many times one was picked.
+    pub picked_destination: str = ""
+    pub picked_run: u64 = 0
+    /// The cover a user picked in the game editor and did not save yet: entry key and file.
+    pub picked_cover: Option<(str, str)> = .None
+    pub cover_error: Option<CoverError> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum CoverError { TooLarge, Unreadable, PickFailed }
+
+pub fn LocalView.registration(l: LocalView, id: str) -> Option<Registration> {
+    for r in l.registrations { if r.id == id { return .Some(r.clone()) } }
+    .None
+}

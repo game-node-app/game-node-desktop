@@ -1,0 +1,215 @@
+namespace gn.contract
+
+// The identity, credential and preference facts the host shows and stores.
+// Mirrors crates/core/src/{auth,callback,credential,notice,playtime,settings}.rs.
+//
+// Only the values the Rust code persists (window geometry and the app preferences) carry a
+// `std.Json` codec here. Everything the UI and the engine exchange in-process is a plain Blood
+// type; see docs/blood-migration.md, "JSON only where bytes leave the process".
+
+/// The GameNode sign-in provider. `crates/core/src/callback.rs`.
+@derive(Eq, Show, std.Json)
+pub enum Provider {
+    Google,
+    Discord,
+    Twitter,
+}
+
+/// The signed-in account. `crates/core/src/auth.rs`. Never carries a credential.
+@derive(Eq, std.Json)
+pub struct User {
+    pub id: str,
+    pub name: str,
+    pub email: Option<str> = .None,
+    pub image: Option<str> = .None,
+}
+
+/// Where the account credential is kept. `crates/core/src/credential.rs`.
+@derive(Eq, Show)
+pub enum StorageMethod {
+    WindowsCredentialManager,
+    SecretService,
+    PrivateFile,
+}
+
+/// The one-line notice the sign-in screen shows. `crates/core/src/notice.rs`.
+@derive(Eq, Show)
+pub enum Notice {
+    BrowserLaunchFailed,
+    SignInUnavailable,
+    ProviderRejected,
+    AttemptExpired,
+    SignInCancelled,
+    SignInRejected,
+    ConnectionProblem,
+    SessionRejected,
+    CredentialUnreadable,
+    PersistFailed,
+    SignOutNotConfirmed,
+    CredentialDeleteFailed,
+}
+
+/// The remembered window rectangle. `x`/`y` are absent until the window manager reports a
+/// position. Stored per PC, so it keeps the serde shape: `{"x":null,"y":null,"width":..,..}`.
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct WindowGeometry {
+    pub x: Option<i32> = .None,
+    pub y: Option<i32> = .None,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+/// The interface language choice; `System` follows the OS language. Stored in the preferences.
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum LocalePreference {
+    System,
+    En,
+    PtBr,
+}
+
+pub fn LocalePreference.default() -> LocalePreference { .System }
+
+/// The sidebar scope the library opens with; `Last` keeps the remembered scope.
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum StartScopePreference {
+    Last,
+    All,
+    Installed,
+    Favorites,
+    Recent,
+}
+
+pub fn StartScopePreference.default() -> StartScopePreference { .Last }
+
+/// A game-tools release channel. `crates/core/src/tools/registry.rs`.
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum ToolChannel {
+    Stable,
+    Nightly,
+}
+
+pub fn ToolChannel.default() -> ToolChannel { .Stable }
+
+/// Which playtime source the status bar counts. Rust's default is `Store`.
+@derive(Eq, Show, std.Json)
+pub enum PlaytimeSource {
+    Store,
+    Internal,
+}
+
+pub fn PlaytimeSource.default() -> PlaytimeSource { .Store }
+
+/// One playtime value for a row. `lastPlayedAt` is absent when the selected source has no date.
+@derive(Eq)
+pub struct PlaytimeView {
+    pub seconds: Option<i64> = .None,
+    pub source: PlaytimeSource,
+    pub last_played_at: Option<i64> = .None,
+}
+
+/// The counts one completed playtime submission pass leaves for its account.
+@derive(Eq, std.Json)
+pub struct SyncSummary {
+    pub completed_at: i64,
+    pub accepted_games: u64,
+    pub stores: u64,
+    /// Totals still waiting for acceptance, including rejected ones.
+    pub held: u64,
+}
+
+/// The playtime sync toggle and its last pass. `crates/core/src/sync.rs`.
+@derive(Eq)
+pub struct SyncView {
+    pub enabled: bool,
+    pub explained: bool,
+    pub summary: Option<SyncSummary> = .None,
+    pub running: bool,
+}
+
+/// Every preference is stored per PC, independently of the signed-in account.
+///
+/// `sharedExcluded` mirrors the Rust `BTreeSet<String>`: the array is sorted and holds no
+/// duplicates. Build one with `AppPreferences.exclude_providers`, which keeps that invariant.
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct AppPreferences {
+    pub start_with_windows: bool = true,
+    pub start_minimized: bool = true,
+    pub close_to_tray: bool = true,
+    pub locale: LocalePreference = .System,
+    pub show_status_bar: bool = true,
+    pub start_scope: StartScopePreference = .Last,
+    pub discovery_on_start: bool = true,
+    pub discovery_realtime: bool = true,
+    pub tool_auto_check: bool = true,
+    pub tool_default_channel: ToolChannel = .Stable,
+    /// Provider ids whose shared-only entries are left out; empty includes every store.
+    pub shared_excluded: Vec<str> = [],
+}
+
+pub fn AppPreferences.default() -> AppPreferences { AppPreferences {} }
+
+/// Replaces `sharedExcluded` with the sorted, duplicate-free set the Rust `BTreeSet` stores.
+pub fn AppPreferences.with_shared_excluded(move p: AppPreferences, move provider_ids: Vec<str>) -> AppPreferences {
+    let ids = provider_ids
+    ids.sort()
+    let unique: Vec<str> = []
+    for id in move ids {
+        if unique.len() == 0 || unique[unique.len() - 1] != id {
+            unique.push(move id)
+        }
+    }
+    AppPreferences { shared_excluded: unique, ..move p }
+}
+
+/// One preference change. The host validates it, persists it and publishes a new snapshot.
+/// Not stored on its own, so this is a plain Blood type.
+@derive(Eq)
+pub enum AppPreferencePatch {
+    StartWithWindows(bool),
+    StartMinimized(bool),
+    CloseToTray(bool),
+    Locale(LocalePreference),
+    ShowStatusBar(bool),
+    StartScope(StartScopePreference),
+    DiscoveryOnStart(bool),
+    DiscoveryRealtime(bool),
+    ToolAutoCheck(bool),
+    ToolDefaultChannel(ToolChannel),
+    SharedExcluded(Vec<str>),
+}
+
+/// The window rectangle the host restores, plus the stored preference copy.
+/// `crates/core/src/settings.rs` keeps `preferences` here as well as on the snapshot.
+@derive(Eq, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Settings {
+    pub window: Option<WindowGeometry> = .None,
+    pub preferences: AppPreferences = AppPreferences.default(),
+}
+
+pub fn Settings.default() -> Settings { Settings {} }
+
+/// The live tracking status bar facts. Running keys are ordered by the Rust `BTreeSet`.
+@derive(Eq)
+pub struct TrackingView {
+    pub title: str,
+    pub available: bool,
+    pub running: Vec<str>,
+    /// Unix second each running key's current execution began.
+    pub session_started_at: Map<str, i64>,
+}
+
+pub fn TrackingView.default() -> TrackingView {
+    TrackingView { title: "", available: false, running: [], session_started_at: Map.new() }
+}
+
+/// The session start of one running key, or null when it is not running.
+pub fn TrackingView.session_started(t: TrackingView, key: str) -> Option<i64> {
+    t.session_started_at.lookup(key)
+}

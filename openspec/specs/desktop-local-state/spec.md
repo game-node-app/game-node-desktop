@@ -37,11 +37,11 @@ If database access or a migration fails, the application SHALL report the local-
 - **THEN** it reports that incompatibility and leaves the database unchanged
 
 ### Requirement: Persist foundation preferences without credentials
-The local database SHALL retain window geometry and library layout across restarts, and SHALL safely ignore any legacy `renderer` column values present in existing databases. It SHALL NOT contain session tokens, Steam session cookies, Steam web API tokens, authentication callback URLs, or pending sign-in secrets. It MAY contain the last signed-in GameNode account's id and display name and the last connected Steam account's id and display name, so that the cached library and account card can open before verification.
+The local database SHALL retain window geometry and library layout across restarts. It SHALL NOT contain session tokens, Steam session cookies, Steam web API tokens, authentication callback URLs, or pending sign-in secrets. It MAY contain the last signed-in GameNode account's id and display name and the last connected Steam account's id and display name, so that the cached library and account card can open before verification.
 
 #### Scenario: Settings survive restart
 - **WHEN** window geometry and library layout have been saved and the application restarts
-- **THEN** those saved values are available before window initialization, even when opening an existing database that still contains a legacy `renderer` column
+- **THEN** those saved values are available before window initialization
 
 #### Scenario: Authentication changes
 - **WHEN** the user signs in, restores a session, or signs out
@@ -196,7 +196,7 @@ Local storage SHALL retain per-installation save profiles, revisions, automatic-
 - **THEN** prior archives remain attached to their original profile and queued work for the old revision is cancelled
 
 ### Requirement: Persist per-game tool installations, backups and release cache metadata
-The local database SHALL store installed tool records (`tool_installations`), file/backup manifests (`tool_files`), and release cache metadata (`tool_releases_cache`) via migration `0005_game_tools.sql`. Tool installations SHALL belong to the Windows user (`(entry_key, tool_id)`) across GameNode accounts, with backups under `<data_dir>/private/tool-backups/` and archives under `<data_dir>/tools/cache/`.
+The local database SHALL store installed tool records, the list of files and backups of each one, and release cache metadata. Tool installations SHALL belong to the Windows user (`(entry_key, tool_id)`) across GameNode accounts, with backups under `<data_dir>/private/tool-backups/` and archives under `<data_dir>/tools/cache/`.
 
 #### Scenario: Restart with an installed game tool
 - **WHEN** OptiScaler is installed on a game and the application restarts
@@ -240,38 +240,61 @@ The local database SHALL store each account's favorite games and whether each ch
 - **WHEN** a database from the previous schema is opened
 - **THEN** the favorites table is added and the existing data is kept
 
-### Requirement: Persist the port catalog cache and overlay
-Local storage SHALL keep the last complete port catalog snapshot, the time it was fetched, the newest valid overlay and its version through a new ordered migration. The catalog and overlay SHALL belong to the Windows user, be shared across GameNode accounts, and contain no credentials. A snapshot SHALL be replaced in one transaction.
+### Requirement: Persist library organization per account
+The local database SHALL store each account's saved views (name, scope, filters, sort, grouping and view mode) and hidden entries. Signing out SHALL keep them for the same account's next sign-in and SHALL NOT expose them to another account. A database without these tables SHALL be upgraded by a migration that keeps all existing data.
+
+#### Scenario: Views and hidden games survive restart
+- **WHEN** the user saves a view, hides a game, closes the application and opens it again
+- **THEN** the view is in the sidebar and the game is still hidden before any network request finishes
+
+#### Scenario: Upgrade from the previous schema
+- **WHEN** a database from the previous schema is opened
+- **THEN** the new tables are added and the existing settings, library cache, matches, favorites, playtime and achievements are kept
+
+### Requirement: Persist the account library cache
+The local database SHALL store, per account, the last complete read of the GameNode library (entry id, game, status, collections) and the account's collections, replaced together only after a complete read. Signing out SHALL keep the cache for the same account and SHALL NOT expose it to another account.
 
 #### Scenario: Restart offline
-- **WHEN** the application restarts without network access after a successful catalog fetch
-- **THEN** the cached catalog and overlay are loaded from local storage before any request completes
+- **WHEN** the application restarts offline after a complete account library read
+- **THEN** GameNode statuses and collections are shown from the cache
 
 #### Scenario: Another account
-- **WHEN** a different GameNode account signs in under the same Windows user
-- **THEN** it sees the same cached catalog and the same port installations
+- **WHEN** a different GameNode account signs in
+- **THEN** it does not see the first account's cached statuses or collections
 
-### Requirement: Persist port install jobs and provenance
-Local storage SHALL keep each port install job with its catalog id, release, install folder, phase, the paths it created and its result, and SHALL link a completed job to its DRM-free registration. Every created path SHALL be recorded before it is written, so startup recovery can remove partial work. Completed jobs SHALL keep their provenance for as long as the registration exists.
+### Requirement: Remember the last watched-folder check
+The application SHALL remember when the watched DRM-free folders were last checked, so the status bar can show it after a restart.
 
-#### Scenario: Crash during an install
-- **WHEN** GameNode stops while a job is extracting
-- **THEN** on restart the recorded job and its created paths let recovery remove the partial folder and mark the job interrupted
+#### Scenario: Restart
+- **WHEN** the watched folders were checked 12 minutes before a restart
+- **THEN** the status bar shows the last check as 12 minutes ago after the restart
 
-#### Scenario: Registration committed before the crash
-- **WHEN** GameNode stops after a job's registration was committed but before the job was marked complete
-- **THEN** recovery marks the job complete and keeps the entry and its files
+### Requirement: Persist application preferences
+The local database SHALL keep, per PC and independent of the signed-in account, the Settings preferences added for startup (start with Windows, start minimized, close to tray), interface language, status bar, library start scope, discovery (check at startup, real-time watching), tools (automatic update checks, default channel) and each store's shared-games inclusion. Cover size SHALL be kept with the library layout. Each preference SHALL have a default and SHALL load before the window opens.
 
-### Requirement: Persist port catalog preferences
-Local storage SHALL keep the PC ports view mode, its filters (not the search text) and the last chosen install parent folder across restarts.
+#### Scenario: Preferences survive restart
+- **WHEN** the user turns close-to-tray off, chooses English and Large covers, and restarts
+- **THEN** closing the window quits, the interface is in English and the grid uses Large covers from the first frame
 
-#### Scenario: Restart with preferences
-- **WHEN** the user chooses list view, enables the guided setup filter, installs into `D:\Ports` and restarts
-- **THEN** PC ports opens in list view with the filter enabled and offers `D:\Ports` for the next install
+#### Scenario: Upgrade from a build without these preferences
+- **WHEN** an existing database without these preferences is opened
+- **THEN** every preference takes its default (autostart on, start minimized on, close to tray on, System language, status bar on, Last view, discovery at startup on, real-time watching on, automatic tool checks on, Stable channel, shared games included) and existing data is unchanged
 
-### Requirement: Upgrade preserves data when adding port state
-The port tables SHALL be added by a transactional migration that preserves every existing table and value. After the upgrade, the catalog cache, install jobs and preferences SHALL start empty. An older application SHALL refuse the upgraded schema without modifying it.
+#### Scenario: Unreadable preference value
+- **WHEN** a stored preference value cannot be parsed
+- **THEN** that preference uses its default and the others keep their stored values
 
-#### Scenario: Upgrade an existing database
-- **WHEN** a database at the favorites schema is upgraded
-- **THEN** library entries, manual registrations, tools, backups, favorites, matches and playtime are unchanged and the port state is empty
+#### Scenario: Sign-out keeps PC preferences
+- **WHEN** the user signs out of GameNode and signs in with another account
+- **THEN** the application preferences are unchanged
+
+### Requirement: Persist the last sync result
+The local database SHALL keep, per account, the time of the last completed playtime submission pass and its counts (games with an accepted total, stores that contributed, totals still held), so Settings can show the last sync before the next pass runs. It SHALL NOT contain any credential or server response body.
+
+#### Scenario: Last sync after restart
+- **WHEN** a submission pass completed and the application restarts
+- **THEN** Settings shows that pass's time and counts before any new pass
+
+#### Scenario: Another account
+- **WHEN** a different GameNode account signs in on the same PC
+- **THEN** Settings shows "Never synced" until a pass completes for that account

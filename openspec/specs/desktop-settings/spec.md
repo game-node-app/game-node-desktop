@@ -23,22 +23,30 @@ O aplicativo SHALL abrir as configurações num modal centralizado sobre a janel
 - **THEN** o modal abre normalmente e todos os tópicos estão disponíveis
 
 ### Requirement: Fechar o modal
-O modal SHALL fechar pelo botão de fechar no cabeçalho do painel, pela tecla `Esc` e por clique no overlay fora do modal. Ao fechar, o foco SHALL voltar ao controle que abriu o modal ou, se ele não existir mais, ao conteúdo principal. Se houver edições não salvas, fechar SHALL seguir o requisito de confirmação de descarte.
+O modal SHALL fechar pelo botão de fechar na barra de título, pela tecla `Esc` e por clique no overlay fora do modal. A barra de título SHALL mostrar a dica `Esc` como texto decorativo, sem ser um controle. Ao fechar, o foco SHALL voltar ao controle que abriu o modal ou, se ele não existir mais, ao conteúdo principal. Se houver alterações não salvas, fechar SHALL seguir o requisito de confirmação de descarte.
 
 #### Scenario: Fechar com Esc
-- **WHEN** o modal está aberto sem edições pendentes nem diálogo interno e o usuário pressiona `Esc`
+- **WHEN** o modal está aberto sem alterações pendentes nem diálogo interno e o usuário pressiona `Esc`
 - **THEN** o modal fecha e o foco volta para o item Settings da barra lateral
 
 #### Scenario: Clique dentro do modal
 - **WHEN** o usuário clica numa área vazia dentro do modal
 - **THEN** o modal continua aberto
 
+#### Scenario: Esc com a busca preenchida
+- **WHEN** o campo de busca das configurações tem texto e foco, e o usuário pressiona `Esc`
+- **THEN** a busca é limpa e o modal continua aberto
+
 ### Requirement: Navegação por tópicos
-A navegação lateral do modal SHALL listar, nesta ordem, os tópicos Conta, Lojas, Plugins, Backups, Ferramentas (`Tools`) e Sobre. Cada tópico tem ícone e rótulo, e exatamente um aparece selecionado. Selecionar um tópico SHALL trocar o painel à direita, mostrando título e descrição do tópico, e levar a rolagem do painel ao topo. O tópico selecionado SHALL ser lembrado enquanto o aplicativo estiver em execução, mas não SHALL ser persistido entre reinícios.
+A navegação lateral do modal SHALL listar os tópicos em três grupos rotulados, nesta ordem: Conta (Conta e sincronização); Biblioteca (Lojas, Jogos DRM-free, Backups); Aplicativo (Geral, Ferramentas, Plugins, Sobre). Cada tópico tem ícone e rótulo, e exatamente um aparece selecionado. Selecionar um tópico SHALL trocar o painel à direita, mostrando título e descrição do tópico, e levar a rolagem do painel ao topo. O tópico Plugins SHALL mostrar a quantidade de plugins listados. O rodapé da navegação SHALL mostrar o nome e a versão do aplicativo. O tópico selecionado SHALL ser lembrado enquanto o aplicativo estiver em execução, mas não SHALL ser persistido entre reinícios. Tópicos sem suporte nesta plataforma (Jogos DRM-free, Backups) SHALL continuar listados e explicar no painel que não estão disponíveis neste sistema.
 
 #### Scenario: Trocar de tópico
-- **WHEN** o usuário seleciona Plugins, Backups ou Ferramentas (`Tools`) na navegação lateral
+- **WHEN** o usuário seleciona Jogos DRM-free, Plugins, Backups ou Ferramentas (`Tools`) na navegação lateral
 - **THEN** o tópico escolhido aparece selecionado, o painel mostra seu título e descrição, e o conteúdo começa no topo
+
+#### Scenario: Grupos da navegação
+- **WHEN** o usuário abre as configurações
+- **THEN** a navegação mostra os rótulos Conta, Biblioteca e Aplicativo com seus tópicos na ordem definida, e o rodapé mostra "GameNode Desktop" e a versão instalada
 
 #### Scenario: Reabrir na mesma execução
 - **WHEN** o usuário fecha o modal com Sobre selecionado e o reabre sem reiniciar o aplicativo
@@ -46,63 +54,68 @@ A navegação lateral do modal SHALL listar, nesta ordem, os tópicos Conta, Loj
 
 #### Scenario: Abrir num tópico específico
 - **WHEN** a explicação de sincronização da primeira execução é dispensada com a opção de abrir as configurações
-- **THEN** o modal abre no tópico Conta, que contém "Sync with GameNode"
+- **THEN** o modal abre no tópico Conta e sincronização, que contém "Sync with GameNode"
 
 ### Requirement: Painel Conta
-O painel Conta SHALL mostrar o estado da conta conectada: nome de exibição e indicador de conexão quando há sessão, ou a ação de entrar pelo navegador quando não há. Também SHALL mostrar o controle "Sync with GameNode" com sua explicação e o erro de sincronização de tempo de jogo, quando houver. Por fim, SHALL mostrar o método de armazenamento da sessão com a divulgação exigida por `desktop-shell` e a ação de sair, quando há sessão.
+O painel Conta e sincronização SHALL mostrar o estado da conta: avatar (ou um marcador quando não houver imagem), nome de exibição, o método de armazenamento da sessão com a divulgação exigida por `desktop-shell`, o indicador Conectado, Abrir perfil e Sair quando há sessão; ou a ação de entrar pelo navegador quando não há. O painel SHALL mostrar "Sync with GameNode", a fonte do tempo de jogo (Loja/Interno), a última sincronização com Sincronizar agora e a lista do que é e do que não é sincronizado, conforme `desktop-sync`, além do erro de sincronização de tempo de jogo, quando houver.
 
 #### Scenario: Conta conectada
-- **WHEN** há sessão válida e o usuário abre Conta
-- **THEN** o painel mostra a identidade conectada, o controle de sincronização no estado atual, o método de armazenamento da sessão e a ação Sair
+- **WHEN** há sessão válida e o usuário abre Conta e sincronização
+- **THEN** o painel mostra a identidade conectada, o método de armazenamento da sessão, Abrir perfil, Sair, o controle de sincronização no estado atual, a fonte do tempo de jogo e a última sincronização
 
 #### Scenario: Sem sessão
-- **WHEN** não há sessão e o usuário abre Conta
-- **THEN** o painel oferece entrar com o GameNode pelo navegador, não mostra identidade e não oferece Sair
+- **WHEN** não há sessão e o usuário abre Conta e sincronização
+- **THEN** o painel oferece entrar com o GameNode pelo navegador, não mostra identidade, não oferece Sair nem Sincronizar agora, e continua mostrando a fonte do tempo de jogo
 
 #### Scenario: Sair pela conta
-- **WHEN** o usuário ativa Sair no painel Conta
+- **WHEN** o usuário ativa Sair no painel Conta e sincronização
 - **THEN** a saída ocorre como pelo menu do app, e o painel passa a mostrar o estado sem sessão
 
+#### Scenario: Abrir perfil
+- **WHEN** o usuário ativa Abrir perfil
+- **THEN** a página do usuário no GameNode abre no navegador do sistema e o modal continua aberto
+
+#### Scenario: O que é sincronizado
+- **WHEN** o usuário abre Conta e sincronização
+- **THEN** o painel lista como enviados o tempo de jogo com a última sessão e o status e as coleções escolhidos, e como nunca enviados os arquivos de save e os caminhos e executáveis locais
+
 ### Requirement: Painel Lojas
-O painel Lojas SHALL listar as lojas dos provedores embutidos que esta plataforma carrega. Cada loja aparece com nome, estado da conta quando o provedor tiver catálogo, as quantidades de jogos próprios e instalados e o resultado do último escaneamento: encontrados, nenhum encontrado ou falha. A quantidade de jogos compartilhados e o aviso de falha do catálogo compartilhado SHALL aparecer somente para provedores que declaram acesso compartilhado e SHALL usar o rótulo declarado, como `Steam Family`. O painel SHALL oferecer Reescanear e a escolha global da fonte de tempo de jogo (Loja/Interno), com o texto de ajuda exigido por `desktop-shell`.
+O painel Lojas SHALL mostrar um cartão para cada provedor embutido com conta de loja, um cartão de armazenamento de credenciais e um cartão "Detectadas neste PC" com cada loja que esta plataforma escaneia. Cada loja detectada aparece com nome, local de instalação e quantidade de pastas de biblioteca quando o provedor os informar, e o resultado do último escaneamento: detectada, não encontrada ou falha. A quantidade de jogos compartilhados e o aviso de falha do catálogo compartilhado SHALL aparecer somente para provedores que declaram acesso compartilhado e SHALL usar o rótulo declarado, como `Steam Family`. O painel SHALL oferecer Reescanear e Mostrar jogos ocultos.
 
 #### Scenario: Steam encontrada
 - **WHEN** o último escaneamento encontrou 18 jogos instalados e a conta tem 312 jogos próprios e 8 compartilhados
-- **THEN** a linha da Steam mostra as três contagens, com a contagem de compartilhados identificada por `Steam Family`, e o estado da conta
+- **THEN** o cartão da Steam mostra as três contagens, com a contagem de compartilhados identificada por `Steam Family`, e o estado da conta
 
 #### Scenario: Loja sem acesso compartilhado
 - **WHEN** a conta Epic está conectada com jogos próprios
-- **THEN** o cartão da Epic mostra as contagens de próprios e instalados e não mostra contagem nem aviso de compartilhados
+- **THEN** o cartão da Epic mostra as contagens de próprios e instalados e não mostra contagem, aviso nem interruptor de compartilhados
 
 #### Scenario: Falha do catálogo compartilhado
 - **WHEN** a sincronização do catálogo compartilhado da Steam falha e a dos jogos próprios sincroniza
 - **THEN** o cartão da Steam mostra as contagens atualizadas e um aviso não bloqueante que nomeia `Steam Family`
 
+#### Scenario: Loja detectada com local
+- **WHEN** o escaneamento encontra a Steam instalada em `C:\Program Files (x86)\Steam` com 4 pastas de biblioteca
+- **THEN** "Detectadas neste PC" mostra a Steam com esse caminho, "4 bibliotecas" e o estado detectada
+
 #### Scenario: Falha de escaneamento de uma loja
 - **WHEN** o último escaneamento de uma loja falhou
-- **THEN** a linha dessa loja mostra o estado de falha, e as demais lojas mantêm suas contagens
+- **THEN** a linha dessa loja em "Detectadas neste PC" mostra o estado de falha, e as demais lojas mantêm suas informações
 
 #### Scenario: Reescanear
 - **WHEN** o usuário ativa Reescanear no painel Lojas
 - **THEN** a biblioteca é reescaneada em segundo plano, o painel mostra que o escaneamento está em andamento, e as contagens são atualizadas ao terminar
 
-### Requirement: Jogos DRM-free no painel Lojas
-Quando houver suporte a jogos DRM-free, o painel Lojas SHALL ter uma seção DRM-free com as pastas monitoradas. A seção permite adicionar e remover pastas, reescanear pastas monitoradas, revisar descobertas pendentes e redefinir as descobertas ignoradas, com o mesmo comportamento definido em `desktop-drm-free-games`. Sem suporte, a seção SHALL indicar que não está disponível neste sistema.
-
-#### Scenario: Pasta monitorada
-- **WHEN** o usuário adiciona uma pasta monitorada pela seção DRM-free
-- **THEN** a pasta aparece na lista, instalações reconhecidas são adicionadas automaticamente, e descobertas ambíguas aguardam revisão antes de entrar na biblioteca
-
-#### Scenario: Sistema sem suporte
-- **WHEN** o aplicativo roda num sistema sem suporte a jogos DRM-free
-- **THEN** a seção DRM-free mostra uma pílula "Indisponível neste sistema" e nenhum controle de pastas
+#### Scenario: Armazenamento de credenciais
+- **WHEN** o usuário abre Lojas no Windows
+- **THEN** o cartão de armazenamento de credenciais mostra "Gerenciador de Credenciais do Windows" com o estado disponível ou indisponível
 
 ### Requirement: Cartão da conta Steam
-O painel Lojas SHALL mostrar um cartão próprio para a conta Steam. O cartão SHALL apresentar, com texto e ícone, o estado da conexão, a identidade conectada quando houver, as contagens de jogos próprios, compartilhados pelo Steam Family e instalados, a hora da última verificação e o método de armazenamento da credencial. O cartão SHALL continuar disponível sem sessão do GameNode.
+O painel Lojas SHALL mostrar um cartão próprio para cada conta de loja, incluindo a Steam. O cartão SHALL apresentar, com texto e ícone, o nome da loja, o estado da conexão, a identidade conectada e a última sincronização quando houver, e as contagens de jogos na biblioteca, compartilhados (somente com acesso compartilhado declarado) e instalados neste PC. Um cartão que precisa de nova autenticação ou com credencial ilegível SHALL ter destaque de atenção que não dependa só de cor. Para provedores com acesso compartilhado, o cartão SHALL oferecer o interruptor "Incluir jogos compartilhados", definido em `desktop-library`. O cartão SHALL continuar disponível sem sessão do GameNode.
 
 #### Scenario: Conta conectada
 - **WHEN** a conta Steam está conectada como "cassi" com 312 jogos próprios, 8 compartilhados e 18 instalados
-- **THEN** o cartão mostra a identidade, as três contagens, a última verificação e o armazenamento da credencial
+- **THEN** o cartão mostra a identidade, a última sincronização, as três contagens e o interruptor de jogos compartilhados
 
 #### Scenario: Sem conta
 - **WHEN** nenhuma conta Steam está conectada
@@ -110,7 +123,7 @@ O painel Lojas SHALL mostrar um cartão próprio para a conta Steam. O cartão S
 
 #### Scenario: Sessão expirada
 - **WHEN** a sessão da Steam expirou
-- **THEN** o cartão mostra o estado expirado e explica que os jogos instalados continuam funcionando
+- **THEN** o cartão mostra o estado expirado com destaque de atenção, explica que a biblioteca salva continua sendo exibida com a quantidade de jogos e que os jogos instalados continuam funcionando
 
 #### Scenario: Steam inalcançável
 - **WHEN** a Steam não pode ser alcançada
@@ -122,7 +135,7 @@ O painel Lojas SHALL mostrar um cartão próprio para a conta Steam. O cartão S
 
 #### Scenario: Credencial ilegível
 - **WHEN** a credencial salva não pode ser lida ou o keyring está bloqueado
-- **THEN** o cartão oferece Tentar de novo, Entrar de novo e Remover a credencial salva, com uma explicação acionável
+- **THEN** o cartão oferece Tentar de novo, Entrar de novo e Remover login salvo, com uma explicação acionável
 
 #### Scenario: Falha ao salvar a credencial
 - **WHEN** a conta conecta mas a credencial não pode ser salva
@@ -133,7 +146,7 @@ O painel Lojas SHALL mostrar um cartão próprio para a conta Steam. O cartão S
 - **THEN** o cartão da Steam aparece e permite verificar ou conectar a conta normalmente
 
 ### Requirement: Ações da conta Steam
-O cartão SHALL oferecer apenas as ações aplicáveis ao estado atual: Entrar com a Steam quando não houver conta; Trazer a janela para frente e Cancelar enquanto a janela de login estiver aberta; Sincronizar agora quando conectada; Entrar de novo quando expirada; Tentar de novo quando inalcançável; Remover a credencial salva quando ela não puder ser lida; e Sair quando houver credencial. Entrar SHALL abrir a janela de login da Steam e o cartão SHALL indicar que ela está aberta.
+O cartão SHALL mostrar a ação principal do estado atual como botão e as demais ações aplicáveis num menu "Mais ações": Entrar quando não houver conta; Trazer a janela para frente e Cancelar enquanto a janela de login estiver aberta; Sincronizar agora quando conectada; Entrar de novo quando expirada; Tentar de novo quando inalcançável; Remover login salvo quando a credencial não puder ser lida ou a sessão tiver expirado; e Sair quando houver credencial. Entrar SHALL abrir a janela de login da loja e o cartão SHALL indicar que ela está aberta.
 
 #### Scenario: Entrar
 - **WHEN** o usuário ativa Entrar com a Steam
@@ -155,8 +168,12 @@ O cartão SHALL oferecer apenas as ações aplicáveis ao estado atual: Entrar c
 - **WHEN** a conta está expirada e o usuário ativa Entrar de novo
 - **THEN** uma nova janela de login abre e o cartão mantém a explicação sobre os jogos instalados
 
+#### Scenario: Remover login salvo de uma conta expirada
+- **WHEN** a sessão da Epic expirou e o usuário ativa Remover login salvo
+- **THEN** a credencial salva é apagada, o cartão volta ao estado sem conta e os jogos instalados continuam na biblioteca
+
 #### Scenario: Sair
-- **WHEN** o usuário ativa Sair
+- **WHEN** o usuário abre "Mais ações" numa conta conectada e ativa Sair
 - **THEN** a conta é desconectada, o cartão volta ao estado sem conta e os jogos instalados continuam na biblioteca
 
 ### Requirement: Aviso de credencial em arquivo privado
@@ -186,22 +203,30 @@ A navegação do modal SHALL mostrar um indicador de atenção no tópico Lojas 
 - **THEN** o indicador desaparece
 
 ### Requirement: Painel Backups
-Quando houver suporte a backups locais, o painel Backups SHALL expor os controles globais de proteção local de saves: backup automático global e pasta de destino. O painel SHALL explicar que os backups ficam neste PC e que esses controles são independentes de "Sync with GameNode". Os controles por jogo SHALL continuar nos detalhes do jogo. Sem suporte, o painel SHALL indicar que backups não estão disponíveis neste sistema.
+Quando houver suporte a backups locais, o painel Backups SHALL expor, num cartão Proteção automática, o backup automático global, a pasta de destino e a quantidade padrão de cópias mantidas por jogo (5, 10, 20 ou 50), e, num cartão Uso do espaço, o total ocupado pelos backups e o espaço e a quantidade de cópias de cada jogo. O painel SHALL explicar que os backups ficam neste PC e que esses controles são independentes de "Sync with GameNode". Os controles por jogo SHALL continuar nos detalhes do jogo. Sem suporte, o painel SHALL indicar que backups não estão disponíveis neste sistema.
 
 #### Scenario: Desativar backup automático
-- **WHEN** o usuário desliga o backup automático no painel Backups
-- **THEN** a preferência é aplicada e persistida imediatamente, e os backups existentes continuam disponíveis
+- **WHEN** o usuário desliga o backup automático e ativa Salvar alterações
+- **THEN** a preferência é persistida, nenhum novo backup automático roda, e os backups existentes continuam disponíveis
 
 #### Scenario: Alterar destino
-- **WHEN** o usuário edita a pasta de destino e ativa Salvar alterações
+- **WHEN** o usuário escolhe ou digita uma nova pasta de destino e ativa Salvar alterações
 - **THEN** o novo destino é validado e salvo em segundo plano, e um toast confirma o resultado
 
 #### Scenario: Destino inválido
 - **WHEN** o destino informado não pode ser usado
-- **THEN** o campo mostra o erro abaixo dele, o destino anterior continua em uso, e a edição permanece pendente
+- **THEN** o campo mostra o erro abaixo dele, o destino anterior continua em uso, e a alteração permanece pendente
+
+#### Scenario: Cópias padrão
+- **WHEN** o usuário escolhe 20 cópias e salva
+- **THEN** jogos sem uma escolha própria passam a manter 20 cópias, e jogos com escolha própria mantêm a sua
+
+#### Scenario: Uso do espaço
+- **WHEN** existem backups de três jogos
+- **THEN** o cartão mostra o total ocupado e, para cada jogo, capa, nome, espaço e quantidade de cópias, do maior para o menor
 
 ### Requirement: Painel Ferramentas (Tools)
-O painel Ferramentas (`Tools`) SHALL listar o catálogo de ferramentas suportadas (iniciando com OptiScaler), exibindo licença (`GPL-3.0`), link do código-fonte, versões em cache e espaço ocupado em disco, além de ações para buscar atualizações (`Check for updates`) e limpar pacotes em cache (`Clear cache`) sem afetar instalações ativas ou backups de reversão. O painel SHALL listar também, em grupo próprio, as ferramentas auxiliares de extração usadas pela instalação de ports, com licença, link do código-fonte, versão fixada e espaço em cache, e o espaço ocupado pelos downloads de ports em cache, com `Clear cache` que não afeta ports instalados.
+O painel Ferramentas (`Tools`) SHALL listar as ferramentas suportadas (iniciando com OptiScaler) com resumo, licença (`GPL-3.0`), link do código-fonte e em quantos jogos estão instaladas, com Ver jogos. O painel SHALL oferecer as preferências de procurar atualizações automaticamente e de canal padrão (Estável/Nightly), definidas em `desktop-game-tools`, e um cartão Cache de downloads com o espaço total, a quantidade de versões e cada versão em cache, indicando a versão em uso, as Nightly e a verificação SHA-256, com `Clear cache` que não afeta instalações ativas nem backups de reversão.
 
 #### Scenario: Inspecionar e limpar o cache de ferramentas
 - **WHEN** o usuário abre o tópico Ferramentas em Settings após baixar versões do OptiScaler e ativa `Clear cache`
@@ -211,46 +236,61 @@ O painel Ferramentas (`Tools`) SHALL listar o catálogo de ferramentas suportada
 - **WHEN** o usuário visualiza o cartão do OptiScaler no painel Ferramentas ou no modal da ferramenta
 - **THEN** a licença `GPL-3.0` e a ação para abrir o repositório oficial no navegador do sistema estão visíveis e acessíveis
 
-#### Scenario: Ver a ferramenta de extração de pacotes
-- **WHEN** o usuário abre o tópico Ferramentas depois de uma instalação de port que extraiu um pacote de console
-- **THEN** o grupo de ferramentas auxiliares mostra a ferramenta de extração com licença, versão fixada, link do código-fonte e espaço em cache
+#### Scenario: Ver jogos com a ferramenta
+- **WHEN** o OptiScaler está instalado em dois jogos e o usuário ativa Ver jogos
+- **THEN** o cartão mostra "Em 2 jogos" e um menu lista os dois jogos; escolher um fecha o modal e seleciona o jogo na biblioteca
 
-#### Scenario: Limpar o cache de ports
-- **WHEN** o usuário ativa `Clear cache` para os downloads de ports
-- **THEN** os arquivos de release e da ferramenta de extração em cache são removidos, e os ports instalados e suas entradas na biblioteca permanecem intactos
-- **AND** a limpeza é recusada enquanto uma instalação de port estiver em andamento
+#### Scenario: Versões em cache
+- **WHEN** o cache tem as versões 0.7.4 (instalada num jogo), 0.7.3 e uma Nightly
+- **THEN** cada versão aparece com seu tamanho e verificação SHA-256, a 0.7.4 marcada Em uso e a Nightly marcada Nightly
 
 ### Requirement: Painel Sobre
-O painel Sobre SHALL mostrar o nome e a versão instalada do aplicativo, a licença GPL-3.0-only, o resumo das licenças de arte, fonte e runtime, e uma ação para ler os avisos de licença completos em visualização rolável nativa sobre o modal, que funciona sem conexão.
+O painel Sobre SHALL mostrar a marca, o nome e a versão instalada do aplicativo com a data do build, o sistema e a arquitetura; Diagnóstico com Mostrar log recente, Abrir pasta de logs e Copiar informações do sistema; Licenças com a licença GPL-3.0-only, o resumo das licenças de arte, fonte e runtime e uma ação para ler os avisos de licença completos em visualização rolável nativa sobre o modal, que funciona sem conexão; e links para o site do GameNode, termos de uso, privacidade e relatar um problema, abertos no navegador do sistema. O painel SHALL NOT oferecer atualização do aplicativo nem canal de atualização.
 
 #### Scenario: Ler avisos de licença
 - **WHEN** o usuário ativa "Show license notices" no painel Sobre
 - **THEN** os avisos completos abrem num diálogo rolável sobre o modal, e fechá-lo devolve o foco ao painel Sobre
 
+#### Scenario: Copiar informações do sistema
+- **WHEN** o usuário ativa Copiar em Informações do sistema
+- **THEN** a área de transferência recebe a versão, o build, o sistema e a arquitetura, o idioma, os plugins com origem, versão e estado, e as lojas detectadas, sem tokens, credenciais, nomes de conta ou caminhos do perfil do usuário, e um toast confirma a cópia
+
+#### Scenario: Abrir um link
+- **WHEN** o usuário ativa "Relatar um problema"
+- **THEN** a página correspondente abre no navegador do sistema e o modal continua aberto
+
 ### Requirement: Preferências aplicam imediatamente
-Interruptores, rádios e controles segmentados do modal SHALL aplicar e persistir a mudança no momento da interação, sem botão de salvar. Se a persistência falhar, o controle SHALL voltar ao valor efetivamente salvo e mostrar um erro no próprio painel.
+Interruptores, rádios, seletores e controles segmentados do modal SHALL aplicar e persistir a mudança no momento da interação, sem botão de salvar, exceto os controles do cartão Proteção automática do painel Backups, que seguem o requisito de alterações salvas em grupo. Se a persistência falhar, o controle SHALL voltar ao valor efetivamente salvo e mostrar um erro no próprio painel.
 
 #### Scenario: Trocar fonte de tempo de jogo
 - **WHEN** o usuário escolhe Interno na fonte de tempo de jogo
-- **THEN** a escolha é aplicada e persistida imediatamente, sem rodapé de salvar
+- **THEN** a escolha é aplicada e persistida imediatamente, sem barra de alterações não salvas
 
 #### Scenario: Falha ao salvar uma preferência
 - **WHEN** a gravação de uma preferência alterada falha
 - **THEN** o controle volta ao valor salvo e o painel mostra o erro
 
 ### Requirement: Edições de texto exigem salvar
-Campos de texto do modal SHALL manter a edição como pendente até o usuário salvar. Enquanto houver edição pendente, o painel SHALL mostrar um rodapé de ações com o aviso "Alterações não salvas", Descartar e Salvar alterações. Descartar SHALL restaurar o valor salvo.
+Campos de texto do modal e os controles do cartão Proteção automática do painel Backups SHALL manter a alteração como pendente até o usuário salvar. Cada linha alterada SHALL mostrar um marcador de alteração com nome acessível e o valor salvo anterior ("Antes: …") quando ele for um texto. Enquanto houver alteração pendente, uma barra fixa na base do painel SHALL mostrar "Alterações não salvas", a quantidade de configurações alteradas, Reverter e Salvar alterações. Reverter SHALL restaurar os valores salvos. Salvar SHALL gravar todas as alterações pendentes do painel juntas.
 
 #### Scenario: Descartar edição
-- **WHEN** o usuário altera a pasta de destino e ativa Descartar
-- **THEN** o campo volta ao valor salvo e o rodapé de ações desaparece
+- **WHEN** o usuário altera a pasta de destino e desliga o backup automático, e ativa Reverter
+- **THEN** os dois controles voltam aos valores salvos, os marcadores somem e a barra de alterações desaparece
+
+#### Scenario: Marcar linhas alteradas
+- **WHEN** o usuário altera a pasta de destino
+- **THEN** a linha mostra o marcador de alteração e "Antes:" com a pasta salva, e a barra informa "1 configuração alterada"
+
+#### Scenario: Salvar com o teclado
+- **WHEN** há alterações pendentes e o usuário pressiona `Ctrl+S`
+- **THEN** as alterações são salvas como por Salvar alterações
 
 ### Requirement: Confirmação de descarte
-Fechar o modal ou trocar de tópico com edições pendentes SHALL abrir um diálogo de alerta sobre o modal. O diálogo pergunta se as alterações devem ser descartadas e oferece Cancelar e Descartar. Cancelar SHALL manter o modal e a edição. Descartar SHALL desfazer a edição e concluir a ação pedida. Enquanto o alerta estiver aberto, o modal atrás dele SHALL ficar inerte.
+Fechar o modal ou trocar de tópico com edições pendentes SHALL abrir um diálogo de alerta sobre o modal. O diálogo pergunta se as alterações devem ser descartadas, lista o nome de cada campo com edição pendente e oferece Continuar editando e Descartar. Continuar editando SHALL manter o modal e a edição. Descartar SHALL desfazer a edição e concluir a ação pedida. Enquanto o alerta estiver aberto, o modal atrás dele SHALL ficar inerte.
 
 #### Scenario: Fechar com edição pendente
 - **WHEN** a pasta de destino tem edição pendente e o usuário pressiona `Esc`
-- **THEN** o diálogo de alerta abre com o foco em Cancelar, e o modal continua aberto atrás dele
+- **THEN** o diálogo de alerta abre com o foco em Continuar editando, lista "Destino dos backups", e o modal continua aberto atrás dele
 
 #### Scenario: Confirmar descarte ao trocar de tópico
 - **WHEN** o alerta foi aberto ao selecionar outro tópico e o usuário ativa Descartar
@@ -272,15 +312,19 @@ Resultados de ações concluídas em segundo plano a partir do modal (salvar des
 - **THEN** um toast informa que os jogos instalados continuam na biblioteca
 
 ### Requirement: Teclado e foco no modal
-O modal SHALL prender o foco enquanto aberto: Tab e Shift+Tab circulam apenas pelos controles do modal ou do diálogo mais interno. As setas para cima e para baixo SHALL mover a seleção entre os tópicos quando o foco estiver na navegação lateral. Todo controle focado SHALL ter um indicador de foco visível. `Esc` SHALL fechar primeiro o diálogo mais interno: alerta ou avisos de licença, depois o modal.
+O modal SHALL prender o foco enquanto aberto: Tab e Shift+Tab circulam apenas pelos controles do modal ou do diálogo mais interno. As setas para cima e para baixo SHALL mover a seleção entre os tópicos visíveis quando o foco estiver na navegação lateral, pulando os rótulos de grupo. `Ctrl+F` com o modal aberto SHALL focar a busca das configurações. Todo controle focado SHALL ter um indicador de foco visível. `Esc` SHALL fechar primeiro o diálogo mais interno ou o menu aberto, depois limpar a busca focada, depois fechar o modal.
 
 #### Scenario: Navegar tópicos pelo teclado
-- **WHEN** o foco está em Conta na navegação lateral e o usuário pressiona a seta para baixo duas vezes
-- **THEN** Backups fica selecionado e focado, e o painel mostra Backups
+- **WHEN** o foco está em Conta e sincronização na navegação lateral e o usuário pressiona a seta para baixo duas vezes
+- **THEN** Jogos DRM-free fica selecionado e focado, e o painel mostra Jogos DRM-free
 
 #### Scenario: Esc com diálogo interno
 - **WHEN** os avisos de licença estão abertos sobre o modal e o usuário pressiona `Esc`
 - **THEN** só os avisos fecham, e o modal continua aberto no painel Sobre
+
+#### Scenario: Focar a busca
+- **WHEN** o modal está aberto e o usuário pressiona `Ctrl+F`
+- **THEN** o campo de busca das configurações recebe o foco e a busca da biblioteca não é ativada
 
 ### Requirement: Controles acessíveis
 Cada controle do modal SHALL expor a leitores de tela papel, nome e estado. Isso inclui itens de navegação (selecionado), interruptores (ligado/desligado), rádios e segmentados (escolhido), botões e campos (rótulo e erro), e o estado da conta Steam. Estado SHALL nunca ser comunicado apenas por cor.
@@ -294,11 +338,15 @@ Cada controle do modal SHALL expor a leitores de tela papel, nome e estado. Isso
 - **THEN** ele anuncia o estado da conexão, a identidade quando houver e as contagens de jogos
 
 ### Requirement: Modal se adapta ao tamanho da janela
-O modal SHALL usar no máximo 960×720 px lógicos e caber na janela com margem mínima em todos os lados, até o tamanho mínimo da janela principal. O cabeçalho do painel SHALL ficar fixo, e só o conteúdo do painel SHALL rolar. Quando há conteúdo além da área visível, o painel SHALL indicar isso com um esmaecimento na base.
+O modal SHALL abrir com 960×720 px lógicos, ou menor para caber na janela com margem mínima em todos os lados, até o tamanho mínimo da janela principal, e SHALL poder ser movido pela barra de título e redimensionado, lembrando a geometria. A barra de título, a navegação lateral e a barra de alterações não salvas SHALL ficar fixas; só o conteúdo do painel, incluindo seu título, SHALL rolar. Quando há conteúdo além da área visível, o painel SHALL indicar isso com um esmaecimento na base, que some ao chegar ao fim.
 
 #### Scenario: Janela no tamanho mínimo
 - **WHEN** a janela principal está em 640×420 e o modal está aberto
-- **THEN** o modal inteiro cabe na janela, a navegação lateral e o cabeçalho continuam visíveis, e o conteúdo do painel rola
+- **THEN** o modal inteiro cabe na janela, a barra de título e a navegação lateral continuam visíveis, e o conteúdo do painel rola
+
+#### Scenario: Esmaecimento no fim da rolagem
+- **WHEN** o usuário rola o painel Lojas até o fim
+- **THEN** o esmaecimento da base desaparece, e volta ao rolar para cima
 
 ### Requirement: Modal não bloqueia a interface
 Operações iniciadas no modal que tocam disco, rede ou processos SHALL rodar fora da thread de interface. Exemplos: salvar preferências, validar destino, reescanear, ler avisos de licença, verificar a sessão da Steam e sincronizar o catálogo. Enquanto uma operação estiver em andamento, o controle afetado SHALL indicar progresso e evitar reenvio, e o resto do modal SHALL continuar responsivo.
@@ -319,229 +367,84 @@ Todos os rótulos, descrições, estados, erros, alertas e toasts do modal SHALL
 - **THEN** a navegação, os títulos dos painéis, os controles e os alertas aparecem em português do Brasil, e o nome "Steam" e os caminhos não mudam
 
 ### Requirement: Sistema visual do modal rastreável
-O modal SHALL usar apenas os tokens de estilo do modal de configurações. Isso cobre cores, tipografia Roboto embutida, espaçamentos, raios, sombras e overlay. Cada token SHALL ter procedência registrada num nó ou variável da seção `4987:10202` do Figma GameNode ou numa adaptação desktop documentada. Itens, textos e funcionalidades das telas web de referência SHALL NOT entrar no aplicativo.
+O modal SHALL usar apenas os tokens de estilo compartilhados do aplicativo. Isso cobre cores, tipografia Roboto embutida, espaçamentos, raios, sombras e overlay. Cada token em uso SHALL ter procedência registrada num nó ou variável da seção `5373:3196` ("03 · Configurações") do Figma GameNode ou numa adaptação desktop documentada. Marcações de design como "NOVO" SHALL NOT aparecer no aplicativo. Itens das telas web de referência SHALL NOT entrar no aplicativo.
 
 #### Scenario: Revisar contra a referência
-- **WHEN** os painéis do modal são revisados contra a seção `4987:10202`
+- **WHEN** os painéis do modal são revisados contra a seção `5373:3196`
 - **THEN** cada cor, tamanho de fonte, espaçamento e raio em uso aparece no registro de procedência com o nó ou variável de origem, ou com uma adaptação desktop documentada
 
 #### Scenario: Funcionalidade web ausente
 - **WHEN** o modal é inspecionado
-- **THEN** não há tópicos ou controles de Premium, edição de perfil, notificações, privacidade, aparência ou MCP vindos da referência web
+- **THEN** não há Premium, edição de perfil, notificações, "Jogando agora" no perfil, atualização do aplicativo, limite de espaço de backups nem MCP, e nenhuma etiqueta "NOVO"
 
-### Requirement: Third-party plugin management in Stores
-The Stores panel SHALL extend its plugin inventory with separate official and third-party attribution and actions to import, enable, disable, review permissions, check/review updates and remove third-party packages. It SHALL show active version, publisher fingerprint, compatibility and failure status without adding a new navigation topic. The MVP activation controls apply to provider packages. An installed provider-free extension whose process runtime is unsupported SHALL remain disabled; the inventory SHALL explain runtime unavailability in the user's locale and SHALL NOT offer activation.
+### Requirement: Busca nas configurações
+A navegação SHALL ter um campo "Buscar configurações". O texto digitado SHALL filtrar os tópicos pelos seus títulos, descrições e rótulos de configuração, sem diferenciar maiúsculas nem acentos. O primeiro tópico correspondente SHALL ser exibido e as configurações correspondentes SHALL ser destacadas no painel. Sem correspondência, a navegação SHALL mostrar "Nenhuma configuração encontrada".
 
-#### Scenario: Import example plugin
-- **WHEN** the user selects Install plugin and chooses a reference package
-- **THEN** the panel shows package validation progress and opens a review containing identity, publisher, license and requested permissions before activation
+#### Scenario: Buscar uma configuração
+- **WHEN** o usuário digita "bandeja" na busca
+- **THEN** a navegação mostra só Geral, o painel Geral é exibido, e as linhas sobre a bandeja ficam destacadas
 
-#### Scenario: Plugin inventory while signed out
-- **WHEN** the user opens Stores from Settings/About without a signed-in account
-- **THEN** installed third-party packages and compatibility are shown read-only, and import, activation, grants, Configure, update and removal controls are unavailable with a localized sign-in prompt
+#### Scenario: Busca sem resultado
+- **WHEN** o usuário digita um texto que não corresponde a nenhuma configuração
+- **THEN** a navegação mostra "Nenhuma configuração encontrada" e o painel atual continua exibido
 
-#### Scenario: Official plugin selected
-- **WHEN** the user selects Steam in the inventory
-- **THEN** its existing official attribution/details remain and third-party permission or update controls cannot alter its grants or bundled binary
+#### Scenario: Limpar a busca
+- **WHEN** o usuário apaga o texto da busca
+- **THEN** todos os tópicos voltam a aparecer e o tópico selecionado continua selecionado
 
-#### Scenario: Import review and publisher trust
-- **WHEN** the user selects a local plugin package
-- **THEN** an asynchronous host command stages and validates the archive without executing its payload, and the UI reviews identity, version, compatibility, license, requested permission scopes and publisher fingerprint before installation; first-key trust requires confirmation of the displayed fingerprint and changed keys require explicit re-trust
+### Requirement: Painel Jogos DRM-free
+Com suporte a jogos DRM-free, o tópico Jogos DRM-free SHALL listar as pastas monitoradas com o estado de `desktop-drm-free-games`, Verificar e Parar de monitorar por pasta, Adicionar pasta pelo seletor nativo e Verificar tudo agora; as preferências de descoberta; as descobertas ignoradas com Redefinir; e Adicionar a partir do executável. Sem suporte, SHALL indicar que não está disponível neste sistema.
 
-#### Scenario: Extension package is installed before runtime support
-- **WHEN** the user selects an installed extension package while provider-free process supervision is unavailable
-- **THEN** the inventory shows that its runtime is unavailable, exposes no enable action, and still permits package removal without implying the package is running
+#### Scenario: Pasta monitorada
+- **WHEN** o usuário adiciona uma pasta pelo seletor nativo
+- **THEN** a pasta aparece na lista em verificação, instalações reconhecidas são adicionadas automaticamente, descobertas ambíguas aguardam revisão, e a linha mostra a quantidade de jogos ao terminar
 
-#### Scenario: Permission scopes are host-validated
-- **WHEN** a signed-in user saves permission decisions for a third-party plugin
-- **THEN** the host derives requests and allowed scopes from the active verified manifest, defaults every undecided scope to denied, atomically persists the complete decision set and rejects stale profile or grant-revision writes
+#### Scenario: Pasta indisponível
+- **WHEN** a unidade de uma pasta monitorada é desconectada
+- **THEN** a linha mostra o ícone e o estado Indisponível desde quando, mantém a quantidade de jogos conhecida e não oferece Verificar
 
-#### Scenario: Lifecycle commands fail without optimistic state
-- **WHEN** import, activation, disable, permission replacement or removal fails
-- **THEN** the UI retains the last host-reported inventory and permission snapshot, shows an actionable failure state, and refreshes state from the host instead of presenting the requested mutation as successful
+#### Scenario: Verificar uma pasta
+- **WHEN** o usuário ativa Verificar numa pasta disponível
+- **THEN** só essa pasta é verificada em segundo plano e sua linha mostra o progresso e a nova hora de verificação
 
-### Requirement: Actionable platform compatibility review
-Import/details and update review SHALL show the target, mandatory requirements, detected effective environment and typed verdict/reasons. Author-tested coverage SHALL be labelled separately from eligibility. Incompatible or indeterminate mandatory checks SHALL prevent activation/Configure while leaving management/removal available. Unknown facts SHALL remain labelled unknown; compatible SHALL NOT imply safe code or successful execution.
+#### Scenario: Redefinir descobertas ignoradas
+- **WHEN** há 4 descobertas ignoradas e o usuário ativa Redefinir descobertas ignoradas
+- **THEN** a contagem passa a zero e as instalações voltam a ser consideradas na próxima verificação
 
-#### Scenario: Wrong libc family
-- **WHEN** a plugin requires glibc but the effective environment uses musl
-- **THEN** the UI identifies both families and the unavailable activation reason instead of showing only a generic failure
+#### Scenario: Sistema sem suporte
+- **WHEN** o aplicativo roda num sistema sem suporte a jogos DRM-free
+- **THEN** o painel mostra uma pílula "Indisponível neste sistema" e nenhum controle de pastas
 
-#### Scenario: Environment not author-tested
-- **WHEN** a target passes mandatory checks but has no matching tested-environment entry
-- **THEN** the UI distinguishes that informational state from incompatibility and applies normal activation consent
+### Requirement: Painel Geral
+O tópico Geral SHALL reunir as preferências deste PC: inicialização (iniciar com o Windows, iniciar minimizado, fechar para a bandeja), biblioteca (visualização padrão, tamanho das capas, abrir em, barra de status), idioma e acesso aos atalhos de teclado, com o comportamento de `desktop-lifecycle`, `desktop-library` e `desktop-shell`. Preferências sem suporte nesta plataforma SHALL NOT aparecer.
 
-#### Scenario: Required fact is unknown
-- **WHEN** a mandatory environment fact cannot be determined
-- **THEN** the UI reports indeterminate with required/unknown values, keeps activation and Configure unavailable and leaves management/removal accessible
+#### Scenario: Abrir Geral no Windows
+- **WHEN** o usuário abre Geral no Windows
+- **THEN** o painel mostra os cartões Inicialização, Biblioteca e Idioma e atalhos com os valores atuais
 
-### Requirement: Effective access review
-Plugin details SHALL distinguish requested, granted and effective API permissions, their scopes and read/write/execute effects. Native-access declarations SHALL be identified as publisher statements rather than enforced OS restrictions. First activation and changed native declarations SHALL require explicit acknowledgement of native-code risks and independent maintenance.
+#### Scenario: Abrir Geral no Linux
+- **WHEN** o usuário abre Geral no Linux
+- **THEN** o cartão Inicialização não aparece, e Biblioteca e Idioma e atalhos aparecem
 
-#### Scenario: Review file modification capability
-- **WHEN** the user reviews a plugin requesting filesystem writes or game/tool installation
-- **THEN** the UI identifies the resources it can change through the API and explains that direct OS activity may exceed those grants
+#### Scenario: Ver atalhos
+- **WHEN** o usuário ativa Ver atalhos
+- **THEN** a lista de atalhos de teclado abre sobre o modal e, ao fechá-la, o foco volta para Ver atalhos
 
-#### Scenario: Deny optional permission
-- **WHEN** the user denies an optional grant
-- **THEN** the saved effective state and affected unavailable features appear without describing the plugin as sandboxed
+### Requirement: Painel Plugins
+O tópico Plugins SHALL mostrar um cartão para cada integração de loja incluída no aplicativo, com nome, versão, origem, identificador copiável, estado e os acessos ao sistema que ela usa, e SHALL filtrar por origem com contagens. Parar e Iniciar SHALL desligar ou ligar a integração, e a escolha SHALL ser mantida entre reinícios.
 
-### Requirement: Creator and selected foreign resource scope review
-Domain controls SHALL separately present read/create/update/delete and own versus selected foreign runtime/library-root/save-profile scope. Category-wide and selected-record grants are distinguishable; create is category-scoped. Review identifies creator, acting plugin/version, resource and effect. Grants start denied. Runtime removal shows affected bindings without implying file/save/history deletion. Public-record deletion remains separate from private own-namespace cleanup.
+#### Scenario: Parar uma integração
+- **WHEN** o usuário ativa Parar na Steam
+- **THEN** o cartão mostra Parada com Iniciar, a biblioteca continua mostrando os jogos salvos da Steam, e as ações de conta e sincronização da Steam ficam indisponíveis até Iniciar
 
-#### Scenario: Grant one selected runtime record
-- **WHEN** the user grants a migration plugin read and update access to one foreign runtime but leaves category-wide read and delete denied
-- **THEN** the plugin can query and update only that selected record without a category grant, while unrelated records and private namespaces remain inaccessible
+#### Scenario: Iniciar uma integração
+- **WHEN** o usuário ativa Iniciar numa integração parada
+- **THEN** o cartão mostra que ela está ativa, e a conta da loja é restaurada
 
-### Requirement: Configure delegates functional configuration
-The inventory SHALL offer Configure for enabled compatible plugins with an authorized configuration mode. It SHALL prefer a declared plugin-owned window, focus an existing one and use a declarative form only as a separately supported option. Installation, grants, activation, updates and licensing SHALL remain administered in GameNode.
+#### Scenario: Sessão da loja expirada
+- **WHEN** a sessão de uma loja expirou
+- **THEN** o cartão tem destaque de atenção e uma faixa que leva ao tópico Lojas
 
-#### Scenario: Rich plugin configuration
-- **WHEN** the user activates Configure for a plugin with external configuration
-- **THEN** GameNode requests its own window to open or focus and does not require its controls to fit a JSON form
-
-#### Scenario: Plugin is disabled
-- **WHEN** the user inspects a disabled plugin
-- **THEN** its management controls remain accessible but Configure cannot start plugin code until activation is approved
-
-#### Scenario: No available configuration mode
-- **WHEN** a plugin declares no supported and authorized configuration mode
-- **THEN** Configure is unavailable with an explanation and the host does not launch an arbitrary fallback URL or executable
-
-### Requirement: Offline plugin license notices
-The inventory SHALL display each plugin's declared license and complete bundled notices offline, with publisher/source links when supplied. It SHALL distinguish plugin license terms from the Core GPL license and public SDK MIT terms, without claiming verified legal compliance.
-
-#### Scenario: Proprietary license review
-- **WHEN** an installed proprietary plugin is selected without network access
-- **THEN** its bundled terms remain readable and Core licensing information remains accurate
-
-### Requirement: Update review and recovery status
-The inventory SHALL show installed/candidate versions, compatibility and changes in permissions, scopes, license and native access before approving an update. Verification, activation and rollback failures SHALL have actionable localized states; a failed update SHALL show the actual active version.
-
-#### Scenario: Rollback completes
-- **WHEN** an update fails and the previous verified version is restored
-- **THEN** the UI shows that restored version, the failure reason and the current unchanged permission decisions
-
-### Requirement: Responsive and accessible plugin controls
-Plugin management SHALL keep disk/network/process work off the UI thread, expose progress and prevent duplicate submissions while preserving unrelated interaction. Controls, confirmations, errors and risk disclosures SHALL support keyboard access and English/pt-BR text using the application's shared modal and focus behavior.
-
-#### Scenario: Slow signature verification
-- **WHEN** package verification takes time
-- **THEN** the user can continue navigating settings while the affected action shows progress
-
-#### Scenario: Permission update fails
-- **WHEN** persistence of a permission change fails
-- **THEN** the control returns to the actual saved state and an accessible localized error is shown
-
-### Requirement: Per-game launch recipe review and selection
-GameNode SHALL let users review and select one approved custom recipe per game/profile or the detected default. Review SHALL identify the contributing plugin, executable/URI, runtime, arguments, working directory and environment effects. Changes requiring new approval SHALL be visible; permission revocation SHALL leave the detected default available as an explicit choice.
-
-#### Scenario: Choose an extension's Proton recipe
-- **WHEN** the user reviews a custom recipe for a selected Steam, third-party or local game
-- **THEN** its runtime and effective parameters are shown before approval and selection for Play
-
-#### Scenario: Selected extension is disabled
-- **WHEN** the selected recipe depends on a disabled or revoked plugin
-- **THEN** the UI explains why that route is unavailable and offers an explicit choice of the detected default without silently starting it
-
-### Requirement: Shared-data permission and review controls
-Settings SHALL show common-data category read permissions granted during plugin activation, including their resource scope and whether they include history. These grants SHALL permit explicit per-operation queries across all publishers in the category without pairwise approval and SHALL NOT imply automatic plugin use. Sensitive/custom sharing SHALL retain source/recipient, field/resource, delivery, history and retention review. Secret data SHALL remain excluded from both flows.
-
-#### Scenario: Review common performance access
-- **WHEN** the user reviews a plugin's granted performance-history category permission
-- **THEN** Settings shows that the plugin may explicitly query matching history from any publisher within its granted scope and whether recipient persistence is separately allowed
-
-#### Scenario: Review common content-catalog access
-- **WHEN** the user reviews a plugin's granted common content-catalog permission
-- **THEN** Settings explains that an explicit query can return ROM/content availability from other runtimes in scope without granting access to ROM files or bytes
-
-### Requirement: Persistence usage and cleanup administration
-Settings SHALL show plugin-attributed managed usage, quota, retention and user-visible physical location, with cleanup preview and uninstall keep/delete choices. Plugin APIs SHALL not receive those physical paths. The UI SHALL distinguish archived data from installed code and explain that access to retained data follows the consumer's granted category permissions or sensitive-data review.
-
-#### Scenario: Inspect retained data
-- **WHEN** the user opens storage administration for an uninstalled plugin
-- **THEN** the UI shows its archived size/location and explicit reuse/delete choices while plugin-facing APIs keep the location hidden
-
-### Requirement: Unavailable storage and save scope review
-GameNode SHALL report unavailable approved game/save/runtime volumes without deleting their registrations. Save-profile changes and shared emulator resources SHALL show affected paths and games before authorization. Storage media hints SHALL not be presented as a conclusive performance diagnosis.
-
-#### Scenario: Missing external save disk
-- **WHEN** a registered volume disconnects
-- **THEN** the user sees an unavailable-volume state and previous save profiles/history remain intact
-
-### Requirement: Common catalog and sensitive sharing controls
-Common runtime and other catalog permissions SHALL let users grant category-scoped reads while showing provenance and available metadata projections. Sensitive/custom fields SHALL remain under explicit sharing review. New categories or scopes SHALL not silently become visible or trigger new Core behavior.
-
-#### Scenario: Grant runtime lookup
-- **WHEN** the user grants B the applicable runtime category read permission
-- **THEN** B can discover matching records from any publisher without a separate send-to-B action and the UI still distinguishes private fields
-
-### Requirement: Unified launch-plan review
-Every GameNode-mediated execution customization SHALL use a host-generated launch-plan review, including runtimes/emulators, known mod loaders/layers, alternate targets, arguments, cwd and environment changes. The review SHALL show game, source/developer/origin/version, effective programs/URI, ordered intermediaries, full arguments and changes from the default/previous plan. Plugin explanations SHALL be labelled separately from host facts.
-
-#### Scenario: Runtime customization
-- **WHEN** the user first selects an emulator/runtime-based customized launch
-- **THEN** the review displays the resolved runtime, game/content target, source and effective parameters
-
-#### Scenario: Modded launch
-- **WHEN** a known mod loader or declared launch-time mod layer changes the execution plan
-- **THEN** the same review identifies those components and changes before approval
-
-#### Scenario: Environment-only customization
-- **WHEN** a customization changes only environment values or working directory
-- **THEN** the host still presents the effective change rather than skipping review because the executable is unchanged
-
-### Requirement: Scoped launch consent choices
-Launch review SHALL offer Cancel as the default, Run once and optional remembered approval for this recipe/game. No choice SHALL grant global execution permission. An unchanged approved plan SHALL run through user Play without another prompt. Changed plan-bound components, executable identity, arguments, cwd, environment or authorization SHALL require renewed approval.
-
-#### Scenario: Run once
-- **WHEN** the user selects Run once
-- **THEN** only that displayed plan receives an expiring single-use approval
-
-#### Scenario: Remembered recipe changes
-- **WHEN** a mod loader, runtime, plugin version or effective argument changes after remembered approval
-- **THEN** the prior approval cannot execute the changed plan without another review
-
-### Requirement: Honest launch disclosure and complete details
-Launch review SHALL state that scope validation does not certify native executable behavior. It SHALL show complete execution details safely as literal text, with unknown facts identified and secret values revealable only explicitly. Forbidden API requests SHALL not offer Execute anyway. Review SHALL support keyboard access, English and pt-BR.
-
-#### Scenario: Forbidden request
-- **WHEN** a launch request requires a prohibited shell/elevation route or unauthorized scope
-- **THEN** the host refuses it before confirmation and provides no consent bypass
-
-#### Scenario: Plugin claims launch is safe
-- **WHEN** a plugin provides a reassuring explanation
-- **THEN** the UI labels it as plugin-provided text and retains the independent host disclosure
-
-### Requirement: Playtime capability disclosure and control
-Installation and plugin settings SHALL show declared playtime and pause detection support and the selected accounting mode. Users SHALL be able to disable plugin playtime accounting independently of discovery and launch permissions. Application-open accounting SHALL disclose that undetected pauses are included.
-
-#### Scenario: Disable application-open counting
-- **WHEN** the user installs a plugin without pause detection or later opens its settings
-- **THEN** the host shows the application-open warning when applicable and offers a persistent control to disable its accounting
-
-### Requirement: Public pool permission controls
-Installation and plugin settings SHALL offer independent publication, read, create, update and delete permission choices for the local public pool. The user SHALL be able to select category-wide scopes or individual records. All grants SHALL remain limited to requested, supported operations; persistence SHALL require its separate permission. The settings SHALL show durable-pool usage and retention per producer without exposing physical paths.
-
-#### Scenario: Read category and update selected record
-- **WHEN** the user grants category-wide read and update on one published runtime record
-- **THEN** the plugin can read that category and update that record but cannot update other records or delete any record without another explicit grant
-
-#### Scenario: Durable usage is visible
-- **WHEN** a producer has durable shared records
-- **THEN** its settings show the retained size, record count and retention limit, and the user can delete the retained data without deleting the plugin
-
-### Requirement: Inventário selecionável de plugins
-O tópico Plugins SHALL listar os plugins disponíveis nesta plataforma e permitir selecionar cada item para consultar seu identificador, origem, estado e sessão do processo. Os detalhes SHALL mostrar as permissões concedidas pela API separadamente dos acessos nativos ao sistema operacional.
-
-#### Scenario: Plugin oficial de pacotes no Linux
-- **WHEN** o usuário abre Plugins num pacote Linux com o plugin de gerenciador de pacotes disponível
-- **THEN** o inventário lista "Gerenciador de pacotes Linux" como oficial e permite consultar `provider.context.read` e `library.discovery`, o estado do executável e seus acessos nativos
-
-#### Scenario: Plugin não disponível nesta plataforma
-- **WHEN** o usuário abre Plugins no Windows
-- **THEN** o inventário não lista o plugin de gerenciador de pacotes Linux
-
-#### Scenario: Selecionar um plugin
-- **WHEN** o usuário seleciona um plugin no inventário
-- **THEN** o item fica marcado como selecionado e os detalhes correspondentes são exibidos
+#### Scenario: Copiar identificador
+- **WHEN** o usuário ativa o identificador de um cartão
+- **THEN** o identificador é copiado e um toast confirma a cópia

@@ -7,7 +7,7 @@ Link each detected game to the GameNode game it is, automatically by store id wh
 ## Requirements
 
 ### Requirement: Automatic match by store id
-For a provider whose manifest declares an external category, the application SHALL look up its detected ids with GameNode's existing external-game lookup, in batches within the server's limits. An id that maps to exactly one GameNode game SHALL be matched to it automatically. Steam uses category 1.
+For a provider whose descriptor has an external category, the application SHALL look up its detected ids with GameNode's existing external-game lookup, in batches within the server's limits. An id that maps to exactly one GameNode game SHALL be matched to it automatically. Steam uses category 1.
 
 #### Scenario: Steam game known to GameNode
 - **WHEN** a scan detects a Steam app id that GameNode maps to one game
@@ -22,11 +22,27 @@ For a provider whose manifest declares an external category, the application SHA
 - **THEN** the entry is not matched automatically and the match dialog lists those games first
 
 ### Requirement: Search for unmatched games
-An entry without a match SHALL offer a match dialog that searches GameNode's existing game search, prefilled with the detected title. Results SHALL show the title, release year and cover. The user SHALL be able to edit the query and pick a result.
+An entry without a match SHALL offer a match dialog that searches GameNode's existing game search, prefilled with the detected title. Each option SHALL show the title, release year, platforms when known, cover and a confidence percentage scored like match suggestions. Selecting an option SHALL preview it with the reasons for its confidence. The entry SHALL change only when the user confirms Match. The user SHALL be able to edit the query.
 
 #### Scenario: Match by hand
-- **WHEN** the user opens Match on an unmatched game and picks a search result
+- **WHEN** the user opens Match on an unmatched game, selects a search result and confirms Match
 - **THEN** the entry is matched to that game and its cover is downloaded
+
+#### Scenario: Selecting does not match
+- **WHEN** the user selects an option and then cancels or closes the dialog
+- **THEN** the entry keeps its current match
+
+#### Scenario: Candidates come first and the best is preselected
+- **WHEN** the server mapped the store id to several games and the dialog opens
+- **THEN** those games are listed first, ordered by confidence, and the current match, or else the most confident option, is selected and previewed
+
+#### Scenario: Confidence reasons
+- **WHEN** the user selects an option whose title is 96% similar, whose release year equals a year in the detected name or path, and which the server offered for the store id
+- **THEN** the preview lists a similar title with its percentage, the same release year, and a recognized store id as positive reasons
+
+#### Scenario: Year differs
+- **WHEN** a year was detected and the selected option was released in another year
+- **THEN** the preview lists the different release year as a warning reason
 
 #### Scenario: Search fails
 - **WHEN** the search request fails or times out
@@ -88,7 +104,7 @@ For DRM-free entries, the application SHALL attempt title inference from executa
 - **THEN** the name does not cause a speculative automatic match and manual search remains available
 
 ### Requirement: Automatic local-evidence matches are conservative
-The first DRM-free matching pass SHALL automatically select a unique GameNode identity only when an evidenced external id maps uniquely, the port overlay names a GameNode game id for a port-installed entry, or a meaningful evidenced title matches uniquely after conservative normalization. It SHALL preserve sequel numbers and edition distinctions. Conflicting signals, ambiguous results, fuzzy-only similarity and incomplete lookup results SHALL remain unmatched suggestions.
+The first DRM-free matching pass SHALL automatically select a unique GameNode identity only when an evidenced external id maps uniquely, or a meaningful evidenced title matches uniquely after conservative normalization. It SHALL preserve sequel numbers and edition distinctions. Conflicting signals, ambiguous results, fuzzy-only similarity and incomplete lookup results SHALL remain unmatched suggestions.
 
 #### Scenario: Manifest external identity
 - **WHEN** a strongly identified manifest game has a Steam id that GameNode maps to one game
@@ -106,14 +122,6 @@ The first DRM-free matching pass SHALL automatically select a unique GameNode id
 - **WHEN** several GameNode identities share the evidenced title or search completeness cannot be established
 - **THEN** the application does not select the first returned result automatically
 
-#### Scenario: Port overlay identity
-- **WHEN** a port install completes for an entry whose overlay names a GameNode game id
-- **THEN** the entry is matched to that game automatically and its cover is requested, unless the user has already chosen a match
-
-#### Scenario: Port without an overlay identity
-- **WHEN** a port install completes for an entry with no GameNode game id in the overlay
-- **THEN** the upstream game title is used as title evidence and the usual conservative rules decide whether to match
-
 ### Requirement: Local matching honors choices and stale-result boundaries
 Local-evidence matching SHALL obey existing account-specific chosen-match and no-match overrides. It SHALL retain valid cached matches on lookup failure and ignore results for superseded executable evidence, removed entries or previous accounts. Match provenance and a way to change it SHALL be visible in details.
 
@@ -128,3 +136,58 @@ Local-evidence matching SHALL obey existing account-specific chosen-match and no
 #### Scenario: Slow lookup after repair
 - **WHEN** an executable is repaired while an earlier lookup is still running
 - **THEN** its old result cannot replace the repaired entry's current match
+
+### Requirement: Match suggestions in the detail pane
+With a verified session, selecting one unmatched or ambiguous entry SHALL search GameNode for its detected title and show up to two suggestions scored by title similarity and release year, each with its confidence. Only suggestions at 40% or more SHALL be shown. Use SHALL match the entry to that game as a chosen match. Entries marked as not a game SHALL NOT get suggestions.
+
+#### Scenario: Suggestions shown
+- **WHEN** the user selects an unmatched DRM-free entry detected as "hollow_knight"
+- **THEN** the pane lists up to two GameNode games with their covers, years and confidence, the best first
+
+#### Scenario: Use a suggestion
+- **WHEN** the user chooses Use on a suggestion
+- **THEN** the entry is matched to that game as the user's choice, its cover is downloaded, and later lookups do not replace it
+
+#### Scenario: No good suggestion
+- **WHEN** no search result scores 40% or more
+- **THEN** no suggestions section is shown and Match stays available
+
+#### Scenario: Offline
+- **WHEN** GameNode cannot be reached
+- **THEN** no suggestion request is sent and the no-match notice still offers Match
+
+### Requirement: Match search narrows to the declared platform
+
+When a library entry declares a content platform, the match dialog SHALL derive a platform filter
+from that record and SHALL show only candidates and search results whose catalog platform
+abbreviations intersect it. Entries without a declared platform SHALL keep the current unfiltered
+behavior. The search request SHALL remain text-only.
+
+#### Scenario: GameCube entry with mixed search results
+
+- **WHEN** a GameCube entry opens Match and the search returns an NGC game and a Switch game
+- **THEN** only the NGC option is visible by default and the dialog shows the GameCube filter
+
+#### Scenario: Entry has no declared platform
+
+- **WHEN** the entry record has no platform field or an unknown platform
+- **THEN** no filter is applied and every candidate/result is shown as today
+
+### Requirement: Platform filtering is reversible and explains an empty narrowing
+
+The platform filter SHALL be enabled by default when the platform is known and SHALL expose a
+show-all action. When the filter hides every server result, the dialog SHALL distinguish that from
+a failed search and keep the search field available. Turning the filter off SHALL restore the full
+result list and re-apply the default selection.
+
+#### Scenario: Filter hides every result
+
+- **WHEN** the active platform filter matches none of the server's games
+- **THEN** the dialog explains the narrowed-empty state, offers show-all, and keeps the search
+  field available
+
+#### Scenario: Show all restores the answer
+
+- **WHEN** the user turns the filter off after it hid results
+- **THEN** the complete candidate/result list returns and the default selection is recomputed
+  without changing confidence, current-match or confirmation semantics

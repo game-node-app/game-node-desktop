@@ -1,0 +1,10 @@
+/// The games that the package manager of Linux installed. A program of its own.
+Package {
+    name: "gn.packages"
+    entry: "gn.packages.main"
+    deps: [
+        Dep { name: "gn.plugin" }
+        Dep { name: "gn.plugin_sdk", caps: [.Scheduler] }
+    ]
+    test_caps: [.Fs, .Random, .Clock, .Process, .Env, .Scheduler]
+}

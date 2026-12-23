@@ -1,0 +1,134 @@
+namespace gn.contract
+
+// Store accounts, plugins, the snapshot the UI draws, and the backend service that publishes it.
+
+/// The saved data is of a newer version or cannot be read, so this run saves nothing; or one change was
+/// not saved.
+@derive(Copy, Eq, Show)
+pub enum StorageProblem { Newer, Unreadable, NotSaved }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CatalogError {
+    Unreachable, RateLimited, Server, Expired, Privacy, Changed, InvalidCredential, InvalidCookies
+    SharedUnavailable, FamilyUnavailable
+}
+
+@derive(Copy, Eq, Show)
+pub enum StoreAccountState { NotConnected, Checking, SigningIn, Connected, Expired, Unreachable, CredentialError }
+
+@derive(Eq)
+pub struct StoreAccountView {
+    pub provider: str
+    pub name: str = ""
+    pub state: StoreAccountState = .NotConnected
+    pub account_id: Option<str> = .None
+    pub account_name: Option<str> = .None
+    pub owned_count: u64 = 0
+    pub shared_count: u64 = 0
+    pub shared_label: Option<str> = .None
+    pub installed_count: u64 = 0
+    pub last_checked_at: Option<i64> = .None
+    pub last_synced_at: Option<i64> = .None
+    pub storage: Option<StorageMethod> = .None
+    pub persist_failed: bool = false
+    pub catalog_error: Option<CatalogError> = .None
+    pub shared_error: Option<CatalogError> = .None
+    pub can_sign_in: bool = false
+    pub can_cancel_sign_in: bool = false
+    pub can_focus_sign_in: bool = false
+    pub can_sign_out: bool = false
+    pub can_check: bool = false
+    pub can_remove_credential: bool = false
+}
+
+@derive(Eq)
+pub enum AuthView {
+    Starting
+    SignedOut
+    Pending { provider: Provider, awaiting_browser: bool, can_reopen: bool, reopen_failed: bool }
+    Verifying
+    SignedIn(User)
+    RestoreFailed
+    SigningOut
+}
+
+/// The last add run, kept until the user reads it.
+@derive(Eq)
+pub struct AddNotice { pub batch: bool = false, pub summary: AddSummary }
+
+@derive(Eq)
+pub struct AppInfo {
+    pub version: str = ""
+    pub build_date: str = ""
+    pub os_version: str = ""
+    pub arch: str = ""
+    /// The OS language is Portuguese.
+    pub system_pt_br: bool = false
+    /// Local time minus UTC, in seconds.
+    pub utc_offset: i64 = 0
+    pub background_supported: bool = true
+    pub windows: bool = false
+    pub log_directory: str = ""
+    pub data_directory: str = ""
+    pub covers_directory: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum LogState { Loading, Ready, Failed }
+
+@derive(Eq)
+pub struct Snapshot {
+    /// Grows with every published change.
+    pub revision: u64 = 0
+    /// Unix seconds when this snapshot was made; relative times and session clocks use it.
+    pub now: i64 = 0
+    /// How many text edits of the interface (`LibraryInput.is_text_edit`) this snapshot contains. A
+    /// snapshot with fewer than the interface sent has old text, which must not replace the new one.
+    pub edits: u64 = 0
+    /// The saved settings are in this snapshot. The window opens with them, at its last place.
+    pub ready: bool = false
+    pub info: AppInfo = AppInfo {}
+    pub auth: AuthView = .Starting
+    pub notice: Option<Notice> = .None
+    pub storage: StorageMethod = .SecretService
+    pub window: Option<WindowGeometry> = .None
+    pub preferences: AppPreferences = AppPreferences {}
+    pub library: Option<LibraryView> = .None
+    pub launch: Option<LaunchStatus> = .None
+    pub add_notice: Option<AddNotice> = .None
+    pub local: LocalView = LocalView {}
+    pub tools: ToolsView = ToolsView {}
+    pub store_accounts: Vec<StoreAccountView> = []
+    pub plugins: Vec<PluginInfo> = []
+    pub plugin_view: PluginsView = PluginsView {}
+    pub sync: SyncView = SyncView { enabled: true, explained: true, running: false }
+    pub playtime_source: PlaytimeSource = .Internal
+    pub playtime_error: bool = false
+    pub tracking_available: bool = true
+    pub achievements: Option<AchievementListView> = .None
+    pub backup_usage: Option<BackupUsage> = .None
+    /// The most recent log lines, filled after `Command.LoadLog`.
+    pub log: Vec<str> = []
+    pub log_state: LogState = .Loading
+    /// A cover-wall image list for the sign-in screen, as files in the covers directory.
+    pub mural: Vec<str> = []
+    /// Grows each time the window must come to the front.
+    pub raise: u64 = 0
+    /// The app must end, for example from the tray menu.
+    pub quit: bool = false
+    /// What is wrong with the saved data. It stays to the end of the run.
+    pub storage_problem: Option<StorageProblem> = .None
+    /// Grows each time a setting could not be saved or applied.
+    pub preference_errors: u64 = 0
+    /// The program that could not open an address: it grows with every failure.
+    pub open_errors: u64 = 0
+    /// Grows each time a `Command.CopyText` did not reach the clipboard.
+    pub copy_errors: u64 = 0
+}
+
+pub fn Snapshot.game_running(s: Snapshot, key: str) -> bool {
+    match s.library {
+        .Some(l) => { for r in l.rows { if r.key == key { return r.running } }; false }
+        .None => false
+    }
+}

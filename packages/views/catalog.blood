@@ -1,0 +1,275 @@
+/// "Explore GameNode": a search in the catalog of the site.
+namespace gn.views
+
+const CARD_W: f32 = 172.0
+const CARD_H: f32 = 270.0
+
+pub enum CatalogKey { Left, Right, Up, Down, Open, Menu }
+
+/// What the page shows for the text in the field, which can be newer than the last answer.
+fn catalog_status(a: App) -> gn.contract.CatalogStatus {
+    let text = a.text("catalog").trim().clone()
+    let n: u64 = 0
+    for _ in text.chars() { n += 1u64 }
+    if n < 2u64 { return .Idle }
+    let .Some(l) = a.snap.library else { return .Loading }
+    if l.catalog.status is .Offline { return .Offline }
+    if l.catalog.query.trim() != text || l.catalog.status is .Idle { return .Loading }
+    l.catalog.status
+}
+
+fn catalog_results(a: App) -> Vec<gn.contract.CatalogResult> { if a.snap.library is .Some(l) && catalog_status(a) is .Ready { l.catalog.results.clone() } else { [] } }
+
+fn catalog_find(a: App, id: str) -> Option<gn.contract.CatalogResult> {
+    for r in catalog_results(a) { if "${r.game_id}" == id { return .Some(r.clone()) } }
+    .None
+}
+
+/// The width of the results, and of the panel at their right when a game is picked.
+fn catalog_widths(a: App) -> (f32, f32) {
+    let all = std.num.max<f32>(200.0, a.w - a.sidebar_width())
+    if catalog_find(a, a.value("catalog-pick")) is .None { return (all, 0.0) }
+    let wide: f32 = if a.snap.library is .Some(l) { l.layout.detail_width.to_f32() } else { 360.0 }
+    let d = std.num.clamp<f32>(wide, DETAIL_MIN, DETAIL_MAX)
+    (std.num.max<f32>(200.0, all - d), d)
+}
+
+fn catalog_columns(w: f32) -> u64 { std.num.max<u64>(1u64, std.f32.floor(std.num.max<f32>(0.0, w - PAD * 2.0 + 16.0) / (CARD_W + 16.0)).to_u64()) }
+
+/// The game that the keyboard is on: the one that was picked last, else the first.
+fn catalog_focus(a: App, list: Vec<gn.contract.CatalogResult>) -> u64 {
+    let id = a.value("catalog-focus")
+    for n in 0..list.len() { if "${list[n].game_id}" == id { return n } }
+    0u64
+}
+
+fn catalog_pick(mut a: App, id: str) {
+    a.values.insert("catalog-pick", id.clone())
+    if !id.is_empty() { a.values.insert("catalog-focus", id.clone()) }
+    let picked: Option<u64> = if catalog_find(a, id) is .Some(r) { .Some(r.game_id) } else { .None }
+    send(mut a, .Library(.CatalogFocus(picked)))
+}
+
+fn catalog_key(mut a: App, k: CatalogKey) {
+    let list = catalog_results(a)
+    if list.is_empty() { return }
+    let (w, _) = catalog_widths(a)
+    let cols = catalog_columns(w)
+    let at = catalog_focus(a, list)
+    let next = at
+    match k {
+        .Left => if at % cols > 0u64 { next = at - 1u64 }
+        .Right => if at % cols + 1u64 < cols && at + 1u64 < list.len() { next = at + 1u64 }
+        .Up => if at >= cols { next = at - cols }
+        .Down => if at / cols + 1u64 < (list.len() + cols - 1u64) / cols { next = std.num.min<u64>(at + cols, list.len() - 1u64) }
+        .Open => { catalog_pick(mut a, "${list[at].game_id}"); return }
+        .Menu => { a.values.insert("catalog-focus", "${list[at].game_id}"); a.menu = .Catalog; a.at = ui.Rect { x: a.w / 2.0, y: a.h / 3.0, w: 0.0, h: 0.0 }; return }
+    }
+    a.values.insert("catalog-focus", "${list[next].game_id}")
+    // Keep the line of the game in view.
+    let top = (next / cols).to_f32() * (CARD_H + 16.0)
+    let view = catalog_view_h(a) - 16.0
+    let now = a.scroll("catalog")
+    if top < now { a.scrolls.insert("catalog", top) } else if top + CARD_H > now + view { a.scrolls.insert("catalog", top + CARD_H - view) }
+}
+
+fn catalog_press(mut a: App, id: str, button: ui.Button, x: f32, y: f32) {
+    match button {
+        .Right => { a.values.insert("catalog-focus", id.clone()); a.menu = .Catalog; a.at = ui.Rect { x, y, w: 0.0, h: 0.0 } }
+        .Left => catalog_pick(mut a, id)
+        _ => {}
+    }
+}
+
+/// Goes to the library and selects `key`, after it removes whatever hides that game there.
+fn show_in_library(mut a: App, key: str) {
+    let steps: Vec<gn.contract.LibraryInput> = []
+    if a.snap.library is .Some(l) {
+        if !l.rows.any(|r| r.key == key) {
+            if !l.search.is_empty() { steps.push(.SetSearch("")) }
+            if !(l.layout.scope is .All) { steps.push(.SetScope(.All)) }
+            steps.push(.SetAllGroupsCollapsed(false))
+            let hidden = !l.palette.any(|p| p.key == key)
+            steps.push(.SetFilters(gn.contract.LibraryFilters { show_hidden: hidden }))
+        }
+    }
+    steps.push(.Select { key: key.clone(), mode: .Replace })
+    steps.push(.SetDetailOpen(true))
+    for s in move steps { send(mut a, .Library(move s)) }
+    a.page = .Library
+}
+
+const CATALOG_HEAD: f32 = 121.5
+fn catalog_view_h(a: App) -> f32 { std.num.max<f32>(60.0, a.body_height() - CATALOG_HEAD) }
+
+fn catalog_page(a: App, mut v: ui.View<Msg>) {
+    let (w, dw) = catalog_widths(a)
+    let empty = a.text("catalog").is_empty()
+    if !a.covered() {
+        let none = ui.Mods {}
+        v.key(.Char { ch: '/' }, none, .Focus("catalog"))
+        v.key(.Escape, none, if dw > 0.0 { .CatalogPick("") } else { .Fill { name: "catalog", text: "" } })
+        v.key(.Left, none, .CatalogKey(.Left))
+        v.key(.Right, none, .CatalogKey(.Right))
+        v.key(.Up, none, .CatalogKey(.Up))
+        v.key(.Down, none, .CatalogKey(.Down))
+        v.key(.Enter, none, .CatalogKey(.Open))
+        v.key(.F { n: 10u8 }, ui.Mods { shift: true }, .CatalogKey(.Menu))
+    }
+    v.col("catalog", ui.Box { w: .Fixed { pt: w }, h: .Fill }, |mut v| {
+        v.col("h", ui.Box { h: .Fixed { pt: 87.5 }, gap: 3.0, pad: ui.Insets { left: PAD, top: 22.0, right: PAD, bottom: 0.0, specified: true } }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", a.t("Catalog::Explore GameNode"), gn.uikit.Ink { size: 22.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 28.0 })
+            gn.uikit.txt_fill(mut v, "s", a.t("Catalog::Find games that aren't on this PC and add them to your GameNode library."), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+        })
+        v.row("f", ui.Box { h: .Fixed { pt: 34.0 }, pad: ui.Insets.xy(PAD, 0.0) }, |mut v| {
+            v.row("box", ui.Box { w: .Fixed { pt: std.num.min<f32>(480.0, w - PAD * 2.0) }, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, ring(a, "catalog", gn.uikit.COLOR_BORDER_SUBTLE)) }) }, |mut v| {
+                gn.uikit.icon(mut v, "i", .Search, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                field_bare(a, mut v, "catalog", a.t("Catalog::Search the GameNode catalog"), a.t("Catalog::Search the GameNode catalog"), 13.0)
+                if !empty { gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Clear search"), gn.uikit.IconBtn { size: 20.0, icon_size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }, .All([.Fill { name: "catalog", text: "" }, .Focus("catalog")])) }
+            })
+        })
+        catalog_body(a, mut v, w)
+    })
+    if catalog_find(a, a.value("catalog-pick")) is .Some(r) { catalog_detail(a, mut v, r, dw) }
+}
+
+fn catalog_note(a: App, mut v: ui.View<Msg>, name: gn.uikit.IconName, warning: bool, title: str, body: str, w: f32, label: str, move msg: Msg) {
+    let _ = a.w
+    v.col("note", ui.Box { h: .Fixed { pt: 460.0 }, pad: ui.Insets { left: 0.0, top: 16.0, right: 0.0, bottom: 24.0, specified: true } }, |mut v| {
+        if label.is_empty() { gn.uikit.notice(mut v, "e", name, warning, title, body, w); return }
+        gn.uikit.empty_state(mut v, "e", name, title, body, w, |mut v| {
+            gn.uikit.button(mut v, "b", label, gn.uikit.Btn { kind: if name is .MoodEmpty { .Ghost } else { .Secondary }, h: 32.0 }, msg.clone())
+        })
+    })
+}
+
+fn catalog_body(a: App, mut v: ui.View<Msg>, w: f32) {
+    let retry: Msg = .Lib(.CatalogSearch(a.text("catalog")))
+    let grey = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL })
+    match catalog_status(a) {
+        .Idle => catalog_note(a, mut v, .WorldSearch, false, a.t("Catalog::Search the GameNode catalog"), a.t("Catalog::Type at least 2 characters"), w, "", .None)
+        .Error => catalog_note(a, mut v, .AlertTriangle, true, a.t("Catalog::Couldn't search GameNode"), "", w, a.t("Catalog::Try again"), move retry)
+        .Offline => catalog_note(a, mut v, .CloudOff, false, a.t("Catalog::GameNode can't be reached. Search needs a connection."), "", w, a.t("Catalog::Try again"), move retry)
+        .Loading => {
+            let cols = catalog_columns(w)
+            v.col("bones", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, top: 16.0, right: PAD, bottom: 0.0, specified: true }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+                for r in 0..(12u64 + cols - 1u64) / cols {
+                    v.row_ix(r, ui.Box { h: .Fixed { pt: CARD_H }, gap: 16.0 }, |mut v| {
+                        for c in 0..std.num.min<u64>(cols, 12u64 - r * cols) {
+                            v.col_ix(c, ui.Box { w: .Fixed { pt: CARD_W }, h: .Hug, gap: 8.0, pad: ui.Insets.all(6.0) }, |mut v| {
+                                v.rect("a", ui.Box { h: .Fixed { pt: 214.0 }, style: grey })
+                                v.rect("b", ui.Box { w: .Fixed { pt: 112.0 }, h: .Fixed { pt: 16.0 }, style: grey })
+                                v.rect("c", ui.Box { w: .Fixed { pt: 80.0 }, h: .Fixed { pt: 12.0 }, style: grey })
+                            })
+                        }
+                    })
+                }
+            })
+        }
+        .Ready => {
+            let list = catalog_results(a)
+            if list.is_empty() { catalog_note(a, mut v, .MoodEmpty, false, a.t1("Catalog::No results for “{}”", a.text("catalog").trim()), "", w, a.t("Library::Clear search"), .All([.Fill { name: "catalog", text: "" }, .Focus("catalog")])) }
+            else { catalog_grid(a, mut v, list, w) }
+        }
+    }
+}
+
+fn catalog_grid(a: App, mut v: ui.View<Msg>, list: Vec<gn.contract.CatalogResult>, w: f32) {
+    let cols = catalog_columns(w)
+    let rows = (list.len() + cols - 1u64) / cols
+    let step = CARD_H + 16.0
+    let more = a.snap.library is .Some(l) && l.catalog.incomplete
+    let h = catalog_view_h(a)
+    let total = 16.0 + rows.to_f32() * step + 24.0 + (if more { 32.0 } else { 0.0 })
+    let at = std.num.clamp<f32>(a.scroll("catalog"), 0.0, std.num.max<f32>(0.0, total - h))
+    let first = std.f32.floor(std.num.max<f32>(0.0, at - 16.0) / step).to_u64()
+    let end = std.num.min<u64>(rows + (if more { 1u64 } else { 0u64 }), std.f32.floor((at + h) / step).to_u64() + 1u64)
+    let focus = catalog_focus(a, list)
+    let pick = a.value("catalog-pick")
+    v.stack("found", ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        v.list("l", ui.Box { h: .Fixed { pt: h }, pad: ui.Insets.xy(PAD, 0.0) }, ui.ListAt { first, end, anchor: first, top: 16.0 + first.to_f32() * step - at, sticky: .None, count: rows }, |mut v| {
+            for n in first..end {
+                if n == rows { v.row_ix(n, ui.Box { h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("Catalog::Results may be incomplete. Refine the search."), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }); continue }
+                v.row_ix(n, ui.Box { h: .Fixed { pt: step }, gap: 16.0 }, |mut v| { for i in n * cols..std.num.min<u64>(n * cols + cols, list.len()) { catalog_tile(a, mut v, list[i], "${list[i].game_id}" == pick, i == focus) } })
+            }
+        })
+        scrollbar(mut v, "catalog", at, h, total)
+    })
+    wheel(mut v, "catalog", h, total)
+}
+
+fn catalog_tile(a: App, mut v: ui.View<Msg>, r: gn.contract.CatalogResult, on: bool, focus: bool) {
+    let id = "${r.game_id}"
+    let style = v.style(ui.Style {
+        bg: .Some(if on { gn.uikit.subtle(gn.uikit.COLOR_BRAND) } else { ui.Color.clear() }), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }
+        radius: gn.uikit.RADIUS_MD, border_w: if focus { 2.0 } else if on { 1.5 } else { 0.0 }, border: if on || focus { .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)) } else { .None }, cursor: .Some(.Pointer)
+    })
+    v.col(id, ui.Box { w: .Fixed { pt: CARD_W }, h: .Fixed { pt: CARD_H }, gap: 8.0, pad: ui.Insets.all(6.0), style }, |mut v| {
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, r.title)
+        v.stack("cover", ui.Box { w: .Fixed { pt: 160.0 }, h: .Fixed { pt: 214.0 } }, |mut v| {
+            cover(a, mut v, "c", r.cover_file, r.title, 160.0, 214.0, gn.uikit.RADIUS_CONTROL, true, true)
+            v.col("b", ui.Box { w: .Fixed { pt: 160.0 }, h: .Fixed { pt: 214.0 }, gap: 4.0, pad: ui.Insets.all(6.0) }, |mut v| {
+                if r.in_library { gn.uikit.pill(mut v, "lib", a.t("Catalog::In your library"), .Neutral, .Some(.Bookmark)) }
+                if r.local_key is .Some(_) { gn.uikit.pill(mut v, "pc", a.t("Catalog::On this PC"), .Success, .Some(.DeviceDesktop)) }
+            })
+        })
+        v.col("t", ui.Box { h: .Hug }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 14.0, weight: .Medium, color: if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }, lh: 18.0 })
+            if r.year is .Some(y) { gn.uikit.txt_fill(mut v, "y", "$y", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 18.0 }) }
+        })
+    })
+    v.on_input(|move e| match e.kind {
+        .Down { button, .. } => .Send(.CatalogPress { id: id.clone(), button, x: e.rect.x + e.x, y: e.rect.y + e.y })
+        _ => .Pass
+    })
+}
+
+fn catalog_add(r: gn.contract.CatalogResult) -> Msg { .Lib(.OpenAddForGame { game_id: r.game_id, title: r.title.clone(), cover_url: r.cover_url.clone() }) }
+
+fn catalog_detail(a: App, mut v: ui.View<Msg>, r: gn.contract.CatalogResult, width: f32) {
+    let w = width - 1.0
+    v.row("detail", ui.Box { w: .Fixed { pt: width }, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY)) }) }, |mut v| {
+        gn.uikit.vr(mut v, "edge")
+        v.col("one", ui.Box.fill(), |mut v| {
+            v.stack("hero", ui.Box { h: .Fixed { pt: 196.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), clip_children: true }) }, |mut v| {
+                let done = false
+                if r.has_artwork { done = cover_fit(a, mut v, "art", "art:${r.game_id}", 1.7777778, w, 196.0) }
+                if !done && r.cover_file is .Some(f) { done = cover_fit(a, mut v, "cov", f, 0.75, w, 196.0) }
+                if !done { cover(a, mut v, "blank", .None, r.title, w, 196.0, 0.0, false, false) }
+                fade_to_panel(mut v, w)
+                v.row("x", ui.Box { h: .Hug, justify: .End, pad: ui.Insets.all(12.0) }, |mut v| { gn.uikit.icon_button(mut v, "b", .X, a.t("Detail::Close details"), gn.uikit.IconBtn { kind: .Overlay }, .CatalogPick("")) })
+            })
+            v.scroll("body", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(16.0) }, |mut v| {
+                gn.uikit.para(mut v, "t", r.title, w - 32.0, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 18.8 }, 2u64)
+                if r.year is .Some(y) { fact(mut v, "y", a.t("Library::Release year"), "$y", "", true, .None, .None, w - 160.0) }
+                v.col("b", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+                    if !r.in_library { gn.uikit.button(mut v, "a", a.t("Catalog::Add to GameNode…"), gn.uikit.Btn { kind: .Primary, icon: .Some(.Plus), fill: true }, catalog_add(r)) }
+                    else { gn.uikit.button(mut v, "v", a.t("Catalog::View on GameNode"), gn.uikit.Btn { icon: .Some(.ExternalLink), fill: true }, .Do(.OpenWeb(.Game(r.game_id)))) }
+                    if r.local_key is .Some(k) { gn.uikit.button(mut v, "l", a.t("Catalog::Show in library"), gn.uikit.Btn { kind: .Ghost, icon: .Some(.Books), fill: true }, .ShowInLibrary(k.clone())) }
+                })
+            })
+        })
+    })
+}
+
+/// Covers the lower part of a picture 196 points high with the ground of the panel under it.
+fn fade_to_panel(mut v: ui.View<Msg>, w: f32) { fade(mut v, "fade", w, 196.0, gn.uikit.COLOR_SECONDARY, 0.0, 1.0, true) }
+
+fn catalog_menu(a: App, mut v: ui.View<Msg>) {
+    let .Some(r) = catalog_find(a, a.value("catalog-focus")) else { return }
+    let items: Vec<gn.uikit.MenuItem<Msg>> = []
+    if !r.in_library { items.push(gn.uikit.MenuItem { label: a.t("Catalog::Add to GameNode…"), icon: .Some(.Plus), msg: .Some(catalog_add(r)) }) }
+    else { items.push(gn.uikit.item(a.t("Catalog::View on GameNode"), .ExternalLink, .Do(.OpenWeb(.Game(r.game_id))))) }
+    if r.local_key is .Some(k) { items.push(gn.uikit.item(a.t("Catalog::Show in library"), .Books, .ShowInLibrary(k.clone()))) }
+    let p = gn.uikit.menu_open(mut v, "catalog-menu", a.at, 280.0, gn.uikit.menu_height(items) + 58.0, false, Msg.CloseMenu)
+    v.row("head", ui.Box { h: .Fixed { pt: 48.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }, |mut v| {
+        cover(a, mut v, "c", r.cover_file, "", 24.0, 32.0, gn.uikit.RADIUS_XS, false, false)
+        v.col("t", ui.Box { h: .Hug }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            if r.year is .Some(y) { gn.uikit.txt_fill(mut v, "y", "$y", gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        })
+    })
+    v.col("hl", ui.Box { h: .Fixed { pt: 9.0 }, justify: .Center }, |mut v| { gn.uikit.hr(mut v, "l", gn.uikit.COLOR_BORDER_MENU) })
+    gn.uikit.menu_rows(mut v, items)
+    gn.uikit.panel_end(mut v, move p)
+}

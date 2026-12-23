@@ -1,7 +1,6 @@
 # Pinned backup release inputs
 
-Run `python3 scripts/prepare-backup-assets.py <output-directory>` to prepare
-Windows backup assets. `backup-inputs.json` is the release source of truth:
+`scripts/gnb stage --windows` prepares the Windows backup assets in `dist/backup-assets`. `backup-inputs.json` is the release source of truth:
 Ludusavi v0.31.0 Windows x64 and a primary manifest at an immutable Git revision.
 Every downloaded input is SHA-256 checked before any output is published.
 `build-inputs.json` records both the release contract and extracted asset digests.
@@ -18,5 +17,3 @@ The pinned CLI help is also verified as a release input. The adapter contract
 requires isolated `--config`, `--no-manifest-update`, backup/restore
 `--no-cloud-sync`, `--preview`, JSON `--api`, selected restore `--backup`, and
 `--full-limit` / `--differential-limit`. Always scope operations to one title.
-These release inputs do not activate backup support by themselves; package and
-adapter wiring are tracked separately in the OpenSpec change.

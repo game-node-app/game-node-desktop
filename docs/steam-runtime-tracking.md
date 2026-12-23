@@ -24,8 +24,7 @@ The `reaper` also carries `SteamLaunch AppId=<id>` on its command line.
 
 ## What the adapter reads
 
-`crates/platform/src/processes/linux.rs` fills `ProcessInfo.store_app` with
-`StoreApp { source: "steam", id }` for **candidates only**:
+`packages/os/shim/linux/desktop.c` reads the app id for **candidates only**:
 
 - any executable under a `/steamapps/` tree, which covers the game and Wine processes in a Proton
   or runtime container; or
@@ -53,28 +52,5 @@ and discarded after the id is extracted.
 
 ## How the tracker uses it
 
-`tracker::Entry` carries `provider`, `store_id` and `requires_app_id`. Steam entries on Linux set
-`requires_app_id`, which means:
-
-- a process marks the entry only when `ProcessInfo.store_app` equals the entry's
-  `(provider, store_id)`;
-- the executable/folder rule never identifies a Steam game on Linux;
-- the process and each of its parents are checked, so a child without the id still attributes
-  through the wrapper that has it.
-
-Manual, DRM-free and other providers leave `requires_app_id` off and keep the existing
-executable and policy rules.
-
-## Checking a live run
-
-With Steam open and a game running:
-
-```sh
-cargo test --locked -p gamenode-platform --lib live_steam_layer -- --ignored --nocapture
-```
-
-It prints each app id reported by the live process tree and fails when nothing is running.
-
-On the reference install, Balatro (`2379780`) running through Proton Experimental inside Steam
-Linux Runtime 4.0 was reported by 16 processes with the same id, while the stored entry still said
-`Proton 9.0-203` — which is why tracking uses the live tree and not the saved facts.
+On Linux the app id identifies a Steam game; the executable and folder rules do not. DRM-free games keep
+the executable rules. The code is in `packages/engine/play.blood`.

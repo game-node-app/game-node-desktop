@@ -1,0 +1,140 @@
+/// The line and the loop, with a standard input and output that are only lists.
+namespace gn.plugin_sdk
+
+struct Streams { input: Vec<str>, output: Vec<str> = [] }
+
+/// Gives one piece of `input` for each read, then the end.
+layer std.sys.Stdio.Lists(wire: std.sync.Shared<std.sync.Mutex<Streams>>): std.sys.Stdio {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let piece = std.sync.Shared.with_mutex(wire, |mut w| if w.input.is_empty() { "" } else { try { w.input.remove(0u64)? } catch { _ => "" } })
+        into.push_str(piece)
+        piece.len()
+    }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { let text = std.text.from_utf8_lossy(bytes); std.sync.Shared.with_mutex(wire, |mut w| w.output.push(text.clone())) }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { }
+    fn eprintln(s: str) { }
+    fn is_tty(fd: i32) -> bool { false }
+}
+
+fn wire(input: Vec<str>) -> std.sync.Shared<std.sync.Mutex<Streams>> { std.sync.Shared.new_mutex(Streams { input: input.clone() }) }
+fn said(w: std.sync.Shared<std.sync.Mutex<Streams>>) -> str { std.sync.Shared.with_mutex(w, |mut w| std.text.join(w.output, "")) }
+
+/// A store that gives everything.
+layer Store.Full: Store needs { Link } {
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { gn.plugin.ScanAnswer { records: [gn.plugin.Record { id: id.clone(), name: .Some("Old") } for id in last.keys()], root: .Some(Link.context().roots[0].clone()) } }
+    fn session(credential: str) -> gn.plugin.Session fails { gn.plugin.Fault } { if credential == "bad" { fail gn.plugin.fault("invalid_credential", "for the log") }; gn.plugin.Session { id: "7", credential: "$credential!" } }
+    fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [gn.plugin.Owned { id: session.id.clone(), name: "Mine" }] }
+    fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [gn.plugin.Owned { id: session.id.clone(), name: "Yours" }] }
+    fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } { [gn.plugin.Count { id: if session is .Some(_) { "in" } else { "out" }, seconds: 60 }] }
+    fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { gn.plugin.AchievementsAnswer { achievements: [gn.plugin.Achievement { id: ask.id.clone(), name: ask.locale.clone() }] } }
+}
+
+/// A store that gives only what it must.
+layer Store.Small: Store { fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { gn.plugin.ScanAnswer {} } }
+
+/// Keeps the usual `ask`, and repeats each event as a call to the app.
+layer Plugin.Repeats: Plugin needs { Link } { fn event(method: str, params: str) -> () { let _ = try { Link.call("log.write", "{\"message\":\"$method\"}")? } catch { gn.plugin.Fault { code, .. } => code } } }
+
+const SESSION: str = "{\"session\":{\"id\":\"7\",\"credential\":\"c\"}}"
+
+fn code_of(method: str, params: str) -> str needs { Plugin } { try { let _ = Plugin.ask(method, params)?; "" } catch { gn.plugin.Fault { code, .. } => code } }
+
+test "questions and events come in, and the start says who the plugin is" {
+    let w = wire(["{\"method\":\"start\",\"params\":{\"api\":\"2.0.0\",\"plugin_id\":\"org.example.a\",\"os\":\"linux\",\"locale\":\"pt-BR\"}}\n\n{\"id\":4,\"met", "hod\":\"scan\"}\nnot a message\n{\"id\":9,\"result\":1}\n{\"method\":\"app.started\",\"params\":{\"n\":1}}\n"])
+    defer std.sync.Shared.release_mutex(move w)
+    provide { std.sys.Stdio.Lists(w) } { provide { Link.Pipes } {
+        assert Link.context().plugin_id == ""
+        assert Link.next() is .Some(.Ask { id, method, params }) && id == 4u64 && method == "scan" && params == "{}"
+        assert Link.context().plugin_id == "org.example.a" && Link.context().locale == "pt-BR"
+        assert Link.next() is .Some(.Event { method, params }) && method == "app.started" && params == "{\"n\":1}"
+        assert Link.next() is .None
+        assert Link.next() is .None
+    } }
+    assert said(w) == ""
+}
+
+test "a new context takes the place of the old one, and a wrong one does not" {
+    let w = wire(["{\"method\":\"start\",\"params\":{\"api\":\"2.0.0\",\"plugin_id\":\"a\",\"os\":\"linux\"}}\n{\"method\":\"context\",\"params\":{\"api\":\"2.0.0\",\"plugin_id\":\"a\",\"os\":\"linux\",\"granted\":[\"files.read\"]}}\n{\"method\":\"context\",\"params\":{\"api\":3}}\n"])
+    defer std.sync.Shared.release_mutex(move w)
+    provide { std.sys.Stdio.Lists(w) } { provide { Link.Pipes } {
+        while Link.next() is .Some(_) { continue }
+        assert Link.context().granted == ["files.read"]
+    } }
+}
+
+test "each answer is one line" {
+    let w = wire([])
+    defer std.sync.Shared.release_mutex(move w)
+    provide { std.sys.Stdio.Lists(w) } { provide { Link.Pipes } {
+        Link.answer(1u64, .Ok("{\"a\":\n1}"))
+        Link.answer(2u64, .Err(gn.plugin.fault("changed", "two\nlines")))
+    } }
+    assert said(w) == "{\"id\":1,\"result\":{\"a\": 1}}\n{\"id\":2,\"error\":{\"code\":\"changed\",\"message\":\"two\\nlines\"}}\n"
+}
+
+test "a call waits for its own answer and keeps the rest for later" {
+    let w = wire(["{\"id\":5,\"result\":\"old\"}\n{\"id\":3,\"method\":\"scan\"}\n{\"method\":\"settings.changed\"}\n{\"id\":1,\"result\":{\"ok\":true}}\n{\"id\":2,\"error\":{\"code\":\"denied\",\"message\":\"no\"}}\n"])
+    defer std.sync.Shared.release_mutex(move w)
+    provide { std.sys.Stdio.Lists(w) } { provide { Link.Pipes } {
+        assert Link.call("settings.get", "{}")? == "{\"ok\":true}"
+        assert try { Link.call("files.request", "{}")? } catch { gn.plugin.Fault { code, message } => "$code $message" } == "denied no"
+        assert Link.next() is .Some(.Ask { id, method, .. }) && id == 3u64 && method == "scan"
+        assert Link.next() is .Some(.Event { method, .. }) && method == "settings.changed"
+        assert try { Link.call("settings.get", "{}")? } catch { gn.plugin.Fault { code, .. } => code } == "closed"
+    } }
+    assert said(w).starts_with("{\"id\":1,\"method\":\"settings.get\",\"params\":{}}\n{\"id\":2,\"method\":\"files.request\",\"params\":{}}\n")
+}
+
+test "the loop answers each question with its id, until the line closes" {
+    let w = wire(["{\"method\":\"start\",\"params\":{\"api\":\"2.0.0\",\"plugin_id\":\"a\",\"os\":\"linux\",\"roots\":[\"/shop\"]}}\n{\"id\":1,\"method\":\"scan\",\"params\":{\"last\":{\"10\":{}}}}\n{\"id\":2,\"method\":\"session\",\"params\":{\"credential\":\"bad\"}}\n", "{\"method\":\"app.started\"}\n{\"id\":3,\"method\":\"sign_out\",\"params\":$SESSION}\n{\"id\":4,\"method\":\"other\"}\n"])
+    defer std.sync.Shared.release_mutex(move w)
+    provide { std.sys.Stdio.Lists(w) } { provide { Link.Pipes } { provide { Store.Full } { provide { Plugin.Provider } { serve() } } } }
+    let lines = said(w).lines()
+    assert lines.len() == 4u64
+    let l = gn.plugin.Lines {}
+    l.add(std.bytes.of_str(said(w)))
+    let .Some(first) = l.next() else { assert false; return }
+    let .Result { id, value } = gn.plugin.Message.read(first)? else { assert false; return }
+    let a = gn.plugin.decode<gn.plugin.ScanAnswer>(value)?
+    assert id == 1u64 && a.root == Option.Some("/shop") && a.records.len() == 1u64 && a.records[0].id == "10"
+    assert lines[1] == "{\"id\":2,\"error\":{\"code\":\"invalid_credential\",\"message\":\"for the log\"}}"
+    assert lines[2] == "{\"id\":3,\"result\":{}}"
+    assert lines[3] == "{\"id\":4,\"error\":{\"code\":\"unsupported\",\"message\":\"other\"}}"
+}
+
+test "events go to the plugin, which may call the app from there" {
+    let w = wire(["{\"method\":\"game.stopped\",\"params\":{\"key\":\"a:1\"}}\n{\"id\":1,\"result\":{}}\n{\"id\":6,\"method\":\"scan\"}\n"])
+    defer std.sync.Shared.release_mutex(move w)
+    provide { std.sys.Stdio.Lists(w) } { provide { Link.Pipes } { provide { Plugin.Repeats } { serve() } } }
+    assert said(w) == "{\"id\":1,\"method\":\"log.write\",\"params\":{\"message\":\"game.stopped\"}}\n{\"id\":6,\"error\":{\"code\":\"unsupported\",\"message\":\"scan\"}}\n"
+}
+
+test "each question of a provider goes to its operation" {
+    let w = wire([])
+    defer std.sync.Shared.release_mutex(move w)
+    provide { std.sys.Stdio.Lists(w) } { provide { Link.Pipes } { provide { Store.Full } { provide { Plugin.Provider } {
+        let s = gn.plugin.decode<gn.plugin.Session>(Plugin.ask("session", "{\"credential\":\"c\"}")?)?
+        assert s.id == "7" && s.credential == "c!"
+        assert gn.plugin.decode<gn.plugin.OwnedAnswer>(Plugin.ask("owned", SESSION)?)?.games[0].name == "Mine"
+        assert gn.plugin.decode<gn.plugin.OwnedAnswer>(Plugin.ask("shared", SESSION)?)?.games[0].name == "Yours"
+        assert gn.plugin.decode<gn.plugin.CountersAnswer>(Plugin.ask("counters", SESSION)?)?.counters[0].id == "in"
+        assert gn.plugin.decode<gn.plugin.CountersAnswer>(Plugin.ask("counters", "{\"session\":null}")?)?.counters[0].id == "out"
+        let a = gn.plugin.decode<gn.plugin.AchievementsAnswer>(Plugin.ask("achievements", "{\"session\":{\"id\":\"7\",\"credential\":\"c\"},\"id\":\"10\",\"locale\":\"pt-BR\"}")?)?
+        assert a.known && a.achievements[0].id == "10" && a.achievements[0].name == "pt-BR"
+        for m in ["owned", "shared", "sign_out"] { assert code_of(m, "{}") == "expired" }
+        for m in ["session", "achievements"] { assert code_of(m, "{}") == "bad_message" }
+        assert code_of("scan", "[]") == "bad_message"
+    } } } }
+}
+
+test "a store without accounts keeps the usual answers" {
+    provide { Store.Small } { provide { Plugin.Provider } {
+        assert gn.plugin.decode<gn.plugin.ScanAnswer>(Plugin.ask("scan", "{}")?)?.records.is_empty()
+        assert code_of("session", "{\"credential\":\"c\"}") == "unsupported"
+        assert code_of("owned", SESSION) == "unsupported"
+        assert code_of("shared", SESSION) == "shared_unavailable"
+        assert gn.plugin.decode<gn.plugin.CountersAnswer>(Plugin.ask("counters", "{}")?)?.counters.is_empty()
+        assert !gn.plugin.decode<gn.plugin.AchievementsAnswer>(Plugin.ask("achievements", "{\"session\":{\"id\":\"7\",\"credential\":\"c\"},\"id\":\"10\",\"locale\":\"en\"}")?)?.known
+        assert Plugin.ask("sign_out", SESSION)? == "{}"
+    } }
+}

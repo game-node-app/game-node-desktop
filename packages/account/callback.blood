@@ -1,0 +1,199 @@
+/// The `app.gamenode://` callback of the browser sign-in. It is untrusted text until the active
+/// attempt accepts it, and nothing here logs it.
+namespace gn.account
+
+/// The native origin the server trusts (`capacitor-origin` header and callback scheme).
+pub const NATIVE_ORIGIN: str = "app.gamenode://"
+/// URL scheme of GameNode callbacks.
+pub const SCHEME: str = "app.gamenode"
+/// Callback host for both outcomes.
+pub const HOST: str = "home"
+/// Extra path that distinguishes the failure callback from the success callback.
+pub const FAILURE_PATH: str = "/sign-in-failed"
+/// Query key that carries our single-use correlation value.
+pub const ATTEMPT_PARAM: str = "desktop_attempt"
+/// Query key the server appends with the `Set-Cookie` header value(s).
+pub const COOKIE_PARAM: str = "cookie"
+/// Base name of the Better Auth session cookie.
+pub const SESSION_COOKIE: str = "better-auth.session_token"
+/// Prefix Better Auth puts on cookies when the server base URL is HTTPS.
+pub const SECURE_PREFIX: str = "__Secure-"
+/// Longest accepted callback URL; larger input is rejected before parsing.
+pub const MAX_CALLBACK_LEN: u64 = 8 * 1024
+const MAX_NONCE_LEN: u64 = 128
+const MAX_CREDENTIAL_LEN: u64 = 4 * 1024
+
+/// The identifier the server expects in `POST /v1/auth/sign-in/social`.
+pub fn provider_id(p: gn.contract.Provider) -> str {
+    match p {
+        .Google => "google",
+        .Discord => "discord",
+        .Twitter => "twitter",
+    }
+}
+
+/// The callback URLs for one attempt.
+pub fn success_url(nonce: str) -> str {
+    "${SCHEME}://${HOST}?${ATTEMPT_PARAM}=$nonce"
+}
+
+pub fn failure_url(nonce: str) -> str {
+    "${SCHEME}://${HOST}${FAILURE_PATH}?${ATTEMPT_PARAM}=$nonce"
+}
+
+/// Why a callback was rejected. Never contains the URL or the credential.
+@derive(Copy, Eq, Show)
+pub enum CallbackError {
+    TooLong,
+    Malformed,
+    WrongTarget,
+    DuplicateField,
+    MissingCorrelation,
+    MissingCredential,
+    InvalidCredential,
+    NoActiveAttempt,
+    Expired,
+    CorrelationMismatch,
+}
+
+/// A syntactically valid callback. It still has to match the active attempt.
+@derive(Eq)
+pub struct ParsedCallback {
+    pub nonce: str,
+    pub outcome: CallbackOutcome,
+}
+
+@derive(Eq)
+pub enum CallbackOutcome {
+    Success(SessionCredential),
+    Failure,
+}
+
+priv fn callback_valid_nonce(nonce: str) -> bool {
+    if nonce.is_empty() || nonce.len() > MAX_NONCE_LEN { return false }
+    for i in 0..nonce.len() {
+        let b: u8 = nonce.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '-' || b == '_') { return false }
+    }
+    true
+}
+
+fn callback_is_control(c: u32) -> bool {
+    c <= 0x1f || (c >= 0x7f && c <= 0x9f)
+}
+
+/// Parses a raw callback URL. Pure: no state, no logging.
+pub fn parse_callback(raw: str) -> ParsedCallback fails { CallbackError } {
+    if raw.len() > MAX_CALLBACK_LEN { fail CallbackError.TooLong }
+    let url: std.url.Url = try { std.url.parse(raw)? } catch {
+        _ => fail CallbackError.Malformed,
+    }
+    if url.scheme != SCHEME
+        || url.host != HOST
+        || url.port is .Some(_)
+        || !url.userinfo.is_empty()
+        || url.fragment is .Some(_)
+    {
+        fail CallbackError.WrongTarget
+    }
+    let is_failure: bool = if url.path == "" || url.path == "/" {
+        false
+    } else if url.path == FAILURE_PATH {
+        true
+    } else {
+        fail CallbackError.WrongTarget
+    }
+
+    let nonce: Option<str> = .None
+    let cookie: Option<str> = .None
+    if url.query is .Some(query) {
+        let at: u64 = 0u64
+        loop {
+            let param: std.url.Param = try { std.url.next_param(query, mut at)? } catch {
+                std.NotFound { .. } => break,
+                _ => fail CallbackError.Malformed,
+            }
+            if param.key == ATTEMPT_PARAM {
+                if nonce is .Some(_) { fail CallbackError.DuplicateField }
+                nonce = .Some(param.value.clone())
+            } else if param.key == COOKIE_PARAM {
+                if cookie is .Some(_) { fail CallbackError.DuplicateField }
+                cookie = .Some(param.value.clone())
+            }
+        }
+    }
+    let .Some(nonce_value) = nonce else { fail CallbackError.MissingCorrelation }
+    if !callback_valid_nonce(nonce_value) { fail CallbackError.MissingCorrelation }
+    if is_failure {
+        return ParsedCallback { nonce: nonce_value, outcome: CallbackOutcome.Failure }
+    }
+    let .Some(cookie_value) = cookie else { fail CallbackError.MissingCredential }
+    let credential = session_credential(cookie_value)?
+    ParsedCallback {
+        nonce: nonce_value,
+        outcome: CallbackOutcome.Success(credential),
+    }
+}
+
+fn callback_segment_trimmed(segment: str) -> str {
+    segment.trim()
+}
+
+/// Extracts the signed session value from the `Set-Cookie` text in the `cookie` parameter.
+///
+/// Accepts `better-auth.session_token` and its `__Secure-` form, requires exactly one of them,
+/// percent-decodes once and keeps the signed value unchanged.
+pub fn session_credential(cookie_param: str) -> SessionCredential fails { CallbackError } {
+    let found: Option<str> = .None
+    let segments: Vec<str> = cookie_param.split(";")
+    let comma_parts: Vec<str> = []
+    for segment in segments {
+        let subs: Vec<str> = segment.split(",")
+        for sub in subs { comma_parts.push(sub.clone()) }
+    }
+    for raw_segment in comma_parts {
+        let segment: str = callback_segment_trimmed(raw_segment)
+        let pair = try { std.text.split_once(segment, "=")? } catch { _ => continue }
+        let name: str = pair.before.trim()
+        let value: str = pair.after.trim()
+        let bare_name: str = if name.starts_with(SECURE_PREFIX) {
+            name[SECURE_PREFIX.len()..name.len()].clone()
+        } else {
+            name.clone()
+        }
+        if bare_name == SESSION_COOKIE {
+            if found is .Some(_) { fail CallbackError.DuplicateField }
+            found = .Some(value.clone())
+        }
+    }
+    let .Some(raw) = found else { fail CallbackError.MissingCredential }
+    let decoded: str = try {
+        let out: str = ""
+        std.url.decode_segment(raw, mut out)?
+        out
+    } catch {
+        _ => fail CallbackError.InvalidCredential,
+    }
+    if decoded.is_empty() || decoded.len() > MAX_CREDENTIAL_LEN {
+        fail CallbackError.InvalidCredential
+    }
+    for c in decoded.chars() {
+        if callback_is_control(c) || std.text.is_whitespace(c) {
+            fail CallbackError.InvalidCredential
+        }
+    }
+    match SessionCredential.new(decoded) {
+        .Some(credential) => credential,
+        .None => fail CallbackError.InvalidCredential,
+    }
+}
+
+/// The signed session value, used as a bearer token. `Show` never gives the value.
+@derive(Eq)
+pub struct SessionCredential { priv value: str }
+
+impl std.Show for SessionCredential { fn show(_x: Self, mut s: str) { s.push("<redacted>") } }
+
+pub fn SessionCredential.new(move value: str) -> Option<SessionCredential> { if value.is_empty() { .None } else { .Some(SessionCredential { value: move value }) } }
+/// The raw value: only to send it or to keep it in the secret store.
+pub fn SessionCredential.expose(c: SessionCredential) -> str { c.value.clone() }

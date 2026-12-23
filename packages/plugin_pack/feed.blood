@@ -1,0 +1,70 @@
+/// The update list of a publisher: a signed JSON file at the `update_url` of the plugin.
+namespace gn.plugin_pack
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Envelope {
+    /// The bytes of the list in base64; the signature is over these bytes.
+    payload: str
+    /// The signature as small hexadecimal digits.
+    signature: str
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Release {
+    pub version: str
+    /// `windows-x86_64-msvc`, `linux-x86_64-gnu` and so on.
+    pub targets: Vec<str>
+    /// The versions of the messages, as `2.0.0-2.9.9`.
+    pub api_range: str
+    pub package_url: str
+    pub package_size: u64
+    pub package_sha256: str
+    /// The release is a bundle.
+    pub bundle: bool = false
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Index {
+    pub schema: u64
+    pub plugin_id: str
+    /// Grows with every list. A list with a smaller number is an old one, and it is refused.
+    pub sequence: u64
+    pub expires_at: i64
+    pub releases: Vec<Release>
+}
+
+/// Reads a list, and checks who made it and that it is not old.
+pub fn read_index(bytes: [u8], plugin_id: str, key: str, last: u64, now: i64) -> Index fails { gn.plugin.Bad } {
+    let e = try { std.json.Cursor.new(bytes).decode<Envelope>()? } catch { std.json.Bad { .. } => fail no("json", "index") }
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(e.payload), .Standard) ?? []
+    let mark = std.enc.hex_decode_vec(e.signature) ?? []
+    if !signed(INDEX_DOMAIN, raw, mark, key) { fail no("signature", "index") }
+    let x = try { std.json.Cursor.new(raw).decode<Index>()? } catch { std.json.Bad { .. } => fail no("json", "index") }
+    if x.schema != 1u64 || x.plugin_id != plugin_id || x.releases.len() > 256u64 { fail no("index", "") }
+    if x.expires_at <= now { fail no("expired", "") }
+    if x.sequence < last { fail no("old", "") }
+    for r in x.releases { if !gn.plugin.valid_version(r.version) || !r.package_url.starts_with("https://") || r.package_sha256.len() != 64u64 || r.package_size > MAX_PACKED { fail no("index", r.version) } }
+    x
+}
+
+/// Makes the signed file of a list.
+pub fn make_index(x: Index, seed: [u8; 32]) -> Vec<u8> {
+    let raw = std.bytes.of_str(std.json.encode(x))
+    std.bytes.of_str(std.json.encode(Envelope { payload: std.enc.base64_str(raw, .Standard), signature: std.enc.hex_str(sign(INDEX_DOMAIN, raw, seed)) }))
+}
+
+/// The newest release for this system that is newer than `have`.
+pub fn Index.newest(x: Index, have: str, os: str, arch: str) -> Option<Release> {
+    let best: Option<Release> = .None
+    for r in x.releases {
+        if gn.plugin.compare(r.version, have) <= 0 || !r.targets.any(|t| t.starts_with("$os-$arch")) { continue }
+        let range = r.api_range.split("-")
+        if range.len() != 2u64 || gn.plugin.compare(range[0], gn.plugin.API) > 0 || gn.plugin.compare(gn.plugin.API, range[1]) > 0 { continue }
+        if best is .Some(b) && gn.plugin.compare(b.version, r.version) >= 0 { continue }
+        best = .Some(r.clone())
+    }
+    best
+}

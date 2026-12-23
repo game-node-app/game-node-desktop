@@ -1,0 +1,143 @@
+/// Every achievement of one game.
+namespace gn.views
+
+const ACH_ROW: f32 = 65.0
+
+fn relative_time(a: App, at: i64) -> str {
+    let s = std.num.max<i64>(0, a.snap.now - at)
+    let pt = a.loc is .PtBr
+    if s < 60 { return if pt { "agora" } else { "now" } }
+    let steps: [(i64, str, str, str, str); 5] = [(3600, "minute", "minutes", "minuto", "minutos"), (86400, "hour", "hours", "hora", "horas"), (2592000, "day", "days", "dia", "dias"), (31536000, "month", "months", "mês", "meses"), (std.i64.MAX, "year", "years", "ano", "anos")]
+    let unit: i64 = 60
+    for x in steps {
+        let (limit, one, many, um, mais) = x
+        if s < limit {
+            let n = s / unit
+            if unit == 86400 && n == 1 { return if pt { "ontem" } else { "yesterday" } }
+            if unit == 2592000 && n == 1 { return if pt { "mês passado" } else { "last month" } }
+            if unit == 31536000 && n == 1 { return if pt { "ano passado" } else { "last year" } }
+            return if pt { "há $n ${if n == 1 { um } else { mais }}" } else { "$n ${if n == 1 { one } else { many }} ago" }
+        }
+        unit = limit
+    }
+    ""
+}
+
+/// `1234` as "12.34".
+fn hundredths(a: App, n: u64) -> str {
+    let rest = n % 100u64
+    if rest == 0u64 { return "${n / 100u64}" }
+    let tail = if rest % 10u64 == 0u64 { "${rest / 10u64}" } else if rest < 10u64 { "0$rest" } else { "$rest" }
+    "${n / 100u64}${if a.loc is .PtBr { "," } else { "." }}$tail"
+}
+
+const ACH_SORTS: [(gn.contract.AchievementSort, str, str); 4] = [(.MostRecent, "recent", "Library::Most recent"), (.Rarest, "rarest", "Library::Rarest"), (.MostCommon, "common", "Library::Most common"), (.Name, "name", "Library::Name")]
+
+fn ach_sort(a: App, x: gn.contract.AchievementListView) -> (gn.contract.AchievementSort, str) {
+    let picked = a.value("ach-sort")
+    for s in ACH_SORTS { if s.1 == picked && (x.has_rarity || s.0 is .MostRecent | .Name) { return (s.0, s.2.clone()) } }
+    (.MostRecent, "Library::Most recent")
+}
+
+fn ach_before(x: gn.contract.AchievementRecord, y: gn.contract.AchievementRecord, by: gn.contract.AchievementSort) -> std.Ordering {
+    let place = x.position.cmp(y.position)
+    match by {
+        .MostRecent => (if x.unlocked == y.unlocked { (y.unlocked_at ?? -1).cmp(x.unlocked_at ?? -1) } else if x.unlocked { std.Ordering.Less } else { std.Ordering.Greater }).then(place)
+        .Rarest => (x.global_centi ?? 100_000u64).cmp(y.global_centi ?? 100_000u64).then(place)
+        .MostCommon => (y.global_centi ?? 0u64).cmp(x.global_centi ?? 0u64).then(place)
+        .Name => gn.text.fold(x.name).cmp(gn.text.fold(y.name)).then(place)
+    }
+}
+
+/// The places in the list of what the filter lets through, in the chosen order.
+fn ach_shown(a: App, x: gn.contract.AchievementListView) -> Vec<u64> {
+    let filter = a.value("ach-filter")
+    let (by, _) = ach_sort(a, x)
+    let out: Vec<u64> = []
+    for n in 0..x.achievements.len() { let on = x.achievements[n].unlocked; if filter.is_empty() || (filter == "on") == on { out.push(n) } }
+    out.sort_by(|m, n| ach_before(x.achievements[m], x.achievements[n], by))
+    out
+}
+
+fn ach_icon(x: gn.contract.AchievementRecord) -> Option<str> { if x.unlocked { x.icon_file.clone() } else { x.icon_gray_file.clone() } }
+
+fn ach_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.AchievementRecord, scrolls: bool) {
+    let secret = x.hidden && !x.unlocked
+    v.col_ix(n, ui.Box { h: .Fixed { pt: ACH_ROW } }, |mut v| {
+        v.row("r", ui.Box { h: .Fixed { pt: ACH_ROW - 1.0 }, gap: 10.5, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: if scrolls { 12.0 } else { 0.0 }, bottom: 0.0, specified: true } }, |mut v| {
+            v.row("i", ui.Box { w: .Fixed { pt: 38.5 }, h: .Fixed { pt: 38.5 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_MD, clip_children: true }) }, |mut v| {
+                let image: Option<ui.ImageId> = if ach_icon(x) is .Some(f) { a.covers.lookup("i:$f") } else { .None }
+                if image is .Some(id) { v.image_styled("p", ui.Size { w: 38.5, h: 38.5 }, id, v.style(ui.Style { radius: gn.uikit.RADIUS_MD })) }
+                else { gn.uikit.icon(mut v, "t", if x.unlocked { .Trophy } else { .Lock }, 20.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0) }
+            })
+            v.col("t", ui.Box { h: .Hug }, |mut v| {
+                gn.uikit.txt_fill(mut v, "n", if secret { a.t("Library::Hidden achievement") } else { x.name.clone() }, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: if x.unlocked { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_SECONDARY } })
+                gn.uikit.para(mut v, "d", if secret { a.t("Library::Unlock this achievement to reveal it.") } else { x.description.clone() }, 340.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }, 2u64)
+            })
+            v.col("s", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .End }, |mut v| {
+                let when = if !x.unlocked { a.t("Library::Locked achievement") } else if x.unlocked_at is .Some(at) { date_text(a, at) } else { "" }
+                gn.uikit.txt(mut v, "w", when, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                if x.global_centi is .Some(p) { gn.uikit.txt(mut v, "g", a.t(if p < 1000u64 { "Library::Rare · {percent}% of players" } else { "Library::{percent}% of players" }).replace("{percent}", hundredths(a, p)), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+            })
+        })
+        gn.uikit.hr(mut v, "h")
+    })
+}
+
+fn ach_note(a: App, x: gn.contract.AchievementListView, shown: u64) -> str {
+    if x.state is .None { return a.t("Library::Loading achievements…") }
+    if x.state is .Some(s) && s is .None { return a.t("Library::This game has no achievements.") }
+    if x.state is .Some(s) && s is .Failed && x.achievements.is_empty() {
+        return if x.failure is .Some(e) && e is .Privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", x.provider_name) } else { a.t("Library::Achievements could not be loaded.") }
+    }
+    if shown == 0u64 { a.t("Library::No achievements match this filter.") } else { "" }
+}
+
+fn achievement_dialog(a: App, mut v: ui.View<Msg>, x: gn.contract.AchievementListView) {
+    let title = ""
+    if a.snap.library is .Some(l) { for r in l.rows { if r.key == x.entry_key { title = r.title.clone() } } }
+    let close: Msg = .Do(.CloseAchievements)
+    let spec = gn.uikit.ModalSpec { title: a.t("Library::Achievements"), subtitle: "$title · ${x.provider_name}", w: 640.0, h: 600.0, at: a.float("achievements"), footer: true, close_label: a.t("Close") }
+    let m = gn.uikit.modal(mut v, "achievements", spec, close, |e| drag("achievements", e))
+    let w = m.w - 40.0
+    let shown = ach_shown(a, x)
+    let filter = a.value("ach-filter")
+    let (_, by) = ach_sort(a, x)
+    let h = m.h - 40.0 - 57.2 - 34.0 - 32.0
+    v.col("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        inset(mut v, "sum", w, Inset { icon: .Trophy, size: 24.0, color: gn.uikit.COLOR_WARNING, title: a.t2("Library::{} of {} unlocked", "${x.unlocked}", "${x.all}"), side: 34.0, bar: .Some(if x.all > 0u64 { x.unlocked.to_f32() / x.all.to_f32() } else { 0.0 }) }, |mut v| {
+            gn.uikit.txt(mut v, "p", if x.all > 0u64 { "${(x.unlocked * 200u64 / x.all + 1u64) / 2u64}%" } else { "0%" }, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_BRAND })
+        })
+        v.row("f", ui.Box { h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }, |mut v| {
+            let items = [gn.uikit.Segment { label: "${a.t("Library::All achievements")} · ${x.all}" }, gn.uikit.Segment { label: "${a.t("Library::Unlocked")} · ${x.unlocked}" }, gn.uikit.Segment { label: "${a.t("Library::Locked")} · ${x.locked}" }]
+            gn.uikit.segments(mut v, "s", items, if filter == "on" { 1u64 } else if filter == "off" { 2u64 } else { 0u64 }, 6.0, false, |n| Msg.All([.Set { name: "ach-filter", value: if n == 1u64 { "on" } else if n == 2u64 { "off" } else { "" } }, .Wheel { list: "ach", dy: -1000000.0, view: 0.0, total: 0.0 }]))
+            gn.uikit.flex(mut v, "x")
+            v.row("o", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+                gn.uikit.icon(mut v, "i", .ArrowsSort, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+                gn.uikit.txt(mut v, "t", a.t(by), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                gn.uikit.icon(mut v, "c", .ChevronDown, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+            })
+            opens(mut v, .Select("ach-sort"))
+        })
+        let note = ach_note(a, x, shown.len())
+        if !note.is_empty() { v.col("no", ui.Box { h: .Fill, align: .Center, justify: .Center }, |mut v| { gn.uikit.para(mut v, "t", note, w - 40.0, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED, align: .Center }) }) }
+        else {
+            let total = shown.len().to_f32() * ACH_ROW
+            let at = std.num.clamp<f32>(a.scroll("ach"), 0.0, std.num.max<f32>(0.0, total - h))
+            let first = std.f32.floor(at / ACH_ROW).to_u64()
+            let end = std.num.min<u64>(shown.len(), std.f32.floor((at + h) / ACH_ROW).to_u64() + 1u64)
+            v.stack("all", ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+                v.list("l", ui.Box { h: .Fixed { pt: h } }, ui.ListAt { first, end, anchor: first, top: first.to_f32() * ACH_ROW - at, sticky: .None, count: shown.len() }, |mut v| { for n in first..end { ach_row(a, mut v, n, x.achievements[shown[n]], total > h) } })
+                scrollbar(mut v, "ach", at, h, total)
+            })
+            wheel(mut v, "ach", h, total)
+        }
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("achievements", e), |mut v| {
+        if x.last_success_at is .Some(at) {
+            gn.uikit.icon(mut v, "i", .Clock, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+            gn.uikit.txt_fill(mut v, "n", a.tp("Library::Updated from {provider} {relative}", [("provider", x.provider_name.clone()), ("relative", relative_time(a, at))]), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        } else { gn.uikit.flex(mut v, "x") }
+        if x.has_provider_page { gn.uikit.button(mut v, "o", a.tp("Library::Open in {provider}", [("provider", x.provider_name.clone())]), gn.uikit.Btn { h: 32.0, trailing: .Some(.ExternalLink) }, .Do(.OpenAchievementPage(x.entry_key.clone()))) }
+    })
+}

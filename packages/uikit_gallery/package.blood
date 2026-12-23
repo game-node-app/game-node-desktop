@@ -1,0 +1,8 @@
+Package {
+    name: "gn.uikit_gallery"
+    entry: "gn.uikit_gallery.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "gn.uikit" }
+    ]
+}

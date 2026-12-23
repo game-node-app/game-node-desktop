@@ -1,0 +1,494 @@
+/// The settings window: its frame, the parts its pages are made of, and the simple pages.
+namespace gn.views
+
+@derive(Eq)
+struct TopicInfo { topic: Topic, icon: gn.uikit.IconName, title: str, note: str, rows: Vec<str> }
+
+const NAV_W: f32 = 232.0
+
+fn topics() -> Vec<(str, Vec<TopicInfo>)> {
+    [
+        ("settings.shell.navGroup.account", [
+            TopicInfo { topic: .Account, icon: .User, title: "settings.nav.accountSync", note: "settings.account.description", rows: ["settings.account.syncWithGamenode", "settings.account.playtimeSource", "settings.account.lastSync", "settings.account.whatIsSynced", "settings.account.openProfile"] }
+        ])
+        ("settings.shell.navGroup.library", [
+            TopicInfo { topic: .Stores, icon: .DeviceGamepad2, title: "settings.nav.stores", note: "settings.stores.description", rows: ["settings.stores.includeShared", "settings.stores.credentials", "settings.stores.detected", "settings.stores.rescan", "settings.stores.showHidden"] }
+            TopicInfo { topic: .DrmFree, icon: .Folder, title: "settings.nav.drmFree", note: "settings.drmFree.description", rows: ["settings.drmFree.checkAll", "settings.drmFree.watchedFolders", "settings.drmFree.addFolder", "settings.drmFree.discovery.onStart", "settings.drmFree.discovery.realtime", "settings.drmFree.ignored", "settings.drmFree.addFromExecutable"] }
+            TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"] }
+        ])
+        ("settings.shell.navGroup.app", [
+            TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", note: "settings.general.description", rows: ["settings.general.startWithWindows", "settings.general.startMinimized", "settings.general.closeToTray", "settings.general.defaultView", "settings.general.coverSize", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"] }
+            TopicInfo { topic: .Tools, icon: .Tool, title: "settings.nav.tools", note: "settings.tools.description", rows: ["settings.tools.supportedTools", "settings.tools.autoCheck", "settings.tools.defaultChannel", "settings.tools.downloadCache", "settings.tools.clearCache"] }
+            TopicInfo { topic: .Plugins, icon: .Puzzle, title: "settings.nav.plugins", note: "settings.plugins.description", rows: ["settings.plugins.filter.all", "settings.plugins.permissions", "settings.plugins.details", "settings.plugins.communityNote"] }
+            TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", note: "settings.about.description", rows: ["settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
+        ])
+    ]
+}
+
+/// `key` with every `{name}` replaced.
+pub fn App.tp(a: App, key: str, params: [(str, str)]) -> str { gn.i18n.trp(a.loc, key, params) }
+fn App.count(a: App, key: str, n: u64) -> str { a.tp(if n == 1u64 { "$key.one" } else { "$key.other" }, [("n", "$n")]) }
+
+/// The typed search text, without case and accents.
+fn App.settings_query(a: App) -> str { gn.text.fold(a.text("settings-search")).trim().clone() }
+
+fn topic_matches(a: App, t: TopicInfo, q: str) -> bool {
+    if q.is_empty() || gn.text.fold(a.t(t.title)).contains(q) || gn.text.fold(a.t(t.note)).contains(q) { return true }
+    t.rows.any(|r| gn.text.fold(a.t(r)).contains(q))
+}
+
+/// The first page that has the search text, for the page to jump to while the user types.
+fn first_topic(a: App) -> Option<Topic> {
+    let q = a.settings_query()
+    if q.is_empty() { return .None }
+    for g in topics() { for t in g.1 { if topic_matches(a, t, q) { return .Some(t.topic) } } }
+    .None
+}
+
+// ---- The draft of the backup page ---------------------------------------------------------------
+
+/// The backup settings as the page shows them, saved or not.
+fn App.draft(a: App) -> gn.contract.BackupSettings {
+    let base = a.snap.local.settings.clone()
+    let automatic = a.value("draft-automatic")
+    gn.contract.BackupSettings {
+        automatic: if automatic.is_empty() { base.automatic } else { automatic == "1" }
+        destination: if a.value("draft-destination") == "1" { a.text("backup-destination") } else { base.destination.clone() }
+        retention: number(a.value("draft-retention"), base.retention)
+    }
+}
+
+fn number(s: str, other: u64) -> u64 { try { std.num.parse_u64(s)? } catch { _ => other } }
+
+/// The names of the backup settings that wait for "Save".
+pub fn App.unsaved(a: App) -> Vec<str> {
+    let base = a.snap.local.settings
+    let d = a.draft()
+    let out: Vec<str> = []
+    if d.automatic != base.automatic { out.push("settings.backups.protectAutomatically") }
+    if d.destination != base.destination { out.push("settings.backups.destination") }
+    if d.retention != base.retention { out.push("settings.backups.copiesKept") }
+    out
+}
+
+fn drop_draft(mut a: App) {
+    for k in ["draft-automatic", "draft-destination", "draft-retention"] { let _ = a.values.remove(k) }
+    let at = a.snap.local.settings.destination.clone()
+    a.set_text("backup-destination", at)
+}
+
+// ---- Parts --------------------------------------------------------------------------------------
+
+/// The width of a small button with this label.
+fn btn_w(mut v: ui.View<Msg>, label: str, icon: bool) -> f32 { gn.uikit.measure(mut v, label, gn.uikit.Ink { size: 14.0, weight: .Medium }) + 25.0 + (if icon { 22.0 } else { 0.0 }) }
+
+struct SettingLine {
+    label: str
+    help: str = ""
+    icon: Option<gn.uikit.IconName> = .None
+    warn: bool = false
+    /// The low rows of lists.
+    low: bool = false
+    small: bool = false
+    changed: bool = false
+    /// The width of the controls at the right.
+    side: f32 = 34.0
+}
+
+fn line(a: App, mut v: ui.View<Msg>, key: str, w: f32, l: SettingLine, control: |mut ui.View<Msg>| -> ()) {
+    let gap: f32 = if l.low { 14.0 } else { 16.0 }
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug }, |mut v| {
+        gn.uikit.hr(mut v, "h")
+        v.stack("s", ui.Box { h: .Hug }, |mut v| {
+            v.row("r", ui.Box { h: .Hug, gap, align: .Center, pad: ui.Insets.xy(16.0, if l.low { 12.0 } else { 14.0 }) }, |mut v| {
+                if l.icon is .Some(i) { gn.uikit.icon(mut v, "i", i, 18.0, gn.uikit.rgb(if l.warn { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0) }
+                let room = w - 32.0 - (if l.icon is .Some(_) { 18.0 + gap } else { 0.0 }) - (if l.side > 0.0 { l.side + gap } else { 0.0 })
+                v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
+                    let q = a.settings_query()
+                    let ink = gn.uikit.Ink { size: if l.small { 13.0 } else { 14.0 }, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY }
+                    if !q.is_empty() && gn.text.fold(l.label).contains(q) {
+                        v.stack("m", ui.Box { h: .Hug }, |mut v| {
+                            gn.uikit.txt_fill(mut v, "l", l.label, ink)
+                            let tw = std.num.min<f32>(room, gn.uikit.measure(mut v, l.label, ink))
+                            v.col("u", ui.Box { h: .Fixed { pt: 21.0 }, justify: .End }, |mut v| { v.rect("r", ui.Box { w: .Fixed { pt: tw }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)) }) }) })
+                        })
+                    } else { gn.uikit.txt_fill(mut v, "l", l.label, ink) }
+                    if !l.help.is_empty() { gn.uikit.para(mut v, "h", l.help, std.num.min<f32>(400.0, room), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 }) }
+                })
+                if l.side <= 0.0 { gn.uikit.flex(mut v, "f"); control(mut v) }
+                else { v.row("c", ui.Box { w: .Fixed { pt: l.side }, h: .Hug, align: .Center, justify: .End }, |mut v| { control(mut v) }) }
+            })
+            if l.changed { v.row("dot", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { dot(mut v, "d", 6.0, gn.uikit.COLOR_BRAND) }) }
+        })
+    })
+}
+
+fn no_control(mut v: ui.View<Msg>) { let _ = v.width() }
+
+/// A titled box of rows. `side` draws a button at the right of the title.
+fn group(mut v: ui.View<Msg>, key: str, title: str, w: f32, border: u32, side: Option<(str, gn.uikit.Btn, Msg)>, body: |mut ui.View<Msg>, f32| -> ()) {
+    v.col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), gn.uikit.RADIUS_POPOVER, .Some(gn.uikit.rgb(border))) }) }, |mut v| {
+        if side is .Some(s) {
+            let (label, b, msg) = s
+            v.row("h", ui.Box { h: .Fixed { pt: 56.0 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
+                caps_label(mut v, "l", title)
+                gn.uikit.flex(mut v, "f")
+                gn.uikit.button(mut v, "b", label, b, msg.clone())
+            })
+        } else {
+            v.row("h", ui.Box { h: .Fixed { pt: 39.4 }, align: .Center, pad: ui.Insets { left: 16.0, top: 4.0, right: 16.0, bottom: 0.0, specified: true } }, |mut v| {
+                caps_label(mut v, "l", title)
+            })
+        }
+        body(mut v, w - 2.0)
+    })
+}
+
+/// A line of small text in a group.
+fn note_line(mut v: ui.View<Msg>, key: str, text: str, w: f32) {
+    v.col(key, ui.Box { h: .Hug }, |mut v| {
+        gn.uikit.hr(mut v, "h")
+        v.col("p", ui.Box { h: .Hug, pad: ui.Insets.xy(16.0, 12.0) }, |mut v| { gn.uikit.para(mut v, "t", text, w - 32.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 }) })
+    })
+}
+
+fn amber_line(mut v: ui.View<Msg>, key: str, text: str, w: f32) {
+    v.col(key, ui.Box { h: .Hug }, |mut v| {
+        gn.uikit.hr(mut v, "h")
+        v.row("p", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_WARNING, 0.12, gn.uikit.COLOR_SECONDARY))), pad: ui.Insets.xy(16.0, 12.0) }) }, |mut v| {
+            gn.uikit.icon(mut v, "i", .AlertTriangle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+            gn.uikit.para(mut v, "t", text, w - 54.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
+        })
+    })
+}
+
+fn switch_line(a: App, mut v: ui.View<Msg>, key: str, w: f32, label: str, help: str, on: bool, move msg: Msg) {
+    let m = move msg
+    line(a, mut v, key, w, SettingLine { label: a.t(label), help: help.clone() }, |mut v| { gn.uikit.switch_box(mut v, "c", a.t(label), on, false, m.clone()) })
+}
+
+fn act(mut v: ui.View<Msg>, key: str, label: str, b: gn.uikit.Btn, move msg: Msg) { gn.uikit.button(mut v, key, label, gn.uikit.Btn { h: 32.0, ..b }, move msg) }
+
+fn icon_box(mut v: ui.View<Msg>, key: str, name: gn.uikit.IconName, accent: bool) {
+    let style = if accent { ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.12, gn.uikit.COLOR_SECONDARY))), radius: gn.uikit.RADIUS_MD } } else { gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }
+    v.row(key, ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 40.0 }, align: .Center, justify: .Center, style: v.style(style) }, |mut v| {
+        gn.uikit.icon(mut v, "i", name, 20.0, gn.uikit.rgb(if accent { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_TEXT_PRIMARY }), 2.0)
+    })
+}
+
+fn open_card(mut v: ui.View<Msg>, key: str, w: f32, border: u32) -> ui.Group {
+    v.open_col(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), gn.uikit.RADIUS_POPOVER, .Some(gn.uikit.rgb(border))) }) })
+}
+
+// ---- The window ---------------------------------------------------------------------------------
+
+pub fn settings(a: App, mut v: ui.View<Msg>) {
+    let spec = gn.uikit.ModalSpec { title: a.t("settings.shell.title"), w: 960.0, h: 720.0, at: a.float("settings"), head_h: 48.0, icon: .Some(.Settings), ground: gn.uikit.COLOR_CHROME, close_label: a.t("Library::Close") }
+    let m = gn.uikit.modal(mut v, "settings", spec, Msg.CloseSettings, |e| drag("settings", e))
+    let ctrl = ui.Mods { ctrl: true }
+    v.key(.Char { ch: 'f' }, ctrl, .Focus("settings-search"))
+    let dirty = a.unsaved()
+    if !dirty.is_empty() { v.key(.Char { ch: 's' }, ctrl, .SaveDraft) }
+    let w = m.w - NAV_W
+    // The window has a border of one point, and `m.w` is the room inside it.
+    v.row("b", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, top: 0.0, right: 1.0, bottom: 1.0, specified: true } }, |mut v| {
+        nav_pane(a, mut v)
+        gn.uikit.vr(mut v, "vl")
+        v.stack("pane", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CANVAS)) }) }, |mut v| {
+            v.scroll("p${a.visit}", ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets { left: 32.0, top: 28.0, right: 32.0, bottom: if dirty.is_empty() { 32.0 } else { 88.0 }, specified: true } }, |mut v| { page(a, mut v, w - 64.0) })
+            if !dirty.is_empty() { v.col("bar", ui.Box { h: .Fill, justify: .End }, |mut v| { save_bar(a, mut v, dirty.len()) }) }
+        })
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("settings", e), no_control)
+    if a.menu is .Select(name) { chooser_menu(a, mut v, name) }
+}
+
+fn nav_pane(a: App, mut v: ui.View<Msg>) {
+    let q = a.settings_query()
+    let attention = a.snap.store_accounts.any(|x| x.state is .Expired | .CredentialError || x.persist_failed)
+    v.col("nav", ui.Box { w: .Fixed { pt: NAV_W - 1.0 }, h: .Fill, gap: 16.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)) }), pad: ui.Insets.all(12.0) }, |mut v| {
+        v.row("s", ui.Box { h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_CANVAS), gn.uikit.RADIUS_CONTROL, ring(a, "settings-search", gn.uikit.COLOR_BORDER_SUBTLE)) }) }, |mut v| {
+            gn.uikit.icon(mut v, "i", .Search, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+            field_bare(a, mut v, "settings-search", a.t("settings.shell.searchPlaceholder"), a.t("settings.shell.searchPlaceholder"), 12.0)
+        })
+        let any = false
+        let n: u64 = 0
+        for g in topics() {
+            let list: Vec<TopicInfo> = []
+            for t in g.1 { if topic_matches(a, t, q) { list.push(t.clone()) } }
+            n += 1u64
+            if list.is_empty() { continue }
+            any = true
+            v.col("g$n", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                v.row("l", ui.Box { h: .Fixed { pt: 18.0 }, pad: ui.Insets.xy(10.0, 0.0) }, |mut v| { gn.uikit.label_caps(mut v, "l", a.t(g.0), gn.uikit.Ink { size: 10.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, gn.uikit.LETTER_SPACING_LABEL) })
+                for t in list {
+                    gn.uikit.nav_item(mut v, t.title, a.t(t.title), gn.uikit.Nav { icon: t.icon, active: t.topic == a.topic, warn: t.topic is .Stores && attention, count: if t.topic is .Plugins { .Some(a.snap.plugins.len()) } else { .None } }, .Settings(t.topic))
+                }
+            })
+        }
+        if !any { gn.uikit.para(mut v, "none", a.t("settings.shell.searchEmpty"), NAV_W - 45.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        v.col("sp", ui.Box { h: .Fill, justify: .End }, |mut v| { gn.uikit.txt_fill(mut v, "v", a.tp("settings.shell.footer", [("version", a.snap.info.version.clone())]), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_MUTED }) })
+    })
+}
+
+fn save_bar(a: App, mut v: ui.View<Msg>, n: u64) {
+    gn.uikit.hr(mut v, "h", gn.uikit.COLOR_BORDER_FLOATING)
+    v.row("r", ui.Box { h: .Fixed { pt: 55.0 }, gap: 10.0, align: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), pad: ui.Insets.xy(20.0, 0.0) }) }, |mut v| {
+        v.on_click(.None)
+        gn.uikit.icon(mut v, "i", .InfoCircle, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND), 2.0)
+        v.col("t", ui.Box { h: .Hug, gap: 1.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", a.t("settings.unsaved.title"), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.txt_fill(mut v, "n", a.tp(if n == 1u64 { "settings.unsaved.countOne" } else { "settings.unsaved.countOther" }, [("n", "$n")]), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        })
+        act(mut v, "u", a.t("settings.unsaved.revert"), gn.uikit.Btn { kind: .Ghost, icon: .Some(.ArrowBackUp) }, .Revert)
+        act(mut v, "s", a.t("settings.unsaved.save"), gn.uikit.Btn { kind: .Primary, icon: .Some(.Check) }, .SaveDraft)
+    })
+}
+
+fn page(a: App, mut v: ui.View<Msg>, w: f32) {
+    let (title, note) = topic_text(a)
+    let checking = a.snap.local.discovery_scanning
+    let all = a.topic is .Plugins && !a.snap.plugins.is_empty()
+    let check = a.topic is .DrmFree && a.snap.info.windows
+    v.row("head", ui.Box { h: .Hug, gap: 12.0, align: .End }, |mut v| {
+        let room = w - (if check { btn_w(mut v, a.t("settings.drmFree.checkAll"), true) + 12.0 } else if all { let names = plugin_filters(a); segment_w(mut v, names) + 16.0 } else { 0.0 })
+        v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 4.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", title, gn.uikit.Ink { size: 22.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 26.0 })
+            gn.uikit.para(mut v, "n", note, room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
+        })
+        if !check { gn.uikit.flex(mut v, "f") }
+        if check { act(mut v, "c", a.t("settings.drmFree.checkAll"), gn.uikit.Btn { icon: .Some(.Refresh), loading: checking, disabled: a.snap.local.busy || checking }, .Do(.Local(.CheckWatches))) }
+        if all { plugin_filter(a, mut v) }
+    })
+    match a.topic {
+        .Account => account_page(a, mut v, w)
+        .Stores => stores_page(a, mut v, w)
+        .DrmFree => local_page(a, mut v, w)
+        .Backups => backups_page(a, mut v, w)
+        .General => general_page(a, mut v, w)
+        .Tools => tools_page(a, mut v, w)
+        .Plugins => plugins_page(a, mut v, w)
+        .About => about_page(a, mut v, w)
+    }
+}
+
+fn topic_text(a: App) -> (str, str) {
+    for g in topics() { for t in g.1 { if t.topic == a.topic { return (a.t(t.title), a.t(t.note)) } } }
+    ("", "")
+}
+
+fn unavailable(a: App, mut v: ui.View<Msg>, key: str, w: f32) {
+    gn.uikit.pill(mut v, "p", a.t("settings.unavailableOnThisSystem"), .Neutral)
+    gn.uikit.para(mut v, "t", a.t(key), w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
+}
+
+// ---- Account ------------------------------------------------------------------------------------
+
+fn account_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    let signed = a.signed_in()
+    let card = open_card(mut v, "who", w, gn.uikit.COLOR_BORDER_SUBTLE)
+    v.row("r", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.all(16.0) }, |mut v| {
+        if signed { avatar(a, mut v, "a", 48.0) }
+        else { v.row("a", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.radius_round(48.0) }) }, |mut v| { gn.uikit.icon(mut v, "i", .User, 24.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0) }) }
+        v.col("t", ui.Box { h: .Hug, gap: 3.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", if signed { user_name(a) } else { a.t("settings.account.noSession") }, gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            if signed {
+                v.row("s", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                    gn.uikit.icon(mut v, "i", .Lock, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                    gn.uikit.txt_fill(mut v, "t", a.t(match a.snap.storage { .WindowsCredentialManager => "settings.account.storage.windowsVault", .SecretService => "settings.account.storage.keyring", .PrivateFile => "settings.account.storage.privateFile" }), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                })
+            } else { gn.uikit.txt_fill(mut v, "s", a.t("settings.account.signInWithGamenode"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        })
+        if signed {
+            gn.uikit.pill(mut v, "p", a.t("settings.account.connected"), .Success, .Some(.CircleCheck))
+            act(mut v, "o", a.t("settings.account.openProfile"), gn.uikit.Btn { icon: .Some(.ExternalLink) }, .Do(.OpenWeb(.Profile)))
+            act(mut v, "x", a.t("settings.account.signOut"), gn.uikit.Btn { kind: .Ghost, icon: .Some(.Logout) }, .Do(.Auth(.SignOut)))
+        }
+    })
+    if !signed {
+        v.col("in", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 16.0, specified: true } }, |mut v| {
+            for p in PROVIDERS { provider_button(a, mut v, p, w - 34.0) }
+        })
+    }
+    v.end(move card)
+    let sync = a.snap.sync.clone()
+    group(mut v, "sync", a.t("settings.account.playtimeSync"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        switch_line(a, mut v, "on", w, "settings.account.syncWithGamenode", a.t("settings.account.syncHelp"), sync.enabled, .All([.Do(.SetSyncEnabled(!sync.enabled)), .Say("settings.account.syncWithGamenode")]))
+        let store = a.t("settings.account.playtimeSourceStore")
+        let own = a.t("settings.account.playtimeSourceInternal")
+        let side = segment_w(mut v, [store.clone(), own.clone()])
+        line(a, mut v, "src", w, SettingLine { label: a.t("settings.account.playtimeSource"), help: a.t("settings.account.playtimeSourceHelp"), side }, |mut v| {
+            gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: store.clone() }, gn.uikit.Segment { label: own.clone() }], if a.snap.playtime_source is .Store { 0u64 } else { 1u64 }, 12.0, false, |n| .All([.Do(.SetPlaytimeSource(if n == 0u64 { .Store } else { .Internal })), .Say("settings.account.playtimeSource")]))
+        })
+        let help = a.t("settings.account.neverSynced")
+        if !sync.enabled { help = a.t("settings.account.syncOff") }
+        else if sync.summary is .Some(s) {
+            help = "${a.count("settings.account.games", s.accepted_games)} · ${a.count("settings.account.stores", s.stores)} · ${if s.held > 0u64 { a.count("settings.account.pending", s.held) } else { a.t("settings.account.noErrors") }}"
+        }
+        let when = if sync.enabled && sync.summary is .Some(s) { ago(a, s.completed_at) } else { "" }
+        let label = a.t(if sync.running { "settings.account.syncing" } else { "settings.account.syncNow" })
+        let verified = a.snap.library is .Some(l) && l.access is .Verified
+        let side = (if signed { btn_w(mut v, label, true) } else { 0.0 }) + (if when.is_empty() { 0.0 } else { gn.uikit.measure(mut v, when, gn.uikit.Ink { size: 12.0 }) + 9.0 })
+        line(a, mut v, "last", w, SettingLine { label: a.t("settings.account.lastSync"), help, side }, |mut v| {
+            if !when.is_empty() { gn.uikit.txt(mut v, "w", when, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+            if signed { act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.Refresh), loading: sync.running, disabled: !sync.enabled || sync.running || !verified }, .Do(.SyncNow)) }
+        })
+    })
+    if a.snap.playtime_error { gn.uikit.callout(mut v, "err", .Warning, .AlertTriangle, "", a.t("Could not sync playtime. Your local data is preserved."), w) }
+    group(mut v, "what", a.t("settings.account.whatIsSynced"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| { synced(a, mut v, w) })
+}
+
+fn synced(a: App, mut v: ui.View<Msg>, w: f32) {
+    gn.uikit.hr(mut v, "h")
+    v.row("r", ui.Box { h: .Hug, gap: 16.0, pad: ui.Insets.all(16.0) }, |mut v| {
+        for side in 0..2u64 {
+            let good = side == 0u64
+            v.col_ix(side, ui.Box { w: .Fixed { pt: (w - 48.0) / 2.0 }, h: .Hug, gap: 8.0 }, |mut v| {
+                let keys = if good { ["settings.account.sent.playtime", "settings.account.sent.collections"] } else { ["settings.account.notSent.saves", "settings.account.notSent.paths"] }
+                for k in keys {
+                    v.row(k, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                        gn.uikit.icon(mut v, "i", if good { .CircleCheck } else { .CircleX }, 14.0, gn.uikit.rgb(if good { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_MUTED }), 2.0)
+                        gn.uikit.txt_fill(mut v, "t", a.t(k), gn.uikit.Ink { size: 12.0, color: if good { gn.uikit.COLOR_TEXT_DEFAULT } else { gn.uikit.COLOR_TEXT_DIMMED } })
+                    })
+                }
+            })
+        }
+    })
+}
+
+/// The width of a `segments` control with 12 points at the sides of each label.
+fn segment_w(mut v: ui.View<Msg>, labels: Vec<str>) -> f32 {
+    let w: f32 = 10.0
+    for l in labels { w += gn.uikit.measure(mut v, l, gn.uikit.Ink { size: 12.0, weight: .SemiBold }) + 26.0 }
+    w
+}
+
+// ---- General ------------------------------------------------------------------------------------
+
+const SCOPES: [(gn.contract.StartScopePreference, str); 5] = [(.Last, "last"), (.All, "all"), (.Installed, "installed"), (.Favorites, "favorites"), (.Recent, "recent")]
+const LOCALES: [(gn.contract.LocalePreference, str); 3] = [(.System, "system"), (.En, "en"), (.PtBr, "ptBr")]
+const COPIES: [u64; 4] = [5, 10, 20, 50]
+
+fn general_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    let p = a.snap.preferences.clone()
+    if a.snap.info.windows && a.snap.info.background_supported {
+        group(mut v, "start", a.t("settings.general.startup"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+            switch_line(a, mut v, "a", w, "settings.general.startWithWindows", "${a.t("settings.general.startWithWindowsHelp")} ${a.t("settings.general.startWithWindowsInstalledOnly")}", p.start_with_windows, .Do(.Preference(.StartWithWindows(!p.start_with_windows))))
+            switch_line(a, mut v, "b", w, "settings.general.startMinimized", "", p.start_minimized, .Do(.Preference(.StartMinimized(!p.start_minimized))))
+            switch_line(a, mut v, "c", w, "settings.general.closeToTray", a.t(if p.close_to_tray { "settings.general.closeToTrayHelp" } else { "settings.general.closeToTrayHelpOff" }), p.close_to_tray, .Do(.Preference(.CloseToTray(!p.close_to_tray))))
+        })
+    }
+    let layout = gn.contract.LibraryLayout {}
+    if a.snap.library is .Some(l) { layout = l.layout.clone() }
+    group(mut v, "lib", a.t("settings.general.library"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        let grid = a.t("settings.general.view.grid")
+        let list = a.t("settings.general.view.list")
+        line(a, mut v, "view", w, SettingLine { label: a.t("settings.general.defaultView"), side: 160.0 }, |mut v| {
+            gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: grid.clone() }, gn.uikit.Segment { label: list.clone() }], if layout.view is .Grid { 0u64 } else { 1u64 }, 12.0, false, |n| .Lib(.SetView(if n == 0u64 { .Grid } else { .List })))
+        })
+        line(a, mut v, "size", w, SettingLine { label: a.t("settings.general.coverSize"), side: 160.0 }, |mut v| {
+            let names: Vec<gn.uikit.Segment> = [gn.uikit.Segment { label: a.t("settings.general.cover.small") }, gn.uikit.Segment { label: a.t("settings.general.cover.medium") }, gn.uikit.Segment { label: a.t("settings.general.cover.large") }]
+            gn.uikit.segments(mut v, "s", names, match layout.cover_size { .Small => 0u64, .Medium => 1u64, .Large => 2u64 }, 12.0, false, |n| .Lib(.SetCoverSize(if n == 0u64 { .Small } else if n == 1u64 { .Medium } else { .Large })))
+        })
+        line(a, mut v, "scope", w, SettingLine { label: a.t("settings.general.openIn"), side: 180.0 }, |mut v| {
+            let id = "last"
+            for s in SCOPES { if s.0 == p.start_scope { id = s.1.clone() } }
+            picker(a, mut v, "c", "scope", a.t("settings.general.scope.$id"), false, true, 180.0)
+        })
+        switch_line(a, mut v, "bar", w, "settings.general.showStatusBar", "", p.show_status_bar, .Do(.Preference(.ShowStatusBar(!p.show_status_bar))))
+    })
+    group(mut v, "lang", a.t("settings.general.languageCard"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        line(a, mut v, "l", w, SettingLine { label: a.t("settings.general.language"), help: a.t("settings.general.languageHelp"), side: 180.0 }, |mut v| {
+            let id = "system"
+            for s in LOCALES { if s.0 == p.locale { id = s.1.clone() } }
+            picker(a, mut v, "c", "locale", a.t("settings.general.language.$id"), false, true, 180.0)
+        })
+        let label = a.t("settings.general.viewShortcuts")
+        let side_k = btn_w(mut v, label, true) + 38.0
+        line(a, mut v, "k", w, SettingLine { label: a.t("settings.general.shortcuts"), help: a.t("settings.general.shortcutsHelp"), side: side_k }, |mut v| {
+            gn.uikit.kbd_text(mut v, "k", "?")
+            act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.Keyboard) }, .Show(.Shortcuts))
+        })
+    })
+}
+
+fn choice_item(label: str, on: bool, move msg: Msg) -> gn.uikit.MenuItem<Msg> { gn.uikit.MenuItem { checked: .Some(on), ..gn.uikit.item(label, .Check, move msg) } }
+
+/// The open list of a `picker` or a "more" button of the settings.
+fn chooser_menu(a: App, mut v: ui.View<Msg>, name: str) {
+    let items: Vec<gn.uikit.MenuItem<Msg>> = []
+    let (kind, id) = menu_parts(name)
+    let wide = kind == "store" || kind == "tool"
+    match kind {
+        "scope" => { for s in SCOPES { items.push(choice_item(a.t("settings.general.scope.${s.1}"), s.0 == a.snap.preferences.start_scope, .Do(.Preference(.StartScope(s.0))))) } }
+        "locale" => { for s in LOCALES { items.push(choice_item(a.t("settings.general.language.${s.1}"), s.0 == a.snap.preferences.locale, .Do(.Preference(.Locale(s.0))))) } }
+        "retention" => { for n in COPIES { items.push(choice_item(a.tp("settings.backups.copies", [("n", "$n")]), n == a.draft().retention, .Set { name: "draft-retention", value: "$n" })) } }
+        "store" => items = store_menu(a, id)
+        "tool" => items = tool_games_menu(a, id)
+        _ => {}
+    }
+    if !items.is_empty() { gn.uikit.menu(mut v, "chooser", a.at, if wide { 220.0 } else { a.at.w }, wide, items, .CloseMenu) }
+}
+
+// ---- About --------------------------------------------------------------------------------------
+
+/// The text for a bug report.
+pub fn system_info(a: App) -> str {
+    let i = a.snap.info
+    let out = "GameNode Desktop ${i.version}\nBuild ${i.build_date}\n${i.os_version} ${i.arch}\n"
+    let plugins: Vec<str> = [("${p.name} ${p.version}") for p in a.snap.plugins]
+    let stores: Vec<str> = []
+    if a.snap.library is .Some(l) { for p in l.providers { if p.detected { stores.push("${p.name} (${p.installed_count})") } } }
+    "${out}Plugins: ${std.text.join(plugins, ", ")}\nStores: ${std.text.join(stores, ", ")}\n"
+}
+
+fn log_buttons(mut v: ui.View<Msg>, show: str, open: str, no_log: bool) {
+    v.row("b", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }, |mut v| {
+        act(mut v, "s", show, gn.uikit.Btn { icon: .Some(.FileText), disabled: no_log }, .All([.Do(.LoadLog), .Show(.Log)]))
+        act(mut v, "o", open, gn.uikit.Btn { kind: .Ghost, icon: .Some(.FolderOpen), disabled: no_log }, .Do(.OpenLogFolder))
+    })
+}
+
+fn about_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    let i = a.snap.info.clone()
+    let card = open_card(mut v, "ver", w, gn.uikit.COLOR_BORDER_SUBTLE)
+    v.row("r", ui.Box { h: .Hug, gap: 18.0, align: .Center, pad: ui.Insets.all(20.0) }, |mut v| {
+        gn.uikit.logo_in(mut v, "l", 83.0, 32.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY))
+        v.col("t", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "v", a.tp("settings.about.versionLine", [("version", i.version.clone())]), gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.txt_fill(mut v, "b", a.tp("settings.about.buildLine", [("date", i.build_date.clone()), ("os", i.os_version.clone()), ("arch", i.arch.clone())]), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        })
+    })
+    v.end(move card)
+    let no_log = i.log_directory.is_empty()
+    group(mut v, "diag", a.t("settings.about.diagnostics"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        let show = a.t("settings.about.showRecentLog")
+        let open = a.t("settings.about.openLogFolder")
+        let copy = a.t("settings.about.copy")
+        let side_log = btn_w(mut v, show, true) + btn_w(mut v, open, true) + 8.0
+        line(a, mut v, "log", w, SettingLine { icon: .Some(.Terminal2), label: a.t("settings.about.recentLog"), help: a.t("settings.about.recentLogHelp"), side: side_log }, |mut v| {
+            log_buttons(mut v, show, open, no_log)
+        })
+        let side_sys = btn_w(mut v, copy, true)
+        line(a, mut v, "sys", w, SettingLine { icon: .Some(.Cpu), label: a.t("settings.about.systemInfo"), help: a.t("settings.about.systemInfoHelp"), side: side_sys }, |mut v| {
+            act(mut v, "c", copy, gn.uikit.Btn { icon: .Some(.Copy) }, .All([.Do(.CopyText(system_info(a))), .Say(INFO_COPIED.clone())]))
+        })
+    })
+    group(mut v, "lic", a.t("settings.about.licenses"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        let show = a.t("settings.about.showLicenseNotices")
+        let side_l = btn_w(mut v, show, true)
+        line(a, mut v, "l", w, SettingLine { icon: .Some(.FileText), label: a.t("settings.about.licenseNotices"), help: "${a.t("GameNode artwork: GPL-3.0-only · Roboto: SIL Open Font License 1.1")}. ${a.t("settings.about.licensesHelp")}", side: side_l }, |mut v| {
+            act(mut v, "s", show, gn.uikit.Btn { icon: .Some(.FileText) }, .Show(.Licenses))
+        })
+    })
+    v.row("links", ui.Box { h: .Hug, gap: 20.0, pad: ui.Insets.xy(4.0, 0.0) }, |mut v| {
+        let links: [(str, gn.contract.WebPage); 4] = [("settings.about.links.website", .Website), ("settings.about.links.terms", .Terms), ("settings.about.links.privacy", .Privacy), ("settings.about.links.report", .ReportIssue)]
+        for l in links {
+            v.row(l.0, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+                v.on_click(.Do(.OpenWeb(l.1)))
+                gn.uikit.txt(mut v, "t", a.t(l.0), gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_BRAND, hover: gn.uikit.COLOR_BRAND_4 })
+                gn.uikit.icon(mut v, "i", .ExternalLink, 12.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND), 2.0)
+            })
+        }
+    })
+}

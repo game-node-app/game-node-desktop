@@ -1,0 +1,138 @@
+/// Which game a program is.
+namespace gn.engine
+
+/// A title without the differences that people and stores do not care about.
+pub fn plain_title(title: str) -> str {
+    let out = std.text.with_capacity(title.len())
+    let gap = false
+    for c in title.chars() {
+        let x = if c == 0x2019u32 || c == 0x2018u32 { 39u32 } else if c == 0x2013u32 || c == 0x2014u32 { 45u32 } else { gn.text.lower_scalar(c) }
+        if x == 32u32 || (x >= 9u32 && x <= 13u32) || x == 0xA0u32 { gap = true; continue }
+        if gap && !out.is_empty() { out.push(" ") }
+        gap = false
+        out.push_scalar(x)
+    }
+    out
+}
+
+fn contains_any(text: str, words: Vec<str>) -> bool { for w in words { if text.contains(w) { return true } }; false }
+fn cut_end(text: str, end: str) -> str { if text.ends_with(end) { text[0..text.len() - end.len()].clone() } else { text.clone() } }
+
+pub fn is_launcher(name: str) -> bool { contains_any(gn.text.lower(name), ["launcher", "bootstrap"]) }
+
+/// Setups, updaters, crash reporters and other programs that are no game.
+pub fn is_maintenance(name: str) -> bool {
+    let t = cut_end(gn.text.lower(name), ".exe")
+    if t.contains("redist") { return true }
+    let first: Vec<str> = ["setup", "install", "unins", "update", "dxsetup", "support", "unitycrashhandler", "crashreport", "crashhandler", "crashpad", "ue4prereq", "ue5prereq"]
+    for w in first { if t.starts_with(w) { return true } }
+    let last: Vec<str> = ["editor", "config", "settings", "benchmark", "dedicatedserver", "crashreporter", "updater"]
+    for w in last { if t.ends_with(w) { return true } }
+    false
+}
+
+pub fn folder_of(path: str) -> str { gn.contract.folder_of(path) }
+
+pub fn probably_no_game(c: gn.contract.Candidate) -> bool {
+    for e in c.evidence { if e.strong { return false } }
+    let exe = match c.selected_target { .Some(t) => t.clone(), .None => if c.targets.is_empty() { "" } else { c.targets[0].clone() } }
+    is_maintenance(gn.contract.leaf_of(exe)) || is_maintenance(gn.contract.leaf_of(c.root))
+}
+
+/// The words tell something about the game itself.
+pub fn is_meaningful(title: str) -> bool {
+    let t = cut_end(plain_title(title), ".exe")
+    let ends: Vec<str> = ["-win64-shipping", "-win32-shipping", "-shipping", "_x64", "_x86"]
+    for e in ends { t = cut_end(t, e) }
+    let common: Vec<str> = ["game", "launcher", "bootstrap", "shipping", "win64", "win32", "unity", "unreal engine", "ue4game", "ue5game"]
+    !t.is_empty() && !is_maintenance(t) && !is_launcher(t) && !common.contains(t)
+}
+
+pub struct Identity { pub title: str, pub strong: bool, pub conflict: bool }
+
+fn weight(k: gn.contract.EvidenceKind) -> u64 { match k { .Product => 0u64, .Description => 1u64, .Executable => 2u64, .Manifest => 3u64, .Folder => 4u64, .ExternalId => 5u64 } }
+
+pub fn infer(evidence: Vec<gn.contract.Evidence>) -> Option<Identity> {
+    let useful = evidence.filter(|e| !(e.kind is .ExternalId) && is_meaningful(e.value))
+    if useful.is_empty() { return .None }
+    let first = useful[0].clone()
+    for e in useful { if weight(e.kind) < weight(first.kind) { first = e.clone() } }
+    let name = plain_title(first.value)
+    let agreed = false
+    let conflict = false
+    for e in useful {
+        let same = plain_title(e.value) == name
+        if same && e.kind != first.kind { agreed = true }
+        if !same && (e.strong || e.kind is .Product | .Description) { conflict = true }
+    }
+    .Some(Identity { title: first.value.clone(), strong: !conflict && (first.strong || agreed || first.kind is .Executable), conflict })
+}
+
+/// What the file itself says, and its folder.
+pub fn evidence_of(f: gn.os.FileFacts, root: str) -> Vec<gn.contract.Evidence> {
+    let out: Vec<gn.contract.Evidence> = []
+    if !f.product.is_empty() { out.push(gn.contract.Evidence { kind: .Product, value: f.product.clone() }) }
+    if !f.description.is_empty() { out.push(gn.contract.Evidence { kind: .Description, value: f.description.clone() }) }
+    if !f.original.is_empty() { out.push(gn.contract.Evidence { kind: .Executable, value: cut_end(cut_end(f.original, ".exe"), ".EXE") }) }
+    out.push(gn.contract.Evidence { kind: .Executable, value: gn.contract.stem_of(f.path) })
+    let folder = gn.contract.leaf_of(root)
+    if !folder.is_empty() { out.push(gn.contract.Evidence { kind: .Folder, value: folder }) }
+    out
+}
+
+/// The one catalog game with this title, when the whole answer was seen.
+pub fn only_match(who: Identity, games: Vec<gn.library.Game>, complete: bool) -> Option<u64> {
+    if !who.strong || who.conflict || !complete || games.len() >= 20u64 { return .None }
+    let name = plain_title(who.title)
+    let found: Option<u64> = .None
+    for g in games {
+        if plain_title(g.name) != name { continue }
+        if found is .Some(id) { if id != g.id { return .None } }
+        found = .Some(g.id)
+    }
+    found
+}
+
+/// The path below `root`, with `/`; the whole path when it is somewhere else.
+pub fn below(root: str, path: str) -> str {
+    let base = gn.contract.cut_slashes(gn.contract.slashes(root))
+    let full = gn.contract.slashes(path)
+    if !base.is_empty() && full.len() > base.len() && full.byte(base.len()) == '/' && gn.text.lower(full[0..base.len()]) == gn.text.lower(base) { full[base.len() + 1u64..full.len()].clone() } else { full }
+}
+
+/// A launch rule of the manifest as a path below the game folder; empty when it is a pattern.
+pub fn plain_hint(rule: str) -> str {
+    let t = gn.contract.slashes(rule)
+    if t.starts_with("<base>/") { t = t[7u64..t.len()].clone() }
+    if contains_any(t, ["*", "?", "<", ">"]) { "" } else { t }
+}
+
+/// The program that most likely starts the game.
+pub fn best_program(root: str, programs: Vec<str>, hints: Vec<str>) -> Option<str> {
+    let rows: Vec<(u64, u64, u64, u64, str, str)> = []
+    for p in programs {
+        let rel = below(root, p)
+        let low = gn.text.lower(rel)
+        let name = gn.contract.leaf_of(rel)
+        let known: u64 = 2
+        for h in hints {
+            let t = gn.text.lower(plain_hint(h))
+            if t.is_empty() { continue }
+            if t == low { known = 0u64; break }
+            if !t.contains("/") && t == gn.text.lower(name) { known = 1u64 }
+        }
+        let role = if is_maintenance(name) { 3u64 } else if is_launcher(name) { 2u64 } else if is_launcher(rel) { 1u64 } else { 0u64 }
+        let bits = if contains_any(low, ["x64", "win64", "amd64", "_64", "-64", "64.exe"]) { 0u64 } else if contains_any(low, ["x86", "win32", "_32", "-32", "32.exe"]) { 2u64 } else { 1u64 }
+        let depth = rel.split("/").len()
+        rows.push((known, role, bits, depth, low, p.clone()))
+    }
+    if rows.is_empty() { return .None }
+    rows.sort_by(|a, b| {
+        if a.0 != b.0 { return a.0.cmp(b.0) }
+        if a.1 != b.1 { return a.1.cmp(b.1) }
+        if a.2 != b.2 { return a.2.cmp(b.2) }
+        if a.3 != b.3 { return a.3.cmp(b.3) }
+        a.4.cmp(b.4)
+    })
+    .Some(rows[0].5.clone())
+}

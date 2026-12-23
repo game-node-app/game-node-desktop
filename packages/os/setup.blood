@@ -1,0 +1,74 @@
+/// The marks the app leaves on the computer: start at login and the sign-in address.
+namespace gn.os
+
+const RUN_KEY: str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+/// Not the name of the released app, so both can be installed.
+const RUN_NAME: str = "GameNode Desktop Blood"
+const INSTALL_MARK: str = ".gamenode-desktop-install.json"
+const DESKTOP_FILE: str = "gamenode-blood.desktop"
+
+fn folder_of(path: str) -> str {
+    let cut: u64 = 0
+    for n in 0..path.len() { let c = path.byte(n); if c == '/' || c == '\\' { cut = n } }
+    path[0..cut].clone()
+}
+
+/// Only an installed copy may change this. A copy without the mark changes nothing.
+pub fn set_autostart(exe: str, on: bool, background: bool) -> () needs { Desk, std.sys.Fs } fails { DeskError } {
+    if !std.os.windows() { return }
+    if !(std.sys.Fs.exists(join(folder_of(exe), INSTALL_MARK)) ?? false) { return }
+    if !on { Desk.reg_delete(RUN_KEY, RUN_NAME)?; return }
+    Desk.reg_set(RUN_KEY, RUN_NAME, if background { "\"$exe\" --background" } else { "\"$exe\"" })?
+}
+
+fn scheme_key(scheme: str) -> str { "HKCU\\Software\\Classes\\$scheme" }
+
+fn first_line(s: str) -> str { let all = s.trim().split("\n"); if all.is_empty() { "" } else { all[0].trim().clone() } }
+
+/// Makes this program open `scheme:` addresses while a sign-in runs. The answer is what opened them
+/// before, for `release_scheme`; "" when nobody did.
+pub fn claim_scheme(scheme: str, exe: str, home: str) -> str needs { Desk, std.sys.Fs } {
+    if std.os.windows() {
+        let key = scheme_key(scheme)
+        let ours = "\"$exe\" \"%1\""
+        let before = Desk.reg_get("$key\\shell\\open\\command", "") ?? ""
+        if before == ours { return "" }
+        let _ = try { Desk.reg_set(key, "", "URL:GameNode")?; Desk.reg_set(key, "URL Protocol", "")?; Desk.reg_set("$key\\shell\\open\\command", "", ours)?; true } catch { _ => false }
+        return before
+    }
+    let kind = "x-scheme-handler/$scheme"
+    let before = first_line(try { Desk.run("", ["xdg-mime", "query", "default", kind.clone()])?.1 } catch { _ => "" })
+    let dir = "$home/.local/share/applications"
+    let text = "[Desktop Entry]\nType=Application\nName=GameNode\nExec=\"$exe\" %u\nNoDisplay=true\nTerminal=false\nMimeType=$kind;\n"
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/$DESKTOP_FILE", std.bytes.of_str(text))?; true } catch { _ => false }
+    let _ = try { Desk.run("", ["xdg-mime", "default", DESKTOP_FILE.clone(), kind])?.0 } catch { _ => 1 }
+    if before == DESKTOP_FILE { "" } else { before }
+}
+
+/// Gives the addresses back to `before`, the program that had them.
+pub fn release_scheme(scheme: str, before: str) needs { Desk } {
+    if before.is_empty() { return }
+    if std.os.windows() { let _ = try { Desk.reg_set("${scheme_key(scheme)}\\shell\\open\\command", "", before)?; true } catch { _ => false }; return }
+    let _ = try { Desk.run("", ["xdg-mime", "default", before.clone(), "x-scheme-handler/$scheme"])?.0 } catch { _ => 1 }
+}
+
+fn quoted(line: str) -> str { let v = line.trim(); if v.len() >= 2u64 && v.starts_with("\"") && v.ends_with("\"") { v[1u64..v.len() - 1u64].clone() } else { v } }
+
+/// The name of the operating system, such as `Windows 11 Pro 25H2 (build 26200)`.
+pub fn os_label() -> str needs { Desk, std.sys.Fs } {
+    if !std.os.windows() {
+        let text = try { std.sys.Fs.read_text("/etc/os-release")? } catch { _ => return "Linux" }
+        for line in text.split("\n") { if line.starts_with("PRETTY_NAME=") { return quoted(line[12u64..line.len()].clone()) } }
+        return "Linux"
+    }
+    let key = "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
+    let name = Desk.reg_get(key, "ProductName") ?? "Windows"
+    let build = Desk.reg_get(key, "CurrentBuildNumber") ?? ""
+    let version = Desk.reg_get(key, "DisplayVersion") ?? ""
+    // Windows 11 still calls itself Windows 10 in the registry.
+    if (Desk.reg_get(key, "InstallationType") ?? "") == "Client" && (std.num.parse_u64(build) ?? 0u64) >= 22000u64 { name = std.text.replace(name, "Windows 10", "Windows 11") }
+    let out = name
+    if !version.is_empty() { out.push(" $version") }
+    if !build.is_empty() { out.push(" (build $build)") }
+    out
+}

@@ -1,0 +1,92 @@
+/// The rows of DRM-free games, the watched folders, and the saves.
+namespace gn.store
+
+@derive(sql.Row)
+struct LocalGameRow { id: str, title: str, executable: str, root: str, working_directory: str, file_identity: str, revision: u64, available: bool, removed: bool, may_be_found_again: bool, custom_cover: Option<str>, took_over_entry_key: Option<str> }
+@derive(sql.Row)
+struct FolderRow { id: str, path: str, enabled: bool, checked_at: Option<i64>, missing_since: Option<i64> }
+@derive(sql.Row)
+struct FoundRow { fingerprint: str, folder_id: Option<str>, root: str, title: str, selected_target: Option<str>, ignored: bool, incomplete: bool, likely_non_game: bool, suggested_game_id: Option<u64>, suggested_title: Option<str>, suggested_year: Option<i64>, suggested_cover: Option<str>, suggested_confidence: Option<u64>, suggested_tone: Option<str> }
+@derive(sql.Row)
+struct EvidenceRow { fingerprint: str, kind: str, value: str, strong: bool }
+@derive(sql.Row)
+struct ProfileRow { id: str, local_game_id: str, revision: u64, title: str, support: str, automatic: Option<bool>, retention: Option<u64>, definition: str, definition_hash: str }
+@derive(sql.Row)
+struct JobRow { id: str, local_game_id: str, profile_id: str, profile_revision: u64, destination: str, state: str, attempts: u64, ready_at: i64, backup_id: Option<str>, error: Option<str>, play_session_id: Option<str>, play_seconds: i64 }
+@derive(sql.Row)
+struct BackupVersionRow { local_game_id: str, profile: str, backup_id: str, reason: str, play_seconds: Option<i64>, created_at: i64 }
+
+fn save_game_values(tx: sql.Tx, id: str, kind: str, list: Vec<str>) needs { sql.Db } fails { sql.Error } { for n in 0..list.len() { run(tx, sql"INSERT INTO local_game_values (game_id, kind, position, value) VALUES (${id}, ${kind}, ${n}, ${list[n]})")? } }
+
+fn save_local_game(tx: sql.Tx, g: LocalGame) needs { sql.Db } fails { sql.Error } {
+    let r = g.r.clone()
+    run(tx, sql"INSERT INTO local_games (id, title, executable, root, working_directory, file_identity, revision, available, removed, may_be_found_again, custom_cover, took_over_entry_key) VALUES (${r.id}, ${r.title}, ${r.executable}, ${r.root}, ${r.working_directory}, ${g.identity}, ${r.revision}, ${r.available}, ${r.removed}, ${g.rediscovery}, ${r.custom_cover}, ${filled(g.transferred)}) ON CONFLICT (id) DO UPDATE SET title = excluded.title, executable = excluded.executable, root = excluded.root, working_directory = excluded.working_directory, file_identity = excluded.file_identity, revision = excluded.revision, available = excluded.available, removed = excluded.removed, may_be_found_again = excluded.may_be_found_again, custom_cover = excluded.custom_cover, took_over_entry_key = excluded.took_over_entry_key")?
+    run(tx, sql"DELETE FROM local_game_values WHERE game_id = ${r.id}")?
+    save_game_values(tx, r.id, "argument", r.arguments)?
+    save_game_values(tx, r.id, "gameplay", r.gameplay)?
+    save_game_values(tx, r.id, "launcher", r.launchers)?
+}
+
+fn save_local_match(tx: sql.Tx, account: str, id: str, i: Inferred) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    let game: Option<u64> = match i.game { .Some(g) => .Some(g.id), .None => .None }
+    if i.game is .Some(g) { save_game(tx, g)? }
+    run(tx, sql"INSERT OR REPLACE INTO local_game_matches (account_id, local_game_id, revision, game_id) VALUES (${account}, ${id}, ${i.revision}, ${game})")?
+}
+
+fn save_found(tx: sql.Tx, x: gn.contract.Candidate) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"DELETE FROM found_games WHERE fingerprint = ${x.fingerprint}")?
+    let (id, title, year, cover, sure, tone): (Option<u64>, Option<str>, Option<i64>, Option<str>, Option<u64>, Option<str>) = match x.suggestion {
+        .Some(s) => (.Some(s.game_id), .Some(s.title.clone()), s.year, s.cover_file.clone(), .Some(s.confidence), .Some(word(s.tone)))
+        .None => (.None, .None, .None, .None, .None, .None)
+    }
+    run(tx, sql"INSERT INTO found_games (fingerprint, folder_id, root, title, selected_target, ignored, incomplete, likely_non_game, suggested_game_id, suggested_title, suggested_year, suggested_cover, suggested_confidence, suggested_tone) VALUES (${x.fingerprint}, ${filled(x.watch)}, ${x.root}, ${x.title}, ${x.selected_target}, ${x.ignored}, ${x.incomplete}, ${x.likely_non_game}, ${id}, ${title}, ${year}, ${cover}, ${sure}, ${tone})")?
+    for n in 0..x.targets.len() { run(tx, sql"INSERT INTO found_game_targets (fingerprint, position, path) VALUES (${x.fingerprint}, ${n}, ${x.targets[n]})")? }
+    for n in 0..x.evidence.len() { let e = x.evidence[n].clone(); run(tx, sql"INSERT INTO found_game_evidence (fingerprint, position, kind, value, strong) VALUES (${x.fingerprint}, ${n}, ${word(e.kind)}, ${e.value}, ${e.strong})")? }
+}
+
+fn save_places(tx: sql.Tx, id: str, kind: str, list: Vec<str>) needs { sql.Db } fails { sql.Error } { for n in 0..list.len() { run(tx, sql"INSERT INTO save_profile_places (profile_id, kind, position, place) VALUES (${id}, ${kind}, ${n}, ${list[n]})")? } }
+
+fn save_profile(tx: sql.Tx, s: Save) needs { sql.Db } fails { sql.Error } {
+    let p = s.p.clone()
+    run(tx, sql"INSERT INTO save_profiles (id, local_game_id, revision, title, support, automatic, retention, definition, definition_hash) VALUES (${p.id}, ${p.installation}, ${p.revision}, ${p.title}, ${word(p.support)}, ${p.automatic}, ${p.retention}, ${s.definition}, ${s.hash}) ON CONFLICT (id) DO UPDATE SET local_game_id = excluded.local_game_id, revision = excluded.revision, title = excluded.title, support = excluded.support, automatic = excluded.automatic, retention = excluded.retention, definition = excluded.definition, definition_hash = excluded.definition_hash")?
+    run(tx, sql"DELETE FROM save_profile_places WHERE profile_id = ${p.id}")?
+    save_places(tx, p.id, "file", p.files)?
+    save_places(tx, p.id, "registry", p.registry)?
+}
+
+fn save_job(tx: sql.Tx, w: Work) needs { sql.Db } fails { sql.Error } {
+    let j = w.j.clone()
+    run(tx, sql"INSERT INTO backup_jobs (id, local_game_id, profile_id, profile_revision, destination, state, attempts, ready_at, backup_id, error, play_session_id, play_seconds) VALUES (${j.id}, ${j.installation}, ${j.profile}, ${w.revision}, ${j.destination}, ${word(j.state)}, ${j.attempts}, ${j.ready_at}, ${j.backup_id}, ${j.error}, ${filled(w.period)}, ${w.seconds}) ON CONFLICT (id) DO UPDATE SET profile_revision = excluded.profile_revision, destination = excluded.destination, state = excluded.state, attempts = excluded.attempts, ready_at = excluded.ready_at, backup_id = excluded.backup_id, error = excluded.error, play_session_id = excluded.play_session_id, play_seconds = excluded.play_seconds")?
+}
+
+fn load_local(tx: sql.Tx) -> LocalDocs needs { sql.Db } fails { sql.Error } {
+    let out = LocalDocs {}
+    let values = lines_of(tx.query_as<Line>(sql"SELECT kind || ' ' || game_id AS owner, value FROM local_game_values ORDER BY game_id, kind, position")?)
+    for g in tx.query_as<LocalGameRow>(sql"SELECT * FROM local_games ORDER BY id")? {
+        let r = gn.contract.Registration { id: g.id.clone(), title: g.title.clone(), executable: g.executable.clone(), root: g.root.clone(), working_directory: g.working_directory.clone(), arguments: values.lookup("argument ${g.id}") ?? [], gameplay: values.lookup("gameplay ${g.id}") ?? [], launchers: values.lookup("launcher ${g.id}") ?? [], revision: g.revision, removed: g.removed, custom_cover: g.custom_cover.clone(), available: g.available }
+        out.games.push(LocalGame { r, identity: g.file_identity.clone(), rediscovery: g.may_be_found_again, transferred: g.took_over_entry_key.clone() ?? "" })
+    }
+    for w in tx.query_as<FolderRow>(sql"SELECT * FROM watched_folders ORDER BY id")? { out.watches.push(Watch { id: w.id.clone(), path: w.path.clone(), enabled: w.enabled, checked: w.checked_at, missing: w.missing_since }) }
+    let targets = lines_of(tx.query_as<Line>(sql"SELECT fingerprint AS owner, path AS value FROM found_game_targets ORDER BY fingerprint, position")?)
+    let evidence: Map<str, Vec<gn.contract.Evidence>> = Map.new()
+    for e in tx.query_as<EvidenceRow>(sql"SELECT fingerprint, kind, value, strong FROM found_game_evidence ORDER BY fingerprint, position")? {
+        let list = evidence.remove(e.fingerprint) ?? []
+        list.push(gn.contract.Evidence { kind: unword<gn.contract.EvidenceKind>(e.kind)?, value: e.value.clone(), strong: e.strong })
+        evidence.insert(e.fingerprint.clone(), move list)
+    }
+    for x in tx.query_as<FoundRow>(sql"SELECT * FROM found_games ORDER BY fingerprint")? {
+        let c = gn.contract.Candidate { fingerprint: x.fingerprint.clone(), watch: x.folder_id.clone() ?? "", root: x.root.clone(), title: x.title.clone(), targets: targets.lookup(x.fingerprint) ?? [], selected_target: x.selected_target.clone(), evidence: evidence.lookup(x.fingerprint) ?? [], ignored: x.ignored, incomplete: x.incomplete, likely_non_game: x.likely_non_game }
+        if x.suggested_game_id is .Some(id) { c.suggestion = .Some(gn.contract.SuggestionView { game_id: id, title: x.suggested_title.clone() ?? "", year: x.suggested_year, cover_file: x.suggested_cover.clone(), confidence: x.suggested_confidence ?? 0u64, tone: unword<gn.contract.SuggestionTone>(x.suggested_tone.clone() ?? "")? }) }
+        out.found.push(c)
+    }
+    let places = lines_of(tx.query_as<Line>(sql"SELECT kind || ' ' || profile_id AS owner, place AS value FROM save_profile_places ORDER BY profile_id, kind, position")?)
+    for p in tx.query_as<ProfileRow>(sql"SELECT * FROM save_profiles ORDER BY sequence")? {
+        out.saves.push(Save { p: gn.contract.SaveProfile { id: p.id.clone(), installation: p.local_game_id.clone(), revision: p.revision, title: p.title.clone(), files: places.lookup("file ${p.id}") ?? [], registry: places.lookup("registry ${p.id}") ?? [], support: unword<gn.contract.SaveSupport>(p.support)?, automatic: p.automatic, retention: p.retention }, hash: p.definition_hash.clone(), definition: p.definition.clone() })
+    }
+    for j in tx.query_as<JobRow>(sql"SELECT * FROM backup_jobs ORDER BY sequence")? {
+        out.works.push(Work { j: gn.contract.BackupJob { id: j.id.clone(), installation: j.local_game_id.clone(), profile: j.profile_id.clone(), destination: j.destination.clone(), state: unword<gn.contract.JobState>(j.state)?, attempts: j.attempts, ready_at: j.ready_at, backup_id: j.backup_id.clone(), error: j.error.clone() }, revision: j.profile_revision, period: j.play_session_id.clone() ?? "", seconds: j.play_seconds })
+    }
+    for v in tx.query_as<BackupVersionRow>(sql"SELECT * FROM backup_versions ORDER BY local_game_id, profile, backup_id")? { out.metas.push(Meta { installation: v.local_game_id.clone(), profile: v.profile.clone(), backup: v.backup_id.clone(), reason: unword<gn.contract.BackupReason>(v.reason)?, seconds: v.play_seconds, created: v.created_at }) }
+    out
+}

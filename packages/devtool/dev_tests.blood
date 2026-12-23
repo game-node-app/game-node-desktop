@@ -1,0 +1,107 @@
+namespace gn.dev
+
+fn pkg(name: str, deps: str) -> str { "Package {\n    name: \"$name\"\n    deps: [\n$deps    ]\n}\n" }
+
+test "a package names its dependencies in the workspace" {
+    let text = pkg("a.b", "        Dep { name: \"c.d\", version: \"*\" }\n        Dep { name: \"zip\", source: .Blood },\n        Dep { name: \"e\" }\n")
+    let m = read_member("packages/b", text) ?? Member { name: "", path: "" }
+    assert m.name == "a.b"
+    assert std.text.join(m.deps, " ") == "c.d e"
+    assert read_member("x", "Package { }").is_none()
+}
+
+test "the view has the package and all that it needs" {
+    let all: Vec<Member> = [
+        Member { name: "a", path: "packages/a", deps: ["c"] }
+        Member { name: "b", path: "packages/b" }
+        Member { name: "c", path: "packages/c", deps: ["d", "a"] }
+        Member { name: "d", path: "vendor/d" }
+    ]
+    assert std.text.join([m.name.clone() for m in closure(all, "a")?], " ") == "a c d"
+    let bad = try { let _ = closure(all, "x")?; "" } catch { Stop { why, .. } => why }
+    assert bad == "no package has the name x"
+}
+
+test "a view follows its sources" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-dev")?
+        defer dir.close()?
+        let (top, view) = (dir.join("top")?, dir.join("view")?)
+        let put = "$top/packages"
+        save("$top/workspace.blood", std.bytes.of_str("Workspace {\n    members: []\n    grants: [\n        one\n    ]\n}\n"))?
+        save("$put/a/package.blood", std.bytes.of_str(pkg("a", "        Dep { name: \"a.in\" }\n")))?
+        save("$put/a/main.blood", std.bytes.of_str("one"))?
+        save("$put/a/in/package.blood", std.bytes.of_str(pkg("a.in", "")))?
+        save("$put/z/package.blood", std.bytes.of_str(pkg("z", "")))?
+        let _ = sync(top, view, "a")?
+        assert std.text.join(files_in(view)?, " ") == "packages/a/in/package.blood packages/a/main.blood packages/a/package.blood workspace.blood"
+        assert text_of("$view/workspace.blood")? == "Workspace {\n    members: [\"packages/a\", \"packages/a/in\"]\n}\n"
+        assert std.sys.Fs.stat("$view/workspace.blood")?.mode & 0o777u16 == 0o644u16
+        // A changed file, a file that is gone, and a package that is no longer necessary.
+        save("$put/a/main.blood", std.bytes.of_str("two"))?
+        save("$put/a/package.blood", std.bytes.of_str(pkg("a", "        Dep { name: \"sql.sqlite\", source: .Blood }\n")))?
+        save("$view/packages/a/old/x.blood", std.bytes.of_str("x"))?
+        let _ = sync(top, view, "a")?
+        assert std.text.join(files_in(view)?, " ") == "packages/a/main.blood packages/a/package.blood workspace.blood"
+        assert text_of("$view/packages/a/main.blood")? == "two"
+        assert text_of("$view/workspace.blood")? == "Workspace {\n    members: [\"packages/a\"]\n    grants: [\n        one\n    ]\n}\n"
+    }
+}
+
+test "the options of a build become options of Blood" {
+    let (words, out) = build_words("gn.x", ["--windows", "-o", "x.exe", "--dev"], "/here", "/usual")?
+    assert out == "/here/x.exe"
+    assert std.text.join(words, " ") == "blood build gn.x.main --target x86_64-pc-windows-msvc --dev -o /here/x.exe"
+    let (other, _) = build_words("gn.x", ["--entry", "gn.x.probe"], "/here", "/usual")?
+    assert std.text.join(other, " ") == "blood build gn.x.probe -o /usual"
+    let bad = try { let _ = build_words("gn.x", ["-o"], "/here", "/usual")?; "" } catch { Stop { why, .. } => why }
+    assert bad == "-o needs a value"
+}
+
+test "a path becomes absolute lines and curves" {
+    assert path_text(plain_path("m1 2 3 4h1v-1z l1,1")?) == "M 1.0 2.0 L 4.0 6.0 L 5.0 6.0 L 5.0 5.0 Z L 2.0 3.0"
+    assert path_text(plain_path("M0 0q1 1 2 0t2 0")?) == "M 0.0 0.0 Q 1.0 1.0 2.0 0.0 Q 3.0 -1.0 4.0 0.0"
+    // The flags of an arc without spaces.
+    assert path_text(plain_path("M0 0a1 1 0 012 0")?) == path_text(plain_path("M0 0 A 1 1 0 0 1 2 0")?)
+    assert short(-0.0001) == "0.0" && short(1.25) == "1.25" && short(2.0) == "2.0"
+    assert (try { let _ = plain_path("1 2")?; false } catch { Stop { .. } => true })
+}
+
+test "the triangles cover a filled path and not its hole" {
+    let area = 0.0
+    for t in triangles(outlines(plain_path("M0 0h10v10h-10z M2 2h6v6h-6z")?)) { area = area + ((t.bx - t.ax) * (t.cy - t.ay) - (t.by - t.ay) * (t.cx - t.ax)).abs() / 2.0 }
+    assert (area - 64.0).abs() < 0.001
+}
+
+test "icons have the names that the app uses" {
+    assert label_of("DeviceGamepad2") == "device-gamepad-2"
+    assert label_of("X") == "x"
+}
+
+test "one file comes out of an archive" {
+    let a = zip.Archive.new()
+    a.put("lib/tool.exe", ['h', 'i'], .Deflated)?
+    a.put("lib/nottool.exe", ['n', 'o'], .Deflated)?
+    let bytes = a.to_bytes()
+    assert from_zip(bytes, "tool.exe")? == ['h', 'i']
+    let bad = try { let _ = from_zip(bytes, "none.exe")?; "" } catch { Stop { why, .. } => why }
+    assert bad == "the archive must have one none.exe, and it has 0"
+}
+
+test "a Windows program opens no console" {
+    let data: Vec<u8> = [0u8 for _ in 0u64..0x100u64]
+    assert !windowed(mut data)
+    data[0x3cu64] = 0x40u8
+    data[0x40u64] = 'P'
+    data[0x41u64] = 'E'
+    data[0x9cu64] = 3u8
+    assert windowed(mut data)
+    assert data[0x9cu64] == 2u8
+}
+
+test "an example gets the key of the test and only one system" {
+    let text = "{\"id\":\"x\",\"publisher\":{\"name\":\"n\",\"public_key\":\"old\"},\"targets\":[{\"os\":\"windows\",\"entrypoint\":\"x.exe\"},{\"os\":\"linux\",\"entrypoint\":\"x\"}]}"
+    let (made, program) = test_manifest(text, "new", "linux")?
+    assert program == "x"
+    assert made == "{\"id\":\"x\",\"publisher\":{\"name\":\"n\",\"public_key\":\"new\"},\"targets\":[{\"os\":\"linux\",\"entrypoint\":\"x\"}]}"
+}

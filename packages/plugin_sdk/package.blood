@@ -1,0 +1,8 @@
+/// `gn.plugin_sdk`: write a plugin for GameNode Desktop in Blood.
+Package {
+    name: "gn.plugin_sdk"
+    deps: [
+        Dep { name: "gn.plugin" }
+    ]
+    test_caps: [.Scheduler]
+}

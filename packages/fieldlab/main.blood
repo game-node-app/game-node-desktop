@@ -1,0 +1,158 @@
+/// Runs the engine without a window: folders with games, copies of saves, and a game tool.
+///
+///     fieldlab FOLDER PROGRAM ASSETS PACKAGE
+///
+/// FOLDER must be empty; everything happens in it. PROGRAM is a small program that ends by itself and
+/// plays the game. ASSETS holds Ludusavi; PACKAGE is a .7z of OptiScaler. Nothing leaves the computer.
+namespace gn.fieldlab
+
+struct Box { inbox: Vec<gn.engine.Msg> = [] }
+
+layer gn.engine.Inbox.Field(b: std.sync.Shared<std.sync.Mutex<Box>>): gn.engine.Inbox { fn put(move m: gn.engine.Msg) -> () { std.sync.Shared.with_mutex(b, |mut l| l.inbox.push(m.clone())) } }
+
+/// A server that knows one person and one game.
+layer gn.net.Http.Field: gn.net.Http {
+    fn progress(slot: u64) -> u64 { 0u64 }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        let path = request.url.clone()
+        if path.contains("github") { fail gn.net.NetError { why: .Connect } }
+        let out = "{}"
+        if path.contains("search/games") { out = "{\"data\":{\"items\":[{\"id\":7,\"name\":\"Portal\"}],\"hasNextPage\":false}}" }
+        gn.net.Response { status: 200u32, body: std.bytes.of_str(out) }
+    }
+}
+
+struct Count { good: u64 = 0, bad: u64 = 0 }
+
+fn say(mut n: Count, name: str, ok: bool, note: str) needs { std.sys.Stdio } {
+    if ok { n.good += 1u64; std.sys.Stdio.eprintln("ok    $name") } else { n.bad += 1u64; std.sys.Stdio.eprintln("FAIL  $name  $note") }
+}
+
+fn settle(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>) needs { gn.engine.Inbox, gn.engine.Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    for _ in 0..200u64 {
+        for w in std.mem.take(mut c.writes) { let saving: gn.engine.Saving = .Works; gn.engine.run_store(w, mut saving) }
+        for j in std.mem.take(mut c.jobs) { gn.engine.run_job(j.clone()) }
+        for j in std.mem.take(mut c.long) { gn.engine.run_job(j.clone()) }
+        let got = std.sync.Shared.with_mutex(b, |mut l| std.mem.take(mut l.inbox))
+        if got.is_empty() && c.jobs.is_empty() && c.writes.is_empty() && c.long.is_empty() { break }
+        for m in got { c.handle(m.clone()) }
+    }
+    c.publish()
+}
+
+fn put(path: str, text: str) needs { std.sys.Fs } { let _ = try { std.sys.Fs.make_dir_all(gn.engine.folder_of(path))?; std.sys.Fs.write(path, std.bytes.of_str(text))?; true } catch { _ => false } }
+fn copy(from: str, to: str) needs { std.sys.Fs } { let _ = try { std.sys.Fs.make_dir_all(gn.engine.folder_of(to))?; std.sys.Fs.write(to, std.sys.Fs.read(from)?)?; true } catch { _ => false } }
+fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+fn why(c: gn.engine.Core) -> str { match c.snap.local.error { .Some(e) => e.clone(), .None => "" } }
+
+const RULES: str = "Portal:\n  files:\n    \"<base>/save/*.sav\":\n      tags:\n        - save\n  installDir:\n    Portal: {}\n"
+
+fn games(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: str, program: str, mut n: Count) needs { gn.engine.Inbox, gn.engine.Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let s = gn.os.separator()
+    let game = "$dir${s}watched${s}Portal"
+    let save = "$game${s}save${s}ação [1].sav"
+    copy(program, "$game${s}Portal.exe")
+    copy(program, "$game${s}unins000.exe")
+    put("$game${s}notes.exe", "no program")
+    put(save, "first")
+    let known = try { let (list, _) = gn.os.Desk.programs("$dir${s}watched")?; list.filter(|f| f.program).len() } catch { _ => 0u64 }
+    say(mut n, "only real programs are found", known == 2u64, "$known")
+    c.handle(.Local(.WatchPicked { id: "w1", path: "$dir${s}watched", error: "" }))
+    settle(mut c, b)
+    let list = c.snap.local.registrations.clone()
+    say(mut n, "a watched folder brings its game", list.len() == 1u64 && list[0].title == "Portal", "${why(c)} candidates=${c.snap.local.candidates.len()} error=${match c.snap.local.discovery_error { .Some(e) => e.clone(), .None => "" }} watches=${c.snap.local.watches.len()} done=${c.snap.local.discovery_completed} folder=${try { gn.os.Desk.folder("$dir${s}watched")? } catch { _ => "none" }} facts=${try { let f = gn.os.Desk.inspect("$game${s}Portal.exe")?; "${f.path}|${f.product}|${f.description}|${f.original}|${f.program}" } catch { _ => "none" }}")
+    if list.is_empty() { return }
+    let id = list[0].id.clone()
+    let p = c.snap.local.profiles.clone()
+    say(mut n, "the save place is known", p.len() == 1u64 && p[0].support is .Supported && p[0].files.len() == 1u64 && p[0].files[0].ends_with("ação [1].sav"), "${p.len()} ${why(c)}")
+
+    c.handle(.Command(.Local(.BackUp(id.clone()))))
+    settle(mut c, b)
+    say(mut n, "a copy is made", c.snap.local.versions.len() == 1u64 && c.snap.local.versions[0].bytes == 5u64, "${c.snap.local.jobs.len()} ${why(c)}")
+    put(save, "second!")
+    let _ = try { std.tasks.sleep(std.time.millis(1100))?; true } catch { _ => false }
+    c.handle(.Command(.Local(.BackUp(id.clone()))))
+    settle(mut c, b)
+    say(mut n, "a second copy is made", c.snap.local.versions.len() == 2u64, why(c))
+    if c.snap.local.versions.len() == 2u64 {
+        c.handle(.Command(.Local(.PreviewRestore { installation: id.clone(), backup: c.snap.local.versions[1].id.clone() })))
+        settle(mut c, b)
+        let _ = try { std.tasks.sleep(std.time.millis(1100))?; true } catch { _ => false }
+        c.handle(.Command(.Local(.ConfirmRestore)))
+        settle(mut c, b)
+        say(mut n, "the first copy comes back", read(save) == "first", why(c))
+        say(mut n, "the present files are kept", c.snap.local.versions.any(|v| v.reason is .Some(.Recovery) && v.bytes == 7u64), "")
+    }
+    // The program of the game starts, and its process is seen.
+    c.handle(.Command(.Launch { key: "manual:$id", kind: .Play }))
+    settle(mut c, b)
+    say(mut n, "the game starts", c.snap.launch is .None, "")
+    c.now += 3
+    c.tick()
+    settle(mut c, b)
+    let running = false
+    if c.snap.library is .Some(l) { for r in l.rows { if r.key == "manual:$id" { running = r.running } } }
+    say(mut n, "the running game is seen", running, "")
+    c.handle(.Command(.StopGame("manual:$id")))
+    settle(mut c, b)
+}
+
+fn tool(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: str, program: str, package: str, mut n: Count) needs { gn.engine.Inbox, gn.engine.Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let s = gn.os.separator()
+    let game = "$dir${s}Store Game"
+    copy(program, "$game${s}bin${s}Game.exe")
+    put("$game${s}bin${s}dxgi.dll", "from the game")
+    let data = c.setup.paths.tools_cache_dir()
+    let kept = "$data${s}optiscaler${s}stable${s}1.0${s}o.7z"
+    copy(package, kept)
+    let sum = std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read(kept) ?? []))
+    c.handle(.Tool(.Loaded { records: [], cache: [gn.engine.CachedPackage { tool: "optiscaler", channel: .Stable, version: "1.0", path: kept }] }))
+    c.handle(.Tool(.Fetched { tool: "optiscaler", channel: .Stable, releases: .Some([gn.contract.ToolRelease { tool_id: "optiscaler", version: "1.0", asset_name: "o.7z", sha256: .Some(sum) }]) }))
+    c.m.entries.insert("shop:77", gn.library.Entry { key: "shop:77", provider: "shop", store_id: "77", installed: true, install_dir: game.clone() })
+    c.handle(.Command(.Tool(.Open("shop:77"))))
+    settle(mut c, b)
+    let target = match c.snap.tools.modal { .Some(m) => match m.inspection { .Some(i) => match i.selected_exe { .Some(x) => x.clone(), .None => "" }, .None => "" }, .None => "" }
+    say(mut n, "the game program is found", target == "bin/Game.exe", target)
+    c.handle(.Command(.Tool(.Install)))
+    settle(mut c, b)
+    let error = match c.snap.tools.modal { .Some(m) => match m.operation { .Some(o) => match o { .Failed { message, .. } => message.clone(), _ => "busy" }, .None => "" }, .None => "no window" }
+    let size = try { std.sys.Fs.stat("$game${s}bin${s}dxgi.dll")?.len } catch { _ => 0u64 }
+    say(mut n, "the tool is installed", error.is_empty() && size > 13u64, "$error $size")
+    c.handle(.Command(.Tool(.Uninstall)))
+    settle(mut c, b)
+    let left = try { std.sys.Fs.list("$game${s}bin")?.len() } catch { _ => 0u64 }
+    say(mut n, "the game folder is as before", read("$game${s}bin${s}dxgi.dll") == "from the game" && left == 2u64, "$left")
+}
+
+pub fn main() -> u8 {
+    provide { gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() != 4u64 { std.sys.Stdio.eprintln("fieldlab FOLDER PROGRAM ASSETS PACKAGE"); return 2u8 }
+        let b: std.sync.Shared<std.sync.Mutex<Box>> = std.sync.Shared.new_mutex(Box {})
+        let n = Count {}
+        let s = gn.os.separator()
+        let done = try {
+            provide { gn.os.Desk.Live("${args[0]}${s}private", gn.os.SECRET_SERVICE), sql.sqlite.Memory, gn.engine.Inbox.Field(b), gn.net.Http.Field, gn.plugin_host.Services.Nothing } { provide { gn.engine.Stores.Live(Map.new()) } {
+                let dir = gn.os.Desk.folder(args[0])?
+                put("$dir${s}tool${s}manifest.yaml", RULES)
+                let save_tool = gn.engine.SaveTool { helper: "${args[2]}${s}ludusavi.exe", manifest: "$dir${s}tool${s}manifest.yaml", data: "$dir${s}data" }
+                let c = gn.engine.Core.new(gn.engine.Setup { windows: true, paths: gn.os.DataPaths.at("$dir${s}data"), storage: .PrivateFile, save_tool }, std.sys.Clock.wall().ns / 1_000_000_000)
+                // No secret is read or written: the start of the engine is given, not loaded.
+                c.writes = []
+                c.jobs = []
+                c.handle(.Boot(gn.engine.Boot {}))
+                c.auth.fx = []
+                c.writes = []
+                c.m.set_account("tester")
+                settle(mut c, b)
+                games(mut c, b, dir, args[1], mut n)
+                tool(mut c, b, dir, args[1], args[3], mut n)
+            } }
+            true
+        } catch { _ => false }
+        if !done { std.sys.Stdio.eprintln("FAIL  the check could not start"); n.bad += 1u64 }
+        std.sync.Shared.release_mutex(move b)
+        std.sys.Stdio.eprintln("${n.good} good, ${n.bad} bad")
+        if n.bad == 0u64 { 0u8 } else { 1u8 }
+    }
+}

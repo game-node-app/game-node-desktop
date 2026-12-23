@@ -1,0 +1,75 @@
+namespace gn.dev
+
+fn t_member(text: str) -> str {
+    match read_member("packages/x", text) { .Some(m) => "${m.name}: ${std.text.join(m.deps, " ")}", .None => "none" }
+}
+
+test "comments of a package are not a part of it" {
+    let text = "/// Package { name: \"doc\" }\n// name: \"no\"\nPackage {\n    // name: \"old\"\n    name: \"a.b\" // name: \"after\"\n    deps: [\n        // Dep { name: \"gone\" }\n        Dep { name: \"c\" } // Dep { name: \"gone.too\" }\n        /// }\n        Dep { name: \"d\" }\n    ]\n}\n"
+    assert t_member(text) == "a.b: c d"
+}
+
+test "the spaces of a package have no meaning" {
+    assert t_member("Package{name:\"a\",deps:[Dep{name:\"b\"},Dep{name:\"zip\",source:.Blood},Dep{version:\"*\",name:\"c\"}]}") == "a: b c"
+    assert t_member("Package\n{\n\tdeps  :\n\t[\n\t\tDep\n\t\t{\n\t\t\t// the name\n\t\t\tname\n\t\t\t:\n\t\t\t\"b\"\n\t\t}\n\t\tDep {\n\t\t\tname: \"zip\"\n\t\t\tsource :  .Blood // not here\n\t\t}\n\t]\n\tname   :   \"a\"\n}") == "a: b"
+}
+
+test "only the fields of the package itself give its name" {
+    assert t_member("Package { ffi: Ffi { name: \"inner\", linux: Link { name: \"more\" } }, name: \"a\" }") == "a: "
+    assert t_member("Package { ffi: Ffi { name: \"inner\" } }") == "none"
+    assert t_member("Package { name: \"\" }") == "none"
+    assert t_member("Package { name: other }") == "none"
+    assert t_member("// Package { name: \"a\" }") == "none"
+    assert t_member("Package {") == "none"
+    assert t_member("") == "none"
+}
+
+test "a text of a package can have braces and slashes" {
+    assert t_member("Package { url: \"https://x.example/}\", name: \"a\", deps: [Dep { note: \"} source: .Blood\", name: \"b\" }] }") == "a: b"
+}
+
+test "the approvals of a workspace are found with any spaces" {
+    let usual = "    grants: [\n        Grant { via: [\"a\", \"b\"], caps: [.Fs] }\n    ]\n"
+    assert grants_of("Workspace {\n    members: [\"x\"]\n$usual}\n") == usual
+    assert grants_of("Workspace {\n  grants: [\n    one\n  ]\n}\n") == "    grants: [\n    one\n  ]\n"
+    assert grants_of("Workspace {\n\tgrants :\t[ one ], members: []\n}\n") == "    grants :\t[ one ]\n"
+    assert grants_of("Workspace{grants:[Grant{via:[\"a\"]}]}") == "    grants:[Grant{via:[\"a\"]}]\n"
+}
+
+test "comments do not start or end the approvals" {
+    let text = "/// Workspace { grants: [no] }\nWorkspace {\n    // grants: [ old ]\n    members: [\"grants: [\"]\n    grants: [\n        // ]\n        one // ]\n    ] // the end ]\n}\n"
+    assert grants_of(text) == "    grants: [\n        // ]\n        one // ]\n    ]\n"
+}
+
+test "a workspace can have no approvals" {
+    assert grants_of("Workspace {\n    members: []\n}\n") == ""
+    assert grants_of("Workspace {\n    // grants: [\n    // ]\n}\n") == ""
+    assert grants_of("Workspace { grants: [ one") == ""
+    assert grants_of("") == ""
+}
+
+test "a dependency in a comment is not one" {
+    assert names("Package { deps: [Dep { name: \"sql.sqlite\", source: .Blood }] }", "sql.sqlite")
+    assert !names("Package { deps: [\n// Dep { name: \"sql.sqlite\", source: .Blood }\n] }", "sql.sqlite")
+}
+
+fn t_all() -> Vec<Member> {
+    [
+        Member { name: "app", path: "packages/z", deps: ["left", "right"] }
+        Member { name: "left", path: "packages/b", deps: ["base"] }
+        Member { name: "right", path: "packages/a", deps: ["base", "left"] }
+        Member { name: "base", path: "vendor/base" }
+        Member { name: "loop", path: "packages/l", deps: ["loop"] }
+        Member { name: "broken", path: "packages/c", deps: ["nobody"] }
+    ]
+}
+
+fn t_closure(name: str) -> str { try { std.text.join([m.name.clone() for m in closure(t_all(), name)?], " ") } catch { Stop { why, .. } => why } }
+
+test "a package brings each dependency once, in the order of the folders" {
+    assert t_closure("app") == "right left app base"
+    assert t_closure("base") == "base"
+    assert t_closure("loop") == "loop"
+}
+
+test "a dependency that is not there has a name in the message" { assert t_closure("broken") == "no package has the name nobody" }

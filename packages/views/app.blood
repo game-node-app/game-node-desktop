@@ -1,0 +1,507 @@
+/// The whole interface: its state, its messages and what each message does.
+///
+/// Views only read `App`. A message either changes the interface state here or becomes a
+/// `gn.contract.Command` in `App.out`, which the main loop hands to the backend.
+namespace gn.views
+
+@derive(Copy, Eq, Show)
+pub enum Page { Library, Catalog }
+
+@derive(Copy, Eq, Show)
+pub enum Topic { Account, Stores, DrmFree, Backups, General, Tools, Plugins, About }
+
+/// The open menu or popover; there is one at a time.
+@derive(Eq)
+pub enum Menu { None, App, Sort, Group, Filters, SavedView(u64), Game, More, Status, Collections, Select(str), RowStatus, RowCollections, Catalog }
+
+/// Windows over the page that the interface opens by itself, the newest last.
+@derive(Eq)
+pub enum Dialog {
+    Settings, Palette, Shortcuts, SaveView, RenameView(u64), DeleteView(u64)
+    Discovery, LocalEditor(str), RemoveLocal(str), Saves(str)
+    Licenses, Log, DiscardDraft, SyncInfo, RemovePlugin(str)
+}
+
+pub struct Toast {
+    pub id: str
+    pub tone: gn.uikit.Tone = .Neutral
+    pub busy: bool = false
+    pub title: str
+    pub body: str = ""
+    pub actions: Vec<(str, Msg)> = []
+    pub percent: Option<u64> = .None
+    /// Unix seconds when it goes away; 0 keeps it until the user closes it.
+    pub until: i64 = 0
+}
+
+pub enum Msg {
+    None
+    Do(gn.contract.Command)
+    /// One command for the library, the most common kind.
+    Lib(gn.contract.LibraryInput)
+    All(Vec<Msg>)
+    Go(Page)
+    Scope(gn.contract.LibraryScope)
+    Store(str)
+    Open { menu: Menu, at: ui.Rect }
+    /// A menu at the right of an item of the open menu.
+    OpenSub { menu: Menu, x: f32, y: f32 }
+    CloseMenu
+    /// Opens the match window for each selected game in turn.
+    MatchAll
+    Tip { text: str, at: ui.Rect }
+    Untip
+    Show(Dialog)
+    Hide
+    Settings(Topic)
+    Edit { name: str, change: ui.FieldChange }
+    Fill { name: str, text: str }
+    Press { key: str, button: ui.Button, clicks: u32, mods: ui.Mods, x: f32, y: f32 }
+    Wheel { list: str, dy: f32, view: f32, total: f32 }
+    DragBar { list: str, kind: ui.DragKind, by: f32, ratio: f32 }
+    Resize { sidebar: bool, kind: ui.DragKind, dx: f32 }
+    Float { name: str, d: gn.uikit.FloatDrag }
+    Move { to: gn.contract.Direction, extend: bool }
+    Activate
+    GameMenu
+    ToggleFavorite
+    FlipSort
+    Escape
+    FocusSearch
+    Dismiss(str)
+    DropToast(str)
+    Set { name: str, value: str }
+    Window(ui.WindowCommand)
+    Changed(ui.WindowInfo)
+    CloseAsked
+    /// Brings the open window to the front.
+    Raise
+    Quit
+    Tick
+    Wake
+    Palette(PaletteStep)
+    CloseSettings
+    /// Puts the keyboard in this text field as soon as it is on the screen.
+    Focus(str)
+    Focused { name: str, on: bool }
+    /// The field of the last `Focus` is on the screen now.
+    FocusNow
+    SaveDraft
+    Revert
+    /// Drops the unsaved settings and goes on with what waited for the answer.
+    Discard
+    /// A short success message with the text of this key.
+    Say(str)
+    StoreSignOut(str)
+    CatalogPress { id: str, button: ui.Button, x: f32, y: f32 }
+    CatalogKey(CatalogKey)
+    /// Opens the details of a catalog game; empty closes them.
+    CatalogPick(str)
+    ShowInLibrary(str)
+    SaveEditor(str)
+    /// Another program of the same folder, for the game editor.
+    EditorTarget(str)
+}
+
+pub enum PaletteStep { Up, Down, Run, Pick(u64), Hover(u64), Menu }
+
+pub struct App {
+    pub snap: gn.contract.Snapshot = gn.contract.Snapshot {}
+    pub loc: gn.i18n.Locale = .En
+    pub out: Vec<gn.contract.Command> = []
+    /// What `on` asks of the window after a message.
+    window_out: Vec<ui.WindowCommand> = []
+    pub w: f32 = 1280.0
+    pub h: f32 = 800.0
+    pub maximized: bool = false
+    pub quit: bool = false
+    /// No window: the app lives in the tray.
+    pub hidden: bool = false
+    /// The window does not open yet: the saved settings with its place are still being read.
+    pub waiting: bool = false
+    pub raising: bool = false
+    pub page: Page = .Library
+    pub menu: Menu = .None
+    pub at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub sub: Menu = .None
+    pub sub_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub tip: str = ""
+    pub tip_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub dialogs: Vec<Dialog> = []
+    pub topic: Topic = .Account
+    pub fields: Map<str, ui.TextField> = Map.new()
+    /// Small named choices of open dialogs, such as a picked radio button.
+    pub values: Map<str, str> = Map.new()
+    /// How far each list is scrolled.
+    pub scrolls: Map<str, f32> = Map.new()
+    pub drag_scroll: f32 = 0.0
+    /// The height of the library list in the last frame, in points.
+    /// The field that has the keyboard, and the one that must get it when it is on the screen.
+    pub focused: str = ""
+    want_focus: str = ""
+    field_id: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0u64)
+    pub list_h: std.sync.Atomic<u32> = std.sync.Atomic.new<u32>(600u32)
+    pub covers: Map<str, ui.ImageId> = Map.new()
+    pub sidebar_drag: Option<f32> = .None
+    pub detail_drag: Option<f32> = .None
+    pub floats: Map<str, gn.uikit.Float> = Map.new()
+    pub float_from: gn.uikit.Float = gn.uikit.Float {}
+    pub toasts: Vec<Toast> = []
+    pub dismissed: Vec<str> = []
+    pub palette_at: u64 = 0
+    /// The license notices that come with the program, line by line.
+    pub notices_text: Vec<str> = []
+    /// Games that still wait for their match window, and the selection to restore after them.
+    queue: Vec<str> = []
+    queue_from: Vec<str> = []
+    queue_on: bool = false
+    seen: Seen = Seen {}
+    /// Counts the pages of the settings window that were opened, so that each one starts at its top.
+    pub visit: u64 = 0
+    /// The settings page to open after the answer about unsaved changes; none closes the window.
+    after: Option<Topic> = .None
+    picked_run: u64 = 0
+    seen_topic: str = ""
+    revealed: str = ""
+    touched: bool = true
+    sent_columns: u64 = 0
+    /// Text edits sent to the backend; see `Snapshot.edits`.
+    edits: u64 = 0
+}
+
+pub fn App.t(a: App, key: str) -> str { gn.i18n.tr(a.loc, key) }
+
+/// Replaces the first `{}` (or every `{0}`) of `text`.
+pub fn put(text: str, x: str) -> str {
+    let at = text.find("{}") catch { NotFound => return text.replace("{0}", x) }
+    let head: str = text[0..at].clone()
+    let tail: str = text[at + 2u64..text.len()].clone()
+    "$head$x$tail"
+}
+
+pub fn App.t1(a: App, key: str, x: str) -> str { put(a.t(key), x) }
+pub fn App.t2(a: App, key: str, x: str, y: str) -> str {
+    let text = a.t(key)
+    if text.contains("{0}") { text.replace("{0}", x).replace("{1}", y) } else { put(put(text, x), y) }
+}
+/// `one` when `n` is 1, else `many` with the number.
+pub fn App.tn(a: App, one: str, many: str, n: u64) -> str { if n == 1u64 { a.t(one) } else { a.t1(many, "$n") } }
+
+pub fn App.signed_in(a: App) -> bool { a.snap.auth is .SignedIn(_) }
+pub fn App.text(a: App, name: str) -> str { if a.fields.get_view(name) is .Some(f) { f.value.clone() } else { "" } }
+pub fn App.value(a: App, name: str) -> str { a.values.lookup(name) ?? "" }
+pub fn App.scroll(a: App, name: str) -> f32 { a.scrolls.lookup(name) ?? 0.0 }
+pub fn App.float(a: App, name: str) -> gn.uikit.Float { a.floats.lookup(name) ?? gn.uikit.Float {} }
+pub fn App.showing(a: App, d: Dialog) -> bool { a.dialogs.any(|x| x == d) }
+
+pub fn App.set_text(mut a: App, name: str, text: str) {
+    let f = ui.TextField {}
+    f.set(text)
+    a.fields.insert(name.clone(), move f)
+}
+
+/// Something over the page owns the keyboard.
+pub fn App.covered(a: App) -> bool {
+    if !a.dialogs.is_empty() || !(a.menu is .None) { return true }
+    let x = a.snap.plugin_view
+    if x.review is .Some(_) || x.question is .Some(_) || x.form is .Some(_) { return true }
+    if a.snap.tools.modal is .Some(_) || a.snap.achievements is .Some(_) || a.snap.local.pending_claim is .Some(_) { return true }
+    a.snap.library is .Some(l) && (l.match_dialog is .Some(_) || l.add_dialog is .Some(_))
+}
+
+/// Takes a newer snapshot from the backend.
+pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
+    a.loc = match s.preferences.locale {
+        .System => if s.info.system_pt_br { .PtBr } else { .En }
+        .En => .En
+        .PtBr => .PtBr
+    }
+    if s.library is .Some(l) {
+        let current = s.edits >= a.edits
+        if current && a.text("search") != l.search { a.set_text("search", l.search) }
+        if l.catalog.query != a.text("catalog") && l.catalog.query.is_empty() && !(a.page is .Catalog) { a.set_text("catalog", "") }
+        if l.match_dialog is .Some(m) {
+            if a.value("match-for") != m.entry_key { a.values.insert("match-for", m.entry_key.clone()); a.set_text("match", m.query) }
+        } else { let _ = a.values.remove("match-for") }
+        if current && l.add_dialog is .Some(d) && d.new_collection is .Some(n) { if n.name != a.text("new-collection") { a.set_text("new-collection", n.name) } }
+    }
+    a.touched = true
+    if s.raise != a.snap.raise { a.hidden = false; a.raising = true }
+    // Without a tray nobody could open the window again.
+    if !s.info.background_supported { a.hidden = false }
+    if s.local.picked_run != a.picked_run { a.picked_run = s.local.picked_run; a.set_text("backup-destination", s.local.picked_destination); a.values.insert("draft-destination", "1") }
+    else if a.value("draft-destination") != "1" && a.text("backup-destination") != s.local.settings.destination { a.set_text("backup-destination", s.local.settings.destination) }
+    let had_match = a.snap.library is .Some(l) && l.match_dialog is .Some(_)
+    notices(mut a, s)
+    plugin_changes(mut a, s)
+    if s.achievements is .None { let _ = a.values.remove("ach-filter"); let _ = a.values.remove("ach-sort"); a.scrolls.insert("ach", 0.0) }
+    a.snap = move s
+    for d in a.dialogs.clone() { if d is .LocalEditor(key) { fill_editor(mut a, key, false) } }
+    if a.queue_on && had_match && a.snap.library is .Some(l) && l.match_dialog is .None { next_match(mut a) }
+    if !a.signed_in() && a.snap.library is .None { a.page = .Library }
+    reveal(mut a)
+}
+
+/// A store account that was checked this many seconds ago is checked again when its page opens.
+const FRESH: i64 = 300
+
+fn send(mut a: App, move c: gn.contract.Command) {
+    if c is .Library(x) && x.is_text_edit() { a.edits += 1u64 }
+    // A new copy answers the old failure.
+    if c is .CopyText(_) { a.toasts.retain(|t| t.id != COPY_FAILED) }
+    a.out.push(move c)
+}
+
+pub fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    let resized = msg is .Changed(_)
+    // Read before the update, because a hidden window has no place.
+    let place: Option<gn.contract.WindowGeometry> = if msg is .CloseAsked { a.leaving() } else { .None }
+    update(mut a, move msg, mut cmds)
+    for cmd in std.mem.take(mut a.window_out) { let _ = ui.window_command(ui.main_window(), cmd) }
+    if resized { a.maximized = ui.window_state(ui.main_window()).maximized }
+    // When the program quits instead, its end saves the place.
+    if a.hidden && place is .Some(g) { send(mut a, .SaveWindow(g)) }
+}
+
+/// What a message does to the state. It does not touch the window: `on` runs `window_out`.
+fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    a.touched = true
+    match move msg {
+        .None => {}
+        .Do(c) => { close_menu(mut a); send(mut a, move c) }
+        .Lib(i) => { close_menu(mut a); send(mut a, .Library(move i)) }
+        .All(list) => { for m in move list { update(mut a, move m, mut cmds) } }
+        .Go(p) => { close_menu(mut a); if p is .Catalog && !(a.page is .Catalog) { want(mut a, "catalog") }; a.page = p }
+        .Scope(s) => {
+            close_menu(mut a)
+            a.page = .Library
+            let all = s is .All
+            if all { send(mut a, .Library(.SetStore(""))) } else { send(mut a, .Library(.SetScope(move s))) }
+        }
+        .Store(id) => { a.page = .Library; send(mut a, .Library(.SetStore(move id))) }
+        .Open { menu, at } => { a.tip = ""; a.sub = .None; if a.menu == menu { a.menu = .None } else { a.menu = move menu; a.at = at } }
+        .OpenSub { menu, x, y } => { if a.sub == menu { a.sub = .None } else { a.sub = move menu; a.sub_at = ui.Rect { x, y, w: 0.0, h: 0.0 } } }
+        .MatchAll => {
+            let keys: Vec<str> = []
+            let from: Vec<str> = []
+            if a.snap.library is .Some(l) { keys = reviewable(l); from = l.selected.clone() }
+            if !keys.is_empty() { a.queue = move keys; a.queue_from = move from; a.queue_on = true; next_match(mut a) }
+        }
+        .Tip { text, at } => { a.tip = move text; a.tip_at = at }
+        .Untip => a.tip = ""
+        .CloseMenu => close_menu(mut a)
+        .Show(d) => { close_menu(mut a); open(mut a, move d, mut cmds) }
+        .Hide => { if !a.dialogs.is_empty() { let gone = try { a.dialogs.pop()? } catch { NotFound => .DiscardDraft }; if gone is .Discovery { send(mut a, .Local(.DismissFound)) } } }
+        .Settings(t) => {
+            close_menu(mut a)
+            let shown = a.showing(.Settings)
+            if shown && a.topic == t { return }
+            if shown && !a.unsaved().is_empty() { a.after = .Some(t); open(mut a, .DiscardDraft, mut cmds); return }
+            a.topic = t
+            a.visit += 1u64
+            if t is .Stores {
+                for x in a.snap.store_accounts.clone() {
+                    if x.state is .Connected && a.snap.now - (x.last_checked_at ?? 0) > FRESH { send(mut a, .Account(.Check(x.provider.clone()))) }
+                }
+            }
+            if t is .Backups { send(mut a, .Local(.LoadUsage)) }
+            if !shown { a.set_text("settings-search", ""); open(mut a, .Settings, mut cmds) }
+        }
+        .Edit { name, change } => edit(mut a, name, change)
+        .Fill { name, text } => { a.set_text(name, text); typed(mut a, name) }
+        .Press { key, button, clicks, mods, x, y } => press(mut a, key, button, clicks, mods, x, y)
+        .Wheel { list, dy, view, total } => {
+            let most = std.num.max<f32>(0.0, total - view)
+            a.scrolls.insert(list.clone(), std.num.clamp<f32>(std.num.min<f32>(a.scroll(list), most) + dy, 0.0, most))
+        }
+        .DragBar { list, kind, by, ratio } => {
+            if kind is .Start { a.drag_scroll = a.scroll(list) }
+            a.scrolls.insert(list.clone(), std.num.max<f32>(0.0, a.drag_scroll + by * ratio))
+        }
+        .Resize { sidebar, kind, dx } => resize(mut a, sidebar, kind, dx)
+        .Float { name, d } => { let from = a.float_from; let next = d.apply(mut from); a.float_from = from; a.floats.insert(move name, next) }
+        .Move { to, extend } => send(mut a, .Library(.Move { direction: to, extend }))
+        .Activate => activate(mut a)
+        .GameMenu => { if a.snap.library is .Some(l) && l.focused is .Some(_) { a.menu = .Game; a.at = ui.Rect { x: a.w / 2.0, y: a.h / 3.0, w: 0.0, h: 0.0 } } }
+        .ToggleFavorite => {
+            let input: Option<gn.contract.LibraryInput> = .None
+            if a.snap.library is .Some(l) && l.focused is .Some(k) { for r in l.rows { if r.key == k { input = .Some(.SetFavorites { keys: [k.clone()], favorite: !r.is_favorite }) } } }
+            if move input is .Some(i) { send(mut a, .Library(move i)) }
+        }
+        .FlipSort => {
+            let sort: Option<gn.contract.Sort> = .None
+            if a.snap.library is .Some(l) { sort = .Some(gn.contract.Sort { key: l.layout.sort.key, direction: if l.layout.sort.direction is .Descending { .Ascending } else { .Descending } }) }
+            if sort is .Some(s) { send(mut a, .Library(.SetSort(s))) }
+        }
+        .Escape => send(mut a, .Library(.ClearSelection))
+        .FocusSearch => want(mut a, "search")
+        .Dismiss(key) => a.dismissed.push(move key)
+        .DropToast(id) => a.toasts.retain(|t| t.id != id)
+        .Set { name, value } => { close_menu(mut a); a.values.insert(move name, move value) }
+        .Window(cmd) => a.window_out.push(cmd)
+        .Changed(info) => {
+            a.w = info.w
+            a.h = info.h
+            columns(mut a)
+        }
+        .CloseAsked => {
+            // Only Windows keeps the app in the tray; a Linux desktop may have no tray at all.
+            if !(a.snap.info.windows && a.snap.preferences.close_to_tray && a.snap.info.background_supported) { cmds.quit(); return }
+            close_menu(mut a)
+            a.hidden = true
+        }
+        .Raise => a.window_out.push(.Focus)
+        .Quit => { cmds.quit() }
+        .Tick => { let now = a.snap.now; a.toasts.retain(|t| t.until == 0 || t.until > now) }
+        .Wake => {}
+        .Palette(step) => palette_step(mut a, move step, mut cmds)
+        .CloseSettings => {
+            close_menu(mut a)
+            if a.unsaved().is_empty() { a.dialogs.retain(|d| !(d is .Settings)) } else { a.after = .None; open(mut a, .DiscardDraft, mut cmds) }
+        }
+        .Focus(name) => want(mut a, name)
+        .Focused { name, on } => { if on { a.focused = move name } else if a.focused == name { a.focused = "" } }
+        .FocusNow => { cmds.focus(ui.Id.from_raw(a.field_id.load(.Relaxed))); a.want_focus = "" }
+        .SaveDraft => { let d = a.draft(); send(mut a, .Local(.SaveBackupSettings(move d))); say(mut a, "settings.unsaved.saved") }
+        .Revert => drop_draft(mut a)
+        .Discard => {
+            drop_draft(mut a)
+            a.dialogs.retain(|d| !(d is .DiscardDraft))
+            if a.after is .Some(t) { update(mut a, .Settings(t), mut cmds) } else { a.dialogs.retain(|d| !(d is .Settings)) }
+        }
+        .Say(key) => say(mut a, key)
+        .CatalogPress { id, button, x, y } => catalog_press(mut a, id, button, x, y)
+        .CatalogKey(k) => catalog_key(mut a, k)
+        .CatalogPick(id) => { close_menu(mut a); catalog_pick(mut a, id) }
+        .ShowInLibrary(key) => { close_menu(mut a); show_in_library(mut a, key) }
+        .SaveEditor(key) => save_editor(mut a, key)
+        .EditorTarget(exe) => {
+            close_menu(mut a)
+            let games = a.lines_of("ed-game")
+            if games.is_empty() || (games.len() == 1u64 && games[0] == a.text("ed-exe")) { a.set_lines("ed-game", [exe.clone()]) }
+            a.set_text("ed-exe", exe)
+        }
+        .StoreSignOut(id) => {
+            let text = a.tp("settings.storeSignedOutToast", [("provider", provider_name(a, id))])
+            a.toast(Toast { id: "store-out", tone: .Success, title: text })
+            let x: gn.contract.AccountInput = .SignOut(id.clone())
+            for s in a.snap.store_accounts { if s.provider == id && s.state is .CredentialError { x = .RemoveCredential(id.clone()) } }
+            send(mut a, .Account(move x))
+        }
+    }
+}
+
+fn want(mut a: App, name: str) { a.want_focus = name.clone(); a.field_id.store(0u64, .Relaxed) }
+
+/// The field that must get the keyboard was drawn; `Msg.FocusNow` does the rest.
+pub fn App.focus_ready(a: App) -> bool { !a.want_focus.is_empty() && a.field_id.load(.Relaxed) != 0u64 }
+
+fn say(mut a: App, key: str) { let text = a.t(key); a.toast(Toast { id: key.clone(), tone: .Success, title: text }) }
+
+fn close_menu(mut a: App) { a.menu = .None; a.sub = .None; a.tip = "" }
+
+fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) {
+    match d {
+        .Palette => { a.set_text("palette", ""); a.palette_at = 0u64; a.dialogs.retain(|x| !(x is .Palette)); want(mut a, "palette") }
+        .SaveView => { a.set_text("view-name", ""); let _ = a.values.remove("view-touched"); want(mut a, "view-name") }
+        .RenameView(id) => {
+            let name = ""
+            if a.snap.library is .Some(l) { for v in l.saved_views { if v.id == id { name = v.name.clone() } } }
+            a.set_text("view-name", name)
+        }
+        .LocalEditor(key) => fill_editor(mut a, key, true)
+        .RemoveLocal(_) => a.values.insert("remove-again", "")
+        .Discovery => a.values.insert("found-again", "")
+        .Log => { a.values.insert("log-copied", ""); send(mut a, .LoadLog) }
+        .Saves(key) => {
+            a.values.insert("save-files", "")
+            a.set_text("save-path", "")
+            let title = if profile_of(a, registration_id(key)) is .Some(p) { p.title } else { "" }
+            a.set_text("save-title", title)
+        }
+        _ => {}
+    }
+    a.dialogs.push(move d)
+}
+
+fn edit(mut a: App, name: str, change: ui.FieldChange) {
+    let f = a.fields.lookup(name) ?? ui.TextField {}
+    let before = f.value.clone()
+    let _ = f.apply_change(change)
+    let changed = f.value != before
+    a.fields.insert(name.clone(), move f)
+    if changed { if name == "view-name" { a.values.insert("view-touched", "1") }; typed(mut a, name) }
+}
+
+/// What the text of field `name` means to the backend.
+fn typed(mut a: App, name: str) {
+    if name.contains("#") { a.grow_lines(name); return }
+    let text = a.text(name)
+    if name == "search" { a.scrolls.insert("library", 0.0); send(mut a, .Library(.SetSearch(move text))) }
+    else if name == "match" { send(mut a, .Library(.SetMatchQuery(move text))) }
+    else if name == "new-collection" { send(mut a, .Library(.SetNewCollectionName(move text))) }
+    else if name == "palette" { a.palette_at = 0u64 }
+    else if name == "backup-destination" { a.values.insert("draft-destination", "1") }
+    else if name == "settings-search" {
+        if first_topic(a) is .Some(t) && t != a.topic && text != a.seen_topic && a.unsaved().is_empty() { a.topic = t; a.visit += 1u64; if t is .Backups { send(mut a, .Local(.LoadUsage)) } }
+        a.seen_topic = move text
+    }
+    else if name == "catalog" { a.scrolls.insert("catalog", 0.0); let _ = a.values.remove("catalog-pick"); send(mut a, .Library(if text.trim().is_empty() { .CatalogClear } else { .CatalogSearch(move text) })) }
+}
+
+fn press(mut a: App, key: str, button: ui.Button, clicks: u32, mods: ui.Mods, x: f32, y: f32) {
+    if button is .Middle { return }
+    if button is .Right {
+        let picked = a.snap.library is .Some(l) && l.selected.contains(key)
+        if !picked { send(mut a, .Library(.Select { key: key.clone(), mode: .Replace })) }
+        a.menu = .Game
+        a.at = ui.Rect { x, y, w: 0.0, h: 0.0 }
+        return
+    }
+    if clicks == 2u32 && !mods.ctrl && !mods.shift && !mods.cmd { launch_or_install(mut a, key); return }
+    if clicks > 1u32 { return }
+    let mode: gn.contract.SelectMode = if mods.shift { .Range } else if mods.ctrl || mods.cmd { .Toggle } else { .Replace }
+    send(mut a, .Library(.Select { key: key.clone(), mode }))
+}
+
+fn activate(mut a: App) {
+    let key = ""
+    if a.snap.library is .Some(l) && l.focused is .Some(k) { key = k.clone() }
+    if !key.is_empty() { launch_or_install(mut a, key) }
+}
+
+fn launch_or_install(mut a: App, key: str) {
+    let kind: Option<gn.contract.LaunchKind> = .None
+    if a.snap.library is .Some(l) { for r in l.rows { if r.key == key { kind = primary_action(a, r) } } }
+    if kind is .Some(k) { send(mut a, .Launch { key: key.clone(), kind: k }) }
+}
+
+/// Goes on with "Match…" for many games: the next one, or back to the first selection.
+fn next_match(mut a: App) {
+    if a.queue.is_empty() {
+        a.queue_on = false
+        let from = std.mem.take(mut a.queue_from)
+        for n in 0..from.len() { send(mut a, .Library(.Select { key: from[n].clone(), mode: if n == 0u64 { .Replace } else { .Toggle } })) }
+        return
+    }
+    let key = a.queue.remove(0u64) ?? ""
+    send(mut a, .Library(.Select { key: move key, mode: .Replace }))
+    send(mut a, .Library(.OpenMatch))
+}
+
+fn resize(mut a: App, sidebar: bool, kind: ui.DragKind, dx: f32) {
+    let done = kind is .End | .Cancel
+    let base: f32 = if a.snap.library is .Some(l) { if sidebar { l.layout.sidebar_width.to_f32() } else { l.layout.detail_width.to_f32() } } else { return }
+    let (low, high): (f32, f32) = if sidebar { (160.0, 360.0) } else { (DETAIL_MIN, DETAIL_MAX) }
+    let next = std.num.clamp<f32>(std.f32.round(if sidebar { base + dx } else { base - dx }), low, high)
+    let drag: Option<f32> = if done { .None } else { .Some(next) }
+    if sidebar { a.sidebar_drag = drag } else { a.detail_drag = drag }
+    if done { send(mut a, .Library(if sidebar { .SetSidebarWidth(next.to_u64()) } else { .SetDetailWidth(next.to_u64()) })) }
+    columns(mut a)
+}
+
+/// Tells the engine how many tiles a line has, for the Up and Down keys.
+fn columns(mut a: App) {
+    let .Some(n) = grid_columns(a) else { return }
+    if n != a.sent_columns { a.sent_columns = n; send(mut a, .Library(.SetColumns(n))) }
+}

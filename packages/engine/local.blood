@@ -1,0 +1,663 @@
+/// DRM-free games: what the user added, what the watched folders hold, and the claims between them
+/// and the stores. The disk work is in `localwork.blood`, the saves are in `saves.blood`.
+namespace gn.engine
+
+// The errors of this part are texts of `gn.contract.LocalProblem`.
+fn not_here() -> str { bad(.NotHere, "this operation is unavailable on this platform").text }
+fn bad_target() -> str { bad(.BadTarget, "invalid executable or game folder").text }
+fn changed() -> str { bad(.Changed, "game settings changed; reopen the editor").text }
+
+const LOOK_EVERY: i64 = 5
+const RESCAN_EVERY: i64 = 1800
+const CALM_AFTER_CHANGE: i64 = 5
+const CALM_AFTER_SCAN: i64 = 60
+
+/// A program that was found, with the game it would become.
+pub struct Offer { pub c: gn.contract.Candidate, pub game: gn.store.LocalGame }
+pub struct WatchReport { pub id: str, pub path: str, pub offers: Vec<Offer> = [], pub incomplete: bool = false, pub checked: bool = false, pub error: str = "" }
+
+pub enum LocalEvent {
+    Picked { replace: str, game: Option<gn.store.LocalGame>, error: str }
+    Checked { game: gn.store.LocalGame, was: u64, transfer: bool, error: str }
+    Found { reports: Vec<WatchReport>, everything: bool }
+    Reviewed { games: Vec<(str, gn.store.LocalGame)>, error: str }
+    Looked(Vec<(str, bool)>)
+    WatchPicked { id: str, path: str, error: str }
+    CoverPicked { id: str, epoch: u64, file: str, error: Option<gn.contract.CoverError> }
+    Learned { id: str, revision: u64, programs: Vec<str> }
+    Inferred { id: str, revision: u64, account: str, game: Option<gn.library.Game> }
+    Suggested { title: str, best: Option<gn.contract.SuggestionView>, rejected: bool }
+    Enriched(Vec<Enriched>)
+    SavePicked { id: str, path: str, error: str }
+    SaveMade { save: Option<gn.store.Save>, error: str }
+    DestinationPicked { path: str, error: str }
+    SettingsChecked { settings: gn.contract.BackupSettings, error: str }
+    BackupDone { work: gn.store.Work, meta: Option<gn.store.Meta> }
+    History { id: str, versions: Vec<gn.contract.BackupVersion>, error: str }
+    Plan { id: str, version: gn.contract.BackupVersion, targets: Vec<str>, error: str }
+    Restored { id: str, meta: Option<gn.store.Meta>, error: str }
+    Usage(gn.contract.BackupUsage)
+    /// The job that had the backup program to itself has ended.
+    LaneFree
+}
+
+pub struct Local {
+    games: Vec<gn.store.LocalGame> = []
+    watches: Vec<gn.store.Watch> = []
+    found: Vec<gn.contract.Candidate> = []
+    saves: Vec<gn.store.Save> = []
+    works: Vec<gn.store.Work> = []
+    metas: Vec<gn.store.Meta> = []
+    settings: gn.contract.BackupSettings = gn.contract.BackupSettings {}
+    inferred: Map<str, gn.store.Inferred> = Map.new()
+    /// Another change of the games is under way.
+    busy: bool = false
+    /// The game that waits for the answer about a store entry.
+    draft: Option<gn.store.LocalGame> = .None
+    // Covers the user picked and did not save.
+    covers: Map<str, str> = Map.new()
+    epochs: Map<str, u64> = Map.new()
+    // Folder checks.
+    checking: Vec<str> = []
+    scanning: bool = false
+    again: bool = false
+    next_scan: i64 = 0
+    scan_ended: i64 = 0
+    changed_at: i64 = 0
+    next_look: i64 = 0
+    looking: bool = false
+    looked: bool = false
+    followed: str = ""
+    // Names.
+    tried: Map<str, u64> = Map.new()
+    asked: Set<str> = Set.new()
+    titles: Map<str, Option<gn.contract.SuggestionView>> = Map.new()
+    asking: bool = false
+    // One job at a time owns the backup program.
+    lane: Vec<LocalJob> = []
+    lane_busy: bool = false
+    backing_up: bool = false
+    restore: Option<gn.contract.BackupVersion> = .None
+    next_manifest: i64 = 0
+    serial: u64 = 0
+}
+
+fn put_game(mut c: Core, g: gn.store.LocalGame) {
+    let known = c.local.games.find_index(|x| x.r.id == g.r.id)
+    if known is .Some(n) { c.local.games[n] = g.clone() } else { c.local.games.push(g.clone()) }
+    c.writes.push(.Write([.LocalGame(g.clone())]))
+    c.m.set_cover(g.key(), if g.r.removed { .None } else { g.r.custom_cover })
+}
+
+fn put_watch(mut c: Core, w: gn.store.Watch) {
+    let known = c.local.watches.find_index(|x| x.id == w.id)
+    if known is .Some(n) { c.local.watches[n] = w.clone() } else { c.local.watches.push(w.clone()) }
+    c.writes.push(.Write([.Watch(w.clone())]))
+}
+
+fn put_found(mut c: Core, x: gn.contract.Candidate) {
+    let known = c.local.found.find_index(|y| y.fingerprint == x.fingerprint)
+    if known is .Some(n) { c.local.found[n] = x.clone() } else { c.local.found.push(x.clone()) }
+    c.writes.push(.Write([.Found(x.clone())]))
+}
+
+fn drop_found(mut c: Core, fingerprint: str) {
+    c.local.found.retain(|x| x.fingerprint != fingerprint)
+    c.writes.push(.Write([.DropFound(fingerprint.clone())]))
+}
+
+fn game_of(c: Core, id: str) -> Option<gn.store.LocalGame> { for g in c.local.games { if g.r.id == id { return .Some(g.clone()) } }; .None }
+fn active_game(c: Core, id: str) -> Option<gn.store.LocalGame> { if game_of(c, id) is .Some(g) { if !g.r.removed { return .Some(g) } }; .None }
+
+/// One change at a time. False when another one still runs.
+fn start(mut c: Core) -> bool {
+    if c.local.busy { return false }
+    c.local.busy = true
+    c.snap.local.error = .None
+    true
+}
+
+/// Ends a change that `start` began.
+fn finish(mut c: Core, error: str) {
+    c.local.busy = false
+    c.snap.local.error = if error.is_empty() { .None } else { .Some(error.clone()) }
+    c.m.request_scan()
+    enrich(mut c)
+}
+
+fn local_failed(mut c: Core, error: str) { if !error.is_empty() { c.snap.local.error = .Some(error.clone()) } }
+
+// --- start -------------------------------------------------------------------------------------
+
+fn local_boot(mut c: Core, d: gn.store.LocalDocs) {
+    c.local.games = d.games.clone()
+    c.local.watches = d.watches.clone()
+    c.local.found = d.found.clone()
+    c.local.saves = d.saves.clone()
+    c.local.metas = d.metas.clone()
+    if d.settings is .Some(s) { c.local.settings = s.clone() }
+    if c.local.settings.destination.is_empty() { c.local.settings.destination = gn.os.join(c.setup.paths.data_dir(), "backups") }
+    c.snap.local.discovery_last_checked_at = d.checked
+    for w in d.works {
+        // A copy that the end of the app cut starts again.
+        if w.j.state is .Running { put_work(mut c, gn.store.Work { j: gn.contract.BackupJob { state: .Queued, ready_at: c.now, ..w.j.clone() }, ..w.clone() }) } else { c.local.works.push(w.clone()) }
+    }
+    c.local.next_scan = c.now + RESCAN_EVERY
+    c.local.next_manifest = c.now + 60
+    if c.settings.preferences.discovery_on_start { discover(mut c, "") }
+}
+
+/// The library of an account opened: its own names for the games come back.
+fn local_shown(mut c: Core) {
+    c.local.tried = Map.new()
+    c.local.titles = Map.new()
+    for g in c.local.games.clone() {
+        if g.r.removed { continue }
+        c.m.set_cover(g.key(), g.r.custom_cover)
+        if c.local.inferred.lookup(g.r.id) is .Some(i) { if i.revision == g.r.revision { c.m.set_inferred(g.key(), i.game) } }
+    }
+    enrich(mut c)
+}
+
+fn local_scan(mut c: Core, op: u64) { c.jobs.push(.Local(.Records { op, games: c.local.games.filter(|g| !g.r.removed) })) }
+fn local_scanned(mut c: Core) {}
+
+// --- commands ----------------------------------------------------------------------------------
+
+fn local_input(mut c: Core, i: gn.contract.LocalInput) {
+    match i {
+        .DismissError => { c.snap.local.error = .None }
+        .DismissFound => { c.snap.local.recently_added = [] }
+        .PickGame => pick_game(mut c, "")
+        .Relocate(id) => pick_game(mut c, id)
+        .Save(r) => save_game(mut c, r)
+        .Remove { id, allow_rediscovery } => remove_game(mut c, id, allow_rediscovery)
+        .AddWatch => c.jobs.push(.Local(.PickWatch(host_texts(c).pick_watch)))
+        .RemoveWatch(id) => { for w in c.local.watches.clone() { if w.id == id { put_watch(mut c, gn.store.Watch { enabled: false, ..w.clone() }) } } }
+        .CheckWatches => discover(mut c, "")
+        .ResetIgnores => reset_ignores(mut c)
+        .ReviewCandidates { add, picks, allow_rediscovery } => review(mut c, add, picks, allow_rediscovery)
+        .ResolveClaim { keep_both } => resolve_claim(mut c, keep_both)
+        .CancelClaim => { c.snap.local.pending_claim = .None; c.local.draft = .None }
+        .DiscardCover(key) => discard_cover(mut c, gn.contract.store_id_of(key))
+        _ => saves_input(mut c, i)
+    }
+}
+
+fn pick_game(mut c: Core, replace: str) {
+    if !c.setup.windows { local_failed(mut c, not_here()); return }
+    c.jobs.push(.Local(.PickGame { replace: replace.clone(), title: host_texts(c).pick_game, kind: host_texts(c).kind_game }))
+}
+
+fn same_text(a: str, b: str) -> bool { gn.text.lower(gn.contract.plain_path(a)) == gn.text.lower(gn.contract.plain_path(b)) }
+
+/// The path is the folder, or something below it.
+fn holds(root: str, path: str) -> bool { gn.contract.path_holds(gn.text.lower(root), gn.text.lower(path)) }
+
+fn candidate_is(x: gn.contract.Candidate, g: gn.store.LocalGame) -> bool {
+    if same_text(x.root, g.r.root) { return true }
+    for t in x.targets { if same_text(t, g.r.executable) { return true } }
+    false
+}
+
+/// A game that comes back keeps its id, and so its play time and its saves.
+fn take_identity(c: Core, mut g: gn.store.LocalGame) {
+    for old in c.local.games {
+        if !old.r.removed || !(old.identity == g.identity || same_text(old.r.root, g.r.root) || same_text(old.r.executable, g.r.executable)) { continue }
+        g.r.id = old.r.id.clone()
+        g.r.revision = old.r.revision + 1u64
+        g.r.custom_cover = old.r.custom_cover.clone()
+        return
+    }
+}
+
+fn picked(mut c: Core, replace: str, game: Option<gn.store.LocalGame>, error: str) {
+    local_failed(mut c, error)
+    let .Some(found) = game else { return }
+    let g = found.clone()
+    if !replace.is_empty() {
+        let .Some(old) = game_of(c, replace) else { local_failed(mut c, bad_target()); return }
+        g.r = gn.contract.Registration { id: old.r.id.clone(), title: old.r.title.clone(), revision: old.r.revision + 1u64, arguments: old.r.arguments.clone(), custom_cover: old.r.custom_cover.clone(), ..g.r.clone() }
+        put_game(mut c, g)
+        finish(mut c, "")
+        return
+    }
+    for old in c.local.games.clone() { if !old.r.removed && old.identity == g.identity { c.m.reveal_entry(old.key()); return } }
+    take_identity(c, mut g)
+    if claim_of(c, g) is .Some(claim) { c.snap.local.pending_claim = .Some(claim); c.local.draft = .Some(move g); return }
+    put_game(mut c, g)
+    c.m.reveal_entry(g.key())
+    finish(mut c, "")
+}
+
+/// A store already installed a game in the folder of this program.
+fn claim_of(c: Core, g: gn.store.LocalGame) -> Option<gn.contract.PendingClaim> {
+    for e in c.m.entries.values_view() {
+        if !e.installed || e.provider == MANUAL || e.install_dir.trim().is_empty() || !holds(e.install_dir, g.r.executable) { continue }
+        let seconds: Option<i64> = .None
+        if c.m.playtime.get_view(e.key) is .Some(p) { seconds = p.seconds }
+        return .Some(gn.contract.PendingClaim {
+            store_key: e.key.clone(), store_title: match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }, store_provider: e.provider.clone(), store_cover: cover_of(c, e.key), store_seconds: seconds
+            local_title: g.r.title.clone(), local_root: g.r.root.clone(), local_cover: g.r.custom_cover.clone()
+        })
+    }
+    .None
+}
+
+/// The cover the library shows for an entry.
+fn cover_of(c: Core, key: str) -> Option<str> {
+    if c.m.covers.lookup(key) is .Some(f) { return .Some(f) }
+    let .Some(e) = c.m.entries.lookup(key) else { return .None }
+    let .Some(id) = c.m.match_status(e).game_id() else { return .None }
+    if c.m.games.lookup(id) is .Some(g) { g.cover_file } else { .None }
+}
+
+fn resolve_claim(mut c: Core, transfer: bool) {
+    let .Some(claim) = c.snap.local.pending_claim.clone() else { return }
+    c.snap.local.pending_claim = .None
+    let draft = c.local.draft.clone()
+    c.local.draft = .None
+    if !transfer { c.m.reveal_entry(claim.store_key); return }
+    if draft is .Some(g) {
+        if !start(mut c) { return }
+        c.jobs.push(.Local(.Check { game: gn.store.LocalGame { transferred: claim.store_key.clone(), ..g.clone() }, was: 0u64, fresh: false }))
+    }
+}
+
+fn save_game(mut c: Core, r: gn.contract.Registration) {
+    if !start(mut c) { return }
+    let .Some(old) = active_game(c, r.id) else { finish(mut c, bad_target()); return }
+    if old.r.revision != r.revision { finish(mut c, changed()); return }
+    if r.custom_cover is .Some(f) { if !own_cover(r.id, f) { finish(mut c, bad_target()); return } }
+    c.jobs.push(.Local(.Check { game: gn.store.LocalGame { r: r.clone(), ..old }, was: r.revision, fresh: true }))
+}
+
+/// The answer of the check that the edited paths are real.
+fn checked(mut c: Core, g: gn.store.LocalGame, was: u64, transfer: bool, error: str) {
+    if !error.is_empty() { finish(mut c, error); return }
+    if transfer { put_game(mut c, g); c.m.reveal_entry(g.key()); finish(mut c, ""); return }
+    let .Some(old) = active_game(c, g.r.id) else { finish(mut c, bad_target()); return }
+    if old.r.revision != was { finish(mut c, changed()); return }
+    let next = gn.store.LocalGame { r: gn.contract.Registration { revision: was + 1u64, ..g.r.clone() }, ..g.clone() }
+    put_game(mut c, next)
+    c.local.epochs.insert(g.r.id.clone(), (c.local.epochs.lookup(g.r.id) ?? 0u64) + 1u64)
+    let left: Vec<str> = []
+    if old.r.custom_cover is .Some(f) { left.push(f.clone()) }
+    if c.local.covers.lookup(g.r.id) is .Some(f) { left.push(f); let _ = c.local.covers.remove(g.r.id) }
+    drop_covers(mut c, left)
+    finish(mut c, "")
+}
+
+fn remove_game(mut c: Core, id: str, allow: bool) {
+    let .Some(g) = game_of(c, id) else { return }
+    if !start(mut c) { return }
+    let gone = gn.store.LocalGame { r: gn.contract.Registration { removed: true, revision: g.r.revision + 1u64, ..g.r.clone() }, rediscovery: allow, ..g }
+    put_game(mut c, gone)
+    for other in c.local.games.clone() {
+        if other.r.id != id && other.r.removed && other.rediscovery != allow && (other.identity == gone.identity || same_text(other.r.root, gone.r.root)) { put_game(mut c, gn.store.LocalGame { rediscovery: allow, ..other.clone() }) }
+    }
+    for x in c.local.found.clone() { if candidate_is(x, gone) && x.ignored == allow { put_found(mut c, gn.contract.Candidate { ignored: !allow, ..x.clone() }) } }
+    finish(mut c, "")
+}
+
+fn reset_ignores(mut c: Core) {
+    c.m.apply(.ResetExcluded)
+    if !start(mut c) { return }
+    for g in c.local.games.clone() { if g.r.removed && !g.rediscovery { put_game(mut c, gn.store.LocalGame { rediscovery: true, ..g.clone() }) } }
+    for x in c.local.found.clone() { put_found(mut c, gn.contract.Candidate { ignored: false, likely_non_game: probably_no_game(x), ..x.clone() }) }
+    discover(mut c, "")
+    finish(mut c, "")
+}
+
+// --- covers ------------------------------------------------------------------------------------
+
+/// The file name of a picked cover: `local-<game>-<16 hex digits>.<kind>`.
+fn cover_prefix(id: str) -> str {
+    let safe = ""
+    for n in 0..std.num.min(id.len(), 48u64) { let b = id.byte(n); safe.push(if std.text.is_ascii_alnum(b) || b == '-' || b == '_' { id[n..n + 1u64] } else { "-" }) }
+    "local-${if safe.is_empty() { "local" } else { safe }}-"
+}
+
+fn own_cover(id: str, file: str) -> bool {
+    let start = cover_prefix(id)
+    if !file.starts_with(start) || contains_any(file, ["/", "\\", ":", ".."]) { return false }
+    let rest = file[start.len()..file.len()].clone()
+    (rest.find(".") ?? 0u64) == 16u64
+}
+
+fn local_pick_cover(mut c: Core, key: str) {
+    let id = gn.contract.store_id_of(key)
+    c.snap.local.cover_error = .None
+    if !gn.contract.is_manual_key(key) || active_game(c, id) is .None { return }
+    c.jobs.push(.Local(.PickCover { id: id.clone(), epoch: c.local.epochs.lookup(id) ?? 0u64, dir: c.setup.paths.covers_dir(), title: host_texts(c).pick_cover, kind: host_texts(c).kind_cover }))
+}
+
+fn local_reset_cover(mut c: Core, key: str) {
+    let .Some(g) = active_game(c, gn.contract.store_id_of(key)) else { return }
+    let .Some(f) = g.r.custom_cover.clone() else { return }
+    put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { custom_cover: .None, revision: g.r.revision + 1u64, ..g.r.clone() }, ..g.clone() })
+    drop_covers(mut c, [f])
+}
+
+fn cover_picked(mut c: Core, id: str, epoch: u64, file: str, error: Option<gn.contract.CoverError>) {
+    c.snap.local.cover_error = error
+    if file.is_empty() { return }
+    if active_game(c, id) is .None || (c.local.epochs.lookup(id) ?? 0u64) != epoch { drop_covers(mut c, [file.clone()]); return }
+    let before = c.local.covers.lookup(id) ?? ""
+    c.local.covers.insert(id.clone(), file.clone())
+    if !before.is_empty() && before != file { drop_covers(mut c, [before]) }
+}
+
+fn discard_cover(mut c: Core, id: str) {
+    c.local.epochs.insert(id.clone(), (c.local.epochs.lookup(id) ?? 0u64) + 1u64)
+    c.snap.local.cover_error = .None
+    let .Some(f) = c.local.covers.lookup(id) else { return }
+    let _ = c.local.covers.remove(id)
+    drop_covers(mut c, [f])
+}
+
+/// Deletes the cover files that nothing shows any more.
+fn drop_covers(mut c: Core, files: Vec<str>) {
+    let used: Vec<str> = [f.clone() for f in c.local.covers.values_view()]
+    for g in c.local.games { if g.r.custom_cover is .Some(f) { used.push(f.clone()) } }
+    let gone = files.filter(|f| f.starts_with("local-") && !used.contains(f))
+    if !gone.is_empty() { c.jobs.push(.Local(.DropCovers { dir: c.setup.paths.covers_dir(), files: gone })) }
+}
+
+// --- watched folders ---------------------------------------------------------------------------
+
+fn discover(mut c: Core, only: str) {
+    if !c.setup.windows { return }
+    if c.local.scanning { if only.is_empty() { c.local.again = true }; return }
+    let list: Vec<(str, str)> = [(w.id.clone(), w.path.clone()) for w in c.local.watches if w.enabled && (only.is_empty() || w.id == only)]
+    c.local.scanning = true
+    c.local.checking = [w.0.clone() for w in list]
+    c.snap.local.discovery_error = .None
+    c.long.push(.Local(.Discover { watches: list, tool: c.setup.save_tool.clone(), everything: only.is_empty() }))
+}
+
+fn local_check_watches(mut c: Core) { c.local.next_look = 0 }
+
+fn watch_picked(mut c: Core, id: str, path: str, error: str) {
+    local_failed(mut c, error)
+    if path.is_empty() { return }
+    let w = gn.store.Watch { id: id.clone(), path: path.clone() }
+    for old in c.local.watches { if same_text(old.path, path) { w.id = old.id.clone() } }
+    put_watch(mut c, w)
+    discover(mut c, "")
+}
+
+fn in_a_store(c: Core, root: str) -> bool {
+    for e in c.m.entries.values_view() { if e.installed && e.provider != MANUAL && !e.install_dir.trim().is_empty() && holds(e.install_dir, root) { return true } }
+    false
+}
+
+/// Registers what a folder check found; the titles that are new in the library.
+fn take_offers(mut c: Core, offers: Vec<Offer>) -> Vec<str> {
+    let added: Vec<str> = []
+    for o in offers {
+        let x = o.c.clone()
+        let skip = false
+        for old in c.local.found { if old.fingerprint == x.fingerprint { if old.ignored { skip = true }; x.suggestion = old.suggestion.clone() } }
+        for g in c.local.games { if candidate_is(x, g) && (!g.r.removed || !g.rediscovery) { skip = true } }
+        if skip || in_a_store(c, x.root) { continue }
+        x.likely_non_game = probably_no_game(x)
+        put_found(mut c, x)
+        if x.likely_non_game { continue }
+        let g = o.game.clone()
+        let known = false
+        for old in c.local.games {
+            if !old.r.removed && old.identity == g.identity { known = true }
+            if old.r.removed && old.rediscovery && (old.identity == g.identity || candidate_is(x, old)) { g.r.id = old.r.id.clone(); g.r.revision = old.r.revision + 1u64 }
+        }
+        if known { continue }
+        put_game(mut c, g)
+        if !added.contains(x.title) { added.push(x.title.clone()) }
+    }
+    added
+}
+
+fn found(mut c: Core, reports: Vec<WatchReport>, everything: bool) {
+    let added: Vec<str> = []
+    let incomplete: Vec<str> = []
+    let error = ""
+    for r in reports {
+        if !r.error.is_empty() && error.is_empty() { error = r.error.clone() }
+        if r.incomplete { incomplete.push(r.path.clone()) }
+        if r.checked && !r.incomplete {
+            // A found game that is not there any more needs no answer.
+            let now = [o.c.fingerprint.clone() for o in r.offers]
+            for x in c.local.found.clone() { if x.watch == r.id && !x.ignored && !now.contains(x.fingerprint) { drop_found(mut c, x.fingerprint) } }
+        }
+        for t in take_offers(mut c, r.offers) { if !added.contains(t) { added.push(t.clone()) } }
+        if r.checked { for w in c.local.watches.clone() { if w.id == r.id { put_watch(mut c, gn.store.Watch { checked: .Some(c.now), missing: .None, ..w.clone() }) } } }
+    }
+    for t in added { if !c.snap.local.recently_added.contains(t) { c.snap.local.recently_added.push(t.clone()) } }
+    c.snap.local.discovery_incomplete = move incomplete
+    c.snap.local.discovery_completed = true
+    c.snap.local.discovery_error = if error.is_empty() { .None } else { .Some(error) }
+    c.snap.local.discovery_last_checked_at = .Some(c.now)
+    c.writes.push(.Write([.FoldersChecked(c.now)]))
+    c.local.scanning = false
+    c.local.checking = []
+    c.local.scan_ended = c.now
+    c.local.next_scan = c.now + RESCAN_EVERY
+    if !added.is_empty() { c.m.request_scan(); enrich(mut c) }
+    if c.local.again { c.local.again = false; discover(mut c, "") }
+}
+
+/// The user answered the window of the found games.
+fn review(mut c: Core, add: bool, picks: Vec<(str, str)>, allow: bool) {
+    if picks.is_empty() || !start(mut c) { return }
+    if add { c.jobs.push(.Local(.Review(picks.clone()))); return }
+    for p in picks {
+        for x in c.local.found.clone() {
+            if x.fingerprint != p.0 || x.ignored { continue }
+            if allow { drop_found(mut c, x.fingerprint) } else { put_found(mut c, gn.contract.Candidate { ignored: true, ..x.clone() }) }
+        }
+    }
+    finish(mut c, "")
+}
+
+fn reviewed(mut c: Core, games: Vec<(str, gn.store.LocalGame)>, error: str) {
+    for pair in games {
+        for x in c.local.found.clone() {
+            if x.fingerprint != pair.0 { continue }
+            let g = pair.1.clone()
+            if !x.targets.any(|t| same_text(t, g.r.executable)) { continue }
+            g.r.root = x.root.clone()
+            g.r.title = x.title.clone()
+            let kept = false
+            for old in c.local.games {
+                if old.r.removed { continue }
+                if old.identity == g.identity { g = old.clone(); kept = true; break }
+                // The check added this game with another of its programs.
+                if same_text(old.r.root, x.root) { g.r.id = old.r.id.clone(); g.r.revision = old.r.revision + 1u64; g.r.custom_cover = old.r.custom_cover.clone() }
+            }
+            if !kept { put_game(mut c, g) }
+            if x.suggestion is .Some(s) { infer_game(mut c, g, .Some(gn.library.Game { id: s.game_id, name: s.title.clone(), release_year: s.year })) }
+            put_found(mut c, gn.contract.Candidate { ignored: true, ..x.clone() })
+        }
+    }
+    finish(mut c, error)
+}
+
+fn looked(mut c: Core, list: Vec<(str, bool)>) {
+    c.local.looking = false
+    for x in list {
+        for w in c.local.watches.clone() {
+            if w.id != x.0 { continue }
+            if x.1 && w.missing is .Some(_) {
+                put_watch(mut c, gn.store.Watch { missing: .None, ..w.clone() })
+                if c.local.looked && w.enabled { c.local.changed_at = c.now }
+            }
+            if !x.1 && w.missing is .None { put_watch(mut c, gn.store.Watch { missing: .Some(c.now), ..w.clone() }) }
+        }
+    }
+    c.local.looked = true
+    c.dirty = true
+}
+
+fn local_tick(mut c: Core) {
+    if !c.setup.windows { return }
+    let live = c.settings.preferences.discovery_realtime
+    if c.now >= c.local.next_look && !c.local.looking && !c.local.watches.is_empty() {
+        c.local.next_look = c.now + LOOK_EVERY
+        c.local.looking = true
+        c.jobs.push(.Local(.Look([(w.id.clone(), w.path.clone()) for w in c.local.watches])))
+    }
+    let paths: Vec<str> = []
+    if live { for w in c.local.watches { if w.enabled && w.missing is .None { paths.push(w.path.clone()) } } }
+    let text = std.text.join(paths, "\n")
+    if text != c.local.followed { c.local.followed = text; c.jobs.push(.Local(.Follow(paths.clone()))) }
+    if live && !c.local.scanning && !paths.is_empty() {
+        let settled = c.local.changed_at > 0 && c.now - c.local.changed_at >= CALM_AFTER_CHANGE && c.now - c.local.scan_ended >= CALM_AFTER_SCAN
+        if settled || c.now >= c.local.next_scan { c.local.changed_at = 0; discover(mut c, "") }
+    }
+    ask_suggestion(mut c)
+    drive_backups(mut c)
+    if c.now >= c.local.next_manifest && !c.local.backing_up && c.play.runs.is_empty() {
+        c.local.next_manifest = c.now + 86400
+        c.long.push(.Local(.RefreshManifest { tool: c.setup.save_tool.clone(), now: c.now }))
+    }
+}
+
+// --- which game it is --------------------------------------------------------------------------
+
+/// Looks for the saves and the catalog game of what is new or changed.
+fn enrich(mut c: Core) {
+    if !c.setup.windows { return }
+    let list: Vec<gn.store.LocalGame> = []
+    let blank: Vec<str> = []
+    for g in c.local.games {
+        if g.r.removed || list.len() >= 100u64 || (c.local.tried.lookup(g.r.id) ?? 0u64) == g.r.revision { continue }
+        let named = false
+        if c.local.inferred.lookup(g.r.id) is .Some(i) { named = i.revision == g.r.revision }
+        let saved = c.local.saves.any(|s| s.p.installation == g.r.id)
+        if named && saved { continue }
+        list.push(g.clone())
+        if !saved { blank.push(g.r.id.clone()) }
+    }
+    if list.is_empty() { return }
+    for g in list { c.local.tried.insert(g.r.id.clone(), g.r.revision) }
+    lane(mut c, .Enrich { games: list, blank, dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone() })
+}
+
+/// What the files say about one game.
+pub struct Enriched { pub id: str, pub revision: u64, pub who: Option<Identity> = .None, pub ids: Vec<(str, str)> = [], pub save: Option<gn.store.Save> = .None }
+
+fn enriched(mut c: Core, list: Vec<Enriched>) {
+    for x in list {
+        let .Some(g) = active_game(c, x.id) else { continue }
+        if g.r.revision != x.revision { continue }
+        if x.save is .Some(s) { if !c.local.saves.any(|y| y.p.installation == x.id) { put_save(mut c, s) } }
+        let .Some(who) = x.who.clone() else { continue }
+        if !(c.auth.verified() is .Some(_)) || c.m.account.is_empty() { let _ = c.local.tried.remove(x.id); continue }
+        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), id: x.id.clone(), revision: x.revision, who, ids: catalog_ids([s.info.clone() for s in c.stores], x.ids) }))
+    }
+}
+
+fn infer_game(mut c: Core, g: gn.store.LocalGame, game: Option<gn.library.Game>) {
+    if c.m.account.is_empty() { return }
+    let i = gn.store.Inferred { revision: g.r.revision, game: game.clone() }
+    c.local.inferred.insert(g.r.id.clone(), i.clone())
+    c.writes.push(.Write([.LocalMatch { account: c.m.account.clone(), id: g.r.id.clone(), inferred: i }]))
+    c.m.set_inferred(g.key(), game)
+}
+
+/// Asks the catalog for the most likely game of one found title at a time.
+fn ask_suggestion(mut c: Core) {
+    if c.local.asking || c.m.account.is_empty() || !(c.auth.verified() is .Some(_)) { return }
+    for x in c.local.found.clone() {
+        if x.ignored || x.likely_non_game || x.suggestion is .Some(_) { continue }
+        let title = gn.text.words(x.title)
+        if title.is_empty() { continue }
+        if c.local.titles.lookup(title) is .Some(best) { if best is .Some(s) { put_found(mut c, gn.contract.Candidate { suggestion: .Some(s), ..x.clone() }); c.dirty = true }; continue }
+        c.local.asking = true
+        c.jobs.push(.Local(.Suggest { api: api_of(c), title: x.title.clone(), years: gn.library.years_in("${x.title} ${x.root}") }))
+        return
+    }
+}
+
+fn suggested(mut c: Core, title: str, best: Option<gn.contract.SuggestionView>, rejected: bool) {
+    c.local.asking = false
+    if rejected { return }
+    c.local.titles.insert(gn.text.words(title), best.clone())
+    ask_suggestion(mut c)
+}
+
+/// A program that runs below the folder of a known game may be the game itself, started by a launcher.
+fn local_learn(mut c: Core, list: Vec<gn.os.Process>) {
+    if !c.setup.windows { return }
+    for g in c.local.games.clone() {
+        if g.r.removed { continue }
+        let new: Vec<str> = []
+        for p in list {
+            if !holds(g.r.root, p.exe) || g.r.gameplay.any(|x| same_text(x, p.exe)) || g.r.launchers.any(|x| same_text(x, p.exe)) { continue }
+            let mark = "${g.r.id}|${g.r.revision}|${gn.text.lower(p.exe)}"
+            if c.local.asked.contains(mark) || new.len() >= 20u64 { continue }
+            c.local.asked.insert(mark)
+            new.push(p.exe.clone())
+        }
+        if !new.is_empty() { c.jobs.push(.Local(.Learn { game: g.clone(), programs: new })) }
+    }
+}
+
+fn learned(mut c: Core, id: str, revision: u64, programs: Vec<str>) {
+    let .Some(g) = active_game(c, id) else { return }
+    if g.r.revision != revision || programs.is_empty() { return }
+    let all = g.r.gameplay.clone()
+    for p in programs { if !all.contains(p) { all.push(p.clone()) } }
+    all.sort()
+    put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { gameplay: all, revision: revision + 1u64, ..g.r.clone() }, ..g.clone() })
+    if c.local.inferred.lookup(id) is .Some(i) { if i.revision == revision { infer_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { revision: revision + 1u64, ..g.r.clone() }, ..g.clone() }, i.game) } }
+}
+
+// --- play --------------------------------------------------------------------------------------
+
+fn local_launch(mut c: Core, seq: u64, id: str) {
+    let .Some(g) = active_game(c, id) else { launched(mut c, seq, .Some(.Incomplete)); return }
+    c.jobs.push(.Local(.Launch { seq, game: g }))
+}
+
+/// The store entries that a DRM-free game took over do not count play of their own.
+fn transferred_keys(c: Core) -> Vec<str> { [g.transferred.clone() for g in c.local.games if !g.r.removed && !g.transferred.is_empty()] }
+
+// --- events and the picture --------------------------------------------------------------------
+
+fn local_event(mut c: Core, e: LocalEvent) {
+    match e {
+        .Picked { replace, game, error } => picked(mut c, replace, game, error)
+        .Checked { game, was, transfer, error } => checked(mut c, game, was, transfer, error)
+        .Found { reports, everything } => found(mut c, reports, everything)
+        .Reviewed { games, error } => reviewed(mut c, games, error)
+        .Looked(list) => looked(mut c, list)
+        .WatchPicked { id, path, error } => watch_picked(mut c, id, path, error)
+        .CoverPicked { id, epoch, file, error } => cover_picked(mut c, id, epoch, file, error)
+        .Learned { id, revision, programs } => learned(mut c, id, revision, programs)
+        .Inferred { id, revision, account, game } => { if active_game(c, id) is .Some(g) { if g.r.revision == revision && c.m.account == account { infer_game(mut c, g, game) } } }
+        .Suggested { title, best, rejected } => suggested(mut c, title, best, rejected)
+        .Enriched(list) => enriched(mut c, list)
+        .LaneFree => { c.local.lane_busy = false; next_in_lane(mut c) }
+        _ => saves_event(mut c, e)
+    }
+}
+
+fn local_publish(mut c: Core) {
+    c.snap.local.busy = c.local.busy
+    c.snap.local.discovery_scanning = c.local.scanning
+    c.snap.local.registrations = [g.r.clone() for g in c.local.games if !g.r.removed]
+    let watches: Vec<gn.contract.WatchView> = []
+    for w in c.local.watches {
+        if !w.enabled { continue }
+        let count: u64 = 0
+        for g in c.local.games { if !g.r.removed && holds(w.path, g.r.root) { count += 1u64 } }
+        let state: gn.contract.WatchState = if w.missing is .Some(_) { .Unavailable } else if c.local.checking.contains(w.id) { .Checking } else { .Idle }
+        watches.push(gn.contract.WatchView { id: w.id.clone(), path: w.path.clone(), enabled: true, entry_count: count, last_checked_at: w.checked, state, unavailable_since: w.missing })
+    }
+    c.snap.local.candidates = c.local.found.filter(|x| watches.any(|w| w.id == x.watch) && !c.local.games.any(|g| g.r.removed && !g.rediscovery && candidate_is(x, g)))
+    c.snap.local.watches = move watches
+    c.snap.local.picked_cover = .None
+    for (id, file) in c.local.covers.entries() { c.snap.local.picked_cover = .Some((gn.contract.manual_key(id), file.clone())) }
+    saves_publish(mut c)
+}

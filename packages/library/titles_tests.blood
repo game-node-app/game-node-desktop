@@ -1,0 +1,15 @@
+namespace gn.library
+
+test "title similarity ignores case and marks" {
+    assert title_score("DOOM: Eternal", "doom eternal") == 1000u64
+    assert title_score("", "") == 0u64
+    assert title_score("Portal 2", "Portal") > 700u64
+    assert title_score("Portal", "Celeste") < 300u64
+}
+
+test "years and release tags" {
+    assert years_in("C:/Games/Doom (1993) v12345") == [1993]
+    assert without_release_tags("Metroid Prime (USA) (Rev 1)") == "Metroid Prime"
+    assert without_release_tags("(USA)") == "(USA)"
+    assert without_release_tags("Portal") == "Portal"
+}

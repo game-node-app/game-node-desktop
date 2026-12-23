@@ -1,0 +1,191 @@
+/// How a game runs on Linux: its own Linux build or Proton, and with which tool.
+namespace gn.steam
+
+@derive(Copy, Eq)
+pub enum System { Linux, Windows }
+
+struct Named { key: str, name: str = "", systems: Vec<str> = [] }
+
+pub struct Compat {
+    info: AppInfo = AppInfo {}
+    /// Tools the user chose: app id to tool name. `0` is the default tool.
+    chosen: Map<str, str> = Map.new()
+    /// The build the user forced per app; an unknown word is kept as `.None`.
+    forced: Map<str, Option<System>> = Map.new()
+    custom: Vec<Named> = []
+    pub degraded: bool = false
+}
+
+const FACT_FIELDS: [str; 5] = ["execution", "execution_tool", "execution_short", "native_build", "windows_build"]
+
+/// The text of a file, `""` when it does not exist. The flag tells about any other trouble.
+fn small_text(path: str, max: u64) -> (str, bool) needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? false) { return ("", false) }
+    try { (std.sys.Fs.read_regular_bounded(path, max)?.to_str()?, false) } catch { _ => ("", true) }
+}
+
+const MAX_CONFIG: u64 = 8_388_608
+
+fn tree(path: str, root: str) -> (Value, bool) needs { std.sys.Fs } {
+    let (text, bad) = small_text(path, MAX_CONFIG)
+    if text.is_empty() { return (.Block([]), bad) }
+    try { (parse_root(text, root)?, false) } catch { _ => (.Block([]), true) }
+}
+
+fn deep(v: Value, keys: Vec<str>) -> Value { let at = v.clone(); for k in keys { at = inner(at, k) }; at }
+
+/// Text for the screen: no control characters, at most `max` characters.
+pub fn tidy(s: str, max: u64) -> str {
+    let out: Vec<u8> = []
+    let n: u64 = 0
+    for b in std.bytes.of_str(s.trim()) {
+        if b & 192u8 != 128u8 { n += 1u64 }
+        if n > max { break }
+        if b >= 32u8 && b != 127u8 { out.push(b) }
+    }
+    std.text.from_utf8(out) ?? ""
+}
+
+fn clean(s: str) -> str { tidy(s, 120u64) }
+
+pub fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let list = try { std.sys.Fs.list(dir)? } catch { _ => return [] }
+    let out: Vec<str> = [e.name.clone() for e in list]
+    out.sort()
+    out
+}
+
+pub fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
+
+/// The Steam account that played last on this computer.
+fn recent_account(root: str) -> str needs { std.sys.Fs } {
+    let best = ""
+    let latest: i64 = 0
+    let first = ""
+    for id in names_in(join(root, "userdata")) {
+        if !is_number(id) { continue }
+        if first.is_empty() { first = id.clone() }
+        let (config, _) = tree(join(root, "userdata/$id/config/localconfig.vdf"), "UserLocalConfigStore")
+        for app in list(deep(config, ["Software", "Valve", "Steam", "apps"])) {
+            let at = number(plain(app.1, "LastPlayed")).to_i64()
+            if at > latest { latest = at; best = id.clone() }
+        }
+    }
+    if best.is_empty() { first } else { best }
+}
+
+pub fn Compat.read(root: str, apps: Vec<str>) -> Compat needs { std.sys.Fs } {
+    let c = Compat {}
+    let wanted: Set<u64> = Set.new()
+    wanted.insert(STEAMPLAY)
+    for a in apps { let n = number(a); if n > 0u64 { wanted.insert(n) } }
+    c.info = read_appinfo(join(root, "appcache/appinfo.vdf"), wanted)
+    c.degraded = c.info.degraded
+    let (config, bad) = tree(join(root, "config/config.vdf"), "InstallConfigStore")
+    c.degraded = c.degraded || bad
+    for m in list(deep(config, ["Software", "Valve", "Steam", "CompatToolMapping"])) { let name = clean(plain(m.1, "name")); if !name.is_empty() && is_number(m.0) { c.chosen.insert(m.0.clone(), name) } }
+    let account = recent_account(root)
+    if !account.is_empty() {
+        let (forced, worse) = tree(join(root, "userdata/$account/config/compat.vdf"), "platform_overrides")
+        c.degraded = c.degraded || worse
+        // `src` is the build that is installed; `dest` is this computer.
+        for f in list(forced) { if is_number(f.0) { let src = plain(f.1, "src"); c.forced.insert(f.0.clone(), if src == "windows" { .Some(.Windows) } else if src == "linux" { .Some(.Linux) } else { .None }) } }
+    }
+    let dir = join(root, "compatibilitytools.d")
+    for name in names_in(dir) {
+        let at = join(dir, name)
+        let file = if is_folder(at) { join(at, "compatibilitytool.vdf") } else if std.text.lower(name) == "compatibilitytool.vdf" { at } else { continue }
+        let (made, _) = tree(file, "compatibilitytools")
+        for t in list(inner(made, "compat_tools")) { if is_block(t.1) { c.custom.push(Named { key: std.text.lower(t.0.trim()), name: clean(plain(t.1, "display_name")), systems: systems(plain(t.1, "from_oslist")) }) } }
+    }
+    c
+}
+
+fn tool_named(c: Compat, name: str) -> Option<Named> {
+    let key = std.text.lower(name.trim())
+    if key.is_empty() { return .None }
+    for t in c.custom { if t.key == key { return .Some(Named { key: key.clone(), name: if t.name.is_empty() { clean(name) } else { t.name.clone() }, systems: t.systems.clone() }) } }
+    for t in c.info.tools { if t.key == key { return .Some(known(t)) } }
+    for t in c.info.tools { if t.aliases.contains(key) { return .Some(known(t)) } }
+    .None
+}
+
+fn known(t: Tool) -> Named { let name = clean(t.name); Named { key: t.key.clone(), name: if name.is_empty() { t.key.clone() } else { name }, systems: t.systems.clone() } }
+
+fn word(s: System) -> str { match s { .Linux => "linux", .Windows => "windows" } }
+fn supports(a: App, s: System) -> bool { a.systems.contains(word(s)) || a.launch_systems.contains(word(s)) }
+
+fn installed_system(a: App, installed: Vec<str>) -> Option<System> {
+    let windows = false
+    for d in a.depots {
+        if !installed.contains(d.id) || d.shared || d.dlc { continue }
+        if d.systems.contains("linux") && supports(a, .Linux) { return .Some(.Linux) }
+        if d.systems.contains("windows") && supports(a, .Windows) { windows = true }
+    }
+    if windows { .Some(.Windows) } else { .None }
+}
+
+fn default_system(a: App) -> Option<System> { if supports(a, .Linux) { .Some(.Linux) } else if supports(a, .Windows) { .Some(.Windows) } else { .None } }
+fn system_of(list: Vec<str>) -> Option<System> { if list.contains("windows") { .Some(.Windows) } else if list.contains("linux") { .Some(.Linux) } else { .None } }
+fn fits(list: Vec<str>, s: Option<System>) -> bool { match s { .None => true, .Some(x) => list.is_empty() || list.contains(word(x)) } }
+
+/// The Proton name in a prefix's `version` file.
+pub fn proton_from_prefix(text: str) -> str {
+    for token in std.text.split_whitespace(text) {
+        if token.starts_with("experimental") { return "Proton Experimental" }
+        let at = token.find("proton-") ?? std.u64.MAX
+        if at != std.u64.MAX {
+            let rest: str = token[at + 7u64..token.len()].clone()
+            let version = if rest.ends_with("-x86_64") { rest[0..rest.len() - 7u64].clone() } else { rest }
+            if !version.is_empty() && std.text.is_ascii_digit(version.byte(0u64)) { return "Proton $version" }
+        }
+        if std.text.is_ascii_digit(token.byte(0u64)) && token.contains(".") {
+            let good = true
+            for n in 0..token.len() { let b = token.byte(n); if !(std.text.is_ascii_alnum(b) || b == '.' || b == '-' || b == '_') { good = false } }
+            if good { return "Proton $token" }
+        }
+        if token.contains("Proton") { return token.clone() }
+    }
+    ""
+}
+
+fn short_runtime(t: Named) -> str {
+    let code = if t.key == "steamlinuxruntime" { "scout" } else if t.key.contains("soldier") { "soldier" } else if t.key.contains("sniper") { "sniper" } else if t.key.ends_with("_4") || t.key.contains("steamrt4") { "steamrt4" } else { return "" }
+    for w in std.text.split_whitespace(t.name) { if std.text.is_ascii_digit(w.byte(0u64)) && w.contains(".") { return "$code $w" } }
+    ""
+}
+
+/// The facts of one game as entry fields. `prefix` is the text of the prefix's version file.
+pub fn Compat.fields(c: Compat, id: str, depots: Vec<str>, prefix: str) -> Map<str, str> {
+    let app = c.info.apps.lookup(number(id))
+    let mine = match c.chosen.lookup(id) { .Some(name) => tool_named(c, name), .None => Option<Named>.None }
+    let tool_system = match mine { .Some(t) => system_of(t.systems), .None => Option<System>.None }
+    let forced = c.forced.lookup(id).unwrap_or(.None)
+    let system = forced
+    if system is .None { system = tool_system }
+    if app is .Some(a) {
+        if system is .None { system = installed_system(a, depots) }
+        if system is .None { system = default_system(a) }
+    }
+    // An old forced build that disagrees with the chosen tool proves nothing.
+    if forced is .Some(f) { if tool_system is .Some(t) { if f != t { system = .None } } }
+    let tool: Option<Named> = if system is .Some(_) { mine } else { .None }
+    if tool is .None { if app is .Some(a) { for m in a.mappings { if tool is .None { if tool_named(c, m.tool) is .Some(t) { if fits(t.systems, system) { tool = .Some(t.clone()) } } } } } }
+    if tool is .None { if c.info.global.lookup(number(id)) is .Some(g) { if tool_named(c, g) is .Some(t) { if fits(t.systems, system) { tool = .Some(t.clone()) } } } }
+    if tool is .None { if system is .Some(s) { tool = match s { .Linux => tool_named(c, "steamlinuxruntime"), .Windows => match c.chosen.lookup("0") { .Some(d) => tool_named(c, d), .None => .None } } } }
+    if system is .None { if tool is .Some(t) { system = system_of(t.systems) } }
+    let name = match tool { .Some(t) => t.name.clone(), .None => "" }
+    if tool is .None && system == Option.Some(System.Windows) { name = clean(proton_from_prefix(prefix)) }
+    let out: Map<str, str> = Map.new()
+    if system is .Some(s) { out.insert("execution", match s { .Linux => "native", .Windows => "proton" }) }
+    if !name.is_empty() { out.insert("execution_tool", name) }
+    if system == Option.Some(System.Linux) { if tool is .Some(t) { let short = short_runtime(t); if !short.is_empty() { out.insert("execution_short", short) } } }
+    if app is .Some(a) {
+        out.insert("native_build", if supports(a, .Linux) { "available" } else { "unavailable" })
+        out.insert("windows_build", if supports(a, .Windows) { "available" } else { "unavailable" })
+    }
+    out
+}
+
+/// Runtimes, configuration records and add-ons that Steam installs beside games.
+pub fn Compat.is_non_game(c: Compat, id: str) -> bool { match c.info.apps.lookup(number(id)) { .Some(a) => a.kind == "tool" || a.kind == "config" || a.kind == "dlc", .None => false } }

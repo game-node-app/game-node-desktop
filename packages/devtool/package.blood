@@ -1,0 +1,11 @@
+/// `gn.dev`: the tasks of this repository. `scripts/gnb` builds it and starts it.
+///
+/// It must not use another package of the workspace: an error there would stop every command.
+Package {
+    name: "gn.dev"
+    entry: "gn.dev.main"
+    deps: [
+        Dep { name: "zip", source: .Blood }
+    ]
+    test_caps: [.Env, .Fs]
+}

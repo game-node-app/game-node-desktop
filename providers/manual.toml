@@ -1,6 +1,0 @@
-id = "manual"
-name = "DRM-free"
-platforms = ["windows", "linux"]
-source = "manual"
-scan = { native = "manual" }
-launch = { executable = "manual" }

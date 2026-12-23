@@ -1,0 +1,105 @@
+namespace gn.engine
+
+test "a text to copy is work for a worker, and a failure is told" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Command(.CopyText("one\ntwo")))
+            // The core only leaves a job.
+            assert c.jobs.len() == 1u64 && c.jobs[0] is .CopyText(t) && t == "one\ntwo"
+            assert c.long.is_empty() && c.writes.is_empty() && std.sync.Shared.with_mutex(lab, |mut l| l.copied.is_empty())
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.copied.clone()) == ["one\ntwo"]
+            assert c.snap.copy_errors == 0u64
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_clipboard = true })
+            c.handle(.Command(.CopyText("three")))
+            settle_all(mut c, lab)
+            assert c.snap.copy_errors == 1u64 && std.sync.Shared.with_mutex(lab, |mut l| l.copied.len()) == 1u64
+        }
+    }
+}
+
+test "the whole engine starts, works and ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-runtime")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        gn.os.DataPaths.at(dir.path()).ensure_data_dir()?
+        let snap = gn.contract.Snapshot {}
+        let (board, msgs, ended) = (board(), messages(), ending())
+        let _ = std.sync.Channel.send(msgs, Msg.Outside("show"))
+        let s = Setup { plugins: [], official_dir: "${dir.path()}/none", ..setup(dir.path()) }
+        let names: Map<str, str> = Map.new()
+        provide { gn.os.Native, gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } {
+            scope {
+                let engine = fork { run_engine(s, names, board, msgs, ended) }
+                provide { gn.contract.Backend.Engine(board, msgs) } {
+                    gn.contract.Backend.send(.CopyText("copied"))
+                    for _ in 0..500u64 {
+                        if gn.contract.Backend.revision() != snap.revision { snap = gn.contract.Backend.snapshot() }
+                        if snap.ready && snap.auth is .SignedOut && std.sync.Shared.with_mutex(lab, |mut l| l.copied.len()) == 1u64 { break }
+                        let _ = try { std.tasks.sleep(std.time.millis(20))?; true } catch { _ => false }
+                    }
+                    gn.contract.Backend.send(.SetPlaytimeSource(.Internal))
+                }
+                stop_engine(msgs, ended)
+                std.tasks.Task.join_ok(move engine)
+            }
+        }
+        release_engine(move board, move msgs, move ended)
+        assert snap.ready && snap.auth is .SignedOut && snap.raise == 1u64
+        assert std.sync.Shared.with_mutex(lab, |mut l| l.copied.clone()) == ["copied"]
+        // What came just before the end is in the file.
+        provide { sql.sqlite.Open(gn.os.DataPaths.at(dir.path()).database_file(), sql.sqlite.OpenOptions {}) } { assert sql"SELECT source FROM playtime_preferences".scalar<str>()? == "Internal" }
+    }
+}
+
+fn t_start() -> gn.plugin_host.Start { gn.plugin_host.Start { exe: "", dir: "", official: false, context: gn.plugin.Context { api: "2.0.0", plugin_id: "com.example.helper", os: "linux" } } }
+
+/// What the worker of a plugin hears: the value, or `!` and the code.
+fn t_call(ex: std.sync.Shared<std.sync.Mutex<Exchange>>, wait: u64) -> str needs { Inbox } { try { ask_core(ex, t_start(), "library.list", "{}", wait)? } catch { gn.plugin.Fault { code, .. } => "!$code" } }
+
+fn t_waiting(ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> u64 { std.sync.Shared.with_mutex(ex, |mut x| x.waiting.len()) }
+
+const LONG: u64 = 20_000_000_000
+
+test "a worker that asks the core sleeps until the answer, the end or the limit" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let ex = exchange()
+        let msgs = std.sync.Channel.new<Msg>(100u64)
+        provide { Inbox.Live(msgs) } {
+            for (r, want) in [(Reply { value: "[1]" }, "[1]"), (Reply { code: "not_found" }, "!not_found")] {
+                scope {
+                    let asked = fork { t_call(ex, LONG) }
+                    let got = std.sync.Channel.recv_timeout(msgs, LONG)
+                    assert got is .Ok(.Plugin(q)) && q.method == "library.list"
+                    if got is .Ok(.Plugin(q)) { std.sync.Shared.with_mutex(ex, |mut x| { x.leave(q.ticket + 1u64, .Some(Reply { value: "other" })); x.leave(q.ticket, .Some(r.clone())); x.leave(q.ticket, .Some(Reply { value: "twice" })) }) }
+                    assert std.tasks.Task.join_ok(move asked) == want
+                }
+                assert t_waiting(ex) == 0u64
+            }
+            // Nobody answers: the worker gives up and says so.
+            assert t_call(ex, 30_000_000u64) == "!slow"
+            assert std.sync.Channel.try_recv(msgs) is .Ok(.Plugin(_)) && std.sync.Channel.try_recv(msgs) is .Ok(.PluginGone(_))
+            assert t_waiting(ex) == 0u64
+            // The end of the program wakes it at once, and later questions do not wait.
+            let from = std.sys.Clock.now()
+            scope {
+                let asked = fork { t_call(ex, LONG) }
+                assert std.sync.Channel.recv_timeout(msgs, LONG) is .Ok(.Plugin(_))
+                close_exchange(ex)
+                assert std.tasks.Task.join_ok(move asked) == "!slow"
+            }
+            assert t_call(ex, LONG) == "!slow"
+            assert std.sys.Clock.now() - from < 5_000_000_000u64
+        }
+        std.sync.Channel.release(move msgs)
+        release_exchange(move ex)
+    }
+}

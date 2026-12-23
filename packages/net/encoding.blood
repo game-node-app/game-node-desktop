@@ -1,0 +1,238 @@
+/// Text codecs shared by the URL and HTTP policy layers: percent/form encoding, case folding and
+/// RFC 3492 punycode. Kept free of TLS/crypto dependencies so every rule is unit-testable.
+namespace gn.net
+
+priv fn is_alpha(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+priv fn is_digit(c: u8) -> bool {
+    c >= '0' && c <= '9'
+}
+
+priv fn is_hex(c: u8) -> bool {
+    is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+priv fn hex_value(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { c - '0' }
+    else if c >= 'a' && c <= 'f' { 10u8 + (c - 'a') }
+    else { 10u8 + (c - 'A') }
+}
+
+priv fn hex_digit(v: u8) -> u8 {
+    if v < 10u8 { '0' + v } else { 'A' + (v - 10u8) }
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 'A' && c <= 'Z' { out.push_byte(c + 32u8) } else { out.push_byte(c) }
+    }
+    bytes_text(move out)
+}
+
+fn bytes_text(move b: std.bytes.Bytes) -> str {
+    b.to_str() ?? ""
+}
+
+/// RFC 3986 unreserved characters stay literal; all others become uppercase %XX.
+pub fn percent_encode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let keep: bool = is_alpha(c) || is_digit(c) || c == '-' || c == '.' || c == '_' || c == '~'
+        if keep {
+            out.push_byte(c)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_digit(c >> 4u8))
+            out.push_byte(hex_digit(c & 15u8))
+        }
+    }
+    bytes_text(move out)
+}
+
+/// application/x-www-form-urlencoded component encoding: space becomes '+'.
+pub fn form_encode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let keep: bool = is_alpha(c) || is_digit(c) || c == '*' || c == '-' || c == '.' || c == '_'
+        if keep {
+            out.push_byte(c)
+        } else if c == ' ' {
+            out.push_byte('+')
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_digit(c >> 4u8))
+            out.push_byte(hex_digit(c & 15u8))
+        }
+    }
+    bytes_text(move out)
+}
+
+/// Percent-decodes UTF-8 text. Malformed escapes or invalid UTF-8 return None.
+pub fn percent_decode(s: str) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let n = s.len()
+    while i < n {
+        let c = s.byte(i)
+        if c == '%' {
+            if i + 2u64 >= n { return .None }
+            let hi = s.byte(i + 1u64)
+            let lo = s.byte(i + 2u64)
+            if !is_hex(hi) || !is_hex(lo) { return .None }
+            out.push_byte((hex_value(hi) << 4u8) | hex_value(lo))
+            i += 3u64
+        } else {
+            out.push_byte(c)
+            i += 1u64
+        }
+    }
+    let text: Option<str> = try { .Some(out.to_str()?) } catch { std.Malformed { .. } => .None }
+    text
+}
+
+/// Form decoding: '+' becomes a space, then percent decoding.
+pub fn form_decode(s: str) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '+' { out.push_byte(' ') } else { out.push_byte(c) }
+    }
+    let replaced = bytes_text(move out)
+    percent_decode(replaced)
+}
+
+/// Encodes query pairs as `a=b&c=d` with form encoding.
+pub fn encode_query_pairs(pairs: Vec<(str, str)>) -> str {
+    let out: str = ""
+    let first = true
+    for pair in pairs {
+        if !first { out.push("&") }
+        first = false
+        out.push(form_encode(pair.0))
+        out.push("=")
+        out.push(form_encode(pair.1))
+    }
+    out
+}
+
+priv fn punycode_adapt(mut delta: u64, numpoints: u64, first: bool) -> u64 {
+    delta = if first { delta / 700u64 } else { delta / 2u64 }
+    delta += delta / numpoints
+    let k: u64 = 0
+    while delta > 455u64 {
+        delta = delta / 35u64
+        k += 36u64
+    }
+    k + (36u64 * delta) / (delta + 38u64)
+}
+
+priv fn punycode_digit(d: u64) -> u8 {
+    if d < 26u64 { 'a' + d.to_u8() } else { '0' + (d - 26u64).to_u8() }
+}
+
+/// RFC 3492 punycode of one already-lowercased label (no `xn--` prefix).
+priv fn punycode_label(label: str) -> str {
+    let cps: Vec<u32> = []
+    for c: u32 in label.chars() { cps.push(c) }
+    let out = std.bytes.Bytes.new()
+    let basic: u64 = 0
+    for c in cps {
+        if c < 0x80u32 {
+            out.push_byte(c.to_u8())
+            basic += 1u64
+        }
+    }
+    let h: u64 = basic
+    if basic > 0u64 { out.push_byte('-') }
+    let n: u64 = 128u64
+    let delta: u64 = 0u64
+    let bias: u64 = 72u64
+    let total: u64 = cps.len()
+    while h < total {
+        let m: u64 = 0x7fff_ffffu64
+        for c in cps {
+            let v = c.to_u64()
+            if v >= n && v < m { m = v }
+        }
+        if m == 0x7fff_ffffu64 { return "" }
+        if m - n > (0x7fff_ffffu64 - delta) / (h + 1u64) { return "" }
+        delta += (m - n) * (h + 1u64)
+        n = m
+        for c in cps {
+            let v = c.to_u64()
+            if v < n { delta += 1u64 }
+            if v == n {
+                let q: u64 = delta
+                let k: u64 = 36u64
+                encode_punycode_run(mut out, q, k, bias)
+                bias = punycode_adapt(mut delta, h + 1u64, h == basic)
+                delta = 0u64
+                h += 1u64
+            }
+        }
+        delta += 1u64
+        n += 1u64
+    }
+    bytes_text(move out)
+}
+
+priv fn encode_punycode_run(mut out: std.bytes.Bytes, delta: u64, start_k: u64, bias: u64) {
+    let q = delta
+    let k = start_k
+    while true {
+        let t: u64 = if k <= bias { 1u64 } else if k >= bias + 26u64 { 26u64 } else { k - bias }
+        if q < t { break }
+        out.push_byte(punycode_digit(t + (q - t) % (36u64 - t)))
+        q = (q - t) / (36u64 - t)
+        k += 36u64
+    }
+    out.push_byte(punycode_digit(q))
+}
+
+fn has_non_ascii(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) >= 0x80u8 { return true }
+    }
+    false
+}
+
+priv fn valid_ascii_host_label(label: str) -> bool {
+    if label.is_empty() || label.len() > 63u64 { return false }
+    for i in 0..label.len() {
+        let c = label.byte(i)
+        if !(is_alpha(c) || is_digit(c) || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
+/// Lowercases ASCII labels and converts non-ASCII labels to punycode. Returns None when `raw` is
+/// not a usable host; a forbidden host character is a parse error rather than "missing host".
+pub fn normalize_host(raw: str) -> Option<str> fails { UrlError } {
+    if raw.is_empty() { return .None }
+    let parts = raw.split(".")
+    let out: str = ""
+    let first = true
+    for part in parts {
+        if part.is_empty() { fail .Invalid }
+        if !first { out.push(".") }
+        first = false
+        let lower = ascii_lower(part)
+        if has_non_ascii(lower) {
+            let encoded = punycode_label(lower)
+            if encoded.is_empty() { fail .Invalid }
+            out.push("xn--")
+            out.push(encoded)
+        } else {
+            if !valid_ascii_host_label(lower) { fail .Invalid }
+            out.push(lower)
+        }
+    }
+    if out.len() > 253u64 { fail .Invalid }
+    .Some(out)
+}

@@ -1,0 +1,84 @@
+namespace gn.epic
+
+/// Servers that answer by address, and remember what was asked.
+layer gn.net.Http.Fake(answers: Map<str, (u32, str)>, asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>>): gn.net.Http {
+    fn progress(slot: u64) -> u64 { 0u64 }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        std.sync.Shared.with_mutex(asked, |mut l| l.push(request.clone()))
+        match answers.lookup(request.url) { .Some(a) => gn.net.Response { status: a.0, body: std.bytes.of_str(a.1) }, .None => gn.net.Response { status: 404u32 } }
+    }
+}
+
+fn t_hosts() -> Hosts { Hosts { account: "https://a", library: "https://l", catalog: "https://c" } }
+
+const TOKEN: str = "{\"access_token\":\"now\",\"refresh_token\":\"next\",\"account_id\":\"me\",\"displayName\":\" Ana \",\"expires_in\":7200}"
+
+fn t_code<T>(r: Result<T, gn.plugin.Fault>) -> str { match r { .Ok(_) => "", .Err(f) => f.code.clone() } }
+
+test "the files of the launcher give the installed games" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("epic")?
+        defer dir.close()?
+        let at = std.path.join(dir.path(), "Manifests")
+        std.sys.Fs.make_dir_all(at)?
+        let files = [
+            ("1.item", "{\"FormatVersion\":0,\"AppName\":\"Fir\",\"DisplayName\":\"Fir Tale\",\"InstallLocation\":\"C:\\\\Games\\\\Fir\",\"bIsIncompleteInstall\":false,\"MainGameAppName\":\"Fir\",\"AppCategories\":[\"public\",\"games\"],\"CatalogNamespace\":\"fir-space\",\"CatalogItemId\":\"77\"}")
+            ("2.item", "{\"AppName\":\"FirMap\",\"InstallLocation\":\"C:\\\\Games\\\\Fir\",\"MainGameAppName\":\"Fir\",\"AppCategories\":[\"games\"]}")
+            ("3.item", "{\"AppName\":\"UE_5\",\"InstallLocation\":\"C:\\\\UE\",\"AppCategories\":[\"games\"],\"CatalogNamespace\":\"ue\"}")
+            ("4.item", "{\"AppName\":\"Half\",\"InstallLocation\":\"C:\\\\Half\",\"bIsIncompleteInstall\":true,\"AppCategories\":[\"games\"]}")
+            ("5.item", "{\"AppName\":\"Tool\",\"InstallLocation\":\"C:\\\\Tool\",\"AppCategories\":[\"applications\"]}")
+            ("6.item", "not json")
+            ("7.txt", "{\"AppName\":\"Other\",\"InstallLocation\":\"C:\\\\O\",\"AppCategories\":[\"games\"]}")
+        ]
+        for f in files { std.sys.Fs.write(std.path.join(at, f.0), std.bytes.of_str(f.1))? }
+        let a = scan([std.path.join(dir.path(), "missing"), dir.path()])?
+        assert a.records.len() == 1u64 && a.root == Option.Some(dir.path())
+        let g = a.records[0].clone()
+        assert g.id == "Fir" && g.name == Option.Some("Fir Tale") && g.install_dir == "C:\\Games\\Fir"
+        assert g.fields.lookup("namespace") == Option.Some("fir-space") && g.fields.lookup("catalog_item_id") == Option.Some("77")
+        assert scan([std.path.join(dir.path(), "missing")])?.records.is_empty()
+    }
+}
+
+test "a code and a kept text open a session, and every failure has its code" {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move asked)
+    let good: Map<str, (u32, str)> = Map.new()
+    good.insert("https://a/account/api/oauth/token", (200u32, TOKEN.clone()))
+    provide { gn.net.Http.Fake(good, asked) } {
+        let s = open_session(t_hosts(), "{\"authorization_code\":\"a+b\"}")?
+        assert s.id == "me" && s.name == Option.Some("Ana") && s.token == "now" && s.credential == "next"
+        let _ = open_session(t_hosts(), "old&text")?
+        let sent = std.sync.Shared.with_mutex(asked, |mut l| l.clone())
+        assert (std.text.from_utf8(sent[0].body.clone()) ?? "").starts_with("grant_type=authorization_code&code=a%2Bb")
+        assert (std.text.from_utf8(sent[1].body.clone()) ?? "").starts_with("grant_type=refresh_token&refresh_token=old%26text")
+        assert sent[0].redirects == 0u64
+    }
+    for c in [(400u32, "{\"errorCode\":\"errors.com.epicgames.account.oauth.invalid_grant\"}", "expired"), (400u32, "{}", "changed"), (429u32, "", "rate_limited"), (503u32, "", "server"), (200u32, "{}", "changed")] {
+        let bad: Map<str, (u32, str)> = Map.new()
+        bad.insert("https://a/account/api/oauth/token", (c.0, c.1.clone()))
+        provide { gn.net.Http.Fake(bad, asked) } {
+            let r: Result<gn.plugin.Session, gn.plugin.Fault> = try { .Ok(open_session(t_hosts(), "x")?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+            assert t_code(r) == c.2
+        }
+    }
+}
+
+test "the account gives its games and their play time" {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move asked)
+    let answers: Map<str, (u32, str)> = Map.new()
+    answers.insert("https://l/library/api/public/items?includeMetadata=true", (200u32, "{\"responseMetadata\":{\"nextCursor\":\"p 2\"},\"records\":[{\"appName\":\"Fir\",\"namespace\":\"n\",\"catalogItemId\":\"1\",\"artifactId\":\"A1\"},{\"appName\":\"FirMap\",\"namespace\":\"n\",\"catalogItemId\":\"2\",\"artifactId\":\"A2\"}]}"))
+    answers.insert("https://l/library/api/public/items?includeMetadata=true&cursor=p%202", (200u32, "{\"responseMetadata\":{},\"records\":[{\"appName\":\"Oak\",\"namespace\":\"n\",\"catalogItemId\":\"3\",\"artifactId\":\"A3\"},{\"appName\":\"UE\",\"namespace\":\"ue\",\"catalogItemId\":\"4\"}]}"))
+    answers.insert("https://c/catalog/api/shared/namespace/n/bulk/items?id=1,2,3&includeMainGameDetails=true&country=US&locale=en-US", (200u32, "{\"1\":{\"id\":\"1\",\"title\":\"Fir Tale\",\"categories\":[{\"path\":\"games\"}]},\"2\":{\"id\":\"2\",\"title\":\"Fir Map\",\"mainGameItem\":{\"id\":\"1\"},\"categories\":[{\"path\":\"games\"}]},\"3\":{\"title\":\"Oak\",\"mainGameItem\":null,\"categories\":[{\"path\":\"games\"}]}}"))
+    answers.insert("https://l/library/api/public/playtime/account/me/all", (200u32, "[{\"accountId\":\"me\",\"artifactId\":\"A1\",\"totalTime\":120},{\"artifactId\":\"A9\",\"totalTime\":5},{\"artifactId\":\"A3\",\"totalTime\":7}]"))
+    provide { gn.net.Http.Fake(answers, asked) } {
+        let g = owned_games(t_hosts(), "now")?
+        assert [(x.id.clone(), x.name.clone()) for x in g.list] == [("Fir", "Fir Tale"), ("Oak", "Oak")]
+        assert g.list[0].fields.lookup("namespace") == Option.Some("n")
+        let t = play_time(t_hosts(), gn.plugin.Session { id: "me", token: "now", credential: "next" }, g.counters)?
+        t.sort_by(|a, b| a.id.cmp(b.id))
+        assert t.len() == 2u64 && t[0].id == "Fir" && t[0].seconds == 120 && t[1].seconds == 7
+        assert std.sync.Shared.with_mutex(asked, |mut l| l.all(|r| r.headers.any(|h| h.1 == "Bearer now")))
+    }
+}

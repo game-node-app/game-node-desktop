@@ -1,0 +1,337 @@
+/// `plugin.json`: what a plugin is, what it may ask for, and what the app must know about it.
+namespace gn.plugin
+
+/// The version of the messages. A plugin says the range it knows.
+pub const API: str = "2.0.0"
+pub const MANIFEST_FILE: str = "plugin.json"
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Kind { Provider, Extension }
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct ApiRange { pub min: str, pub max: str }
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct WindowsNeeds { pub product: str = "", pub min_version: str = "", pub max_version: str = "", pub min_build: u64 = 0, pub max_build: u64 = 0 }
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct LibcNeeds { pub family: str, pub min_version: str = "" }
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct DistroNeeds { pub id: str, pub versions: Vec<str> }
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct LinuxNeeds { pub libc: Option<LibcNeeds> = .None, pub distributions: Vec<DistroNeeds> = [] }
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Needs { pub windows: Option<WindowsNeeds> = .None, pub linux: Option<LinuxNeeds> = .None }
+
+/// One system the program runs on.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Target {
+    pub os: str
+    pub arch: str
+    pub abi: str = ""
+    /// The program, from the folder of the package.
+    pub entrypoint: str
+    @std.Json(rename: "requires")
+    pub demands: Option<Needs> = .None
+    pub tested_on: Vec<Map<str, str>> = []
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Publisher { pub name: str = "", pub key_id: str = "", pub public_key: str = "" }
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct License { pub expression: str, pub files: Vec<str> = [], pub notices: Vec<str> = [] }
+
+/// A permission the plugin asks for. `scope` limits it; its keys depend on the permission.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Permission {
+    pub id: str
+    pub required: bool = false
+    pub scope: Scope = Scope {}
+    pub reason: str
+    pub impact_if_disabled: str = ""
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Scope {
+    /// Exact `https://host` origins of `network.fetch`.
+    pub origins: Vec<str> = []
+    /// The kinds of shared data of `data.publish` and `data.read`.
+    pub kinds: Vec<str> = []
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Configuration {
+    /// The plugin has a form that the app draws (`settings.form`).
+    pub declarative: bool = false
+    /// The plugin opens its own window (`configure`).
+    pub external: bool = false
+}
+
+/// A place to look for the store: a path with `~` or `%NAME%`, or a value of the Windows registry.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Root { pub path: str = "", pub registry: str = "", pub value: str = "" }
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Roots { pub windows: Vec<Root> = [], pub linux: Vec<Root> = [] }
+
+/// What the sign-in window may show and collect. Only an official plugin may have one.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Login {
+    pub start: str
+    pub title: str
+    pub width: u64 = 600
+    pub height: u64 = 760
+    pub hosts: Vec<str>
+    pub cookie_urls: Vec<str> = []
+    /// The first one is the cookie that only a signed-in account has.
+    pub cookies: Vec<str> = []
+    pub origin: str
+    /// Runs on a page of `origin`. With cookies, a value that is not null is one more condition.
+    /// Without cookies the value itself is what the plugin gets.
+    pub script: str = ""
+    pub timeout: u64 = 600
+    /// The plugin wants `sign_out`, to end the session at the store.
+    pub sign_out: bool = false
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Playtime {
+    /// The name GameNode knows the store by.
+    pub source: str
+    /// `counters` needs the session of the account.
+    pub needs_account: bool = false
+}
+
+/// How the processes of a game tell which game they belong to, on Linux. A process that `programs` or `paths`
+/// names is looked at; the first valid id wins, in the order variables, path variables, argument.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct ProcessRules {
+    /// Exact file names of programs.
+    pub programs: Vec<str> = []
+    /// Parts of the full path of a program.
+    pub paths: Vec<str> = []
+    /// Environment variables whose value is the id of the game.
+    pub variables: Vec<str> = []
+    /// Environment variables with a folder whose last part is the id of the game.
+    pub path_variables: Vec<str> = []
+    /// The id comes after `argument` in the command line, when `argument_marker` is one of its arguments.
+    pub argument_marker: str = ""
+    pub argument: str = ""
+    /// An id is a number with at most this many digits; 0 allows every id.
+    pub digits: u64 = 0
+}
+
+/// What the app must know about a store. Addresses have `{id}` for the id of the game.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Provider {
+    pub shared_label: Option<str> = .None
+    /// The number of the store in GameNode's list of external games, and the field with its id there.
+    pub category: Option<u64> = .None
+    pub uid_field: Option<str> = .None
+    /// The part of the public list of save folders that has the ids of this store. They are the ids of `category`.
+    pub save_list: str = ""
+    /// The name of a picture of the app's icon set.
+    pub icon: str = ""
+    pub launch: str = ""
+    pub install: str = ""
+    pub details: str = ""
+    pub achievements_page: str = ""
+    pub playtime: Option<Playtime> = .None
+    /// With these rules, a game on Linux is known only by the id that its processes carry.
+    pub process_rules: Option<ProcessRules> = .None
+    pub icon_hosts: Vec<str> = []
+    pub exclude_ids: Vec<str> = []
+    /// Games with an anti-cheat: the app offers no tool that changes their files.
+    pub protected_ids: Vec<str> = []
+    pub roots: Roots = Roots {}
+    pub login: Option<Login> = .None
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Manifest {
+    pub schema: u64
+    pub id: str
+    pub kind: Kind
+    pub provider_id: Option<str> = .None
+    pub name: str
+    pub version: str
+    pub description: str = ""
+    pub api: ApiRange
+    pub targets: Vec<Target>
+    pub publisher: Publisher = Publisher {}
+    pub license: License
+    pub permissions: Vec<Permission> = []
+    pub native_access: Vec<str> = []
+    pub supported_platforms: Vec<str> = []
+    pub configuration: Configuration = Configuration {}
+    pub provider: Provider = Provider {}
+    /// The extension stays open while it is enabled. Without it, it opens only for an event.
+    pub resident: bool = false
+    /// The events that open the extension.
+    pub events: Vec<str> = []
+    pub source_url: str = ""
+    pub update_url: str = ""
+}
+
+/// Why a manifest is not accepted: a short code, and the part it is about.
+pub struct Bad { pub code: str, pub part: str = "" }
+
+/// The names that a place of a store may use as `%NAME%`.
+pub const PLACES: [str; 10] = ["APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "PUBLIC", "USERPROFILE", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_DATA_DIRS"]
+const NATIVE: [str; 5] = ["files", "network", "process", "registry", "dbus"]
+pub const EVENTS: [str; 5] = ["app.started", "game.started", "game.stopped", "library.changed", "settings.changed"]
+
+/// Whether `x` is in a fixed list.
+pub fn one_of(x: str, list: [str]) -> bool { for y in list { if x == y { return true } }; false }
+
+fn has_byte(s: str, b: u8) -> bool { for n in 0..s.len() { if s.byte(n) == b { return true } }; false }
+
+fn all_in(s: str, extra: str) -> bool {
+    for n in 0..s.len() { let c = s.byte(n); if !(c >= 'a' && c <= 'z') && !std.text.is_ascii_digit(c) && !has_byte(extra, c) { return false } }
+    !s.is_empty()
+}
+
+fn clean_text(s: str, most: u64) -> bool { if s.trim().is_empty() || s.len() > most { return false }; for n in 0..s.len() { if s.byte(n) < 32u8 { return false } }; true }
+
+/// `a.b.c` with at least two parts; only small letters, digits and `-`.
+pub fn valid_id(id: str) -> bool {
+    let parts = id.split(".")
+    parts.len() >= 2u64 && id.len() <= 128u64 && parts.all(|p| all_in(p, "-") && !p.starts_with("-") && !p.ends_with("-"))
+}
+
+/// A path that stays inside the package on every system.
+pub fn safe_path(p: str) -> bool {
+    if p.is_empty() || p.len() > 512u64 || p.starts_with("/") || p.ends_with("/") { return false }
+    for n in 0..p.len() { let c = p.byte(n); if c < 32u8 || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { return false } }
+    for part in p.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part.ends_with(".") || part.ends_with(" ") { return false }
+        let base = std.text.lower(part.split(".")[0])
+        if one_of(base, ["con", "prn", "aux", "nul"]) { return false }
+        if base.len() == 4u64 && (base.starts_with("com") || base.starts_with("lpt")) && std.text.is_ascii_digit(base.byte(3u64)) { return false }
+    }
+    true
+}
+
+/// The numbers of `1.2.3`; a pre-release or build part does not count here.
+fn numbers(v: str) -> Option<Vec<u64>> {
+    let core = v.split("+")[0].split("-")[0]
+    let out: Vec<u64> = []
+    for p in core.split(".") { if p.is_empty() || p.len() > 9u64 { return .None }; for n in 0..p.len() { if !std.text.is_ascii_digit(p.byte(n)) { return .None } }; out.push(std.num.parse_u64(p) ?? 0u64) }
+    .Some(out)
+}
+
+pub fn valid_version(v: str) -> bool { v.len() <= 64u64 && match numbers(v) { .Some(n) => n.len() == 3u64, .None => false } }
+
+/// Compares two versions by their numbers. A pre-release is before its release.
+pub fn compare(a: str, b: str) -> i64 {
+    let x = numbers(a) ?? []
+    let y = numbers(b) ?? []
+    for n in 0..std.num.max(x.len(), y.len()) {
+        let p = if n < x.len() { x[n] } else { 0u64 }
+        let q = if n < y.len() { y[n] } else { 0u64 }
+        if p != q { return if p < q { -1 } else { 1 } }
+    }
+    let early = a.split("+")[0].contains("-")
+    let late = b.split("+")[0].contains("-")
+    if early == late { if early { let l = a.split("+")[0]; let r = b.split("+")[0]; if l == r { 0 } else if l < r { -1 } else { 1 } } else { 0 } } else if early { -1 } else { 1 }
+}
+
+fn web(url: str) -> bool { url.starts_with("https://") && url.len() > 9u64 && url.len() <= 2048u64 && !url.contains(" ") && !url.contains("@") }
+
+/// An origin: `https://host`, without a path.
+pub fn valid_origin(o: str) -> bool { web(o) && !o[8u64..o.len()].contains("/") && !o.contains("?") && !o.contains("#") && o == std.text.lower(o) }
+
+fn no(code: str, part: str) -> Bad { Bad { code: code.clone(), part: part.clone() } }
+
+fn variable(name: str) -> bool {
+    for n in 0..name.len() { let c = name.byte(n); if !(std.text.is_ascii_alnum(c) || c == '_') { return false } }
+    !name.is_empty() && name.len() <= 128u64 && !std.text.is_ascii_digit(name.byte(0u64))
+}
+
+/// Whether the rules can find a process and an id.
+fn ProcessRules.valid(r: ProcessRules) -> bool {
+    for count in [r.programs.len(), r.paths.len(), r.variables.len(), r.path_variables.len()] { if count > 16u64 { return false } }
+    if !r.programs.all(|p| clean_text(p, 128u64) && !p.contains("/")) || !r.paths.all(|p| clean_text(p, 128u64)) { return false }
+    if !r.variables.all(|v| variable(v)) || !r.path_variables.all(|v| variable(v)) { return false }
+    if r.argument.is_empty() != r.argument_marker.is_empty() || r.digits > 20u64 { return false }
+    if !r.argument.is_empty() && !(clean_text(r.argument, 128u64) && clean_text(r.argument_marker, 128u64)) { return false }
+    !(r.programs.is_empty() && r.paths.is_empty()) && !(r.variables.is_empty() && r.path_variables.is_empty() && r.argument.is_empty())
+}
+
+/// Reads and checks a manifest. `official` is for the plugins that come with the app: only they may
+/// describe a sign-in window, addresses to open, the ids of a store and its shared games.
+pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
+    let m = try { std.json.Cursor.new(bytes).decode<Manifest>()? } catch { std.json.Bad { .. } => fail no("json", MANIFEST_FILE) }
+    if m.schema != 1u64 { fail no("schema", "${m.schema}") }
+    if !valid_id(m.id) { fail no("id", m.id) }
+    if !official && m.id.starts_with("org.gamenode.") { fail no("reserved", m.id) }
+    if !clean_text(m.name, 80u64) { fail no("name", "") }
+    if !valid_version(m.version) { fail no("version", m.version) }
+    if !valid_version(m.api.min) || !valid_version(m.api.max) || compare(m.api.min, m.api.max) > 0 { fail no("api", "${m.api.min}-${m.api.max}") }
+    match m.provider_id {
+        .Some(p) => { if !(m.kind is .Provider) || !all_in(p, "-_") || p.len() > 48u64 || (!official && one_of(p, ["manual", "drm-free"])) { fail no("provider_id", p) } }
+        .None => { if m.kind is .Provider { fail no("provider_id", "") } }
+    }
+    if m.targets.is_empty() || m.targets.len() > 16u64 { fail no("targets", "") }
+    let seen: Set<str> = Set.new()
+    for t in m.targets {
+        if !one_of(t.os, ["windows", "linux"]) || !one_of(t.arch, ["x86_64", "aarch64"]) || !one_of(t.abi, ["", "gnu", "musl", "msvc"]) { fail no("target", "${t.os}-${t.arch}-${t.abi}") }
+        if !safe_path(t.entrypoint) { fail no("path", t.entrypoint) }
+        if !seen.insert("${t.os}-${t.arch}-${t.abi}") { fail no("target_twice", "${t.os}-${t.arch}-${t.abi}") }
+        if t.demands is .Some(r) { if (t.os == "windows" && r.linux is .Some(_)) || (t.os == "linux" && r.windows is .Some(_)) { fail no("requires", t.os) } }
+    }
+    if !clean_text(m.license.expression, 200u64) { fail no("license", "") }
+    for f in m.license.files { if !safe_path(f) { fail no("path", f) } }
+    for f in m.license.notices { if !safe_path(f) { fail no("path", f) } }
+    if !official && m.license.files.is_empty() { fail no("license", "files") }
+    let asked: Set<str> = Set.new()
+    for p in m.permissions {
+        let .Some(known) = permission(p.id) else { fail no("permission", p.id) }
+        if known.official && !official { fail no("permission_official", p.id) }
+        if known.extension && m.kind is .Provider || known.provider && m.kind is .Extension { fail no("permission_kind", p.id) }
+        if !asked.insert(p.id.clone()) { fail no("permission_twice", p.id) }
+        if !clean_text(p.reason, 512u64) || (!p.impact_if_disabled.is_empty() && !clean_text(p.impact_if_disabled, 512u64)) { fail no("reason", p.id) }
+        for o in p.scope.origins { if !valid_origin(o) { fail no("origin", o) } }
+        if p.id == "network.fetch" && (p.scope.origins.is_empty() || p.scope.origins.len() > 16u64) { fail no("origins", p.id) }
+        for k in p.scope.kinds { if !valid_id(k) { fail no("data_kind", k) } }
+    }
+    for n in m.native_access { if !one_of(n, NATIVE) { fail no("native_access", n) } }
+    if m.supported_platforms.len() > 16u64 { fail no("supported_platforms", "") }
+    for p in m.supported_platforms { if p.len() > 64u64 || !all_in(p, "._-") { fail no("supported_platforms", p) } }
+    for e in m.events { if !one_of(e, EVENTS) { fail no("event", e) } }
+    if m.kind is .Provider && (m.resident || !m.events.is_empty()) { fail no("resident", "") }
+    if !m.source_url.is_empty() && !web(m.source_url) { fail no("source_url", "") }
+    if !m.update_url.is_empty() && !web(m.update_url) { fail no("update_url", "") }
+    let p = m.provider.clone()
+    if m.kind is .Extension && p != (Provider {}) { fail no("provider", "") }
+    if !official {
+        if p.login is .Some(_) { fail no("provider_official", "login") }
+        if !p.launch.is_empty() || !p.install.is_empty() || !p.details.is_empty() || !p.achievements_page.is_empty() { fail no("provider_official", "addresses") }
+        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.shared_label is .Some(_) { fail no("provider_official", "store") }
+    }
+    if p.process_rules is .Some(r) { if !r.valid() { fail no("process_rules", "") } }
+    if !p.save_list.is_empty() && (p.category is .None || !all_in(p.save_list, "-_") || p.save_list.len() > 48u64) { fail no("save_list", p.save_list) }
+    m
+}
+
+pub fn Manifest.has(m: Manifest, permission: str) -> bool { m.permissions.any(|p| p.id == permission) }
+pub fn Manifest.knows_api(m: Manifest) -> bool { compare(m.api.min, API) <= 0 && compare(API, m.api.max) <= 0 }

@@ -1,0 +1,192 @@
+namespace gn.os
+
+test "this test process is in the list with its parent" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
+        let me = std.sys.Process.pid()
+        let list = Desk.processes([])?
+        let mine = list.filter(|p| p.pid == me)
+        assert mine.len() == 1u64
+        assert mine[0].started > 1_700_000_000_000
+        assert mine[0].parent > 0u32
+    } }
+}
+
+test "a rule finds the id of a game in its processes" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-rules")?
+        defer dir.close()?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood tests") } {
+            let root = Desk.folder(dir.path())?
+            for place in ["$root/wraps", "$root/shop/games"] { std.sys.Fs.make_dir_all(place)? }
+            let shell = std.sys.Fs.read("/bin/sh")?
+            for file in ["$root/wraps/wrap-one", "$root/wraps/wrap-one-more", "$root/shop/games/play"] { std.sys.Fs.write(file, shell)?; let _ = Native.chmod(file, 448u32) }
+            // The program, its environment, more arguments, and what the rules must find.
+            let one = "$root/wraps/wrap-one"
+            let play = "$root/shop/games/play"
+            let cases: Vec<(str, Vec<str>, Vec<str>, str)> = [
+                (one.clone(), ["GN_ID=71"], [], "shop:71")
+                (one.clone(), ["GN_SECOND=72"], [], "shop:72")
+                (one.clone(), ["GN_SECOND=73", "GN_ID=74"], [], "shop:74")
+                (one.clone(), ["GN_ID=word", "GN_SECOND=75"], [], "shop:75")
+                (one.clone(), ["GN_ID=12345678901"], [], "")
+                (one.clone(), ["GN_IDS=76"], [], "")
+                (one.clone(), ["GN_DATA=/a/b/77//"], [], "shop:77")
+                (one.clone(), [], ["Launch", "Id=78"], "shop:78")
+                (one.clone(), [], ["Id=79"], "")
+                (play.clone(), ["GN_ID=80"], [], "shop:80")
+                (play.clone(), ["GN_NAME=Tiny.Quest-1_a"], [], "mall:Tiny.Quest-1_a")
+                (play.clone(), ["GN_NAME=a:b"], [], "")
+                ("$root/wraps/wrap-one-more", ["GN_ID=81"], [], "")
+            ]
+            let pids: Vec<u32> = []
+            for x in cases {
+                let args: Vec<str> = ["env", "-u", "GN_ID"]
+                for v in x.1 { args.push(v.clone()) }
+                for a in [x.0.clone(), "-c", "sleep 20; :", "x"] { args.push(a.clone()) }
+                for a in x.2 { args.push(a.clone()) }
+                pids.push(Desk.spawn("/", args)?)
+            }
+            let rules: Vec<ProcessRule> = [
+                ProcessRule { name: "shop", programs: ["wrap-one"], paths: ["/shop/games/"], variables: ["GN_ID", "GN_SECOND"], path_variables: ["GN_DATA"], argument_marker: "Launch", argument: "Id=", digits: 10u64 }
+                ProcessRule { name: "mall", paths: ["/shop/games/"], variables: ["GN_NAME"] }
+            ]
+            let list: Vec<Process> = []
+            // `env` needs a moment to become the program.
+            for _ in 0..200u64 {
+                list = Desk.processes(rules)?.filter(|p| pids.contains(p.pid) && p.exe.starts_with(root))
+                if list.len() == cases.len() { break }
+                std.tasks.sleep(std.time.millis(10))?
+            }
+            let plain = Desk.processes([])?.filter(|p| pids.contains(p.pid))
+            for p in Desk.processes([])? { if pids.contains(p.pid) || pids.contains(p.parent) { let _ = try { Desk.stop(p.pid)?; true } catch { _ => false } } }
+            assert list.len() == cases.len()
+            for n in 0..cases.len() {
+                let got = list.filter(|p| p.pid == pids[n])
+                assert got.len() == 1u64 && got[0].exe == cases[n].0
+                assert got[0].app == cases[n].3
+            }
+            assert plain.len() == cases.len() && plain.all(|p| p.app.is_empty())
+            assert (try { let _ = Desk.processes([ProcessRule { name: "a\x1fb" }])?; false } catch { DeskError.Failed => true, _ => false })
+        }
+    }
+}
+
+test "a program runs with its arguments as they are" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
+        if std.os.windows() { return }
+        let (code, out) = Desk.run("/", ["sh", "-c", "printf '%s|' \"$@\"; pwd; exit 3", "x", "a b", "\"q\""])?
+        assert code == 3
+        assert out == "a b|\"q\"|/\n"
+        assert (try { let _ = Desk.spawn("/", ["/no/such/program"])?; false } catch { DeskError.NotFound => true, _ => false })
+        assert Desk.spawn("/", ["true"])? > 0u32
+    } }
+}
+
+test "a session without a keyring keeps secrets in a private file" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-desk")?
+        defer dir.close()?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood tests") } {
+            if std.os.windows() || (std.os.env("DBUS_SESSION_BUS_ADDRESS") ?? "") != "none:" { return }
+            assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.NotFound => true, _ => false })
+            Desk.secret_set("token", "a.b")?
+            assert Desk.secret_get("token")? == "a.b"
+            Desk.secret_delete("token")?
+            assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.NotFound => true, _ => false })
+        }
+    }
+}
+
+test "a second process gives its text to the first" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-one")?
+        defer dir.close()?
+        assert claim_instance(dir.path(), "x") == .First
+        assert claim_instance(dir.path(), "link app.gamenode://home") == .Forwarded
+        let seen = ""
+        for _ in 0..100u64 { if next_event() is .Some(e) { seen = e; break }; std.tasks.sleep(std.time.millis(10))? }
+        assert seen == "link app.gamenode://home"
+    }
+}
+
+test "a file and a folder tell who they are" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-files")?
+        defer dir.close()?
+        let game = dir.join("Game")?
+        std.sys.Fs.make_dir_all("$game/bin/deep")?
+        let head: Vec<u8> = Vec.zeroed_u8(512u64)
+        head[0] = 'M'
+        head[1] = 'Z'
+        std.sys.Fs.write("$game/bin/Play.exe", head)?
+        std.sys.Fs.write("$game/bin/deep/notes.txt", std.bytes.of_str("x"))?
+        std.sys.Fs.write("$game/bin/deep/other.EXE", std.bytes.of_str("not a program"))?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood tests") } {
+            let a = Desk.inspect("$game/bin/Play.exe")?
+            assert a.path.ends_with("Play.exe") && !a.identity.is_empty()
+            assert a.size == "512"
+            std.sys.Fs.rename("$game/bin/Play.exe", "$game/Play.exe")?
+            assert Desk.inspect("$game/Play.exe")?.identity == a.identity
+            assert (try { let _ = Desk.inspect("$game/none.exe")?; false } catch { DeskError.NotFound => true, _ => false })
+            assert Desk.folder("$game/bin/..")? .ends_with("Game")
+            assert (try { let _ = Desk.folder("$game/Play.exe")?; false } catch { _ => true })
+            let (list, cut) = Desk.programs(game)?
+            assert !cut
+            assert list.filter(|f| f.program).len() == (if std.os.windows() { 1u64 } else { 0u64 })
+        }
+    }
+}
+
+test "a 7z package is opened, and a dangerous one is refused" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        let packs = "${std.os.env("PWD") ?? "."}/packages/os/fixtures"
+        if std.os.windows() || !(std.sys.Fs.exists(packs)?) { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-7z")?
+        defer dir.close()?
+        provide { Desk.Live("${dir.path()}/private", "GameNode Desktop Blood tests") } {
+            let list = Desk.unpack("$packs/one.7z", "${dir.path()}/out", 1_000u64)?
+            assert list.len() == 6u64 && list[0].folder
+            assert std.sys.Fs.read_text("${dir.path()}/out/Opti 1.0/D3D12_OptiScaler/core.dll")? == "core one"
+            for (name, word) in [("up.7z", "forbidden path"), ("link.7z", "symbolic link"), ("one.7z", "limit")] {
+                let said = try { let _ = Desk.unpack("$packs/$name", "${dir.path()}/bad", if name == "one.7z" { 10u64 } else { 1_000u64 })?; "" } catch { BadPackage { why } => why, _ => "?" }
+                assert said.contains(word)
+            }
+            assert !(std.sys.Fs.exists("${dir.path()}/out.dll")?)
+            assert (try { let _ = Desk.unpack("$packs/none.7z", "", 10u64)?; false } catch { DeskError.NotFound => true, _ => false })
+            // A real release, when the test run names one.
+            let real = std.os.env("GN_TEST_PACKAGE") ?? ""
+            if !real.is_empty() {
+                let list = Desk.unpack(real, "${dir.path()}/real", 2_000_000_000u64)?
+                assert list.any(|p| p.path.ends_with("OptiScaler.dll"))
+                for p in list { if !p.folder { assert std.sys.Fs.stat("${dir.path()}/real/${p.path}")?.len == p.size } }
+            }
+        }
+    }
+}
+
+test "a text reaches the first clipboard program that takes it" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer dir.close()?
+        let file = dir.join("got")?
+        let keeper: Vec<str> = ["sh", "-c", "cat > \"$$1\"", "x", file.clone()]
+        let text = "one\ntwo — ünï \"q\" $$HOME\n"
+        give_text(text, [["/no/such/program"], ["sh", "-c", "exit 1"], keeper.clone()])?
+        assert std.sys.Fs.read_text(file)? == text
+        // More than a pipe holds, and nothing at all.
+        let long = std.text.repeat("0123456789abcdef", 20_000u64)
+        give_text(long, [keeper.clone()])?
+        assert std.sys.Fs.read_text(file)? == long
+        give_text("", [keeper.clone()])?
+        assert std.sys.Fs.read_text(file)?.is_empty()
+        // The child that keeps the text does not hold the caller.
+        let from = std.sys.Clock.now()
+        give_text("x", [["sh", "-c", "cat > /dev/null; sleep 4 &"]])?
+        assert std.sys.Clock.now() - from < 3_000_000_000u64
+        assert (try { give_text("x", [["/no/such/program"]])?; false } catch { DeskError.Unsupported => true, _ => false })
+        assert (try { give_text("x", [["/no/such/program"], ["false"]])?; false } catch { DeskError.Failed => true, _ => false })
+        assert (try { give_text("a\0b", [keeper.clone()])?; false } catch { DeskError.Failed => true, _ => false })
+    }
+}

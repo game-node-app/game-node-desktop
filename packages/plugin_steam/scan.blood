@@ -1,0 +1,95 @@
+/// The installed Steam games: `libraryfolders.vdf` and one `appmanifest_<id>.acf` per game.
+namespace gn.steam
+
+/// Tools, runtimes and redistributables. New builds are added here as Valve ships them.
+pub const NOT_GAMES: [str; 24] = [
+    "228980", "1007", "1070560", "1391110", "1628350", "1493710", "2180100", "1826330", "1161040", "858280", "930400", "961940"
+    "996580", "1054830", "1113280", "1245040", "1420170", "1580130", "1887720", "2348590", "2805730", "3658110", "4183110", "4628710"
+]
+
+fn not_game(id: str) -> bool { for n in NOT_GAMES { if n == id { return true } }; false }
+
+pub struct Scan {
+    pub records: Vec<gn.plugin.Record> = []
+    pub root: Option<str> = .None
+    pub folders: u64 = 0
+}
+
+struct Found { id: str, name: str, dir: str, root: str, library: str, flags: str = "", depots: Vec<str> = [] }
+
+fn real(path: str) -> str needs { std.sys.Fs } { if !is_folder(path) { return "" }; normalize(std.sys.Fs.resolve(path) ?? path) }
+
+fn listed_folders(root: str) -> Vec<str> needs { std.sys.Fs } {
+    for file in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
+        if !(std.sys.Fs.exists(join(root, file)) ?? false) { continue }
+        let (folders, _) = tree(join(root, file), "libraryfolders")
+        let out: Vec<str> = []
+        for f in list(folders) {
+            if !is_number(f.0) { continue }
+            let path = match f.1 { .Text(t) => t.trim(), .Block(_) => plain(f.1, "path") }
+            if !path.is_empty() { out.push(path) }
+        }
+        return out
+    }
+    []
+}
+
+fn read_game(root: str, library: str, file: str) -> Option<Found> needs { std.sys.Fs } {
+    let (state, _) = tree(join(library, "steamapps/$file"), "AppState")
+    let id = plain(state, "appid")
+    let folder = plain(state, "installdir")
+    if !is_number(id) || folder.is_empty() || folder == "." || folder == ".." || folder.contains("/") || folder.contains("\\") || folder.contains(":") && std.os.windows() { return .None }
+    let dir = join(library, "steamapps/common/$folder")
+    if !is_folder(dir) { return .None }
+    let depots: Vec<str> = [d.0.clone() for d in list(inner(state, "InstalledDepots")) if is_number(d.0)]
+    .Some(Found { id, name: plain(state, "name"), dir, root: root.clone(), library: library.clone(), flags: plain(state, "StateFlags"), depots })
+}
+
+/// `last` keeps the execution facts of the previous scan for a moment when Steam rewrites its files.
+pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>) -> Scan needs { std.sys.Fs } {
+    let out = Scan {}
+    let seen: Set<str> = Set.new()
+    let found: Vec<Found> = []
+    let ids: Set<str> = Set.new()
+    let real_roots: Vec<str> = []
+    for r in roots {
+        let root = real(r)
+        if root.is_empty() || real_roots.contains(root) { continue }
+        real_roots.push(root.clone())
+        if out.root is .None { out.root = .Some(root.clone()) }
+        let libraries = listed_folders(root)
+        for lib in [root.clone()] { libraries.push(lib.clone()) }
+        for l in libraries {
+            let library = real(l)
+            if library.is_empty() || !seen.insert(std.text.lower(library)) { continue }
+            let dir = join(library, "steamapps")
+            if !is_folder(dir) { continue }
+            out.folders += 1u64
+            for name in names_in(dir) {
+                let low = std.text.lower(name)
+                if !low.starts_with("appmanifest_") || !low.ends_with(".acf") { continue }
+                if read_game(root, library, name) is .Some(g) { if !not_game(g.id) && ids.insert(g.id.clone()) { found.push(g.clone()) } }
+            }
+        }
+    }
+    let facts: Map<str, Map<str, str>> = Map.new()
+    for root in real_roots {
+        let mine: Vec<str> = [g.id.clone() for g in found if g.root == root]
+        if mine.is_empty() { continue }
+        let c = if linux { Compat.read(root, mine) } else { Compat {} }
+        for g in found {
+            if g.root != root || c.is_non_game(g.id) { continue }
+            let fields: Map<str, str> = Map.new()
+            if linux {
+                let (prefix, _) = small_text(join(g.library, "steamapps/compatdata/${g.id}/version"), 256u64)
+                fields = c.fields(g.id, g.depots, prefix)
+                if c.degraded { if last.lookup(g.id) is .Some(old) { fields = old.clone() } }
+                if !fields.is_empty() { facts.insert(g.id.clone(), fields.clone()) }
+            }
+            if !g.flags.is_empty() { fields.insert("state_flags", g.flags.clone()) }
+            out.records.push(gn.plugin.Record { id: g.id.clone(), name: if g.name.is_empty() { .None } else { .Some(g.name.clone()) }, install_dir: g.dir.clone(), fields: move fields })
+        }
+    }
+    last = move facts
+    out
+}

@@ -1,0 +1,155 @@
+/// The window that matches a detected game to a GameNode game.
+namespace gn.views
+
+pub fn drag(name: str, d: gn.uikit.FloatDrag) -> Msg { .Float { name: name.clone(), d } }
+
+fn option_meta(o: gn.contract.MatchOption) -> str {
+    let year = if o.release_year is .Some(y) { "$y" } else { "" }
+    let platforms = std.text.join(o.platforms, ", ")
+    if year.is_empty() || platforms.is_empty() { "$year$platforms" } else { "$year · $platforms" }
+}
+
+/// Text that a press turns into an action, in the brand colour.
+pub fn text_link(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { cursor: .Some(.Pointer) }) }, |mut v| {
+        v.on_click(move msg)
+        gn.uikit.txt(mut v, "t", label, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_BRAND, hover: gn.uikit.COLOR_BRAND_4 })
+    })
+}
+
+fn search_error(a: App, e: gn.contract.SearchFailure) -> str {
+    match e {
+        .Rejected => a.t("Library::GameNode rejected your session. Sign in again.")
+        .Failed => a.t("Library::The search failed. Check your connection and try again.")
+        .Blocked(r) => reason(a, r)
+    }
+}
+
+fn option_row(a: App, mut v: ui.View<Msg>, n: u64, o: gn.contract.MatchOption, on: bool, w: f32) {
+    let style = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.12, gn.uikit.COLOR_SECONDARY)) } else { ui.Color.clear() }), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: gn.uikit.RADIUS_MD, pad: ui.Insets.xy(8.0, 8.0) })
+    v.row_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 66.0 }, gap: 10.0, align: .Center, style }, |mut v| {
+        let id = o.game_id
+        v.on_input(|move e| match e.kind {
+            .Down { button, clicks, .. } => if !(button is .Left) { .Pass } else if clicks == 2u32 { .Send(.All([.Lib(.SelectMatch(id)), .Lib(.ConfirmMatch)])) } else { .Send(.Lib(.SelectMatch(id))) }
+            .Key { key, .. } => if key is .Enter { .Send(.All([.Lib(.SelectMatch(id)), .Lib(.ConfirmMatch)])) } else if key is .Space { .Send(.Lib(.SelectMatch(id))) } else { .Pass }
+            _ => .Pass
+        })
+        let has = o.cover_file is .Some(f) && a.covers.lookup(thumb(f)) is .Some(_)
+        if has { cover(a, mut v, "c", o.cover_file, o.name, 31.5, 42.0, gn.uikit.RADIUS_SM, false, false) }
+        else {
+            v.col("c", ui.Box { w: .Fixed { pt: 31.5 }, h: .Fixed { pt: 42.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.RADIUS_SM, clip_children: true }) }, |mut v| {
+                gn.uikit.para(mut v, "t", o.name, 48.0, gn.uikit.Ink { size: 8.0, color: gn.uikit.COLOR_TEXT_DIMMED, align: .Center }, 3u64)
+            })
+        }
+        v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", o.name, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            let meta = option_meta(o)
+            if !meta.is_empty() { gn.uikit.txt_fill(mut v, "m", meta, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        })
+        if o.current { gn.uikit.pill(mut v, "cur", a.t("Library::Current match"), .Brand) }
+        gn.uikit.pill(mut v, "p", "${o.confidence}%", suggestion_tone(o.tone))
+    })
+}
+
+fn match_reason(a: App, r: gn.contract.MatchReason) -> (str, bool) {
+    match r {
+        .SameYear => (a.t("Library::Same release year"), true)
+        .StoreIdRecognized => (a.t("Library::Store ID recognized"), true)
+        .ChosenByYou => (a.t("Detail::Chosen by you"), true)
+        .TitleSimilarity(p) => (a.t1("Library::Title {}% similar", "$p"), p >= 80u64)
+        .DifferentYear(y) => (a.t1("Library::Different release year ({})", "$y"), false)
+    }
+}
+
+pub fn match_dialog(a: App, mut v: ui.View<Msg>, d: gn.contract.MatchDialogView) {
+    let spec = gn.uikit.ModalSpec { title: a.t("Library::Match to a GameNode game"), subtitle: "${d.detected_name} · ${d.provider_name}", w: 820.0, h: 540.0, at: a.float("match"), footer: true, close_label: a.t("Library::Close") }
+    let close: Msg = .Lib(.CloseMatch)
+    let m = gn.uikit.modal(mut v, "match-dialog", spec, close, |e| drag("match", e))
+    let body = m.w - 40.0
+    let left = std.f32.floor((body - 20.0) * 1.25 / 2.25)
+    let right = body - 20.0 - left
+    let inner = m.h - 40.0
+    let total = d.candidates.len() + d.results.len()
+    v.row("b", ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        v.col("l", ui.Box { w: .Fixed { pt: left }, h: .Fixed { pt: inner }, gap: 12.0 }, |mut v| {
+            v.col("f", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+                gn.uikit.txt(mut v, "l", a.t("Library::Search GameNode"), gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                field_input(a, mut v, "match-field", "match", a.t("Library::Search GameNode"), "", gn.uikit.Input { icon: .Some(.Search), focused: true })
+                v.on_input(|move e| match e.kind { .Key { key, .. } => if key is .Enter { .Send(.Lib(.SearchMatch)) } else { .Pass }, _ => .Pass })
+            })
+            if d.platform_filter is .Some(p) {
+                v.row("pf", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+                    gn.uikit.switch_box(mut v, "s", a.t1("Library::Platform: {}", p.label), p.enabled, false, .Lib(.SetMatchPlatformFilter(!p.enabled)))
+                    gn.uikit.flex(mut v, "x")
+                    if p.enabled { text_link(mut v, "all", a.t("Library::Show all"), .Lib(.SetMatchPlatformFilter(false))) }
+                })
+            }
+            let small = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
+            let amber = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }
+            if d.searching { gn.uikit.txt(mut v, "s", a.t("Library::Searching…"), small) }
+            if d.filtered_out > 0u64 && total == 0u64 && !d.searching && d.error is .None {
+                let label = if d.platform_filter is .Some(p) { p.label.clone() } else { "" }
+                v.row("fo", ui.Box { h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+                    gn.uikit.txt(mut v, "t", a.t1("Library::No {} results", label), amber)
+                    text_link(mut v, "all", a.t("Library::Show all"), .Lib(.SetMatchPlatformFilter(false)))
+                })
+            }
+            if d.no_results { gn.uikit.para(mut v, "no", a.t("Library::No games found. Try different words."), left, amber) }
+            if d.error is .Some(e) { gn.uikit.para(mut v, "e", search_error(a, e), left, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER }) }
+            if d.search_blocked is .Some(r) { gn.uikit.para(mut v, "bl", reason(a, r), left, amber) }
+            if total > 0u64 {
+                v.col("r", ui.Box { h: .Fill, gap: 5.0 }, |mut v| {
+                    v.row("h", ui.Box { h: .Hug, align: .Center }, |mut v| {
+                        caps_label(mut v, "l", a.t(if d.candidates.is_empty() { "Library::Search results" } else { "Library::Several possible matches" }))
+                        gn.uikit.flex(mut v, "f")
+                        gn.uikit.txt(mut v, "n", a.tn("Library::1 result", "Library::{} results", total), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                    })
+                    v.scroll("list", ui.Box { h: .Fill, gap: 3.5 }, |mut v| {
+                        for n in 0..total {
+                            let o = if n < d.candidates.len() { d.candidates[n].clone() } else { d.results[n - d.candidates.len()].clone() }
+                            option_row(a, mut v, n, o, d.selected is .Some(s) && s.game_id == o.game_id, left)
+                        }
+                    })
+                })
+            }
+        })
+        let card = v.style(ui.Style { pad: ui.Insets.all(15.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) })
+        v.col("r", ui.Box { w: .Fixed { pt: right }, h: .Fixed { pt: inner }, gap: 12.0, style: card }, |mut v| {
+            let room = right - 30.0
+            if d.selected is .Some(s) {
+                v.row("g", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
+                    let has = s.cover_file is .Some(f) && a.covers.lookup(f) is .Some(_)
+                    if has { cover(a, mut v, "c", s.cover_file, s.name, 84.0, 98.0, gn.uikit.RADIUS_CONTROL, false, false) }
+                    else { v.rect("c", ui.Box { w: .Fixed { pt: 84.0 }, h: .Fixed { pt: 98.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.RADIUS_CONTROL }) }) }
+                    v.col("t", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+                        gn.uikit.para(mut v, "n", s.name, room - 96.0, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                        if s.release_year is .Some(y) { gn.uikit.txt(mut v, "y", "$y", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+                        if !s.platforms.is_empty() { gn.uikit.pill(mut v, "p", std.text.join(s.platforms, ", "), .Neutral) }
+                    })
+                })
+                v.col("w", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+                    caps_label(mut v, "l", a.t("Library::Why we suggest it"))
+                    gn.uikit.gap_v(mut v, "g", 0.1)
+                    for n in 0..s.reasons.len() {
+                        let (text, good) = match_reason(a, s.reasons[n])
+                        v.row_ix(n, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                            gn.uikit.icon(mut v, "i", if good { .CircleCheck } else { .AlertTriangle }, 14.0, gn.uikit.rgb(if good { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_WARNING }), 2.0)
+                            gn.uikit.txt_fill(mut v, "t", text, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                        })
+                    }
+                })
+            } else {
+                v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }, |mut v| {
+                    gn.uikit.para(mut v, "t", a.t("Library::Select a game to see its details."), room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, align: .Center })
+                })
+            }
+        })
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("match", e), |mut v| {
+        gn.uikit.button(mut v, "none", a.t("Library::Not on GameNode"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.CircleX) }, .Lib(.MarkNoGame))
+        if d.can_clear { gn.uikit.button(mut v, "auto", a.t("Library::Use the automatic match"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Sparkles) }, .Lib(.ClearMatch)) }
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "c", a.t("Library::Cancel"), gn.uikit.Btn { h: 32.0 }, .Lib(.CloseMatch))
+        gn.uikit.button(mut v, "ok", a.t("Library::Match game"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Link), disabled: d.selected is .None }, .Lib(.ConfirmMatch))
+    })
+}

@@ -1,0 +1,400 @@
+/// An in-memory host: the real library machine, a fictional server and no network.
+namespace gn.mock
+
+pub struct World {
+    pub s: Scenario
+    pub m: gn.library.Machine = gn.library.Machine {}
+    pub snap: gn.contract.Snapshot = gn.contract.Snapshot { ready: true }
+    entries: Map<u64, gn.library.AccountEntry> = Map.new()
+    made: Map<str, gn.library.Collection> = Map.new()
+    next: u64 = 1000
+    held: Vec<gn.library.Event> = []
+    ach: str = ""
+}
+
+pub fn World.new(move s: Scenario, now: i64) -> World {
+    let w = World { s: move s }
+    w.snap.now = now
+    w.snap.info = gn.contract.AppInfo { version: "0.1.0", build_date: "2026-11-15", os_version: if w.s.linux { "Linux" } else { "Windows 11" }, arch: "x86_64", system_pt_br: w.s.pt_br, windows: !w.s.linux, log_directory: "C:\\Users\\ana\\AppData\\Local\\GameNode\\logs", data_directory: "C:\\Users\\ana\\AppData\\Local\\GameNode" }
+    w.snap.storage = if w.s.linux { .SecretService } else { .WindowsCredentialManager }
+    w.snap.local.discovery_last_checked_at = .Some(now - 720)
+    if w.s.library == "variants" { w.snap.local = local_games(now) }
+    if w.s.discoveries {
+        w.snap.local.candidates = discoveries()
+        w.snap.local.discovery_completed = true
+        for c in discoveries() { w.snap.local.recently_added.push(c.fingerprint.clone()) }
+        if w.snap.local.watches.is_empty() { w.snap.local.watches = watches(now) }
+    }
+    if w.s.claim { w.snap.local.pending_claim = .Some(gn.contract.PendingClaim { store_key: "steam:9", store_title: "Infinite Coast", store_provider: "steam", store_cover: .Some(cover(8u64)), store_seconds: .Some(8 * 3600 + 960), local_title: "Infinite Coast", local_root: "D:\\Jogos\\Infinite Coast", local_cover: .Some(cover(2u64)) }) }
+    if w.s.sync_first { w.snap.sync.explained = false }
+    for n in 0..12u64 { w.snap.mural.push(cover(n)) }
+    w.snap.plugins = plugins()
+    w.snap.plugin_view = plugin_view(w.s.plugin)
+    w.snap.storage_problem = w.s.storage
+    w.snap.tools = gn.contract.ToolsView {
+        installed: if w.s.first_run || w.s.library != "" { [] } else { [("epic:6", installed_tool()), ("epic:8", installed_tool())] }
+        catalog: [gn.contract.ToolCatalogItem { id: "optiscaler", name: "OptiScaler", kind: .Upscaler, license: "GPL-3.0", source_url: "https://github.com/optiscaler/OptiScaler", config_file: "OptiScaler.ini" }]
+    }
+    for r in releases() { w.snap.tools.cache_entries.push(gn.contract.ToolCacheEntry { tool_id: r.tool_id.clone(), version: r.version.clone(), channel: r.channel, bytes: r.size_bytes, sha256_verified: r.sha256 is .Some(_), in_use: r.version == "0.7.9" }) }
+    count_cache(mut w)
+    if w.s.signed_out { w.snap.auth = if w.s.sign_in_pending { .Pending { provider: .Google, awaiting_browser: true, can_reopen: true, reopen_failed: false } } else { .SignedOut } } else { sign_in(mut w) }
+    publish(mut w)
+    w
+}
+
+fn count_cache(mut w: World) {
+    w.snap.tools.total_cache_archives = w.snap.tools.cache_entries.len()
+    w.snap.tools.total_cache_bytes = 0u64
+    for e in w.snap.tools.cache_entries { w.snap.tools.total_cache_bytes += e.bytes }
+}
+
+fn sign_in(mut w: World) {
+    w.snap.auth = .SignedIn(gn.contract.User { id: "mock-user", name: "UI Developer", email: .Some("ui@example.invalid") })
+    let made = world(w.s, w.snap.now)
+    w.m = gn.library.Machine { now: w.snap.now, access: if w.s.offline { .Offline } else { .Verified }, favorites_active: true }
+    w.m.layout.detail_open = false
+    if w.s.library == "no-installed" { w.m.layout.scope = .Installed }
+    let list = providers(w.s)
+    if w.s.library == "variants" { list[0].category = .Some(1u64) }
+    w.m.set_providers(move list)
+    w.m.set_account("mock-user")
+    w.entries = Map.new()
+    for e in made.cache.account_entries { w.entries.insert(e.game_id, e.clone()) }
+    w.m.fx = []
+    w.m.event(.CacheLoaded { op: w.m.op, cache: made.cache.clone() })
+    for x in made.covers { w.m.set_cover(x.0, .Some(x.1.clone())) }
+    w.m.set_playtime(made.playtime.clone())
+    w.m.set_running(made.running.clone())
+    w.snap.store_accounts = accounts(w)
+    drain(mut w)
+}
+
+fn accounts(w: World) -> Vec<gn.contract.StoreAccountView> {
+    let out: Vec<gn.contract.StoreAccountView> = []
+    for id in ["steam", "epic"] {
+        if id == "epic" && w.s.linux { continue }
+        let state: gn.contract.StoreAccountState = if w.s.first_run { .NotConnected } else if id == "steam" { w.s.steam } else { .Connected }
+        out.push(account(w, id, state))
+    }
+    out
+}
+
+fn account(w: World, id: str, state: gn.contract.StoreAccountState) -> gn.contract.StoreAccountView {
+    let on = state is .Connected | .Expired | .Unreachable | .Checking
+    let a = gn.contract.StoreAccountView {
+        provider: id.clone(), name: if id == "steam" { "Steam" } else { "Epic Games Store" }, state: state.clone(), storage: .Some(w.snap.storage.clone())
+        shared_label: if id == "steam" { .Some("Steam Family") } else { .None }
+        can_sign_in: state is .NotConnected | .Expired | .CredentialError, can_cancel_sign_in: state is .SigningIn, can_focus_sign_in: state is .SigningIn
+        can_sign_out: state is .Connected | .Expired | .Unreachable, can_check: state is .Connected | .Unreachable | .CredentialError, can_remove_credential: state is .CredentialError
+        catalog_error: if state is .Expired { .Some(.Expired) } else if state is .Unreachable { .Some(.Unreachable) } else { .None }
+    }
+    if on {
+        a.account_id = .Some(if id == "steam" { "76561198000000000" } else { "epic-account-1" })
+        a.account_name = .Some(if id == "steam" { "cassi" } else { "EpicPlayer" })
+        a.last_checked_at = .Some(w.snap.now - 120)
+        a.last_synced_at = .Some(w.snap.now - 120)
+    }
+    for e in w.m.entries.values_view() {
+        if e.provider != id { continue }
+        if e.installed { a.installed_count += 1u64 }
+        if on && e.owned { a.owned_count += 1u64 }
+        if on && e.shared && !e.owned { a.shared_count += 1u64 }
+    }
+    a
+}
+
+/// Answers every effect at once, as a very fast server and disk would.
+fn drain(mut w: World) {
+    let left: u64 = 2000
+    while !w.m.fx.is_empty() && left > 0u64 {
+        left -= 1u64
+        let fx = std.mem.take(mut w.m.fx)
+        for f in fx { answer(mut w, f) }
+    }
+}
+
+fn wall(w: World) -> Option<gn.contract.ApiError> { if w.s.offline { .Some(.Failed) } else { .None } }
+
+fn answer(mut w: World, f: gn.library.Effect) {
+    match f {
+        .LoadCache { .. } => {}
+        .Scan { op, provider } => {
+            w.m.event(.ScanStarted { op, provider: provider.clone() })
+            let records: Vec<gn.library.Record> = []
+            for e in w.m.entries.values_view() { if e.provider == provider && e.installed { records.push(gn.library.Record { id: e.store_id.clone(), name: e.name.clone(), install_dir: e.install_dir.clone(), fields: e.fields.clone() }) } }
+            let ev = gn.library.Event.Scanned { op, provider: provider.clone(), records, error: .None }
+            if w.s.scanning { w.held.push(move ev) } else { w.m.event(move ev) }
+        }
+        .SyncCatalog { op, provider } => w.m.event(.CatalogSynced { op, provider: provider.clone(), owned: .Skipped, shared: .Skipped })
+        .SyncAccount(op) => w.m.event(.AccountSynced { op, entries: w.entries.values(), collections: collections(w), error: wall(w) })
+        .SyncFavorites(op) => {
+            let ids: Vec<u64> = []
+            for id in w.m.favorites.keys_view() { if w.m.favorites.lookup(id) is .Some(f) { if f.on { ids.push(id) } } }
+            w.m.event(.FavoritesSynced { op, ids, error: wall(w) })
+        }
+        .PushFavorite { op, game_id, favorite } => w.m.event(.FavoritePushed { op, game_id, favorite, error: .None })
+        .Lookup { op, category, uids } => w.m.event(.LookedUp { op, category, found: [], error: if uids.is_empty() { .None } else { .Some(.Failed) } })
+        .Search { op, query, purpose } => w.m.event(.Searched { op, purpose, games: search(w, query, purpose), complete: true, error: wall(w) })
+        .ReadEntry { op, game_id } => w.m.event(.EntryRead { op, game_id, entry: w.entries.lookup(game_id), error: wall(w) })
+        .CreateEntry { op, game_id, status, collection_ids } => {
+            w.next += 1u64
+            w.entries.insert(game_id, gn.library.AccountEntry { id: "entry-new-${w.next}", game_id, status: .Some(status), collection_ids: collection_ids.clone() })
+            w.m.event(.EntryWritten { op, game_id, error: wall(w) })
+        }
+        .UpdateEntry { op, game_id, status, collection_ids, existing } => {
+            w.entries.insert(game_id, gn.library.AccountEntry { status: .Some(status), collection_ids: collection_ids.clone(), ..existing.clone() })
+            w.m.event(.EntryWritten { op, game_id, error: wall(w) })
+        }
+        .DeleteEntry { op, game_id, .. } => {
+            let _ = w.entries.remove(game_id)
+            w.m.event(.EntryWritten { op, game_id, error: wall(w) })
+        }
+        .ListCollections(op) => w.m.event(.CollectionsListed { op, list: collections(w), error: wall(w) })
+        .CreateCollection { op, name } => {
+            if name == "Collection limit" { w.m.event(.CollectionCreated { op, error: .Some(.LimitReached) }) } else {
+                w.next += 1u64
+                w.made.insert("c${w.next}", gn.library.Collection { id: "c${w.next}", name: name.clone() })
+                w.m.event(.CollectionCreated { op, error: .None })
+            }
+        }
+        .FetchCover { game_id, .. } => w.m.event(.CoverDone { game_id, file: .None })
+        .FetchArtwork { op, game_id } => w.m.event(.ArtworkDone { op, game_id, found: false, ok: true })
+        .SaveView { op, view } => {
+            w.next += 1u64
+            w.m.event(.ViewSaved { op, id: .Some(if view.id == 0u64 { w.next } else { view.id }) })
+        }
+        _ => {}
+    }
+}
+
+fn collections(w: World) -> Vec<gn.library.Collection> {
+    let out = [gn.library.Collection { id: "backlog-curto", name: "Backlog curto" }, gn.library.Collection { id: "coop-no-sofa", name: "Coop no sofá" }]
+    for c in w.made.values_view() { out.push(gn.library.Collection { id: c.id.clone(), name: c.name.clone() }) }
+    out
+}
+
+fn search(w: World, query: str, purpose: gn.library.SearchUse) -> Vec<gn.library.Game> {
+    let out: Vec<gn.library.Game> = []
+    let q = gn.text.lower(query.trim())
+    for g in w.m.games.values_view() {
+        let hit = gn.text.lower(g.name).contains(q)
+        if hit && out.len() < 24u64 { out.push(gn.library.Game { cover_file: .None, id: g.id, name: g.name.clone(), release_year: g.release_year, cover_url: g.cover_url.clone(), platforms: g.platforms.clone() }) }
+    }
+    if purpose is .Match {
+        out.push(gn.library.Game { id: 1001u64, name: "$query Remastered", release_year: .Some(2021), platforms: ["PC"] })
+        out.push(gn.library.Game { id: 1002u64, name: "$query Classic", release_year: .Some(2019), platforms: ["PC", "PS4"] })
+    }
+    out
+}
+
+fn publish(mut w: World) {
+    w.snap.revision += 1u64
+    w.snap.library = if w.snap.auth is .SignedIn(_) { w.m.view() } else { .None }
+    w.snap.add_notice = w.m.notice()
+    if w.snap.library is .Some(v) {
+        let next = v.clone()
+        for p in mut next.providers { p.can_install = w.m.provider(p.id) is .Some(x) && x.can_install }
+        if next.detail is .Some(d) {
+            let steam = d.row.provider == "steam"
+            let counts = gn.contract.AchievementSummary { state: .Ready, unlocked: 31u64, total: 58u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "ACH_0", name: "Achievement 1", unlocked_at: .Some(w.snap.now - 300) }), last_success_at: .Some(w.snap.now - 60) }
+            next.detail = .Some(gn.contract.DetailView { achievement_backend: steam, achievements: if steam { .Some(move counts) } else { .None }, ..d.clone() })
+        }
+        w.snap.library = .Some(move next)
+    }
+}
+
+pub fn World.set_now(mut w: World, now: i64) { w.snap.now = now; w.m.now = now }
+
+/// Answers that a slow host would give later, for example a running scan.
+pub fn World.release(mut w: World) {
+    if w.held.is_empty() { return }
+    w.s.scanning = false
+    let held = std.mem.take(mut w.held)
+    for ev in move held { w.m.event(move ev) }
+    drain(mut w)
+    publish(mut w)
+}
+
+pub fn World.send(mut w: World, move c: gn.contract.Command) {
+    match c {
+        .Library(input) => { if input.is_text_edit() { w.snap.edits += 1u64 }; w.m.apply(input); drain(mut w) }
+        .Auth(a) => auth(mut w, a)
+        .Local(i) => local(mut w, i)
+        .Tool(i) => tool(mut w, i)
+        .Account(a) => store(mut w, a)
+        .Preference(p) => preference(mut w, p)
+        .SetPlaytimeSource(p) => { w.snap.playtime_source = p }
+        .SetSyncEnabled(on) => { w.snap.sync.enabled = on }
+        .MarkSyncExplained => { w.snap.sync.explained = true }
+        .SyncNow => { w.snap.sync.summary = .Some(gn.contract.SyncSummary { completed_at: w.snap.now, accepted_games: 6u64, stores: 2u64, held: 0u64 }) }
+        .Launch { key, kind } => {
+            if kind is .Play { let run = w.m.running.clone(); run.insert(key.clone(), w.snap.now); w.m.set_running(move run) }
+            else { w.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: key.clone(), kind }) }
+        }
+        .DismissLaunch => { w.snap.launch = .None }
+        .StopGame(key) => { let run = w.m.running.clone(); let _ = run.remove(key); w.m.set_running(move run) }
+        .ApproveTarget { key, revision } => { let _ = w.m.approve_target(key, revision) }
+        .LoadAchievements(key) | .RefreshAchievements(key) => {
+            w.snap.achievements = .Some(gn.contract.AchievementListView { entry_key: key.clone(), connected: true, state: .Some(.Ready), last_success_at: .Some(w.snap.now - 60), all: 58u64, unlocked: 31u64, locked: 27u64, has_rarity: true, provider_name: "Steam", has_provider_page: true, achievements: achievements(w.snap.now) })
+        }
+        .CloseAchievements => { w.snap.achievements = .None }
+        .PickCover(key) => { w.snap.local.picked_cover = .Some((key.clone(), cover(11u64))) }
+        .ResetCover(key) => w.m.set_cover(key, .None)
+        .SetPluginEnabled { plugin_id, enabled } => { for p in mut w.snap.plugins { if p.plugin_id == plugin_id { p.enabled = enabled; p.running = enabled } } }
+        .RestartPlugin(id) => { for p in mut w.snap.plugins { if p.plugin_id == id { p.running = true } } }
+        .Plugin(i) => plugin(mut w, i)
+        .LoadLog => { w.snap.log_state = .Ready; w.snap.log = ["2026-11-15T12:00:00Z INFO gamenode: started", "2026-11-15T12:00:01Z INFO gamenode: library loaded entries=13"] }
+        _ => {}
+    }
+    publish(mut w)
+}
+
+fn plugin(mut w: World, i: gn.contract.PluginInput) {
+    match i {
+        .Import => { w.snap.plugin_view = plugin_view("review") }
+        .CloseReview | .Install { .. } => { w.snap.plugin_view.review = .None }
+        .Answer { .. } => { w.snap.plugin_view.question = .None }
+        .OpenForm(_) => { w.snap.plugin_view.form = plugin_view("form").form }
+        .CloseForm | .SaveForm(_) => { w.snap.plugin_view.form = .None }
+        .Remove { plugin_id, .. } => { w.snap.plugins.retain(|p| p.plugin_id != plugin_id) }
+        .RemoveGrant { plugin_id, id } => { for p in mut w.snap.plugins { if p.plugin_id == plugin_id { let all = std.mem.take(mut p.grants); all.retain(|g| g.id != id); p.grants = move all } } }
+        .SetPermission { plugin_id, permission, on } => { for p in mut w.snap.plugins { if p.plugin_id == plugin_id { for x in mut p.permissions { if x.id == permission { x.granted = on } } } } }
+        _ => {}
+    }
+}
+
+fn auth(mut w: World, a: gn.contract.AuthInput) {
+    match a {
+        .StartSignIn(p) => { if w.s.sign_in_pending { w.snap.auth = .Pending { provider: p, awaiting_browser: true, can_reopen: true, reopen_failed: false } } else { sign_in(mut w) } }
+        .CancelSignIn => { w.snap.auth = .SignedOut; w.snap.notice = .Some(.SignInCancelled) }
+        .SignOut => { w.snap.auth = .SignedOut; w.m.set_account(""); w.m.fx = [] }
+        .DismissNotice => { w.snap.notice = .None }
+        _ => {}
+    }
+}
+
+fn store(mut w: World, a: gn.contract.AccountInput) {
+    let id = ""
+    let state: gn.contract.StoreAccountState = .Connected
+    match a {
+        .Connect(p) => { id = p.clone(); state = .SigningIn }
+        .Focus(p) | .Check(p) => { id = p.clone() }
+        .Cancel(p) | .SignOut(p) | .RemoveCredential(p) => { id = p.clone(); state = .NotConnected }
+    }
+    for n in 0..w.snap.store_accounts.len() { if w.snap.store_accounts[n].provider == id { w.snap.store_accounts[n] = account(w, id, state) } }
+}
+
+fn preference(mut w: World, p: gn.contract.AppPreferencePatch) {
+    match p {
+        .StartWithWindows(v) => { w.snap.preferences.start_with_windows = v }
+        .StartMinimized(v) => { w.snap.preferences.start_minimized = v }
+        .CloseToTray(v) => { w.snap.preferences.close_to_tray = v }
+        .Locale(v) => { w.snap.preferences.locale = if v is .En { .En } else if v is .PtBr { .PtBr } else { .System } }
+        .ShowStatusBar(v) => { w.snap.preferences.show_status_bar = v }
+        .StartScope(v) => { w.snap.preferences.start_scope = v.clone() }
+        .DiscoveryOnStart(v) => { w.snap.preferences.discovery_on_start = v }
+        .DiscoveryRealtime(v) => { w.snap.preferences.discovery_realtime = v }
+        .ToolAutoCheck(v) => { w.snap.preferences.tool_auto_check = v }
+        .ToolDefaultChannel(v) => { w.snap.preferences.tool_default_channel = v.clone() }
+        .SharedExcluded(ids) => { w.snap.preferences.shared_excluded = ids.clone(); w.m.shared_excluded = ids.clone(); w.m.rows_stale = true }
+    }
+}
+
+fn add_local(mut w: World, r: gn.contract.Registration) {
+    let known = w.snap.local.registrations.find_index(|x| x.id == r.id)
+    if known is .Some(n) { w.snap.local.registrations[n] = r.clone() } else { w.snap.local.registrations.push(r.clone()) }
+    let key = "manual:${r.id}"
+    if w.m.provider("manual") is .None { let list = w.m.providers.clone(); list.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", icon: "folder", can_install: false }); w.m.set_providers(move list) }
+    w.m.entries.insert(key.clone(), gn.library.Entry { key: key.clone(), provider: "manual", store_id: r.id.clone(), name: .Some(r.title.clone()), install_dir: r.root.clone(), installed: true, owned: true, first_seen: w.snap.now })
+    w.m.rows_stale = true
+}
+
+fn local(mut w: World, i: gn.contract.LocalInput) {
+    match i {
+        .Save(r) => {
+            w.next += 1u64
+            add_local(mut w, gn.contract.Registration { id: if r.id.is_empty() { "game-${w.next}" } else { r.id.clone() }, ..r.clone() })
+        }
+        .Remove { id, .. } => {
+            w.snap.local.registrations.retain(|r| r.id != id)
+            w.m.apply(.RemoveEntry { key: "manual:$id", allow_rediscovery: true })
+        }
+        .RemoveWatch(id) => w.snap.local.watches.retain(|x| x.id != id)
+        .ReviewCandidates { add, picks, allow_rediscovery } => {
+            for x in picks {
+                let (id, target) = x
+                for c in w.snap.local.candidates.clone() { if add && c.fingerprint == id { add_local(mut w, gn.contract.Registration { id: id.clone(), title: c.title.clone(), executable: target.clone(), root: c.root.clone(), working_directory: c.root.clone() }) } }
+                if add || allow_rediscovery { w.snap.local.candidates.retain(|c| c.fingerprint != id) } else { for c in mut w.snap.local.candidates { if c.fingerprint == id { c.ignored = true } } }
+            }
+        }
+        .PickSaves { installation, .. } => save_place(mut w, installation, "D:\\Saves\\Drift")
+        .SetSaveLocation { installation, path } => save_place(mut w, installation, path)
+        .ChooseSaveProfile { installation, title } => { for p in mut w.snap.local.profiles { if p.installation == installation { p.title = title.clone() } } }
+        .SetSaveProfile { profile, automatic, retention } => { for p in mut w.snap.local.profiles { if p.id == profile { if automatic is .Some(_) { p.automatic = automatic }; if retention is .Some(_) { p.retention = retention } } } }
+        .DiscardCover(_) => { w.snap.local.picked_cover = .None; w.snap.local.cover_error = .None }
+        .DismissFound => { w.snap.local.recently_added = [] }
+        .ResetIgnores => { for c in mut w.snap.local.candidates { c.ignored = false } }
+        .PickBackupDestination => { w.snap.local.picked_destination = "D:\\Backups\\GameNode"; w.snap.local.picked_run += 1u64 }
+        .SaveBackupSettings(s) => { w.snap.local.settings = s.clone() }
+        .PreviewRestore { installation, backup } => { w.snap.local.restore = .Some(gn.contract.RestorePlan { installation: installation.clone(), profile: "brasa-profile", backup: backup.clone(), targets: ["%APPDATA%\\Brasa\\slot1.sav", "%APPDATA%\\Brasa\\settings.ini"] }) }
+        .ConfirmRestore | .CancelRestore => { w.snap.local.restore = .None }
+        .ResolveClaim { .. } | .CancelClaim => { w.snap.local.pending_claim = .None }
+        .DismissError => { w.snap.local.error = .None }
+        .LoadUsage => { w.snap.backup_usage = .Some(gn.contract.BackupUsage { total_bytes: w.snap.local.history_bytes, total_versions: w.snap.local.history_count, games: if w.snap.local.versions.is_empty() { [] } else { [gn.contract.BackupUsageGame { entry_key: "manual:brasa", title: "Brasa", cover_file: .Some(cover(7u64)), bytes: w.snap.local.history_bytes, versions: w.snap.local.history_count }] } }) }
+        _ => {}
+    }
+}
+
+fn save_place(mut w: World, id: str, path: str) { for p in mut w.snap.local.profiles { if p.installation == id { p.files = [path.clone()]; p.support = .Supported } } }
+
+fn tool(mut w: World, i: gn.contract.ToolInput) {
+    match i {
+        .Open(key) => {
+            let title = key.clone()
+            for r in w.m.rows { if r.key == key { title = r.title.clone() } }
+            let have: Vec<gn.contract.GameToolView> = []
+            for t in w.snap.tools.installed { if t.0 == key { have.push(t.1.clone()) } }
+            let bad = key == "steam:9"
+            let all: Vec<gn.contract.ToolRelease> = []
+            for r in releases() { if r.channel is .Stable { all.push(r.clone()) } }
+            w.snap.tools.modal = .Some(gn.contract.ToolModalView {
+                entry_key: key.clone(), title, install_dir: "/games/$title", tools: move have, active_tool_id: "optiscaler", available_versions: move all, selected_version: .Some("0.7.9")
+                inspection: .Some(gn.contract.TargetInspection {
+                    entry_key: key.clone(), install_dir: "D:\\Games\\Game", selected_exe: .Some("bin/x64/Game.exe")
+                    candidates: [gn.contract.TargetCandidate { relative_exe: "bin/x64/Game.exe", role: .Shipping, architecture: "x64", preferred: true }, gn.contract.TargetCandidate { relative_exe: "bin/x64/Launcher.exe", role: .Launcher, architecture: "x64" }]
+                    anticheat: if bad { gn.contract.AntiCheatReport { detected: [.EasyAntiCheat], evidence: [.EasyAntiCheatFile("EasyAntiCheat/EasyAntiCheat_x64.dll")] } } else { gn.contract.AntiCheatReport {} }
+                })
+            })
+            return
+        }
+        .Close => { w.snap.tools.modal = .None; return }
+        .ClearCache => { w.snap.tools.cache_entries.retain(|e| e.in_use); count_cache(mut w); return }
+        .RemoveCacheEntry { version, .. } => { w.snap.tools.cache_entries.retain(|e| e.version != version); count_cache(mut w); return }
+        .ClearAchievementIcons => { w.snap.tools.achievement_icon_cache_bytes = 0u64; return }
+        _ => {}
+    }
+    let .Some(open) = w.snap.tools.modal.clone() else { return }
+    let t = open.clone()
+    match i {
+        .SelectChannel(c) => {
+            t.selected_channel = if c is .Stable { .Stable } else { .Nightly }
+            t.available_versions = []
+            for r in releases() { if (r.channel is .Stable) == (c is .Stable) { t.available_versions.push(r.clone()) } }
+            t.selected_version = .Some(t.available_versions[0].version.clone())
+        }
+        .SelectVersion(v) => { t.selected_version = .Some(v.clone()) }
+        .SelectProxy(p) => { t.selected_proxy = p.clone() }
+        .SelectTarget(x) => { if t.inspection is .Some(n) { t.inspection = .Some(gn.contract.TargetInspection { selected_exe: .Some(x.clone()), ..n.clone() }) } }
+        .ConfirmAntiCheat(on) => { t.anticheat_confirmed = on }
+        .SetResetConfig(on) => { t.reset_config = on }
+        .Install | .Update => {
+            t.tools = [gn.contract.GameToolView { version: t.selected_version.clone().unwrap_or(""), proxy_dll: .Some("${t.selected_proxy}.dll"), ..installed_tool() }]
+            w.snap.tools.installed.retain(|x| x.0 != t.entry_key)
+            w.snap.tools.installed.push((t.entry_key.clone(), t.tools[0].clone()))
+        }
+        .Uninstall => { t.tools = []; w.snap.tools.installed.retain(|x| x.0 != t.entry_key) }
+        .DismissError => { t.operation = .None }
+        _ => {}
+    }
+    w.snap.tools.modal = .Some(move t)
+}

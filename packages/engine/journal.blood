@@ -1,0 +1,162 @@
+/// The log file. The core decides what a line says; the keeper writes it.
+/// A line never has a token, a cookie, an address with parameters or the name of the user's folder.
+namespace gn.engine
+
+const LOG_FILES: u64 = 10
+/// What the log view shows of the newest file.
+const LOG_LINES: u64 = 500
+const LOG_CUT: str = "… (earlier lines omitted)"
+
+fn info(mut c: Core, text: str) { log_line(mut c, "INFO", text) }
+fn warn(mut c: Core, text: str) { log_line(mut c, "WARN", text) }
+
+fn log_line(mut c: Core, level: str, text: str) {
+    let clean = std.text.replace(std.text.replace(text, "\r", " "), "\n", " ")
+    let when = std.time.format_rfc3339(std.time.Timestamp { ns: c.now * 1_000_000_000 })
+    c.lines.push("$when $level ${hide_home(clean, c.setup.home, c.setup.windows)}")
+}
+
+/// Puts `~` or `%USERPROFILE%` in the place of the user's own folder.
+pub fn hide_home(text: str, home: str, windows: bool) -> str {
+    if home.len() < 2u64 { return text.clone() }
+    if !windows { return std.text.replace(text, home, "~") }
+    let out = std.text.replace(text, home, "%USERPROFILE%")
+    std.text.replace(out, std.text.replace(home, "\\", "/"), "%USERPROFILE%")
+}
+
+/// The job that saves the waiting lines.
+fn take_lines(mut c: Core) -> Option<StoreJob> {
+    if c.lines.is_empty() { return .None }
+    let name = c.setup.paths.log_file_name(std.time.format_date(std.time.utc(std.time.Timestamp { ns: c.now * 1_000_000_000 }).date))
+    .Some(.Log { dir: c.setup.paths.logs_dir(), name, lines: std.mem.take(mut c.lines) })
+}
+
+/// Says what went wrong in a message, before the core uses it.
+fn journal(mut c: Core, msg: Msg) {
+    match msg {
+        .Command(x) => {
+            if x is .Library(.Scan) { info(mut c, "scan requested") }
+        }
+        .Boot(b) => {
+            for s in b.secrets { if s.1 is .Unreadable { warn(mut c, "could not read the saved ${s.0} credential") } }
+        }
+        .Trouble(p) => match p {
+            .Newer => warn(mut c, "the saved data is of a newer version; this run changes nothing in it")
+            .Unreadable => warn(mut c, "could not read the saved data; this run changes nothing in it")
+            .NotSaved => { if c.snap.storage_problem is .None { warn(mut c, "could not save a change in the database") } }
+        }
+        .Lib(e) => library_line(mut c, e)
+        .Auth(e) => match e {
+            .Loaded { found, .. } => { if found is .Unreadable { warn(mut c, "could not read the saved session") } }
+            .SignInFailed { why, .. } => warn(mut c, "sign-in did not start: $why")
+            .ReopenFailed(_) => warn(mut c, "could not open the system browser")
+            .Checked { result, .. } => { match result { .Ok(_) => info(mut c, "session verified"), .Err(why) => warn(mut c, "session not verified: $why") } }
+            .Stored { ok, .. } => { if !ok { warn(mut c, "could not save the session") } }
+            .SignedOut { confirmed, deleted, .. } => {
+                if !confirmed { warn(mut c, "the server did not confirm the sign-out") }
+                if !deleted { warn(mut c, "could not delete the saved session") }
+            }
+            .Deleted(ok) => { if !ok { warn(mut c, "could not delete the saved session") } }
+            .Rejected => warn(mut c, "GameNode refused the session")
+            _ => {}
+        }
+        .Store(e) => match e {
+            .Checked { store, result, .. } => { if result is .Err(why) { warn(mut c, "$store account check failed: $why") } }
+            .Synced { store, session, owned, shared, .. } => {
+                if session is .Err(why) { warn(mut c, "$store account check failed: $why") }
+                if owned is .Failed(why) { warn(mut c, "$store library not read: $why") }
+                if shared is .Failed(why) { warn(mut c, "$store shared library not read: $why") }
+            }
+            .SignedIn { store, end, .. } => match end {
+                .Session(_) => info(mut c, "$store sign-in complete")
+                .Refused { why, .. } => warn(mut c, "$store sign-in done, but the account check failed: $why")
+                .Closed => info(mut c, "$store sign-in window closed")
+                .TimedOut => warn(mut c, "$store sign-in took too long")
+                .Failed => warn(mut c, "the $store sign-in window could not open")
+            }
+            .Saved { store, ok, .. } => { if !ok { warn(mut c, "could not save the $store credential") } }
+            .Forgotten { store, ok, .. } => { if !ok { warn(mut c, "could not delete the $store credential") } }
+        }
+        .Launched { error, .. } => { if error is .Some(e) { warn(mut c, "launch failed: $e") } }
+        .Submitted { stopped, .. } => match stopped {
+            .Unavailable => warn(mut c, "playtime not sent: GameNode is unavailable")
+            .Unauthorized => warn(mut c, "playtime not sent: GameNode refused the session")
+            .Finished => {}
+        }
+        .Opened(ok) => { if !ok { warn(mut c, "could not open an address or a folder") } }
+        .Copied(ok) => { if !ok { warn(mut c, "could not copy a text to the clipboard") } }
+        .SettingFailed(_) => warn(mut c, "could not save the settings")
+        .Local(e) => local_line(mut c, e)
+        .Tool(e) => match e {
+            .Fetched { tool, releases, .. } => { if releases is .None { warn(mut c, "could not read the $tool releases") } }
+            .Done { error, .. } => { if error is .Some(x) { warn(mut c, "game tool operation failed: ${x.code}: ${x.text}") } }
+            _ => {}
+        }
+        .Note(text) => warn(mut c, text)
+        _ => {}
+    }
+}
+
+fn library_line(mut c: Core, e: gn.library.Event) {
+    match e {
+        .Scanned { provider, records, error, .. } => { if error is .Some(why) { warn(mut c, "$provider scan failed: $why") } else { info(mut c, "$provider scan found ${records.len()} games") } }
+        .AccountSynced { error, .. } => { if error is .Some(why) { warn(mut c, "GameNode library not read: $why") } }
+        .FavoritesSynced { error, .. } => { if error is .Some(why) { warn(mut c, "favorites not read: $why") } }
+        .FavoritePushed { error, .. } => { if error is .Some(why) { warn(mut c, "favorite not saved: $why") } }
+        .LookedUp { error, .. } => { if error is .Some(why) { warn(mut c, "match lookup failed: $why") } }
+        .Searched { error, .. } => { if error is .Some(why) { warn(mut c, "game search failed: $why") } }
+        .EntryRead { error, .. } => { if error is .Some(why) { warn(mut c, "library entry not read: $why") } }
+        .EntryWritten { error, .. } => { if error is .Some(why) { warn(mut c, "library entry not saved: $why") } }
+        .CollectionsListed { error, .. } => { if error is .Some(why) { warn(mut c, "collections not read: $why") } }
+        .CollectionCreated { error, .. } => { if error is .Some(why) { warn(mut c, "collection not created: $why") } }
+        .ViewSaved { id, .. } => { if id is .None { warn(mut c, "could not save the view") } }
+        _ => {}
+    }
+}
+
+fn local_line(mut c: Core, e: LocalEvent) {
+    let (what, why) = match e {
+        .Picked { error, .. } | .Checked { error, .. } => ("program not accepted", error.clone())
+        .Reviewed { error, .. } => ("found games not added", error.clone())
+        .WatchPicked { error, .. } => ("watched folder not added", error.clone())
+        .SavePicked { error, .. } | .SaveMade { error, .. } => ("save place not accepted", error.clone())
+        .DestinationPicked { error, .. } | .SettingsChecked { error, .. } => ("backup folder not accepted", error.clone())
+        .History { error, .. } => ("backup list not read", error.clone())
+        .Plan { error, .. } => ("restore not prepared", error.clone())
+        .Restored { error, .. } => ("restore failed", error.clone())
+        .CoverPicked { error, .. } => ("cover not accepted", if error is .Some(x) { "$x" } else { "" })
+        _ => { return }
+    }
+    if !why.is_empty() { warn(mut c, "$what: $why") }
+}
+
+/// Adds lines to the file of the day. A new file makes the oldest one go.
+fn write_log(dir: str, name: str, lines: Vec<str>) needs { std.sys.Fs } {
+    let path = "$dir/$name"
+    let text = ""
+    for l in lines { text.push(l); text.push("\n") }
+    let fresh = !(std.sys.Fs.exists(path) ?? false)
+    if fresh { let _ = try { std.sys.Fs.create_dir(dir)?; true } catch { _ => false } }
+    let _ = try { let f = std.sys.Fs.open(path, .Append)?; let ok = try { std.sys.Fs.write_all(f, std.bytes.of_str(text))?; true } catch { _ => false }; std.sys.Fs.close_quiet(move f); ok } catch { _ => false }
+    if !fresh { return }
+    let names = log_names(dir)
+    for n in 0..names.len() { if n + LOG_FILES < names.len() { let _ = try { std.sys.Fs.remove("$dir/${names[n]}")?; true } catch { _ => false } } }
+}
+
+fn log_names(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = [e.name.clone() for e in (std.sys.Fs.list(dir) ?? []) if e.name.starts_with("gamenode.") && e.name.ends_with(".log")]
+    names.sort()
+    names
+}
+
+/// The end of the newest file; `.None` when it cannot be read.
+fn log_tail(dir: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let names = log_names(dir)
+    if names.is_empty() { return .Some([]) }
+    let text = try { std.sys.Fs.read_text("$dir/${names[names.len() - 1u64]}")? } catch { _ => return .None }
+    let lines = [l.clone() for l in text.split("\n") if !l.trim().is_empty()]
+    if lines.len() <= LOG_LINES { return .Some(move lines) }
+    let out: Vec<str> = [LOG_CUT.clone()]
+    for n in lines.len() - LOG_LINES..lines.len() { out.push(lines[n].clone()) }
+    .Some(move out)
+}

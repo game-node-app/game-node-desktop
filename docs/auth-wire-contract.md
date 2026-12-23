@@ -1,7 +1,7 @@
 # Desktop authentication wire contract
 
 GameNode Desktop reuses the server's existing mobile browser sign-in flow. This
-document records the observed contract for the Rust client; it does not define
+document records the observed contract for the desktop client; it does not define
 new server endpoints or the separate MCP/client-connection authorization flow.
 
 ## Deployment prerequisite
@@ -64,13 +64,11 @@ Sibling server sources, relative to the desktop repository root:
 - `../game-node-server/src/auth/mount-auth.ts` and
   `../game-node-server/src/main.ts` — mounting the existing auth handler.
 
-Desktop implementation and fixture sources:
+Desktop sources, in `packages/account`:
 
-- `crates/api/src/lib.rs` and `crates/api/src/tests.rs` — request headers,
-  callback fields, proxy handoff, OAuth-state transfer, bearer session lookup,
-  and sign-out.
-- `crates/core/src/callback.rs` — callback targets, accepted cookie names,
-  parsing, and redacted rejection cases.
+- `api.blood`: request headers, proxy handoff, OAuth-state transfer, bearer session lookup and sign-out.
+- `callback.blood`: callback targets, accepted cookie names and parsing.
+- `auth.blood`: the sign-in states. `tests_tests.blood` has the tests.
 
 The implemented flow uses only the existing sign-in, proxy, session, and
 sign-out endpoints. It does not add server endpoints or use MCP/client

@@ -1,0 +1,90 @@
+/// The plugins of this computer: where they are, and what the engine takes from their manifests.
+namespace gn.engine
+
+/// A plugin that can run here.
+pub struct Plugin {
+    pub manifest: gn.plugin.Manifest
+    pub dir: str = ""
+    /// Its program.
+    pub exe: str = ""
+    /// It came with the app, in the folder of the app.
+    pub official: bool = false
+    /// The SHA-256 of the file list, for the plugins that the user installed.
+    pub check: str = ""
+    /// Why it cannot run here.
+    pub problem: str = ""
+    pub enabled: bool = true
+}
+
+/// Fills in `~` and `%NAME%`. A name that the system does not have gives "".
+fn expand(path: str, home: str, names: Map<str, str>) -> str {
+    let at = if path == "~" || path.starts_with("~/") { if home.is_empty() { return "" }; "$home${path[1u64..path.len()]}" } else { path.clone() }
+    for _ in 0..8u64 {
+        let from = at.find("%") ?? return at
+        let rest = at[from + 1u64..at.len()].clone()
+        let len = rest.find("%") ?? return at
+        let .Some(value) = names.lookup(rest[0u64..len].clone()) else { return "" }
+        at = "${at[0u64..from]}$value${rest[len + 1u64..rest.len()]}"
+    }
+    at
+}
+
+/// The folders of the system that a manifest may name with `%NAME%`, as they are on this computer.
+pub fn system_places() -> Map<str, str> needs { std.sys.Env } {
+    let out: Map<str, str> = Map.new()
+    for name in gn.plugin.PLACES { if std.sys.Env.var_non_empty(name) is .Some(v) { out.insert(name.clone(), v.clone()) } }
+    out
+}
+
+/// The places of a store on this computer.
+fn found_roots(roots: gn.plugin.Roots, home: str, names: Map<str, str>) -> Vec<str> needs { gn.os.Desk } {
+    let out: Vec<str> = []
+    for r in (if std.os.windows() { roots.windows.clone() } else { roots.linux.clone() }) {
+        let path = if r.registry.is_empty() { r.path.clone() } else { gn.os.Desk.reg_get(r.registry, r.value) ?? "" }
+        let full = expand(path.trim(), home, names)
+        if !full.is_empty() && !out.contains(full) { out.push(full) }
+    }
+    out
+}
+
+pub fn system_name() -> str { if std.os.windows() { "windows" } else { "linux" } }
+
+/// Reads the plugin in `dir`. `.None` when it is broken or not for this system.
+fn read_plugin(dir: str, arch: str) -> Option<Plugin> needs { std.sys.Fs } {
+    let bytes = try { std.sys.Fs.read(gn.os.join(dir, gn.plugin.MANIFEST_FILE))? } catch { _ => return .None }
+    let m = try { gn.plugin.Manifest.read(bytes, true)? } catch { _ => return .None }
+    for t in m.targets {
+        if t.os != system_name() || (!arch.is_empty() && t.arch != arch) { continue }
+        return .Some(Plugin { manifest: m.clone(), dir: dir.clone(), exe: gn.os.join(dir, if std.os.windows() { std.text.replace(t.entrypoint, "/", "\\") } else { t.entrypoint.clone() }), official: true })
+    }
+    .None
+}
+
+/// The plugins that came with the app: one folder each.
+pub fn official_plugins(folder: str, arch: str) -> Vec<Plugin> needs { std.sys.Fs } {
+    let out: Vec<Plugin> = []
+    for e in (std.sys.Fs.list(folder) ?? []) {
+        if !(e.kind is .Dir) { continue }
+        if read_plugin(gn.os.join(folder, e.name), arch) is .Some(p) { if !out.any(|o| o.manifest.id == p.manifest.id) { out.push(p.clone()) } }
+    }
+    out.sort_by(|a, b| a.manifest.name.cmp(b.manifest.name))
+    out
+}
+
+/// What a plugin must know to start: who it is, and what it may do now.
+fn start_of(c: Core, id: str) -> Option<gn.plugin_host.Start> {
+    for p in c.plugins {
+        if p.manifest.id != id || !active(c, p) { continue }
+        let scopes: Map<str, gn.plugin.Scope> = Map.new()
+        for x in p.manifest.permissions { scopes.insert(x.id.clone(), x.scope.clone()) }
+        let context = gn.plugin.Context {
+            api: gn.plugin.API.clone(), app_version: c.setup.info.version.clone(), plugin_id: id.clone(), locale: if pt_br(c) { "pt-BR" } else { "en" }, os: system_name(), home: c.setup.home.clone()
+            granted: if p.official { [x.id.clone() for x in p.manifest.permissions] } else { rights_of(c, id).granted }
+        }
+        return .Some(gn.plugin_host.Start { exe: p.exe.clone(), dir: p.dir.clone(), official: p.official, check: p.check.clone(), roots: p.manifest.provider.roots.clone(), context, scopes, account: c.m.account.clone() })
+    }
+    .None
+}
+
+/// The start of the plugin of a store.
+fn store_start(c: Core, store: str) -> Option<gn.plugin_host.Start> { for s in c.stores { if s.info.id == store { return start_of(c, s.info.plugin_id) } }; .None }

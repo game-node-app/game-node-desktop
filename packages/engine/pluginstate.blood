@@ -1,0 +1,760 @@
+/// The plugins that the user installs: what is on this computer, what each one may do, which
+/// extensions are open, and the questions that wait for the user. The core changes it; the work is in
+/// `pluginwork.blood`.
+namespace gn.engine
+
+/// A question of a plugin that only the user can answer.
+pub struct Question { pub ticket: u64, pub plugin: str, pub kind: gn.contract.PluginQuestionKind, pub reason: str = "", pub key: str = "", pub program: str = "", pub arguments: Vec<str> = [], pub asked: bool = false }
+
+pub struct PluginState {
+    pub installed: Vec<gn.store.InstalledPlugin> = []
+    pub rights: Vec<gn.store.PluginRights> = []
+    offer: Option<PackageOffer> = .None
+    /// The permissions that the user chose in the review.
+    chosen: Vec<(str, str)> = []
+    questions: Vec<Question> = []
+    /// The extensions that are open, with the number of the run and the account.
+    runs: Map<str, (u64, str)> = Map.new()
+    serial: u64 = 0
+    /// When an extension ended by itself, and no way back to a third try.
+    falls: Map<str, Vec<i64>> = Map.new()
+    problems: Map<str, str> = Map.new()
+    busy: Set<str> = Set.new()
+    updates: Map<str, gn.plugin_pack.Release> = Map.new()
+    said: Vec<(str, i64)> = []
+    lines: Vec<(str, i64)> = []
+    view: gn.contract.PluginsView = gn.contract.PluginsView {}
+    pub replies: Vec<(u64, Reply)> = []
+    /// Events for the open extensions: the plugin, the name and the data.
+    pub posts: Vec<(str, str, str)> = []
+    pub halts: Vec<str> = []
+    pub stays: Vec<Job> = []
+    booted: bool = false
+}
+
+const FALLS: u64 = 3
+const FALL_TIME: i64 = 600
+const NOTES_A_MINUTE: u64 = 5
+const LINES_A_MINUTE: u64 = 60
+const QUESTIONS: u64 = 8
+
+pub fn plugins_root(c: Core) -> str { gn.os.join(c.setup.paths.data_dir(), "plugins") }
+
+fn plugin_named(c: Core, id: str) -> Option<Plugin> { for p in c.plugins { if p.manifest.id == id { return .Some(p.clone()) } }; .None }
+fn installed_of(c: Core, id: str) -> Option<gn.store.InstalledPlugin> { for x in c.px.installed { if x.now.manifest.id == id { return .Some(x.clone()) } }; .None }
+
+/// What the present account allows a plugin.
+fn rights_of(c: Core, id: str) -> gn.store.PluginRights {
+    for r in c.px.rights { if r.plugin == id && r.account == c.m.account { return r.clone() } }
+    gn.store.PluginRights { plugin: id.clone(), account: c.m.account.clone() }
+}
+
+fn put_rights(mut c: Core, given: gn.store.PluginRights) {
+    let r = given.clone()
+    c.px.rights.retain(|x| x.plugin != r.plugin || x.account != r.account)
+    // A game cannot start with a program that is not there any more.
+    r.launches.retain(|l| r.places.any(|p| p.id == l.program))
+    c.px.rights.push(r.clone())
+    if r.account.is_empty() { return }
+    c.writes.push(.Write([.Rights(r.clone())]))
+}
+
+fn put_installed(mut c: Core, x: gn.store.InstalledPlugin) {
+    c.px.installed.retain(|y| y.now.manifest.id != x.now.manifest.id)
+    c.px.installed.push(x.clone())
+    c.writes.push(.Write([.Plugin(x.clone())]))
+}
+
+fn target_here(c: Core, m: gn.plugin.Manifest) -> Option<gn.plugin.Target> { for t in m.targets { if t.os == system_name() && (c.setup.info.arch.is_empty() || t.arch == c.setup.info.arch) { return .Some(t.clone()) } }; .None }
+
+/// Why a plugin cannot run here; "" when it can.
+fn misfit(c: Core, m: gn.plugin.Manifest) -> str {
+    if !m.knows_api() { return "api" }
+    let .Some(t) = target_here(c, m) else { return "platform" }
+    if t.demands is .Some(d) && d.windows is .Some(w) {
+        let build = windows_build(c.setup.info.os_version)
+        if build != 0u64 && (build < w.min_build || (w.max_build != 0u64 && build > w.max_build)) { return "platform" }
+    }
+    ""
+}
+
+/// The build number in a text such as `Windows 11 (22631)`.
+fn windows_build(text: str) -> u64 {
+    let best: u64 = 0
+    let now: u64 = 0
+    for n in 0..text.len() { let b = text.byte(n); if std.text.is_ascii_digit(b) { now = now * 10u64 + (b - '0').to_u64(); if now > 999_999u64 { now = 0 } } else { now = 0 }; if now > best { best = now } }
+    if best > 5000u64 { best } else { 0 }
+}
+
+/// The plugin may run now: it is on, it fits, and the account allows what it needs.
+fn active(c: Core, p: Plugin) -> bool {
+    if !p.enabled { return false }
+    if p.official { return true }
+    if c.m.account.is_empty() || !p.problem.is_empty() { return false }
+    // The files change now.
+    if c.px.busy.contains(p.manifest.id) && c.px.view.review is .Some(v) { if v.busy { return false } }
+    let r = rights_of(c, p.manifest.id)
+    c.px.rights.any(|x| x.plugin == p.manifest.id && x.account == c.m.account) && !p.manifest.permissions.any(|x| x.required && !r.granted.contains(x.id))
+}
+
+/// The names of the plugins that may give them now. They end with the plugin or its permission.
+fn plugin_names(mut c: Core) {
+    let names: Map<str, str> = Map.new()
+    for p in c.plugins {
+        if p.official || !active(c, p) { continue }
+        let r = rights_of(c, p.manifest.id)
+        if r.granted.contains("library.write") { for n in r.names { names.insert(n.key.clone(), n.name.clone()) } }
+    }
+    if names != c.m.names { c.m.names = names; c.m.rows_stale = true }
+}
+
+/// The plugins of the computer: the ones of the app, and the installed ones.
+fn collect_plugins(mut c: Core) {
+    let list = c.plugins.filter(|p| p.official)
+    for x in c.px.installed {
+        let m = x.now.manifest
+        let dir = gn.os.join(gn.os.join(plugin_packages(plugins_root(c)), m.id), x.now.dir)
+        let exe = match target_here(c, m) { .Some(t) => gn.os.join(dir, if c.setup.windows { std.text.replace(t.entrypoint, "/", "\\") } else { t.entrypoint.clone() }), .None => "" }
+        list.push(Plugin { manifest: m.clone(), dir, exe, official: false, check: x.now.digest.clone(), problem: misfit(c, m), enabled: !c.disabled.contains(m.id) })
+    }
+    c.plugins = move list
+}
+
+/// Brings the stores and the open extensions in line with the plugins, the account and the permissions.
+fn refresh_plugins(mut c: Core) {
+    if !c.booted { return }
+    let fresh = false
+    let on: Vec<str> = [p.manifest.id.clone() for p in c.plugins if active(c, p)]
+    c.stores.retain(|s| on.contains(s.info.plugin_id) || c.plugins.any(|p| p.official && p.manifest.id == s.info.plugin_id))
+    for p in c.plugins {
+        let .Some(info) = StoreInfo.of(p.manifest) else { continue }
+        let works = on.contains(p.manifest.id)
+        let have = false
+        for s in mut c.stores { if s.info.plugin_id == p.manifest.id { have = true; if works && !s.enabled { fresh = true }; s.enabled = works; s.info = info.clone() } }
+        if !have && works { c.stores.push(StoreAccount { info }); fresh = true }
+    }
+    for id in c.px.runs.keys() {
+        let .Some(r) = c.px.runs.lookup(id) else { continue }
+        if (!on.contains(id) || r.1 != c.m.account) && !c.px.halts.contains(id) { c.px.halts.push(id.clone()) }
+    }
+    for p in c.plugins {
+        if !p.manifest.resident || !on.contains(p.manifest.id) || c.px.runs.contains(p.manifest.id) || c.px.problems.contains(p.manifest.id) { continue }
+        let .Some(start) = start_of(c, p.manifest.id) else { continue }
+        c.px.serial += 1u64
+        c.px.runs.insert(p.manifest.id.clone(), (c.px.serial, c.m.account.clone()))
+        c.px.stays.push(.Plugin(.Stay { plugin: p.manifest.id.clone(), run: c.px.serial, start }))
+    }
+    show_providers(mut c)
+    if fresh { c.m.request_scan() }
+    c.dirty = true
+}
+
+/// Tells the extensions that something happened.
+fn tell_extensions(mut c: Core, name: str, data: str) {
+    for p in c.plugins.clone() {
+        if !p.manifest.events.contains(name) || !active(c, p) { continue }
+        tell_extension(mut c, p.manifest.id, name, data)
+    }
+}
+
+fn tell_extension(mut c: Core, id: str, name: str, data: str) {
+    if c.px.runs.contains(id) { c.px.posts.push((id.clone(), name.clone(), data.clone())); return }
+    if start_of(c, id) is .Some(start) { c.long.push(.Plugin(.Event { plugin: id.clone(), start, name: name.clone(), data: data.clone() })) }
+}
+
+fn game_event(mut c: Core, name: str, key: str) { tell_extensions(mut c, name, "{\"key\":${std.json.encode(key)}}") }
+
+fn plugins_boot(mut c: Core, d: gn.store.PluginDocs) {
+    c.px.installed = d.installed.clone()
+    c.px.rights = d.rights.clone()
+    collect_plugins(mut c)
+    refresh_plugins(mut c)
+}
+
+/// The account changed: other permissions, other private files.
+fn plugins_account(mut c: Core) {
+    for q in std.mem.take(mut c.px.questions) { reply(mut c, q.ticket, Reply { code: "account" }) }
+    c.px.problems = Map.new()
+    c.px.view.form = .None
+    refresh_plugins(mut c)
+    if !c.px.booted && !c.m.account.is_empty() { c.px.booted = true; tell_extensions(mut c, "app.started", "{}") }
+}
+
+fn reply(mut c: Core, ticket: u64, r: Reply) { c.px.replies.push((ticket, r.clone())) }
+
+fn plugin_trouble(mut c: Core, code: str) { c.px.view.problem = code.clone(); c.px.view.problems += 1u64 }
+
+// --- what the user does ------------------------------------------------------------------------
+
+fn risk_of(id: str) -> gn.contract.PluginRisk { match gn.plugin.permission(id) { .Some(k) => match k.risk { .Low => .Low, .Medium => .Medium, .High => .High }, .None => .High } }
+
+fn permission_view(p: gn.plugin.Permission, granted: bool) -> gn.contract.PluginPermission {
+    let limits = p.scope.origins.clone()
+    for k in p.scope.kinds { limits.push(k.clone()) }
+    gn.contract.PluginPermission { id: p.id.clone(), risk: risk_of(p.id), required: p.required, granted, reason: p.reason.clone(), impact: p.impact_if_disabled.clone(), limits }
+}
+
+/// Why this package cannot be installed; "" when it can.
+fn refusal(c: Core, o: PackageOffer) -> str {
+    for p in o.packs {
+        let m = p.manifest
+        let wrong = misfit(c, m)
+        if !wrong.is_empty() { return wrong }
+        if c.plugins.any(|x| x.official && x.manifest.id == m.id) { return "reserved" }
+        if m.provider_id is .Some(id) { if id == MANUAL || c.plugins.any(|x| x.manifest.id != m.id && x.manifest.provider_id == Option.Some(id.clone())) { return "provider_taken" } }
+        if installed_of(c, m.id) is .Some(x) {
+            if x.key != m.publisher.public_key { return "publisher_changed" }
+            if x.bundle != o.bundle { return "bundle_changed" }
+            if gn.plugin.compare(m.version, x.now.manifest.version) < 0 { return "older" }
+            if x.now.digest == p.digest { return "same" }
+        }
+    }
+    ""
+}
+
+fn review_of(c: Core, o: PackageOffer) -> gn.contract.PluginReview {
+    let parts: Vec<gn.contract.PluginPart> = []
+    for p in o.packs {
+        let m = p.manifest
+        let had = installed_of(c, m.id)
+        let before = rights_of(c, m.id)
+        parts.push(gn.contract.PluginPart {
+            plugin_id: m.id.clone(), name: m.name.clone(), version: m.version.clone(), installed: match had { .Some(x) => x.now.manifest.version.clone(), .None => "" }, provider: m.kind is .Provider, description: m.description.clone()
+            license: m.license.expression.clone(), license_text: p.license_text.clone(), platforms: [("${t.os} ${t.arch}") for t in m.targets], native_access: m.native_access.clone()
+            permissions: [permission_view(x, x.required || before.granted.contains(x.id)) for x in m.permissions]
+        })
+    }
+    let first = o.packs[0].manifest.clone()
+    gn.contract.PluginReview { name: if o.bundle.is_empty() { first.name.clone() } else { o.bundle_name.clone() }, bundle: !o.bundle.is_empty(), publisher: first.publisher.name.clone(), fingerprint: gn.plugin_pack.fingerprint(first.publisher.public_key), development: o.packs.any(|p| p.development), parts, problem: refusal(c, o) }
+}
+
+fn drop_offer(mut c: Core) {
+    if c.px.offer is .Some(o) { if o.file.starts_with(plugins_root(c)) { c.jobs.push(.Plugin(.Forget(o.file.clone()))) } }
+    c.px.offer = .None
+    c.px.view.review = .None
+}
+
+/// The plugins that came together with this one.
+fn siblings(c: Core, id: str) -> Vec<str> {
+    let .Some(x) = installed_of(c, id) else { return [] }
+    if x.bundle.is_empty() { return [id.clone()] }
+    [y.now.manifest.id.clone() for y in c.px.installed if y.bundle == x.bundle]
+}
+
+fn plugin_input(mut c: Core, i: gn.contract.PluginInput) {
+    match i {
+        .Import => {
+            if c.px.view.reading || c.px.view.review is .Some(_) { return }
+            if c.m.account.is_empty() { plugin_trouble(mut c, "account"); return }
+            c.px.view.reading = true
+            c.jobs.push(.Plugin(.Pick { title: host_texts(c).pick_plugin, kind: host_texts(c).kind_plugin }))
+        }
+        .CloseReview => { if c.px.view.review is .Some(r) { if r.busy { return } }; drop_offer(mut c) }
+        .Install { granted } => {
+            let .Some(o) = c.px.offer else { return }
+            let .Some(r) = c.px.view.review.clone() else { return }
+            if r.busy || !r.problem.is_empty() || !refusal(c, o).is_empty() { return }
+            c.px.chosen = granted.clone()
+            // The old programs must end before their successors take over.
+            for p in o.packs { c.px.busy.insert(p.manifest.id.clone()); if c.px.runs.contains(p.manifest.id) { c.px.halts.push(p.manifest.id.clone()) } }
+            c.px.view.review = .Some(gn.contract.PluginReview { busy: true, ..r })
+            c.jobs.push(.Plugin(.Install { file: o.file.clone(), sha256: o.sha256.clone(), root: plugins_root(c) }))
+        }
+        .Update(id) => {
+            let .Some(x) = installed_of(c, id) else { return }
+            if c.px.busy.contains(id) || c.px.view.review is .Some(_) { return }
+            c.px.busy.insert(id.clone())
+            if c.px.updates.lookup(id) is .Some(r) { c.long.push(.Plugin(.Download { plugin: id.clone(), release: r.clone(), root: plugins_root(c) })); return }
+            c.jobs.push(.Plugin(.Look { plugin: id.clone(), url: x.now.manifest.update_url.clone(), key: x.key.clone(), last: x.sequence, have: x.now.manifest.version.clone(), arch: c.setup.info.arch.clone() }))
+        }
+        .RollBack(id) => {
+            for s in siblings(c, id) {
+                let .Some(x) = installed_of(c, s) else { continue }
+                let .Some(old) = x.before.clone() else { continue }
+                put_installed(mut c, gn.store.InstalledPlugin { now: old, before: .Some(x.now.clone()), ..x.clone() })
+                let _ = c.px.updates.remove(s)
+                let _ = c.px.problems.remove(s)
+                if c.px.runs.contains(s) { c.px.halts.push(s.clone()) }
+            }
+            collect_plugins(mut c)
+            refresh_plugins(mut c)
+        }
+        .Remove { plugin_id, keep_data } => {
+            for id in siblings(c, plugin_id) {
+                let .Some(x) = installed_of(c, id) else { continue }
+                if c.px.runs.contains(id) { c.px.halts.push(id.clone()) }
+                c.px.installed.retain(|y| y.now.manifest.id != id)
+                c.px.rights.retain(|r| r.plugin != id)
+                c.disabled.retain(|d| d != id)
+                c.writes.push(.Write([.DropPlugin(id.clone()), .PluginOn { id: id.clone(), on: true }]))
+                let dirs: Vec<str> = [x.now.dir.clone()]
+                if x.before is .Some(b) { dirs.push(b.dir.clone()) }
+                c.long.push(.Plugin(.Clean { root: plugins_root(c), plugin: id.clone(), dirs, data: !keep_data }))
+                drop_questions(mut c, id)
+                let _ = c.px.updates.remove(id)
+                let _ = c.px.problems.remove(id)
+            }
+            collect_plugins(mut c)
+            refresh_plugins(mut c)
+        }
+        .SetPermission { plugin_id, permission, on } => {
+            let .Some(x) = installed_of(c, plugin_id) else { return }
+            if c.m.account.is_empty() || !x.now.manifest.has(permission) { return }
+            let r = rights_of(c, plugin_id)
+            r.granted.retain(|g| g != permission)
+            if on { r.granted.push(permission.clone()) }
+            put_rights(mut c, r)
+            restart_run(mut c, plugin_id)
+        }
+        .RemoveGrant { plugin_id, id } => {
+            let r = rights_of(c, plugin_id)
+            r.places.retain(|p| p.id != id)
+            r.launches.retain(|l| l.key != id && l.program != id)
+            put_rights(mut c, r)
+        }
+        .Answer { ticket, allow } => answer_question(mut c, ticket, allow)
+        .OpenForm(id) => {
+            let .Some(p) = plugin_named(c, id) else { return }
+            if !active(c, p) { plugin_trouble(mut c, "stopped"); return }
+            let .Some(start) = start_of(c, id) else { return }
+            c.px.view.form = .Some(gn.contract.PluginForm { plugin_id: id.clone(), name: p.manifest.name.clone(), loading: true })
+            c.jobs.push(.Plugin(.Form { plugin: id.clone(), start, root: plugins_root(c) }))
+        }
+        .CloseForm => { c.px.view.form = .None }
+        .SaveForm(values) => {
+            let .Some(f) = c.px.view.form.clone() else { return }
+            if f.loading || !f.problem.is_empty() { return }
+            let out: Map<str, str> = Map.new()
+            for v in values { if f.fields.any(|x| x.key == v.0) { out.insert(v.0.clone(), v.1.clone()) } }
+            c.jobs.push(.Plugin(.SaveForm { plugin: f.plugin_id.clone(), path: gn.os.join(plugin_data(plugins_root(c), f.plugin_id, c.m.account), "settings.json"), text: std.json.encode(out) }))
+            c.px.view.form = .None
+        }
+        .Configure(id) => {
+            if c.px.busy.contains(id) { return }
+            if start_of(c, id) is .Some(start) { c.px.busy.insert(id.clone()); c.long.push(.Plugin(.Configure { plugin: id.clone(), start })) }
+        }
+        .DismissNotes => { c.px.view.notes = [] }
+        .OpenSource(id) => { if plugin_named(c, id) is .Some(p) { if p.manifest.source_url.starts_with("https://") { c.jobs.push(.Open(p.manifest.source_url.clone())) } } }
+    }
+}
+
+/// A run keeps the permissions it started with, so a change starts it again.
+fn restart_run(mut c: Core, id: str) {
+    let _ = c.px.problems.remove(id)
+    if c.px.runs.contains(id) { c.px.halts.push(id.clone()) }
+    refresh_plugins(mut c)
+}
+
+fn drop_questions(mut c: Core, plugin: str) {
+    for q in c.px.questions { if q.plugin == plugin { c.px.replies.push((q.ticket, Reply { code: "stopped" })) } }
+    c.px.questions.retain(|q| q.plugin != plugin)
+}
+
+/// Turns a plugin on or off.
+fn switch_plugin(mut c: Core, id: str, on: bool) {
+    for p in mut c.plugins { if p.manifest.id == id { p.enabled = on } }
+    c.disabled.retain(|d| d != id)
+    if !on { c.disabled.push(id.clone()); drop_questions(mut c, id) }
+    c.writes.push(.Write([.PluginOn { id: id.clone(), on }]))
+    let _ = c.px.problems.remove(id)
+    let _ = c.px.falls.remove(id)
+    refresh_plugins(mut c)
+}
+
+fn answer_question(mut c: Core, ticket: u64, allow: bool) {
+    let found: Option<Question> = .None
+    for q in c.px.questions { if q.ticket == ticket { found = .Some(q.clone()) } }
+    let .Some(q) = found else { return }
+    if q.asked { return }
+    if !allow { end_question(mut c, ticket, Reply { code: "denied" }); return }
+    match q.kind {
+        .Folder | .Program => {
+            for x in mut c.px.questions { if x.ticket == ticket { x.asked = true } }
+            let kind: gn.store.PlaceKind = if q.kind is .Folder { .Folder } else { .Program }
+            c.jobs.push(.Plugin(.AskPlace { ticket, plugin: q.plugin.clone(), kind, title: if q.kind is .Folder { host_texts(c).pick_plugin_folder } else { host_texts(c).pick_plugin_program } }))
+        }
+        .Launch => {
+            let r = rights_of(c, q.plugin)
+            r.launches.retain(|l| l.key != q.key)
+            r.launches.push(gn.store.CustomLaunch { key: q.key.clone(), program: q.program.clone(), arguments: q.arguments.clone() })
+            put_rights(mut c, r)
+            end_question(mut c, ticket, Reply {})
+        }
+        .Restore => {
+            c.m.apply(.Select { key: q.key.clone(), mode: .Replace })
+            c.m.apply(.SetDetailOpen(true))
+            local_input(mut c, .LoadHistory(gn.contract.store_id_of(q.key)))
+            end_question(mut c, ticket, Reply {})
+        }
+        .Tools => { open_tools(mut c, q.key); end_question(mut c, ticket, Reply {}) }
+    }
+}
+
+fn end_question(mut c: Core, ticket: u64, r: Reply) { c.px.questions.retain(|q| q.ticket != ticket); reply(mut c, ticket, r) }
+
+// --- what the workers answer -------------------------------------------------------------------
+
+/// Another try would fail the same way.
+fn broken(code: str) -> bool { code == "changed_files" || code == "start" }
+
+fn plugin_event(mut c: Core, move e: PluginEvent) {
+    match move e {
+        .NoOffer => { c.px.view.reading = false }
+        .Offered { offer, update } => {
+            c.px.view.reading = false
+            let _ = c.px.busy.remove(update)
+            c.px.view.review = .Some(review_of(c, offer))
+            c.px.offer = .Some(move offer)
+        }
+        .Refused { code, part } => {
+            c.px.view.reading = false
+            c.px.busy = Set.new()
+            warn(mut c, "a plugin package was refused: $code $part")
+            plugin_trouble(mut c, code)
+        }
+        .Installed { packs } => installed(mut c, packs)
+        .InstallFailed(code) => { c.px.busy = Set.new(); drop_offer(mut c); warn(mut c, "a plugin was not installed: $code"); plugin_trouble(mut c, code); refresh_plugins(mut c) }
+        .Looked { plugin, sequence, release, error } => {
+            let _ = c.px.busy.remove(plugin)
+            if !error.is_empty() { warn(mut c, "update of $plugin: $error"); plugin_trouble(mut c, error); return }
+            if installed_of(c, plugin) is .Some(x) { if sequence > x.sequence { put_installed(mut c, gn.store.InstalledPlugin { sequence, ..x.clone() }) } }
+            match release { .Some(r) => c.px.updates.insert(plugin.clone(), r.clone()), .None => plugin_trouble(mut c, "up_to_date") }
+        }
+        .Formed { plugin, fields, error } => { if c.px.view.form is .Some(f) { if f.plugin_id == plugin { c.px.view.form = .Some(gn.contract.PluginForm { loading: false, problem: error.clone(), fields: fields.clone(), ..f.clone() }) } } }
+        .FormSaved { plugin, ok } => { if ok { tell_settings(mut c, plugin) } else { plugin_trouble(mut c, "disk") } }
+        .Told { plugin, error } => { let _ = c.px.busy.remove(plugin); if !error.is_empty() { warn(mut c, "plugin $plugin: $error"); if broken(error) { c.px.problems.insert(plugin.clone(), error.clone()) } } }
+        .Broken { plugin, error } => { warn(mut c, "plugin $plugin: $error"); c.px.problems.insert(plugin.clone(), error.clone()) }
+        .Ended { plugin, run, error } => {
+            let .Some(r) = c.px.runs.lookup(plugin) else { return }
+            if r.0 != run { return }
+            let _ = c.px.runs.remove(plugin)
+            c.px.halts.retain(|h| h != plugin)
+            drop_questions(mut c, plugin)
+            if !error.is_empty() {
+                warn(mut c, "plugin $plugin ended: $error")
+                let falls = (c.px.falls.lookup(plugin) ?? []).filter(|at| c.now - at < FALL_TIME)
+                falls.push(c.now)
+                if falls.len() >= FALLS || broken(error) { c.px.problems.insert(plugin.clone(), if broken(error) { error.clone() } else { "crashed" }) }
+                c.px.falls.insert(plugin.clone(), falls)
+            }
+            refresh_plugins(mut c)
+        }
+        .Placed { ticket, path } => {
+            let found: Option<Question> = .None
+            for q in c.px.questions { if q.ticket == ticket { found = .Some(q.clone()) } }
+            let .Some(q) = found else { return }
+            if path.is_empty() { end_question(mut c, ticket, Reply { code: "denied" }); return }
+            let kind: gn.store.PlaceKind = if q.kind is .Folder { .Folder } else { .Program }
+            let r = rights_of(c, q.plugin)
+            c.px.serial += 1u64
+            let id = "p${c.now}-${c.px.serial}"
+            for p in r.places { if p.path == path && p.kind == kind { id = p.id.clone() } }
+            if !r.places.any(|p| p.id == id) { r.places.push(gn.store.Place { id: id.clone(), kind, path: path.clone() }); put_rights(mut c, r) }
+            end_question(mut c, ticket, Reply { value: "{\"id\":${std.json.encode(id)},\"name\":${std.json.encode(gn.contract.leaf_of(path))}}" })
+        }
+        .Reply { ticket, reply: r } => reply(mut c, ticket, r)
+        .Covered { ticket, key, file } => {
+            let game = active_game(c, gn.contract.store_id_of(key))
+            if file.is_empty() { reply(mut c, ticket, Reply { code: "storage" }); return }
+            let .Some(g) = game else { reply(mut c, ticket, Reply { code: "not_found" }); return }
+            put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { custom_cover: .Some(file.clone()), revision: g.r.revision + 1u64, ..g.r.clone() }, ..g.clone() })
+            if g.r.custom_cover is .Some(old) { if old != file { drop_covers(mut c, [old.clone()]) } }
+            reply(mut c, ticket, Reply {})
+        }
+    }
+}
+
+fn tell_settings(mut c: Core, plugin: str) {
+    let .Some(p) = plugin_named(c, plugin) else { return }
+    if p.manifest.events.contains("settings.changed") && active(c, p) { tell_extension(mut c, plugin, "settings.changed", "{}") }
+}
+
+fn installed(mut c: Core, packs: Vec<(gn.store.Kept, bool)>) {
+    let o = c.px.offer.clone()
+    c.px.offer = .None
+    c.px.view.review = .None
+    c.px.busy = Set.new()
+    for (k, development) in packs {
+        let id = k.manifest.id.clone()
+        let had = installed_of(c, id)
+        let next = gn.store.InstalledPlugin { now: k.clone(), key: k.manifest.publisher.public_key.clone(), development, bundle: match o { .Some(x) => x.bundle.clone(), .None => "" }, bundle_name: match o { .Some(x) => x.bundle_name.clone(), .None => "" } }
+        if had is .Some(x) {
+            next.sequence = x.sequence
+            next.before = .Some(x.now.clone())
+            // Only one old version stays.
+            if x.before is .Some(b) { if b.dir != k.dir && b.dir != x.now.dir { c.long.push(.Plugin(.Clean { root: plugins_root(c), plugin: id.clone(), dirs: [b.dir.clone()], data: false })) } }
+        }
+        put_installed(mut c, next)
+        let r = rights_of(c, id)
+        r.granted = [p.id.clone() for p in k.manifest.permissions if p.required || c.px.chosen.any(|g| g.0 == id && g.1 == p.id)]
+        put_rights(mut c, r)
+        let _ = c.px.updates.remove(id)
+        let _ = c.px.problems.remove(id)
+        info(mut c, "plugin $id ${k.manifest.version} installed")
+    }
+    collect_plugins(mut c)
+    refresh_plugins(mut c)
+}
+
+// --- what the plugins ask ----------------------------------------------------------------------
+
+@derive(std.Json)
+struct GameLine { key: str, title: str, store_title: str, provider: str, store_id: str, installed: bool, hidden: bool, favorite: bool, running: bool, game_id: Option<u64>, played_seconds: Option<i64> }
+
+fn game_line(c: Core, e: gn.library.Entry) -> GameLine {
+    let id = c.m.match_status(e).game_id()
+    let title = match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }
+    let favorite = false
+    let found = title.clone()
+    if id is .Some(n) {
+        if c.m.games.get_view(n) is .Some(g) { title = g.name.clone() }
+        if c.m.favorites.get_view(n) is .Some(f) { favorite = f.on }
+    }
+    if c.m.names.lookup(e.key) is .Some(n) { title = n.clone() }
+    GameLine { key: e.key.clone(), title, store_title: found, provider: e.provider.clone(), store_id: e.store_id.clone(), installed: e.installed, hidden: c.m.hidden.contains(e.key), favorite, running: c.play.runs.contains(e.key), game_id: id, played_seconds: match c.m.playtime.lookup(e.key) { .Some(p) => p.seconds, .None => .None } }
+}
+
+fn keys_of(c: Core, at: std.json.Cursor) -> Vec<str> {
+    let keys = try { match at.opt_field("keys")? { .Some(k) => k.decode<Vec<str>>()?, .None => [] } } catch { std.json.Bad { .. } => [] }
+    let one = given_text(at, "key")
+    if !one.is_empty() { keys.push(one) }
+    keys.filter(|k| c.m.entries.contains(k) && !c.m.excluded.contains(k))
+}
+
+fn no_reply(code: str) -> Option<Reply> { .Some(Reply { code: code.clone() }) }
+fn done_reply() -> Option<Reply> { .Some(Reply {}) }
+
+/// Asks the user. The plugin waits.
+fn question(mut c: Core, q: Question) -> Option<Reply> {
+    if c.px.questions.len() >= QUESTIONS || c.px.questions.any(|x| x.plugin == q.plugin && !x.asked) { return no_reply("busy") }
+    c.px.questions.push(q.clone())
+    c.snap.raise += 1u64
+    .None
+}
+
+/// At most `most` in a minute for each plugin.
+fn too_often(mut list: Vec<(str, i64)>, plugin: str, now: i64, most: u64) -> bool {
+    list.retain(|x| now - x.1 < 60)
+    let n: u64 = 0
+    for x in list { if x.0 == plugin { n += 1u64 } }
+    if n >= most { return true }
+    list.push((plugin.clone(), now))
+    false
+}
+
+fn cut_text(s: str, most: u64) -> str { let t = std.text.replace(std.text.replace(s.trim(), "\r", " "), "\n", " "); if t.len() <= most { t } else { gn.text.chunks(t, most)[0].clone() } }
+
+fn plugin_call(mut c: Core, q: PluginCall) {
+    if plugin_answer(mut c, q) is .Some(r) { reply(mut c, q.ticket, r) }
+}
+
+/// The answer to a call; `.None` when it comes later.
+fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
+    let .Some(p) = plugin_named(c, q.plugin) else { return no_reply("stopped") }
+    if q.account != c.m.account || !active(c, p) { return no_reply("stopped") }
+    let need = gn.plugin.needed(q.method) ?? "?"
+    let r = rights_of(c, q.plugin)
+    // The worker asked for `files.place` after its own check of the permission.
+    if q.method != "files.place" && !need.is_empty() && !p.official && !r.granted.contains(need) { return no_reply("permission_denied") }
+    let bytes = std.bytes.of_str(q.params)
+    let at = std.json.Cursor.new(bytes)
+    let key = given_text(at, "key")
+    let known = !key.is_empty() && c.m.entries.contains(key) && !c.m.excluded.contains(key)
+    match q.method {
+        "log.write" => {
+            if !too_often(mut c.px.lines, q.plugin, c.now, LINES_A_MINUTE) { info(mut c, "[${q.plugin}] ${cut_text(given_text(at, "message"), 1000u64)}") }
+            done_reply()
+        }
+        "notifications.publish" => {
+            let title = cut_text(given_text(at, "title"), 120u64)
+            if title.is_empty() { return no_reply("bad_params") }
+            if too_often(mut c.px.said, q.plugin, c.now, NOTES_A_MINUTE) { return no_reply("rate_limited") }
+            c.px.serial += 1u64
+            c.px.view.notes.push(gn.contract.PluginNote { serial: c.px.serial, plugin: p.manifest.name.clone(), title, body: cut_text(given_text(at, "body"), 512u64) })
+            while c.px.view.notes.len() > 20u64 { c.px.view.notes = c.px.view.notes[1u64..c.px.view.notes.len()].to_vec() }
+            c.dirty = true
+            done_reply()
+        }
+        "library.list" => {
+            let from = given_number(at, "offset", 0u64)
+            let most = std.num.min(given_number(at, "limit", 500u64), 1000u64)
+            let all = [k.clone() for k in c.m.entries.keys() if !c.m.excluded.contains(k)]
+            all.sort()
+            let games: Vec<GameLine> = []
+            for n in from..std.num.min(all.len(), from + most) { if c.m.entries.get_view(all[n]) is .Some(e) { games.push(game_line(c, e)) } }
+            .Some(Reply { value: "{\"total\":${all.len()},\"games\":${std.json.encode(games)}}" })
+        }
+        "library.get" => { if !known { return no_reply("not_found") }; let .Some(e) = c.m.entries.get_view(key) else { return no_reply("not_found") }; .Some(Reply { value: std.json.encode(game_line(c, e)) }) }
+        "library.rename" => {
+            if !known { return no_reply("not_found") }
+            let name = given_text(at, "name").trim().clone()
+            if name.len() > 256u64 || !good_line(name) { return no_reply("bad_params") }
+            r.names.retain(|n| n.key != key)
+            // An empty name takes the name back.
+            if !name.is_empty() { r.names.push(gn.store.GivenName { key: key.clone(), name }) }
+            put_rights(mut c, r)
+            // The next call of the plugin sees the name.
+            plugin_names(mut c)
+            c.dirty = true
+            done_reply()
+        }
+        "artwork.get" => {
+            let .Some(file) = cover_of(c, key) else { return no_reply("not_found") }
+            c.jobs.push(.Plugin(.ReadCover { ticket: q.ticket, path: gn.os.join(c.setup.paths.covers_dir(), file) }))
+            .None
+        }
+        "library.hide" => { let keys = keys_of(c, at); c.m.apply(.SetHidden { keys, hidden: given_flag(at, "hidden") }); c.dirty = true; done_reply() }
+        "favorites.list" => { let ids: Vec<u64> = []; for id in c.m.favorites.keys() { if c.m.favorites.get_view(id) is .Some(f) { if f.on { ids.push(id) } } }; .Some(Reply { value: "{\"game_ids\":${std.json.encode(ids)}}" }) }
+        "favorites.set" => { let keys = keys_of(c, at); c.m.apply(.SetFavorites { keys, favorite: given_flag(at, "favorite") }); c.dirty = true; done_reply() }
+        "matching.search" => {
+            let text = cut_text(given_text(at, "query"), 200u64)
+            if gn.text.count(text) < 2u64 { return no_reply("bad_params") }
+            if !(c.m.access is .Verified) { return no_reply("account") }
+            c.jobs.push(.Plugin(.Search { ticket: q.ticket, api: api_of(c), query: text }))
+            .None
+        }
+        "matching.assign" => {
+            if !known { return no_reply("not_found") }
+            let id = given_number(at, "game_id", 0u64)
+            // A choice of the user stays; a plugin fills only what has no choice.
+            if c.m.chosen.get_view(key) is .Some(x) { if !x.by_plugin { return no_reply("chosen_by_user") } }
+            gn.library.choose(mut c.m, key, if id == 0u64 { .None } else { .Some(id) }, true)
+            c.dirty = true
+            done_reply()
+        }
+        "artwork.set" => {
+            if active_game(c, gn.contract.store_id_of(key)) is .None || !gn.contract.is_manual_key(key) { return no_reply("not_found") }
+            let data = std.enc.base64_decode_vec(std.bytes.of_str(given_text(at, "base64")), .Standard) ?? []
+            let end = picture_end(data)
+            if end.is_empty() { return no_reply("bad_params") }
+            c.px.serial += 1u64
+            c.jobs.push(.Plugin(.Cover { ticket: q.ticket, key: key.clone(), dir: c.setup.paths.covers_dir(), name: "${cover_prefix(gn.contract.store_id_of(key))}${c.now}${c.px.serial}.$end", bytes: data }))
+            .None
+        }
+        "games.running" => { let keys = c.play.runs.keys(); .Some(Reply { value: "{\"keys\":${std.json.encode(keys)}}" }) }
+        "games.launch" | "games.install" => {
+            if !known { return no_reply("not_found") }
+            launch(mut c, key, if q.method == "games.launch" { .Play } else { .Install })
+            done_reply()
+        }
+        "runtimes.request" => question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Program, reason: cut_text(given_text(at, "reason"), 300u64) })
+        "files.request" => question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Folder, reason: cut_text(given_text(at, "reason"), 300u64) })
+        "runtimes.list" | "files.places" => {
+            let kind: gn.store.PlaceKind = if q.method == "files.places" { .Folder } else { .Program }
+            .Some(Reply { value: "{\"items\":[${std.text.join(["{\"id\":${std.json.encode(x.id)},\"name\":${std.json.encode(gn.contract.leaf_of(x.path))}}" for x in r.places if x.kind == kind], ",")}]}" })
+        }
+        "runtimes.remove" => { let id = given_text(at, "id"); r.places.retain(|x| x.id != id); r.launches.retain(|l| l.program != id); put_rights(mut c, r); done_reply() }
+        "files.place" => { let id = given_text(at, "place"); for x in r.places { if x.id == id && x.kind is .Folder { return .Some(Reply { value: std.json.encode(x.path) }) } }; no_reply("not_found") }
+        "launches.list" => .Some(Reply { value: "{\"items\":${std.json.encode(r.launches)}}" })
+        "launches.remove" => { r.launches.retain(|l| l.key != key); put_rights(mut c, r); done_reply() }
+        "launches.propose" => {
+            if !known { return no_reply("not_found") }
+            let program = given_text(at, "runtime")
+            let arguments = try { match at.opt_field("arguments")? { .Some(a) => a.decode<Vec<str>>()?, .None => [] } } catch { std.json.Bad { .. } => return no_reply("bad_params") }
+            if !r.places.any(|x| x.id == program && x.kind is .Program) { return no_reply("bad_params") }
+            if arguments.len() > 64u64 || arguments.any(|a| !good_line(a)) { return no_reply("bad_params") }
+            for l in r.launches { if l.key == key && l.program == program && l.arguments == arguments { return done_reply() } }
+            question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Launch, reason: cut_text(given_text(at, "reason"), 300u64), key: key.clone(), program, arguments })
+        }
+        "backups.list" => {
+            let id = gn.contract.store_id_of(key)
+            if !gn.contract.is_manual_key(key) || active_game(c, id) is .None { return no_reply("not_found") }
+            .Some(Reply { value: "{\"items\":${std.json.encode([m.backup.clone() for m in c.local.metas if m.installation == id])}}" })
+        }
+        "backups.create" => {
+            if !c.setup.windows { return no_reply("unsupported") }
+            if !gn.contract.is_manual_key(key) || save_of(c, gn.contract.store_id_of(key)) is .None { return no_reply("not_found") }
+            local_input(mut c, .BackUp(gn.contract.store_id_of(key)))
+            done_reply()
+        }
+        "backups.restore" => {
+            if !c.setup.windows { return no_reply("unsupported") }
+            if !gn.contract.is_manual_key(key) || active_game(c, gn.contract.store_id_of(key)) is .None { return no_reply("not_found") }
+            question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Restore, reason: cut_text(given_text(at, "reason"), 300u64), key: key.clone() })
+        }
+        "saves.set" => {
+            if !c.setup.windows { return no_reply("unsupported") }
+            let place = given_text(at, "place")
+            if !gn.contract.is_manual_key(key) || active_game(c, gn.contract.store_id_of(key)) is .None { return no_reply("not_found") }
+            for x in r.places { if x.id == place && x.kind is .Folder { local_input(mut c, .SetSaveLocation { installation: gn.contract.store_id_of(key), path: x.path.clone() }); return done_reply() } }
+            no_reply("bad_params")
+        }
+        "tools.list" => .Some(Reply { value: "{\"items\":[${std.text.join(["{\"tool\":${std.json.encode(t.tool)},\"version\":${std.json.encode(t.version)}}" for t in c.tools.records if t.entry == key], ",")}]}" })
+        "tools.apply" | "tools.remove" => {
+            if !known || !c.setup.windows { return no_reply(if known { "unsupported" } else { "not_found" }) }
+            question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Tools, reason: cut_text(given_text(at, "reason"), 300u64), key: key.clone() })
+        }
+        _ => no_reply("unsupported")
+    }
+}
+
+fn given_flag(at: std.json.Cursor, key: str) -> bool { try { at.bool_or(key, true)? } catch { std.json.Bad { .. } => false } }
+
+/// The end of the name of a picture, from its first bytes. "" for other data.
+fn picture_end(b: Vec<u8>) -> str {
+    if b.len() < 16u64 || b.len() > 8_388_608u64 { return "" }
+    if b[0] == 0xffu8 && b[1] == 0xd8u8 { return "jpg" }
+    if b[0] == 0x89u8 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' { return "png" }
+    ""
+}
+
+/// The start that the user allowed a plugin to give a game.
+fn custom_start(c: Core, key: str) -> Option<(str, Vec<str>)> {
+    for p in c.plugins {
+        if p.official || !active(c, p) { continue }
+        let r = rights_of(c, p.manifest.id)
+        if !r.granted.contains("game.custom_launch") { continue }
+        for l in r.launches { if l.key == key { for x in r.places { if x.id == l.program { let args: Vec<str> = [x.path.clone()]; for a in l.arguments { args.push(a.clone()) }; return .Some((gn.contract.folder_of(x.path), args)) } } } }
+    }
+    .None
+}
+
+// --- the picture for the interface -------------------------------------------------------------
+
+fn question_view(c: Core) -> Option<gn.contract.PluginQuestion> {
+    for q in c.px.questions {
+        if q.asked { continue }
+        let name = match plugin_named(c, q.plugin) { .Some(p) => p.manifest.name.clone(), .None => q.plugin.clone() }
+        let game = match c.m.entries.get_view(q.key) { .Some(e) => game_line(c, e).title, .None => "" }
+        let detail = ""
+        if q.kind is .Launch { for x in rights_of(c, q.plugin).places { if x.id == q.program { detail = x.path.clone(); for a in q.arguments { detail.push(" "); detail.push(a) } } } }
+        return .Some(gn.contract.PluginQuestion { ticket: q.ticket, plugin: name, kind: q.kind, reason: q.reason.clone(), game, detail })
+    }
+    .None
+}
+
+fn grants_view(c: Core, r: gn.store.PluginRights) -> Vec<gn.contract.PluginGrant> {
+    let out: Vec<gn.contract.PluginGrant> = [gn.contract.PluginGrant { id: p.id.clone(), kind: if p.kind is .Folder { .Folder } else { .Program }, label: p.path.clone() } for p in r.places]
+    for l in r.launches { out.push(gn.contract.PluginGrant { id: l.key.clone(), kind: .Launch, label: match c.m.entries.get_view(l.key) { .Some(e) => game_line(c, e).title, .None => l.key.clone() } }) }
+    out
+}
+
+fn plugin_views(c: Core) -> Vec<gn.contract.PluginInfo> {
+    let out: Vec<gn.contract.PluginInfo> = []
+    for p in c.plugins {
+        let m = p.manifest
+        let r = rights_of(c, m.id)
+        let on = active(c, p) && !c.px.problems.contains(m.id)
+        let v = gn.contract.PluginInfo {
+            plugin_id: m.id.clone(), provider_id: m.provider_id.clone(), name: m.name.clone(), icon: m.provider.icon.clone(), version: m.version.clone(), description: m.description.clone(), official: p.official, publisher: m.publisher.name.clone(), license: m.license.expression.clone(), source_url: m.source_url.clone()
+            running: on, enabled: p.enabled, needs_account: !p.official && c.m.account.is_empty(), native_access: m.native_access.clone(), permissions: [permission_view(x, p.official || r.granted.contains(x.id)) for x in m.permissions], grants: grants_view(c, r)
+            problem: if !p.problem.is_empty() { p.problem.clone() } else { c.px.problems.lookup(m.id) ?? "" }, has_form: m.configuration.declarative, has_window: m.configuration.external, can_update: !m.update_url.is_empty(), busy: c.px.busy.contains(m.id)
+        }
+        if p.problem == "api" || p.problem == "platform" { v.status = .Incompatible } else if !v.problem.is_empty() { v.status = .Failed }
+        if installed_of(c, m.id) is .Some(x) {
+            v.fingerprint = gn.plugin_pack.fingerprint(x.key)
+            v.development = x.development
+            v.bundle = x.bundle_name.clone()
+            if x.before is .Some(b) { v.before = b.manifest.version.clone() }
+            if c.px.updates.get_view(m.id) is .Some(u) { v.update = u.version.clone() }
+        }
+        out.push(v)
+    }
+    out
+}
+
+fn plugins_publish(mut c: Core) {
+    c.snap.plugins = plugin_views(c)
+    c.snap.plugin_view = c.px.view.clone()
+    c.snap.plugin_view.question = question_view(c)
+}

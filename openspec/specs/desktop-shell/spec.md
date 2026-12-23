@@ -7,25 +7,33 @@ Provide the native GameNode Desktop shell that hosts authentication and foundati
 ## Requirements
 
 ### Requirement: Foundation shell and navigation
-The application SHALL provide a native window with an app menu, a signed-in user indicator, the game library, the PC ports catalog, and Settings/About. The signed-in application SHALL open on the library described by `desktop-library`. PC ports SHALL show the catalog described by `desktop-port-catalog` in the same content area. Settings/About SHALL open as the modal described by `desktop-settings`, over the active view, without replacing it. The app menu SHALL include Rescan. Quit in the app menu SHALL stop the application, while closing the window follows `desktop-lifecycle`.
+The application SHALL open a native window drawn without the title bar of the system, with its own top
+bar, sidebar, main view and status bar. The top bar SHALL show the wordmark, a command search, the
+state of the GameNode connection, the account menu, and the controls to minimize, maximize or restore
+and close. The main view of a signed-in user SHALL be the library of `desktop-library`, and Settings
+SHALL open as the modal of `desktop-settings` over it.
 
 #### Scenario: Signed-in foundation
 - **WHEN** a valid session becomes available
 - **THEN** the top bar identifies the signed-in user and the main view displays the library of installed games
-- **AND** the user can open PC ports from the sidebar, open Settings/About, rescan, and invoke sign-out or Quit through the app menu
+- **AND** the user can open Settings/About, rescan, open the keyboard shortcuts, and invoke sign-out or Quit through the app menu
 
 #### Scenario: Signed-out foundation
 - **WHEN** the application has no usable session
 - **THEN** it offers browser sign-in and access to Settings/About
-- **AND** it does not display a signed-in user's identity or the PC ports destination
+- **AND** it does not display a signed-in user's identity
 
 #### Scenario: Quit versus close
 - **WHEN** the user chooses Quit in the app menu on Windows
-- **THEN** the application stops, whereas closing the window would have kept it running in the background
+- **THEN** the application stops, whereas closing the window with the top bar's close control would have kept it running in the background
 
 #### Scenario: Settings keep the main view
-- **WHEN** the user opens Settings/About from the sidebar or the app menu while the library or PC ports is shown
-- **THEN** that view stays in place behind the settings modal and is shown unchanged when the modal closes
+- **WHEN** the user opens Settings/About from the sidebar or the app menu while the library is shown
+- **THEN** the library stays in place behind the settings modal and is shown unchanged when the modal closes
+
+#### Scenario: Move and maximize the window
+- **WHEN** the user drags empty top-bar space, then double-clicks it
+- **THEN** the window moves with the pointer, then toggles between maximized and its normal size, and the maximize control's icon and label follow the state
 
 ### Requirement: Library strings are translated
 Every library, detail pane, match and Add to GameNode screen, menu, status and error SHALL be available in English and Brazilian Portuguese, using the same language selection as the rest of the shell. Game titles, collection names and other data from GameNode or the store SHALL be shown as received.
@@ -35,33 +43,25 @@ Every library, detail pane, match and Add to GameNode screen, menu, status and e
 - **THEN** the library toolbar, sidebar, detail pane, dialogs and errors use Brazilian Portuguese, and game titles are unchanged
 
 ### Requirement: GameNode Version 3.0 theme
-The shell SHALL use the Version 3.0 values and source selection recorded in `references/figma-version-3-tokens.json`, bundled Roboto, and GameNode logos, structured through standardized Tailwind utility tokens and Mantine theme configurations shared with `game-node-clients`. The settings modal and shell dialogs SHALL use their own token sets, recorded with the source node or variable from Figma section `4987:10202`. Theme values SHALL retain source provenance and documented desktop adaptations. Figma layouts SHALL guide visual treatment without adding features beyond roadmap step 1.
+The shell SHALL use the Version 3.0 values recorded in `DESIGN.md`, bundled Roboto, and GameNode logos. The settings modal and shell dialogs follow Figma section `4987:10202`. Colors, radii and shadows SHALL come from the theme of the control package, and desktop adaptations SHALL be documented. Figma layouts SHALL guide visual treatment without adding web product features.
 
 #### Scenario: Review the theme against its source
-- **WHEN** the sign-in shell, empty library, menus, and Settings/About are reviewed
-- **THEN** their theme values can be traced to a recorded Version 3.0 source node/style, a recorded settings-modal source node/variable, or an explicitly documented desktop adaptation
+- **WHEN** the sign-in shell, library, menus, and Settings/About are reviewed
+- **THEN** their theme values can be traced to a recorded Version 3.0 source node/style, a recorded settings-modal or library-redesign source node/variable, or an explicitly documented desktop adaptation
 - **AND** Roboto and brand assets remain available without a network connection
 
 #### Scenario: Reference screens show later or excluded features
-- **WHEN** a Version 3.0 or settings-modal reference includes social content, premium plans, profile editing, or populated game controls
-- **THEN** only its applicable visual treatment is used in the desktop shell
-
-### Requirement: Standardized styling tokens and utility classes
-The application shell and feature views SHALL define and apply visual presentation using Tailwind CSS utility classes synchronized with the design token configurations of `game-node-clients` (including brand palette, surface/paper tones, font scale, and border radii). Components SHALL NOT rely on ad-hoc inline `style` objects for structural layout, colors, or interactive states, except for dynamic runtime values such as virtualized list offsets and drag handle positions.
-
-#### Scenario: Utility class styling verification
-- **WHEN** inspecting the markup of shell, settings, and library components
-- **THEN** structural layout and visual styling are applied through standardized utility classes rather than arbitrary inline styles
-- **AND** interactive states (`hover`, `active`, `focus-visible`) respond immediately without custom script listeners
+- **WHEN** a Version 3.0, settings-modal or library-redesign reference includes social content, premium plans, profile editing, sample data or design annotations
+- **THEN** only its applicable visual treatment and the behavior specified by the desktop capabilities are used in the desktop shell
 
 ### Requirement: Accessible overlay dialogs and primitives
-All modal windows, dialogs, and popup overlays (including settings, match confirmation, game tools, local game management, and sync explanations) SHALL use accessible overlay primitives that enforce portal mounting, keyboard focus trapping, and backdrop escape dismissal without obstructing the underlying desktop shell. Bespoke icon assets SHALL use standardized Tabler icon components.
+All modal windows, dialogs, and popup overlays (including settings, match confirmation, game tools, local game management, and sync explanations) SHALL use the shared overlay controls, which keep keyboard focus inside and close with Escape or a click outside. Icons SHALL be Tabler icons.
 
 #### Scenario: Opening and navigating overlay dialogs
 - **WHEN** an overlay dialog or modal is opened via keyboard or mouse
 - **THEN** keyboard focus is trapped within the dialog container
 - **AND** pressing Escape dismisses the dialog and restores focus to the triggering element
-- **AND** icons within the dialog render consistently with standard vector icon components
+- **AND** icons within the dialog come from the shared icon set
 
 ### Requirement: Remember window geometry
 The application SHALL restore the saved normal window size, maximized state, and position where the window system permits positioning. Invalid or unavailable geometry SHALL fall back to usable geometry on an available display.
@@ -75,23 +75,43 @@ The application SHALL restore the saved normal window size, maximized state, and
 - **WHEN** a saved position is outside the available displays or the compositor controls positioning
 - **THEN** the application opens a reachable window without failing startup
 
-### Requirement: Non-blocking asynchronous IPC between UI and Engine
-The application shell SHALL execute all backend commands (`#[tauri::command]`) asynchronously on background worker threads and SHALL push state updates to the frontend through coalesced backend events (`engine:snapshot`) synchronized with `@tanstack/react-query`. No file I/O, SQLite access, process inspection, network request, or image decoding SHALL run on the UI/main thread.
+### Requirement: The UI and the engine do not block each other
+The screens SHALL send commands to the engine and draw the snapshot that it publishes. The engine SHALL do its work on worker threads and SHALL publish coalesced snapshots. No file I/O, SQLite access, process inspection, network request, or image decoding SHALL run on the UI thread.
 
 #### Scenario: Rapid state updates while interacting with the shell
-- **WHEN** the backend engine emits several snapshot updates during a library scan or authentication verification
+- **WHEN** the engine publishes several snapshot updates during a library scan or authentication verification
 - **THEN** the UI receives coalesced snapshot updates without blocking user input, menu navigation, or window resizing
 
+### Requirement: The app menu
+The app menu of the top bar SHALL hold Library, Add a game, Rescan library, Settings, Keyboard
+shortcuts, About and licenses, Sign out while a user is signed in, and Quit GameNode. Quit SHALL stop
+the application; closing the window with the top bar's close control SHALL follow `desktop-lifecycle`.
+
+#### Scenario: Quit from the menu
+- **WHEN** the user chooses Quit GameNode
+- **THEN** the application stops, whatever the preference for the tray says
+
+#### Scenario: Without a session
+- **WHEN** no user is signed in
+- **THEN** the menu holds no Sign out item and the rest of the items stay
+
 ### Requirement: English and Brazilian Portuguese
-The application SHALL provide English and Brazilian Portuguese translations for every foundation screen, app menu, and user-facing status or error. It SHALL select the OS language when supported and otherwise use English.
+The application SHALL provide English and Brazilian Portuguese for every screen, menu and message.
+The language SHALL follow the preference: System language, the default, takes the language of the
+system when it is one of the two and otherwise English. A change SHALL apply at once, without a
+restart and without stopping a running game, and SHALL be kept across restarts.
 
 #### Scenario: Brazilian Portuguese desktop
-- **WHEN** the application starts with a Brazilian Portuguese OS locale
+- **WHEN** the application starts with a Brazilian Portuguese OS locale and the language preference at System language
 - **THEN** sign-in, the empty library, Settings/About, menus, and foundation errors use Brazilian Portuguese
 
 #### Scenario: Unsupported language
-- **WHEN** the application starts with an unsupported OS language
+- **WHEN** the application starts with an unsupported OS language and the language preference at System language
 - **THEN** user-facing foundation text uses English without exposing translation identifiers
+
+#### Scenario: Choose a language
+- **WHEN** the OS is in English and the user chooses Português (Brasil) in Settings while a game is running
+- **THEN** the open Settings modal, the library and the menus switch to Brazilian Portuguese at once, the game keeps being tracked, and the next start also uses Brazilian Portuguese
 
 ### Requirement: About and credential-storage disclosure
 Settings/About SHALL display the application version, the repository's GPL-3.0-only license, and the bundled dependencies' and assets' license notices. Settings SHALL identify the active session credential-storage method, including a clear disclosure when Linux uses a user-only file.
@@ -105,15 +125,23 @@ Settings/About SHALL display the application version, the repository's GPL-3.0-o
 - **THEN** Settings explains that the session token is stored in a file readable only by the current user
 
 ### Requirement: Keyboard access
-The shell SHALL provide keyboard access to sign-in, app navigation, including the sidebar destinations, Settings controls, sign-out, and Quit with visible focus.
+The shell SHALL reach every action from the keyboard, with a visible focus ring, and SHALL provide
+`Ctrl+K` for the command palette, `Ctrl+,` for Settings, `F5` to rescan, `Ctrl+Q` to quit, `Ctrl+F`
+for the library search, `Ctrl+Shift+F` for the filters, `Ctrl+L` for grid or list, `Ctrl+I` for the
+detail pane, `Enter` to play, `F` for favourites, `Shift+F10` for the context menu, `Ctrl+A` to select
+all, `Shift+S` for the sort direction, `Esc` to clear the selection and `?` for the shortcut list.
 
 #### Scenario: Complete foundation navigation by keyboard
 - **WHEN** the user operates the application with the keyboard
 - **THEN** they can reach and activate every foundation action and identify the focused control
 
-#### Scenario: Reach PC ports by keyboard
-- **WHEN** the user moves focus through the sidebar with the keyboard
-- **THEN** All games, each provider and PC ports are focusable in order and activatable with Enter or Space
+#### Scenario: Shortcut while typing
+- **WHEN** the library search has focus and the user types "f"
+- **THEN** the letter is typed and the selected game's favorite does not change
+
+#### Scenario: Toggle the details panel
+- **WHEN** the user presses Ctrl+I with a game selected
+- **THEN** the details panel closes, and pressing it again opens it
 
 ### Requirement: Playtime and background strings are translated
 The tray menu and tooltip, the Running indicator, the sync setting and its explanation, the Store/Internal preference and its help, and playtime errors SHALL be available in English and Brazilian Portuguese, using the same language selection as the rest of the shell. Game titles in the tray tooltip SHALL be shown as received.
@@ -137,43 +165,57 @@ immediate application and explanatory text that games without store counters use
 - **WHEN** the user focuses the source choice and selects Internal by keyboard
 - **THEN** the preference is applied and persisted immediately
 
-### Requirement: Explore group in the sidebar
-The signed-in sidebar SHALL show an `EXPLORE` group below `YOUR SPACE` containing the PC ports destination. Exactly one sidebar destination SHALL be active at a time. Selecting PC ports SHALL show the catalog in the content area, and selecting All games or a provider SHALL return to the library with that filter. The active destination SHALL NOT be restored after restart. The group SHALL be shown on Windows and Linux and SHALL NOT be shown on macOS or when signed out.
+### Requirement: Status bar
+A status bar SHALL show each connected store's state (synced with its relative time, checking, session expired, unreachable), the watched folders' last check, and the running game with its session time. Each store item SHALL use an icon and text, not color alone.
 
-#### Scenario: Switch to PC ports
-- **WHEN** the user selects PC ports in the sidebar
-- **THEN** the content area shows the port catalog, PC ports is marked active, and All games and the providers are not
+#### Scenario: Healthy and expired stores
+- **WHEN** Steam synced two minutes ago and Epic's session expired
+- **THEN** the status bar shows "Steam · synced 2 min ago" with a success icon and "Epic · session expired" with a warning icon
 
-#### Scenario: Return to the library
-- **WHEN** PC ports is active and the user selects Steam in the sidebar
-- **THEN** the library is shown filtered to Steam and the library's previous view, sort and selection are preserved
+#### Scenario: Running game
+- **WHEN** a game is running
+- **THEN** the status bar shows its title and session time, updated every minute
 
-#### Scenario: Restart
-- **WHEN** the user quits while PC ports is active and starts the application again
-- **THEN** it opens on the library
+### Requirement: Command palette
+Ctrl+K or the top-bar search SHALL open a command palette that searches games (title), actions (add DRM-free game, rescan, search GameNode, keyboard shortcuts, toggle grid or list) and Settings items. Results SHALL be grouped, navigable with the arrow keys, and run with Enter; on a game, Enter SHALL play or open it and Shift+F10 SHALL open its context menu. The palette SHALL trap focus and close with Escape like other overlays.
 
-#### Scenario: Linux build
-- **WHEN** a signed-in Linux build shows the sidebar
-- **THEN** the `EXPLORE` group contains PC ports, and selecting it opens the catalog
+#### Scenario: Play from the palette
+- **WHEN** the user presses Ctrl+K, types "ember" and presses Enter on an installed game
+- **THEN** the palette closes and the game is launched
 
-#### Scenario: macOS or signed-out build
-- **WHEN** the application runs on macOS, or no account is signed in
-- **THEN** the sidebar shows no `EXPLORE` group
+#### Scenario: Open a setting
+- **WHEN** the user types "family" and picks Settings › Stores › Family member
+- **THEN** Settings opens on that topic
 
-### Requirement: Port install activity badge
-The PC ports sidebar item SHALL show a badge counting running port installs plus installs that finished, failed or were interrupted and that the user has not seen yet. Opening the affected entry in PC ports SHALL mark its result as seen. The badge SHALL have an accessible label stating the count.
+#### Scenario: Search GameNode from the palette
+- **WHEN** no game matches the text and the user picks Search “text” on GameNode
+- **THEN** the catalog view opens with the text in its search
 
-#### Scenario: One running, one failed
-- **WHEN** one install is running and another failed while the user was in the library
-- **THEN** the PC ports item shows a badge with the count two
+### Requirement: Keyboard shortcuts dialog
+Pressing ? outside a text field, or choosing Keyboard shortcuts in the app menu or palette, SHALL open a dialog listing the shortcuts by General, Library and Selected game, with their keys.
 
-#### Scenario: Result seen
-- **WHEN** the user opens PC ports and selects the failed entry
-- **THEN** the badge count drops by one
+#### Scenario: Open the shortcuts
+- **WHEN** the user presses ? in the library
+- **THEN** the keyboard shortcuts dialog opens and Escape closes it with focus restored
 
-### Requirement: Windows navigation and filters remain unchanged
-The Linux PC ports destination SHALL NOT change the existing Windows EXPLORE entry, Windows catalog filters, Windows install flow or Windows acceptance behavior.
+### Requirement: Notifications
+Notifications SHALL appear in a corner region announced to assistive technology, in success, danger, info or progress tones, with an optional body, up to two actions and a progress bar. Success and info notifications SHALL close by themselves after 6 seconds unless hovered or focused; danger and progress notifications SHALL stay until closed or finished.
 
-#### Scenario: Windows build
-- **WHEN** a signed-in Windows build opens PC ports
-- **THEN** the existing Windows destination, filters and install actions are unchanged
+#### Scenario: Add with Undo
+- **WHEN** an add to GameNode completes
+- **THEN** a success notification names how many games were added and offers Undo and View on GameNode
+
+#### Scenario: Launch failure
+- **WHEN** a game fails to start because its executable is missing
+- **THEN** a danger notification says so with Locate executable and View log, and stays until closed
+
+### Requirement: Status bar visibility preference
+The user SHALL be able to hide or show the status bar with the "Show status bar" preference, which is on by default and kept across restarts. While it is off, the status bar SHALL NOT be rendered and the library SHALL use the freed height.
+
+#### Scenario: Hide the status bar
+- **WHEN** the user turns "Show status bar" off in Settings
+- **THEN** the status bar disappears immediately and stays hidden after a restart
+
+#### Scenario: Show it again
+- **WHEN** the user turns "Show status bar" on
+- **THEN** the status bar appears with its current information

@@ -1,0 +1,281 @@
+/// What a plugin can ask of the app, and how its worker talks with the core.
+///
+/// The host of the plugins checked the permission before a call comes here. What needs only files or
+/// the network happens in the worker. The rest is a question for the core: the worker leaves it as a
+/// message and waits at the exchange for the answer.
+namespace gn.engine
+
+/// The answer of the core. `code` is empty when it worked.
+pub struct Reply { pub value: str = "null", pub code: str = "", pub message: str = "" }
+
+/// A question that a worker still waits for, and where its answer goes. The worker wakes when the answer
+/// comes, and also when the sink goes away.
+linear struct Waiter { ticket: u64, to: std.sync.Sink<Reply> }
+
+/// Where the core and the workers of plugins meet.
+pub linear struct Exchange {
+    serial: u64 = 0
+    waiting: Vec<Waiter> = Vec.new_linear<Waiter>()
+    /// Events for the extensions that stay open, by plugin.
+    events: Map<str, Vec<(str, str)>> = Map.new()
+    /// Extensions that must end now.
+    stops: Set<str> = Set.new()
+    closed: bool = false
+}
+
+pub fn exchange() -> std.sync.Shared<std.sync.Mutex<Exchange>> { std.sync.Shared.new_mutex(Exchange {}) }
+
+/// A question of a plugin for the core.
+pub struct PluginCall { pub ticket: u64, pub plugin: str, pub account: str, pub method: str, pub params: str }
+
+fn drop_waiter(move w: Waiter) { let Waiter { ticket: _, to } = move w; std.sync.Sink.release(move to) }
+
+/// Nobody waits for this question any more.
+fn Exchange.forget(mut x: Exchange, ticket: u64) { x.leave(ticket, .None) }
+
+/// Gives the answer to the worker that waits for it. Without an answer the worker only wakes.
+fn Exchange.leave(mut x: Exchange, ticket: u64, r: Option<Reply>) {
+    for n in 0..x.waiting.len() {
+        if x.waiting[n].ticket != ticket { continue }
+        if r is .Some(a) { let _ = x.waiting[n].to.try_send(a.clone()) }
+        try { drop_waiter(x.waiting.swap_remove(n)?) } catch { std.NotFound { .. } => {} }
+        return
+    }
+}
+
+/// Ends all waiting: the program ends.
+fn close_exchange(ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
+    std.sync.Shared.with_mutex(ex, |mut x| {
+        x.closed = true
+        while !x.waiting.is_empty() { try { drop_waiter(x.waiting.swap_remove(0u64)?) } catch { std.NotFound { .. } => break } }
+    })
+}
+
+fn release_exchange(move ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
+    close_exchange(ex)
+    std.sync.Shared.release_mutex_with(move ex, |move x| {
+        let Exchange { waiting, .. } = move x
+        Vec.drain_with(move waiting, |move w| drop_waiter(move w))
+    })
+}
+
+/// The largest value that a plugin may keep, and how many of them.
+const VALUE: u64 = 1_048_576
+const VALUES: u64 = 256
+const WAIT_CORE: u64 = 240_000_000_000
+const FETCH: u64 = 8_388_608
+const HOPS: u64 = 5
+
+fn bad_params(what: str) -> gn.plugin.Fault { gn.plugin.fault("bad_params", what) }
+
+fn given_text(c: std.json.Cursor, key: str) -> str { try { c.opt_str(key)? ?? "" } catch { std.json.Bad { .. } => "" } }
+fn given_number(c: std.json.Cursor, key: str, usual: u64) -> u64 { try { c.u64_or(key, usual)? } catch { std.json.Bad { .. } => usual } }
+
+/// Small letters, digits, `.`, `-` and `_`: the same name on every file system.
+fn plain_name(s: str) -> bool {
+    if s.is_empty() || s.len() > 80u64 || s.starts_with(".") || s.ends_with(".") { return false }
+    for n in 0..s.len() { let b = s.byte(n); if !(b >= 'a' && b <= 'z') && !std.text.is_ascii_digit(b) && b != '.' && b != '-' && b != '_' { return false } }
+    gn.plugin.safe_path(s)
+}
+
+/// The account as a folder name. An id can have any letter, so its sum is the name.
+fn account_folder(account: str) -> str { if account.is_empty() { "local" } else { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(account)))[0u64..24u64].clone() } }
+
+/// The private files of a plugin for one account.
+pub fn plugin_data(root: str, plugin: str, account: str) -> str { gn.os.join(gn.os.join(gn.os.join(root, "data"), plugin), account_folder(account)) }
+
+fn trouble_of(why: str) -> gn.plugin.Fault { gn.plugin.fault("storage", why) }
+
+/// Writes a file so that a stop in the middle leaves the old one.
+fn write_whole(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let coming = "$path.new"
+    try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(coming, bytes)?; std.sys.Fs.rename(coming, path)? } catch { _ => fail trouble_of("the value could not be kept") }
+}
+
+/// The value of `key` in the parameters, as the JSON text that came.
+fn raw_value(c: std.json.Cursor, key: str) -> str fails { gn.plugin.Fault } {
+    let found = try { match c.opt_field(key)? { .Some(v) => std.text.from_utf8(v.raw()?.to_vec()) ?? "", .None => "" } } catch { std.json.Bad { .. } => "" }
+    if found.is_empty() { fail bad_params(key) }
+    if found.len() > VALUE { fail gn.plugin.fault("too_large", key) }
+    found
+}
+
+fn storage(dir: str, method: str, c: std.json.Cursor) -> str needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    if method == "storage.clear" { let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }; return "null" }
+    if method == "storage.list" {
+        let keys: Vec<str> = []
+        for e in (std.sys.Fs.list(dir) ?? []) { if e.name.ends_with(".json") { keys.push(e.name[0u64..e.name.len() - 5u64].clone()) } }
+        keys.sort()
+        return "{\"keys\":${std.json.encode(keys)}}"
+    }
+    let key = given_text(c, "key")
+    if !plain_name(key) { fail bad_params("key") }
+    let path = gn.os.join(dir, "$key.json")
+    match method {
+        "storage.get" => { let text = std.sys.Fs.read_text(path) ?? "null"; "{\"value\":$text}" }
+        "storage.delete" => { let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false }; "null" }
+        _ => {
+            let value = raw_value(c, "value")?
+            if !(std.sys.Fs.exists(path) ?? false) && (std.sys.Fs.list(dir) ?? []).len() >= VALUES { fail gn.plugin.fault("full", "too many values") }
+            write_whole(path, std.bytes.of_str(value))?
+            "null"
+        }
+    }
+}
+
+/// Data that plugins share: one file for each kind and the plugin that gave it.
+fn shared_data(root: str, start: gn.plugin_host.Start, method: str, c: std.json.Cursor, now: i64) -> str needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let writes = method == "data.publish" || method == "data.remove"
+    let scope = match start.scopes.lookup(if writes { "data.publish" } else { "data.read" }) { .Some(s) => s.kinds.clone(), .None => [] }
+    let own = start.context.plugin_id.clone()
+    let base = gn.os.join(gn.os.join(root, "shared"), account_folder(start.account))
+    if method == "data.list" {
+        let out: Vec<str> = []
+        for k in (std.sys.Fs.list(base) ?? []) {
+            if !(scope.contains(k.name) || k.name.starts_with("$own.")) { continue }
+            for f in (std.sys.Fs.list(gn.os.join(base, k.name)) ?? []) { if f.name.ends_with(".json") { out.push("{\"kind\":${std.json.encode(k.name)},\"plugin\":${std.json.encode(f.name[0u64..f.name.len() - 5u64].clone())}}") } }
+        }
+        return "{\"items\":[${std.text.join(out, ",")}]}"
+    }
+    let kind = given_text(c, "kind")
+    if !gn.plugin.valid_id(kind) { fail bad_params("kind") }
+    // Below its own id a plugin may use every kind; the user approved the others.
+    if !kind.starts_with("$own.") && !scope.contains(kind) { fail gn.plugin.fault("permission_denied", kind) }
+    let from = if writes { own.clone() } else { given_text(c, "plugin") }
+    if !gn.plugin.valid_id(from) { fail bad_params("plugin") }
+    let path = gn.os.join(gn.os.join(base, kind), "$from.json")
+    match method {
+        "data.publish" => { let value = raw_value(c, "value")?; write_whole(path, std.bytes.of_str("{\"at\":$now,\"value\":$value}"))?; "null" }
+        "data.remove" => { let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false }; "null" }
+        _ => std.sys.Fs.read_text(path) ?? "null"
+    }
+}
+
+/// The origin of a public https address; "" for the rest. The name of a host of this computer or of
+/// the network at home is not public, and neither is an address of numbers.
+pub fn public_origin(url: str) -> str {
+    let u = try { gn.net.Url.parse(url)? } catch { _ => return "" }
+    let origin = u.https_origin() ?? return ""
+    let host = std.text.lower(u.host)
+    if u.ip_literal() is .Some(_) || !host.contains(".") { return "" }
+    for end in [".localhost", ".local", ".internal", ".lan", ".home.arpa"] { if host.ends_with(end) { return "" } }
+    origin
+}
+
+const HELD: [str; 11] = ["host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer", "proxy-authorization", "proxy-connection", "keep-alive", "accept-encoding"]
+
+fn plugin_fetch(start: gn.plugin_host.Start, c: std.json.Cursor) -> str needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let origins = match start.scopes.lookup("network.fetch") { .Some(s) => s.origins.clone(), .None => [] }
+    let method = given_text(c, "method")
+    if method.is_empty() { method = "GET" }
+    if !gn.plugin.one_of(method, ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) { fail bad_params("method") }
+    let headers: Vec<(str, str)> = []
+    let given = try { match c.opt_field("headers")? { .Some(h) => h.decode<Map<str, str>>()?, .None => Map.new() } } catch { std.json.Bad { .. } => fail bad_params("headers") }
+    for k in given.keys() {
+        let v = given.lookup(k) ?? ""
+        let name = std.text.lower(k)
+        if gn.plugin.one_of(name, HELD) || k.contains("\n") || v.contains("\n") || k.contains("\r") || v.contains("\r") || k.contains(":") || k.is_empty() { fail bad_params("headers") }
+        headers.push((name, v.clone()))
+    }
+    let body = std.bytes.of_str(given_text(c, "body"))
+    let packed = given_text(c, "body_base64")
+    if !packed.is_empty() { body = try { std.enc.base64_decode_vec(std.bytes.of_str(packed), .Standard)? } catch { _ => fail bad_params("body_base64") } }
+    let url = given_text(c, "url")
+    for _ in 0..HOPS + 1u64 {
+        let origin = public_origin(url)
+        if origin.is_empty() || !origins.contains(origin) { fail gn.plugin.fault("permission_denied", origin) }
+        let r = try { gn.net.Http.send(gn.net.Request { url: url.clone(), method: method.clone(), headers: headers.clone(), body: body.clone(), agent: "GameNode-Plugin/${start.context.plugin_id}", max_bytes: FETCH })? } catch { gn.net.NetError { why } => fail gn.plugin.fault("network", "$why") }
+        if r.status >= 301u32 && r.status <= 308u32 && r.status != 304u32 && r.header("location") is .Some(to) {
+            url = try { gn.net.Url.parse(url)?.join(to)?.to_str() } catch { _ => fail gn.plugin.fault("network", "bad redirect") }
+            if r.status == 303u32 { method = "GET"; body = [] }
+            continue
+        }
+        let out: Map<str, str> = Map.new()
+        for h in r.headers { let had = out.lookup(h.0) ?? ""; out.insert(h.0.clone(), if had.is_empty() { h.1.clone() } else { "$had, ${h.1}" }) }
+        let content = try { "\"body\":${std.json.encode(std.text.from_utf8(r.body.clone())?)}" } catch { std.Malformed { .. } => "\"body_base64\":\"${std.enc.base64_str(r.body, .Standard)}\"" }
+        return "{\"status\":${r.status},\"url\":${std.json.encode(url)},\"headers\":${std.json.encode(out)},$content}"
+    }
+    fail gn.plugin.fault("network", "too many redirects")
+}
+
+/// Asks the core and waits for `wait` nanoseconds at most. The worker sleeps until the answer is there.
+fn ask_core(ex: std.sync.Shared<std.sync.Mutex<Exchange>>, start: gn.plugin_host.Start, method: str, params: str, wait: u64) -> str needs { Inbox } fails { gn.plugin.Fault } {
+    let answer = std.sync.Channel.new<Reply>(1u64)
+    let ticket = std.sync.Shared.with_mutex(ex, |mut x| {
+        x.serial += 1u64
+        if !x.closed { x.waiting.push_linear(Waiter { ticket: x.serial, to: answer.sink() }) }
+        if x.closed { 0u64 } else { x.serial }
+    })
+    if ticket == 0u64 { std.sync.Channel.release(move answer); fail gn.plugin.fault("slow", method) }
+    Inbox.put(.Plugin(PluginCall { ticket, plugin: start.context.plugin_id.clone(), account: start.account.clone(), method: method.clone(), params: params.clone() }))
+    let got = std.sync.Channel.recv_timeout(answer, wait)
+    std.sync.Shared.with_mutex(ex, |mut x| x.forget(ticket))
+    std.sync.Channel.release(move answer)
+    match move got {
+        .Ok(r) => { if !r.code.is_empty() { fail gn.plugin.fault(r.code, r.message) }; r.value.clone() }
+        .Err(_) => { Inbox.put(.PluginGone(ticket)); fail gn.plugin.fault("slow", method) }
+    }
+}
+
+/// `root` is the folder of the plugins' files.
+pub layer gn.plugin_host.Services.Engine(root: str, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, msgs: std.sync.Channel<Msg>): gn.plugin_host.Services needs { gn.net.Http, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    fn call(start: gn.plugin_host.Start, method: str, params: str) -> str fails { gn.plugin.Fault } {
+        let bytes = std.bytes.of_str(params)
+        let c = std.json.Cursor.new(bytes)
+        let mine = plugin_data(root, start.context.plugin_id, start.account)
+        if method.starts_with("storage.") { return storage(gn.os.join(mine, "storage"), method, c)? }
+        if method.starts_with("data.") { return shared_data(root, start, method, c, std.sys.Clock.wall().ns / 1_000_000_000)? }
+        match method {
+            "context.get" => gn.plugin.encode(start.context)
+            "settings.get" => { let text = std.sys.Fs.read_text(gn.os.join(mine, "settings.json")) ?? "{}"; "{\"values\":$text}" }
+            "network.fetch" => plugin_fetch(start, c)?
+            _ => provide { Inbox.Live(msgs) } {
+                if method == "files.list" || method == "files.read" || method == "files.write" || method == "files.delete" { let place = ask_core(ex, start, "files.place", params, WAIT_CORE)?; return place_work(place, method, c)? }
+                ask_core(ex, start, method, params, WAIT_CORE)?
+            }
+        }
+    }
+}
+
+const FILE: u64 = 8_388_608
+
+/// Files in a folder that the user gave to the plugin. `place` is the folder as JSON text.
+fn place_work(place: str, method: str, c: std.json.Cursor) -> str needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let root = try { std.json.decode<str>(place)? } catch { std.json.Bad { .. } => fail gn.plugin.fault("not_found", "place") }
+    let path = given_text(c, "path")
+    if !(path.is_empty() && method == "files.list") && !gn.plugin.safe_path(path) { fail bad_params("path") }
+    let full = root.clone()
+    // A link could lead out of the folder, so every step must be a real folder or file.
+    let parts: Vec<str> = if path.is_empty() { [] } else { path.split("/") }
+    for n in 0..parts.len() {
+        full = gn.os.join(full, parts[n])
+        match (try { Option.Some(std.sys.Fs.stat(full)?.kind) } catch { _ => Option<std.sys.FileKind>.None }) {
+            .Some(k) => { if !(k is .Dir) && !(k is .File && n + 1u64 == parts.len()) { fail gn.plugin.fault("permission_denied", path) } }
+            .None => { if method != "files.write" { fail gn.plugin.fault("not_found", path) } }
+        }
+    }
+    match method {
+        "files.list" => {
+            let out: Vec<str> = []
+            for e in (try { std.sys.Fs.list(full)? } catch { _ => fail gn.plugin.fault("not_found", path) }) {
+                if out.len() >= 4096u64 { break }
+                if !(e.kind is .Dir | .File) { continue }
+                let (size, modified) = try { let s = std.sys.Fs.stat(gn.os.join(full, e.name))?; (s.len, s.modified.ns / 1_000_000_000) } catch { _ => (0u64, 0i64) }
+                out.push("{\"name\":${std.json.encode(e.name)},\"folder\":${e.kind is .Dir},\"size\":$size,\"modified\":$modified}")
+            }
+            "{\"entries\":[${std.text.join(out, ",")}]}"
+        }
+        "files.read" => {
+            if (try { std.sys.Fs.stat(full)?.len } catch { _ => fail gn.plugin.fault("not_found", path) }) > FILE { fail gn.plugin.fault("too_large", path) }
+            let data = try { std.sys.Fs.read(full)? } catch { _ => fail gn.plugin.fault("not_found", path) }
+            try { "{\"text\":${std.json.encode(std.text.from_utf8(data.clone())?)}}" } catch { std.Malformed { .. } => "{\"base64\":\"${std.enc.base64_str(data, .Standard)}\"}" }
+        }
+        "files.write" => {
+            let packed = given_text(c, "base64")
+            let data = if packed.is_empty() { std.bytes.of_str(given_text(c, "text")) } else { try { std.enc.base64_decode_vec(std.bytes.of_str(packed), .Standard)? } catch { _ => fail bad_params("base64") } }
+            write_whole(full, data)?
+            "null"
+        }
+        _ => { try { std.sys.Fs.remove(full)? } catch { _ => fail gn.plugin.fault("denied", path) }; "null" }
+    }
+}

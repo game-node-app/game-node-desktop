@@ -1,0 +1,312 @@
+/// The rows of the library of one GameNode account.
+namespace gn.store
+
+@derive(sql.Row)
+struct ScanRow { store: str, scanned_at: Option<i64>, scan_error: Option<str>, catalog_at: Option<i64>, catalog_error: Option<str>, shared_at: Option<i64>, shared_error: Option<str>, install_root: Option<str>, library_folders: Option<u64>, detected: Option<bool> }
+@derive(sql.Row)
+struct EntryRow { entry_key: str, store: str, store_game_id: str, name: Option<str>, install_dir: str, installed: bool, owned: bool, shared: bool, first_seen_at: i64 }
+@derive(sql.Row)
+struct FieldRow { entry_key: str, name: str, value: str }
+@derive(sql.Row)
+struct TargetRow { entry_key: str, address: Option<str>, root: Option<str>, path: Option<str>, working_directory: Option<str>, revision: u64, approved: bool, available: bool, reported_at: i64 }
+@derive(sql.Row)
+struct GameRow { id: u64, name: str, release_year: Option<i64>, cover_url: Option<str>, cover_file: Option<str>, cover_failed_at: Option<i64> }
+@derive(sql.Row)
+struct GameText { game_id: u64, value: str }
+@derive(sql.Row)
+struct GameNumber { game_id: u64, value: u64 }
+@derive(sql.Row)
+struct AutoRow { category: u64, uid: str, checked_at: i64 }
+@derive(sql.Row)
+struct AutoGameRow { category: u64, uid: str, game_id: u64 }
+@derive(sql.Row)
+struct ChosenRow { entry_key: str, game_id: Option<u64>, chosen_at: i64, by_plugin: bool }
+@derive(sql.Row)
+struct FavoriteRow { game_id: u64, is_favorite: bool, pending: bool }
+@derive(sql.Row)
+struct ViewRow {
+    id: u64, name: Option<str>, position: u64, created_at: i64, scope: str, scope_collection_id: Option<str>, scope_view_id: Option<u64>, sort_key: str, sort_direction: str, grouping: str, display: str
+    only_installed: bool, only_owned: bool, only_shared: bool, playtime: str, played: str, last_played: str, added: str, release: str, release_decade: Option<i64>, favorites_only: bool, running_only: bool, show_hidden: bool
+}
+@derive(sql.Row)
+struct FilterRow { owner: str, value: str }
+@derive(sql.Row)
+struct LayoutRow { cover_size: str, sidebar_width: u64, detail_width: u64, detail_open: bool, sidebar_collapsed: bool }
+@derive(sql.Row)
+struct CollapsedRow { grouping: str, group_id: str }
+@derive(sql.Row)
+struct CollectionRow { id: str, name: str, default_status: Option<str> }
+@derive(sql.Row)
+struct AccountEntryRow { game_id: u64, entry_id: str, status: Option<str>, finished_at: Option<str> }
+
+// --- the games of a store ----------------------------------------------------------------------
+
+fn load_entries(tx: sql.Tx, account: str, store: Option<str>) -> Vec<gn.library.Entry> needs { sql.Db } fails { sql.Error } {
+    let fields: Map<str, Map<str, str>> = Map.new()
+    for f in tx.query_as<FieldRow>(sql"SELECT entry_key, name, value FROM library_entry_fields WHERE account_id = ${account}")? {
+        let one = fields.remove(f.entry_key) ?? Map.new()
+        one.insert(f.name.clone(), f.value.clone())
+        fields.insert(f.entry_key.clone(), move one)
+    }
+    let arguments = lines_of(tx.query_as<Line>(sql"SELECT entry_key AS owner, value FROM library_entry_target_arguments WHERE account_id = ${account} ORDER BY entry_key, position")?)
+    let targets: Map<str, gn.library.Target> = Map.new()
+    for t in tx.query_as<TargetRow>(sql"SELECT * FROM library_entry_targets WHERE account_id = ${account}")? {
+        let spec: gn.library.TargetSpec = match t.address {
+            .Some(a) => .Uri(a.clone())
+            .None => .Executable { root: t.root.clone() ?? "", path: t.path.clone() ?? "", arguments: arguments.lookup(t.entry_key) ?? [], working_directory: t.working_directory.clone() ?? "" }
+        }
+        targets.insert(t.entry_key.clone(), gn.library.Target { spec, revision: t.revision, approved: t.approved, available: t.available, reported_at: t.reported_at })
+    }
+    let out: Vec<gn.library.Entry> = []
+    for e in tx.query_as<EntryRow>(sql"SELECT * FROM library_entries WHERE account_id = ${account} AND (${store} IS NULL OR store = ${store}) ORDER BY entry_key")? {
+        out.push(gn.library.Entry { key: e.entry_key.clone(), provider: e.store.clone(), store_id: e.store_game_id.clone(), name: e.name.clone(), install_dir: e.install_dir.clone(), fields: fields.remove(e.entry_key) ?? Map.new(), installed: e.installed, owned: e.owned, shared: e.shared, first_seen: e.first_seen_at, target: targets.remove(e.entry_key) })
+    }
+    out
+}
+
+fn same_target(a: Option<gn.library.Target>, b: Option<gn.library.Target>) -> bool {
+    match a {
+        .Some(x) => match b { .Some(y) => x.spec.same(y.spec) && x.revision == y.revision && x.approved == y.approved && x.available == y.available && x.reported_at == y.reported_at, .None => false }
+        .None => b is .None
+    }
+}
+fn same_entry(a: gn.library.Entry, b: gn.library.Entry) -> bool {
+    a.store_id == b.store_id && a.name == b.name && a.install_dir == b.install_dir && a.fields == b.fields && a.installed == b.installed && a.owned == b.owned && a.shared == b.shared && a.first_seen == b.first_seen && same_target(a.target, b.target)
+}
+
+fn save_entry(tx: sql.Tx, account: str, e: gn.library.Entry) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"INSERT INTO library_entries (account_id, entry_key, store, store_game_id, name, install_dir, installed, owned, shared, first_seen_at) VALUES (${account}, ${e.key}, ${e.provider}, ${e.store_id}, ${e.name}, ${e.install_dir}, ${e.installed}, ${e.owned}, ${e.shared}, ${e.first_seen})")?
+    for (name, value) in e.fields.entries() { run(tx, sql"INSERT INTO library_entry_fields (account_id, entry_key, name, value) VALUES (${account}, ${e.key}, ${name}, ${value})")? }
+    let .Some(t) = e.target else { return }
+    match t.spec {
+        .Uri(address) => { run(tx, sql"INSERT INTO library_entry_targets (account_id, entry_key, address, revision, approved, available, reported_at) VALUES (${account}, ${e.key}, ${address}, ${t.revision}, ${t.approved}, ${t.available}, ${t.reported_at})")? }
+        .Executable { root, path, arguments, working_directory } => {
+            run(tx, sql"INSERT INTO library_entry_targets (account_id, entry_key, root, path, working_directory, revision, approved, available, reported_at) VALUES (${account}, ${e.key}, ${root}, ${path}, ${working_directory}, ${t.revision}, ${t.approved}, ${t.available}, ${t.reported_at})")?
+            for n in 0..arguments.len() { run(tx, sql"INSERT INTO library_entry_target_arguments (account_id, entry_key, position, value) VALUES (${account}, ${e.key}, ${n}, ${arguments[n]})")? }
+        }
+    }
+}
+
+/// Writes only what a scan changed. Most scans change nothing.
+fn save_store(tx: sql.Tx, account: str, store: str, entries: Vec<gn.library.Entry>, scan: Option<gn.library.Scan>) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    let before: Map<str, gn.library.Entry> = Map.new()
+    for e in move load_entries(tx, account, .Some(store.clone()))? { before.insert(e.key.clone(), move e) }
+    for e in entries {
+        let was = before.remove(e.key)
+        if was is .Some(w) {
+            if same_entry(w, e) { continue }
+            run(tx, sql"DELETE FROM library_entries WHERE account_id = ${account} AND entry_key = ${e.key}")?
+        }
+        save_entry(tx, account, e)?
+    }
+    for key in before.keys_view() { run(tx, sql"DELETE FROM library_entries WHERE account_id = ${account} AND entry_key = ${key}")? }
+    if scan is .Some(s) { save_scan(tx, account, s)? }
+}
+
+fn save_scan(tx: sql.Tx, account: str, s: gn.library.Scan) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"INSERT OR REPLACE INTO store_scans (account_id, store, scanned_at, scan_error, catalog_at, catalog_error, shared_at, shared_error, install_root, library_folders, detected) VALUES (${account}, ${s.provider}, ${s.last_success_at}, ${s.last_error}, ${s.last_catalog_at}, ${word_of(s.catalog_error)}, ${s.last_shared_at}, ${word_of(s.shared_error)}, ${s.install_root}, ${s.library_folders}, ${s.detected})")?
+}
+
+// --- catalog games and matches -----------------------------------------------------------------
+
+fn save_game(tx: sql.Tx, g: gn.library.Game) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"INSERT INTO games (id, name, release_year, cover_url) VALUES (${g.id}, ${g.name}, ${g.release_year}, ${g.cover_url}) ON CONFLICT (id) DO UPDATE SET name = excluded.name, release_year = excluded.release_year, cover_url = excluded.cover_url")?
+    run(tx, sql"DELETE FROM game_platforms WHERE game_id = ${g.id}")?
+    for n in 0..g.platforms.len() { run(tx, sql"INSERT INTO game_platforms (game_id, position, name) VALUES (${g.id}, ${n}, ${g.platforms[n]})")? }
+}
+
+fn save_games(tx: sql.Tx, account: str, games: Vec<gn.library.Game>) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    for g in games {
+        save_game(tx, g)?
+        run(tx, sql"INSERT OR REPLACE INTO account_games (account_id, game_id, cover_file, cover_failed_at) VALUES (${account}, ${g.id}, ${g.cover_file}, ${g.cover_failed_at})")?
+    }
+}
+
+fn save_matches(tx: sql.Tx, account: str, list: Vec<gn.library.AutoMatch>) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    for a in list {
+        run(tx, sql"DELETE FROM auto_matches WHERE account_id = ${account} AND category = ${a.category} AND uid = ${a.uid}")?
+        run(tx, sql"INSERT INTO auto_matches (account_id, category, uid, checked_at) VALUES (${account}, ${a.category}, ${a.uid}, ${a.checked_at})")?
+        for n in 0..a.game_ids.len() { run(tx, sql"INSERT INTO auto_match_games (account_id, category, uid, position, game_id) VALUES (${account}, ${a.category}, ${a.uid}, ${n}, ${a.game_ids[n]})")? }
+    }
+}
+
+fn save_favorite(tx: sql.Tx, account: str, game: u64, f: gn.library.Favorite) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    if f.on || f.pending { run(tx, sql"INSERT OR REPLACE INTO favorites (account_id, game_id, is_favorite, pending) VALUES (${account}, ${game}, ${f.on}, ${f.pending})")? }
+    else { run(tx, sql"DELETE FROM favorites WHERE account_id = ${account} AND game_id = ${game}")? }
+}
+
+fn set_aside(tx: sql.Tx, account: str, keys: Vec<str>, reason: str) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    for k in keys { run(tx, sql"INSERT OR IGNORE INTO set_aside_entries (account_id, entry_key, reason) VALUES (${account}, ${k}, ${reason})")? }
+}
+
+// --- views and the layout ----------------------------------------------------------------------
+
+/// The view that the library shows now has the number 0 and no name.
+const PRESENT: u64 = 0
+
+fn save_filter<T: std.Json>(tx: sql.Tx, account: str, view: u64, filter: str, list: Vec<T>) needs { sql.Db } fails { sql.Error } { for n in 0..list.len() { run(tx, sql"INSERT INTO library_view_filters (account_id, view_id, filter, position, value) VALUES (${account}, ${view}, ${filter}, ${n}, ${word(list[n])})")? } }
+
+fn save_view(tx: sql.Tx, account: str, v: gn.contract.SavedView) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    let p = v.payload.clone()
+    let f = p.filters.clone()
+    let (scope, collection, view): (str, Option<str>, Option<u64>) = match p.scope {
+        .Collection(id) => ("Collection", .Some(id.clone()), .None)
+        .SavedView(id) => ("SavedView", .None, .Some(id))
+        _ => (word(p.scope), .None, .None)
+    }
+    let (release, decade): (str, Option<i64>) = match f.release { .Decade(d) => ("Decade", .Some(d)), _ => (word(f.release), .None) }
+    let name: Option<str> = if v.id == PRESENT { .None } else { .Some(v.name.clone()) }
+    run(tx, sql"DELETE FROM library_views WHERE account_id = ${account} AND id = ${v.id}")?
+    run(tx, sql"INSERT INTO library_views (account_id, id, name, position, created_at, scope, scope_collection_id, scope_view_id, sort_key, sort_direction, grouping, display, only_installed, only_owned, only_shared, playtime, played, last_played, added, release, release_decade, favorites_only, running_only, show_hidden) VALUES (${account}, ${v.id}, ${name}, ${v.position}, ${v.created_at}, ${scope}, ${collection}, ${view}, ${word(p.sort.key)}, ${word(p.sort.direction)}, ${word(p.group)}, ${word(p.view)}, ${f.availability.installed}, ${f.availability.owned}, ${f.availability.shared}, ${word(f.playtime)}, ${word(f.played)}, ${word(f.last_played)}, ${word(f.added)}, ${release}, ${decade}, ${f.favorites_only}, ${f.running_only}, ${f.show_hidden})")?
+    save_filter(tx, account, v.id, "store", f.stores)?
+    save_filter(tx, account, v.id, "match", f.match_states)?
+    save_filter(tx, account, v.id, "status", f.gamenode_status)?
+    save_filter(tx, account, v.id, "execution", f.execution)?
+}
+
+fn load_views(tx: sql.Tx, account: str) -> Vec<gn.contract.SavedView> needs { sql.Db } fails { sql.Error } {
+    let lists = lines_of(tx.query_as<Line>(sql"SELECT filter || ' ' || view_id AS owner, value FROM library_view_filters WHERE account_id = ${account} ORDER BY view_id, filter, position")?)
+    let out: Vec<gn.contract.SavedView> = []
+    for v in tx.query_as<ViewRow>(sql"SELECT * FROM library_views WHERE account_id = ${account} ORDER BY position, id")? {
+        let scope: gn.contract.LibraryScope = match v.scope { "Collection" => .Collection(v.scope_collection_id.clone() ?? ""), "SavedView" => .SavedView(v.scope_view_id ?? 0u64), _ => unword<gn.contract.LibraryScope>(v.scope)? }
+        let release: gn.contract.ReleaseFilter = match v.release_decade { .Some(d) => .Decade(d), .None => unword<gn.contract.ReleaseFilter>(v.release)? }
+        let matched: Vec<gn.contract.MatchFilter> = []
+        for x in lists.lookup("match ${v.id}") ?? [] { matched.push(unword<gn.contract.MatchFilter>(x)?) }
+        let status: Vec<gn.contract.GameNodeFilter> = []
+        for x in lists.lookup("status ${v.id}") ?? [] { status.push(unword<gn.contract.GameNodeFilter>(x)?) }
+        let execution: Vec<gn.contract.ExecutionFilter> = []
+        for x in lists.lookup("execution ${v.id}") ?? [] { execution.push(unword<gn.contract.ExecutionFilter>(x)?) }
+        let filters = gn.contract.LibraryFilters {
+            availability: gn.contract.AvailabilityFilter { installed: v.only_installed, owned: v.only_owned, shared: v.only_shared }, stores: lists.lookup("store ${v.id}") ?? [], match_states: matched, gamenode_status: status
+            playtime: unword<gn.contract.PlaytimeThreshold>(v.playtime)?, played: unword<gn.contract.PlayedFilter>(v.played)?, last_played: unword<gn.contract.AgeFilter>(v.last_played)?, release, added: unword<gn.contract.AgeFilter>(v.added)?
+            execution, favorites_only: v.favorites_only, running_only: v.running_only, show_hidden: v.show_hidden
+        }
+        let sort = gn.contract.Sort { key: unword<gn.contract.SortKey>(v.sort_key)?, direction: unword<gn.contract.SortDirection>(v.sort_direction)? }
+        let payload = gn.contract.SavedViewPayload { scope, filters, sort, group: unword<gn.contract.GroupBy>(v.grouping)?, view: unword<gn.contract.ViewMode>(v.display)? }
+        out.push(gn.contract.SavedView { id: v.id, name: v.name.clone() ?? "", payload, position: v.position, created_at: v.created_at })
+    }
+    out
+}
+
+fn save_layout(tx: sql.Tx, account: str, l: gn.contract.LibraryLayout) needs { sql.Db } fails { sql.Error } {
+    save_view(tx, account, gn.contract.SavedView { id: PRESENT, name: "", payload: gn.contract.SavedViewPayload { scope: l.scope.clone(), filters: l.filters.clone(), sort: l.sort, group: l.group, view: l.view } })?
+    run(tx, sql"DELETE FROM library_layouts WHERE account_id = ${account}")?
+    run(tx, sql"INSERT INTO library_layouts (account_id, cover_size, sidebar_width, detail_width, detail_open, sidebar_collapsed) VALUES (${account}, ${word(l.cover_size)}, ${l.sidebar_width}, ${l.detail_width}, ${l.detail_open}, ${l.sidebar_collapsed})")?
+    for n in 0..l.collapsed_groups.len() { run(tx, sql"INSERT INTO collapsed_groups (account_id, position, grouping, group_id) VALUES (${account}, ${n}, ${word(l.collapsed_groups[n].by)}, ${l.collapsed_groups[n].id})")? }
+}
+
+// --- the library at GameNode -------------------------------------------------------------------
+
+fn load_account_entries(tx: sql.Tx, account: str) -> Vec<gn.library.AccountEntry> needs { sql.Db } fails { sql.Error } {
+    let collections: Map<u64, Vec<str>> = Map.new()
+    for x in tx.query_as<GameText>(sql"SELECT game_id, collection_id AS value FROM account_entry_collections WHERE account_id = ${account} ORDER BY game_id, position")? { collections.push_entry(x.game_id, x.value.clone()) }
+    let platforms: Map<u64, Vec<u64>> = Map.new()
+    for x in tx.query_as<GameNumber>(sql"SELECT game_id, platform_id AS value FROM account_entry_platforms WHERE account_id = ${account} ORDER BY game_id, position")? { platforms.push_entry(x.game_id, x.value) }
+    let out: Vec<gn.library.AccountEntry> = []
+    for e in tx.query_as<AccountEntryRow>(sql"SELECT * FROM account_entries WHERE account_id = ${account} ORDER BY game_id")? {
+        out.push(gn.library.AccountEntry { id: e.entry_id.clone(), game_id: e.game_id, status: unword_of<gn.contract.EntryStatus>(e.status.clone())?, collection_ids: collections.remove(e.game_id) ?? [], platform_ids: platforms.remove(e.game_id) ?? [], finished_at: e.finished_at.clone() })
+    }
+    out
+}
+
+fn save_account_entry(tx: sql.Tx, account: str, game: u64, entry: Option<gn.library.AccountEntry>) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"DELETE FROM account_entries WHERE account_id = ${account} AND game_id = ${game}")?
+    let .Some(e) = entry else { return }
+    run(tx, sql"INSERT INTO account_entries (account_id, game_id, entry_id, status, finished_at) VALUES (${account}, ${game}, ${e.id}, ${word_of(e.status)}, ${e.finished_at})")?
+    for n in 0..e.collection_ids.len() { run(tx, sql"INSERT INTO account_entry_collections (account_id, game_id, position, collection_id) VALUES (${account}, ${game}, ${n}, ${e.collection_ids[n]})")? }
+    for n in 0..e.platform_ids.len() { run(tx, sql"INSERT INTO account_entry_platforms (account_id, game_id, position, platform_id) VALUES (${account}, ${game}, ${n}, ${e.platform_ids[n]})")? }
+}
+
+fn save_account(tx: sql.Tx, account: str, read_at: i64, entries: Vec<gn.library.AccountEntry>, collections: Vec<gn.library.Collection>) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    run(tx, sql"UPDATE accounts SET library_read_at = ${read_at} WHERE id = ${account}")?
+    run(tx, sql"DELETE FROM collections WHERE account_id = ${account}")?
+    for n in 0..collections.len() { let c = collections[n].clone(); run(tx, sql"INSERT OR IGNORE INTO collections (account_id, id, position, name, default_status) VALUES (${account}, ${c.id}, ${n}, ${c.name}, ${word_of(c.default_status)})")? }
+    let before: Map<u64, str> = Map.new()
+    for e in load_account_entries(tx, account)? { before.insert(e.game_id, std.json.encode(e)) }
+    for e in entries {
+        let was = before.remove(e.game_id)
+        if was != Option.Some(std.json.encode(e)) { save_account_entry(tx, account, e.game_id, .Some(e.clone()))? }
+    }
+    for id in before.keys() { save_account_entry(tx, account, id, .None)? }
+}
+
+// --- reading it all ----------------------------------------------------------------------------
+
+/// The library, the layout and the play time of an account, as one state of the database.
+pub fn load_library(account: str) -> Library needs { sql.Db } fails { sql.Error } {
+    sql.tx(|mut tx| {
+        let c = gn.library.Cache { entries: load_entries(tx, account, .None)?, account_entries: load_account_entries(tx, account)? }
+        for s in tx.query_as<ScanRow>(sql"SELECT * FROM store_scans WHERE account_id = ${account} ORDER BY store")? {
+            c.scans.push(gn.library.Scan { provider: s.store.clone(), last_success_at: s.scanned_at, last_error: s.scan_error.clone(), last_catalog_at: s.catalog_at, catalog_error: unword_of<gn.contract.CatalogError>(s.catalog_error.clone())?, last_shared_at: s.shared_at, shared_error: unword_of<gn.contract.CatalogError>(s.shared_error.clone())?, install_root: s.install_root.clone(), library_folders: s.library_folders, detected: s.detected })
+        }
+        let platforms: Map<u64, Vec<str>> = Map.new()
+        for p in tx.query_as<GameText>(sql"SELECT p.game_id AS game_id, p.name AS value FROM game_platforms p JOIN account_games a ON a.game_id = p.game_id WHERE a.account_id = ${account} ORDER BY p.game_id, p.position")? { platforms.push_entry(p.game_id, p.value.clone()) }
+        for g in tx.query_as<GameRow>(sql"SELECT g.id AS id, g.name AS name, g.release_year AS release_year, g.cover_url AS cover_url, a.cover_file AS cover_file, a.cover_failed_at AS cover_failed_at FROM games g JOIN account_games a ON a.game_id = g.id WHERE a.account_id = ${account} ORDER BY g.id")? {
+            c.games.push(gn.library.Game { id: g.id, name: g.name.clone(), release_year: g.release_year, cover_url: g.cover_url.clone(), platforms: platforms.remove(g.id) ?? [], cover_file: g.cover_file.clone(), cover_failed_at: g.cover_failed_at })
+        }
+        let found: Map<str, Vec<u64>> = Map.new()
+        for x in tx.query_as<AutoGameRow>(sql"SELECT category, uid, game_id FROM auto_match_games WHERE account_id = ${account} ORDER BY category, uid, position")? { found.push_entry("${x.category} ${x.uid}", x.game_id) }
+        for a in tx.query_as<AutoRow>(sql"SELECT category, uid, checked_at FROM auto_matches WHERE account_id = ${account} ORDER BY category, uid")? { c.auto_matches.push(gn.library.AutoMatch { category: a.category, uid: a.uid.clone(), game_ids: found.remove("${a.category} ${a.uid}") ?? [], checked_at: a.checked_at }) }
+        for x in tx.query_as<ChosenRow>(sql"SELECT * FROM chosen_matches WHERE account_id = ${account} ORDER BY entry_key")? { c.chosen.push(gn.library.Chosen { entry_key: x.entry_key.clone(), game_id: x.game_id, chosen_at: x.chosen_at, by_plugin: x.by_plugin }) }
+        for f in tx.query_as<FavoriteRow>(sql"SELECT * FROM favorites WHERE account_id = ${account} ORDER BY game_id")? { c.favorites.push((f.game_id, gn.library.Favorite { on: f.is_favorite, pending: f.pending })) }
+        c.hidden = texts_of(tx, sql"SELECT entry_key AS value FROM set_aside_entries WHERE account_id = ${account} AND reason = 'hidden' ORDER BY entry_key")?
+        c.excluded = texts_of(tx, sql"SELECT entry_key AS value FROM set_aside_entries WHERE account_id = ${account} AND reason = 'removed' ORDER BY entry_key")?
+        for x in tx.query_as<CollectionRow>(sql"SELECT * FROM collections WHERE account_id = ${account} ORDER BY position")? { c.collections.push(gn.library.Collection { id: x.id.clone(), name: x.name.clone(), default_status: unword_of<gn.contract.EntryStatus>(x.default_status.clone())? }) }
+        c.account_read_at = tx.scalar_opt<i64>(sql"SELECT library_read_at FROM accounts WHERE id = ${account} AND library_read_at IS NOT NULL")?
+        let present: Option<gn.contract.SavedViewPayload> = .None
+        for v in load_views(tx, account)? { if v.id == PRESENT { present = .Some(v.payload.clone()) } else { c.saved_views.push(v.clone()) } }
+        let layout: Option<gn.contract.LibraryLayout> = .None
+        if tx.query_opt<LayoutRow>(sql"SELECT * FROM library_layouts WHERE account_id = ${account}")? is .Some(l) {
+            let .Some(p) = present else { fail sql.Error.Decode }
+            let groups: Vec<gn.contract.CollapsedGroup> = []
+            for g in tx.query_as<CollapsedRow>(sql"SELECT grouping, group_id FROM collapsed_groups WHERE account_id = ${account} ORDER BY position")? { groups.push(gn.contract.CollapsedGroup { by: unword<gn.contract.GroupBy>(g.grouping)?, id: g.group_id.clone() }) }
+            layout = .Some(gn.contract.LibraryLayout { view: p.view, cover_size: unword<gn.contract.CoverSize>(l.cover_size)?, scope: p.scope.clone(), sort: p.sort, filters: p.filters.clone(), group: p.group, collapsed_groups: groups, sidebar_width: l.sidebar_width, detail_width: l.detail_width, detail_open: l.detail_open, sidebar_collapsed: l.sidebar_collapsed })
+        }
+        Library { cache: move c, layout, play: load_play(tx, account)? }
+    })?
+}
+
+// --- what the library asks to save -------------------------------------------------------------
+
+/// The change of a storage effect of the library. Other effects save nothing.
+pub fn library_change(m: gn.library.Machine, f: gn.library.Effect) -> Option<Change> {
+    let account = m.account.clone()
+    if account.is_empty() { return .None }
+    match f {
+        .SaveLayout => .Some(.Layout { account, layout: m.layout.clone() })
+        .SaveProvider(id) => .Some(store_change(m, id))
+        .SaveTarget(key) => match m.entries.get_view(key) { .Some(e) => .Some(store_change(m, e.provider)), .None => .None }
+        .SaveGames(ids) => {
+            let games: Vec<gn.library.Game> = []
+            for id in ids { if m.games.get_view(id) is .Some(g) { games.push(g.to_owned()) } }
+            .Some(.Games { account, games })
+        }
+        .SaveMatches { category, uids } => {
+            let list: Vec<gn.library.AutoMatch> = []
+            for uid in uids { if m.autos.get_view(gn.library.auto_key(category, uid)) is .Some(a) { list.push(a.to_owned()) } }
+            .Some(.Matches { account, list })
+        }
+        .SaveChoice(key) => match m.chosen.get_view(key) { .Some(c) => .Some(.Chosen { account, choice: c.to_owned() }), .None => .None }
+        .ForgetChoice(key) => .Some(.NotChosen { account, key: key.clone() })
+        .SaveFavorite(game) => .Some(.Favorite { account, game, favorite: m.favorites.lookup(game) ?? gn.library.Favorite {} })
+        .DeleteView(id) => .Some(.DropView { account, id })
+        .SaveHidden { keys, hidden } => .Some(.Hidden { account, keys: keys.clone(), hidden })
+        .SaveExcluded => .Some(.Removed { account, keys: [k.clone() for k in m.excluded.items_view()] })
+        .SaveAccount => .Some(.Account { account, read_at: m.account_read_at, entries: [e.clone() for e in m.account_entries.values_view()], collections: m.collections.clone() })
+        .SaveAccountEntry(game) => .Some(.AccountEntry { account, game, entry: m.account_entries.lookup(game) })
+        _ => .None
+    }
+}
+
+fn store_change(m: gn.library.Machine, id: str) -> Change {
+    let entries: Vec<gn.library.Entry> = []
+    for e in m.entries.values_view() { if e.provider == id && (e.visible() || m.chosen.contains(e.key)) { entries.push(e.clone()) } }
+    .StoreEntries { account: m.account.clone(), store: id.clone(), entries, scan: m.scans.lookup(id) }
+}

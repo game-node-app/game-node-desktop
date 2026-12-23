@@ -1,0 +1,303 @@
+/// The frame around every page: top bar, sidebar and status bar.
+namespace gn.views
+
+pub const TOP: f32 = 48.0
+pub const STATUS: f32 = 26.0
+
+pub fn App.sidebar_width(a: App) -> f32 {
+    if a.sidebar_drag is .Some(w) { return w }
+    match a.snap.library { .Some(l) => if l.layout.sidebar_collapsed { 72.0 } else { std.num.clamp<f32>(l.layout.sidebar_width.to_f32(), 160.0, 360.0) }, .None => 240.0 }
+}
+pub fn App.body_height(a: App) -> f32 { a.h - TOP - (if a.snap.preferences.show_status_bar { STATUS } else { 0.0 }) }
+
+fn window_button(mut v: ui.View<Msg>, key: str, name: gn.uikit.IconName, size: f32, label: str, danger: bool, cmd: ui.WindowCommand) {
+    let on = v.is_hovered(v.scope_id().child(key))
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(gn.uikit.rgb(if danger { gn.uikit.COLOR_DANGER } else { gn.uikit.COLOR_RAISED })), cursor: .Some(.Default) })
+    v.row(key, gn.uikit.box_fixed(46.0, TOP - 1.0, style), |mut v| {
+        v.on_click(.Window(cmd))
+        v.describe(0u8, label)
+        gn.uikit.icon(mut v, "i", name, size, gn.uikit.rgb(if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0)
+    })
+}
+
+pub fn window_controls(a: App, mut v: ui.View<Msg>) {
+    v.row("controls", ui.Box { w: .Hug, h: .Fixed { pt: TOP - 1.0 } }, |mut v| {
+        window_button(mut v, "min", .Minus, 16.0, a.t("Shell::Minimize"), false, .Minimize)
+        window_button(mut v, "max", if a.maximized { .Copy } else { .Square }, 12.0, a.t(if a.maximized { "Shell::Restore" } else { "Shell::Maximize" }), false, .ToggleMaximize)
+        window_button(mut v, "close", .X, 16.0, a.t("Shell::Close"), true, .Close)
+    })
+}
+
+fn sync_status(a: App) -> (str, gn.uikit.IconName, u32) {
+    if !a.signed_in() { return ("", .CloudOff, 0u32) }
+    if !a.snap.sync.enabled { return (a.t("Shell::Sync off"), .CloudOff, gn.uikit.COLOR_TEXT_DIMMED) }
+    let busy = a.snap.store_accounts.any(|x| x.state is .Checking | .SigningIn)
+    let access: gn.contract.Access = .Unverified
+    if a.snap.library is .Some(l) { access = l.access; if l.scanning { busy = true } }
+    if access is .Offline { return (a.t("Shell::Offline"), .CloudOff, gn.uikit.COLOR_WARNING) }
+    if access is .Unverified || busy { return (a.t("Shell::Syncing…"), .Loader2, gn.uikit.COLOR_TEXT_SECONDARY) }
+    (a.t("Shell::Synced"), .CloudCheck, gn.uikit.COLOR_SUCCESS)
+}
+
+pub fn user_name(a: App) -> str {
+    let .SignedIn(u) = a.snap.auth else { return "" }
+    if !u.name.is_empty() { u.name.clone() } else { u.email.clone() ?? u.id.clone() }
+}
+
+pub fn avatar(a: App, mut v: ui.View<Msg>, key: str, size: f32) {
+    let name = user_name(a)
+    v.row(key, gn.uikit.box_fixed(size, size, v.style(ui.Style { radius: size / 2.0, gradient: .Some(gn.uikit.gradient_avatar().to_ui()) })), |mut v| {
+        if name.is_empty() { gn.uikit.icon(mut v, "i", .User, size * 0.55, gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY), 2.0) }
+        else { gn.uikit.txt(mut v, "t", gn.text.initial(name), gn.uikit.Ink { size: if size > 40.0 { 18.0 } else if size > 28.0 { 13.0 } else { 11.0 }, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY }) }
+    })
+}
+
+pub fn topbar(a: App, mut v: ui.View<Msg>) {
+    v.col("top", ui.Box { h: .Fixed { pt: TOP }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)) }) }, |mut v| {
+        v.row("r", ui.Box { h: .Fixed { pt: TOP - 1.0 }, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+            gn.uikit.logo_in(mut v, "logo", 62.0, 24.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT))
+            gn.uikit.gap_h(mut v, "g0", 8.0)
+            v.row("badge", ui.Box { w: .Hug, h: .Fixed { pt: 14.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.RADIUS_XS, pad: ui.Insets.xy(5.0, 0.0) }) }, |mut v| {
+                gn.uikit.label_caps(mut v, "t", a.t("Shell::DESKTOP"), gn.uikit.Ink { size: 10.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 10.0 }, gn.uikit.LETTER_SPACING_LABEL)
+            })
+            v.row("mid", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
+                let style = v.style(ui.Style { hover_border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_STRONG)), pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) })
+                v.row("search", ui.Box { w: .Fill, max_w: 440.0, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style }, |mut v| {
+                    v.on_click(.Show(.Palette))
+                    gn.uikit.icon(mut v, "i", .Search, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                    gn.uikit.txt_fill(mut v, "t", a.t("Shell::Search games, actions and settings"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                    gn.uikit.kbd(mut v, "k", ["Ctrl", "K"])
+                })
+            })
+            let (label, name, color) = sync_status(a)
+            if !label.is_empty() {
+                gn.uikit.spin_icon(mut v, "si", name, 16.0, gn.uikit.rgb(color))
+                gn.uikit.gap_h(mut v, "g1", 6.0)
+                gn.uikit.txt(mut v, "st", label, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                gn.uikit.gap_h(mut v, "g2", 16.0)
+            }
+            v.row("user", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
+                v.on_click(.None)
+                v.describe(0u8, a.t("Shell::Account menu"))
+                avatar(a, mut v, "a", 24.0)
+                let who = user_name(a)
+                if !who.is_empty() { gn.uikit.txt_max(mut v, "n", who, 120.0, gn.uikit.Ink { size: 13.0, weight: .Medium }) }
+                gn.uikit.icon(mut v, "c", .ChevronDown, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+            })
+            opens(mut v, .App)
+            gn.uikit.gap_h(mut v, "g3", 16.0)
+            window_controls(a, mut v)
+        })
+        gn.uikit.hr(mut v, "line", gn.uikit.COLOR_CHROME_BORDER)
+    })
+}
+
+pub fn app_menu(a: App, mut v: ui.View<Msg>) {
+    let items: Vec<gn.uikit.MenuItem<Msg>> = [
+        gn.uikit.item(a.t("AppMenu::Library"), .Books, .Go(.Library))
+        gn.uikit.item(a.t("AppMenu::Add a game"), .Plus, .Do(.Local(.PickGame)))
+        gn.uikit.item(a.t("AppMenu::Rescan library"), .Refresh, .Lib(.Scan))
+        gn.uikit.MenuItem { label: a.t("AppMenu::Settings"), icon: .Some(.Settings), keys: "Ctrl ,", msg: .Some(.Settings(.Account)) }
+        gn.uikit.MenuItem { label: a.t("AppMenu::Keyboard shortcuts"), icon: .Some(.Keyboard), keys: "?", msg: .Some(.Show(.Shortcuts)) }
+        gn.uikit.item(a.t("AppMenu::About and licenses"), .InfoCircle, .Settings(.About))
+        gn.uikit.divider()
+    ]
+    if a.signed_in() { items.push(gn.uikit.item(a.t("AppMenu::Sign out"), .Logout, .Do(.Auth(.SignOut)))) }
+    items.push(gn.uikit.MenuItem { label: a.t("AppMenu::Quit GameNode"), icon: .Some(.Power), keys: "Ctrl Q", msg: .Some(.Quit) })
+    let l = gn.uikit.menu_open(mut v, "app-menu", a.at, 260.0, gn.uikit.menu_height(items) + 62.0, true, Msg.CloseMenu)
+    let who = user_name(a)
+    let connected = a.t("AppMenu::Connected to GameNode")
+    v.row("head", ui.Box { h: .Fixed { pt: 52.0 }, gap: 10.0, align: .Center, pad: ui.Insets.all(10.0) }, |mut v| {
+        avatar(a, mut v, "a", 32.0)
+        v.col("t", ui.Box { h: .Hug, gap: 1.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", if !who.is_empty() { who } else if a.signed_in() { connected } else { a.t("AppMenu::Offline") }, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            if !who.is_empty() { gn.uikit.txt_fill(mut v, "c", connected, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        })
+    })
+    v.col("dl", ui.Box { h: .Fixed { pt: 9.0 }, justify: .Center }, |mut v| { gn.uikit.hr(mut v, "l", gn.uikit.COLOR_BORDER_OVERLAY) })
+    gn.uikit.menu_rows(mut v, items)
+    gn.uikit.panel_end(mut v, move l)
+}
+
+// ---- Sidebar ----------------------------------------------------------------------------------
+
+struct Item { icon: gn.uikit.IconName, count: Option<u64> = .None, active: bool = false, warn: bool = false, brand: bool = false, settings: bool = false }
+
+fn nav(mut v: ui.View<Msg>, key: str, label: str, i: Item, small: bool, move msg: Msg) {
+    let color = if i.active { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }
+    let style = v.style(ui.Style {
+        bg: .Some(if i.active { gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, gn.uikit.SUBTLE_ALPHA, gn.uikit.COLOR_CHROME)) } else { ui.Color.clear() })
+        hover_bg: if i.active { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(if small { 0.0 } else { 8.0 }, 0.0)
+    })
+    v.stack(key, ui.Box { h: .Fixed { pt: 32.0 } }, |mut v| {
+        v.row("b", ui.Box { h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, justify: if small { .Center } else { .Start }, style }, |mut v| {
+            v.on_click(move msg)
+            v.describe(if i.active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, label)
+            gn.uikit.icon(mut v, "i", i.icon, 16.0, gn.uikit.rgb(if i.active { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0)
+            if small { return }
+            gn.uikit.txt_fill(mut v, "t", label, gn.uikit.Ink { size: 14.0, weight: if i.active { .SemiBold } else { .Regular }, color })
+            if i.settings { gn.uikit.kbd(mut v, "k", ["Ctrl", ","]) }
+            if i.warn { gn.uikit.icon(mut v, "w", .AlertTriangle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0) }
+            if i.count is .Some(c) { gn.uikit.txt(mut v, "n", "$c", gn.uikit.Ink { size: 12.0, color: if i.brand { gn.uikit.COLOR_BRAND } else if i.active { gn.uikit.COLOR_TEXT_DEFAULT } else { gn.uikit.COLOR_TEXT_DIMMED } }) }
+        })
+        if small {
+            v.row("m", ui.Box { h: .Fixed { pt: 32.0 }, justify: .End, pad: ui.Insets { left: 0.0, top: 2.0, right: 4.0, bottom: 0.0, specified: true } }, |mut v| {
+                v.decorative()
+                if i.warn { dot(mut v, "w", 8.0, gn.uikit.COLOR_WARNING) }
+                else if i.count is .Some(c) {
+                    v.row("n", ui.Box { w: .Hug, min_w: 16.0, h: .Fixed { pt: 16.0 }, justify: .Center, align: .Center, style: v.style(ui.Style { bg: .Some(if i.brand { gn.uikit.subtle(gn.uikit.COLOR_BRAND) } else { gn.uikit.rgb(gn.uikit.COLOR_RAISED) }), radius: gn.uikit.radius_round(16.0), pad: ui.Insets.xy(4.0, 0.0) }) }, |mut v| {
+                        gn.uikit.txt(mut v, "t", "$c", gn.uikit.Ink { size: 10.0, weight: .Medium, lh: 16.0, color: if i.brand { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_TEXT_DEFAULT } })
+                    })
+                }
+            })
+        }
+    })
+}
+
+fn section(a: App, mut v: ui.View<Msg>, key: str, label: str, small: bool, plus: bool) {
+    if small && !plus { return }
+    v.row(key, ui.Box { h: if plus { .Fixed { pt: 20.0 } } else { .Hug }, align: .Center, justify: if small { .Center } else { .Start }, pad: ui.Insets.xy(if small { 0.0 } else { 8.0 }, 0.0) }, |mut v| {
+        if !small {
+            caps_label(mut v, "t", label)
+            gn.uikit.flex(mut v, "f")
+        }
+        if plus { gn.uikit.icon_button(mut v, "p", .Plus, a.t("Sidebar::New view from current filters"), gn.uikit.IconBtn { size: 20.0, icon_size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }, .Show(.SaveView)) }
+    })
+}
+
+fn needs_attention(a: App, id: str, name: str) -> bool {
+    if a.snap.library is .Some(l) { if l.failed_providers.contains(id) || l.failed_providers.contains(name) { return true } }
+    a.snap.store_accounts.any(|x| x.provider == id && (x.state is .Expired | .Unreachable | .CredentialError || x.persist_failed))
+}
+
+pub fn sidebar(a: App, mut v: ui.View<Msg>) {
+    let width = a.sidebar_width()
+    let small = width < 100.0
+    let h = a.body_height()
+    let key = v.scope_id().child("sidebar")
+    let hovered = v.hover_within(key)
+    v.stack("sidebar", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)) }) }, |mut v| {
+        v.row("in", ui.Box.fill(), |mut v| {
+            v.col("c", ui.Box { h: .Fill, pad: if small { ui.Insets.xy(12.0, 16.0) } else { ui.Insets { left: 8.0, top: 16.0, right: 8.0, bottom: 12.0, specified: true } } }, |mut v| {
+                if small {
+                    v.row("ex", ui.Box { h: .Fixed { pt: 32.0 }, justify: .Center }, |mut v| { gn.uikit.icon_button(mut v, "x", .ChevronRight, a.t("Sidebar::Expand sidebar"), gn.uikit.IconBtn {}, .Lib(.SetSidebarCollapsed(false))) })
+                }
+                v.scroll("s", ui.Box { h: .Fill, gap: 20.0 }, |mut v| { destinations(a, mut v, small) })
+                gn.uikit.gap_v(mut v, "g", 12.0)
+                if small { v.row("add", ui.Box { h: .Hug, justify: .Center }, |mut v| { gn.uikit.icon_button(mut v, "x", .Plus, a.t("Sidebar::Add DRM-free game"), gn.uikit.IconBtn { kind: .Outlined, size: 32.0 }, .Do(.Local(.PickGame))) }) }
+                else { gn.uikit.button(mut v, "add", a.t("Sidebar::Add DRM-free game"), gn.uikit.Btn { h: 32.0, icon: .Some(.Plus), fill: true }, .Do(.Local(.PickGame))) }
+                gn.uikit.gap_v(mut v, "g2", 2.0)
+                nav(mut v, "settings", a.t("Sidebar::Settings"), Item { icon: .Settings, settings: true }, small, .Settings(.Account))
+            })
+            gn.uikit.vr(mut v, "edge")
+        })
+        if !small {
+            if hovered {
+                v.row("cr", ui.Box { h: .Hug, justify: .End, pad: ui.Insets.all(8.0) }, |mut v| { gn.uikit.icon_button(mut v, "x", .ChevronLeft, a.t("Sidebar::Collapse sidebar"), gn.uikit.IconBtn {}, .Lib(.SetSidebarCollapsed(true))) })
+            }
+            v.row("grip", ui.Box { h: .Fill, justify: .End }, |mut v| {
+                v.rect("h", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fill, style: v.style(ui.Style { cursor: .Some(.ResizeEW) }) })
+                v.on_drag(|e| .Some(.Resize { sidebar: true, kind: e.kind, dx: e.dx }))
+            })
+        }
+    })
+}
+
+fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
+    let here = a.page is .Library
+    let .Some(l) = a.snap.library else { return }
+    let col = ui.Box { h: .Hug, gap: 2.0 }
+    let scope = l.layout.scope.clone()
+    let stores = l.layout.filters.stores.clone()
+    let n = l.scope_counts
+    v.col("space", col, |mut v| {
+        section(a, mut v, "l", a.t("Sidebar::Your space"), small, false)
+        nav(mut v, "all", a.t("Sidebar::All games"), Item { icon: .Books, count: .Some(n.all), active: here && scope is .All && stores.is_empty() }, small, .Scope(.All))
+        nav(mut v, "ins", a.t("Sidebar::Installed"), Item { icon: .DeviceDesktop, count: .Some(n.installed), active: here && scope is .Installed }, small, .Scope(.Installed))
+        nav(mut v, "fav", a.t("Sidebar::Favorites"), Item { icon: .Star, count: .Some(n.favorites), active: here && scope is .Favorites }, small, .Scope(.Favorites))
+        nav(mut v, "rec", a.t("Sidebar::Recently played"), Item { icon: .History, count: .Some(n.recent), active: here && scope is .Recent }, small, .Scope(.Recent))
+        nav(mut v, "run", a.t("Sidebar::Running"), Item { icon: .PlayerPlay, count: .Some(n.running), active: here && scope is .Running }, small, .Scope(.Running))
+    })
+    v.col("stores", col, |mut v| {
+        section(a, mut v, "l", a.t("Sidebar::Stores"), small, false)
+        for p in l.providers {
+            nav(mut v, "p-${p.id}", provider_name(a, p.id), Item { icon: .DeviceGamepad2, count: .Some(p.count), active: here && scope is .All && stores.len() == 1u64 && stores[0] == p.id, warn: needs_attention(a, p.id, p.name) }, small, .Store(p.id.clone()))
+        }
+    })
+    v.col("views", col, |mut v| {
+        section(a, mut v, "l", a.t("Sidebar::Collections and views"), small, true)
+        for c in l.collections { nav(mut v, "c-${c.id}", c.name, Item { icon: .Bookmark, count: .Some(c.count), active: here && scope == gn.contract.LibraryScope.Collection(c.id.clone()) }, small, .Scope(.Collection(c.id.clone()))) }
+        for s in l.saved_views {
+            let id = s.id
+            nav(mut v, "v-$id", s.name, Item { icon: .Filter, count: .Some(s.count), active: here && (s.active || scope == gn.contract.LibraryScope.SavedView(id)) }, small, .All([.Go(.Library), .Lib(.ApplyView(id))]))
+            v.on_input(|move e| match e.kind { .Down { button, .. } => if button is .Right { .Send(.Open { menu: .SavedView(id), at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 } }) } else { .Pass }, _ => .Pass })
+        }
+        if !small && l.collections.is_empty() && l.saved_views.is_empty() {
+            v.row("none", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 4.0) }, |mut v| { gn.uikit.para(mut v, "t", a.t("Sidebar::No collections or views yet"), a.sidebar_width() - 33.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
+        }
+    })
+    v.col("browse", col, |mut v| {
+        section(a, mut v, "l", a.t("Sidebar::Browse"), small, false)
+        let found: u64 = 0
+        for c in a.snap.local.candidates { if !c.ignored { found += 1u64 } }
+        if found > 0u64 { nav(mut v, "disc", a.t("Sidebar::Discovered games"), Item { icon: .Radar, count: .Some(found), brand: true }, small, .Show(.Discovery)) }
+        if a.signed_in() { nav(mut v, "expl", a.t("Sidebar::Explore GameNode"), Item { icon: .Compass, active: a.page is .Catalog }, small, .Go(.Catalog)) }
+    })
+}
+
+pub fn saved_view_menu(a: App, mut v: ui.View<Msg>, id: u64) {
+    let items: [gn.uikit.MenuItem<Msg>; 2] = [
+        gn.uikit.item(a.t("Sidebar::Rename view"), .Pencil, .Show(.RenameView(id)))
+        gn.uikit.MenuItem { label: a.t("Sidebar::Delete view"), icon: .Some(.Trash), danger: true, msg: .Some(.Show(.DeleteView(id))) }
+    ]
+    gn.uikit.menu(mut v, "view-menu", a.at, 200.0, false, items, Msg.CloseMenu)
+}
+
+// ---- Status bar -------------------------------------------------------------------------------
+
+fn store_status(a: App, x: gn.contract.StoreAccountView) -> (str, gn.uikit.IconName, u32) {
+    let name = provider_name(a, x.provider)
+    if x.state is .Checking | .SigningIn { return (a.t1("StatusBar::{} · checking…", name), .Loader2, gn.uikit.COLOR_TEXT_DIMMED) }
+    if x.state is .Expired | .CredentialError || is_expired(x.catalog_error) { return (a.t1("StatusBar::{} · session expired", name), .AlertTriangle, gn.uikit.COLOR_WARNING) }
+    if x.state is .Unreachable || is_unreachable(x.catalog_error) { return (a.t1("StatusBar::{} · unreachable", name), .AlertTriangle, gn.uikit.COLOR_WARNING) }
+    if x.last_synced_at is .Some(at) { return (a.t2("StatusBar::{} · synced {}", name, ago(a, at)), .CircleCheck, gn.uikit.COLOR_SUCCESS) }
+    (a.t1("StatusBar::{} · not synced yet", name), .CircleCheck, gn.uikit.COLOR_TEXT_DIMMED)
+}
+pub fn is_expired(e: Option<gn.contract.CatalogError>) -> bool { e is .Some(x) && x is .Expired | .InvalidCredential | .InvalidCookies }
+pub fn is_unreachable(e: Option<gn.contract.CatalogError>) -> bool { e is .Some(x) && x is .Unreachable | .Server | .RateLimited }
+
+pub fn statusbar(a: App, mut v: ui.View<Msg>) {
+    let i = gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_SECONDARY }
+    v.col("status", ui.Box { h: .Fixed { pt: STATUS }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)) }) }, |mut v| {
+        gn.uikit.hr(mut v, "line")
+        v.row("r", ui.Box { h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+            for x in a.snap.store_accounts {
+                if x.state is .NotConnected { continue }
+                let (label, name, color) = store_status(a, x)
+                v.row("s-${x.provider}", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                    gn.uikit.spin_icon(mut v, "i", name, 12.0, gn.uikit.rgb(color))
+                    gn.uikit.txt(mut v, "t", label, i)
+                })
+            }
+            let checked = a.snap.local.discovery_last_checked_at
+            if a.snap.local.discovery_scanning || checked is .Some(_) {
+                v.row("w", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                    gn.uikit.spin_icon(mut v, "i", if a.snap.local.discovery_scanning { .Loader2 } else { .FolderSearch }, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED))
+                    gn.uikit.txt(mut v, "t", if a.snap.local.discovery_scanning { a.t("StatusBar::Watched folders · checking…") } else { a.t1("StatusBar::Watched folders · last check {}", ago(a, checked ?? a.snap.now)) }, i)
+                })
+            }
+            gn.uikit.flex(mut v, "f")
+            if a.snap.library is .Some(l) {
+                for r in l.rows {
+                    if !r.running { continue }
+                    let time = if r.session_started_at is .Some(at) { clock(a.snap.now - at) } else { a.t("Library::Unknown") }
+                    v.row("run", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                        gn.uikit.icon(mut v, "ri", .PlayerPlayFilled, 12.0, gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
+                        gn.uikit.txt(mut v, "rt", a.t2("StatusBar::Running: {} · {}", r.title, time), i)
+                    })
+                    break
+                }
+            }
+        })
+    })
+}

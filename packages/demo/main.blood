@@ -1,0 +1,104 @@
+/// `gn.demo`: the whole interface over made-up games, with no account, network or files.
+///
+///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|empty|no-installed]
+///             [--scanning] [--discoveries] [--claim] [--sync-first] [--offline] [--linux] [--pending]
+///             [--plugin review|refused|bundle|folder|launch|form|note]
+///             [--storage newer|unreadable|not-saved]
+///             [--go STEP]...
+///
+/// `--go` opens a part of the interface at the start, for pictures; see `step`.
+namespace gn.demo
+
+fn settings(name: str) -> gn.views.Topic {
+    match name { "stores" => .Stores, "drm" => .DrmFree, "backups" => .Backups, "general" => .General, "tools" => .Tools, "plugins" => .Plugins, "about" => .About, _ => .Account }
+}
+
+fn at(x: f32, y: f32) -> ui.Rect { ui.Rect { x, y, w: 0.0, h: 0.0 } }
+
+fn step(name: str, value: str) -> gn.views.Msg {
+    match name {
+        "settings" => .Settings(settings(value))
+        "palette" => .Show(.Palette)
+        "shortcuts" => .Show(.Shortcuts)
+        "save-view" => .Show(.SaveView)
+        "rename-view" => .Show(.RenameView(1u64))
+        "delete-view" => .Show(.DeleteView(1u64))
+        "discovery" => .Show(.Discovery)
+        "editor" => .Show(.LocalEditor(value.clone()))
+        "remove-local" => .Show(.RemoveLocal(value.clone()))
+        "saves" => .Show(.Saves(value.clone()))
+        "licenses" => .Show(.Licenses)
+        "log" => .Show(.Log)
+        "discard" => .Show(.DiscardDraft)
+        "remove-plugin" => .Show(.RemovePlugin(value.clone()))
+        // Makes a window taller, for a picture of a long page.
+        "tall" => .Float { name: value.clone(), d: gn.uikit.FloatDrag { kind: .Start, resize: true, dx: 0.0, dy: 3000.0, base: gn.uikit.Float { w: 960.0, h: 720.0 } } }
+        "sync" => .Show(.SyncInfo)
+        "catalog" => if value.is_empty() { .Go(.Catalog) } else { .All([.Go(.Catalog), .Fill { name: "catalog", text: value.clone() }]) }
+        "search" => .Fill { name: "search", text: value.clone() }
+        "fill" => { let at = value.find("=") ?? 0u64; .Fill { name: value[0..at].clone(), text: value[at + 1u64..value.len()].clone() } }
+        "set" => { let at = value.find("=") ?? 0u64; .Set { name: value[0..at].clone(), value: value[at + 1u64..value.len()].clone() } }
+        "select" => .Lib(.Select { key: value.clone(), mode: .Replace })
+        "toggle" => .Lib(.Select { key: value.clone(), mode: .Toggle })
+        "pick" => .CatalogPick(value.clone())
+        "match" => .Lib(.OpenMatch)
+        "add" => .Lib(.OpenAdd)
+        "list" => .Lib(.SetView(.List))
+        "store" => .Store(value.clone())
+        "details" => .Lib(.SetDetailOpen(value != "off"))
+        "achievements" => .Do(.LoadAchievements(value.clone()))
+        "tool" => .Do(.Tool(.Open(value.clone())))
+        "play" => .Do(.Launch { key: value.clone(), kind: .Play })
+        "history" => .Do(.Local(.LoadHistory(value.clone())))
+        "log-lines" => .Do(.LoadLog)
+        "usage" => .Do(.Local(.LoadUsage))
+        "group" => .Lib(.SetGroup(match value { "store" => .Store, "status" => .GameNodeStatus, _ => .None }))
+        "menu" => .Open { menu: match value { "app" => .App, "sort" => .Sort, "group" => .Group, "filters" => .Filters, "game" => .Game, "more" => .More, "status" => .Status, "collections" => .Collections, "view" => .SavedView(1u64), _ => .None }, at: match value { "app" => at(16.0, 40.0), "game" => at(500.0, 250.0), "view" => at(60.0, 400.0), _ => at(560.0, 160.0) } }
+        _ => .None
+    }
+}
+
+struct Flags { scenario: gn.mock.Scenario, start: Vec<gn.views.Msg> = [], root: str = "packages", w: u32 = 1280u32, h: u32 = 800u32 }
+
+fn flags() -> Flags needs { std.sys.Env } {
+    let args = std.os.args()
+    let f = Flags { scenario: gn.mock.Scenario {} }
+    for n in 0..args.len() {
+        let next = if n + 1u64 < args.len() { args[n + 1u64].clone() } else { "" }
+        match args[n] {
+            "--signed-out" => { f.scenario.signed_out = true }
+            "--first-run" => { f.scenario.first_run = true }
+            "--pt" => { f.scenario.pt_br = true }
+            "--scanning" => { f.scenario.scanning = true }
+            "--discoveries" => { f.scenario.discoveries = true }
+            "--claim" => { f.scenario.claim = true }
+            "--sync-first" => { f.scenario.sync_first = true }
+            "--offline" => { f.scenario.offline = true }
+            "--linux" => { f.scenario.linux = true }
+            "--pending" => { f.scenario.signed_out = true; f.scenario.sign_in_pending = true }
+            "--library" => { f.scenario.library = move next }
+            "--steam" => { f.scenario.steam = match next { "expired" => .Expired, "unreachable" => .Unreachable, "none" => .NotConnected, "signing" => .SigningIn, "error" => .CredentialError, _ => .Connected } }
+            "--size" => { let at = next.find("x") ?? 0u64; f.w = (std.num.parse_u64(next[0..at]) ?? 1280u64).to_u32(); f.h = (std.num.parse_u64(next[at + 1u64..next.len()]) ?? 800u64).to_u32() }
+            "--storage" => { f.scenario.storage = .Some(match next { "newer" => .Newer, "not-saved" => .NotSaved, _ => .Unreadable }) }
+            "--plugin" => { f.scenario.plugin = move next }
+            "--root" => { f.root = move next }
+            "--go" => {
+                let at = next.find(":") ?? next.len()
+                let value: str = if at < next.len() { next[at + 1u64..next.len()].clone() } else { "" }
+                f.start.push(step(next[0..at], value))
+            }
+            _ => {}
+        }
+    }
+    f
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let f = flags()
+        let Flags { scenario, start, root, w: wide, h: tall } = move f
+        let world = gn.mock.shared(move scenario, std.sys.Clock.wall().ns / 1_000_000_000)
+        std.sync.Shared.with_mutex(world, |mut w| { w.snap.window = .Some(gn.contract.WindowGeometry { width: wide, height: tall, maximized: false }); w.snap.info.covers_directory = "$root/mock/covers"; w.snap.info.utc_offset = try { std.sys.Clock.zone_offset(std.sys.Clock.wall())? } catch { std.sys.IoError { .. } => 0i64 } })
+        provide { gn.contract.Backend.Mock(move world) } { gn.app.run(gn.app.Options { assets: "$root/uikit/assets", start: move start }) }
+    }
+}

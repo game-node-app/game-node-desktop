@@ -1,0 +1,13 @@
+namespace gamenode
+
+test "the tray has its texts in both languages" {
+    // The host keeps the test out of the batch in which Blood runs tests of plain values: that one has no
+    // `LD_LIBRARY_PATH`, and the UI library is not found.
+    provide { std.sys.Host } {
+        assert lines("/no/such/file").is_empty()
+        let (en, pt) = (host_texts(.En), host_texts(.PtBr))
+        assert en.tray_open == "Open GameNode" && en.tray_quit == "Quit"
+        assert pt.tray_open == "Abrir o GameNode" && pt.tray_quit == "Sair"
+        assert en.drm_free == "DRM-free" && pt.pick_watch == "Escolha uma pasta para acompanhar"
+    }
+}

@@ -1,0 +1,475 @@
+/// Running games, play sessions and play time.
+namespace gn.engine
+
+const LIST_EVERY: i64 = 5
+const LIST_RUNNING: i64 = 2
+const CHECKPOINT_EVERY: i64 = 60
+const SCAN_EVERY: i64 = 1800
+const LONGEST_SESSION: i64 = 86400
+/// A DRM-free game closes this long after its last process.
+const MANUAL_SETTLE: i64 = 10
+const REJECTED_RETRY: i64 = 300
+
+pub struct Submission { pub provider: str, pub source: str, pub game_id: u64, pub seconds: i64, pub last_played: Option<i64> = .None }
+pub struct SubmitResult { pub provider: str, pub game_id: u64, pub seconds: i64, pub ok: bool }
+@derive(Copy, Eq)
+pub enum SubmitStop { Finished, Unauthorized, Unavailable }
+
+struct Run { started: i64, last_seen: i64, session: str = "", pids: Vec<u32> = [], first: i64 }
+
+/// How processes of an entry count. A DRM-free game lists its executables.
+struct Watched { key: str, dir: str, provider: str, store_id: str, by_app: bool, manual: bool, gameplay: Vec<str> = [], launchers: Vec<str> = [], counter: bool, game_id: Option<u64>, depth: u64 = 0 }
+
+pub struct Play {
+    pub prefs: gn.store.SyncPrefs = gn.store.SyncPrefs {}
+    pub source: gn.contract.PlaytimeSource = .Store
+    pub available: bool = true
+    pub error: bool = false
+    pub summary: Option<gn.contract.SyncSummary> = .None
+    runs: Map<str, Run> = Map.new()
+    pub sessions: Vec<gn.store.PlaySession> = []
+    pub totals: Map<str, gn.store.Total> = Map.new()
+    pub sent: Map<str, gn.store.Sent> = Map.new()
+    owners: Map<u32, str> = Map.new()
+    floor: i64 = 0
+    gen: u64 = 0
+    listing: bool = false
+    next_list: i64 = 0
+    next_checkpoint: i64 = 0
+    next_scan: i64 = 0
+    reading: bool = false
+    read_again: bool = false
+    retries: Vec<i64> = []
+    submitting: bool = false
+    again: bool = false
+    sync_now: bool = false
+    waiting_scan: bool = false
+    waiting_counters: bool = false
+    retry_rejected: bool = false
+    retry_at: i64 = 0
+    accepted_now: u64 = 0
+    serial: u64 = 0
+}
+
+fn put_session(mut c: Core, s: gn.store.PlaySession) { c.writes.push(.Write([.Session { account: c.m.account.clone(), session: s.clone() }])) }
+
+/// Takes over the stored play time of the account that was opened.
+fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
+    c.play.sessions = d.sessions.clone()
+    c.play.totals = Map.new()
+    for t in d.totals { c.play.totals.insert(t.key.clone(), t.clone()) }
+    c.play.sent = Map.new()
+    for s in d.sent { c.play.sent.insert(sent_key(s.provider, s.game_id), s.clone()) }
+    c.play.summary = d.summary.clone()
+    c.local.inferred = Map.new()
+    for n in d.names { c.local.inferred.insert(n.0.clone(), n.1.clone()) }
+    for n in 0..c.play.sessions.len() {
+        // A session that is still open was cut by the end of the app.
+        if c.play.sessions[n].ended_at is .None {
+            c.play.sessions[n].ended_at = .Some(std.num.max(c.play.sessions[n].checkpoint_at, c.play.sessions[n].started_at))
+            put_session(mut c, c.play.sessions[n].clone())
+        }
+        if c.play.sessions[n].ended_at is .Some(at) { c.play.floor = std.num.max(c.play.floor, at) }
+    }
+}
+
+fn play_reset(mut c: Core) {
+    let old = c.play.clone()
+    close_all(mut c)
+    c.play = Play { prefs: old.prefs, source: old.source, available: old.available, gen: old.gen + 1u64, floor: c.now, next_scan: c.now + SCAN_EVERY, serial: old.serial, listing: old.listing }
+}
+
+fn close_all(mut c: Core) { for key in c.play.runs.keys() { close_run(mut c, key, c.now) } }
+
+fn uses_counter(c: Core, provider: str) -> bool {
+    if !(c.play.source is .Store) { return false }
+    for s in c.stores { if s.info.id == provider { return s.info.has_counter } }
+    false
+}
+
+/// A path as the process list is compared with it. Windows ignores the case.
+fn folder_text(p: str) -> str { let t = gn.contract.plain_path(p); if std.os.windows() { gn.text.lower(t) } else { t } }
+
+/// What the stores say about the processes of their games. With the id of the store as its name, a rule finds the key
+/// of an entry.
+fn process_rules(c: Core) -> Vec<gn.os.ProcessRule> {
+    let out: Vec<gn.os.ProcessRule> = []
+    if c.setup.windows { return out }
+    for s in c.stores {
+        if s.info.process_rules is .Some(r) { out.push(gn.os.ProcessRule { name: s.info.id.clone(), programs: r.programs.clone(), paths: r.paths.clone(), variables: r.variables.clone(), path_variables: r.path_variables.clone(), argument_marker: r.argument_marker.clone(), argument: r.argument.clone(), digits: r.digits }) }
+    }
+    out
+}
+
+fn watched(c: Core) -> Vec<Watched> {
+    let out: Vec<Watched> = []
+    let linux = !c.setup.windows
+    let taken = transferred_keys(c)
+    for e in c.m.entries.values_view() {
+        if !e.installed || c.m.excluded.contains(e.key) || taken.contains(e.key) { continue }
+        let manual = e.provider == MANUAL
+        let by_app = false
+        for s in c.stores { if s.info.id == e.provider { by_app = linux && s.info.process_rules is .Some(_) } }
+        let dir = folder_text(e.install_dir)
+        let w = Watched { key: e.key.clone(), depth: dir.len(), dir, provider: e.provider.clone(), store_id: e.store_id.clone(), by_app, manual, counter: uses_counter(c, e.provider), game_id: c.m.match_status(e).game_id() }
+        if manual {
+            for g in c.local.games { let r = g.r.clone(); if r.id == e.store_id { for g in r.gameplay { w.gameplay.push(folder_text(g)) }; for l in r.launchers { w.launchers.push(folder_text(l)) }; if w.gameplay.is_empty() { w.gameplay.push(folder_text(r.executable)) } } }
+        }
+        out.push(move w)
+    }
+    out
+}
+
+fn owner_of(p: gn.os.Process, list: Vec<Watched>) -> str {
+    let exe = folder_text(p.exe)
+    for w in list { if w.gameplay.contains(exe) { return w.key.clone() } }
+    let best = ""
+    let depth: u64 = 0
+    for w in list {
+        if w.manual { continue }
+        if w.by_app { if p.app == w.key { return w.key.clone() }; continue }
+        if exe != w.dir && gn.contract.path_holds(w.dir, exe) && w.depth > depth { best = w.key.clone(); depth = w.depth }
+    }
+    best
+}
+
+/// The entry of every process, itself or through its parents.
+fn attribute(list: Vec<gn.os.Process>, all: Vec<Watched>, before: Map<u32, str>) -> Map<u32, str> {
+    let direct: Map<u32, str> = Map.new()
+    let parents: Map<u32, u32> = Map.new()
+    let launchers: Set<u32> = Set.new()
+    for p in list {
+        parents.insert(p.pid, p.parent)
+        let exe = folder_text(p.exe)
+        if all.any(|w| w.launchers.contains(exe)) { launchers.insert(p.pid) }
+        let key = owner_of(p, all)
+        if !key.is_empty() { direct.insert(p.pid, key) }
+    }
+    let out: Map<u32, str> = Map.new()
+    for p in list {
+        if launchers.contains(p.pid) { continue }
+        let at = p.pid
+        let left: u64 = 24
+        while left > 0u64 {
+            left -= 1u64
+            if direct.lookup(at) is .Some(key) { out.insert(p.pid, key.clone()); break }
+            let .Some(up) = parents.lookup(at) else {
+                // The parent ended: what the last look knew still counts.
+                if before.lookup(p.pid) is .Some(key) { if all.any(|w| w.key == key) { out.insert(p.pid, key.clone()) } }
+                break
+            }
+            if up == at || up == 0u32 { break }
+            at = up
+        }
+    }
+    out
+}
+
+fn open_session(mut c: Core, w: Watched, at: i64) -> str {
+    c.play.serial += 1u64
+    let s = gn.store.PlaySession { id: "${c.now}-${c.play.serial}-${std.text.replace(w.key, ":", "-")}", key: w.key.clone(), started_at: at, checkpoint_at: at, game_id: w.game_id }
+    put_session(mut c, s)
+    let id = s.id.clone()
+    c.play.sessions.push(move s)
+    id
+}
+
+fn end_session(mut c: Core, id: str, at: i64) {
+    for n in 0..c.play.sessions.len() {
+        if c.play.sessions[n].id != id { continue }
+        c.play.sessions[n].ended_at = .Some(std.num.max(at, c.play.sessions[n].started_at))
+        put_session(mut c, c.play.sessions[n].clone())
+    }
+}
+
+fn close_run(mut c: Core, key: str, at: i64) {
+    let .Some(run) = c.play.runs.lookup(key) else { return }
+    let r = run.clone()
+    if !r.session.is_empty() { end_session(mut c, r.session, at) }
+    let _ = c.play.runs.remove(key)
+    game_event(mut c, "game.stopped", key)
+    c.play.floor = std.num.max(c.play.floor, at)
+    if uses_counter(c, gn.contract.provider_of(key)) { c.play.retries.push(c.now + 60); c.play.retries.push(c.now + 300) }
+    ach_exited(mut c, key)
+    if gn.contract.is_manual_key(key) { local_stopped(mut c, key, "${r.first}-$key", at, std.num.max(0, at - r.first)) }
+}
+
+fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
+    let all = watched(c)
+    c.play.owners = attribute(list, all, c.play.owners)
+    let now = c.now
+    let live: Map<str, (i64, Vec<u32>)> = Map.new()
+    for p in list {
+        let .Some(key) = c.play.owners.lookup(p.pid) else { continue }
+        let at = std.num.clamp(p.started / 1000, 0, now)
+        let (first, pids) = live.lookup(key) ?? (at, [])
+        pids.push(p.pid)
+        live.insert(key.clone(), (std.num.min(first, at), pids))
+    }
+    for w in all {
+        let .Some((first, pids)) = live.lookup(w.key) else { continue }
+        match c.play.runs.lookup(w.key) {
+            .None => {
+                let start = std.num.max(first, std.num.min(c.play.floor, now))
+                let session = if w.counter { "" } else { open_session(mut c, w, start) }
+                c.play.runs.insert(w.key.clone(), Run { started: start, first: start, last_seen: now, session, pids: pids.clone() })
+                game_event(mut c, "game.started", w.key)
+            }
+            .Some(old) => {
+                let r = old.clone()
+                r.last_seen = now
+                r.pids = pids.clone()
+                if !r.session.is_empty() && now - r.started >= LONGEST_SESSION {
+                    end_session(mut c, r.session, r.started + LONGEST_SESSION)
+                    r.started += LONGEST_SESSION
+                    r.session = open_session(mut c, w, r.started)
+                }
+                c.play.runs.insert(w.key.clone(), move r)
+            }
+        }
+    }
+    for key in c.play.runs.keys() {
+        if live.contains(key) { continue }
+        let .Some(r) = c.play.runs.lookup(key) else { continue }
+        if gn.contract.is_manual_key(key) && now - r.last_seen < MANUAL_SETTLE { continue }
+        close_run(mut c, key, r.last_seen)
+    }
+    show_play(mut c)
+}
+
+/// Gives the library what runs and how long every game was played.
+fn show_play(mut c: Core) {
+    let running: Map<str, i64> = Map.new()
+    if c.play.available { for (key, r) in c.play.runs.entries() { running.insert(key.clone(), r.first) } }
+    c.m.set_running(move running)
+    let own: Map<str, (i64, i64)> = Map.new()
+    for s in c.play.sessions {
+        let end = s.ended_at ?? c.now
+        let (sum, last) = own.lookup(s.key) ?? (0, 0)
+        own.insert(s.key.clone(), (sum + std.num.clamp(end - s.started_at, 0, LONGEST_SESSION), std.num.max(last, end)))
+    }
+    let out: Map<str, gn.contract.PlaytimeView> = Map.new()
+    for e in c.m.entries.values_view() {
+        let v = if uses_counter(c, e.provider) {
+            match c.play.totals.get_view(e.key) {
+                .Some(t) => gn.contract.PlaytimeView { seconds: .Some(t.seconds), source: .Store, last_played_at: t.last_played }
+                .None => gn.contract.PlaytimeView { source: .Store }
+            }
+        } else {
+            match own.lookup(e.key) {
+                .Some(x) => gn.contract.PlaytimeView { seconds: .Some(x.0), source: .Internal, last_played_at: .Some(x.1) }
+                .None => gn.contract.PlaytimeView { seconds: .Some(0), source: .Internal }
+            }
+        }
+        out.insert(e.key.clone(), v)
+    }
+    c.m.set_playtime(move out)
+}
+
+fn play_tick(mut c: Core) {
+    if c.m.account.is_empty() || !(c.m.phase is .Ready) { return }
+    if c.now >= c.play.next_checkpoint {
+        c.play.next_checkpoint = c.now + CHECKPOINT_EVERY
+        let changed = false
+        for n in 0..c.play.sessions.len() {
+            if c.play.sessions[n].ended_at is .None { c.play.sessions[n].checkpoint_at = c.now; put_session(mut c, c.play.sessions[n].clone()); changed = true }
+        }
+        if changed { show_play(mut c); c.dirty = true }
+    }
+    if c.play.next_scan == 0 { c.play.next_scan = c.now + SCAN_EVERY }
+    if c.now >= c.play.next_scan { c.play.next_scan = c.now + SCAN_EVERY; c.m.request_scan(); c.dirty = true }
+    if c.play.retries.any(|at| at <= c.now) { c.play.retries.retain(|at| at > c.now); read_counters(mut c) }
+    if c.play.available && !c.play.listing && c.now >= c.play.next_list {
+        c.play.listing = true
+        c.play.next_list = c.now + if c.play.runs.is_empty() { LIST_EVERY } else { LIST_RUNNING }
+        c.jobs.push(.Processes(process_rules(c)))
+    }
+}
+
+fn processes_answer(mut c: Core, list: Option<Vec<gn.os.Process>>) {
+    c.play.listing = false
+    if c.m.account.is_empty() { return }
+    let before = c.play.runs.keys().len()
+    match list {
+        .Some(all) => {
+            local_learn(mut c, all)
+            let was = [k.clone() for k in c.play.runs.keys()]
+            processes_seen(mut c, all)
+            let changed = was.len() != c.play.runs.len() || was.any(|k| !c.play.runs.contains(k))
+            if changed { c.dirty = true }
+        }
+        .None => { c.play.available = false; c.play.runs = Map.new(); show_play(mut c); c.dirty = before > 0u64 || true }
+    }
+}
+
+// --- counters ----------------------------------------------------------------------------------
+
+fn read_counters(mut c: Core) {
+    if c.m.account.is_empty() { return }
+    if c.play.reading { c.play.read_again = true; return }
+    let list: Vec<CounterAsk> = []
+    for s in c.stores {
+        if !s.info.has_counter || !s.enabled || (s.info.counter_account && s.session is .None) { continue }
+        if start_of(c, s.info.plugin_id) is .Some(start) { list.push(CounterAsk { store: s.info.id.clone(), start, session: if s.info.counter_account { s.session.clone() } else { Option<StoreSession>.None } }) }
+    }
+    c.play.reading = true
+    c.jobs.push(.Counters { gen: c.play.gen, stores: list })
+}
+
+fn counters_read(mut c: Core, gen: u64, list: Vec<(str, StoreCounters)>) {
+    if gen != c.play.gen { return }
+    c.play.reading = false
+    let next: Vec<gn.store.Total> = []
+    for one in list {
+        // A session that got old in memory is opened again; the answer reads the counters once more.
+        if one.1.error is .Some(why) && why is .Expired { if account_at(c, one.0) is .Some(n) { if c.stores[n].state is .Connected && c.now - c.stores[n].session_at > SESSION_FRESH { ask_check(mut c, n) } } }
+        for x in one.1.list {
+            let key = gn.library.entry_key(one.0, x.0)
+            let .Some(e) = c.m.entries.get_view(key) else { continue }
+            let game_id = c.m.match_status(e).game_id()
+            let t = gn.store.Total { key: key.clone(), provider: one.0.clone(), seconds: x.1.seconds, last_played: x.1.last_played, game_id }
+            let same = match c.play.totals.get_view(key) { .Some(o) => o.seconds == t.seconds && o.last_played == t.last_played && o.game_id == t.game_id, .None => false }
+            if same { continue }
+            next.push(t.clone())
+            c.play.totals.insert(key, move t)
+        }
+    }
+    if !next.is_empty() { c.writes.push(.Write([.Totals { account: c.m.account.clone(), list: move next }])); show_play(mut c) }
+    c.dirty = true
+    if c.play.read_again { c.play.read_again = false; read_counters(mut c); return }
+    c.play.waiting_counters = false
+    submit(mut c)
+}
+
+// --- sending play time -------------------------------------------------------------------------
+
+fn sent_key(provider: str, game: u64) -> str { "$provider:game:$game" }
+
+/// The totals GameNode must get. Store entries that match one game count together.
+fn candidates(c: Core) -> Vec<Submission> {
+    let groups: Map<str, Submission> = Map.new()
+    for t in c.play.totals.values_view() {
+        let .Some(e) = c.m.entries.get_view(t.key) else { continue }
+        let .Some(game_id) = c.m.match_status(e).game_id() else { continue }
+        if !uses_counter(c, t.provider) || t.seconds < 0 { continue }
+        let source = ""
+        for s in c.stores { if s.info.id == t.provider && s.enabled { source = s.info.playtime_source.clone() } }
+        if source.is_empty() { continue }
+        let key = sent_key(t.provider, game_id)
+        let g = match groups.lookup(key) { .Some(x) => x.clone(), .None => Submission { provider: t.provider.clone(), source, game_id, seconds: 0 } }
+        g.seconds += t.seconds
+        if t.last_played is .Some(at) { g.last_played = .Some(std.num.max(g.last_played ?? at, at)) }
+        groups.insert(key, move g)
+    }
+    let out = groups.values()
+    out.sort_by(|a, b| a.game_id.cmp(b.game_id))
+    out
+}
+
+fn wanted_now(c: Core, s: Submission, retry: bool) -> bool {
+    if s.seconds == 0 { return false }
+    let .Some(old) = c.play.sent.get_view(sent_key(s.provider, s.game_id)) else { return true }
+    if old.accepted == .Some(s.seconds) { return false }
+    if old.rejected == .Some(s.seconds) { return retry }
+    true
+}
+
+fn submit(mut c: Core) {
+    if c.play.sync_now && (c.play.waiting_scan || c.play.waiting_counters) { return }
+    let allowed = c.play.source is .Store && c.play.prefs.enabled && c.play.prefs.explained && c.auth.verified() is .Some(_) && c.m.phase is .Ready
+    if !allowed { c.play.sync_now = false; return }
+    if c.play.submitting { c.play.again = true; return }
+    let retry = c.play.retry_rejected || (c.play.retry_at > 0 && c.now >= c.play.retry_at)
+    let list = [s.clone() for s in candidates(c) if wanted_now(c, s, retry)]
+    c.play.retry_rejected = false
+    if retry { c.play.retry_at = 0 }
+    if list.is_empty() {
+        if c.play.sync_now { pass_done(mut c) }
+        return
+    }
+    c.play.submitting = true
+    c.play.accepted_now = 0u64
+    c.dirty = true
+    c.long.push(.Submit { gen: c.play.gen, api: api_of(c), list })
+}
+
+fn pass_done(mut c: Core) {
+    let all = candidates(c)
+    let held: u64 = 0
+    let stores: Set<str> = Set.new()
+    for s in all {
+        stores.insert(s.provider.clone())
+        if s.seconds == 0 { continue }
+        let ok = match c.play.sent.get_view(sent_key(s.provider, s.game_id)) { .Some(o) => o.accepted == .Some(s.seconds), .None => false }
+        if !ok { held += 1u64 }
+    }
+    let summary = gn.contract.SyncSummary { completed_at: c.now, accepted_games: c.play.accepted_now, stores: stores.len(), held }
+    c.play.summary = .Some(summary.clone())
+    c.play.accepted_now = 0u64
+    c.play.sync_now = false
+    c.writes.push(.Write([.Summary { account: c.m.account.clone(), summary }]))
+    c.dirty = true
+}
+
+fn submitted(mut c: Core, gen: u64, results: Vec<SubmitResult>, stopped: SubmitStop) {
+    if gen != c.play.gen { return }
+    c.play.submitting = false
+    let sent: Vec<gn.store.Sent> = []
+    for r in results {
+        let id = sent_key(r.provider, r.game_id)
+        let s = match c.play.sent.lookup(id) { .Some(x) => x.clone(), .None => gn.store.Sent { provider: r.provider.clone(), game_id: r.game_id } }
+        if r.ok { s.accepted = .Some(r.seconds); s.rejected = .None; c.play.accepted_now += 1u64 } else { s.rejected = .Some(r.seconds); c.play.retry_at = c.now + REJECTED_RETRY }
+        sent.push(s.clone())
+        c.play.sent.insert(id, move s)
+    }
+    if !sent.is_empty() { c.writes.push(.Write([.Sent { account: c.m.account.clone(), list: move sent }])) }
+    c.dirty = true
+    match stopped {
+        .Finished => { c.play.error = false; pass_done(mut c) }
+        .Unauthorized => { c.play.sync_now = false; c.auth.event(.Rejected) }
+        .Unavailable => { c.play.error = true; c.play.sync_now = false }
+    }
+    if c.play.again { c.play.again = false; if stopped is .Finished { submit(mut c) } }
+}
+
+fn sync_now(mut c: Core) {
+    if c.m.account.is_empty() || c.play.sync_now { return }
+    c.play.sync_now = true
+    c.play.retry_rejected = true
+    c.play.waiting_scan = true
+    c.play.waiting_counters = true
+    c.m.request_scan()
+}
+
+/// The scan that `sync_now` waits for ended.
+fn scan_finished(mut c: Core) {
+    c.play.waiting_scan = false
+    show_play(mut c)
+    read_counters(mut c)
+    tell_extensions(mut c, "library.changed", "{}")
+}
+
+fn sync_view(c: Core) -> gn.contract.SyncView { gn.contract.SyncView { enabled: c.play.prefs.enabled, explained: c.play.prefs.explained, summary: c.play.summary.clone(), running: c.play.submitting || c.play.sync_now } }
+
+fn set_source(mut c: Core, s: gn.contract.PlaytimeSource) {
+    if c.play.source == s { return }
+    c.play.source = s.clone()
+    c.writes.push(.Write([.Source(s.clone())]))
+    close_all(mut c)
+    c.play.floor = c.now
+    show_play(mut c)
+    submit(mut c)
+}
+
+fn set_sync(mut c: Core, next: gn.store.SyncPrefs) {
+    c.play.prefs = next
+    c.writes.push(.Write([.Sync(next)]))
+    favorites_gate(mut c)
+    submit(mut c)
+}
+
+/// Favourites go to GameNode only while the sync is on, explained and signed in.
+fn favorites_gate(mut c: Core) {
+    let on = c.play.prefs.enabled && c.play.prefs.explained && c.auth.verified() is .Some(_)
+    if on != c.m.favorites_active { c.m.set_favorites_sync(on) }
+}

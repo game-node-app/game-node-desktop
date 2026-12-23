@@ -1,0 +1,294 @@
+/// What the engine asks of the desktop: secrets, file windows, programs and the registry.
+namespace gn.os
+
+@derive(Copy, Eq, Show)
+pub enum DeskError { Cancelled, Unsupported, NoHandler, Denied, NotFound, Failed }
+
+fn desk_error(status: i32) -> DeskError {
+    match status { 1 => .Cancelled, 2 => .Unsupported, 3 => .NoHandler, 4 => .Denied, 5 => .NotFound, 7 => .NotFound, _ => .Failed }
+}
+
+/// How the processes of one kind of game are known, on Linux. A process that `programs` (exact file names) or
+/// `paths` (parts of its path) names is looked at, and the first valid id wins: the value of one of `variables`,
+/// the last part of the folder in one of `path_variables`, or what comes after `argument` in the command line
+/// when `argument_marker` is one of its arguments. With `digits`, an id is a number of at most that length.
+@derive(Eq)
+pub struct ProcessRule {
+    pub name: str
+    pub programs: Vec<str> = []
+    pub paths: Vec<str> = []
+    pub variables: Vec<str> = []
+    pub path_variables: Vec<str> = []
+    pub argument_marker: str = ""
+    pub argument: str = ""
+    pub digits: u64 = 0
+}
+
+/// One running program. `started` is in milliseconds since 1970. `app` is `name:id` of the first rule that
+/// found an id, or empty.
+@derive(Eq)
+pub struct Process { pub pid: u32, pub parent: u32, pub started: i64, pub app: str = "", pub exe: str }
+
+/// What the system knows about one file, without running it. `identity` stays the same when the file moves
+/// inside its disk.
+@derive(Eq)
+pub struct FileFacts { pub path: str, pub identity: str, pub size: str = "", pub changed: str = "", pub program: bool = false, pub product: str = "", pub description: str = "", pub original: str = "" }
+
+/// One file or folder of a package, with `/` between its parts.
+@derive(Eq)
+pub struct Packed { pub path: str, pub size: u64 = 0, pub folder: bool = false }
+
+pub struct BadPackage { pub why: str }
+
+pub shareable service Desk {
+    fn secret_get(name: str) -> str fails { DeskError }
+    fn secret_set(name: str, value: str) -> () fails { DeskError }
+    /// A secret that is not there counts as deleted.
+    fn secret_delete(name: str) -> () fails { DeskError }
+    /// `patterns` is a list such as `*.png;*.jpg`; empty shows every file.
+    fn pick_file(title: str, kind: str, patterns: str) -> str fails { DeskError }
+    fn pick_folder(title: str) -> str fails { DeskError }
+    /// Every running program. Only Linux uses `rules`.
+    fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError }
+    fn inspect(path: str) -> FileFacts fails { DeskError }
+    /// The full path of a folder, without links.
+    fn folder(path: str) -> str fails { DeskError }
+    /// Every program below a folder, and whether the search had to stop early.
+    fn programs(folder: str) -> (Vec<FileFacts>, bool) fails { DeskError }
+    /// Lists a .7z package, and puts its files in `dest` when that is not empty. Bad packages fail.
+    fn unpack(archive: str, dest: str, limit: u64) -> Vec<Packed> fails { DeskError, BadPackage }
+    /// Runs `args[0]` without a window and waits for it: exit code and output text.
+    fn run(dir: str, args: Vec<str>) -> (i64, str) fails { DeskError }
+    /// Starts `args[0]` and leaves it alone; its process id.
+    fn spawn(dir: str, args: Vec<str>) -> u32 fails { DeskError }
+    fn stop(pid: u32) -> () fails { DeskError }
+    /// Gives an address or a folder to the program that opens it.
+    fn open(target: str) -> () fails { DeskError }
+    /// Puts a text in the clipboard. `Unsupported` when this session has nothing that can keep it.
+    fn copy_text(text: str) -> () fails { DeskError }
+    fn reg_get(key: str, name: str) -> Option<str>
+    fn reg_set(key: str, name: str, value: str) -> () fails { DeskError }
+    fn reg_delete(key: str, name: str) -> () fails { DeskError }
+}
+
+/// The label of our items in Credential Manager and the Secret Service. It is not the name the
+/// released app uses, so both can stay on one computer.
+pub const SECRET_SERVICE: str = "GameNode Desktop Blood"
+
+fn work(op: i32, parts: Vec<str>) -> Vec<u8> needs { Native, std.tasks.Tasks } fails { DeskError } {
+    let payload = std.bytes.Bytes.new()
+    for p in parts {
+        if p.contains("\0") { fail DeskError.Failed }
+        payload.push_str(p)
+        payload.push_byte(0u8)
+    }
+    let id = Native.work_start(op, payload.view_of())
+    if id == 0u64 { fail DeskError.Failed }
+    let wait: i64 = 1
+    while Native.work_done(id) == 0i32 {
+        // The thread owns its data, so a cancelled task can leave at once.
+        try { std.tasks.sleep(std.time.millis(wait))? } catch { std.tasks.Cancelled {} => { Native.work_free(id); fail DeskError.Cancelled } }
+        if wait < 30 { wait += 3 }
+    }
+    let status = Native.work_status(id)
+    let none: Vec<u8> = []
+    let out: Vec<u8> = Vec.zeroed_u8(Native.work_take(id, mut none))
+    let _ = Native.work_take(id, mut out)
+    Native.work_free(id)
+    if status != 0i32 { fail desk_error(status) }
+    out
+}
+
+fn work_text(op: i32, parts: Vec<str>) -> str needs { Native, std.tasks.Tasks } fails { DeskError } { std.text.from_utf8(work(op, parts)?) ?? "" }
+
+/// A rule as the C part reads it: fields with a letter in front, divided by \x1f.
+fn rule_text(r: ProcessRule) -> str fails { DeskError } {
+    let fields: Vec<str> = ["n${r.name}", "d${r.digits}", "m${r.argument_marker}", "a${r.argument}"]
+    for x in r.programs { fields.push("p$x") }
+    for x in r.paths { fields.push("f$x") }
+    for x in r.variables { fields.push("v$x") }
+    for x in r.path_variables { fields.push("l$x") }
+    let out = ""
+    for f in fields { if f.contains("\x1f") { fail DeskError.Failed }; if !out.is_empty() { out.push("\x1f") }; out.push(f) }
+    out
+}
+
+fn one_process(line: str) -> Option<Process> {
+    let p = line.split("\t")
+    if p.len() != 5u64 { return .None }
+    let made = try { Option.Some(Process { pid: std.num.parse_u64(p[0])?.to_u32(), parent: std.num.parse_u64(p[1])?.to_u32(), started: std.num.parse_i64(p[2])?, app: p[3].clone(), exe: p[4].clone() }) } catch { _ => Option<Process>.None }
+    made
+}
+
+pub fn read_facts(row: str) -> Option<FileFacts> {
+    let p = row.split("\x1f")
+    if p.len() != 8u64 { return .None }
+    .Some(FileFacts { path: p[0].clone(), identity: p[1].clone(), size: p[2].clone(), changed: p[3].clone(), program: p[4] == "1", product: p[5].trim().clone(), description: p[6].trim().clone(), original: p[7].trim().clone() })
+}
+
+pub fn read_processes(text: str) -> Vec<Process> {
+    let out: Vec<Process> = []
+    for line in text.split("\n") { if one_process(line) is .Some(p) { out.push(p.clone()) } }
+    out
+}
+
+fn run_answer(text: str) -> (i64, str) {
+    let at = text.find("\n") ?? 0u64
+    let code = try { std.num.parse_i64(text[0..at])? } catch { _ => -1 }
+    let rest: str = if at < text.len() { text[at + 1u64..text.len()].clone() } else { "" }
+    (code, rest)
+}
+
+/// Programs that keep a text in the clipboard of a Linux session. One for another kind of session ends at once.
+fn clipboard_programs() -> Vec<Vec<str>> { [["wl-copy", "--type", "text/plain;charset=utf-8"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]] }
+
+/// Gives `text` to the first of these programs that takes it.
+fn give_text(text: str, programs: Vec<Vec<str>>) -> () needs { Native, std.tasks.Tasks } fails { DeskError } {
+    let found = false
+    for p in programs {
+        let parts: Vec<str> = [text.clone()]
+        for a in p { parts.push(a.clone()) }
+        try { let _ = work(15i32, parts)?; return } catch { DeskError.NotFound => {}, DeskError.Cancelled => fail DeskError.Cancelled, _ => { found = true } }
+    }
+    if found { fail DeskError.Failed }
+    fail DeskError.Unsupported
+}
+
+/// The private-file store of Linux sessions without a Secret Service.
+struct Fallback { dir: str }
+
+fn fallback_path(dir: str, name: str) -> str {
+    let safe = ""
+    for n in 0..name.len() { let c = name.byte(n); safe.push(if std.text.is_ascii_alnum(c) || c == '-' { name[n..n + 1u64] } else { "_" }) }
+    join(dir, "secret-$safe")
+}
+
+fn write_private(dir: str, name: str, value: str) -> () needs { Native, std.sys.Fs } fails { DeskError } {
+    let path = fallback_path(dir, name)
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        let _ = Native.chmod(dir, 448u32)
+        // The name is made private before the secret goes in.
+        std.sys.Fs.write("$path.tmp", std.bytes.of_str(""))?
+        let _ = Native.chmod("$path.tmp", 384u32)
+        std.sys.Fs.write("$path.tmp", std.bytes.of_str(value))?
+        std.sys.Fs.rename("$path.tmp", path)?
+    } catch { std.sys.IoError { .. } => fail DeskError.Failed }
+}
+
+/// `private_dir` holds secrets only when this Linux session has no Secret Service.
+/// `service` names this program in the store of the system.
+pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.tasks.Tasks, std.sys.Fs } {
+    fn secret_get(name: str) -> str fails { DeskError } {
+        let got = try { work_text(1i32, [service.clone(), name.clone()])? } catch {
+            DeskError.Unsupported => ""
+            DeskError.NotFound => ""
+            _ => fail DeskError.Failed
+        }
+        if !got.is_empty() || std.os.windows() { if got.is_empty() { fail DeskError.NotFound }; return got }
+        let path = fallback_path(private_dir, name)
+        let kept = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+        if kept.is_empty() { fail DeskError.NotFound }
+        kept
+    }
+    fn secret_set(name: str, value: str) -> () fails { DeskError } {
+        try { let _ = work(2i32, [service.clone(), name.clone(), value.clone()])? } catch {
+            DeskError.Unsupported => { if std.os.windows() { fail DeskError.Failed }; write_private(private_dir, name, value)? }
+            _ => fail DeskError.Failed
+        }
+    }
+    fn secret_delete(name: str) -> () fails { DeskError } {
+        let path = fallback_path(private_dir, name)
+        if !std.os.windows() { try { std.sys.Fs.remove(path)? } catch { _ => {} } }
+        try { let _ = work(3i32, [service.clone(), name.clone()])? } catch {
+            DeskError.Unsupported => {}
+            DeskError.NotFound => {}
+            _ => fail DeskError.Failed
+        }
+    }
+    fn pick_file(title: str, kind: str, patterns: str) -> str fails { DeskError } { work_text(4i32, [title.clone(), kind.clone(), patterns.clone()])? }
+    fn pick_folder(title: str) -> str fails { DeskError } { work_text(5i32, [title.clone()])? }
+    fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError } {
+        let parts: Vec<str> = []
+        for r in rules { parts.push(rule_text(r)?) }
+        read_processes(work_text(6i32, parts)?)
+    }
+    fn inspect(path: str) -> FileFacts fails { DeskError } { read_facts(work_text(10i32, [path.clone()])?) ?? fail DeskError.Failed }
+    fn folder(path: str) -> str fails { DeskError } { work_text(11i32, [path.clone()])? }
+    fn programs(folder: str) -> (Vec<FileFacts>, bool) fails { DeskError } {
+        let rows = work_text(12i32, [folder.clone()])?.split("\x1e")
+        let out: Vec<FileFacts> = []
+        for n in 1..rows.len() { if read_facts(rows[n]) is .Some(f) { out.push(f) } }
+        (out, rows[0] == "1")
+    }
+    fn unpack(archive: str, dest: str, limit: u64) -> Vec<Packed> fails { DeskError, BadPackage } {
+        let rows = work_text(13i32, [archive.clone(), dest.clone(), "$limit"])?.split("\x1e")
+        if !rows[0].is_empty() { fail BadPackage { why: rows[0].clone() } }
+        let out: Vec<Packed> = []
+        for n in 1..rows.len() {
+            let p = rows[n].split("\x1f")
+            if p.len() == 3u64 { out.push(Packed { path: p[0].clone(), size: std.num.parse_u64(p[1]) ?? 0u64, folder: p[2] == "1" }) }
+        }
+        out
+    }
+    fn run(dir: str, args: Vec<str>) -> (i64, str) fails { DeskError } {
+        let parts = [dir.clone()]
+        let all: Vec<str> = []
+        for p in parts { all.push(p.clone()) }
+        for a in args { all.push(a.clone()) }
+        run_answer(work_text(7i32, all)?)
+    }
+    fn spawn(dir: str, args: Vec<str>) -> u32 fails { DeskError } {
+        let all: Vec<str> = []
+        all.push(dir.clone())
+        for a in args { all.push(a.clone()) }
+        let text = work_text(8i32, all)?
+        try { std.num.parse_u64(text)?.to_u32() } catch { _ => 0u32 }
+    }
+    fn stop(pid: u32) -> () fails { DeskError } { let s = Native.kill(pid); if s != 0i32 { fail desk_error(s) } }
+    fn open(target: str) -> () fails { DeskError } { let _ = work(9i32, [target.clone()])? }
+    fn copy_text(text: str) -> () fails { DeskError } {
+        // On Linux the text needs an owner that stays: the clipboard service of the desktop, or a program.
+        try { let _ = work(14i32, [text.clone()])? } catch { DeskError.Unsupported => give_text(text, clipboard_programs())?, e => fail e }
+    }
+    fn reg_get(key: str, name: str) -> Option<str> {
+        let out: Vec<u8> = Vec.zeroed_u8(8192u64)
+        let n = Native.reg_get(key, name, mut out)
+        if n < 0 { return .None }
+        .Some(std.text.from_utf8(out[0..n.to_u64()].to_vec()) ?? "")
+    }
+    fn reg_set(key: str, name: str, value: str) -> () fails { DeskError } { let s = Native.reg_set(key, name, value); if s != 0i32 { fail desk_error(s) } }
+    fn reg_delete(key: str, name: str) -> () fails { DeskError } { let s = Native.reg_delete(key, name); if s != 0i32 { fail desk_error(s) } }
+}
+
+// --- one process, tray and outside events ------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub enum Instance { First, Forwarded, Failed }
+
+/// Makes this the only process for `dir`, or gives `text` to the one that runs already.
+pub fn claim_instance(dir: str, text: str) -> Instance needs { Native } {
+    let r = Native.instance(dir, text)
+    if r == 1i32 { .First } else if r == 0i32 { .Forwarded } else { .Failed }
+}
+
+/// The next outside event: `show`, `quit`, `tray on`, `tray off`, or what a second process sent.
+pub fn next_event() -> Option<str> needs { Native } {
+    let room: Vec<u8> = Vec.zeroed_u8(8400u64)
+    let n = Native.event_take(mut room)
+    if n == 0u64 { return .None }
+    .Some(std.text.from_utf8(room[0..n].to_vec()) ?? "")
+}
+
+/// The full path of this program; "" when the system does not tell.
+pub fn own_path() -> str needs { Native } {
+    let room: Vec<u8> = Vec.zeroed_u8(32768u64)
+    let n = Native.exe(mut room)
+    std.text.from_utf8(room[0..n].to_vec()) ?? ""
+}
+
+/// The system has a safe place for secrets. Without one, `Desk` keeps them in a private file.
+pub fn has_secret_storage() -> bool needs { Native, std.tasks.Tasks } {
+    try { let _ = work_text(1i32, [SECRET_SERVICE.clone(), "probe"])? } catch { DeskError.Unsupported => return false, _ => {} }
+    true
+}

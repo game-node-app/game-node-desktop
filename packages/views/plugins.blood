@@ -1,0 +1,462 @@
+/// The plugins: their page in the settings, the review of a package, and what a plugin asks.
+namespace gn.views
+
+fn px(i: gn.contract.PluginInput) -> Msg { .Do(.Plugin(i.clone())) }
+
+fn dim_ink() -> gn.uikit.Ink { gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 } }
+
+/// The text of a code; a code that has none gets the general text.
+pub fn plugin_problem(a: App, code: str) -> str {
+    // What a reader of packages says about a package that is not well made.
+    let same = match code {
+        "archive" | "link" | "path_twice" | "too_large" | "missing" | "publisher" | "public_key" | "json" | "schema" | "id" | "name" | "version" | "components" => "file"
+        "permission_official" | "permission_kind" | "permission_twice" | "reason" | "origin" | "origins" | "data_kind" | "native_access" | "supported_platforms" => "file"
+        "event" | "resident" | "source_url" | "update_url" | "provider" | "provider_official" | "made_file" => "file"
+        "provider_id" | "targets" | "target" | "target_twice" | "requires" | "license" | "permission" => "file"
+        c => c
+    }
+    let key = "plugins.problem.$same"
+    let text = a.t(key)
+    if text == key { a.t("plugins.problem.other") } else { text }
+}
+
+/// What a permission lets a plugin do.
+fn permission_text(a: App, id: str) -> str {
+    let key = "plugins.permission.$id"
+    let text = a.t(key)
+    if text == key { id.clone() } else { text }
+}
+
+fn risk_pill(a: App, mut v: ui.View<Msg>, r: gn.contract.PluginRisk) {
+    match r {
+        .Low => gn.uikit.pill(mut v, "r", a.t("plugins.risk.low"), .Neutral)
+        .Medium => gn.uikit.pill(mut v, "r", a.t("plugins.risk.medium"), .Warning)
+        .High => gn.uikit.pill(mut v, "r", a.t("plugins.risk.high"), .Danger)
+    }
+}
+
+fn native_pill(a: App, x: str) -> (str, Option<gn.uikit.IconName>) {
+    match x {
+        "network" => (a.t("settings.plugins.native.network"), .Some(.World))
+        "files" => (a.t("settings.plugins.native.files"), .Some(.Folder))
+        "process" => (a.t("settings.plugins.native.processes"), .Some(.Cpu))
+        "registry" => (a.t("settings.plugins.native.registry"), .Some(.Database))
+        "dbus" => (a.t("settings.plugins.native.dbus"), .Some(.PlugConnected))
+        _ => (x.clone(), .None)
+    }
+}
+
+fn native_pills(a: App, mut v: ui.View<Msg>, list: [str], w: f32) {
+    let all: Vec<PillText> = []
+    for x in list { let (text, icon) = native_pill(a, x); all.push(PillText { text, tone: .Neutral, icon }) }
+    pill_lines(mut v, all, w)
+}
+
+/// One permission: what it allows, why the plugin wants it, and a control at the right.
+fn permission_row(a: App, mut v: ui.View<Msg>, n: u64, p: gn.contract.PluginPermission, w: f32, side: f32, control: |mut ui.View<Msg>| -> ()) {
+    v.row_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }, |mut v| {
+        let room = w - (if side > 0.0 { side + 12.0 } else { 0.0 })
+        v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 4.0 }, |mut v| {
+            v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.txt_max(mut v, "n", permission_text(a, p.id), room - 160.0, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                if !(p.risk is .Low) { risk_pill(a, mut v, p.risk) }
+                if p.required { gn.uikit.pill(mut v, "q", a.t("plugins.required"), .Neutral) }
+            })
+            if !p.reason.is_empty() { gn.uikit.para(mut v, "w", p.reason, room, dim_ink()) }
+            if !p.limits.is_empty() { gn.uikit.para(mut v, "l", a.tp("plugins.onlyFor", [("list", std.text.join(p.limits, ", "))]), room, dim_ink()) }
+            if !p.required && !p.granted && !p.impact.is_empty() { gn.uikit.para(mut v, "i", a.tp("plugins.without", [("impact", p.impact.clone())]), room, dim_ink()) }
+        })
+        control(mut v)
+    })
+}
+
+// ---- The page ----------------------------------------------------------------------------------
+
+fn plugin_filters(a: App) -> Vec<str> {
+    let own: u64 = 0
+    for p in a.snap.plugins { if p.official { own += 1u64 } }
+    let all = a.snap.plugins.len()
+    [a.tp("settings.plugins.filter.all", [("n", "$all")]), a.tp("settings.plugins.filter.official", [("n", "$own")]), a.tp("settings.plugins.filter.community", [("n", "${all - own}")])]
+}
+
+fn plugin_filter(a: App, mut v: ui.View<Msg>) {
+    let now = match a.value("plugin-origin") { "official" => 1u64, "community" => 2u64, _ => 0u64 }
+    let names = plugin_filters(a)
+    gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: names[0].clone() }, gn.uikit.Segment { label: names[1].clone() }, gn.uikit.Segment { label: names[2].clone() }], now, 10.0, false, |n| .Set { name: "plugin-origin", value: if n == 1u64 { "official" } else if n == 2u64 { "community" } else { "" } })
+}
+
+fn plugin_state(a: App, mut v: ui.View<Msg>, p: gn.contract.PluginInfo) {
+    match p.status {
+        .Installed => {
+            if p.busy { gn.uikit.pill(mut v, "s", a.t("plugins.working"), .Brand) }
+            else if p.needs_account { gn.uikit.pill(mut v, "s", a.t("plugins.waitsForAccount"), .Neutral) }
+            else { gn.uikit.pill(mut v, "s", a.t(if p.running { "settings.plugins.session.active" } else { "settings.plugins.session.stopped" }), if p.running { .Success } else { .Neutral }, .Some(if p.running { .CircleCheck } else { .CircleX })) }
+        }
+        .Unavailable => gn.uikit.pill(mut v, "s", a.t("settings.plugins.session.unavailable"), .Neutral)
+        .Failed => gn.uikit.pill(mut v, "s", a.t("settings.plugins.session.failed"), .Warning, .Some(.AlertTriangle))
+        .Incompatible => gn.uikit.pill(mut v, "s", a.t("settings.plugins.session.incompatible"), .Warning, .Some(.AlertTriangle))
+        .Missing => gn.uikit.pill(mut v, "s", a.t("settings.plugins.session.missing"), .Warning, .Some(.AlertTriangle))
+    }
+}
+
+fn detail_head(mut v: ui.View<Msg>, key: str, text: str) { gn.uikit.txt(mut v, key, text, gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
+
+fn plugin_buttons(a: App, mut v: ui.View<Msg>, p: gn.contract.PluginInfo) {
+    let id = p.plugin_id.clone()
+    v.row("b", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+        if p.has_form { act(mut v, "f", a.t("plugins.settings"), gn.uikit.Btn { icon: .Some(.Settings), disabled: !p.running }, px(.OpenForm(id.clone()))) }
+        if p.has_window { act(mut v, "w", a.t("plugins.openWindow"), gn.uikit.Btn { icon: .Some(.ExternalLink), disabled: !p.running || p.busy }, px(.Configure(id.clone()))) }
+        if p.can_update { act(mut v, "u", if p.update.is_empty() { a.t("plugins.checkUpdate") } else { a.tp("plugins.updateTo", [("version", p.update.clone())]) }, gn.uikit.Btn { kind: if p.update.is_empty() { .Secondary } else { .Primary }, icon: .Some(.Refresh), disabled: p.busy }, px(.Update(id.clone()))) }
+        if !p.before.is_empty() { act(mut v, "o", a.tp("plugins.backTo", [("version", p.before.clone())]), gn.uikit.Btn { icon: .Some(.ArrowBackUp), disabled: p.busy }, px(.RollBack(id.clone()))) }
+        gn.uikit.flex(mut v, "x")
+        if !p.official { act(mut v, "r", a.t("plugins.remove"), gn.uikit.Btn { kind: .Ghost, icon: .Some(.Trash), disabled: p.busy }, .Show(.RemovePlugin(id.clone()))) }
+    })
+}
+
+fn plugin_details(a: App, mut v: ui.View<Msg>, p: gn.contract.PluginInfo, w: f32) {
+    v.col("d", ui.Box { h: .Hug, gap: 16.0, pad: ui.Insets.xy(16.0, 14.0) }, |mut v| {
+        if !p.description.is_empty() { gn.uikit.para(mut v, "about", p.description, w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT, lh: 19.0 }) }
+        v.col("who", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+            let lines: Vec<str> = [a.tp("plugins.publisherIs", [("name", p.publisher.clone())])]
+            if !p.fingerprint.is_empty() { lines.push(a.tp("plugins.keyIs", [("key", p.fingerprint.clone())])) }
+            if !p.bundle.is_empty() { lines.push(a.tp("plugins.cameWith", [("name", p.bundle.clone())])) }
+            if !p.license.is_empty() { lines.push(a.tp("plugins.licenseIs", [("name", p.license.clone())])) }
+            for n in 0..lines.len() { v.row_ix(n, ui.Box { h: .Hug }, |mut v| { gn.uikit.para(mut v, "t", lines[n], w, dim_ink()) }) }
+            if !p.source_url.is_empty() { link_button(mut v, "s", a.t("plugins.source"), 12.0, false, px(.OpenSource(p.plugin_id.clone()))) }
+        })
+        if !p.permissions.is_empty() {
+            v.col("a", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                detail_head(mut v, "h", a.t("settings.plugins.apiPermissions"))
+                for n in 0..p.permissions.len() {
+                    let x = p.permissions[n]
+                    permission_row(a, mut v, n, x, w, if p.official { 0.0 } else { 34.0 }, |mut v| {
+                        if !p.official { gn.uikit.switch_box(mut v, "s", permission_text(a, x.id), x.granted, p.needs_account, px(.SetPermission { plugin_id: p.plugin_id.clone(), permission: x.id.clone(), on: !x.granted })) }
+                    })
+                }
+            })
+        }
+        if !p.grants.is_empty() {
+            v.col("g", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+                detail_head(mut v, "h", a.t("plugins.grants"))
+                for n in 0..p.grants.len() {
+                    let g = p.grants[n]
+                    v.row_ix(n, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                        gn.uikit.icon(mut v, "i", match g.kind { .Folder => .Folder, .Program => .Terminal2, .Launch => .PlayerPlay }, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+                        gn.uikit.txt_fill(mut v, "t", g.label, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                        link_button(mut v, "r", a.t("plugins.takeBack"), 12.0, false, px(.RemoveGrant { plugin_id: p.plugin_id.clone(), id: g.id.clone() }))
+                    })
+                }
+            })
+        }
+        if !p.native_access.is_empty() {
+            v.col("n", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+                detail_head(mut v, "h", a.t("settings.plugins.nativeAccess"))
+                native_pills(a, mut v, p.native_access, w)
+            })
+        }
+        if !p.official || p.has_form || p.has_window { plugin_buttons(a, mut v, p) }
+    })
+}
+
+fn plugin_card(a: App, mut v: ui.View<Msg>, p: gn.contract.PluginInfo, w: f32) {
+    let open = a.value("plugin-open") == p.plugin_id
+    let provider = p.provider_id.clone() ?? ""
+    let expired = !provider.is_empty() && a.snap.store_accounts.any(|x| x.provider == provider && x.state is .Expired | .CredentialError)
+    let card = open_card(mut v, p.plugin_id, w, if expired { gn.uikit.COLOR_WARNING } else if open { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE })
+    let dim = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
+    v.row("h", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.all(16.0) }, |mut v| {
+        icon_box(mut v, "i", if p.official { gn.uikit.IconName.named(p.icon) ?? .Puzzle } else { .Puzzle }, false)
+        v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut v| {
+            v.row("n", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.txt(mut v, "n", p.name, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                gn.uikit.txt(mut v, "v", p.version, dim)
+                gn.uikit.pill(mut v, "o", a.t(if p.official { "settings.plugins.origin.official" } else { "settings.plugins.origin.community" }), if p.official { .Brand } else { .Neutral }, .Some(if p.official { .ShieldCheck } else { .UsersGroup }))
+                if p.development { gn.uikit.pill(mut v, "d", a.t("plugins.testKey"), .Warning) }
+            })
+            v.row("id", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                v.on_click(.All([.Do(.CopyText(p.plugin_id.clone())), .Say(COPIED.clone())]))
+                gn.uikit.icon(mut v, "i", .Copy, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                gn.uikit.txt(mut v, "t", p.plugin_id, gn.uikit.Ink { hover: gn.uikit.COLOR_TEXT_DEFAULT, ..dim })
+            })
+        })
+        plugin_state(a, mut v, p)
+        if p.status is .Failed { act(mut v, "b", a.t("settings.plugins.start"), gn.uikit.Btn { icon: .Some(.Refresh), disabled: p.needs_account }, .Do(.RestartPlugin(p.plugin_id.clone()))) }
+        else if p.status is .Installed { act(mut v, "b", a.t(if p.enabled { "settings.plugins.stop" } else { "settings.plugins.start" }), gn.uikit.Btn { icon: .Some(if p.enabled { .Square } else { .PlayerPlay }), disabled: p.busy }, .Do(.SetPluginEnabled { plugin_id: p.plugin_id.clone(), enabled: !p.enabled })) }
+    })
+    if expired {
+        gn.uikit.hr(mut v, "he")
+        v.row("e", ui.Box { h: .Hug, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_WARNING, 0.12, gn.uikit.COLOR_SECONDARY))), pad: ui.Insets.xy(16.0, 10.0) }) }, |mut v| {
+            v.on_click(.Settings(.Stores))
+            gn.uikit.icon(mut v, "i", .AlertTriangle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+            gn.uikit.para(mut v, "t", a.t("settings.plugins.expiredSession"), w - 56.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT, lh: 17.0 })
+        })
+    }
+    if !p.problem.is_empty() { amber_line(mut v, "why", plugin_problem(a, p.problem), w - 2.0) }
+    else if !p.official && p.enabled && !p.running && !p.needs_account && !p.busy && p.permissions.any(|x| x.required && !x.granted) { amber_line(mut v, "why", a.t("plugins.missingPermission"), w - 2.0) }
+    gn.uikit.hr(mut v, "hp")
+    v.row("p", ui.Box { h: .Fixed { pt: 42.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
+        gn.uikit.txt(mut v, "l", a.t("settings.plugins.permissions"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+        for x in p.native_access { let (label, mark) = native_pill(a, x); gn.uikit.pill(mut v, x, label, .Neutral, mark) }
+        gn.uikit.flex(mut v, "f")
+        link_button(mut v, "d", a.t(if open { "settings.plugins.hideDetails" } else { "settings.plugins.details" }), 12.0, false, .Set { name: "plugin-open", value: if open { "" } else { p.plugin_id.clone() } })
+    })
+    if open {
+        gn.uikit.hr(mut v, "hd")
+        plugin_details(a, mut v, p, w - 34.0)
+    }
+    v.end(move card)
+}
+
+fn plugins_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    if a.snap.plugins.is_empty() { gn.uikit.para(mut v, "none", a.t("plugins.empty"), w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
+    let only = a.value("plugin-origin")
+    for p in a.snap.plugins { if only.is_empty() || p.official == (only == "official") { plugin_card(a, mut v, p, w) } }
+    let signed = a.signed_in()
+    let label = a.t("plugins.import")
+    let reading = a.snap.plugin_view.reading
+    let side = btn_w(mut v, label, true)
+    let card = open_card(mut v, "add", w, gn.uikit.COLOR_BORDER_SUBTLE)
+    v.row("r", ui.Box { h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets.all(16.0) }, |mut v| {
+        let room = w - 50.0 - side
+        v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", a.t("plugins.importTitle"), gn.uikit.Ink { size: 14.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.para(mut v, "h", a.t(if signed { "plugins.importHelp" } else { "plugins.importNeedsAccount" }), room, dim_ink())
+        })
+        act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.Plus), disabled: !signed || reading, busy: reading }, px(.Import))
+    })
+    v.end(move card)
+    gn.uikit.callout(mut v, "note", .Neutral, .InfoCircle, "", a.t("settings.plugins.communityNote"), w)
+}
+
+// ---- Before the installation -------------------------------------------------------------------
+
+fn grant_name(plugin: str, permission: str) -> str { "plugin-grant:$plugin|$permission" }
+
+fn granted_now(a: App, plugin: str, p: gn.contract.PluginPermission) -> bool {
+    if p.required { return true }
+    match a.values.lookup(grant_name(plugin, p.id)) { .Some(x) => x == "1", .None => p.granted }
+}
+
+fn granted_all(a: App, r: gn.contract.PluginReview) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for x in r.parts { for p in x.permissions { if granted_now(a, x.plugin_id, p) { out.push((x.plugin_id.clone(), p.id.clone())) } } }
+    out
+}
+
+fn part_title(a: App, x: gn.contract.PluginPart) -> str {
+    if x.installed.is_empty() { a.tp("plugins.newVersion", [("version", x.version.clone())]) }
+    else { a.tp("plugins.fromTo", [("old", x.installed.clone()), ("new", x.version.clone())]) }
+}
+
+fn review_part(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.PluginPart, w: f32) {
+    let room = w - 32.0
+    v.col_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(16.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.txt(mut v, "n", x.name, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.txt(mut v, "v", part_title(a, x), dim_ink())
+            gn.uikit.pill(mut v, "k", a.t(if x.provider { "plugins.kind.provider" } else { "plugins.kind.extension" }), .Neutral)
+        })
+        gn.uikit.txt(mut v, "id", x.plugin_id, dim_ink())
+        if !x.description.is_empty() { gn.uikit.para(mut v, "d", x.description, room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT, lh: 19.0 }) }
+        if !x.permissions.is_empty() {
+            v.col("p", ui.Box { h: .Hug }, |mut v| {
+                detail_head(mut v, "h", a.t("settings.plugins.apiPermissions"))
+                for k in 0..x.permissions.len() {
+                    let p = x.permissions[k]
+                    let on = granted_now(a, x.plugin_id, p)
+                    permission_row(a, mut v, k, gn.contract.PluginPermission { granted: on, ..p.clone() }, room, 34.0, |mut v| { gn.uikit.switch_box(mut v, "s", permission_text(a, p.id), on, p.required, .Set { name: grant_name(x.plugin_id, p.id), value: if on { "0" } else { "1" } }) })
+                }
+            })
+        }
+        if !x.native_access.is_empty() {
+            v.col("a", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+                detail_head(mut v, "h", a.t("settings.plugins.nativeAccess"))
+                native_pills(a, mut v, x.native_access, room)
+            })
+        }
+        let name = "plugin-license:${x.plugin_id}"
+        let shown = a.value(name) == "1"
+        v.col("l", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+            v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.txt(mut v, "t", a.tp("plugins.licenseIs", [("name", x.license.clone())]), dim_ink())
+                if !x.license_text.is_empty() { link_button(mut v, "o", a.t(if shown { "plugins.hideLicense" } else { "plugins.showLicense" }), 12.0, false, .Set { name: name.clone(), value: if shown { "0" } else { "1" } }) }
+            })
+            if shown {
+                let lines: Vec<str> = []
+                for t in std.text.split(x.license_text, "\n") { for c in gn.text.chunks(t, std.num.max<f32>(20.0, std.f32.floor((room - 26.0) / 7.23)).to_u64()) { lines.push(c.clone()) } }
+                let h = std.num.min<f32>(180.0, lines.len().to_f32() * 16.8 + 16.0)
+                v.stack("b", ui.Box { h: .Hug, style: v.style(ui.Style { clip_children: true, ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| { mono_text(a, mut v, "m", name, lines, room - 2.0, h, 8.0, 16.8) })
+            }
+        })
+    })
+}
+
+fn review_foot(a: App, mut v: ui.View<Msg>, r: gn.contract.PluginReview, known: bool) {
+    let blocked = !r.problem.is_empty()
+    let agreed = a.value("plugin-consent") == "1"
+    if !blocked {
+        v.row("k", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            v.on_click(.Set { name: "plugin-consent", value: if agreed { "0" } else { "1" } })
+            v.describe(0u8, a.t("plugins.consent"))
+            gn.uikit.check_mark(mut v, "c", if agreed { .On } else { .Off })
+            gn.uikit.txt(mut v, "t", a.t("plugins.consent"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+        })
+    }
+    gn.uikit.flex(mut v, "x")
+    gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { h: 32.0, disabled: r.busy }, px(.CloseReview))
+    if !blocked { gn.uikit.button(mut v, "i", a.t(if known { "plugins.update" } else { "plugins.install" }), gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: !agreed || r.busy, loading: r.busy }, px(.Install { granted: granted_all(a, r) })) }
+}
+
+fn plugin_review(a: App, mut v: ui.View<Msg>, r: gn.contract.PluginReview) {
+    let stop = px(.CloseReview)
+    let known = r.parts.any(|x| !x.installed.is_empty())
+    let sub = if r.bundle { a.tp("plugins.bundleOf", [("n", "${r.parts.len()}")]) } else { a.t(if known { "plugins.reviewUpdate" } else { "plugins.reviewNew" }) }
+    let spec = gn.uikit.ModalSpec { title: a.tp(if known { "plugins.updateTitle" } else { "plugins.reviewTitle" }, [("name", r.name.clone())]), subtitle: sub, w: 640.0, h: 620.0, at: a.float("plugin-review"), footer: true, close_label: a.t("drmFree.close") }
+    let m = gn.uikit.modal(mut v, "plugin-review", spec, stop.clone(), |e| drag("plugin-review", e))
+    let w = m.w - 40.0
+    let blocked = !r.problem.is_empty()
+    v.scroll("b", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.xy(20.0, 16.0) }, |mut v| {
+        if blocked { strip(mut v, "e", .Danger, false, plugin_problem(a, r.problem), w, 13.0) }
+        v.col("who", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+            gn.uikit.para(mut v, "p", a.tp("plugins.publisherIs", [("name", r.publisher.clone())]), w, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.para(mut v, "k", a.tp("plugins.keyIs", [("key", r.fingerprint.clone())]), w, dim_ink())
+            gn.uikit.para(mut v, "n", a.t("plugins.publisherNote"), w, dim_ink())
+        })
+        if r.development { gn.uikit.callout(mut v, "dev", .Warning, .AlertTriangle, a.t("plugins.testKey"), a.t("plugins.testKeyNote"), w) }
+        for n in 0..r.parts.len() { review_part(a, mut v, n, r.parts[n], w) }
+        if !blocked {
+            gn.uikit.callout(mut v, "native", .Warning, .AlertTriangle, a.t("plugins.nativeTitle"), a.t("plugins.nativeNote"), w)
+        }
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("plugin-review", e), |mut v| { review_foot(a, mut v, r, known) })
+}
+
+// ---- Questions, settings and removal -----------------------------------------------------------
+
+fn plugin_question(a: App, mut v: ui.View<Msg>, q: gn.contract.PluginQuestion) {
+    let no = px(.Answer { ticket: q.ticket, allow: false })
+    let (key, yes, name) = match q.kind {
+        .Folder => ("folder", "plugins.chooseFolder", gn.uikit.IconName.Folder)
+        .Program => ("program", "plugins.chooseProgram", gn.uikit.IconName.Terminal2)
+        .Launch => ("launch", "plugins.allow", gn.uikit.IconName.PlayerPlay)
+        .Restore => ("restore", "plugins.openRestore", gn.uikit.IconName.ArrowBackUp)
+        .Tools => ("tools", "plugins.openTools", gn.uikit.IconName.Tool)
+    }
+    let p = gn.uikit.confirm(mut v, "plugin-question", .Warning, name, a.tp("plugins.ask.$key", [("plugin", q.plugin.clone()), ("game", q.game.clone())]), a.t("plugins.ask.$key.note"), no, 480.0)
+    if !q.reason.is_empty() || !q.detail.is_empty() {
+        v.col("w", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+            if !q.reason.is_empty() { gn.uikit.para(mut v, "r", a.tp("plugins.itsReason", [("plugin", q.plugin.clone()), ("reason", q.reason.clone())]), 404.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT, lh: 17.0 }) }
+            if !q.detail.is_empty() { gn.uikit.para(mut v, "d", q.detail, 404.0, dim_ink()) }
+        })
+    }
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "n", a.t("plugins.deny"), gn.uikit.Btn { h: 32.0 }, no.clone())
+        gn.uikit.button(mut v, "y", a.t(yes), gn.uikit.Btn { kind: .Primary, h: 32.0 }, px(.Answer { ticket: q.ticket, allow: true }))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+fn form_name(key: str) -> str { "plugin-field:$key" }
+
+/// Copies the saved values to the controls of the form.
+fn fill_plugin_form(mut a: App, f: gn.contract.PluginForm) {
+    for x in f.fields { match x.kind { .Text | .Number => a.set_text(form_name(x.key), x.value), .Toggle | .Choice => a.values.insert(form_name(x.key), x.value.clone()) } }
+}
+
+fn form_values(a: App, f: gn.contract.PluginForm) -> Vec<(str, str)> { [(x.key.clone(), match x.kind { .Text | .Number => a.text(form_name(x.key)), .Toggle | .Choice => a.value(form_name(x.key)) }) for x in f.fields] }
+
+fn number_ok(text: str) -> bool { text.trim().is_empty() || (try { let _ = std.num.parse_f64(text.trim())?; true } catch { std.Malformed { .. } => false }) }
+
+fn form_ok(a: App, f: gn.contract.PluginForm) -> bool { !f.fields.any(|x| x.kind is .Number && !number_ok(a.text(form_name(x.key)))) }
+
+fn plugin_form(a: App, mut v: ui.View<Msg>, f: gn.contract.PluginForm) {
+    let stop = px(.CloseForm)
+    let spec = gn.uikit.ModalSpec { title: a.tp("plugins.settingsOf", [("name", f.name.clone())]), subtitle: "", w: 520.0, h: 460.0, at: a.float("plugin-form"), footer: true, close_label: a.t("drmFree.close") }
+    let m = gn.uikit.modal(mut v, "plugin-form", spec, stop.clone(), |e| drag("plugin-form", e))
+    let w = m.w - 40.0
+    if f.loading { gn.uikit.notice(mut v, "l", .Loader2, false, a.t("plugins.formLoading"), "", w) }
+    else if !f.problem.is_empty() { gn.uikit.notice(mut v, "e", .AlertTriangle, true, a.t("plugins.formFailed"), plugin_problem(a, f.problem), w) }
+    else if f.fields.is_empty() { gn.uikit.notice(mut v, "n", .Settings, false, a.t("plugins.formEmpty"), "", w) }
+    else {
+        v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.xy(20.0, 16.0) }, |mut v| {
+            for n in 0..f.fields.len() {
+                let x = f.fields[n]
+                let name = form_name(x.key)
+                let bad = x.kind is .Number && !number_ok(a.text(name))
+                v.row_ix(n, ui.Box { h: .Hug }, |mut v| {
+                    match x.kind {
+                        .Toggle => {
+                            let on = a.value(name) == "true"
+                            v.row("r", ui.Box { h: .Hug, gap: 16.0, align: .Center }, |mut v| {
+                                v.col("t", ui.Box { w: .Fixed { pt: w - 50.0 }, h: .Hug, gap: 3.0 }, |mut v| {
+                                    gn.uikit.txt_fill(mut v, "l", x.label, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                                    if !x.help.is_empty() { gn.uikit.para(mut v, "h", x.help, w - 50.0, dim_ink()) }
+                                })
+                                gn.uikit.switch_box(mut v, "s", x.label, on, false, .Set { name: name.clone(), value: if on { "false" } else { "true" } })
+                            })
+                        }
+                        .Choice => {
+                            let shown = ""
+                            for o in x.options { if o.0 == a.value(name) { shown = o.1.clone() } }
+                            gn.uikit.field(mut v, "f", x.label, x.help, false, w, |mut v| { picker(a, mut v, "s", "plugin-choice:${x.key}", shown, false, false, w) })
+                        }
+                        _ => gn.uikit.field(mut v, "f", x.label, if bad { a.t("plugins.notNumber") } else { x.help.clone() }, bad, w, |mut v| { field_input(a, mut v, "i", name, x.label, "", gn.uikit.Input {}) })
+                    }
+                })
+            }
+        })
+    }
+    gn.uikit.modal_end(mut v, move m, |e| drag("plugin-form", e), |mut v| {
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { h: 32.0 }, stop.clone())
+        gn.uikit.button(mut v, "s", a.t("settings.unsaved.save"), gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: f.loading || !f.problem.is_empty() || f.fields.is_empty() || !form_ok(a, f) }, px(.SaveForm(form_values(a, f))))
+    })
+}
+
+fn remove_plugin(a: App, mut v: ui.View<Msg>, id: str) {
+    let name = id.clone()
+    let bundle = ""
+    for p in a.snap.plugins { if p.plugin_id == id { name = p.name.clone(); bundle = p.bundle.clone() } }
+    let p = gn.uikit.confirm(mut v, "remove-plugin", .Danger, .Trash, a.tp("plugins.removeTitle", [("name", name)]), if bundle.is_empty() { a.t("plugins.removeNote") } else { a.tp("plugins.removeBundle", [("name", bundle)]) }, Msg.Hide)
+    let keep = a.value("plugin-keep") != "0"
+    v.col("c", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        gn.uikit.radio_card(mut v, "k", a.t("plugins.keepData"), a.t("plugins.keepDataNote"), keep, false, 410.0, .Set { name: "plugin-keep", value: "1" })
+        gn.uikit.radio_card(mut v, "d", a.t("plugins.deleteData"), a.t("plugins.deleteDataNote"), !keep, false, 410.0, .Set { name: "plugin-keep", value: "0" })
+    })
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "r", a.t("plugins.remove"), gn.uikit.Btn { kind: .Danger, h: 32.0, icon: .Some(.Trash) }, .All([px(.Remove { plugin_id: id.clone(), keep_data: keep }), .Hide]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+fn plugin_dialogs(a: App, mut v: ui.View<Msg>) {
+    let x = a.snap.plugin_view
+    if x.form is .Some(f) { plugin_form(a, mut v, f) }
+    if x.review is .Some(r) { plugin_review(a, mut v, r) }
+    if x.question is .Some(q) { plugin_question(a, mut v, q) }
+}
+
+/// Prepares the controls of a review or a form that the new snapshot opens.
+fn plugin_changes(mut a: App, s: gn.contract.Snapshot) {
+    if s.plugin_view.review is .Some(_) && a.snap.plugin_view.review is .None {
+        for k in a.values.keys() { if k.starts_with("plugin-grant:") || k.starts_with("plugin-license:") { let _ = a.values.remove(k) } }
+        a.values.insert("plugin-consent", "0")
+    }
+    if s.plugin_view.form is .Some(f) && !f.loading && !(a.snap.plugin_view.form is .Some(o) && !o.loading && o.plugin_id == f.plugin_id) { fill_plugin_form(mut a, f) }
+}
+
+/// The messages of plugins, and why the last job of the user failed.
+fn plugin_notices(mut a: App, s: gn.contract.Snapshot) {
+    let x = s.plugin_view
+    if x.problems != a.seen.plugin_problems {
+        a.seen.plugin_problems = x.problems
+        let title = plugin_problem(a, x.problem)
+        a.toast(Toast { id: "plugin-problem", tone: if x.problem == "up_to_date" { .Success } else { .Danger }, title })
+    }
+    for n in x.notes {
+        if n.serial <= a.seen.plugin_note { continue }
+        a.seen.plugin_note = n.serial
+        a.toast(Toast { id: "plugin-note-${n.serial}", title: "${n.plugin}: ${n.title}", body: n.body.clone() })
+    }
+}

@@ -1,0 +1,97 @@
+namespace gn.contract
+
+test "provider and storage method values keep their names" {
+    assert Provider.Discord == .Discord
+    assert StorageMethod.WindowsCredentialManager != .PrivateFile
+    assert Notice.SignOutNotConfirmed != .SignInUnavailable
+}
+
+test "user keeps its fields" {
+    let user = User { id: "u1", name: "cassi", email: .Some("c@example.test"), image: .None }
+    assert user.name == "cassi"
+    assert user.email == .Some("c@example.test")
+    assert user.image == .None
+}
+
+test "window geometry writes the stored shape with null for an unknown position" {
+    let geometry = WindowGeometry { width: 1280, height: 720, maximized: false }
+    assert std.json.encode(geometry) == "{\"x\":null,\"y\":null,\"width\":1280,\"height\":720,\"maximized\":false}"
+}
+
+test "window geometry round trips a stored payload" {
+    let json = "{\"x\":100,\"y\":50,\"width\":1280,\"height\":720,\"maximized\":false}"
+    let geometry: WindowGeometry = std.json.decode(json) ?? WindowGeometry { width: 0, height: 0, maximized: false }
+    assert geometry.x == .Some(100)
+    assert geometry.y == .Some(50)
+    assert geometry.maximized == false
+}
+
+test "app preferences defaults are right" {
+    let preferences = AppPreferences.default()
+    assert preferences.start_with_windows
+    assert preferences.start_minimized
+    assert preferences.close_to_tray
+    assert preferences.locale == LocalePreference.System
+    assert preferences.show_status_bar
+    assert preferences.start_scope == .Last
+    assert preferences.discovery_on_start
+    assert preferences.discovery_realtime
+    assert preferences.tool_auto_check
+    assert preferences.tool_default_channel == ToolChannel.Stable
+    assert preferences.shared_excluded == []
+}
+
+test "app preferences store every camelCase field" {
+    let preferences = AppPreferences.default()
+    let json = std.json.encode(preferences)
+    let expected = "{\"startWithWindows\":true,\"startMinimized\":true,\"closeToTray\":true,\"locale\":\"system\",\"showStatusBar\":true,\"startScope\":\"last\",\"discoveryOnStart\":true,\"discoveryRealtime\":true,\"toolAutoCheck\":true,\"toolDefaultChannel\":\"stable\",\"sharedExcluded\":[]}"
+    assert json == expected
+}
+
+test "app preferences decode a database written before preferences existed" {
+    let preferences: AppPreferences = std.json.decode("{}") ?? AppPreferences { start_with_windows: false, ..AppPreferences.default() }
+    assert preferences.start_with_windows
+    assert preferences.locale == .System
+}
+
+test "shared excluded keeps the sorted set invariant" {
+    let preferences = AppPreferences.with_shared_excluded(move AppPreferences.default(), move ["steam", "gog", "steam"])
+    assert preferences.shared_excluded == ["gog", "steam"]
+    let json = std.json.encode(AppPreferences { shared_excluded: ["gog", "steam"], ..AppPreferences.default() })
+    assert json.ends_with("\"sharedExcluded\":[\"gog\",\"steam\"]}")
+}
+
+test "settings store window and preferences together" {
+    let settings = Settings { window: .Some(WindowGeometry { width: 800, height: 600, maximized: true }) }
+    let json = std.json.encode(settings)
+    assert json.starts_with("{\"window\":{\"x\":null,\"y\":null,\"width\":800,\"height\":600,\"maximized\":true},\"preferences\":{")
+    let back: Settings = std.json.decode(json) ?? Settings.default()
+    assert back == settings
+}
+
+test "settings decode a payload with no preferences key" {
+    let settings: Settings = std.json.decode("{\"window\":null}") ?? Settings { window: .Some(WindowGeometry { width: 1, height: 1, maximized: false }) }
+    assert settings.window == .None
+    assert settings.preferences.start_with_windows
+}
+
+test "a preference patch names its field once" {
+    let patch = AppPreferencePatch.Locale(.PtBr)
+    assert patch == AppPreferencePatch.Locale(.PtBr)
+    assert patch != AppPreferencePatch.Locale(.En)
+    assert AppPreferencePatch.StartWithWindows(true) != AppPreferencePatch.CloseToTray(true)
+}
+
+test "playtime source defaults to store" {
+    assert PlaytimeSource.default() == .Store
+    assert PlaytimeSource.Internal != .Store
+}
+
+test "tracking view reports a running session start once" {
+    let starts = Map.new()
+    starts.insert("game_1", 1_700_000_000i64)
+    let tracking = TrackingView { title: "Game", available: true, running: ["game_1"], session_started_at: move starts }
+    assert tracking.session_started("game_1") == .Some(1_700_000_000)
+    assert tracking.session_started("game_2") == .None
+    assert tracking.running == ["game_1"]
+}

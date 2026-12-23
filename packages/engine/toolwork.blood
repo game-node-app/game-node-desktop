@@ -1,0 +1,449 @@
+/// The work behind the game tools: releases, downloads and the changes in a game folder. A record
+/// with copies of the replaced files is on the disk before the first change, so every install can be
+/// taken back, also after a sudden end.
+namespace gn.engine
+
+const PACKAGE_LIMIT: u64 = 2_147_483_648
+const LOOK_LIMIT: u64 = 10_000
+const RECORD: str = "record.json"
+
+pub struct ToolWish {
+    /// The plugin of the store names this game as one with anti-cheat.
+    pub listed: bool = false
+    pub entry: str
+    pub title: str
+    pub root: str
+    pub target: str
+    pub proxy: str
+    pub reset: bool = false
+    pub confirmed: bool = false
+    pub release: gn.contract.ToolRelease
+    pub paths: gn.os.DataPaths
+}
+
+pub enum ToolJob {
+    /// Takes back what a sudden end cut, and reads what is installed and downloaded.
+    Load(gn.os.DataPaths)
+    Fetch { tool: str, channel: gn.contract.ToolChannel }
+    Inspect { seq: u64, entry: str, listed: bool, title: str, root: str, chosen: str, names: SaveTool }
+    Pick { seq: u64, root: str, title: str, kind: str }
+    Install { seq: u64, wish: ToolWish }
+    Remove { seq: u64, entry: str, tool: str, root: str, paths: gn.os.DataPaths }
+    /// Removes one package, or all of them when `path` is empty.
+    DropPackages { paths: gn.os.DataPaths, path: str }
+}
+
+pub enum ToolEvent {
+    Loaded { records: Vec<ToolRecord>, cache: Vec<CachedPackage> }
+    /// `.None` when the answer did not come.
+    Fetched { tool: str, channel: gn.contract.ToolChannel, releases: Option<Vec<gn.contract.ToolRelease>> }
+    Inspected { seq: u64, found: Option<gn.contract.TargetInspection> }
+    Picked { seq: u64, target: str, error: Option<gn.contract.ToolOperation> }
+    /// An install or a removal ended; `error` is there when it did not work.
+    Done { seq: u64, error: Option<ToolError>, records: Vec<ToolRecord>, cache: Vec<CachedPackage> }
+    Cache(Vec<CachedPackage>)
+}
+
+fn report(move e: ToolEvent) needs { Inbox } { Inbox.put(.Tool(move e)) }
+
+pub fn tool_job(j: ToolJob) needs { Inbox, gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    match j {
+        .Load(paths) => {
+            let _ = try { drop_folder(staging(paths))?; true } catch { _ => false }
+            for r in records(paths) { if r.phase != ToolPhase.Installed { let _ = try { take_back(r, r.root, paths)?; true } catch { _ => false } } }
+            report(.Loaded { records: records(paths), cache: cached(paths) })
+        }
+        .Fetch { tool, channel } => {
+            let got: Option<Vec<gn.contract.ToolRelease>> = match tool_named(tool) { .Some(t) => fetch(t, channel), .None => .None }
+            report(.Fetched { tool: tool.clone(), channel: channel.clone(), releases: got })
+        }
+        .Inspect { seq, entry, listed, title, root, chosen, names } => report(.Inspected { seq, found: try { Option.Some(inspect_game(entry, listed, title, root, chosen, names)?) } catch { _ => .None } })
+        .Pick { seq, root, title, kind } => {
+            let path = ""
+            let error: Option<gn.contract.ToolOperation> = .None
+            try { path = gn.os.Desk.pick_file(title, kind, "*.exe")?; path = target_in(root, path)? } catch {
+                gn.os.DeskError.Cancelled => { path = "" }
+                gn.os.DeskError.Unsupported => { path = ""; error = .Some(.Failed { message: "the executable picker is unsupported on this platform", code: .PickerUnsupported }) }
+                ToolError { text, code } => { path = ""; error = .Some(.Failed { message: text, code }) }
+                _ => { path = ""; error = .Some(.Failed { message: "the executable picker stopped", code: .PickerFailed }) }
+            }
+            report(.Picked { seq, target: path, error })
+        }
+        .Install { seq, wish } => {
+            let dir = gn.os.join(staging(wish.paths), random_text(8u64))
+            let error: Option<ToolError> = try { install(wish, dir)?; .None } catch { e => .Some(e) }
+            let _ = try { drop_folder(dir)?; true } catch { _ => false }
+            report(.Done { seq, error, records: records(wish.paths), cache: cached(wish.paths) })
+        }
+        .Remove { seq, entry, tool, root, paths } => {
+            let error: Option<ToolError> = .None
+            for r in records(paths) {
+                if r.entry != entry || r.tool != tool { continue }
+                error = try { let at = open_root(root)?; stand_still(at)?; take_back(r, at, paths)?; .None } catch { e => .Some(e) }
+            }
+            report(.Done { seq, error, records: records(paths), cache: cached(paths) })
+        }
+        .DropPackages { paths, path } => {
+            let all = paths.tools_cache_dir()
+            let _ = try { drop_folder(if path.is_empty() { all.clone() } else { gn.contract.folder_of(path) })?; true } catch { _ => false }
+            report(.Cache(cached(paths)))
+        }
+    }
+}
+
+fn staging(p: gn.os.DataPaths) -> str { gn.os.join(p.private_dir(), "tool-staging") }
+fn trouble(what: str) -> ToolError { ToolError { code: .DiskFailed, text: what.clone() } }
+
+// --- records --------------------------------------------------------------------------------------
+
+fn record_dir(p: gn.os.DataPaths, entry: str, tool: str) -> str { gn.os.join(gn.os.join(p.tool_backups_dir(), path_part(entry)), path_part(tool)) }
+
+fn write_record(p: gn.os.DataPaths, r: ToolRecord) -> () needs { std.sys.Fs } fails { ToolError } {
+    let dir = record_dir(p, r.entry, r.tool)
+    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic(gn.os.join(dir, RECORD), std.bytes.of_str(std.json.encode(r)))? } catch { _ => fail trouble("the install record could not be written") }
+}
+
+fn records(p: gn.os.DataPaths) -> Vec<ToolRecord> needs { std.sys.Fs } {
+    let out: Vec<ToolRecord> = []
+    for a in (std.sys.Fs.list(p.tool_backups_dir()) ?? []) {
+        let game = gn.os.join(p.tool_backups_dir(), a.name)
+        for b in (std.sys.Fs.list(game) ?? []) {
+            try { out.push(std.json.decode<ToolRecord>(std.sys.Fs.read_text(gn.os.join(gn.os.join(game, b.name), RECORD))?)?) } catch { _ => {} }
+        }
+    }
+    out
+}
+
+// --- packages -------------------------------------------------------------------------------------
+
+/// `<cache>/<tool>/<channel>/<version>/<file>`, with the checksum in a second file.
+fn cached(p: gn.os.DataPaths) -> Vec<CachedPackage> needs { std.sys.Fs } {
+    let out: Vec<CachedPackage> = []
+    for tool in (std.sys.Fs.list(p.tools_cache_dir()) ?? []) {
+        for word in ["stable", "nightly"] {
+            let top = gn.os.join(gn.os.join(p.tools_cache_dir(), tool.name), word)
+            for version in (std.sys.Fs.list(top) ?? []) {
+                let dir = gn.os.join(top, version.name)
+                for f in (std.sys.Fs.list(dir) ?? []) {
+                    let low = gn.text.lower(f.name)
+                    if !low.ends_with(".7z") && !low.ends_with(".zip") { continue }
+                    let path = gn.os.join(dir, f.name)
+                    let bytes = try { std.sys.Fs.stat(path)?.len } catch { _ => 0u64 }
+                    out.push(CachedPackage { tool: tool.name.clone(), channel: if word == "nightly" { .Nightly } else { .Stable }, version: version.name.clone(), verified: there("$path.sha256"), path, bytes })
+                }
+            }
+        }
+    }
+    out
+}
+
+fn fetch(t: GameTool, channel: gn.contract.ToolChannel) -> Option<Vec<gn.contract.ToolRelease>> needs { gn.net.Http } {
+    let url = "https://api.github.com/repos/${if channel is .Nightly { t.nightly } else { t.stable }}/releases?per_page=20"
+    let r = try { gn.net.Http.send(gn.net.Request { url, headers: [("Accept", "application/vnd.github+json")], total_ms: 60_000 })? } catch { _ => return .None }
+    if !r.ok() { return .None }
+    read_releases(t, channel, r.text())
+}
+
+fn sha_of(path: str) -> str needs { std.sys.Fs } fails { ToolError } {
+    let bytes = try { std.sys.Fs.read(path)? } catch { _ => fail trouble("a file could not be read") }
+    std.enc.hex_str(std.crypto.sha256(bytes))
+}
+
+/// The package of a release on this PC; it comes from GitHub when it is not there or not whole.
+fn package_of(r: gn.contract.ToolRelease, p: gn.os.DataPaths) -> str needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Random } fails { ToolError } {
+    let name = r.asset_name
+    if name.is_empty() || name != path_part(name) || name.ends_with(".sha256") { fail ToolError { code: .DownloadFailed, text: "Download failed: Invalid download file name: $name" } }
+    let dir = gn.os.join(gn.os.join(gn.os.join(p.tools_cache_dir(), path_part(r.tool_id)), channel_word(r.channel)), path_part(r.version))
+    let path = gn.os.join(dir, name)
+    let mark = "$path.sha256"
+    let given = match r.sha256 { .Some(s) => s.clone(), .None => "" }
+    if there(path) {
+        let expected = if given.is_empty() { std.sys.Fs.read_text(mark) ?? "" } else { given.clone() }
+        if !expected.is_empty() && sha_of(path)? == expected { return path }
+        try { std.sys.Fs.remove(path)? } catch { _ => fail trouble("an old download could not be removed") }
+    }
+    if !from_github(r.download_url) { fail ToolError { code: .DownloadFailed, text: "Download failed: Untrusted or forbidden download URL: ${r.download_url}" } }
+    // The end of the name stays, so the content check knows the kind.
+    let coming = gn.os.join(dir, "part-${random_text(6u64)}-$name.part")
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => fail trouble("the download folder could not be made") }
+    let sum = try {
+        let answer = try { gn.net.Http.send(gn.net.Request { url: r.download_url.clone(), file: coming.clone(), redirects: 5u64, max_bytes: 1_073_741_824u64, total_ms: 900_000 })? } catch { e => fail ToolError { code: .DownloadFailed, text: "Download failed: ${e.why}" } }
+        if !answer.ok() { fail ToolError { code: .DownloadFailed, text: "Download failed: HTTP ${answer.status} downloading ${r.download_url}" } }
+        if !from_github(if answer.url.is_empty() { r.download_url } else { answer.url }) { fail ToolError { code: .DownloadFailed, text: "Download failed: Untrusted or forbidden download URL: ${answer.url}" } }
+        let sum = sha_of(coming)?
+        if !given.is_empty() && sum != given { fail ToolError { code: .ChecksumMismatch, text: "Checksum mismatch for $path: expected $given, actual $sum" } }
+        let _ = unpack(coming, "", name)?
+        try { std.sys.Fs.rename(coming, path)?; std.sys.Fs.write(mark, std.bytes.of_str(sum))? } catch { _ => fail trouble("the download could not be kept") }
+        sum
+    } catch { e => { let _ = try { std.sys.Fs.remove(coming)?; true } catch { _ => false }; fail e } }
+    let _ = sum
+    path
+}
+
+/// Lists a package, and puts its files in `dest` when that is not empty. `name` tells the kind.
+fn unpack(path: str, dest: str, name: str) -> Vec<gn.os.Packed> needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
+    if gn.text.lower(name).ends_with(".zip") { return unzip(path, dest)? }
+    try { gn.os.Desk.unpack(path, dest, PACKAGE_LIMIT)? } catch {
+        gn.os.BadPackage { why } => fail ToolError { code: .BadPackage, text: "Archive extraction failed: $why" }
+        _ => fail ToolError { code: .BadPackage, text: "Archive extraction failed" }
+    }
+}
+
+fn unzip(path: str, dest: str) -> Vec<gn.os.Packed> needs { std.sys.Fs } fails { ToolError } {
+    let options = zip.Options { max_archive_bytes: 1_073_741_824u64, max_entry_bytes: 536_870_912u64, max_inflated_bytes: PACKAGE_LIMIT, max_inflate_bytes: 536_870_912u64 }
+    let out: Vec<gn.os.Packed> = []
+    try {
+        let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(path)?, options)?
+        let total: u64 = 0
+        let count = archive.entries().len()
+        for n in 0..count {
+            let e = archive.entries()[n].clone()
+            let folder = e.path.ends_with("/") || e.path.ends_with("\\")
+            let name = gn.contract.cut_slashes(gn.contract.slashes(e.path))
+            for part in name.split("/") { if part.is_empty() || part == "." || part == ".." || part != path_part(part) { fail ToolError { code: .BadPackage, text: "Archive extraction failed: forbidden path in the archive" } } }
+            if (e.external_attrs >> 16u32) & 0xf000u32 == 0xa000u32 { fail ToolError { code: .BadPackage, text: "Archive extraction failed: symbolic link in the archive" } }
+            total += e.uncompressed_size
+            if total > PACKAGE_LIMIT { fail ToolError { code: .BadPackage, text: "Archive extraction failed: archive exceeds the extraction limit" } }
+            out.push(gn.os.Packed { path: name.clone(), size: e.uncompressed_size, folder })
+            if dest.is_empty() { continue }
+            let to = gn.os.join(dest, name)
+            if folder { std.sys.Fs.make_dir_all(to)?; continue }
+            std.sys.Fs.make_dir_all(gn.contract.folder_of(to))?
+            std.sys.Fs.write(to, archive.bytes_at(n, options)?)?
+        }
+    } catch {
+        ToolError { text, code } => fail ToolError { code, text }
+        std.sys.IoError { .. } => fail trouble("the package could not be read or written")
+        _ => fail ToolError { code: .BadPackage, text: "Archive extraction failed: this is not a good zip archive" }
+    }
+    out
+}
+
+// --- the game folder ------------------------------------------------------------------------------
+
+fn open_root(path: str) -> str needs { gn.os.Desk } fails { ToolError } {
+    match real_folder(path) { .Some(r) => r, .None => fail ToolError { code: .InstallDirNotFound, text: "Game installation directory not found or unreadable: $path" } }
+}
+
+/// The program below the game folder, with `/` between its parts. Links that leave the folder fail.
+fn target_in(root: str, target: str) -> str needs { gn.os.Desk } fails { ToolError } {
+    let at = open_root(root)?
+    if target.trim().is_empty() { fail ToolError { code: .TargetExeNotFound, text: "Target executable not found: $target" } }
+    let full = if is_full_path(target) { target.clone() } else { gn.os.join(at, target) }
+    let real = try { gn.os.Desk.inspect(full)?.path } catch { _ => fail ToolError { code: .TargetExeNotFound, text: "Target executable not found: $target" } }
+    if !holds(at, real) { fail ToolError { code: .TargetOutsideInstallDir, text: "Target executable path escapes the game directory: $target" } }
+    gn.contract.slashes(below(at, real))
+}
+
+/// Fails while a program of this folder runs.
+fn stand_still(root: str) -> () needs { gn.os.Desk } fails { ToolError } {
+    let list = try { gn.os.Desk.processes([])? } catch { gn.os.DeskError.Unsupported => return, _ => fail ToolError { code: .ProcessesUnknown, text: "Failed to list running processes" } }
+    for p in list { if !p.exe.is_empty() && holds(root, p.exe) { fail ToolError { code: .GameRunning, text: "Game is running; stop the game before modifying tools" } } }
+}
+
+/// Whether an `.exe` is a 64-bit program; `.None` when it is no program of Windows.
+fn program_kind(path: str) -> Option<bool> needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        let (dos, head) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+        let got = try {
+            let _ = std.sys.Fs.read_at(fd, 0u64, 64u64, mut dos)?
+            if dos.len() == 64u64 && dos.view_of()[0] == 'M' && dos.view_of()[1] == 'Z' {
+                let d = dos.view_of()
+                let at = d[60].to_u64() + d[61].to_u64() * 256u64 + d[62].to_u64() * 65536u64 + d[63].to_u64() * 16777216u64
+                if at < 16_777_216u64 { let _ = std.sys.Fs.read_at(fd, at, 94u64, mut head)? }
+            }
+            true
+        } catch { _ => false }
+        std.sys.Fs.close(move fd)?
+        if !got || head.len() != 94u64 { return .None }
+        let h = head.view_of()
+        if h[0] != 'P' || h[1] != 'E' || h[2] != 0u8 || h[3] != 0u8 { return .None }
+        let (machine, flags, magic, kind) = (h[4].to_u64() + h[5].to_u64() * 256u64, h[22].to_u64() + h[23].to_u64() * 256u64, h[24].to_u64() + h[25].to_u64() * 256u64, h[92].to_u64() + h[93].to_u64() * 256u64)
+        if (flags / 2u64) % 2u64 == 0u64 || (flags / 8192u64) % 2u64 == 1u64 || (magic != 0x10bu64 && magic != 0x20bu64) || (kind != 2u64 && kind != 3u64) { return .None }
+        match machine { 0x8664u64 => .Some(true), 0x14cu64 => .Some(false), _ => .None }
+    } catch { _ => .None }
+}
+
+/// Every file name and every program below the folder. Links are not followed.
+fn look_through(root: str) -> (Vec<str>, Vec<GameProgram>) needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    let programs: Vec<GameProgram> = []
+    let open: Vec<(str, u64)> = [("", 0u64)]
+    let at: u64 = 0
+    while at < open.len() && paths.len() < LOOK_LIMIT {
+        let (dir, depth) = open[at].clone()
+        at += 1u64
+        for e in (std.sys.Fs.list(if dir.is_empty() { root.clone() } else { gn.os.join(root, dir) }) ?? []) {
+            if paths.len() >= LOOK_LIMIT { break }
+            let rel = if dir.is_empty() { e.name.clone() } else { "$dir/${e.name}" }
+            if e.kind is .Symlink { continue }
+            paths.push(rel.clone())
+            if e.kind is .Dir { if depth < 6u64 { open.push((rel, depth + 1u64)) }; continue }
+            if !gn.text.lower(e.name).ends_with(".exe") || is_no_target(e.name) { continue }
+            if program_kind(gn.os.join(root, rel)) is .Some(wide) { programs.push(GameProgram { path: rel, wide }) }
+        }
+    }
+    (paths, programs)
+}
+
+fn inspect_game(entry: str, listed: bool, title: str, root: str, chosen: str, names: SaveTool) -> gn.contract.TargetInspection needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
+    let at = open_root(root)?
+    let mine = if chosen.is_empty() { "" } else { target_in(at, chosen)? }
+    let (paths, programs) = look_through(at)
+    if !mine.is_empty() && !programs.any(|p| p.path == mine) {
+        let .Some(wide) = program_kind(gn.os.join(at, mine)) else { fail ToolError { code: .TargetExeNotFound, text: "Target executable not found: Manual target is not a valid PE executable: $chosen" } }
+        programs.push(GameProgram { path: mine.clone(), wide })
+    }
+    let hints: Vec<str> = []
+    if mine.is_empty() && programs.len() > 1u64 { if load_manifest(names) is .Some(m) { let g = m.exact(title); if g.len() == 1u64 { hints = g[0].hints.clone() } } }
+    order_programs(mut programs, mine, hints)
+    let candidates: Vec<gn.contract.TargetCandidate> = []
+    for n in 0..programs.len() { candidates.push(candidate(programs[n], n == 0u64)) }
+    gn.contract.TargetInspection { entry_key: entry.clone(), install_dir: at, selected_exe: if programs.is_empty() { .None } else { .Some(programs[0].path.clone()) }, candidates, anticheat: anticheat(listed, title, paths) }
+}
+
+// --- install and removal --------------------------------------------------------------------------
+
+/// The full place of a file; fails when a link in the game folder leads out of it.
+fn place(root: str, rel: str) -> str needs { gn.os.Desk } fails { ToolError } {
+    for part in rel.split("/") { if part.is_empty() || part == ".." || part == "." { fail ToolError { code: .TargetOutsideInstallDir, text: "Target executable path escapes the game directory: $rel" } } }
+    let full = gn.os.join(root, rel)
+    if real_path(full) is .Some(real) { if holds(root, real) { return full } }
+    fail ToolError { code: .TargetOutsideInstallDir, text: "Target executable path escapes the game directory: $rel" }
+}
+
+fn copy_over(from: str, to: str) -> () needs { std.sys.Fs } fails { ToolError } {
+    try { std.sys.Fs.make_dir_all(gn.contract.folder_of(to))?; let _ = std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions { mode: .Default })? } catch { _ => fail trouble("a file in the game folder could not be written") }
+}
+
+fn erase(path: str) -> () needs { std.sys.Fs } fails { ToolError } { if there(path) { try { std.sys.Fs.remove(path)? } catch { _ => fail trouble("a file in the game folder could not be removed") } } }
+
+/// The parents of a file that are not there yet, the outer one first.
+fn missing_folders(root: str, rel: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let parts = rel.split("/")
+    let dir = ""
+    for n in 0..parts.len() - 1u64 {
+        dir = if dir.is_empty() { parts[n].clone() } else { "$dir/${parts[n]}" }
+        if !out.contains(dir) && !there(gn.os.join(root, dir)) { out.push(dir.clone()) }
+    }
+}
+
+fn drop_empty(root: str, folders: Vec<str>) needs { std.sys.Fs } {
+    let all = folders.clone()
+    all.sort_by(|a, b| b.split("/").len().cmp(a.split("/").len()))
+    for f in all { let dir = gn.os.join(root, f); let empty = try { std.sys.Fs.list(dir)?.is_empty() } catch { _ => false }; if empty { let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false } } }
+}
+
+/// Puts one file back as it was before the tool.
+fn undo_file(root: str, f: ToolFile) -> () needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
+    if f.own { return }
+    let at = place(root, f.path)?
+    if f.backup.is_empty() { erase(at)? } else if there(f.backup) { copy_over(f.backup, at)? }
+}
+
+/// Removes a tool. The copies are checked before the first change.
+fn take_back(r: ToolRecord, root: str, paths: gn.os.DataPaths) -> () needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
+    let dir = record_dir(paths, r.entry, r.tool)
+    if !root.is_empty() && there(root) {
+        for f in r.files {
+            if f.backup.is_empty() || !there(f.backup) { continue }
+            let now = sha_of(f.backup)?
+            if now != f.backup_sha { fail ToolError { code: .BackupDamaged, text: "Checksum mismatch for ${f.backup}: expected ${f.backup_sha}, actual $now" } }
+        }
+        write_record(paths, ToolRecord { phase: .Uninstalling, ..r.clone() })?
+        for f in r.files { undo_file(root, f)? }
+        drop_empty(root, r.folders)
+    }
+    try { drop_folder(dir)? } catch { _ => fail trouble("the copies could not be removed") }
+    let up = gn.contract.folder_of(dir)
+    if (try { std.sys.Fs.list(up)?.is_empty() } catch { _ => false }) { let _ = try { std.sys.Fs.remove_tree(up)?; true } catch { _ => false } }
+}
+
+fn install(w: ToolWish, temp: str) -> () needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { ToolError } {
+    let .Some(tool) = tool_named(w.release.tool_id) else { fail ToolError { code: .UnknownTool, text: "Tool not found: ${w.release.tool_id}" } }
+    let root = open_root(w.root)?
+    stand_still(root)?
+    let target = target_in(root, w.target)?
+    if !w.confirmed {
+        let (names, _) = look_through(root)
+        let seen = anticheat(w.listed, w.title, names)
+        if !seen.detected.is_empty() { fail ToolError { code: .AntiCheatUnconfirmed, text: "Anti-cheat warning unconfirmed" } }
+    }
+    let package = package_of(w.release, w.paths)?
+    let files = gn.os.join(temp, "files")
+    try { std.sys.Fs.make_dir_all(files)?; std.sys.Fs.make_dir_all(gn.os.join(temp, "before"))? } catch { _ => fail trouble("the work folder could not be made") }
+    let moves = plan_install(tool, unpack(package, files, w.release.asset_name)?, target, w.proxy)?
+    // The download took time; the game may have started.
+    stand_still(root)?
+    let old: Option<ToolRecord> = .None
+    for r in records(w.paths) { if r.entry == w.entry && r.tool == tool.id { old = .Some(r.clone()) } }
+    let had: Vec<ToolFile> = match old { .Some(r) => r.files.clone(), .None => [] }
+    let copies = record_dir(w.paths, w.entry, tool.id)
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+
+    let next: Vec<ToolFile> = []
+    let go: Vec<(str, str)> = []
+    let made: Vec<str> = []
+    let folders: Vec<str> = match old { .Some(r) => r.folders.clone(), .None => [] }
+    try { std.sys.Fs.make_dir_all(copies)? } catch { _ => fail trouble("the folder for copies could not be made") }
+    let ready: Option<ToolError> = try {
+        for m in moves {
+            let to = place(root, m.to)?
+            let known: Option<ToolFile> = .None
+            for f in had { if f.path == m.to { known = .Some(f.clone()) } }
+            let here = there(to)
+            if m.settings && here && !w.reset { next.push(match known { .Some(f) => f.clone(), .None => ToolFile { path: m.to.clone(), own: true } }); continue }
+            go.push((gn.os.join(files, m.from), to.clone()))
+            missing_folders(root, m.to, mut folders)
+            if known is .Some(f) { if !f.own { next.push(f.clone()); continue } }
+            if !here { next.push(ToolFile { path: m.to.clone() }); continue }
+            let sum = sha_of(to)?
+            let copy = gn.os.join(copies, "${path_part(m.to)}_${sum[0..16]}")
+            copy_over(to, copy)?
+            made.push(copy.clone())
+            next.push(ToolFile { path: m.to.clone(), backup: copy, backup_sha: sum })
+        }
+        let gone = had.filter(|f| !next.any(|n| n.path == f.path))
+        let union = next.clone()
+        for f in gone { union.push(f.clone()) }
+        let fresh = ToolRecord {
+            entry: w.entry.clone(), tool: tool.id.clone(), channel: w.release.channel.clone(), version: w.release.version.clone(), root: root.clone(), target, proxy: w.proxy.clone()
+            phase: if old is .Some(_) { .Updating } else { .Installing }, installed_at: match old { .Some(r) => r.installed_at, .None => now }, updated_at: now, files: move union, folders: folders.clone()
+        }
+        write_record(w.paths, fresh)?
+        deploy(root, go, gone, gn.os.join(temp, "before"))?
+        write_record(w.paths, ToolRecord { phase: .Installed, files: next.clone(), ..fresh })?
+        for f in gone { if !f.backup.is_empty() { let _ = try { std.sys.Fs.remove(f.backup)?; true } catch { _ => false } } }
+        .None
+    } catch { e => .Some(e) }
+    let .Some(why) = ready else { return }
+    // The game folder is as before; the memory goes back too.
+    for m in made { let _ = try { std.sys.Fs.remove(m)?; true } catch { _ => false } }
+    match old {
+        .Some(r) => write_record(w.paths, r)?
+        .None => { drop_empty(root, folders); let _ = try { drop_folder(copies)?; true } catch { _ => false } }
+    }
+    fail why
+}
+
+/// Writes the new files and takes away the old ones; on a failure every change is undone.
+fn deploy(root: str, go: Vec<(str, str)>, gone: Vec<ToolFile>, before: str) -> () needs { gn.os.Desk, std.sys.Fs } fails { ToolError } {
+    let kept: Vec<(str, str)> = []
+    let error: Option<ToolError> = try {
+        for x in go { keep_before(x.1, before, mut kept)?; copy_over(x.0, x.1)? }
+        for f in gone { if !f.own { keep_before(place(root, f.path)?, before, mut kept)?; undo_file(root, f)? } }
+        .None
+    } catch { e => .Some(e) }
+    let .Some(why) = error else { return }
+    for x in kept { let _ = try { if x.1.is_empty() { erase(x.0)? } else { copy_over(x.1, x.0)? }; true } catch { _ => false } }
+    fail why
+}
+
+/// Remembers a file, or that there was none.
+fn keep_before(path: str, dir: str, mut kept: Vec<(str, str)>) -> () needs { std.sys.Fs } fails { ToolError } {
+    if !there(path) { kept.push((path.clone(), "")); return }
+    let copy = gn.os.join(dir, "${kept.len()}")
+    copy_over(path, copy)?
+    kept.push((path.clone(), copy))
+}

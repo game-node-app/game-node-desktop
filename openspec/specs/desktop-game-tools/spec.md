@@ -6,16 +6,21 @@ Provide a scalable, reversible per-game tools management system that fetches too
 
 ## Requirements
 
-### Requirement: Declarative tool registry and install strategies
-The application SHALL maintain a built-in registry of supported game tools in `core`. Each descriptor SHALL declare its `id`, `name`, SPDX `license`, `source_url`, release channels (`Stable`, `Nightly`), archive format (`.7z`, `.zip`), and an `InstallStrategy` (`ProxyDllInjector`, `SiblingLibrarySwapper`, or `AddonOverlay`) so future tools share the same catalog, conflict/composition checks, and rollback ledger.
+### Requirement: A built-in list of tools
+The application SHALL keep a list of supported tools in its own code. One entry SHALL name the
+tool's `id`, display name, license, source address, the repository of each channel, the archive
+formats it accepts, and how it is placed in a game folder, so that the cache, the executable
+resolution, the checks, the stop guard and the undo record are the same for every tool.
 
-#### Scenario: Built-in OptiScaler descriptor is available at startup
+#### Scenario: OptiScaler at start
 - **WHEN** the application starts on Windows
-- **THEN** the tools registry includes `optiscaler` with its `GPL-3.0` license, source link (`https://github.com/optiscaler/OptiScaler`), `Stable` (`optiscaler/OptiScaler`) and `Nightly` (`optiscaler/OptiScaler-nightly`) channels, `ProxyDllInjector` strategy, default proxy filename `dxgi.dll`, and wiki-supported fallback filenames (`winmm.dll`, `version.dll`, `d3d12.dll`, `dbghelp.dll`, `wininet.dll`, `winhttp.dll`)
+- **THEN** the list holds `optiscaler` with its GPL-3.0 license, its source address, the Stable and
+  Nightly repositories, the way it is installed, and the proxy file names it accepts
 
-#### Scenario: Future tools share the same catalog and ledger interfaces
-- **WHEN** a tool descriptor using `ProxyDllInjector` (e.g., AeonSR, MFG Unlocker, or AMD NR Launcher), `SiblingLibrarySwapper` (e.g., DLSS Swapper or FSR 4 → FSR 4 RDNA 2 Lite DLL swapper), or `AddonOverlay` is registered
-- **THEN** the engine uses the same release cache, target executable resolver, conflict/layering checker, stopped-process guard, and rollback ledger without tool-specific database tables
+#### Scenario: Another tool later
+- **WHEN** another tool with the same way of installing is added to the list
+- **THEN** it uses the same cache, resolver, checks, stop guard and undo record, with no table of its
+  own in the database
 
 ### Requirement: Target executable and deployment directory resolution
 Before installing or inspecting tools for any installed library entry (`steam:<id>`, `manual:<id>`, or other providers), the application SHALL resolve candidate Windows executables inside `install_dir` and select a preferred main executable using manual registration settings, Ludusavi launch hints, non-launcher role, 64-bit PE architecture, and path depth. When multiple candidates exist, the user SHALL be able to override the target executable.
@@ -40,11 +45,14 @@ Before installing any tool into a game, the application SHALL inspect the game's
 - **THEN** installation proceeds without an anti-cheat warning dialog
 
 ### Requirement: Release channel fetching and content-addressed archive caching
-The application SHALL fetch available `Stable` and `Nightly` releases over HTTPS exclusively from the fixed GitHub repositories declared in the tool descriptor. Downloaded `.7z` or `.zip` archives SHALL be cached under `<data_dir>/tools/cache/<tool_id>/<channel>/<version>/`, verified against SHA-256 digests, and extracted in pure Rust for reuse across games and offline installs.
+The application SHALL fetch the Stable and Nightly releases over HTTPS only from the repositories
+that the entry of the tool names. A downloaded `.7z` or `.zip` archive SHALL be kept under
+`<data_dir>/tools/cache/<tool_id>/<channel>/<version>/`, checked against its SHA-256 digest, and
+unpacked by the application itself, so that it serves every game and works offline.
 
 #### Scenario: Select Stable or Nightly version and cache archive
 - **WHEN** the user selects `Stable` or `Nightly` for OptiScaler and installs version `v0.7.9`
-- **THEN** the `.7z` release asset is downloaded over HTTPS from the declared GitHub repository, cached on disk with its SHA-256 digest, and extracted in pure Rust without invoking external archive executables
+- **THEN** the `.7z` release asset is downloaded over HTTPS from the declared GitHub repository, cached on disk with its SHA-256 digest, and extracted without invoking external archive executables
 
 #### Scenario: Install an already-cached version on a second game or offline
 - **WHEN** a tool version's archive is already present in the local cache and matches its recorded SHA-256 digest
@@ -94,3 +102,29 @@ When updating an installed tool, switching between `Stable` and `Nightly`, or ch
 #### Scenario: Switch proxy DLL filename on an installed game
 - **WHEN** OptiScaler is installed as `dxgi.dll` and the user switches the proxy filename to `winmm.dll`
 - **THEN** `dxgi.dll` is removed (or any pre-existing original `dxgi.dll` is restored), any pre-existing `winmm.dll` is backed up, and OptiScaler's main binary is placed as `winmm.dll`
+
+### Requirement: Tool update preferences
+"Check for updates automatically" (on by default) SHALL let the application refresh each tool's available releases in the background at start and at most once a day, and tell the user when a newer stable release exists for an installed tool; it SHALL NOT download or install anything. "Default channel" (Stable by default) SHALL preselect the channel when installing a tool in a game for the first time.
+
+#### Scenario: New stable release
+- **WHEN** automatic checks are on and a newer stable OptiScaler release is published than the one installed in a game
+- **THEN** the game's tool view shows that an update is available, and nothing is downloaded until the user confirms
+
+#### Scenario: Automatic checks off
+- **WHEN** automatic checks are off
+- **THEN** release lists are fetched only when the user opens a tool view or asks to check
+
+#### Scenario: Default channel Nightly
+- **WHEN** the default channel is Nightly and the user opens Install for a game without the tool
+- **THEN** Nightly is preselected and the user can still choose Stable
+
+### Requirement: Cached versions are listed
+The application SHALL list each cached tool archive with its tool, version, channel, size, whether its SHA-256 digest was verified, and whether any game uses it, together with the cache total. Clearing the cache SHALL keep its existing guarantees for installed tools and rollback backups.
+
+#### Scenario: List the cache
+- **WHEN** the cache holds OptiScaler 0.7.4 (installed in a game), 0.7.3 and a nightly
+- **THEN** the list shows three versions with their sizes, marks 0.7.4 in use and the nightly as Nightly, and the total equals the sum
+
+#### Scenario: Unverified archive
+- **WHEN** a cached archive's release did not publish a digest
+- **THEN** its entry does not claim SHA-256 verification

@@ -1,0 +1,11 @@
+/// `gn.plugin_tool`: the program that makes keys, packages, bundles and update lists of plugins.
+Package {
+    name: "gn.plugin_tool"
+    entry: "gn.plugin_tool.main"
+    deps: [
+        Dep { name: "gn.os", allow_ffi: true }
+        Dep { name: "gn.plugin" }
+        Dep { name: "gn.plugin_pack" }
+    ]
+    test_caps: [.Clock, .Env, .Fs, .Random]
+}

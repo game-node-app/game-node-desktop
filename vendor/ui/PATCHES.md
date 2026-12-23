@@ -1,0 +1,33 @@
+# Changes to Blood's `ui` 0.0.19
+
+This folder is a copy of `ui` from the Blood 0.0.19 toolchain (MIT, see `LICENSE`). Its tests and the
+sources for other platforms are left out. To update it, copy
+the new version and apply these changes again. The native libraries in `linux/third_party/wgpu/lib`
+are downloaded by `scripts/gnb deps`.
+
+| Topic | Change | Files |
+|---|---|---|
+| Frameless window | `WindowKind.Standard { frameless, caption_h, maximized }`: the app draws the title bar; resize borders, shadow, snapping and double-press-to-maximize stay native | `app/spec`, `app/runner`, `host/abi`, `win/shell_win.c`, `linux/{shell,wayland,x11}_linux.c` |
+| Window control | `ui.window_command`, `window_state`, `window_frame`, `set_window_icon`, `main_window` (5 new host functions, 64 in total) | `window/shell`, `host/abi`, `ui_host_abi*.h`, the hosts |
+| Saved place | A window with a saved place opens hidden, moves there, then shows | `app/runner` |
+| Pointer | `Style.cursor` / `with_cursor`, `Scene.cursor_at`, two diagonal shapes and "not allowed"; the user's cursor theme on Linux; pointer-left event | `slab/slab`, `routing/routes`, `interaction`, the hosts |
+| Wheel | One notch scrolls as far as in a browser of the same system; on Windows the wheel uses the place in its own message | the hosts |
+| Wheel over items | A wheel turn that an `on_input` handler passes goes to the next handler below, so a list scrolls with the pointer over its items | `step` |
+| Buttons and keys | The hosts report the right and middle buttons (`UI_MOD_BUTTON_*`); on Linux every pointer event also carries the modifier keys, for Ctrl and Shift clicks | `ui_host_abi.h`, the hosts |
+| Wide tables | `ui.ListAt.left` moves the rows of a virtual list sideways | `slab/fenwick`, `slab/layout` |
+| Shortcuts | A shortcut that is a plain character or an editing key does not take it from a text field | `step` |
+| Modal focus: Tab | While a modal is open, Tab and Shift+Tab stop only at controls in the subtree of the top one. A modal is a container with `overlay` and `blocks_input` that covers the window. Its own `decorative` hit areas (the backdrop that closes it) are not stops. Controls over the modal, such as those of a toast, stay usable with the pointer. Upstream collected every button that the modal did not cover | `routing/routes` (`is_tab_stop`, `Routing.prepare_at`) |
+| Modal focus: trigger | The scene keeps the open modals and the control that had the focus when each one opened. A new modal takes the focus from what is behind it; when it closes, the control gets the focus back, unless something else has it or asked for it, or the control is gone, off or out of view. If modals close together, the trigger of the lowest one gets it; a modal that replaces another (menu to dialog) takes over its trigger. The ring shows only if the last input was a key. `FocusScopeStack` in `layers` is not used: it keeps node numbers, which change with each draw | `routing/{routes,ephemera}` (`sync_modal_focus`, `by_pointer`), `step` (`follow_modal_focus`) |
+| Focus of containers | A container with `on_click` can get the focus from the program (`Cmds.focus` before it is drawn, a closed modal) and can show a ring, as a `Button` can | `routing/projection` (`is_focusable_node`) |
+| Identity | `Id.raw()` / `Id.from_raw()` | `ui` |
+| Program icon | The window class uses icon resource 1 of the program | `win/shell_win.c` |
+| Linux icons | Named icons fall back to text glyphs (the app itself draws its icons as shapes) | `linux/shell_linux.c`, `linux/wgpu_linux.c` |
+| Pictures for tests | `UI_HEADLESS_STILL=1` with `--headless-render`: no made-up input, 10 ms for each frame | `linux/shell_linux.c` |
+| Memory: glyph atlas | Only the used rows of the atlas are cleared, marked and uploaded; on Windows the upload buffer starts at 128 rows and grows, and the shape cache holds 24576 glyphs and 131072 text bytes | `win/{text_win,d3d12_win}.c`, `linux/text_linux.c` |
+| Memory: frame buffers | The Direct3D upload rings start small and grow to the old maximum on demand (`ring_room`) | `win/d3d12_win.c` |
+| Memory: pictures | One upload buffer serves every picture, instead of a new one for each | `win/d3d12_win.c` |
+| Build | The `batches:` entries are removed: their paths only exist in Blood's own repository | every `package.blood` |
+
+Known defect: on Windows, at 150 % scale, a placeholder cover can show three almost black pixels at
+the left of its title. The cause is probably in the Direct3D shader; a fix needs `dxc` to build
+`win/shaders_dxil.inc` again.

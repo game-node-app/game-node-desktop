@@ -1,0 +1,8 @@
+Package {
+    name: "gn.uikit"
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app" }
+        Dep { name: "gn.text" }
+    ]
+}

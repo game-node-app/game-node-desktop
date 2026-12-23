@@ -1,0 +1,141 @@
+/// Text the way the design sets it: a CSS line height per line, ellipsis on overflow, and
+/// paragraphs broken into lines here, because the `ui` hosts wrap at the font's own line height.
+namespace gn.uikit
+
+/// What a run of text looks like. `hover` is the colour while the enclosing control is hovered.
+@derive(Copy)
+pub struct Ink {
+    pub size: f32
+    pub weight: Weight = .Regular
+    pub color: u32 = COLOR_TEXT_DEFAULT
+    pub hover: u32 = 0
+    pub align: ui.TextAlign = .Left
+    /// CSS line height in points; 0 uses the root ratio of 1.4.
+    pub lh: f32 = 0.0
+    pub alpha: f32 = 1.0
+}
+
+pub fn ink(size: f32, weight: Weight, color: u32) -> Ink { Ink { size, weight, color } }
+
+@budget(max_heap_allocs: 0)
+pub fn Ink.line(i: Ink) -> f32 { if i.lh > 0.0 { i.lh } else { i.size * LINE_HEIGHT_ROOT_RATIO } }
+
+@budget(max_heap_allocs: 0)
+pub fn Ink.font(i: Ink) -> ui.Font { font_aligned(i.size, i.weight, i.align) }
+
+@budget(max_heap_allocs: 0)
+pub fn Ink.style(i: Ink) -> ui.Style {
+    ui.Style {
+        font: i.font()
+        color: .Some(if i.alpha < 1.0 { rgba(i.color, i.alpha) } else { rgb(i.color) })
+        hover_color: if i.hover == 0u32 { .None } else { .Some(rgb(i.hover)) }
+        inherit_hover: i.hover != 0u32
+    }
+}
+
+/// One line as wide as its text.
+pub fn txt<Msg>(mut v: ui.View<Msg>, key: str, text: str, i: Ink) {
+    v.text_box(key, text, .Hug, .Fixed { pt: i.line() }, v.style(i.style()))
+}
+
+/// One line that fills its row and ends with an ellipsis when it does not fit.
+pub fn txt_fill<Msg>(mut v: ui.View<Msg>, key: str, text: str, i: Ink) {
+    v.text_box(key, text, .Fill, .Fixed { pt: i.line() }, v.style(i.style()))
+}
+
+/// One line at most `max` wide, as narrow as its text.
+pub fn txt_max<Msg>(mut v: ui.View<Msg>, key: str, text: str, max: f32, i: Ink) {
+    let w = std.num.min<f32>(measure(mut v, text, i), ui.nonneg_f32(max))
+    v.text_box(key, text, .Fixed { pt: w }, .Fixed { pt: i.line() }, v.style(i.style()))
+}
+
+/// The width `text` needs, rounded up so that the host never shortens it.
+pub fn measure<Msg>(mut v: ui.View<Msg>, text: str, i: Ink) -> f32 {
+    if text.is_empty() { return 0.0 }
+    std.f32.ceil(v.measure_text(text, i.font()) + 0.5)
+}
+
+/// Letter-spaced upper-case label, set one letter at a time because fonts here have no tracking.
+pub fn label_caps<Msg>(mut v: ui.View<Msg>, key: str, text: str, i: Ink, spacing: f32, max_w: f32 = 0.0) {
+    let upper = gn.text.upper(text)
+    if max_w > 0.0 { upper = caps_cut(mut v, upper, i, spacing, max_w) }
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: i.line() }, gap: spacing, align: .Center }, |mut v| {
+        let style = v.style(i.style())
+        let n: u64 = 0
+        for c in upper.chars() {
+            let letter = std.text.from_scalar(c)
+            if c == 32u32 {
+                v.spacer("s${n}", .Fixed { pt: i.size * 0.25 }, .Fixed { pt: 1.0 })
+            } else {
+                v.text_box("c${n}", letter, .Hug, .Fixed { pt: i.line() }, style)
+            }
+            n += 1u64
+        }
+    })
+}
+
+/// `text` for `label_caps`, with an ellipsis when it is wider than `max_w`.
+fn caps_cut<Msg>(mut v: ui.View<Msg>, text: str, i: Ink, spacing: f32, max_w: f32) -> str {
+    let dots = measure(mut v, "…", i)
+    let w: f32 = 0.0
+    let kept = ""
+    let kept_dots = ""
+    for c in text.chars() {
+        let letter = std.text.from_scalar(c)
+        w += if c == 32u32 { i.size * 0.25 } else { measure(mut v, letter, i) }
+        if w > max_w { return "${kept_dots.trim_end()}…" }
+        kept.push(letter)
+        w += spacing
+        if w + dots <= max_w { kept_dots = kept.clone() }
+    }
+    text.clone()
+}
+
+/// The lines of `text` at `width`: broken at spaces, at line feeds, and inside a word that is
+/// wider than a line. With `max_lines`, the last line ends with an ellipsis when text is left over.
+pub fn break_lines<Msg>(mut v: ui.View<Msg>, text: str, width: f32, i: Ink, max_lines: u64) -> Vec<str> {
+    let font = i.font()
+    let out: Vec<str> = []
+    for paragraph in text.split("\n") {
+        let line = ""
+        for word in paragraph.split(" ") {
+            let tried = if line.is_empty() { word.clone() } else { "${line} ${word}" }
+            if v.measure_text(tried, font) <= width {
+                line = tried
+                continue
+            }
+            if !line.is_empty() { out.push(line.clone()) }
+            line = word.clone()
+            while v.measure_text(line, font) > width && line.len() > 1u64 {
+                let cut = line.len()
+                while cut > 1u64 {
+                    cut = line.floor_char_boundary(cut - 1u64)
+                    if cut == 0u64 || v.measure_text(line[0..cut].clone(), font) <= width { break }
+                }
+                if cut == 0u64 { break }
+                out.push(line[0..cut].clone())
+                line = line[cut..line.len()].clone()
+            }
+        }
+        out.push(line)
+    }
+    if max_lines > 0u64 && out.len() > max_lines {
+        let rest = out.slice(max_lines - 1u64, out.len())
+        let joined = std.text.join(rest, " ")
+        let kept = out.slice(0u64, max_lines - 1u64)
+        kept.push(joined)
+        return kept
+    }
+    out
+}
+
+/// A paragraph `width` wide. `max_lines` of 0 shows all of it.
+pub fn para<Msg>(mut v: ui.View<Msg>, key: str, text: str, width: f32, i: Ink, max_lines: u64 = 0u64) {
+    let lines = break_lines(mut v, text, width, i, max_lines)
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Hug }, |mut v| {
+        let style = v.style(i.style())
+        for n in 0..lines.len() {
+            v.text_box("l${n}", lines[n], .Fill, .Fixed { pt: i.line() }, style)
+        }
+    })
+}

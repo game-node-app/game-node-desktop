@@ -1,0 +1,89 @@
+/// The permissions: what each one lets a plugin do, and which plugin may ask for it.
+namespace gn.plugin
+
+@derive(Copy, Eq, Show)
+pub enum Risk { Low, Medium, High }
+
+@derive(Eq)
+pub struct Known {
+    pub id: str
+    pub risk: Risk
+    /// Only a plugin that comes with the app may have it.
+    pub official: bool = false
+    /// Only for a provider, or only for an extension.
+    pub provider: bool = false
+    pub extension: bool = false
+}
+
+fn low(id: str) -> Known { Known { id: id.clone(), risk: .Low } }
+fn medium(id: str) -> Known { Known { id: id.clone(), risk: .Medium } }
+fn high(id: str) -> Known { Known { id: id.clone(), risk: .High } }
+
+pub fn permissions() -> Vec<Known> {
+    [
+        Known { provider: true, ..low("library.discovery") }
+        Known { provider: true, official: true, ..low("library.catalog") }
+        Known { provider: true, official: true, ..high("account.session") }
+        Known { provider: true, official: true, ..low("playtime.counter") }
+        Known { provider: true, official: true, ..low("achievements.read") }
+        low("storage.private")
+        medium("network.fetch")
+        low("notifications.publish")
+        low("data.publish")
+        medium("data.read")
+        Known { extension: true, ..medium("library.read") }
+        Known { extension: true, ..medium("library.write") }
+        Known { extension: true, ..low("favorites.read") }
+        Known { extension: true, ..medium("favorites.write") }
+        Known { extension: true, ..low("matching.search") }
+        Known { extension: true, ..medium("matching.write") }
+        Known { extension: true, ..low("artwork.write") }
+        Known { extension: true, ..medium("game.launch") }
+        Known { extension: true, ..high("game.custom_launch") }
+        Known { extension: true, ..medium("game.install") }
+        medium("files.read")
+        high("files.write")
+        high("files.delete")
+        Known { extension: true, ..low("backups.read") }
+        Known { extension: true, ..medium("backups.create") }
+        Known { extension: true, ..high("backups.restore") }
+        Known { extension: true, ..medium("saves.write") }
+        Known { extension: true, ..low("tools.read") }
+        Known { extension: true, ..high("tools.write") }
+    ]
+}
+
+pub fn permission(id: str) -> Option<Known> { for p in permissions() { if p.id == id { return .Some(p.clone()) } }; .None }
+
+/// The permission that a call of a plugin needs. "" is a call that needs none, `.None` an unknown one.
+pub fn needed(method: str) -> Option<str> {
+    let need = match method {
+        "context.get" | "log.write" | "settings.get" => ""
+        "storage.get" | "storage.put" | "storage.delete" | "storage.list" | "storage.clear" => "storage.private"
+        "network.fetch" => "network.fetch"
+        "notifications.publish" => "notifications.publish"
+        "data.publish" | "data.remove" => "data.publish"
+        "data.get" | "data.list" => "data.read"
+        "library.list" | "library.get" | "artwork.get" => "library.read"
+        "library.rename" | "library.hide" => "library.write"
+        "favorites.list" => "favorites.read"
+        "favorites.set" => "favorites.write"
+        "matching.search" => "matching.search"
+        "matching.assign" => "matching.write"
+        "artwork.set" => "artwork.write"
+        "games.launch" | "games.running" => "game.launch"
+        "launches.propose" | "launches.remove" | "launches.list" | "runtimes.request" | "runtimes.list" | "runtimes.remove" => "game.custom_launch"
+        "games.install" => "game.install"
+        "files.request" | "files.list" | "files.read" | "files.places" => "files.read"
+        "files.write" => "files.write"
+        "files.delete" => "files.delete"
+        "backups.list" => "backups.read"
+        "backups.create" => "backups.create"
+        "backups.restore" => "backups.restore"
+        "saves.set" => "saves.write"
+        "tools.list" => "tools.read"
+        "tools.apply" | "tools.remove" => "tools.write"
+        _ => return .None
+    }
+    .Some(need)
+}

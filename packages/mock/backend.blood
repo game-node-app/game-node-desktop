@@ -1,0 +1,13 @@
+/// The backend service over a `World`, for the interface preview and its tests.
+namespace gn.mock
+
+pub fn shared(move s: Scenario, now: i64) -> std.sync.Shared<std.sync.Mutex<World>> { std.sync.Shared.new_mutex(World.new(move s, now)) }
+
+pub layer gn.contract.Backend.Mock(move world: std.sync.Shared<std.sync.Mutex<World>>): gn.contract.Backend needs { std.sys.Clock } {
+    fn snapshot() -> gn.contract.Snapshot { std.sync.Shared.with_mutex(world, |mut w| w.snap.clone()) }
+    fn revision() -> u64 { std.sync.Shared.with_mutex(world, |mut w| w.snap.revision) }
+    fn send(move command: gn.contract.Command) -> () {
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        std.sync.Shared.with_mutex(world, |mut w| { w.set_now(now); w.send(command.clone()) })
+    }
+}

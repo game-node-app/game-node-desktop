@@ -1,0 +1,164 @@
+/// The filter panel of the library.
+namespace gn.views
+
+struct Option_ { label: str, count: u64, on: bool, icon: Option<gn.uikit.IconName> = .None, dot: u32 = 0, set: gn.contract.LibraryFilters }
+
+enum Control { Check, Switch, Segments, Chips }
+
+struct Section { id: str, label: str, column: u64, control: Control, note: str = "", options: Vec<Option_> }
+
+fn flip<T: std.Eq + std.Clone>(all: Vec<T>, x: T) -> Vec<T> {
+    let out: Vec<T> = [y.clone() for y in all if y != x]
+    if out.len() == all.len() { out.push(x.clone()) }
+    out
+}
+
+fn sections(a: App, l: gn.contract.LibraryView) -> Vec<Section> {
+    let f = l.layout.filters.clone()
+    let c = l.filter_counts
+    let v = f.availability
+    let out: Vec<Section> = []
+    let stores: Vec<Option_> = []
+    for (id, name, n) in c.stores {
+        let next: Vec<str> = [s.clone() for s in f.stores if s != id]
+        if next.len() == f.stores.len() { next.push(id.clone()) }
+        let _ = name
+        stores.push(Option_ { label: provider_name(a, id), count: n, on: f.stores.contains(id), icon: .Some(provider_icon(a, id)), set: gn.contract.LibraryFilters { stores: move next, ..f.clone() } })
+    }
+    out.push(Section { id: "availability", label: a.t("Library::Availability"), column: 0, control: .Check, options: [
+        Option_ { label: a.t("Library::Installed on this PC"), count: c.installed, on: v.installed, icon: .Some(.DeviceDesktop), set: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { installed: !v.installed, ..v }, ..f.clone() } }
+        Option_ { label: a.t("Library::In library"), count: c.owned, on: v.owned, icon: .Some(.Books), set: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { owned: !v.owned, ..v }, ..f.clone() } }
+        Option_ { label: a.t("Library::Family shared"), count: c.shared, on: v.shared, icon: .Some(.UsersGroup), set: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { shared: !v.shared, ..v }, ..f.clone() } }
+    ] })
+    if c.execution_offered || !f.execution.is_empty() {
+        let all: Vec<Option_> = []
+        let kinds: [gn.contract.ExecutionFilter; 3] = [.Native, .Proton, .Unknown]
+        for n in 0..3u64 {
+            if n == 2u64 && c.execution[n] == 0u64 && !f.execution.contains(kinds[n]) { continue }
+            all.push(Option_ { label: execution_filter_label(a, kinds[n]), count: c.execution[n], on: f.execution.contains(kinds[n]), set: gn.contract.LibraryFilters { execution: flip(f.execution, kinds[n]), ..f.clone() } })
+        }
+        out.push(Section { id: "execution", label: a.t("Filters::Execution"), column: 0, control: .Check, options: move all })
+    }
+    out.push(Section { id: "store", label: a.t("Library::Store"), column: 0, control: .Check, options: move stores })
+    out.push(Section { id: "shortcuts", label: a.t("Library::Shortcuts"), column: 0, control: .Switch, options: [
+        Option_ { label: a.t("Library::Favorites only"), count: c.favorites_only, on: f.favorites_only, icon: .Some(.Star), set: gn.contract.LibraryFilters { favorites_only: !f.favorites_only, ..f.clone() } }
+        Option_ { label: a.t("Library::Running only"), count: c.running_only, on: f.running_only, icon: .Some(.PlayerPlay), set: gn.contract.LibraryFilters { running_only: !f.running_only, ..f.clone() } }
+        Option_ { label: a.t("Library::Show hidden"), count: c.show_hidden, on: f.show_hidden, icon: .Some(if f.show_hidden { .Eye } else { .EyeOff }), set: gn.contract.LibraryFilters { show_hidden: !f.show_hidden, ..f.clone() } }
+    ] })
+    let match_kinds: [gn.contract.MatchFilter; 4] = [.Matched, .Ambiguous, .Unmatched, .NoGame]
+    let dots: [u32; 4] = [gn.uikit.COLOR_SUCCESS, gn.uikit.COLOR_WARNING, gn.uikit.COLOR_TEXT_DIMMED, gn.uikit.COLOR_TEXT_MUTED]
+    let matches: Vec<Option_> = []
+    for n in 0..4u64 { matches.push(Option_ { label: match_filter_label(a, match_kinds[n]), count: c.match_states[n], on: f.match_states.contains(match_kinds[n]), dot: dots[n], set: gn.contract.LibraryFilters { match_states: flip(f.match_states, match_kinds[n]), ..f.clone() } }) }
+    out.push(Section { id: "match", label: a.t("Library::Match"), column: 1, control: .Check, options: move matches })
+    let kinds: [gn.contract.GameNodeFilter; 7] = [.Playing, .Finished, .Planned, .Ongoing, .Dropped, .InLibrary, .NotInLibrary]
+    let status: Vec<Option_> = []
+    for n in 0..7u64 {
+        if n == 3u64 && c.gamenode[n] == 0u64 && !f.gamenode_status.contains(kinds[n]) { continue }
+        status.push(Option_ { label: gamenode_filter_label(a, kinds[n]), count: c.gamenode[n], on: f.gamenode_status.contains(kinds[n]), set: gn.contract.LibraryFilters { gamenode_status: flip(f.gamenode_status, kinds[n]), ..f.clone() } })
+    }
+    let note = if c.gamenode_available { "" } else if l.access is .Offline { reason(a, .Offline) } else { reason(a, .MembershipUnavailable) }
+    out.push(Section { id: "status", label: a.t("Library::GameNode status"), column: 1, control: .Check, note, options: move status })
+    let times: [gn.contract.PlaytimeThreshold; 3] = [.Any, .AtLeast10h, .AtLeast100h]
+    out.push(Section { id: "playtime", label: a.t("Library::Playtime"), column: 2, control: .Segments, options: [Option_ { label: playtime_label(a, times[n]), count: c.playtime[n], on: f.playtime == times[n], set: gn.contract.LibraryFilters { playtime: times[n], ..f.clone() } } for n in 0..3u64] })
+    let played: [gn.contract.PlayedFilter; 3] = [.Any, .Played, .Unplayed]
+    out.push(Section { id: "played", label: a.t("Library::History"), column: 2, control: .Segments, options: [Option_ { label: played_label(a, played[n]), count: c.played[n], on: f.played == played[n], set: gn.contract.LibraryFilters { played: played[n], ..f.clone() } } for n in 0..3u64] })
+    let ages: [gn.contract.AgeFilter; 6] = [.Any, .Last7Days, .Last30Days, .Last90Days, .LastYear, .OlderThanYear]
+    out.push(Section { id: "last", label: a.t("Library::Last session"), column: 2, control: .Chips, options: [Option_ { label: age_label(a, ages[n], false), count: c.last_played[n], on: f.last_played == ages[n], set: gn.contract.LibraryFilters { last_played: if f.last_played == ages[n] { .Any } else { ages[n] }, ..f.clone() } } for n in 1u64..6u64] })
+    out.push(Section { id: "release", label: a.t("Library::Release"), column: 2, control: .Chips, options: [Option_ { label: release_label(a, x.0), count: x.1, on: f.release == x.0, set: gn.contract.LibraryFilters { release: if f.release == x.0 { .Any } else { x.0 }, ..f.clone() } } for x in c.release] })
+    out.push(Section { id: "added", label: a.t("Library::Added"), column: 2, control: .Chips, options: [Option_ { label: age_label(a, ages[n], true), count: c.added[n], on: f.added == ages[n], set: gn.contract.LibraryFilters { added: if f.added == ages[n] { .Any } else { ages[n] }, ..f.clone() } } for n in 1u64..6u64 if n != 3u64] })
+    out
+}
+
+fn count(mut v: ui.View<Msg>, n: u64) { gn.uikit.txt(mut v, "n", "$n", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+
+fn section_view(mut v: ui.View<Msg>, s: Section, w: f32) {
+    v.col(s.id, ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+        caps_label(mut v, "l", s.label)
+        let off = !s.note.is_empty()
+        if off {
+            v.row("note", ui.Box { h: .Hug, gap: 6.0, pad: ui.Insets { left: 2.0, top: 0.0, right: 2.0, bottom: 4.0, specified: true } }, |mut v| {
+                gn.uikit.icon(mut v, "i", .AlertTriangle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                gn.uikit.para(mut v, "t", s.note, w - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            })
+        }
+        match s.control {
+            .Check | .Switch => {
+                let switch = s.control is .Switch
+                v.col("o", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                    for n in 0..s.options.len() {
+                        let o = s.options[n]
+                        v.row_ix(n, ui.Box { h: .Fixed { pt: if switch { 32.0 } else { 30.0 } }, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: if off || switch { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(6.0, 0.0), opacity: if off { gn.uikit.DIM } else { 1.0 } }) }, |mut v| {
+                            if !off { v.on_click(.Lib(.SetFilters(o.set.clone()))) }
+                            v.describe(ui.SELECTABLE | (if o.on { ui.SELECTED } else { 0u8 }), o.label)
+                            if !switch { gn.uikit.check_mark(mut v, "c", if o.on { .On } else { .Off }) }
+                            if o.dot != 0u32 { dot(mut v, "d", 8.0, o.dot) }
+                            if o.icon is .Some(name) { gn.uikit.icon(mut v, "i", name, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0) }
+                            gn.uikit.txt_fill(mut v, "t", o.label, gn.uikit.Ink { size: 13.0 })
+                            count(mut v, o.count)
+                            if switch { gn.uikit.switch_box(mut v, "s", o.label, o.on, off, .Lib(.SetFilters(o.set.clone()))) }
+                        })
+                    }
+                })
+            }
+            .Segments => {
+                v.row("o", ui.Box { h: .Fixed { pt: 34.0 }, gap: 2.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.all(4.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_CANVAS), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+                    for n in 0..s.options.len() {
+                        let o = s.options[n]
+                        v.row_ix(n, ui.Box { h: .Fixed { pt: 26.0 }, gap: 4.0, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if o.on { gn.uikit.rgb(gn.uikit.COLOR_RAISED) } else { ui.Color.clear() }), radius: gn.uikit.RADIUS_SEGMENT }) }, |mut v| {
+                            v.on_click(.Lib(.SetFilters(o.set.clone())))
+                            v.describe(ui.SELECTABLE | (if o.on { ui.SELECTED } else { 0u8 }), o.label)
+                            gn.uikit.txt(mut v, "t", o.label, gn.uikit.Ink { size: 12.0, weight: if o.on { .SemiBold } else { .Regular }, color: if o.on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_SECONDARY } })
+                            gn.uikit.txt(mut v, "n", "${o.count}", gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                        })
+                    }
+                })
+            }
+            .Chips => {
+                let i = gn.uikit.Ink { size: 12.0, weight: .SemiBold }
+                let widths: Vec<f32> = []
+                for o in s.options { widths.push(gn.uikit.measure(mut v, o.label, i) + gn.uikit.measure(mut v, "${o.count}", i) + 28.0) }
+                let starts = wrap(widths, 6.0, w)
+                v.col("o", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+                    for r in 0..starts.len() {
+                        let end = if r + 1u64 < starts.len() { starts[r + 1u64] } else { s.options.len() }
+                        v.row_ix(r, ui.Box { h: .Hug, gap: 6.0 }, |mut v| { for n in starts[r]..end { gn.uikit.choice_chip(mut v, "c$n", s.options[n].label, .Some(s.options[n].count), s.options[n].on, false, .Lib(.SetFilters(s.options[n].set.clone()))) } })
+                    }
+                })
+            }
+        }
+    })
+}
+
+pub fn filters(a: App, mut v: ui.View<Msg>) {
+    let .Some(l) = a.snap.library else { return }
+    let w = std.num.min<f32>(840.0, a.w - 16.0)
+    let h = std.num.min<f32>(565.0, a.h - 16.0)
+    let q = gn.text.fold(a.text("filter").trim())
+    let shown: Vec<Section> = []
+    for s in sections(a, l) {
+        let whole = q.is_empty() || gn.text.fold(s.label).contains(q)
+        let keep: Vec<Option_> = [o.clone() for o in s.options if whole || gn.text.fold(o.label).contains(q)]
+        if !keep.is_empty() { shown.push(Section { id: s.id.clone(), label: s.label.clone(), column: s.column, control: s.control.clone(), note: s.note.clone(), options: move keep }) }
+    }
+    let p = gn.uikit.popover(mut v, "filters", a.at, w, h, false, 0.0, 0.0, Msg.CloseMenu)
+    v.row("head", ui.Box { h: .Fixed { pt: 54.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
+        gn.uikit.txt(mut v, "t", a.t("Library::Filters"), gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        field_input(a, mut v, "s", "filter", a.t("Library::Search a filter"), a.t("Library::Search a filter"), gn.uikit.Input { h: 30.0, icon: .Some(.Search), size: 12.0 })
+    })
+    gn.uikit.hr(mut v, "h1")
+    let room = w - 32.0 - 36.0 - 2.0
+    let widths: [f32; 3] = [room * 1.15 / 3.3, room * 0.9 / 3.3, room * 1.25 / 3.3]
+    v.scroll("body", ui.Box { h: .Fill, pad: ui.Insets.all(16.0) }, |mut v| {
+        if shown.is_empty() { gn.uikit.txt(mut v, "none", a.t1("Library::No filter matches “{}”", a.text("filter").trim()), gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        v.row("cols", ui.Box { h: .Hug, gap: 18.0 }, |mut v| {
+            for c in 0..3u64 { v.col_ix(c, ui.Box { w: .Fixed { pt: widths[c] }, h: .Hug, gap: 18.0 }, |mut v| { for s in shown { if s.column == c { section_view(mut v, s, widths[c]) } } }) }
+        })
+    })
+    gn.uikit.hr(mut v, "h2")
+    v.row("foot", ui.Box { h: .Fixed { pt: 56.0 }, gap: 10.0, align: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), pad: ui.Insets.xy(16.0, 0.0) }) }, |mut v| {
+        gn.uikit.txt_fill(mut v, "t", a.t("Library::Filters apply immediately"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        gn.uikit.button(mut v, "c", a.t("Library::Clear all"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.ArrowBackUp) }, .Lib(.SetFilters(gn.contract.LibraryFilters {})))
+        gn.uikit.button(mut v, "d", a.t("Library::Done"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, .CloseMenu)
+    })
+    gn.uikit.panel_end(mut v, move p)
+}

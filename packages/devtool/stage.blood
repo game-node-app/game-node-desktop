@@ -1,0 +1,142 @@
+/// Builds GameNode Desktop and puts everything it needs in one folder: dist/linux/GameNode or
+/// dist/windows/GameNode. The folder can be moved: the program looks for its files beside itself, and
+/// the installer in it installs it for one user.
+namespace gn.dev
+
+const VERSION: str = "0.1.0"
+
+@derive(std.Json)
+struct Target { os: str, entrypoint: str }
+@derive(std.Json)
+struct Manifest { name: str, targets: Vec<Target> = [] }
+
+/// A program of the app: its package, its place in the folder, and its name for a person.
+struct Program { package: str, place: str, title: str, manifest: str = "" }
+
+fn stem(file: str) -> str { let n = file.rfind(".") ?? return file.clone(); file[0u64..n].clone() }
+
+/// The programs of the app, and of its plugins that work on the system.
+fn programs(top: str, system: str, end: str) -> Vec<Program> needs { std.sys.Fs } fails { Stop } {
+    let out: Vec<Program> = [
+        Program { package: "gamenode", place: "gamenode$end", title: "GameNode Desktop" }
+        Program { package: "gn.login", place: "gamenode-login$end", title: "GameNode Desktop sign-in" }
+    ]
+    let names: Vec<str> = [e.name.clone() for e in (std.sys.Fs.list("$top/packages") ?? []) if e.name.starts_with("plugin_")]
+    names.sort()
+    for n in names {
+        let dir = "$top/packages/$n"
+        if !there("$dir/plugin.json") { continue }
+        let text = text_of("$dir/plugin.json")?
+        let m = try { std.json.decode<Manifest>(text)? } catch { std.json.Bad { .. } => fail stop("$dir/plugin.json is not valid") }
+        let .Some(p) = read_member(dir, text_of("$dir/package.blood")?) else { fail stop("$dir/package.blood has no name") }
+        for t in m.targets { if t.os == system { out.push(Program { package: p.name.clone(), place: "plugins/${stem(t.entrypoint)}/${t.entrypoint}", title: "GameNode plugin: ${m.name}", manifest: "$dir/plugin.json" }) } }
+    }
+    out
+}
+
+/// Marks a Windows program as one with windows, so that no console opens with it.
+pub fn windowed(mut data: Vec<u8>) -> bool {
+    if data.len() < 0x40u64 { return false }
+    let head = data[0x3cu64].to_u64() | (data[0x3du64].to_u64() << 8u64) | (data[0x3eu64].to_u64() << 16u64) | (data[0x3fu64].to_u64() << 24u64)
+    if head + 0x5eu64 > data.len() || data[head] != 'P' || data[head + 1u64] != 'E' || data[head + 2u64] != 0u8 || data[head + 3u64] != 0u8 { return false }
+    data[head + 0x5cu64] = 2u8
+    data[head + 0x5du64] = 0u8
+    true
+}
+
+/// Compiles the icon and the version of a Windows program.
+fn resource(top: str, p: Program) -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let file = name_of(p.place)
+    let script = "$top/dist/resources/$file.rc"
+    let made = "$top/dist/resources/${stem(file)}.res"
+    let numbers = "${std.text.replace(VERSION, ".", ",")},0"
+    let art = "$top/packages/gamenode/assets/gamenode"
+    let lines: Vec<str> = [
+        "1 ICON \"$art.ico\"", "1 24 \"$art.manifest\"", "1 VERSIONINFO", "FILEVERSION $numbers", "PRODUCTVERSION $numbers", "FILEOS 0x40004", "FILETYPE 0x1", "{"
+        "  BLOCK \"StringFileInfo\" { BLOCK \"040904B0\" {"
+    ]
+    for (k, v) in [("CompanyName", "GameNode"), ("FileDescription", p.title.clone()), ("FileVersion", VERSION.clone()), ("InternalName", file.clone()), ("OriginalFilename", file.clone()), ("ProductName", "GameNode Desktop"), ("ProductVersion", VERSION.clone())] { lines.push("    VALUE \"$k\", \"$v\"") }
+    lines.push("  } }\n  BLOCK \"VarFileInfo\" { VALUE \"Translation\", 0x409, 1200 }\n}\n")
+    save(script, std.bytes.of_str(std.text.join(lines, "\n")))?
+    let _ = run(["llvm-rc", "/no-preprocess", "/fo", made.clone(), script], top)?
+    made
+}
+
+/// Builds packages at the same time.
+fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: bool) -> () needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let jobs: Vec<Vec<str>> = []
+    for p in list {
+        let words: Vec<str> = if windows { ["env", "GNB_RESOURCE=${resource(top, p)?}"] } else { [] }
+        for w in ["$top/scripts/gnb", "build", p.package.clone(), "-o", "$out/${p.place}"] { words.push(w.clone()) }
+        if windows { words.push("--windows") }
+        if !release { words.push("--dev") }
+        jobs.push(words)
+    }
+    let _ = run_all(jobs, top)?
+    if !windows { return }
+    for p in list {
+        let data = load("$out/${p.place}")?
+        if !windowed(mut data) { fail stop("${p.place} is not a Windows program") }
+        save("$out/${p.place}", data)?
+    }
+}
+
+/// Puts the `plugin.json` of each plugin beside its program.
+fn place_manifests(list: Vec<Program>, out: str) -> () needs { std.sys.Fs } fails { Stop } {
+    for p in list { if !p.manifest.is_empty() { copy(p.manifest, "$out/${folder_of(p.place)}/plugin.json")? } }
+}
+
+/// Builds the plugins of the app as they are in the sources now, in `out`/plugins.
+fn build_plugins(top: str, system: str, end: str, out: str) -> () needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let list: Vec<Program> = [p.clone() for p in programs(top, system, end)? if !p.manifest.is_empty()]
+    build_all(top, list, out, system == "windows", false)?
+    place_manifests(list, out)?
+}
+
+/// Puts the folder in one file. The .pdb files stay out: they are only for a debugger.
+fn archive(top: str, out: str, windows: bool) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let target = "$top/dist/GameNode-Desktop-Blood-$VERSION-${if windows { "windows-x64.zip" } else { "linux-x64.tar.gz" }}"
+    if windows {
+        let a = zip.Archive.new()
+        for f in files_in(out)? {
+            if f.ends_with(".pdb") { continue }
+            let data = load("$out/$f")?
+            try { a.put("GameNode/$f", data, .Deflated)? } catch { e => fail stop("cannot pack $f: $e") }
+        }
+        save(target, a.to_bytes())?
+    } else { let _ = run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--exclude=*.pdb", "-czf", target.clone(), "-C", folder_of(out), "GameNode"], top)? }
+    let size = try { std.sys.Fs.stat(target)?.len } catch { _ => 0u64 }
+    say("$target (${std.text.fmt_f64_fixed(size.to_f64() / 1000000.0, 1u64)} MB)")
+}
+
+fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let (windows, release) = (has(options, "--windows"), has(options, "--release"))
+    let top = root()
+    let system = if windows { "windows" } else { "linux" }
+    let out = "$top/dist/$system/GameNode"
+    let list = programs(top, system, if windows { ".exe" } else { "" })?
+    // A plugin that is gone from the repository must not stay in the package.
+    if !has(options, "--no-build") { remove_folder("$out/plugins")?; build_all(top, list, out, windows, release)? }
+    place_manifests(list, out)?
+    if windows {
+        copy("$top/vendor/webview2/x64/WebView2Loader.dll", "$out/WebView2Loader.dll")?
+        let cache = "$top/dist/backup-assets"
+        backup_assets(cache)?
+        for f in files_in(cache)? { if f != "build-inputs.json" { copy("$cache/$f", "$out/backup-assets/$f")? } }
+    } else {
+        copy("$top/vendor/ui/linux/third_party/wgpu/lib/libwgpu_native.so", "$out/lib/libwgpu_native.so")?
+        copy("$top/packages/gamenode/assets/gamenode.png", "$out/gamenode.png")?
+    }
+    let art = "$top/packages/uikit/assets"
+    for f in files_in(art)? { if f.ends_with(".ttf") || f.ends_with(".jpg") { copy("$art/$f", "$out/assets/$f")? } }
+    copy("$top/packages/gamenode/assets/tray.rgba", "$out/assets/tray.rgba")?
+    let notices = load("$top/packages/gamenode/assets/notices.txt")?
+    notices.push_bytes(load("$top/licenses/THIRD-PARTY-NOTICES.txt")?)
+    save("$out/assets/licenses.txt", notices)?
+    copy("$top/LICENSE", "$out/LICENSE.txt")?
+    let now = try { std.time.Timestamp { ns: std.num.parse_i64(std.os.env("SOURCE_DATE_EPOCH") ?? "")? * 1_000_000_000 } } catch { _ => std.sys.Clock.wall() }
+    save("$out/assets/version.txt", std.bytes.of_str("$VERSION\n${std.time.format_rfc3339(now)[0u64..10u64]}\n"))?
+    for name in ["install", "uninstall"] { let f = if windows { "$name.ps1" } else { "$name.sh" }; copy("$top/packaging/$system/$f", "$out/$f")? }
+    say(out)
+    if has(options, "--archive") { archive(top, out, windows)? }
+}

@@ -1,0 +1,159 @@
+/// `gnplugin`: what the author of a plugin needs to publish it.
+///
+///     gnplugin keygen KEY [--development]
+///     gnplugin pack FOLDER OUT --key KEY
+///     gnplugin bundle OUT --key KEY --id ID --name NAME --version VERSION PACKAGE...
+///     gnplugin index OUT --key KEY --sequence N [--days 90] ADDRESS=PACKAGE...
+///     gnplugin verify FILE
+///
+/// KEY is a file with the private key. Whoever has it can publish updates of the plugin, so it must
+/// never be in a repository or a package. A key made with --development marks every package as a test.
+namespace gn.plugin_tool
+
+const USE: str = "gnplugin keygen KEY [--development]\ngnplugin pack FOLDER OUT --key KEY\ngnplugin bundle OUT --key KEY --id ID --name NAME --version VERSION PACKAGE...\ngnplugin index OUT --key KEY --sequence N [--days 90] ADDRESS=PACKAGE...\ngnplugin verify FILE"
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct KeyFile { schema: u64 = 1, seed: str, development: bool = false }
+
+/// Why the tool stops, for a person.
+pub struct Stop { pub why: str }
+
+pub struct Args { pub words: Vec<str> = [], pub options: Map<str, str> = Map.new(), pub development: bool = false }
+
+pub fn read_args(list: [str]) -> Args fails { Stop } {
+    let a = Args {}
+    let name = ""
+    for x in list {
+        if !name.is_empty() { a.options.insert(name.clone(), x.clone()); name = ""; continue }
+        if x == "--development" { a.development = true; continue }
+        if x.starts_with("--") { name = x[2u64..x.len()].clone(); if !gn.plugin.one_of(name, ["key", "id", "name", "version", "sequence", "days"]) { fail Stop { why: "unknown option $x" } }; continue }
+        a.words.push(x.clone())
+    }
+    if !name.is_empty() { fail Stop { why: "--$name needs a value" } }
+    a
+}
+
+fn option(a: Args, name: str) -> str fails { Stop } { a.options.lookup(name) ?? fail Stop { why: "--$name is missing" } }
+
+fn number(text: str, name: str) -> u64 fails { Stop } { std.num.parse_u64(text) ?? fail Stop { why: "--$name needs a number" } }
+
+fn bad(b: gn.plugin.Bad) -> Stop { Stop { why: if b.part.is_empty() { b.code.clone() } else { "${b.code}: ${b.part}" } } }
+
+fn load(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Stop } { try { std.sys.Fs.read(path)? } catch { _ => fail Stop { why: "cannot read $path" } } }
+
+fn save(path: str, bytes: Vec<u8>) -> () needs { std.sys.Fs } fails { Stop } { try { std.sys.Fs.write(path, bytes)? } catch { _ => fail Stop { why: "cannot write $path" } } }
+
+fn load_key(path: str) -> ([u8; 32], bool) needs { std.sys.Fs } fails { Stop } {
+    let text = load(path)?
+    let k = try { std.json.Cursor.new(text).decode<KeyFile>()? } catch { std.json.Bad { .. } => fail Stop { why: "$path is not a key file" } }
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(k.seed), .Standard) ?? []
+    if k.schema != 1u64 || raw.len() != 32u64 { fail Stop { why: "$path is not a key file" } }
+    let seed: [u8; 32] = [0u8; 32]
+    for n in 0..32u64 { seed[n] = raw[n] }
+    (seed, k.development)
+}
+
+fn keygen(path: str, development: bool) -> str needs { std.sys.Fs, std.sys.Random, gn.os.Native } fails { Stop } {
+    if std.sys.Fs.exists(path) ?? true { fail Stop { why: "$path exists; a lost key cannot be made again" } }
+    let raw = try { std.sys.Random.bytes(32u64)? } catch { _ => fail Stop { why: "the system gives no random numbers" } }
+    let text = std.json.encode(KeyFile { seed: std.enc.base64_str(raw, .Standard), development })
+    // Only this user may read the file, from before the key is in it.
+    save(path, [])?
+    if !std.os.windows() { let _ = gn.os.Native.chmod(path, 384u32) }
+    save(path, std.bytes.of_str(text))?
+    let (seed, _) = load_key(path)?
+    let public = gn.plugin_pack.public_key(seed)
+    "public_key: $public\nfingerprint: ${gn.plugin_pack.fingerprint(public)}\nWrite public_key in \"publisher\" of plugin.json. Keep $path secret and make a copy of it."
+}
+
+fn collect(dir: str, inside: str, mut out: Vec<(str, Vec<u8>)>) -> () needs { std.sys.Fs } fails { Stop } {
+    for e in (try { std.sys.Fs.list(dir)? } catch { _ => fail Stop { why: "cannot read $dir" } }) {
+        let path = gn.os.join(dir, e.name)
+        let name = if inside.is_empty() { e.name.clone() } else { "$inside/${e.name}" }
+        match e.kind { .Dir => collect(path, name, mut out)?, .File => out.push((name, load(path)?)), _ => fail Stop { why: "$path is not a plain file" } }
+    }
+}
+
+pub fn pack(dir: str, seed: [u8; 32], development: bool) -> Vec<u8> needs { std.sys.Fs } fails { Stop } {
+    let files: Vec<(str, Vec<u8>)> = []
+    collect(dir, "", mut files)?
+    try { gn.plugin_pack.make(files, seed, development)? } catch { gn.plugin.Bad { code, part } => fail bad(gn.plugin.Bad { code, part }) }
+}
+
+fn describe(bytes: [u8]) -> str fails { Stop } {
+    let d = try { gn.plugin_pack.read(bytes)? } catch { gn.plugin.Bad { code, part } => fail bad(gn.plugin.Bad { code, part }) }
+    let out: Vec<str> = []
+    if d.bundle is .Some(b) { out.push("bundle ${b.id} ${b.version}: ${b.name}") }
+    for p in d.packs {
+        let m = p.manifest
+        out.push("${if m.kind is .Provider { "provider" } else { "extension" }} ${m.id} ${m.version}: ${m.name}")
+        out.push("  publisher: ${m.publisher.name}, ${gn.plugin_pack.fingerprint(m.publisher.public_key)}${if p.development { " (test key)" } else { "" }}")
+        out.push("  systems: ${std.text.join([("${t.os}-${t.arch}") for t in m.targets], ", ")}")
+        for x in m.permissions { out.push("  permission: ${x.id}${if x.required { " (required)" } else { "" }}") }
+    }
+    out.push("sha256: ${d.sha256}")
+    std.text.join(out, "\n")
+}
+
+fn index(a: Args, seed: [u8; 32], now: i64) -> Vec<u8> needs { std.sys.Fs } fails { Stop } {
+    let id = ""
+    let releases: Vec<gn.plugin_pack.Release> = []
+    for n in 2u64..a.words.len() {
+        let w = a.words[n]
+        // The address may have `=` in it, the file name rarely has.
+        let cut = w.rfind("=") ?? fail Stop { why: "$w is not ADDRESS=PACKAGE" }
+        let url = w[0u64..cut].clone()
+        let bytes = load(w[cut + 1u64..w.len()])?
+        if !url.starts_with("https://") { fail Stop { why: "$url is not an https address" } }
+        let d = try { gn.plugin_pack.read(bytes)? } catch { gn.plugin.Bad { code, part } => fail bad(gn.plugin.Bad { code, part }) }
+        let m = d.packs[0].manifest
+        if m.publisher.public_key != gn.plugin_pack.public_key(seed) { fail Stop { why: "$w has another publisher" } }
+        if id.is_empty() { id = m.id.clone() } else if id != m.id { fail Stop { why: "a list is for one plugin" } }
+        releases.push(gn.plugin_pack.Release { version: m.version.clone(), targets: [("${t.os}-${t.arch}-${t.abi}") for t in m.targets], api_range: "${m.api.min}-${m.api.max}", package_url: url, package_size: bytes.len(), package_sha256: d.sha256.clone(), bundle: d.bundle is .Some(_) })
+    }
+    if releases.is_empty() { fail Stop { why: "a list needs a package" } }
+    let days = number(a.options.lookup("days") ?? "90", "days")?
+    gn.plugin_pack.make_index(gn.plugin_pack.Index { schema: 1u64, plugin_id: id, sequence: number(option(a, "sequence")?, "sequence")?, expires_at: now + days.to_i64() * 86_400, releases }, seed)
+}
+
+/// Does what the words say and answers with the text to show.
+pub fn run(list: [str]) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock, gn.os.Native } fails { Stop } {
+    let a = read_args(list)?
+    if a.words.len() < 2u64 { fail Stop { why: USE.clone() } }
+    match a.words[0] {
+        "keygen" => keygen(a.words[1], a.development)?
+        "verify" => describe(load(a.words[1])?)?
+        "pack" => {
+            if a.words.len() != 3u64 { fail Stop { why: USE.clone() } }
+            let (seed, development) = load_key(option(a, "key")?)?
+            let bytes = pack(a.words[1], seed, development)?
+            save(a.words[2], bytes)?
+            describe(bytes)?
+        }
+        "bundle" => {
+            let (seed, _) = load_key(option(a, "key")?)?
+            let packs: Vec<Vec<u8>> = []
+            for n in 2u64..a.words.len() { packs.push(load(a.words[n])?) }
+            let (id, name, version) = (option(a, "id")?, option(a, "name")?, option(a, "version")?)
+            let bytes = try { gn.plugin_pack.make_bundle(id, name, version, packs, seed)? } catch { gn.plugin.Bad { code, part } => fail bad(gn.plugin.Bad { code, part }) }
+            save(a.words[1], bytes)?
+            describe(bytes)?
+        }
+        "index" => {
+            let (seed, _) = load_key(option(a, "key")?)?
+            save(a.words[1], index(a, seed, std.sys.Clock.wall().ns / 1_000_000_000)?)?
+            "Put it at the update_url of the plugin."
+        }
+        _ => fail Stop { why: USE.clone() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { provide { gn.os.Native } {
+        let (text, good) = try { (run(std.os.args())?, true) } catch { Stop { why } => (why.clone(), false) }
+        if !good { std.sys.Stdio.eprintln("gnplugin: $text"); return 1u8 }
+        let _ = try { std.sys.Stdio.write_out(std.bytes.of_str("$text\n"))?; true } catch { _ => false }
+        0u8
+    } }
+}

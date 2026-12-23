@@ -1,0 +1,268 @@
+/// Fictional games and accounts.
+namespace gn.mock
+
+const DAY: i64 = 86400
+const TITLES: [str; 12] = ["Aster Vale", "Beyond the Pines", "Clockwork Harbor", "Distant Skies", "Emberfall", "Forgotten Atlas", "Glass Garden", "Hollow Mountain", "Infinite Coast", "Juniper Station", "Kingdom of Rain", "Lunar Circuit"]
+const MORE_TITLES: [str; 28] = [
+    "Amber Circuit", "Brass Meridian", "Cinder Orchard", "Drifting Ember", "Echo Foundry", "Fallow Skies", "Gilded Tundra", "Harborlight", "Ironwood Vale", "Jade Observatory"
+    "Kestrel Run", "Lumen Tides", "Moss & Machine", "Nightjar", "Obsidian Choir", "Pale Horizon", "Quartz Harbor", "River of Static", "Saltwind", "Tidal Archive"
+    "Umbra Station", "Velvet Aurora", "Wandering Signal", "Xenon Garden", "Yellow Static", "Zenith Drift", "Atlas of Ash", "Copper Moon"
+]
+
+/// Which fictional world to start with; the names match the query options of the web mock.
+pub struct Scenario {
+    pub signed_out: bool = false
+    pub first_run: bool = false
+    pub pt_br: bool = false
+    pub library: str = ""
+    pub scanning: bool = false
+    pub discoveries: bool = false
+    pub claim: bool = false
+    pub sync_first: bool = false
+    pub offline: bool = false
+    pub linux: bool = false
+    /// What is open for the plugins; see `plugin_view`.
+    pub plugin: str = ""
+    pub sign_in_pending: bool = false
+    pub storage: Option<gn.contract.StorageProblem> = .None
+    pub steam: gn.contract.StoreAccountState = .Connected
+}
+
+fn cover(n: u64) -> str { "mock-${n % 12u64}.jpg" }
+
+fn text_map(pairs: [(str, str)]) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for p in pairs { out.insert(p.0.clone(), p.1.clone()) }
+    out
+}
+
+fn execution(mode: str, tool: str, short: str) -> Map<str, str> {
+    text_map([("execution", mode.clone()), ("execution_tool", tool.clone()), ("execution_short", short.clone()), ("native_build", "available"), ("windows_build", "available")])
+}
+
+fn providers(s: Scenario) -> Vec<gn.library.ProviderRef> {
+    let out: Vec<gn.library.ProviderRef> = [
+        gn.library.ProviderRef { id: "steam", name: "Steam", icon: "brand-steam", shared_label: .Some("Steam Family"), can_details: true, has_catalog: true }
+        gn.library.ProviderRef { id: "gog", name: "GOG" }
+        gn.library.ProviderRef { id: "epic", name: "Epic Games Store", has_catalog: true }
+    ]
+    if s.library == "variants" {
+        out.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", icon: "folder", can_install: false })
+        out.push(gn.library.ProviderRef { id: "dolphin", name: "Dolphin", can_install: false })
+    }
+    out
+}
+
+struct Made { cache: gn.library.Cache, covers: Vec<(str, str)> = [], playtime: Map<str, gn.contract.PlaytimeView>, running: Map<str, i64> }
+
+fn put(mut c: Made, move e: gn.library.Entry, cover_n: u64, seconds: Option<i64>, last: Option<i64>) {
+    c.covers.push((e.key.clone(), cover(cover_n)))
+    c.playtime.insert(e.key.clone(), gn.contract.PlaytimeView { seconds, source: .Store, last_played_at: last })
+    c.cache.entries.push(move e)
+}
+
+fn choose(mut c: Made, key: str, game: Option<u64>, automatic: bool) { c.cache.chosen.push(gn.library.Chosen { entry_key: key.clone(), game_id: game, chosen_at: 0, by_plugin: automatic }) }
+
+fn world(s: Scenario, now: i64) -> Made {
+    let c = Made { cache: gn.library.Cache {}, playtime: Map.new(), running: Map.new() }
+    for n in 0..40u64 {
+        let name = if n < 12u64 { TITLES[n].clone() } else { MORE_TITLES[n - 12u64].clone() }
+        let year = if n < 12u64 { 1992 + n.to_i64() * 2 } else { 2004 + (n.to_i64() * 3) % 20 }
+        c.cache.games.push(gn.library.Game { id: n + 1u64, name: move name, release_year: .Some(year), platforms: ["PC"], cover_file: .Some(cover(n)) })
+    }
+    for p in providers(s) { c.cache.scans.push(gn.library.Scan { provider: p.id.clone(), last_success_at: .Some(now), detected: .Some(true) }) }
+    c.cache.scans[0].install_root = .Some(if s.linux { "/home/ana/.local/share/Steam" } else { "C:\\Program Files (x86)\\Steam" })
+    c.cache.scans[0].library_folders = .Some(4u64)
+    if s.first_run || s.library == "empty" {
+        c.cache.account_read_at = .Some(now)
+        return c
+    }
+    c.cache.collections = [gn.library.Collection { id: "backlog-curto", name: "Backlog curto" }, gn.library.Collection { id: "coop-no-sofa", name: "Coop no sofá" }]
+    c.cache.account_read_at = .Some(now)
+    if s.library == "large" { large(mut c, now); return c }
+    let statuses: [Option<gn.contract.EntryStatus>; 6] = [.Some(.Playing), .Some(.Finished), .Some(.Planned), .Some(.Ongoing), .Some(.Dropped), .None]
+    for n in 0..12u64 {
+        if s.linux && n % 2u64 == 1u64 && n != 1u64 && n != 3u64 { continue }
+        let steam = n % 2u64 == 0u64
+        let gog = n == 1u64 || n == 3u64
+        let provider = if steam { "steam" } else if gog { "gog" } else { "epic" }
+        let installed = (if steam { n == 0u64 || n == 2u64 || n == 8u64 } else { true }) && s.library != "no-installed"
+        let fields: Map<str, str> = Map.new()
+        if steam && installed {
+            fields = if n == 0u64 { execution("native", "Steam Linux Runtime 3.0", "sniper 3.0") } else if n == 2u64 { execution("proton", "Proton-GE Latest", "") } else { execution("native", "Steam Linux Runtime 1.0", "scout 1.0") }
+        }
+        let e = gn.library.Entry {
+            key: "$provider:${n + 1u64}", provider: provider.clone(), store_id: "${n + 1u64}", name: .Some(TITLES[n].clone()), fields: move fields
+            install_dir: if installed { "D:\\Games\\${TITLES[n]}" } else { "" }, installed, owned: !gog && n != 6u64, shared: n == 6u64
+            first_seen: now - n.to_i64() * 3 * DAY
+        }
+        if n != 2u64 {
+            choose(mut c, e.key, .Some(n + 1u64), true)
+            c.cache.favorites.push((n + 1u64, gn.library.Favorite { on: n == 1u64 || n == 3u64 }))
+            let ids: Vec<str> = []
+            if n % 4u64 == 0u64 || n % 4u64 == 3u64 { ids.push("backlog-curto") }
+            if n % 4u64 == 1u64 || n % 4u64 == 3u64 { ids.push("coop-no-sofa") }
+            if n != 7u64 { c.cache.account_entries.push(gn.library.AccountEntry { id: "entry-${n + 1u64}", game_id: n + 1u64, status: statuses[n % 6u64], collection_ids: move ids }) }
+        }
+        if n == 0u64 && s.library != "variants" { c.running.insert(e.key.clone(), now - 2530) }
+        put(mut c, move e, n, .Some(n.to_i64() * 3720), if n == 0u64 { .None } else { .Some(now - n.to_i64() * DAY) })
+    }
+    c.cache.games.push(gn.library.Game { id: 900u64, name: "Hidden Harbor", release_year: .Some(2015), cover_file: .Some(cover(4u64)) })
+    c.cache.account_entries.push(gn.library.AccountEntry { id: "entry-900", game_id: 900u64, status: .Some(.Planned), collection_ids: ["coop-no-sofa"] })
+    c.cache.account_entries.push(gn.library.AccountEntry { id: "entry-13", game_id: 13u64, status: .Some(.Planned) })
+    choose(mut c, "steam:900", .Some(900u64), true)
+    put(mut c, gn.library.Entry { key: "steam:900", provider: "steam", store_id: "900", name: .Some("Hidden Harbor"), owned: true, first_seen: now - 20 * DAY }, 4u64, .None, .None)
+    c.cache.hidden = ["steam:900"]
+    c.cache.saved_views = [gn.contract.SavedView {
+        id: 1u64, name: "Steam 10 h+", created_at: now - 3 * DAY
+        payload: gn.contract.SavedViewPayload { filters: gn.contract.LibraryFilters { stores: ["steam"], playtime: .AtLeast10h }, sort: gn.contract.Sort { key: .Playtime, direction: .Descending }, group: .Store }
+    }]
+    if s.library == "variants" { variants(mut c, now) }
+    c
+}
+
+fn large(mut c: Made, now: i64) {
+    for n in 0..320u64 {
+        let installed = n < 18u64
+        let i = n.to_i64()
+        let e = gn.library.Entry {
+            key: "steam:${1000u64 + n}", provider: "steam", store_id: "${1000u64 + n}", name: .Some("Steam Saga ${n + 1u64}"), installed, owned: true, first_seen: now - i * DAY
+            fields: if !installed { Map.new() } else if n % 3u64 == 0u64 { execution("native", "Steam Linux Runtime 3.0", "sniper 3.0") } else { execution("proton", "Proton 9.0", "") }
+        }
+        c.cache.games.push(gn.library.Game { id: 10_000u64 + n, name: "Steam Saga ${n + 1u64}", release_year: .Some(2000 + i % 25), cover_file: .Some(cover(n)) })
+        if n % 5u64 != 0u64 { choose(mut c, e.key, .Some(10_000u64 + n), true) }
+        put(mut c, move e, n, if installed { .Some(i * 600) } else { .None }, if installed { .Some(now - i * 3600) } else { .None })
+    }
+    for n in 0..8u64 {
+        put(mut c, gn.library.Entry { key: "steam:${5000u64 + n}", provider: "steam", store_id: "${5000u64 + n}", name: .Some("Shared Shelf ${n + 1u64}"), shared: true, first_seen: now - n.to_i64() * DAY }, n, .None, .None)
+    }
+}
+
+fn variants(mut c: Made, now: i64) {
+    let extra: Vec<(u64, str, i64)> = [(301u64, "Neon Courier 2088", 2023), (302u64, "Neon Courier", 2019), (303u64, "Drifting Ember", 2022), (304u64, "Drifter: Ember Trail", 2018), (305u64, "Brasa", 2024)]
+    for g in extra {
+        c.cache.games.push(gn.library.Game { id: g.0, name: g.1.clone(), release_year: .Some(g.2), platforms: ["PC"], cover_file: .Some(cover(g.0)) })
+    }
+    c.cache.auto_matches.push(gn.library.AutoMatch { category: 1u64, uid: "1301", game_ids: [301u64, 302u64], checked_at: now })
+    put(mut c, gn.library.Entry { key: "steam:1301", provider: "steam", store_id: "1301", name: .Some("Neon Courier 2088"), installed: true, owned: true, first_seen: now - 2 * DAY }, 3u64, .Some(14 * 3600), .Some(now - 2 * DAY))
+    choose(mut c, "steam:1302", .None, false)
+    put(mut c, gn.library.Entry { key: "steam:1302", provider: "steam", store_id: "1302", name: .Some("Wallpaper Foundry"), installed: true, owned: true, first_seen: now - 9 * DAY }, 6u64, .Some(0), .None)
+    choose(mut c, "manual:brasa", .Some(305u64), false)
+    c.cache.account_entries.push(gn.library.AccountEntry { id: "entry-brasa", game_id: 305u64, status: .Some(.Ongoing), collection_ids: ["backlog-curto"] })
+    c.running.insert("manual:brasa", now - 2530)
+    put(mut c, gn.library.Entry { key: "manual:brasa", provider: "manual", store_id: "brasa", name: .Some("Brasa"), install_dir: "D:\\Jogos\\Brasa", installed: true, owned: true, first_seen: now - 30 * DAY }, 7u64, .Some(3 * 3600 + 300), .Some(now - DAY))
+    put(mut c, gn.library.Entry { key: "manual:drift", provider: "manual", store_id: "drift", name: .Some("Drift"), install_dir: "D:\\Jogos\\Drift", installed: true, owned: true, first_seen: now - 5 * DAY }, 5u64, .Some(0), .None)
+    put(mut c, gn.library.Entry { key: "dolphin:pikmin", provider: "dolphin", store_id: "pikmin", name: .Some("Pikmin"), fields: text_map([("platform", "gamecube")]), installed: true, first_seen: now - 6 * DAY }, 4u64, .Some(7200), .Some(now - 3 * DAY))
+    put(mut c, gn.library.Entry { key: "dolphin:metroid", provider: "dolphin", store_id: "metroid", name: .Some("Metroid Prime"), fields: text_map([("platform", "wii")]), installed: true, first_seen: now - 7 * DAY }, 2u64, .Some(5400), .None)
+    c.cache.games.push(gn.library.Game { id: 400u64, name: "Pikmin", release_year: .Some(2001), platforms: ["NGC"], cover_file: .Some(cover(4u64)) })
+    c.cache.games.push(gn.library.Game { id: 401u64, name: "Pikmin 4", release_year: .Some(2023), platforms: ["Switch"], cover_file: .Some(cover(8u64)) })
+}
+
+fn watches(now: i64) -> Vec<gn.contract.WatchView> {
+    [
+        gn.contract.WatchView { id: "watched-games", path: "D:\\Jogos", entry_count: 2u64, last_checked_at: .Some(now - 720) }
+        gn.contract.WatchView { id: "watched-itch", path: "E:\\Itch", entry_count: 6u64, last_checked_at: .Some(now - 26 * 3600), state: .Unavailable, unavailable_since: .Some(now - 3 * 3600) }
+    ]
+}
+
+fn local_games(now: i64) -> gn.contract.LocalView {
+    let l = gn.contract.LocalView { discovery_completed: true, discovery_last_checked_at: .Some(now - 720), watches: watches(now), settings: gn.contract.BackupSettings { destination: "D:\\Backups" } }
+    l.registrations = [
+        gn.contract.Registration { id: "brasa", title: "Brasa", executable: "D:\\Jogos\\Brasa\\brasa.exe", root: "D:\\Jogos\\Brasa", working_directory: "D:\\Jogos\\Brasa", arguments: ["--windowed", "--fps", "120"] }
+        gn.contract.Registration { id: "drift", title: "Drift", executable: "D:\\Jogos\\Drift\\drift.exe", root: "D:\\Jogos\\Drift", working_directory: "D:\\Jogos\\Drift" }
+    ]
+    l.profiles = [gn.contract.SaveProfile { id: "brasa-profile", installation: "brasa", title: "Brasa", files: ["%APPDATA%\\Brasa"], support: .Supported, automatic: .Some(true), retention: .Some(10u64) }]
+    l.versions = [
+        gn.contract.BackupVersion { installation: "brasa", profile: "brasa-profile", id: "brasa-backup-12", label: "2026-11-15 14:20:00", bytes: 7_100_000u64, created_at: .Some(now - 7200), reason: .Some(.AfterSession), play_seconds: .Some(2520) }
+        gn.contract.BackupVersion { installation: "brasa", profile: "brasa-profile", id: "brasa-backup-11", label: "2026-11-14 22:05:00", bytes: 7_000_000u64, created_at: .Some(now - 26 * 3600), reason: .Some(.AfterSession), play_seconds: .Some(4320) }
+        gn.contract.BackupVersion { installation: "brasa", profile: "brasa-profile", id: "brasa-backup-10", label: "2026-11-14 18:30:00", bytes: 6_800_000u64, created_at: .Some(now - 30 * 3600), reason: .Some(.Manual) }
+        gn.contract.BackupVersion { installation: "brasa", profile: "brasa-profile", id: "brasa-recovery-1", label: "2026-11-10 21:44:00", bytes: 6_800_000u64, created_at: .Some(now - 5 * DAY), reason: .Some(.Recovery) }
+    ]
+    l.history_count = 4u64
+    l.history_bytes = 27_700_000u64
+    l.jobs = [gn.contract.BackupJob { id: "brasa-job-2", installation: "brasa", profile: "brasa-profile", state: .Successful, attempts: 1u64, ready_at: now - 3600, backup_id: .Some("brasa-backup-12") }]
+    l
+}
+
+fn discoveries() -> Vec<gn.contract.Candidate> {
+    [
+        gn.contract.Candidate { fingerprint: "moss", watch: "watched-games", root: "D:\\Jogos\\MossMachine", title: "Moss & Machine", targets: ["D:\\Jogos\\MossMachine\\MossMachine.exe"], selected_target: .Some("D:\\Jogos\\MossMachine\\MossMachine.exe"), evidence: [gn.contract.Evidence { kind: .Product, value: "Moss & Machine", strong: true }], suggestion: .Some(gn.contract.SuggestionView { game_id: 25u64, title: "Moss & Machine", year: .Some(2023), cover_file: .Some(cover(4u64)), confidence: 96u64, tone: .Success }) }
+        gn.contract.Candidate { fingerprint: "frostbyte", watch: "watched-games", root: "D:\\Jogos\\FrostbyteArcade", title: "Frostbyte Arcade", targets: ["D:\\Jogos\\FrostbyteArcade\\frostbyte.exe"], selected_target: .Some("D:\\Jogos\\FrostbyteArcade\\frostbyte.exe"), evidence: [gn.contract.Evidence { kind: .Product, value: "Frostbyte Arcade", strong: true }] }
+        gn.contract.Candidate { fingerprint: "redist", watch: "watched-games", root: "D:\\Jogos\\Instaladores", title: "setup_redist", targets: ["D:\\Jogos\\Instaladores\\vc_redist.x64.exe"], selected_target: .Some("D:\\Jogos\\Instaladores\\vc_redist.x64.exe"), likely_non_game: true }
+    ]
+}
+
+fn releases() -> Vec<gn.contract.ToolRelease> {
+    [
+        gn.contract.ToolRelease { tool_id: "optiscaler", version: "0.7.9", tag_name: "v0.7.9", published_at: "2026-05-01", asset_name: "OptiScaler.7z", size_bytes: 39_845_888u64, sha256: .Some("sha-0.7.9"), cached_path: .Some("/cache/optiscaler-0.7.9.7z") }
+        gn.contract.ToolRelease { tool_id: "optiscaler", version: "0.7.2", tag_name: "v0.7.2", published_at: "2026-04-01", asset_name: "OptiScaler.7z", size_bytes: 36_000_000u64, cached_path: .Some("/cache/optiscaler-0.7.2.7z") }
+        gn.contract.ToolRelease { tool_id: "optiscaler", channel: .Nightly, version: "0.8.0-pre1", tag_name: "nightly-2026-06-01", published_at: "2026-06-01", asset_name: "OptiScaler-nightly.7z", size_bytes: 41_000_000u64, sha256: .Some("sha-nightly"), cached_path: .Some("/cache/optiscaler-nightly.7z") }
+    ]
+}
+
+fn installed_tool() -> gn.contract.GameToolView { gn.contract.GameToolView { tool_id: "optiscaler", name: "OptiScaler", version: "0.7.9", proxy_dll: .Some("dxgi.dll"), target_exe: "bin/x64/Launcher.exe", kind: .Upscaler } }
+
+fn achievements(now: i64) -> Vec<gn.contract.AchievementRecord> {
+    let out: Vec<gn.contract.AchievementRecord> = []
+    for n in 0..58u64 {
+        let secret = n == 40u64
+        out.push(gn.contract.AchievementRecord {
+            id: "ACH_$n", name: if secret { "A secret" } else { "Achievement ${n + 1u64}" }, description: if secret { "A spoiler description." } else { "Fictional milestone ${n + 1u64}." }
+            hidden: secret, unlocked: n < 31u64, unlocked_at: if n < 31u64 { .Some(now - 300 - n.to_i64() * 3600) } else { .None }
+            global_centi: if n % 7u64 == 6u64 { .None } else { .Some(120u64 + n * 41u64) }, position: n
+        })
+    }
+    out
+}
+
+fn allowed(id: str, reason: str) -> gn.contract.PluginPermission { gn.contract.PluginPermission { id: id.clone(), granted: true, required: true, reason: reason.clone() } }
+
+fn mod_permissions() -> Vec<gn.contract.PluginPermission> {
+    [
+        gn.contract.PluginPermission { risk: .Medium, ..allowed("library.read", "To list the games that can have mods.") }
+        gn.contract.PluginPermission { risk: .Medium, limits: ["https://api.mods.example"], ..allowed("network.fetch", "To read the list of mods.") }
+        gn.contract.PluginPermission { id: "files.write", risk: .High, reason: "To put mods in the folder of the game.", impact: "You copy the files yourself." }
+        gn.contract.PluginPermission { id: "notifications.publish", granted: true, reason: "To say when a mod has a new version." }
+    ]
+}
+
+fn plugins() -> Vec<gn.contract.PluginInfo> {
+    let store: Vec<gn.contract.PluginPermission> = [allowed("library.discovery", "To find the installed games."), allowed("account.session", "To read your own library."), allowed("library.catalog", "To list the games that you own.")]
+    [
+        gn.contract.PluginInfo { plugin_id: "io.gamenode.steam", provider_id: .Some("steam"), name: "Steam", icon: "brand-steam", version: "0.1.0", publisher: "GameNode", license: "GPL-3.0-only", running: true, permissions: store.clone(), native_access: ["files", "network"] }
+        gn.contract.PluginInfo { plugin_id: "io.gamenode.gog", provider_id: .Some("gog"), name: "GOG", version: "0.1.0", publisher: "GameNode", license: "GPL-3.0-only", running: true, permissions: [allowed("library.discovery", "To find the installed games.")], native_access: ["files"] }
+        gn.contract.PluginInfo { plugin_id: "io.gamenode.epic", provider_id: .Some("epic"), name: "Epic Games Store", icon: "device-gamepad-2", version: "0.1.0", publisher: "GameNode", license: "GPL-3.0-only", running: false, enabled: false, permissions: store, native_access: ["files", "network"] }
+        gn.contract.PluginInfo {
+            plugin_id: "com.example.mods", name: "Mod Shelf", version: "1.2.0", description: "Lists the mods of your games and tells you when they change.", official: false, publisher: "Example Studio", fingerprint: "9F2C 41AB 77D0 E613", license: "MIT", source_url: "https://example.com/mods"
+            running: true, permissions: mod_permissions(), native_access: ["network"], has_form: true, can_update: true, update: "1.3.0", before: "1.1.4"
+            grants: [gn.contract.PluginGrant { id: "place-1", kind: .Folder, label: "D:\\Games\\Fictional Mods" }, gn.contract.PluginGrant { id: "place-2", kind: .Program, label: "D:\\Tools\\loader.exe" }]
+        }
+        gn.contract.PluginInfo { plugin_id: "com.example.notes", name: "Session Notes", version: "0.3.0", official: false, publisher: "Example Studio", fingerprint: "9F2C 41AB 77D0 E613", development: true, license: "MIT", status: .Failed, problem: "crashed", permissions: [allowed("game.launch", "To know when a game starts.")] }
+    ]
+}
+
+/// What the demo opens for `--plugin`.
+fn plugin_view(name: str) -> gn.contract.PluginsView {
+    let v = gn.contract.PluginsView {}
+    match name {
+        "review" | "refused" | "bundle" => {
+            let part = gn.contract.PluginPart { plugin_id: "com.example.mods", name: "Mod Shelf", version: "1.3.0", installed: if name == "review" { "1.2.0" } else { "" }, description: "Lists the mods of your games and tells you when they change.", license: "MIT", license_text: "MIT License\n\nCopyright (c) 2026 Example Studio\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.", platforms: ["windows x86_64", "linux x86_64"], native_access: ["network", "files"], permissions: mod_permissions() }
+            let parts: Vec<gn.contract.PluginPart> = [part.clone()]
+            if name == "bundle" { parts.push(gn.contract.PluginPart { plugin_id: "com.example.shop", name: "Example Shop", provider: true, permissions: [allowed("library.discovery", "To find the installed games.")], ..part }) }
+            v.review = .Some(gn.contract.PluginReview { name: if name == "bundle" { "Example Collection" } else { "Mod Shelf" }, bundle: name == "bundle", publisher: "Example Studio", fingerprint: "9F2C 41AB 77D0 E613", development: name == "bundle", parts, problem: if name == "refused" { "publisher_changed" } else { "" } })
+        }
+        "folder" => { v.question = .Some(gn.contract.PluginQuestion { ticket: 1u64, plugin: "Mod Shelf", kind: .Folder, reason: "The folder where you keep your mods." }) }
+        "launch" => { v.question = .Some(gn.contract.PluginQuestion { ticket: 1u64, plugin: "Mod Shelf", kind: .Launch, reason: "The mods need the loader.", game: "Stellar Drift", detail: "D:\\Tools\\loader.exe --game stellar" }) }
+        "form" => {
+            v.form = .Some(gn.contract.PluginForm { plugin_id: "com.example.mods", name: "Mod Shelf", fields: [
+                gn.contract.PluginField { key: "notify", label: "Tell me about new versions", help: "At most once a day.", kind: .Toggle, value: "true" }
+                gn.contract.PluginField { key: "source", label: "Where to look", kind: .Choice, options: [("all", "All mods"), ("mine", "Only mine")], value: "mine" }
+                gn.contract.PluginField { key: "name", label: "Your name there", help: "Leave it empty to stay anonymous." }
+                gn.contract.PluginField { key: "days", label: "Days between checks", kind: .Number, value: "7" }
+            ] })
+        }
+        "note" => { v.notes = [gn.contract.PluginNote { serial: 1u64, plugin: "Mod Shelf", title: "Two mods have new versions", body: "Fictional Textures and Quiet Menus" }]; v.problem = "signature"; v.problems = 1u64 }
+        _ => {}
+    }
+    v
+}

@@ -1,0 +1,6 @@
+Workspace {
+    members: ["packages/*", "examples/plugins/*", "vendor/ui", "vendor/ui/*"]
+    grants: [
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

@@ -1,0 +1,620 @@
+/// The pane at the right of the library: one game, or a summary of many.
+namespace gn.views
+
+pub const DETAIL_MIN: f32 = 260.0
+pub const DETAIL_MAX: f32 = 520.0
+
+/// All cards with figures have this height, with and without a line under the figure.
+const STAT_H: f32 = 80.4
+
+/// The id of a DRM-free game. The key may also be the bare id, which `store_id_of` does not accept.
+pub fn registration_id(key: str) -> str { if key.contains(":") { gn.contract.store_id_of(key) } else { key.clone() } }
+
+pub fn tool_summary(a: App, key: str) -> str {
+    let parts: Vec<str> = []
+    for (k, t) in a.snap.tools.installed {
+        if k != key { continue }
+        let proxy = if t.proxy_dll is .Some(p) { if p.ends_with(".dll") { " ($p)" } else { " ($p.dll)" } } else { "" }
+        parts.push("${t.name} ${t.version}$proxy")
+    }
+    std.text.join(parts, ", ")
+}
+
+pub fn detail_pane(a: App, mut v: ui.View<Msg>) {
+    let .Some(l) = a.snap.library else { return }
+    let w = a.detail_width()
+    v.stack("detail", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY)) }) }, |mut v| {
+        v.row("in", ui.Box.fill(), |mut v| {
+            gn.uikit.vr(mut v, "edge")
+            if l.detail is .Some(d) { v.col("one", ui.Box.fill(), |mut v| { one(a, mut v, l, d, w - 1.0) }) }
+            else if l.selected.len() > 1u64 { many(a, mut v, l, w - 1.0) }
+            else { v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(24.0) }, |mut v| { gn.uikit.para(mut v, "t", a.t("Library::Select a game to see its details."), w - 49.0, gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED, align: .Center }) }) }
+        })
+        v.row("grip", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fill, style: v.style(ui.Style { cursor: .Some(.ResizeEW) }) }, |mut v| { v.describe(0u8, a.t("Detail::Resize details pane")) })
+        v.on_drag(|e| .Some(.Resize { sidebar: false, kind: e.kind, dx: e.dx }))
+    })
+}
+
+/// Draws an image of `ratio` (width over height) so that it covers a box `w` by `h`.
+fn cover_fit(a: App, mut v: ui.View<Msg>, key: str, name: str, ratio: f32, w: f32, h: f32) -> bool {
+    let .Some(id) = a.covers.lookup(name) else { return false }
+    let tall = w / ratio
+    let (iw, ih) = if tall >= h { (w, tall) } else { (h * ratio, h) }
+    // A one-row list is the container that can start above and left of its own corner.
+    v.list(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, ui.ListAt { first: 0, end: 1, anchor: 0, top: (h - ih) / 2.0, sticky: .None, count: 1, left: (iw - w) / 2.0 }, |mut v| { v.image_styled("i", ui.Size { w: iw, h: ih }, id, v.style(ui.Style {})) })
+    true
+}
+
+fn one(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.DetailView, w: f32) {
+    let r = d.row
+    v.stack("hero", ui.Box { h: .Fixed { pt: 196.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), clip_children: true }) }, |mut v| {
+        let done = false
+        if d.has_artwork && r.status.game_id() is .Some(id) { done = cover_fit(a, mut v, "art", "art:$id", 1.7777778, w, 196.0) }
+        if !done && r.cover_file is .Some(f) { done = cover_fit(a, mut v, "cov", f, 0.75, w, 196.0) }
+        if !done { cover(a, mut v, "blank", .None, r.title, w, 196.0, 0.0, false, false) }
+        v.rect("fade", ui.Box { h: .Fixed { pt: 196.0 }, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.2), to: gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), vertical: true, rim_alpha: 0.0 }) }) })
+        v.col("t", ui.Box { h: .Fixed { pt: 196.0 }, gap: 4.0, justify: .End, pad: ui.Insets.all(16.0) }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 20.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 25.0 })
+            v.row("m", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                let line = if d.release_year is .Some(y) { "${r.provider_name} · $y" } else { r.provider_name.clone() }
+                gn.uikit.txt(mut v, "p", line, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                let shared: Option<str> = .None
+                for p in l.providers { if p.id == r.provider { shared = p.shared_label.clone() } }
+                if shared is .Some(s) && r.shared && !r.owned { gn.uikit.pill(mut v, "s", a.t("Library::Shared through {label}").replace("{label}", s), .Brand, .Some(.UsersGroup)) }
+            })
+        })
+        v.row("x", ui.Box { h: .Hug, justify: .End, pad: ui.Insets.all(12.0) }, |mut v| { gn.uikit.icon_button(mut v, "b", .X, a.t("Detail::Close details"), gn.uikit.IconBtn { kind: .Overlay }, .Lib(.SetDetailOpen(false))) })
+    })
+    let room = w - 32.0
+    v.scroll("body", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(16.0) }, |mut v| {
+        v.col("act", ui.Box { h: .Hug, gap: 8.0 }, |mut v| { actions(a, mut v, l, d, room) })
+        launch_note(a, mut v, d, room)
+        pills(a, mut v, d, room)
+        stats(a, mut v, d, room)
+        if r.shared && !r.owned { let from = r.provider_name.clone(); for p in l.providers { if p.id == r.provider && p.shared_label is .Some(s) { from = s.clone() } }; gn.uikit.callout(mut v, "family", .Neutral, .InfoCircle, "", a.t1("Detail::Shared game note", from), room) }
+        v.col("gn", ui.Box { h: .Hug, gap: 8.0 }, |mut v| { on_gamenode(a, mut v, l, d, room) })
+        v.col("ma", ui.Box { h: .Hug, gap: 8.0 }, |mut v| { matching(a, mut v, l, d, room) })
+        if d.achievement_backend { v.col("ac", ui.Box { h: .Hug, gap: 6.0 }, |mut v| { achievements(a, mut v, d, room) }) }
+        v.col("pc", ui.Box { h: .Hug, gap: 6.0 }, |mut v| { on_this_pc(a, mut v, d, room) })
+        if r.execution is .Some(e) { v.col("ex", ui.Box { h: .Hug, gap: 6.0 }, |mut v| { execution(a, mut v, r, e, room) }) }
+        if gn.contract.is_manual_key(r.key) { local_sections(a, mut v, d, room) }
+        v.row("rm", ui.Box { w: .Hug, h: .Hug }, |mut v| {
+            v.on_click(.Show(.RemoveLocal(r.key.clone())))
+            gn.uikit.txt(mut v, "t", a.t("Detail::Remove from library…"), gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_DANGER })
+        })
+    })
+}
+
+fn warn(mut v: ui.View<Msg>, key: str, text: str, room: f32) { if !text.is_empty() { gn.uikit.para(mut v, key, text, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) } }
+
+fn actions(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.DetailView, room: f32) {
+    let r = d.row
+    let act = l.actions
+    let install = !r.installed && !(act.install == gn.contract.Availability.Disabled(.NoInstallRule))
+    let matched = r.status is .Matched { .. }
+    let running = d.running || r.running
+    v.row("b", ui.Box { h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center }, |mut v| {
+        if running {
+            v.row("run", ui.Box { h: .Fixed { pt: 36.0 }, gap: 6.0, align: .Center, justify: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), ..gn.uikit.surface(gn.uikit.subtle(gn.uikit.COLOR_SUCCESS), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_SUCCESS))) }) }, |mut v| {
+                gn.uikit.icon(mut v, "i", .PlayerPlayFilled, 16.0, gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
+                gn.uikit.txt(mut v, "t", running_time(a, r), gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            })
+        }
+        else if install {
+            gn.uikit.button(mut v, "install", a.t("Detail::Install"), gn.uikit.Btn { kind: .Primary, icon: .Some(.Download), fill: true, disabled: !act.install.ok() }, .Do(.Launch { key: r.key.clone(), kind: .Install }))
+            if act.play.ok() { gn.uikit.icon_button(mut v, "play", .PlayerPlayFilled, a.t("Detail::Play"), gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .Do(.Launch { key: r.key.clone(), kind: .Play })) }
+        }
+        else { gn.uikit.button(mut v, "play", a.t("Detail::Play"), gn.uikit.Btn { kind: .Primary, icon: .Some(.PlayerPlayFilled), fill: true, disabled: !act.play.ok() }, .Do(.Launch { key: r.key.clone(), kind: .Play })) }
+        gn.uikit.icon_button(mut v, "fav", if r.is_favorite { .StarFilled } else { .Star }, a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), gn.uikit.IconBtn { kind: .Outlined, size: 36.0, disabled: !matched, color: if r.is_favorite { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_SECONDARY } }, .Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite }))
+        if r.installed && !d.install_dir.is_empty() { gn.uikit.icon_button(mut v, "dir", .FolderOpen, a.t("Library::Open install folder"), gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .Do(.OpenFolder(r.key.clone()))) }
+        gn.uikit.icon_button(mut v, "more", .Dots, a.t("Detail::More actions"), gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .None)
+        opens(mut v, .More)
+    })
+    if !running { warn(mut v, "why", if install { why_not(a, act.install) } else { why_not(a, act.play) }, room) }
+    if !matched { warn(mut v, "nofav", a.t("Library::Match the game first to use favorites."), room) }
+}
+
+fn launch_note(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
+    if a.snap.launch is .Some(x) && x.entry_key == d.row.key {
+        let text = if x.failed is .Some(e) {
+            a.t(match e {
+                .NoHandler => "Library::The store application is not installed or cannot be opened."
+                .Unsupported => "Library::This store does not support that action."
+                .RecipeNeedsAttention => "Library::The selected launch recipe needs attention. Review it, choose another recipe, or use the detected default."
+                _ => "Library::The link could not be opened."
+            })
+        } else { a.t(match x.kind { .Play => "Library::Opening the game in its store…", .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…" }) }
+        let failed = x.failed is .Some(_)
+        v.col("launch", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.subtle(if failed { gn.uikit.COLOR_DANGER } else { gn.uikit.COLOR_BRAND })), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
+            gn.uikit.para(mut v, "t", text, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+            if failed { small_button(mut v, "x", a.t("Library::Dismiss"), .Do(.DismissLaunch)) }
+        })
+    }
+    if d.detected_target is .Some(t) {
+        v.col("target", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_SM, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+            let i = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
+            gn.uikit.txt(mut v, "h", a.t("Library::Detected launch target"), gn.uikit.Ink { size: 12.0, weight: .SemiBold })
+            gn.uikit.para(mut v, "s", t.summary, room - 26.0, i)
+            gn.uikit.para(mut v, "n", a.t(if !t.available { "Library::This target is missing or changed. Locate its executable to repair it." } else if t.approved { "Library::Approved. GameNode checks the executable again before launch." } else { "Library::Review this target before GameNode can start it." }), room - 26.0, i)
+            if !t.approved && t.available { small_button(mut v, "ok", a.t("Library::Approve detected target"), .Do(.ApproveTarget { key: d.row.key.clone(), revision: t.revision })) }
+        })
+    }
+}
+
+pub fn small_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, style: v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(ui.Color.clear(), gn.uikit.RADIUS_XS, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        v.on_click(move msg)
+        gn.uikit.txt(mut v, "t", label, gn.uikit.Ink { size: 12.0, weight: .Medium })
+    })
+}
+
+struct PillText { text: str, tone: gn.uikit.Tone, icon: Option<gn.uikit.IconName> = .None }
+
+fn protected(a: App, id: str) -> bool {
+    let on = false
+    for p in a.snap.local.profiles { if p.installation == id { on = !(p.support is .Unsupported) } }
+    on
+}
+
+fn pill_lines(mut v: ui.View<Msg>, all: Vec<PillText>, room: f32) {
+    let i = gn.uikit.Ink { size: 12.0, weight: .Medium }
+    let widths: Vec<f32> = []
+    for p in all { widths.push(gn.uikit.measure(mut v, p.text, i) + (if p.icon is .Some(_) { 33.0 } else { 17.0 })) }
+    let starts = wrap(widths, 6.0, room)
+    v.col("pills", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+        for n in 0..starts.len() {
+            let end = if n + 1u64 < starts.len() { starts[n + 1u64] } else { all.len() }
+            v.row_ix(n, ui.Box { h: .Hug, gap: 6.0 }, |mut v| { for k in starts[n]..end { gn.uikit.pill(mut v, "p$k", all[k].text, all[k].tone, all[k].icon) } })
+        }
+    })
+}
+
+fn pills(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
+    let r = d.row
+    let all: Vec<PillText> = [if r.installed { PillText { text: a.t("Detail::Installed on this PC"), tone: .Success, icon: .Some(.DeviceDesktop) } } else { PillText { text: a.t("Detail::Not installed"), tone: .Neutral, icon: .Some(.Download) } }]
+    if d.membership is .InLibrary { status } {
+        if status is .Some(s) {
+            let (_, tone) = status_pill(a, status)
+            all.push(PillText { text: a.t(match s { .Playing => "Detail::Playing on GameNode", .Finished => "Detail::Finished on GameNode", .Planned => "Detail::Planned on GameNode", .Ongoing => "Detail::Ongoing on GameNode", .Dropped => "Detail::Dropped on GameNode" }), tone })
+        } else { all.push(PillText { text: a.t("Detail::In your GameNode library"), tone: .Neutral }) }
+    }
+    if gn.contract.is_manual_key(r.key) { all.push(PillText { text: a.t("Detail::DRM-free"), tone: .Neutral, icon: .Some(.Folder) }) }
+    if r.shared && !r.owned { all.push(PillText { text: a.t("Library::Family shared"), tone: .Neutral, icon: .Some(.UsersGroup) }) }
+    if gn.contract.is_manual_key(r.key) && protected(a, registration_id(r.key)) { all.push(PillText { text: a.t("Detail::Saves protected"), tone: .Success, icon: .Some(.ShieldCheck) }) }
+    if r.status is .Matched { .. } { all.push(PillText { text: a.t("Detail::Matched"), tone: .Neutral, icon: .Some(.Link) }) }
+    if r.hidden { all.push(PillText { text: a.t("Library::Hidden"), tone: .Neutral, icon: .Some(.EyeOff) }) }
+    pill_lines(mut v, all, room)
+}
+
+fn stats(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
+    let r = d.row
+    let local = gn.contract.is_manual_key(r.key)
+    let each = (room - 16.0) / 3.0
+    v.row("stats", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        let source = if !(r.playtime.source is .Store) { a.t("Detail::Internal counter") } else { a.t1("Detail::Store counter", r.provider_name) }
+        gn.uikit.stat_card(mut v, "a", a.t(if local { "Detail::Time" } else { "Detail::Playtime" }), long_time(a, r.playtime.seconds), .None, each, source, .Fixed { pt: STAT_H })
+        if d.running || r.running {
+            let started = r.session_started_at
+            gn.uikit.stat_card(mut v, "b", a.t("Detail::Session"), if started is .Some(at) { clock(a.snap.now - at) } else { "—" }, .None, each, if started is .Some(at) { a.t1("Detail::Started {}", time_text(a, at)) } else { "" }, .Fixed { pt: STAT_H })
+        } else { gn.uikit.stat_card(mut v, "b", a.t("Detail::Last session"), last_session(a, r.playtime.last_played_at), .None, each, "", .Fixed { pt: STAT_H }) }
+        let id = registration_id(r.key)
+        if local && protected(a, id) {
+            let copies: u64 = 0
+            for x in a.snap.local.versions { if x.installation == id { copies += 1u64 } }
+            let last: i64 = 0
+            for j in a.snap.local.jobs { if j.installation == id { last = std.num.max<i64>(last, j.ready_at) } }
+            gn.uikit.stat_card(mut v, "c", a.t("Detail::Saves"), a.t1("Detail::{} copies", "$copies"), .None, each, if last > 0 { a.t1("Detail::Last {}", time_text(a, last)) } else { "" }, .Fixed { pt: STAT_H })
+        }
+        else if d.achievements is .Some(s) && s.state is .Ready { gn.uikit.stat_card(mut v, "c", a.t("Detail::Achievements"), a.t2("Detail::{} of {}", "${s.unlocked}", "${s.total}"), if s.total > 0u64 { .Some(s.unlocked.to_f32() / s.total.to_f32()) } else { .None }, each, "", .Fixed { pt: STAT_H }) }
+        else { gn.uikit.stat_card(mut v, "c", a.t("Detail::Achievements"), "—", .None, each, "", .Fixed { pt: STAT_H }) }
+    })
+}
+
+fn on_gamenode(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.DetailView, room: f32) {
+    let r = d.row
+    if d.membership is .InLibrary { status } {
+        let edit: Msg = if r.status.game_id() is .Some(id) { .Do(.OpenWeb(.Game(id))) } else { .None }
+        section_head(mut v, a.t("Detail::On GameNode"), a.t("Detail::Edit on GameNode"), false, move edit)
+        let label = gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY }
+        v.col("rows", ui.Box { h: .Hug }, |mut v| {
+            v.row("st", ui.Box { h: .Fixed { pt: 38.0 }, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.txt(mut v, "l", a.t("Detail::Status"), label)
+                gn.uikit.flex(mut v, "f")
+                if status is .Some(s) {
+                    v.row("sel", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), pad: ui.Insets.xy(8.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+                        v.on_click(.None)
+                        gn.uikit.txt(mut v, "t", a.t(status_key(s)), gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                        gn.uikit.icon(mut v, "c", .ChevronDown, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                    })
+                    opens(mut v, .RowStatus)
+                } else { gn.uikit.pill(mut v, "p", a.t("Detail::In your GameNode library"), .Neutral) }
+            })
+            gn.uikit.hr(mut v, "h1")
+            gn.uikit.gap_v(mut v, "h2", 4.0)
+            let names: Vec<PillText> = []
+            if r.gamenode is .Some(g) { for c in l.collections { if g.collection_ids.contains(c.id) { names.push(PillText { text: c.name.clone(), tone: .Neutral }) } } }
+            v.row("co", ui.Box { h: .Fixed { pt: 38.2 }, gap: 4.0, align: .Center }, |mut v| {
+                gn.uikit.txt(mut v, "l", a.t("Detail::Collections"), label)
+                gn.uikit.flex(mut v, "f")
+                if names.is_empty() { gn.uikit.txt(mut v, "none", a.t("Detail::None"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+                for n in 0..std.num.min<u64>(names.len(), 2u64) { gn.uikit.pill(mut v, "p$n", names[n].text, .Neutral) }
+                if names.len() > 2u64 { gn.uikit.pill(mut v, "px", "+${names.len() - 2u64}", .Neutral) }
+                v.row("add", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.radius_round(18.0), pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
+                    v.on_click(.None)
+                    v.describe(0u8, a.t("Library::Add to collection"))
+                    gn.uikit.icon(mut v, "i", .Plus, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT), 2.0)
+                })
+                opens(mut v, .RowCollections)
+            })
+            v.row("ma", ui.Box { h: .Fixed { pt: 38.2 }, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.icon(mut v, "i", .Link, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                gn.uikit.txt(mut v, "l", a.t("Detail::Matched"), label)
+                gn.uikit.flex(mut v, "f")
+                gn.uikit.txt_max(mut v, "v", r.matched_name ?? r.title, room - 110.0, gn.uikit.Ink { size: 13.0, weight: .Medium })
+            })
+        })
+        return
+    }
+    section_head(mut v, a.t("Detail::On GameNode"), "", false, .None)
+    gn.uikit.txt(mut v, "no", a.t("Detail::Not in your GameNode library"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+    let add = l.actions.add_to_gamenode
+    gn.uikit.button(mut v, "add", a.t("Library::Add to GameNode…"), gn.uikit.Btn { icon: .Some(.Plus), fill: true, disabled: !add.ok() }, .Lib(.OpenAdd))
+    warn(mut v, "why", why_not(a, add), room)
+    if add == gn.contract.Availability.Disabled(.MembershipUnavailable) { small_button(mut v, "again", a.t("Library::Check again"), .Lib(.RefreshMembership)) }
+}
+
+fn matching(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.DetailView, room: f32) {
+    let r = d.row
+    let ready = l.actions.match_game.ok()
+    let settled = r.status is .Matched { .. } | .NoGame
+    section_head(mut v, a.t("Detail::Match"), if settled { a.t(if l.actions.change_match { "Detail::Change…" } else { "Detail::Match…" }) } else { "" }, !ready, .Lib(.OpenMatch))
+    let why = why_not(a, l.actions.match_game)
+    if settled { warn(mut v, "why", why, room) }
+    match r.status {
+        .Matched { source, .. } => v.row("m", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+            cover(a, mut v, "c", r.cover_file, r.title, 28.0, 37.0, gn.uikit.RADIUS_THUMB, false, false)
+            v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                gn.uikit.txt_fill(mut v, "n", r.matched_name ?? r.title, gn.uikit.Ink { size: 13.0, weight: .Medium })
+                gn.uikit.txt_fill(mut v, "s", a.t(if source is .Chosen { "Detail::Chosen by you" } else { "Detail::Matched automatically by title and year" }), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            })
+        })
+        .NoGame => gn.uikit.txt(mut v, "ng", a.t("Detail::Not a game"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        _ => {
+            let unsure = r.status is .Ambiguous { .. }
+            v.col("w", ui.Box { h: .Hug, gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0), ..gn.uikit.surface(gn.uikit.subtle(gn.uikit.COLOR_WARNING), gn.uikit.RADIUS_LG, .Some(gn.uikit.rgb(gn.uikit.COLOR_WARNING))) }) }, |mut v| {
+                v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    gn.uikit.icon(mut v, "i", .AlertTriangle, 16.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                    gn.uikit.txt_fill(mut v, "t", a.t(if unsure { "Detail::Match needs review" } else { "Detail::No match on GameNode" }), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                })
+                gn.uikit.para(mut v, "p", a.t("Detail::Match to sync status, collections and playtime with your profile."), room - 26.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
+                v.row("b", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    gn.uikit.button(mut v, "go", a.t(if unsure { "Detail::Review…" } else { "Detail::Match…" }), gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: !ready }, .Lib(.OpenMatch))
+                    if !unsure { gn.uikit.button(mut v, "ng", a.t("Detail::Not a game"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Lib(.MarkNoGame)) }
+                })
+                warn(mut v, "why", why, room - 26.0)
+            })
+            if !d.suggestions.is_empty() {
+                caps_label(mut v, "sl", a.t("Detail::Suggestions"))
+                for s in d.suggestions {
+                    v.row("s-${s.game_id}", ui.Box { h: .Fixed { pt: 53.0 }, gap: 10.0, align: .Center }, |mut v| {
+                        cover(a, mut v, "c", s.cover_file, s.title, 28.0, 37.0, gn.uikit.RADIUS_THUMB, false, false)
+                        v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                            gn.uikit.txt_fill(mut v, "n", s.title, gn.uikit.Ink { size: 13.0, weight: .Medium })
+                            if s.year is .Some(y) { gn.uikit.txt_fill(mut v, "y", "$y", gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+                        })
+                        gn.uikit.pill(mut v, "p", "${s.confidence}%", suggestion_tone(s.tone))
+                        gn.uikit.button(mut v, "u", a.t("Detail::Use"), gn.uikit.Btn { h: 32.0 }, .Lib(.UseSuggestion { key: r.key.clone(), game_id: s.game_id }))
+                    })
+                }
+            }
+        }
+    }
+}
+pub fn suggestion_tone(t: gn.contract.SuggestionTone) -> gn.uikit.Tone { match t { .Success => .Success, .Warning => .Warning, .Neutral => .Neutral } }
+
+pub fn moment(a: App, at: i64) -> str { "${date_text(a, at)}, ${time_text(a, at)}" }
+
+fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
+    let r = d.row
+    section_head(mut v, a.t("Detail::Achievements"), a.t("Detail::See all"), false, .Do(.LoadAchievements(r.key.clone())))
+    let dimmed = gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }
+    let small = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
+    v.col("b", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
+        let text = ""
+        if d.achievements is .Some(s) {
+            let privacy = s.failure is .Some(e) && e is .Privacy
+            if s.state is .Ready {
+                v.row("r", ui.Box { h: .Hug, align: .Center }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "t", a.t2("Library::{} of {} unlocked", "${s.unlocked}", "${s.total}"), gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    gn.uikit.txt(mut v, "p", if s.total > 0u64 { "${(s.unlocked * 200u64 / s.total + 1u64) / 2u64}%" } else { "—" }, small)
+                })
+                v.row("bar", ui.Box { h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.radius_round(6.0) }) }, |mut v| {
+                    if s.unlocked > 0u64 && s.total > 0u64 { v.rect("f", ui.Box { w: .Fixed { pt: (room - 24.0) * s.unlocked.to_f32() / s.total.to_f32() }, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)), radius: gn.uikit.radius_round(6.0) }) }) }
+                })
+                if s.latest_unlock is .Some(u) {
+                    let when = if u.unlocked_at is .Some(at) { " · ${moment(a, at)}" } else { "" }
+                    gn.uikit.para(mut v, "u", "${a.t("Library::Latest unlock")}: ${u.name}$when", room - 24.0, small)
+                }
+                if s.failure is .Some(_) { gn.uikit.para(mut v, "e", if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", r.provider_name) } else { a.t("Library::Achievements could not be updated. Showing the last saved data.") }, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
+                if s.last_success_at is .Some(at) { gn.uikit.txt_fill(mut v, "at", a.t1("Library::Updated {}", moment(a, at)), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+                return
+            }
+            text = if s.state is .None { a.t("Library::This game has no achievements.") } else if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", r.provider_name) } else { a.t("Library::Achievements could not be loaded.") }
+        }
+        else {
+            let state: gn.contract.StoreAccountState = .NotConnected
+            for x in a.snap.store_accounts { if x.provider == r.provider { state = x.state } }
+            text = if state is .Connected | .Checking { a.t("Library::Loading achievements…") } else if state is .Expired { a.t("Library::Sign in to {store} again to see achievements.").replace("{store}", r.provider_name) } else { a.t("Library::Connect {store} to see achievements.").replace("{store}", r.provider_name) }
+        }
+        gn.uikit.para(mut v, "t", text, room - 24.0, dimmed)
+    })
+}
+
+fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
+    let r = d.row
+    let tools = tool_summary(a, r.key)
+    section_head(mut v, a.t("Detail::On this PC"), "", false, .None)
+    v.col("rows", ui.Box { h: .Hug }, |mut v| {
+        if r.installed && !d.install_dir.is_empty() { fact(mut v, "dir", a.t("Detail::Install folder"), d.install_dir, "", false, .None, .Some(.Do(.OpenFolder(r.key.clone()))), room - 150.0) }
+        else {
+            v.row("no", ui.Box { h: .Fixed { pt: 30.2 }, align: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("Library::Not installed on this PC"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
+            gn.uikit.hr(mut v, "h")
+        }
+        if gn.contract.is_manual_key(r.key) { return }
+        fact(mut v, "count", a.t("Detail::Playtime counter"), if r.playtime.source is .Store { r.provider_name.clone() } else { a.t("Detail::Internal") }, "", false, .None, .None, room * 0.5)
+        fact(mut v, "tools", a.t("Detail::Game tools"), tools, a.t("Detail::None"), false, .Some(.Success), if d.running || r.running { .None } else { .Some(.Do(.Tool(.Open(r.key.clone())))) }, room * 0.6)
+        if d.running || r.running { warn(mut v, "run", a.t("Library::Running"), room) }
+    })
+}
+
+fn execution(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract.ExecutionView, room: f32) {
+    let native = e.mode is .Native
+    let in_w = room - 22.0
+    section_head(mut v, a.t("Detail::Execution"), "", false, .None)
+    v.col("b", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(10.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            execution_badge(a, mut v, "x", e, false)
+            gn.uikit.txt_fill(mut v, "t", if native { e.tool ?? a.t("Library::Native") } else { a.t("Detail::Via Proton") }, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        })
+        if !native && e.native_build is .Some(true) {
+            v.row("n", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 7.0), ..gn.uikit.surface(gn.uikit.subtle(gn.uikit.COLOR_SUCCESS), gn.uikit.RADIUS_SM, .Some(gn.uikit.rgba(gn.uikit.COLOR_SUCCESS, 0.2))) }) }, |mut v| {
+                v.col("d", ui.Box { w: .Fixed { pt: 6.0 }, h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { dot(mut v, "d", 6.0, gn.uikit.COLOR_SUCCESS) })
+                v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "a", a.t("Detail::Native build available"), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_SUCCESS })
+                    gn.uikit.para(mut v, "b", a.t1("Detail::Native build description", r.provider_name), in_w - 30.0, gn.uikit.Ink { size: 10.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                })
+            })
+        }
+        if native && e.windows_build is .Some(true) { gn.uikit.para(mut v, "w", a.t("Detail::Windows build available"), in_w, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        v.row("f", ui.Box { h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }, |mut v| {
+            gn.uikit.para(mut v, "p", a.t1("Detail::Execution hint", r.provider_name), std.num.min<f32>(200.0, in_w), gn.uikit.Ink { size: 10.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 13.5 })
+            if r.details_available { gn.uikit.button(mut v, "o", a.t1("Detail::Open in {}", r.provider_name), gn.uikit.Btn { h: 32.0, icon: .Some(.ExternalLink) }, .Do(.Launch { key: r.key.clone(), kind: .Details })) }
+        })
+    })
+}
+
+fn local_sections(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
+    let r = d.row
+    let id = registration_id(r.key)
+    let none = a.t("Detail::None")
+    let reg = a.snap.local.registration(id)
+    let folder = ""
+    for p in a.snap.local.profiles { if p.installation == id && !p.files.is_empty() { folder = p.files[0].clone() } }
+    v.col("lg", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+        section_head(mut v, a.t("Detail::Game settings"), a.t("Detail::Edit…"), false, .Show(.LocalEditor(r.key.clone())))
+        v.col("rows", ui.Box { h: .Hug }, |mut v| {
+            fact(mut v, "e", a.t("Detail::Executable"), if reg is .Some(x) { x.executable.clone() } else { "" }, none, false, .None, .None, room - 110.0)
+            fact(mut v, "a", a.t("Detail::Arguments"), if reg is .Some(x) { std.text.join(x.arguments, " ") } else { "" }, a.t("Detail::No arguments"), false, .None, .None, room - 110.0)
+            fact(mut v, "s", a.t("Detail::Save folder"), folder, none, true, .None, .None, room - 130.0)
+        })
+    })
+    v.col("tp", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+        section_head(mut v, a.t("Detail::Tools and protection"), "", false, .None)
+        v.col("rows", ui.Box { h: .Hug }, |mut v| {
+            fact(mut v, "p", a.t("Detail::Local save protection"), if protected(a, id) { a.t("Detail::Active") } else { "" }, a.t("Detail::Off"), false, .Some(.Success), .Some(open_saves(r.key)), 120.0)
+            fact(mut v, "t", a.t("Detail::Game tools"), tool_summary(a, r.key), none, true, .Some(.Success), if d.running || r.running { .None } else { .Some(.Do(.Tool(.Open(r.key.clone())))) }, room * 0.6)
+        })
+        if d.running || r.running { warn(mut v, "run", a.t("Library::Running"), room) }
+    })
+}
+
+pub fn open_saves(key: str) -> Msg { .All([.Do(.Local(.LoadHistory(registration_id(key)))), .Show(.Saves(key.clone()))]) }
+
+// ---- Many -------------------------------------------------------------------------------------
+
+fn many(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
+    let rows: Vec<gn.contract.Row> = [r.clone() for r in l.rows if l.selected.contains(r.key)]
+    let n = rows.len()
+    let stores: Vec<str> = []
+    let installed: u64 = 0
+    let seconds: Option<i64> = .None
+    let known: u64 = 0
+    let stars: u64 = 0
+    let matched: u64 = 0
+    for r in rows {
+        if !stores.contains(r.provider_name) { stores.push(r.provider_name.clone()) }
+        if r.installed { installed += 1u64 }
+        if r.playtime.seconds is .Some(s) && s >= 0 { seconds = .Some((seconds ?? 0) + s) }
+        if r.gamenode is .Some(_) { known += 1u64 }
+        if r.status is .Matched { .. } { matched += 1u64; if r.is_favorite { stars += 1u64 } }
+    }
+    let store = if stores.len() == 1u64 { stores[0].clone() } else { a.t1("Detail::{} stores", "${stores.len()}") }
+    let line = if n > 0u64 && installed == n { a.t1("Detail::{} · all installed", store) } else { a.t2("Detail::{} · {} installed", store, "$installed") }
+    let room = w - 32.0
+    v.scroll("many", ui.Box { h: .Fill }, |mut v| {
+        v.col("top", ui.Box { h: .Hug, gap: 12.0, pad: ui.Insets.all(16.0) }, |mut v| {
+            v.stack("covers", ui.Box { h: .Fixed { pt: 102.0 } }, |mut v| {
+                for k in 0..std.num.min<u64>(3u64, n) {
+                    v.row_ix(k, ui.Box { h: .Hug, pad: ui.Insets { left: k.to_f32() * 37.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+                        v.row("b", ui.Box { w: .Fixed { pt: 76.0 }, h: .Fixed { pt: 102.0 }, pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY)), radius: gn.uikit.RADIUS_CONTROL }) }, |mut v| { cover(a, mut v, "c", rows[k].cover_file, rows[k].title, 72.0, 98.0, gn.uikit.RADIUS_CONTROL - 1.0, false, false) })
+                    })
+                }
+            })
+            v.col("t", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+                gn.uikit.txt_fill(mut v, "h", a.t1("Detail::{} games selected", "$n"), gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                gn.uikit.txt_fill(mut v, "s", line, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            })
+            v.row("st", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+                let each = (room - 16.0) / 3.0
+                gn.uikit.stat_card(mut v, "a", a.t("Detail::Total time"), long_time(a, seconds), .None, each, a.t("Detail::Sum of stores"), .Fixed { pt: STAT_H })
+                gn.uikit.stat_card(mut v, "b", a.t("Detail::On GameNode"), a.t2("Detail::{} of {}", "$known", "$n"), .None, each, if known < n { a.t1("Detail::{} not on GameNode", "${n - known}") } else { "" }, .Fixed { pt: STAT_H })
+                gn.uikit.stat_card(mut v, "c", a.t("Library::Favorites"), a.t2("Detail::{} of {}", "$stars", "$n"), .None, each, "", .Fixed { pt: STAT_H })
+            })
+            v.col("b", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+                let add = l.actions.add_to_gamenode
+                gn.uikit.button(mut v, "add", a.t("Library::Add to GameNode…"), gn.uikit.Btn { kind: .Primary, icon: .Some(.Plus), fill: true, disabled: !add.ok() }, .Lib(.OpenAdd))
+                tip(mut v, why_not(a, add))
+                gn.uikit.button(mut v, "status", a.t("Detail::Change status on GameNode"), gn.uikit.Btn { icon: .Some(.Bookmark), fill: true, disabled: known == 0u64 }, .None)
+                if known > 0u64 { opens(mut v, .Status) }
+                let all = matched > 0u64 && stars == matched
+                gn.uikit.button(mut v, "fav", a.t(if all { "Detail::Unfavorite all" } else { "Detail::Favorite all" }), gn.uikit.Btn { icon: .Some(.Star), fill: true, disabled: matched == 0u64 }, .Lib(.SetFavorites { keys: l.selected.clone(), favorite: !all }))
+                if matched == 0u64 { tip(mut v, reason(a, .NoMatchedGames)) }
+                gn.uikit.button(mut v, "coll", a.t("Detail::Save to collection"), gn.uikit.Btn { icon: .Some(.BookmarkPlus), fill: true, disabled: known == 0u64 }, .None)
+                if known > 0u64 { opens(mut v, .Collections) }
+                if known == 0u64 { warn(mut v, "why", a.t("Library::Add to GameNode first"), room) }
+            })
+        })
+        gn.uikit.hr(mut v, "h")
+        v.col("list", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.all(16.0) }, |mut v| {
+            section_head(mut v, a.t("Detail::Selection"), a.t("Library::Clear"), false, .Lib(.ClearSelection))
+            for r in rows {
+                v.row(r.key, ui.Box { h: .Fixed { pt: 41.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }, |mut v| {
+                    cover(a, mut v, "c", r.cover_file, r.title, 22.0, 29.0, gn.uikit.RADIUS_THUMB, false, false)
+                    gn.uikit.txt_fill(mut v, "t", r.title, gn.uikit.Ink { size: 13.0 })
+                    gn.uikit.icon_button(mut v, "x", .X, a.t1("Detail::Remove {} from selection", r.title), gn.uikit.IconBtn { icon_size: 14.0 }, .Lib(.Select { key: r.key.clone(), mode: .Toggle }))
+                })
+            }
+        })
+    })
+}
+
+// ---- Menus of games ---------------------------------------------------------------------------
+
+/// Where the item `n` of an open menu starts, to line up its submenu.
+fn sub_msg(mut v: ui.View<Msg>, items: [gn.uikit.MenuItem<Msg>], head: f32, at: ui.Rect, width: f32, total: f32, menu: Menu) -> Msg {
+    let (x, y) = gn.uikit.place(mut v, at, width, total, false, 0.0)
+    let dy: f32 = head
+    for n in 0..items.len() { dy += items[n].height() + 1.0 }
+    .OpenSub { menu: menu.clone(), x: if x + width + 230.0 > v.width() { x - 224.0 } else { x + width + 4.0 }, y: y + dy }
+}
+
+pub fn game_menu(a: App, mut v: ui.View<Msg>) {
+    let .Some(l) = a.snap.library else { return }
+    let keys = l.selected.clone()
+    if keys.is_empty() { return }
+    let many = keys.len() > 1u64
+    let rows: Vec<gn.contract.Row> = [r.clone() for r in l.rows if keys.contains(r.key)]
+    if rows.is_empty() { return }
+    let r = rows[0].clone()
+    let act = l.actions
+    let items: Vec<gn.uikit.MenuItem<Msg>> = []
+    let matched: Vec<str> = [x.key.clone() for x in rows if x.status is .Matched { .. }]
+    let known: Vec<str> = [x.key.clone() for x in rows if x.gamenode is .Some(_)]
+    let not_yet = a.t("Library::Add to GameNode first")
+    let dir = if l.detail is .Some(d) && d.row.key == r.key { d.install_dir.clone() } else { "" }
+    if !many {
+        items.push(gn.uikit.MenuItem { label: a.t("Library::Play"), icon: .Some(.PlayerPlay), keys: if act.play.ok() { "Enter" } else { "" }, disabled: !act.play.ok(), note: why_not(a, act.play), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Play })) })
+        if !r.installed && act.install != gn.contract.Availability.Disabled(.NoInstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Install"), icon: .Some(.Download), disabled: !act.install.ok(), note: why_not(a, act.install), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Install })) }) }
+        if r.installed && !dir.is_empty() { items.push(gn.uikit.item(a.t("Library::Open install folder"), .FolderOpen, .Do(.OpenFolder(r.key.clone())))) }
+        items.push(gn.uikit.divider())
+    }
+    let add = gn.uikit.MenuItem<Msg> { label: a.t("Library::Add to GameNode…"), icon: .Some(.Plus), disabled: !act.add_to_gamenode.ok(), note: why_not(a, act.add_to_gamenode), msg: .Some(.Lib(.OpenAdd)) }
+    if !many {
+        if r.gamenode is .Some(_) && r.status.game_id() is .Some(id) { items.push(gn.uikit.item(a.t("Library::Edit on GameNode…"), .Link, .Do(.OpenWeb(.Game(id))))) } else { items.push(move add) }
+        items.push(gn.uikit.MenuItem { label: a.t(if act.change_match { "Library::Change match…" } else { "Library::Match…" }), icon: .Some(.Link), disabled: !act.match_game.ok(), note: why_not(a, act.match_game), msg: .Some(.Lib(.OpenMatch)) })
+        if !matched.is_empty() { items.push(gn.uikit.MenuItem { label: a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), icon: .Some(if r.is_favorite { .StarFilled } else { .Star }), tint: if r.is_favorite { gn.uikit.COLOR_WARNING } else { 0u32 }, keys: "F", msg: .Some(.Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite })) }) }
+    } else {
+        items.push(move add)
+        let can = rows.any(|x| x.gamenode is .Some(g) && g.status is .Some(_))
+        let open = sub_msg(mut v, items, 60.0, a.at, 292.0, 420.0, .Status)
+        items.push(gn.uikit.MenuItem { label: a.t("Library::Change status"), icon: .Some(.Bookmark), more: true, disabled: !can, note: if can { "" } else { not_yet.clone() }, msg: .Some(move open) })
+        let all = !matched.is_empty() && !rows.any(|x| x.status is .Matched { .. } && !x.is_favorite)
+        items.push(gn.uikit.MenuItem { label: a.t(if all { "Library::Remove from favorites" } else { "Library::Add to favorites" }), icon: .Some(if all { .StarFilled } else { .Star }), tint: if all { gn.uikit.COLOR_WARNING } else { 0u32 }, disabled: matched.is_empty(), note: if matched.is_empty() { reason(a, .NotMatched) } else { "" }, msg: .Some(.Lib(.SetFavorites { keys: matched.clone(), favorite: !all })) })
+    }
+    let off = if known.is_empty() { not_yet.clone() } else if l.collections.is_empty() { a.t("Library::No collections") } else { "" }
+    let open = sub_msg(mut v, items, 60.0, a.at, 292.0, 420.0, .Collections)
+    items.push(gn.uikit.MenuItem { label: a.t("Library::Add to collection"), icon: .Some(.Bookmark), more: true, disabled: !off.is_empty(), note: off, msg: .Some(move open) })
+    if !many {
+        items.push(gn.uikit.divider())
+        items.push(gn.uikit.MenuItem { label: a.t("Library::Game tools…"), icon: .Some(.Tool), disabled: r.running, note: if r.running { a.t("Library::Running") } else { "" }, msg: .Some(.Do(.Tool(.Open(r.key.clone())))) })
+        if gn.contract.is_manual_key(r.key) { items.push(gn.uikit.item(a.t("Library::Local save protection"), .ShieldCheck, open_saves(r.key))) }
+        if l.detail is .Some(d) && d.achievement_backend { items.push(gn.uikit.item(a.t("Library::View achievements"), .Trophy, .Do(.LoadAchievements(r.key.clone())))) }
+    }
+    items.push(gn.uikit.divider())
+    let hide = rows.any(|x| !x.hidden)
+    items.push(gn.uikit.item(a.t(if hide { "Library::Hide from library" } else { "Library::Show in library" }), if hide { .EyeOff } else { .Eye }, .Lib(.SetHidden { keys: keys.clone(), hidden: hide })))
+    if !many && gn.contract.is_manual_key(r.key) {
+        items.push(gn.uikit.divider())
+        items.push(gn.uikit.item(a.t("Library::Game settings…"), .Settings, .Show(.LocalEditor(r.key.clone()))))
+        items.push(gn.uikit.item(a.t("Library::Locate executable…"), .MapPin, .Do(.Local(.Relocate(registration_id(r.key))))))
+        items.push(gn.uikit.MenuItem { label: a.t("Library::Remove from library…"), icon: .Some(.Trash), danger: true, msg: .Some(.Show(.RemoveLocal(r.key.clone()))) })
+    }
+    let p = gn.uikit.menu_open(mut v, "game-menu", a.at, 292.0, gn.uikit.menu_height(items) + 58.0, false, Msg.CloseMenu)
+    v.row("head", ui.Box { h: .Fixed { pt: 48.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }, |mut v| {
+        cover(a, mut v, "c", if many { .None } else { r.cover_file.clone() }, "", 24.0, 32.0, gn.uikit.RADIUS_XS, false, false)
+        v.col("t", ui.Box { h: .Hug }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", if many { a.t1("Library::{} games selected", "${keys.len()}") } else { r.title.clone() }, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            let names: Vec<str> = []
+            for x in rows { if !names.contains(x.provider_name) { names.push(x.provider_name.clone()) } }
+            gn.uikit.txt_fill(mut v, "s", if many { std.text.join(names, " · ") } else { a.t1(if r.installed { "Library::{} · Installed" } else { "Library::{} · Not installed" }, r.provider_name) }, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        })
+    })
+    v.col("dl", ui.Box { h: .Fixed { pt: 9.0 }, justify: .Center }, |mut v| { gn.uikit.hr(mut v, "l", gn.uikit.COLOR_BORDER_OVERLAY) })
+    gn.uikit.menu_rows(mut v, items)
+    gn.uikit.panel_end(mut v, move p)
+}
+
+pub fn more_menu(a: App, mut v: ui.View<Msg>) {
+    let .Some(l) = a.snap.library else { return }
+    let .Some(d) = l.detail else { return }
+    let r = d.row
+    let act = l.actions
+    let running = d.running || r.running
+    let items: Vec<gn.uikit.MenuItem<Msg>> = [gn.uikit.MenuItem { label: a.t("Library::Play"), icon: .Some(.CirclePlay), disabled: !act.play.ok(), note: why_not(a, act.play), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Play })) }]
+    if running && gn.contract.is_manual_key(r.key) { items.push(gn.uikit.item(a.t("Detail::Stop custom launch"), .PlayerStop, .Do(.StopGame(r.key.clone())))) }
+    if act.install != gn.contract.Availability.Disabled(.NoInstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Install"), icon: .Some(.Download), disabled: !act.install.ok(), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Install })) }) }
+    if r.installed && !d.install_dir.is_empty() { items.push(gn.uikit.item(a.t("Library::Open install folder"), .FolderOpen, .Do(.OpenFolder(r.key.clone())))) }
+    items.push(gn.uikit.divider())
+    if r.status.game_id() is .Some(id) {
+        if d.membership is .InLibrary { .. } { items.push(gn.uikit.item(a.t("Library::Edit on GameNode…"), .Link, .Do(.OpenWeb(.Game(id))))) }
+        else { items.push(gn.uikit.MenuItem { label: a.t("Library::Add to GameNode…"), icon: .Some(.Bookmark), disabled: !act.add_to_gamenode.ok(), note: why_not(a, act.add_to_gamenode), msg: .Some(.Lib(.OpenAdd)) }) }
+    }
+    items.push(gn.uikit.MenuItem { label: a.t(if act.change_match { "Library::Change match…" } else { "Library::Match…" }), icon: .Some(.Link), disabled: !act.match_game.ok(), note: why_not(a, act.match_game), msg: .Some(.Lib(.OpenMatch)) })
+    items.push(gn.uikit.divider())
+    items.push(gn.uikit.MenuItem { label: a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), icon: .Some(if r.is_favorite { .StarFilled } else { .Star }), disabled: !(r.status is .Matched { .. }), msg: .Some(.Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite })) })
+    items.push(gn.uikit.item(a.t(if r.hidden { "Library::Show in library" } else { "Library::Hide from library" }), if r.hidden { .Eye } else { .EyeOff }, .Lib(.SetHidden { keys: [r.key.clone()], hidden: !r.hidden })))
+    items.push(gn.uikit.divider())
+    let tools = tool_summary(a, r.key)
+    items.push(gn.uikit.MenuItem { label: if tools.is_empty() { a.t("Library::Game tools…") } else { "${a.t("Library::Game tools…")} · $tools" }, icon: .Some(.Tool), disabled: running, note: if running { a.t("Library::Running") } else { "" }, msg: .Some(.Do(.Tool(.Open(r.key.clone())))) })
+    if gn.contract.is_manual_key(r.key) {
+        items.push(gn.uikit.item(a.t("Library::Game settings…"), .Settings, .Show(.LocalEditor(r.key.clone()))))
+        items.push(gn.uikit.item(a.t("Library::Local save protection"), .ShieldCheck, open_saves(r.key)))
+        items.push(gn.uikit.item(a.t("Library::Locate executable…"), .FolderOpen, .Do(.Local(.Relocate(registration_id(r.key))))))
+    }
+    if d.achievement_backend { items.push(gn.uikit.item(a.t("Library::View achievements"), .Trophy, .Do(.LoadAchievements(r.key.clone())))) }
+    items.push(gn.uikit.divider())
+    items.push(gn.uikit.MenuItem { label: a.t("Detail::Remove from library…"), icon: .Some(.Trash), danger: true, msg: .Some(.Show(.RemoveLocal(r.key.clone()))) })
+    gn.uikit.menu(mut v, "more-menu", a.at, 220.0, true, items, Msg.CloseMenu)
+}
+
+pub fn status_menu(a: App, mut v: ui.View<Msg>, at: ui.Rect, one: bool) {
+    let .Some(l) = a.snap.library else { return }
+    let now: Option<gn.contract.EntryStatus> = .None
+    if one && l.detail is .Some(d) && d.membership is .InLibrary { status } { now = status }
+    let items: Vec<gn.uikit.MenuItem<Msg>> = []
+    for s in gn.contract.ENTRY_STATUSES { items.push(gn.uikit.MenuItem { label: a.t(status_key(s)), checked: if one { .Some(now is .Some(x) && x == s) } else { .None }, msg: .Some(.Lib(.SetStatus { keys: l.selected.clone(), status: s })) }) }
+    gn.uikit.menu(mut v, "status-menu", at, if one { 180.0 } else { 220.0 }, one, items, Msg.CloseMenu)
+}
+
+pub fn collections_menu(a: App, mut v: ui.View<Msg>, at: ui.Rect, one: bool) {
+    let .Some(l) = a.snap.library else { return }
+    let rows: Vec<gn.contract.Row> = [r.clone() for r in l.rows if l.selected.contains(r.key) && r.gamenode is .Some(_)]
+    let keys: Vec<str> = [r.key.clone() for r in rows]
+    let items: Vec<gn.uikit.MenuItem<Msg>> = []
+    if l.collections.is_empty() { items.push(gn.uikit.MenuItem { label: a.t("Library::No collections"), disabled: true, msg: .Some(.None) }) }
+    for c in l.collections {
+        let all = !rows.is_empty() && !rows.any(|r| !(r.gamenode is .Some(g) && g.collection_ids.contains(c.id)))
+        items.push(gn.uikit.MenuItem { label: c.name.clone(), checked: .Some(all), disabled: all, msg: .Some(.Lib(.AddToCollection { keys: keys.clone(), collection_id: c.id.clone() })) })
+    }
+    gn.uikit.menu(mut v, "coll-menu", at, 220.0, one, items, Msg.CloseMenu)
+}

@@ -1,0 +1,103 @@
+namespace gn.plugin
+
+const SMALL: str = "{\"schema\":1,\"id\":\"org.example.reader\",\"kind\":\"extension\",\"name\":\"Reader\",\"version\":\"1.2.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.9.0\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"abi\":\"gnu\",\"entrypoint\":\"bin/reader\"}],\"license\":{\"expression\":\"MIT\",\"files\":[\"LICENSE\"]},\"permissions\":[{\"id\":\"library.read\",\"reason\":\"Shows the games\"}]}"
+
+fn why(text: str, official: bool) -> str { try { let _ = Manifest.read(std.bytes.of_str(text), official)?; "" } catch { Bad { code, .. } => code } }
+fn heard(mut l: Lines) -> Message fails { Fault } { match l.next() { .Some(b) => Message.read(b)?, .None => .Event { method: "nothing", params: "" } } }
+fn with(from: str, to: str) -> str { std.text.replace(SMALL, from, to) }
+
+test "a manifest gives its parts, and a wrong one says what is wrong" {
+    let m = Manifest.read(std.bytes.of_str(SMALL), false)?
+    assert m.kind is .Extension && m.knows_api() && m.has("library.read") && !m.has("files.read")
+    assert why(with("\"schema\":1", "\"schema\":2"), false) == "schema"
+    assert why(with("\"name\":", "\"extra\":1,\"name\":"), false) == "json"
+    assert why(with("org.example.reader", "org.gamenode.reader"), false) == "reserved"
+    assert why(with("bin/reader", "../reader"), false) == "path"
+    assert why(with("bin/reader", "C:/reader"), false) == "path"
+    assert why(with("library.read", "library.everything"), false) == "permission"
+    assert why(with("library.read", "library.discovery"), false) == "permission_kind"
+    assert why(with("library.read", "network.fetch"), false) == "origins"
+    assert why(with("1.2.0", "1.2"), false) == "version"
+    assert why(with("\"kind\":\"extension\"", "\"kind\":\"provider\""), false) == "provider_id"
+    assert !Manifest.read(std.bytes.of_str(with("\"min\":\"2.0.0\",\"max\":\"2.9.0\"", "\"min\":\"1.0.0\",\"max\":\"1.9.0\"")), false)?.knows_api()
+}
+
+test "only an official provider describes a sign-in window and addresses" {
+    let store = with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\",\"provider\":{\"launch\":\"shop://{id}\"}")
+    store = std.text.replace(store, "library.read", "library.discovery")
+    assert why(store, false) == "provider_official"
+    assert why(store, true) == ""
+}
+
+test "only an official provider describes the ids of a store and its shared games" {
+    for field in ["\"category\":1", "\"uid_field\":\"namespace\"", "\"uid_field\":\"\"", "\"shared_label\":\"Shop Family\"", "\"playtime\":{\"source\":\"shop\"}", "\"process_rules\":{\"programs\":[\"run\"],\"variables\":[\"SHOP_ID\"]}", "\"icon_hosts\":[\"shop.example\"]"] {
+        let store = with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\",\"provider\":{$field}")
+        store = std.text.replace(store, "library.read", "library.discovery")
+        assert why(store, false) == "provider_official"
+        assert why(store, true) == ""
+    }
+    // The parts that every provider may have.
+    let open = with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\",\"provider\":{\"icon\":\"folder\",\"exclude_ids\":[\"1\"],\"protected_ids\":[\"2\"],\"roots\":{\"linux\":[{\"path\":\"~/shop\"}]}}")
+    assert why(std.text.replace(open, "library.read", "library.discovery"), false) == ""
+}
+
+fn provider_with(fields: str) -> str { std.text.replace(with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\",\"provider\":{$fields}"), "library.read", "library.discovery") }
+
+test "a manifest says how the processes of a game are known" {
+    let m = Manifest.read(std.bytes.of_str(provider_with("\"process_rules\":{\"programs\":[\"shop-run\"],\"paths\":[\"/shop/games/\"],\"variables\":[\"SHOP_ID\",\"ShopGame\"],\"path_variables\":[\"SHOP_DATA\"],\"argument_marker\":\"Launch\",\"argument\":\"Id=\",\"digits\":10}")), true)?
+    let .Some(r) = m.provider.process_rules else { assert false; return }
+    assert r.programs == ["shop-run"] && r.paths == ["/shop/games/"] && r.variables == ["SHOP_ID", "ShopGame"] && r.path_variables == ["SHOP_DATA"]
+    assert r.argument_marker == "Launch" && r.argument == "Id=" && r.digits == 10u64
+    assert Manifest.read(std.bytes.of_str(provider_with("\"icon\":\"folder\"")), true)?.provider.process_rules is .None
+    for rules in [
+        "", "\"programs\":[\"run\"]", "\"variables\":[\"ID\"]", "\"programs\":[\"bin/run\"],\"variables\":[\"ID\"]", "\"programs\":[\"\"],\"variables\":[\"ID\"]"
+        "\"paths\":[\"\"],\"variables\":[\"ID\"]", "\"paths\":[\"/a\\u001fb\"],\"variables\":[\"ID\"]", "\"paths\":[\"/a/\"],\"variables\":[\"ID=\"]", "\"paths\":[\"/a/\"],\"variables\":[\"1D\"]"
+        "\"paths\":[\"/a/\"],\"path_variables\":[\"A B\"]", "\"paths\":[\"/a/\"],\"argument\":\"Id=\"", "\"paths\":[\"/a/\"],\"argument_marker\":\"Launch\"", "\"paths\":[\"/a/\"],\"variables\":[\"ID\"],\"digits\":21"
+    ] { assert why(provider_with("\"process_rules\":{$rules}"), true) == "process_rules" }
+    assert why(provider_with("\"process_rules\":{\"other\":1}"), true) == "json"
+}
+
+test "a store names its part of the list of save folders" {
+    let m = Manifest.read(std.bytes.of_str(provider_with("\"category\":7,\"save_list\":\"shop\"")), true)?
+    assert m.provider.save_list == "shop" && m.provider.category == Option.Some(7u64)
+    assert why(provider_with("\"save_list\":\"shop\""), true) == "save_list"
+    assert why(provider_with("\"category\":7,\"save_list\":\"Shop List\""), true) == "save_list"
+    assert why(provider_with("\"category\":7,\"save_list\":\"shop\""), false) == "provider_official"
+}
+
+test "a path stays inside the package" {
+    for p in ["plugin", "bin/plugin.exe", "a/b/c"] { assert safe_path(p) }
+    for p in ["", "/bin/sh", "bin/", "a//b", "..", "../a", "a/../b", "./a", "a\\b", "C:a", "a.", "a /b", "nul", "bin/CON.txt", "com1", "a\nb"] { assert !safe_path(p) }
+}
+
+test "an origin is one https host" {
+    for o in ["https://example.com", "https://api.example.com:8443"] { assert valid_origin(o) }
+    for o in ["", "https://", "http://example.com", "https://example.com/", "https://example.com/a", "https://Example.com", "https://me@example.com", "https://example.com?a", "https://example.com#a", "https://exam ple.com"] { assert !valid_origin(o) }
+}
+
+test "versions compare by number" {
+    assert compare("1.10.0", "1.9.9") == 1
+    assert compare("2.0.0-beta", "2.0.0") == -1
+    assert compare("2.0.0", "2.0.0+build") == 0
+}
+
+test "messages go through a line and come back" {
+    let l = Lines {}
+    l.add(std.bytes.of_str(Message.Ask { id: 7u64, method: "scan", params: "{\"last\":\n{}}" }.line()))
+    l.add(std.bytes.of_str(Message.Error { id: 7u64, fault: fault("changed", "line\nend") }.line()))
+    l.add(std.bytes.of_str("{\"method\":\"start\""))
+    match heard(mut l)? { .Ask { id, method, params } => { assert id == 7u64 && method == "scan" && params.contains("last") }, _ => { assert false } }
+    match heard(mut l)? { .Error { id, fault } => { assert id == 7u64 && fault.message == "line\nend" }, _ => { assert false } }
+    assert l.next() is .None
+    l.add(std.bytes.of_str("}\n"))
+    match heard(mut l)? { .Event { method, params } => { assert method == "start" && params == "{}" }, _ => { assert false } }
+}
+
+test "every call names a known permission" {
+    for m in ["library.list", "files.read", "network.fetch", "launches.propose", "tools.apply", "saves.set"] {
+        let .Some(p) = needed(m) else { assert false; return }
+        assert permission(p) is .Some(_)
+    }
+    assert needed("nothing.here") is .None
+    assert needed("context.get") is .Some(p) && p.is_empty()
+}

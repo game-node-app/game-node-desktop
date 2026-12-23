@@ -1,0 +1,282 @@
+/// The Ludusavi manifest: which folders hold the saves of a game, and how its programs are named.
+///
+/// The file has 60,000 games and one fixed layout, so this reads its lines and keeps positions
+/// instead of building a tree. A job loads it, asks, and lets it go.
+namespace gn.engine
+
+pub const MANIFEST_SOURCE: str = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml"
+pub const MANIFEST_LIMIT: u64 = 33_554_432
+
+/// `ids` has the name of a store list in the file and the id of the game there.
+pub struct ManifestGame { pub title: str, pub hints: Vec<str> = [], pub ids: Vec<(str, str)> = [], pub definition: str = "" }
+
+struct Chunk { title: str, from: u64, to: u64 }
+
+pub struct Manifest {
+    pub hash: str = ""
+    text: str = ""
+    games: Vec<Chunk> = []
+    /// A plain title or alias, an install folder, a launch rule: positions in `games`.
+    names: Map<str, Vec<u64>> = Map.new()
+    folders: Map<str, Vec<u64>> = Map.new()
+    launches: Map<str, Vec<u64>> = Map.new()
+}
+
+/// Reads a plain or a double-quoted YAML scalar that starts at `at`; the position after it.
+fn scalar(text: str, at: u64, end: u64) -> (str, u64) {
+    if at >= end { return ("", at) }
+    let q = text.byte(at)
+    if q == '\'' {
+        let out = ""
+        let n = at + 1u64
+        let from = n
+        while n < end {
+            if text.byte(n) == '\'' {
+                out.push(text[from..n])
+                if n + 1u64 < end && text.byte(n + 1u64) == '\'' { out.push("'"); n += 2u64; from = n; continue }
+                return (out, n + 1u64)
+            }
+            n += 1u64
+        }
+        return (out, end)
+    }
+    if q != '"' {
+        let n = at
+        while n < end { let c = text.byte(n); if c == ':' && (n + 1u64 >= end || text.byte(n + 1u64) == ' ') { break }; n += 1u64 }
+        return (text[at..n].trim().clone(), n)
+    }
+    let out = ""
+    let n = at + 1u64
+    let from = n
+    while n < end && text.byte(n) != '"' {
+        if text.byte(n) != '\\' || n + 1u64 >= end { n += 1u64; continue }
+        out.push(text[from..n])
+        let c = text.byte(n + 1u64)
+        n += 2u64
+        let size: u64 = match c { 'x' => 2u64, 'u' => 4u64, 'U' => 8u64, _ => 0u64 }
+        if size > 0u64 {
+            let value: u32 = 0
+            for _ in 0..size {
+                if n >= end { break }
+                let d = text.byte(n)
+                let x: u32 = if d >= '0' && d <= '9' { (d - '0').to_u32() } else if d >= 'a' && d <= 'f' { (d - 'a').to_u32() + 10u32 } else if d >= 'A' && d <= 'F' { (d - 'A').to_u32() + 10u32 } else { 0u32 }
+                value = value * 16u32 + x
+                n += 1u64
+            }
+            if value <= 0x10FFFFu32 && !(value >= 0xD800u32 && value <= 0xDFFFu32) { out.push_scalar(value) }
+        } else {
+            match c { 'n' => out.push("\n"), 't' => out.push("\t"), 'r' => out.push("\r"), '0' => out.push("\0"), _ => out.push(text[n - 1u64..n]) }
+        }
+        from = n
+    }
+    if from < n { out.push(text[from..n]) }
+    (out, n + 1u64)
+}
+
+/// A YAML scalar that every reader takes as text.
+pub fn quoted(text: str) -> str { std.json.encode(text) }
+
+fn blanks(text: str, from: u64, end: u64) -> u64 { let n = from; while n < end && text.byte(n) == ' ' { n += 1u64 }; n - from }
+
+fn line_end(text: str, from: u64, end: u64) -> u64 { let n = from; while n < end && text.byte(n) != '\n' { n += 1u64 }; n }
+
+fn note(mut map: Map<str, Vec<u64>>, move key: str, game: u64) {
+    let list: Vec<u64> = map.lookup(key) ?? []
+    if list.contains(game) { return }
+    list.push(game)
+    map.insert(move key, move list)
+}
+
+pub fn Manifest.parse(move text: str) -> Option<Manifest> {
+    let m = Manifest {}
+    let end = text.len()
+    let other: Vec<(str, str)> = []
+    let title = ""
+    let start: u64 = 0
+    let alias = ""
+    let part = ""
+    let folders: Vec<str> = []
+    let launches: Vec<str> = []
+    let at: u64 = 0
+    let open = false
+    loop {
+        let stop = if at < end { line_end(text, at, end) } else { end }
+        let room = if at < end { blanks(text, at, stop) } else { 0u64 }
+        let first: u8 = if at + room < stop { text.byte(at + room) } else { 0u8 }
+        let top = at >= end || (room == 0u64 && first != 0u8 && first != '#' && first != '-' && first != '.' && first != '\r')
+        if top && open {
+            if alias.is_empty() {
+                let id = m.games.len()
+                note(mut m.names, plain_title(title), id)
+                for f in std.mem.take(mut folders) { note(mut m.folders, plain_title(f), id) }
+                for l in std.mem.take(mut launches) { let h = plain_hint(l); if !h.is_empty() { note(mut m.launches, gn.text.lower(h), id) } }
+                m.games.push(Chunk { title: title.clone(), from: start, to: at })
+            } else { other.push((title.clone(), alias.clone())) }
+        }
+        if at >= end { break }
+        if top {
+            let (t, after) = scalar(text, at, stop)
+            open = !t.is_empty() && first != '?' && after < stop && text.byte(after) == ':'
+            title = t
+            start = stop + 1u64
+            alias = ""
+            part = ""
+            folders = []
+            launches = []
+        } else if open && room == 2u64 {
+            let (name, after) = scalar(text, at + 2u64, stop)
+            part = name
+            if part == "alias" { let (t, _) = value_after(text, after, stop); alias = t }
+        } else if open && room == 4u64 && (part == "installDir" || part == "launch") {
+            let (name, _) = scalar(text, at + 4u64, stop)
+            if part == "launch" { launches.push(name) } else { folders.push(name) }
+        }
+        at = stop + 1u64
+    }
+    if m.games.is_empty() { return .None }
+    let to: Map<str, str> = Map.new()
+    for o in other { to.insert(o.0.clone(), o.1.clone()) }
+    for o in other {
+        let name = o.1.clone()
+        for _ in 0..32u64 { if to.lookup(name) is .Some(next) { name = next } else { break } }
+        for id in (m.names.lookup(plain_title(name)) ?? []) { if m.games[id].title == name { note(mut m.names, plain_title(o.0), id) } }
+    }
+    m.text = move text
+    .Some(m)
+}
+
+fn value_after(text: str, after: u64, stop: u64) -> (str, u64) {
+    let n = after
+    if n < stop && text.byte(n) == ':' { n += 1u64 }
+    n += blanks(text, n, stop)
+    // A plain value may hold `: `, so it goes to the end of its line.
+    if n < stop && text.byte(n) != '"' && text.byte(n) != '\'' { return (text[n..stop].trim().clone(), stop) }
+    scalar(text, n, stop)
+}
+
+/// The ids that GameNode can look up: the number of the store there, and the id. A plugin names its list in `save_list`.
+fn catalog_ids(stores: Vec<StoreInfo>, ids: Vec<(str, str)>) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    for x in ids { for s in stores { if !s.save_list.is_empty() && s.save_list == x.0 { if s.category is .Some(n) { out.push((n, x.1.clone())) } } } }
+    out
+}
+
+/// The games with exactly this title or alias.
+pub fn Manifest.exact(m: Manifest, title: str) -> Vec<ManifestGame> { [m.game(id) for id in (m.names.lookup(plain_title(title)) ?? [])] }
+
+fn Manifest.game(m: Manifest, id: u64) -> ManifestGame {
+    let c = m.games[id].clone()
+    let g = ManifestGame { title: c.title.clone() }
+    let part = ""
+    let whole = m.text[c.from..c.to].clone()
+    for line in whole.split("\n") {
+        let room = blanks(line, 0u64, line.len())
+        if room >= line.len() { continue }
+        g.definition.push(line[std.num.min(2u64, room)..line.len()])
+        g.definition.push("\n")
+        let (name, after) = scalar(line, room, line.len())
+        if room == 2u64 { part = name }
+        else if room == 4u64 && part == "launch" { g.hints.push(name) }
+        else if room == 4u64 && name == "id" {
+            let (id, _) = value_after(line, after, line.len())
+            g.ids.push((part.clone(), id))
+        }
+    }
+    g
+}
+
+/// Adds the manifest title when the names of the program point at exactly one game.
+pub fn Manifest.corroborate(m: Manifest, evidence: Vec<gn.contract.Evidence>, folder: str, program: str) -> Vec<gn.contract.Evidence> {
+    let out = evidence.clone()
+    let low = gn.text.lower(gn.contract.slashes(program))
+    let stem = cut_end(gn.contract.leaf_of(gn.contract.slashes(program)), ".exe")
+    if is_maintenance(stem) || is_launcher(stem) { return out }
+    if infer(evidence) is .Some(who) { if who.conflict { return out } }
+    let found: Vec<u64> = m.launches.lookup(low) ?? []
+    for e in evidence { if e.kind is .Product | .Description && is_meaningful(e.value) { for id in (m.names.lookup(plain_title(e.value)) ?? []) { if !found.contains(id) { found.push(id) } } } }
+    if is_meaningful(stem) {
+        let near = m.folders.lookup(plain_title(folder)) ?? []
+        for id in (m.names.lookup(plain_title(stem)) ?? []) { if near.contains(id) && !found.contains(id) { found.push(id) } }
+    }
+    if found.len() == 1u64 { out.push(gn.contract.Evidence { kind: .Manifest, value: m.games[found[0]].title.clone(), strong: true }) }
+    out
+}
+
+/// Escapes what a path pattern would read as a wildcard.
+pub fn literal_path(path: str) -> str { gn.contract.slashes(path).replace("[", "\u{1}").replace("]", "\u{2}").replace("*", "[*]").replace("?", "[?]").replace("\u{1}", "[[]").replace("\u{2}", "[]]") }
+
+/// The rules of one game for the backup program: its own folder in place of the marks, and nothing
+/// that would let it search other folders. `.None` when a rule needs a store folder.
+pub fn execution_rules(title: str, definition: str, root: str) -> Option<str> {
+    let base = literal_path(root)
+    let game = literal_path(gn.contract.leaf_of(root))
+    if game.is_empty() { return .None }
+    let out = "${quoted(title)}:\n"
+    let part = ""
+    for line in definition.split("\n") {
+        let room = blanks(line, 0u64, line.len())
+        if room >= line.len() { continue }
+        if room == 0u64 { let (name, _) = scalar(line, 0u64, line.len()); part = name }
+        if part == "installDir" || part == "launch" || part == "alias" { continue }
+        if part == "files" && room == 2u64 {
+            let (path, after) = scalar(line, 2u64, line.len())
+            path = path.replace("<root>/<game>", base)
+            if path.contains("<root>") { return .None }
+            path = path.replace("<base>", base).replace("<game>", game)
+            out.push("    ${quoted(path)}${line[after..line.len()]}\n")
+        } else { out.push("  $line\n") }
+    }
+    .Some(out)
+}
+
+/// The rules for one folder or file that the user picked.
+pub fn own_rules(path: str, folder: bool) -> str { "files:\n  ${quoted(if folder { "${literal_path(path)}/**" } else { literal_path(path) })}: {}\n" }
+
+/// Where the manifest is: a newer copy in the data folder, else the one that came with the program.
+@derive(Eq)
+pub struct SaveTool { pub helper: str = "", pub manifest: str = "", pub data: str = "" }
+
+pub fn SaveTool.beside(folder: str, data: str) -> SaveTool { let d = gn.os.join(folder, "backup-assets"); SaveTool { helper: gn.os.join(d, "ludusavi.exe"), manifest: gn.os.join(d, "manifest.yaml"), data: data.clone() } }
+fn SaveTool.cached(t: SaveTool) -> str { gn.os.join(gn.os.join(t.data, "manifest"), "manifest.yaml") }
+
+fn read_manifest(path: str) -> Option<Manifest> needs { std.sys.Fs } {
+    let bytes: Vec<u8> = []
+    try { if std.sys.Fs.stat(path)?.len > MANIFEST_LIMIT { return .None }; bytes = std.sys.Fs.read(path)? } catch { _ => return .None }
+    let hash = std.enc.hex_str(std.crypto.sha256(bytes))
+    let text = std.text.from_utf8(bytes) ?? ""
+    let m = Manifest.parse(move text)
+    if m is .Some(x) { let out = x.clone(); out.hash = hash; return .Some(move out) }
+    .None
+}
+
+pub fn load_manifest(t: SaveTool) -> Option<Manifest> needs { std.sys.Fs } {
+    if read_manifest(t.cached()) is .Some(m) { return .Some(m) }
+    read_manifest(t.manifest)
+}
+
+@derive(std.Json)
+struct ManifestMeta { etag: str = "", checked: i64 = 0, hash: str = "" }
+
+/// Looks for a newer manifest once a day. A failure keeps the copy that is there.
+fn refresh_manifest(t: SaveTool, now: i64) needs { std.sys.Fs, gn.net.Http } {
+    let dir = gn.os.join(t.data, "manifest")
+    let state = gn.os.join(dir, "metadata.json")
+    let meta = try { std.json.decode<ManifestMeta>(std.sys.Fs.read_text(state)?)? } catch { _ => ManifestMeta {} }
+    if now - meta.checked < 86400 { return }
+    meta.checked = now
+    let _ = try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic(state, std.bytes.of_str(std.json.encode(meta)))?
+        let headers: Vec<(str, str)> = []
+        if !meta.etag.is_empty() { headers.push(("If-None-Match", meta.etag.clone())) }
+        let r = gn.net.Http.send(gn.net.Request { url: MANIFEST_SOURCE.clone(), headers, max_bytes: MANIFEST_LIMIT, total_ms: 60_000 })?
+        if r.status != 200u32 { return }
+        let hash = std.enc.hex_str(std.crypto.sha256(r.body))
+        if Manifest.parse(std.text.from_utf8(r.body.clone()) ?? "") is .None { return }
+        std.sys.Fs.write_atomic(t.cached(), r.body.clone())?
+        meta.etag = r.header("etag") ?? ""
+        meta.hash = hash
+        std.sys.Fs.write_atomic(state, std.bytes.of_str(std.json.encode(meta)))?
+        true
+    } catch { _ => false }
+}

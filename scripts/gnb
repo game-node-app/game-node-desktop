@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Starts the tasks of this repository, which are in Blood (packages/devtool). This file is not in Blood
+# because something must build that program first. It does so again when its source changes.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+export PATH="$HOME/.blood/bin:$PATH" GNB_ROOT="$root" GNB_HERE="$PWD"
+export BLOOD_CC="${BLOOD_CC:-$root/scripts/blood-clang}"
+tools="$HOME/.cache/gamenode-blood/tools"
+tool="$tools/gnb-$(find "$root/packages/devtool" -name '*.blood' ! -name '*_tests.blood' -print0 | sort -z | xargs -0 cat | sha256sum | cut -c1-16)"
+if [[ ! -x $tool ]]; then
+    mkdir -p "$tools"
+    exec 9>"$tools/.lock"
+    flock 9
+    if [[ ! -x $tool ]]; then
+        work=$(mktemp -d "$tools/build.XXXXXX")
+        trap 'rm -rf "$work"' EXIT
+        mkdir "$work/packages"
+        cp -r "$root/packages/devtool" "$work/packages/"
+        printf 'Workspace {\n    members: ["packages/devtool"]\n}\n' >"$work/workspace.blood"
+        (cd "$work" && blood pkg lock >/dev/null && blood build gn.dev.main -o "$work/gnb") >&2
+        find "$tools" -maxdepth 1 -name 'gnb-*' -mtime +7 -delete
+        mv "$work/gnb" "$tool"
+        rm -rf "$work"
+        trap - EXIT
+    fi
+    exec 9>&-
+fi
+exec "$tool" "$@"

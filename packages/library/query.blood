@@ -1,0 +1,369 @@
+/// The library query: scopes, facets, facet counts, order and groups.
+namespace gn.library
+
+const DAY: i64 = 86400
+const YEAR: i64 = 31536000
+const RECENT: i64 = 1209600
+const FIRST_DECADE: i64 = 1990
+
+const F_AVAILABILITY: u32 = 1
+const F_STORES: u32 = 2
+const F_MATCH: u32 = 4
+const F_GAMENODE: u32 = 8
+const F_PLAYTIME: u32 = 16
+const F_PLAYED: u32 = 32
+const F_LAST_PLAYED: u32 = 64
+const F_RELEASE: u32 = 128
+const F_ADDED: u32 = 256
+const F_FAVORITES: u32 = 512
+const F_RUNNING: u32 = 1024
+const F_EXECUTION: u32 = 2048
+const F_ALL: u32 = 4095
+
+/// A store the host knows, with what its last local scan reported.
+@derive(Eq)
+pub struct ProviderRef {
+    pub id: str
+    pub name: str
+    /// The name of a picture of the app's icon set.
+    pub icon: str = ""
+    pub shared_label: Option<str> = .None
+    pub install_root: Option<str> = .None
+    pub library_folders: Option<u64> = .None
+    pub detected: Option<bool> = .None
+    pub can_launch: bool = true
+    pub can_install: bool = true
+    pub can_details: bool = false
+    /// The store has an account whose owned games the host can list.
+    pub has_catalog: bool = false
+    /// The external game category GameNode matches this store's ids by.
+    pub category: Option<u64> = .None
+    pub uid_field: Option<str> = .None
+    pub exclude_ids: Vec<str> = []
+}
+
+@derive(Copy)
+struct Facts { pass: u32, search: bool, hidden: bool, matched: u64, status: u64, last: u64, added: u64, execution: u64 }
+
+@budget(max_heap_allocs: 0)
+fn match_index(s: gn.contract.MatchStatus) -> u64 {
+    match s { .Matched { .. } => 0u64, .Ambiguous { .. } => 1u64, .Unmatched => 2u64, .NoGame => 3u64 }
+}
+
+@budget(max_heap_allocs: 0)
+fn match_filter_index(f: gn.contract.MatchFilter) -> u64 {
+    match f { .Matched => 0u64, .Ambiguous => 1u64, .Unmatched => 2u64, .NoGame => 3u64 }
+}
+
+@budget(max_heap_allocs: 0)
+fn status_index(row: gn.contract.Row) -> u64 {
+    match row.gamenode {
+        .None => 6u64
+        .Some(g) => match g.status {
+            .Some(s) => match s { .Playing => 0u64, .Finished => 1u64, .Planned => 2u64, .Ongoing => 3u64, .Dropped => 4u64 }
+            .None => 5u64
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn status_filter_index(f: gn.contract.GameNodeFilter) -> u64 {
+    match f { .Playing => 0u64, .Finished => 1u64, .Planned => 2u64, .Ongoing => 3u64, .Dropped => 4u64, .InLibrary => 5u64, .NotInLibrary => 6u64 }
+}
+
+/// 0 no date, then 1 for the last 7 days up to 5 for older than a year.
+@budget(max_heap_allocs: 0)
+fn age(at: Option<i64>, now: i64) -> u64 {
+    match at {
+        .None => 0u64
+        .Some(t) => if t < now - YEAR { 5u64 } else if t >= now - 7 * DAY { 1u64 } else if t >= now - 30 * DAY { 2u64 } else if t >= now - 90 * DAY { 3u64 } else { 4u64 }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn age_index(f: gn.contract.AgeFilter) -> u64 {
+    match f { .Any => 0u64, .Last7Days => 1u64, .Last30Days => 2u64, .Last90Days => 3u64, .LastYear => 4u64, .OlderThanYear => 5u64 }
+}
+
+/// The windows of the last year nest; "older" stands alone.
+@budget(max_heap_allocs: 0)
+fn age_passes(filter: u64, value: u64) -> bool {
+    if filter == 0u64 { true } else if value == 0u64 { false } else if filter == 5u64 { value == 5u64 } else { value <= filter }
+}
+
+@budget(max_heap_allocs: 0)
+fn execution_index(row: gn.contract.Row, reports: bool) -> u64 {
+    match row.execution { .Some(e) => if e.mode == gn.contract.ExecutionMode.Native { 0u64 } else { 1u64 }, .None => if reports { 2u64 } else { 3u64 } }
+}
+
+@budget(max_heap_allocs: 0)
+fn release_passes(f: gn.contract.ReleaseFilter, year: Option<i64>) -> bool {
+    match f {
+        .Any => true
+        .Earlier => match year { .Some(y) => y < FIRST_DECADE, .None => false }
+        .Unknown => year is .None
+        .Decade(d) => match year { .Some(y) => y >= d && y < d + 10, .None => false }
+    }
+}
+
+fn facts(row: gn.contract.Row, f: gn.contract.LibraryFilters, needle: str, now: i64, reports: bool) -> Facts {
+    let pass = 0u32
+    let a = f.availability
+    if !(a.installed || a.owned || a.shared) || a.installed && row.installed || a.owned && row.owned || a.shared && row.shared { pass |= F_AVAILABILITY }
+    if f.stores.is_empty() || f.stores.contains(row.provider) { pass |= F_STORES }
+    let matched = match_index(row.status)
+    if f.match_states.is_empty() || f.match_states.any(|m| match_filter_index(m) == matched) { pass |= F_MATCH }
+    let status = status_index(row)
+    if f.gamenode_status.is_empty() || f.gamenode_status.any(|m| status_filter_index(m) == status) { pass |= F_GAMENODE }
+    let seconds = row.playtime.seconds.unwrap_or(-1)
+    let long = match f.playtime { .Any => true, .AtLeast10h => seconds >= 36000, .AtLeast100h => seconds >= 360000 }
+    if long { pass |= F_PLAYTIME }
+    let played = match f.played { .Any => true, .Played => seconds > 0, .Unplayed => seconds == 0 }
+    if played { pass |= F_PLAYED }
+    let last = age(row.playtime.last_played_at, now)
+    if age_passes(age_index(f.last_played), last) { pass |= F_LAST_PLAYED }
+    if release_passes(f.release, row.release_year) { pass |= F_RELEASE }
+    let added = age(.Some(row.added_at), now)
+    if age_passes(age_index(f.added), added) { pass |= F_ADDED }
+    if !f.favorites_only || row.is_favorite { pass |= F_FAVORITES }
+    if !f.running_only || row.running { pass |= F_RUNNING }
+    let execution = execution_index(row, reports)
+    if f.execution.is_empty() || f.execution.any(|e| (match e { .Native => 0u64, .Proton => 1u64, .Unknown => 2u64 }) == execution) { pass |= F_EXECUTION }
+    let search = needle.is_empty() || gn.text.lower(row.detected_name).contains(needle) || gn.text.lower(row.title).contains(needle) || (match row.matched_name { .Some(n) => gn.text.lower(n).contains(needle), .None => false })
+    Facts { pass, search, hidden: row.hidden, matched, status, last, added, execution }
+}
+
+pub fn in_scope(scope: gn.contract.LibraryScope, row: gn.contract.Row, now: i64) -> bool {
+    match scope {
+        .All | .SavedView(_) => true
+        .Installed => row.installed
+        .Favorites => row.is_favorite
+        .Recent => match row.playtime.last_played_at { .Some(t) => t >= now - RECENT, .None => false }
+        .Running => row.running
+        .Collection(id) => match row.gamenode { .Some(g) => g.collection_ids.contains(id), .None => false }
+    }
+}
+
+fn title_order(a: gn.contract.Row, b: gn.contract.Row) -> Ordering {
+    let o = gn.text.fold(a.title).cmp(gn.text.fold(b.title))
+    if o != Ordering.Equal { o } else { a.title.cmp(b.title) }
+}
+
+/// Missing values go last in both directions.
+@budget(max_heap_allocs: 0)
+fn optional_order(a: Option<i64>, b: Option<i64>, down: bool) -> Ordering {
+    match (a, b) {
+        (.None, .None) => Ordering.Equal
+        (.None, _) => Ordering.Greater
+        (_, .None) => Ordering.Less
+        (.Some(x), .Some(y)) => if down { y.cmp(x) } else { x.cmp(y) }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn flip(o: Ordering, down: bool) -> Ordering {
+    if !down { return o }
+    match o { .Less => Ordering.Greater, .Greater => Ordering.Less, .Equal => Ordering.Equal }
+}
+
+/// GameNode status order: playing, ongoing, planned, finished, dropped, in library, none.
+@budget(max_heap_allocs: 0)
+fn status_rank(row: gn.contract.Row) -> u64 {
+    match status_index(row) { 0u64 => 0u64, 3u64 => 1u64, 2u64 => 2u64, 1u64 => 3u64, 4u64 => 4u64, 5u64 => 5u64, _ => 6u64 }
+}
+
+pub fn row_order(a: gn.contract.Row, b: gn.contract.Row, sort: gn.contract.Sort) -> Ordering {
+    let down = sort.direction == gn.contract.SortDirection.Descending
+    let first = match sort.key {
+        .Title => flip(title_order(a, b), down)
+        .Provider => flip(gn.text.fold(a.provider_name).cmp(gn.text.fold(b.provider_name)), down)
+        .MatchStatus => flip(match_index(a.status).cmp(match_index(b.status)), down)
+        .GameNodeStatus => flip(status_rank(a).cmp(status_rank(b)), down)
+        .ReleaseYear => optional_order(a.release_year, b.release_year, down)
+        .Playtime => optional_order(a.playtime.seconds, b.playtime.seconds, down)
+        .LastPlayed => optional_order(a.playtime.last_played_at, b.playtime.last_played_at, down)
+        .DateAdded => optional_order(.Some(a.added_at), .Some(b.added_at), down)
+    }
+    if first != Ordering.Equal { return first }
+    if sort.key != gn.contract.SortKey.Title {
+        let t = title_order(a, b)
+        if t != Ordering.Equal { return t }
+    }
+    let p = a.provider.cmp(b.provider)
+    if p != Ordering.Equal { p } else { a.key.cmp(b.key) }
+}
+
+pub const STATUS_GROUPS: [str; 7] = ["playing", "finished", "planned", "ongoing", "dropped", "inLibrary", "notInLibrary"]
+pub const MATCH_GROUPS: [str; 4] = ["matched", "ambiguous", "unmatched", "noGame"]
+
+pub fn group_id(row: gn.contract.Row, by: gn.contract.GroupBy) -> str {
+    match by {
+        .None => ""
+        .Store => row.provider.clone()
+        .GameNodeStatus => STATUS_GROUPS[status_index(row)].clone()
+        .MatchState => MATCH_GROUPS[match_index(row.status)].clone()
+        .Installation => if row.installed { "installed" } else { "notInstalled" }
+        .ReleaseDecade => match row.release_year { .None => "unknown", .Some(y) => if y < FIRST_DECADE { "earlier" } else { "${y / 10 * 10}" } }
+    }
+}
+
+fn group_ids(rows: Vec<gn.contract.Row>, kept: Vec<u64>, by: gn.contract.GroupBy, providers: Vec<ProviderRef>) -> Vec<str> {
+    let ids: Vec<str> = []
+    match by {
+        .None => {}
+        .Store => {
+            for p in providers { ids.push(p.id.clone()) }
+            let more: Vec<str> = []
+            for n in kept { let r = rows[n]; if !ids.contains(r.provider) && !more.contains(r.provider) { more.push(r.provider.clone()) } }
+            more.sort()
+            ids.append_move(move more)
+        }
+        .GameNodeStatus => { for s in STATUS_GROUPS { ids.push(s.clone()) } }
+        .MatchState => { for s in MATCH_GROUPS { ids.push(s.clone()) } }
+        .Installation => { ids.push("installed"); ids.push("notInstalled") }
+        .ReleaseDecade => {
+            let decades: Vec<i64> = []
+            let early = false
+            let unknown = false
+            for n in kept {
+                match rows[n].release_year {
+                    .None => { unknown = true }
+                    .Some(y) => if y < FIRST_DECADE { early = true } else if !decades.contains(y / 10 * 10) { decades.push(y / 10 * 10) }
+                }
+            }
+            decades.sort_by(|a, b| b.cmp(a))
+            for d in decades { ids.push("${d}") }
+            if early { ids.push("earlier") }
+            if unknown { ids.push("unknown") }
+        }
+    }
+    ids
+}
+
+pub struct Query {
+    pub total: u64 = 0
+    pub installed_total: u64 = 0
+    pub installed_in_scope: u64 = 0
+    pub visible_count: u64 = 0
+    /// The shown rows, as places in the list that was asked.
+    pub order: Vec<u64> = []
+    pub groups: Vec<gn.contract.RowGroup> = []
+    pub counts: gn.contract.FilterCounts = gn.contract.FilterCounts {}
+    pub scopes: gn.contract.ScopeCounts = gn.contract.ScopeCounts {}
+}
+
+/// Shared-only games of an excluded store are out of every list and count.
+pub fn is_excluded(row: gn.contract.Row, excluded: Vec<str>) -> bool {
+    row.shared && !row.owned && !row.installed && excluded.contains(row.provider)
+}
+
+@budget(max_heap_allocs: 0)
+fn others(f: Facts, facet: u32) -> bool { (f.pass | facet) == F_ALL }
+
+pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search: str, now: i64, providers: Vec<ProviderRef>, gamenode_available: bool, excluded: Vec<str>) -> Query {
+    let needle = gn.text.lower(search.trim())
+    let f = layout.filters
+    let q = Query {}
+    let reports: Vec<str> = []
+    for r in rows { if r.execution is .Some(_) && !reports.contains(r.provider) { reports.push(r.provider.clone()) } }
+    let c = gn.contract.FilterCounts { gamenode_available, execution_offered: !reports.is_empty() }
+    let stores: Map<str, u64> = Map.new()
+    let decades: Map<i64, u64> = Map.new()
+    let early: u64 = 0
+    let unknown: u64 = 0
+    let kept: Vec<u64> = []
+    for n in 0..rows.len() {
+        let row = rows[n]
+        if is_excluded(row, excluded) { continue }
+        let x = facts(row, f, needle, now, reports.contains(row.provider))
+        let scoped = in_scope(layout.scope, row, now)
+        if x.hidden && x.search && scoped && x.pass == F_ALL { c.show_hidden += 1u64 }
+        if x.hidden && !f.show_hidden { continue }
+        q.total += 1u64
+        if row.installed {
+            q.installed_total += 1u64
+            if scoped && (x.pass & F_STORES) != 0u32 { q.installed_in_scope += 1u64 }
+        }
+        if !x.search { continue }
+        if others(x, F_STORES) {
+            stores.insert(row.provider.clone(), stores.lookup(row.provider).unwrap_or(0u64) + 1u64)
+            q.scopes.all += 1u64
+            if row.installed { q.scopes.installed += 1u64 }
+            if row.is_favorite { q.scopes.favorites += 1u64 }
+            if in_scope(.Recent, row, now) { q.scopes.recent += 1u64 }
+            if row.running { q.scopes.running += 1u64 }
+        }
+        if !scoped { continue }
+        if x.pass == F_ALL { kept.push(n) }
+        if others(x, F_AVAILABILITY) {
+            if row.installed { c.installed += 1u64 }
+            if row.owned { c.owned += 1u64 }
+            if row.shared { c.shared += 1u64 }
+        }
+        if others(x, F_MATCH) { c.match_states[x.matched] += 1u64 }
+        if others(x, F_GAMENODE) { c.gamenode[x.status] += 1u64 }
+        let seconds = row.playtime.seconds.unwrap_or(-1)
+        if others(x, F_PLAYTIME) {
+            c.playtime[0] += 1u64
+            if seconds >= 36000 { c.playtime[1] += 1u64 }
+            if seconds >= 360000 { c.playtime[2] += 1u64 }
+        }
+        if others(x, F_PLAYED) {
+            c.played[0] += 1u64
+            if seconds > 0 { c.played[1] += 1u64 }
+            if seconds == 0 { c.played[2] += 1u64 }
+        }
+        if others(x, F_LAST_PLAYED) { count_age(mut c.last_played, x.last) }
+        if others(x, F_ADDED) { count_age(mut c.added, x.added) }
+        if row.is_favorite && others(x, F_FAVORITES) { c.favorites_only += 1u64 }
+        if row.running && others(x, F_RUNNING) { c.running_only += 1u64 }
+        if x.execution < 3u64 && others(x, F_EXECUTION) { c.execution[x.execution] += 1u64 }
+        if others(x, F_RELEASE) {
+            match row.release_year {
+                .None => { unknown += 1u64 }
+                .Some(y) => if y < FIRST_DECADE { early += 1u64 } else { let d = y / 10 * 10; decades.insert(d, decades.lookup(d).unwrap_or(0u64) + 1u64) }
+            }
+        }
+    }
+    for p in providers { c.stores.push((p.id.clone(), p.name.clone(), stores.lookup(p.id).unwrap_or(0u64))) }
+    let more: Vec<str> = []
+    for id in stores.keys() { if !providers.any(|p| p.id == id) { more.push(id.clone()) } }
+    more.sort()
+    for id in more { c.stores.push((id.clone(), id.clone(), stores.lookup(id).unwrap_or(0u64))) }
+    let ds: Vec<i64> = []
+    for d in decades.keys() { ds.push(d) }
+    ds.sort_by(|a, b| b.cmp(a))
+    for d in ds { c.release.push((gn.contract.ReleaseFilter.Decade(d), decades.lookup(d).unwrap_or(0u64))) }
+    if early > 0u64 { c.release.push((gn.contract.ReleaseFilter.Earlier, early)) }
+    if unknown > 0u64 { c.release.push((gn.contract.ReleaseFilter.Unknown, unknown)) }
+    q.counts = move c
+    q.visible_count = kept.len()
+    let sort = layout.sort
+    kept.sort_by(|a, b| row_order(rows[a], rows[b], sort))
+    group(mut q, rows, move kept, layout, providers)
+    q
+}
+
+fn count_age(mut into: [u64; 6], value: u64) {
+    into[0] += 1u64
+    if value == 5u64 { into[5] += 1u64 }
+    else if value > 0u64 { for n in value..5u64 { into[n] += 1u64 } }
+}
+
+fn group(mut q: Query, rows: Vec<gn.contract.Row>, move kept: Vec<u64>, layout: gn.contract.LibraryLayout, providers: Vec<ProviderRef>) {
+    let by = layout.group
+    if by == gn.contract.GroupBy.None { q.order = move kept; return }
+    let ids: Vec<str> = []
+    for n in kept { ids.push(group_id(rows[n], by)) }
+    for id in group_ids(rows, kept, by, providers) {
+        let count: u64 = 0
+        let first_index = q.order.len()
+        let collapsed = layout.collapsed_groups.any(|g| g.by == by && g.id == id)
+        for n in 0..kept.len() {
+            if ids[n] != id { continue }
+            count += 1u64
+            if !collapsed { q.order.push(kept[n]) }
+        }
+        if count > 0u64 { q.groups.push(gn.contract.RowGroup { id: id.clone(), count, collapsed, first_index }) }
+    }
+}

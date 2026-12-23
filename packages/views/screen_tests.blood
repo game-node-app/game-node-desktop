@@ -1,0 +1,299 @@
+/// The screens in a window that no one sees: the keyboard, clicks and focus of the layers over the page.
+namespace gn.views
+
+fn take(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let c = move cmds
+    update(mut a, move msg, mut c)
+    c
+}
+
+/// The control at `path`, from the root of the window.
+fn place(path: str) -> ui.Id {
+    let id = ui.key("root")
+    for part in path.split("/") { id = id.child(part) }
+    id
+}
+
+struct Rig { a: App, w: ui.Scene<Msg>, shell: ui.FakeShell }
+
+fn rig(move a: App) -> Rig {
+    let r = Rig { a: move a, w: ui.Scene.open<Msg>(4096u64, 1280.0, 800.0), shell: ui.FakeShell {} }
+    r.draws()
+    r
+}
+
+fn Rig.draws(mut r: Rig) { let _ = r.w.step_with(r.a, mut r.shell, ui.OutlineText {}, draw) }
+fn Rig.again(mut r: Rig) { r.w.invalidate(); r.draws() }
+fn Rig.send(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw, take); r.draws() }
+fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { r.send(.Key { key, mods }) }
+fn Rig.focus(mut r: Rig, path: str) { r.send(.Focus { id: place(path) }) }
+fn Rig.on(r: Rig, path: str) -> bool { r.w.focused() == place(path) }
+fn Rig.has(r: Rig, path: str) -> bool { r.w.rect_of(place(path)) is .Some(_) }
+fn Rig.click(mut r: Rig, path: str) {
+    let .Some(b) = r.w.rect_of(place(path)) else { return }
+    let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0)
+    r.send(.Down { x, y })
+    r.send(.Up { x, y })
+}
+
+fn signed_snapshot() -> gn.contract.Snapshot {
+    gn.contract.Snapshot { auth: .SignedIn(gn.contract.User { id: "u", name: "Someone" }), info: gn.contract.AppInfo { version: "1.0", windows: true } }
+}
+
+fn signed_app() -> App { let a = App {}; a.show(signed_snapshot()); a }
+
+fn a_toast() -> Toast { Toast { id: "note", tone: .Danger, title: "Something failed" } }
+
+const SEARCH: str = "shell/top/r/mid/search"
+const WIN: str = "settings/at/win/c"
+
+// ---- Toasts --------------------------------------------------------------------------------------
+
+test "the page takes clicks while a toast is on the screen" {
+    let r = rig(signed_app())
+    r.a.toast(a_toast())
+    r.again()
+    assert r.has("toasts/note")
+    r.click(SEARCH)
+    assert r.a.showing(.Palette)
+}
+
+test "the page keeps its keys and its focus while a toast is on the screen" {
+    let r = rig(signed_app())
+    r.focus(SEARCH)
+    r.a.toast(a_toast())
+    r.again()
+    assert r.on(SEARCH)
+    r.key(.Char { ch: 'k' }, ui.Mods { ctrl: true })
+    assert r.a.showing(.Palette)
+}
+
+test "a toast can still be closed, by a click and with the keyboard" {
+    let r = rig(signed_app())
+    r.a.toast(a_toast())
+    r.again()
+    r.click("toasts/note/x")
+    assert r.a.toasts.is_empty()
+    r.a.toast(a_toast())
+    r.again()
+    r.focus("toasts/note/x")
+    r.key(.Enter)
+    assert r.a.toasts.is_empty()
+}
+
+test "a toast over an open window does not take its keyboard" {
+    let r = rig(signed_app())
+    r.key(.Char { ch: ',' }, ui.Mods { ctrl: true })
+    r.a.toast(a_toast())
+    r.again()
+    r.key(.Escape)
+    assert !r.a.showing(.Settings)
+}
+
+// ---- The settings window -------------------------------------------------------------------------
+
+fn open_settings() -> Rig {
+    let r = rig(signed_app())
+    r.focus(SEARCH)
+    r.key(.Char { ch: ',' }, ui.Mods { ctrl: true })
+    r
+}
+
+test "the settings open over the page, and Escape gives the focus back" {
+    let r = open_settings()
+    assert r.a.showing(.Settings)
+    assert r.has("$WIN/head/x")
+    assert !r.on(SEARCH)
+    r.key(.Escape)
+    assert !r.a.showing(.Settings)
+    assert r.on(SEARCH)
+}
+
+test "every way to close the settings gives the focus back" {
+    let r = open_settings()
+    r.click("$WIN/head/x")
+    assert !r.a.showing(.Settings)
+    assert r.on(SEARCH)
+    let r = open_settings()
+    r.send(.Down { x: 4.0, y: 700.0 })
+    r.send(.Up { x: 4.0, y: 700.0 })
+    assert !r.a.showing(.Settings)
+    assert r.on(SEARCH)
+}
+
+test "Tab stays inside the settings" {
+    let r = open_settings()
+    let first = ui.Id.none()
+    let round = false
+    for n in 0..80u64 {
+        r.key(.Tab)
+        let now = r.w.focused()
+        assert !now.is_none()
+        assert now != place(SEARCH)
+        if n == 0u64 { first = now } else if now == first { round = true; break }
+    }
+    assert round
+}
+
+test "Ctrl+F asks for the search field of the settings" {
+    let r = open_settings()
+    r.key(.Char { ch: 'f' }, ui.Mods { ctrl: true })
+    assert r.a.want_focus == "settings-search"
+    assert r.a.focus_ready()
+}
+
+test "the header moves the settings and the corner makes them larger" {
+    let r = open_settings()
+    let .Some(old) = r.w.rect_of(place(WIN)) else { assert false; return }
+    let .Some(g) = r.w.rect_of(place("$WIN/head/grip")) else { assert false; return }
+    let (x, y) = (g.x + 200.0, g.y + 20.0)
+    r.send(.Down { x, y })
+    r.send(.Move { x: x + 30.0, y: y + 10.0 })
+    r.send(.Up { x: x + 30.0, y: y + 10.0 })
+    let .Some(moved) = r.w.rect_of(place(WIN)) else { assert false; return }
+    assert moved.x > old.x && moved.w == old.w
+    let .Some(c) = r.w.rect_of(place("settings/at/win/sz/h")) else { assert false; return }
+    let (x, y) = (c.x + 7.0, c.y + 7.0)
+    r.send(.Down { x, y })
+    r.send(.Move { x: x - 80.0, y: y - 60.0 })
+    r.send(.Up { x: x - 80.0, y: y - 60.0 })
+    let .Some(small) = r.w.rect_of(place(WIN)) else { assert false; return }
+    assert small.w < moved.w && small.h < moved.h
+}
+
+test "unsaved settings ask before the window closes" {
+    let r = open_settings()
+    r.a.values.insert("draft-retention", "20")
+    r.again()
+    assert r.a.unsaved().len() == 1u64
+    r.key(.Escape)
+    assert r.a.showing(.Settings) && r.a.showing(.DiscardDraft)
+    // Escape on the question keeps the changes.
+    r.key(.Escape)
+    assert r.a.showing(.Settings) && !r.a.showing(.DiscardDraft)
+    assert r.a.unsaved().len() == 1u64
+    r.key(.Escape)
+    r.click("discard/at/d/a/d")
+    assert r.a.dialogs.is_empty()
+    assert r.a.unsaved().is_empty()
+}
+
+test "Ctrl+S saves the settings only when something changed" {
+    let r = open_settings()
+    r.a.out.clear()
+    r.key(.Char { ch: 's' }, ui.Mods { ctrl: true })
+    assert r.a.out.is_empty()
+    r.a.values.insert("draft-retention", "20")
+    r.again()
+    r.key(.Char { ch: 's' }, ui.Mods { ctrl: true })
+    assert r.a.out.any(|c| c is .Local(.SaveBackupSettings(x)) && x.retention == 20u64)
+}
+
+test "a list of the settings opens, and Escape closes only the list" {
+    let r = open_settings()
+    r.a.menu = .Select("scope")
+    r.a.at = ui.Rect { x: 600.0, y: 300.0, w: 180.0, h: 30.0 }
+    r.again()
+    assert r.has("chooser")
+    r.key(.Escape)
+    assert r.a.menu is .None
+    assert r.a.showing(.Settings)
+}
+
+// ---- Dialogs -------------------------------------------------------------------------------------
+
+test "Escape closes the newest dialog first" {
+    let r = rig(signed_app())
+    r.a.dialogs.push(.Settings)
+    r.a.dialogs.push(.Shortcuts)
+    r.again()
+    r.key(.Escape)
+    assert r.a.dialogs.len() == 1u64 && r.a.showing(.Settings)
+    r.key(.Escape)
+    assert r.a.dialogs.is_empty()
+}
+
+test "the page has no shortcuts while a dialog is open" {
+    let r = rig(signed_app())
+    r.a.dialogs.push(.Shortcuts)
+    r.again()
+    r.key(.Char { ch: 'k' }, ui.Mods { ctrl: true })
+    assert !r.a.showing(.Palette)
+}
+
+test "the explanation of the sync closes for good with its main button" {
+    let a = App {}
+    let s = signed_snapshot()
+    s.sync = gn.contract.SyncView { enabled: true, explained: false, running: false }
+    a.show(move s)
+    let r = rig(move a)
+    assert r.has("sync-info/at/d/b/l")
+    r.click("sync-info/at/d/a/on")
+    assert r.a.out.any(|c| c is .MarkSyncExplained)
+}
+
+// ---- Copies --------------------------------------------------------------------------------------
+
+fn failed_copies(n: u64) -> gn.contract.Snapshot { let s = signed_snapshot(); s.copy_errors = n; s }
+
+test "a copy that failed takes back the message of success" {
+    let r = rig(signed_app())
+    r.a.dialogs.push(.Settings)
+    r.a.topic = .About
+    r.again()
+    r.click("$WIN/body/b/pane/p0/diag/sys/s/r/c/c")
+    assert r.a.out.any(|c| c is .CopyText(_))
+    assert r.a.toasts.any(|t| t.id == INFO_COPIED)
+    r.a.show(failed_copies(1u64))
+    assert !r.a.toasts.any(|t| t.tone is .Success)
+    assert r.a.toasts.any(|t| t.id == COPY_FAILED && t.tone is .Danger)
+    // The next copy removes the old failure.
+    r.again()
+    r.click("$WIN/body/b/pane/p0/diag/sys/s/r/c/c")
+    assert !r.a.toasts.any(|t| t.id == COPY_FAILED)
+    assert r.a.toasts.any(|t| t.id == INFO_COPIED)
+}
+
+test "the log window does not say that a failed copy worked" {
+    let r = rig(signed_app())
+    let s = signed_snapshot()
+    s.log_state = .Ready
+    s.log = ["one line"]
+    r.a.show(move s)
+    r.a.dialogs.push(.Log)
+    r.again()
+    r.click("log/at/win/c/foot/copy")
+    assert r.a.value("log-copied") == "1"
+    r.a.show(failed_copies(1u64))
+    assert r.a.value("log-copied").is_empty()
+}
+
+// ---- Tools ---------------------------------------------------------------------------------------
+
+fn tool_rig(file: str) -> Rig {
+    let s = signed_snapshot()
+    s.tools = gn.contract.ToolsView { catalog: [gn.contract.ToolCatalogItem { id: "any", name: "Any Tool", config_file: file.clone() }], modal: .Some(gn.contract.ToolModalView { entry_key: "shop:1", title: "A", active_tool_id: "any" }) }
+    let a = App {}
+    a.show(move s)
+    rig(move a)
+}
+
+test "only a tool with a settings file offers to reset it" {
+    let reset = "tools/at/win/c/body/b/reset"
+    assert tool_rig("any.ini").has(reset)
+    let r = tool_rig("")
+    assert !r.has(reset)
+    assert r.has("tools/at/win/c/body/b/tool")
+}
+
+test "the settings open the source of a tool by its id" {
+    let s = signed_snapshot()
+    s.tools = gn.contract.ToolsView { catalog: [gn.contract.ToolCatalogItem { id: "any", name: "Any Tool", license: "MIT", source_url: "https://example.com/any" }] }
+    let a = App {}
+    a.show(move s)
+    a.dialogs.push(.Settings)
+    a.topic = .Tools
+    let r = rig(move a)
+    r.click("$WIN/body/b/pane/p0/all/any/r/t/l")
+    assert r.a.out.any(|c| c is .OpenToolSource(id) && id == "any")
+}

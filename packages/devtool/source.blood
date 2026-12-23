@@ -1,0 +1,147 @@
+/// Reads Blood sources as words, signs and texts, without their comments. The tasks look for names and
+/// texts in sources, and a plain search also finds what is in a comment or inside another text.
+namespace gn.dev
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Word, Sign, Text }
+
+/// A part of a source from `from` to `end`. A sign is one character. In a `.Text`, `text` is the value,
+/// with `HOLE` in the place of each `$name` and `${...}`.
+pub struct Token { pub kind: Kind, pub text: str, pub from: u64, pub end: u64 }
+
+pub const HOLE: str = "\0"
+
+fn is_upper(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+fn is_letter(c: u8) -> bool { is_upper(c) || (c >= 'a' && c <= 'z') }
+fn is_name(c: u8) -> bool { is_letter(c) || is_digit(c) || c == '_' }
+
+/// The character at a place; 0 after the end.
+fn at(s: str, n: u64) -> u8 { if n < s.len() { s.byte(n) } else { 0u8 } }
+
+/// The parts of a source. The code in each `${...}` of a text is a list of its own, and the source
+/// itself is the last list.
+pub fn tokens_of(source: str) -> Vec<Vec<Token>> {
+    let out: Vec<Vec<Token>> = []
+    let _ = read_code(source, 0u64, false, mut out)
+    out
+}
+
+/// Only the source itself, without the code in its texts.
+pub fn code_of(source: str) -> Vec<Token> {
+    let all = tokens_of(source)
+    all[all.len() - 1u64].clone()
+}
+
+/// Reads to the end, or to the brace that closes a `${`. Answers with the place after it.
+fn read_code(s: str, start: u64, hole: bool, mut out: Vec<Vec<Token>>) -> u64 {
+    let list: Vec<Token> = []
+    let depth = 0u64
+    let n = start
+    while n < s.len() {
+        let c = s.byte(n)
+        if c == '/' && at(s, n + 1u64) == '/' { while n < s.len() && s.byte(n) != '\n' { n += 1u64 }; continue }
+        if c == '"' { n = read_text(s, n, mut list, mut out); continue }
+        if c == '\'' { n = after_char(s, n); continue }
+        if is_name(c) {
+            let from = n
+            while n < s.len() && is_name(s.byte(n)) { n += 1u64 }
+            if s[from..n] == "r" { if raw_text(s, n) is .Some(t) { n = t.end; list.push(t.clone()); continue } }
+            list.push(Token { kind: .Word, text: s[from..n].clone(), from, end: n })
+            continue
+        }
+        if hole && c == '}' && depth == 0u64 { break }
+        if c == '{' { depth += 1u64 }
+        if c == '}' && depth > 0u64 { depth -= 1u64 }
+        if c > ' ' && c < 127u8 { list.push(Token { kind: .Sign, text: s[n..n + 1u64].clone(), from: n, end: n + 1u64 }) }
+        n += 1u64
+    }
+    out.push(list)
+    if hole && n < s.len() { n + 1u64 } else { n }
+}
+
+/// The place after a character such as `'"'` or `'\n'`.
+fn after_char(s: str, start: u64) -> u64 {
+    if at(s, start + 1u64) != '\\' { return if at(s, start + 2u64) == '\'' { start + 3u64 } else { start + 1u64 } }
+    let n = start + 3u64
+    while n < s.len() && s.byte(n) != '\'' { n += 1u64 }
+    n + 1u64
+}
+
+/// The text `r"..."` or `r#"..."#`, from the place after the `r`.
+fn raw_text(s: str, start: u64) -> Option<Token> {
+    let n = start
+    while at(s, n) == '#' { n += 1u64 }
+    if at(s, n) != '"' { return .None }
+    let end = "\"${s[start..n].clone()}"
+    let close = s.find_from(end, n + 1u64) ?? return .None
+    .Some(Token { kind: .Text, text: s[n + 1u64..close].clone(), from: start - 1u64, end: close + end.len() })
+}
+
+/// Reads the text that starts at a quote, and the code in it. Answers with the place after it.
+fn read_text(s: str, start: u64, mut list: Vec<Token>, mut out: Vec<Vec<Token>>) -> u64 {
+    let block = at(s, start + 1u64) == '"' && at(s, start + 2u64) == '"'
+    let quotes = if block { 3u64 } else { 1u64 }
+    let n = start + quotes
+    let from = n
+    let raw = ""
+    while n < s.len() {
+        let c = s.byte(n)
+        if c == '"' && (!block || (at(s, n + 1u64) == '"' && at(s, n + 2u64) == '"')) { break }
+        if c == '\\' { n += 2u64; continue }
+        if c != '$' { n += 1u64; continue }
+        let next = at(s, n + 1u64)
+        if next == '$' { raw.push(s[from..n + 1u64]); n += 2u64; from = n; continue }
+        if next != '{' && (!is_name(next) || is_digit(next)) { n += 1u64; continue }
+        raw.push(s[from..n])
+        raw.push("\\u0000")
+        if next == '{' { n = read_code(s, n + 2u64, true, mut out) } else { n += 1u64; while n < s.len() && is_name(s.byte(n)) { n += 1u64 } }
+        from = n
+    }
+    let stop = std.num.min(n, s.len())
+    if from < stop { raw.push(s[from..stop]) }
+    // A text that JSON cannot read has an escape or a line break that no key has.
+    let text = try { std.json.decode<str>("\"$raw\"")? } catch { std.json.Bad { .. } => raw.clone() }
+    let end = std.num.min(stop + quotes, s.len())
+    list.push(Token { kind: .Text, text, from: start, end })
+    end
+}
+
+// --- places in a list --------------------------------------------------------------------------
+
+pub fn is_sign(list: [Token], n: u64, sign: str) -> bool { n < list.len() && list[n].kind == Kind.Sign && list[n].text == sign }
+pub fn is_word(list: [Token], n: u64, word: str) -> bool { n < list.len() && list[n].kind == Kind.Word && list[n].text == word }
+fn opens(t: Token) -> bool { t.kind == Kind.Sign && (t.text == "{" || t.text == "[" || t.text == "(") }
+fn closes(t: Token) -> bool { t.kind == Kind.Sign && (t.text == "}" || t.text == "]" || t.text == ")") }
+
+/// The place of the sign that closes the one at `open`.
+pub fn closing(list: [Token], open: u64) -> Option<u64> {
+    let depth = 0u64
+    for n in open..list.len() {
+        if opens(list[n]) { depth += 1u64 }
+        if closes(list[n]) { depth -= 1u64; if depth == 0u64 { return .Some(n) } }
+    }
+    .None
+}
+
+/// The place of the brace after the first `name {`.
+pub fn block_of(list: [Token], name: str) -> Option<u64> {
+    for n in 0..list.len() { if is_word(list, n, name) && is_sign(list, n + 1u64, "{") { return .Some(n + 1u64) } }
+    .None
+}
+
+/// The place of the name of a field that is directly in the braces at `open`. Its value is two places after.
+pub fn field_of(list: [Token], open: u64, name: str) -> Option<u64> {
+    let depth = 0u64
+    for n in open + 1u64..list.len() {
+        if depth == 0u64 && is_word(list, n, name) && is_sign(list, n + 1u64, ":") && n + 2u64 < list.len() { return .Some(n) }
+        if opens(list[n]) { depth += 1u64 }
+        if closes(list[n]) { if depth == 0u64 { return .None }; depth -= 1u64 }
+    }
+    .None
+}
+
+/// The text of a field that is directly in the braces at `open`.
+pub fn text_field(list: [Token], open: u64, name: str) -> Option<str> {
+    let n = field_of(list, open, name) ?? return .None
+    if list[n + 2u64].kind == Kind.Text { .Some(list[n + 2u64].text.clone()) } else { .None }
+}

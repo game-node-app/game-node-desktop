@@ -1,0 +1,88 @@
+/// The log, the license notices and the question about unsaved settings.
+namespace gn.views
+
+/// Fixed-width text that scrolls and draws only the lines on the screen.
+/// The characters of one line in a box of the width `w`.
+fn mono_room(w: f32, pad: f32) -> u64 { std.num.max<f32>(20.0, std.f32.floor((w - pad * 2.0 - 10.0) / 7.23)).to_u64() }
+
+fn wrapped(text: [str], room: u64) -> Vec<str> {
+    let all: Vec<str> = []
+    for t in text { if t.len() <= room { all.push(t.clone()) } else { for c in gn.text.chunks(t, room) { all.push(c.clone()) } } }
+    all
+}
+
+const LICENSES_W: f32 = 720.0
+
+/// The license notices are large, so a worker prepares their lines once, when the window opens.
+pub fn notice_lines(text: str) -> Vec<str> { wrapped(std.text.replace(text, "\r", "").split("\n"), mono_room(LICENSES_W, 24.0)) }
+
+/// `all`: lines that already fit.
+fn mono_text(a: App, mut v: ui.View<Msg>, key: str, list: str, all: [str], w: f32, h: f32, pad: f32, lh: f32) {
+    let style = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY)) })
+    let total = all.len().to_f32() * lh + pad * 2.0
+    let at = std.num.clamp<f32>(a.scroll(list), 0.0, std.num.max<f32>(0.0, total - h))
+    let first = std.f32.floor(std.num.max<f32>(0.0, at - pad) / lh).to_u64()
+    let end = std.num.min<u64>(all.len(), std.f32.floor((at + h) / lh).to_u64() + 1u64)
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        v.list("l", ui.Box { h: .Fixed { pt: h }, pad: ui.Insets.xy(pad, 0.0) }, ui.ListAt { first, end, anchor: first, top: pad + first.to_f32() * lh - at, sticky: .None, count: all.len() }, |mut v| {
+            for n in first..end { v.row_ix(n, ui.Box { h: .Fixed { pt: lh }, align: .Center }, |mut v| { v.text_box("t", all[n], .Fill, .Fixed { pt: 14.0 }, style) }) }
+        })
+        scrollbar(mut v, list, at, h, total)
+    })
+    wheel(mut v, list, h, total)
+}
+
+fn log_text(a: App) -> Vec<str> {
+    match a.snap.log_state {
+        .Loading => [a.t("Loading…")]
+        .Failed => [a.t("The log could not be read.")]
+        .Ready => if a.snap.log.is_empty() { [a.t("The log is empty.")] } else { a.snap.log.clone() }
+    }
+}
+
+fn recent_log(a: App, mut v: ui.View<Msg>) {
+    let spec = gn.uikit.ModalSpec { title: a.t("Recent log"), subtitle: "", w: 840.0, h: 620.0, at: a.float("log"), footer: true, close_label: a.t("Close"), plain: true }
+    let m = gn.uikit.modal(mut v, "log", spec, Msg.Hide, |e| drag("log", e))
+    let (w, h) = (m.w - 48.0, m.h - 40.0)
+    v.col("b", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.xy(24.0, 20.0) }, |mut v| {
+        gn.uikit.txt_fill(mut v, "p", a.t("Paste this log when reporting a problem. Cookies, tokens and passwords are never written to it."), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+        v.stack("box", ui.Box { h: .Fixed { pt: h - 40.8 }, style: v.style(ui.Style { pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_CANVAS), gn.uikit.RADIUS_SM, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+            mono_text(a, mut v, "t", "log", wrapped(log_text(a), mono_room(w - 2.0, 8.0)), w - 2.0, h - 42.8, 8.0, 18.0)
+        })
+        gn.uikit.txt_fill(mut v, "s", if a.value("log-copied") == "1" { a.t(COPIED) } else { "" }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_MUTED })
+    })
+    let ready = a.snap.log_state is .Ready && !a.snap.log.is_empty()
+    gn.uikit.modal_end(mut v, move m, |e| drag("log", e), |mut v| {
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "copy", a.t("Copy log"), gn.uikit.Btn { h: 32.0, disabled: !ready }, .All([.Do(.CopyText(std.text.join(a.snap.log, "\n"))), .Set { name: "log-copied", value: "1" }]))
+        gn.uikit.button(mut v, "ok", a.t("Close"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, .Hide)
+    })
+}
+
+fn licenses(a: App, mut v: ui.View<Msg>) {
+    let spec = gn.uikit.ModalSpec { title: a.t("License notices"), subtitle: "", w: LICENSES_W, h: 560.0, at: a.float("licenses"), footer: true, close_label: a.t("Close"), plain: true }
+    let m = gn.uikit.modal(mut v, "licenses", spec, Msg.Hide, |e| drag("licenses", e))
+    if a.notices_text.is_empty() { mono_text(a, mut v, "t", "licenses", ["GameNode Desktop - GPL-3.0-only"], m.w, m.h, 24.0, 16.8) } else { mono_text(a, mut v, "t", "licenses", a.notices_text, m.w, m.h, 24.0, 16.8) }
+    gn.uikit.modal_end(mut v, move m, |e| drag("licenses", e), |mut v| {
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "ok", a.t("Close"), gn.uikit.Btn { h: 32.0 }, .Hide)
+    })
+}
+
+fn discard_draft(a: App, mut v: ui.View<Msg>) {
+    let p = gn.uikit.confirm(mut v, "discard", .Warning, .AlertTriangle, a.t("settings.discardChanges"), a.t("settings.youHaveUnsavedChangesDoYouWant"), Msg.Hide, 400.0)
+    let names = a.unsaved()
+    v.col("l", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        for n in 0..names.len() {
+            v.row_ix(n, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                dot(mut v, "d", 6.0, gn.uikit.COLOR_BRAND)
+                gn.uikit.txt_fill(mut v, "t", names[n], gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+            })
+        }
+    })
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "k", a.t("settings.keepEditing"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "d", a.t("settings.discard"), gn.uikit.Btn { kind: .Danger, h: 32.0 }, .Discard)
+    })
+    gn.uikit.panel_end(mut v, move p)
+}

@@ -1,0 +1,193 @@
+/// The raw library facts, and what the machine asks its host to do.
+namespace gn.library
+
+@derive(std.Json)
+pub enum TargetSpec {
+    Uri(str)
+    Executable { root: str, path: str, arguments: Vec<str>, working_directory: str }
+}
+
+pub fn TargetSpec.same(a: TargetSpec, b: TargetSpec) -> bool {
+    match a {
+        .Uri(x) => match b { .Uri(y) => x == y, _ => false }
+        .Executable { root, path, arguments, working_directory } => match b {
+            .Executable { root: r, path: p, arguments: g, working_directory: w } => root == r && path == p && arguments == g && working_directory == w
+            _ => false
+        }
+    }
+}
+
+/// How a scanned game starts. The user approves each new target once.
+@derive(std.Json)
+pub struct Target {
+    pub spec: TargetSpec
+    pub revision: u64 = 1
+    pub approved: bool = false
+    pub available: bool = true
+    pub reported_at: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Entry {
+    pub key: str
+    pub provider: str
+    pub store_id: str
+    pub name: Option<str> = .None
+    pub install_dir: str = ""
+    pub fields: Map<str, str> = Map.new()
+    pub installed: bool = false
+    pub owned: bool = false
+    pub shared: bool = false
+    pub first_seen: i64 = 0
+    pub target: Option<Target> = .None
+}
+
+pub struct Record {
+    pub id: str
+    pub name: Option<str> = .None
+    pub install_dir: str = ""
+    pub fields: Map<str, str> = Map.new()
+    pub target: Option<TargetSpec> = .None
+}
+
+pub struct CatalogRecord {
+    pub id: str
+    pub name: str
+    pub fields: Map<str, str> = Map.new()
+}
+
+pub enum CatalogResult { Skipped, Failed(gn.contract.CatalogError), Loaded(Vec<CatalogRecord>) }
+
+@derive(std.Json)
+pub struct Scan {
+    pub provider: str
+    pub last_success_at: Option<i64> = .None
+    pub last_error: Option<str> = .None
+    pub last_catalog_at: Option<i64> = .None
+    pub catalog_error: Option<gn.contract.CatalogError> = .None
+    pub last_shared_at: Option<i64> = .None
+    pub shared_error: Option<gn.contract.CatalogError> = .None
+    pub install_root: Option<str> = .None
+    pub library_folders: Option<u64> = .None
+    pub detected: Option<bool> = .None
+}
+
+@derive(std.Json)
+pub struct AutoMatch { pub category: u64, pub uid: str, pub game_ids: Vec<u64>, pub checked_at: i64 }
+@derive(std.Json)
+pub struct Chosen { pub entry_key: str, pub game_id: Option<u64>, pub chosen_at: i64, pub by_plugin: bool = false }
+
+@derive(std.Json)
+pub struct Game {
+    pub id: u64
+    pub name: str
+    pub release_year: Option<i64> = .None
+    pub cover_url: Option<str> = .None
+    pub platforms: Vec<str> = []
+    pub cover_file: Option<str> = .None
+    pub cover_failed_at: Option<i64> = .None
+}
+
+@derive(Copy, std.Json)
+pub struct Favorite { pub on: bool = false, pub pending: bool = false }
+
+@derive(std.Json)
+pub struct AccountEntry {
+    pub id: str
+    pub game_id: u64
+    pub status: Option<gn.contract.EntryStatus> = .None
+    pub collection_ids: Vec<str> = []
+    pub platform_ids: Vec<u64> = []
+    pub finished_at: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct Collection { pub id: str, pub name: str, pub default_status: Option<gn.contract.EntryStatus> = .None }
+
+pub struct Cache {
+    pub entries: Vec<Entry> = []
+    pub scans: Vec<Scan> = []
+    pub auto_matches: Vec<AutoMatch> = []
+    pub chosen: Vec<Chosen> = []
+    pub games: Vec<Game> = []
+    pub favorites: Vec<(u64, Favorite)> = []
+    pub excluded: Vec<str> = []
+    pub hidden: Vec<str> = []
+    pub saved_views: Vec<gn.contract.SavedView> = []
+    pub account_read_at: Option<i64> = .None
+    pub account_entries: Vec<AccountEntry> = []
+    pub collections: Vec<Collection> = []
+}
+
+@derive(Copy, Eq)
+pub enum SearchUse { Match, Suggest, Catalog }
+
+pub enum Effect {
+    LoadCache { op: u64, account_id: str }
+    Scan { op: u64, provider: str }
+    SyncCatalog { op: u64, provider: str }
+    SyncAccount(u64)
+    SyncFavorites(u64)
+    PushFavorite { op: u64, game_id: u64, favorite: bool }
+    Lookup { op: u64, category: u64, uids: Vec<str> }
+    Search { op: u64, query: str, purpose: SearchUse }
+    ReadEntry { op: u64, game_id: u64 }
+    CreateEntry { op: u64, game_id: u64, status: gn.contract.EntryStatus, collection_ids: Vec<str> }
+    UpdateEntry { op: u64, game_id: u64, status: gn.contract.EntryStatus, collection_ids: Vec<str>, existing: AccountEntry }
+    DeleteEntry { op: u64, game_id: u64, entry_id: str }
+    ListCollections(u64)
+    CreateCollection { op: u64, name: str }
+    FetchCover { game_id: u64, url: str }
+    FetchArtwork { op: u64, game_id: u64 }
+    // Storage. The host writes these in order, away from the UI thread.
+    SaveLayout
+    /// Every entry and the scan facts of one store.
+    SaveProvider(str)
+    SaveTarget(str)
+    SaveGames(Vec<u64>)
+    SaveMatches { category: u64, uids: Vec<str> }
+    SaveChoice(str)
+    ForgetChoice(str)
+    SaveFavorite(u64)
+    SaveView { op: u64, view: gn.contract.SavedView }
+    DeleteView(u64)
+    SaveHidden { keys: Vec<str>, hidden: bool }
+    SaveExcluded
+    SaveAccount
+    SaveAccountEntry(u64)
+}
+
+@derive(Copy, Eq, Show)
+pub enum FavoriteError { NotInLibrary, Rejected, Failed }
+
+pub enum Read<T> { Ok(T), Err(gn.contract.ApiError) }
+
+/// What the host reports back.
+pub enum Event {
+    CacheLoaded { op: u64, cache: Cache }
+    ScanStarted { op: u64, provider: str }
+    Located { op: u64, provider: str, install_root: Option<str>, library_folders: Option<u64> }
+    Scanned { op: u64, provider: str, records: Vec<Record>, error: Option<str> }
+    CatalogSynced { op: u64, provider: str, owned: CatalogResult, shared: CatalogResult }
+    CatalogCleared(str)
+    AccountSynced { op: u64, entries: Vec<AccountEntry>, collections: Vec<Collection>, error: Option<gn.contract.ApiError> }
+    FavoritesSynced { op: u64, ids: Vec<u64>, error: Option<gn.contract.ApiError> }
+    FavoritePushed { op: u64, game_id: u64, favorite: bool, error: Option<FavoriteError> }
+    LookedUp { op: u64, category: u64, found: Vec<(str, Game)>, error: Option<gn.contract.ApiError> }
+    Searched { op: u64, purpose: SearchUse, games: Vec<Game>, complete: bool, error: Option<gn.contract.ApiError> }
+    EntryRead { op: u64, game_id: u64, entry: Option<AccountEntry>, error: Option<gn.contract.ApiError> }
+    EntryWritten { op: u64, game_id: u64, error: Option<gn.contract.ApiError> }
+    CollectionsListed { op: u64, list: Vec<Collection>, error: Option<gn.contract.ApiError> }
+    CollectionCreated { op: u64, error: Option<gn.contract.NewCollectionError> }
+    CoverDone { game_id: u64, file: Option<str> }
+    ArtworkDone { op: u64, game_id: u64, found: bool, ok: bool }
+    ViewSaved { op: u64, id: Option<u64> }
+}
+
+pub fn entry_key(provider: str, store_id: str) -> str { "$provider:$store_id" }
+
+pub fn Entry.visible(e: Entry) -> bool { e.installed || e.owned || e.shared }
+
+pub fn Entry.field(e: Entry, name: str) -> str {
+    match e.fields.get_view(name) { .Some(v) => v.trim(), .None => "" }
+}

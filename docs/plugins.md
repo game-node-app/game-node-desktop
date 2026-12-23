@@ -1,0 +1,218 @@
+# Plugins
+
+A plugin is a separate program with a `plugin.json`. GameNode Desktop starts it, talks to it over standard
+input and output, and closes it. The app has no code for a particular store: Steam, Epic Games and the
+packages of Linux distributions are plugins too, in `packages/plugin_*`.
+
+| Kind | Use |
+|---|---|
+| Provider | A store: finds installed games and, for the plugins that come with the app, the games of an account, play time and achievements |
+| Extension | Adds something to the app: reads the library, keeps data, starts games, and so on |
+
+Everything in this repository is in Blood, with `gn.plugin_sdk`. A plugin can be in any language that reads
+and writes lines of text.
+
+## Start from an example
+
+- `examples/plugins/shelf`: a provider that finds the games in a folder.
+- `examples/plugins/diary`: an extension that counts sessions, with a settings form.
+
+```sh
+scripts/gnb test example.shelf
+scripts/gnb plugin-test         # packs both, and runs them with the whole engine and a made-up account
+```
+
+A provider in Blood only has to give `scan`:
+
+```blood
+layer gn.plugin_sdk.Store.Shelf: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, std.sys.Fs } {
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { games(gn.plugin_sdk.Link.context().roots) }
+}
+```
+
+## Messages
+
+Each message is one JSON object in one line of UTF-8, at most 16 MiB. Standard output has only messages.
+Standard error is free, but the app does not keep it: use `log.write`.
+
+```json
+{"id":1,"method":"scan","params":{"last":{}}}
+{"id":1,"result":{"records":[{"id":"tiny","name":"Tiny Quest","install_dir":"/games/tiny"}]}}
+{"id":1,"error":{"code":"changed","message":"for the log"}}
+```
+
+Both sides ask and answer, and each side counts its own `id`. A message with a `method` and no `id` is an
+event, and nobody answers it. A plugin may ask the app while it answers a question. When the standard input
+closes, the program must end; the app stops it about two seconds later.
+
+The first message is the event `start`. Its `params`:
+
+| Field | Contents |
+|---|---|
+| `api` | The version of the messages of the app, now `2.0.0` |
+| `app_version`, `plugin_id`, `os`, `locale` (`en` or `pt-BR`) | |
+| `home` | The folder of the user |
+| `roots` | The places of `provider.roots` on this computer; some may not exist |
+| `granted` | The permissions that the user gave |
+
+### Questions to a provider
+
+| Method | `params` | `result` |
+|---|---|---|
+| `scan` | `last`: the `fields` of the games found before, by id | `records`, `root`, `folders` |
+| `session` | `credential`: from the sign-in window or the last session | `id`, `name`, `token`, `credential` |
+| `owned`, `shared` | `session` | `games`: `id`, `name`, `fields` |
+| `counters` | `session` or null | `counters`: `id`, `seconds`, `last_played` |
+| `achievements` | `session`, `id`, `locale` | `known`, `achievements` |
+| `sign_out` | `session` | |
+
+Only `scan` is open to all; the others need permissions that only plugins of the app can have. A record may
+have a `target`: a program inside the game folder (`root`, `path`, `arguments`, `working_directory`). The app
+asks the user before it starts such a program for the first time.
+
+Error codes that the app explains to the user: `unreachable`, `rate_limited`, `server`, `expired`, `privacy`,
+`changed`, `invalid_credential`, `shared_unavailable`. A provider does not stay open: the app starts it for a job
+and closes it after the answer, which must come in five minutes.
+
+### Questions to an extension
+
+| Method | When |
+|---|---|
+| `event` with `name` and `data` | One of the `events` of the manifest: `app.started`, `game.started`, `game.stopped` (`data.key`), `library.changed`, `settings.changed` |
+| `settings.form` | The user opens the settings; needs `configuration.declarative` |
+| `configure` | The user opens the plugin's own window; needs `configuration.external` |
+
+The app opens an extension for an event and closes it after the answer. An event has two minutes, a form one. With `"resident": true` it stays open,
+and an event comes as `{"method":"game.stopped","params":{"key":"…"}}`, without an `id`. An
+extension that ends three times in ten minutes is stopped until the user starts it again.
+
+A form is `{"fields":[…]}` with at most 64 fields: `key`, `label`, `help`, `type` (`text`, `toggle`, `number`,
+`choice`), `options` (`value`, `label`) and `value`. The app draws it and keeps the values, which
+`settings.get` gives as `{"values":{…}}`, all as text.
+
+### What a plugin may ask of the app
+
+A `key` is a game of the library, such as `example-shelf:tiny`. "Asks" means that the user must agree in the
+app; the plugin waits up to four minutes.
+
+| Permission | Methods |
+|---|---|
+| none | `context.get`, `settings.get`, `log.write` (`message`; 60 a minute) |
+| `storage.private` | `storage.get`, `storage.put` (`key`, `value`), `storage.delete`, `storage.list`, `storage.clear`: 256 values of 1 MiB |
+| `network.fetch` | `network.fetch` (`method`, `url`, `headers`, `body` or `body_base64`): only the origins in `scope.origins` |
+| `notifications.publish` | `notifications.publish` (`title`, `body`; 5 a minute): a message inside the app |
+| `data.publish` | `data.publish` (`kind`, `value`), `data.remove` |
+| `data.read` | `data.list`, `data.get` (`kind`, `plugin`) |
+| `library.read` | `library.list` (`offset`, `limit`), `library.get`, `artwork.get`: the cover in base64 |
+| `library.write` | `library.rename` (`key`, `name`; an empty name takes it back), `library.hide` (`keys`, `hidden`) |
+| `favorites.read`, `favorites.write` | `favorites.list`; `favorites.set` (`keys`, `favorite`) |
+| `matching.search`, `matching.write` | `matching.search` (`query`); `matching.assign` (`key`, `game_id`): never over a choice of the user |
+| `artwork.write` | `artwork.set` (`key`, `base64`): JPEG or PNG, only for DRM-free games |
+| `game.launch`, `game.install` | `games.launch`, `games.running`; `games.install` |
+| `game.custom_launch` | `runtimes.request` (asks for a program), `runtimes.list`, `runtimes.remove`; `launches.propose` (`key`, `runtime`, `arguments`; asks), `launches.list`, `launches.remove` |
+| `files.read` | `files.request` (asks for a folder), `files.places`, `files.list`, `files.read` (`place`, `path`): 8 MiB a file |
+| `files.write`, `files.delete` | `files.write` (`text` or `base64`); `files.delete` |
+| `backups.read`, `backups.create`, `backups.restore` | `backups.list`; `backups.create`; `backups.restore` (asks) |
+| `saves.write` | `saves.set` (`key`, `place`) |
+| `tools.read`, `tools.write` | `tools.list`; `tools.apply`, `tools.remove` (asks): the app opens its own window for the tool |
+
+`network.fetch` refuses addresses that are not public names, and checks each redirect again. It does not look
+at the address that a name leads to.
+
+Error codes of the app: `permission_denied`, `bad_params`, `not_found`, `unsupported`, `too_large`, `full`,
+`storage`, `network`, `rate_limited`, `account`, `chosen_by_user`, `denied` (the user said no), `slow`, `stopped`.
+
+Saves, backups and tools work only on Windows, and backups only for DRM-free games. A plugin that asks for
+them on another system receives `unsupported`.
+
+The Epic Games plugin names a Windows target only, so it is not loaded on Linux. A window for its sign-in
+exists only there.
+
+## `plugin.json`
+
+See the examples for complete files. An unknown field is an error.
+
+| Field | Contents |
+|---|---|
+| `schema` | `1` |
+| `id` | Such as `com.example.shelf`; `org.gamenode.` is reserved |
+| `kind` | `provider` or `extension` |
+| `provider_id` | Only a provider: the first part of its game keys |
+| `name`, `version`, `description` | The version has three numbers |
+| `api` | `min` and `max` version of the messages |
+| `targets` | `os`, `arch`, `abi`, `entrypoint`, and `requires` with the minimum Windows build, libc or distribution |
+| `publisher` | `name`, `key_id`, `public_key` |
+| `license` | `expression` and `files`; at least one file |
+| `permissions` | `id`, `reason`, `required`, `impact_if_disabled`, `scope` (`origins`, `kinds`) |
+| `native_access` | What the program uses without the app: `files`, `network`, `process`, `registry`, `dbus` |
+| `provider` | `icon`, `roots`, `exclude_ids`, `protected_ids` |
+| `resident`, `events`, `configuration` | Only an extension |
+| `source_url`, `update_url` | https addresses |
+
+Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
+`install`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
+are optional:
+
+| Field | Type | Contents |
+|---|---|---|
+| `category` | number | The number of the store in GameNode's list of external games |
+| `uid_field` | text | The name in a record's `fields` that has the id for `category`. Without it, the app uses the `id` of the game |
+| `shared_label` | text | The name of the games that others share with the account, such as `Steam Family`. With it, the app asks for `shared` |
+| `save_list` | text, empty by default | The part of the public list of save folders that has the ids of this store, such as `steam`. Needs `category`; at most 48 small letters, digits, `-` and `_` |
+| `process_rules` | object | How the processes of a game tell its id on Linux; see below |
+
+### `process_rules`
+
+With these rules, the app knows a running game on Linux only by the id that its processes carry. Windows
+ignores them. The app looks at a process when `programs` or `paths` names it. The first valid id wins, in the
+order `variables`, `path_variables`, `argument`.
+
+| Field | Default | Contents |
+|---|---|---|
+| `programs` | `[]` | Exact file names of programs, without `/` |
+| `paths` | `[]` | Parts of the full path of a program |
+| `variables` | `[]` | Environment variables whose value is the id |
+| `path_variables` | `[]` | Environment variables with a folder whose last part is the id |
+| `argument_marker`, `argument` | empty | Both or none. When `argument_marker` is an argument of the process, the id is the rest of the argument that starts with `argument` |
+| `digits` | `0` | An id is a number with at most this many digits, up to 20. `0` also allows letters, `-`, `_` and `.` |
+
+The rules need at least one of `programs` and `paths`, and at least one of `variables`, `path_variables` and
+`argument`. Each list has at most 16 values. `packages/plugin_steam/plugin.json` is a complete example.
+
+## What the permissions do and do not do
+
+They limit what a plugin asks **of the app**. The plugin is a normal program of the user: the system does not
+stop it from using files or the network directly. The app says so before the installation, with
+`native_access` and the fingerprint of the publisher.
+
+- Plugins of others run only while a GameNode account is signed in. Permissions, folders and private data
+  belong to that account.
+- Before each start the app compares the files with the ones that were installed. If one changed, the plugin
+  does not start.
+- The app gives a provider only the sign-in of its own store. No plugin gets the GameNode session.
+
+The signature check uses Blood's own Ed25519, which had no independent audit.
+
+## Pack, sign and update
+
+```sh
+scripts/gnb build gn.plugin_tool -o gnplugin
+./gnplugin keygen key.json                              # once; keep it secret and keep a copy
+./gnplugin pack FOLDER shelf.gnplugin --key key.json
+./gnplugin verify shelf.gnplugin
+./gnplugin bundle pair.gnbundle --key key.json --id com.example.pair --name Pair --version 1.0.0 A.gnplugin B.gnplugin
+./gnplugin index updates.json --key key.json --sequence 1 https://example.com/shelf-1.0.0.gnplugin=shelf.gnplugin
+```
+
+`FOLDER` has `plugin.json`, the license files and the programs at their `entrypoint`. Put the public key that
+`keygen` shows in `publisher.public_key`. A key made with `--development` marks its packages as tests, and the
+app shows that.
+
+An update must have the same publisher key; a lost key means a new plugin. Put `updates.json` at `update_url`
+and raise `--sequence` each time. The list ends after `--days` (90). The user installs a file in
+Settings › Plugins, looks for updates there, and can go back to the version before.
+
+## A plugin that comes with the app
+
+Make `packages/plugin_NAME` with a `plugin.json` that has an `org.gamenode.` id and the entrypoint
+`gamenode-plugin-NAME`. `scripts/gnb stage` finds, builds and packs it; the app and the screens need no change.

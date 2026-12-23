@@ -1,0 +1,12 @@
+/// Steam: installed games from Steam's own files, and the account's games and achievements from
+/// Steam's web pages. It knows nothing about windows, storage or the interface.
+Package {
+    name: "gn.steam"
+    entry: "gn.steam.main"
+    deps: [
+        Dep { name: "gn.net", allow_ffi: true }
+        Dep { name: "gn.plugin" }
+        Dep { name: "gn.plugin_sdk", caps: [.Scheduler] }
+    ]
+    test_caps: [.Fs, .Random, .Clock, .Process, .Env, .Scheduler, .Net]
+}

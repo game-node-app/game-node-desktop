@@ -1,0 +1,159 @@
+/// The plugins as the interface shows them.
+namespace gn.contract
+
+@derive(Copy, Eq, Show)
+pub enum PluginStatus { Installed, Missing, Unavailable, Failed, Incompatible }
+
+@derive(Copy, Eq, Show)
+pub enum PluginRisk { Low, Medium, High }
+
+/// A permission in a review or on the page of a plugin.
+@derive(Eq)
+pub struct PluginPermission {
+    pub id: str
+    pub risk: PluginRisk = .Low
+    pub required: bool = false
+    pub granted: bool = false
+    pub reason: str = ""
+    pub impact: str = ""
+    /// The addresses or kinds of data it is for.
+    pub limits: Vec<str> = []
+}
+
+/// A folder or a program that the user gave to a plugin, or a game that it may start.
+@derive(Eq)
+pub struct PluginGrant { pub id: str, pub kind: PluginGrantKind, pub label: str }
+
+@derive(Copy, Eq, Show)
+pub enum PluginGrantKind { Folder, Program, Launch }
+
+/// One installed plugin, as the settings show it.
+@derive(Eq)
+pub struct PluginInfo {
+    pub plugin_id: str
+    pub provider_id: Option<str> = .None
+    pub name: str
+    /// The name of a picture of the icon set.
+    pub icon: str = ""
+    pub version: str = ""
+    pub description: str = ""
+    /// It came with the app.
+    pub official: bool = true
+    pub publisher: str = ""
+    /// The key of the publisher, for a comparison by eye.
+    pub fingerprint: str = ""
+    /// Signed with a key that is only for tests.
+    pub development: bool = false
+    /// The name of the bundle it came with.
+    pub bundle: str = ""
+    pub license: str = ""
+    pub source_url: str = ""
+    pub status: PluginStatus = .Installed
+    pub running: bool = false
+    pub enabled: bool = true
+    /// It works only while the user is signed in to GameNode.
+    pub needs_account: bool = false
+    pub permissions: Vec<PluginPermission> = []
+    pub grants: Vec<PluginGrant> = []
+    pub native_access: Vec<str> = []
+    /// Why the plugin is not usable; empty when it is.
+    pub problem: str = ""
+    pub has_form: bool = false
+    pub has_window: bool = false
+    pub can_update: bool = false
+    /// The version that waits at the publisher.
+    pub update: str = ""
+    /// The version before this one, which is still here.
+    pub before: str = ""
+    /// A job of the user runs for it.
+    pub busy: bool = false
+}
+
+/// One plugin of a package that the user looks at before the installation.
+@derive(Eq)
+pub struct PluginPart {
+    pub plugin_id: str
+    pub name: str
+    pub version: str
+    /// The installed version; empty for a new plugin.
+    pub installed: str = ""
+    pub provider: bool = false
+    pub description: str = ""
+    pub license: str = ""
+    pub license_text: str = ""
+    pub platforms: Vec<str> = []
+    pub native_access: Vec<str> = []
+    pub permissions: Vec<PluginPermission> = []
+}
+
+/// A package before its installation.
+@derive(Eq)
+pub struct PluginReview {
+    pub name: str
+    pub bundle: bool = false
+    pub publisher: str
+    pub fingerprint: str
+    pub development: bool = false
+    pub parts: Vec<PluginPart>
+    /// Why it cannot be installed: a code of `plugins.problem`.
+    pub problem: str = ""
+    pub busy: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum PluginQuestionKind { Folder, Program, Launch, Restore, Tools }
+
+/// A plugin asks the user for something.
+@derive(Eq)
+pub struct PluginQuestion { pub ticket: u64, pub plugin: str, pub kind: PluginQuestionKind, pub reason: str = "", pub game: str = "", pub detail: str = "" }
+
+@derive(Copy, Eq, Show)
+pub enum PluginFieldKind { Toggle, Text, Number, Choice }
+
+@derive(Eq)
+pub struct PluginField { pub key: str, pub label: str, pub help: str = "", pub kind: PluginFieldKind = .Text, pub options: Vec<(str, str)> = [], pub value: str = "" }
+
+/// The settings of a plugin, as the plugin describes them.
+@derive(Eq)
+pub struct PluginForm { pub plugin_id: str, pub name: str, pub loading: bool = false, pub problem: str = "", pub fields: Vec<PluginField> = [] }
+
+/// A short message of a plugin.
+@derive(Eq)
+pub struct PluginNote { pub serial: u64, pub plugin: str, pub title: str, pub body: str = "" }
+
+/// What is open for the plugins, next to the list.
+@derive(Eq)
+pub struct PluginsView {
+    /// A package is being read or downloaded.
+    pub reading: bool = false
+    pub review: Option<PluginReview> = .None
+    pub question: Option<PluginQuestion> = .None
+    pub form: Option<PluginForm> = .None
+    pub notes: Vec<PluginNote> = []
+    /// Why the last job of the user failed: a code of `plugins.problem`, and its number.
+    pub problem: str = ""
+    pub problems: u64 = 0
+}
+
+pub enum PluginInput {
+    /// Asks for a package file and reads it.
+    Import
+    CloseReview
+    /// Installs the package of the review with these permissions: the plugin and the permission.
+    Install { granted: Vec<(str, str)> }
+    Update(str)
+    RollBack(str)
+    Remove { plugin_id: str, keep_data: bool }
+    SetPermission { plugin_id: str, permission: str, on: bool }
+    RemoveGrant { plugin_id: str, id: str }
+    /// Answers the question with this ticket.
+    Answer { ticket: u64, allow: bool }
+    OpenForm(str)
+    CloseForm
+    SaveForm(Vec<(str, str)>)
+    /// Opens the plugin's own window.
+    Configure(str)
+    DismissNotes
+    /// Opens the web page with the plugin's source.
+    OpenSource(str)
+}

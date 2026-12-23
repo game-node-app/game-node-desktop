@@ -1,0 +1,170 @@
+// The sign-in window of a store: WebKitGTK with its own temporary profile.
+#include "../login.h"
+#include <gtk/gtk.h>
+#include <webkit2/webkit2.h>
+#include <string.h>
+
+typedef struct {
+    char **hosts, **urls, **names;
+    const char *origin, *script, *control;
+    GtkWidget *window;
+    WebKitWebView *view;
+    GPtrArray *found; // name, value, name, value …
+    guint url_at;
+    gboolean asking;
+    int result;
+    char *out;
+    size_t room;
+} Login;
+
+static gboolean allowed(Login *l, const char *uri) {
+    g_autoptr(GUri) u = g_uri_parse(uri, G_URI_FLAGS_NONE, NULL);
+    if (!u || g_strcmp0(g_uri_get_scheme(u), "https") || !g_uri_get_host(u) || g_uri_get_userinfo(u)) return FALSE;
+    g_autofree char *host = g_ascii_strdown(g_uri_get_host(u), -1);
+    for (char **h = l->hosts; *h; h++) {
+        size_t n = strlen(host), m = strlen(*h);
+        if (!strcmp(host, *h) || (n > m && host[n - m - 1] == '.' && !strcmp(host + n - m, *h))) return TRUE;
+    }
+    return FALSE;
+}
+
+static void outside(const char *uri) { if (g_str_has_prefix(uri, "https://")) g_app_info_launch_default_for_uri(uri, NULL, NULL); }
+
+static gboolean at_origin(Login *l) {
+    const char *uri = webkit_web_view_get_uri(l->view);
+    size_t n = strlen(l->origin);
+    return uri && !strncmp(uri, l->origin, n) && (uri[n] == 0 || uri[n] == '/' || uri[n] == '?' || uri[n] == '#');
+}
+
+static gboolean decide(WebKitWebView *v, WebKitPolicyDecision *d, WebKitPolicyDecisionType type, gpointer data) {
+    Login *l = data;
+    if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) return FALSE;
+    WebKitNavigationAction *a = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(d));
+    const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(a));
+    gboolean ok = allowed(l, uri);
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+        if (!ok) outside(uri);
+        webkit_policy_decision_ignore(d);
+        return TRUE;
+    }
+    // Frames inside an allowed page (a captcha, for example) load what they need.
+    if (ok || !strcmp(uri, "about:blank") || webkit_navigation_action_get_frame_name(a)) { webkit_policy_decision_use(d); return TRUE; }
+    if (webkit_navigation_action_is_user_gesture(a)) outside(uri);
+    webkit_policy_decision_ignore(d);
+    return TRUE;
+}
+
+static void finish(Login *l, int result) { l->result = result; gtk_main_quit(); }
+
+static void give(Login *l) {
+    GString *s = g_string_new(NULL);
+    for (guint i = 0; i + 1 < l->found->len; i += 2)
+        g_string_append_printf(s, "%s%s=%s", s->len ? "; " : "", (char *)l->found->pdata[i], (char *)l->found->pdata[i + 1]);
+    // The first name is the cookie that only a signed-in account has.
+    gboolean in = FALSE;
+    for (guint i = 0; i < l->found->len; i += 2) in |= l->names[0] && !strcmp(l->found->pdata[i], l->names[0]);
+    if (!in || !s->len || s->len >= l->room) { g_string_free(s, TRUE); l->asking = FALSE; return; }
+    memcpy(l->out, s->str, s->len + 1);
+    g_string_free(s, TRUE);
+    finish(l, 0);
+}
+
+static void next_url(Login *l);
+
+static void got_cookies(GObject *o, GAsyncResult *r, gpointer data) {
+    Login *l = data;
+    GList *all = webkit_cookie_manager_get_cookies_finish(WEBKIT_COOKIE_MANAGER(o), r, NULL);
+    for (char **n = l->names; *n; n++) {
+        gboolean have = FALSE;
+        for (guint i = 0; i < l->found->len; i += 2) have |= !strcmp(l->found->pdata[i], *n);
+        for (GList *c = all; c && !have; c = c->next) {
+            const char *value = soup_cookie_get_value(c->data);
+            if (strcmp(soup_cookie_get_name(c->data), *n) || !value || !*value) continue;
+            g_ptr_array_add(l->found, g_strdup(*n));
+            g_ptr_array_add(l->found, g_strdup(value));
+            have = TRUE;
+        }
+    }
+    g_list_free_full(all, (GDestroyNotify)soup_cookie_free);
+    l->url_at++;
+    next_url(l);
+}
+
+static void next_url(Login *l) {
+    if (!l->urls[l->url_at]) { if (at_origin(l)) give(l); else l->asking = FALSE; return; }
+    WebKitWebsiteDataManager *m = webkit_web_view_get_website_data_manager(l->view);
+    webkit_cookie_manager_get_cookies(webkit_website_data_manager_get_cookie_manager(m), l->urls[l->url_at], NULL, got_cookies, l);
+}
+
+static void collect(Login *l) {
+    g_ptr_array_set_size(l->found, 0);
+    l->url_at = 0;
+    next_url(l);
+}
+
+static void probed(GObject *o, GAsyncResult *r, gpointer data) {
+    Login *l = data;
+    JSCValue *v = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(o), r, NULL);
+    gboolean yes = v && !jsc_value_is_null(v) && !jsc_value_is_undefined(v) && at_origin(l);
+    if (yes && (!l->names[0] || !*l->names[0])) {
+        char *text = jsc_value_to_json(v, 0);
+        size_t n = text ? strlen(text) : 0;
+        if (n && n < l->room) { memcpy(l->out, text, n + 1); finish(l, 0); } else l->asking = FALSE;
+        g_free(text);
+        g_object_unref(v);
+        return;
+    }
+    if (v) g_object_unref(v);
+    if (yes) collect(l); else l->asking = FALSE;
+}
+
+static gboolean look(gpointer data) {
+    Login *l = data;
+    if (!l->asking && at_origin(l) && !webkit_web_view_is_loading(l->view)) {
+        l->asking = TRUE;
+        if (!*l->script) collect(l);
+        else webkit_web_view_evaluate_javascript(l->view, l->script, -1, NULL, NULL, NULL, probed, l);
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean control(gpointer data) {
+    Login *l = data;
+    char *text = NULL;
+    if (*l->control && g_file_get_contents(l->control, &text, NULL, NULL)) {
+        if (g_str_has_prefix(text, "close")) finish(l, 1);
+        else if (g_str_has_prefix(text, "focus")) { remove(l->control); gtk_window_present(GTK_WINDOW(l->window)); }
+        g_free(text);
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean expired(gpointer data) { finish(data, 2); return G_SOURCE_REMOVE; }
+static void closed(GtkWidget *w, gpointer data) { finish(data, 1); }
+
+int gnlogin_run(const char *text, size_t len, uint32_t width, uint32_t height, uint32_t seconds, char *out, size_t room) {
+    if (!gtk_init_check(NULL, NULL)) return 3;
+    g_auto(GStrv) p = g_strsplit(text, "\x1e", 0);
+    if (g_strv_length(p) < 9) return 3;
+    Login l = { .origin = p[6], .script = p[7], .control = p[8], .out = out, .room = room, .result = 3, .found = g_ptr_array_new_with_free_func(g_free) };
+    l.hosts = g_strsplit(p[3], "\n", 0);
+    l.urls = g_strsplit(p[4], "\n", 0);
+    l.names = g_strsplit(p[5], "\n", 0);
+    WebKitWebsiteDataManager *m = webkit_website_data_manager_new("base-data-directory", p[2], "base-cache-directory", p[2], NULL);
+    WebKitWebContext *c = webkit_web_context_new_with_website_data_manager(m);
+    l.view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_context(c));
+    l.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_title(GTK_WINDOW(l.window), p[0]);
+    gtk_window_set_default_size(GTK_WINDOW(l.window), (int)width, (int)height);
+    gtk_container_add(GTK_CONTAINER(l.window), GTK_WIDGET(l.view));
+    g_signal_connect(l.view, "decide-policy", G_CALLBACK(decide), &l);
+    g_signal_connect(l.window, "destroy", G_CALLBACK(closed), &l);
+    webkit_web_view_load_uri(l.view, p[1]);
+    gtk_widget_show_all(l.window);
+    gtk_window_present(GTK_WINDOW(l.window));
+    g_timeout_add(1000, look, &l);
+    g_timeout_add(250, control, &l);
+    g_timeout_add_seconds(seconds, expired, &l);
+    gtk_main();
+    return l.result;
+}

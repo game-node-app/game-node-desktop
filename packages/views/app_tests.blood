@@ -1,0 +1,12 @@
+namespace gn.views
+
+test "a late snapshot does not undo what the user types" {
+    let a = App {}
+    let late = gn.contract.Snapshot { library: .Some(gn.contract.LibraryView { search: "e" }), edits: 1u64 }
+    for text in ["e", "el", "eld"] { a.set_text("search", text); typed(mut a, "search") }
+    a.show(late.clone())
+    assert a.text("search") == "eld"
+    // The backend saw every edit, so its own change counts: a saved view, for example.
+    a.show(gn.contract.Snapshot { library: .Some(gn.contract.LibraryView { search: "from a view" }), edits: 3u64 })
+    assert a.text("search") == "from a view"
+}

@@ -1,0 +1,53 @@
+/// Paths as text. Both `/` and `\` part a path, because a list may come from another system. Nothing here
+/// looks at the disk or changes the case; a caller that ignores the case lowers both paths first.
+namespace gn.contract
+
+fn is_slash(c: u8) -> bool { c == '/' || c == '\\' }
+
+/// The path with `/` between its parts.
+pub fn slashes(path: str) -> str { path.replace("\\", "/") }
+
+/// The path without the `/` at its end.
+pub fn cut_slashes(path: str) -> str { let end = path.len(); while end > 0u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }; path[0u64..end].clone() }
+
+/// The form in which two paths are compared: with `/`, and none at the end. Only the root `/` keeps its own.
+/// It is not a path to open: `C:\` becomes `C:`.
+pub fn plain_path(path: str) -> str {
+    let out = cut_slashes(slashes(path))
+    if out.is_empty() && !path.is_empty() { "/" } else { out }
+}
+
+/// The last part of a path.
+pub fn leaf_of(path: str) -> str {
+    let end = path.len()
+    while end > 0u64 && is_slash(path.byte(end - 1u64)) { end -= 1u64 }
+    let at = end
+    while at > 0u64 && !is_slash(path.byte(at - 1u64)) { at -= 1u64 }
+    path[at..end].clone()
+}
+
+/// The folder of a path; "" when there is none. The slash of a drive or of the root stays.
+pub fn folder_of(path: str) -> str {
+    let at = path.len()
+    while at > 0u64 && is_slash(path.byte(at - 1u64)) { at -= 1u64 }
+    let end = at - std.num.min(at, leaf_of(path).len())
+    if end == 0u64 { return "" }
+    if end == 1u64 || (end == 3u64 && path.byte(1u64) == ':') { path[0u64..end].clone() } else { path[0u64..end - 1u64].clone() }
+}
+
+/// The file name without its ending.
+pub fn stem_of(path: str) -> str {
+    let leaf = leaf_of(path)
+    let at = leaf.len()
+    while at > 1u64 && leaf.byte(at - 1u64) != '.' { at -= 1u64 }
+    if at > 1u64 { leaf[0u64..at - 1u64].clone() } else { leaf }
+}
+
+/// `path` is the folder `root`, or something below it. The root `/` and an empty root hold nothing, so that
+/// a missing folder never takes the whole disk.
+pub fn path_holds(root: str, path: str) -> bool {
+    let r = plain_path(root)
+    let p = plain_path(path)
+    if r.is_empty() || r == "/" { return false }
+    p == r || (p.len() > r.len() && p.byte(r.len()) == '/' && p.starts_with(r))
+}

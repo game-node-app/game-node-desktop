@@ -1,0 +1,140 @@
+/// `appcache/appinfo.vdf`: what Steam knows about each app (format 0x07564429).
+namespace gn.steam
+
+const MAGIC: u32 = 0x07564429
+const ENTRY_FIXED: u64 = 60
+const MAX_ENTRY: u64 = 67_108_864
+/// The app that lists Steam's compatibility tools.
+pub const STEAMPLAY: u64 = 891_390
+
+pub struct Depot { pub id: str, pub systems: Vec<str> = [], pub dlc: bool = false, pub shared: bool = false }
+pub struct Mapping { pub platform: str = "", pub tool: str }
+pub struct App {
+    pub kind: str = ""
+    pub systems: Vec<str> = []
+    pub launch_systems: Vec<str> = []
+    pub depots: Vec<Depot> = []
+    pub mappings: Vec<Mapping> = []
+}
+pub struct Tool { pub key: str, pub name: str = "", pub systems: Vec<str> = [], pub aliases: Vec<str> = [] }
+
+pub struct AppInfo {
+    pub apps: Map<u64, App> = Map.new()
+    pub tools: Vec<Tool> = []
+    pub global: Map<u64, str> = Map.new()
+    /// A part could not be read, so missing facts prove nothing.
+    pub degraded: bool = false
+}
+
+struct BadAppInfo {}
+
+struct Reader { data: Vec<u8>, at: u64 = 0 }
+
+fn need(r: Reader, n: u64) -> () fails { BadAppInfo } { if n > r.data.len() || r.at > r.data.len() - n { fail BadAppInfo {} } }
+fn u32_at(mut r: Reader) -> u32 fails { BadAppInfo } {
+    need(r, 4u64)?
+    let n = r.data[r.at].to_u32() | r.data[r.at + 1u64].to_u32() << 8 | r.data[r.at + 2u64].to_u32() << 16 | r.data[r.at + 3u64].to_u32() << 24
+    r.at += 4u64
+    n
+}
+fn u64_at(mut r: Reader) -> u64 fails { BadAppInfo } { let low = u32_at(mut r)?.to_u64(); let high = u32_at(mut r)?.to_u64(); low | high << 32 }
+fn text_at(mut r: Reader) -> str fails { BadAppInfo } {
+    let start = r.at
+    while r.at < r.data.len() && r.data[r.at] != 0u8 { r.at += 1u64 }
+    need(r, 1u64)?
+    let out = std.text.from_utf8(r.data[start..r.at].to_vec()) ?? ""
+    r.at += 1u64
+    out
+}
+fn skip_wide(mut r: Reader) -> () fails { BadAppInfo } { loop { need(r, 2u64)?; let end = r.data[r.at] == 0u8 && r.data[r.at + 1u64] == 0u8; r.at += 2u64; if end { return } } }
+
+/// One block of the binary form as the same tree the text form gives.
+fn block_at(mut r: Reader, names: Vec<str>, depth: u64) -> Vec<(str, Value)> fails { BadAppInfo } {
+    if depth > 32u64 { fail BadAppInfo {} }
+    let out: Vec<(str, Value)> = []
+    loop {
+        need(r, 1u64)?
+        let kind = r.data[r.at]
+        r.at += 1u64
+        if kind == 8u8 { return out }
+        let at = u32_at(mut r)?.to_u64()
+        let name = if at < names.len() { names[at].clone() } else { "" }
+        let value: Value = match kind {
+            0u8 => .Block(block_at(mut r, names, depth + 1u64)?)
+            1u8 => .Text(text_at(mut r)?)
+            2u8 | 3u8 | 4u8 | 6u8 => .Text("${u32_at(mut r)?}")
+            5u8 => { skip_wide(mut r)?; .Text("") }
+            7u8 | 10u8 => .Text("${u64_at(mut r)?}")
+            _ => fail BadAppInfo {}
+        }
+        out.push((name, value))
+    }
+}
+
+pub fn systems(text: str) -> Vec<str> { [std.text.lower(p.trim()) for p in text.split(",") if !p.trim().is_empty()] }
+pub fn is_number(s: str) -> bool { if s.is_empty() || s.len() > 20u64 { return false }; for n in 0..s.len() { if !std.text.is_ascii_digit(s.byte(n)) { return false } }; true }
+fn number(s: str) -> u64 { if is_number(s) { std.num.parse_u64(s) ?? 0u64 } else { 0u64 } }
+
+fn read_app(root: Value) -> App {
+    let info = inner(root, "appinfo")
+    let common = inner(info, "common")
+    let config = inner(info, "config")
+    let a = App { kind: std.text.lower(plain(common, "type")), systems: systems(plain(common, "oslist")) }
+    for l in list(inner(config, "launch")) { for s in systems(plain(inner(l.1, "config"), "oslist")) { a.launch_systems.push(s.clone()) } }
+    for m in list(inner(config, "app_mappings")) { let tool = plain(m.1, "tool"); if !tool.is_empty() { a.mappings.push(Mapping { platform: std.text.lower(plain(m.1, "platform")), tool: std.text.lower(tool) }) } }
+    for d in list(inner(info, "depots")) {
+        if !is_number(d.0) || !is_block(d.1) { continue }
+        let c = inner(d.1, "config")
+        a.depots.push(Depot { id: d.0.clone(), systems: systems(plain(c, "oslist")), shared: (find(d.1, "depotfromapp") is .Some(_)) || (find(d.1, "sharedinstall") is .Some(_)), dlc: (find(d.1, "dlcappid") is .Some(_)) || (find(c, "dlcappid") is .Some(_)) || (find(c, "optionaldlc") is .Some(_)) })
+    }
+    a
+}
+
+fn read_tools(root: Value, mut out: AppInfo) {
+    let extended = inner(inner(root, "appinfo"), "extended")
+    for t in list(inner(extended, "compat_tools")) { if is_block(t.1) { out.tools.push(Tool { key: std.text.lower(t.0.trim()), name: plain(t.1, "display_name"), systems: systems(plain(t.1, "from_oslist")), aliases: systems(plain(t.1, "aliases")) }) } }
+    for m in list(inner(extended, "app_mappings")) { let tool = plain(m.1, "tool"); let id = number(m.0.trim()); if id > 0u64 && !tool.is_empty() { out.global.insert(id, std.text.lower(tool)) } }
+}
+
+fn piece(fd: std.os.Fd, at: u64, len: u64) -> Reader needs { std.sys.Fs } fails { BadAppInfo } { try { Reader { data: std.sys.Fs.read_exact_at(fd, at, len)? } } catch { _ => fail BadAppInfo {} } }
+
+fn read_open(fd: std.os.Fd, wanted: Set<u64>) -> AppInfo needs { std.sys.Fs } fails { BadAppInfo } {
+    let size = try { std.sys.Fs.size(fd)? } catch { _ => fail BadAppInfo {} }
+    let head = piece(fd, 0u64, 16u64)?
+    if u32_at(mut head)? != MAGIC { fail BadAppInfo {} }
+    let _ = u32_at(mut head)?
+    let table_at = u64_at(mut head)?
+    if table_at < 16u64 || table_at > size || size - table_at > MAX_ENTRY { fail BadAppInfo {} }
+    let table = piece(fd, table_at, size - table_at)?
+    let names: Vec<str> = []
+    for _ in 0..u32_at(mut table)?.to_u64() { names.push(text_at(mut table)?) }
+    let out = AppInfo {}
+    let at: u64 = 16
+    let left = wanted.len()
+    while left > 0u64 && at + 8u64 <= table_at {
+        let entry = piece(fd, at, 8u64)?
+        let id = u32_at(mut entry)?.to_u64()
+        let len = u32_at(mut entry)?.to_u64()
+        if id == 0u64 { break }
+        if len < ENTRY_FIXED || len > MAX_ENTRY || at + 8u64 + len > table_at { fail BadAppInfo {} }
+        if wanted.contains(id) {
+            left -= 1u64
+            let body = piece(fd, at + 8u64 + ENTRY_FIXED, len - ENTRY_FIXED)?
+            let tree = try { Option.Some(Value.Block(block_at(mut body, names, 0u64)?)) } catch { BadAppInfo {} => Option<Value>.None }
+            match tree {
+                .Some(root) => { if id == STEAMPLAY { read_tools(root, mut out) }; out.apps.insert(id, read_app(root)) }
+                .None => { out.degraded = true }
+            }
+        }
+        at += 8u64 + len
+    }
+    out
+}
+
+/// The facts of the `wanted` apps. A file that cannot be read gives none and is `degraded`.
+pub fn read_appinfo(path: str, wanted: Set<u64>) -> AppInfo needs { std.sys.Fs } {
+    let fd = try { std.sys.Fs.open(path, .Read)? } catch { _ => return AppInfo { degraded: true } }
+    let out = try { read_open(fd, wanted)? } catch { BadAppInfo {} => AppInfo { degraded: true } }
+    std.sys.Fs.close_quiet(move fd)
+    out
+}

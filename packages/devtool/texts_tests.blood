@@ -1,0 +1,114 @@
+namespace gn.dev
+
+fn t_table(keys: [str]) -> Map<str, Vec<str>> { let m: Map<str, Vec<str>> = Map.new(); for k in keys { let _ = m.insert(k.clone(), ["en", "pt"]) }; m }
+
+/// The texts of a source, with `?` after one that is asked for, `#` after one with a number, and `*` for a hole.
+fn t_uses(source: str) -> str {
+    std.text.join([("${std.text.replace(u.text, HOLE, "*")}${match u.how { .Asked => "?", .Counted => "#", .Loose => "" }}") for u in uses_in(source)], "|")
+}
+
+fn t_missing(keys: [str], source: str) -> str {
+    let table = t_table(keys)
+    let out: Vec<str> = []
+    for u in uses_in(source) { for k in missing_of(table, u, ["library", "settings", "plugins"]) { out.push(k.clone()) } }
+    std.text.join(out, "|")
+}
+
+fn t_unused(keys: [str], source: str) -> str { std.text.join(unused_in(t_table(keys), uses_in(source), ["library", "settings", "plugins"]), "|") }
+
+// --- the reader of sources ---------------------------------------------------------------------
+
+test "a source has words, signs and texts, and no comments" {
+    let list = code_of("a.b(\"x // y\") // c \"d\"\n/// e\n'\"' '\\'' '\\\\' f")
+    assert std.text.join([t.text.clone() for t in list], " ") == "a . b ( x // y ) f"
+}
+
+test "the code in a text is read too" {
+    assert t_uses("\"$$$${n} $${b.t(\"One\")} and $${if x { \"$${c.t(\"Two\")}\" } else { \"}\" }}\"") == "One?|Two?|*|}|$${n} * and *"
+}
+
+test "texts of each form" {
+    assert t_uses("f(r\"a\\\", r#\"b \"c\" $$$$d\"#, \"\"\"\n e \"f\" \"\"\", \"\", \"5$$\", \"\\\"g\\\"\")") == "a\\|b \"c\" $$$$d|\n e \"f\" ||5$$|\"g\""
+}
+
+test "a source that ends too early is read to its end" {
+    for s in ["\"abc", "\"abc\\", "\"$${a.t(\"b\"", "r#\"x", "'", "'\\", "a.t(", "\"\"\"x\"\"", "$$", "/"] { assert tokens_of(s).all(|l| l.all(|t| t.from < t.end && t.end <= s.len())) }
+}
+
+// --- keys in a source --------------------------------------------------------------------------
+
+test "keys have two forms" {
+    let parts: [str; 2] = ["library", "app"]
+    for k in ["library.empty.title", "app.back", "Group::say \"hi\"", "DRM-free::Any.", "library.\0.note"] { assert is_key(k, parts) }
+    for k in ["other.key", "library", "library.", "library..a", "library.a b", "library.exe/x", "std::x", "::x", "a", "", "Say this:: now"] { assert !is_key(k, parts) }
+    assert std.text.join(parts_of(["app.back", "settings.a.b", "settings.c", "Not a game.", "Library::a.b", "Wait..."]), " ") == "app settings"
+}
+
+test "a call asks for its key" {
+    assert t_uses("a.t(\"One\") a.t1(\"Two\", \"x\") a.tn(\"Three\", \"Four\", n) a.tp(\"Five\", [(\"n\", \"6\")]) gn.i18n.tr(l, \"Six\") a.count(\"settings.x\", 2)") == "One?|Two?|x|Three?|Four?|Five?|n|6|Six?|settings.x#"
+    assert t_uses("a.text(\"field\") t(\"free\") a.value(\"v\")") == "field|free|v"
+}
+
+test "a call asks for the keys of its branches and not for the texts of conditions" {
+    assert t_uses("a.t(if id == \"x\" { \"One\" } else { \"Two\" })") == "One?|Two?"
+    assert t_uses("a.t(match k { \"p\" | \"q\" => \"One\", _ => \"Two\" })") == "One?|Two?"
+    assert t_uses("a.t(if s.starts_with(\"x\") { \"One\" } else { name(\"y\") })") == "x|One?|y"
+    assert t_uses("a.t1(match k { .A => \"One\", .B => \"Two\" }, \"x\")") == "One?|Two?|x"
+}
+
+test "keys that are not in the table are found" {
+    let keys: [str; 6] = ["library.a", "Group::b", "Plain", "settings.n.one", "settings.n.other", "plugins.problem.disk"]
+    assert t_missing(keys, "a.t(\"library.a\") a.t(\"Group::b\") a.t(\"Plain\") a.t(\"Other::Plain\") a.count(\"settings.n\", 1)") == ""
+    assert t_missing(keys, "[\"library.a\", \"library.z\", \"Group::z\", \"settings.n\", \"Any text\"]") == "library.z|Group::z"
+    assert t_missing(keys, "a.t(\"Any text\") a.t(\"storage.new\") a.t(\"\") a.tn(\"Plain\", \"Many\", n)") == "Any text|storage.new|Many"
+    // The text with a number needs both forms, and is not a key by itself.
+    assert t_missing(keys, "a.count(\"library.a\", 1) a.t(\"settings.n\") s.count(\",\")") == "library.a.one|library.a.other|settings.n"
+}
+
+test "a key with a hole needs one key that fits" {
+    let keys: [str; 2] = ["plugins.problem.disk", "plugins.ask.file.note"]
+    assert t_missing(keys, "a.t(\"plugins.problem.$$x\") a.t(\"plugins.ask.$${x.y}.note\") \"$$x.dll\" \"$$x\"") == ""
+    assert t_missing(keys, "a.t(\"plugins.nothing.$$x\")") == "plugins.nothing.{..}"
+    assert fits("a.b.c", "a.\0.c") && fits("a.b.c", "a.\0") && fits("a-b-c", "a\0b\0c") && fits("a", "a")
+    assert !fits("a..c", "a.\0.c") && !fits("a.", "a.\0") && !fits("a.b.d", "a.\0.c") && !fits("b.b", "a.\0") && !fits("ab", "a\0b\0c")
+}
+
+test "keys in comments and in code of texts" {
+    assert t_missing([], "// a.t(\"library.no\")\nx(\"https://x\", \"$${a.t(\"library.yes\")}: $$n\")") == "library.yes"
+}
+
+test "keys that nothing uses are found" {
+    assert t_unused(["library.a", "library.b", "Old {}"], "x(\"library.a\")") == "Old {}|library.b"
+    assert t_unused(["library.a"], "// a.t(\"library.a\")") == "library.a"
+    assert t_unused(["Plain", "One", "Group::Two"], "const X: str = \"Plain\"\n\"$${a.t(\"One\")}: $${a.t(\"Group::Two\")}\"") == ""
+    assert t_unused(["Same", "Group::Same"], "a.t(\"Group::Same\")") == "Same"
+    assert t_unused(["Same"], "a.t(\"Group::Same\")") == ""
+}
+
+test "keys with a number and keys with a hole are used" {
+    let keys: [str; 6] = ["plugins.permission.library.read", "plugins.permission.tools.write", "plugins.title", "settings.n", "settings.n.one", "settings.n.other"]
+    assert t_unused(keys, "a.count(\"settings.n\", 1) a.t(\"plugins.permission.$$id\")") == "plugins.title|settings.n"
+    assert t_unused(keys, "a.t(\"settings.n\") a.t(\"plugins.$$id\")") == "settings.n.one|settings.n.other"
+    // A text that is only a hole says nothing.
+    assert t_unused(["plugins.title"], "\"$$a\" \"$$a.$$b\"") == "plugins.title"
+}
+
+// --- the files ---------------------------------------------------------------------------------
+
+test "only sources that can show a text are read" {
+    let folders: [str; 2] = ["views", "app"]
+    for f in ["views/library.blood", "app/main.blood", "views/in/more.blood"] { assert has_texts(f, folders) }
+    for f in ["views/screen_tests.blood", "engine/runtime_tests.blood", "engine/services.blood", "engine/runtime.blood", "plugin_host/talk.blood", "views/package.blood", "views/notes.md", "library/query.blood", "main.blood"] { assert !has_texts(f, folders) }
+}
+
+test "the packages with texts are those that use gn.i18n or the screens" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-dev")?
+        defer dir.close()?
+        let top = dir.join("top")?
+        for (name, deps) in [("i18n", ""), ("views", "Dep { name: \"gn.i18n\" }"), ("app", "Dep { name: \"gn.views\" }"), ("engine", "Dep { name: \"gn.contract\" } // Dep { name: \"gn.i18n\" }\n")] { save("$top/packages/$name/package.blood", std.bytes.of_str("Package { name: \"gn.$name\", deps: [$deps] }"))? }
+        let found = text_folders(top)
+        found.sort()
+        assert std.text.join(found, " ") == "app views"
+    }
+}

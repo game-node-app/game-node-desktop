@@ -1,0 +1,153 @@
+/// Desktop entries of games, and the package that each one belongs to.
+namespace gn.packages
+
+pub const FOLDERS: [str; 2] = ["/usr/share/applications", "/usr/local/share/applications"]
+const MOST: u64 = 4096
+const PATIENCE: u64 = 5_000_000_000
+
+/// A visible program of the category Game whose file exists.
+pub struct Entry { pub path: str, pub name: str, pub program: str }
+
+pub enum Manager { Pacman, Dpkg, Rpm }
+
+/// Which package manager a system has, by its `/etc/os-release`.
+pub fn manager(release: str) -> Option<Manager> {
+    let families: Vec<str> = []
+    for line in release.split("\n") {
+        for key in ["ID=", "ID_LIKE="] {
+            if !line.starts_with(key) { continue }
+            let words = std.text.lower(std.text.replace(std.text.replace(line, "\"", " "), "'", " "))
+            for w in std.text.split_whitespace(words[key.len()..words.len()]) { families.push(w.clone()) }
+        }
+    }
+    for f in families {
+        if f == "arch" { return .Some(.Pacman) }
+        if f == "debian" || f == "ubuntu" { return .Some(.Dpkg) }
+        if f == "fedora" || f == "rhel" || f == "suse" || f == "opensuse" { return .Some(.Rpm) }
+    }
+    .None
+}
+
+/// The program of an `Exec` line. Nothing of it runs, and shell signs are not read.
+pub fn exec_program(line: str) -> str {
+    let s = line.trim()
+    if s.len() > 8192u64 { return "" }
+    let out: Vec<u8> = []
+    let quoted = false
+    let n: u64 = 0
+    while n < s.len() {
+        let c = s.byte(n)
+        n += 1u64
+        if c == '"' { quoted = !quoted }
+        else if c == '\\' {
+            if n >= s.len() { return "" }
+            let next = s.byte(n)
+            n += 1u64
+            if quoted && next != '"' && next != '`' && next != '$' && next != '\\' { return "" }
+            out.push(next)
+        }
+        else if (c == ' ' || c == '\t') && !quoted { break }
+        else if c == '%' { return "" }
+        else { out.push(c) }
+    }
+    if quoted { "" } else { std.text.from_utf8(out) ?? "" }
+}
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false } }
+
+fn find_program(name: str, path: str) -> str needs { std.sys.Fs } {
+    if name.is_empty() { return "" }
+    if name.starts_with("/") { return if is_file(name) { name.clone() } else { "" } }
+    if name.contains("/") { return "" }
+    for dir in path.split(":") { if !dir.is_empty() && is_file("$dir/$name") { return "$dir/$name" } }
+    ""
+}
+
+/// Reads one desktop entry. `.None` for programs that are no visible game.
+pub fn read_entry(path: str, text: str, search: str) -> Option<Entry> needs { std.sys.Fs } {
+    let inside = false
+    let (kind, name, exec, categories, hidden) = ("", "", "", "", false)
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.starts_with("[") { inside = line == "[Desktop Entry]"; continue }
+        if !inside || line.starts_with("#") { continue }
+        let at = line.find("=") ?? continue
+        let value = line[at + 1u64..line.len()].trim().clone()
+        match line[0u64..at].trim() {
+            "Type" => { kind = value }
+            "Name" => { name = value }
+            "Exec" => { exec = value }
+            "Categories" => { categories = std.text.lower(value) }
+            "NoDisplay" | "Hidden" => { if std.text.lower(value) == "true" { hidden = true } }
+            _ => {}
+        }
+    }
+    if kind != "Application" || hidden || !categories.split(";").any(|c| c.trim() == "game") { return .None }
+    let program = find_program(exec_program(exec), search)
+    if program.is_empty() { .None } else { .Some(Entry { path: path.clone(), name, program }) }
+}
+
+pub fn entries(folders: Vec<str>, search: str) -> Vec<Entry> needs { std.sys.Fs } {
+    let out: Vec<Entry> = []
+    for dir in folders {
+        let names = [e.name.clone() for e in (std.sys.Fs.list(dir) ?? []) if e.name.ends_with(".desktop")]
+        names.sort()
+        for n in names {
+            if out.len() >= MOST { return out }
+            let text = try { std.sys.Fs.read_text("$dir/$n")? } catch { _ => continue }
+            if read_entry("$dir/$n", text, search) is .Some(e) { out.push(e.clone()) }
+        }
+    }
+    out
+}
+
+fn question(m: Manager, path: str) -> Vec<str> {
+    match m {
+        .Pacman => ["pacman", "-Qqo", "--", path.clone()]
+        .Dpkg => ["dpkg-query", "-S", "--", path.clone()]
+        .Rpm => ["rpm", "-qf", "--qf", "%{NAME}\\n", "--", path.clone()]
+    }
+}
+
+/// The name of the package in the answer, or "" when no package owns the file.
+pub fn owner_in(m: Manager, answer: str) -> str {
+    let lines = [l.trim().clone() for l in answer.split("\n") if !l.trim().is_empty()]
+    if lines.len() != 1u64 { return "" }
+    let line = lines[0].clone()
+    let name = match m {
+        .Dpkg => { let at = line.find(": ") ?? return ""; let all = line[0u64..at].clone(); if all.contains(",") { return "" }; all.split(":")[0].clone() }
+        _ => line
+    }
+    if name.is_empty() || name.len() > 256u64 || name.contains(" ") || name.contains("/") { "" } else { name }
+}
+
+/// Asks which package owns a file. It fails when the package manager itself does not work.
+fn owner(m: Manager, path: str) -> str needs { std.sys.Process } fails { gn.plugin.Fault } {
+    let words = question(m, path)
+    let cmd = std.sys.command(words[0])
+    for n in 1u64..words.len() { std.sys.arg(mut cmd, words[n]) }
+    cmd.timeout_ns = PATIENCE
+    let r = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => fail gn.plugin.fault("package_manager", "${words[0]} did not answer"), std.sys.Nonzero { .. } => return "" }
+    // Every manager ends with an error for a file that no package owns.
+    owner_in(m, r.stdout)
+}
+
+fn folder(path: str) -> str { let cut: u64 = 0; for n in 0..path.len() { if path.byte(n) == '/' { cut = n } }; if cut == 0u64 { "/" } else { path[0u64..cut].clone() } }
+
+pub fn scan(search: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Process } fails { gn.plugin.Fault } {
+    let m = manager(try { std.sys.Fs.read_text("/etc/os-release")? } catch { _ => "" }) ?? return gn.plugin.ScanAnswer {}
+    let label = match m { .Pacman => "pacman", .Dpkg => "dpkg", .Rpm => "rpm" }
+    let out = gn.plugin.ScanAnswer {}
+    let seen: Set<str> = Set.new()
+    for e in entries([f.clone() for f in FOLDERS], search) {
+        let id = owner(m, e.path)?
+        if id.is_empty() || !seen.insert(id.clone()) { continue }
+        let r = gn.plugin.Record { id: id.clone(), name: if e.name.is_empty() { .None } else { .Some(e.name.clone()) }, install_dir: folder(e.program) }
+        r.fields.insert("package_id", id)
+        r.fields.insert("package_manager", label.clone())
+        r.fields.insert("desktop_file", e.path.clone())
+        r.fields.insert("executable", e.program.clone())
+        out.records.push(r)
+    }
+    out
+}

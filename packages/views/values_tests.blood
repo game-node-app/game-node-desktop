@@ -1,0 +1,174 @@
+/// The rules of the views that need no window: names, keys, paths and what a new snapshot announces.
+namespace gn.views
+
+/// The state of the interface with one text field. The field also keeps a test out of the batch in which Blood
+/// runs tests of plain values: that one has no `LD_LIBRARY_PATH`, and the UI library is not found.
+fn app() -> App { let a = App {}; a.set_text("search", ""); a }
+
+fn stores() -> App {
+    let a = app()
+    a.show(gn.contract.Snapshot { library: .Some(gn.contract.LibraryView { providers: [
+        gn.contract.ProviderCount { id: "manual", name: "DRM-free", icon: "folder" }
+        gn.contract.ProviderCount { id: "steam", name: " Steam ", can_install: true }
+        gn.contract.ProviderCount { id: "dolphin", name: "Dolphin" }
+    ] }) })
+    a
+}
+
+test "a provider has the name of the library, else a readable form of its id" {
+    let a = stores()
+    assert provider_name(a, "steam") == "Steam"
+    assert provider_name(a, "epic_games") == "Epic Games"
+    assert capital("") == ""
+}
+
+test "the library says the picture of a provider and whether it installs games" {
+    let a = stores()
+    assert provider_icon(a, gn.contract.MANUAL_PROVIDER) == .Folder
+    assert provider_icon(a, "steam") == .DeviceGamepad2 && provider_icon(a, "other") == .DeviceGamepad2
+    assert can_install(a, "steam")
+    for id in [gn.contract.MANUAL_PROVIDER.clone(), "dolphin", "other", ""] { assert !can_install(a, id) }
+    assert !can_install(app(), "steam")
+    assert first_store(a) == "Steam"
+}
+
+test "a double click plays or installs, whichever the game can do" {
+    let a = app()
+    a.snap.library = .Some(gn.contract.LibraryView { providers: [gn.contract.ProviderCount { id: "steam", name: "Steam", can_install: true }], rows: [
+        gn.contract.Row { key: "steam:1", title: "A", provider: "steam", owned: true }
+        gn.contract.Row { key: "manual:b", title: "B", provider: "manual", owned: true }
+    ] })
+    launch_or_install(mut a, "manual:b")
+    assert a.out.is_empty()
+    launch_or_install(mut a, "steam:1")
+    assert a.out.len() == 1u64 && a.out[0] is .Launch { kind, .. } && kind is .Install
+    let row = gn.contract.Row { key: "steam:1", title: "A", provider: "steam" }
+    assert primary_action(a, row) is .None
+    row.owned = true
+    assert primary_action(a, row) == .Some(.Install)
+    row.owned = false
+    row.shared = true
+    assert primary_action(a, row) == .Some(.Install)
+    row.provider = gn.contract.MANUAL_PROVIDER.clone()
+    assert primary_action(a, row) is .None
+    row.installed = true
+    assert primary_action(a, row) == .Some(.Play)
+    row.running = true
+    assert primary_action(a, row) is .None
+}
+
+test "the id of a DRM-free game comes from its key or is the text itself" {
+    let a = app()
+    a.snap.local.registrations = [gn.contract.Registration { id: "brasa", title: "Brasa", executable: "x", root: "" }]
+    assert a.snap.local.registration(registration_id("manual:brasa")) is .Some(_)
+    assert registration_id("manual:brasa") == "brasa"
+    assert registration_id("manual:a:b") == "a:b"
+    assert registration_id("brasa") == "brasa"
+    assert registration_id("") == ""
+}
+
+test "the name of a list has a kind and what it is for" {
+    let a = app()
+    a.menu = .Select("keep:brasa")
+    assert a.menu is .Select(name) && menu_parts(name) == ("keep", "brasa")
+    assert menu_parts("scope") == ("scope", "")
+    assert menu_parts("store:steam") == ("store", "steam")
+    assert menu_parts("target:C:/x") == ("target", "C:/x")
+}
+
+test "the path of a tool keeps the style of the game folder" {
+    let a = app()
+    a.set_text("exe", "bin/x.exe")
+    assert tool_path("/games/x", a.text("exe")) == "/games/x/bin/x.exe"
+    assert tool_path("C:\\Games\\X\\", "bin/x.exe") == "C:\\Games\\X\\bin\\x.exe"
+    assert tool_path("/games/x/", "bin\\x.exe") == "/games/x/bin/x.exe"
+    assert tool_path("/", "x.exe") == "/x.exe"
+    assert tool_path("", "bin/x.exe") == "bin/x.exe"
+    assert tool_path("/games/x", "") == ""
+}
+
+test "the found folder of a game matches whatever its slashes and case are" {
+    let a = app()
+    a.snap.local.candidates = [gn.contract.Candidate { fingerprint: "f", root: "C:/Games/Brasa", title: "", targets: ["brasa.exe", "setup.exe"] }]
+    let r = gn.contract.Registration { id: "brasa", title: "Brasa", executable: "other.exe", root: "c:\\games\\brasa\\" }
+    assert same_folder(a, r).len() == 2u64
+    r.root = "c:\\games\\bras"
+    assert same_folder(a, r).is_empty()
+    r.root = ""
+    assert same_folder(a, r).is_empty()
+}
+
+test "a failed copy is announced once, and again for the next failure" {
+    let a = app()
+    a.show(gn.contract.Snapshot { copy_errors: 1u64 })
+    assert a.toasts.len() == 1u64 && a.toasts[0].id == COPY_FAILED
+    assert a.toasts[0].until == 0
+    assert a.toasts[0].title == "Could not copy to the clipboard. Try again."
+    a.toasts.clear()
+    a.show(gn.contract.Snapshot { copy_errors: 1u64 })
+    assert a.toasts.is_empty()
+    // The count stays when the library comes or another account signs in.
+    a.show(gn.contract.Snapshot { copy_errors: 1u64, library: .Some(gn.contract.LibraryView {}) })
+    assert a.toasts.is_empty()
+    a.show(gn.contract.Snapshot { copy_errors: 2u64 })
+    assert a.toasts.len() == 1u64
+}
+
+test "a failed copy leaves the other messages alone" {
+    let a = app()
+    a.toast(Toast { id: "other", tone: .Success, title: "Saved" })
+    a.toast(Toast { id: COPIED.clone(), tone: .Success, title: "Copied" })
+    a.show(gn.contract.Snapshot { copy_errors: 1u64 })
+    assert a.toasts.any(|t| t.id == "other")
+    assert !a.toasts.any(|t| t.id == COPIED)
+}
+
+test "a failed copy is explained in Portuguese too" {
+    let a = app()
+    a.loc = .PtBr
+    a.show(gn.contract.Snapshot { copy_errors: 1u64, preferences: gn.contract.AppPreferences { locale: .PtBr } })
+    assert a.toasts[0].title == "Não foi possível copiar para a área de transferência. Tente novamente."
+}
+
+const PROBLEMS: [gn.contract.LocalProblem; 20] = [.NotHere, .BadTarget, .Changed, .PickerFailed, .GameListMissing, .FolderUnreadable, .Overlap, .DiskFailed, .LinkInBackup, .StopUnknown, .GameRunning, .NeedsPlace, .HelperMissing, .HelperFailed, .ChooseProfile, .PreviewFailed, .VersionMissing, .RestorePreviewFailed, .RecoveryFailed, .RestorePartial]
+
+test "the problems of local games and their saves have a text, without the detail for the log" {
+    let a = app()
+    for l in [gn.i18n.Locale.En, gn.i18n.Locale.PtBr] {
+        a.loc = l
+        for p in PROBLEMS {
+            let text = local_error(a, p.text("a detail"))
+            assert !text.is_empty() && !text.starts_with("drmFree.") && !text.contains("a detail")
+        }
+    }
+    a.loc = .En
+    // An older version saved its own words with a failed copy.
+    assert local_error(a, "local operation failed: game is running") == "The request could not be completed"
+    a.show(gn.contract.Snapshot { library: .Some(gn.contract.LibraryView {}) })
+    a.show(gn.contract.Snapshot { library: .Some(gn.contract.LibraryView {}), local: gn.contract.LocalView { error: .Some(gn.contract.LocalProblem.GameRunning.text("x")) } })
+    assert a.toasts.any(|t| t.id == "local" && t.title == "The game is running. Close it and try again.")
+}
+
+const TOOL_ERRORS: [gn.contract.ToolErrorCode; 17] = [.PickerUnsupported, .PickerFailed, .TargetOutsideInstallDir, .TargetExeNotFound, .InstallDirNotFound, .GameRunning, .ProcessesUnknown, .AntiCheatUnconfirmed, .NoTarget, .NoVersion, .UnknownTool, .BadProxy, .DownloadFailed, .ChecksumMismatch, .BadPackage, .BackupDamaged, .DiskFailed]
+
+test "the errors, the progress and the anti-cheat signs of a tool are in the user's language" {
+    let a = app()
+    for l in [gn.i18n.Locale.En, gn.i18n.Locale.PtBr] {
+        a.loc = l
+        for x in TOOL_ERRORS { let text = tool_error(a, x); assert !text.is_empty() && !text.starts_with("tools.") }
+    }
+    let t = gn.contract.ToolModalView { entry_key: "shop:1", title: "A", operation: .Some(.Updating { percent: .Some(40u64), tool: "Any Tool", version: "2.0" }) }
+    assert tool_busy(a, t) == "Atualizando Any Tool para 2.0… (40%)"
+    a.loc = .En
+    t.operation = .Some(.Installing { percent: .None, tool: "Any Tool", version: "2.0" })
+    assert tool_busy(a, t) == "Installing Any Tool 2.0…"
+    assert evidence_text(a, .BlockedTitle("rust")) == "The title contains “rust”, which is on the blocklist."
+    assert evidence_text(a, .EasyAntiCheatFile("bin/x.dll")).ends_with("bin/x.dll") && evidence_text(a, .BattlEyeFile("be.exe")).ends_with("be.exe")
+    assert !evidence_text(a, .StoreList).starts_with("tools.")
+}
+
+test "the kind of a tool gives its picture and description" {
+    let a = app()
+    assert tool_icon(.Upscaler) == .Bolt && tool_icon(.Other) == .Tool
+    assert tool_about(a, .Upscaler).starts_with("Upscaler") && tool_about(a, .Other).is_empty()
+}

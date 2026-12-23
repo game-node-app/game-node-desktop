@@ -1,0 +1,12 @@
+/// `gn.pluginlab`: the plugins as real programs, with the whole engine, in a folder of its own. It is not part of the app.
+Package {
+    name: "gn.pluginlab"
+    entry: "gn.pluginlab.main"
+    deps: [
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.engine", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "gn.net", allow_ffi: true }
+        Dep { name: "gn.os", allow_ffi: true }
+        Dep { name: "gn.plugin_host", caps: [.Clock, .Process] }
+    ]
+}

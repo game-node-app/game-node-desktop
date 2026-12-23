@@ -1,0 +1,29 @@
+namespace gn.contract
+
+test "an entry key is cut at the first colon" {
+    let k = EntryKey.split("steam:620")
+    assert k.provider == "steam" && k.id == "620" && k.format() == "steam:620" && !k.is_manual()
+    let deep = EntryKey.split("epic:ns:item:app")
+    assert deep.provider == "epic" && deep.id == "ns:item:app" && deep.format() == "epic:ns:item:app"
+    assert provider_of("epic:ns:item") == "epic" && store_id_of("epic:ns:item") == "ns:item"
+    assert store_id_of("a::b") == ":b"
+}
+
+test "a text that is no key gives empty parts and does not parse" {
+    for text in ["", "steam", "manual"] {
+        assert provider_of(text).is_empty() && store_id_of(text).is_empty()
+        assert EntryKey.parse(text) is .None
+    }
+    assert EntryKey.split(":620") == EntryKey { provider: "", id: "620" }
+    assert EntryKey.split("steam:") == EntryKey { provider: "steam", id: "" }
+    for text in [":", ":620", "steam:"] { assert EntryKey.parse(text) is .None }
+    assert EntryKey.parse("steam:620") == .Some(EntryKey { provider: "steam", id: "620" })
+    assert EntryKey.parse("a::") == .Some(EntryKey { provider: "a", id: ":" })
+}
+
+test "the DRM-free games have their own provider" {
+    assert manual_key("g1") == "manual:g1" && EntryKey.manual("g1").format() == "manual:g1" && EntryKey.manual("g1").is_manual()
+    assert manual_key("x").starts_with("$MANUAL_PROVIDER:")
+    assert is_manual_key("manual:g1") && is_manual_key("manual:")
+    assert !is_manual_key("manual") && !is_manual_key("manually:g1") && !is_manual_key("steam:manual:1") && !is_manual_key("")
+}

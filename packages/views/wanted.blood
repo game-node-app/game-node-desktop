@@ -1,0 +1,74 @@
+/// Which pictures the current page needs, for the loader in the main loop.
+namespace gn.views
+
+/// `file` is the key in `App.covers`; `path` is under the covers directory, or after `@` one of
+/// the covers that come with the program.
+pub struct Want { pub file: str, pub path: str, pub w: u32, pub h: u32 }
+
+/// The key of the small copy of `file`, for thumbnails.
+fn thumb(file: str) -> str { "s:$file" }
+
+fn big(mut out: Vec<Want>, file: Option<str>) { if file is .Some(f) { out.push(Want { file: f.clone(), path: f.clone(), w: 360, h: 480 }) } }
+fn small(mut out: Vec<Want>, file: Option<str>) { if file is .Some(f) { out.push(Want { file: thumb(f), path: f.clone(), w: 72, h: 96 }) } }
+fn art(mut out: Vec<Want>, id: u64) { out.push(Want { file: "art:$id", path: "art-$id.jpg", w: 960, h: 540 }) }
+
+pub fn App.wanted(a: App) -> Vec<Want> {
+    let out: Vec<Want> = []
+    if !a.signed_in() { for f in wall(a) { big(mut out, .Some(f.clone())) } }
+    let .Some(l) = a.snap.library else { return out }
+    big(mut out, .Some(EMPTY_COVER))
+    if l.detail is .Some(d) {
+        big(mut out, d.row.cover_file)
+        small(mut out, d.row.cover_file)
+        if d.has_artwork && d.row.status.game_id() is .Some(id) { art(mut out, id) }
+        for s in d.suggestions { small(mut out, s.cover_file) }
+    }
+    if l.selected.len() > 1u64 { let n: u64 = 0; for r in l.rows { if n < 40u64 && l.selected.contains(r.key) { if n < 3u64 { big(mut out, r.cover_file) }; small(mut out, r.cover_file); n += 1u64 } } }
+    if a.page is .Library {
+        let (all, _) = lines(a, l)
+        let h = std.num.max<f32>(400.0, a.list_h.load(.Relaxed).to_f32())
+        let (first, end, _) = shown(all, std.num.max<f32>(0.0, a.scroll("library") - h * 0.5), h * 2.0)
+        let grid = l.layout.view is .Grid
+        for n in first..end {
+            let line = all[n]
+            if line.header { continue }
+            for k in line.first..std.num.min<u64>(line.first + line.n, l.rows.len()) { if grid { big(mut out, l.rows[k].cover_file) } else { small(mut out, l.rows[k].cover_file) } }
+        }
+    } else {
+        for c in l.catalog.results { big(mut out, c.cover_file); small(mut out, c.cover_file); if l.catalog.focused is .Some(id) && id == c.game_id && c.has_artwork { art(mut out, id) } }
+    }
+    if l.match_dialog is .Some(m) { if m.selected is .Some(o) { big(mut out, o.cover_file) }; for o in m.candidates { small(mut out, o.cover_file) }; for o in m.results { small(mut out, o.cover_file) } }
+    if l.add_dialog is .Some(d) { for t in d.targets { small(mut out, t.cover_file) } }
+    if a.snap.local.pending_claim is .Some(c) { small(mut out, c.store_cover); small(mut out, c.local_cover) }
+    if a.showing(.Discovery) { for c in a.snap.local.candidates { if c.suggestion is .Some(s) { small(mut out, s.cover_file) } } }
+    if a.snap.local.picked_cover is .Some(p) { big(mut out, .Some(p.1.clone())) }
+    for d in a.dialogs { if d is .LocalEditor(key) && a.snap.local.registration(registration_id(key)) is .Some(r) { let (file, _) = editor_cover(a, key, r); big(mut out, file) } }
+    if a.snap.achievements is .Some(x) {
+        let shown = ach_shown(a, x)
+        let first = std.num.max<f32>(0.0, a.scroll("ach") / ACH_ROW - 2.0).to_u64()
+        for n in first..std.num.min<u64>(shown.len(), first + 16u64) { if ach_icon(x.achievements[shown[n]]) is .Some(f) { out.push(Want { file: "i:$f", path: f.clone(), w: 88, h: 88 }) } }
+    }
+    if a.showing(.Settings) && a.snap.backup_usage is .Some(u) { for g in u.games { small(mut out, g.cover_file) } }
+    out
+}
+
+/// True once after something changed that can need new pictures.
+pub fn App.take_changed(mut a: App) -> bool { let was = a.touched; a.touched = false; was }
+
+/// Something on the screen changes with the time.
+pub fn App.ticking(a: App) -> bool {
+    if !a.toasts.is_empty() { return true }
+    a.snap.library is .Some(l) && l.rows.any(|r| r.running)
+}
+
+/// The place of the window to remember; none while it is hidden, minimized or full screen.
+pub fn App.leaving(a: App) -> Option<gn.contract.WindowGeometry> needs { ui.WindowHost } {
+    if a.w < 100.0 || a.hidden { return .None }
+    let host = ui.main_window()
+    let state = ui.window_state(host)
+    if !state.visible || state.minimized || state.fullscreen { return .None }
+    let .Some(f) = ui.window_frame(host) else { return .None }
+    // As the released app: a maximized window has no place of its own.
+    let at: Option<(i32, i32)> = if state.maximized { .None } else if f.origin is .Some(p) { .Some((std.f32.round(p.0).to_i32(), std.f32.round(p.1).to_i32())) } else { .None }
+    .Some(gn.contract.WindowGeometry { x: if at is .Some(p) { .Some(p.0) } else { .None }, y: if at is .Some(p) { .Some(p.1) } else { .None }, width: f.w.to_u32(), height: f.h.to_u32(), maximized: state.maximized })
+}

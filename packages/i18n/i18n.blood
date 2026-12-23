@@ -1,0 +1,43 @@
+/// English and Brazilian Portuguese interface text.
+namespace gn.i18n
+
+@derive(Copy, Eq, Show)
+pub enum Locale { En, PtBr }
+
+/// The language for an OS or browser tag such as `pt_BR.UTF-8`; everything but Portuguese is English.
+pub fn Locale.from_tag(tag: str) -> Locale {
+    let t = gn.text.lower(tag.trim())
+    if t == "pt" || t.starts_with("pt-") || t.starts_with("pt_") { .PtBr } else { .En }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn find(key: str) -> u64 {
+    let lo: u64 = 0
+    let hi = COUNT
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        if KEYS[mid] < key { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
+/// The text for `key`; a key the catalog does not have shows itself. `Context::` in front of a key
+/// says where the text is; it is not part of the text.
+pub fn tr(l: Locale, key: str) -> str {
+    let at = find(key)
+    if at >= COUNT || KEYS[at] != key {
+        let cut = key.find("::") catch { NotFound => return key.clone() }
+        let plain: str = key[cut + 2u64..key.len()].clone()
+        return tr(l, plain)
+    }
+    match l { .En => EN[at].clone(), .PtBr => PT[at].clone() }
+}
+
+/// `tr` with every `{name}` replaced.
+pub fn trp(l: Locale, key: str, params: [(str, str)]) -> str {
+    let out = tr(l, key)
+    for p in params { out = out.replace("{${p.0}}", p.1) }
+    out
+}
+
+pub fn tr1(l: Locale, key: str, name: str, value: str) -> str { tr(l, key).replace("{${name}}", value) }

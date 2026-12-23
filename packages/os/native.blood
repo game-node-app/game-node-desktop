@@ -1,0 +1,104 @@
+/// The narrow C ABI under `shim/`: one symbol per system call the adapters need. Policy,
+/// validation and ordering stay in Blood; these bindings pass bytes and return status codes.
+namespace gn.os
+
+/// Status values shared with `shim/gnos.h`.
+pub const NATIVE_OK: i32 = 0i32
+pub const NATIVE_CANCELLED: i32 = 1i32
+pub const NATIVE_UNSUPPORTED: i32 = 2i32
+pub const NATIVE_NO_HANDLER: i32 = 3i32
+pub const NATIVE_DENIED: i32 = 4i32
+pub const NATIVE_NOT_FOUND: i32 = 5i32
+pub const NATIVE_NOT_A_FILE: i32 = 6i32
+pub const NATIVE_NOT_A_DIRECTORY: i32 = 7i32
+pub const NATIVE_TOO_LARGE: i32 = 8i32
+pub const NATIVE_OUT_OF_RANGE: i32 = 9i32
+pub const NATIVE_LOCKED: i32 = 10i32
+pub const NATIVE_ROOT_CHANGED: i32 = 11i32
+pub const NATIVE_FAILED: i32 = 12i32
+pub const NATIVE_BUSY: i32 = 13i32
+
+/// Longest path the shim accepts, in UTF-8 bytes.
+pub const NATIVE_PATH_MAX: u64 = 4096u64
+
+/// The C ABI in `shim/`. Every operation is a direct system call; none keeps state that Blood
+/// could own instead, except the watcher and tray handles the OS itself names.
+pub shareable extern service Native {
+    @target(os = "linux", os = "windows")
+    fn abi_version() -> i32 = "gnos_abi_version"
+
+    /// Hands `target` to the OS launcher. `wait` non-zero waits until the launcher accepts it, so
+    /// a missing handler is reported; zero detaches it into its own session.
+    @target(os = "linux", os = "windows")
+    fn open(target: [u8], wait: i32) -> i32 = "gnos_open"
+
+    /// Tightens a directory's mode to `mode` (0700 = 448). Linux only; Windows files carry ACLs.
+    @target(os = "linux", os = "windows")
+    fn chmod(path: [u8], mode: u32) -> i32 = "gnos_chmod"
+
+    /// The current user's numeric id, used to compare with a peer credential.
+    @target(os = "linux")
+    fn uid() -> u64 = "gnos_uid"
+
+    /// Free bytes available to the current user on the volume that holds `path`, or 0.
+    @target(os = "linux", os = "windows")
+    fn free_space(path: [u8]) -> u64 = "gnos_free_space"
+
+    /// Total and free bytes of the volume that holds `path`.
+    @target(os = "linux", os = "windows")
+    fn capacity_and_free(path: [u8], mut total: u64, mut free_bytes: u64) -> i32 =
+        "gnos_capacity_and_free"
+
+    /// The machine architecture into `out`; its length, or 0 when unknown.
+    @target(os = "linux", os = "windows")
+    fn arch(mut out: [u8]) -> u64 = "gnos_arch"
+
+    /// Reads at most `cap` bytes of `path` without following a final link; bytes read or -1.
+    @target(os = "linux", os = "windows")
+    fn read_bounded(path: [u8], mut out: [u8]) -> i64 = "gnos_read_bounded"
+
+    // Slow calls: `op` is one of the `GNOS_OP_*` numbers and `payload` a list of NUL-ended texts.
+    @target(os = "linux", os = "windows")
+    fn work_start(op: i32, payload: [u8]) -> u64 = "gnos_work_start"
+    @target(os = "linux", os = "windows")
+    fn work_done(id: u64) -> i32 = "gnos_work_done"
+    @target(os = "linux", os = "windows")
+    fn work_status(id: u64) -> i32 = "gnos_work_status"
+    @target(os = "linux", os = "windows")
+    fn work_take(id: u64, mut out: [u8]) -> u64 = "gnos_work_take"
+    @target(os = "linux", os = "windows")
+    fn work_free(id: u64) -> () = "gnos_work_free"
+
+    /// The oldest tray click or message of a second process.
+    @target(os = "linux", os = "windows")
+    fn event_take(mut out: [u8]) -> u64 = "gnos_event_take"
+    @target(os = "linux", os = "windows")
+    fn instance(dir: [u8], text: [u8]) -> i32 = "gnos_instance"
+    @target(os = "linux", os = "windows")
+    fn tray(pixels: [u8], side: u32, title: [u8], open: [u8], quit: [u8]) -> i32 = "gnos_tray"
+    /// New texts for the icon and its menu.
+    @target(os = "linux", os = "windows")
+    fn tray_text(title: [u8], open: [u8], quit: [u8]) -> () = "gnos_tray_text"
+    /// Tells `folders changed` when something below these folders changes (Windows). NUL-ended list.
+    @target(os = "linux", os = "windows")
+    fn folders(list: [u8]) -> () = "gnos_folders"
+    /// Ends the program at once.
+    @target(os = "linux", os = "windows")
+    fn leave(code: i32) -> () = "gnos_leave"
+    /// The path of this program.
+    @target(os = "linux", os = "windows")
+    fn exe(mut out: [u8]) -> u64 = "gnos_exe"
+    @target(os = "linux", os = "windows")
+    fn tray_end() -> () = "gnos_tray_end"
+    @target(os = "linux", os = "windows")
+    fn kill(pid: u32) -> i32 = "gnos_kill"
+
+    @target(os = "linux", os = "windows")
+    fn reg_get(key: [u8], name: [u8], mut out: [u8]) -> i64 = "gnos_reg_get"
+    @target(os = "linux", os = "windows")
+    fn reg_set(key: [u8], name: [u8], value: [u8]) -> i32 = "gnos_reg_set"
+    @target(os = "linux", os = "windows")
+    fn reg_delete(key: [u8], name: [u8]) -> i32 = "gnos_reg_delete"
+    @target(os = "linux", os = "windows")
+    fn portuguese() -> i32 = "gnos_portuguese"
+}

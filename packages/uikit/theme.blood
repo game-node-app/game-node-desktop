@@ -1,0 +1,193 @@
+/// GameNode design tokens (see DESIGN.md), and helpers that turn them into `ui.Color` (linear sRGB),
+/// `ui.Style` and `ui.Gradient`. Colours are packed `0xRRGGBB`.
+namespace gn.uikit
+
+// ---------------------------------------------------------------------------
+// Main colours
+
+pub const COLOR_PRIMARY: u32 = 0xF15025
+pub const COLOR_BACKGROUND: u32 = 0x161616
+pub const COLOR_SURFACE: u32 = 0x262525
+pub const COLOR_TEXT_DEFAULT: u32 = 0xD9D9D9
+pub const COLOR_TEXT_DIMMED: u32 = 0x808080
+pub const COLOR_TEXT_SECONDARY: u32 = 0xADADAD
+pub const COLOR_SECONDARY: u32 = 0x1A1A1A
+pub const COLOR_TERTIARY: u32 = 0x872C13
+pub const COLOR_RAISED: u32 = 0x222222
+pub const COLOR_BORDER_SUBTLE: u32 = 0x2A2A2A
+pub const COLOR_DANGER: u32 = 0xE5484D
+pub const COLOR_SUCCESS: u32 = 0x3DD68C
+pub const COLOR_WARNING: u32 = 0xF5A524
+pub const COLOR_CHROME: u32 = 0x111111
+pub const COLOR_CHROME_BORDER: u32 = 0x202020
+pub const COLOR_ON_PRIMARY: u32 = 0xEDEDED
+
+/// `#RRGGBB1F`: the shared 31/255 alpha of the quiet tints.
+pub const SUBTLE_ALPHA: f32 = 0.12156863
+
+// ---------------------------------------------------------------------------
+// More greys
+
+pub const COLOR_TEXT_PRIMARY: u32 = 0xFFFFFF
+pub const COLOR_TEXT_MUTED: u32 = 0x7A7A7A
+pub const COLOR_CANVAS: u32 = 0x0B0B0B
+pub const COLOR_BORDER_STRONG: u32 = 0x4A4A4A
+pub const COLOR_BORDER_OVERLAY: u32 = 0x333333
+pub const COLOR_BORDER_FLOATING: u32 = 0x3A3A3A
+pub const COLOR_TOOLTIP: u32 = 0x2E2E2E
+/// The lines between the items of a menu.
+pub const COLOR_BORDER_MENU: u32 = 0x424242
+/// The thumb of a scroll bar, always with one of the `SCROLLBAR_*_ALPHA` values.
+pub const COLOR_SCROLLBAR: u32 = 0xFFFFFF
+/// Black for veils over pictures; `rgba` keeps it transparent.
+pub const COLOR_SHADE: u32 = 0x000000
+
+// Controls
+pub const COLOR_PRIMARY_HOVER: u32 = 0xF3623B
+pub const COLOR_SWITCH_TRACK_OFF: u32 = 0x2E2E2E
+
+// The logo colour and its hover.
+pub const COLOR_BRAND: u32 = 0xF15025
+pub const COLOR_BRAND_4: u32 = 0xF36742
+
+// ---------------------------------------------------------------------------
+// Border radii
+
+/// Small marks and tags.
+pub const RADIUS_XS: f32 = 2.0
+/// Small covers in rows.
+pub const RADIUS_THUMB: f32 = 3.0
+pub const RADIUS_SM: f32 = 4.0
+pub const RADIUS_MD: f32 = 8.0
+pub const RADIUS_SEGMENT: f32 = 5.0
+pub const RADIUS_CONTROL: f32 = 6.0
+pub const RADIUS_POPOVER: f32 = 10.0
+pub const RADIUS_DIALOG: f32 = 12.0
+/// The note about a missing match.
+pub const RADIUS_LG: f32 = 16.0
+
+/// The radius that makes the ends of a box of this height round: pills, circles and bars.
+@budget(max_heap_allocs: 0)
+pub fn radius_round(size: f32) -> f32 { size / 2.0 }
+
+// ---------------------------------------------------------------------------
+// Typography
+
+/// Line height of text that sets none, as a part of its size.
+pub const LINE_HEIGHT_ROOT_RATIO: f32 = 1.4
+
+pub const LETTER_SPACING_LABEL: f32 = 0.8
+pub const LETTER_SPACING_OVERLINE: f32 = 0.6
+
+// ---------------------------------------------------------------------------
+// Component sizes and layout
+
+pub const SIZE_LOGO_WIDTH: f32 = 72.8
+pub const SIZE_LOGO_HEIGHT: f32 = 28.0
+
+// ---------------------------------------------------------------------------
+// Shadows (CSS `box-shadow` tokens). `ui.Style` takes a Gaussian sigma, which is
+// half the CSS blur radius.
+
+@derive(Eq, Show, Copy)
+pub struct Shadow {
+    /// CSS blur radius in px; converts to Gaussian sigma = blur / 2.
+    pub blur: f32
+    pub dy: f32
+    pub alpha: f32
+}
+
+pub const SHADOW_ALERT: Shadow = Shadow { blur: 64.0, dy: 24.0, alpha: 0.6 }
+pub const SHADOW_TOAST: Shadow = Shadow { blur: 32.0, dy: 12.0, alpha: 0.5 }
+pub const SHADOW_POPOVER: Shadow = Shadow { blur: 40.0, dy: 16.0, alpha: 0.55 }
+pub const SHADOW_NOTIFICATION: Shadow = Shadow { blur: 28.0, dy: 10.0, alpha: 0.45 }
+pub const SHADOW_DIALOG: Shadow = Shadow { blur: 48.0, dy: 20.0, alpha: 0.55 }
+
+pub const SCROLLBAR_THUMB_ALPHA: f32 = 0.22
+pub const SCROLLBAR_HOVER_ALPHA: f32 = 0.4
+
+// ---------------------------------------------------------------------------
+// Color helpers
+
+/// Linear sRGB color from packed `0xRRGGBB` at full opacity.
+@budget(max_heap_allocs: 0)
+pub fn rgb(hex: u32) -> ui.Color {
+    ui.Color.from_rgb(hex, 1.0)
+}
+
+/// The GPU blends in linear light and CSS blends encoded values, so the same alpha is stronger
+/// here on dark surfaces. This is the linear alpha that leaves the same share of a dark ground.
+@budget(max_heap_allocs: 0)
+pub fn veil(alpha: f32) -> f32 { 1.0 - std.f32.pow(1.0 - alpha, 2.2) }
+
+/// CSS `opacity` of light content on a dark ground, as a linear opacity.
+@budget(max_heap_allocs: 0)
+pub fn faded(opacity: f32) -> f32 { std.f32.pow(opacity, 2.2) }
+
+/// `hex` at `alpha` over an opaque `ground`, mixed the way CSS mixes it.
+@budget(max_heap_allocs: 0)
+pub fn over(hex: u32, alpha: f32, ground: u32) -> u32 {
+    let out = 0u32
+    for n in 0..3u32 {
+        let shift = n * 8u32
+        let top = ((hex >> shift) & 0xFFu32).to_f32()
+        let low = ((ground >> shift) & 0xFFu32).to_f32()
+        out |= std.f32.round(top * alpha + low * (1.0 - alpha)).to_u32() << shift
+    }
+    out
+}
+
+/// `rgba(hex, alpha)`. Black keeps its transparency, for veils; any other colour is mixed with
+/// the window background.
+@budget(max_heap_allocs: 0)
+pub fn rgba(hex: u32, alpha: f32) -> ui.Color {
+    if hex == 0u32 { ui.Color.from_rgb(0u32, veil(alpha)) } else { rgb(over(hex, alpha, COLOR_BACKGROUND)) }
+}
+
+/// Black at `alpha` over a whole page. The colour is not quite black: on the dark grounds of the
+/// program, black mixed in linear light gives a darker result than CSS.
+@budget(max_heap_allocs: 0)
+pub fn scrim(alpha: f32) -> ui.Color { ui.Color.from_rgb(0x060606u32, veil(alpha)) }
+
+/// The quiet tint of a status colour: `rgba(hex, 31/255)` over the window background.
+@budget(max_heap_allocs: 0)
+pub fn subtle(hex: u32) -> ui.Color { rgba(hex, SUBTLE_ALPHA) }
+
+/// Applies a CSS shadow token to a `ui.Style` (Gaussian sigma = CSS blur / 2).
+@budget(max_heap_allocs: 0)
+pub fn shadow(style: ui.Style, token: Shadow) -> ui.Style {
+    ui.Style {
+        shadow_blur: token.blur * 0.5
+        shadow_dy: token.dy
+        shadow_alpha: veil(token.alpha)
+        ..style
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Gradients
+
+@derive(Copy)
+pub struct LinearGradient {
+    pub from: ui.Color
+    pub to: ui.Color
+    pub vertical: bool
+}
+
+/// 135deg `#F15025` -> `#872C13`; the avatar fallback. `ui.Gradient` is horizontal
+/// or vertical only, so `to_ui` approximates the diagonal along the vertical axis.
+@budget(max_heap_allocs: 0)
+pub fn gradient_avatar() -> LinearGradient {
+    LinearGradient {
+        from: rgb(0xF15025)
+        to: rgb(0x872C13)
+        vertical: true
+    }
+}
+
+/// Converts a gradient token into the engine's two-stop gradient quad.
+@budget(max_heap_allocs: 0)
+pub fn LinearGradient.to_ui(g: LinearGradient) -> ui.Gradient {
+    ui.Gradient { from: g.from, to: g.to, vertical: g.vertical, rim_alpha: 0.0 }
+}
+

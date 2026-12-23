@@ -1,0 +1,199 @@
+/// The main loop: one window, the backend's snapshots and the pictures.
+namespace gn.app
+
+pub struct Options {
+    /// The directory with the fonts.
+    pub assets: str
+    pub title: str = "GameNode"
+    /// Messages to handle as soon as the window is open.
+    pub start: Vec<gn.views.Msg> = []
+    /// Starts with no window; the tray or a second start opens it.
+    pub hidden: bool = false
+    /// The file with the license notices.
+    pub notices: str = ""
+}
+
+/// How many pictures stay on the GPU. The renderer has 256 places; pictures on the screen always stay.
+const KEEP: u64 = 96
+/// How many threads read pictures.
+const READERS: u64 = 2
+
+/// Seconds the window waits for the saved settings.
+const PATIENCE: i64 = 4
+
+struct Slot { id: ui.ImageId = ui.ImageId.none(), asked: bool = false, used: u64 = 0, failed_at: i64 = 0 }
+
+fn shell(a: gn.views.App, mut sh: ui.app.Shell<ui.app.Main, gn.views.Msg>) {
+    if a.hidden || a.waiting { return }
+    let g = a.snap.window
+    let kind = ui.app.WindowKind.Standard {
+        initial_size: if g is .Some(x) { ui.app.Size.new(x.width.to_f32(), x.height.to_f32()) } else { ui.app.Size.new(1280.0, 800.0) }
+        initial_origin: if g is .Some(x) && !x.maximized && x.x is .Some(px) && x.y is .Some(py) { .Some(ui.app.Point.new(px.to_f32(), py.to_f32())) } else { .None }
+        min: .Some(ui.app.Size.new(960.0, 600.0))
+        frameless: true
+        caption_h: 48.0
+        maximized: g is .Some(x) && x.maximized
+    }
+    sh.window_with(ui.app.MAIN, "GameNode", ui.app.WindowSpec { kind })
+    sh.on_close(.CloseAsked)
+    sh.on_change(|info| gn.views.Msg.Changed(info))
+}
+
+fn join(dir: str, file: str) -> str { if dir.is_empty() { file.clone() } else { "$dir/$file" } }
+
+fn second() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+pub fn run(move o: Options) -> u8 needs { ui.WindowHost, gn.contract.Backend, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
+    let jobs = std.sync.Channel.new<Job>(256u64)
+    let done = std.sync.Channel.new<Picture>(8u64)
+    let code: u8 = 0
+    let here = std.sync.Shared.new_atomic<u64>(0u64)
+    scope { code = show(o, jobs, done, here) }
+    std.sync.Shared.release_atomic(move here)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move done)
+    code
+}
+
+fn show(o: Options, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Picture>, here: std.sync.Shared<std.sync.Atomic<u64>>) -> u8 needs { ui.WindowHost, gn.contract.Backend, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    let a = gn.views.App { hidden: o.hidden }
+    let slots: Map<str, Slot> = Map.new()
+    a.show(gn.contract.Backend.snapshot())
+    let seen = a.snap.revision
+    a.waiting = !a.snap.ready
+    let r = ui.app.Runner.open<ui.app.Main, gn.views.Msg>()
+    defer r.close()
+    r.set_fonts(gn.uikit.font_set_in(o.assets))
+    r.set_idle_wait_ms(40u64)
+    // The app may live in the tray with no window.
+    r.set_quit_policy(.Explicit)
+    let turn: u64 = 0
+    let clock = second()
+    let opened = clock
+    let started = false
+    let asked_notices = false
+    let watching = true
+    let place: Option<gn.contract.WindowGeometry> = .None
+    scope {
+        // The readers exist only while there are pictures to read: an app in the tray has none.
+        let hands: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        while r.next(mut a, shell, |_id, a, mut v| gn.views.draw(a, mut v), gn.views.on) {
+            turn += 1u64
+            if !started && r.is_open(ui.app.MAIN) {
+                started = true
+                for m in o.start { let _ = r.send(mut a, ui.app.MAIN, m.clone(), gn.views.on) }
+            }
+            if a.focus_ready() { let _ = r.send(mut a, ui.app.MAIN, .FocusNow, gn.views.on); r.invalidate(ui.app.MAIN) }
+            if a.hidden == watching {
+                watching = !a.hidden
+                gn.contract.Backend.send(.Watch(watching))
+                if a.hidden { a.snap.library = .None }
+            }
+            for c in std.mem.take(mut a.out) { gn.contract.Backend.send(c.clone()) }
+            let now = second()
+            if now != clock {
+                clock = now
+                a.snap.now = now
+                // A window that rested for a second has a new place to keep, also when the program ends suddenly.
+                let next = a.leaving()
+                if next is .Some(g) && next == place && a.snap.window != next { gn.contract.Backend.send(.SaveWindow(g)) }
+                place = next
+                if a.ticking() { let _ = r.send(mut a, ui.app.MAIN, .Tick, gn.views.on); r.invalidate(ui.app.MAIN) }
+            }
+            // Settings that cannot be read in time do not keep the window away.
+            if a.waiting && now - opened >= PATIENCE { a.waiting = false; r.invalidate(ui.app.MAIN) }
+            if gn.contract.Backend.revision() != seen {
+                a.show(gn.contract.Backend.snapshot())
+                seen = a.snap.revision
+                if a.snap.ready { a.waiting = false }
+                r.invalidate(ui.app.MAIN)
+            }
+            if a.snap.quit { r.request_quit() }
+            if a.hidden {
+                drop_all(mut r, mut a, mut slots)
+                continue
+            }
+            if !r.is_open(ui.app.MAIN) { continue }
+            if a.raising { a.raising = false; let _ = r.send(mut a, ui.app.MAIN, .Raise, gn.views.on) }
+            notices(o.notices, mut a, mut asked_notices, jobs)
+            pictures("${o.assets}/signin", mut r, mut a, mut slots, jobs, done, turn, now)
+            let count = std.sync.Shared.with(here, |x| x.load(.SeqCst))
+            if std.sync.Channel.len(jobs) > 0u64 && count < READERS {
+                if count == 0u64 { while hands.len() > 0u64 { try { std.tasks.Task.join_ok(hands.pop()?) } catch { std.NotFound { .. } => break } } }
+                let _ = std.sync.Shared.with(here, |x| x.fetch_add(1u64, .SeqCst))
+                hands.push(fork { work(jobs, done); let _ = std.sync.Shared.with(here, |x| x.fetch_sub(1u64, .SeqCst)) })
+            }
+        }
+        std.sync.Channel.close(jobs)
+        std.sync.Channel.close(done)
+        for h in move hands { std.tasks.Task.join_ok(move h) }
+    }
+    if !a.hidden && a.leaving() is .Some(g) { gn.contract.Backend.send(.SaveWindow(g)) }
+    0u8
+}
+
+/// The notices are several megabytes: they are in the memory only while their window is open.
+fn notices(path: str, mut a: gn.views.App, mut asked: bool, jobs: std.sync.Channel<Job>) {
+    let open = a.dialogs.any(|d| d is .Licenses)
+    if !open { if asked { asked = false; a.notices_text = [] }; return }
+    if !asked && !path.is_empty() { asked = jobs.try_send(Job { file: "", path: path.clone(), w: 0u32, h: 0u32, text: true }) is .Ok(_) }
+}
+
+fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut slots: Map<str, Slot>, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Picture>, turn: u64, now: i64) needs { ui.WindowHost } {
+    if a.take_changed() {
+        let dir = a.snap.info.covers_directory.clone()
+        for want in a.wanted() {
+            let s = slots.lookup(want.file) ?? Slot {}
+            s.used = turn
+            if s.id.is_none() && !s.asked && (s.failed_at == 0 || now - s.failed_at > 4) {
+                s.asked = jobs.try_send(Job { file: want.file.clone(), path: if want.path.starts_with("@") { let name: str = want.path[1..want.path.len()].clone(); join(signin, name) } else { join(dir, want.path) }, w: want.w, h: want.h }) is .Ok(_)
+            }
+            slots.insert(want.file.clone(), s)
+        }
+    }
+    let fresh = false
+    // A few uploads per turn keep the turn short.
+    for _ in 0..6u64 {
+        let .Ok(p) = done.try_recv() else { break }
+        if !p.lines.is_empty() { if a.dialogs.any(|d| d is .Licenses) { a.notices_text = p.lines.clone(); r.invalidate(ui.app.MAIN) }; continue }
+        let s = slots.lookup(p.file) ?? Slot {}
+        s.asked = false
+        if p.w == 0u32 { s.failed_at = now } else {
+            let id = ui.ImageId.none()
+            let _ = r.with_window(ui.app.MAIN, |mut w| { id = w.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64()) })
+            if id.is_none() { s.failed_at = now } else {
+                s.id = id
+                a.covers.insert(p.file.clone(), id)
+                fresh = true
+            }
+        }
+        slots.insert(p.file.clone(), s)
+    }
+    if fresh { r.invalidate(ui.app.MAIN); drop_old(mut r, mut a, mut slots) }
+}
+
+/// Frees every picture; they load again with the next window.
+fn drop_all(mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut slots: Map<str, Slot>) needs { ui.WindowHost } {
+    if slots.is_empty() { return }
+    for (_file, s) in slots.entries() { if !s.id.is_none() { let id = s.id; let _ = r.with_window(ui.app.MAIN, |mut w| w.release_image(id)) } }
+    slots = Map.new()
+    a.covers = Map.new()
+}
+
+/// Frees the pictures that were not on the screen for the longest time.
+fn drop_old(mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut slots: Map<str, Slot>) needs { ui.WindowHost } {
+    while a.covers.len() > KEEP {
+        let oldest = ""
+        let used = std.u64.MAX
+        let newest: u64 = 0
+        for (file, s) in slots.entries() {
+            newest = std.num.max<u64>(newest, s.used)
+            if !s.id.is_none() && s.used < used { oldest = file.clone(); used = s.used }
+        }
+        if oldest.is_empty() || used == newest { return }
+        let id = (slots.lookup(oldest) ?? Slot {}).id
+        let _ = r.with_window(ui.app.MAIN, |mut w| w.release_image(id))
+        let _ = a.covers.remove(oldest)
+        let _ = slots.remove(oldest)
+    }
+}

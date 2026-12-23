@@ -1,0 +1,95 @@
+namespace gn.account
+
+struct Said { method: str, url: str, body: str, bearer: str }
+
+/// Answers every request with the next text of `answers` and keeps what was asked.
+layer Fake(move log: std.sync.Shared<std.sync.Mutex<Vec<Said>>>, answers: Vec<(u32, str)>): gn.net.Http {
+    fn progress(slot: u64) -> u64 { slot }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        let bearer = ""
+        for h in request.headers { if h.0 == "authorization" { bearer = h.1.clone() } }
+        let n: u64 = 0
+        std.sync.Shared.with_mutex(log, |mut l| { n = l.len(); l.push(Said { method: request.method.clone(), url: request.url.clone(), body: std.text.from_utf8(request.body.clone()) ?? "", bearer: bearer.clone() }) })
+        if n >= answers.len() { fail gn.net.NetError { why: .Connect } }
+        gn.net.Response { status: answers[n].0, headers: [("set-cookie", "__Secure-better-auth.oauth_state=a%2Bb; Path=/")], body: std.bytes.of_str(answers[n].1) }
+    }
+}
+
+fn api() -> Api { Api { token: "t", user: "u1" } }
+
+fn credential() -> SessionCredential { SessionCredential.new("signed.value").unwrap_or(SessionCredential { value: "x" }) }
+
+test "a browser sign-in ends signed in and keeps the credential" {
+    let a = Auth { now: 100 }
+    a.start()
+    a.event(.Loaded { op: 1, found: .None })
+    assert a.view() is .SignedOut
+    a.fx = []
+    a.apply(.StartSignIn(.Discord), "n0nce")
+    let .BeginSignIn { op, success, .. } = a.fx[0] else { assert false; return }
+    assert success == "app.gamenode://home?desktop_attempt=n0nce"
+    a.event(.BrowserOpened { op, url: "https://x" })
+    a.fx = []
+    a.event(.Callback("app.gamenode://home?desktop_attempt=other&cookie=better-auth.session_token%3Dsigned.value"))
+    assert a.fx.is_empty()
+    a.event(.Callback("app.gamenode://home?desktop_attempt=n0nce&cookie=__Secure-better-auth.session_token%3Dsigned.value%3B%20Path%3D%2F"))
+    let .Verify { op: check, credential: c } = a.fx[0] else { assert false; return }
+    assert c.expose() == "signed.value"
+    a.event(.Checked { op: check, result: .Ok(gn.contract.User { id: "u1", name: "Ana" }) })
+    assert a.view() is .SignedIn(_)
+    assert a.fx[1] is .Store { .. }
+}
+
+test "an attempt ends after ten minutes and a lost network keeps the session" {
+    let a = Auth { now: 0 }
+    a.start()
+    a.event(.Loaded { op: 1, found: .Found(credential()) })
+    a.event(.Checked { op: 2, result: .Err(.Unreachable) })
+    assert a.view() is .RestoreFailed
+    a.apply(.RetryRestore, "")
+    a.event(.Checked { op: 3, result: .Err(.Rejected) })
+    assert a.view() is .SignedOut
+    a.apply(.StartSignIn(.Google), "n")
+    a.now = 601
+    a.tick()
+    assert a.notice == .Some(.AttemptExpired)
+}
+
+test "the server's games, entries and collections are read" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Fake(std.sync.Shared.share(log), [
+        (200u32, "{\"data\":[{\"uid\":\"440\",\"gameId\":\"7\",\"year\":2007,\"game\":{\"name\":\"Team\",\"firstReleaseDate\":\"2008-01-01\",\"cover\":{\"url\":\"//i\"}}},{\"uid\":\"9\",\"gameId\":1}],\"pagination\":{\"hasNextPage\":false}}")
+        (201u32, "{\"data\":{\"items\":[{\"id\":5,\"name\":\"A\",\"platformsAbbreviations\":\"PC, PS4\"}],\"total\":1}}")
+        (200u32, "{\"id\":\"e1\",\"status\":\"playing\",\"collections\":[{\"id\":\"c\"}],\"ownedPlatforms\":[{\"id\":6}],\"finishedAt\":null}")
+        (404u32, "")
+        (401u32, "")
+    ]) } {
+        let found = api().lookup(1, ["440"])?
+        assert found.len() == 1u64
+        assert found[0].1.release_year == .Some(2008)
+        let (games, complete) = api().search("a")?
+        assert complete
+        assert games[0].platforms == ["PC", "PS4"]
+        let .Some(e) = api().entry(7)? else { assert false; return }
+        assert e.platform_ids == [6u64]
+        assert e.status == .Some(.Playing)
+        assert api().entry(8)? is .None
+        assert (try { let _ = api().collections()?; false } catch { gn.contract.ApiError.Rejected => true, gn.contract.ApiError.Failed => false })
+    }
+    std.sync.Shared.with_mutex(log, |mut l| {
+        assert l[0].bearer == "Bearer t"
+        assert l[0].url == "https://server.gamenode.app/v1/game/external?category=1&uids=440&limit=100&offset=0"
+        assert l[1].body == "{\"query\":\"a\",\"limit\":20,\"page\":1}"
+    })
+}
+
+test "the browser address carries the state cookie" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Fake(std.sync.Shared.share(log), [(200u32, "{\"url\":\"https://id.example/a?b=1\"}")]) } {
+        assert Api {}.begin_sign_in(.Twitter, "s", "f")? == "https://server.gamenode.app/v1/auth/capacitor-authorization-proxy?authorizationURL=https%3A%2F%2Fid.example%2Fa%3Fb%3D1&oauthState=a%2Bb"
+    }
+}
+
+test "dates are written as the server reads them" { assert iso_date(1_763_208_000) == "2025-11-15T12:00:00.000Z" }

@@ -1,0 +1,421 @@
+/// The settings pages about games: stores, DRM-free games, backups, tools and plugins.
+namespace gn.views
+
+// ---- Stores -------------------------------------------------------------------------------------
+
+struct StoreAct { label: str, icon: gn.uikit.IconName, msg: Msg }
+
+fn store_acts(x: gn.contract.StoreAccountView) -> Vec<StoreAct> {
+    let id = x.provider
+    let out: Vec<StoreAct> = []
+    let again = StoreAct { label: "settings.stores.action.signInAgain", icon: .ExternalLink, msg: .Do(.Account(.Connect(id.clone()))) }
+    let retry = StoreAct { label: "settings.stores.action.tryAgain", icon: .Refresh, msg: .Do(.Account(.Check(id.clone()))) }
+    let leave = StoreAct { label: "settings.stores.action.signOut", icon: .Logout, msg: .StoreSignOut(id.clone()) }
+    let forget = StoreAct { label: "settings.stores.removeSavedSignIn", icon: .Trash, msg: .StoreSignOut(id.clone()) }
+    match x.state {
+        .NotConnected => { if x.can_sign_in { out.push(StoreAct { label: "settings.stores.action.signIn", icon: .ExternalLink, msg: .Do(.Account(.Connect(id.clone()))) }) } }
+        .SigningIn => {
+            if x.can_focus_sign_in { out.push(StoreAct { label: "settings.stores.action.showSignInWindow", icon: .ExternalLink, msg: .Do(.Account(.Focus(id.clone()))) }) }
+            if x.can_cancel_sign_in { out.push(StoreAct { label: "settings.stores.action.cancelSignIn", icon: .X, msg: .Do(.Account(.Cancel(id.clone()))) }) }
+        }
+        .Connected => {
+            if x.can_check { out.push(StoreAct { label: "settings.stores.action.syncNow", icon: .Refresh, msg: .Do(.Account(.Check(id.clone()))) }) }
+            if x.can_sign_out { out.push(move leave) }
+        }
+        .Expired => {
+            if x.can_sign_in { out.push(move again) }
+            if x.can_sign_out { out.push(move forget) }
+        }
+        .Unreachable => {
+            if x.can_check { out.push(move retry) }
+            if x.can_sign_out { out.push(move leave) }
+        }
+        .CredentialError => {
+            if x.can_check { out.push(move retry) }
+            if x.can_sign_in { out.push(move again) }
+            if x.can_remove_credential { out.push(move forget) }
+        }
+        .Checking => {}
+    }
+    out
+}
+
+fn store_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let out: Vec<gn.uikit.MenuItem<Msg>> = []
+    for x in a.snap.store_accounts {
+        if x.provider != id { continue }
+        let n: u64 = 0
+        for one_act in move store_acts(x) { let StoreAct { label, icon, msg } = move one_act; if n > 0u64 { out.push(gn.uikit.item(a.t(label), icon, move msg)) }; n += 1u64 }
+    }
+    out
+}
+
+fn store_pill(a: App, x: gn.contract.StoreAccountView, name: str) -> (gn.uikit.Tone, str, gn.uikit.IconName, bool) {
+    match x.state {
+        .NotConnected => (.Neutral, a.t("settings.stores.state.notConnected"), .CircleX, false)
+        .Checking => (.Brand, a.t("settings.stores.state.checking"), .Loader2, true)
+        .SigningIn => (.Brand, a.t("settings.stores.state.signingIn"), .Loader2, true)
+        .Connected => if x.persist_failed { (.Warning, a.t("settings.stores.state.connected"), .AlertTriangle, false) } else { (.Success, a.t("settings.stores.state.connected"), .CircleCheck, false) }
+        .Expired => (.Warning, a.t("settings.stores.state.expired"), .AlertTriangle, false)
+        .Unreachable => (.Warning, a.tp("settings.storeStatusUnreachable", [("provider", name.clone())]), .AlertTriangle, false)
+        .CredentialError => (.Danger, a.t("settings.stores.state.credentialError"), .AlertTriangle, false)
+    }
+}
+
+fn store_line(a: App, x: gn.contract.StoreAccountView, name: str) -> str {
+    let p: [(str, str); 1] = [("provider", name.clone())]
+    match x.state {
+        .Connected => {
+            let who = x.account_name.clone() ?? (x.account_id.clone() ?? "")
+            let at = x.last_synced_at ?? (x.last_checked_at ?? 0)
+            if who.is_empty() { a.tp("settings.storeDescriptionConnected", p) }
+            else if at > 0 { a.tp("settings.stores.accountSynced", [("account", who.clone()), ("relative", ago(a, at))]) }
+            else { a.tp("settings.storeSignedInAs", [("account", who.clone())]) }
+        }
+        .Expired => a.tp("settings.stores.expiredLibrary", [("n", "${x.owned_count}")])
+        .NotConnected => a.tp("settings.storeDescriptionNotConnected", p)
+        .Checking => a.tp("settings.storeDescriptionChecking", p)
+        .SigningIn => a.tp("settings.storeDescriptionSigningIn", p)
+        .Unreachable => a.tp("settings.storeDescriptionUnreachable", p)
+        .CredentialError => a.tp("settings.storeDescriptionCredentialError", p)
+    }
+}
+
+fn tile_stat(mut v: ui.View<Msg>, n: u64, value: str, caption: str, w: f32) {
+    v.col_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 61.8 }, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.all(11.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_CANVAS), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        gn.uikit.txt_fill(mut v, "v", value, gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        gn.uikit.txt_fill(mut v, "c", caption, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+    })
+}
+
+fn store_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoreAccountView, w: f32) {
+    let name = provider_name(a, x.provider)
+    let border = if x.state is .CredentialError { gn.uikit.COLOR_DANGER } else if x.state is .Expired | .Unreachable || x.persist_failed { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_BORDER_SUBTLE }
+    let card = open_card(mut v, "store-${x.provider}", w, border)
+    let inner = w - 2.0
+    let (tone, label, mark, spins) = store_pill(a, x, name)
+    v.row("h", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.all(16.0) }, |mut v| {
+        icon_box(mut v, "i", provider_icon(a, x.provider), false)
+        let acts = store_acts(x)
+        let main = if acts.is_empty() { "" } else { a.t(acts[0].label) }
+        let side = gn.uikit.measure(mut v, label, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 33.0 + 14.0 + (if acts.is_empty() { 0.0 } else { btn_w(mut v, main, true) + 14.0 }) + (if acts.len() > 1u64 { 44.0 } else { 0.0 })
+        let room = inner - 32.0 - 54.0 - side
+        v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", name, gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.para(mut v, "s", store_line(a, x, name), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+        })
+        if spins {
+            v.row("p", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, gap: 4.0, align: .Center, style: v.style(ui.Style { bg: .Some(tone.bg()), radius: gn.uikit.radius_round(18.0), pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
+                gn.uikit.spin_icon(mut v, "i", .Loader2, 12.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
+                gn.uikit.txt(mut v, "t", label, gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_BRAND, lh: 14.0 })
+            })
+        } else { gn.uikit.pill(mut v, "p", label, tone, .Some(mark)) }
+        let many = acts.len() > 1u64
+        let n: u64 = 0
+        for one_act in move acts {
+            let StoreAct { label: text, icon, msg } = move one_act
+            if n == 0u64 { act(mut v, "b", a.t(text), gn.uikit.Btn { kind: if x.state is .NotConnected | .Expired | .CredentialError { .Primary } else { .Secondary }, icon: .Some(icon) }, move msg) }
+            n += 1u64
+        }
+        if many {
+            gn.uikit.icon_button(mut v, "m", .Dots, a.t("Detail::More actions"), gn.uikit.IconBtn { kind: .Outlined, size: 30.0 }, .None)
+            opens(mut v, .Select("store:${x.provider}"))
+        }
+    })
+    let shared = x.shared_label is .Some(_)
+    let who = x.shared_label.clone() ?? ""
+    if !(x.state is .SigningIn) {
+        v.row("stats", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 14.0, specified: true } }, |mut v| {
+            let n: f32 = if shared { 3.0 } else { 2.0 }
+            let tw = (inner - 32.0 - 8.0 * (n - 1.0)) / n
+            tile_stat(mut v, 0u64, "${x.owned_count}", a.t("settings.stores.stat.inLibrary"), tw)
+            if shared { tile_stat(mut v, 1u64, "${x.shared_count}", a.tp("settings.stores.stat.sharedWith", [("label", who.clone())]), tw) }
+            tile_stat(mut v, 2u64, "${x.installed_count}", a.t("settings.stores.stat.installedHere"), tw)
+        })
+    }
+    if shared {
+        let out = a.snap.preferences.shared_excluded.clone()
+        let on = !out.contains(x.provider)
+        if on { out.push(x.provider.clone()) } else { let id = x.provider.clone(); out.retain(|p| p != id) }
+        line(a, mut v, "shared", inner, SettingLine { low: true, label: a.t("settings.stores.includeShared"), help: a.tp("settings.stores.includeSharedHelp", [("sharedLabel", who.clone())]) }, |mut v| {
+            gn.uikit.switch_box(mut v, "c", a.t("settings.stores.includeShared"), on, false, .Do(.Preference(.SharedExcluded(out.clone()))))
+        })
+    }
+    if x.state is .Expired | .CredentialError {
+        let text = a.t("settings.common.remove")
+        let id = x.provider.clone()
+        let can = if x.state is .CredentialError { x.can_remove_credential } else { x.can_sign_out }
+        let side_forget = btn_w(mut v, text, true)
+        line(a, mut v, "forget", inner, SettingLine { low: true, label: a.t("settings.stores.removeSavedSignIn"), help: a.t("settings.stores.removeSavedSignInHelp"), side: side_forget }, |mut v| {
+            act(mut v, "b", text, gn.uikit.Btn { kind: .Ghost, icon: .Some(.Trash), disabled: !can }, .StoreSignOut(id.clone()))
+        })
+    }
+    if x.state is .Expired { amber_line(mut v, "w1", a.t("settings.stores.expiredHelp"), inner) }
+    if x.persist_failed { amber_line(mut v, "w2", a.tp("settings.storePersistFailedWarning", [("provider", name.clone())]), inner) }
+    if shared && x.shared_error is .Some(_) { amber_line(mut v, "w3", a.tp("settings.storeSharedWarning", [("label", who.clone())]), inner) }
+    if x.catalog_error is .Some(_) && x.state is .Connected { amber_line(mut v, "w4", a.tp("settings.storeCatalogWarning", [("provider", name.clone())]), inner) }
+    v.end(move card)
+}
+
+/// Room for a status pill with its icon.
+fn pill_w(mut v: ui.View<Msg>, label: str) -> f32 { gn.uikit.measure(mut v, label, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 34.0 }
+
+fn stores_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    for x in a.snap.store_accounts { store_card(a, mut v, x, w) }
+    group(mut v, "safe", a.t("settings.stores.credentials"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        let (name, help, good) = match a.snap.storage {
+            .WindowsCredentialManager => ("settings.stores.credentials.windows", "settings.stores.credentials.help", true)
+            .SecretService => ("settings.stores.credentials.keyring", "settings.stores.credentials.keyringHelp", true)
+            .PrivateFile => ("settings.stores.credentials.privateFile", "settings.stores.credentials.privateFileHelp", false)
+        }
+        let state = a.t(if good { "settings.stores.credentials.available" } else { "settings.stores.credentials.unavailable" })
+        let side_state = pill_w(mut v, state)
+        line(a, mut v, "l", w, SettingLine { low: true, icon: .Some(.Lock), label: a.t(name), help: a.t(help), side: side_state }, |mut v| {
+            gn.uikit.pill(mut v, "p", state, if good { .Success } else { .Warning }, .Some(if good { .Lock } else { .AlertTriangle }))
+        })
+    })
+    let list: Vec<gn.contract.ProviderCount> = []
+    let failed: Vec<str> = []
+    let busy = false
+    if a.snap.library is .Some(l) {
+        list = l.providers.clone()
+        failed = l.failed_providers.clone()
+        busy = l.scanning
+        for f in l.failed_providers { if !list.any(|p| p.id == f) { list.push(gn.contract.ProviderCount { id: f.clone(), name: provider_name(a, f) }) } }
+    }
+    group(mut v, "found", a.t("settings.stores.detected"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.stores.rescan"), gn.uikit.Btn { h: 32.0, loading: busy, disabled: busy }, .Lib(.Scan))), |mut v, w| {
+        if list.is_empty() { note_line(mut v, "none", a.t("settings.noInstalledGamesFound"), w) }
+        for p in list {
+            let bad = failed.contains(p.id)
+            let help = if p.install_root is .Some(root) { if p.library_folders is .Some(n) { a.tp("settings.stores.detected.meta", [("path", root.clone()), ("n", "$n")]) } else { root.clone() } }
+                else if p.installed_count > 0u64 { a.tp("settings.stores.detected.installedOnly", [("n", "${p.installed_count}")]) } else { "" }
+            let state = a.t(if bad { "settings.stores.detected.state.scanFailed" } else if p.detected { "settings.stores.detected.state.detected" } else { "settings.stores.detected.state.notFound" })
+            let side_state = pill_w(mut v, state)
+            line(a, mut v, p.id, w, SettingLine { low: true, icon: .Some(provider_icon(a, p.id)), label: p.name.clone(), help, side: side_state }, |mut v| {
+                if bad { gn.uikit.pill(mut v, "p", state, .Warning, .Some(.AlertTriangle)) }
+                else if p.detected { gn.uikit.pill(mut v, "p", state, .Neutral, .Some(.Check)) }
+                else { gn.uikit.pill(mut v, "p", state, .Neutral) }
+            })
+        }
+        let label = a.t("settings.stores.showHidden")
+        let side_hidden = btn_w(mut v, label, false)
+        line(a, mut v, "hidden", w, SettingLine { low: true, label: label.clone(), side: side_hidden }, |mut v| {
+            act(mut v, "b", label, gn.uikit.Btn {}, .All([.Lib(.ResetExcluded), .Say("settings.stores.showHidden")]))
+        })
+    })
+}
+
+// ---- DRM-free games -----------------------------------------------------------------------------
+
+fn watch_side(mut v: ui.View<Msg>, x: gn.contract.WatchView, state: str, check: str, stop: str, busy: bool) {
+    let off = x.state is .Unavailable
+    let checking = x.state is .Checking
+    v.row("c", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+        gn.uikit.pill(mut v, "p", state, if checking { .Neutral } else if off { .Warning } else { .Success })
+        if !off && !checking { act(mut v, "c", check, gn.uikit.Btn { kind: .Ghost, icon: .Some(.Refresh), disabled: busy }, .Do(.Local(.CheckWatches))) }
+        act(mut v, "s", stop, gn.uikit.Btn { kind: .Ghost, icon: .Some(.X) }, .Do(.Local(.RemoveWatch(x.id.clone()))))
+    })
+}
+
+fn local_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    if !a.snap.info.windows { unavailable(a, mut v, "settings.drmFree.unsupportedHelp", w); return }
+    let l = a.snap.local.clone()
+    let p = a.snap.preferences.clone()
+    if l.discovery_error is .Some(e) { gn.uikit.callout(mut v, "err", .Danger, .AlertTriangle, "", local_error(a, e), w) }
+    else if !l.discovery_incomplete.is_empty() { gn.uikit.callout(mut v, "part", .Warning, .AlertTriangle, "", a.t("DRM-free::Some folders could not be checked completely."), w) }
+    group(mut v, "watch", a.t("settings.drmFree.watchedFolders"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.drmFree.addFolder"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Plus), disabled: l.busy }, .Do(.Local(.AddWatch)))), |mut v, w| {
+        let any = false
+        for x in l.watches {
+            if !x.enabled { continue }
+            any = true
+            let off = x.state is .Unavailable
+            let checking = x.state is .Checking
+            let count = "${x.entry_count}"
+            let help = if off {
+                let since = if x.unavailable_since is .Some(at) { if a.snap.now - at < 86400 { time_text(a, at) } else { ago(a, at) } } else { a.t("settings.drmFree.state.unavailable") }
+                a.tp("settings.drmFree.folderMetaUnavailable", [("n", count.clone()), ("relative", since.clone())])
+            } else if x.last_checked_at is .Some(at) { a.tp("settings.drmFree.folderMeta", [("n", count.clone()), ("time", time_text(a, at))]) } else { a.tp("settings.drmFree.folderMetaNever", [("n", count.clone())]) }
+            let check = a.t("settings.drmFree.check")
+            let stop = a.t("settings.drmFree.stopWatching")
+            let state = a.t(if checking { "settings.drmFree.state.checking" } else if off { "settings.drmFree.state.unavailable" } else { "settings.drmFree.state.watching" })
+            let side = gn.uikit.measure(mut v, state, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 27.0 + btn_w(mut v, stop, true) + (if off || checking { 0.0 } else { btn_w(mut v, check, true) + 10.0 })
+            line(a, mut v, x.id, w, SettingLine { low: true, small: true, icon: .Some(if off { .AlertTriangle } else { .Folder }), warn: off, label: x.path.clone(), help, side }, |mut v| {
+                watch_side(mut v, x, state, check, stop, l.busy || l.discovery_scanning)
+            })
+        }
+        if !any { note_line(mut v, "none", a.t("settings.drmFree.empty"), w) }
+    })
+    let ignored: u64 = 0
+    for c in l.candidates { if c.ignored { ignored += 1u64 } }
+    group(mut v, "disc", a.t("settings.drmFree.discovery"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        switch_line(a, mut v, "a", w, "settings.drmFree.discovery.onStart", a.t("settings.drmFree.discovery.onStartHelp"), p.discovery_on_start, .Do(.Preference(.DiscoveryOnStart(!p.discovery_on_start))))
+        switch_line(a, mut v, "b", w, "settings.drmFree.discovery.realtime", a.t("settings.drmFree.discovery.realtimeHelp"), p.discovery_realtime, .Do(.Preference(.DiscoveryRealtime(!p.discovery_realtime))))
+        let label = a.t("settings.drmFree.resetIgnored")
+        let side_c = btn_w(mut v, label, true)
+        line(a, mut v, "c", w, SettingLine { label: a.t("settings.drmFree.ignored"), help: a.count("settings.drmFree.ignored", ignored), side: side_c }, |mut v| {
+            act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.ArrowBackUp), disabled: ignored == 0u64 || l.busy }, .Do(.Local(.ResetIgnores)))
+        })
+    })
+    group(mut v, "add", a.t("settings.drmFree.addManually"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        let label = a.t("settings.drmFree.chooseExecutable")
+        let side_l = btn_w(mut v, label, true)
+        line(a, mut v, "l", w, SettingLine { icon: .Some(.Plus), label: a.t("settings.drmFree.addFromExecutable"), help: a.t("settings.drmFree.addFromExecutableHelp"), side: side_l }, |mut v| {
+            act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.FileText), disabled: l.busy }, .Do(.Local(.PickGame)))
+        })
+    })
+}
+
+// ---- Backups ------------------------------------------------------------------------------------
+
+fn usage_text(a: App, bytes: u64, versions: u64) -> str { a.tp(if versions == 1u64 { "settings.backups.usageLine.one" } else { "settings.backups.usageLine.other" }, [("size", bytes_text(a, bytes)), ("n", "$versions")]) }
+
+fn usage(a: App, mut v: ui.View<Msg>, w: f32) {
+    let .Some(u) = a.snap.backup_usage else { note_line(mut v, "wait", a.t("settings.backups.loading"), w); return }
+    if u.games.is_empty() { note_line(mut v, "none", a.t("settings.backups.empty"), w); return }
+    gn.uikit.hr(mut v, "h")
+    v.row("sum", ui.Box { h: .Hug, pad: ui.Insets.xy(16.0, 12.0) }, |mut v| { gn.uikit.txt_fill(mut v, "t", usage_text(a, u.total_bytes, u.total_versions), gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY }) })
+    for g in u.games {
+        let title = g.title.clone()
+        if a.snap.library is .Some(l) { for r in l.rows { if r.key == g.entry_key && r.matched_name is .Some(n) { title = n.clone() } } }
+        v.col(g.entry_key, ui.Box { h: .Hug }, |mut v| {
+            gn.uikit.hr(mut v, "h")
+            v.row("r", ui.Box { h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(16.0, 12.0) }, |mut v| {
+                cover(a, mut v, "c", g.cover_file, title, 18.0, 24.0, gn.uikit.RADIUS_XS, false, false)
+                gn.uikit.txt_fill(mut v, "t", title, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                gn.uikit.txt(mut v, "u", usage_text(a, g.bytes, g.versions), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            })
+        })
+    }
+}
+
+fn folder_box(a: App, mut v: ui.View<Msg>, moved: bool) {
+    v.row("p", ui.Box { w: .Fixed { pt: 230.0 }, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_CANVAS), gn.uikit.RADIUS_CONTROL, ring(a, "backup-destination", if moved { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE })) }) }, |mut v| {
+        gn.uikit.icon(mut v, "i", .Folder, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+        field_bare(a, mut v, "backup-destination", a.t("settings.backups.destination"), "", 12.0)
+    })
+}
+
+fn folder_side(a: App, mut v: ui.View<Msg>, pick: str, moved: bool) {
+    v.row("c", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+        folder_box(a, mut v, moved)
+        act(mut v, "b", pick, gn.uikit.Btn {}, .Do(.Local(.PickBackupDestination)))
+    })
+}
+
+fn backups_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    if !a.snap.info.windows { unavailable(a, mut v, "settings.backups.unsupportedHelp", w); return }
+    let d = a.draft()
+    let changed = a.unsaved()
+    group(mut v, "auto", a.t("settings.backups.automaticProtection"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        line(a, mut v, "on", w, SettingLine { label: a.t("settings.backups.protectAutomatically"), help: a.t("settings.backups.protectAutomaticallyHelp"), changed: changed.contains("settings.backups.protectAutomatically") }, |mut v| {
+            gn.uikit.switch_box(mut v, "c", a.t("settings.backups.protectAutomatically"), d.automatic, false, .Set { name: "draft-automatic", value: if d.automatic { "0" } else { "1" } })
+        })
+        let pick = a.t("settings.common.chooseFolder")
+        let moved = changed.contains("settings.backups.destination")
+        let side_dest = 240.0 + btn_w(mut v, pick, false)
+        line(a, mut v, "dest", w, SettingLine { label: a.t("settings.backups.destination"), help: if moved { a.tp("settings.common.before", [("value", a.snap.local.settings.destination.clone())]) } else { "" }, changed: moved, side: side_dest }, |mut v| {
+            folder_side(a, mut v, pick, moved)
+        })
+        line(a, mut v, "keep", w, SettingLine { label: a.t("settings.backups.copiesKept"), help: a.t("settings.backups.copiesKeptHelp"), changed: changed.contains("settings.backups.copiesKept"), side: 140.0 }, |mut v| {
+            picker(a, mut v, "c", "retention", a.tp("settings.backups.copies", [("n", "${d.retention}")]), false, true, 140.0)
+        })
+        note_line(mut v, "note", "${a.t("settings.backups.localNote")} ${a.t("settings.perGameControlsAreInEachGame")}", w)
+    })
+    group(mut v, "used", a.t("settings.backups.spaceUsed"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| { usage(a, mut v, w) })
+}
+
+// ---- Tools --------------------------------------------------------------------------------------
+
+/// The games that have tool `id`: key and title.
+fn tool_games(a: App, id: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for x in a.snap.tools.installed {
+        if x.1.tool_id != id { continue }
+        let title = x.0.clone()
+        if a.snap.library is .Some(l) { for p in l.palette { if p.key == x.0 { title = p.title.clone() } } }
+        out.push((x.0.clone(), title))
+    }
+    out
+}
+
+fn tool_games_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    [gn.uikit.item(g.1.clone(), .DeviceGamepad2, Msg.All([.CloseSettings, .Go(.Library), .Lib(.Select { key: g.0.clone(), mode: .Replace })])) for g in tool_games(a, id)]
+}
+
+fn cache_list(a: App, mut v: ui.View<Msg>) {
+    let t = a.snap.tools.clone()
+    gn.uikit.hr(mut v, "h")
+    v.col("b", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.xy(16.0, 14.0) }, |mut v| {
+        v.row("s", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+            gn.uikit.txt(mut v, "t", a.tp(if t.total_cache_archives == 1u64 { "settings.tools.cacheSummary.one" } else { "settings.tools.cacheSummary.other" }, [("size", bytes_text(a, t.total_cache_bytes)), ("n", "${t.total_cache_archives}")]), gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.flex(mut v, "f")
+            gn.uikit.txt(mut v, "h", a.t("settings.tools.clearCacheHelp"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        })
+        if !t.cache_entries.is_empty() {
+            v.col("l", ui.Box { h: .Hug }, |mut v| {
+                for n in 0..t.cache_entries.len() {
+                    let e = t.cache_entries[n].clone()
+                    let name = e.tool_id.clone()
+                    for x in t.catalog { if x.id == e.tool_id { name = x.name.clone() } }
+                    v.col_ix(n, ui.Box { h: .Hug }, |mut v| {
+                        gn.uikit.hr(mut v, "h")
+                        v.row("r", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 12.0) }, |mut v| {
+                            gn.uikit.icon(mut v, "i", .Package, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+                            gn.uikit.txt(mut v, "n", "$name ${e.version}", gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                            if e.in_use { gn.uikit.pill(mut v, "u", a.t("settings.tools.inUse"), .Success) }
+                            if e.channel is .Nightly { gn.uikit.pill(mut v, "c", a.t("settings.tools.channel.nightly"), .Warning) }
+                            gn.uikit.flex(mut v, "f")
+                            gn.uikit.txt(mut v, "b", if e.sha256_verified { "${bytes_text(a, e.bytes)} · ${a.t("settings.tools.shaVerified")}" } else { bytes_text(a, e.bytes) }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                        })
+                    })
+                }
+            })
+        }
+    })
+}
+
+fn tool_line(a: App, mut v: ui.View<Msg>, x: gn.contract.ToolCatalogItem, w: f32) {
+    let games = tool_games(a, x.id)
+    v.col(x.id, ui.Box { h: .Hug }, |mut v| {
+        gn.uikit.hr(mut v, "h")
+        v.row("r", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.xy(16.0, 14.0) }, |mut v| {
+            icon_box(mut v, "i", tool_icon(x.kind), true)
+            let state = if games.is_empty() { a.t("settings.tools.notInstalled") } else { a.count("settings.tools.inGames", games.len()) }
+            let open = a.t("settings.tools.viewGames")
+            let side = gn.uikit.measure(mut v, state, gn.uikit.Ink { size: 12.0, weight: .Medium }) + (if games.is_empty() { 17.0 } else { 47.0 + btn_w(mut v, open, false) }) + 14.0
+            let room = w - 32.0 - 54.0 - side
+            v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
+                gn.uikit.txt_fill(mut v, "n", x.name, gn.uikit.Ink { size: 15.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                gn.uikit.para(mut v, "s", tool_about(a, x.kind), std.num.min<f32>(400.0, room), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+                v.row("l", ui.Box { w: .Hug, h: .Hug }, |mut v| {
+                    if !x.source_url.is_empty() { v.on_click(.Do(.OpenToolSource(x.id.clone()))) }
+                    gn.uikit.txt(mut v, "t", a.tp("settings.tools.licenseSource", [("license", x.license.clone())]), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, hover: gn.uikit.COLOR_TEXT_DEFAULT })
+                })
+            })
+
+            if games.is_empty() { gn.uikit.pill(mut v, "p", state, .Neutral) } else {
+                gn.uikit.pill(mut v, "p", state, .Success, .Some(.CircleCheck))
+                act(mut v, "g", open, gn.uikit.Btn {}, .None)
+                opens(mut v, .Select("tool:${x.id}"))
+            }
+        })
+    })
+}
+
+fn tools_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    let t = a.snap.tools.clone()
+    let p = a.snap.preferences.clone()
+    group(mut v, "all", a.t("settings.tools.supportedTools"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        for x in t.catalog {
+            tool_line(a, mut v, x, w)
+        }
+        switch_line(a, mut v, "check", w, "settings.tools.autoCheck", a.t("settings.tools.autoCheckHelp"), p.tool_auto_check, .Do(.Preference(.ToolAutoCheck(!p.tool_auto_check))))
+        let names = [a.t("settings.tools.channel.stable"), a.t("settings.tools.channel.nightly")]
+        let side_chan = segment_w(mut v, [names[0].clone(), names[1].clone()])
+        line(a, mut v, "chan", w, SettingLine { label: a.t("settings.tools.defaultChannel"), help: a.t("settings.tools.defaultChannelHelp"), side: side_chan }, |mut v| {
+            gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: names[0].clone() }, gn.uikit.Segment { label: names[1].clone() }], if p.tool_default_channel is .Stable { 0u64 } else { 1u64 }, 12.0, false, |n| .Do(.Preference(.ToolDefaultChannel(if n == 0u64 { .Stable } else { .Nightly }))))
+        })
+    })
+    let none = t.total_cache_archives == 0u64
+    group(mut v, "cache", a.t("settings.tools.downloadCache"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.tools.clearCache"), gn.uikit.Btn { h: 32.0, icon: .Some(.Trash), disabled: none }, .All([.Do(.Tool(.ClearCache)), .Say("settings.toolCacheCleared")]))), |mut v, _| { cache_list(a, mut v) })
+}

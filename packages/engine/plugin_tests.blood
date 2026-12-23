@@ -1,0 +1,159 @@
+namespace gn.engine
+
+const KEY: [u8; 32] = [7u8; 32]
+
+fn t_package(version: str, more: str, seed: [u8; 32]) -> Vec<u8> {
+    let m = "{\"schema\":1,\"id\":\"com.example.helper\",\"kind\":\"extension\",\"name\":\"Helper\",\"version\":\"$version\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.9.9\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"entrypoint\":\"bin/helper\"},{\"os\":\"windows\",\"arch\":\"x86_64\",\"entrypoint\":\"bin/helper\"}],\"publisher\":{\"name\":\"Someone\",\"key_id\":\"main\",\"public_key\":\"${gn.plugin_pack.public_key(seed)}\"},\"license\":{\"expression\":\"MIT\",\"files\":[\"LICENSE\"]},\"resident\":true,\"events\":[\"app.started\",\"library.changed\"],\"permissions\":[{\"id\":\"library.read\",\"required\":true,\"reason\":\"Reads the games.\"},{\"id\":\"notifications.publish\",\"reason\":\"Tells you.\"}$more]}"
+    try { gn.plugin_pack.make([("plugin.json", std.bytes.of_str(m)), ("LICENSE", std.bytes.of_str("MIT")), ("bin/helper", std.bytes.of_str("program $version"))], seed, true)? } catch { gn.plugin.Bad { .. } => [] }
+}
+
+fn t_ask(mut c: Core, method: str, params: str) -> Reply {
+    c.px.replies = []
+    c.handle(.Plugin(PluginCall { ticket: 9u64, plugin: "com.example.helper", account: c.m.account.clone(), method: method.clone(), params: params.clone() }))
+    for r in c.px.replies { if r.0 == 9u64 { return r.1.clone() } }
+    Reply { code: "waits" }
+}
+
+test "a plugin package is looked at, installed, renewed, taken back and removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-plugins")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let one = gn.os.join(dir.path(), "one.gnplugin")
+            std.sys.Fs.write(one, t_package("1.0.0", "", KEY))?
+            std.sync.Shared.with_mutex(lab, |mut l| l.picked = one.clone())
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            // Without an account there is nobody to give permissions.
+            c.handle(.Command(.Plugin(.Import)))
+            settle_all(mut c, lab)
+            assert c.snap.plugin_view.problem == "account"
+            c.nonce = "n1"
+            c.handle(.Command(.Auth(.StartSignIn(.Google))))
+            settle_all(mut c, lab)
+            c.handle(.Outside("app.gamenode://home?desktop_attempt=n1&cookie=better-auth.session_token%3Dtok.sig%3B%20Path%3D%2F"))
+            settle_all(mut c, lab)
+            assert c.m.account == "u1"
+            c.handle(.Command(.Plugin(.Import)))
+            settle_all(mut c, lab)
+            let .Some(r) = c.snap.plugin_view.review else { assert false; return }
+            assert r.name == "Helper" && r.problem.is_empty() && r.development && r.parts[0].license_text == "MIT" && r.parts[0].permissions.len() == 2u64
+            c.handle(.Command(.Plugin(.Install { granted: [] })))
+            settle_all(mut c, lab)
+            assert c.snap.plugin_view.review is .None
+            assert c.snap.plugins.len() == 2u64
+            let p = c.snap.plugins[1].clone()
+            assert !p.official && p.running && p.permissions[0].granted && !p.permissions[1].granted
+            // The extension that stays open starts, and its files are the ones of the package.
+            assert c.px.stays.len() == 1u64
+            let .Some(start) = start_of(c, "com.example.helper") else { assert false; return }
+            assert untouched(start.dir, start.check)
+            assert start.context.granted == ["library.read"]
+
+            // A plugin gets what the user allowed, and nothing more.
+            assert t_ask(mut c, "library.list", "{}").code.is_empty()
+            assert t_ask(mut c, "notifications.publish", "{\"title\":\"Hi\"}").code == "permission_denied"
+            c.handle(.Command(.Plugin(.SetPermission { plugin_id: "com.example.helper", permission: "notifications.publish", on: true })))
+            assert t_ask(mut c, "notifications.publish", "{\"title\":\"Hi\"}").code.is_empty()
+            for _ in 0..4u64 { let _ = t_ask(mut c, "notifications.publish", "{\"title\":\"Hi\"}") }
+            assert t_ask(mut c, "notifications.publish", "{\"title\":\"Hi\"}").code == "rate_limited"
+            assert t_ask(mut c, "library.hide", "{\"key\":\"x\"}").code == "permission_denied"
+            settle_all(mut c, lab)
+            assert c.snap.plugin_view.notes.len() == 5u64
+
+            // A plugin may show a game with another name while the user allows it.
+            c.m.entries.insert("shop:1", gn.library.Entry { key: "shop:1", provider: "shop", store_id: "1", name: .Some("game_1") })
+            let before = rights_of(c, "com.example.helper")
+            put_rights(mut c, gn.store.PluginRights { granted: ["library.read", "library.write"], ..before.clone() })
+            assert t_ask(mut c, "library.rename", "{\"key\":\"shop:1\",\"name\":\" Real Name \"}").code.is_empty()
+            assert c.m.names.lookup("shop:1") == Option.Some("Real Name")
+            assert t_ask(mut c, "library.get", "{\"key\":\"shop:1\"}").value.contains("\"title\":\"Real Name\",\"store_title\":\"game_1\"")
+            assert t_ask(mut c, "library.rename", "{\"key\":\"shop:2\",\"name\":\"x\"}").code == "not_found"
+            assert t_ask(mut c, "artwork.get", "{\"key\":\"shop:1\"}").code == "not_found"
+            c.handle(.Command(.Plugin(.SetPermission { plugin_id: "com.example.helper", permission: "library.write", on: false })))
+            put_rights(mut c, before)
+            plugin_names(mut c)
+            assert c.m.names.is_empty()
+            settle_all(mut c, lab)
+            let _ = c.m.entries.remove("shop:1")
+
+            // Another publisher cannot take over the plugin; a new version of the same one can.
+            std.sys.Fs.write(one, t_package("2.0.0", "", [8u8; 32]))?
+            c.handle(.Command(.Plugin(.Import)))
+            settle_all(mut c, lab)
+            assert c.snap.plugin_view.review is .Some(x) && x.problem == "publisher_changed"
+            c.handle(.Command(.Plugin(.CloseReview)))
+            std.sys.Fs.write(one, t_package("2.0.0", "", KEY))?
+            c.handle(.Command(.Plugin(.Import)))
+            settle_all(mut c, lab)
+            assert c.snap.plugin_view.review is .Some(x) && x.problem.is_empty() && x.parts[0].installed == "1.0.0" && x.parts[0].permissions[1].granted
+            // The file changes after the user looked at it.
+            std.sys.Fs.write(one, t_package("2.0.1", "", KEY))?
+            c.handle(.Command(.Plugin(.Install { granted: [("com.example.helper", "notifications.publish")] })))
+            settle_all(mut c, lab)
+            assert c.snap.plugin_view.problem == "changed" && c.snap.plugins[1].version == "1.0.0"
+            c.handle(.Command(.Plugin(.Import)))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Plugin(.Install { granted: [("com.example.helper", "notifications.publish")] })))
+            settle_all(mut c, lab)
+            assert c.snap.plugins[1].version == "2.0.1" && c.snap.plugins[1].before == "1.0.0" && c.snap.plugins[1].permissions[1].granted
+            c.handle(.Command(.Plugin(.RollBack("com.example.helper"))))
+            settle_all(mut c, lab)
+            assert c.snap.plugins[1].version == "1.0.0"
+            let .Some(old) = start_of(c, "com.example.helper") else { assert false; return }
+            assert untouched(old.dir, old.check)
+            std.sys.Fs.write(old.exe, std.bytes.of_str("other"))?
+            assert !untouched(old.dir, old.check)
+
+            // The next start knows the plugin again.
+            let again = Core.new(setup(dir.path()), 2000)
+            settle_all(mut again, lab)
+            assert again.m.account == "u1" && again.snap.plugins.len() == 2u64 && again.snap.plugins[1].running
+            // Another account has allowed nothing.
+            again.m.set_account("bia")
+            plugins_account(mut again)
+            assert start_of(again, "com.example.helper") is .None
+            again.m.set_account("u1")
+            plugins_account(mut again)
+            assert start_of(again, "com.example.helper") is .Some(_)
+            again.handle(.Command(.SetPluginEnabled { plugin_id: "com.example.helper", enabled: false }))
+            assert start_of(again, "com.example.helper") is .None
+            again.handle(.Command(.Plugin(.Remove { plugin_id: "com.example.helper", keep_data: false })))
+            settle_all(mut again, lab)
+            assert again.snap.plugins.len() == 1u64
+            assert (std.sys.Fs.list(gn.os.join(plugin_packages(plugins_root(again)), "com.example.helper")) ?? []).is_empty()
+        }
+    }
+}
+
+test "the private values, the shared data and the network keep to their limits" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-services")?
+        defer dir.close()?
+        assert t_store(dir.path(), "storage.put", "{\"key\":\"a.b\",\"value\":{\"n\":[1,2]}}") == "null"
+        assert t_store(dir.path(), "storage.get", "{\"key\":\"a.b\"}") == "{\"value\":{\"n\":[1,2]}}"
+        assert t_store(dir.path(), "storage.get", "{\"key\":\"none\"}") == "{\"value\":null}"
+        assert t_store(dir.path(), "storage.list", "{}") == "{\"keys\":[\"a.b\"]}"
+        assert t_store(dir.path(), "storage.put", "{\"key\":\"../a\",\"value\":1}") == "!bad_params"
+        assert t_store(dir.path(), "storage.put", "{\"key\":\"A\",\"value\":1}") == "!bad_params"
+        assert t_store(dir.path(), "storage.delete", "{\"key\":\"a.b\"}") == "null"
+        assert t_store(dir.path(), "storage.get", "{\"key\":\"a.b\"}") == "{\"value\":null}"
+        assert public_origin("https://Example.com/a?b") == "https://example.com"
+        assert public_origin("http://example.com/").is_empty() && public_origin("https://127.0.0.1/").is_empty() && public_origin("https://[::1]/").is_empty() && public_origin("https://nas.local/").is_empty() && public_origin("https://localhost/").is_empty()
+        std.sys.Fs.write(gn.os.join(dir.path(), "x.txt"), std.bytes.of_str("hello"))?
+        assert t_place(dir.path(), "files.read", "{\"path\":\"x.txt\"}") == "{\"text\":\"hello\"}"
+        assert t_place(dir.path(), "files.write", "{\"path\":\"sub/y.txt\",\"text\":\"y\"}") == "null"
+        assert t_place(dir.path(), "files.read", "{\"path\":\"sub/y.txt\"}") == "{\"text\":\"y\"}"
+        assert t_place(dir.path(), "files.read", "{\"path\":\"../x.txt\"}") == "!bad_params"
+        assert t_place(dir.path(), "files.read", "{\"path\":\"/etc/passwd\"}") == "!bad_params"
+        if !std.os.windows() {
+            std.sys.Fs.symlink("/etc", gn.os.join(dir.path(), "out"))?
+            assert t_place(dir.path(), "files.list", "{\"path\":\"out\"}") == "!permission_denied"
+        }
+    }
+}
+
+fn t_store(dir: str, method: str, params: str) -> str needs { std.sys.Fs } { let b = std.bytes.of_str(params); try { storage(gn.os.join(dir, "store"), method, std.json.Cursor.new(b))? } catch { gn.plugin.Fault { code, .. } => "!$code" } }
+fn t_place(dir: str, method: str, params: str) -> str needs { std.sys.Fs } { let b = std.bytes.of_str(params); try { place_work(std.json.encode(dir.clone()), method, std.json.Cursor.new(b))? } catch { gn.plugin.Fault { code, .. } => "!$code" } }

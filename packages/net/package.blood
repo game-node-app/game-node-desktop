@@ -1,0 +1,39 @@
+Package {
+    name: "gn.net"
+    src: "."
+    deps: [
+        Dep { name: "brotli", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["blood_net_*"]
+        common: Link { include_dirs: [".", "shim"], c_sources: ["shim/transfer.c"] }
+        linux: Link {
+            c_sources: ["shim/linux/net_soup.c"]
+            c_flags: [
+                "-std=c11",
+                "-D_GNU_SOURCE",
+                "-Wall",
+                "-Wextra",
+                "-Wno-unused-parameter",
+                "-I/usr/include/libsoup-3.0",
+                "-I/usr/include/glib-2.0",
+                "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/lib/glib-2.0/include",
+            ]
+            libs: ["soup-3.0", "gio-2.0", "gobject-2.0", "glib-2.0"]
+        }
+        windows: Link {
+            c_sources: ["shim/windows/net_winhttp.c"]
+            c_flags: [
+                "-std=c11",
+                "-DWIN32_LEAN_AND_MEAN",
+                "-DNOMINMAX",
+                "-DUNICODE",
+                "-D_UNICODE",
+                "-Wall",
+                "-Wextra",
+                "-Wno-unused-parameter",
+            ]
+            libs: ["winhttp", "kernel32"]
+        }
+    }
+}

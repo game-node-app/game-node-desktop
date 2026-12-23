@@ -84,15 +84,23 @@ Backup work SHALL be serialized, cancellable and bounded, with retries for trans
 - **THEN** it reconciles that job with stored backups and retries only once the game is known to be stopped
 
 ### Requirement: Backups retain useful version history
-The application SHALL offer Backup now when stopped and a history with timestamps, result and size. It SHALL retain ten successful changed snapshots per installation/profile by default, avoid new versions for unchanged data, and keep histories separate for distinct installations. Failed backups SHALL not cause retention pruning of usable snapshots. Removing an entry SHALL not delete its archives.
+The application SHALL offer Backup now when stopped and a history with timestamps, result and size. It SHALL retain a user-chosen number of successful changed snapshots per installation/profile (5, 10, 20 or 50; ten by default), avoid new versions for unchanged data, and keep histories separate for distinct installations. Failed backups SHALL not cause retention pruning of usable snapshots. Removing an entry SHALL not delete its archives.
 
 #### Scenario: Unchanged save
 - **WHEN** Backup now runs and the protected data has not changed
 - **THEN** history reports unchanged without adding a redundant version
 
 #### Scenario: Successful eleventh version
-- **WHEN** an eleventh changed automatic backup succeeds
+- **WHEN** an eleventh changed automatic backup succeeds with the default retention
 - **THEN** the newest ten ordinary successful versions remain, with protected recovery snapshots retained separately
+
+#### Scenario: Lower the retention
+- **WHEN** the user changes retention from 20 to 5 for a game with twelve ordinary versions
+- **THEN** nothing is deleted immediately, and the next successful changed backup keeps the newest five ordinary versions and every recovery snapshot
+
+#### Scenario: Retention is per game
+- **WHEN** the user sets retention to 50 for one game
+- **THEN** other games keep their own retention
 
 ### Requirement: Restore is explicit and recoverable
 Restore SHALL require the user to select a backup, preview its target files and registry keys, and confirm replacement. It SHALL require the game to be stopped, create and verify a recovery backup of existing affected data, and abort if that recovery step fails. Automatic restore SHALL not occur on launch. Restore SHALL preserve unrelated files and report partial failures accurately.
@@ -126,3 +134,47 @@ A manifest found inside a game folder SHALL not be executed or automatically tru
 #### Scenario: Unexpected secondary manifest
 - **WHEN** discovery finds `.ludusavi.yaml` inside a game installation
 - **THEN** it cannot silently expand the selected save profile's backup or restore locations
+
+### Requirement: Each backup version says why it exists
+Each version in a game's backup history SHALL show when it was made and why: after a play session with that session's length, manual (Backup now), or recovery (made before a restore). A version whose origin the application did not record SHALL show only its time and size.
+
+#### Scenario: After a play session
+- **WHEN** an automatic backup runs after a 42-minute session and succeeds
+- **THEN** its history row reads After a play session · 42 min with its time and size
+
+#### Scenario: Recovery backup
+- **WHEN** a restore creates a recovery backup of the current saves
+- **THEN** that version is listed as Recovery backup with a distinct icon
+
+#### Scenario: Unknown origin
+- **WHEN** the history lists a version created before this information was recorded
+- **THEN** the row shows its time and size and no reason
+
+### Requirement: Backup history shows the space it uses
+The save protection dialog SHALL show the total size of the game's listed backup versions, recovery snapshots included, and update it after each backup, restore or pruning.
+
+#### Scenario: Space used
+- **WHEN** a game's history lists twelve versions totalling 84 MB
+- **THEN** the dialog shows 84 MB used in 12 copies
+
+### Requirement: Default retention for new games
+Settings SHALL set the default number of ordinary versions kept per game (5, 10, 20 or 50; ten by default). Games without their own retention choice SHALL use the default; a game's own choice SHALL take precedence. Lowering the default SHALL NOT delete anything immediately; pruning SHALL happen at each game's next successful changed backup.
+
+#### Scenario: Change the default
+- **WHEN** the user sets the default to 20 and one game has its own retention of 5
+- **THEN** other games keep up to 20 versions after their next backup, and that game keeps 5
+
+#### Scenario: Lower the default
+- **WHEN** the default changes from 20 to 5 for a game with twelve versions and no own choice
+- **THEN** nothing is deleted until that game's next successful changed backup, which keeps the newest five
+
+### Requirement: Backup space used per game
+The application SHALL report the total space used by local backups and, per game with backups, its space and number of versions, recovery snapshots included. Computing it SHALL run off the UI thread and SHALL refresh after backups, restores and pruning.
+
+#### Scenario: Space after a backup
+- **WHEN** a 40 MB version is added for a game
+- **THEN** that game's space and version count and the total increase accordingly
+
+#### Scenario: Removed game
+- **WHEN** a game is removed but its archives remain
+- **THEN** its backups still count toward the total and appear under the game's last known title

@@ -1,0 +1,669 @@
+/// The tables of the local database, and how a file comes to their present shape.
+///
+/// Rules of the model:
+/// - One fact has one place. Lists are rows of their own table, never text in a column. The only JSON
+///   is the manifest of a plugin, which is a signed document of its publisher.
+/// - Every table is STRICT. Words, switches and pairs of columns have a CHECK.
+/// - No table is WITHOUT ROWID: there the SQLite of Blood reads the whole table for an UPDATE or a DELETE
+///   that names only the first columns of the key.
+/// - What belongs to a GameNode account refers to `accounts`, and parts refer to their whole.
+/// - `game_id` is a number of the GameNode catalog, and `entry_key` is `<store>:<id in the store>`. They
+///   have no foreign key: a choice of the user must outlive a game that a store does not list today.
+/// - Times are Unix seconds, in UTC.
+///
+/// A released migration never changes. A new shape is a new migration at the end.
+namespace gn.store
+
+const TABLES: str = """
+    -- The program -------------------------------------------------------------------------------
+
+    CREATE TABLE preferences (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        start_with_windows INTEGER NOT NULL CHECK (start_with_windows IN (0, 1)),
+        start_minimized INTEGER NOT NULL CHECK (start_minimized IN (0, 1)),
+        close_to_tray INTEGER NOT NULL CHECK (close_to_tray IN (0, 1)),
+        locale TEXT NOT NULL CHECK (locale IN ('system', 'en', 'ptBr')),
+        show_status_bar INTEGER NOT NULL CHECK (show_status_bar IN (0, 1)),
+        start_scope TEXT NOT NULL CHECK (start_scope IN ('last', 'all', 'installed', 'favorites', 'recent')),
+        discovery_on_start INTEGER NOT NULL CHECK (discovery_on_start IN (0, 1)),
+        discovery_realtime INTEGER NOT NULL CHECK (discovery_realtime IN (0, 1)),
+        tool_auto_check INTEGER NOT NULL CHECK (tool_auto_check IN (0, 1)),
+        tool_default_channel TEXT NOT NULL CHECK (tool_default_channel IN ('stable', 'nightly'))
+    ) STRICT;
+
+    -- Stores whose games that are only shared stay out of the library.
+    CREATE TABLE shared_excluded_stores (store TEXT PRIMARY KEY) STRICT;
+
+    CREATE TABLE window_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        x INTEGER,
+        y INTEGER,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        maximized INTEGER NOT NULL CHECK (maximized IN (0, 1))
+    ) STRICT;
+
+    CREATE TABLE playtime_preferences (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        sync_enabled INTEGER NOT NULL DEFAULT 1 CHECK (sync_enabled IN (0, 1)),
+        sync_explained INTEGER NOT NULL DEFAULT 0 CHECK (sync_explained IN (0, 1)),
+        source TEXT NOT NULL DEFAULT 'Store' CHECK (source IN ('Store', 'Internal'))
+    ) STRICT;
+
+    CREATE TABLE backup_preferences (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        automatic INTEGER NOT NULL CHECK (automatic IN (0, 1)),
+        destination TEXT NOT NULL,
+        retention INTEGER NOT NULL CHECK (retention > 0)
+    ) STRICT;
+
+    CREATE TABLE app_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        -- The program that opened gamenode: addresses before this one took them over.
+        previous_scheme_handler TEXT,
+        folders_checked_at INTEGER
+    ) STRICT;
+
+    -- Accounts ----------------------------------------------------------------------------------
+
+    -- GameNode accounts that were used here. After a sign-out only the id stays, for its library.
+    CREATE TABLE accounts (
+        id TEXT PRIMARY KEY CHECK (id <> ''),
+        is_current INTEGER NOT NULL DEFAULT 0 CHECK (is_current IN (0, 1)),
+        name TEXT,
+        email TEXT,
+        image TEXT,
+        -- When the whole GameNode library was last read.
+        library_read_at INTEGER,
+        CHECK (is_current = 0 OR name IS NOT NULL)
+    ) STRICT;
+    CREATE UNIQUE INDEX accounts_current ON accounts (is_current) WHERE is_current = 1;
+
+    -- The account at each store. Its secret is in the credential store of the system.
+    CREATE TABLE store_accounts (
+        store TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        name TEXT,
+        verified_at INTEGER,
+        synced_at INTEGER
+    ) STRICT;
+
+    -- The library -------------------------------------------------------------------------------
+
+    -- What the last scans of a store found.
+    CREATE TABLE store_scans (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        store TEXT NOT NULL,
+        scanned_at INTEGER,
+        scan_error TEXT,
+        catalog_at INTEGER,
+        catalog_error TEXT,
+        shared_at INTEGER,
+        shared_error TEXT,
+        install_root TEXT,
+        library_folders INTEGER,
+        detected INTEGER CHECK (detected IN (0, 1)),
+        PRIMARY KEY (account_id, store)
+    ) STRICT;
+
+    -- The games of the stores.
+    CREATE TABLE library_entries (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        entry_key TEXT NOT NULL,
+        store TEXT NOT NULL,
+        store_game_id TEXT NOT NULL,
+        name TEXT,
+        install_dir TEXT NOT NULL,
+        installed INTEGER NOT NULL CHECK (installed IN (0, 1)),
+        owned INTEGER NOT NULL CHECK (owned IN (0, 1)),
+        shared INTEGER NOT NULL CHECK (shared IN (0, 1)),
+        first_seen_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, entry_key),
+        CHECK (entry_key = store || ':' || store_game_id)
+    ) STRICT;
+
+    -- Facts that only the plugin of the store understands.
+    CREATE TABLE library_entry_fields (
+        account_id TEXT NOT NULL,
+        entry_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (account_id, entry_key, name),
+        FOREIGN KEY (account_id, entry_key) REFERENCES library_entries (account_id, entry_key) ON DELETE CASCADE
+    ) STRICT;
+
+    -- How a game starts: an address, or a program inside a folder. The user approves it once.
+    CREATE TABLE library_entry_targets (
+        account_id TEXT NOT NULL,
+        entry_key TEXT NOT NULL,
+        address TEXT,
+        root TEXT,
+        path TEXT,
+        working_directory TEXT,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        approved INTEGER NOT NULL CHECK (approved IN (0, 1)),
+        available INTEGER NOT NULL CHECK (available IN (0, 1)),
+        reported_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, entry_key),
+        FOREIGN KEY (account_id, entry_key) REFERENCES library_entries (account_id, entry_key) ON DELETE CASCADE,
+        CHECK ((address IS NOT NULL AND root IS NULL AND path IS NULL AND working_directory IS NULL)
+            OR (address IS NULL AND root IS NOT NULL AND path IS NOT NULL AND working_directory IS NOT NULL))
+    ) STRICT;
+
+    CREATE TABLE library_entry_target_arguments (
+        account_id TEXT NOT NULL,
+        entry_key TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (account_id, entry_key, position),
+        FOREIGN KEY (account_id, entry_key) REFERENCES library_entry_targets (account_id, entry_key) ON DELETE CASCADE
+    ) STRICT;
+
+    -- Games of the GameNode catalog that the app knows. They are the same for every account.
+    CREATE TABLE games (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        release_year INTEGER,
+        cover_url TEXT
+    ) STRICT;
+
+    CREATE TABLE game_platforms (
+        game_id INTEGER NOT NULL REFERENCES games (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        PRIMARY KEY (game_id, position)
+    ) STRICT;
+
+    -- The catalog games that the library of an account uses, with its copy of the cover.
+    CREATE TABLE account_games (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        game_id INTEGER NOT NULL REFERENCES games (id) ON DELETE CASCADE,
+        cover_file TEXT,
+        cover_failed_at INTEGER,
+        PRIMARY KEY (account_id, game_id)
+    ) STRICT;
+    CREATE INDEX account_games_by_game ON account_games (game_id);
+
+    -- The answers of GameNode to "which games have this id in this store". One without games is an answer too.
+    CREATE TABLE auto_matches (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        category INTEGER NOT NULL,
+        uid TEXT NOT NULL,
+        checked_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, category, uid)
+    ) STRICT;
+
+    CREATE TABLE auto_match_games (
+        account_id TEXT NOT NULL,
+        category INTEGER NOT NULL,
+        uid TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        game_id INTEGER NOT NULL,
+        PRIMARY KEY (account_id, category, uid, position),
+        FOREIGN KEY (account_id, category, uid) REFERENCES auto_matches (account_id, category, uid) ON DELETE CASCADE
+    ) STRICT;
+
+    -- The game that a person or a plugin chose. No game means "none of them".
+    CREATE TABLE chosen_matches (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        entry_key TEXT NOT NULL,
+        game_id INTEGER,
+        chosen_at INTEGER NOT NULL,
+        by_plugin INTEGER NOT NULL CHECK (by_plugin IN (0, 1)),
+        PRIMARY KEY (account_id, entry_key)
+    ) STRICT;
+
+    -- `pending` waits for GameNode. A row that is off and pending is a favourite to remove there.
+    CREATE TABLE favorites (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        game_id INTEGER NOT NULL,
+        is_favorite INTEGER NOT NULL CHECK (is_favorite IN (0, 1)),
+        pending INTEGER NOT NULL CHECK (pending IN (0, 1)),
+        PRIMARY KEY (account_id, game_id),
+        CHECK (is_favorite = 1 OR pending = 1)
+    ) STRICT;
+
+    -- `hidden` entries show on request. `removed` ones are out of the library.
+    CREATE TABLE set_aside_entries (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        entry_key TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK (reason IN ('hidden', 'removed')),
+        PRIMARY KEY (account_id, reason, entry_key)
+    ) STRICT;
+
+    -- What the library shows: scope, filters, order. View 0 is the present one, the others are saved views.
+    CREATE TABLE library_views (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        id INTEGER NOT NULL CHECK (id >= 0),
+        name TEXT,
+        position INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        scope TEXT NOT NULL CHECK (scope IN ('All', 'Installed', 'Favorites', 'Recent', 'Running', 'Collection', 'SavedView')),
+        scope_collection_id TEXT,
+        scope_view_id INTEGER,
+        sort_key TEXT NOT NULL CHECK (sort_key IN ('Title', 'Provider', 'MatchStatus', 'GameNodeStatus', 'ReleaseYear', 'Playtime', 'LastPlayed', 'DateAdded')),
+        sort_direction TEXT NOT NULL CHECK (sort_direction IN ('Ascending', 'Descending')),
+        grouping TEXT NOT NULL CHECK (grouping IN ('None', 'Store', 'GameNodeStatus', 'MatchState', 'Installation', 'ReleaseDecade')),
+        display TEXT NOT NULL CHECK (display IN ('Grid', 'List')),
+        only_installed INTEGER NOT NULL CHECK (only_installed IN (0, 1)),
+        only_owned INTEGER NOT NULL CHECK (only_owned IN (0, 1)),
+        only_shared INTEGER NOT NULL CHECK (only_shared IN (0, 1)),
+        playtime TEXT NOT NULL CHECK (playtime IN ('Any', 'AtLeast10h', 'AtLeast100h')),
+        played TEXT NOT NULL CHECK (played IN ('Any', 'Played', 'Unplayed')),
+        last_played TEXT NOT NULL CHECK (last_played IN ('Any', 'Last7Days', 'Last30Days', 'Last90Days', 'LastYear', 'OlderThanYear')),
+        added TEXT NOT NULL CHECK (added IN ('Any', 'Last7Days', 'Last30Days', 'Last90Days', 'LastYear', 'OlderThanYear')),
+        release TEXT NOT NULL CHECK (release IN ('Any', 'Earlier', 'Unknown', 'Decade')),
+        release_decade INTEGER,
+        favorites_only INTEGER NOT NULL CHECK (favorites_only IN (0, 1)),
+        running_only INTEGER NOT NULL CHECK (running_only IN (0, 1)),
+        show_hidden INTEGER NOT NULL CHECK (show_hidden IN (0, 1)),
+        PRIMARY KEY (account_id, id),
+        CHECK ((id = 0) = (name IS NULL)),
+        CHECK ((scope = 'Collection') = (scope_collection_id IS NOT NULL)),
+        CHECK ((scope = 'SavedView') = (scope_view_id IS NOT NULL)),
+        CHECK ((release = 'Decade') = (release_decade IS NOT NULL))
+    ) STRICT;
+
+    -- The filters of a view that take more than one value.
+    CREATE TABLE library_view_filters (
+        account_id TEXT NOT NULL,
+        view_id INTEGER NOT NULL,
+        filter TEXT NOT NULL CHECK (filter IN ('store', 'match', 'status', 'execution')),
+        position INTEGER NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (account_id, view_id, filter, position),
+        FOREIGN KEY (account_id, view_id) REFERENCES library_views (account_id, id) ON DELETE CASCADE,
+        CHECK (filter <> 'match' OR value IN ('Matched', 'Ambiguous', 'Unmatched', 'NoGame')),
+        CHECK (filter <> 'status' OR value IN ('Playing', 'Finished', 'Planned', 'Ongoing', 'Dropped', 'InLibrary', 'NotInLibrary')),
+        CHECK (filter <> 'execution' OR value IN ('Native', 'Proton', 'Unknown'))
+    ) STRICT;
+
+    -- The sizes and panes of the library window.
+    CREATE TABLE library_layouts (
+        account_id TEXT PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
+        cover_size TEXT NOT NULL CHECK (cover_size IN ('Small', 'Medium', 'Large')),
+        sidebar_width INTEGER NOT NULL,
+        detail_width INTEGER NOT NULL,
+        detail_open INTEGER NOT NULL CHECK (detail_open IN (0, 1)),
+        sidebar_collapsed INTEGER NOT NULL CHECK (sidebar_collapsed IN (0, 1))
+    ) STRICT;
+
+    CREATE TABLE collapsed_groups (
+        account_id TEXT NOT NULL REFERENCES library_layouts (account_id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        grouping TEXT NOT NULL CHECK (grouping IN ('None', 'Store', 'GameNodeStatus', 'MatchState', 'Installation', 'ReleaseDecade')),
+        group_id TEXT NOT NULL,
+        PRIMARY KEY (account_id, position)
+    ) STRICT;
+
+    -- The library at GameNode, as it was last read ----------------------------------------------
+
+    CREATE TABLE collections (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        default_status TEXT CHECK (default_status IN ('Playing', 'Finished', 'Planned', 'Dropped', 'Ongoing')),
+        PRIMARY KEY (account_id, id)
+    ) STRICT;
+
+    CREATE TABLE account_entries (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        game_id INTEGER NOT NULL,
+        entry_id TEXT NOT NULL,
+        status TEXT CHECK (status IN ('Playing', 'Finished', 'Planned', 'Dropped', 'Ongoing')),
+        finished_at TEXT,
+        PRIMARY KEY (account_id, game_id)
+    ) STRICT;
+
+    -- A collection may be newer here than the list of collections, so it has no foreign key.
+    CREATE TABLE account_entry_collections (
+        account_id TEXT NOT NULL,
+        game_id INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        collection_id TEXT NOT NULL,
+        PRIMARY KEY (account_id, game_id, position),
+        FOREIGN KEY (account_id, game_id) REFERENCES account_entries (account_id, game_id) ON DELETE CASCADE
+    ) STRICT;
+
+    CREATE TABLE account_entry_platforms (
+        account_id TEXT NOT NULL,
+        game_id INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        platform_id INTEGER NOT NULL,
+        PRIMARY KEY (account_id, game_id, position),
+        FOREIGN KEY (account_id, game_id) REFERENCES account_entries (account_id, game_id) ON DELETE CASCADE
+    ) STRICT;
+
+    -- Play time ---------------------------------------------------------------------------------
+
+    -- A session without an end still runs, or the app stopped after `checkpoint_at`.
+    CREATE TABLE play_sessions (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        entry_key TEXT NOT NULL,
+        game_id INTEGER,
+        started_at INTEGER NOT NULL,
+        checkpoint_at INTEGER NOT NULL,
+        ended_at INTEGER
+    ) STRICT;
+    CREATE INDEX play_sessions_by_account ON play_sessions (account_id, started_at);
+
+    -- The counters of the stores.
+    CREATE TABLE play_totals (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        entry_key TEXT NOT NULL,
+        seconds INTEGER NOT NULL CHECK (seconds >= 0),
+        last_played_at INTEGER,
+        game_id INTEGER,
+        PRIMARY KEY (account_id, entry_key)
+    ) STRICT;
+
+    -- The last play time that GameNode accepted or refused for a game of a store.
+    CREATE TABLE play_submissions (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        store TEXT NOT NULL,
+        game_id INTEGER NOT NULL,
+        accepted_seconds INTEGER,
+        rejected_seconds INTEGER,
+        PRIMARY KEY (account_id, store, game_id)
+    ) STRICT;
+
+    CREATE TABLE sync_summaries (
+        account_id TEXT PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
+        completed_at INTEGER NOT NULL,
+        accepted_games INTEGER NOT NULL,
+        stores INTEGER NOT NULL,
+        held INTEGER NOT NULL
+    ) STRICT;
+
+    -- Achievements ------------------------------------------------------------------------------
+
+    -- The counts and the latest unlock are kept beside the list, which the app reads for one game only.
+    CREATE TABLE achievement_games (
+        id INTEGER PRIMARY KEY,
+        store TEXT NOT NULL,
+        store_account_id TEXT NOT NULL,
+        store_game_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('Ready', 'None', 'Failed')),
+        unlocked INTEGER NOT NULL,
+        total INTEGER NOT NULL,
+        latest_id TEXT,
+        latest_name TEXT,
+        latest_at INTEGER,
+        read_at INTEGER,
+        tried_at INTEGER NOT NULL,
+        failure TEXT,
+        in_portuguese INTEGER NOT NULL CHECK (in_portuguese IN (0, 1)),
+        UNIQUE (store, store_account_id, store_game_id),
+        CHECK (unlocked BETWEEN 0 AND total),
+        CHECK ((latest_id IS NULL) = (latest_name IS NULL))
+    ) STRICT;
+
+    CREATE TABLE achievements (
+        game INTEGER NOT NULL REFERENCES achievement_games (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        hidden INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+        icon TEXT,
+        icon_locked TEXT,
+        unlocked INTEGER NOT NULL CHECK (unlocked IN (0, 1)),
+        unlocked_at INTEGER,
+        -- Hundredths of a percent of all players.
+        rarity INTEGER CHECK (rarity >= 0),
+        PRIMARY KEY (game, id)
+    ) STRICT;
+
+    -- DRM-free games ----------------------------------------------------------------------------
+
+    -- A removed game keeps its row, because its saves and its history stay.
+    CREATE TABLE local_games (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        executable TEXT NOT NULL,
+        root TEXT NOT NULL,
+        working_directory TEXT NOT NULL,
+        file_identity TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        available INTEGER NOT NULL CHECK (available IN (0, 1)),
+        removed INTEGER NOT NULL CHECK (removed IN (0, 1)),
+        may_be_found_again INTEGER NOT NULL CHECK (may_be_found_again IN (0, 1)),
+        custom_cover TEXT,
+        -- The store entry whose play time this game took over.
+        took_over_entry_key TEXT
+    ) STRICT;
+
+    -- Arguments of the start, and the programs that count as the game or as its launcher.
+    CREATE TABLE local_game_values (
+        game_id TEXT NOT NULL REFERENCES local_games (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('argument', 'gameplay', 'launcher')),
+        position INTEGER NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (game_id, kind, position)
+    ) STRICT;
+
+    -- The catalog game that fits one revision of a DRM-free game. No game means that none fits.
+    CREATE TABLE local_game_matches (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        local_game_id TEXT NOT NULL REFERENCES local_games (id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL,
+        game_id INTEGER REFERENCES games (id),
+        PRIMARY KEY (account_id, local_game_id)
+    ) STRICT;
+
+    CREATE TABLE watched_folders (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        checked_at INTEGER,
+        missing_since INTEGER
+    ) STRICT;
+
+    -- Programs in the watched folders that may be games.
+    CREATE TABLE found_games (
+        fingerprint TEXT PRIMARY KEY,
+        folder_id TEXT REFERENCES watched_folders (id) ON DELETE CASCADE,
+        root TEXT NOT NULL,
+        title TEXT NOT NULL,
+        selected_target TEXT,
+        ignored INTEGER NOT NULL CHECK (ignored IN (0, 1)),
+        incomplete INTEGER NOT NULL CHECK (incomplete IN (0, 1)),
+        likely_non_game INTEGER NOT NULL CHECK (likely_non_game IN (0, 1)),
+        suggested_game_id INTEGER,
+        suggested_title TEXT,
+        suggested_year INTEGER,
+        suggested_cover TEXT,
+        suggested_confidence INTEGER,
+        suggested_tone TEXT,
+        CHECK ((suggested_game_id IS NULL) = (suggested_title IS NULL)
+            AND (suggested_game_id IS NULL) = (suggested_confidence IS NULL)
+            AND (suggested_game_id IS NULL) = (suggested_tone IS NULL))
+    ) STRICT;
+
+    CREATE TABLE found_game_targets (
+        fingerprint TEXT NOT NULL REFERENCES found_games (fingerprint) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        PRIMARY KEY (fingerprint, position)
+    ) STRICT;
+
+    CREATE TABLE found_game_evidence (
+        fingerprint TEXT NOT NULL REFERENCES found_games (fingerprint) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('Product', 'Description', 'Executable', 'Folder', 'Manifest', 'ExternalId')),
+        value TEXT NOT NULL,
+        strong INTEGER NOT NULL CHECK (strong IN (0, 1)),
+        PRIMARY KEY (fingerprint, position)
+    ) STRICT;
+
+    -- Saves -------------------------------------------------------------------------------------
+
+    -- The newest profile of a game, by `sequence`, is the one in use.
+    CREATE TABLE save_profiles (
+        sequence INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        local_game_id TEXT NOT NULL REFERENCES local_games (id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        title TEXT NOT NULL,
+        support TEXT NOT NULL CHECK (support IN ('Supported', 'NeedsSelection', 'Unsupported', 'NoSaves')),
+        -- Without a value the general preference counts.
+        automatic INTEGER CHECK (automatic IN (0, 1)),
+        retention INTEGER CHECK (retention > 0),
+        definition TEXT NOT NULL,
+        definition_hash TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX save_profiles_by_game ON save_profiles (local_game_id);
+
+    CREATE TABLE save_profile_places (
+        profile_id TEXT NOT NULL REFERENCES save_profiles (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('file', 'registry')),
+        position INTEGER NOT NULL,
+        place TEXT NOT NULL,
+        PRIMARY KEY (profile_id, kind, position)
+    ) STRICT;
+
+    -- In the order of `sequence`; the oldest ones go first.
+    CREATE TABLE backup_jobs (
+        sequence INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        local_game_id TEXT NOT NULL REFERENCES local_games (id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL REFERENCES save_profiles (id) ON DELETE CASCADE,
+        profile_revision INTEGER NOT NULL,
+        destination TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('Queued', 'Running', 'Unchanged', 'Successful', 'Partial', 'Failed', 'Cancelled')),
+        attempts INTEGER NOT NULL,
+        ready_at INTEGER NOT NULL,
+        backup_id TEXT,
+        error TEXT,
+        -- The play session that asked for the copy, and its length. Without one the user asked.
+        play_session_id TEXT,
+        play_seconds INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX backup_jobs_by_game ON backup_jobs (local_game_id);
+    CREATE INDEX backup_jobs_by_profile ON backup_jobs (profile_id);
+
+    -- Why a stored copy was made. The copies themselves are files. The copy of a restore has a profile name of its own.
+    CREATE TABLE backup_versions (
+        local_game_id TEXT NOT NULL REFERENCES local_games (id) ON DELETE CASCADE,
+        profile TEXT NOT NULL,
+        backup_id TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK (reason IN ('AfterSession', 'Manual', 'Recovery')),
+        play_seconds INTEGER,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (local_game_id, profile, backup_id)
+    ) STRICT;
+
+    -- Game tools --------------------------------------------------------------------------------
+
+    -- The releases that the last check found, newest first.
+    CREATE TABLE tool_releases (
+        tool TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel IN ('stable', 'nightly')),
+        position INTEGER NOT NULL,
+        version TEXT NOT NULL,
+        tag_name TEXT NOT NULL,
+        published_at TEXT NOT NULL,
+        download_url TEXT NOT NULL,
+        asset_name TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        sha256 TEXT,
+        cached_path TEXT,
+        PRIMARY KEY (tool, channel, position)
+    ) STRICT;
+
+    -- Plugins -----------------------------------------------------------------------------------
+
+    -- Plugins of the app or of the user that are turned off.
+    CREATE TABLE disabled_plugins (plugin_id TEXT PRIMARY KEY) STRICT;
+
+    CREATE TABLE installed_plugins (
+        id TEXT PRIMARY KEY,
+        publisher_key TEXT NOT NULL,
+        development INTEGER NOT NULL CHECK (development IN (0, 1)),
+        bundle_id TEXT,
+        bundle_name TEXT,
+        update_sequence INTEGER NOT NULL,
+        CHECK ((bundle_id IS NULL) = (bundle_name IS NULL))
+    ) STRICT;
+
+    -- The version in use, and the one before it for a way back.
+    CREATE TABLE plugin_versions (
+        plugin_id TEXT NOT NULL REFERENCES installed_plugins (id) ON DELETE CASCADE,
+        slot TEXT NOT NULL CHECK (slot IN ('current', 'previous')),
+        folder TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        manifest TEXT NOT NULL CHECK (json_valid(manifest)),
+        PRIMARY KEY (plugin_id, slot)
+    ) STRICT;
+
+    -- An account that uses a plugin, also when it allows nothing.
+    CREATE TABLE plugin_grants (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        plugin_id TEXT NOT NULL REFERENCES installed_plugins (id) ON DELETE CASCADE,
+        PRIMARY KEY (account_id, plugin_id)
+    ) STRICT;
+    CREATE INDEX plugin_grants_by_plugin ON plugin_grants (plugin_id);
+
+    CREATE TABLE plugin_permissions (
+        account_id TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        permission TEXT NOT NULL,
+        PRIMARY KEY (account_id, plugin_id, permission),
+        FOREIGN KEY (account_id, plugin_id) REFERENCES plugin_grants (account_id, plugin_id) ON DELETE CASCADE
+    ) STRICT;
+
+    -- Folders and programs that the user gave to a plugin.
+    CREATE TABLE plugin_places (
+        account_id TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('Folder', 'Program')),
+        path TEXT NOT NULL,
+        PRIMARY KEY (account_id, plugin_id, id),
+        FOREIGN KEY (account_id, plugin_id) REFERENCES plugin_grants (account_id, plugin_id) ON DELETE CASCADE
+    ) STRICT;
+
+    -- Games that a plugin may start with one of those programs.
+    CREATE TABLE plugin_launches (
+        account_id TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        entry_key TEXT NOT NULL,
+        place_id TEXT NOT NULL,
+        PRIMARY KEY (account_id, plugin_id, entry_key),
+        FOREIGN KEY (account_id, plugin_id, place_id) REFERENCES plugin_places (account_id, plugin_id, id) ON DELETE CASCADE
+    ) STRICT;
+    CREATE INDEX plugin_launches_by_place ON plugin_launches (account_id, plugin_id, place_id);
+
+    CREATE TABLE plugin_launch_arguments (
+        account_id TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        entry_key TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (account_id, plugin_id, entry_key, position),
+        FOREIGN KEY (account_id, plugin_id, entry_key) REFERENCES plugin_launches (account_id, plugin_id, entry_key) ON DELETE CASCADE
+    ) STRICT;
+
+    -- The names that a plugin shows for games.
+    CREATE TABLE plugin_game_names (
+        account_id TEXT NOT NULL,
+        plugin_id TEXT NOT NULL,
+        entry_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        PRIMARY KEY (account_id, plugin_id, entry_key),
+        FOREIGN KEY (account_id, plugin_id) REFERENCES plugin_grants (account_id, plugin_id) ON DELETE CASCADE
+    ) STRICT;
+    """
+
+fn migrations() -> Vec<sql.Migration> { [sql.Migration { version: 1, name: "tables", up: TABLES.clone() }] }
+const NEWEST: i64 = 1
+
+/// Brings a new or older database to the present shape. A file of a newer version of the app stays as it is.
+pub fn prepare() -> () needs { sql.Db } fails { sql.Error } {
+    // `sql.migrate` accepts versions that it does not know.
+    let known = sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'".scalar<i64>()? == 1
+    if known { if sql"SELECT coalesce(max(version), 0) FROM schema_migrations".scalar<i64>()? > NEWEST { fail sql.Error.MigrationMismatch { version: NEWEST } } }
+    let _ = sql.migrate(migrations())?
+}

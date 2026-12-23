@@ -1,0 +1,226 @@
+/// The game stores: what the engine knows of them, and the questions to their plugins.
+namespace gn.engine
+
+/// A store, from the manifest of its plugin.
+pub struct StoreInfo {
+    pub id: str
+    pub plugin_id: str
+    pub name: str
+    pub icon: str = ""
+    pub shared_label: Option<str> = .None
+    pub category: Option<u64> = .None
+    pub uid_field: Option<str> = .None
+    pub exclude_ids: Vec<str> = []
+    /// Games that must not get changed files.
+    pub protected_ids: Vec<str> = []
+    /// Addresses with `{id}` for the store id; empty when the store has none.
+    pub launch: str = ""
+    pub install: str = ""
+    pub details: str = ""
+    pub achievements_page: str = ""
+    /// The name GameNode knows this store by for play time.
+    pub playtime_source: str = ""
+    /// The counter needs the session of the account.
+    pub counter_account: bool = false
+    pub has_counter: bool = false
+    pub has_catalog: bool = false
+    pub has_shared: bool = false
+    pub has_achievements: bool = false
+    /// The part of the list of save folders with the ids of this store.
+    pub save_list: str = ""
+    /// With these, a game of this store is known on Linux only by the id its processes carry.
+    pub process_rules: Option<gn.plugin.ProcessRules> = .None
+    pub icon_hosts: Vec<str> = []
+    pub login: Option<gn.plugin.Login> = .None
+}
+
+pub fn StoreInfo.of(m: gn.plugin.Manifest) -> Option<StoreInfo> {
+    let .Some(id) = m.provider_id else { return .None }
+    let p = m.provider
+    .Some(StoreInfo {
+        id: id.clone(), plugin_id: m.id.clone(), name: m.name.clone(), icon: p.icon.clone(), shared_label: p.shared_label.clone(), category: p.category, uid_field: p.uid_field.clone(), exclude_ids: p.exclude_ids.clone(), protected_ids: p.protected_ids.clone()
+        launch: p.launch.clone(), install: p.install.clone(), details: p.details.clone(), achievements_page: p.achievements_page.clone()
+        playtime_source: match p.playtime { .Some(t) => t.source.clone(), .None => "" }, counter_account: match p.playtime { .Some(t) => t.needs_account, .None => false }
+        has_counter: m.has("playtime.counter"), has_catalog: m.has("library.catalog"), has_shared: p.shared_label is .Some(_), has_achievements: m.has("achievements.read")
+        save_list: p.save_list.clone(), process_rules: p.process_rules.clone(), icon_hosts: p.icon_hosts.clone(), login: p.login.clone()
+    })
+}
+
+pub fn StoreInfo.provider(s: StoreInfo) -> gn.library.ProviderRef {
+    gn.library.ProviderRef {
+        id: s.id.clone(), name: s.name.clone(), icon: s.icon.clone(), shared_label: s.shared_label.clone(), can_launch: !s.launch.is_empty(), can_install: !s.install.is_empty(), can_details: !s.details.is_empty()
+        has_catalog: s.has_catalog, category: s.category, uid_field: s.uid_field.clone(), exclude_ids: s.exclude_ids.clone()
+    }
+}
+
+pub fn StoreInfo.page(s: StoreInfo, kind: gn.contract.LaunchKind) -> str { match kind { .Play => s.launch.clone(), .Install => s.install.clone(), .Details => s.details.clone() } }
+
+/// A game that must not get changed files, by the plugin of its store.
+fn is_protected(c: Core, key: str) -> bool { for s in c.stores { if s.info.id == gn.contract.provider_of(key) { return s.info.protected_ids.contains(gn.contract.store_id_of(key)) } }; false }
+
+/// Puts a store id into an address. An id with other characters than letters, digits, `-`, `_` and `.` gives "".
+pub fn fill_id(address: str, id: str) -> str {
+    if address.is_empty() || id.is_empty() || id.len() > 200u64 { return "" }
+    for n in 0..id.len() { let c = id.byte(n); if !(std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.') { return "" } }
+    std.text.replace(address, "{id}", id)
+}
+
+pub struct StoreScan { pub records: Vec<gn.library.Record> = [], pub root: Option<str> = .None, pub folders: Option<u64> = .None, pub error: Option<str> = .None }
+
+/// A checked store session. `credential` is the text to keep; the store may have renewed it.
+pub struct StoreSession { pub id: str, pub name: Option<str> = .None, pub token: str = "", pub credential: str }
+
+@derive(Copy, Eq, std.Json)
+pub struct Counter { pub seconds: i64, pub last_played: Option<i64> = .None }
+
+pub struct StoreCounters { pub list: Vec<(str, Counter)> = [], pub error: Option<gn.contract.CatalogError> = .None }
+
+pub struct StoreSync { pub session: SessionResult, pub owned: gn.library.CatalogResult = .Skipped, pub shared: gn.library.CatalogResult = .Skipped }
+
+/// The questions to a store. `start` says which plugin answers.
+pub shareable service Stores {
+    /// The installed games. `last` has the fields of the games the last scan found.
+    fn scan(start: gn.plugin_host.Start, last: Map<str, Map<str, str>>) -> StoreScan
+    fn session(start: gn.plugin_host.Start, credential: str) -> StoreSession fails { gn.contract.CatalogError }
+    /// The games of the account, and the ones another account shares. Without `known` it opens a session first.
+    fn sync(start: gn.plugin_host.Start, credential: str, known: Option<StoreSession>, shared: bool) -> StoreSync
+    fn achievements(start: gn.plugin_host.Start, session: StoreSession, ids: Vec<str>, pt_br: bool) -> Vec<AchResult>
+    fn counters(start: gn.plugin_host.Start, session: Option<StoreSession>) -> StoreCounters
+    fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> ()
+}
+
+pub fn catalog_error(code: str) -> gn.contract.CatalogError {
+    match code {
+        "unreachable" | "slow" => .Unreachable
+        "rate_limited" => .RateLimited
+        "server" => .Server
+        "expired" => .Expired
+        "privacy" => .Privacy
+        "invalid_credential" => .InvalidCredential
+        "shared_unavailable" => .SharedUnavailable
+        _ => .Changed
+    }
+}
+
+const MOST_GAMES: u64 = 50_000
+
+/// An id of a game: one line, not too long.
+fn good_id(id: str) -> bool { if id.is_empty() || id.len() > 256u64 || id != id.trim() { return false }; for n in 0..id.len() { if id.byte(n) < 32u8 { return false } }; true }
+
+fn wire_session(s: StoreSession) -> gn.plugin.Session { gn.plugin.Session { id: s.id.clone(), name: s.name.clone(), token: s.token.clone(), credential: s.credential.clone() } }
+
+/// A target that a plugin reports. A program must lie in the folder it names.
+fn target_of(t: gn.plugin.LaunchTarget) -> Option<gn.library.TargetSpec> {
+    if !t.uri.is_empty() { let low = std.text.lower(t.uri); return if t.uri.contains(":") && !low.starts_with("file:") && !low.starts_with("javascript:") && good_line(t.uri) { .Some(.Uri(t.uri.clone())) } else { .None } }
+    if t.root.is_empty() || !gn.plugin.safe_path(std.text.replace(t.path, "\\", "/")) || t.arguments.len() > 64u64 { return .None }
+    .Some(.Executable { root: t.root.clone(), path: t.path.clone(), arguments: t.arguments.clone(), working_directory: t.working_directory.clone() })
+}
+
+fn good_line(s: str) -> bool { if s.len() > 2048u64 { return false }; for n in 0..s.len() { if s.byte(n) < 32u8 { return false } }; true }
+
+fn records_of(a: gn.plugin.ScanAnswer) -> Vec<gn.library.Record> {
+    let out: Vec<gn.library.Record> = []
+    let seen: Set<str> = Set.new()
+    for r in a.records {
+        if out.len() >= MOST_GAMES { break }
+        if !good_id(r.id) || !seen.insert(r.id.clone()) { continue }
+        out.push(gn.library.Record { id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), fields: r.fields.clone(), target: match r.target { .Some(t) => target_of(t), .None => .None } })
+    }
+    out
+}
+
+fn games_of(a: gn.plugin.OwnedAnswer) -> Vec<gn.library.CatalogRecord> { [gn.library.CatalogRecord { id: g.id.clone(), name: g.name.clone(), fields: g.fields.clone() } for g in a.games if good_id(g.id)] }
+
+fn achievement(a: gn.plugin.Achievement) -> gn.contract.AchievementRecord {
+    gn.contract.AchievementRecord { id: a.id.clone(), name: a.name.clone(), description: a.description.clone(), hidden: a.hidden, icon_file: a.icon.clone(), icon_gray_file: a.icon_gray.clone(), unlocked: a.unlocked, unlocked_at: a.unlocked_at, global_centi: a.global_centi }
+}
+
+fn opened(mut live: gn.plugin_host.Live, credential: str) -> StoreSession needs { gn.plugin_host.Services, std.sys.Clock } fails { gn.plugin.Fault } {
+    let s = gn.plugin.decode<gn.plugin.Session>(live.ask("session", gn.plugin.encode(gn.plugin.SessionAsk { credential: credential.clone() }), gn.plugin_host.LONG)?)?
+    if s.id.is_empty() || s.credential.is_empty() { fail gn.plugin.fault("changed", "the session has no account") }
+    StoreSession { id: s.id.clone(), name: s.name.clone(), token: s.token.clone(), credential: s.credential.clone() }
+}
+
+fn listed(mut live: gn.plugin_host.Live, method: str, s: StoreSession) -> gn.library.CatalogResult needs { gn.plugin_host.Services, std.sys.Clock } {
+    try { .Loaded(games_of(gn.plugin.decode<gn.plugin.OwnedAnswer>(live.ask(method, gn.plugin.encode(gn.plugin.SessionGiven { session: .Some(wire_session(s)) }), gn.plugin_host.LONG)?)?)) } catch { gn.plugin.Fault { code, .. } => .Failed(catalog_error(code)) }
+}
+
+fn synced(mut live: gn.plugin_host.Live, credential: str, known: Option<StoreSession>, shared: bool) -> StoreSync needs { gn.plugin_host.Services, std.sys.Clock } {
+    let result = match known { .Some(s) => SessionResult.Ok(s.clone()), .None => try { SessionResult.Ok(opened(mut live, credential)?) } catch { gn.plugin.Fault { code, .. } => SessionResult.Err(catalog_error(code)) } }
+    match result {
+        .Err(e) => StoreSync { session: .Err(e), owned: .Failed(e) }
+        .Ok(s) => {
+            let owned = listed(mut live, "owned", s)
+            // The family answers on its own; a hidden game list says nothing about it.
+            let ask = shared && match owned { .Loaded(_) => true, .Failed(e) => e is .Privacy | .Changed | .SharedUnavailable, .Skipped => false }
+            let more: gn.library.CatalogResult = if ask { listed(mut live, "shared", s) } else { .Skipped }
+            if more is .Failed(_) { more = .Failed(.SharedUnavailable) }
+            StoreSync { session: .Ok(s.clone()), owned, shared: more }
+        }
+    }
+}
+
+fn achievements_of(mut live: gn.plugin_host.Live, s: StoreSession, id: str, pt_br: bool) -> AchAnswer needs { gn.plugin_host.Services, std.sys.Clock } {
+    let ask = gn.plugin.AchievementsAsk { session: wire_session(s), id: id.clone(), locale: if pt_br { "pt-BR" } else { "en" } }
+    let a = try { gn.plugin.decode<gn.plugin.AchievementsAnswer>(live.ask("achievements", gn.plugin.encode(ask), gn.plugin_host.LONG)?)? } catch { gn.plugin.Fault { code, .. } => return .Failed(catalog_error(code)) }
+    if !a.known { return .None }
+    let out = [achievement(x) for x in a.achievements]
+    let n: u64 = 0
+    for r in mut out {
+        r.position = n
+        n += 1u64
+        // Only the address of the picture the list shows now; the file comes when the list opens.
+        if r.unlocked { r.icon_gray_file = .None } else { r.icon_file = .None }
+    }
+    .Ready(out)
+}
+
+/// The start with the places of the store on this computer, as they are now.
+fn with_roots(start: gn.plugin_host.Start, names: Map<str, str>) -> gn.plugin_host.Start needs { gn.os.Desk } {
+    let s = start.clone()
+    s.context.roots = found_roots(start.roots, start.context.home, names)
+    s
+}
+
+fn open_store(start: gn.plugin_host.Start, names: Map<str, str>) -> gn.plugin_host.Live needs { gn.os.Desk, std.sys.Process, std.sys.Fs } fails { gn.plugin.Fault } { move open_plugin(with_roots(start, names))? }
+fn ask_store(start: gn.plugin_host.Start, names: Map<str, str>, method: str, params: str) -> str needs { gn.plugin_host.Services, gn.os.Desk, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { gn.plugin.Fault } { ask_plugin(with_roots(start, names), method, params, gn.plugin_host.LONG)? }
+
+/// Asks the plugins. A plugin runs only while it answers. `names` comes from `system_places`.
+pub layer Stores.Live(names: Map<str, str>): Stores needs { gn.plugin_host.Services, gn.os.Desk, std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    fn scan(start: gn.plugin_host.Start, last: Map<str, Map<str, str>>) -> StoreScan {
+        try {
+            let a = gn.plugin.decode<gn.plugin.ScanAnswer>(ask_store(start, names, "scan", gn.plugin.encode(gn.plugin.ScanAsk { last: last.clone() }))?)?
+            StoreScan { records: records_of(a), root: a.root.clone(), folders: a.folders }
+        } catch { gn.plugin.Fault { code, .. } => StoreScan { error: .Some(code) } }
+    }
+    fn session(start: gn.plugin_host.Start, credential: str) -> StoreSession fails { gn.contract.CatalogError } {
+        let live = try { open_store(start, names)? } catch { gn.plugin.Fault { code, .. } => fail catalog_error(code) }
+        let r = try { SessionResult.Ok(opened(mut live, credential)?) } catch { gn.plugin.Fault { code, .. } => SessionResult.Err(catalog_error(code)) }
+        gn.plugin_host.Live.close(move live)
+        match r { .Ok(s) => s.clone(), .Err(e) => fail e }
+    }
+    fn sync(start: gn.plugin_host.Start, credential: str, known: Option<StoreSession>, shared: bool) -> StoreSync {
+        let live = try { open_store(start, names)? } catch { gn.plugin.Fault { code, .. } => return StoreSync { session: .Err(catalog_error(code)), owned: .Failed(catalog_error(code)) } }
+        let r = synced(mut live, credential, known, shared)
+        gn.plugin_host.Live.close(move live)
+        r
+    }
+    fn achievements(start: gn.plugin_host.Start, session: StoreSession, ids: Vec<str>, pt_br: bool) -> Vec<AchResult> {
+        let live = try { open_store(start, names)? } catch { gn.plugin.Fault { code, .. } => return [AchResult { id: id.clone(), answer: .Failed(catalog_error(code)) } for id in ids] }
+        let out: Vec<AchResult> = []
+        for id in ids { out.push(AchResult { id: id.clone(), answer: achievements_of(mut live, session, id, pt_br) }) }
+        gn.plugin_host.Live.close(move live)
+        out
+    }
+    fn counters(start: gn.plugin_host.Start, session: Option<StoreSession>) -> StoreCounters {
+        try {
+            let given = gn.plugin.SessionGiven { session: match session { .Some(s) => .Some(wire_session(s)), .None => .None } }
+            let a = gn.plugin.decode<gn.plugin.CountersAnswer>(ask_store(start, names, "counters", gn.plugin.encode(given))?)?
+            StoreCounters { list: [(x.id.clone(), Counter { seconds: x.seconds, last_played: x.last_played }) for x in a.counters if x.seconds >= 0 && good_id(x.id)] }
+        } catch { gn.plugin.Fault { code, .. } => StoreCounters { error: .Some(catalog_error(code)) } }
+    }
+    fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> () { let _ = try { let _ = ask_store(start, names, "sign_out", gn.plugin.encode(gn.plugin.SessionGiven { session: .Some(wire_session(session)) }))?; true } catch { _ => false } }
+}
+
+/// `n` random bytes as hexadecimal text, or "" when the system gives none.
+pub fn random_text(n: u64) -> str needs { std.sys.Random } { try { std.enc.hex_str(std.sys.Random.bytes(n)?) } catch { _ => "" } }

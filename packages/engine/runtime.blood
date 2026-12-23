@@ -1,0 +1,92 @@
+/// The engine as a whole: its channels, its tasks, and their end.
+namespace gn.engine
+
+/// At most this many workers for short jobs, for scans, store synchronisation and sign-in windows, and for
+/// the extensions that stay open.
+const QUICK: u64 = 6
+const SLOW: u64 = 4
+const STAYS: u64 = 16
+/// How long the end waits for jobs that still run, in steps of 50 ms.
+const PATIENCE: u64 = 40
+
+/// Workers with everything a job can need: the stores, and what the plugins may ask for.
+fn crew(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, most: u64, busy: std.sync.Shared<std.sync.Atomic<u64>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, root: str, names: Map<str, str>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    provide { gn.plugin_host.Services.Engine(root, ex, msgs) } {
+        provide { Stores.Live(names) } { crew_task(jobs, msgs, most, busy, ex) }
+    }
+}
+
+/// Room for what the core has not read yet. A power of two would reserve the room for all messages at once;
+/// the queues of the engine grow.
+pub fn messages() -> std.sync.Channel<Msg> { std.sync.Channel.new<Msg>(8000u64) }
+
+/// Tells `stop_engine` that the engine ended.
+pub fn ending() -> std.sync.Channel<bool> { std.sync.Channel.new<bool>(1u64) }
+
+/// Runs the whole engine until `Msg.Quit`: the core, the database and the workers. `names` are the places of
+/// the system that a plugin may name. The interface stays in the task of the caller:
+///
+///     let (board, msgs, ended) = (gn.engine.board(), gn.engine.messages(), gn.engine.ending())
+///     scope {
+///         let engine = fork { gn.engine.run_engine(setup, names, board, msgs, ended) }
+///         provide { gn.contract.Backend.Engine(board, msgs) } { .. }
+///         gn.engine.stop_engine(msgs, ended)
+///         std.tasks.Task.join_ok(move engine)
+///     }
+///     gn.engine.release_engine(move board, move msgs, move ended)
+pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, ended: std.sync.Channel<bool>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let quick = std.sync.Channel.new<Job>(4000u64)
+    let slow = std.sync.Channel.new<Job>(1000u64)
+    let stays = std.sync.Channel.new<Job>(1000u64)
+    let keep = std.sync.Channel.new<StoreJob>(4000u64)
+    let ex = exchange()
+    // The workers that exist now.
+    let busy = std.sync.Shared.new_atomic<u64>(0u64)
+    let root = gn.os.join(setup.paths.data_dir(), "plugins")
+    scope {
+        // This task reads the plugins of the app before the core starts; the interface does not wait for it.
+        let core = fork { core_task(with_official(setup), board, msgs, quick, slow, stays, keep, ex) }
+        let store = fork { keep_task(setup.paths.database_file(), keep, msgs) }
+        let short = fork { crew(quick, msgs, QUICK, busy, ex, root, names) }
+        let long = fork { crew(slow, msgs, SLOW, busy, ex, root, names) }
+        let open = fork { crew(stays, msgs, STAYS, busy, ex, root, names) }
+        std.tasks.Task.join_ok(move core)
+        std.tasks.Task.join_ok(move store)
+        // Everything is saved. Jobs that still run get a moment to end.
+        for _ in 0..PATIENCE {
+            if std.sync.Shared.with(busy, |a| a.load(.SeqCst)) == 0u64 { break }
+            try { std.tasks.sleep(std.time.millis(50))? } catch { _ => break }
+        }
+        std.sync.Channel.close(ended)
+        std.tasks.Task.join_ok(move short)
+        std.tasks.Task.join_ok(move long)
+        std.tasks.Task.join_ok(move open)
+    }
+    std.sync.Channel.release(move quick)
+    std.sync.Channel.release(move slow)
+    std.sync.Channel.release(move stays)
+    std.sync.Channel.release(move keep)
+    std.sync.Shared.release_atomic(move busy)
+    release_exchange(move ex)
+}
+
+/// Ends the engine. It returns when everything is saved and running jobs had a moment to end. A job that
+/// waits for a server can still go on then: the program may leave without it.
+pub fn stop_engine(msgs: std.sync.Channel<Msg>, ended: std.sync.Channel<bool>) {
+    let _ = std.sync.Channel.send(msgs, Msg.Quit)
+    let _ = try { std.sync.Channel.recv(ended)? } catch { std.sync.ChannelClosed { .. } => false }
+}
+
+/// Frees what the caller of `run_engine` made.
+pub fn release_engine(move board: std.sync.Shared<std.sync.Mutex<Board>>, move msgs: std.sync.Channel<Msg>, move ended: std.sync.Channel<bool>) {
+    std.sync.Channel.release(move msgs)
+    std.sync.Channel.release(move ended)
+    std.sync.Shared.release_mutex(move board)
+}
+
+/// The setup with the plugins that came with the app.
+fn with_official(setup: Setup) -> Setup needs { std.sys.Fs } {
+    let full = setup.clone()
+    if full.plugins.is_empty() { full.plugins = official_plugins(full.official_dir, full.info.arch) }
+    full
+}

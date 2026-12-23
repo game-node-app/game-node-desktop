@@ -1,0 +1,460 @@
+/// Navigation, headings, cards, notices, menus and modal windows.
+namespace gn.uikit
+
+pub fn section_label<Msg>(mut v: ui.View<Msg>, key: str, text: str, inset: f32 = 10.0) {
+    v.row(key, ui.Box { h: .Hug, pad: ui.Insets.xy(inset, 0.0) }, |mut v| {
+        label_caps(mut v, "t", text, Ink { size: 11.0, weight: .SemiBold, color: COLOR_TEXT_MUTED }, LETTER_SPACING_LABEL)
+    })
+}
+
+@derive(Copy)
+pub struct Nav {
+    pub icon: IconName
+    pub count: Option<u64> = .None
+    pub active: bool = false
+    pub collapsed: bool = false
+    pub warn: bool = false
+    pub count_brand: bool = false
+}
+
+pub fn nav_item<Msg>(mut v: ui.View<Msg>, key: str, label: str, n: Nav, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(if n.active { rgb(over(COLOR_PRIMARY, SUBTLE_ALPHA, COLOR_CHROME)) } else { ui.Color.clear() })
+        hover_bg: if n.active { .None } else { .Some(rgb(COLOR_RAISED)) }
+        radius: RADIUS_CONTROL
+        pad: ui.Insets.xy(if n.collapsed { 0.0 } else { 10.0 }, 0.0)
+    })
+    v.row(key, ui.Box { h: .Fixed { pt: 32.0 }, gap: 10.0, align: .Center, justify: if n.collapsed { .Center } else { .Start }, style }, |mut v| {
+        v.on_click(move msg)
+        v.describe(if n.active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, label)
+        icon(mut v, "i", n.icon, 16.0, rgb(if n.active { COLOR_PRIMARY } else { COLOR_TEXT_SECONDARY }), 2.0)
+        if !n.collapsed {
+            txt_fill(mut v, "t", label, Ink { size: 14.0, weight: if n.active { .SemiBold } else { .Regular }, color: if n.active { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_DEFAULT } })
+            if n.warn { icon(mut v, "w", .AlertTriangle, 14.0, rgb(COLOR_WARNING), 2.0) }
+            if n.count is .Some(c) { txt(mut v, "n", "${c}", Ink { size: 12.0, weight: if n.count_brand || n.active { .SemiBold } else { .Regular }, color: if n.count_brand { COLOR_PRIMARY } else if n.active { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_DIMMED } }) }
+        }
+    })
+}
+
+/// A figure with its label, and under it a bar for `ratio` or else a small `hint`. Cards in a row take
+/// the same `h`, so that one with nothing under the figure is as high as the others.
+pub fn stat_card<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, ratio: Option<f32>, width: f32, hint: str = "", h: ui.Sizing = .Hug) {
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h, gap: 4.0, style: v.style(ui.Style { pad: ui.Insets.all(10.0), ..surface(rgb(COLOR_BACKGROUND), RADIUS_CONTROL, .Some(rgb(COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        label_caps(mut v, "l", label, Ink { size: 10.0, weight: .SemiBold, color: COLOR_TEXT_MUTED }, LETTER_SPACING_OVERLINE, width - 22.0)
+        txt_fill(mut v, "v", value, Ink { size: 15.0, weight: .SemiBold, color: COLOR_TEXT_PRIMARY })
+        if ratio is .Some(r) { gap_v(mut v, "g", 0.1); progress_bar(mut v, "b", r, width - 22.0, 4.0) }
+        else if !hint.is_empty() { txt_fill(mut v, "h", hint, Ink { size: 11.0, color: COLOR_TEXT_DIMMED }) }
+    })
+}
+
+/// "Label ........ value" with a hairline under it.
+pub fn key_value<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, last: bool = false, color: u32 = COLOR_TEXT_DEFAULT) {
+    v.row(key, ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 6.0) }, |mut v| {
+        txt(mut v, "k", label, Ink { size: 13.0, color: COLOR_TEXT_DIMMED })
+        txt_fill(mut v, "v", value, Ink { size: 13.0, color, align: .Right })
+    })
+    if !last { hr(mut v, "${key}-hr") }
+}
+
+pub fn group_header<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: u64, open: bool, move msg: Msg) {
+    v.row(key, ui.Box { h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }, |mut v| {
+        v.on_click(move msg)
+        icon(mut v, "c", if open { .ChevronDown } else { .ChevronRight }, 14.0, rgb(COLOR_TEXT_DIMMED), 2.0)
+        txt(mut v, "t", label, Ink { size: 13.0, weight: .SemiBold, color: COLOR_TEXT_DEFAULT })
+        txt(mut v, "n", "${count}", Ink { size: 12.0, color: COLOR_TEXT_DIMMED })
+    })
+}
+
+/// A bordered notice across the content. `actions` draws buttons at its right end.
+pub fn banner<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, tone: Tone, name: IconName, title: str, body: str, width: f32, dismiss: Option<(str, Msg)>, side: f32, actions: |mut ui.View<Msg>| -> ()) {
+    let ink_color = if tone is .Neutral { COLOR_TEXT_SECONDARY } else { tone.color() }
+    let border = if tone is .Neutral { rgb(COLOR_BORDER_SUBTLE) } else { rgba(tone.color(), 0.4) }
+    let text_w = width - 24.0 - 2.0 - 18.0 - 12.0 - (if side > 0.0 { side + 12.0 } else { 0.0 }) - (if dismiss is .Some(_) { 36.0 } else { 0.0 })
+    v.row(key, ui.Box { h: .Hug, gap: 12.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.all(12.0), ..surface(tone.bg(), RADIUS_MD, .Some(border)) }) }, |mut v| {
+        icon(mut v, "i", name, 18.0, rgb(ink_color), 2.0)
+        v.col("c", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+            if !title.is_empty() { para(mut v, "t", title, text_w, Ink { size: 13.0, weight: .SemiBold, color: COLOR_TEXT_PRIMARY }) }
+            if !body.is_empty() { para(mut v, "b", body, text_w, Ink { size: 12.0, color: COLOR_TEXT_SECONDARY }) }
+        })
+        if side > 0.0 { v.row("a", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| { actions(mut v) }) }
+        if dismiss is .Some((label, msg)) { icon_button(mut v, "x", .X, label, IconBtn { size: 24.0, icon_size: 14.0 }, msg.clone()) }
+    })
+}
+
+pub fn callout<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, name: IconName, title: str, body: str, width: f32) {
+    let color = if tone is .Neutral { COLOR_TEXT_SECONDARY } else { tone.color() }
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0), ..surface(tone.bg(), RADIUS_MD, .Some(if tone is .Neutral { rgb(COLOR_BORDER_SUBTLE) } else { rgba(color, 0.4) })) }) }, |mut v| {
+        icon(mut v, "i", name, 16.0, rgb(color), 2.0)
+        v.col("c", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+            if !title.is_empty() { para(mut v, "t", title, width - 50.0, Ink { size: 13.0, weight: .SemiBold, color: COLOR_TEXT_PRIMARY }) }
+            if !body.is_empty() { para(mut v, "b", body, width - 50.0, Ink { size: 12.0, color: COLOR_TEXT_SECONDARY, lh: 17.0 }) }
+        })
+    })
+}
+
+fn notice_parts<Msg>(mut v: ui.View<Msg>, name: IconName, warning: bool, title: str, body: str, width: f32) {
+    v.row("o", box_fixed(56.0, 56.0, v.style(surface(rgb(COLOR_RAISED), 28.0, .Some(rgb(COLOR_BORDER_SUBTLE))))), |mut v| { icon(mut v, "i", name, 28.0, rgb(if warning { COLOR_WARNING } else { COLOR_PRIMARY }), 2.0) })
+    txt(mut v, "t", title, Ink { size: 16.0, weight: .SemiBold, color: COLOR_TEXT_PRIMARY })
+    if !body.is_empty() { para(mut v, "b", body, std.num.min<f32>(420.0, width - 48.0), Ink { size: 13.0, color: COLOR_TEXT_SECONDARY, align: .Center, lh: 20.0 }) }
+}
+
+/// Centred icon, title and text for a view that has nothing to show.
+pub fn notice<Msg>(mut v: ui.View<Msg>, key: str, name: IconName, warning: bool, title: str, body: str, width: f32) {
+    v.col(key, ui.Box { h: .Fill, gap: 12.2, align: .Center, justify: .Center, pad: ui.Insets.all(24.0) }, |mut v| { notice_parts(mut v, name, warning, title, body, width) })
+}
+
+/// `notice` with buttons under the text.
+pub fn empty_state<Msg>(mut v: ui.View<Msg>, key: str, name: IconName, title: str, body: str, width: f32, actions: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { h: .Fill, gap: 12.2, align: .Center, justify: .Center, pad: ui.Insets.all(24.0) }, |mut v| {
+        notice_parts(mut v, name, name is .AlertTriangle, title, body, width)
+        v.row("a", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| { actions(mut v) })
+    })
+}
+
+/// A label over a control, with an optional hint or error under it.
+pub fn field<Msg>(mut v: ui.View<Msg>, key: str, label: str, note: str, error: bool, width: f32, control: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Hug, gap: 6.0 }, |mut v| {
+        if !label.is_empty() { txt_fill(mut v, "l", label, Ink { size: 12.0, weight: .Medium, color: COLOR_TEXT_SECONDARY }) }
+        control(mut v)
+        if !note.is_empty() { para(mut v, "n", note, width, Ink { size: 12.0, color: if error { COLOR_DANGER } else { COLOR_TEXT_DIMMED } }) }
+    })
+}
+
+/// A radio choice in a bordered card.
+pub fn radio_card<Msg>(mut v: ui.View<Msg>, key: str, title: str, body: str, on: bool, disabled: bool, width: f32, move msg: Msg) {
+    let style = v.style(ui.Style {
+        pad: ui.Insets.all(13.0)
+        hover_border: if on || disabled { .None } else { .Some(rgb(COLOR_BORDER_STRONG)) }
+        opacity: if disabled { DIM } else { 1.0 }
+        ..surface(if on { subtle(COLOR_PRIMARY) } else { rgb(COLOR_BACKGROUND) }, RADIUS_MD, .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_BORDER_SUBTLE })))
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Hug, gap: 12.0, style }, |mut v| {
+        if !disabled { v.on_click(move msg) }
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, title)
+        radio_mark(mut v, "r", on)
+        v.col("c", ui.Box { h: .Hug, gap: 3.0 }, |mut v| {
+            txt_fill(mut v, "t", title, Ink { size: 13.0, weight: .SemiBold, color: COLOR_TEXT_PRIMARY })
+            if !body.is_empty() { para(mut v, "b", body, width - 54.0, Ink { size: 12.0, color: COLOR_TEXT_DIMMED }) }
+        })
+    })
+}
+
+/// A plain surface card.
+pub fn card<Msg>(mut v: ui.View<Msg>, key: str, width: ui.Sizing, gap: f32, pad: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: width, h: .Hug, gap, style: v.style(ui.Style { pad: ui.Insets.all(pad), ..surface(rgb(COLOR_BACKGROUND), RADIUS_MD, .Some(rgb(COLOR_BORDER_SUBTLE))) }) }, |mut v| { body(mut v) })
+}
+
+pub fn check_line<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, text: str, width: f32) {
+    let name: IconName = match tone { .Success => .Check, .Danger => .X, .Warning => .AlertTriangle, _ => .Minus }
+    v.row(key, ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        icon(mut v, "i", name, 16.0, rgb(tone.color()), 2.0)
+        para(mut v, "t", text, width - 24.0, Ink { size: 12.0, color: COLOR_TEXT_DEFAULT })
+    })
+}
+
+// ---- Layers over the window --------------------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+fn at_box(x: f32, y: f32) -> ui.Box { ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0, specified: true } } }
+
+/// Opens a box at (`x`, `y`) of the window, over everything drawn before it, and ends with
+/// `layer_end`. A click outside it, or Escape, sends `close`. `dim` darkens what is below.
+/// The panel inside must have `overlay` and `blocks_input` in its style: without both, a click on
+/// an empty part of the panel falls through to `close`.
+/// The UI engine sees a layer as a modal, because its box has `overlay` and `blocks_input` and covers
+/// the window: Tab stays inside the top layer, and the control that had the focus when the layer
+/// opened gets it back when the layer closes. Callers do nothing for this.
+/// Layers are open groups and not closures so that their content can use closures of its own.
+pub struct Layer { back: ui.Group, at: ui.Group }
+
+pub fn layer<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, dim: f32, close: Msg) -> Layer {
+    let style = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(if dim > 0.0 { scrim(dim) } else { ui.Color.clear() }) })
+    let back = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style })
+    v.key(.Escape, ui.Mods {}, close.clone())
+    let away = v.open_col("away", ui.Box.fill())
+    v.on_click(close.clone())
+    v.decorative()
+    v.end(move away)
+    let at = v.open_col("at", at_box(x, y))
+    Layer { back: move back, at: move at }
+}
+
+/// A layer whose box sits in the middle of the window whatever its height is.
+pub fn layer_center<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, close: Msg) -> Layer {
+    let style = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim(0.62)) })
+    let back = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style })
+    v.key(.Escape, ui.Mods {}, close.clone())
+    let away = v.open_col("away", ui.Box.fill())
+    v.on_click(close.clone())
+    v.decorative()
+    v.end(move away)
+    let at = v.open_col("at", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center })
+    Layer { back: move back, at: move at }
+}
+
+/// A plain centred window `w` wide, as high as its content; ends with `panel_end`.
+pub fn sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, w: f32, pad: f32, gap: f32, close: Msg) -> Panel {
+    let style = v.style(shadow(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets.all(pad + 1.0), ..surface(rgb(COLOR_SECONDARY), RADIUS_DIALOG, .Some(rgb(COLOR_BORDER_OVERLAY))) }, SHADOW_DIALOG))
+    let l = layer_center(mut v, key, close)
+    let d = v.open_col("d", ui.Box { w: .Fixed { pt: std.num.min<f32>(w, v.width() - 32.0) }, h: .Hug, gap, style })
+    v.describe_dialog()
+    Panel { layer: move l, body: move d }
+}
+
+pub fn layer_end<Msg>(mut v: ui.View<Msg>, move l: Layer) {
+    let Layer { back, at } = move l
+    v.end(move at)
+    v.end(move back)
+}
+
+/// `msg` of `.None` makes a heading when `label` is set, and a divider when it is empty.
+pub struct MenuItem<Msg> {
+    pub label: str = ""
+    pub icon: Option<IconName> = .None
+    pub keys: str = ""
+    pub danger: bool = false
+    pub checked: Option<bool> = .None
+    pub disabled: bool = false
+    pub msg: Option<Msg> = .None
+    /// A second, smaller line, such as why the item is off.
+    pub note: str = ""
+    /// Opens another menu at its right.
+    pub more: bool = false
+    /// The colour of the icon; 0 is the usual one.
+    pub tint: u32 = 0
+}
+
+pub fn MenuItem.height<Msg>(it: MenuItem<Msg>) -> f32 {
+    if it.msg is .Some(_) { if it.note.is_empty() { 32.0 } else { 36.9 } } else if it.label.is_empty() { 9.0 } else { 21.0 }
+}
+
+pub fn item<Msg>(label: str, name: IconName, move msg: Msg) -> MenuItem<Msg> { MenuItem { label: label.clone(), icon: .Some(name), msg: .Some(move msg) } }
+pub fn divider<Msg>() -> MenuItem<Msg> { MenuItem {} }
+pub fn heading<Msg>(label: str) -> MenuItem<Msg> { MenuItem { label: label.clone() } }
+
+pub fn menu_height<Msg>(items: [MenuItem<Msg>]) -> f32 {
+    let h: f32 = 13.0
+    for n in 0..items.len() { h += items[n].height() + 1.0 }
+    h
+}
+
+/// Where a panel `w` by `h` goes for `anchor`: under it, or over it when there is no room below;
+/// `right` lines up the right edges. The result stays inside the window.
+pub fn place<Msg>(mut v: ui.View<Msg>, anchor: ui.Rect, w: f32, h: f32, right: bool, gap: f32 = 6.0) -> (f32, f32) {
+    let vw = v.width()
+    let vh = v.height()
+    let x = if right { anchor.x + anchor.w - w } else { anchor.x }
+    let below = anchor.y + anchor.h + gap
+    let y = if below + h <= vh - 8.0 || anchor.y - gap - h < 8.0 { below } else { anchor.y - gap - h }
+    (std.num.clamp<f32>(x, 8.0, std.num.max<f32>(8.0, vw - w - 8.0)), std.num.clamp<f32>(y, 8.0, std.num.max<f32>(8.0, vh - h - 8.0)))
+}
+
+pub fn menu<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, anchor: ui.Rect, width: f32, right: bool, items: [MenuItem<Msg>], close: Msg) {
+    let p = menu_open(mut v, key, anchor, width, menu_height(items), right, close)
+    menu_rows(mut v, items)
+    panel_end(mut v, move p)
+}
+
+/// The frame of a menu whose content the caller writes; `panel_end` ends it.
+pub fn menu_open<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, anchor: ui.Rect, width: f32, height: f32, right: bool, close: Msg) -> Panel {
+    let h = std.num.min<f32>(height, v.height() - 16.0)
+    let (x, y) = place(mut v, anchor, width, h, right)
+    let style = v.style(shadow(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets.all(7.0), ..surface(rgb(COLOR_SECONDARY), RADIUS_MD, .Some(rgb(COLOR_BORDER_OVERLAY))) }, SHADOW_TOAST))
+    let l = layer(mut v, key, x, y, 0.0, close)
+    let m = v.open_col("m", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: h }, gap: 1.0, style })
+    Panel { layer: move l, body: move m }
+}
+pub fn menu_rows<Msg: std.Clone>(mut v: ui.View<Msg>, items: [MenuItem<Msg>]) {
+    for n in 0..items.len() { menu_row(mut v, n, items[n]) }
+}
+
+fn menu_row<Msg: std.Clone>(mut v: ui.View<Msg>, n: u64, it: MenuItem<Msg>) {
+    if it.msg is .Some(msg) {
+        let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: if it.disabled { .None } else { .Some(if it.danger { subtle(COLOR_DANGER) } else { rgb(COLOR_RAISED) }) }, radius: RADIUS_CONTROL, pad: ui.Insets.xy(10.0, 0.0), opacity: if it.disabled { DIM } else { 1.0 } })
+        let color = if it.danger { COLOR_DANGER } else { COLOR_TEXT_DEFAULT }
+        let g = v.open_row_ix(n, ui.Box { h: .Fixed { pt: it.height() }, gap: 17.0, align: .Center, style })
+        if it.disabled { v.describe(ui.DISABLED, it.label) } else { v.on_click(msg.clone()) }
+        if it.checked is .Some(on) { if on { icon(mut v, "c", .Check, 16.0, rgb(COLOR_PRIMARY), 2.0) } else { gap_h(mut v, "c", 16.0) } }
+        if it.icon is .Some(name) { icon(mut v, "i", name, 16.0, rgb(if it.danger { COLOR_DANGER } else if it.tint != 0u32 { it.tint } else { COLOR_TEXT_SECONDARY }), 2.0) }
+        let title = Ink { size: 13.0, weight: if it.checked is .Some(true) { .Medium } else { .Regular }, color, hover: if it.danger || it.disabled { 0u32 } else { COLOR_TEXT_PRIMARY } }
+        if it.note.is_empty() { txt_fill(mut v, "t", it.label, title) }
+        else { let c = v.open_col("t", ui.Box { h: .Hug }); txt_fill(mut v, "a", it.label, title); txt_fill(mut v, "b", it.note, Ink { size: 11.0, color: COLOR_TEXT_DIMMED }); v.end(move c) }
+        if !it.keys.is_empty() { kbd_text(mut v, "k", it.keys) }
+        if it.more { icon(mut v, "r", .ChevronRight, 14.0, rgb(COLOR_TEXT_DIMMED), 2.0) }
+        v.end(move g)
+    } else if it.label.is_empty() {
+        v.col_ix(n, ui.Box { h: .Fixed { pt: 9.0 }, justify: .Center }, |mut v| { hr(mut v, "l", COLOR_BORDER_MENU) })
+    } else {
+        v.row_ix(n, ui.Box { h: .Fixed { pt: 21.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }, |mut v| { label_caps(mut v, "t", it.label, Ink { size: 10.0, weight: .SemiBold, color: COLOR_TEXT_MUTED }, LETTER_SPACING_OVERLINE) })
+    }
+}
+
+/// An open panel: `popover` or `confirm_open` begins it, `panel_end` ends it.
+pub struct Panel { layer: Layer, body: ui.Group }
+
+/// A panel anchored to a control.
+pub fn popover<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, anchor: ui.Rect, width: f32, height: f32, right: bool, pad: f32, gap: f32, close: Msg) -> Panel {
+    let h = std.num.min<f32>(height, v.height() - 16.0)
+    let (x, y) = place(mut v, anchor, width, h, right)
+    let style = v.style(shadow(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets.all(pad + 1.0), clip_children: true, ..surface(rgb(COLOR_SECONDARY), RADIUS_POPOVER, .Some(rgb(COLOR_BORDER_OVERLAY))) }, SHADOW_POPOVER))
+    let l = layer(mut v, key, x, y, 0.0, close)
+    let body = v.open_col("p", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: h }, gap, style })
+    Panel { layer: move l, body: move body }
+}
+
+pub fn panel_end<Msg>(mut v: ui.View<Msg>, move p: Panel) {
+    let Panel { layer, body } = move p
+    v.end(move body)
+    layer_end(mut v, move layer)
+}
+
+/// Where the user put a floating modal: the offset from the window's centre, and their own size
+/// (0 keeps the modal's default).
+@derive(Copy, Eq, Show)
+pub struct Float { pub dx: f32 = 0.0, pub dy: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0 }
+
+/// A step of dragging a modal by its header, or by its corner when `resize`. `base` is the
+/// modal's place when this frame was drawn.
+@derive(Copy)
+pub struct FloatDrag { pub kind: ui.DragKind, pub resize: bool, pub dx: f32, pub dy: f32, pub base: Float }
+
+/// The place after `d`. `from` holds the place at the start of the drag.
+pub fn FloatDrag.apply(d: FloatDrag, mut from: Float) -> Float {
+    if d.kind is .Start { from = d.base }
+    if d.resize {
+        // The modal grows around its centre, so half of the growth moves it back.
+        let w = std.num.max<f32>(360.0, from.w + d.dx)
+        let h = std.num.max<f32>(240.0, from.h + d.dy)
+        Float { dx: from.dx + (w - from.w) / 2.0, dy: from.dy + (h - from.h) / 2.0, w, h }
+    } else {
+        Float { dx: from.dx + d.dx, dy: from.dy + d.dy, ..from }
+    }
+}
+
+/// The rectangle a floating modal gets in this window, always wholly inside it.
+pub fn float_rect<Msg>(mut v: ui.View<Msg>, f: Float, w: f32, h: f32) -> ui.Rect {
+    let vw = v.width()
+    let vh = v.height()
+    let mw = std.num.min<f32>(if f.w > 0.0 { f.w } else { w }, vw - 32.0)
+    let mh = std.num.min<f32>(if f.h > 0.0 { f.h } else { h }, vh - 32.0)
+    let x = std.num.clamp<f32>((vw - mw) / 2.0 + f.dx, 16.0, std.num.max<f32>(16.0, vw - mw - 16.0))
+    let y = std.num.clamp<f32>((vh - mh) / 2.0 + f.dy, 16.0, std.num.max<f32>(16.0, vh - mh - 16.0))
+    ui.Rect { x, y, w: mw, h: mh }
+}
+
+pub struct ModalSpec {
+    pub title: str
+    pub subtitle: str = ""
+    pub w: f32
+    pub h: f32
+    pub at: Float = Float {}
+    pub footer: bool = false
+    pub close_label: str = "Close"
+    /// A small cover before the title.
+    pub lead: bool = false
+    pub lead_image: Option<ui.ImageId> = .None
+    pub head_h: f32 = 0.0
+    /// An icon before the title.
+    pub icon: Option<IconName> = .None
+    /// The colour of the window, its header included.
+    pub ground: u32 = COLOR_SECONDARY
+    /// The look of the older windows: the title in the middle and a dark footer.
+    pub plain: bool = false
+}
+
+/// An open modal. `w` and `h` are the room its body has.
+pub struct Modal { layer: Layer, win: ui.Group, col: ui.Group, body: ui.Group, base: Float, footer: bool, plain: bool, pub w: f32, pub h: f32 }
+
+/// Begins a modal that the user can drag by its header and resize by its corner. Draw the body,
+/// then call `modal_foot` when `footer` is set, then `modal_end`.
+pub fn modal<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: ModalSpec, close: Msg, moved: |FloatDrag| -> Msg) -> Modal {
+    let r = float_rect(mut v, m.at, m.w, m.h)
+    let vw = v.width()
+    let vh = v.height()
+    let base = Float { dx: r.x - (vw - r.w) / 2.0, dy: r.y - (vh - r.h) / 2.0, w: r.w, h: r.h }
+    let style = v.style(shadow(ui.Style { overlay: true, blocks_input: true, clip_children: true, ..surface(rgb(m.ground), RADIUS_DIALOG, .Some(rgb(COLOR_BORDER_OVERLAY))) }, SHADOW_DIALOG))
+    let head_h: f32 = if m.head_h > 0.0 { m.head_h } else if m.subtitle.is_empty() { 60.0 } else { 73.2 }
+    let foot_h: f32 = if m.footer { 62.0 } else { 0.0 }
+    let l = layer(mut v, key, r.x, r.y, 0.62, close)
+    let win = v.open_stack("win", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style })
+    let col = v.open_col("c", ui.Box.fill())
+    v.describe_dialog()
+    let head = v.open_row("head", ui.Box { h: .Fixed { pt: head_h - 1.0 }, gap: 10.0, align: .Center, pad: ui.Insets { left: 20.0, top: 1.6, right: 20.0, bottom: 0.0, specified: true } })
+    let grip = v.open_row("grip", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, style: v.style(ui.Style { cursor: .Some(.Default) }) })
+    v.on_drag(|e| .Some(moved(FloatDrag { kind: e.kind, resize: false, dx: e.dx, dy: e.dy, base })))
+    icon(mut v, "dots", .DotsVertical, 16.0, rgb(COLOR_TEXT_MUTED), 2.0)
+    if m.icon is .Some(name) { icon(mut v, "icon", name, 16.0, rgb(COLOR_TEXT_SECONDARY), 2.0) }
+    if m.lead {
+        v.row("lead", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 35.0 }, style: v.style(ui.Style { bg: .Some(rgb(COLOR_SURFACE)), radius: RADIUS_SM, clip_children: true }) }, |mut v| {
+            if m.lead_image is .Some(id) { v.image_styled("i", ui.Size { w: 30.0, h: 35.0 }, id, v.style(ui.Style { radius: RADIUS_SM })) }
+        })
+    }
+    v.col("t", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+        txt_fill(mut v, "t", m.title, Ink { size: 16.0, weight: .SemiBold, color: COLOR_TEXT_PRIMARY, align: if m.plain { .Center } else { .Left } })
+        if !m.subtitle.is_empty() { txt_fill(mut v, "s", m.subtitle, Ink { size: 12.0, color: COLOR_TEXT_DIMMED }) }
+    })
+    v.end(move grip)
+    icon_button(mut v, "x", .X, m.close_label, IconBtn {}, close.clone())
+    v.end(move head)
+    hr(mut v, "hl", COLOR_BORDER_OVERLAY)
+    let body = v.open_col("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) })
+    Modal { layer: move l, win: move win, col: move col, body: move body, base, footer: m.footer, plain: m.plain, w: r.w - 2.0, h: r.h - 2.0 - head_h - foot_h }
+}
+
+/// Ends the body of a modal, draws `foot` as its footer when it has one, and ends the modal.
+pub fn modal_end<Msg: std.Clone>(mut v: ui.View<Msg>, move m: Modal, moved: |FloatDrag| -> Msg, foot: |mut ui.View<Msg>| -> ()) {
+    let Modal { layer, win, col, body, base, footer, plain, .. } = move m
+    v.end(move body)
+    if footer {
+        hr(mut v, "fl", COLOR_BORDER_OVERLAY)
+        let style = v.style(ui.Style { bg: .Some(rgb(if plain { COLOR_CANVAS } else { COLOR_SURFACE })), pad: ui.Insets.xy(if plain { 24.0 } else { 20.0 }, 0.0) })
+        let f = v.open_row("foot", ui.Box { h: .Fixed { pt: 61.0 }, gap: 8.0, align: .Center, style })
+        foot(mut v)
+        v.end(move f)
+    }
+    v.end(move col)
+    let corner = v.open_col("sz", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End })
+    v.col("h", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { cursor: .Some(.ResizeNWSE) }) }, |mut v| { icon(mut v, "i", .Resize, 10.0, rgba(COLOR_TEXT_DIMMED, 0.7), 1.5) })
+    v.on_drag(|e| .Some(moved(FloatDrag { kind: e.kind, resize: true, dx: e.dx, dy: e.dy, base })))
+    v.end(move corner)
+    v.end(move win)
+    layer_end(mut v, move layer)
+}
+
+/// Begins a question in the middle of the window: icon, title and text. Draw extra content
+/// and then a row in `actions_box`, then call `panel_end`.
+pub fn confirm<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, tone: Tone, name: IconName, title: str, body: str, close: Msg, width: f32 = 460.0) -> Panel {
+    let w = std.num.min<f32>(width, v.width() - 32.0)
+    let inner = w - 50.0
+    let i = Ink { size: 13.0, color: COLOR_TEXT_SECONDARY, lh: 20.0 }
+    let ti = Ink { size: 17.0, weight: .SemiBold, color: COLOR_TEXT_PRIMARY, lh: 20.0 }
+    let style = v.style(shadow(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets.all(25.0), ..surface(rgb(COLOR_SECONDARY), RADIUS_DIALOG, .Some(rgb(COLOR_BORDER_OVERLAY))) }, SHADOW_ALERT))
+    let l = layer_center(mut v, key, close)
+    let d = v.open_col("d", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 14.0, style })
+    v.describe_dialog()
+    v.row("o", box_fixed(40.0, 40.0, v.style(ui.Style { bg: .Some(tone.bg()), radius: 20.0 })), |mut v| { icon(mut v, "i", name, 20.0, rgb(tone.color()), 2.0) })
+    v.col("c", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
+        para(mut v, "t", title, inner, ti)
+        if !body.is_empty() { para(mut v, "b", body, inner, i) }
+    })
+    Panel { layer: move l, body: move d }
+}
+
+/// The box of the button row that ends a `confirm` panel.
+@budget(max_heap_allocs: 0)
+pub fn actions_box() -> ui.Box {
+    ui.Box { h: .Hug, gap: 8.0, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0, specified: true } }
+}
+
+/// A small dark label under or over `anchor`; draw it while `anchor`'s node is hovered.
+pub fn tooltip<Msg>(mut v: ui.View<Msg>, key: str, anchor: ui.Rect, text: str) {
+    let i = Ink { size: 12.0, color: COLOR_TEXT_PRIMARY }
+    let w = measure(mut v, text, i) + 16.0
+    let (x, y) = place(mut v, ui.Rect { x: anchor.x + (anchor.w - w) / 2.0, y: anchor.y, w, h: anchor.h }, w, 27.0, false)
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }, |mut v| {
+        v.decorative()
+        v.col("at", at_box(x, y), |mut v| {
+            v.row("t", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 27.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(rgb(COLOR_TOOLTIP)), radius: RADIUS_CONTROL }) }, |mut v| { txt(mut v, "t", text, i) })
+        })
+    })
+}

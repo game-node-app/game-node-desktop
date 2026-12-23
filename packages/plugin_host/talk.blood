@@ -1,0 +1,108 @@
+/// One open plugin: a program whose standard input and output carry the messages.
+///
+/// The program gets no address and no key: it holds the ends of two pipes, and nobody else can. It
+/// ends when the app closes its input.
+namespace gn.plugin_host
+
+/// What the app must know to open a plugin.
+pub struct Start {
+    pub exe: str
+    pub dir: str
+    pub official: bool
+    /// The SHA-256 of the file list of an installed package. The app checks the files with it first.
+    pub check: str = ""
+    /// Where to look for the store. The app fills the real places into the context.
+    pub roots: gn.plugin.Roots = gn.plugin.Roots {}
+    pub context: gn.plugin.Context
+    /// The limits of the permissions, by id.
+    pub scopes: Map<str, gn.plugin.Scope> = Map.new()
+    /// The account whose private files the plugin sees.
+    pub account: str = ""
+}
+
+/// What a plugin may ask of the app. The app gives the answers as JSON.
+pub shareable service Services { fn call(start: Start, method: str, params: str) -> str fails { gn.plugin.Fault } }
+
+/// A plugin that asks for nothing.
+pub layer Services.Nothing: Services { fn call(start: Start, method: str, params: str) -> str fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", method) } }
+
+/// How long an answer may take, in nanoseconds, and how long a program may take to end.
+pub const LONG: u64 = 300_000_000_000
+const SLICE: u64 = 500_000_000
+const LEAVE: u64 = 2_000_000_000
+
+pub linear struct Live { child: std.sys.IoChild, start: Start, lines: gn.plugin.Lines, serial: u64, dead: bool, events: Vec<(str, str)> }
+
+/// Starts the program and tells it who it is.
+pub fn open(start: Start) -> Live needs { std.sys.Process } fails { gn.plugin.Fault } {
+    let cmd = std.sys.command(start.exe)
+    cmd.cwd = start.dir.clone()
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stderr: .Null, ..std.sys.SpawnOptions.piped() }) catch { std.sys.IoError { .. } => fail gn.plugin.fault("start", "the program of the plugin did not start") }
+    let live = Live { child: move child, start: start.clone(), lines: gn.plugin.Lines {}, serial: 0u64, dead: false, events: [] }
+    live.say(.Event { method: "start", params: gn.plugin.encode(start.context) })
+    move live
+}
+
+pub fn Live.say(mut l: Live, m: gn.plugin.Message) { if !(try { std.sys.IoChild.write_all(mut l.child, std.bytes.of_str(m.line()))?; true } catch { _ => false }) { l.dead = true } }
+
+/// Asks one question and waits for the answer. The plugin may ask the app for something meanwhile.
+pub fn Live.ask(mut l: Live, method: str, params: str, longest: u64) -> str needs { Services, std.sys.Clock } fails { gn.plugin.Fault } {
+    l.serial += 1u64
+    let id = l.serial
+    l.say(.Ask { id, method: method.clone(), params: params.clone() })
+    let until = std.sys.Clock.now() + longest
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until { l.dead = true; fail gn.plugin.fault("slow", "the plugin did not answer") }
+        match l.hear(until - now)? {
+            .Some(m) => match m {
+                .Result { id: n, value } => { if n == id { return value } }
+                .Error { id: n, fault } => { if n == id { fail fault } }
+                .Ask { id: n, method: want, params: with } => l.serve(n, want, with)
+                .Event { method: name, params: with } => l.events.push((name, with))
+            }
+            .None => {}
+        }
+        continue
+    }
+}
+
+/// Answers a call of the plugin, if it may make it.
+pub fn Live.serve(mut l: Live, id: u64, method: str, params: str) needs { Services } {
+    let answer: Result<str, gn.plugin.Fault> = try { may(l.start, method)?; .Ok(Services.call(l.start, method, params)?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+    l.say(match answer { .Ok(value) => .Result { id, value: value.clone() }, .Err(fault) => .Error { id, fault: fault.clone() } })
+}
+
+fn may(s: Start, method: str) -> () fails { gn.plugin.Fault } {
+    let .Some(need) = gn.plugin.needed(method) else { fail gn.plugin.fault("unsupported", method) }
+    if !need.is_empty() && !s.context.granted.contains(need) { fail gn.plugin.fault("permission_denied", need) }
+}
+
+/// The next message, or `.None` when none came in `wait` nanoseconds.
+pub fn Live.hear(mut l: Live, wait: u64) -> Option<gn.plugin.Message> needs { std.sys.Clock } fails { gn.plugin.Fault } {
+    let until = std.sys.Clock.now() + wait
+    loop {
+        while l.lines.next() is .Some(line) {
+            if line.is_empty() { continue }
+            return .Some(gn.plugin.Message.read(line)?)
+        }
+        if l.lines.too_long() { l.dead = true; fail gn.plugin.fault("too_long", "a message is too long") }
+        let now = std.sys.Clock.now()
+        if l.dead { fail gn.plugin.fault("ended", "the plugin ended") }
+        if now >= until { return .None }
+        let bytes = std.bytes.Bytes.new()
+        let got = try { Option.Some(std.sys.IoChild.read_stdout_within(mut l.child, mut bytes, std.num.min(until - now, SLICE))?) } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { Option<u64>.None } else { Option.Some(0u64) } }
+        match got { .None => {}, .Some(n) => { if n == 0u64 { l.dead = true } else { l.lines.add(bytes.view_of()) } } }
+        continue
+    }
+}
+
+pub fn Live.ended(l: Live) -> bool { l.dead }
+
+/// Ends the program: it gets a moment to end itself.
+pub fn Live.close(move l: Live) needs { std.sys.Process } {
+    let Live { child, dead, .. } = move l
+    std.sys.IoChild.close_stdin(mut child)
+    let gone = try { std.sys.IoChild.wait_within(mut child, if dead { 0u64 } else { LEAVE })? is .Some(_) } catch { _ => false }
+    if gone { let _ = try { let _ = std.sys.IoChild.close_exit(move child)?; true } catch { _ => false } } else { std.sys.IoChild.abort(move child) }
+}

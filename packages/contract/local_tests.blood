@@ -1,0 +1,20 @@
+namespace gn.contract
+
+test "a problem comes back from its text" {
+    for p in [LocalProblem.NotHere, LocalProblem.BadTarget, LocalProblem.GameRunning, LocalProblem.RestorePartial] {
+        assert LocalProblem.of(p.text("C:\\Games: a \"detail\"")) == .Some(p)
+        assert LocalProblem.of(p.text("")) == .Some(p)
+    }
+    assert LocalProblem.GameRunning.text("why") == "GameRunning: why"
+    assert LocalProblem.of("Overlap") == .Some(.Overlap)
+}
+
+test "a text without a known name is no problem" {
+    for text in ["", ":", "local operation failed: game is running", "gamerunning: x", "Something: GameRunning"] { assert LocalProblem.of(text) is .None }
+}
+
+test "a provider installs nothing and a tool has no settings file unless the engine says so" {
+    assert !ProviderCount { id: "a", name: "A" }.can_install
+    let t = ToolCatalogItem { id: "a", name: "A" }
+    assert t.kind is .Other && t.config_file.is_empty()
+}

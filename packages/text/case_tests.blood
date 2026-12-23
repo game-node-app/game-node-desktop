@@ -1,0 +1,34 @@
+namespace gn.text
+
+test "lower and upper keep other scripts" {
+    assert lower("ÁÉÇÃO Ωμέγα ПОЛЕ 日本") == "áéção ωμέγα поле 日本"
+    assert upper("coleções e visões") == "COLEÇÕES E VISÕES"
+}
+
+test "fold drops accents" {
+    assert fold("Pokémon Ñandú Łódź Ōkami") == "pokemon nandu lodz okami"
+    assert fold("e\u{301}") == "e"
+}
+
+test "the accent tables cover their ranges" {
+    assert LATIN1.len() == 32
+    assert EXT_A.len() == 128
+}
+
+test "words joins letters and digits" {
+    assert words("Portal® 2: Deluxe™ -- Baldur's Gate") == "portal 2 deluxe baldurs gate"
+    assert words("ＡＢ 原神") == "ＡＢ 原神"
+}
+
+test "natural order" {
+    assert natural_cmp("Game 2", "Game 10") == Ordering.Less
+    assert natural_cmp("éclair", "Eclipse") == Ordering.Less
+    assert natural_cmp("a", "a") == Ordering.Equal
+    assert natural_cmp("a 02", "a 2") != Ordering.Equal
+}
+
+test "long fixed-width lines break after a space, and inside a word only when it is longer than the line" {
+    assert chunks("the text of the license.", 12u64) == ["the text of ", "the license."]
+    assert chunks("abcdefghij kl", 4u64) == ["abcd", "efgh", "ij ", "kl"]
+    assert chunks("  a", 4u64) == ["  a"]
+}

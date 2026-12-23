@@ -1,0 +1,122 @@
+/// Case and accent rules that `std` does not have, for the scripts game titles use:
+/// Latin, Latin-1, Latin Extended-A, Greek and Cyrillic.
+namespace gn.text
+
+@budget(max_heap_allocs: 0)
+pub fn lower_scalar(c: u32) -> u32 {
+    if c < 128u32 { return if c >= 65u32 && c <= 90u32 { c + 32u32 } else { c } }
+    if c >= 0xC0u32 && c <= 0xDEu32 && c != 0xD7u32 { return c + 32u32 }
+    if c == 0x178u32 { return 0xFFu32 }
+    if c >= 0x100u32 && c <= 0x137u32 { return if c == 0x130u32 { 105u32 } else if c % 2u32 == 0u32 { c + 1u32 } else { c } }
+    if c >= 0x139u32 && c <= 0x148u32 { return if c % 2u32 == 1u32 { c + 1u32 } else { c } }
+    if c >= 0x14Au32 && c <= 0x177u32 { return if c % 2u32 == 0u32 { c + 1u32 } else { c } }
+    if c >= 0x179u32 && c <= 0x17Eu32 { return if c % 2u32 == 1u32 { c + 1u32 } else { c } }
+    if c >= 0x391u32 && c <= 0x3A9u32 { return c + 32u32 }
+    if c >= 0x410u32 && c <= 0x42Fu32 { return c + 32u32 }
+    if c >= 0x400u32 && c <= 0x40Fu32 { return c + 80u32 }
+    c
+}
+
+@budget(max_heap_allocs: 0)
+pub fn upper_scalar(c: u32) -> u32 {
+    if c < 128u32 { return if c >= 97u32 && c <= 122u32 { c - 32u32 } else { c } }
+    if c >= 0xE0u32 && c <= 0xFEu32 && c != 0xF7u32 { return c - 32u32 }
+    if c >= 0x101u32 && c <= 0x137u32 && c != 0x131u32 { return if c % 2u32 == 1u32 { c - 1u32 } else { c } }
+    if c >= 0x3B1u32 && c <= 0x3C9u32 && c != 0x3C2u32 { return c - 32u32 }
+    if c >= 0x430u32 && c <= 0x44Fu32 { return c - 32u32 }
+    c
+}
+
+pub fn lower(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() { out.push_scalar(lower_scalar(c)) }
+    out
+}
+
+pub fn upper(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() { out.push_scalar(upper_scalar(c)) }
+    out
+}
+
+// Base letters of U+00E0..U+00FF, then of U+0100..U+017F.
+priv const LATIN1: str = "aaaaaaaceeeeiiiidnooooo/ouuuuyty"
+priv const EXT_A: str = "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnooooooooRrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs"
+
+/// The unaccented lower-case letter of `c`.
+@budget(max_heap_allocs: 0)
+pub fn fold_scalar(c: u32) -> u32 {
+    let l = lower_scalar(c)
+    if l >= 0xE0u32 && l <= 0xFFu32 && l != 0xF7u32 { return LATIN1.byte((l - 0xE0u32).to_u64()).to_u32() }
+    if l >= 0x100u32 && l <= 0x17Fu32 { return lower_scalar(EXT_A.byte((l - 0x100u32).to_u64()).to_u32()) }
+    l
+}
+
+/// `s` in lower case without accents. Combining marks are dropped, so both forms of "é" match.
+pub fn fold(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() { if c < 0x300u32 || c > 0x36Fu32 { out.push_scalar(fold_scalar(c)) } }
+    out
+}
+
+/// Lower-cased letters and digits joined by single spaces: "Portal® 2: Deluxe" is "portal 2 deluxe".
+pub fn words(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    let gap = false
+    for raw in s.chars() {
+        if raw >= 0x300u32 && raw <= 0x36Fu32 || raw == 39u32 || raw == 0x2019u32 || raw == 0xAEu32 || raw == 0x2122u32 || raw == 0xA9u32 { continue }
+        let c = fold_scalar(raw)
+        let keep = c >= 97u32 && c <= 122u32 || c >= 48u32 && c <= 57u32 || c >= 0x370u32 && !(c >= 0x2000u32 && c <= 0x2BFFu32) && !(c >= 0x3000u32 && c <= 0x303Fu32)
+        if keep {
+            if gap && !out.is_empty() { out.push(" ") }
+            gap = false
+            out.push_scalar(c)
+        } else { gap = true }
+    }
+    out
+}
+
+/// Case- and accent-insensitive order that reads digit runs as numbers.
+pub fn natural_cmp(a: str, b: str) -> Ordering {
+    let x = fold(a)
+    let y = fold(b)
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < x.len() && j < y.len() {
+        let p = x.byte(i)
+        let q = y.byte(j)
+        if std.text.is_ascii_digit(p) && std.text.is_ascii_digit(q) {
+            while i < x.len() && x.byte(i) == 48u8 { i += 1u64 }
+            while j < y.len() && y.byte(j) == 48u8 { j += 1u64 }
+            let si = i
+            let sj = j
+            while i < x.len() && std.text.is_ascii_digit(x.byte(i)) { i += 1u64 }
+            while j < y.len() && std.text.is_ascii_digit(y.byte(j)) { j += 1u64 }
+            let byl = (i - si).cmp(j - sj)
+            if byl != Ordering.Equal { return byl }
+            for k in 0..(i - si) {
+                let o = x.byte(si + k).cmp(y.byte(sj + k))
+                if o != Ordering.Equal { return o }
+            }
+        } else {
+            if p != q { return p.cmp(q) }
+            i += 1u64
+            j += 1u64
+        }
+    }
+    let tail = (x.len() - i).cmp(y.len() - j)
+    if tail != Ordering.Equal { tail } else { a.cmp(b) }
+}
+
+/// The first letter of the first word, in upper case; "?" when there is none.
+pub fn initial(s: str) -> str {
+    for c in s.trim().chars() { return std.text.from_scalar(upper_scalar(c)) }
+    "?"
+}
+
+/// How many scalar values the text holds.
+pub fn count(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { if c > 0u32 { n += 1u64 } }
+    n
+}

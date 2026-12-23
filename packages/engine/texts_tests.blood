@@ -1,0 +1,28 @@
+namespace gn.engine
+
+fn worded() -> Core {
+    Core.new(Setup { windows: true, texts_en: HostTexts { tray_open: "Open", tray_quit: "Quit", drm_free: "DRM-free", pick_game: "Choose", ..HostTexts.none() }, texts_pt: HostTexts { tray_open: "Abrir", tray_quit: "Sair", drm_free: "Sem DRM", pick_game: "Escolha", ..HostTexts.none() }, ..setup("/nowhere") }, 1000)
+}
+
+test "the tray and the windows for files follow the language" {
+    let c = worded()
+    assert tray_text(c) == ("GameNode", "Open", "Quit")
+    c.handle(.Command(.Preference(.Locale(.PtBr))))
+    assert tray_text(c) == ("GameNode", "Abrir", "Sair")
+    assert c.m.provider(MANUAL) is .Some(p) && p.name == "Sem DRM"
+    c.jobs = []
+    c.handle(.Command(.Local(.PickGame)))
+    assert c.jobs.any(|j| j is .Local(.PickGame { title, .. }) && title == "Escolha")
+    c.handle(.Command(.Preference(.Locale(.En))))
+    assert tray_text(c) == ("GameNode", "Open", "Quit") && c.m.provider(MANUAL) is .Some(p) && p.name == "DRM-free"
+}
+
+test "the errors of local work name their problem" {
+    assert gn.contract.LocalProblem.of(not_here()) == .Some(.NotHere)
+    assert gn.contract.LocalProblem.of(bad_target()) == .Some(.BadTarget)
+    assert gn.contract.LocalProblem.of(changed()) == .Some(.Changed)
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.handle(.Command(.Local(.PickGame)))
+    c.publish()
+    assert c.snap.local.error == .Some(not_here())
+}

@@ -1,0 +1,162 @@
+/// The host with small shell programs as plugins, so these tests need a system with `sh`.
+namespace gn.plugin_host
+
+const SECOND: u64 = 1_000_000_000
+const SOON: u64 = 20_000_000_000
+/// Reads the event `start` and the first question.
+const HELLO: str = "read -r start; read -r ask"
+
+/// Says what it was asked, and the origins that the user allowed.
+layer Services.Known: Services {
+    fn call(start: Start, method: str, params: str) -> str fails { gn.plugin.Fault } {
+        if method == "network.fetch" { return gn.plugin.encode((start.scopes.lookup(method) ?? gn.plugin.Scope {}).origins) }
+        if method == "storage.get" { fail gn.plugin.fault("not_found", "no such key") }
+        "{\"method\":\"$method\",\"params\":$params}"
+    }
+}
+
+fn start_with(exe: str, dir: str, granted: Vec<str>) -> Start {
+    let scopes: Map<str, gn.plugin.Scope> = Map.new()
+    scopes.insert("network.fetch", gn.plugin.Scope { origins: ["https://example.com"] })
+    Start { exe: exe.clone(), dir: dir.clone(), official: false, scopes, context: gn.plugin.Context { api: gn.plugin.API, plugin_id: "org.example.test", os: "linux", granted: granted.clone() } }
+}
+
+/// Makes a plugin of these shell lines. The shell writes the file, so that no other test holds it open
+/// while it starts.
+fn program(dir: str, body: str, granted: Vec<str>) -> Start needs { std.sys.Process } fails { std.sys.IoError } {
+    let exe = "$dir/plugin"
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "printf '%s\\n' '#!/bin/sh' \"$$2\" >\"$$1\" && chmod 700 \"$$1\"", "sh", exe.clone(), body.clone()]
+    let _ = std.sys.Process.run_status(cmd)?
+    start_with(exe, dir, granted)
+}
+
+struct Heard { value: str = "", code: str = "", message: str = "", ended: bool = false, events: Vec<(str, str)> = [] }
+
+/// Opens the plugin, asks it `scan` and closes it.
+fn asked(start: Start, longest: u64) -> Heard needs { Services, std.sys.Process, std.sys.Clock } {
+    let live = try { open(start)? } catch { gn.plugin.Fault { code, message } => return Heard { code, message } }
+    let h = try { Heard { value: live.ask("scan", "{\"last\":{}}", longest)? } } catch { gn.plugin.Fault { code, message } => Heard { code, message } }
+    h.ended = live.ended()
+    h.events = live.events.clone()
+    Live.close(move live)
+    h
+}
+
+fn talk(body: str, granted: Vec<str>, longest: u64) -> Heard needs { Services, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("gn-host")?
+    defer dir.close()?
+    asked(program(dir.path(), body, granted)?, longest)
+}
+
+fn refusal(s: Start, method: str) -> str { try { may(s, method)?; "" } catch { gn.plugin.Fault { code, message } => "$code $message" } }
+
+test "a call needs its permission" {
+    let s = start_with("", "", ["library.read"])
+    for m in ["context.get", "settings.get", "log.write", "library.list", "artwork.get"] { assert refusal(s, m) == "" }
+    assert refusal(s, "library.rename") == "permission_denied library.write"
+    assert refusal(s, "network.fetch") == "permission_denied network.fetch"
+    assert refusal(s, "files.read") == "permission_denied files.read"
+    assert refusal(s, "files.write") == "permission_denied files.write"
+    assert refusal(s, "files.everything") == "unsupported files.everything"
+    // A plugin of the app has no way around this either.
+    s.official = true
+    assert refusal(s, "files.read") == "permission_denied files.read"
+}
+
+test "the plugin first hears who it is, and then the question" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } { provide { Services.Nothing } {
+        let h = talk("$HELLO; printf '{\"id\":1,\"result\":[%s,%s]}\\n' \"$$start\" \"$$ask\"", ["library.read"], SOON)?
+        assert h.code == "" && !h.ended
+        let c = std.json.Cursor.new(std.bytes.of_str(h.value))
+        let .Some(first) = c.next_elem()? else { assert false; return }
+        assert first.field("method")?.as_str()? == "start" && first.opt_field("id")? is .None
+        let who = first.field("params")?.decode<gn.plugin.Context>()?
+        assert who.plugin_id == "org.example.test" && who.api == gn.plugin.API && who.granted == ["library.read"]
+        let .Some(second) = c.next_elem()? else { assert false; return }
+        assert second.field("method")?.as_str()? == "scan" && second.field("id")?.as_u64()? == 1u64
+    } }
+}
+
+test "an answer may come in pieces, after events and answers to nothing" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } { provide { Services.Nothing } {
+        let h = talk("$HELLO; printf '\\n{\"method\":\"note\",\"params\":{\"n\":1}}\\n{\"id\":9,\"result\":\"old\"}\\n{\"id\":8,\"error\":{\"code\":\"old\"}}\\n{\"id\":1,\"res'; sleep 0.2; printf 'ult\":\"new\"}\\n'", [], SOON)?
+        assert h.code == "" && h.value == "\"new\""
+        assert h.events.len() == 1u64 && h.events[0].0 == "note" && h.events[0].1 == "{\"n\":1}"
+    } }
+}
+
+test "an error and an empty answer are answers" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } { provide { Services.Nothing } {
+        let h = talk("$HELLO; echo '{\"id\":1,\"error\":{\"code\":\"changed\",\"message\":\"for the log\"}}'", [], SOON)?
+        assert h.code == "changed" && h.message == "for the log" && !h.ended
+        assert talk("$HELLO; echo '{\"id\":1,\"result\":null}'", [], SOON)?.value == "null"
+        assert talk("$HELLO; echo '{\"id\":1}'", [], SOON)?.value == "null"
+    } }
+}
+
+test "the plugin asks the app while it answers" {
+    if std.os.windows() { return }
+    let body = "$HELLO\necho '{\"id\":1,\"method\":\"context.get\",\"params\":{\"a\":1}}'; read -r a\necho '{\"id\":2,\"method\":\"network.fetch\"}'; read -r b\necho '{\"id\":3,\"method\":\"storage.get\"}'; read -r c\necho '{\"id\":4,\"method\":\"files.read\"}'; read -r d\necho '{\"id\":5,\"method\":\"nothing.here\"}'; read -r e\nprintf '{\"id\":1,\"result\":[%s,%s,%s,%s,%s]}\\n' \"$$a\" \"$$b\" \"$$c\" \"$$d\" \"$$e\""
+    provide { std.sys.Host } {
+        provide { Services.Known } {
+            let h = talk(body, ["network.fetch", "storage.private"], SOON)?
+            assert h.value == "[{\"id\":1,\"result\":{\"method\":\"context.get\",\"params\":{\"a\":1}}},{\"id\":2,\"result\":[\"https://example.com\"]},{\"id\":3,\"error\":{\"code\":\"not_found\",\"message\":\"no such key\"}},{\"id\":4,\"error\":{\"code\":\"permission_denied\",\"message\":\"files.read\"}},{\"id\":5,\"error\":{\"code\":\"unsupported\",\"message\":\"nothing.here\"}}]"
+        }
+        provide { Services.Nothing } { assert talk(body, [], SOON)?.value.starts_with("[{\"id\":1,\"error\":{\"code\":\"unsupported\",\"message\":\"context.get\"}}") }
+    }
+}
+
+test "a plugin that does not work gives a code" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } { provide { Services.Nothing } {
+        assert asked(start_with("/nothing/here", "/", []), SOON).code == "start"
+        let gone = talk("$HELLO", [], SOON)?
+        assert gone.code == "ended" && gone.ended
+        assert talk("$HELLO; echo 'debug text'", [], SOON)?.code == "bad_message"
+        assert talk("$HELLO; echo '{\"id\":1,\"error\":\"text\"}'", [], SOON)?.code == "bad_message"
+        let slow = talk("$HELLO; read -r more", [], SECOND)?
+        assert slow.code == "slow" && slow.ended
+        let long = talk("$HELLO; head -c ${gn.plugin.MAX_LINE + 1u64} /dev/zero | tr '\\0' x; read -r more", [], SOON)?
+        assert long.code == "too_long" && long.ended
+    } }
+}
+
+test "hearing nothing is not an error" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-host")?
+        defer dir.close()?
+        let live = open(program(dir.path(), "while read -r line; do :; done", [])?)?
+        let quiet = try { live.hear(50_000_000u64)? is .None } catch { _ => false }
+        let ended = live.ended()
+        Live.close(move live)
+        assert quiet && !ended
+    }
+}
+
+test "the standard error goes nowhere and stops nothing" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } { provide { Services.Nothing } {
+        // More than a pipe holds: it would stop the plugin if the app kept it and did not read it.
+        let h = talk("$HELLO; head -c 1000000 /dev/zero >&2; echo '{\"id\":1,\"error\":{}}' >&2; printf '{\"id\":1,\"result\":\"%s\"}\\n' \"$$(readlink /proc/$$$$/fd/2)\"", [], SOON)?
+        assert h.code == "" && h.value == "\"/dev/null\""
+    } }
+}
+
+test "a closed plugin gets a moment to end, and then it is stopped" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-host")?
+        defer dir.close()?
+        // The file is in the folder of the plugin, where it runs.
+        Live.close(move open(program(dir.path(), "while read -r line; do :; done; echo bye >ended", [])?)?)
+        assert std.sys.Fs.read_text("${dir.path()}/ended")? == "bye\n"
+        let before = std.sys.Clock.now()
+        Live.close(move open(program(dir.path(), "exec sleep 30", [])?)?)
+        assert std.sys.Clock.now() - before < 15u64 * SECOND
+    }
+}

@@ -1,0 +1,22 @@
+namespace gn.i18n
+
+test "both languages" {
+    assert tr(.En, "app.back") == "Back"
+    assert tr(.PtBr, "app.back") == "Voltar"
+}
+
+test "an unknown key shows itself" { assert tr(.En, "no.such.key") == "no.such.key" }
+
+test "parameters are replaced" {
+    assert trp(.En, "settings.drmFree.ignored.other", [("n", "3")]).starts_with("3 items")
+}
+
+test "every key is found" {
+    for i in 0..COUNT { assert find(KEYS[i]) == i }
+}
+
+test "locale tags" {
+    assert Locale.from_tag("pt_BR.UTF-8") == Locale.PtBr
+    assert Locale.from_tag("PT") == Locale.PtBr
+    assert Locale.from_tag("en-US") == Locale.En
+}

@@ -1,0 +1,383 @@
+/// The GameNode server, as the desktop app uses it. Calls never retry; 401 is `.Rejected` and every
+/// other failure is `.Failed`.
+namespace gn.account
+
+pub const SERVER_URL: str = "https://server.gamenode.app"
+pub const WEB_URL: str = "https://gamenode.app"
+
+const LOOKUP_BATCH: u64 = 50
+const PAGE: u64 = 100
+const MAX_PAGES: u64 = 50
+const SEARCH_LIMIT: u64 = 20
+const MAX_COVER_BYTES: u64 = 5_242_880
+
+pub struct Api {
+    pub base: str = SERVER_URL
+    pub agent: str = "GameNode-Desktop/0.1.0"
+    /// Empty while nobody is signed in.
+    pub token: str = ""
+    pub user: str = ""
+}
+
+fn send(api: Api, method: str, path: str, body: str) -> gn.net.Response needs { gn.net.Http } fails { gn.net.NetError } {
+    let headers: Vec<(str, str)> = [("capacitor-origin", NATIVE_ORIGIN.clone())]
+    if !api.token.is_empty() { headers.push(("authorization", "Bearer ${api.token}")) }
+    if !body.is_empty() { headers.push(("content-type", "application/json")) }
+    gn.net.Http.send(gn.net.Request { url: "${api.base}/v1/$path", method: method.clone(), headers, body: std.bytes.of_str(body), agent: api.agent.clone(), total_ms: 20_000, max_bytes: 16_777_216 })?
+}
+
+fn text(s: str) -> str { std.json.encode(s.clone()) }
+fn texts(list: Vec<str>) -> str { std.json.encode(list.clone()) }
+
+/// The body of a good answer. `missing` allows 404, which then gives an empty body.
+fn ask(api: Api, method: str, path: str, body: str, missing: bool) -> Vec<u8> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    let r = try { send(api, method, path, body)? } catch { gn.net.NetError { .. } => fail gn.contract.ApiError.Failed }
+    if r.ok() { return r.body.clone() }
+    if r.status == 401u32 { fail gn.contract.ApiError.Rejected }
+    if missing && r.status == 404u32 { return [] }
+    fail gn.contract.ApiError.Failed
+}
+
+/// The server writes ids as numbers or as text.
+fn id_of(c: std.json.Cursor, key: str) -> u64 fails { std.json.Bad, std.Malformed } {
+    let f = c.field(key)?
+    if f.kind()? is .Str { (try { std.num.parse_u64(f.as_str()?)? } catch { _ => fail std.Malformed { at: 0 } }) } else { f.as_u64()? }
+}
+
+fn year_of(date: str) -> Option<i64> {
+    if date.len() < 4u64 { return .None }
+    try { .Some(std.num.parse_i64(date[0..4])?) } catch { _ => Option<i64>.None }
+}
+
+fn safe_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 128u64 { return false }
+    for n in 0..id.len() { let c = id.byte(n); if !(std.text.is_ascii_alnum(c) || c == '-' || c == '_') { return false } }
+    true
+}
+
+pub fn status_name(s: gn.contract.EntryStatus) -> str {
+    match s { .Playing => "playing", .Finished => "finished", .Planned => "planned", .Dropped => "dropped", .Ongoing => "ongoing" }
+}
+
+pub fn status_from(name: str) -> Option<gn.contract.EntryStatus> {
+    for s in gn.contract.ENTRY_STATUSES.clone() { if status_name(s) == name { return .Some(s) } }
+    .None
+}
+
+fn ids_in(c: std.json.Cursor, key: str) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let .Some(list) = c.opt_field(key)? else { return out }
+    let at = list
+    while at.next_elem()? is .Some(x) { out.push(x.field("id")?.as_str()?) }
+    out
+}
+
+fn more_pages(root: std.json.Cursor) -> Option<bool> fails { std.json.Bad } {
+    match root.opt_field("pagination")? { .Some(p) => .Some(p.bool_or("hasNextPage", false)?), .None => .None }
+}
+
+// --- games -------------------------------------------------------------------------------------
+
+fn lookup_rows(body: [u8], asked: Vec<str>, mut out: Vec<(str, gn.library.Game)>) -> (u64, bool) fails { std.json.Bad, std.Malformed } {
+    let root = std.json.Cursor.new(body)
+    let at = root.field("data")?
+    let count: u64 = 0
+    while at.next_elem()? is .Some(row) {
+        count += 1u64
+        let uid = row.field("uid")?.as_str()?
+        let id = id_of(row, "gameId")?
+        if !asked.contains(uid) || out.any(|x| x.0 == uid && x.1.id == id) { continue }
+        let g = gn.library.Game { id, name: "", release_year: row.opt_i64("year")? }
+        if row.opt_field("game")? is .Some(game) {
+            g.name = game.opt_str("name")? ?? ""
+            if year_of(game.opt_str("firstReleaseDate")? ?? "") is .Some(y) { g.release_year = .Some(y) }
+            if game.opt_field("cover")? is .Some(c) { g.cover_url = c.opt_str("url")? }
+        }
+        out.push((uid, g))
+    }
+    (count, more_pages(root)? ?? false)
+}
+
+/// The games that carry the store ids `uids` of an external `category`.
+pub fn Api.lookup(api: Api, category: u64, uids: Vec<str>) -> Vec<(str, gn.library.Game)> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    let wanted: Vec<str> = []
+    for u in uids { if !u.is_empty() && u.len() <= 256u64 && !wanted.contains(u) { wanted.push(u.clone()) } }
+    let found: Vec<(str, gn.library.Game)> = []
+    let at: u64 = 0
+    while at < wanted.len() {
+        let end = std.num.min(at + LOOKUP_BATCH, wanted.len())
+        let batch = [wanted[n].clone() for n in at..end]
+        at = end
+        let offset: u64 = 0
+        for _ in 0..MAX_PAGES {
+            let pairs: Vec<(str, str)> = [("category", "$category")]
+            for u in batch { pairs.push(("uids", u.clone())) }
+            pairs.push(("limit", "$PAGE"))
+            pairs.push(("offset", "$offset"))
+            let body = ask(api, "GET", "game/external?${gn.net.encode_query_pairs(pairs)}", "", false)?
+            let (count, more) = try { lookup_rows(body, batch, mut found)? } catch { _ => fail gn.contract.ApiError.Failed }
+            if !more || count == 0u64 { break }
+            offset += PAGE
+        }
+    }
+    found
+}
+
+fn search_rows(body: [u8]) -> (Vec<gn.library.Game>, bool) fails { std.json.Bad, std.Malformed } {
+    let data = std.json.Cursor.new(body).field("data")?
+    let out: Vec<gn.library.Game> = []
+    let at = data.field("items")?
+    while at.next_elem()? is .Some(x) {
+        let cover = x.opt_str("coverUrl")? ?? ""
+        let platforms: Vec<str> = []
+        for p in (x.opt_str("platformsAbbreviations")? ?? "").split(",") { if !p.trim().is_empty() { platforms.push(p.trim().clone()) } }
+        out.push(gn.library.Game { id: id_of(x, "id")?, name: x.field("name")?.as_str()?, release_year: year_of(x.opt_str("firstReleaseDate")? ?? ""), cover_url: if cover.is_empty() { .None } else { .Some(cover) }, platforms })
+    }
+    let count = out.len()
+    let complete = if count >= SEARCH_LIMIT { false } else { match data.opt_bool("hasNextPage")? { .Some(m) => !m, .None => match data.opt_u64("total")? { .Some(t) => t <= count, .None => true } } }
+    (out, complete)
+}
+
+/// Games by title, and whether the answer holds all of them.
+pub fn Api.search(api: Api, query: str) -> (Vec<gn.library.Game>, bool) needs { gn.net.Http } fails { gn.contract.ApiError } {
+    let q = first_chars(query.trim(), 256u64)
+    if q.is_empty() { return ([], true) }
+    let body = ask(api, "POST", "search/games", "{\"query\":${text(q)},\"limit\":$SEARCH_LIMIT,\"page\":1}", false)?
+    try { search_rows(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+}
+
+fn best_artwork(body: [u8]) -> str fails { std.json.Bad } {
+    let best = ""
+    let score: u64 = 0
+    let .Some(list) = std.json.Cursor.new(body).opt_field("artworks")? else { return "" }
+    let at = list
+    while at.next_elem()? is .Some(x) {
+        let .Some(url) = gn.library.artwork_address(x.opt_str("url")? ?? "") else { continue }
+        let w = x.opt_u64("width")? ?? 0u64
+        let h = x.opt_u64("height")? ?? 0u64
+        // A wide picture always wins over a tall one.
+        let s = 1u64 + w * h + if w > h { 1_000_000_000_000u64 } else { 0u64 }
+        if s > score { score = s; best = url }
+    }
+    best
+}
+
+/// The wide picture of a game as JPEG bytes; empty when it has none.
+pub fn Api.artwork(api: Api, game_id: u64) -> Vec<u8> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    let body = ask(api, "POST", "game/repository/$game_id", "{\"relations\":{\"artworks\":true}}", true)?
+    if body.is_empty() { return [] }
+    let url = try { best_artwork(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+    if url.is_empty() { return [] }
+    picture(url)
+}
+
+/// Downloads a JPEG without any credential; empty when that fails.
+pub fn picture(url: str) -> Vec<u8> needs { gn.net.Http } {
+    let r = try { gn.net.Http.send(gn.net.Request { url: url.clone(), max_bytes: MAX_COVER_BYTES })? } catch { gn.net.NetError { .. } => return [] }
+    if r.status != 200u32 || r.body.len() < 3u64 || r.body[0] != 0xffu8 || r.body[1] != 0xd8u8 || r.body[2] != 0xffu8 { return [] }
+    r.body.clone()
+}
+
+// --- the account's library ---------------------------------------------------------------------
+
+fn collection_rows(body: [u8]) -> Vec<gn.library.Collection> fails { std.json.Bad } {
+    let out: Vec<gn.library.Collection> = []
+    let at = std.json.Cursor.new(body)
+    while at.next_elem()? is .Some(x) {
+        let id = x.field("id")?.as_str()?
+        let name = x.opt_str("name")? ?? ""
+        out.push(gn.library.Collection { id: id.clone(), name: if name.trim().is_empty() { id } else { name }, default_status: status_from(x.opt_str("defaultEntryStatus")? ?? "") })
+    }
+    out
+}
+
+pub fn Api.collections(api: Api) -> Vec<gn.library.Collection> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    if !safe_id(api.user) { fail gn.contract.ApiError.Failed }
+    let body = ask(api, "GET", "collections/library/${api.user}", "", false)?
+    try { collection_rows(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+}
+
+pub fn Api.create_collection(api: Api, name: str) -> () needs { gn.net.Http } fails { gn.contract.NewCollectionError } {
+    if name.trim().is_empty() { fail gn.contract.NewCollectionError.Failed }
+    let r = try { send(api, "POST", "collections", "{\"name\":${text(name.trim())}}")? } catch { gn.net.NetError { .. } => fail gn.contract.NewCollectionError.Failed }
+    if r.ok() { return }
+    if r.status == 401u32 { fail gn.contract.NewCollectionError.Rejected }
+    if r.status == 403u32 && r.text().contains("collection_limit_reached") { fail gn.contract.NewCollectionError.LimitReached }
+    fail gn.contract.NewCollectionError.Failed
+}
+
+fn account_rows(body: [u8], mut out: Vec<gn.library.AccountEntry>) -> (u64, Option<bool>) fails { std.json.Bad, std.Malformed } {
+    let root = std.json.Cursor.new(body)
+    let at = root.field("data")?
+    let count: u64 = 0
+    while at.next_elem()? is .Some(x) {
+        count += 1u64
+        out.push(gn.library.AccountEntry { id: x.field("id")?.as_str()?, game_id: id_of(x, "gameId")?, status: status_from(x.opt_str("status")? ?? ""), collection_ids: ids_in(x, "collections")? })
+    }
+    (count, more_pages(root)?)
+}
+
+/// Every entry of the account's library, or a failure: a partial list is never returned.
+pub fn Api.entries(api: Api) -> Vec<gn.library.AccountEntry> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    if !safe_id(api.user) { fail gn.contract.ApiError.Failed }
+    let out: Vec<gn.library.AccountEntry> = []
+    for page in 0..100u64 {
+        let pairs: Vec<(str, str)> = [("offset", "${page * PAGE}"), ("limit", "$PAGE")]
+        for category in 0..15u64 { pairs.push(("gameFilters[category][]", "$category")) }
+        let body = ask(api, "GET", "collections-entries/library/${api.user}?${gn.net.encode_query_pairs(pairs)}", "", false)?
+        let (count, more) = try { account_rows(body, mut out)? } catch { _ => fail gn.contract.ApiError.Failed }
+        if count < PAGE || more == .Some(false) { return out }
+    }
+    fail gn.contract.ApiError.Failed
+}
+
+fn entry_row(body: [u8], game_id: u64) -> gn.library.AccountEntry fails { std.json.Bad, std.Malformed } {
+    let x = std.json.Cursor.new(body)
+    let platforms: Vec<u64> = []
+    if x.opt_field("ownedPlatforms")? is .Some(list) { let at = list; while at.next_elem()? is .Some(p) { platforms.push(id_of(p, "id")?) } }
+    gn.library.AccountEntry { id: x.field("id")?.as_str()?, game_id, status: status_from(x.opt_str("status")? ?? ""), collection_ids: ids_in(x, "collections")?, platform_ids: platforms, finished_at: x.opt_str("finishedAt")? }
+}
+
+pub fn Api.entry(api: Api, game_id: u64) -> Option<gn.library.AccountEntry> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    let body = ask(api, "GET", "collections-entries/game/$game_id", "", true)?
+    if body.is_empty() { return .None }
+    try { .Some(entry_row(body, game_id)?) } catch { _ => fail gn.contract.ApiError.Failed }
+}
+
+fn write_entry(api: Api, game_id: u64, status: gn.contract.EntryStatus, collections: Vec<str>, platforms: Vec<u64>, finished: Option<str>) -> () needs { gn.net.Http } fails { gn.contract.ApiError } {
+    let done = match finished { .Some(f) => text(f), .None => "null" }
+    let body = "{\"collectionIds\":${texts(collections)},\"gameId\":$game_id,\"platformIds\":${std.json.encode(platforms.clone())},\"status\":${text(status_name(status))},\"finishedAt\":$done}"
+    let _ = ask(api, "POST", "collections-entries", body, false)?
+}
+
+/// Adds a game with the PC platform.
+pub fn Api.create_entry(api: Api, game_id: u64, status: gn.contract.EntryStatus, collections: Vec<str>) -> () needs { gn.net.Http } fails { gn.contract.ApiError } {
+    write_entry(api, game_id, status, collections, [6u64], .None)?
+}
+
+/// Writes the status and lists of an entry; its platforms and finish date stay as they were read.
+pub fn Api.update_entry(api: Api, game_id: u64, status: gn.contract.EntryStatus, collections: Vec<str>, was: gn.library.AccountEntry) -> () needs { gn.net.Http } fails { gn.contract.ApiError } {
+    if was.platform_ids.is_empty() { fail gn.contract.ApiError.Failed }
+    write_entry(api, game_id, status, collections, was.platform_ids, was.finished_at)?
+}
+
+pub fn Api.delete_entry(api: Api, id: str) -> () needs { gn.net.Http } fails { gn.contract.ApiError } {
+    if !safe_id(id) { fail gn.contract.ApiError.Failed }
+    let _ = ask(api, "DELETE", "collections-entries/$id", "", true)?
+}
+
+fn favorite_rows(body: [u8], mut out: Vec<u64>) -> bool fails { std.json.Bad, std.Malformed } {
+    let root = std.json.Cursor.new(body)
+    let at = root.field("data")?
+    let count: u64 = 0
+    while at.next_elem()? is .Some(x) { count += 1u64; out.push(id_of(x, "gameId")?) }
+    count > 0u64 && (more_pages(root)? ?? false)
+}
+
+pub fn Api.favorites(api: Api) -> Vec<u64> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    if !safe_id(api.user) { fail gn.contract.ApiError.Failed }
+    let out: Vec<u64> = []
+    for page in 0..1000u64 {
+        let body = ask(api, "GET", "collections-entries/library/${api.user}/favorites?offset=${page * PAGE}&limit=$PAGE", "", false)?
+        if !(try { favorite_rows(body, mut out)? } catch { _ => fail gn.contract.ApiError.Failed }) { return out }
+    }
+    fail gn.contract.ApiError.Failed
+}
+
+pub fn Api.set_favorite(api: Api, game_id: u64, on: bool) -> () needs { gn.net.Http } fails { gn.library.FavoriteError } {
+    let r = try { send(api, "POST", "collections-entries/game/$game_id/favorite", "{\"isFavorite\":$on}")? } catch { gn.net.NetError { .. } => fail gn.library.FavoriteError.Failed }
+    if r.ok() { return }
+    if r.status == 401u32 { fail gn.library.FavoriteError.Rejected }
+    if r.status == 404u32 { fail gn.library.FavoriteError.NotInLibrary }
+    fail gn.library.FavoriteError.Failed
+}
+
+// --- playtime ----------------------------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub enum SubmitError { Unauthorized, Rejected, Unavailable }
+
+/// Sends the total play time of one game from one store. `source` is the store's fixed name.
+pub fn Api.submit_playtime(api: Api, game_id: u64, source: str, seconds: i64, last_played: Option<i64>) -> () needs { gn.net.Http } fails { SubmitError } {
+    let body = "{\"gameId\":$game_id,\"platformId\":6,\"source\":${text(source)},\"totalPlaytimeSeconds\":$seconds"
+    if last_played is .Some(at) { body.push(",\"lastPlayedDate\":${text(iso_date(at))}") }
+    body.push("}")
+    let r = try { send(api, "POST", "playtime", body)? } catch { gn.net.NetError { .. } => fail SubmitError.Unavailable }
+    if r.ok() { return }
+    if r.status == 401u32 { fail SubmitError.Unauthorized }
+    if r.status >= 400u32 && r.status < 500u32 { fail SubmitError.Rejected }
+    fail SubmitError.Unavailable
+}
+
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// `seconds` since 1970 as `2026-11-15T12:00:00.000Z`.
+pub fn iso_date(seconds: i64) -> str {
+    let z = seconds / 86400 + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 }
+    let s = seconds % 86400
+    "$year-${two(month)}-${two(day)}T${two(s / 3600)}:${two(s % 3600 / 60)}:${two(s % 60)}.000Z"
+}
+
+// --- sign-in -----------------------------------------------------------------------------------
+
+fn oauth_state(r: gn.net.Response) -> str {
+    for h in r.headers {
+        if h.0 != "set-cookie" { continue }
+        let pair = h.1.split(";")[0].clone()
+        let at = pair.find("=") ?? 0u64
+        let name: str = pair[0..at].trim().clone()
+        if name == "better-auth.oauth_state" || name == "__Secure-better-auth.oauth_state" {
+            let value: str = pair[at + 1u64..pair.len()].clone()
+            return gn.net.percent_decode(value.trim()) ?? ""
+        }
+    }
+    ""
+}
+
+/// Starts a browser sign-in; the address the browser must open.
+pub fn Api.begin_sign_in(api: Api, provider: gn.contract.Provider, success: str, failure: str) -> str needs { gn.net.Http } fails { SignInFailure } {
+    let body = "{\"provider\":${text(provider_id(provider))},\"callbackURL\":${text(success)},\"errorCallbackURL\":${text(failure)}}"
+    let r = try { send(api, "POST", "auth/sign-in/social", body)? } catch { gn.net.NetError { .. } => fail SignInFailure.ServerUnavailable }
+    if r.status != 200u32 { fail SignInFailure.ServerUnavailable }
+    let url = try { std.json.Cursor.new(r.body).field("url")?.as_str()? } catch { _ => fail SignInFailure.ServerUnavailable }
+    if !url.starts_with("https://") && !url.starts_with("http://") { fail SignInFailure.ServerUnavailable }
+    let pairs: Vec<(str, str)> = [("authorizationURL", url)]
+    let state = oauth_state(r)
+    if !state.is_empty() { pairs.push(("oauthState", state)) }
+    "${api.base}/v1/auth/capacitor-authorization-proxy?${gn.net.encode_query_pairs(pairs)}"
+}
+
+fn session_user(body: [u8]) -> Option<gn.contract.User> fails { std.json.Bad } {
+    let root = std.json.Cursor.new(body)
+    if root.kind()? is .Null { return .None }
+    let .Some(u) = root.opt_field("user")? else { return .None }
+    .Some(gn.contract.User { id: u.field("id")?.as_str()?, name: u.opt_str("name")? ?? "", email: u.opt_str("email")?, image: u.opt_str("image")? })
+}
+
+/// The user of the session in `api.token`. Only an explicit refusal is `.Rejected`.
+pub fn Api.session(api: Api) -> Checked needs { gn.net.Http } {
+    let r = try { send(api, "GET", "auth/get-session", "")? } catch { gn.net.NetError { .. } => return .Err(.Unreachable) }
+    if r.status == 401u32 || r.status == 403u32 { return .Err(.Rejected) }
+    if r.status != 200u32 { return .Err(.Unreachable) }
+    let found = try { session_user(r.body)? } catch { _ => return .Err(.Unreachable) }
+    match found { .Some(u) => .Ok(u.clone()), .None => .Err(.Rejected) }
+}
+
+pub fn Api.sign_out(api: Api) -> bool needs { gn.net.Http } {
+    try { send(api, "POST", "auth/sign-out", "{}")?.ok() } catch { gn.net.NetError { .. } => false }
+}
+
+fn first_chars(s: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() { if n == most { break }; n += 1u64; out.push_char(c) }
+    out
+}

@@ -1,0 +1,106 @@
+/// `gn.windowlab`: a small window that exercises the frameless window support added to `vendor/ui`:
+/// dragging by the title bar, resizing from the borders, minimize, maximize, restore and close.
+///
+/// `--maximized` opens it maximized, `--at X Y` at a position, and `--keep` asks before closing.
+namespace gn.windowlab
+
+struct State {
+    maximized: bool = false
+    clicks: u64 = 0
+    closes: u64 = 0
+    keep: bool = false
+    start_max: bool = false
+    at: Option<ui.app.Point> = .None
+    w: f32 = 0.0
+    h: f32 = 0.0
+    name: ui.TextField = ui.TextField {}
+}
+
+enum Msg {
+    Window(ui.WindowCommand)
+    Changed(ui.WindowInfo)
+    CloseAsked
+    Click
+    Edit(ui.FieldChange)
+}
+
+const BAR_H: f32 = 48.0
+
+fn bar_button(mut v: ui.View<Msg>, key: str, label: str, danger: bool, move msg: Msg) {
+    let hover = if danger { ui.Color.from_rgb(0xE5484Du32, 1.0) } else { ui.Color.from_rgb(0x2A2D33u32, 1.0) }
+    let style = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xC9CDD3u32, 1.0)), hover_bg: .Some(hover) })
+    v.button_box(key, label, .Fixed { pt: 46.0 }, .Fixed { pt: 48.0 }, style, move msg)
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x101114u32, 1.0)) })
+    let bar = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x17191Du32, 1.0)) })
+    let text = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xC9CDD3u32, 1.0)) })
+    v.col("root", ui.Box { h: .Fill, style: root }, |mut v| {
+        v.row("bar", ui.Box { h: .Fixed { pt: BAR_H }, align: .Center, style: bar }, |mut v| {
+            v.spacer("lead", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 })
+            v.text("title", "Window lab", text)
+            v.spacer("fill", .Fill, .Fixed { pt: 1.0 })
+            bar_button(mut v, "min", "–", false, .Window(.Minimize))
+            bar_button(mut v, "max", if s.maximized { "❐" } else { "□" }, false, .Window(.ToggleMaximize))
+            bar_button(mut v, "close", "×", true, .Window(.Close))
+        })
+        v.col("body", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(24.0) }, |mut v| {
+            v.text("size", "size ${s.w} × ${s.h}  maximized ${s.maximized}", text)
+            v.text("counts", "clicks ${s.clicks}  close requests ${s.closes}", text)
+            v.button("click", "Count", .Click)
+            v.text_field("name", "Name", s.name, ui.FieldSpec {}, |move c| Msg.Edit(move c))
+        })
+    })
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    match move msg {
+        .Window(cmd) => { let _ = ui.window_command(ui.main_window(), cmd) }
+        .Changed(info) => {
+            s.w = info.w
+            s.h = info.h
+            s.maximized = ui.window_state(ui.main_window()).maximized
+        }
+        .CloseAsked => {
+            s.closes += 1u64
+            if !s.keep || s.closes > 1u64 { cmds.quit() }
+        }
+        .Click => { s.clicks += 1u64 }
+        .Edit(change) => { let _ = s.name.apply_change(change) }
+    }
+}
+
+fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let kind = ui.app.WindowKind.Standard {
+        initial_size: ui.app.Size.new(1100.0, 700.0)
+        initial_origin: s.at
+        min: .Some(ui.app.Size.new(960.0, 600.0))
+        frameless: true
+        caption_h: BAR_H
+        maximized: s.start_max
+    }
+    sh.window_with(ui.app.MAIN, "Window lab", ui.app.WindowSpec { kind })
+    sh.on_close(.CloseAsked)
+    sh.on_change(|info| Msg.Changed(info))
+}
+
+fn number(s: str) -> f32 { (try { std.num.parse_u64(s)? } catch { std.Malformed { .. } => 0u64, std.Overflow {} => 0u64 }).to_f32() }
+
+fn lab() -> u8 needs { ui.WindowHost, std.sys.Env } {
+    let args = std.os.args()
+    let s = State {}
+    for i in 0..args.len() {
+        if args[i] == "--keep" { s.keep = true }
+        if args[i] == "--maximized" { s.start_max = true }
+        if args[i] == "--at" && i + 2u64 < args.len() {
+            s.at = .Some(ui.app.Point.new(number(args[i + 1u64]), number(args[i + 2u64])))
+        }
+    }
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    while r.next(mut s, shell, |_id, s, mut v| draw(s, mut v), on) {}
+    0u8
+}
+
+pub fn main() -> u8 { provide { ui.WindowHost, std.sys.SystemEnv } { lab() } }

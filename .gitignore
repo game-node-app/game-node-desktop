@@ -1,7 +1,7 @@
-node_modules/
-target/
 *.log
 /dist
-ui/dist/
-__pycache__/
-*.py[cod]
+
+# Native libraries from `scripts/gnb deps`
+/vendor/webview2/
+/vendor/ui/linux/third_party/wgpu/lib/
+/packages/login/shim/windows/webview2/

@@ -41,7 +41,7 @@ body:
     id: failure-type
     attributes:
       label: Tipo de Falha
-      description: Indique se é um problema visual, erro funcional, congelamento, encerramento inesperado ou panic. Se o processo terminou, inclua o código de saída, caso disponível.
+      description: Indique se é um problema visual, erro funcional, congelamento ou encerramento inesperado. Se o processo terminou, inclua o código de saída, caso disponível.
       placeholder: "Ex: Congelamento — a janela para de responder, mas o processo continua aberto."
   - type: textarea
     id: evidence
@@ -65,7 +65,7 @@ body:
     id: os
     attributes:
       label: Sistema Operacional
-      description: O MVP prioriza Windows; relatos de Linux também são bem-vindos. macOS não é suportado atualmente.
+      description: Windows e Linux são suportados. macOS não é suportado atualmente.
       options:
         - Windows
         - Linux
@@ -122,26 +122,16 @@ body:
       options:
         - Pacote Windows (ZIP com install.ps1)
         - Pacote Linux (tar.gz com install.sh)
-        - Compilação local — cargo run ou binário em target/debug
-        - Compilação local — binário em target/release
+        - Compilação local — scripts/gnb stage
         - Outra (especifique no ambiente)
     validations:
       required: true
-  - type: dropdown
-    id: renderer
-    attributes:
-      label: Renderer
-      description: Informe o renderer exibido em Configurações → Sobre, se conseguir acessar.
-      options:
-        - Não sei / não consigo acessar
-        - Skia
-        - Software
   - type: textarea
     id: diagnostic-context
     attributes:
       label: Contexto Adicional
       description: |
-        Se for um problema gráfico, trocar entre Skia e software muda o comportamento? Não é necessário testar se não conseguir acessar as configurações.
+        Se for um problema gráfico, informe a placa de vídeo, a versão do driver e a escala do monitor.
         Para login, matching ou biblioteca offline, informe se havia conexão com a internet e se a sessão estava autenticada, em verificação ou com erro.
         Se instalou um pacote pronto, informe o link da release ou a origem do binário (sem credenciais ou links privados).
   - type: textarea
@@ -153,28 +143,22 @@ body:
   - type: textarea
     id: build-details
     attributes:
-      label: Toolchain e Compilação Local (Opcional)
+      label: Compilação Local (Opcional)
       description: |
-        Apenas para quem compilou o projeto: cole a saída de rustc -Vv e o comando de compilação.
-        Informe o target de destino (especialmente em compilação cruzada), perfil debug/release, features e variáveis relevantes como RUSTFLAGS, se utilizados.
+        Apenas para quem compilou o projeto: informe a versão do Blood, a versão do Clang e o comando de compilação.
         Revise a saída para remover caminhos ou informações sensíveis.
       placeholder: |
-        rustc -Vv:
-        ...
-
-        Comando: cargo build --workspace --locked
-        Target: padrão do host
-        Features / RUSTFLAGS: sem alterações
+        Blood: 0.0.19
+        clang --version: ...
+        Comando: scripts/gnb stage --windows
       render: shell
   - type: textarea
     id: logs
     attributes:
-      label: Logs / Backtrace
+      label: Logs
       description: |
         Se disponíveis, cole os logs relevantes. Logs não são obrigatórios para relatar um bug visual.
-        No Linux, execute RUST_BACKTRACE=full ./target/debug/gamenode para obter backtraces de panic quando disponíveis; ajuste o caminho se usar outro binário.
-        No PowerShell, defina $env:RUST_BACKTRACE = "full" antes de executar o binário pelo terminal.
-        Se houver panic, inclua a mensagem e o backtrace completos. Essa variável não garante diagnóstico de congelamentos ou falhas gráficas.
+        Eles ficam na pasta logs, dentro da pasta de dados do aplicativo.
         Remova cookies, tokens, URLs de retorno de login, caminhos sensíveis e dados pessoais antes de enviar.
       render: shell
   - type: checkboxes

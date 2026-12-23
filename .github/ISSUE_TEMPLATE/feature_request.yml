@@ -9,8 +9,7 @@ body:
         Obrigado por ajudar a melhorar o GameNode Desktop!
         Este formulário é para o launcher desktop nativo, não para o site ou aplicativo mobile.
         Descreva primeiro a necessidade: uma solução técnica detalhada não é obrigatória.
-        Consulte o roadmap em docs/mvp-roadmap.md para conhecer os recursos planejados e adiados.
-        O MVP prioriza Windows; Linux tem um marco próprio e macOS não é suportado atualmente.
+        Windows e Linux são suportados; macOS não é suportado atualmente.
         Sugestões para outras plataformas são bem-vindas, mas não implicam compromisso de suporte.
         Não compartilhe senhas, cookies, tokens, URLs completas de retorno de login ou dados pessoais, inclusive em anexos.
   - type: textarea
@@ -25,7 +24,7 @@ body:
     id: solution
     attributes:
       label: Solução Proposta
-      description: Descreva o comportamento que gostaria de ter e como ele resolveria o problema. Não é necessário conhecer Rust ou Slint.
+      description: Descreva o comportamento que gostaria de ter e como ele resolveria o problema. Não é necessário conhecer a tecnologia usada.
       placeholder: "Ex: Oferecer um atalho para focar o filtro de lojas, mantendo o foco visível e permitindo voltar à lista de jogos."
     validations:
       required: true

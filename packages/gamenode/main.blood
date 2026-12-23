@@ -1,0 +1,121 @@
+/// GameNode Desktop.
+///
+///     gamenode [--background] [ADDRESS]
+///
+/// `ADDRESS` is what the browser sends back after a sign-in. A second start gives its request to the
+/// first one and ends.
+namespace gamenode
+
+struct Start { background: bool = false, address: str = "" }
+
+fn arguments() -> Start needs { std.sys.Env } {
+    let s = Start {}
+    for a in std.os.args() { if a == "--background" { s.background = true } else if s.address.is_empty() && a.contains("://") { s.address = a.clone() } }
+    s
+}
+
+fn lines(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+    if text.is_empty() { return [] }
+    std.text.replace(text, "\r", "").split("\n")
+}
+
+fn portuguese() -> bool needs { gn.os.Native, std.sys.Env } {
+    let native = gn.os.Native.portuguese()
+    if native >= 0i32 { return native == 1i32 }
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] { if std.sys.Env.var_non_empty(name) is .Some(v) { return v.starts_with("pt") } }
+    false
+}
+
+fn machine() -> str needs { gn.os.Native } {
+    let room: Vec<u8> = Vec.zeroed_u8(64u64)
+    let n = gn.os.Native.arch(mut room)
+    std.text.from_utf8(room[0..n].to_vec()) ?? ""
+}
+
+fn app_info(paths: gn.os.DataPaths, assets: str) -> gn.contract.AppInfo needs { gn.os.Native, gn.os.Desk, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let about = lines("$assets/version.txt")
+    gn.contract.AppInfo {
+        version: if about.len() > 0u64 { about[0].clone() } else { "0.1.0" }
+        build_date: if about.len() > 1u64 { about[1].clone() } else { "" }
+        os_version: gn.os.os_label()
+        arch: machine()
+        system_pt_br: portuguese()
+        utc_offset: try { std.sys.Clock.zone_offset(std.sys.Clock.wall())? } catch { std.sys.IoError { .. } => 0i64 }
+        background_supported: false
+        windows: std.os.windows()
+        log_directory: paths.logs_dir()
+        data_directory: paths.data_dir()
+        covers_directory: paths.covers_dir()
+    }
+}
+
+/// The core changes the lines when the user chose another language.
+fn icon(assets: str, t: gn.engine.HostTexts) needs { gn.os.Native, std.sys.Fs } {
+    let pixels = try { std.sys.Fs.read("$assets/tray.rgba")? } catch { _ => return }
+    if pixels.len() != 4096u64 { return }
+    let _ = gn.os.Native.tray(pixels, 32u32, "GameNode", t.tray_open, t.tray_quit)
+}
+
+/// The address in the environment variable `name`, for development and tests, or `usual`.
+fn server(name: str, usual: str) -> Option<str> needs { std.sys.Env } {
+    let given = match std.sys.Env.var_non_empty(name) { .Some(v) => v.clone(), .None => return .Some(usual.clone()) }
+    let rest = if given.starts_with("https://") { given[8u64..given.len()].clone() } else if given.starts_with("http://") { given[7u64..given.len()].clone() } else { "" }
+    if rest.is_empty() || rest.starts_with("/") { return .None }
+    while given.ends_with("/") { given = given[0u64..given.len() - 1u64].clone() }
+    .Some(given)
+}
+
+fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: str, exe: str, api: str, web: str) -> u8 needs { ui.WindowHost, gn.os.Native, gn.net.Http, gn.os.Desk, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let info = app_info(paths, assets)
+    let helper = gn.os.join(gn.contract.folder_of(exe), "gamenode-login")
+    if info.windows { helper.push(".exe") }
+    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, info: info.clone(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), home: home.clone(), api: api.clone(), web: web.clone(), login_helper: helper, official_dir: plugins.clone(), texts_en: host_texts(.En), texts_pt: host_texts(.PtBr), save_tool: gn.engine.SaveTool.beside(gn.contract.folder_of(gn.os.own_path()), paths.data_dir()) }
+    // Until the tray answers, a start without a window must not open one.
+    if start.background { setup.info.background_supported = true }
+    icon(assets, if info.system_pt_br { setup.texts_pt } else { setup.texts_en })
+
+    let board = gn.engine.board()
+    let msgs = gn.engine.messages()
+    let ended = gn.engine.ending()
+    if !start.address.is_empty() { let _ = std.sync.Channel.send(msgs, gn.engine.Msg.Outside(start.address.clone())) }
+    let names = gn.engine.system_places()
+    let code: u8 = 0
+    scope {
+        let engine = fork { gn.engine.run_engine(setup, names, board, msgs, ended) }
+        provide { gn.contract.Backend.Engine(board, msgs) } {
+            code = gn.app.run(gn.app.Options { assets: assets.clone(), notices: "$assets/licenses.txt", hidden: start.background })
+        }
+        gn.os.Native.tray_end()
+        gn.engine.stop_engine(msgs, ended)
+        // Everything is saved. A request that still waits for a server does not keep the program alive.
+        gn.os.Native.leave(code.to_i32())
+        std.tasks.Task.join_ok(move engine)
+    }
+    gn.engine.release_engine(move board, move msgs, move ended)
+    code
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
+        let start = arguments()
+        let paths = gn.os.DataPaths.resolve() ?? gn.os.DataPaths.at(".")
+        let made = try { paths.ensure_data_dir()?; true } catch { _ => false }
+        if !made { return 1u8 }
+        let asked = if !start.address.is_empty() { start.address.clone() } else if start.background { "background" } else { "show" }
+        if gn.os.claim_instance(paths.data_dir(), asked) is .Forwarded { return 0u8 }
+        let exe = gn.os.own_path()
+        let assets = std.sys.Env.var_non_empty("GAMENODE_ASSETS") ?? gn.os.join(gn.contract.folder_of(exe), "assets")
+        // The plugins of the app: one folder each.
+        let plugins = std.sys.Env.var_non_empty("GAMENODE_PLUGINS") ?? gn.os.join(gn.contract.folder_of(exe), "plugins")
+        let home = std.sys.Env.var_non_empty(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
+        let api = match server("GAMENODE_SERVER_URL", gn.account.SERVER_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_SERVER_URL is not a valid address"); return 1u8 } }
+        let web = match server("GAMENODE_WEB_URL", gn.account.WEB_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_WEB_URL is not a valid address"); return 1u8 } }
+        // Another data folder has its own secrets.
+        let other = std.sys.Env.var_non_empty("GAMENODE_DATA_DIR")
+        let service = if other is .Some(d) { "${gn.os.SECRET_SERVICE} $d" } else { gn.os.SECRET_SERVICE.clone() }
+        provide { gn.net.Http.Live, gn.os.Desk.Live(paths.private_dir(), service) } {
+            run(start, paths, assets, plugins, home, exe, api, web)
+        }
+    }
+}

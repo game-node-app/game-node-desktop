@@ -1,0 +1,236 @@
+/// A `.gnplugin` package is a ZIP file: the files of the plugin, `integrity.json` with the SHA-256 of
+/// each of them, and `signature.ed25519`, which signs the bytes of `integrity.json` with the key of the
+/// publisher. A `.gnbundle` file holds up to eight packages of one publisher and has its own signature.
+///
+/// Nothing of a package runs here, and a package that is not perfect is refused.
+namespace gn.plugin_pack
+
+pub const PACKAGE_DOMAIN: str = "GameNode/.gnplugin/integrity/v1\0"
+pub const BUNDLE_DOMAIN: str = "GameNode/plugin-bundle/v1\0"
+pub const INDEX_DOMAIN: str = "GameNode/plugin-update-index/v1\0"
+pub const INTEGRITY: str = "integrity.json"
+pub const SIGNATURE: str = "signature.ed25519"
+pub const DEVELOPMENT: str = "DEVELOPMENT-KEY.txt"
+const BUNDLE_FILE: str = "bundle.json"
+
+pub const MAX_PACKED: u64 = 268_435_456
+pub const MAX_PLAIN: u64 = 536_870_912
+const MAX_FILES: u64 = 4096
+const MAX_TEXT: u64 = 4_194_304
+const MAX_PARTS: u64 = 8
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Integrity { schema: u64, files: Map<str, str> }
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Part { pub path: str, pub sha256: str, pub plugin_id: str, pub kind: gn.plugin.Kind }
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct BundleFile { pub schema: u64, pub id: str, pub name: str, pub version: str, pub publisher: gn.plugin.Publisher, pub components: Vec<Part> }
+
+/// A checked package.
+pub struct Pack {
+    pub manifest: gn.plugin.Manifest
+    pub files: Vec<(str, Vec<u8>)>
+    /// The SHA-256 of `integrity.json`: it names these exact files.
+    pub digest: str
+    /// Signed with a key that is only for tests.
+    pub development: bool = false
+}
+
+/// What one file brings: one package, or the packages of a bundle.
+pub struct Delivery {
+    /// The bundle, or `.None` for a single package.
+    pub bundle: Option<BundleFile> = .None
+    pub packs: Vec<Pack>
+    /// The SHA-256 of the whole file.
+    pub sha256: str
+}
+
+fn no(code: str, part: str) -> gn.plugin.Bad { gn.plugin.Bad { code: code.clone(), part: part.clone() } }
+pub fn sum(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+/// The 32 bytes of a public key in base64.
+pub fn key_bytes(text: str) -> [u8; 32] fails { gn.plugin.Bad } {
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? []
+    if raw.len() != 32u64 { fail no("public_key", "") }
+    let out: [u8; 32] = [0u8; 32]
+    for n in 0..32u64 { out[n] = raw[n] }
+    out
+}
+
+/// The short name of a key that a person can compare: groups of its SHA-256.
+pub fn fingerprint(public_key: str) -> str {
+    let hash = sum(std.enc.base64_decode_vec(std.bytes.of_str(public_key), .Standard) ?? [])
+    std.text.upper(std.text.join([hash[n * 4u64..n * 4u64 + 4u64].clone() for n in 0..8u64], " "))
+}
+
+fn signed_bytes(domain: str, bytes: [u8]) -> Vec<u8> { let out = std.bytes.of_str(domain); out.push_bytes(bytes); out }
+
+/// Whether `signature` is one of the key over these bytes, for this use.
+pub fn signed(domain: str, bytes: [u8], signature: [u8], public_key: str) -> bool {
+    if signature.len() != 64u64 { return false }
+    let key = try { key_bytes(public_key)? } catch { gn.plugin.Bad { .. } => return false }
+    std.crypto.ed25519_verify_bytes(key, signed_bytes(domain, bytes), signature) is .Valid
+}
+
+pub fn sign(domain: str, bytes: [u8], seed: [u8; 32]) -> Vec<u8> { std.crypto.ed25519_sign_bytes(seed, signed_bytes(domain, bytes)).to_vec() }
+
+/// The public key of a seed, in base64.
+pub fn public_key(seed: [u8; 32]) -> str { std.enc.base64_str(std.crypto.ed25519_public(seed), .Standard) }
+
+fn is_zip(bytes: [u8]) -> bool { bytes.len() > 22u64 && bytes[0] == 'P' && bytes[1] == 'K' }
+
+/// All files of an archive. Links, folders with content and names that two systems read differently are refused.
+fn unzip(bytes: [u8], most: u64) -> Map<str, Vec<u8>> fails { gn.plugin.Bad } {
+    if !is_zip(bytes) { fail no("archive", "") }
+    let options = zip.Options { max_entries: MAX_FILES, max_archive_bytes: most, max_entry_bytes: MAX_PLAIN, max_inflated_bytes: MAX_PLAIN, max_inflate_bytes: MAX_PLAIN }
+    let a = try { zip.Archive.from_bytes_with(bytes, options)? } catch { e => fail no("archive", "$e") }
+    let out: Map<str, Vec<u8>> = Map.new()
+    let names: Set<str> = Set.new()
+    let entries = a.entries()
+    for n in 0..entries.len() {
+        let folder = entries[n].path.ends_with("/")
+        let path = if folder { entries[n].path[0u64..entries[n].path.len() - 1u64].clone() } else { entries[n].path.clone() }
+        if !gn.plugin.safe_path(path) { fail no("path", path) }
+        let kind = (entries[n].external_attrs >> 28u32) & 15u32
+        if kind != 0u32 && kind != (if folder { 4u32 } else { 8u32 }) { fail no("link", path) }
+        if !names.insert(std.text.lower(path)) { fail no("path_twice", path) }
+        if folder { continue }
+        out.insert(path.clone(), try { a.bytes_at(n, options)? } catch { e => fail no("archive", "$path $e") })
+    }
+    out
+}
+
+fn take(files: Map<str, Vec<u8>>, name: str) -> Vec<u8> fails { gn.plugin.Bad } {
+    let .Some(b) = files.lookup(name) else { fail no("missing", name) }
+    if b.len() > MAX_TEXT { fail no("too_large", name) }
+    b.clone()
+}
+
+fn needs_files(m: gn.plugin.Manifest, has: Set<str>) -> () fails { gn.plugin.Bad } {
+    let want: Vec<str> = [t.entrypoint.clone() for t in m.targets]
+    for f in m.license.files { want.push(f.clone()) }
+    for f in m.license.notices { want.push(f.clone()) }
+    for f in want { if !has.contains(f) { fail no("missing", f) } }
+    if m.publisher.name.trim().is_empty() || !plain_id(m.publisher.key_id) { fail no("publisher", "") }
+    let _ = key_bytes(m.publisher.public_key)?
+}
+
+fn plain_id(s: str) -> bool {
+    for n in 0..s.len() { let b = s.byte(n); if !(b >= 'a' && b <= 'z') && !(b >= 'A' && b <= 'Z') && !std.text.is_ascii_digit(b) && b != '.' && b != '_' && b != '-' { return false } }
+    !s.is_empty() && s.len() <= 128u64
+}
+
+/// Opens and checks one package.
+pub fn read_pack(bytes: [u8]) -> Pack fails { gn.plugin.Bad } {
+    let files = unzip(bytes, MAX_PACKED)?
+    let m = gn.plugin.Manifest.read(take(files, gn.plugin.MANIFEST_FILE)?, false)?
+    let raw = take(files, INTEGRITY)?
+    let mark = take(files, SIGNATURE)?
+    let list = try { std.json.Cursor.new(raw).decode<Integrity>()? } catch { std.json.Bad { .. } => fail no("json", INTEGRITY) }
+    if list.schema != 1u64 || list.files.len() + 2u64 != files.len() { fail no("integrity", "") }
+    let has: Set<str> = Set.new()
+    let out: Vec<(str, Vec<u8>)> = []
+    for name in files.keys() {
+        if name == INTEGRITY || name == SIGNATURE { continue }
+        let data = files.lookup(name) ?? []
+        let .Some(want) = list.files.lookup(name) else { fail no("integrity", name) }
+        if sum(data) != want { fail no("integrity", name) }
+        has.insert(name.clone())
+        out.push((name.clone(), data.clone()))
+    }
+    needs_files(m, has)?
+    if !signed(PACKAGE_DOMAIN, raw, mark, m.publisher.public_key) { fail no("signature", "") }
+    out.push((INTEGRITY.clone(), raw.clone()))
+    out.push((SIGNATURE.clone(), mark))
+    out.sort_by(|a, b| a.0.cmp(b.0))
+    Pack { manifest: m, development: has.contains(DEVELOPMENT), files: out, digest: sum(raw) }
+}
+
+fn check_bundle(b: BundleFile) -> () fails { gn.plugin.Bad } {
+    if b.schema != 1u64 { fail no("schema", "${b.schema}") }
+    if !gn.plugin.valid_id(b.id) { fail no("id", b.id) }
+    if b.name.trim().is_empty() || b.name.len() > 200u64 { fail no("name", "") }
+    if !gn.plugin.valid_version(b.version) { fail no("version", b.version) }
+    if b.components.is_empty() || b.components.len() > MAX_PARTS { fail no("components", "") }
+}
+
+/// Opens and checks a package or a bundle.
+pub fn read(bytes: [u8]) -> Delivery fails { gn.plugin.Bad } {
+    let a = unzip(bytes, MAX_PACKED)?
+    if !a.contains(BUNDLE_FILE) { return Delivery { packs: [read_pack(bytes)?], sha256: sum(bytes) } }
+    let raw = take(a, BUNDLE_FILE)?
+    let b = try { std.json.Cursor.new(raw).decode<BundleFile>()? } catch { std.json.Bad { .. } => fail no("json", BUNDLE_FILE) }
+    check_bundle(b)?
+    if !signed(BUNDLE_DOMAIN, raw, take(a, SIGNATURE)?, b.publisher.public_key) { fail no("signature", BUNDLE_FILE) }
+    if a.len() != b.components.len() + 2u64 { fail no("integrity", BUNDLE_FILE) }
+    let packs: Vec<Pack> = []
+    for c in b.components {
+        let .Some(data) = a.lookup(c.path) else { fail no("missing", c.path) }
+        if sum(data) != c.sha256 { fail no("integrity", c.path) }
+        let p = read_pack(data)?
+        if p.manifest.id != c.plugin_id || p.manifest.kind != c.kind || p.manifest.publisher.public_key != b.publisher.public_key { fail no("components", c.path) }
+        if packs.any(|x| x.manifest.id == p.manifest.id) { fail no("components", c.plugin_id) }
+        packs.push(p)
+    }
+    Delivery { bundle: .Some(b), packs, sha256: sum(bytes) }
+}
+
+fn archive_of(files: Vec<(str, Vec<u8>)>) -> Vec<u8> fails { gn.plugin.Bad } {
+    let a = zip.Archive.new()
+    for f in files { try { a.put(f.0, f.1, .Deflated)? } catch { e => fail no("archive", "${f.0} $e") } }
+    a.to_bytes()
+}
+
+/// Makes a package of these files. `seed` is the private key of the publisher in the manifest.
+pub fn make(files: Vec<(str, Vec<u8>)>, seed: [u8; 32], development: bool) -> Vec<u8> fails { gn.plugin.Bad } {
+    let all: Vec<(str, Vec<u8>)> = []
+    for f in files {
+        if f.0 == INTEGRITY || f.0 == SIGNATURE || f.0 == DEVELOPMENT { fail no("made_file", f.0) }
+        if !gn.plugin.safe_path(f.0) { fail no("path", f.0) }
+        all.push((f.0.clone(), f.1.clone()))
+    }
+    if development { all.push((DEVELOPMENT.clone(), std.bytes.of_str("DEVELOPMENT KEY ONLY\nThis package was signed with a key that is only for tests. Do not publish it.\n"))) }
+    let sums: Map<str, str> = Map.new()
+    let manifest: Option<gn.plugin.Manifest> = .None
+    for f in all {
+        sums.insert(f.0.clone(), sum(f.1))
+        if f.0 == gn.plugin.MANIFEST_FILE { manifest = .Some(gn.plugin.Manifest.read(f.1, false)?) }
+    }
+    let .Some(m) = manifest else { fail no("missing", gn.plugin.MANIFEST_FILE) }
+    if m.publisher.public_key != public_key(seed) { fail no("public_key", "the key of the publisher is ${public_key(seed)}") }
+    let raw = std.bytes.of_str(std.json.encode(Integrity { schema: 1u64, files: sums }))
+    let mark = sign(PACKAGE_DOMAIN, raw, seed)
+    all.push((INTEGRITY.clone(), raw))
+    all.push((SIGNATURE.clone(), mark))
+    all.sort_by(|a, b| a.0.cmp(b.0))
+    let bytes = archive_of(all)?
+    let _ = read_pack(bytes)?
+    bytes
+}
+
+/// Makes a bundle of these packages.
+pub fn make_bundle(id: str, name: str, version: str, packs: Vec<Vec<u8>>, seed: [u8; 32]) -> Vec<u8> fails { gn.plugin.Bad } {
+    let files: Vec<(str, Vec<u8>)> = []
+    let parts: Vec<Part> = []
+    let who = gn.plugin.Publisher {}
+    for p in packs {
+        let x = read_pack(p)?
+        who = x.manifest.publisher.clone()
+        let path = "components/${x.manifest.id}.gnplugin"
+        parts.push(Part { path: path.clone(), sha256: sum(p), plugin_id: x.manifest.id.clone(), kind: x.manifest.kind })
+        files.push((path, p.clone()))
+    }
+    if who.public_key != public_key(seed) { fail no("public_key", "") }
+    let raw = std.bytes.of_str(std.json.encode(BundleFile { schema: 1u64, id: id.clone(), name: name.clone(), version: version.clone(), publisher: who, components: parts }))
+    let mark = sign(BUNDLE_DOMAIN, raw, seed)
+    files.push((BUNDLE_FILE.clone(), raw))
+    files.push((SIGNATURE.clone(), mark))
+    let bytes = archive_of(files)?
+    let _ = read(bytes)?
+    bytes
+}

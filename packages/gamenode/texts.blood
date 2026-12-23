@@ -1,0 +1,24 @@
+/// The texts of the tray and of the windows for files, from the table of the app.
+namespace gamenode
+
+fn host_texts(l: gn.i18n.Locale) -> gn.engine.HostTexts {
+    gn.engine.HostTexts {
+        tray_open: gn.i18n.tr(l, "Tray::Open GameNode")
+        tray_quit: gn.i18n.tr(l, "Tray::Quit")
+        drm_free: gn.i18n.tr(l, "Detail::DRM-free")
+        pick_watch: gn.i18n.tr(l, "Picker::Choose a folder to watch")
+        pick_game: gn.i18n.tr(l, "Picker::Choose the game's program")
+        kind_game: gn.i18n.tr(l, "Picker::Windows programs")
+        pick_cover: gn.i18n.tr(l, "Picker::Choose a cover")
+        kind_cover: gn.i18n.tr(l, "Picker::Images")
+        pick_save_folder: gn.i18n.tr(l, "Picker::Choose the save folder")
+        pick_save_file: gn.i18n.tr(l, "Picker::Choose the save file")
+        pick_backups: gn.i18n.tr(l, "Picker::Choose where to keep the copies")
+        pick_target: gn.i18n.tr(l, "Picker::Choose the game's program")
+        kind_target: gn.i18n.tr(l, "Picker::Programs")
+        pick_plugin: gn.i18n.tr(l, "Picker::Choose a plugin package")
+        kind_plugin: gn.i18n.tr(l, "Picker::GameNode plugins")
+        pick_plugin_folder: gn.i18n.tr(l, "Picker::Choose a folder")
+        pick_plugin_program: gn.i18n.tr(l, "Picker::Choose a program")
+    }
+}

@@ -1,0 +1,79 @@
+/// The line to the app: questions come in, answers and calls go out.
+///
+/// A plugin reads its standard input and writes its standard output, so it must print nothing else
+/// there. The app does not keep the standard error: use `log.write` for the log.
+namespace gn.plugin_sdk
+
+pub enum Incoming { Ask { id: u64, method: str, params: str }, Event { method: str, params: str } }
+
+pub shareable service Link {
+    /// The next question or event; `.None` when the app closed the line and the plugin must end.
+    fn next() -> Option<Incoming>
+    fn answer(id: u64, result: Result<str, gn.plugin.Fault>) -> ()
+    /// Asks the app for something and waits. The result is JSON.
+    fn call(method: str, params: str) -> str fails { gn.plugin.Fault }
+    fn context() -> gn.plugin.Context
+}
+
+struct Pipe { lines: gn.plugin.Lines = gn.plugin.Lines {}, early: Vec<Incoming> = [], serial: u64 = 0, context: gn.plugin.Context, ended: bool = false }
+
+fn new_pipe() -> std.sync.Shared<std.sync.Mutex<Pipe>> { std.sync.Shared.new_mutex(Pipe { context: gn.plugin.Context { api: gn.plugin.API, plugin_id: "", os: "" } }) }
+
+/// Waits for one message.
+fn message(pipe: std.sync.Shared<std.sync.Mutex<Pipe>>) -> Option<gn.plugin.Message> needs { std.sys.Stdio } {
+    loop {
+        let found = std.sync.Shared.with_mutex(pipe, |mut p| p.lines.next())
+        if found is .Some(line) {
+            if line.is_empty() { continue }
+            let m = try { Option.Some(gn.plugin.Message.read(line)?) } catch { _ => Option<gn.plugin.Message>.None }
+            if m is .Some(_) { return m }
+            continue
+        }
+        if std.sync.Shared.with_mutex(pipe, |mut p| p.ended || p.lines.too_long()) { return .None }
+        let bytes = std.bytes.Bytes.new()
+        let n = std.sys.Stdio.read_in(mut bytes) ?? 0u64
+        std.sync.Shared.with_mutex(pipe, |mut p| { if n == 0u64 { p.ended = true } else { p.lines.add(bytes.view_of()) } })
+        continue
+    }
+}
+
+fn say(m: gn.plugin.Message) needs { std.sys.Stdio } { let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(m.line()))?; true } catch { _ => false } }
+
+/// Keeps what an event says about the plugin itself.
+fn learned(pipe: std.sync.Shared<std.sync.Mutex<Pipe>>, method: str, params: str) {
+    if method != "start" && method != "context" { return }
+    if try { Option.Some(gn.plugin.decode<gn.plugin.Context>(params)?) } catch { _ => Option<gn.plugin.Context>.None } is .Some(c) { std.sync.Shared.with_mutex(pipe, |mut p| { p.context = c.clone() }) }
+}
+
+pub layer Link.Pipes: Link needs { std.sys.Stdio } {
+    let pipe: std.sync.Shared<std.sync.Mutex<Pipe>> = new_pipe()
+    fn next() -> Option<Incoming> {
+        loop {
+            let early = std.sync.Shared.with_mutex(pipe, |mut p| try { Option.Some(p.early.remove(0u64)?) } catch { std.NotFound { .. } => Option<Incoming>.None })
+            if early is .Some(e) { return .Some(e) }
+            let .Some(m) = message(pipe) else { return .None }
+            match m {
+                .Ask { id, method, params } => return .Some(.Ask { id, method, params })
+                .Event { method, params } => { learned(pipe, method, params); if method != "start" { return .Some(.Event { method, params }) } }
+                _ => {}
+            }
+        }
+    }
+    fn answer(id: u64, result: Result<str, gn.plugin.Fault>) -> () { say(match result { .Ok(value) => .Result { id, value: value.clone() }, .Err(fault) => .Error { id, fault: fault.clone() } }) }
+    fn call(method: str, params: str) -> str fails { gn.plugin.Fault } {
+        let serial = std.sync.Shared.with_mutex(pipe, |mut p| { p.serial += 1u64; p.serial })
+        say(.Ask { id: serial, method: method.clone(), params: params.clone() })
+        loop {
+            let .Some(m) = message(pipe) else { fail gn.plugin.fault("closed", "the app closed the line") }
+            match m {
+                .Result { id, value } => { if id == serial { return value } }
+                .Error { id, fault } => { if id == serial { fail fault } }
+                // The app may say something while the plugin waits; it gets its turn later.
+                .Ask { id, method: asked, params: with } => std.sync.Shared.with_mutex(pipe, |mut p| { p.early.push(.Ask { id, method: asked.clone(), params: with.clone() }) })
+                .Event { method: name, params: with } => { learned(pipe, name, with); std.sync.Shared.with_mutex(pipe, |mut p| { p.early.push(.Event { method: name.clone(), params: with.clone() }) }) }
+            }
+            continue
+        }
+    }
+    fn context() -> gn.plugin.Context { std.sync.Shared.with_mutex(pipe, |mut p| p.context.clone()) }
+}

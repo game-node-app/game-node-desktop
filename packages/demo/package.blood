@@ -1,0 +1,13 @@
+Package {
+    name: "gn.demo"
+    entry: "gn.demo.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app" }
+        Dep { name: "gn.app" }
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.mock" }
+        Dep { name: "gn.uikit" }
+        Dep { name: "gn.views" }
+    ]
+}

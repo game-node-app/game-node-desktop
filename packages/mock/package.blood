@@ -1,0 +1,8 @@
+Package {
+    name: "gn.mock"
+    deps: [
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.library" }
+        Dep { name: "gn.text" }
+    ]
+}

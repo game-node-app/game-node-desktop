@@ -1,0 +1,275 @@
+/// The match dialog, the suggestions in the details panel and the GameNode catalog search.
+namespace gn.library
+
+fn open_match(mut m: Machine) {
+    let key = only_selected(mut m)
+    if key.is_empty() || !m.actions().match_game.ok() { return }
+    let .Some(e) = m.entries.lookup(key) else { return }
+    let platform: Option<gn.contract.MatchPlatformFilter> = match gn.text.lower(e.field("platform")) {
+        "gamecube" => .Some(gn.contract.MatchPlatformFilter { platform: "gamecube", label: "GameCube", aliases: ["NGC", "GC", "GCN", "GameCube"] })
+        "wii" => .Some(gn.contract.MatchPlatformFilter { platform: "wii", label: "Wii", aliases: ["Wii"] })
+        _ => .None
+    }
+    m.dialog = MatchDialog { open: true, key: move key, query: e.search_title(), platform: move platform }
+    default_match(mut m)
+    search_match(mut m)
+    queue_covers(mut m, candidates(m.match_status(e)))
+    if m.dialog.selected is .Some(id) { queue_covers(mut m, [id]) }
+}
+
+/// The search result when there is one, otherwise the stored game.
+fn known_game(m: Machine, id: u64) -> Option<Game> {
+    let stored = m.games.lookup(id)
+    for g in m.dialog.games {
+        if g.id != id { continue }
+        let out = g.clone()
+        if stored is .Some(s) {
+            if out.name.is_empty() { out.name = s.name.clone() }
+            if out.platforms.is_empty() { out.platforms = s.platforms.clone() }
+            if out.release_year is .None { out.release_year = s.release_year }
+            if out.cover_url is .None { out.cover_url = s.cover_url.clone() }
+            out.cover_file = s.cover_file.clone()
+        }
+        return .Some(move out)
+    }
+    stored
+}
+
+fn match_option(m: Machine, e: Entry, status: gn.contract.MatchStatus, id: u64) -> Option<gn.contract.MatchOption> {
+    let .Some(g) = known_game(m, id) else { return .None }
+    let years = e.years()
+    let same = match g.release_year { .Some(y) => years.contains(y), .None => false }
+    let title = title_score(e.search_title(), g.name)
+    let score = confidence(title, same)
+    let current = status.game_id() == Option.Some(id)
+    let reasons: Vec<gn.contract.MatchReason> = []
+    if !g.name.is_empty() { reasons.push(.TitleSimilarity(percent(title))) }
+    if g.release_year is .Some(y) { if !years.is_empty() { if same { reasons.push(.SameYear) } else { reasons.push(.DifferentYear(y)) } } }
+    if candidates(status).contains(id) { reasons.push(.StoreIdRecognized) }
+    if current && status is .Matched { source: .Chosen, .. } { reasons.push(.ChosenByYou) }
+    .Some(gn.contract.MatchOption {
+        game_id: id, name: g.name.clone(), release_year: g.release_year, cover_url: g.cover_url.clone(), cover_file: g.cover_file.clone()
+        current, confidence: percent(score), tone: tone_of(score), platforms: g.platforms.clone(), reasons: move reasons
+    })
+}
+
+fn platform_shows(m: Machine, o: gn.contract.MatchOption) -> bool {
+    let .Some(f) = m.dialog.platform.clone() else { return true }
+    if !f.enabled { return true }
+    for p in o.platforms { for a in f.aliases { if gn.text.lower(p) == gn.text.lower(a) { return true } } }
+    false
+}
+
+/// The store id candidates and the search results, before the platform filter.
+fn match_options(m: Machine) -> (Vec<gn.contract.MatchOption>, Vec<gn.contract.MatchOption>) {
+    let first: Vec<gn.contract.MatchOption> = []
+    let second: Vec<gn.contract.MatchOption> = []
+    if m.entries.lookup(m.dialog.key) is .Some(e) {
+        let status = m.match_status(e)
+        let ids = candidates(status)
+        for id in ids { if match_option(m, e, status, id) is .Some(o) { first.push(o.clone()) } }
+        first.sort_by(|a, b| {
+            let c = b.confidence.cmp(a.confidence)
+            if c != Ordering.Equal { return c }
+            let n = gn.text.fold(a.name).cmp(gn.text.fold(b.name))
+            if n != Ordering.Equal { n } else { a.game_id.cmp(b.game_id) }
+        })
+        if m.dialog.search is .Done { for g in m.dialog.games { if !ids.contains(g.id) { if match_option(m, e, status, g.id) is .Some(o) { second.push(o.clone()) } } } }
+    }
+    (first, second)
+}
+
+fn dialog_option(m: Machine, id: u64) -> Option<gn.contract.MatchOption> {
+    match m.entries.lookup(m.dialog.key) { .Some(e) => match_option(m, e, m.match_status(e), id), .None => .None }
+}
+
+/// The user's choice stays while it is visible; otherwise the current game, then the best option.
+fn default_match(mut m: Machine) {
+    if m.dialog.by_hand {
+        if m.dialog.selected is .Some(id) { if dialog_option(m, id) is .Some(o) { if platform_shows(m, o) { return } } }
+        m.dialog.by_hand = false
+    }
+    m.dialog.selected = .None
+    if status_of_key(m, m.dialog.key).game_id() is .Some(id) {
+        if dialog_option(m, id) is .Some(o) { if platform_shows(m, o) { m.dialog.selected = .Some(id); return } }
+    }
+    let all = match_options(m)
+    let best: i64 = -1
+    let pick: Option<u64> = .None
+    for o in all.0 { if platform_shows(m, o) && o.confidence.to_i64() > best { best = o.confidence.to_i64(); pick = .Some(o.game_id) } }
+    for o in all.1 { if platform_shows(m, o) && o.confidence.to_i64() > best { best = o.confidence.to_i64(); pick = .Some(o.game_id) } }
+    m.dialog.selected = pick
+}
+
+fn platform_filter(mut m: Machine, on: bool) {
+    let .Some(f) = m.dialog.platform.clone() else { return }
+    m.dialog.platform = .Some(gn.contract.MatchPlatformFilter { enabled: on, ..f.clone() })
+    default_match(mut m)
+}
+
+fn search_match(mut m: Machine) {
+    if !m.dialog.open { return }
+    let query = m.dialog.query.trim()
+    if m.network_block() is .Some(r) { m.dialog.search = .Failed(.Blocked(r)); return }
+    if query.is_empty() { m.dialog.search = .Idle; m.dialog.games = []; return }
+    let op = m.next_op()
+    m.dialog.search = .Running(op)
+    m.fx.push(.Search { op, query, purpose: .Match })
+}
+
+fn match_searched(mut m: Machine, op: u64, games: Vec<Game>, error: Option<gn.contract.ApiError>) {
+    let .Running(running) = m.dialog.search else { return }
+    if running != op { return }
+    if error is .Some(e) {
+        m.dialog.search = .Failed(if e is .Rejected { .Rejected } else { .Failed })
+        m.dialog.games = []
+    } else {
+        merge_games(mut m, games)
+        m.dialog.games = games.clone()
+        m.dialog.search = .Done
+        queue_covers(mut m, [g.id for g in games])
+    }
+    default_match(mut m)
+}
+
+fn offered(m: Machine, id: u64) -> bool {
+    let status = status_of_key(m, m.dialog.key)
+    status.game_id() == Option.Some(id) || candidates(status).contains(id) || m.dialog.search is .Done && m.dialog.games.any(|g| g.id == id)
+}
+
+fn select_match(mut m: Machine, id: u64) {
+    if !m.dialog.open || !offered(m, id) { return }
+    let shown = match dialog_option(m, id) { .Some(o) => platform_shows(m, o), .None => false }
+    if shown { m.dialog.selected = .Some(id); m.dialog.by_hand = true }
+}
+
+fn confirm_match(mut m: Machine) {
+    let .Some(id) = m.dialog.selected else { return }
+    if !m.dialog.open || !offered(m, id) || !m.games.contains(id) { return }
+    let key = m.dialog.key.clone()
+    m.dialog = MatchDialog {}
+    choose(mut m, key, .Some(id), false)
+    plan_covers(mut m, false)
+}
+
+fn mark_no_game(mut m: Machine) {
+    let key = if m.dialog.open { m.dialog.key.clone() } else { only_selected(mut m) }
+    if key.is_empty() { return }
+    m.dialog = MatchDialog {}
+    choose(mut m, key, .None, false)
+}
+
+fn clear_match(mut m: Machine) {
+    if !m.dialog.open { return }
+    let key = m.dialog.key.clone()
+    m.dialog = MatchDialog {}
+    if m.chosen.remove(key) is .Some(_) {
+        m.rows_stale = true
+        m.fx.push(.ForgetChoice(key))
+    }
+}
+
+pub fn choose(mut m: Machine, key: str, game_id: Option<u64>, by_plugin: bool) {
+    if !m.entries.contains(key) { return }
+    if m.chosen.get_view(key) is .Some(c) { if c.game_id == game_id && c.by_plugin == by_plugin { return } }
+    m.chosen.insert(key.clone(), Chosen { entry_key: key.clone(), game_id, chosen_at: m.now, by_plugin })
+    let _ = m.suggestions.remove(key)
+    m.rows_stale = true
+    m.fx.push(.SaveChoice(key.clone()))
+}
+
+// --- suggestions -------------------------------------------------------------------------------
+
+pub fn rank_suggestions(title: str, years: Vec<i64>, games: Vec<Game>) -> Vec<gn.contract.SuggestionView> {
+    let out: Vec<gn.contract.SuggestionView> = []
+    for g in games {
+        let score = confidence(title_score(title, g.name), match g.release_year { .Some(y) => years.contains(y), .None => false })
+        if score < 400u64 { continue }
+        out.push(gn.contract.SuggestionView { game_id: g.id, title: g.name.clone(), year: g.release_year, cover_file: g.cover_file.clone(), confidence: percent(score), tone: tone_of(score) })
+    }
+    out.sort_by(|a, b| {
+        let c = b.confidence.cmp(a.confidence)
+        if c != Ordering.Equal { return c }
+        let t = gn.text.fold(a.title).cmp(gn.text.fold(b.title))
+        if t != Ordering.Equal { t } else { a.game_id.cmp(b.game_id) }
+    })
+    out.truncate(2u64)
+    out
+}
+
+fn plan_suggestions(mut m: Machine) {
+    if !online(m) { return }
+    let key = only_selected(mut m)
+    if key.is_empty() || m.suggestions.contains(key) { return }
+    let .Some(e) = m.entries.lookup(key) else { return }
+    match m.match_status(e) {
+        .Unmatched => {
+            if m.suggest_key == key { return }
+            let op = m.next_op()
+            m.suggest_op = op
+            m.suggest_key = move key
+            m.fx.push(.Search { op, query: e.search_title(), purpose: .Suggest })
+        }
+        .Ambiguous { candidates } => {
+            let games: Vec<Game> = []
+            for id in candidates { if m.games.lookup(id) is .Some(g) { games.push(g.clone()) } }
+            m.suggestions.insert(move key, rank_suggestions(e.search_title(), e.years(), games))
+            queue_covers(mut m, candidates)
+        }
+        _ => {}
+    }
+}
+
+fn suggestions_found(mut m: Machine, op: u64, games: Vec<Game>, error: Option<gn.contract.ApiError>) {
+    if op != m.suggest_op { return }
+    let key = m.suggest_key.clone()
+    m.suggest_op = 0u64
+    m.suggest_key = ""
+    let .Some(e) = m.entries.lookup(key) else { return }
+    if error is .Some(_) { m.suggestions.insert(move key, []); return }
+    merge_games(mut m, games)
+    let ranked = rank_suggestions(e.search_title(), e.years(), games)
+    queue_covers(mut m, [s.game_id for s in ranked])
+    m.suggestions.insert(move key, move ranked)
+}
+
+fn use_suggestion(mut m: Machine, key: str, game_id: u64) {
+    let known = match m.suggestions.get_view(key) { .Some(list) => list.any(|s| s.game_id == game_id), .None => false }
+    if !known || !m.games.contains(game_id) { return }
+    choose(mut m, key, .Some(game_id), false)
+    plan_covers(mut m, false)
+}
+
+// --- catalog -----------------------------------------------------------------------------------
+
+fn catalog_search(mut m: Machine, query: str) {
+    m.catalog = CatalogSession { query: query.clone() }
+    let text = query.trim()
+    if gn.text.count(text) < 2u64 { return }
+    if !online(m) { m.catalog.status = .Offline; return }
+    let op = m.next_op()
+    m.catalog.status = .Loading
+    m.catalog.op = op
+    m.fx.push(.Search { op, query: text, purpose: .Catalog })
+}
+
+fn catalog_searched(mut m: Machine, op: u64, games: Vec<Game>, complete: bool, error: Option<gn.contract.ApiError>) {
+    if op != m.catalog.op { return }
+    m.catalog.op = 0u64
+    if error is .Some(_) { m.catalog.status = .Error; return }
+    merge_games(mut m, games)
+    m.catalog.games = games.clone()
+    m.catalog.incomplete = !complete
+    m.catalog.status = .Ready
+    queue_covers(mut m, [g.id for g in games])
+}
+
+fn add_catalog_game(mut m: Machine, game_id: u64, title: str, cover_url: Option<str>) {
+    if m.dialog.open || m.add.open { return }
+    if m.runs.any(|r| r.kind is .Add) { reopen_add(mut m); return }
+    let g = m.games.lookup(game_id).unwrap_or(Game { id: game_id, name: "" })
+    if !title.trim().is_empty() { g.name = title.trim() }
+    if cover_url is .Some(u) { if !u.is_empty() { g.cover_url = .Some(u.clone()) } }
+    merge_games(mut m, [move g])
+    start_add(mut m, [gn.contract.AddTarget.Game(game_id)], .Catalog)
+}

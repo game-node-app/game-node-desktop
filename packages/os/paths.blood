@@ -1,0 +1,236 @@
+/// Per-user data locations.
+///
+/// | OS      | Data directory                                        |
+/// |---------|-------------------------------------------------------|
+/// | Linux   | `$XDG_DATA_HOME/gamenode-blood` (default `~/.local/share/gamenode-blood`) |
+/// | Windows | `%LOCALAPPDATA%\GameNode\Desktop Blood`               |
+///
+/// `GAMENODE_DATA_DIR` overrides every other rule, so a test or a portable run never touches a
+/// real user's data. Nothing here registers a scheme, writes an autostart value or stores a
+/// credential.
+namespace gn.os
+
+/// File name of the SQLite database inside the data directory.
+pub const DATABASE_FILE: str = "gamenode.sqlite3"
+/// Directory of cached game covers, created on first use. Files are named `<game id>.jpg`.
+pub const COVERS_DIR: str = "covers"
+/// Directory (mode `0700`) that holds the Linux fallback credential file.
+pub const PRIVATE_DIR: str = "private"
+/// File name of the Linux fallback credential file inside [`PRIVATE_DIR`].
+pub const CREDENTIAL_FILE: str = "session-token"
+/// Directory inside [`PRIVATE_DIR`] for isolated provider login profiles.
+pub const LOGIN_DIR: str = "login"
+/// Directory that holds the application log files.
+pub const LOGS_DIR: str = "logs"
+/// Prefix and suffix of a rotated log file: `gamenode.YYYY-MM-DD.log`.
+pub const LOG_FILE_PREFIX: str = "gamenode"
+pub const LOG_FILE_SUFFIX: str = "log"
+/// Directory that holds game tools data and cached downloads.
+pub const TOOLS_DIR: str = "tools"
+/// Subdirectory inside [`TOOLS_DIR`] for cached release archives.
+pub const TOOLS_CACHE_DIR: str = "cache"
+/// Directory inside [`PRIVATE_DIR`] for original file backups before tool modifications.
+pub const TOOL_BACKUPS_DIR: str = "tool-backups"
+/// Environment variable that replaces the whole data directory.
+pub const DATA_DIR_ENV: str = "GAMENODE_DATA_DIR"
+
+/// Why a data-directory operation failed.
+@derive(std.Eq, std.Show)
+pub enum PathError {
+    /// The name would leave the directory it belongs to (empty, `.`, `..` or a separator).
+    InvalidInput,
+    /// Something is there but it is not a directory (a symlink counts as something else).
+    NotADirectory,
+    /// The operating system refused the operation.
+    Failed,
+}
+
+/// The separator the platform uses in the paths this adapter builds.
+pub fn separator() -> str {
+    if std.os.target() is .Windows { "\\" } else { "/" }
+}
+
+/// Joins two path components with the platform separator.
+pub fn join(base: str, leaf: str) -> str {
+    if base.is_empty() {
+        return leaf.clone()
+    }
+    if leaf.is_empty() {
+        return base.clone()
+    }
+    let sep: str = separator()
+    if base.ends_with("/") || base.ends_with("\\") {
+        return "$base$leaf"
+    }
+    "$base$sep$leaf"
+}
+
+fn is_absolute(path: str) -> bool {
+    if path.starts_with("/") {
+        return true
+    }
+    let bytes: [u8] = path
+    bytes.len() >= 3u64
+        && (bytes[0u64] >= 'A' && bytes[0u64] <= 'Z' || bytes[0u64] >= 'a' && bytes[0u64] <= 'z')
+        && bytes[1u64] == ':'
+        && (bytes[2u64] == '\\' || bytes[2u64] == '/')
+}
+
+fn io_failed() -> PathError {
+    PathError.Failed
+}
+
+
+@derive(std.Eq, std.Show)
+pub struct DataPaths {
+    data_dir: str,
+}
+
+/// Paths rooted exactly at `data_dir`.
+pub fn DataPaths.at(data_dir: str) -> DataPaths {
+    DataPaths { data_dir: data_dir.clone() }
+}
+
+/// Paths below an explicit base directory, with the OS-specific application folder appended.
+pub fn DataPaths.in_base(base: str) -> DataPaths {
+    if std.os.target() is .Windows {
+        return DataPaths { data_dir: join(join(base, "GameNode"), "Desktop Blood") }
+    }
+    DataPaths { data_dir: join(base, "gamenode-blood") }
+}
+
+/// The current user's data directory, or `.None` when the OS reports none. `GAMENODE_DATA_DIR`
+/// wins over every other rule so a test never touches a real user's data.
+pub fn DataPaths.resolve() -> Option<DataPaths> needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty(DATA_DIR_ENV) is .Some(chosen) {
+        return .Some(DataPaths.at(chosen))
+    }
+    if std.os.target() is .Windows {
+        if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(base) {
+            return .Some(DataPaths.in_base(base))
+        }
+        return .None
+    }
+    if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(base) {
+        if is_absolute(base) {
+            return .Some(DataPaths.in_base(base))
+        }
+    }
+    if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+        return .Some(DataPaths.in_base(join(home, ".local/share")))
+    }
+    .None
+}
+
+/// [`DataPaths.resolve`], or paths under the current directory when the OS reports no home.
+pub fn DataPaths.from_env() -> DataPaths needs { std.sys.Env } {
+    match DataPaths.resolve() {
+        .Some(paths) => paths
+        .None => DataPaths.at(".")
+    }
+}
+
+pub fn DataPaths.data_dir(p: DataPaths) -> str { p.data_dir.clone() }
+
+pub fn DataPaths.database_file(p: DataPaths) -> str { join(p.data_dir, DATABASE_FILE) }
+
+pub fn DataPaths.covers_dir(p: DataPaths) -> str { join(p.data_dir, COVERS_DIR) }
+
+pub fn DataPaths.private_dir(p: DataPaths) -> str { join(p.data_dir, PRIVATE_DIR) }
+
+pub fn DataPaths.credential_file(p: DataPaths) -> str { join(p.private_dir(), CREDENTIAL_FILE) }
+
+/// The root of the isolated provider login profiles.
+pub fn DataPaths.login_dir(p: DataPaths) -> str { join(p.private_dir(), LOGIN_DIR) }
+
+/// The ephemeral sign-in profile directory of one provider, below [`DataPaths.login_dir`].
+pub fn DataPaths.login_profile_dir(p: DataPaths, provider: str) -> str {
+    join(p.login_dir(), provider)
+}
+
+/// The directory of rotating application logs.
+pub fn DataPaths.logs_dir(p: DataPaths) -> str { join(p.data_dir, LOGS_DIR) }
+
+/// The log file name: `gamenode.<date>.log`, one file per UTC day.
+pub fn DataPaths.log_file_name(p: DataPaths, date: str) -> str {
+    "$LOG_FILE_PREFIX.$date.$LOG_FILE_SUFFIX"
+}
+
+pub fn DataPaths.tools_cache_dir(p: DataPaths) -> str {
+    join(join(p.data_dir, TOOLS_DIR), TOOLS_CACHE_DIR)
+}
+
+pub fn DataPaths.tool_backups_dir(p: DataPaths) -> str {
+    join(p.private_dir(), TOOL_BACKUPS_DIR)
+}
+
+/// Creates the data directory (and parents) if needed.
+pub fn DataPaths.ensure_data_dir(p: DataPaths) -> () needs { std.sys.Fs } fails { PathError } {
+    try {
+        std.sys.Fs.make_dir_all(p.data_dir)?
+    } catch {
+        std.sys.IoError { .. } => fail PathError.Failed
+    }
+}
+
+/// Creates the provider login profile directory with owner-only permissions (mode `0700` on
+/// Linux), tightening an existing directory when needed.
+pub fn DataPaths.ensure_login_profile_dir(p: DataPaths, provider: str) -> str needs { std.sys.Fs, Native } fails { PathError } {
+    validate_provider(provider)?
+    owner_only_dir(p.private_dir())?
+    owner_only_dir(p.login_dir())?
+    let path: str = p.login_profile_dir(provider)
+    owner_only_dir(path.clone())?
+    path
+}
+
+/// Removes one provider's login profile directory and its contents. A missing directory is
+/// success, and a link is removed itself, never followed.
+pub fn DataPaths.remove_login_profile_dir(p: DataPaths, provider: str) -> () needs { std.sys.Fs } fails { PathError } {
+    validate_provider(provider)?
+    try {
+        std.sys.Fs.remove_tree(p.login_profile_dir(provider))?
+    } catch {
+        std.sys.IoError { .. } => fail PathError.Failed
+    }
+}
+
+fn validate_provider(provider: str) -> () fails { PathError } {
+    if provider.is_empty() || provider == "." || provider == ".." {
+        fail PathError.InvalidInput
+    }
+    if provider.contains("/") || provider.contains("\\") {
+        fail PathError.InvalidInput
+    }
+}
+
+/// Creates or tightens an owner-only directory (mode `0700`). A link or a non-directory is
+/// refused instead of followed.
+fn owner_only_dir(path: str) -> () needs { std.sys.Fs, Native } fails { PathError } {
+    let existing: bool = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if existing {
+        let meta = try {
+            std.sys.Fs.stat(path)?
+        } catch {
+            std.sys.IoError { .. } => fail PathError.Failed
+        }
+        if !(meta.kind is .Dir) {
+            fail PathError.NotADirectory
+        }
+    } else {
+        try {
+            std.sys.Fs.make_dir_all(path)?
+        } catch {
+            std.sys.IoError { .. } => fail PathError.Failed
+        }
+    }
+    if std.os.target() is .Linux {
+        if Native.chmod(path, 448u32) != NATIVE_OK {
+            fail PathError.Failed
+        }
+    }
+}

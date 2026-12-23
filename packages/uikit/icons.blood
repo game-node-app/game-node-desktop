@@ -1,0 +1,252 @@
+/// Vector icons drawn with the `ui.canvas` stroke and triangle primitives.
+///
+/// Geometry comes from the generated `icons_data.blood` table. Outline icons are stroked
+/// in a 24×24 viewBox with round caps and joins (`stroke` defaults to 2, matching
+/// Tabler); filled icons and the two-tone GameNode wordmark are pre-triangulated.
+/// Every icon costs no heap allocation per frame.
+namespace gn.uikit
+
+/// A pixel size for an icon at `size` points, preserving a non-square viewBox ratio.
+@budget(max_heap_allocs: 0)
+pub fn icon_size(name: IconName, size: f32) -> ui.Size {
+    let meta = icon_meta(name)
+    let w = ui.nonneg_f32(meta.view_w)
+    let h = ui.nonneg_f32(meta.view_h)
+    let side = ui.nonneg_f32(size)
+    if w <= 0.0 || h <= 0.0 { return ui.Size { w: side, h: side } }
+    if w == h { return ui.Size { w: side, h: side } }
+    let scale = std.num.min<f32>(side / w, side / h)
+    ui.Size { w: w * scale, h: h * scale }
+}
+
+/// Draws `name` inside a `size`-point square (non-square icons keep their aspect ratio).
+/// `color` tints outline strokes and tinted fills; `stroke` is the Tabler stroke width in
+/// its 24-unit viewBox (`2.0` is the usual width).
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, name: IconName, size: f32, color: ui.Color, stroke: f32) {
+    let meta = icon_meta(name)
+    let sz = icon_size(name, size)
+    if sz.w <= 0.0 || sz.h <= 0.0 { return }
+    v.stack(key, ui.Box {
+        w: .Fixed { pt: sz.w }
+        h: .Fixed { pt: sz.h }
+    }, |mut v| {
+        icon_parts(mut v, name, sz.w, sz.h, color, stroke)
+    })
+    v.decorative()
+}
+
+/// Draws `name` into an explicit `w` × `h` box (the GameNode wordmark uses its 72.8 × 28 ratio).
+pub fn icon_in<Msg>(mut v: ui.View<Msg>, key: str, name: IconName, w: f32, h: f32, color: ui.Color, stroke: f32) {
+    if !(w > 0.0) || !(h > 0.0) { return }
+    v.stack(key, ui.Box {
+        w: .Fixed { pt: w }
+        h: .Fixed { pt: h }
+    }, |mut v| {
+        icon_parts(mut v, name, w, h, color, stroke)
+    })
+    v.decorative()
+}
+
+/// The GameNode wordmark at its native 72.8:28 aspect ratio for a given height.
+pub fn logo<Msg>(mut v: ui.View<Msg>, key: str, height: f32, color: ui.Color) {
+    let h = ui.nonneg_f32(height)
+    let w = h * (SIZE_LOGO_WIDTH / SIZE_LOGO_HEIGHT)
+    icon_in(mut v, key, .GameNodeLogo, w, h, color, 2.0)
+}
+
+/// The GameNode wordmark at an explicit box size.
+pub fn logo_in<Msg>(mut v: ui.View<Msg>, key: str, w: f32, h: f32, color: ui.Color) {
+    icon_in(mut v, key, .GameNodeLogo, w, h, color, 2.0)
+}
+
+/// The wordmark as inline content in a row at `height` (e.g. the 28 px top-bar logo).
+pub fn logo_at<Msg>(mut v: ui.View<Msg>, key: str, height: f32) {
+    logo(mut v, key, height, rgb(COLOR_TEXT_PRIMARY))
+}
+
+priv const STROKE_KEYS: [str; 16] = [
+    "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7",
+    "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s15",
+]
+priv const FILL_KEYS: [str; 8] = ["f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7"]
+
+@budget(max_heap_allocs: 0)
+priv fn stroke_key(i: u64) -> str {
+    if i < 16u64 { STROKE_KEYS[i] } else { "sx" }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn fill_key(i: u64) -> str {
+    if i < 8u64 { FILL_KEYS[i] } else { "fx" }
+}
+
+priv fn icon_parts<Msg>(mut v: ui.View<Msg>, name: IconName, w: f32, h: f32, color: ui.Color, stroke: f32) {
+    let meta = icon_meta(name)
+    let vw = ui.nonneg_f32(meta.view_w)
+    let vh = ui.nonneg_f32(meta.view_h)
+    if vw <= 0.0 || vh <= 0.0 { return }
+    let sx = w / vw
+    let sy = h / vh
+    let stroke_w = ui.nonneg_f32(stroke) * sx
+    let first_s = meta.stroke_first.to_u64()
+    let s_count = meta.stroke_count.to_u64()
+    for i in 0..s_count {
+        let part = icon_stroke_part((first_s + i).to_u32())
+        let ink = if part.color == 0u32 { color } else { ui.Color.from_rgb(part.color, color.a) }
+        let d = part.d
+        let key = stroke_key(i)
+        v.canvas(key, ui.Size { w, h }, |mut c, _| {
+            paint_path(mut c, d, sx, sy, stroke_w, ink)
+        })
+    }
+    let first_t = meta.tri_first.to_u64()
+    let t_count = meta.tri_count.to_u64()
+    if t_count > 0 {
+        let batch_cap: u64 = 110u64
+        let batch_n = (t_count + batch_cap - 1u64) / batch_cap
+        for b in 0..batch_n {
+            let from = b * batch_cap
+            let to = std.num.min<u64>(from + batch_cap, t_count)
+            let base = first_t
+            let key = fill_key(b)
+            v.canvas(key, ui.Size { w, h }, |mut c, _| {
+                for k in from..to {
+                    let t = icon_tri((base + k).to_u32())
+                    let ink = if t.color == 0u32 { color } else { ui.Color.from_rgb(t.color, color.a) }
+                    let a = ui.canvas.Pt.new(t.ax * sx, t.ay * sy)
+                    let bb = ui.canvas.Pt.new(t.bx * sx, t.by * sy)
+                    let cc = ui.canvas.Pt.new(t.cx * sx, t.cy * sy)
+                    c.tri_solid(a, bb, cc, ink, t.sharp)
+                }
+            })
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Normalised path interpreter (`M x y L x y C x1 y1 x2 y2 x y Q x1 y1 x y Z`)
+
+priv struct Cursor { s: view str, i: u64 }
+
+@budget(max_heap_allocs: 0)
+priv fn skip_sep(mut c: Cursor) {
+    let n = c.s.len()
+    loop {
+        if c.i >= n { break () }
+        let b = c.s.byte(c.i)
+        if b == 32u8 || b == 44u8 || b == 10u8 || b == 9u8 || b == 13u8 {
+            c.i = c.i + 1u64
+        } else { break () }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn read_cmd(mut c: Cursor) -> u8 {
+    skip_sep(mut c)
+    if c.i >= c.s.len() { return 0u8 }
+    let b = c.s.byte(c.i)
+    c.i = c.i + 1u64
+    b
+}
+
+@budget(max_heap_allocs: 0)
+priv fn read_num(mut c: Cursor) -> f32 {
+    skip_sep(mut c)
+    let n = c.s.len()
+    if c.i >= n { return 0.0 }
+    let negative = false
+    if c.s.byte(c.i) == 45u8 {
+        negative = true
+        c.i = c.i + 1u64
+    } else if c.s.byte(c.i) == 43u8 {
+        c.i = c.i + 1u64
+    }
+    let whole: f64 = 0.0
+    loop {
+        if c.i >= n { break () }
+        let b = c.s.byte(c.i)
+        if b >= 48u8 && b <= 57u8 {
+            whole = whole * 10.0 + (b - 48u8).to_f64()
+            c.i = c.i + 1u64
+        } else { break () }
+    }
+    let frac: f64 = 0.0
+    let scale: f64 = 1.0
+    if c.i < n && c.s.byte(c.i) == 46u8 {
+        c.i = c.i + 1u64
+        loop {
+            if c.i >= n { break () }
+            let b = c.s.byte(c.i)
+            if b >= 48u8 && b <= 57u8 {
+                frac = frac * 10.0 + (b - 48u8).to_f64()
+                scale = scale * 10.0
+                c.i = c.i + 1u64
+            } else { break () }
+        }
+    }
+    let value: f64 = whole + frac / scale
+    (if negative { -value } else { value }).to_f32()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn paint_path(
+    mut c: ui.canvas.Ctx,
+    d: str,
+    sx: f32,
+    sy: f32,
+    width: f32,
+    ink: ui.Color,
+) {
+    let cur = ui.canvas.Pt.new(0.0, 0.0)
+    let start = cur
+    let st = ui.canvas.StrokeStyle {
+        width
+        ink
+        caps: ui.CAP_ROUND
+    }
+    let cursor = Cursor { s: d, i: 0u64 }
+    loop {
+        let cmd = read_cmd(mut cursor)
+        if cmd == 0u8 { break () }
+        if cmd == 77u8 { // M
+            let x = read_num(mut cursor) * sx
+            let y = read_num(mut cursor) * sy
+            cur = ui.canvas.Pt.new(x, y)
+            start = cur
+        } else if cmd == 76u8 { // L
+            let x = read_num(mut cursor) * sx
+            let y = read_num(mut cursor) * sy
+            let p = ui.canvas.Pt.new(x, y)
+            if ui.canvas.Pt.dist(cur, p) > 0.0001 {
+                c.line(cur, p, st)
+            }
+            cur = p
+        } else if cmd == 67u8 { // C
+            let c1 = ui.canvas.Pt.new(read_num(mut cursor) * sx, read_num(mut cursor) * sy)
+            let c2 = ui.canvas.Pt.new(read_num(mut cursor) * sx, read_num(mut cursor) * sy)
+            let p = ui.canvas.Pt.new(read_num(mut cursor) * sx, read_num(mut cursor) * sy)
+            c.cubic_bezier(cur, c1, c2, p, st)
+            cur = p
+        } else if cmd == 81u8 { // Q
+            let ctrl = ui.canvas.Pt.new(read_num(mut cursor) * sx, read_num(mut cursor) * sy)
+            let p = ui.canvas.Pt.new(read_num(mut cursor) * sx, read_num(mut cursor) * sy)
+            c.quad_bezier(cur, ctrl, p, st)
+            cur = p
+        } else if cmd == 90u8 { // Z
+            if ui.canvas.Pt.dist(cur, start) > 0.0001 {
+                c.line(cur, start, st)
+            }
+            cur = start
+        } else {
+            break
+        }
+    }
+}
+
+/// Like `icon`, but the loader turns.
+pub fn spin_icon<Msg>(mut v: ui.View<Msg>, key: str, name: IconName, size: f32, color: ui.Color) {
+    if !(name is .Loader2) { icon(mut v, key, name, size, color, 2.0); return }
+    v.canvas(key, ui.Size { w: size, h: size }, |mut c, _| {
+        c.arc(ui.canvas.Pt.new(size / 2.0, size / 2.0), size * 0.375, -1.5707964, 3.1415927, ui.canvas.StrokeStyle { width: size / 12.0, ink: color, drift: .Spin { rad_per_s: 6.2831855 } })
+    })
+}

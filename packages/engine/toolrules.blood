@@ -1,0 +1,285 @@
+/// The rules of the game tools: which tools there are, their releases, what an install puts where,
+/// and which games refuse them. Nothing here waits or changes a file.
+namespace gn.engine
+
+/// One tool that is a library beside the game program, loaded under the name of a system library.
+/// A new tool is one more value in `game_tools`.
+pub struct GameTool {
+    pub id: str
+    pub name: str
+    pub kind: gn.contract.ToolKind
+    pub license: str
+    pub source: str
+    /// GitHub repositories, as `owner/name`.
+    pub stable: str
+    pub nightly: str
+    /// The library that takes the chosen name; the first one that the package has.
+    pub mains: Vec<str>
+    /// Settings that an update must not replace.
+    pub settings: Vec<str>
+    /// Files that no install needs.
+    pub skipped: Vec<str>
+}
+
+pub fn game_tools() -> Vec<GameTool> {
+    [GameTool {
+        id: "optiscaler", name: "OptiScaler", license: "GPL-3.0"
+        kind: .Upscaler
+        source: "https://github.com/optiscaler/OptiScaler"
+        stable: "optiscaler/OptiScaler", nightly: "optiscaler/OptiScaler-nightly"
+        mains: ["OptiScaler.dll", "nvngx.dll"], settings: ["OptiScaler.ini", "fakenvapi.ini"], skipped: [".bat", ".cmd", ".sh", ".ps1"]
+    }]
+}
+
+pub fn tool_named(id: str) -> Option<GameTool> { for t in game_tools() { if t.id == id { return .Some(t.clone()) } }; .None }
+
+pub fn channel_word(c: gn.contract.ToolChannel) -> str { if c is .Nightly { "nightly" } else { "stable" } }
+
+// --- what is installed ---------------------------------------------------------------------------
+
+@derive(Eq, std.Json)
+pub enum ToolPhase { Installing, Installed, Updating, Uninstalling }
+
+/// One file that an install put in a game folder.
+@derive(Eq, std.Json)
+pub struct ToolFile {
+    pub path: str
+    /// The copy of the file that was there before; empty when there was none.
+    pub backup: str = ""
+    pub backup_sha: str = ""
+    /// The user's own file: it stays when the tool goes.
+    pub own: bool = false
+}
+
+/// The memory of one install. It is a file beside the copies, written before the game folder changes,
+/// so a sudden end can always be taken back.
+@derive(Eq, std.Json)
+pub struct ToolRecord {
+    pub entry: str
+    pub tool: str
+    pub channel: gn.contract.ToolChannel = .Stable
+    pub version: str = ""
+    pub root: str = ""
+    pub target: str = ""
+    pub proxy: str = ""
+    pub phase: ToolPhase = .Installing
+    pub installed_at: i64 = 0
+    pub updated_at: i64 = 0
+    pub files: Vec<ToolFile> = []
+    /// Folders that the install made, below the root.
+    pub folders: Vec<str> = []
+}
+
+pub fn ToolRecord.view(r: ToolRecord) -> gn.contract.GameToolView {
+    let (name, kind): (str, gn.contract.ToolKind) = match tool_named(r.tool) { .Some(t) => (t.name.clone(), t.kind), .None => (r.tool.clone(), .Other) }
+    gn.contract.GameToolView {
+        tool_id: r.tool.clone(), name, channel: r.channel.clone(), version: r.version.clone(), proxy_dll: if r.proxy.is_empty() { .None } else { .Some("${r.proxy}.dll") }, target_exe: r.target.clone(), kind
+        state: match r.phase { .Installing => .Installing, .Installed => .Installed, .Updating => .Updating, .Uninstalling => .Uninstalling }
+    }
+}
+
+/// A name that is safe as one part of a path.
+pub fn path_part(name: str) -> str {
+    let out = ""
+    for c in name.chars() { if c < 32u32 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { out.push("_") } else { out.push_scalar(c) } }
+    if out == "." || out == ".." || out.is_empty() { "_" } else { out }
+}
+
+// --- games that refuse tools ----------------------------------------------------------------------
+
+/// Competitive games that must not get changed files, by name. A plugin also lists the ids of its store.
+const BLOCKED_TITLES: [str; 13] = ["apex legends", "destiny 2", "pubg", "rainbow six siege", "tom clancy's rainbow six siege", "rust", "call of duty", "halo infinite", "battlefield 2042", "helldivers 2", "counter-strike 2", "fortnite", "valorant"]
+
+/// Looks for anti-cheat programs in the names of a game's files. `listed` is for a game that the plugin
+/// of its store names.
+pub fn anticheat(listed: bool, title: str, paths: Vec<str>) -> gn.contract.AntiCheatReport {
+    let (eac, battle, blocked) = (false, false, false)
+    let evidence: Vec<gn.contract.AntiCheatEvidence> = []
+    if listed { blocked = true; evidence.push(.StoreList) }
+    let plain = gn.text.lower(title.trim())
+    for t in BLOCKED_TITLES { if plain.contains(t) { blocked = true; evidence.push(.BlockedTitle(t.clone())); break } }
+    for path in paths {
+        let parts = gn.text.lower(gn.contract.slashes(path)).split("/")
+        let last = parts.len() - 1u64
+        let name = parts[last].clone()
+        let (a, b) = (name.starts_with("easyanticheat") || name.starts_with("install_easyanticheat"), name.starts_with("beservice") || name.starts_with("beclient") || name.starts_with("install_battleye"))
+        for n in 0..last { if parts[n] == "easyanticheat" { a = true }; if parts[n] == "battleye" { b = true } }
+        if a { eac = true; evidence.push(.EasyAntiCheatFile(path.clone())) }
+        if b { battle = true; evidence.push(.BattlEyeFile(path.clone())) }
+    }
+    let detected: Vec<gn.contract.AntiCheatSystem> = []
+    if eac { detected.push(.EasyAntiCheat) }
+    if battle { detected.push(.BattlEye) }
+    if blocked { detected.push(.Blocklisted) }
+    gn.contract.AntiCheatReport { detected, evidence }
+}
+
+// --- releases -------------------------------------------------------------------------------------
+
+@derive(std.Json)
+struct AssetDoc { name: str = "", browser_download_url: str = "", size: u64 = 0, digest: Option<str> = .None }
+@derive(std.Json)
+struct ReleaseDoc { tag_name: str = "", published_at: Option<str> = .None, draft: bool = false, body: Option<str> = .None, assets: Vec<AssetDoc> = [] }
+
+fn is_digest(t: str) -> bool { if t.len() != 64u64 { return false }; for n in 0..64u64 { let b = t.byte(n); if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false } }; true }
+
+fn digests_of(line: str) -> Vec<str> {
+    let plain = gn.text.lower(line)
+    for mark in ["|", "`", "(", ")", ":", "=", "\t", "\r"] { plain = plain.replace(mark, " ") }
+    [w.clone() for w in plain.split(" ") if is_digest(w)]
+}
+
+/// The checksum of an asset in the text of its release: on its line, on a neighbour, or the only one there.
+pub fn digest_in(body: str, asset: str) -> Option<str> {
+    let lines = body.split("\n")
+    let name = gn.text.lower(asset)
+    for n in 0..lines.len() {
+        if !gn.text.lower(lines[n]).contains(name) { continue }
+        for at in [n, n + 1u64, if n > 0u64 { n - 1u64 } else { n }] { if at < lines.len() { let d = digests_of(lines[at]); if !d.is_empty() { return .Some(d[0].clone()) } } }
+    }
+    let all: Vec<str> = []
+    for l in lines { for d in digests_of(l) { if !all.contains(d) { all.push(d.clone()) } } }
+    if all.len() == 1u64 { .Some(all[0].clone()) } else { .None }
+}
+
+/// The answer of `/repos/<owner>/<name>/releases`; `.None` when it is not one.
+pub fn read_releases(t: GameTool, channel: gn.contract.ToolChannel, text: str) -> Option<Vec<gn.contract.ToolRelease>> {
+    let docs = try { std.json.decode<Vec<ReleaseDoc>>(text)? } catch { _ => return .None }
+    let out: Vec<gn.contract.ToolRelease> = []
+    for d in docs {
+        if d.draft { continue }
+        let picked: Option<AssetDoc> = .None
+        for end in [".7z", ".zip"] { for a in d.assets { if picked is .None && gn.text.lower(a.name).ends_with(end) { picked = .Some(a.clone()) } } }
+        let .Some(a) = picked else { continue }
+        let tag = d.tag_name.trim()
+        let version = if tag.starts_with("v") || tag.starts_with("V") { tag[1..tag.len()].clone() } else { tag.clone() }
+        let given = gn.text.lower(match a.digest { .Some(x) => x.trim().clone(), .None => "" }).replace("sha256:", "")
+        let sha = if is_digest(given) { Option.Some(given) } else { digest_in(match d.body { .Some(b) => b.clone(), .None => "" }, a.name) }
+        out.push(gn.contract.ToolRelease { tool_id: t.id.clone(), channel: channel.clone(), version, tag_name: d.tag_name.clone(), published_at: match d.published_at { .Some(p) => p.clone(), .None => "" }, download_url: a.browser_download_url.clone(), asset_name: a.name.clone(), size_bytes: a.size, sha256: sha })
+    }
+    .Some(out)
+}
+
+/// The app downloads tools only from GitHub.
+pub fn from_github(url: str) -> bool {
+    let u = try { gn.net.Url.parse(url)? } catch { _ => return false }
+    u.scheme == "https" && (u.host == "github.com" || u.host == "api.github.com" || u.host.ends_with(".githubusercontent.com"))
+}
+
+/// A package in the download folder.
+@derive(Eq)
+pub struct CachedPackage { pub tool: str, pub channel: gn.contract.ToolChannel, pub version: str, pub path: str, pub bytes: u64 = 0, pub verified: bool = false }
+
+/// What the user can choose: the published releases, and the older ones that are still on this PC.
+pub fn offered(releases: Vec<gn.contract.ToolRelease>, before: Vec<gn.contract.ToolRelease>, cache: Vec<CachedPackage>) -> Vec<gn.contract.ToolRelease> {
+    let out: Vec<gn.contract.ToolRelease> = []
+    for r in releases { out.push(with_cache(r, cache)) }
+    for r in before {
+        let known = false
+        for x in releases { if x.version == r.version { known = true } }
+        let old = with_cache(r, cache)
+        if !known && old.cached_path is .Some(_) { out.push(old) }
+    }
+    out
+}
+
+fn with_cache(r: gn.contract.ToolRelease, cache: Vec<CachedPackage>) -> gn.contract.ToolRelease {
+    let path: Option<str> = .None
+    for x in cache { if x.tool == r.tool_id && x.channel == r.channel && x.version == path_part(r.version) { path = .Some(x.path.clone()) } }
+    gn.contract.ToolRelease { cached_path: path, ..r.clone() }
+}
+
+// --- an install -----------------------------------------------------------------------------------
+
+/// One file of a package and its place in the game folder.
+@derive(Eq)
+pub struct ToolMove { pub from: str, pub to: str, pub settings: bool = false }
+
+/// Drops the one folder that holds the whole package.
+fn wrapper_of(entries: Vec<gn.os.Packed>) -> str {
+    let first = ""
+    for e in entries {
+        let at = e.path.find("/") ?? e.path.len()
+        if at == e.path.len() && !e.folder { return "" }
+        let top = e.path[0..at].clone()
+        if first.is_empty() { first = top } else if first != top { return "" }
+    }
+    if first.is_empty() { "" } else { "$first/" }
+}
+
+fn is_proxy(name: str) -> bool { for p in gn.contract.PROXY_DLLS { if p == name { return true } }; false }
+
+/// `target` is the game program below the game folder. Fails when the package has no main library.
+pub fn plan_install(t: GameTool, entries: Vec<gn.os.Packed>, target: str, proxy: str) -> Vec<ToolMove> fails { ToolError } {
+    if !is_proxy(proxy) { fail ToolError { code: .BadProxy, text: "Deployment planning failed: Unsupported proxy DLL $proxy for tool" } }
+    let wrap = wrapper_of(entries)
+    let above = gn.contract.folder_of(target)
+    let dir = if above.is_empty() { "" } else { "$above/" }
+    let main = ""
+    for m in t.mains { for e in entries { if main.is_empty() && !e.folder && gn.text.lower(e.path) == gn.text.lower("$wrap$m") { main = e.path.clone() } } }
+    if main.is_empty() { fail ToolError { code: .BadPackage, text: "Deployment planning failed: Main DLL candidate not found in archive" } }
+    let out = [ToolMove { from: main.clone(), to: "$dir$proxy.dll" }]
+    for e in entries {
+        if e.folder || e.path == main { continue }
+        let name = e.path[wrap.len()..e.path.len()].clone()
+        let low = gn.text.lower(name)
+        let skip = low == "$proxy.dll"
+        for end in t.skipped { if low.ends_with(end) { skip = true } }
+        if skip { continue }
+        let settings = false
+        for s in t.settings { if gn.text.lower(s) == gn.contract.leaf_of(low) { settings = true } }
+        out.push(ToolMove { from: e.path.clone(), to: "$dir$name", settings })
+    }
+    out
+}
+
+/// The interface explains `code`; `text` is a detail for the log.
+pub struct ToolError { pub code: gn.contract.ToolErrorCode, pub text: str }
+
+// --- the program of a game ------------------------------------------------------------------------
+
+fn is_shipping(path: str) -> bool {
+    let low = gn.text.lower(path)
+    gn.contract.leaf_of(low).contains("shipping") || ((low.contains("binaries/win64/") || low.contains("binaries/win32/")) && low.ends_with(".exe"))
+}
+
+fn is_no_target(name: str) -> bool {
+    let low = gn.contract.stem_of(gn.text.lower(name))
+    is_maintenance(name) || low.starts_with("vcredist") || low.contains("redist") || low.starts_with("crashhandler") || low.starts_with("unitycrashhandler")
+}
+
+/// A program below the game folder; `wide` for a 64-bit one.
+@derive(Eq)
+pub struct GameProgram { pub path: str, pub wide: bool }
+
+/// Smaller is better: what the manifest names, its role, its kind, how deep it is.
+fn rank(p: GameProgram, shipping: bool, hints: Vec<str>) -> (u64, u64, u64, u64) {
+    let named = 2u64
+    for h in hints {
+        let hint = gn.text.lower(plain_hint(h))
+        if hint.is_empty() { continue }
+        if hint == gn.text.lower(p.path) { named = 0u64 } else if !hint.contains("/") && hint == gn.text.lower(gn.contract.leaf_of(p.path)) { named = std.num.min(named, 1u64) }
+    }
+    let ship = is_shipping(p.path)
+    let role = if ship { 0u64 } else if is_launcher(p.path) || (shipping && !p.path.contains("/")) { 2u64 } else { 1u64 }
+    (named, role, if p.wide { 0u64 } else { 2u64 }, p.path.split("/").len())
+}
+
+fn before(a: (u64, u64, u64, u64), b: (u64, u64, u64, u64)) -> Ordering {
+    if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else if a.2 != b.2 { a.2.cmp(b.2) } else { a.3.cmp(b.3) }
+}
+
+/// Puts the best program first; `chosen` is the one the user gave to a DRM-free game.
+pub fn order_programs(mut list: Vec<GameProgram>, chosen: str, hints: Vec<str>) {
+    let shipping = false
+    for p in list { if is_shipping(p.path) { shipping = true } }
+    list.sort_by(|a, b| {
+        if (a.path == chosen) != (b.path == chosen) { return if a.path == chosen { .Less } else { .Greater } }
+        match before(rank(a, shipping, hints), rank(b, shipping, hints)) { .Equal => gn.text.lower(a.path).cmp(gn.text.lower(b.path)), o => o }
+    })
+}
+
+pub fn candidate(p: GameProgram, preferred: bool) -> gn.contract.TargetCandidate {
+    let name = gn.contract.leaf_of(p.path)
+    gn.contract.TargetCandidate { relative_exe: p.path.clone(), role: if is_shipping(p.path) { .Shipping } else if is_launcher(name) { .Launcher } else { .Game }, architecture: if p.wide { "x64" } else { "x86" }, preferred }
+}

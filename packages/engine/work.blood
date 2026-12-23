@@ -1,0 +1,212 @@
+/// The workers: every job that waits for the network, the disk or another program.
+namespace gn.engine
+
+/// Where a worker leaves its answers.
+pub shareable service Inbox { fn put(move m: Msg) -> () }
+
+pub layer Inbox.Live(ch: std.sync.Channel<Msg>): Inbox { fn put(move m: Msg) -> () { let _ = std.sync.Channel.send(ch, move m) } }
+
+fn event(move e: gn.library.Event) needs { Inbox } { Inbox.put(.Lib(move e)) }
+
+fn rejected(e: Option<gn.contract.ApiError>) needs { Inbox } { if e is .Some(.Rejected) { Inbox.put(.Auth(.Rejected)) } }
+
+pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    match move job {
+        .Auth { api, effect } => auth_job(api, effect)
+        .Lib { api, covers, effect } => library_job(api, covers, effect)
+        .Scan { op, store, start, last } => {
+            event(.ScanStarted { op, provider: store.clone() })
+            let s = Stores.scan(start, last)
+            if s.error is .None { event(.Located { op, provider: store.clone(), install_root: s.root.clone(), library_folders: s.folders }) }
+            if s.error is .Some(code) { if broken(code) { tell_plugin(.Broken { plugin: start.context.plugin_id.clone(), error: code.clone() }) } }
+            event(.Scanned { op, provider: store.clone(), records: s.records, error: s.error })
+        }
+        .Check { store, start, gen, credential } => Inbox.put(.Store(.Checked { store: store.clone(), gen, result: try { .Ok(Stores.session(start, credential)?) } catch { e => .Err(e) } }))
+        .Sync { store, start, gen, op, credential, session, shared } => {
+            let s = Stores.sync(start, credential, session, shared)
+            Inbox.put(.Store(.Synced { store: store.clone(), gen, op, session: s.session.clone(), owned: s.owned.clone(), shared: s.shared.clone() }))
+        }
+        .EndSession { start, session } => Stores.sign_out(start, session)
+        .SignIn { store, start, gen, policy, helper, paths } => Inbox.put(.Store(.SignedIn { store: store.clone(), gen, end: sign_in(store, start, gen, policy, helper, paths) }))
+        .LoginControl { store, gen, word, paths } => login_control(store, gen, word, paths)
+        .ClearLogins(paths) => { let _ = try { std.sys.Fs.remove_tree(paths.login_dir())?; true } catch { _ => false } }
+        .OpenGame { seq, address } => {
+            let error: Option<gn.contract.LaunchError> = try { gn.os.Desk.open(address)?; .None } catch { gn.os.DeskError.NoHandler => .Some(.NoHandler), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
+            Inbox.put(.Launched { seq, error })
+        }
+        .StartGame { seq, dir, args } => {
+            let error: Option<gn.contract.LaunchError> = try { let _ = gn.os.Desk.spawn(dir, args)?; .None } catch { gn.os.DeskError.NotFound => .Some(.Incomplete), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
+            Inbox.put(.Launched { seq, error })
+        }
+        .ClaimScheme { exe, home } => Inbox.put(.SchemeClaimed(gn.os.claim_scheme(gn.account.SCHEME, exe, home)))
+        .ReleaseScheme(before) => gn.os.release_scheme(gn.account.SCHEME, before)
+        .Open(target) => Inbox.put(.Opened(try { gn.os.Desk.open(target)?; true } catch { _ => false }))
+        .CopyText(text) => Inbox.put(.Copied(try { gn.os.Desk.copy_text(text)?; true } catch { _ => false }))
+        .FindStorage => { if !gn.os.has_secret_storage() { Inbox.put(.Storage(.PrivateFile)) } }
+        .StopGame(pids) => { for p in pids { let _ = try { gn.os.Desk.stop(p)?; true } catch { _ => false } } }
+        .Mural(dir) => Inbox.put(.Mural(mural(dir)))
+        .Processes(rules) => Inbox.put(.Processes(try { .Some(gn.os.Desk.processes(rules)?) } catch { _ => Option<Vec<gn.os.Process>>.None }))
+        .Counters { gen, stores } => Inbox.put(.Counters { gen, list: [(s.store.clone(), Stores.counters(s.start, s.session)) for s in stores] })
+        .Submit { gen, api, list } => submit_job(gen, api, list)
+        .Achievements { store, start, gen, session, ids, pt_br } => Inbox.put(.Achievements { store: store.clone(), gen, results: Stores.achievements(start, session, ids, pt_br) })
+        .Icons { covers, hosts, urls } => {
+            Inbox.put(.Icons([(u.clone(), icon(u, covers, hosts)) for u in urls]))
+            Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS")))
+        }
+        .MeasureIcons(covers) => Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS")))
+        .ClearIcons(covers) => { let _ = try { std.sys.Fs.remove_tree("$covers/$ICONS")?; true } catch { _ => false }; Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS"))) }
+        .Autostart { exe, on, background, before } => { if !(try { gn.os.set_autostart(exe, on, background)?; true } catch { _ => false }) { if before is .Some(b) { Inbox.put(.SettingFailed(b)) } } }
+        .ReadLog(dir) => Inbox.put(.LogLines(log_tail(dir)))
+        .Local(j) => local_job(j)
+        .Tool(j) => tool_job(j)
+        .Plugin(j) => plugin_job(move j)
+    }
+}
+
+fn auth_job(api: gn.account.Api, effect: gn.account.AuthEffect) needs { Inbox, gn.net.Http, gn.os.Desk, std.sys.Fs } {
+    match effect {
+        .BeginSignIn { op, provider, success, failure } => {
+            let url = try { api.begin_sign_in(provider, success, failure)? } catch { gn.account.SignInFailure.ServerUnavailable => { Inbox.put(.Auth(.SignInFailed { op, why: .ServerUnavailable })); return }, _ => { Inbox.put(.Auth(.SignInFailed { op, why: .ServerUnavailable })); return } }
+            Inbox.put(.Auth(.BrowserOpened { op, url: url.clone() }))
+            if !(try { gn.os.Desk.open(url)?; true } catch { _ => false }) { Inbox.put(.Auth(.SignInFailed { op, why: .BrowserLaunch })) }
+        }
+        .OpenBrowser(url) => { if !(try { gn.os.Desk.open(url)?; true } catch { _ => false }) { Inbox.put(.Auth(.ReopenFailed(url.clone()))) } }
+        .Verify { op, .. } => Inbox.put(.Auth(.Checked { op, result: api.session() }))
+        _ => {}
+    }
+}
+
+fn valid_cover(name: str) -> bool { !name.is_empty() && !name.starts_with(".") && !name.starts_with("art-") && !name.contains("..") }
+
+/// Newest covers first; the interface adds its own samples when there are too few.
+fn mural(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<(i64, str)> = []
+    for e in (std.sys.Fs.list(dir) ?? []) {
+        if !(e.kind is .File) || !valid_cover(e.name) { continue }
+        let at = try { std.sys.Fs.stat("$dir/${e.name}")?.modified.ns } catch { _ => 0 }
+        found.push((at, e.name.clone()))
+    }
+    found.sort_by(|a, b| if a.0 != b.0 { b.0.cmp(a.0) } else { a.1.cmp(b.1) })
+    let out: Vec<str> = []
+    for f in found { if out.len() < COVER_WALL { out.push(f.1.clone()) } }
+    out
+}
+
+fn save_picture(dir: str, name: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+    if bytes.is_empty() { return false }
+    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/$name", bytes)?; true } catch { _ => false }
+}
+
+fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) needs { Inbox, gn.net.Http, std.sys.Fs } {
+    let error: Option<gn.contract.ApiError> = .None
+    match effect {
+        .SyncAccount(op) => {
+            let entries: Vec<gn.library.AccountEntry> = []
+            let collections: Vec<gn.library.Collection> = []
+            try { entries = api.entries()?; collections = api.collections()? } catch { e => { error = .Some(e) } }
+            event(.AccountSynced { op, entries, collections, error })
+        }
+        .SyncFavorites(op) => {
+            let ids: Vec<u64> = []
+            try { ids = api.favorites()? } catch { e => { error = .Some(e) } }
+            event(.FavoritesSynced { op, ids, error })
+        }
+        .PushFavorite { op, game_id, favorite } => {
+            let why: Option<gn.library.FavoriteError> = try { api.set_favorite(game_id, favorite)?; .None } catch { e => .Some(e) }
+            if why is .Some(.Rejected) { error = .Some(.Rejected) }
+            event(.FavoritePushed { op, game_id, favorite, error: why })
+        }
+        .Lookup { op, category, uids } => {
+            let found: Vec<(str, gn.library.Game)> = []
+            try { found = api.lookup(category, uids)? } catch { e => { error = .Some(e) } }
+            event(.LookedUp { op, category, found, error })
+        }
+        .Search { op, query, purpose } => {
+            let games: Vec<gn.library.Game> = []
+            let complete = true
+            try { let (g, all) = api.search(query)?; games = g; complete = all } catch { e => { error = .Some(e) } }
+            event(.Searched { op, purpose, games, complete, error })
+        }
+        .ReadEntry { op, game_id } => {
+            let entry: Option<gn.library.AccountEntry> = .None
+            try { entry = api.entry(game_id)? } catch { e => { error = .Some(e) } }
+            event(.EntryRead { op, game_id, entry, error })
+        }
+        .CreateEntry { op, game_id, status, collection_ids } => {
+            try { api.create_entry(game_id, status, collection_ids)? } catch { e => { error = .Some(e) } }
+            event(.EntryWritten { op, game_id, error })
+        }
+        .UpdateEntry { op, game_id, status, collection_ids, existing } => {
+            try { api.update_entry(game_id, status, collection_ids, existing)? } catch { e => { error = .Some(e) } }
+            event(.EntryWritten { op, game_id, error })
+        }
+        .DeleteEntry { op, game_id, entry_id } => {
+            try { api.delete_entry(entry_id)? } catch { e => { error = .Some(e) } }
+            event(.EntryWritten { op, game_id, error })
+        }
+        .ListCollections(op) => {
+            let list: Vec<gn.library.Collection> = []
+            try { list = api.collections()? } catch { e => { error = .Some(e) } }
+            event(.CollectionsListed { op, list, error })
+        }
+        .CreateCollection { op, name } => {
+            let why: Option<gn.contract.NewCollectionError> = try { api.create_collection(name)?; .None } catch { e => .Some(e) }
+            if why is .Some(.Rejected) { error = .Some(.Rejected) }
+            event(.CollectionCreated { op, error: why })
+        }
+        .FetchCover { game_id, url } => {
+            let name = "$game_id.jpg"
+            event(.CoverDone { game_id, file: if save_picture(covers, name, gn.account.picture(url)) { .Some(name) } else { .None } })
+        }
+        .FetchArtwork { op, game_id } => {
+            let name = "art-$game_id.jpg"
+            if std.sys.Fs.exists("$covers/$name") ?? false { event(.ArtworkDone { op, game_id, found: true, ok: true }); return }
+            let bytes: Vec<u8> = []
+            try { bytes = api.artwork(game_id)? } catch { e => { error = .Some(e) } }
+            let found = save_picture(covers, name, bytes)
+            event(.ArtworkDone { op, game_id, found, ok: error is .None })
+        }
+        _ => {}
+    }
+    rejected(error)
+}
+
+// --- play time and pictures ----------------------------------------------------------------------
+
+fn submit_job(gen: u64, api: gn.account.Api, list: Vec<Submission>) needs { Inbox, gn.net.Http } {
+    let results: Vec<SubmitResult> = []
+    let stopped: SubmitStop = .Finished
+    for s in list {
+        let r = SubmitResult { provider: s.provider.clone(), game_id: s.game_id, seconds: s.seconds, ok: true }
+        try { api.submit_playtime(s.game_id, s.source, s.seconds, s.last_played)?; results.push(move r) } catch {
+            gn.account.SubmitError.Rejected => { results.push(SubmitResult { ok: false, ..move r }) }
+            gn.account.SubmitError.Unauthorized => { stopped = .Unauthorized; break }
+            gn.account.SubmitError.Unavailable => { stopped = .Unavailable; break }
+        }
+    }
+    Inbox.put(.Submitted { gen, results, stopped })
+}
+
+const ICONS: str = "achievement-icons"
+const MAX_ICON: u64 = 1_048_576
+
+/// Keeps one picture under its address hash. Only hosts the store names are asked.
+fn icon(url: str, covers: str, hosts: Vec<str>) -> Option<str> needs { gn.net.Http, std.sys.Fs } {
+    if !url.starts_with("https://") { return .None }
+    let host = try { gn.net.Url.parse(url)?.host } catch { _ => return .None }
+    if !hosts.contains(std.text.lower(host)) { return .None }
+    let name = "${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(url)))}.img"
+    if std.sys.Fs.exists("$covers/$ICONS/$name") ?? false { return .Some("$ICONS/$name") }
+    let r = try { gn.net.Http.send(gn.net.Request { url: url.clone(), max_bytes: MAX_ICON, total_ms: 20_000 })? } catch { _ => return .None }
+    let kind = r.header("content-type") ?? ""
+    if !r.ok() || !kind.starts_with("image/") || kind.starts_with("image/svg") { return .None }
+    if save_picture("$covers/$ICONS", name, r.body) { .Some("$ICONS/$name") } else { .None }
+}
+
+pub fn folder_bytes(dir: str) -> u64 needs { std.sys.Fs } {
+    let sum: u64 = 0
+    for e in (std.sys.Fs.list(dir) ?? []) {
+        if e.kind is .Dir { sum += folder_bytes("$dir/${e.name}") } else { sum += try { std.sys.Fs.stat("$dir/${e.name}")?.len } catch { _ => 0u64 } }
+    }
+    sum
+}

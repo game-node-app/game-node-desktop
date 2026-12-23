@@ -1,0 +1,330 @@
+namespace gn.uikit
+
+enum Do { Show { name: str }, Hide, Leave, Other, Drop, Turn, Moved { d: FloatDrag } }
+
+/// A page with two buttons, and the layers that `open` names over it, lowest first.
+struct Page {
+    open: Vec<str> = []
+    toast: bool = false
+    /// The button that opens the window is not there.
+    gone: bool = false
+    /// The window asks for the focus of its main button when it opens.
+    first: bool = false
+    others: u64 = 0
+    turned: bool = false
+}
+
+fn draw_page(s: Page, mut v: ui.View<Do>) {
+    v.stack("app", ui.Box.fill(), |mut v| {
+        v.col("page", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }, |mut v| {
+            if !s.gone { button(mut v, "open", "Open", Btn {}, Do.Show { name: "modal" }) }
+            button(mut v, "other", "Other", Btn {}, Do.Other)
+            button(mut v, "off", "Off", Btn { disabled: true }, Do.Other)
+            button(mut v, "busy", "Busy", Btn { loading: true }, Do.Other)
+            switch_box(mut v, "switch", "Switch", s.turned, false, Do.Turn)
+        })
+        for name in s.open {
+            if name == "modal" { draw_window(mut v) }
+            if name == "confirm" { draw_question(mut v) }
+            if name == "menu" {
+                let items: [MenuItem<Do>; 3] = [item("Ask", .Trash, Do.Show { name: "confirm" }), divider(), MenuItem { label: "Off", disabled: true, msg: .Some(Do.Other) }]
+                menu(mut v, "menu", ui.Rect { x: 20.0, y: 20.0, w: 80.0, h: 30.0 }, 200.0, false, items, Do.Hide)
+            }
+        }
+        if s.toast {
+            v.col("toasts", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, style: v.style(ui.Style { overlay: true, blocks_input: false }) }, |mut v| { button(mut v, "undo", "Undo", Btn {}, Do.Drop) })
+        }
+    })
+}
+
+fn draw_window(mut v: ui.View<Do>) {
+    let m = modal(mut v, "modal", ModalSpec { title: "Title", w: 500.0, h: 300.0, footer: true }, Do.Hide, |d| Do.Moved { d })
+    button(mut v, "ask", "Ask", Btn {}, Do.Show { name: "confirm" })
+    button(mut v, "leave", "Leave", Btn {}, Do.Leave)
+    modal_end(mut v, move m, |d| Do.Moved { d }, |mut v| { button(mut v, "ok", "OK", Btn { kind: .Primary }, Do.Hide) })
+}
+
+fn draw_question(mut v: ui.View<Do>) {
+    let p = confirm(mut v, "confirm", .Danger, .Trash, "Remove?", "Text", Do.Hide)
+    v.row("a", actions_box(), |mut v| {
+        button(mut v, "no", "Cancel", Btn {}, Do.Hide)
+        button(mut v, "yes", "Remove", Btn { kind: .Danger }, Do.Hide)
+    })
+    panel_end(mut v, move p)
+}
+
+fn on_page(mut s: Page, move msg: Do, move cmds: ui.Cmds<Do>) -> ui.Cmds<Do> {
+    match move msg {
+        .Show { name } => { s.open.retain(|x| x != "menu"); s.open.push(move name); if s.first { cmds.focus(at("$WINDOW/foot/ok")) } }
+        .Hide => { if !s.open.is_empty() { s.open.truncate(s.open.len() - 1u64) } }
+        .Leave => { s.open.clear(); cmds.focus(at("page/other")) }
+        .Other => s.others += 1u64
+        .Drop => s.toast = false
+        .Turn => s.turned = !s.turned
+        .Moved { .. } => {}
+    }
+    cmds
+}
+
+/// The control at `path`, from the root of the page.
+fn at(path: str) -> ui.Id {
+    let id = ui.key("app")
+    for part in path.split("/") { id = id.child(part) }
+    id
+}
+
+/// The parts of the window and of the question.
+const WINDOW: str = "modal/at/win/c"
+const QUESTION: str = "confirm/at/d/a"
+
+/// The page in a window that no one sees.
+struct Rig { s: Page, w: ui.Scene<Do>, shell: ui.FakeShell }
+
+fn rig(move s: Page) -> Rig {
+    let r = Rig { s: move s, w: ui.Scene.open<Do>(512u64, 900.0, 600.0), shell: ui.FakeShell {} }
+    r.show()
+    r
+}
+
+fn Rig.show(mut r: Rig) { let _ = r.w.step_with(r.s, mut r.shell, ui.OutlineText {}, draw_page) }
+fn Rig.send(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.s, ev, draw_page, on_page); r.show() }
+fn Rig.key(mut r: Rig, key: ui.KeyIn, shift: bool = false) { r.send(.Key { key, mods: ui.Mods { shift } }) }
+fn Rig.focus(mut r: Rig, path: str) { r.send(.Focus { id: at(path) }) }
+fn Rig.on(r: Rig, path: str) -> bool { r.w.focused() == at(path) }
+fn Rig.click(mut r: Rig, path: str) {
+    let .Some(b) = r.w.rect_of(at(path)) else { return }
+    let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0)
+    r.send(.Down { x, y })
+    r.send(.Up { x, y })
+}
+
+/// Presses Tab once for each path and checks where the focus goes.
+fn Rig.walks(mut r: Rig, paths: [str], back: bool = false) -> bool {
+    for n in 0..paths.len() {
+        r.key(.Tab, back)
+        if !r.on(paths[n]) { return false }
+    }
+    true
+}
+
+test "Tab stays inside the open window, in both directions" {
+    let r = rig(Page { toast: true })
+    r.focus("page/open")
+    r.key(.Enter)
+    assert r.s.open.len() == 1u64
+    assert r.w.focused().is_none()
+    let around = ["$WINDOW/head/grip", "$WINDOW/head/x", "$WINDOW/body/ask", "$WINDOW/body/leave", "$WINDOW/foot/ok"]
+    assert r.walks(around)
+    assert r.walks(around)
+    let back = ["$WINDOW/body/leave", "$WINDOW/body/ask", "$WINDOW/head/x", "$WINDOW/head/grip", "$WINDOW/foot/ok"]
+    assert r.walks(back, true)
+}
+
+test "without a window Tab reaches the page and a toast, but not a control that is off" {
+    let r = rig(Page { toast: true })
+    assert r.walks(["page/open", "page/other", "page/switch", "toasts/undo", "page/open"])
+}
+
+test "a window takes the focus from a toast that stays over it" {
+    let r = rig(Page { toast: true })
+    r.focus("toasts/undo")
+    r.s.open.push("modal")
+    r.w.invalidate()
+    r.show()
+    assert r.w.focused().is_none()
+    r.key(.Enter)
+    assert r.s.toast
+}
+
+test "only the top layer has the focus, and each one gives it back" {
+    let r = rig(Page {})
+    r.focus("page/open")
+    r.key(.Enter)
+    r.focus("$WINDOW/body/ask")
+    r.key(.Enter)
+    assert r.s.open.len() == 2u64
+    assert r.walks(["$QUESTION/no", "$QUESTION/yes", "$QUESTION/no"])
+    r.key(.Escape)
+    assert r.s.open.len() == 1u64
+    assert r.on("$WINDOW/body/ask")
+    r.key(.Escape)
+    assert r.s.open.is_empty()
+    assert r.on("page/open")
+}
+
+test "layers that close together give the focus back to the page" {
+    let r = rig(Page {})
+    r.focus("page/open")
+    r.key(.Enter)
+    r.focus("$WINDOW/body/ask")
+    r.key(.Enter)
+    r.s.open.clear()
+    r.w.invalidate()
+    r.show()
+    assert r.on("page/open")
+}
+
+test "every way to close a window gives the focus back" {
+    for path in ["$WINDOW/head/x", "$WINDOW/foot/ok"] {
+        let r = rig(Page {})
+        r.focus("page/open")
+        r.key(.Enter)
+        r.focus(path)
+        r.key(.Enter)
+        assert r.s.open.is_empty()
+        assert r.on("page/open")
+        assert r.w.focus_visible()
+    }
+    // A click outside the window.
+    let r = rig(Page {})
+    r.focus("page/open")
+    r.key(.Enter)
+    r.send(.Down { x: 5.0, y: 590.0 })
+    r.send(.Up { x: 5.0, y: 590.0 })
+    assert r.s.open.is_empty()
+    assert r.on("page/open")
+}
+
+test "the ring of the restored focus shows only for the keyboard" {
+    let r = rig(Page {})
+    r.click("page/open")
+    r.click("$WINDOW/head/x")
+    assert r.s.open.is_empty()
+    assert r.on("page/open")
+    assert !r.w.focus_visible()
+    r.click("page/open")
+    r.key(.Escape)
+    assert r.on("page/open")
+    assert r.w.focus_visible()
+}
+
+test "a question opened from a menu gives the focus back to the control of the menu" {
+    let r = rig(Page {})
+    r.focus("page/other")
+    r.s.open.push("menu")
+    r.w.invalidate()
+    r.show()
+    r.key(.Tab)
+    let first = r.w.focused()
+    r.key(.Tab)
+    assert !first.is_none() && r.w.focused() == first
+    r.key(.Enter)
+    assert r.s.open.len() == 1u64 && r.s.open[0] == "confirm"
+    r.key(.Escape)
+    assert r.on("page/other")
+}
+
+test "a control that is gone does not get the focus back" {
+    let r = rig(Page {})
+    r.focus("page/open")
+    r.key(.Enter)
+    r.s.gone = true
+    r.key(.Escape)
+    assert r.s.open.is_empty()
+    assert r.w.focused().is_none()
+    r.key(.Tab)
+    assert r.on("page/other")
+}
+
+test "a focus that the program asks for wins" {
+    let r = rig(Page {})
+    r.focus("page/open")
+    r.key(.Enter)
+    r.focus("$WINDOW/body/leave")
+    r.key(.Enter)
+    assert r.s.open.is_empty()
+    assert r.on("page/other")
+}
+
+test "a window that focuses its own control still gives the focus back" {
+    let r = rig(Page { first: true })
+    r.focus("page/open")
+    r.key(.Enter)
+    assert r.on("$WINDOW/foot/ok")
+    r.key(.Escape)
+    assert r.on("page/open")
+}
+
+test "controls work from the keyboard and with the pointer" {
+    let r = rig(Page {})
+    r.focus("page/other")
+    r.key(.Enter)
+    r.key(.Space)
+    r.click("page/other")
+    assert r.s.others == 3u64
+    r.click("page/off")
+    r.click("page/busy")
+    r.focus("page/off")
+    r.key(.Enter)
+    assert r.s.others == 3u64
+    r.focus("page/switch")
+    r.key(.Space)
+    assert r.s.turned
+}
+
+// Blood runs tests that touch no view in one batch, without `LD_LIBRARY_PATH`, and then the UI library
+// is not found. So the tests of plain values read them back from a view.
+fn styled(s: ui.Style) -> ui.Style {
+    let v = ui.View.new<Do>(16u64, 900.0, 600.0)
+    let id = v.style(s)
+    v.lookup_style(id)
+}
+
+test "colours keep the values of the design" {
+    assert COLOR_PRIMARY == 0xF15025u32
+    assert COLOR_BACKGROUND == 0x161616u32
+    assert COLOR_TERTIARY == 0x872C13u32
+    assert COLOR_CANVAS == 0x0B0B0Bu32
+    let white = styled(ui.Style { bg: .Some(rgb(0xFFFFFFu32)) }).bg ?? ui.Color.clear()
+    assert white.r == 1.0 && white.g == 1.0 && white.b == 1.0 && white.a == 1.0
+    assert over(COLOR_PRIMARY, 1.0, COLOR_BACKGROUND) == COLOR_PRIMARY
+    assert over(COLOR_PRIMARY, 0.0, COLOR_BACKGROUND) == COLOR_BACKGROUND
+    assert over(0xFFFFFFu32, 0.5, 0u32) == 0x808080u32
+    // A colour is mixed with the background and stays opaque; black stays a veil.
+    assert rgba(COLOR_DANGER, 0.5).a == 1.0
+    assert rgba(0u32, 0.5).a < 1.0
+    assert veil(0.0) == 0.0 && veil(1.0) == 1.0
+}
+
+test "shadows and weights" {
+    let s = styled(shadow(ui.Style {}, SHADOW_DIALOG))
+    assert s.shadow_blur == 24.0 && s.shadow_dy == 20.0 && s.shadow_alpha == veil(0.55)
+    let faces = [Weight.Regular.face(), Weight.Medium.face(), Weight.SemiBold.face(), Weight.Bold.face()]
+    for n in 0..4u64 { assert faces[n] == ui.FACE_USER + n.to_u8() }
+    assert font_path(.SemiBold, "x") == "x/Roboto-SemiBold.ttf"
+}
+
+test "a window that the user drags or resizes" {
+    let base = Float { w: 500.0, h: 300.0 }
+    let start = Float {}
+    let moved = FloatDrag { kind: .Start, resize: false, dx: 10.0, dy: -5.0, base }.apply(mut start)
+    assert moved == Float { dx: 10.0, dy: -5.0, w: 500.0, h: 300.0 }
+    // The top left corner stays, and there is a smallest size.
+    let from = base
+    let grown = FloatDrag { kind: .Move, resize: true, dx: 100.0, dy: 40.0, base }.apply(mut from)
+    assert grown == Float { dx: 50.0, dy: 20.0, w: 600.0, h: 340.0 }
+    let again = base
+    let small = FloatDrag { kind: .Move, resize: true, dx: -900.0, dy: -900.0, base }.apply(mut again)
+    assert small.w == 360.0 && small.h == 240.0
+    let v = ui.View.new<Do>(16u64, 900.0, 600.0)
+    assert float_rect(mut v, grown, 1.0, 1.0) == ui.Rect { x: 200.0, y: 150.0, w: 600.0, h: 340.0 }
+}
+
+test "windows and panels stay inside the main window" {
+    let v = ui.View.new<Do>(16u64, 900.0, 600.0)
+    assert float_rect(mut v, Float {}, 500.0, 300.0) == ui.Rect { x: 200.0, y: 150.0, w: 500.0, h: 300.0 }
+    assert float_rect(mut v, Float { dx: 9000.0, dy: -9000.0 }, 500.0, 300.0) == ui.Rect { x: 384.0, y: 16.0, w: 500.0, h: 300.0 }
+    assert float_rect(mut v, Float {}, 5000.0, 5000.0) == ui.Rect { x: 16.0, y: 16.0, w: 868.0, h: 568.0 }
+    // Under the control, over it when there is no room, and lined up at the right.
+    assert place(mut v, ui.Rect { x: 100.0, y: 100.0, w: 50.0, h: 30.0 }, 200.0, 100.0, false) == (100.0, 136.0)
+    assert place(mut v, ui.Rect { x: 100.0, y: 550.0, w: 50.0, h: 30.0 }, 200.0, 100.0, false) == (100.0, 444.0)
+    assert place(mut v, ui.Rect { x: 800.0, y: 100.0, w: 50.0, h: 30.0 }, 200.0, 100.0, true) == (650.0, 136.0)
+}
+
+test "the header of a window can have an icon, and a round box has half its height as its radius" {
+    let v = ui.View.new<Do>(64u64, 900.0, 600.0)
+    let m = modal(mut v, "modal", ModalSpec { title: "Title", w: 500.0, h: 300.0, icon: .Some(.Settings), ground: COLOR_CHROME }, Do.Hide, |d| Do.Moved { d })
+    assert m.w == 498.0 && m.h == 238.0
+    modal_end(mut v, move m, |d| Do.Moved { d }, |mut v| { gap_v(mut v, "g", 1.0) })
+    assert radius_round(18.0) == 9.0
+}

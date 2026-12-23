@@ -1,0 +1,10 @@
+/// `example.diary`: an extension that counts how often each game was played.
+Package {
+    name: "example.diary"
+    entry: "example.diary.main"
+    deps: [
+        Dep { name: "gn.plugin" }
+        Dep { name: "gn.plugin_sdk", caps: [.Scheduler] }
+    ]
+    test_caps: [.Scheduler]
+}

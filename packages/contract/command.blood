@@ -1,0 +1,184 @@
+namespace gn.contract
+
+// Everything the UI can ask for.
+
+@derive(Copy, Eq, Show)
+pub enum SelectMode { Replace, Toggle, Range }
+@derive(Copy, Eq, Show)
+pub enum Direction { Up, Down, Left, Right, Home, End }
+@derive(Copy, Eq, Show)
+pub enum WebPage { Library, Website, Terms, Privacy, ReportIssue, Profile, Game(u64) }
+
+pub enum AuthInput { StartSignIn(Provider), CancelSignIn, ReopenBrowser, RetryRestore, SignOut, DismissNotice }
+
+pub enum LibraryInput {
+    Scan
+    OpenMatch
+    CloseMatch
+    SetMatchQuery(str)
+    SetMatchPlatformFilter(bool)
+    SearchMatch
+    SelectMatch(u64)
+    ConfirmMatch
+    MarkNoGame
+    ClearMatch
+    Select { key: str, mode: SelectMode }
+    Move { direction: Direction, extend: bool }
+    SetColumns(u64)
+    SetView(ViewMode)
+    SetCoverSize(CoverSize)
+    /// A store row of the sidebar: the "all" scope with that store as the only store filter.
+    SetStore(str)
+    SetScope(LibraryScope)
+    SetGroup(GroupBy)
+    ToggleGroup(str)
+    SetAllGroupsCollapsed(bool)
+    SetSearch(str)
+    SetSort(Sort)
+    SetFilters(LibraryFilters)
+    SaveView(str)
+    RenameView { id: u64, name: str }
+    DeleteView(u64)
+    ApplyView(u64)
+    SetHidden { keys: Vec<str>, hidden: bool }
+    SelectAll
+    ClearSelection
+    SetFavorites { keys: Vec<str>, favorite: bool }
+    SetSidebarWidth(u64)
+    SetSidebarCollapsed(bool)
+    SetDetailWidth(u64)
+    SetDetailOpen(bool)
+    RefreshMembership
+    OpenAdd
+    CloseAdd
+    HideAdd
+    SetAddStatus(EntryStatus)
+    ToggleAddCollection(str)
+    RetryCollections
+    StartNewCollection
+    SetNewCollectionName(str)
+    CreateCollection
+    CancelNewCollection
+    ConfirmAdd
+    DismissAddNotice
+    UndoAdd(u64)
+    SetStatus { keys: Vec<str>, status: EntryStatus }
+    AddToCollection { keys: Vec<str>, collection_id: str }
+    UseSuggestion { key: str, game_id: u64 }
+    CatalogSearch(str)
+    CatalogClear
+    CatalogFocus(Option<u64>)
+    OpenAddForGame { game_id: u64, title: str, cover_url: Option<str> }
+    RemoveEntry { key: str, allow_rediscovery: bool }
+    /// Shows again every game that was hidden or taken out of the library.
+    ResetExcluded
+}
+
+pub enum LocalInput {
+    PickGame
+    /// Registers or edits a DRM-free game; an empty id adds a new one.
+    Save(Registration)
+    Remove { id: str, allow_rediscovery: bool }
+    Relocate(str)
+    AddWatch
+    RemoveWatch(str)
+    CheckWatches
+    ResetIgnores
+    /// Adds (or drops) the picked games of the discovery window: fingerprint and executable.
+    /// Without `allow_rediscovery` a dropped game stays ignored.
+    ReviewCandidates { add: bool, picks: Vec<(str, str)>, allow_rediscovery: bool }
+    /// Asks for the save folder, or one save file, of an installation.
+    PickSaves { installation: str, folder: bool }
+    SetSaveLocation { installation: str, path: str }
+    ChooseSaveProfile { installation: str, title: str }
+    /// Forgets the cover that `Command.PickCover` prepared and that was not saved.
+    DiscardCover(str)
+    SaveBackupSettings(BackupSettings)
+    PickBackupDestination
+    SetSaveProfile { profile: str, automatic: Option<bool>, retention: Option<u64> }
+    LoadHistory(str)
+    BackUp(str)
+    PreviewRestore { installation: str, backup: str }
+    ConfirmRestore
+    CancelRestore
+    LoadUsage
+    /// `keep_both` moves the tracking to the DRM-free game; else the store entry stays.
+    ResolveClaim { keep_both: bool }
+    CancelClaim
+    /// The user has seen the games that a folder check added.
+    DismissFound
+    DismissError
+}
+
+pub enum ToolInput {
+    Open(str)
+    Close
+    SelectTool(str)
+    SelectChannel(ToolChannel)
+    SelectVersion(str)
+    SelectProxy(str)
+    SelectTarget(str)
+    PickTarget
+    ConfirmAntiCheat(bool)
+    SetResetConfig(bool)
+    RefreshVersions
+    Install
+    Update
+    Uninstall
+    DismissError
+    ClearCache
+    RemoveCacheEntry { tool_id: str, version: str }
+    ClearAchievementIcons
+}
+
+pub enum AccountInput { Connect(str), Focus(str), Cancel(str), Check(str), SignOut(str), RemoveCredential(str) }
+
+pub enum Command {
+    Auth(AuthInput)
+    Library(LibraryInput)
+    Local(LocalInput)
+    Tool(ToolInput)
+    Account(AccountInput)
+    Preference(AppPreferencePatch)
+    SetPlaytimeSource(PlaytimeSource)
+    SetSyncEnabled(bool)
+    MarkSyncExplained
+    SyncNow
+    Launch { key: str, kind: LaunchKind }
+    DismissLaunch
+    StopGame(str)
+    ApproveTarget { key: str, revision: u64 }
+    OpenFolder(str)
+    OpenWeb(WebPage)
+    LoadAchievements(str)
+    RefreshAchievements(str)
+    CloseAchievements
+    OpenAchievementPage(str)
+    PickCover(str)
+    ResetCover(str)
+    SetPluginEnabled { plugin_id: str, enabled: bool }
+    RestartPlugin(str)
+    Plugin(PluginInput)
+    SaveWindow(WindowGeometry)
+    /// Whether a window shows the snapshots. Without one, they come without the library.
+    Watch(bool)
+    CopyText(str)
+    /// The id of the tool.
+    OpenToolSource(str)
+    LoadLog
+    OpenLogFolder
+    OpenDataFolder
+}
+
+/// What the UI needs from the engine. `snapshot` gives the newest snapshot, and an engine may
+/// give each one only once; ask again when `revision` differs from the one in it. All calls return at
+/// once, because the UI thread makes them.
+pub service Backend {
+    fn snapshot() -> Snapshot
+    fn revision() -> u64
+    fn send(move command: Command) -> ()
+}
+
+/// Whether this input sends what the user types in a field that a snapshot also fills.
+@budget(max_heap_allocs: 0)
+pub fn LibraryInput.is_text_edit(x: LibraryInput) -> bool { x is .SetSearch(_) | .SetNewCollectionName(_) }

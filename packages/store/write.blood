@@ -1,0 +1,72 @@
+namespace gn.store
+
+/// Writes all changes or none.
+pub fn write(changes: Vec<Change>) -> () needs { sql.Db } fails { sql.Error } {
+    if changes.is_empty() { return }
+    sql.tx_write(|mut tx| { for c in changes { apply(tx, c)? } })?
+}
+
+fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
+    match c {
+        .User(user) => save_user(tx, user)?
+        .Settings(s) => save_settings(tx, s)?
+        .Sync(p) => { run(tx, sql"INSERT INTO playtime_preferences (id, sync_enabled, sync_explained) VALUES (1, ${p.enabled}, ${p.explained}) ON CONFLICT (id) DO UPDATE SET sync_enabled = excluded.sync_enabled, sync_explained = excluded.sync_explained")? }
+        .Source(s) => { run(tx, sql"INSERT INTO playtime_preferences (id, source) VALUES (1, ${word(s)}) ON CONFLICT (id) DO UPDATE SET source = excluded.source")? }
+        .Scheme(s) => { run(tx, sql"INSERT INTO app_state (id, previous_scheme_handler) VALUES (1, ${filled(s)}) ON CONFLICT (id) DO UPDATE SET previous_scheme_handler = excluded.previous_scheme_handler")? }
+        .FoldersChecked(at) => { run(tx, sql"INSERT INTO app_state (id, folders_checked_at) VALUES (1, ${at}) ON CONFLICT (id) DO UPDATE SET folders_checked_at = excluded.folders_checked_at")? }
+        .Backups(b) => { run(tx, sql"INSERT OR REPLACE INTO backup_preferences (id, automatic, destination, retention) VALUES (1, ${b.automatic}, ${b.destination}, ${b.retention})")? }
+        .StoreAccount { store, saved } => save_store_account(tx, store, saved)?
+
+        .StoreEntries { account, store, entries, scan } => save_store(tx, account, store, entries, scan)?
+        .Games { account, games } => save_games(tx, account, games)?
+        .Matches { account, list } => save_matches(tx, account, list)?
+        .Chosen { account, choice } => {
+            need_account(tx, account)?
+            run(tx, sql"INSERT OR REPLACE INTO chosen_matches (account_id, entry_key, game_id, chosen_at, by_plugin) VALUES (${account}, ${choice.entry_key}, ${choice.game_id}, ${choice.chosen_at}, ${choice.by_plugin})")?
+        }
+        .NotChosen { account, key } => { run(tx, sql"DELETE FROM chosen_matches WHERE account_id = ${account} AND entry_key = ${key}")? }
+        .Favorite { account, game, favorite } => save_favorite(tx, account, game, favorite)?
+        .Hidden { account, keys, hidden } => {
+            if hidden { set_aside(tx, account, keys, "hidden")? }
+            else { for k in keys { run(tx, sql"DELETE FROM set_aside_entries WHERE account_id = ${account} AND reason = 'hidden' AND entry_key = ${k}")? } }
+        }
+        .Removed { account, keys } => {
+            run(tx, sql"DELETE FROM set_aside_entries WHERE account_id = ${account} AND reason = 'removed'")?
+            set_aside(tx, account, keys, "removed")?
+        }
+        .Layout { account, layout } => save_layout(tx, account, layout)?
+        .View { account, view } => save_view(tx, account, view)?
+        .DropView { account, id } => { run(tx, sql"DELETE FROM library_views WHERE account_id = ${account} AND id = ${id} AND name IS NOT NULL")? }
+        .Account { account, read_at, entries, collections } => save_account(tx, account, read_at, entries, collections)?
+        .AccountEntry { account, game, entry } => { need_account(tx, account)?; save_account_entry(tx, account, game, entry)? }
+
+        .Session { account, session } => save_session(tx, account, session)?
+        .Totals { account, list } => save_totals(tx, account, list)?
+        .Sent { account, list } => save_sent(tx, account, list)?
+        .Summary { account, summary } => {
+            need_account(tx, account)?
+            run(tx, sql"INSERT OR REPLACE INTO sync_summaries (account_id, completed_at, accepted_games, stores, held) VALUES (${account}, ${summary.completed_at}, ${summary.accepted_games}, ${summary.stores}, ${summary.held})")?
+        }
+        .Achievements { store, account, games } => save_achievements(tx, store, account, games)?
+        .DropAchievements { store, account } => { run(tx, sql"DELETE FROM achievement_games WHERE store = ${store} AND store_account_id = ${account}")? }
+
+        .LocalGame(g) => save_local_game(tx, g)?
+        .LocalMatch { account, id, inferred } => save_local_match(tx, account, id, inferred)?
+        .Watch(w) => { run(tx, sql"INSERT INTO watched_folders (id, path, enabled, checked_at, missing_since) VALUES (${w.id}, ${w.path}, ${w.enabled}, ${w.checked}, ${w.missing}) ON CONFLICT (id) DO UPDATE SET path = excluded.path, enabled = excluded.enabled, checked_at = excluded.checked_at, missing_since = excluded.missing_since")? }
+        .Found(x) => save_found(tx, x)?
+        .DropFound(id) => { run(tx, sql"DELETE FROM found_games WHERE fingerprint = ${id}")? }
+        .SaveProfile(s) => save_profile(tx, s)?
+        .Backup(w) => save_job(tx, w)?
+        .DropBackup(id) => { run(tx, sql"DELETE FROM backup_jobs WHERE id = ${id}")? }
+        .BackupVersion(m) => { run(tx, sql"INSERT OR REPLACE INTO backup_versions (local_game_id, profile, backup_id, reason, play_seconds, created_at) VALUES (${m.installation}, ${m.profile}, ${m.backup}, ${word(m.reason)}, ${m.seconds}, ${m.created})")? }
+
+        .Tools(t) => save_tools(tx, t)?
+
+        .PluginOn { id, on } => { if on { run(tx, sql"DELETE FROM disabled_plugins WHERE plugin_id = ${id}")? } else { run(tx, sql"INSERT OR IGNORE INTO disabled_plugins (plugin_id) VALUES (${id})")? } }
+        .Plugin(x) => save_plugin(tx, x)?
+        .DropPlugin(id) => { run(tx, sql"DELETE FROM installed_plugins WHERE id = ${id}")? }
+        .Rights(r) => save_rights(tx, r)?
+    }
+}
+
+fn run(tx: sql.Tx, q: sql.Query) needs { sql.Db } fails { sql.Error } { let _ = tx.exec(q)? }

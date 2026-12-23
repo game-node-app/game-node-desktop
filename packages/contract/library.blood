@@ -1,0 +1,634 @@
+namespace gn.contract
+
+// The library view the engine publishes.
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum MatchSource { Automatic, Chosen }
+
+@derive(Eq)
+pub enum MatchStatus {
+    Unmatched
+    Ambiguous { candidates: Vec<u64> }
+    NoGame
+    Matched { game_id: u64, source: MatchSource }
+}
+
+pub fn MatchStatus.game_id(s: MatchStatus) -> Option<u64> {
+    match s { .Matched { game_id, .. } => .Some(game_id), _ => .None }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum EntryStatus { Playing, Finished, Planned, Dropped, Ongoing }
+
+pub const ENTRY_STATUSES: [EntryStatus; 5] = [.Playing, .Finished, .Planned, .Ongoing, .Dropped]
+
+@derive(Copy, Eq, Show)
+pub enum Membership { NotChecked, Checking, Unavailable, NotInLibrary, InLibrary { status: Option<EntryStatus> } }
+
+@derive(Eq)
+pub struct RowGameNode {
+    pub status: Option<EntryStatus> = .None
+    pub collection_ids: Vec<str> = []
+    pub entry_id: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum ExecutionMode { Native, Proton }
+
+@derive(Eq)
+pub struct ExecutionView {
+    pub mode: ExecutionMode
+    pub tool: Option<str> = .None
+    pub short: Option<str> = .None
+    pub native_build: Option<bool> = .None
+    pub windows_build: Option<bool> = .None
+}
+
+@derive(Eq)
+pub struct Row {
+    pub key: str
+    pub title: str
+    pub detected_name: str = ""
+    pub matched_name: Option<str> = .None
+    pub provider: str = ""
+    pub provider_name: str = ""
+    pub installed: bool = false
+    pub owned: bool = false
+    pub shared: bool = false
+    pub status: MatchStatus = .Unmatched
+    /// Shown cover: the user's override, or the matched game's cover.
+    pub cover_file: Option<str> = .None
+    pub game_cover_file: Option<str> = .None
+    pub release_year: Option<i64> = .None
+    pub added_at: i64 = 0
+    pub is_favorite: bool = false
+    pub hidden: bool = false
+    pub gamenode: Option<RowGameNode> = .None
+    pub execution: Option<ExecutionView> = .None
+    pub details_available: bool = false
+    pub playtime: PlaytimeView = PlaytimeView { source: .Internal }
+    pub running: bool = false
+    pub session_started_at: Option<i64> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum SuggestionTone { Success, Warning, Neutral }
+
+@derive(Eq, std.Json)
+pub struct SuggestionView {
+    pub game_id: u64
+    pub title: str
+    pub year: Option<i64> = .None
+    pub cover_file: Option<str> = .None
+    pub confidence: u64 = 0
+    pub tone: SuggestionTone = .Neutral
+}
+
+@derive(Copy, Eq, Show)
+pub enum CatalogStatus { Idle, Loading, Ready, Error, Offline }
+
+@derive(Eq)
+pub struct CatalogResult {
+    pub game_id: u64
+    pub title: str
+    pub year: Option<i64> = .None
+    pub cover_url: Option<str> = .None
+    pub cover_file: Option<str> = .None
+    pub has_artwork: bool = false
+    pub in_library: bool = false
+    pub local_key: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct CatalogView {
+    pub query: str = ""
+    pub status: CatalogStatus = .Idle
+    pub results: Vec<CatalogResult> = []
+    pub incomplete: bool = false
+    pub focused: Option<u64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ScanState { Waiting, Scanning, Done, Failed }
+
+@derive(Eq)
+pub struct ScanProgress {
+    pub provider: str
+    pub name: str
+    pub state: ScanState
+    pub found: Option<u64> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AchievementGameState { Ready, None, Failed }
+
+@derive(Eq, std.Json)
+pub struct AchievementUnlock {
+    pub id: str
+    pub name: str
+    pub unlocked_at: Option<i64> = .None
+}
+
+@derive(Eq, std.Json)
+pub struct AchievementSummary {
+    pub state: AchievementGameState
+    pub unlocked: u64 = 0
+    pub total: u64 = 0
+    pub latest_unlock: Option<AchievementUnlock> = .None
+    pub last_success_at: Option<i64> = .None
+    pub failure: Option<CatalogError> = .None
+}
+
+@derive(Eq, std.Json)
+pub struct AchievementRecord {
+    pub id: str
+    pub name: str
+    pub description: str = ""
+    pub hidden: bool = false
+    pub icon_file: Option<str> = .None
+    pub icon_gray_file: Option<str> = .None
+    pub unlocked: bool = false
+    pub unlocked_at: Option<i64> = .None
+    /// Percent in hundredths, so the type stays comparable: `1234` is 12.34%.
+    pub global_centi: Option<u64> = .None
+    pub position: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum AchievementFilter { All, Unlocked, Locked }
+@derive(Copy, Eq, Show)
+pub enum AchievementSort { MostRecent, Rarest, MostCommon, Name }
+
+@derive(Eq)
+pub struct AchievementListView {
+    pub entry_key: str = ""
+    pub connected: bool = false
+    pub state: Option<AchievementGameState> = .None
+    pub last_success_at: Option<i64> = .None
+    pub failure: Option<CatalogError> = .None
+    pub all: u64 = 0
+    pub unlocked: u64 = 0
+    pub locked: u64 = 0
+    pub has_rarity: bool = false
+    pub provider_name: str = ""
+    pub has_provider_page: bool = false
+    pub achievements: Vec<AchievementRecord> = []
+}
+
+@derive(Eq)
+pub struct DetectedTargetView {
+    /// Shown text: the launch address, or the executable path and arguments.
+    pub summary: str
+    pub uri: bool = false
+    pub revision: u64 = 0
+    pub approved: bool = false
+    pub available: bool = false
+}
+
+@derive(Eq)
+pub struct LaunchRecipeOption {
+    pub plugin_id: str
+    pub publisher_fingerprint: str
+    pub recipe_id: str
+    pub recipe_revision: u64
+    pub summary: str = ""
+}
+
+@derive(Eq)
+pub struct DetailView {
+    pub row: Row
+    pub running: bool = false
+    pub install_dir: str = ""
+    pub release_year: Option<i64> = .None
+    pub has_artwork: bool = false
+    pub membership: Membership = .NotChecked
+    pub achievement_backend: bool = false
+    pub achievements: Option<AchievementSummary> = .None
+    pub detected_target: Option<DetectedTargetView> = .None
+    pub suggestions: Vec<SuggestionView> = []
+}
+
+@derive(Eq)
+pub enum EmptyState {
+    NoGames { stores: Vec<str> }
+    NoInstalled { provider: Option<str> }
+    NothingMatches
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ViewMode { Grid, List }
+@derive(Copy, Eq, Show, std.Json)
+pub enum CoverSize { Small, Medium, Large }
+@derive(Copy, Eq, Show, std.Json)
+pub enum SortKey { Title, Provider, MatchStatus, GameNodeStatus, ReleaseYear, Playtime, LastPlayed, DateAdded }
+@derive(Copy, Eq, Show, std.Json)
+pub enum SortDirection { Ascending, Descending }
+
+pub fn SortKey.default_direction(k: SortKey) -> SortDirection {
+    match k {
+        .Title | .Provider | .MatchStatus | .GameNodeStatus => .Ascending
+        .ReleaseYear | .Playtime | .LastPlayed | .DateAdded => .Descending
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Sort {
+    pub key: SortKey = .Title
+    pub direction: SortDirection = .Ascending
+}
+
+@derive(Eq, std.Json)
+pub enum LibraryScope { All, Installed, Favorites, Recent, Running, Collection(str), SavedView(u64) }
+
+@derive(Copy, Eq, Show, Hash, std.Json)
+pub enum GroupBy { None, Store, GameNodeStatus, MatchState, Installation, ReleaseDecade }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct AvailabilityFilter {
+    pub installed: bool = false
+    pub owned: bool = false
+    pub shared: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum MatchFilter { Matched, Ambiguous, Unmatched, NoGame }
+@derive(Copy, Eq, Show, std.Json)
+pub enum GameNodeFilter { Playing, Finished, Planned, Ongoing, Dropped, InLibrary, NotInLibrary }
+@derive(Copy, Eq, Show, std.Json)
+pub enum PlaytimeThreshold { Any, AtLeast10h, AtLeast100h }
+@derive(Copy, Eq, Show, std.Json)
+pub enum PlayedFilter { Any, Played, Unplayed }
+/// Used by both the "last played" and the "added" filters.
+@derive(Copy, Eq, Show, std.Json)
+pub enum AgeFilter { Any, Last7Days, Last30Days, Last90Days, LastYear, OlderThanYear }
+@derive(Copy, Eq, Show, std.Json)
+pub enum ReleaseFilter { Any, Earlier, Unknown, Decade(i64) }
+@derive(Copy, Eq, Show, std.Json)
+pub enum ExecutionFilter { Native, Proton, Unknown }
+
+@derive(Eq, std.Json)
+pub struct LibraryFilters {
+    pub availability: AvailabilityFilter = AvailabilityFilter {}
+    pub stores: Vec<str> = []
+    pub match_states: Vec<MatchFilter> = []
+    pub gamenode_status: Vec<GameNodeFilter> = []
+    pub playtime: PlaytimeThreshold = .Any
+    pub played: PlayedFilter = .Any
+    pub last_played: AgeFilter = .Any
+    pub release: ReleaseFilter = .Any
+    pub added: AgeFilter = .Any
+    pub execution: Vec<ExecutionFilter> = []
+    pub favorites_only: bool = false
+    pub running_only: bool = false
+    pub show_hidden: bool = false
+}
+
+pub fn LibraryFilters.is_default(f: LibraryFilters) -> bool { f == LibraryFilters {} }
+
+@derive(Eq, std.Json)
+pub struct CollapsedGroup { pub by: GroupBy, pub id: str }
+
+@derive(Eq, std.Json)
+pub struct LibraryLayout {
+    pub view: ViewMode = .Grid
+    pub cover_size: CoverSize = .Medium
+    pub scope: LibraryScope = .All
+    pub sort: Sort = Sort {}
+    pub filters: LibraryFilters = LibraryFilters {}
+    pub group: GroupBy = .None
+    pub collapsed_groups: Vec<CollapsedGroup> = []
+    pub sidebar_width: u64 = 240
+    pub detail_width: u64 = 360
+    pub detail_open: bool = true
+    pub sidebar_collapsed: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Access { Unverified, Offline, Verified }
+
+@derive(Eq)
+pub struct ProviderCount {
+    pub id: str
+    pub name: str
+    /// The name of a picture of the icon set.
+    pub icon: str = ""
+    pub count: u64 = 0
+    pub installed_count: u64 = 0
+    pub owned_count: u64 = 0
+    pub shared_count: u64 = 0
+    pub shared_label: Option<str> = .None
+    pub install_root: Option<str> = .None
+    pub library_folders: Option<u64> = .None
+    pub detected: bool = false
+    /// It can install a game that is not on this computer. The DRM-free games cannot, nor can a store without that.
+    pub can_install: bool = false
+}
+
+/// Facet counts, in the order of the matching filter enum; index 0 of the `Any` families is "any".
+@derive(Eq)
+pub struct FilterCounts {
+    pub stores: Vec<(str, str, u64)> = []
+    pub installed: u64 = 0
+    pub owned: u64 = 0
+    pub shared: u64 = 0
+    pub match_states: [u64; 4] = [0, 0, 0, 0]
+    pub gamenode: [u64; 7] = [0, 0, 0, 0, 0, 0, 0]
+    pub gamenode_available: bool = false
+    pub playtime: [u64; 3] = [0, 0, 0]
+    pub played: [u64; 3] = [0, 0, 0]
+    pub last_played: [u64; 6] = [0, 0, 0, 0, 0, 0]
+    pub release: Vec<(ReleaseFilter, u64)> = []
+    pub added: [u64; 6] = [0, 0, 0, 0, 0, 0]
+    pub execution_offered: bool = false
+    pub execution: [u64; 3] = [0, 0, 0]
+    pub favorites_only: u64 = 0
+    pub running_only: u64 = 0
+    pub show_hidden: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub struct ScopeCounts {
+    pub all: u64 = 0
+    pub installed: u64 = 0
+    pub favorites: u64 = 0
+    pub recent: u64 = 0
+    pub running: u64 = 0
+}
+
+@derive(Eq)
+pub struct RowGroup {
+    pub id: str
+    pub count: u64
+    pub collapsed: bool = false
+    pub first_index: u64 = 0
+}
+
+@derive(Eq, std.Json)
+pub struct SavedViewPayload {
+    pub scope: LibraryScope = .All
+    pub filters: LibraryFilters = LibraryFilters {}
+    pub sort: Sort = Sort {}
+    pub group: GroupBy = .None
+    pub view: ViewMode = .Grid
+}
+
+@derive(Eq, std.Json)
+pub struct SavedView {
+    pub id: u64
+    pub name: str
+    pub payload: SavedViewPayload
+    pub position: u64 = 0
+    pub created_at: i64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum ViewError { Empty, Duplicate, Failed }
+
+@derive(Eq)
+pub struct SavedViewCount {
+    pub id: u64
+    pub name: str
+    pub count: u64 = 0
+    pub active: bool = false
+}
+
+@derive(Eq)
+pub struct CollectionCount {
+    pub id: str
+    pub name: str
+    pub count: u64 = 0
+}
+
+@derive(Eq)
+pub struct SavedViewNotice { pub id: u64, pub name: str, pub run: u64 }
+@derive(Eq)
+pub struct HiddenNotice { pub keys: Vec<str>, pub hidden: bool, pub run: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum Reason {
+    Running, NothingSelected, MultipleSelected, NoLaunchRule, NoInstallRule, MissingField
+    NeedsVerifiedSession, Offline, NotMatched, NoMatchedGames, CheckingMembership
+    MembershipUnavailable, TargetNeedsApproval, TargetUnavailable
+    AlreadyInLibrary { status: Option<EntryStatus> }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Availability { Available, Disabled(Reason) }
+
+pub fn Availability.ok(a: Availability) -> bool { a is .Available }
+
+@derive(Copy, Eq, Show)
+pub struct Actions {
+    pub selected: u64 = 0
+    pub play: Availability = .Disabled(.NothingSelected)
+    pub install: Availability = .Disabled(.NothingSelected)
+    pub match_game: Availability = .Disabled(.NothingSelected)
+    pub add_to_gamenode: Availability = .Disabled(.NothingSelected)
+    pub change_match: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum MatchReason { TitleSimilarity(u64), SameYear, DifferentYear(i64), StoreIdRecognized, ChosenByYou }
+
+@derive(Eq)
+pub struct MatchOption {
+    pub game_id: u64
+    pub name: str
+    pub release_year: Option<i64> = .None
+    pub cover_url: Option<str> = .None
+    pub cover_file: Option<str> = .None
+    pub current: bool = false
+    pub confidence: u64 = 0
+    pub tone: SuggestionTone = .Neutral
+    pub platforms: Vec<str> = []
+    pub reasons: Vec<MatchReason> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum SearchFailure { Blocked(Reason), Rejected, Failed }
+
+@derive(Eq)
+pub struct MatchPlatformFilter {
+    pub platform: str
+    pub label: str
+    pub aliases: Vec<str> = []
+    pub enabled: bool = true
+}
+
+@derive(Eq)
+pub struct MatchDialogView {
+    pub entry_key: str
+    pub detected_name: str
+    pub provider_name: str
+    pub query: str = ""
+    pub searching: bool = false
+    pub candidates: Vec<MatchOption> = []
+    pub results: Vec<MatchOption> = []
+    pub selected: Option<MatchOption> = .None
+    pub no_results: bool = false
+    pub platform_filter: Option<MatchPlatformFilter> = .None
+    pub filtered_out: u64 = 0
+    pub error: Option<SearchFailure> = .None
+    pub search_blocked: Option<Reason> = .None
+    pub current: MatchStatus = .Unmatched
+    pub can_clear: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum AddMode { Library, Catalog }
+
+@derive(Eq)
+pub enum AddTarget { Row(str), Game(u64) }
+
+@derive(Eq)
+pub struct AddTargetView {
+    pub target: AddTarget
+    pub entry_key: Option<str> = .None
+    pub title: str
+    pub cover_file: Option<str> = .None
+    pub matched: bool = false
+}
+
+@derive(Eq)
+pub struct CollectionOption {
+    pub id: str
+    pub name: str
+    pub default_status: Option<EntryStatus> = .None
+    pub picked: bool = false
+    pub entry_count: Option<u64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ApiError { Rejected, Failed }
+
+@derive(Eq)
+pub enum CollectionsView { Loading, Failed(ApiError), Loaded(Vec<CollectionOption>) }
+
+@derive(Copy, Eq, Show)
+pub enum NewCollectionError { LimitReached, Rejected, Offline, Failed }
+
+@derive(Eq)
+pub struct NewCollectionView {
+    pub name: str = ""
+    pub creating: bool = false
+    pub can_create: bool = false
+    pub error: Option<NewCollectionError> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum AddItemState { Waiting, Adding, Added, AlreadyPresent, Skipped, Failed }
+
+@derive(Eq)
+pub struct AddItem {
+    pub target: AddTarget
+    pub entry_key: Option<str> = .None
+    pub title: str
+    pub state: AddItemState = .Waiting
+    pub status: Option<EntryStatus> = .None
+    pub error: Option<ApiError> = .None
+}
+
+@derive(Eq)
+pub struct AddSummary {
+    pub run_id: u64
+    pub undoable: bool = false
+    pub items: Vec<AddItem> = []
+    pub added: u64 = 0
+    pub already_present: u64 = 0
+    pub skipped: u64 = 0
+    pub failed: u64 = 0
+}
+
+@derive(Eq)
+pub struct AddDialogView {
+    pub targets: Vec<AddTargetView> = []
+    pub mode: AddMode = .Library
+    pub editing_existing: bool = false
+    pub status: EntryStatus = .Planned
+    pub applied_status: EntryStatus = .Planned
+    pub applied_from: Option<str> = .None
+    pub collections: CollectionsView = .Loading
+    pub progress: Option<(u64, u64)> = .None
+    pub items: Vec<AddItem> = []
+    pub error: Option<ApiError> = .None
+    pub can_confirm: bool = false
+    pub blocked: Option<Reason> = .None
+    pub summary: Option<AddSummary> = .None
+    pub new_collection: Option<NewCollectionView> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum UndoState { Done, Partial, Failed }
+
+@derive(Copy, Eq, Show)
+pub struct UndoAddView { pub run: u64, pub state: UndoState, pub deleted: u64, pub failed: u64 }
+
+/// The result of one bulk status or collection change.
+@derive(Eq)
+pub struct BulkRunView {
+    pub run: u64
+    pub status: Option<EntryStatus> = .None
+    pub collection_name: Option<str> = .None
+    pub changed: u64 = 0
+    pub skipped: u64 = 0
+    pub failed: u64 = 0
+}
+
+@derive(Eq)
+pub struct LibraryView {
+    pub generation: u64 = 0
+    pub layout: LibraryLayout = LibraryLayout {}
+    pub search: str = ""
+    pub access: Access = .Unverified
+    pub total: u64 = 0
+    pub installed_total: u64 = 0
+    pub providers: Vec<ProviderCount> = []
+    /// The visible rows in order. Rows of collapsed groups are left out.
+    pub rows: Vec<Row> = []
+    pub filter_counts: FilterCounts = FilterCounts {}
+    pub scope_counts: ScopeCounts = ScopeCounts {}
+    pub groups: Vec<RowGroup> = []
+    pub saved_views: Vec<SavedViewCount> = []
+    pub collections: Vec<CollectionCount> = []
+    pub view_error: Option<ViewError> = .None
+    pub last_saved_view: Option<SavedViewNotice> = .None
+    pub last_hidden: Option<HiddenNotice> = .None
+    pub can_save_view: bool = false
+    pub catalog: CatalogView = CatalogView {}
+    pub scan_progress: Vec<ScanProgress> = []
+    /// Every game, for the command palette: key, title, store, installed, playtime seconds.
+    pub palette: Vec<PaletteEntry> = []
+    pub scanning: bool = false
+    pub failed_providers: Vec<str> = []
+    pub selected: Vec<str> = []
+    pub focused: Option<str> = .None
+    pub actions: Actions = Actions {}
+    pub detail: Option<DetailView> = .None
+    pub empty: Option<EmptyState> = .None
+    pub match_dialog: Option<MatchDialogView> = .None
+    pub add_dialog: Option<AddDialogView> = .None
+    pub undo: Option<UndoAddView> = .None
+    pub bulk_run: Option<BulkRunView> = .None
+}
+
+@derive(Eq)
+pub struct PaletteEntry {
+    pub key: str
+    pub title: str
+    pub provider_name: str
+    pub installed: bool = false
+    pub seconds: Option<i64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum LaunchKind { Play, Install, Details }
+@derive(Copy, Eq, Show)
+pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed }
+
+@derive(Eq)
+pub struct LaunchStatus {
+    pub entry_key: str
+    pub kind: LaunchKind
+    /// `.None` while the store or the game is opening.
+    pub failed: Option<LaunchError> = .None
+}

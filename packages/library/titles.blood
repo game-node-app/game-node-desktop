@@ -1,0 +1,83 @@
+/// Title comparison for match suggestions.
+namespace gn.library
+
+/// Dice similarity of the letter pairs, in thousandths.
+pub fn title_score(a: str, b: str) -> u64 {
+    let x = gn.text.words(a)
+    let y = gn.text.words(b)
+    if x == y { return if x.is_empty() { 0u64 } else { 1000u64 } }
+    if x.len() < 2u64 || y.len() < 2u64 { return 0u64 }
+    let pairs: Map<u64, u64> = Map.new()
+    for n in 1..x.len() {
+        let k = pair_at(x, n)
+        pairs.insert(k, pairs.lookup(k).unwrap_or(0u64) + 1u64)
+    }
+    let both: u64 = 0
+    for n in 1..y.len() {
+        let k = pair_at(y, n)
+        let left = pairs.lookup(k).unwrap_or(0u64)
+        if left > 0u64 {
+            both += 1u64
+            pairs.insert(k, left - 1u64)
+        }
+    }
+    2000u64 * both / (x.len() + y.len() - 2u64)
+}
+
+@budget(max_heap_allocs: 0)
+fn pair_at(s: str, n: u64) -> u64 { s.byte(n - 1u64).to_u64() * 256u64 + s.byte(n).to_u64() }
+
+/// The confidence in thousandths: the title counts for 90%, a matching year for 10%.
+pub fn confidence(title: u64, same_year: bool) -> u64 { title * 9u64 / 10u64 + (if same_year { 100u64 } else { 0u64 }) }
+
+pub fn percent(score: u64) -> u64 { (score + 5u64) / 10u64 }
+
+pub fn tone_of(score: u64) -> gn.contract.SuggestionTone {
+    if score >= 800u64 { .Success } else if score >= 500u64 { .Warning } else { .Neutral }
+}
+
+/// Every four digit year from 1900 to 2100 that stands alone in the text.
+pub fn years_in(text: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let digits: u64 = 0
+    let value: i64 = 0
+    for n in 0..=text.len() {
+        let c: u8 = if n < text.len() { text.byte(n) } else { 0u8 }
+        if c >= '0' && c <= '9' {
+            digits += 1u64
+            if digits <= 4u64 { value = value * 10 + (c - '0').to_i64() }
+        } else {
+            if digits == 4u64 && value >= 1900 && value <= 2100 && !out.contains(value) { out.push(value) }
+            digits = 0u64
+            value = 0
+        }
+    }
+    out
+}
+
+/// Drops the trailing "(USA)" and "[Rev 1]" groups of release file names.
+pub fn without_release_tags(text: str) -> str {
+    let kept = text.trim()
+    loop {
+        if kept.is_empty() { return text.trim() }
+        let last = kept.byte(kept.len() - 1u64)
+        let open: u8 = if last == ')' { '(' } else if last == ']' { '[' } else { return kept }
+        let at = kept.len() - 1u64
+        while at > 0u64 && kept.byte(at) != open { at -= 1u64 }
+        if at == 0u64 || kept.byte(at - 1u64) != ' ' { return kept }
+        let next = kept[0..at].trim()
+        if next.is_empty() { return kept }
+        kept = next
+    }
+}
+
+pub fn Entry.search_title(e: Entry) -> str {
+    let title = e.field("title")
+    if title.is_empty() { if e.name is .Some(n) { title = n.trim() } }
+    if title.is_empty() { title = e.store_id.clone() }
+    without_release_tags(title)
+}
+
+pub fn Entry.years(e: Entry) -> Vec<i64> {
+    match e.name { .Some(n) => years_in("${e.install_dir} $n"), .None => years_in(e.install_dir) }
+}

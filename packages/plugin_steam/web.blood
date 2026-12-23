@@ -1,0 +1,432 @@
+/// Steam's web pages: the signed-in session, the owned and family games and the achievements.
+/// Tokens and cookies never go into errors or logs.
+namespace gn.steam
+
+const STORE: str = "https://store.steampowered.com"
+const LOGIN: str = "https://login.steampowered.com"
+const API: str = "https://api.steampowered.com"
+const COMMUNITY: str = "https://steamcommunity.com"
+/// What an account id has more than the account number.
+const STEAM_ID_BASE: u64 = 76561197960265728
+/// Steam serves a reduced page to clients it does not know.
+const AGENT: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+const ACCEPT_PAGE: str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+const ACCEPT_JSON: str = "application/json, text/plain, */*"
+/// The cookies that keep an account signed in.
+pub const COOKIES: [str; 3] = ["steamLoginSecure", "sessionid", "steamRefresh_steam"]
+
+/// One open store session. `token` lives for hours; `cookie` is the saved credential.
+pub struct Session { pub id: str, pub name: Option<str> = .None, pub token: str, pub cookie: str }
+
+/// Why Steam's pages gave no answer. `main.blood` turns it into a code of the protocol.
+@derive(Copy, Eq, Show)
+pub enum StoreError { Unreachable, RateLimited, Server, Expired, Privacy, Changed, InvalidCredential }
+
+pub fn is_steam_host(host: str) -> bool { gn.net.host_matches(host, "steampowered.com") || gn.net.host_matches(host, "steamcommunity.com") }
+
+fn changed<T>(move x: Option<T>) -> T fails { StoreError } { match move x { .Some(v) => move v, .None => fail StoreError.Changed } }
+
+fn send(r: gn.net.Request) -> gn.net.Response needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    let tries: u64 = 0
+    loop {
+        let got = try { gn.net.Http.send(gn.net.Request { agent: AGENT.clone(), max_bytes: 16_777_216u64, total_ms: 20_000u32, ..r.clone() })? } catch { gn.net.NetError { why } => { if why is .TooLarge { fail StoreError.Changed }; fail StoreError.Unreachable } }
+        if !(got.status == 429u32 || got.status >= 500u32) || tries >= 3u64 { return got }
+        let wait = 100 << tries.to_i64()
+        if got.header("retry-after") is .Some(s) { wait = std.num.min((std.num.parse_u64(s.trim()) ?? 1u64).to_i64(), 5) * 1000 }
+        try { std.tasks.sleep(std.time.millis(wait))? } catch { std.tasks.Cancelled {} => fail StoreError.Unreachable }
+        tries += 1u64
+    }
+}
+
+fn target(url: str, r: gn.net.Response) -> Option<gn.net.Url> {
+    let .Some(to) = r.header("location") else { return .None }
+    try { Option.Some(gn.net.Url.parse(url)?.join(to)?) } catch { _ => Option<gn.net.Url>.None }
+}
+
+fn redirects(status: u32) -> bool { status >= 300u32 && status < 400u32 && status != 304u32 }
+
+fn status_error(status: u32) -> StoreError {
+    match status { 401u32 | 403u32 => .Expired, 429u32 => .RateLimited, 404u32 => .Changed, _ => .Server }
+}
+
+// --- cookies -----------------------------------------------------------------------------------
+
+fn pairs(header: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for p in header.split(";") { let at = p.find("=") ?? 0u64; if at > 0u64 { let n: str = p[0..at].clone(); let v: str = p[at + 1u64..p.len()].clone(); out.push((n.trim(), v.trim())) } }
+    out
+}
+
+fn cookie_text(all: Vec<(str, str)>) -> str { let parts: Vec<str> = ["${p.0}=${p.1}" for p in all]; std.text.join(parts, "; ") }
+
+fn cookie(header: str, name: str) -> str { for p in pairs(header) { if p.0.eq_ignore_ascii_case(name) { return p.1.clone() } }; "" }
+
+/// `header` with the cookies the answer set. With `lasting` only the ones that keep the account.
+fn with_set_cookies(header: str, r: gn.net.Response, lasting: bool) -> str {
+    let all = pairs(header)
+    for h in r.headers {
+        if h.0 != "set-cookie" { continue }
+        let set = pairs(h.1)
+        if set.is_empty() { continue }
+        let (name, value) = (set[0].0.clone(), set[0].1.clone())
+        let keep = false
+        for c in COOKIES { if c.eq_ignore_ascii_case(name) { keep = true } }
+        if lasting && (!keep || value.is_empty()) { continue }
+        let known = false
+        for p in mut all { if p.0.eq_ignore_ascii_case(name) { p.1 = value.clone(); known = true } }
+        if !known { all.push((name, value)) }
+    }
+    all.retain(|p| !p.1.is_empty())
+    cookie_text(all)
+}
+
+fn decoded(value: str) -> str { let out = ""; std.enc.push_percent_decode_lossy(mut out, value); out }
+/// `<steam id>||<token>` in a cookie value.
+fn halves(value: str) -> (str, str) { let d = decoded(value); let at = d.find("||") ?? d.len(); (d[0..at].trim(), if at < d.len() { d[at + 2u64..d.len()].clone() } else { d.clone() }) }
+fn id_in(header: str, name: str) -> str { let id = halves(cookie(header, name)).0; if is_number(id) { id } else { "" } }
+
+// --- session -----------------------------------------------------------------------------------
+
+struct Page { text: str, saved: str, sent: str }
+
+/// A store page. Steam may first set cookies and send the client to the same address again.
+fn store_page(path: str, accept: str, saved0: str, sent0: str) -> Page needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    let url = "$STORE$path"
+    let saved = saved0.clone()
+    let sent = sent0.clone()
+    for _ in 0..12u64 {
+        let host = try { gn.net.Url.parse(url)?.host } catch { _ => "" }
+        let headers = [("accept", accept.clone()), ("accept-language", "en-US,en;q=0.9"), ("referer", "$STORE/")]
+        let all: Vec<(str, str)> = []
+        for h in headers { all.push((h.0.clone(), h.1.clone())) }
+        if host == "store.steampowered.com" { all.push(("cookie", sent.clone())) }
+        let r = send(gn.net.Request { url: url.clone(), headers: all })?
+        saved = with_set_cookies(saved, r, true)
+        if redirects(r.status) {
+            let to = changed(target(url, r))?
+            if to.path == "/login" || to.path.starts_with("/login/") { fail StoreError.Expired }
+            let next = to.to_str()
+            if !next.starts_with("https://") || !is_steam_host(to.host) { fail StoreError.Changed }
+            if next == url { let more = with_set_cookies(sent, r, false); if more == sent { fail StoreError.Changed }; sent = more }
+            url = next
+            continue
+        }
+        if r.status >= 400u32 { fail status_error(r.status) }
+        return Page { text: r.text(), saved, sent }
+    }
+    fail StoreError.Changed
+}
+
+fn entity(name: str) -> str {
+    match name { "quot" => "\"", "amp" => "&", "lt" => "<", "gt" => ">", "apos" => "'", "nbsp" => " ", "#34" => "\"", "#39" => "'", "#38" => "&", _ => {
+        let hex = name.starts_with("#x") || name.starts_with("#X")
+        if !hex && !name.starts_with("#") { return "" }
+        let n: u64 = 0
+        for c in std.bytes.of_str(name[if hex { 2u64 } else { 1u64 }..name.len()].clone()) {
+            let .Some(d) = std.enc.hex_nibble(c) else { return "" }
+            if !hex && d > 9u8 || n > 1_114_111u64 { return "" }
+            n = n * (if hex { 16u64 } else { 10u64 }) + d.to_u64()
+        }
+        let out: Vec<u8> = []
+        let _ = out.push_scalar(n.to_u32())
+        std.text.from_utf8(out) ?? ""
+    } }
+}
+
+pub fn unescape(s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < s.len() {
+        let next = s[at..s.len()].find("&") ?? s.len() - at
+        out.push(s[at..at + next])
+        at += next
+        if at >= s.len() { break }
+        let end = s[at..s.len()].find(";") ?? 0u64
+        let made = if end > 1u64 && end < 12u64 { entity(s[at + 1u64..at + end]) } else { "" }
+        if made.is_empty() { out.push("&"); at += 1u64 } else { out.push(made); at += end + 1u64 }
+    }
+    out
+}
+
+/// The value of `name="..."` inside one tag.
+fn attribute(tag: str, name: str) -> str {
+    for quote in ["\"", "'"] {
+        let head = "$name=$quote"
+        let at = tag.find(head) ?? tag.len()
+        if at == tag.len() { continue }
+        let rest: str = tag[at + head.len()..tag.len()].clone()
+        return unescape(rest[0..rest.find(quote) ?? 0u64])
+    }
+    ""
+}
+
+fn id_text(c: std.json.Cursor, key: str) -> str {
+    let made = try {
+        match c.opt_field(key)? { .Some(f) => match f.kind()? { .Str => f.as_str()?.trim(), .Number => "${f.as_u64()?}", _ => "" }, .None => "" }
+    } catch { std.json.Bad { .. } => "" }
+    if is_number(made) { made } else { "" }
+}
+
+fn read_page(body: str) -> (str, Option<str>, str) fails { StoreError } {
+    let at = body.find("id=\"application_config\"") ?? (body.find("id='application_config'") ?? body.len())
+    if at == body.len() { fail StoreError.Changed }
+    let start = at
+    while start > 0u64 && body.byte(start) != '<' { start -= 1u64 }
+    let end = at + (body[at..body.len()].find(">") ?? 0u64)
+    let tag: str = body[start..end].clone()
+    try {
+        let user = std.bytes.of_str(attribute(tag, "data-userinfo"))
+        let u = std.json.Cursor.new(user)
+        let signed_in = u.opt_bool("logged_in")?
+        if signed_in == Option.Some(false) { fail StoreError.Expired }
+        let id = id_text(u, "steamid")
+        let name = tidy(u.opt_str("account_name")? ?? "", 120u64)
+        let config = std.bytes.of_str(attribute(tag, "data-store_user_config"))
+        let token = std.json.Cursor.new(config).opt_str("webapi_token")? ?? ""
+        if signed_in is .None || id.is_empty() || token.is_empty() { fail StoreError.Changed }
+        (id, if name.is_empty() { Option<str>.None } else { Option.Some(name) }, token)
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+}
+
+/// The time a signed token ends, 0 when it does not tell.
+fn token_end(token: str) -> i64 {
+    let parts = token.split(".")
+    if parts.len() != 3u64 { return 0 }
+    try {
+        let body = std.enc.base64_decode_vec_with(std.bytes.of_str(parts[1]), .UrlNoPad, .Lenient)?
+        std.json.Cursor.new(body).i64_or("exp", 0)?
+    } catch { _ => 0 }
+}
+
+/// The last way, for pages of an unknown shape: the store cookie is the account id and a token the
+/// web API takes. The API answers `Expired` when it does not.
+fn cookie_session(saved: str) -> Session needs { std.sys.Clock } fails { StoreError } {
+    let id = id_in(saved, "steamLoginSecure")
+    let token = halves(cookie(saved, "steamLoginSecure")).1
+    let end = token_end(token)
+    if id.is_empty() || end == 0 { fail StoreError.Changed }
+    if end <= std.sys.Clock.wall().ns / 1_000_000_000 { fail StoreError.Expired }
+    Session { id, token, cookie: saved.clone() }
+}
+
+fn read_session(credential: str) -> Session needs { gn.net.Http, std.sys.Clock, std.tasks.Tasks } fails { StoreError } {
+    let saved = credential.trim()
+    let sent = saved.clone()
+    if saved.is_empty() || saved.contains("\n") || saved.contains("\r") { fail StoreError.InvalidCredential }
+    for path in ["/explore/", "/"] {
+        let page = try { store_page(path, ACCEPT_PAGE, saved, sent)? } catch { StoreError.Changed => continue, e => fail e }
+        saved = page.saved.clone()
+        sent = page.sent.clone()
+        let made = try { Option.Some(read_page(page.text)?) } catch { StoreError.Changed => Option<(str, Option<str>, str)>.None, e => fail e }
+        if made is .Some(m) { return Session { id: m.0.clone(), name: m.1.clone(), token: m.2.clone(), cookie: saved } }
+    }
+    let page = try { store_page("/pointssummary/ajaxgetasyncconfig", ACCEPT_JSON, saved, sent)? } catch { StoreError.Changed => return cookie_session(saved)?, e => fail e }
+    let token = try {
+        let c = std.json.Cursor.new(std.bytes.of_str(page.text))
+        if c.i64_or("success", 0)? != 1 { "" } else { match c.opt_field("data")? { .Some(d) => d.opt_str("webapi_token")? ?? "", .None => "" } }
+    } catch { std.json.Bad { .. } => return cookie_session(page.saved)? }
+    if token.is_empty() { fail StoreError.Expired }
+    // This answer has no account id; the session cookie carries it.
+    let id = id_in(page.saved, "steamLoginSecure")
+    if id.is_empty() { fail StoreError.Changed }
+    Session { id, token, cookie: page.saved.clone() }
+}
+
+fn form(fields: Vec<(str, str)>) -> Vec<u8> {
+    let out = ""
+    for f in fields { if !out.is_empty() { out.push("&") }; std.enc.push_percent(mut out, f.0, .Form); out.push("="); std.enc.push_percent(mut out, f.1, .Form) }
+    std.bytes.of_str(out)
+}
+
+fn post(url: str, cookies: str, fields: Vec<(str, str)>) -> gn.net.Response needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    let r = send(gn.net.Request { url: url.clone(), method: "POST", headers: [("accept", ACCEPT_JSON.clone()), ("content-type", "application/x-www-form-urlencoded"), ("cookie", cookies.clone())], body: form(fields) })?
+    if r.status == 401u32 || r.status == 403u32 { fail StoreError.Expired }
+    if r.status == 429u32 { fail StoreError.RateLimited }
+    if r.status >= 500u32 { fail StoreError.Server }
+    if !r.ok() { fail StoreError.Changed }
+    r
+}
+
+/// A fresh store cookie from the long-lived login cookie. Fails with `Expired` when there is none.
+fn renew(credential: str, nonce: str) -> str needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    let refresh = cookie(credential, "steamRefresh_steam")
+    if refresh.is_empty() { fail StoreError.Expired }
+    let session = cookie(credential, "sessionid")
+    if session.is_empty() { session = nonce.clone() }
+    let r = post("$LOGIN/jwt/finalizelogin", "steamRefresh_steam=$refresh; sessionid=$session", [("nonce", halves(refresh).1), ("sessionid", session.clone()), ("redir", "$STORE/login/?redir=&redir_ssl=1")])?
+    let next = with_set_cookies(credential, r, true)
+    let url = ""
+    let fields: Vec<(str, str)> = []
+    try {
+        let c = std.json.Cursor.new(r.body)
+        if c.opt_field("error")? is .Some(e) { if !(e.kind()? is .Null) { fail StoreError.Expired } }
+        let id = id_text(c, "steamID")
+        if id.is_empty() { id = id_in(next, "steamLoginSecure") }
+        if id.is_empty() { id = id_in(next, "steamRefresh_steam") }
+        fields.push(("steamID", id))
+        if c.opt_field("transfer_info")? is .Some(found) {
+            let all = found
+            while all.next_elem()? is .Some(t) {
+                if t.str_or("url", "")? != "$STORE/login/settoken" { continue }
+                url = t.str_or("url", "")?
+                if t.opt_field("params")? is .Some(p) { for k in ["nonce", "auth"] { let v = p.str_or(k, "")?; if !v.is_empty() { fields.push((k.clone(), v)) } } }
+            }
+        }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+    if url.is_empty() || fields[0].1.is_empty() { fail StoreError.Changed }
+    let done = post(url, "sessionid=$session", fields)?
+    let out = with_set_cookies(next, done, true)
+    if cookie(out, "steamLoginSecure").is_empty() { fail StoreError.Expired }
+    out
+}
+
+/// The public name of account `id`, for sessions whose page did not tell the account name.
+fn public_name(id: str) -> Option<str> needs { gn.net.Http, std.tasks.Tasks } {
+    let short = (std.num.parse_u64(id) ?? 0u64).saturating_sub(STEAM_ID_BASE)
+    if short == 0u64 { return .None }
+    try {
+        let r = gn.net.Http.send(gn.net.Request { url: "$COMMUNITY/miniprofile/$short/json", agent: AGENT.clone(), headers: [("accept", ACCEPT_JSON.clone())], max_bytes: 262_144u64, total_ms: 10_000u32 })?
+        if !r.ok() { return .None }
+        let name = tidy(std.json.Cursor.new(r.body).opt_str("persona_name")? ?? "", 120u64)
+        if name.is_empty() { .None } else { .Some(name) }
+    } catch { _ => .None }
+}
+
+/// Opens the store with the saved cookies and renews them once when they are too old.
+/// `nonce` is any random text. `Expired` means the user must sign in again.
+pub fn open_session(credential: str, nonce: str) -> Session needs { gn.net.Http, std.sys.Clock, std.tasks.Tasks } fails { StoreError } {
+    let s = open_saved(credential, nonce)?
+    if s.name is .None { s.name = public_name(s.id) }
+    s
+}
+
+fn open_saved(credential: str, nonce: str) -> Session needs { gn.net.Http, std.sys.Clock, std.tasks.Tasks } fails { StoreError } {
+    try { return read_session(credential)? } catch { StoreError.Expired => {}, e => fail e }
+    let fresh = renew(credential, nonce)?
+    try { read_session(fresh)? } catch { StoreError.Expired => fail StoreError.Changed, e => fail e }
+}
+
+// --- games -------------------------------------------------------------------------------------
+
+fn api_url(path: str, query: Vec<(str, str)>) -> str { "$API$path?${std.text.from_utf8(form(query)) ?? ""}" }
+
+fn api_body(url: str) -> Vec<u8> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    let r = send(gn.net.Request { url: url.clone() })?
+    if r.ok() { return r.body.clone() }
+    if redirects(r.status) { fail StoreError.Changed }
+    fail status_error(r.status)
+}
+
+fn game_list(source: Option<std.json.Cursor>, skip_excluded: bool) -> Vec<gn.plugin.Owned> fails { std.json.Bad } {
+    let out: Vec<gn.plugin.Owned> = []
+    let .Some(found) = source else { return out }
+    let all = found
+    let seen: Set<str> = Set.new()
+    while all.next_elem()? is .Some(g) {
+        if skip_excluded && (g.opt_i64("exclude_reason")? ?? 0) != 0 { continue }
+        let id = id_text(g, "appid")
+        let name = tidy(std.text.replace(std.text.replace(std.text.replace(g.opt_str("name")? ?? "", "™", ""), "®", ""), "©", ""), 300u64)
+        if id.is_empty() || name.is_empty() || !seen.insert(id.clone()) { continue }
+        out.push(gn.plugin.Owned { id, name })
+    }
+    out
+}
+
+pub fn owned_games(s: Session) -> Vec<gn.plugin.Owned> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    let body = api_body(api_url("/IPlayerService/GetOwnedGames/v1/", [("access_token", s.token.clone()), ("steamid", s.id.clone()), ("format", "json"), ("language", "english"), ("include_appinfo", "true"), ("include_played_free_games", "true"), ("include_free_sub", "false"), ("skip_unvetted_apps", "false")]))?
+    try {
+        let r = std.json.Cursor.new(body).opt_field("response")?
+        // No list at all means that the account hides its games. An empty list is a real answer.
+        let games = match r { .Some(x) => x.opt_field("games")?, .None => Option<std.json.Cursor>.None }
+        if games is .None { fail StoreError.Privacy }
+        game_list(games, false)?
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+}
+
+/// The games other people of the Steam Family share. No family gives an empty list.
+pub fn family_games(s: Session) -> Vec<gn.plugin.Owned> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    let body = api_body(api_url("/IFamilyGroupsService/GetFamilyGroupForUser/v1/", [("access_token", s.token.clone()), ("steamid", s.id.clone())]))?
+    let group = try {
+        let .Some(g) = std.json.Cursor.new(body).opt_field("response")? else { fail StoreError.Changed }
+        if g.bool_or("is_not_member_of_any_group", false)? { "" } else { id_text(g, "family_groupid") }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+    if group.is_empty() { return [] }
+    let shared = api_body(api_url("/IFamilyGroupsService/GetSharedLibraryApps/v1/", [("access_token", s.token.clone()), ("steamid", s.id.clone()), ("family_groupid", group), ("language", "english"), ("include_own", "false"), ("include_excluded", "false"), ("include_free", "false"), ("include_non_games", "false"), ("max_apps", "10000")]))?
+    try {
+        let .Some(r) = std.json.Cursor.new(shared).opt_field("response")? else { fail StoreError.Changed }
+        game_list(r.opt_field("apps")?, true)?
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+}
+
+// --- achievements ------------------------------------------------------------------------------
+
+/// The Steam name of the interface language.
+pub fn language(pt_br: bool) -> str { if pt_br { "brazilian" } else { "english" } }
+
+fn achievement_body(url: str) -> Option<Vec<u8>> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    let r = send(gn.net.Request { url: url.clone() })?
+    if r.ok() { return .Some(r.body.clone()) }
+    let text = std.text.lower(r.text().trim())
+    // A game without achievements and an unknown app answer 400 with JSON.
+    if r.status == 400u32 { if text == "{}" || text.contains("no stats") { return .None }; fail StoreError.Changed }
+    // A JSON refusal is about privacy; an old token gets a web page.
+    if r.status == 403u32 && text.starts_with("{") { fail StoreError.Privacy }
+    if r.status == 404u32 { fail StoreError.Server }
+    fail status_error(r.status)
+}
+
+fn flat(s: str) -> str { std.text.join(std.text.split_whitespace(s), " ") }
+
+fn percent(c: std.json.Cursor) -> Option<u64> {
+    let x = try { match c.opt_field("percent")? { .Some(p) => match p.kind()? { .Str => std.num.parse_f64(p.as_str()?.trim())?, _ => p.as_f64()? }, .None => return .None } } catch { _ => return .None }
+    if !(x >= 0.0) || x > 100.0 { return .None }
+    .Some((x * 100.0 + 0.5).to_u64())
+}
+
+/// The icons are addresses of pictures. `.None` when the game has no achievements.
+pub fn achievements(s: Session, id: str, language: str) -> Option<Vec<gn.plugin.Achievement>> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
+    let .Some(schema) = achievement_body(api_url("/ISteamUserStats/GetSchemaForGame/v2/", [("access_token", s.token.clone()), ("key", ""), ("appid", id.clone()), ("l", language.clone()), ("format", "json")]))? else { return .None }
+    let out: Vec<gn.plugin.Achievement> = []
+    try {
+        let .Some(game) = std.json.Cursor.new(schema).opt_field("game")? else { fail StoreError.Changed }
+        let .Some(stats) = game.opt_field("availableGameStats")? else { return .None }
+        let .Some(found) = stats.opt_field("achievements")? else { return .None }
+        let all = found
+        while all.next_elem()? is .Some(a) {
+            let key = (a.opt_str("name")? ?? "").trim()
+            if key.is_empty() { continue }
+            out.push(gn.plugin.Achievement { id: key, name: flat(a.opt_str("displayName")? ?? ""), description: flat(a.opt_str("description")? ?? ""), hidden: (a.opt_i64("hidden")? ?? 0) != 0, icon: a.opt_str("icon")?, icon_gray: a.opt_str("icongray")? })
+        }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+    if out.is_empty() { return .None }
+    let .Some(mine) = achievement_body(api_url("/ISteamUserStats/GetPlayerAchievements/v1/", [("access_token", s.token.clone()), ("key", ""), ("steamid", s.id.clone()), ("appid", id.clone()), ("l", language.clone()), ("format", "json")]))? else { return .None }
+    let place: Map<str, u64> = Map.new()
+    for n in 0..out.len() { place.insert(out[n].id.clone(), n) }
+    try {
+        let .Some(stats) = std.json.Cursor.new(mine).opt_field("playerstats")? else { fail StoreError.Changed }
+        if !stats.bool_or("success", false)? { fail StoreError.Privacy }
+        let .Some(found) = stats.opt_field("achievements")? else { return .None }
+        let all = found
+        while all.next_elem()? is .Some(a) {
+            let .Some(n) = place.lookup((a.opt_str("apiname")? ?? "").trim()) else { continue }
+            let name = flat(a.opt_str("name")? ?? "")
+            let text = flat(a.opt_str("description")? ?? "")
+            let at = a.opt_i64("unlocktime")? ?? 0
+            out[n].unlocked = (a.opt_i64("achieved")? ?? 0) != 0
+            if out[n].unlocked && at > 0 { out[n].unlocked_at = .Some(at) }
+            if !name.is_empty() { out[n].name = name }
+            if !text.is_empty() { out[n].description = text }
+        }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+    // How rare an achievement is comes from a public page; the list is still good without it.
+    try {
+        if achievement_body(api_url("/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/", [("gameid", id.clone()), ("format", "json")]))? is .Some(world) {
+            if std.json.Cursor.new(world).opt_field("achievementpercentages")? is .Some(w) { if w.opt_field("achievements")? is .Some(found) {
+                let all = found
+                while all.next_elem()? is .Some(a) { if place.lookup((a.opt_str("name")? ?? "").trim()) is .Some(n) { out[n].global_centi = percent(a) } }
+            } }
+        }
+    } catch { _ => {} }
+    .Some(move out)
+}
+

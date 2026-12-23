@@ -1,0 +1,93 @@
+/// The files that this repository does not keep: it names their addresses and their SHA-256, and
+/// nothing is used before its sum is checked.
+namespace gn.dev
+
+const MOST: u64 = 536_870_912
+
+/// Downloads a file, and stops when it is not the expected one.
+fn fetch(url: str, sha256: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
+    let dir = "${root()}/dist/download"
+    let file = "$dir/$sha256"
+    make_folder(dir)?
+    let _ = run(["curl", "-fsSL", "--proto", "=https", "--connect-timeout", "60", "-o", file.clone(), url.clone()], dir)?
+    let bytes = load(file)?
+    remove_folder(dir)?
+    if sum(bytes) != sha256 { fail stop("$url gave another file: expected $sha256, got ${sum(bytes)}") }
+    bytes
+}
+
+pub fn sum(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+/// The only file with this end in a ZIP archive.
+pub fn from_zip(bytes: [u8], end: str) -> Vec<u8> fails { Stop } {
+    let options = zip.Options { max_archive_bytes: MOST, max_entry_bytes: MOST, max_inflated_bytes: MOST, max_inflate_bytes: MOST }
+    let a = try { zip.Archive.from_bytes_with(bytes, options)? } catch { e => fail stop("bad archive: $e") }
+    let found: Vec<u64> = []
+    let entries = a.entries()
+    for n in 0..entries.len() { if entries[n].path == end || entries[n].path.ends_with("/$end") { found.push(n) } }
+    if found.len() != 1u64 { fail stop("the archive must have one $end, and it has ${found.len()}") }
+    try { a.bytes_at(found[0], options)? } catch { e => fail stop("cannot unpack $end: $e") }
+}
+
+const WGPU: str = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip"
+const WGPU_SUM: str = "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
+const WEBVIEW: str = "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40"
+const WEBVIEW_SUM: str = "ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74"
+
+/// The renderer for Linux, the sign-in window for Windows and, when asked, the Windows SDK.
+fn native_deps(sdk: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let top = root()
+    let wgpu = "$top/vendor/ui/linux/third_party/wgpu/lib/libwgpu_native.so"
+    if !there(wgpu) { save(wgpu, from_zip(fetch(WGPU, WGPU_SUM)?, "lib/libwgpu_native.so")?)? }
+    let loader = "$top/vendor/webview2/x64/WebView2Loader.dll"
+    let header = "$top/packages/login/shim/windows/webview2"
+    if !there(loader) || !there("$header/WebView2.h") {
+        let pack = fetch(WEBVIEW, WEBVIEW_SUM)?
+        save(loader, from_zip(pack, "build/native/x64/WebView2Loader.dll")?)?
+        save("$header/WebView2.h", from_zip(pack, "build/native/include/WebView2.h")?)?
+        save("$header/LICENSE.txt", from_zip(pack, "LICENSE.txt")?)?
+    }
+    let place = std.os.env("GNB_XWIN") ?? "${std.os.env("HOME") ?? "."}/.cache/xwin"
+    if sdk && !there("$place/sdk") {
+        let code = try { run_here(["xwin", "--accept-license", "--arch", "x86_64", "splat", "--output", place], top)? } catch { Stop { .. } => fail stop("install xwin first: https://github.com/Jake-Shadle/xwin/releases") }
+        if code != 0u8 { fail Stop { why: "xwin failed", code } }
+    }
+    say("the native libraries are there")
+}
+
+@derive(std.Json)
+struct Input { url: str, sha256: str }
+@derive(std.Json)
+struct Contract { inputs: Map<str, Input> }
+@derive(std.Json)
+struct Prepared { assets: Map<str, str> = Map.new() }
+
+const HELPER: str = "helper_archive"
+const PROGRAM: str = "ludusavi.exe"
+
+/// Whether the folder has what `packaging/windows/backup-inputs.json` asks for, unchanged.
+fn is_prepared(dir: str, contract: str) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$dir/build-inputs.json") ?? return false
+    let good = try { std.json.Value.parse(text)?.get("contract")?.encode() == std.json.Value.parse(contract)?.encode() } catch { _ => false }
+    if !good { return false }
+    let kept = try { std.json.decode<Prepared>(text)? } catch { std.json.Bad { .. } => return false }
+    !kept.assets.is_empty() && kept.assets.keys().all(|n| sum(std.sys.Fs.read("$dir/$n") ?? []) == (kept.assets.lookup(n) ?? ""))
+}
+
+/// Ludusavi copies the saves of DRM-free games on Windows, and its list names their places.
+fn backup_assets(dir: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
+    let contract = text_of("${root()}/packaging/windows/backup-inputs.json")?
+    if is_prepared(dir, contract) { return }
+    let c = try { std.json.decode<Contract>(contract)? } catch { std.json.Bad { .. } => fail stop("backup-inputs.json is not valid") }
+    // Everything is checked before the first file is written.
+    let ready: Vec<(str, Vec<u8>)> = []
+    for name in c.inputs.keys() {
+        let .Some(i) = c.inputs.lookup(name) else { continue }
+        let old = std.sys.Fs.read("$dir/$name") ?? []
+        let data = if !old.is_empty() && sum(old) == i.sha256 { old } else { fetch(i.url, i.sha256)? }
+        if name == HELPER { ready.push((PROGRAM.clone(), from_zip(data, PROGRAM)?)) } else { ready.push((name.clone(), data)) }
+    }
+    let sums: Map<str, str> = Map.new()
+    for f in ready { save("$dir/${f.0}", f.1)?; sums.insert(f.0.clone(), sum(f.1)) }
+    save("$dir/build-inputs.json", std.bytes.of_str("{\"contract\":$contract,\"assets\":${std.json.encode(sums)}}\n"))?
+}

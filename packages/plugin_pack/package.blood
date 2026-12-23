@@ -1,0 +1,10 @@
+/// `gn.plugin_pack`: the packages of plugins. It makes, signs and checks them; it opens no file.
+Package {
+    name: "gn.plugin_pack"
+    src: "."
+    test_caps: [.Random]
+    deps: [
+        Dep { name: "gn.plugin" }
+        Dep { name: "zip", source: .Blood }
+    ]
+}

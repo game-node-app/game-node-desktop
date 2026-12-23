@@ -1,0 +1,63 @@
+/// The whole window.
+namespace gn.views
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND)) }) }, |mut v| {
+        if a.snap.library is .Some(_) || a.signed_in() { shell(a, mut v) } else { signed_out(a, mut v) }
+        overlays(a, mut v)
+        toasts(a, mut v)
+        if !a.tip.is_empty() { gn.uikit.tooltip(mut v, "tip", a.tip_at, a.tip) }
+    })
+}
+
+fn shell(a: App, mut v: ui.View<Msg>) {
+    v.col("shell", ui.Box.fill(), |mut v| {
+        if !a.covered() { shell_keys(a, mut v) }
+        topbar(a, mut v)
+        v.row("body", ui.Box { h: .Fill }, |mut v| {
+            sidebar(a, mut v)
+            if a.page is .Catalog { catalog_page(a, mut v) }
+            else {
+                library_page(a, mut v)
+                if a.detail_shown() { detail_pane(a, mut v) }
+            }
+        })
+        if a.snap.preferences.show_status_bar { statusbar(a, mut v) }
+    })
+}
+
+fn shell_keys(a: App, mut v: ui.View<Msg>) {
+    let ctrl = ui.Mods { ctrl: true }
+    v.key(.Char { ch: 'k' }, ctrl, .Show(.Palette))
+    v.key(.Char { ch: ',' }, ctrl, .Settings(.Account))
+    v.key(.Char { ch: 'q' }, ctrl, .Quit)
+    v.key(.Char { ch: 'f' }, ctrl, if a.page is .Catalog { .Focus("catalog") } else { .FocusSearch })
+    v.key(.Char { ch: '?' }, ui.Mods {}, .Show(.Shortcuts))
+    v.key(.Char { ch: '?' }, ui.Mods { shift: true }, .Show(.Shortcuts))
+    v.key(.F { n: 5u8 }, ui.Mods {}, .Lib(.Scan))
+    let .Some(l) = a.snap.library else { return }
+    v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true, shift: true }, .Open { menu: .Filters, at: ui.Rect { x: a.sidebar_width() + 270.0, y: 130.0, w: 100.0, h: 34.0 } })
+    v.key(.Char { ch: 'l' }, ctrl, .Lib(.SetView(if l.layout.view is .Grid { .List } else { .Grid })))
+    v.key(.Char { ch: 'i' }, ctrl, .Lib(.SetDetailOpen(!l.layout.detail_open)))
+}
+
+fn overlays(a: App, mut v: ui.View<Msg>) {
+    match a.menu {
+        .None | .Select(_) => {}
+        .App => app_menu(a, mut v)
+        .Sort => sort_menu(a, mut v)
+        .Group => group_menu(a, mut v)
+        .Filters => filters(a, mut v)
+        .SavedView(id) => saved_view_menu(a, mut v, id)
+        .Game => game_menu(a, mut v)
+        .Catalog => catalog_menu(a, mut v)
+        .More => more_menu(a, mut v)
+        .Status => status_menu(a, mut v, a.at, false)
+        .RowStatus => status_menu(a, mut v, a.at, true)
+        .Collections => collections_menu(a, mut v, a.at, false)
+        .RowCollections => collections_menu(a, mut v, a.at, true)
+    }
+    if a.sub is .Status { status_menu(a, mut v, a.sub_at, false) }
+    if a.sub is .Collections { collections_menu(a, mut v, a.sub_at, false) }
+    dialogs(a, mut v)
+}

@@ -1,0 +1,217 @@
+/// What the app keeps, when the contract or the library rules have no type for it.
+namespace gn.store
+
+// --- play --------------------------------------------------------------------------------------
+
+@derive(Copy, std.Json)
+pub struct SyncPrefs { pub enabled: bool = true, pub explained: bool = false }
+
+@derive(std.Json)
+pub struct PlaySession { pub id: str, pub key: str, pub started_at: i64, pub ended_at: Option<i64> = .None, pub checkpoint_at: i64 = 0, pub game_id: Option<u64> = .None }
+
+/// The counter of one library entry at its store.
+@derive(std.Json)
+pub struct Total { pub key: str, pub provider: str, pub seconds: i64, pub last_played: Option<i64> = .None, pub game_id: Option<u64> = .None }
+
+/// What GameNode accepted or refused last for a game of a store.
+@derive(std.Json)
+pub struct Sent { pub provider: str = "", pub game_id: u64, pub accepted: Option<i64> = .None, pub rejected: Option<i64> = .None }
+
+pub struct PlayDocs {
+    pub sessions: Vec<PlaySession> = []
+    pub totals: Vec<Total> = []
+    pub sent: Vec<Sent> = []
+    pub summary: Option<gn.contract.SyncSummary> = .None
+    pub names: Vec<(str, Inferred)> = []
+}
+
+// --- achievements ------------------------------------------------------------------------------
+
+@derive(std.Json)
+pub struct AchGame {
+    pub summary: gn.contract.AchievementSummary
+    pub pt_br: bool = false
+    pub attempt_at: i64 = 0
+    /// Only in the database and on the way to it. All lists of a large library take more than 40 MB.
+    pub list: Vec<gn.contract.AchievementRecord> = []
+}
+
+/// A game to save. With `keep_list` the saved list stays.
+pub struct AchSave { pub id: str, pub game: AchGame, pub keep_list: bool = false }
+
+// --- DRM-free games and saves ------------------------------------------------------------------
+
+/// A game with what only the engine needs to know about it.
+@derive(std.Json)
+pub struct LocalGame {
+    pub r: gn.contract.Registration
+    /// The disk and file number of its program; it survives a move.
+    pub identity: str
+    /// A removed game may be found again.
+    pub rediscovery: bool = false
+    /// The store entry whose play this game took over.
+    pub transferred: str = ""
+}
+pub fn LocalGame.key(g: LocalGame) -> str { gn.contract.manual_key(g.r.id) }
+
+@derive(std.Json)
+pub struct Watch { pub id: str, pub path: str, pub enabled: bool = true, pub checked: Option<i64> = .None, pub missing: Option<i64> = .None }
+
+/// The catalog game of a DRM-free game, for one revision of it. No game means that none fits.
+@derive(std.Json)
+pub struct Inferred { pub revision: u64, pub game: Option<gn.library.Game> = .None }
+
+/// Which files belong to a game, and the rule that finds them.
+@derive(std.Json)
+pub struct Save { pub p: gn.contract.SaveProfile, pub hash: str = "", pub definition: str = "" }
+
+@derive(std.Json)
+pub struct Work {
+    pub j: gn.contract.BackupJob
+    pub revision: u64 = 1
+    /// The play session that asked for this copy; empty when the user did.
+    pub period: str = ""
+    pub seconds: i64 = 0
+}
+
+/// Why a stored copy was made.
+@derive(std.Json)
+pub struct Meta { pub installation: str, pub profile: str, pub backup: str, pub reason: gn.contract.BackupReason, pub seconds: Option<i64> = .None, pub created: i64 = 0 }
+
+pub struct LocalDocs {
+    pub games: Vec<LocalGame> = []
+    pub watches: Vec<Watch> = []
+    pub found: Vec<gn.contract.Candidate> = []
+    pub saves: Vec<Save> = []
+    pub works: Vec<Work> = []
+    pub metas: Vec<Meta> = []
+    pub settings: Option<gn.contract.BackupSettings> = .None
+    pub checked: Option<i64> = .None
+}
+
+// --- plugins -----------------------------------------------------------------------------------
+
+/// One version of a plugin on the disk. Its folder is `packages/<plugin>/<dir>`.
+@derive(Eq, std.Json)
+pub struct Kept { pub dir: str, pub digest: str, pub manifest: gn.plugin.Manifest }
+
+/// A plugin that the user installed.
+@derive(Eq, std.Json)
+pub struct InstalledPlugin {
+    pub now: Kept
+    /// The version before this one, for a way back.
+    pub before: Option<Kept> = .None
+    /// The key of the publisher. An update with another key is refused.
+    pub key: str
+    pub development: bool = false
+    pub bundle: str = ""
+    pub bundle_name: str = ""
+    /// The number of the last update list.
+    pub sequence: u64 = 0
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum PlaceKind { Folder, Program }
+
+/// A folder or a program that the user chose for a plugin.
+@derive(Eq, std.Json)
+pub struct Place { pub id: str, pub kind: PlaceKind, pub path: str }
+
+/// A game that a plugin may start with a program that the user chose.
+@derive(Eq, std.Json)
+pub struct CustomLaunch { pub key: str, pub program: str, pub arguments: Vec<str> = [] }
+
+/// The name that a plugin shows for a game.
+@derive(Eq, std.Json)
+pub struct GivenName { pub key: str, pub name: str }
+
+/// What one GameNode account allows a plugin, and the names it gave there.
+@derive(Eq, std.Json)
+pub struct PluginRights { pub plugin: str, pub account: str, pub granted: Vec<str> = [], pub places: Vec<Place> = [], pub launches: Vec<CustomLaunch> = [], pub names: Vec<GivenName> = [] }
+
+pub struct PluginDocs { pub installed: Vec<InstalledPlugin> = [], pub rights: Vec<PluginRights> = [] }
+
+// --- the program -------------------------------------------------------------------------------
+
+/// The account of the user at a store.
+@derive(std.Json)
+pub struct SavedAccount { pub id: str, pub name: Option<str> = .None, pub verified_at: Option<i64> = .None, pub synced_at: Option<i64> = .None }
+
+/// The releases of a tool in one channel.
+pub struct ToolList { pub tool: str, pub channel: gn.contract.ToolChannel, pub releases: Vec<gn.contract.ToolRelease> = [] }
+
+/// Everything that does not wait for an account.
+pub struct Start {
+    pub settings: gn.contract.Settings = gn.contract.Settings {}
+    pub user: Option<gn.contract.User> = .None
+    pub sync: SyncPrefs = SyncPrefs {}
+    pub source: gn.contract.PlaytimeSource = .Store
+    pub accounts: Vec<(str, SavedAccount)> = []
+    pub disabled: Vec<str> = []
+    pub scheme: str = ""
+    pub local: LocalDocs = LocalDocs {}
+    pub tools: Vec<ToolList> = []
+    pub plugins: PluginDocs = PluginDocs {}
+}
+
+/// The library of one account.
+pub struct Library { pub cache: gn.library.Cache = gn.library.Cache {}, pub layout: Option<gn.contract.LibraryLayout> = .None, pub play: PlayDocs = PlayDocs {} }
+
+// --- changes -----------------------------------------------------------------------------------
+
+/// One change of the saved data. `account` is the GameNode account that it belongs to.
+pub enum Change {
+    /// The account that is signed in. `.None` forgets who it was, and keeps the library.
+    User(Option<gn.contract.User>)
+    Settings(gn.contract.Settings)
+    Sync(SyncPrefs)
+    Source(gn.contract.PlaytimeSource)
+    /// The program that opened our addresses before; "" for none.
+    Scheme(str)
+    FoldersChecked(i64)
+    Backups(gn.contract.BackupSettings)
+    StoreAccount { store: str, saved: Option<SavedAccount> }
+
+    /// All entries of a store, and what its last scan said.
+    StoreEntries { account: str, store: str, entries: Vec<gn.library.Entry>, scan: Option<gn.library.Scan> }
+    Games { account: str, games: Vec<gn.library.Game> }
+    Matches { account: str, list: Vec<gn.library.AutoMatch> }
+    Chosen { account: str, choice: gn.library.Chosen }
+    NotChosen { account: str, key: str }
+    Favorite { account: str, game: u64, favorite: gn.library.Favorite }
+    Hidden { account: str, keys: Vec<str>, hidden: bool }
+    /// All entries that the user removed.
+    Removed { account: str, keys: Vec<str> }
+    Layout { account: str, layout: gn.contract.LibraryLayout }
+    View { account: str, view: gn.contract.SavedView }
+    DropView { account: str, id: u64 }
+    /// The whole library at GameNode.
+    Account { account: str, read_at: i64, entries: Vec<gn.library.AccountEntry>, collections: Vec<gn.library.Collection> }
+    AccountEntry { account: str, game: u64, entry: Option<gn.library.AccountEntry> }
+
+    Session { account: str, session: PlaySession }
+    Totals { account: str, list: Vec<Total> }
+    Sent { account: str, list: Vec<Sent> }
+    Summary { account: str, summary: gn.contract.SyncSummary }
+    /// `account` is the one at the store.
+    Achievements { store: str, account: str, games: Vec<AchSave> }
+    DropAchievements { store: str, account: str }
+
+    LocalGame(LocalGame)
+    LocalMatch { account: str, id: str, inferred: Inferred }
+    Watch(Watch)
+    Found(gn.contract.Candidate)
+    DropFound(str)
+    SaveProfile(Save)
+    Backup(Work)
+    DropBackup(str)
+    BackupVersion(Meta)
+
+    Tools(ToolList)
+
+    PluginOn { id: str, on: bool }
+    Plugin(InstalledPlugin)
+    /// With all that the accounts allowed it.
+    DropPlugin(str)
+    Rights(PluginRights)
+}

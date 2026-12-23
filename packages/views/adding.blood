@@ -1,0 +1,173 @@
+/// The window that adds games to GameNode, or changes the status of one that is there.
+namespace gn.views
+
+const STATUSES: [gn.contract.EntryStatus; 5] = [.Playing, .Finished, .Planned, .Dropped, .Ongoing]
+
+pub fn status_icon(s: gn.contract.EntryStatus) -> gn.uikit.IconName {
+    match s { .Playing => .DeviceGamepad2, .Finished => .Trophy, .Planned => .Bookmark, .Dropped => .Archive, .Ongoing => .Infinity }
+}
+
+fn item_text(a: App, x: gn.contract.AddItem) -> (str, u32, Option<gn.uikit.IconName>) {
+    match x.state {
+        .Waiting => (a.t("Library::Waiting"), gn.uikit.COLOR_TEXT_DIMMED, .None)
+        .Adding => (a.t("Library::Adding…"), gn.uikit.COLOR_TEXT_SECONDARY, .Some(.Loader2))
+        .Added => (a.t("Library::Added"), gn.uikit.COLOR_SUCCESS, .Some(.CircleCheck))
+        .AlreadyPresent => (a.t("Library::Already in the library"), gn.uikit.COLOR_TEXT_DIMMED, .Some(.CircleCheck))
+        .Skipped => (a.t("Library::Skipped: no GameNode match"), gn.uikit.COLOR_WARNING, .Some(.AlertTriangle))
+        .Failed => {
+            let why = if x.error is .Some(e) { match e { .Rejected => a.t("Library::GameNode rejected the session"), .Failed => a.t("Library::The request could not be completed") } } else { a.t("Library::Failed") }
+            (a.t1("Library::Failed: {}", why), gn.uikit.COLOR_DANGER, .Some(.CircleX))
+        }
+    }
+}
+
+fn status_cards(a: App, mut v: ui.View<Msg>, now: gn.contract.EntryStatus, w: f32) {
+    v.row("cards", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        for n in 0..5u64 {
+            let s = STATUSES[n]
+            let on = s == now
+            let style = v.style(ui.Style { bg: .Some(gn.uikit.rgb(if on { gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.12, gn.uikit.COLOR_SECONDARY) } else { gn.uikit.COLOR_SURFACE })), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: gn.uikit.RADIUS_MD, pad: ui.Insets.all(10.0) })
+            v.col_ix(n, ui.Box { w: .Fixed { pt: (w - 32.0) / 5.0 }, h: .Fixed { pt: 61.0 }, gap: 6.0, style }, |mut v| {
+                v.on_click(.Lib(.SetAddStatus(s)))
+                gn.uikit.icon(mut v, "i", status_icon(s), 18.0, gn.uikit.rgb(if on { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0)
+                gn.uikit.txt_fill(mut v, "t", a.t(status_key(s)), gn.uikit.Ink { size: 13.0, weight: if on { .SemiBold } else { .Regular }, color: if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }, lh: 17.0 })
+            })
+        }
+    })
+}
+
+fn pick_collections(a: App, mut v: ui.View<Msg>, d: gn.contract.AddDialogView, w: f32) {
+    let small = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
+    let amber = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }
+    v.col("col", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        v.row("h", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center }, |mut v| {
+            caps_label(mut v, "l", a.t("Library::Collections (optional)"))
+            gn.uikit.flex(mut v, "f")
+            v.row("n", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+                v.on_click(.All([.Fill { name: "new-collection", text: "" }, .Lib(.StartNewCollection)]))
+                gn.uikit.icon(mut v, "i", .Plus, 14.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND), 2.0)
+                gn.uikit.txt(mut v, "t", a.t("Library::New collection"), gn.uikit.Ink { size: 11.0, weight: .Medium, color: gn.uikit.COLOR_BRAND, hover: gn.uikit.COLOR_TEXT_PRIMARY })
+            })
+        })
+        if d.new_collection is .Some(n) {
+            v.col("new", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+                v.row("r", ui.Box { h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center }, |mut v| {
+                    field_input(a, mut v, "f", "new-collection", a.t("Library::Collection name"), a.t("Library::Collection name"), gn.uikit.Input { focused: true })
+                    let ready = n.can_create
+                    v.on_input(|move e| match e.kind { .Key { key, .. } => if key is .Enter && ready { .Send(.Lib(.CreateCollection)) } else { .Pass }, _ => .Pass })
+                    gn.uikit.button(mut v, "c", a.t("Library::Create"), gn.uikit.Btn { disabled: !n.can_create || n.creating, loading: n.creating }, .Lib(.CreateCollection))
+                    gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Cancel"), gn.uikit.IconBtn { disabled: n.creating }, .Lib(.CancelNewCollection))
+                })
+                if n.error is .Some(e) {
+                    gn.uikit.para(mut v, "e", a.t(match e { .LimitReached => "Library::You reached GameNode's collection limit.", .Rejected => "Library::GameNode rejected your session. Sign in again.", .Offline => "Library::GameNode cannot be reached right now.", .Failed => "Library::The collection could not be created." }), w, amber)
+                }
+            })
+        }
+        match d.collections {
+            .Loading => gn.uikit.txt(mut v, "loading", a.t("Library::Loading your collections…"), small)
+            .Failed(e) => {
+                v.row("failed", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    gn.uikit.para(mut v, "t", a.t(if e is .Rejected { "Library::GameNode rejected your session. Sign in again." } else { "Library::Could not load your collections. Try again." }), w - 90.0, amber)
+                    gn.uikit.flex(mut v, "f")
+                    gn.uikit.button(mut v, "r", a.t("Library::Retry"), gn.uikit.Btn { h: 32.0 }, .Lib(.RetryCollections))
+                })
+            }
+            .Loaded(all) => {
+                if all.is_empty() { gn.uikit.txt(mut v, "empty", a.t("Library::You have no collections."), small) }
+                else {
+                    let box_h = std.num.min<f32>(212.0, all.len().to_f32() * 36.0 + 8.0)
+                    v.scroll("all", ui.Box { h: .Fixed { pt: box_h }, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.all(5.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+                        for n in 0..all.len() {
+                            let c = all[n].clone()
+                            v.row_ix(n, ui.Box { h: .Fixed { pt: 34.0 }, gap: 10.0, align: .Center, style: v.style(ui.Style { radius: gn.uikit.RADIUS_XS, bg: .Some(ui.Color.clear()), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
+                                v.on_click(.Lib(.ToggleAddCollection(c.id.clone())))
+                                gn.uikit.check_mark(mut v, "c", if c.picked { .On } else { .Off })
+                                gn.uikit.txt_fill(mut v, "t", c.name, gn.uikit.Ink { size: 13.0, color: if c.picked { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT } })
+                                if c.entry_count is .Some(k) { gn.uikit.txt(mut v, "n", a.t1(if k == 1u64 { "Library::{} game" } else { "Library::{} games" }, "$k"), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+                            })
+                        }
+                    })
+                }
+            }
+        }
+    })
+}
+
+pub fn add_dialog(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.AddDialogView) {
+    if d.targets.is_empty() { return }
+    let done = d.summary is .Some(_)
+    let running = d.progress is .Some(_) && !done
+    let count = d.targets.len()
+    let batch = running && count > 1u64
+    let first = d.targets[0].clone()
+    let title = if (done || running) && count > 1u64 { a.t1("Library::Adding {} games to GameNode", "$count") } else if !done && !running && d.editing_existing { a.t("Library::Edit in GameNode") } else { a.t("Library::Add to GameNode") }
+    let picked = ""
+    if d.collections is .Loaded(all) { picked = std.text.join([c.name.clone() for c in all if c.picked], ", ") }
+    let status = a.t(status_key(d.applied_status))
+    let subtitle = if done || running { if picked.is_empty() { a.t1("Library::Status: {}", status) } else { a.t2("Library::Status: {} · Collection: {}", status, picked) } } else if count == 1u64 { first.title.clone() } else { a.t1("Library::{} games", "$count") }
+    let lead: Option<ui.ImageId> = if first.cover_file is .Some(f) { a.covers.lookup(thumb(f)) } else { .None }
+    let close: Msg = .Lib(if batch { .HideAdd } else { .CloseAdd })
+    let spec = gn.uikit.ModalSpec { title, subtitle, w: 520.0, h: 560.0, at: a.float("add"), footer: true, lead: true, lead_image: lead, close_label: a.t("Library::Close") }
+    let m = gn.uikit.modal(mut v, "add-dialog", spec, close, |e| drag("add", e))
+    let w = m.w - 40.0
+    let small = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
+    if done || running {
+        v.col("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
+            if d.summary is .Some(s) { gn.uikit.para(mut v, "sum", four(a, s, "Library::Saved {} · already in your library {} · skipped {} · failed {}"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
+            let (n, of) = d.progress ?? (d.items.len(), d.items.len())
+            v.row("p", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+                let text = a.t2("Library::{} of {}", "$n", "$of")
+                let ink = gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY }
+                let tw = gn.uikit.measure(mut v, text, ink)
+                gn.uikit.progress_bar(mut v, "b", if of == 0u64 { 0.0 } else { n.to_f32() / of.to_f32() }, w - tw - 11.0)
+                gn.uikit.txt(mut v, "t", text, ink)
+            })
+            v.scroll("items", ui.Box { h: .Fill }, |mut v| {
+                for k in 0..d.items.len() {
+                    let x = d.items[k].clone()
+                    let (text, color, mark) = item_text(a, x)
+                    v.col_ix(k, ui.Box { h: .Hug }, |mut v| {
+                        v.row("r", ui.Box { h: .Fixed { pt: 52.0 }, gap: 10.0, align: .Center }, |mut v| {
+                            cover(a, mut v, "c", if k < d.targets.len() { d.targets[k].cover_file.clone() } else { .None }, x.title, 24.0, 28.0, gn.uikit.RADIUS_SM, false, false)
+                            v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                                gn.uikit.txt_fill(mut v, "n", x.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                                gn.uikit.txt_fill(mut v, "s", text, gn.uikit.Ink { size: 11.0, color })
+                            })
+                            if x.state is .Adding { gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(color)) }
+                            else if mark is .Some(i) { gn.uikit.icon(mut v, "i", i, 16.0, gn.uikit.rgb(color), 2.0) }
+                        })
+                        if k + 1u64 < d.items.len() { gn.uikit.hr(mut v, "h") }
+                    })
+                }
+            })
+        })
+    } else {
+        v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
+            v.col("s", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+                caps_label(mut v, "l", a.t("Library::Status"))
+                status_cards(a, mut v, d.status, w)
+                let line = if count == 1u64 { if first.matched { first.title.clone() } else { a.t1("Library::{} (no GameNode match, will be skipped)", first.title) } }
+                    else { let t = a.t1("Library::{} games", "$count"); for x in d.targets { if !x.matched { t = "$t · ${a.t1("Library::{} (no GameNode match, will be skipped)", x.title)}" } }; t }
+                gn.uikit.para(mut v, "g", line, w, small)
+                let from = if d.applied_from is .Some(f) { f.clone() } else {
+                    let name = "GameNode"
+                    if first.entry_key is .Some(k) { let id = gn.contract.provider_of(k); for p in l.providers { if p.id == id { name = p.name.clone() } } }
+                    name
+                }
+                gn.uikit.para(mut v, "d", a.t2("Library::With no choice, GameNode uses {}, the default status of {}.", status, from), w, small)
+            })
+            pick_collections(a, mut v, d, w)
+            if d.error is .Some(e) { gn.uikit.para(mut v, "e", a.t(if e is .Rejected { "Library::GameNode rejected your session. Sign in again." } else { "Library::Could not save the game. Your choices are kept; try again." }), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER }) }
+            if d.blocked is .Some(r) { gn.uikit.para(mut v, "bl", reason(a, r), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
+        })
+    }
+    gn.uikit.modal_end(mut v, move m, |e| drag("add", e), |mut v| {
+        if batch { gn.uikit.txt_fill(mut v, "note", a.t("Library::You can close this: adding continues in the background."), small) } else { gn.uikit.flex(mut v, "x") }
+        if done { gn.uikit.button(mut v, "c", a.t("Library::Close"), gn.uikit.Btn { h: 32.0 }, .Lib(.CloseAdd)) }
+        else if batch { gn.uikit.button(mut v, "c", a.t("Library::Hide"), gn.uikit.Btn { h: 32.0 }, .Lib(.HideAdd)) }
+        else {
+            gn.uikit.button(mut v, "c", a.t("Library::Cancel"), gn.uikit.Btn { h: 32.0 }, .Lib(.CloseAdd))
+            if !running { gn.uikit.button(mut v, "ok", a.t(if d.editing_existing { "Library::Save" } else { "Library::Add to GameNode" }), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: if d.editing_existing { .None } else { .Some(.Plus) }, disabled: !d.can_confirm }, .Lib(.ConfirmAdd)) }
+        }
+    })
+}

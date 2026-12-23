@@ -1,0 +1,23 @@
+/// Shows one sign-in window and prints what the app asked for: the cookies, or the value of a script. Exit codes: see `shim/login.h`.
+namespace gn.login
+
+shareable extern service Window {
+    @target(os = "linux", os = "windows")
+    fn run(text: [u8], width: u32, height: u32, seconds: u32, mut out: [u8]) -> i32 = "gnlogin_run"
+}
+
+fn number(s: str) -> u32 { (std.num.parse_u64(s) ?? 600u64).to_u32() }
+
+pub fn main() -> u8 {
+    provide { Window, std.sys.SystemEnv, std.sys.SystemStdio } {
+        let args = std.os.args()
+        if args.len() != 4u64 { return 3u8 }
+        let out: Vec<u8> = Vec.zeroed_u8(65536u64)
+        let code = Window.run(std.bytes.of_str("${args[0]}\0"), number(args[1]), number(args[2]), number(args[3]), mut out)
+        if code == 0i32 {
+            let end = out.find_index(|b| b == 0u8) ?? out.len()
+            try { std.sys.Stdio.write_out(out[0..end])? } catch { _ => return 3u8 }
+        }
+        code.to_u8()
+    }
+}

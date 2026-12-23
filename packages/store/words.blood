@@ -1,0 +1,18 @@
+/// The words of the enums in the database: the names that their JSON has.
+namespace gn.store
+
+fn word<T: std.Json>(x: T) -> str { let s = std.json.encode(x); s[1u64..s.len() - 1u64].clone() }
+fn word_of<T: std.Json>(x: Option<T>) -> Option<str> { match x { .Some(y) => .Some(word(y)), .None => .None } }
+fn unword<T: std.Json>(s: str) -> T fails { sql.Error } { try { std.json.decode<T>(std.json.encode(s))? } catch { std.json.Bad { .. } => fail sql.Error.Decode } }
+fn unword_of<T: std.Json>(s: Option<str>) -> Option<T> fails { sql.Error } { match s { .Some(t) => .Some(unword<T>(t)?), .None => .None } }
+
+fn filled(s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(s.clone()) } }
+
+/// The rows of one list, in order.
+@derive(sql.Row)
+struct Line { owner: str, value: str }
+fn lines_of(rows: Vec<Line>) -> Map<str, Vec<str>> {
+    let out: Map<str, Vec<str>> = Map.new()
+    for r in rows { let list = out.remove(r.owner) ?? []; list.push(r.value.clone()); out.insert(r.owner.clone(), move list) }
+    out
+}

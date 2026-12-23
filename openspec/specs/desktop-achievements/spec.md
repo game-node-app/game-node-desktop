@@ -1,44 +1,348 @@
 # desktop-achievements Specification
 
 ## Purpose
-TBD - created by archiving change neutralize-store-coupling. Update Purpose after archive.
+
+Show the achievements of store games, read through the plugin of that store from the connected
+account, kept on this PC for offline use. The engine holds the cache and the schedule; the plugin
+holds the knowledge of its store.
 
 ## Requirements
 
-### Requirement: Icon hosts come from the trusted plugin descriptor
-The application SHALL fetch achievement icons only from the image hosts declared in the trusted descriptor of the plugin that provides those achievements. The host SHALL keep no store-specific host list of its own. A declaration SHALL be allowed only together with the achievements grant. Each entry SHALL be a lowercase DNS host name with at least two labels, and SHALL have no scheme, port, path, wildcard, or IP address. A descriptor SHALL declare at most 16 entries.
+### Requirement: Icon hosts come from the manifest
+
+Achievement icons SHALL be fetched only over HTTPS from the hosts that the manifest of the store
+names in `icon_hosts`. The library and the screens SHALL keep no host list of their own. An icon that
+cannot be fetched SHALL show a placeholder and SHALL NOT hide the achievement.
 
 #### Scenario: Steam icon from a declared host
-- **WHEN** a Steam achievement icon uses HTTPS on a host listed in the Steam descriptor
-- **THEN** the icon is downloaded once, cached, and shown from the local cache
+- **WHEN** a Steam achievement icon uses HTTPS on a host in the Steam manifest
+- **THEN** the icon is downloaded once, cached, and shown from the cache
 
-#### Scenario: Host declared by another provider
-- **WHEN** a provider's achievement icon points to a host declared only by a different provider's descriptor
+#### Scenario: Host of another store
+- **WHEN** an icon points to a host that only another store's manifest declares
 - **THEN** it is not fetched and a placeholder is shown
 
 #### Scenario: Redirect to an undeclared host
-- **WHEN** a declared icon host redirects to a host the same descriptor does not declare
+- **WHEN** a declared host redirects to a host that the manifest does not declare
 - **THEN** the redirect is not followed and a placeholder is shown
 
-#### Scenario: Invalid declaration
-- **WHEN** a descriptor declares icon hosts without the achievements grant, declares more than 16 hosts, or declares a wildcard, IP address, port or path
-- **THEN** the descriptor is rejected with a diagnostic at startup, and the other descriptors still load
+### Requirement: Icons are fetched only for a list that is open
 
-#### Scenario: Icons cached by an earlier build
-- **WHEN** a game's icons were cached before this change and its list is opened offline
-- **THEN** the cached icons are still shown
+Icons SHALL be downloaded only while the full list of a game is open, twelve at a time, over HTTPS
+from the hosts of the manifest, and SHALL be shown from the local cache after that. A list that
+closes SHALL stop asking.
+
+#### Scenario: Cached icon offline
+- **WHEN** a previously opened list is opened again offline
+- **THEN** its icons are shown from the cache
+
+#### Scenario: Nothing is fetched ahead
+- **WHEN** no achievement list is open
+- **THEN** no icon is downloaded
 
 ### Requirement: Achievement messages name the provider
-Achievement status messages SHALL name the entry's provider by its display name and SHALL NOT name a different store. This covers the privacy, not-connected and sign-in-again messages in the detail pane and the full list. The provider name SHALL be shown as declared, and the surrounding text SHALL be translated.
+
+Achievement messages SHALL name the entry's provider by its declared display name, and SHALL NOT
+name another store. This covers the privacy, not-connected and sign-in-again messages of the detail
+pane and of the full list. The surrounding text SHALL be translated.
 
 #### Scenario: Steam privacy failure
 - **WHEN** Steam does not disclose an account's achievements
-- **THEN** the detail pane and the full list explain that Steam's privacy settings prevent reading them
+- **THEN** the detail pane and the full list explain that Steam's privacy settings prevent reading
+  them
 
 #### Scenario: Provider not connected
-- **WHEN** a provider with an achievement backend is not connected and a game has no stored achievements
-- **THEN** the detail pane says that connecting that provider, by its display name, shows achievements
+- **WHEN** a store with achievements is not connected and a game has none stored
+- **THEN** the detail pane says that connecting that store, by its display name, shows achievements
 
 #### Scenario: Translated message
-- **WHEN** the application language is Brazilian Portuguese and the Steam session needs a new sign-in
+- **WHEN** the language is Brazilian Portuguese and the Steam session needs a new sign-in
 - **THEN** the message is in Portuguese and names `Steam`
+
+### Requirement: The manifest declares achievements
+
+A store's manifest SHALL declare the `achievements.read` permission for its games to have
+achievements. A store without it SHALL offer none, and its games SHALL show no achievements section.
+
+#### Scenario: Steam declares achievements
+- **WHEN** the Steam manifest has `achievements.read`
+- **THEN** Steam entries can have their achievements read
+
+#### Scenario: Provider without achievements
+- **WHEN** an entry belongs to a store without that permission, as a DRM-free game
+- **THEN** no read is attempted and its detail pane shows no achievements section
+
+### Requirement: Reads are scoped and bounded
+
+The engine SHALL ask for the achievements of a bounded batch of one store's game ids, at most 20 when
+a game is selected or just exited and at most 5 in the background. It SHALL reject a result for an id
+that it did not ask for, a result over its limits, and a result of an older account or of a plugin
+run that has ended.
+
+#### Scenario: Unrequested game
+- **WHEN** a result holds a game id outside the batch
+- **THEN** the engine drops that result and stores nothing from it
+
+#### Scenario: Result of a previous store account
+- **WHEN** a result arrives after the store account changed or signed out
+- **THEN** it is discarded
+
+#### Scenario: Slow store
+- **WHEN** a store answers slowly
+- **THEN** the engine spaces its background questions by the number of games in the batch
+
+### Requirement: The Steam plugin reads through the web session
+
+For an entry whose id is a Steam app, the Steam plugin SHALL read the achievement definitions and the
+unlock state of the connected account through Steam's web interface, with a token derived from the
+stored session. It SHALL NOT read Steam's local achievement files, and SHALL NOT keep the token.
+
+#### Scenario: Connected account
+- **WHEN** achievements are read while Steam is connected
+- **THEN** each achievement has a stable store id, name, description, hidden flag, icon references,
+  unlocked state and unlock time when Steam reports one
+
+#### Scenario: Steam not connected
+- **WHEN** Steam has no connected account
+- **THEN** no request is made and installed Steam games keep working
+
+#### Scenario: Local files present
+- **WHEN** Steam's local files hold achievement data
+- **THEN** they are not read for it
+
+### Requirement: Local storage is the source of truth
+
+Achievements SHALL be stored on this PC for one store account and one entry, and SHALL be shown
+without a GameNode session, without a GameNode match, and without a reachable server.
+
+#### Scenario: Unmatched game
+- **WHEN** a Steam game has no GameNode match
+- **THEN** its achievements are read, stored and shown normally
+
+#### Scenario: GameNode unreachable
+- **WHEN** GameNode cannot be reached and the store can
+- **THEN** the read and the display are unaffected
+
+#### Scenario: Another GameNode account
+- **WHEN** another GameNode account signs in while the same store account stays connected
+- **THEN** the stored achievements are still available
+
+### Requirement: One game changes as a whole
+
+The definitions and the unlock state of a game SHALL be replaced together from one complete answer. A
+failed or partial answer SHALL keep the stored data and its list, and SHALL record the failure.
+
+#### Scenario: The answer fails
+- **WHEN** the store fails to answer for a game
+- **THEN** that game's stored achievements and list are unchanged
+
+#### Scenario: An achievement is gone
+- **WHEN** a complete answer no longer holds a stored achievement
+- **THEN** that achievement is removed for the game
+
+#### Scenario: Same unlock again
+- **WHEN** a complete answer reports an achievement as unlocked with the same unlock time
+- **THEN** no duplicate record is created
+
+### Requirement: No achievements is not a failure
+
+The application SHALL keep apart a game with no achievements, a game never read, and a failed read,
+and SHALL show each state as it is.
+
+#### Scenario: Game has no achievements
+- **WHEN** the store reports that a game has no achievements
+- **THEN** the game is stored as read with none, and its detail pane shows no progress bar
+
+#### Scenario: Not read yet
+- **WHEN** a game was never read
+- **THEN** its detail pane shows a loading state and does not claim that it has no achievements
+
+#### Scenario: Failed read
+- **WHEN** the last read failed
+- **THEN** its detail pane shows that it could not be updated and keeps the stored data visible
+
+### Requirement: Refresh is automatic and never blocks
+
+Reads SHALL run outside the interface thread, one batch at a time for each store. They SHALL be asked
+for when a stale game is selected, shortly after a tracked game exits, by a paced import of the
+library, and by reconciliation.
+
+#### Scenario: Selecting a stale game
+- **WHEN** the user selects a game whose data is older than an hour, or whose language changed
+- **THEN** the stored data is shown at once and that game is asked for first
+
+#### Scenario: Game exits
+- **WHEN** a tracked game stops running
+- **THEN** that game is asked for once, a short moment later
+
+#### Scenario: Large library
+- **WHEN** a library holds thousands of games
+- **THEN** background reads are paced by the number of games, the window stays responsive, and a new
+  import resumes without asking again for the games that are fresh
+
+#### Scenario: Rate limited
+- **WHEN** the store reports rate limiting
+- **THEN** background reads pause, the pause grows up to an hour, and the stored data stays visible
+
+#### Scenario: Reconciliation
+- **WHEN** reconciliation runs
+- **THEN** it asks for a game whose list is older than seven days, whose last attempt to find none is
+  older than thirty days, or whose failure is old enough to try again
+
+### Requirement: Failures keep the stored data
+
+A failed read SHALL keep the stored achievements visible and SHALL record the failure category
+without a secret. An expired session SHALL make the store account expired and SHALL stop the reads of
+that store. A game whose details are private SHALL be reported as a privacy failure.
+
+#### Scenario: Store unreachable
+- **WHEN** the store cannot be reached
+- **THEN** the stored achievements stay visible with their last successful time
+
+#### Scenario: Session expired
+- **WHEN** the store refuses the session
+- **THEN** the account becomes expired, the reads stop, and the stored achievements stay visible
+
+#### Scenario: Private details
+- **WHEN** the store does not disclose the achievements of the account
+- **THEN** the detail pane explains that the privacy setting of that store prevents reading them
+
+#### Scenario: Secret-free diagnostics
+- **WHEN** a read fails
+- **THEN** the log, the errors and the snapshots hold no credential, token or full store response
+
+### Requirement: The store account owns its achievements
+
+An explicit sign-out, and the replacement of the store account by another one, SHALL delete the
+stored achievements of the previous account. An expired session and an unreachable store SHALL NOT
+delete them.
+
+#### Scenario: Sign-out
+- **WHEN** the user signs out of Steam
+- **THEN** that account's achievements are deleted and no longer shown
+
+#### Scenario: Another store account connects
+- **WHEN** a check finds a different Steam account
+- **THEN** the previous account's achievements are deleted before the new ones are shown
+
+#### Scenario: Session expires
+- **WHEN** the session expires
+- **THEN** the stored achievements stay available
+
+### Requirement: The detail pane shows a summary
+
+For an entry with achievements, the detail pane SHALL show the unlocked count of the total, a progress
+indication that does not depend on colour, the most recent unlock and the time of the last update,
+from local data. It SHALL offer the full list by pointer and by keyboard.
+
+#### Scenario: Offline
+- **WHEN** the PC has no network and the game has stored achievements
+- **THEN** the detail pane shows its summary from the stored data
+
+#### Scenario: Not connected and nothing stored
+- **WHEN** the store is not connected and the game has none stored
+- **THEN** the detail pane explains that connecting that store shows achievements
+
+### Requirement: The full list
+
+The full list SHALL open in a movable, resizable window that stays responsive for large games. It
+SHALL show unlocked achievements first in the default order, newest first, then the locked ones, and
+SHALL offer all, unlocked or locked only. The window SHALL close on `Esc`.
+
+#### Scenario: Open and close
+- **WHEN** the user opens the full list and presses `Esc`
+- **THEN** the window closes
+
+#### Scenario: Unlock without a time
+- **WHEN** an unlocked achievement has no unlock time
+- **THEN** it is listed after those with a time and shows no date
+
+#### Scenario: Language
+- **WHEN** the language is English or Brazilian Portuguese
+- **THEN** the interface is translated and the achievements are asked for in that language, with the
+  store's own fallback
+
+### Requirement: A hidden achievement does not spoil
+
+A locked achievement that the store marks as hidden SHALL show a generic label and no store
+description until it is unlocked.
+
+#### Scenario: Locked hidden achievement
+- **WHEN** the list holds a locked hidden achievement
+- **THEN** its name and description are replaced by generic text
+
+#### Scenario: Unlocked hidden achievement
+- **WHEN** a hidden achievement is unlocked
+- **THEN** its name and description are shown
+
+### Requirement: Summary and filter counts
+
+The full list SHALL show the unlocked count of the total as a count, a percentage and a progress bar.
+Each filter SHALL show how many achievements it holds, and the window SHALL show when the list was
+last read from the store, relative to now.
+
+#### Scenario: Summary
+- **WHEN** a game has 58 achievements and 31 are unlocked
+- **THEN** the window shows 31 of 58 unlocked and 53%, and the filters show All 58, Unlocked 31 and
+  Locked 27
+
+#### Scenario: Read time
+- **WHEN** the stored list was read from the store five minutes ago
+- **THEN** the window says it was updated from that store 5 minutes ago
+
+### Requirement: Global rarity
+
+For a store that publishes it, the application SHALL store each achievement's global unlock
+percentage and show it in the full list. An achievement unlocked by fewer than 10% of the players
+SHALL be marked Rare. A rarity that cannot be read SHALL NOT fail the read; the previous value SHALL
+be kept and the list SHALL be shown.
+
+#### Scenario: Steam rarity
+- **WHEN** Steam reports that 4.2% of the players unlocked an achievement
+- **THEN** its row says Rare · 4.2% of players
+
+#### Scenario: Rarity unavailable
+- **WHEN** the global percentages fail while the unlock state is read
+- **THEN** the achievements are stored and shown, and the previous rarity values are kept
+
+#### Scenario: Store without rarity
+- **WHEN** the store publishes no global percentages
+- **THEN** the rows show no rarity and the rarity sorts are not offered
+
+### Requirement: Sort the list
+
+The full list SHALL offer most recent (the default), rarest first, most common first, and name.
+Achievements without rarity SHALL sort after those with it. The chosen sort SHALL apply inside the
+active filter.
+
+#### Scenario: Rarest first
+- **WHEN** the user chooses Rarest on a list with rarity
+- **THEN** the achievements are ordered from the lowest to the highest percentage, unlocked and
+  locked together
+
+#### Scenario: Hidden stays hidden when sorted
+- **WHEN** the list is sorted by name and holds a locked hidden achievement
+- **THEN** it is placed by its generic label and keeps its text hidden
+
+### Requirement: Open the store page of the game
+
+When the manifest of the store names an achievements page for the game, the full list SHALL offer
+opening it in the browser of the system. A failure to open it SHALL show a localized error and keep
+the list open.
+
+#### Scenario: Open in Steam
+- **WHEN** the user chooses Open in Steam on a Steam game's list
+- **THEN** the browser opens that game's Steam achievements page
+
+#### Scenario: Browser fails
+- **WHEN** no browser can be opened
+- **THEN** a localized error is shown and the list stays open
+
+### Requirement: Achievements are not sent to GameNode
+
+The application SHALL NOT send achievement definitions, unlock states or counts to GameNode, whether
+Sync with GameNode is on or off.
+
+#### Scenario: Sync enabled
+- **WHEN** Sync with GameNode is on and achievements are read
+- **THEN** no request carrying achievement data goes to GameNode

@@ -30,7 +30,7 @@ test "names say what a program is" {
 
 test "the real manifest is read whole" {
     provide { std.sys.Host } {
-        // Prepared by scripts/stage-app --windows; a checkout without it has nothing to read.
+        // Prepared by `scripts/gnb stage --windows`; a checkout without it has nothing to read.
         let path = "${std.os.env("PWD") ?? "."}/dist/backup-assets/manifest.yaml"
         let found = read_manifest(path)
         if found is .Some(m) {

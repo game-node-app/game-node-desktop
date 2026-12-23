@@ -1,0 +1,62 @@
+/// Builds the example plugins and `gn.pluginlab`, packs the examples, and runs the check with the
+/// plugins of the app, which `scripts/gnb stage` made. The key of the packages is new each time and
+/// only for tests. For Windows it only makes dist/plugin-test/windows, for a run there.
+namespace gn.dev
+
+/// The same object with another value for `key`; `json` is that value.
+pub fn with_field(v: std.json.Value, key: str, json: str) -> str {
+    let out: Vec<str> = []
+    if v is .Object { keys, values } { for n in 0..keys.len() { out.push("${std.json.encode(keys[n].clone())}:${if keys[n] == key { json.clone() } else { values[n].encode() }}") } }
+    "{${std.text.join(out, ",")}}"
+}
+
+/// The manifest of an example with this key and only this system, and the place of its program.
+fn test_manifest(text: str, public: str, system: str) -> (str, str) fails { Stop } {
+    try {
+        let v = std.json.Value.parse(text)?
+        let who = with_field(v.get("publisher")?, "public_key", std.json.encode(public))
+        let targets = v.get("targets")?
+        for n in 0..targets.len() {
+            let t = targets.at(n)?
+            if (t.get("os")?.as_str() ?? "") != system { continue }
+            let first = std.json.Value.parse(with_field(v, "publisher", who))?
+            return (with_field(first, "targets", "[${t.encode()}]"), t.get("entrypoint")?.as_str() ?? "")
+        }
+    } catch { _ => fail stop("the manifest of an example is not valid") }
+    fail stop("an example does not work on $system")
+}
+
+fn plugin_test(windows: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let top = root()
+    let (system, end) = if windows { ("windows", ".exe") } else { ("linux", "") }
+    let base = "$top/dist/plugin-test"
+    let target = "$base/$system"
+    let work = "$base/work"
+    remove_folder(target)?
+    remove_folder(work)?
+    make_folder(target)?
+    make_folder(work)?
+    let gnb = "$top/scripts/gnb"
+    let jobs: Vec<Vec<str>> = [[gnb.clone(), "build", "gn.plugin_tool", "-o", "$base/gnplugin", "--dev"]]
+    for (package, file) in [("gn.pluginlab", "pluginlab"), ("example.shelf", "shelf"), ("example.diary", "diary")] {
+        let words: Vec<str> = [gnb.clone(), "build", package.clone(), "-o", "$target/$file$end", "--dev"]
+        if windows { words.push("--windows") }
+        jobs.push(words)
+    }
+    let _ = run_all(jobs, top)?
+    let public = run(["$base/gnplugin", "keygen", "$work/key.json", "--development"], top)?.lines()[0].clone()
+    public = std.text.replace(public, "public_key: ", "").trim().clone()
+    for name in ["shelf", "diary"] {
+        let source = "$top/examples/plugins/$name"
+        let (manifest, program) = test_manifest(text_of("$source/plugin.json")?, public, system)?
+        save("$work/$name/plugin.json", std.bytes.of_str(manifest))?
+        copy("$source/LICENSE", "$work/$name/LICENSE")?
+        copy("$target/$name$end", "$work/$name/$program")?
+        say(run(["$base/gnplugin", "pack", "$work/$name", "$target/$name.gnplugin", "--key", "$work/key.json"], top)?.trim().clone())
+    }
+    if windows { remove_folder(work)?; say(target); return 0u8 }
+    make_folder("$work/room")?
+    let code = run_here(["$target/pluginlab", "$work/room", "$top/dist/linux/GameNode/plugins", "$target/shelf.gnplugin", "$target/diary.gnplugin"], top)?
+    remove_folder(work)?
+    code
+}

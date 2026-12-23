@@ -1,0 +1,377 @@
+/// Makes the table of icons from `packages/uikit/icons.json` and the wordmark of GameNode.
+///
+/// It turns SVG paths into absolute M, L, C, Q and Z, cuts filled paths into triangles, and writes one
+/// table. To add an icon, copy the `d` of each `<path>` of the Tabler icon (24 units wide) into
+/// icons.json, with `"fill": true` for a filled path.
+namespace gn.dev
+
+/// One step of a path: the letter and its absolute numbers.
+pub struct Op { pub letter: u8, pub v: Vec<f64> = [] }
+struct Point { x: f64, y: f64 }
+struct Reader { d: str, at: u64 = 0 }
+
+fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+fn Reader.skip(mut r: Reader) { while r.at < r.d.len() { let c = r.d.byte(r.at); if c != ' ' && c != ',' && c != '\t' && c != '\n' && c != '\r' { return }; r.at += 1u64 } }
+
+fn Reader.number(mut r: Reader) -> f64 fails { Stop } {
+    r.skip()
+    let from = r.at
+    let dot = false
+    if r.at < r.d.len() && (r.d.byte(r.at) == '-' || r.d.byte(r.at) == '+') { r.at += 1u64 }
+    while r.at < r.d.len() {
+        let c = r.d.byte(r.at)
+        if c == '.' && !dot { dot = true } else if !is_digit(c) { break }
+        r.at += 1u64
+    }
+    if r.at < r.d.len() && (r.d.byte(r.at) == 'e' || r.d.byte(r.at) == 'E') { fail stop("a path has a number with an exponent: ${r.d}") }
+    // `.5` and `5.` are numbers in a path, but not for the reader of numbers.
+    let text = r.d[from..r.at].clone()
+    let minus = text.starts_with("-")
+    let plain = if minus || text.starts_with("+") { text[1u64..text.len()].clone() } else { text }
+    if plain.starts_with(".") { plain = "0$plain" }
+    if plain.ends_with(".") { plain = "${plain}0" }
+    let x = std.num.parse_f64(plain) ?? fail stop("a path has a bad number: ${r.d}")
+    if minus { -x } else { x }
+}
+
+/// The flags of an arc may have nothing between them.
+fn Reader.flag(mut r: Reader) -> bool fails { Stop } {
+    r.skip()
+    if r.at >= r.d.len() { fail stop("a path ends too early: ${r.d}") }
+    let c = r.d.byte(r.at)
+    r.at += 1u64
+    c == '1'
+}
+
+fn angle(ux: f64, uy: f64, vx: f64, vy: f64) -> f64 { std.f64.atan2(ux * vy - uy * vx, ux * vx + uy * vy) }
+
+const PI: f64 = 3.141592653589793
+
+/// An arc as curves (SVG 1.1, F.6).
+fn arc(from: Point, rx0: f64, ry0: f64, turn: f64, large: bool, sweep: bool, to: Point) -> Vec<Op> {
+    if rx0 == 0.0 || ry0 == 0.0 || (from.x == to.x && from.y == to.y) { return [Op { letter: 'L', v: [to.x, to.y] }] }
+    let (rx, ry) = (rx0.abs(), ry0.abs())
+    let phi = turn * PI / 180.0
+    let (cosphi, sinphi) = (phi.cos(), phi.sin())
+    let (dx, dy) = ((from.x - to.x) / 2.0, (from.y - to.y) / 2.0)
+    let x1 = cosphi * dx + sinphi * dy
+    let y1 = -sinphi * dx + cosphi * dy
+    let lam = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
+    if lam > 1.0 { let s = lam.sqrt(); rx = rx * s; ry = ry * s }
+    let num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1
+    let den = rx * rx * y1 * y1 + ry * ry * x1 * x1
+    if den == 0.0 { return [Op { letter: 'L', v: [to.x, to.y] }] }
+    let part = num / den
+    let coef = (if part > 0.0 { part } else { 0.0 }).sqrt()
+    if large == sweep { coef = -coef }
+    let cxp = coef * (rx * y1 / ry)
+    let cyp = coef * (-ry * x1 / rx)
+    let cx = cosphi * cxp - sinphi * cyp + (from.x + to.x) / 2.0
+    let cy = sinphi * cxp + cosphi * cyp + (from.y + to.y) / 2.0
+    let (ux, uy) = ((x1 - cxp) / rx, (y1 - cyp) / ry)
+    let (vx, vy) = ((-x1 - cxp) / rx, (-y1 - cyp) / ry)
+    let start = angle(1.0, 0.0, ux, uy)
+    let all = angle(ux, uy, vx, vy)
+    if !sweep && all > 0.0 { all = all - 2.0 * PI } else if sweep && all < 0.0 { all = all + 2.0 * PI }
+    let pieces = std.num.max<u64>(1u64, (all.abs() / (PI / 2.0) - 0.000000001).ceil().to_u64())
+    let delta = all / pieces.to_f64()
+    let t = 4.0 / 3.0 * (delta / 4.0).tan()
+    let out: Vec<Op> = []
+    for k in 0..pieces {
+        let a0 = start + k.to_f64() * delta
+        let a1 = a0 + delta
+        let (c0, s0, c1, s1) = (a0.cos(), a0.sin(), a1.cos(), a1.sin())
+        let v: Vec<f64> = []
+        for (px, py) in [(c0 - t * s0, s0 + t * c0), (c1 + t * s1, s1 - t * c1), (c1, s1)] {
+            v.push(cx + cosphi * (px * rx) - sinphi * (py * ry))
+            v.push(cy + sinphi * (px * rx) + cosphi * (py * ry))
+        }
+        if k + 1u64 == pieces { v[4] = to.x; v[5] = to.y }
+        out.push(Op { letter: 'C', v })
+    }
+    out
+}
+
+/// A path with only absolute M, L, C, Q and Z.
+pub fn plain_path(d: str) -> Vec<Op> fails { Stop } {
+    let r = Reader { d: d.clone() }
+    let ops: Vec<Op> = []
+    let (cur, first, ctrl) = (Point { x: 0.0, y: 0.0 }, Point { x: 0.0, y: 0.0 }, Point { x: 0.0, y: 0.0 })
+    let (letter, last) = (0u8, 0u8)
+    loop {
+        r.skip()
+        if r.at >= r.d.len() { break }
+        let c = r.d.byte(r.at)
+        // Without a letter the one before counts again.
+        if is_letter(c) { letter = c; r.at += 1u64 } else if letter == 0u8 { fail stop("a path starts without a letter: $d") }
+        let near = letter >= 'a'
+        let up = if near { letter - 32u8 } else { letter }
+        let (ox, oy): (f64, f64) = if near { (cur.x, cur.y) } else { (0.0f64, 0.0f64) }
+        match up {
+            'M' | 'L' => {
+                let (x, y) = (r.number()? + ox, r.number()? + oy)
+                ops.push(Op { letter: up, v: [x, y] })
+                cur = Point { x, y }
+                if up == 'M' { first = Point { x, y }; letter = if near { 'l' } else { 'L' } }
+            }
+            'H' => { cur = Point { x: r.number()? + ox, y: cur.y }; ops.push(Op { letter: 'L', v: [cur.x, cur.y] }) }
+            'V' => { cur = Point { x: cur.x, y: r.number()? + oy }; ops.push(Op { letter: 'L', v: [cur.x, cur.y] }) }
+            'C' | 'S' | 'Q' | 'T' => {
+                let v: Vec<f64> = []
+                let smooth = up == 'S' || up == 'T'
+                let cubic = up == 'C' || up == 'S'
+                if smooth {
+                    let follows = if cubic { last == 'C' || last == 'S' } else { last == 'Q' || last == 'T' }
+                    v.push(if follows { 2.0 * cur.x - ctrl.x } else { cur.x })
+                    v.push(if follows { 2.0 * cur.y - ctrl.y } else { cur.y })
+                }
+                let whole = if cubic { 6u64 } else { 4u64 }
+                while v.len() < whole { v.push(r.number()? + ox); v.push(r.number()? + oy) }
+                ctrl = Point { x: v[whole - 4u64], y: v[whole - 3u64] }
+                cur = Point { x: v[whole - 2u64], y: v[whole - 1u64] }
+                ops.push(Op { letter: if cubic { 'C' } else { 'Q' }, v })
+            }
+            'A' => {
+                let (rx, ry, turn) = (r.number()?, r.number()?, r.number()?)
+                let (large, sweep) = (r.flag()?, r.flag()?)
+                let to = Point { x: r.number()? + ox, y: r.number()? + oy }
+                for o in arc(cur, rx, ry, turn, large, sweep, to) { ops.push(o.clone()) }
+                cur = Point { x: to.x, y: to.y }
+            }
+            'Z' => { ops.push(Op { letter: 'Z' }); cur = Point { x: first.x, y: first.y } }
+            _ => fail stop("a path has a letter that is not known: $d")
+        }
+        last = up
+    }
+    ops
+}
+
+fn rounded(x: f64, places: u64) -> f64 { std.num.parse_f64(std.text.fmt_f64_fixed_ties_even(x, places)) ?? x }
+
+/// Three places at most, and always one.
+pub fn short(x: f64) -> str {
+    let s = std.text.fmt_f64_fixed_ties_even(if x.abs() < 0.0005 { 0.0 } else { x }, 3u64)
+    while s.ends_with("0") && !s.ends_with(".0") { s = s[0u64..s.len() - 1u64].clone() }
+    if s == "-0.0" { "0.0" } else { s }
+}
+
+pub fn path_text(ops: Vec<Op>) -> str {
+    let out: Vec<str> = []
+    for o in ops { let s = ""; s.push_char(std.text.Char(o.letter.to_u32())); out.push(s); for x in o.v { out.push(short(x)) } }
+    std.text.join(out, " ")
+}
+
+/// The closed lines of a filled path, with its curves as short lines.
+fn outlines(ops: Vec<Op>) -> Vec<Vec<Point>> {
+    let all: Vec<Vec<Point>> = []
+    let now: Vec<Point> = []
+    let cur = Point { x: 0.0, y: 0.0 }
+    for o in ops {
+        let v = o.v.clone()
+        match o.letter {
+            'M' => { if !now.is_empty() { all.push(now) }; now = [Point { x: v[0], y: v[1] }] }
+            'L' => now.push(Point { x: v[0], y: v[1] })
+            'Q' => for i in 1u64..=8u64 {
+                let t = i.to_f64() / 8.0
+                let u = 1.0 - t
+                now.push(Point { x: u * u * cur.x + 2.0 * u * t * v[0] + t * t * v[2], y: u * u * cur.y + 2.0 * u * t * v[1] + t * t * v[3] })
+            }
+            'C' => for i in 1u64..=10u64 {
+                let t = i.to_f64() / 10.0
+                let u = 1.0 - t
+                now.push(Point { x: u * u * u * cur.x + 3.0 * u * u * t * v[0] + 3.0 * u * t * t * v[2] + t * t * t * v[4], y: u * u * u * cur.y + 3.0 * u * u * t * v[1] + 3.0 * u * t * t * v[3] + t * t * t * v[5] })
+            }
+            _ => { if !now.is_empty() { let (a, b) = (now[0].clone(), now[now.len() - 1u64].clone()); if a.x != b.x || a.y != b.y { now.push(a) } } }
+        }
+        if v.len() >= 2u64 { cur = Point { x: v[v.len() - 2u64], y: v[v.len() - 1u64] } }
+    }
+    if !now.is_empty() { all.push(now) }
+    all.filter(|l| l.len() >= 3u64)
+}
+
+struct Edge { a: Point, b: Point }
+/// A piece between two edges: its left and right end at the top and at the bottom.
+struct Piece { tl: f64, tr: f64, bl: f64, br: f64 }
+struct Band { top: f64, bottom: f64, pieces: Vec<Piece> = [] }
+/// The bits of `sharp` mark the edges that two triangles share: AB 8, BC 16, CA 32 (`TRI_SHARP_*` in
+/// vendor/ui/gpu/abi.blood). Without the marks, Direct3D smooths them and seams show.
+struct Tri { ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, sharp: u32 }
+
+fn x_at(e: Edge, y: f64) -> f64 { e.a.x + (y - e.a.y) * (e.b.x - e.a.x) / (e.b.y - e.a.y) }
+
+fn order(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+fn sorted_once(mut list: Vec<f64>) -> Vec<f64> {
+    list.sort_by(|a, b| order(a, b))
+    let out: Vec<f64> = []
+    for x in list { if out.is_empty() || out[out.len() - 1u64] != x { out.push(x) } }
+    out
+}
+
+fn bands_of(edges: Vec<Edge>) -> Vec<Band> {
+    let heights: Vec<f64> = []
+    for e in edges { heights.push(rounded(e.a.y, 4u64)); heights.push(rounded(e.b.y, 4u64)) }
+    let ys = sorted_once(mut heights)
+    let out: Vec<Band> = []
+    for k in 1u64..ys.len() {
+        let (y0, y1) = (ys[k - 1u64], ys[k])
+        if y1 - y0 < 0.0001 { continue }
+        let middle = (y0 + y1) * 0.5
+        let active: Vec<(f64, u64)> = []
+        for n in 0..edges.len() {
+            let e = edges[n].clone()
+            let (lo, hi) = if e.a.y < e.b.y { (e.a.y, e.b.y) } else { (e.b.y, e.a.y) }
+            if lo <= middle && middle < hi { active.push((x_at(e, middle), n)) }
+        }
+        active.sort_by(|a, b| if a.0 == b.0 { a.1.cmp(b.1) } else { order(a.0, b.0) })
+        let band = Band { top: rounded(y0, 3u64), bottom: rounded(y1, 3u64) }
+        let j = 0u64
+        while j + 1u64 < active.len() {
+            let (l, r) = (edges[active[j].1].clone(), edges[active[j + 1u64].1].clone())
+            let p = Piece { tl: x_at(l, y0), tr: x_at(r, y0), bl: x_at(l, y1), br: x_at(r, y1) }
+            let (lo, hi) = (p.tl, p.tl)
+            for x in [p.tr, p.bl, p.br] { if x < lo { lo = x }; if x > hi { hi = x } }
+            if hi - lo >= 0.0001 { band.pieces.push(Piece { tl: rounded(p.tl, 3u64), tr: rounded(p.tr, 3u64), bl: rounded(p.bl, 3u64), br: rounded(p.br, 3u64) }) }
+            j += 2u64
+        }
+        out.push(band)
+    }
+    out
+}
+
+/// The points of a flat edge, each with "a neighbour shares the part after it".
+fn chain(x0: f64, x1: f64, beside: Vec<(f64, f64)>) -> Vec<(f64, bool)> {
+    let xs: Vec<f64> = [x0, x1]
+    for p in beside { for x in [p.0, p.1] { if x0 < x && x < x1 { xs.push(x) } } }
+    let list = sorted_once(mut xs)
+    let out: Vec<(f64, bool)> = []
+    for n in 0..list.len() {
+        let shared = false
+        if n + 1u64 < list.len() { let m = (list[n] + list[n + 1u64]) / 2.0; for p in beside { if p.0 < m && m < p.1 { shared = true } } }
+        out.push((list[n], shared))
+    }
+    out
+}
+
+fn bit(on: bool, value: u32) -> u32 { if on { value } else { 0u32 } }
+
+fn add(mut out: Vec<Tri>, t: Tri) { if ((t.bx - t.ax) * (t.cy - t.ay) - (t.by - t.ay) * (t.cx - t.ax)).abs() > 0.000000001 { out.push(t.clone()) } }
+
+/// Cuts the area into triangles, band by band; a line inside another one is a hole.
+fn triangles(lines: Vec<Vec<Point>>) -> Vec<Tri> {
+    let edges: Vec<Edge> = []
+    for l in lines { for n in 0..l.len() { let (a, b) = (l[n].clone(), l[(n + 1u64) % l.len()].clone()); if a.y != b.y { edges.push(Edge { a, b }) } } }
+    let bands = bands_of(edges)
+    let out: Vec<Tri> = []
+    for k in 0..bands.len() {
+        let b = bands[k].clone()
+        let above: Vec<(f64, f64)> = if k > 0u64 && bands[k - 1u64].bottom == b.top { [(p.bl, p.br) for p in bands[k - 1u64].pieces] } else { [] }
+        let below: Vec<(f64, f64)> = if k + 1u64 < bands.len() && bands[k + 1u64].top == b.bottom { [(p.tl, p.tr) for p in bands[k + 1u64].pieces] } else { [] }
+        for p in b.pieces {
+            let (top, low) = (chain(p.tl, p.tr, above), chain(p.bl, p.br, below))
+            let (i, j) = (0u64, 0u64)
+            while i + 1u64 < top.len() || j + 1u64 < low.len() {
+                let left = i != 0u64 || j != 0u64
+                if i + 1u64 < top.len() && (j + 1u64 >= low.len() || i <= j) {
+                    let right = i + 2u64 != top.len() || j + 1u64 != low.len()
+                    add(mut out, Tri { ax: top[i].0, ay: b.top, bx: top[i + 1u64].0, by: b.top, cx: low[j].0, cy: b.bottom, sharp: bit(top[i].1, 8u32) | bit(right, 16u32) | bit(left, 32u32) })
+                    i += 1u64
+                } else {
+                    let right = j + 2u64 != low.len() || i + 1u64 != top.len()
+                    add(mut out, Tri { ax: top[i].0, ay: b.top, bx: low[j + 1u64].0, by: b.bottom, cx: low[j].0, cy: b.bottom, sharp: bit(right, 8u32) | bit(low[j].1, 16u32) | bit(left, 32u32) })
+                    j += 1u64
+                }
+            }
+        }
+    }
+    out
+}
+
+// --- the icons ---------------------------------------------------------------------------------
+
+@derive(std.Json)
+struct Shape { d: str, fill: bool = false }
+
+struct Icon { variant: str, label: str, width: f64 = 24.0, height: f64 = 24.0, strokes: Vec<str> = [], fills: Vec<(str, u64)> = [] }
+
+/// `DeviceGamepad2` is `device-gamepad-2`.
+pub fn label_of(variant: str) -> str {
+    let out = ""
+    for n in 0..variant.len() {
+        let c = variant.byte(n)
+        let small = n > 0u64 && variant.byte(n - 1u64) >= 'a'
+        if (is_upper(c) && n > 0u64) || (is_digit(c) && small) { out.push("-") }
+        out.push(std.text.lower(variant[n..n + 1u64].clone()))
+    }
+    out
+}
+
+fn attribute(tag: str, name: str) -> str { match quoted_after(tag, " $name=", 0u64) { .Some(q) => q.0.clone(), .None => "" } }
+
+fn colour(text: str) -> u64 {
+    if !text.starts_with("#") { return 0xffffffu64 }
+    let out = 0u64
+    for c in std.text.lower(text)[1u64..text.len()].chars() { out = out * 16u64 + (if c >= 'a' { c - 87 } else { c - 48 }).to_u64() }
+    out
+}
+
+/// The wordmark. Its groups GAME and NODE have their own colours, in the `fill` of each path.
+fn logo(svg: str) -> Icon fails { Stop } {
+    let view = attribute(svg, "viewBox").split(" ")
+    if view.len() != 4u64 { fail stop("the wordmark has no viewBox") }
+    let icon = Icon { variant: "GameNodeLogo", label: "gamenode-logo", width: std.num.parse_f64(view[2]) ?? 0.0, height: std.num.parse_f64(view[3]) ?? 0.0 }
+    let from = svg.find("<g") ?? svg.len()
+    loop {
+        let n = svg.find_from("<path", from) ?? break
+        let end = svg.find_from(">", n) ?? break
+        let tag = svg[n..end].clone()
+        icon.fills.push((path_text(plain_path(attribute(tag, "d"))?), colour(attribute(tag, "fill"))))
+        from = end
+    }
+    icon
+}
+
+const HEAD: str = "@derive(Eq, Show, Hash, Copy)\npub struct IconMeta {\n    pub view_w: f32\n    pub view_h: f32\n    pub stroke_first: u32\n    pub stroke_count: u32\n    pub tri_first: u32\n    pub tri_count: u32\n}\n\n/// One normalised absolute SVG path (`M x y L x y C ... Q ... Z`).\n/// `color` 0 means the caller's icon color; non-zero is a fixed `0xRRGGBB` fill.\npub struct IconStrokePart {\n    pub d: str\n    pub color: u32\n}\n\n@derive(Copy)\npub struct IconTri {\n    pub ax: f32\n    pub ay: f32\n    pub bx: f32\n    pub by: f32\n    pub cx: f32\n    pub cy: f32\n    pub color: u32\n    /// The edges that another triangle shares.\n    pub sharp: u32\n}\n\n"
+const TAIL: str = "pub fn icon_meta(name: IconName) -> IconMeta {\n    ICON_METAS[name.index()]\n}\n\npub fn icon_stroke_part(i: u32) -> IconStrokePart {\n    ICON_STROKES[i.to_u64()]\n}\n\npub fn icon_tri(i: u32) -> IconTri {\n    ICON_TRIS[i.to_u64()]\n}\n"
+
+fn table(name: str, kind: str, rows: Vec<str>) -> str { "const $name: [$kind; ${rows.len()}] = [\n${std.text.join(rows, "\n")}\n]\n\n" }
+
+fn icons(check: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Stop } {
+    let top = "${root()}/packages/uikit"
+    let raw = text_of("$top/icons.json")?
+    let shapes = try { std.json.decode<Map<str, Vec<Shape>>>(raw)? } catch { std.json.Bad { .. } => fail stop("icons.json is not a list of icons with their paths") }
+    let all: Vec<Icon> = [logo(text_of("$top/assets/gamenode-logo.svg")?)?]
+    for name in shapes.keys() {
+        let icon = Icon { variant: name.clone(), label: label_of(name) }
+        for s in (shapes.lookup(name) ?? []) { let d = path_text(plain_path(s.d)?); if s.fill { icon.fills.push((d, 0u64)) } else { icon.strokes.push(d) } }
+        all.push(icon)
+    }
+    all.sort_by(|a, b| a.variant.cmp(b.variant))
+    let (metas, strokes, tris): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for icon in all {
+        let (s0, t0) = (strokes.len(), tris.len())
+        for d in icon.strokes { strokes.push("    IconStrokePart { d: \"$d\", color: 0u32 }") }
+        for f in icon.fills {
+            // From the short numbers of the table, so that lines and triangles agree.
+            for t in triangles(outlines(plain_path(f.0)?)) { tris.push("    IconTri { ax: ${short(t.ax)}, ay: ${short(t.ay)}, bx: ${short(t.bx)}, by: ${short(t.by)}, cx: ${short(t.cx)}, cy: ${short(t.cy)}, color: ${f.1}u32, sharp: ${t.sharp}u32 }") }
+        }
+        metas.push("    IconMeta { view_w: ${short(icon.width)}, view_h: ${short(icon.height)}, stroke_first: $s0, stroke_count: ${strokes.len() - s0}, tri_first: $t0, tri_count: ${tris.len() - t0} }")
+    }
+    let out = "/// Generated by `scripts/gnb icons`; do not edit by hand.\n/// Icon geometry from Tabler Icons 3.50.0 (MIT) and the GameNode wordmark.\nnamespace gn.uikit\n\n@derive(Eq, Show, Hash, Copy)\npub enum IconName {\n"
+    for i in all { out.push("    ${i.variant},\n") }
+    out.push("}\n\n")
+    out.push(HEAD)
+    out.push(table("ICON_METAS", "IconMeta", metas))
+    out.push(table("ICON_STROKES", "IconStrokePart", strokes))
+    out.push(table("ICON_TRIS", "IconTri", tris))
+    out.push("pub fn IconName.index(name: IconName) -> u64 {\n    match name {\n")
+    for n in 0..all.len() { out.push("        IconName.${all[n].variant} => ${n}u64\n") }
+    out.push("    }\n}\n\npub fn IconName.label(name: IconName) -> str {\n    match name {\n")
+    for i in all { out.push("        IconName.${i.variant} => \"${i.label}\"\n") }
+    out.push("    }\n}\n\n/// The icon with this name, such as `package`.\npub fn IconName.named(label: str) -> Option<IconName> {\n    match label {\n")
+    for i in all { out.push("        \"${i.label}\" => .Some(.${i.variant})\n") }
+    out.push("        _ => .None\n    }\n}\n\n")
+    out.push(TAIL)
+    generated("packages/uikit/icons_data.blood", out, check, "icons", "${all.len()} icons, ${strokes.len()} paths, ${tris.len()} triangles")?
+}

@@ -1,0 +1,130 @@
+/// The tasks of this repository. Start it with `scripts/gnb`.
+namespace gn.dev
+
+const USE: str = "scripts/gnb test|check|lint|map PKG [blood args...]\n    for example: scripts/gnb map gn.uikit --sig 'ui.View.*'\nscripts/gnb build PKG [--windows] [-o OUT] [--entry NAME] [blood args...]\nscripts/gnb view PKG                              the private copy of the sources of a package\nscripts/gnb deps [--windows-sdk]                  downloads the native libraries; once\nscripts/gnb stage [--windows] [--release] [--no-build] [--archive]\n                                                  the app with all its files in dist/\nscripts/gnb plugin-test [--windows]               real plugins with the whole engine\nscripts/gnb texts [--check]                       makes packages/i18n/catalog.blood\nscripts/gnb icons [--check]                       makes packages/uikit/icons_data.blood"
+
+/// Why a task stops, for a person. Without `why`, a program that ran before said it.
+pub struct Stop { pub why: str, pub code: u8 = 1 }
+
+pub fn stop(why: str) -> Stop { Stop { why: why.clone() } }
+
+/// The folder of the repository.
+fn root() -> str needs { std.sys.Env } { std.os.env("GNB_ROOT") ?? "." }
+
+fn say(text: str) needs { std.sys.Stdio } { let _ = try { std.sys.Stdio.write_out(std.bytes.of_str("$text\n"))?; true } catch { _ => false } }
+
+pub fn has(list: [str], x: str) -> bool { for y in list { if y == x { return true } }; false }
+
+/// Stops when an option is not one of these.
+fn only(rest: [str], known: [str]) -> () fails { Stop } { for x in rest { if !has(known, x) { fail stop("unknown option $x\n$USE") } } }
+
+// --- files -------------------------------------------------------------------------------------
+
+pub fn load(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Stop } { try { std.sys.Fs.read(path)? } catch { _ => fail stop("cannot read $path") } }
+pub fn text_of(path: str) -> str needs { std.sys.Fs } fails { Stop } { try { std.sys.Fs.read_text(path)? } catch { _ => fail stop("cannot read $path") } }
+
+pub fn folder_of(path: str) -> str { let n = path.rfind("/") ?? return "."; path[0u64..n].clone() }
+pub fn name_of(path: str) -> str { let n = path.rfind("/") ?? return path.clone(); path[n + 1u64..path.len()].clone() }
+
+fn make_folder(path: str) -> () needs { std.sys.Fs } fails { Stop } { try { std.sys.Fs.make_dir_all(path)? } catch { _ => fail stop("cannot make $path") } }
+
+/// Writes a file that every user of the computer may read, as in a package.
+pub fn save(path: str, bytes: Vec<u8>) -> () needs { std.sys.Fs } fails { Stop } {
+    make_folder(folder_of(path))?
+    try {
+        let f = std.sys.AtomicFile.create(path, 0o644u32)?
+        try { f.write_all(bytes)? } catch { _ => { (move f).abort(); fail stop("cannot write $path") } }
+        (move f).commit()?
+    } catch { _ => fail stop("cannot write $path") }
+}
+
+fn copy(from: str, to: str) -> () needs { std.sys.Fs } fails { Stop } {
+    make_folder(folder_of(to))?
+    try { let _ = std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions {})? } catch { _ => fail stop("cannot copy $from to $to") }
+}
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+fn remove_folder(path: str) -> () needs { std.sys.Fs } fails { Stop } { if there(path) { try { std.sys.Fs.remove_tree(path)? } catch { _ => fail stop("cannot remove $path") } } }
+
+/// The files below a folder, in order, as paths from it.
+pub fn files_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
+    let out: Vec<str> = []
+    collect(dir, "", mut out)?
+    out.sort()
+    out
+}
+
+fn collect(dir: str, inside: str, mut out: Vec<str>) -> () needs { std.sys.Fs } fails { Stop } {
+    for e in (try { std.sys.Fs.list(dir)? } catch { _ => fail stop("cannot read $dir") }) {
+        let name = if inside.is_empty() { e.name.clone() } else { "$inside/${e.name}" }
+        if e.kind is .Dir { collect("$dir/${e.name}", name, mut out)? } else { out.push(name) }
+    }
+}
+
+// --- programs ----------------------------------------------------------------------------------
+
+pub fn command_of(words: Vec<str>, dir: str) -> std.sys.Command {
+    let c = std.sys.command(words[0])
+    for n in 1u64..words.len() { c.args.push(words[n].clone()) }
+    c.cwd = dir.clone()
+    c
+}
+
+/// Runs a program that talks to the person directly. Answers with its exit code.
+fn run_here(words: Vec<str>, dir: str) -> u8 needs { std.sys.Process } fails { Stop } {
+    let raw = std.sys.RawCommand.new([std.bytes.Bytes.from_vec(std.bytes.of_str(w)) for w in words])
+    raw.in_dir(dir)
+    let end = try { std.sys.run_raw_inherit(raw, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true })? } catch { _ => fail stop("cannot start ${words[0]}") }
+    match end { .Code { code } => code, _ => 1u8 }
+}
+
+/// Runs programs at the same time, and stops with the words of the first one that failed.
+fn run_all(list: Vec<Vec<str>>, dir: str) -> Vec<str> needs { std.sys.Process } fails { Stop } {
+    let done = try { std.sys.run_batch([command_of(w, dir) for w in list], 8u64)? } catch { _ => fail stop("cannot start ${list[0][0]}") }
+    for n in 0..done.len() {
+        let good = match done[n].status { .Code { code } => code == 0u8, _ => false }
+        if !good { fail stop("${std.text.join(list[n], " ")}\n${done[n].stdout}${done[n].stderr}") }
+    }
+    [d.stdout.clone() for d in done]
+}
+
+fn run(words: Vec<str>, dir: str) -> str needs { std.sys.Process } fails { Stop } { run_all([words.clone()], dir)?[0].clone() }
+
+// --- start -------------------------------------------------------------------------------------
+
+fn task(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    if args.is_empty() { fail stop(USE) }
+    let rest: Vec<str> = args[1u64..args.len()].to_vec()
+    match args[0] {
+        "test" | "check" | "lint" | "map" | "build" | "view" => {
+            if rest.is_empty() { fail stop(USE) }
+            return blood(args[0], rest[0], rest[1u64..rest.len()].to_vec())?
+        }
+        "deps" => { only(rest, ["--windows-sdk"])?; native_deps(has(rest, "--windows-sdk"))? }
+        "stage" => { only(rest, ["--windows", "--release", "--no-build", "--archive"])?; stage(rest)? }
+        "plugin-test" => { only(rest, ["--windows"])?; return plugin_test(has(rest, "--windows"))? }
+        "texts" => { only(rest, ["--check"])?; texts(has(rest, "--check"))? }
+        "icons" => { only(rest, ["--check"])?; icons(has(rest, "--check"))? }
+        _ => fail stop(USE)
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { task(std.os.args())? } catch { Stop { why, code } => { std.sys.Stdio.eprintln("gnb: $why"); code } }
+    }
+}
+
+/// Writes a generated file, or only compares it.
+fn generated(path: str, text: str, check: bool, verb: str, count: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Stop } {
+    let full = "${root()}/$path"
+    if check {
+        if !there(full) || text_of(full)? != text { fail stop("$path is out of date; run scripts/gnb $verb") }
+        say("$path: $count (up to date)")
+        return
+    }
+    save(full, std.bytes.of_str(text))?
+    say("$path: $count")
+}

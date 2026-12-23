@@ -16,11 +16,11 @@ for arg in "$@"; do
 done
 if [[ $windows == 0 || $ir == 1 ]]; then exec "$clang" "$@"; fi
 if [[ ! -d "$xwin/sdk" ]]; then
-    echo "blood-clang: no Windows SDK in $xwin (run scripts/fetch-native-deps.sh --windows-sdk)" >&2
+    echo "blood-clang: no Windows SDK in $xwin (run scripts/gnb deps --windows-sdk)" >&2
     exit 1
 fi
 if [[ $link == 1 ]]; then
-    # Blood links its own version and manifest. scripts/stage-app makes a file with the icon, the
+    # Blood links its own version and manifest. `scripts/gnb stage` makes a file with the icon, the
     # version and the same manifest, which takes its place.
     if [[ -n ${GNB_RESOURCE:-} ]]; then
         args=()

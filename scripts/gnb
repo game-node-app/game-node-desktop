@@ -1,117 +1,28 @@
-#!/usr/bin/env python3
-"""Run Blood on one package and its dependencies, in a private copy of the workspace.
-
-A syntax error in any workspace member stops every Blood command, so people and agents who edit
-different packages at the same time would block each other. This tool copies the package, its
-workspace dependencies and the lock inputs into a per-package view, and runs `blood` there.
-
-    scripts/gnb test  PKG [blood args...]     run the package's tests
-    scripts/gnb check PKG [blood args...]     check the package
-    scripts/gnb lint  PKG [blood args...]
-    scripts/gnb map   PKG [blood args...]     e.g. scripts/gnb map gn.uikit --sig 'ui.View.*'
-    scripts/gnb build PKG [--windows] [-o OUT] [--entry NAME] [blood args...]
-    scripts/gnb view  PKG                     print the view's path (sources are read-only copies)
-"""
-import fcntl, os, re, shutil, subprocess, sys
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parent.parent
-VIEWS = Path(os.environ.get("GNB_VIEWS", Path.home() / ".cache/gamenode-blood/views"))
-DEP = re.compile(r'Dep\s*\{\s*name:\s*"([^"]+)"([^}]*)\}')
-
-
-def packages():
-    found = {}
-    for base in ("packages", "vendor", "examples"):
-        for manifest in sorted((ROOT / base).rglob("package.blood")):
-            text = manifest.read_text()
-            name = re.search(r'^\s*name:\s*"([^"]+)"', text, re.M)
-            if name:
-                deps = [m[1] for m in DEP.finditer(text) if "source: .Blood" not in m[2]]
-                found[name[1]] = (manifest.parent.relative_to(ROOT), deps)
-    return found
-
-
-def closure(name, known):
-    order, stack = [], [name]
-    while stack:
-        item = stack.pop()
-        if item in order:
-            continue
-        if item not in known:
-            sys.exit(f"gnb: unknown workspace package {item!r}")
-        order.append(item)
-        stack.extend(known[item][1])
-    return order
-
-
-def sync(name):
-    known = packages()
-    members = [known[item][0] for item in closure(name, known)]
-    nested = [path for path, _ in known.values() if path not in members]
-    view = VIEWS / name
-    view.mkdir(parents=True, exist_ok=True)
-    keep = set()
-    for member in sorted(members):
-        excludes = [f"--exclude=/{p.relative_to(member)}/" for p, _ in known.values()
-                    if p != member and p.is_relative_to(member)]
-        (view / member).mkdir(parents=True, exist_ok=True)
-        subprocess.run(["rsync", "-a", "--delete", *excludes, f"{ROOT / member}/", f"{view / member}/"], check=True)
-        keep.add(member)
-    # Drop packages that are no longer in the dependency closure.
-    for manifest in list(view.glob("packages/**/package.blood")) + list(view.glob("vendor/**/package.blood")) + list(view.glob("examples/**/package.blood")):
-        if manifest.parent.relative_to(view) not in keep:
-            shutil.rmtree(manifest.parent, ignore_errors=True)
-    listing = ", ".join(f'"{m}"' for m in sorted(members))
-    # The root approves what registry packages may do; a view without the package needs no approval.
-    grants = re.search(r"^    grants: \[.*?^    \]\n", (ROOT / "workspace.blood").read_text(), re.M | re.S)
-    uses_sql = any("sql.sqlite" in (ROOT / m / "package.blood").read_text() for m in members)
-    text = f"Workspace {{\n    members: [{listing}]\n{grants[0] if grants and uses_sql else ''}}}\n"
-    target = view / "workspace.blood"
-    if not target.exists() or target.read_text() != text:
-        target.write_text(text)
-    return view, known
-
-
-def environment():
-    env = dict(os.environ)
-    env["PATH"] = f"{Path.home()}/.blood/bin:{env['PATH']}"
-    env.setdefault("BLOOD_CC", str(ROOT / "scripts/blood-clang"))
-    return env
-
-
-def main():
-    if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
-        sys.exit(__doc__)
-    verb, name, rest = sys.argv[1], sys.argv[2], sys.argv[3:]
-    VIEWS.mkdir(parents=True, exist_ok=True)
-    with open(VIEWS / f".{name}.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        view, known = sync(name)
-        env, member = environment(), str(known[name][0])
-        if verb == "view":
-            print(view)
-            return
-        subprocess.run(["blood", "pkg", "lock"], cwd=view, env=env, check=True, stdout=subprocess.DEVNULL)
-        if verb == "build":
-            entry, out = f"{name}.main", None
-            args, it = [], iter(rest)
-            for arg in it:
-                if arg == "--windows":
-                    args += ["--target", "x86_64-pc-windows-msvc"]
-                elif arg == "-o":
-                    out = os.path.abspath(next(it))
-                elif arg == "--entry":
-                    entry = next(it)
-                else:
-                    args.append(arg)
-            command = ["blood", "build", entry, *args, "-o", out or str(ROOT / "dist/dev" / name)]
-            Path(command[-1]).parent.mkdir(parents=True, exist_ok=True)
-        elif verb == "map":
-            command = ["blood", "map", *rest]
-        else:
-            command = ["blood", verb, member, *rest]
-        sys.exit(subprocess.run(command, cwd=view, env=env).returncode)
-
-
-main()
+#!/usr/bin/env bash
+# Starts the tasks of this repository, which are in Blood (packages/devtool). This file is not in Blood
+# because something must build that program first. It does so again when its source changes.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+export PATH="$HOME/.blood/bin:$PATH" GNB_ROOT="$root" GNB_HERE="$PWD"
+export BLOOD_CC="${BLOOD_CC:-$root/scripts/blood-clang}"
+tools="$HOME/.cache/gamenode-blood/tools"
+tool="$tools/gnb-$(find "$root/packages/devtool" -name '*.blood' ! -name '*_tests.blood' -print0 | sort -z | xargs -0 cat | sha256sum | cut -c1-16)"
+if [[ ! -x $tool ]]; then
+    mkdir -p "$tools"
+    exec 9>"$tools/.lock"
+    flock 9
+    if [[ ! -x $tool ]]; then
+        work=$(mktemp -d "$tools/build.XXXXXX")
+        trap 'rm -rf "$work"' EXIT
+        mkdir "$work/packages"
+        cp -r "$root/packages/devtool" "$work/packages/"
+        printf 'Workspace {\n    members: ["packages/devtool"]\n}\n' >"$work/workspace.blood"
+        (cd "$work" && blood pkg lock >/dev/null && blood build gn.dev.main -o "$work/gnb") >&2
+        find "$tools" -maxdepth 1 -name 'gnb-*' -mtime +7 -delete
+        mv "$work/gnb" "$tool"
+        rm -rf "$work"
+        trap - EXIT
+    fi
+    exec 9>&-
+fi
+exec "$tool" "$@"

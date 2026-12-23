@@ -1,0 +1,156 @@
+/// Runs Blood on one package and its dependencies, in a private copy of the workspace.
+///
+/// A syntax error in any member of the workspace stops every Blood command, so people and agents who
+/// edit different packages at the same time would block each other. Each package has a copy ("view")
+/// with only itself, its dependencies in the workspace, and the lock.
+namespace gn.dev
+
+pub struct Member { pub name: str, pub path: str, pub deps: Vec<str> = [] }
+
+/// The text between the quotes after `mark`, from `at`.
+pub fn quoted_after(text: str, mark: str, at: u64) -> Option<(str, u64)> {
+    let from = text.find_from(mark, at) ?? return .None
+    let open = text.find_from("\"", from + mark.len()) ?? return .None
+    let close = text.find_from("\"", open + 1u64) ?? return .None
+    .Some((text[open + 1u64..close].clone(), close + 1u64))
+}
+
+/// Reads the name and the workspace dependencies of a `package.blood`.
+pub fn read_member(path: str, text: str) -> Option<Member> {
+    let name = ""
+    for line in text.lines() { if line.trim().starts_with("name:") { if quoted_after(line, "name:", 0u64) is .Some(q) { name = q.0.clone(); break } } }
+    if name.is_empty() { return .None }
+    let m = Member { name, path: path.clone() }
+    let at = 0u64
+    loop {
+        let n = text.find_from("Dep {", at) ?? break
+        let end = text.find_from("}", n) ?? break
+        let part = text[n..end].clone()
+        // The packages of Blood itself are not in the workspace.
+        if !part.contains("source: .Blood") { if quoted_after(part, "name:", 0u64) is .Some(q) { m.deps.push(q.0.clone()) } }
+        at = end
+    }
+    .Some(m)
+}
+
+/// Finds the packages below a folder. A package may have others inside.
+fn find_members(top: str, inside: str, mut out: Vec<Member>) needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list("$top/$inside") ?? []) {
+        let path = "$inside/${e.name}"
+        if e.kind is .Dir { find_members(top, path, mut out) } else if e.name == "package.blood" { if read_member(inside, std.sys.Fs.read_text("$top/$path") ?? "") is .Some(m) { out.push(m) } }
+    }
+}
+
+fn member(all: Vec<Member>, name: str) -> Member fails { Stop } { for m in all { if m.name == name { return m.clone() } }; fail stop("no package has the name $name") }
+
+/// The package and all that it needs.
+pub fn closure(all: Vec<Member>, name: str) -> Vec<Member> fails { Stop } {
+    let out: Vec<Member> = []
+    let left: Vec<str> = [name.clone()]
+    while !left.is_empty() {
+        let next = left[left.len() - 1u64].clone()
+        left.truncate(left.len() - 1u64)
+        if out.any(|m| m.name == next) { continue }
+        let m = member(all, next)?
+        for d in m.deps { left.push(d.clone()) }
+        out.push(m)
+    }
+    out.sort_by(|a, b| a.path.cmp(b.path))
+    out
+}
+
+const SMALL: u64 = 1_048_576
+
+fn same(from: str, to: str) -> bool needs { std.sys.Fs } {
+    let a = try { std.sys.Fs.stat(from)? } catch { _ => return false }
+    let b = try { std.sys.Fs.stat(to)? } catch { _ => return false }
+    if a.len != b.len { return false }
+    if a.len > SMALL { return b.modified.ns >= a.modified.ns }
+    (std.sys.Fs.read(from) ?? []) == (std.sys.Fs.read(to) ?? [])
+}
+
+/// Makes `to` equal to `from`. The folders in `skip` are other packages, and stay as they are.
+fn mirror(from: str, to: str, inside: str, skip: Vec<str>) -> () needs { std.sys.Fs } fails { Stop } {
+    make_folder("$to/$inside")?
+    let names: Set<str> = Set.new()
+    for e in (try { std.sys.Fs.list("$from/$inside")? } catch { _ => fail stop("cannot read $from/$inside") }) {
+        let path = "$inside/${e.name}"
+        if skip.contains(path) { continue }
+        let _ = names.insert(e.name.clone())
+        if e.kind is .Dir { mirror(from, to, path, skip)?; continue }
+        if !same("$from/$path", "$to/$path") { copy("$from/$path", "$to/$path")? }
+    }
+    for e in (std.sys.Fs.list("$to/$inside") ?? []) {
+        let path = "$inside/${e.name}"
+        if names.contains(e.name) || skip.contains(path) { continue }
+        if e.kind is .Dir { remove_folder("$to/$path")? } else { try { std.sys.Fs.remove("$to/$path")? } catch { _ => fail stop("cannot remove $to/$path") } }
+    }
+}
+
+/// The part of `workspace.blood` where the workspace approves what packages of Blood may do.
+pub fn grants_of(text: str) -> str {
+    let from = text.find("    grants: [") ?? return ""
+    let end = text.find_from("\n    ]\n", from) ?? return ""
+    text[from..end + 7u64].clone()
+}
+
+/// Brings the view of a package up to date and answers with the package.
+fn sync(top: str, view: str, name: str) -> Member needs { std.sys.Fs } fails { Stop } {
+    let all: Vec<Member> = []
+    for base in ["packages", "vendor", "examples"] { find_members(top, base, mut all) }
+    let used = closure(all, name)?
+    let paths: Vec<str> = [m.path.clone() for m in all]
+    for m in used { mirror(top, view, m.path, [p.clone() for p in paths if p != m.path])? }
+    // Packages that are no longer necessary.
+    let old: Vec<Member> = []
+    for base in ["packages", "vendor", "examples"] { find_members(view, base, mut old) }
+    for o in old { if !used.any(|m| m.path == o.path) && !used.any(|m| m.path.starts_with("${o.path}/")) { remove_folder("$view/${o.path}")? } }
+    let sql = false
+    for m in used { if text_of("$top/${m.path}/package.blood")?.contains("sql.sqlite") { sql = true } }
+    let list = std.text.join([("\"${m.path}\"") for m in used], ", ")
+    let text = "Workspace {\n    members: [$list]\n${if sql { grants_of(text_of("$top/workspace.blood")?) } else { "" }}}\n"
+    if (std.sys.Fs.read_text("$view/workspace.blood") ?? "") != text { save("$view/workspace.blood", std.bytes.of_str(text))? }
+    member(used, name)?
+}
+
+pub fn build_words(name: str, rest: Vec<str>, here: str, usual: str) -> (Vec<str>, str) fails { Stop } {
+    let entry = "$name.main"
+    let out = usual.clone()
+    let more: Vec<str> = []
+    let wants = ""
+    for x in rest {
+        if wants == "-o" { out = if x.starts_with("/") { x.clone() } else { "$here/$x" }; wants = ""; continue }
+        if wants == "--entry" { entry = x.clone(); wants = ""; continue }
+        match x { "-o" | "--entry" => { wants = x.clone() }, "--windows" => { more.push("--target"); more.push("x86_64-pc-windows-msvc") }, _ => more.push(x.clone()) }
+    }
+    if !wants.is_empty() { fail stop("$wants needs a value") }
+    let words: Vec<str> = ["blood", "build", entry]
+    for x in more { words.push(x.clone()) }
+    words.push("-o")
+    words.push(out.clone())
+    (words, out)
+}
+
+fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let top = root()
+    let views = std.os.env("GNB_VIEWS") ?? "${std.os.env("HOME") ?? "."}/.cache/gamenode-blood/views"
+    make_folder(views)?
+    // One command at a time for each view; the lock ends with this program.
+    let lock = try { std.sys.Fs.open("$views/.$name.lock", .ReadWriteCreate)? } catch { _ => fail stop("cannot open the lock of $name") }
+    defer { let _ = try { std.sys.Fs.close(move lock)?; true } catch { _ => false } }
+    try { std.sys.Fs.lock(lock, .Exclusive)? } catch { _ => fail stop("cannot lock the view of $name") }
+    let view = "$views/$name"
+    let m = sync(top, view, name)?
+    if verb == "view" { say(view); return 0u8 }
+    let _ = run(["blood", "pkg", "lock"], view)?
+    let words: Vec<str> = ["blood", verb.clone()]
+    if verb == "build" {
+        let (w, out) = build_words(name, rest, std.os.env("GNB_HERE") ?? top, "$top/dist/dev/$name")?
+        make_folder(folder_of(out))?
+        words = w
+    } else {
+        if verb != "map" { words.push(m.path.clone()) }
+        for x in rest { words.push(x.clone()) }
+    }
+    run_here(words, view)?
+}

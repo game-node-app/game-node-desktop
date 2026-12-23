@@ -2,8 +2,8 @@
 
 - NEVER block the UI thread. Run blocking I/O, image decoding and resizing,
   expensive computation, and waits on background workers or asynchronous tasks.
-  Async tasks must offload blocking work to a worker thread. Keep UI callbacks
-  and rendering updates short; send completed results back to the UI thread.
+  Keep UI callbacks and rendering updates short; send completed results back to the
+  UI thread.
 - Follow the commit-message convention in [CONTRIBUTING.md](CONTRIBUTING.md).
   It applies to AI-generated commit messages as well as human-authored ones.
 - Choose the commit type by intent and the scope by affected area. Distinguish
@@ -23,84 +23,39 @@
   for the update. Once authorized, keep the proposal, design, delta and main
   specs and tasks consistent, and report the files changed.
 
-## Architecture Guardrails (Tauri v2 + React + TanStack)
+## Architecture guardrails (Blood)
 
-- **Async Tauri Commands**: All Rust commands exposed to the frontend must be
-  asynchronous `#[tauri::command]` handlers that never block the main thread.
-  Offload compute or blocking I/O to worker threads or Tokio tasks.
-- **Custom Asset Protocol**: Cover images and artwork are served over the custom
-  `gamenode-asset://` protocol (`gamenode-asset://localhost/cover/<file>` and
-  `gamenode-asset://localhost/artwork/<game_id>`). Always render covers in React using
-  `<img loading="lazy" decoding="async" />`.
-- **Virtualized Views**: The game library grid and list must use `@tanstack/react-virtual`
-  to maintain high rendering performance with large game collections.
-- **State & Query Bridge**: Use `@tanstack/react-query` to bridge engine snapshot events
-  and query cache updates, and `@tanstack/react-store` for responsive UI state (e.g., sidebar resizing).
-- **Styling System**: Style React views with Tailwind CSS utility classes backed by
-  `ui/tailwind.config.ts` and the Version 3.0 tokens in `ui/src/styles/theme.css`.
-  Do not add static inline `style` objects for layout, color, typography, borders or
-  interaction states; reserve inline styles for runtime values such as virtualizer
-  offsets, measured pane widths and pointer-anchored positions. Use Mantine v9
-  (`Menu`, `Notification`, `Switch`, `SegmentedControl`) for complex controls; they are
-  mounted through `MantineProvider` in `AppProviders.tsx`. Use the shared
-  `FloatingModal` (`ui/src/components/FloatingModal`) for large work surfaces that
-  benefit from dragging and resizing, and `AppModal` (`ui/src/components/AppModal`)
-  for centered confirmations and notices. Both share the last-opened-on-top layer
-  stack, focus trapping, Escape handling and trigger-focus restoration; do not
-  hand-roll those behaviors. Use `@tabler/icons-react` instead of loose SVG assets,
-  and keep `@tanstack/react-virtual` as the library virtualization engine.
+Read [docs/development.md](docs/development.md) for the build steps and the package map, and
+[DESIGN.md](DESIGN.md) before you change a screen.
 
-## Preferred UI testing & visual verification workflow
+- **Run Blood through `scripts/gnb`**, never at the repository root:
+  `scripts/gnb check|test|build <package>`.
+- **UI and engine**: the screens (`gn.views`) know only `gn.contract`: they draw a `Snapshot` and send a
+  `Command`. No file, network, database or image work in `draw` or `on`.
+- **Engine state** changes only in `Core.handle`, which does no I/O. Workers do the I/O and answer with a
+  message. Workers end when they have no work, so that an app in the tray stays small.
+- **Memory** is a feature. Compare with the table in docs/development.md when you change the engine, the
+  picture loading or `vendor/ui`.
+- **Stores** are one `StoreInfo` descriptor and one arm in `Stores.Live`. Screens never name a store.
+- **Controls** come from `gn.uikit`: buttons, inputs, menus, `modal`, `confirm`. Do not build focus, Escape or
+  layer behaviour again. Colours, radii and shadows come from `packages/uikit/theme.blood`.
+- **Texts** are in `packages/i18n/texts.json`, in English and Portuguese. **Icons** are in
+  `packages/uikit/icons.json`. Run the generator in `scripts/` after a change.
+- **`vendor/ui`** is Blood's own package with our changes. Record each change in `vendor/ui/PATCHES.md`.
+- Never log tokens, cookies, credentials or request headers.
 
-Prefer local Vite preview (`pnpm --dir ui dev` at `http://localhost:4777`), Vitest component
-tests (`pnpm --dir ui test --run`), and `cargo test --locked -p gamenode-app` over
-cross-building and installing to Windows (`scripts/install-windows-wsl.sh`) when iterating on
-UI layout, translations, keyboard navigation, or view-state logic.
+## Checks
 
-For a signed-in UI with fictional games, use `VITE_UI_MOCK=1 pnpm --dir ui dev`.
-The mock runs in memory and resets on reload. See [docs/development.md](docs/development.md)
-for signed-out and locale scenarios and supported interactions. Use the browser for
-isolation; the native Rust host still initializes if launched separately.
+```sh
+export LD_LIBRARY_PATH=$PWD/dist/dev/lib       # for packages that link the UI
+scripts/gnb test gn.engine                     # the package that you changed
+scripts/gnb check gamenode                     # the whole program
+node scripts/generate-i18n.mjs --check
+python3 scripts/generate-icons.py --check
+```
 
-### How to run from scratch
+`scripts/gnb build gn.demo --dev` builds every screen with fictional data. `scripts/net-test` runs the network
+tests against a local server. Tests use temporary folders and local servers, never real accounts.
 
-1. **Start the Vite development server**:
-   ```sh
-   pnpm --dir ui dev
-   ```
-   - Serves the React frontend on `http://localhost:4777` with fast HMR.
-   - Watches `ui/src/**` and recompiles instantly on edit.
-
-2. **Inspect and interact via T3 Code Preview (`preview_*` tools)**:
-   - Use `preview_open` with target port `4777` (`http://localhost:4777`) to preview and interact
-     with the application interface in real time.
-   - Run Vitest tests in `ui/` for automated verification:
-     ```sh
-     pnpm --dir ui test --run
-     ```
-
-3. **Run automated Rust tests**:
-   ```sh
-   cargo test --locked -p gamenode-app
-   ```
-
-### Limitations (when native OS testing is still required)
-
-Vite preview renders the web interface with in-memory fixture state or mocked IPC.
-However, it **does not** replace native OS acceptance for:
-- Real OS window-manager chrome, DPI scaling, multi-monitor positioning, or native
-  Windows system-tray behavior.
-- Real browser OAuth sign-in, single-instance IPC forwarding, and custom URI
-  scheme (`gamenode://`) activation.
-- OS-specific adapters in `gamenode-platform`: Windows Credential Manager /
-  Linux Secret Service, native file/folder pickers, Windows PE header and
-  process/parent tracking, directory-watch notifications, or Ludusavi subprocess
-  execution.
-
-For those OS-level checks, use `cargo xwin test --workspace --target x86_64-pc-windows-msvc --locked`
-and `scripts/install-windows-wsl.sh` as documented in
-[docs/development.md](docs/development.md).
-
-Cross-compiled checks show that the Windows build compiles; they are not native Windows
-acceptance. Keep native Windows acceptance tasks open until a native run is recorded in
-[docs/windows-verification.md](docs/windows-verification.md).
+A cross-build shows only that the Windows program compiles. Record native runs in
+[docs/windows-verification.md](docs/windows-verification.md), and do not claim a check that was not run.

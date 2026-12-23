@@ -37,7 +37,7 @@ custom tools is normally the tool's own name.
 
 ## Record fields
 
-The scan adds these `DiscoveryRecord.fields` on Linux, and only for facts it can establish:
+The scan (`packages/plugin_steam/compat.blood`) adds these facts on Linux, and only for facts it can establish:
 
 | Field | Values |
 | --- | --- |
@@ -58,20 +58,13 @@ string table once, seeks over entries it does not need, and parses only the inst
 `891390`. It rejects any other magic, a file larger than 512 MiB, a string table larger than
 64 MiB, an entry larger than 64 MiB, deeper nesting than 32 levels, and lengths that overrun the
 file. A rejected or malformed file is not guessed at: the scan keeps the last facts it resolved
-for the same installed game (in memory only, for the plugin process's lifetime), and a game that
+for the same installed game (in memory only), and a game that
 never had facts reports none. A later scan that reads every source replaces or removes them.
 
-Other versions of appinfo are treated as unsupported until the reader supports them. The Linux
-acceptance run records the observed magic; the reference client currently writes v41.
+Other versions of appinfo are treated as unsupported until the reader supports them.
 
 ## Playtime and tracking are separate
 
 These fields describe how Steam *would* run the game. They do not start it, do not change Steam's
 compatibility choice and do not affect process tracking or playtime. GameNode never writes
 `config.vdf`, `compat.vdf` or any other Steam file.
-
-## Acceptance
-
-A real Steam install should be checked with a native game, a Proton game, a dual-build game, a
-forced platform, a custom tool, a game that was never launched and an unreadable app cache. The
-results are recorded in `docs/linux-verification.md`.

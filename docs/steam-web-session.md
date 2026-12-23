@@ -4,43 +4,25 @@ GameNode imports a Steam account's owned and Steam Family games without a Steam 
 only stored secret is the Steam store session cookie. A short-lived web API token is derived from
 the authenticated store page on every check and never persisted.
 
-The implementation lives entirely in the official Steam plugin, not in the host crates:
-
 | Concern | Path |
 | --- | --- |
-| Store session, owned and Family HTTP client | `crates/plugin-steam/src/http.rs` |
-| Session and catalog types, error categories | `crates/plugin-steam/src/steam.rs` |
-| Account state machine, catalog sync, achievements | `crates/plugin-steam/src/account.rs` |
-| Provider operations and plugin lifecycle | `crates/plugin-steam/src/runtime.rs` |
-| SDK-backed storage and login ports | `crates/plugin-steam/src/bridge.rs` |
-| Trusted login policy | `crates/plugin-steam/assets/login.toml` |
-| Installed-game scanner and playtime counter | `crates/plugin-steam/src/discovery/` |
-| Steam provider manifest | `providers/steam.toml` |
+| Session, owned and Family games, achievements | `packages/plugin_steam/web.blood` |
+| Account states and catalog sync | `packages/engine/accounts.blood` |
+| Sign-in window, in its own process | `packages/login`, started by `packages/engine/login.blood` |
+| HTTPS | `packages/net` |
 
-The plugin runs as its own process. The host exposes the scoped services it uses:
-`crates/app/src/plugin_host/provider.rs` routes provider operations,
-`crates/app/src/plugin_host/login.rs` owns the isolated sign-in window, and
-`crates/app/src/plugin_host/services.rs` resolves the plugin's `session` secret and account row.
-No store HTTP client, cookie parser or scanner is linked into `gamenode-core`, `gamenode-api` or
-the host process.
-
-The client uses rustls, the system proxy, a realistic desktop Chrome User-Agent, a 20-second
-request timeout, redirects limited to a Steam host, and no cookie store (the cookie header is
-always explicit). Response decompression enables gzip, deflate, brotli and zstd like a browser
-does.
-
-Two details keep it equivalent to Playnite's WebView, which is the reference for this flow:
+Two details keep it equivalent to Playnite's sign-in browser, which is the reference for this flow:
 
 - **Response decompression.** Steam's store front answers some requests with a gzip body even when
   the client did not advertise `Accept-Encoding` (the recommendation queue does this for its
   redirect and page responses alike). A client that does not decode `Content-Encoding` sees binary
   garbage, fails the UTF-8 check and reports `changed` on every check, no matter how fresh the
-  cookie is. The plugin enables the browser encodings for this reason.
+  cookie is. The client accepts the browser encodings for this reason.
 - **Browser request headers and cookie bootstrap.** Store page requests send a Chrome-style
   `Accept` and `Accept-Language`; the token fallback also sends the store `Referer`. More
   importantly, Steam replies to a request that lacks its frontend cookies with a 302 back to the
   same URL and `Set-Cookie`; the client keeps a request-local cookie jar across those bounces (see
-  "Validate the session" below). Playnite's WebView has that jar already.
+  "Validate the session" below). Playnite's browser has that jar already.
 
 When a store page does not match the parsed contract the client logs a secret-free shape:
 status, `Content-Type`, `Content-Encoding`, body size and whether the `application_config`,
@@ -49,27 +31,15 @@ never logged.
 
 ## Sign-in window
 
-Steam sign-in is opt-in and uses the host's isolated sign-in window, approved by
-`crates/plugin-steam/assets/login.toml`:
-
-```toml
-start_url = "https://store.steampowered.com/explore/"
-cookie_urls = ["https://store.steampowered.com/", "https://login.steampowered.com/"]
-probe_origin = "https://store.steampowered.com"
-allowed_hosts = ["steampowered.com", "steamcommunity.com", "steamstatic.com"]
-cookie_names = ["steamLoginSecure", "sessionid", "steamRefresh_steam"]
-```
+Steam sign-in is opt-in and uses an isolated sign-in window in its own process. It reads the cookies
+`steamLoginSecure`, `sessionid` and `steamRefresh_steam`.
 
 - The window loads the store's own login page in an ephemeral profile owned by the host.
 - The host reads the store session cookies from `store.steampowered.com` and the long-lived
   `steamRefresh_steam` renewal cookie from `login.steampowered.com`. Other cookies stay in the
   window.
-- A bounded probe on the approved origin reads `steam_id`, `account_name` and the short-lived
-  `webapi_token` from the authenticated page. The probe result is secret-bearing and is never
-  logged or placed in a snapshot.
-- `crates/plugin-steam/src/bridge.rs` builds the minimal cookie header and requires both the
-  cookies and a valid probe result before a session is accepted. A page or cookie alone is not
-  enough.
+- The window ends when Steam sets its session cookie. The app then validates the session as below;
+  a cookie alone is not enough.
 - Closing, cancelling or timing out the attempt saves nothing and restores the previous account
   state. A late result that arrives after cancel or sign-out is reported as superseded and never
   writes a credential.
@@ -88,15 +58,12 @@ steamLoginSecure=<steamid>%7C%7C<access token>; sessionid=<session id>; steamRef
 - `steamRefresh_steam` is the long-lived renewal cookie. Steam sets it on `login.steampowered.com`
   only when "remember me" is checked, which is the default. Without it, the access cookie cannot be
   renewed and the account needs a new sign-in when that cookie expires.
-- Other cookies the store returned (for example `steamCountry`) are requested but filtered out by
-  `crates/plugin-steam/src/bridge.rs` before the header is built.
+- Other cookies the store returned (for example `steamCountry`) are left out of the
+  header.
 - Steam rotates any of the three cookies through `Set-Cookie`. The client replaces the rotated
-  values, keeps the rest of the header, and returns the updated header in `SteamSession::cookie`.
-  The plugin saves it before reporting the account connected, before the catalog sync finishes and
+  values, keeps the rest of the header, and the app saves it before reporting the account connected, before the catalog sync finishes and
   after an achievement session validation.
-- The plugin addresses the logical secret slot `session`. The host maps it to Steam's existing
-  physical slot: the `steam` keyring account on Windows and the `steam-token` private file on
-  Linux. No migration is needed for an existing Steam credential.
+- It is in Windows Credential Manager, or in the Secret Service on Linux.
 - Neither the cookie nor the token is written to SQLite, settings, snapshots, logs or error text.
 
 ## Requests
@@ -116,8 +83,8 @@ Cookie: <stored header>
   same URL, up to three times. Those frontend cookies are never persisted; only
   `steamLoginSecure`/`sessionid` rotate into the stored credential.
 
-  This is why a client without a cookie jar sees a 302 on every store request (and Playnite's
-  WebView does not): the bootstrap cookies are the difference between the 302 and the real page.
+  This is why a client without a cookie jar sees a 302 on every store request (and a browser
+  does not): the bootstrap cookies are the difference between the 302 and the real page.
 - A final URL under `/login` means the session expired. So does a redirect whose `Location` is
   under `/login`, even one the client does not follow (another scheme or host).
 - Reads at most 4 MiB of decoded UTF-8.
@@ -175,7 +142,7 @@ Expected body:
 - Used only when the store page has no parseable `application_config`/token.
 - `success != 1`, a missing `data`, or an empty token means `expired`.
 - The fallback has no identity fields, so the SteamID is decoded from `steamLoginSecure`; the
-  account name is left empty and the plugin keeps the last known name from the account row.
+  account name is left empty and the app keeps the last known name from the account row.
 
 ### 4. Owned games
 
@@ -227,14 +194,13 @@ GET https://api.steampowered.com/IFamilyGroupsService/GetSharedLibraryApps/v1/
 - Keeps entries with a numeric app id, a non-empty cleaned name and `exclude_reason == 0`.
 - Excluded apps are counted in a debug log but neither their names nor the response are logged.
 - Duplicates are removed. The app merge treats owned as winning over family-shared.
-- A family failure is isolated: owned catalog updates still apply, and the plugin reports the
+- A family failure is isolated: owned catalog updates still apply, and the app reports the
   family error as `familyUnavailable` without failing the owned category.
 
 ## Achievements
 
 Achievement definitions and the connected account's unlock state are read for one Steam app at a
-time with the same session, in `crates/plugin-steam/src/http.rs` and joined in
-`crates/plugin-steam/src/account.rs`:
+time with the same session:
 
 ```http
 GET https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/
@@ -258,7 +224,7 @@ GET https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/
 `access_token` alone is not accepted by these two endpoints: Steam answers HTTP 400 HTML with
 "Required parameter 'key' is missing", and `key=<token>` alone answers HTTP 403 HTML. A request
 that carries both the derived `access_token` and an empty `key` parameter succeeds. This is
-undocumented Steam behavior; the plugin sends the empty `key` and treats an unexpected 400/403
+undocumented Steam behavior; the client sends the empty `key` and treats an unexpected 400/403
 HTML answer as a categorized failure rather than assuming the shape.
 
 ### Observed response shapes
@@ -338,13 +304,13 @@ Steam uses three different lifetimes:
   browser's "remember me" behavior.
 
 An API 401/403 after a successful store validation makes the catalog report `expired`, but it no
-longer deletes the credential: the access token can be derived again on the next check. The plugin
+longer deletes the credential: the access token can be derived again on the next check. The app
 removes the credential only when the store page itself rejects the session and renewal is
 impossible.
 
 ## Retries and error categories
 
-All Steam requests share the retry policy in `crates/plugin-steam/src/http.rs`:
+All Steam requests share the retry policy:
 
 - 429 and 5xx are retried at most three times (four attempts total) with a 100 ms, 200 ms, 400 ms
   backoff.
@@ -352,7 +318,7 @@ All Steam requests share the retry policy in `crates/plugin-steam/src/http.rs`:
   the backoff.
 - After the retries: 429 is `rateLimited`, 5xx is `server`.
 
-Failure categories (`SteamError` in `crates/plugin-steam/src/steam.rs`):
+Failure categories (`CatalogError` in `packages/contract`):
 
 | Category | Meaning |
 | --- | --- |
@@ -367,7 +333,7 @@ Failure categories (`SteamError` in `crates/plugin-steam/src/steam.rs`):
 `SteamError` maps to the stable catalog categories; family failures use `FamilyUnavailable`.
 Errors and logs contain the endpoint path (never the query string), the HTTP status and the
 category. They never contain the cookie, the token, a full URL, a header or a page body. The one
-location detail is a redirect the plugin did not follow: its host and path are logged as
+location detail is a redirect the client did not follow: its host and path are logged as
 `Steam redirect was not followed`, without the query string.
 
 ## Breakage behavior
@@ -379,62 +345,14 @@ degrades instead of guessing:
   app shows "Steam changed its response"; previously imported owned and family games stay cached and
   installed games are unaffected.
 - An access-cookie expiry is renewed from `steamRefresh_steam` and is invisible to the user.
-- A rejected refresh cookie, or a credential saved without one, becomes `expired`; the plugin
+- A rejected refresh cookie, or a credential saved without one, becomes `expired`; the app
   removes the dead credential, the app keeps the cached library and asks for a new sign-in.
 - A catalog token rejection keeps the credential and marks the catalog `expired`; the next check
   can mint a new token.
-- A network outage becomes `unreachable`; the credential is kept by the plugin and the cached
+- A network outage becomes `unreachable`; the credential is kept and the cached
   library remains visible.
 - Rate limits and server errors are retried briefly and then reported without a second sync
   starting.
 - Steam Family can fail independently; the owned catalog and installed scan still complete.
 - A superseded operation (sign-out or a newer attempt while one runs) returns no observations, so a
   late result cannot restore a catalog or credential.
-
-## Automated coverage
-
-Unit and fixture tests live next to the implementation:
-
-- `crates/plugin-steam/src/http/tests.rs` covers logged-in and logged-out store pages, compressed
-  pages and token fallbacks, browser request headers, the home-page fallback, entity decoding,
-  rotated cookies, the fallback token, missing attributes, the body cap, the renew exchange and its
-  rejected/missing-refresh cases, owned/empty/private libraries, 401/403, family/no-family/excluded
-  apps, rate-limit recovery, bounded 5xx retries, the secret-free error/log assertion and the
-  achievement responses.
-- `crates/plugin-steam/src/account.rs` covers the account state machine, rotation, persistence
-  failures, sign-in outcomes and catalog/counter handling with fake ports.
-- `crates/plugin-steam/src/runtime/tests.rs` runs the real plugin against a public reference host:
-  restore, sign-in, cancel, close, timeout, late results, rotation, renewal persistence,
-  expired versus unreachable, failed deletion and an independent family failure.
-- `crates/plugin-steam/src/discovery/tests.rs` and `crates/plugin-steam/src/discovery/counter.rs`
-  cover installed discovery and playtime totals over fixture Steam files.
-
-## Manual acceptance still required
-
-The following cannot be verified in this Linux container and still need a real account and OS:
-
-- Real Steam Guard sign-in and the isolated WebKitGTK/WebView2 login window.
-- A real 300+ game library, its import time and the installed-first cover queue.
-- A real Steam Family group, invited/excluded apps and leaving a group.
-- Cookie and token rotation across a real session, the silent refresh after the one-day access
-  cookie expires, plus Steam's actual rate limits.
-- Linux: Secret Service storage versus the 0600 private-file fallback and its warning.
-- Windows: Credential Manager storage, WebView2 sign-in and Steam Guard.
-
-Record those results in the change notes when the acceptance pass runs.
-
-## Verification record
-
-2026-11-07, real account on Windows, after the cookie-bootstrap fix:
-
-- `session()` returned the SteamID, the account name, a web API token and the minimal persisted
-  cookie (no bootstrap cookies) while Steam answered the store request with a self-redirect first.
-- The owned catalog returned 100 games and the Steam Family catalog 1330 games with a group id.
-- The app card showed `Connected` with 100 owned, 1282 shared and 6 installed games, and the
-  credential stored in Windows Credential Manager.
-
-The flow was later moved into `crates/plugin-steam`; the automated suite above runs against that
-plugin. Still manual: Steam Guard sign-in inside the real WebView2/WebKitGTK window, credential
-storage on each OS, observing Steam rotate the session cookie during a long-lived session, and
-confirming that the login host renews an expired access cookie without asking for the password
-again.

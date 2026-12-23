@@ -30,12 +30,12 @@ type(scope): imperative summary
 | `fix` | Application bug fix | `fix(auth): handle expired sessions` |
 | `docs` | Documentation and guides | `docs(linux): explain URI registration` |
 | `chore` | Repository maintenance and collaboration tooling | `chore(github): add bug report template` |
-| `build` | Build system, packaging, and dependencies | `build(deps): update slint` |
-| `ci` | Continuous integration workflows | `ci(github): run workspace tests` |
+| `build` | Build system, packaging, and dependencies | `build(blood): update the ui package` |
+| `ci` | Continuous integration workflows | `ci(github): run package tests` |
 | `test` | Tests and test fixtures | `test(auth): cover rejected callbacks` |
 | `refactor` | Code restructuring without behavior changes | `refactor(core): simplify matching` |
 | `perf` | Performance improvements | `perf(library): reduce snapshot allocations` |
-| `style` | Formatting-only changes, not UI behavior or appearance | `style(core): apply rustfmt` |
+| `style` | Formatting-only changes, not UI behavior or appearance | `style(core): align comments` |
 | `revert` | Reverting a previous change | `revert(auth): revert callback change` |
 
 Choose the type by intent, not by the file extension. An issue template is

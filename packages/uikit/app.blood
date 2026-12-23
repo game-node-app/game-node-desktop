@@ -1,0 +1,41 @@
+/// Convenience desktop runner that registers the bundled Roboto weights before the
+/// event loop starts. Same callback shape as `ui.run`.
+namespace gn.uikit
+
+/// Runs a dark standard window with Roboto registered. Returns `0` on clean exit or
+/// `2` when the window could not be opened.
+pub fn run_app<S, Msg: std.Clone + std.Storable>(
+    title: str,
+    w: f32,
+    h: f32,
+    move state: S,
+    draw: |S, mut ui.View<Msg>| -> (),
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg>,
+) -> u8 needs { ui.WindowHost } {
+    let sh = ui.Window.open(w, h, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    let _ = register_fonts(mut sh)
+    let scene = ui.Scene.new<Msg>(w, h)
+    sh.run_with(mut scene, mut state, 16u64, draw, on)
+    0u8
+}
+
+/// Runs a dark window whose inner surface is `theme` (light is useful for token checks).
+pub fn run_app_themed<S, Msg: std.Clone + std.Storable>(
+    title: str,
+    w: f32,
+    h: f32,
+    theme: ui.tokens.Theme,
+    move state: S,
+    draw: |S, mut ui.View<Msg>| -> (),
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg>,
+) -> u8 needs { ui.WindowHost } {
+    let sh = ui.Window.open(w, h, title, theme, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    let _ = register_fonts(mut sh)
+    let scene = ui.Scene.new<Msg>(w, h)
+    sh.run_with(mut scene, mut state, 16u64, draw, on)
+    0u8
+}

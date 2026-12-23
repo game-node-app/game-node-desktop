@@ -1,0 +1,163 @@
+/// `gn.uikit_gallery`: every `gn.uikit` component and state on browsable pages.
+///
+/// Run with `--page NAME` (`--page list` prints the page names); without a desktop
+/// session, `--headless-render out.png --frames 30` writes the selected page to PNG.
+namespace gn.uikit_gallery
+
+struct State {
+    page: str = "components"
+}
+
+@derive(Copy)
+enum Msg { None, N { n: u64 }, Moved { d: gn.uikit.FloatDrag } }
+
+fn draw_components(mut v: ui.View<Msg>) {
+    v.row("cols", ui.Box { w: .Fill, h: .Fill, gap: 24.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        v.col("a", ui.Box { w: .Fixed { pt: 440.0 }, h: .Hug, gap: 14.0 }, |mut v| {
+            v.row("b1", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.button(mut v, "p", "Play", gn.uikit.Btn { kind: .Primary, icon: .Some(.PlayerPlayFilled) }, .None)
+                gn.uikit.button(mut v, "s", "Secondary", gn.uikit.Btn {}, .None)
+                gn.uikit.button(mut v, "g", "Ghost", gn.uikit.Btn { kind: .Ghost }, .None)
+                gn.uikit.button(mut v, "d", "Danger", gn.uikit.Btn { kind: .Danger, icon: .Some(.Trash) }, .None)
+            })
+            v.row("b2", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.button(mut v, "p", "Small", gn.uikit.Btn { kind: .Primary, h: 32.0 }, .None)
+                gn.uikit.button(mut v, "s", "Disabled", gn.uikit.Btn { h: 32.0, disabled: true }, .None)
+                gn.uikit.button(mut v, "g", "Loading", gn.uikit.Btn { h: 32.0, loading: true }, .None)
+                gn.uikit.icon_button(mut v, "i1", .Refresh, "Refresh", gn.uikit.IconBtn { kind: .Outlined, size: 34.0 }, .None)
+                gn.uikit.icon_button(mut v, "i2", .LayoutGrid, "Grid", gn.uikit.IconBtn { pressed: true }, .None)
+                gn.uikit.icon_button(mut v, "i3", .X, "Close", gn.uikit.IconBtn {}, .None)
+                let keys: [str; 2] = ["Ctrl", "K"]
+                gn.uikit.kbd(mut v, "k", keys)
+            })
+            v.row("p", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.pill(mut v, "a", "Neutral", .Neutral)
+                gn.uikit.pill(mut v, "b", "Installed", .Success, .Some(.Check))
+                gn.uikit.pill(mut v, "c", "Update", .Brand)
+                gn.uikit.pill(mut v, "d", "Warning", .Warning)
+                gn.uikit.pill(mut v, "e", "Failed", .Danger)
+            })
+            v.row("t", ui.Box { gap: 14.0, align: .Center }, |mut v| {
+                gn.uikit.switch_box(mut v, "a", "On", true, false, .None)
+                gn.uikit.switch_box(mut v, "b", "Off", false, false, .None)
+                gn.uikit.checkbox(mut v, "c", "Checked", .On, false, .None)
+                gn.uikit.checkbox(mut v, "d", "Mixed", .Mixed, false, .None)
+                gn.uikit.checkbox(mut v, "e", "Off", .Off, false, .None)
+                gn.uikit.radio(mut v, "f", "Radio", true, false, .None)
+                gn.uikit.radio(mut v, "g", "Radio", false, false, .None)
+            })
+            v.row("sg", ui.Box { gap: 14.0, align: .Center }, |mut v| {
+                let items: [gn.uikit.Segment; 3] = [gn.uikit.Segment { label: "All" }, gn.uikit.Segment { label: "Installed" }, gn.uikit.Segment { label: "Favorites" }]
+                gn.uikit.segments(mut v, "a", items, 1u64, 10.0, false, |n| Msg.N { n })
+                gn.uikit.choice_chip(mut v, "c1", "Action", .Some(12u64), true, false, .None)
+                gn.uikit.choice_chip(mut v, "c2", "Racing", .Some(3u64), false, false, .None)
+            })
+            gn.uikit.select_box(mut v, "sel", "Last played", false, false, false, .Fill, .None)
+            gn.uikit.field(mut v, "f", "Name", "The name appears in the library.", false, 440.0, |mut v| { gn.uikit.select_box(mut v, "x", "Value", true, false, false, .Fill, .None) })
+            gn.uikit.progress_bar(mut v, "pb", 0.4, 440.0)
+            gn.uikit.banner(mut v, "bn", .Warning, .WifiOff, "You are offline", "Changes are saved here and are sent when the connection returns.", 440.0, .Some(("Dismiss", Msg.None)), 0.0, |mut v| { let _ = v.width() })
+            gn.uikit.callout(mut v, "co", .Brand, .InfoCircle, "About this folder", "GameNode only reads this folder. It does not move or delete files in it, and it stops watching it when you remove it.", 440.0)
+        })
+        v.col("b", ui.Box { w: .Fixed { pt: 240.0 }, h: .Hug, gap: 4.0 }, |mut v| {
+            gn.uikit.section_label(mut v, "l", "Library")
+            gn.uikit.nav_item(mut v, "a", "All games", gn.uikit.Nav { icon: .Books, count: .Some(48u64), active: true }, .None)
+            gn.uikit.nav_item(mut v, "b", "Favorites", gn.uikit.Nav { icon: .Star, count: .Some(6u64) }, .None)
+            gn.uikit.nav_item(mut v, "c", "A very long collection name that does not fit", gn.uikit.Nav { icon: .Folder, count: .Some(6u64), warn: true }, .None)
+            gn.uikit.stat_card(mut v, "st", "Achievements", "12 / 40", .Some(0.3), 160.0)
+            gn.uikit.key_value(mut v, "k1", "Developer", "Night Fox Studio")
+            gn.uikit.key_value(mut v, "k2", "Released", "Mar 3, 2024", true)
+            gn.uikit.group_header(mut v, "gh", "Playing", 4u64, true, .None)
+            gn.uikit.radio_card(mut v, "rc", "Automatic", "GameNode selects the best launch option.", true, false, 240.0, .None)
+            gn.uikit.radio_card(mut v, "rd", "Manual", "", false, false, 240.0, .None)
+            gn.uikit.check_line(mut v, "ck", .Success, "Reads your list of games", 240.0)
+            gn.uikit.check_line(mut v, "cl", .Danger, "Never changes your store password", 240.0)
+        })
+    })
+}
+
+fn draw_menu(mut v: ui.View<Msg>) {
+    let items: [gn.uikit.MenuItem<Msg>; 6] = [
+        gn.uikit.item("Play", .PlayerPlay, Msg.None)
+        gn.uikit.item("Add to favorites", .Star, Msg.None)
+        gn.uikit.heading("Manage")
+        gn.uikit.MenuItem { label: "Show hidden", checked: .Some(true), msg: .Some(Msg.None) }
+        gn.uikit.divider()
+        gn.uikit.MenuItem { label: "Remove from library", icon: .Some(.Trash), danger: true, msg: .Some(Msg.None) }
+    ]
+    gn.uikit.menu(mut v, "menu", ui.Rect { x: 500.0, y: 300.0, w: 100.0, h: 34.0 }, 220.0, false, items, Msg.None)
+}
+
+fn draw_modal(mut v: ui.View<Msg>) {
+    let m = gn.uikit.modal(mut v, "modal", gn.uikit.ModalSpec { title: "Match game", subtitle: "Choose the catalog entry for this game", w: 640.0, h: 420.0, footer: true }, Msg.None, |d| Msg.Moved { d })
+    let w = m.w
+    v.col("c", ui.Box { h: .Hug, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| { gn.uikit.para(mut v, "p", "Paragraph text in the modal body that must wrap at the edge of the modal and keep the line height from the style sheet of the React interface.", w - 40.0, gn.uikit.Ink { size: 13.0, lh: 20.0 }) })
+    gn.uikit.modal_end(mut v, move m, |d| Msg.Moved { d }, |mut v| {
+        gn.uikit.flex(mut v, "f")
+        gn.uikit.button(mut v, "c", "Cancel", gn.uikit.Btn { h: 32.0 }, .None)
+        gn.uikit.button(mut v, "o", "Confirm", gn.uikit.Btn { kind: .Primary, h: 32.0 }, .None)
+    })
+}
+
+fn draw_confirm(mut v: ui.View<Msg>) {
+    let p = gn.uikit.confirm(mut v, "confirm", .Danger, .Trash, "Remove this game from your library?", "The game files stay on this computer. Your play time stays in your GameNode account and comes back when you add the game again.", 0.0, Msg.None)
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", "Cancel", gn.uikit.Btn {}, .None)
+        gn.uikit.button(mut v, "o", "Remove", gn.uikit.Btn { kind: .Danger }, .None)
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+priv fn draw_foundations(mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("root", ui.Box { h: .Fill, gap: 20.0, style: v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(28.0) }) }) { mut v =>
+        v.text("title", "GameNode UI kit — foundations", v.style(ui.Style { font: gn.uikit.font(28.0, .Bold), color: .Some(gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY)) }))
+        v.text("sub", "Roboto 400 / 500 / 600 / 700 and colour tokens", v.style(ui.Style { font: gn.uikit.font(13.0, .Regular), color: .Some(t.muted) }))
+        v.row("weights", ui.Box { gap: 20.0, align: .Center }, |mut v| {
+            v.text("w400", "Regular 400", v.style(ui.Style { font: gn.uikit.font(18.0, .Regular), color: .Some(gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY)) }))
+            v.text("w500", "Medium 500", v.style(ui.Style { font: gn.uikit.font(18.0, .Medium), color: .Some(gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY)) }))
+            v.text("w600", "SemiBold 600", v.style(ui.Style { font: gn.uikit.font(18.0, .SemiBold), color: .Some(gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY)) }))
+            v.text("w700", "Bold 700", v.style(ui.Style { font: gn.uikit.font(18.0, .Bold), color: .Some(gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY)) }))
+        })
+        v.row("swatches", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            let cols: [u32; 8] = [gn.uikit.COLOR_PRIMARY, gn.uikit.COLOR_BACKGROUND, gn.uikit.COLOR_SURFACE, gn.uikit.COLOR_RAISED, gn.uikit.COLOR_DANGER, gn.uikit.COLOR_SUCCESS, gn.uikit.COLOR_WARNING, gn.uikit.COLOR_CANVAS]
+            for i in 0..8u64 {
+                let c = gn.uikit.rgb(cols[i])
+                v.rect("sw${i}", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 40.0 }, style: v.style(ui.Style { bg: .Some(c), radius: 6.0, border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)) }) })
+            }
+        })
+        v.row("icons", ui.Box { gap: 10.0, align: .Center }, |mut v| {
+            let names: [gn.uikit.IconName; 10] = [.Search, .Settings, .Star, .StarFilled, .PlayerPlayFilled, .ChevronDown, .Lock, .Trash, .X, .GameNodeLogo]
+            for i in 0..10u64 {
+                gn.uikit.icon(mut v, "ic${i}", names[i], 24.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DEFAULT), 2.0)
+            }
+            gn.uikit.logo_at(mut v, "logo", 28.0)
+        })
+    }
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND)) })
+    v.stack("app", ui.Box { w: .Fill, h: .Fill, style: bg }, |mut v| {
+        if s.page == "foundations" { draw_foundations(mut v) } else { draw_components(mut v) }
+        if s.page == "menu" { draw_menu(mut v) }
+        if s.page == "modal" { draw_modal(mut v) }
+        if s.page == "confirm" { draw_confirm(mut v) }
+    })
+}
+
+priv fn on(mut _s: State, move _msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { cmds }
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemEnv } { gallery_main() }
+}
+
+fn gallery_main() -> u8 needs { ui.WindowHost, std.sys.Env } {
+    let args = std.os.args()
+    let found = "foundations"
+    for idx in 0..args.len() {
+        if args[idx] == "--page" && idx + 1u64 < args.len() {
+            found = args[idx + 1u64].clone()
+        }
+    }
+    gn.uikit.run_app("GameNode UI kit", 960.0, 640.0, State { page: found }, draw, on)
+}

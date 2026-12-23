@@ -1,0 +1,318 @@
+/// Buttons, chips, switches and other controls of `ui/src/components/ui`.
+namespace gn.uikit
+
+/// CSS `opacity: .5` of a disabled control.
+pub const DIM: f32 = 0.2176
+
+@derive(Copy, Eq, Show)
+pub enum ButtonKind { Primary, Secondary, Ghost, Danger }
+
+/// A button. `h` 36 is the "md" size and 32 the "sm" size.
+@derive(Copy)
+pub struct Btn {
+    pub kind: ButtonKind = .Secondary
+    pub h: f32 = 36.0
+    pub icon: Option<IconName> = .None
+    pub trailing: Option<IconName> = .None
+    pub disabled: bool = false
+    pub loading: bool = false
+    /// A turning mark in place of the icon; the button still looks and works as usual.
+    pub busy: bool = false
+    /// Shows the key Esc after the label.
+    pub esc: bool = false
+    pub fill: bool = false
+}
+
+@budget(max_heap_allocs: 0)
+pub fn box_fixed(w: f32, h: f32, style: ui.StyleId) -> ui.Box {
+    ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style, align: .Center, justify: .Center }
+}
+
+pub fn gap_h<Msg>(mut v: ui.View<Msg>, key: str, pt: f32) { v.spacer(key, .Fixed { pt }, .Fixed { pt: 1.0 }) }
+pub fn gap_v<Msg>(mut v: ui.View<Msg>, key: str, pt: f32) { v.spacer(key, .Fixed { pt: 1.0 }, .Fixed { pt }) }
+pub fn flex<Msg>(mut v: ui.View<Msg>, key: str) { v.spacer(key, .Fill, .Fixed { pt: 1.0 }) }
+
+/// A hairline across the parent.
+pub fn hr<Msg>(mut v: ui.View<Msg>, key: str, color: u32 = COLOR_BORDER_SUBTLE) {
+    v.rect(key, ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(rgb(color)) }) })
+}
+
+pub fn vr<Msg>(mut v: ui.View<Msg>, key: str, color: u32 = COLOR_BORDER_SUBTLE) {
+    v.rect(key, ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(color)) }) })
+}
+
+/// A filled and bordered surface style.
+@budget(max_heap_allocs: 0)
+pub fn surface(bg: ui.Color, radius: f32, border: Option<ui.Color>) -> ui.Style {
+    ui.Style { bg: .Some(bg), radius, border_w: if border is .Some(_) { 1.0 } else { 0.0 }, border }
+}
+
+pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: Btn, move msg: Msg) {
+    let off = b.disabled || b.loading
+    let (bg, hover, pressed, color, hover_ink, weight): (ui.Color, ui.Color, ui.Color, u32, u32, Weight) = match b.kind {
+        .Primary => (rgb(COLOR_PRIMARY), rgb(COLOR_PRIMARY_HOVER), rgb(COLOR_TERTIARY), COLOR_TEXT_PRIMARY, 0u32, Weight.SemiBold)
+        .Secondary => (rgb(COLOR_RAISED), rgb(COLOR_SURFACE), rgb(COLOR_SURFACE), COLOR_TEXT_DEFAULT, 0u32, Weight.Medium)
+        .Ghost => (ui.Color.clear(), rgb(COLOR_RAISED), rgb(COLOR_RAISED), COLOR_TEXT_SECONDARY, COLOR_TEXT_DEFAULT, Weight.Medium)
+        .Danger => (rgb(COLOR_DANGER), rgba(COLOR_DANGER, 0.9), rgba(COLOR_DANGER, 0.9), COLOR_TEXT_PRIMARY, 0u32, Weight.Medium)
+    }
+    // A faded orange button: mixed here, because the renderer mixes colours in linear light.
+    let mixed = off && b.kind is .Primary
+    if mixed { bg = rgb(over(COLOR_PRIMARY, 0.5, COLOR_BACKGROUND)); color = over(COLOR_TEXT_PRIMARY, 0.5, COLOR_BACKGROUND) }
+    let style = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: if off { .None } else { .Some(hover) }
+        pressed_bg: if off { .None } else { .Some(pressed) }
+        radius: RADIUS_SM
+        opacity: if off && !mixed { DIM } else { 1.0 }
+        pad: ui.Insets.xy(if b.h >= 36.0 { 16.0 } else { 12.0 }, 0.0)
+        cursor: if off { .Some(.NotAllowed) } else { .None }
+    })
+    v.row(key, ui.Box { w: if b.fill { .Fill } else { .Hug }, h: .Fixed { pt: b.h }, gap: 6.0, align: .Center, justify: .Center, style }, |mut v| {
+        if !off { v.on_click(move msg) } else { v.describe(ui.DISABLED, "") }
+        if b.loading || b.busy { spin_icon(mut v, "i", .Loader2, 16.0, rgb(color)) }
+        else if b.icon is .Some(name) { icon(mut v, "i", name, 16.0, rgb(color), 2.0) }
+        txt(mut v, "t", label, Ink { size: 14.0, weight, color, hover: if off { 0u32 } else { hover_ink } })
+        if b.trailing is .Some(name) { icon(mut v, "x", name, 16.0, rgb(color), 2.0) }
+        if b.esc { kbd(mut v, "k", ["Esc"]) }
+    })
+}
+
+@derive(Copy, Eq, Show)
+pub enum IconButtonKind { Outlined, Toggle, Overlay }
+
+@derive(Copy)
+pub struct IconBtn {
+    pub kind: IconButtonKind = .Toggle
+    pub size: f32 = 28.0
+    pub icon_size: f32 = 16.0
+    pub pressed: bool = false
+    pub disabled: bool = false
+    pub round: bool = false
+    pub danger: bool = false
+    pub color: u32 = COLOR_TEXT_SECONDARY
+}
+
+pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, name: IconName, label: str, b: IconBtn, move msg: Msg) {
+    let hovered = v.is_hovered(v.scope_id().child(key))
+    let (bg, hover): (ui.Color, ui.Color) = match b.kind {
+        .Outlined => (rgb(COLOR_RAISED), rgb(COLOR_SURFACE))
+        .Toggle => (if b.pressed { rgb(COLOR_RAISED) } else { ui.Color.clear() }, if b.danger { subtle(COLOR_DANGER) } else { rgb(COLOR_RAISED) })
+        .Overlay => (rgba(0u32, 0.45), rgba(0u32, 0.6))
+    }
+    let style = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: if b.disabled { .None } else { .Some(hover) }
+        radius: if b.round { b.size / 2.0 } else { RADIUS_CONTROL }
+        border_w: if b.kind == IconButtonKind.Outlined { 1.0 } else { 0.0 }
+        border: if b.kind == IconButtonKind.Outlined { .Some(rgb(COLOR_BORDER_SUBTLE)) } else { .None }
+        opacity: if b.disabled { DIM } else { 1.0 }
+        cursor: if b.disabled { .Some(.NotAllowed) } else { .None }
+    })
+    let color = if b.kind == IconButtonKind.Overlay || b.pressed { COLOR_TEXT_PRIMARY }
+        else if hovered && !b.disabled { if b.danger { COLOR_DANGER } else { COLOR_TEXT_DEFAULT } }
+        else { b.color }
+    v.row(key, box_fixed(b.size, b.size, style), |mut v| {
+        if b.disabled { v.describe(ui.DISABLED, label) } else { v.on_click(move msg); v.describe(0u8, label) }
+        icon(mut v, "i", name, b.icon_size, rgb(color), 2.0)
+    })
+}
+
+/// `Ctrl` `K` key caps.
+/// The keys in `text`, separated by spaces, each as a key cap.
+pub fn kbd_text<Msg>(mut v: ui.View<Msg>, key: str, text: str) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, gap: 4.0, align: .Center }, |mut v| {
+        let n: u64 = 0
+        for part in text.split(" ") { kbd(mut v, "k$n", [part.clone()]); n += 1u64 }
+    })
+}
+
+pub fn kbd<Msg>(mut v: ui.View<Msg>, key: str, keys: [str]) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, gap: 4.0, align: .Center }, |mut v| {
+        v.decorative()
+        let style = v.style(ui.Style { bg: .Some(rgb(COLOR_RAISED)), radius: RADIUS_SM, border_w: 1.0, border: .Some(rgb(COLOR_BORDER_SUBTLE)), pad: ui.Insets.xy(5.0, 0.0) })
+        for n in 0..keys.len() {
+            v.row_ix(n, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, min_w: 18.0, align: .Center, justify: .Center, style }, |mut v| {
+                v.text_box("k", keys[n], .Hug, .Fixed { pt: 14.0 }, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(rgb(COLOR_TEXT_SECONDARY)) }))
+            })
+        }
+    })
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Neutral, Brand, Success, Warning, Danger }
+
+@budget(max_heap_allocs: 0)
+pub fn Tone.color(t: Tone) -> u32 {
+    match t {
+        .Neutral => COLOR_TEXT_MUTED
+        .Brand => COLOR_PRIMARY
+        .Success => COLOR_SUCCESS
+        .Warning => COLOR_WARNING
+        .Danger => COLOR_DANGER
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Tone.bg(t: Tone) -> ui.Color { if t is .Neutral { rgb(COLOR_RAISED) } else { subtle(t.color()) } }
+
+pub fn pill<Msg>(mut v: ui.View<Msg>, key: str, label: str, tone: Tone, name: Option<IconName> = .None) {
+    let color = if tone is .Neutral { COLOR_TEXT_DEFAULT } else { tone.color() }
+    let style = v.style(ui.Style { bg: .Some(tone.bg()), radius: 9.0, pad: ui.Insets.xy(8.0, 0.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, gap: 4.0, align: .Center, style }, |mut v| {
+        if name is .Some(n) { icon(mut v, "i", n, 12.0, rgb(color), 2.0) }
+        txt(mut v, "t", label, Ink { size: 12.0, weight: .Medium, color, lh: 14.0 })
+    })
+}
+
+/// A 34 by 20 switch without a label.
+pub fn switch_box<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, disabled: bool, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(if on && !disabled { COLOR_PRIMARY } else { COLOR_SWITCH_TRACK_OFF }))
+        radius: 10.0
+        pad: ui.Insets.xy(3.0, 3.0)
+        opacity: if disabled { DIM } else { 1.0 }
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: if on { .End } else { .Start }, style }, |mut v| {
+        if !disabled { v.on_click(move msg) }
+        v.describe_switch(on)
+        v.describe(if on { ui.CHECKED } else { 0u8 }, label)
+        v.rect("thumb", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: v.style(ui.Style { bg: .Some(rgb(if on && !disabled { 0xFFFFFFu32 } else { COLOR_TEXT_MUTED })), radius: 7.0 }) })
+    })
+}
+
+@derive(Copy, Eq, Show)
+pub enum Check { Off, On, Mixed }
+
+/// The 16 pt check box alone; put it in a clickable row to give it a label.
+pub fn check_mark<Msg>(mut v: ui.View<Msg>, key: str, state: Check) {
+    let on = !(state is .Off)
+    let style = v.style(ui.Style { bg: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_CANVAS })), radius: RADIUS_SM, border_w: 1.0, border: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_BORDER_STRONG })) })
+    v.row(key, box_fixed(16.0, 16.0, style), |mut v| {
+        match state {
+            .On => icon(mut v, "i", .Check, 12.0, rgb(0xFFFFFFu32), 3.0)
+            .Mixed => icon(mut v, "i", .Minus, 12.0, rgb(0xFFFFFFu32), 3.0)
+            .Off => {}
+        }
+    })
+}
+
+pub fn checkbox<Msg>(mut v: ui.View<Msg>, key: str, label: str, state: Check, disabled: bool, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center, style: v.style(ui.Style { opacity: if disabled { DIM } else { 1.0 } }) }, |mut v| {
+        if !disabled { v.on_click(move msg) }
+        check_mark(mut v, "b", state)
+        if !label.is_empty() { txt(mut v, "t", label, Ink { size: 13.0 }) }
+    })
+}
+
+pub fn radio_mark<Msg>(mut v: ui.View<Msg>, key: str, on: bool) {
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 8.0, border_w: if on { 5.0 } else { 1.5 }, border: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_TEXT_MUTED })) })
+    v.rect(key, ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style })
+}
+
+pub fn radio<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, disabled: bool, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center, style: v.style(ui.Style { opacity: if disabled { DIM } else { 1.0 } }) }, |mut v| {
+        if !disabled { v.on_click(move msg) }
+        radio_mark(mut v, "b", on)
+        txt(mut v, "t", label, Ink { size: 13.0 })
+    })
+}
+
+/// One segment: its label, and an icon that replaces or precedes it.
+pub struct Segment { pub label: str, pub icon: Option<IconName> = .None, pub icon_only: bool = false }
+
+/// A segmented control. `pad` is the inner padding of a segment: 6, 10 or 12. `fill` shares the
+/// parent's width equally.
+pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, items: [Segment], active: u64, pad: f32, fill: bool, pick: |u64| -> Msg) {
+    let style = v.style(ui.Style { bg: .Some(rgb(COLOR_CANVAS)), radius: RADIUS_MD, border_w: 1.0, border: .Some(rgb(COLOR_BORDER_SUBTLE)), pad: ui.Insets.all(4.0) })
+    v.row(key, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed { pt: 34.0 }, gap: 2.0, align: .Center, style }, |mut v| {
+        for n in 0..items.len() {
+            let on = n == active
+            let seg = v.style(ui.Style { bg: .Some(if on { rgb(COLOR_RAISED) } else { ui.Color.clear() }), radius: RADIUS_SEGMENT, pad: ui.Insets.xy(pad, 0.0) })
+            v.row_ix(n, ui.Box { w: if fill { .Fill } else { .Hug }, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, justify: .Center, style: seg }, |mut v| {
+                v.on_click(pick(n))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, items[n].label)
+                if items[n].icon is .Some(name) { icon(mut v, "i", name, 16.0, rgb(if on { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_DIMMED }), 2.0) }
+                if !items[n].icon_only { txt(mut v, "t", items[n].label, Ink { size: 12.0, weight: if on { .SemiBold } else { .Regular }, color: if on { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_SECONDARY } }) }
+            })
+        }
+    })
+}
+
+pub fn choice_chip<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: Option<u64>, on: bool, disabled: bool, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(if on { subtle(COLOR_PRIMARY) } else { rgb(COLOR_SURFACE) })
+        hover_bg: if on || disabled { .None } else { .Some(rgb(COLOR_RAISED)) }
+        radius: 13.0
+        border_w: 1.0
+        border: .Some(rgb(if on { COLOR_PRIMARY } else { COLOR_BORDER_SUBTLE }))
+        pad: ui.Insets.xy(10.0, 0.0)
+        opacity: if disabled { DIM } else { 1.0 }
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, style }, |mut v| {
+        if !disabled { v.on_click(move msg) }
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        txt(mut v, "t", label, Ink { size: 12.0, weight: if on { .SemiBold } else { .Regular }, color: if on { COLOR_TEXT_PRIMARY } else { COLOR_TEXT_DEFAULT } })
+        if count is .Some(n) { txt(mut v, "n", "${n}", Ink { size: 12.0, color: COLOR_TEXT_DIMMED }) }
+    })
+}
+
+pub fn progress_bar<Msg>(mut v: ui.View<Msg>, key: str, ratio: f32, width: f32, height: f32 = 6.0) {
+    let r = std.num.clamp<f32>(ratio, 0.0, 1.0)
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height }, style: v.style(ui.Style { bg: .Some(rgb(COLOR_RAISED)), radius: height / 2.0, clip_children: true }) }, |mut v| {
+        v.describe(0u8, "${(r * 100.0).to_u64()}%")
+        if r > 0.0 { v.rect("f", ui.Box { w: .Fixed { pt: width * r }, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(COLOR_PRIMARY)), radius: height / 2.0 }) }) }
+    })
+}
+
+/// A box of plain text input. `id` in messages comes from the caller's `send`.
+@derive(Copy)
+pub struct Input {
+    pub w: ui.Sizing = .Fill
+    pub h: f32 = 34.0
+    pub icon: Option<IconName> = .None
+    pub bg: u32 = COLOR_SURFACE
+    pub size: f32 = 13.0
+    pub focused: bool = false
+}
+
+pub fn text_input<Msg>(mut v: ui.View<Msg>, key: str, label: str, placeholder: str, f: ui.TextField, i: Input, send: |move ui.FieldChange| -> Msg, focus: |bool| -> Msg) -> ui.Id {
+    let id = ui.Id.none()
+    let style = v.style(ui.Style { bg: .Some(rgb(i.bg)), radius: RADIUS_CONTROL, border_w: 1.0, border: .Some(rgb(if i.focused { COLOR_PRIMARY } else { COLOR_BORDER_SUBTLE })), pad: ui.Insets.xy(10.0, 0.0) })
+    v.row(key, ui.Box { w: i.w, h: .Fixed { pt: i.h }, gap: 8.0, align: .Center, style }, |mut v| {
+        if i.icon is .Some(name) { icon(mut v, "i", name, 14.0, rgb(COLOR_TEXT_DIMMED), 2.0) }
+        id = bare_input(mut v, "f", label, placeholder, f, i.size, send, focus)
+    })
+    id
+}
+
+/// The text field alone, with no frame, and its placeholder. Gives the identity of the field,
+/// which `ui.Cmds.focus` takes; `focus` tells when the keyboard comes and goes.
+pub fn bare_input<Msg>(mut v: ui.View<Msg>, key: str, label: str, placeholder: str, f: ui.TextField, size: f32, send: |move ui.FieldChange| -> Msg, focus: |bool| -> Msg) -> ui.Id {
+    let id = ui.Id.none()
+    let empty = f.value.is_empty() && f.marked_line.is_empty()
+    v.stack(key, ui.Box { h: .Fixed { pt: size * 1.7 } }, |mut v| {
+        // An empty field draws its label, which is then the placeholder.
+        let style = v.style(ui.Style { font: font(size, .Regular), pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true }, color: .Some(rgb(if empty { COLOR_TEXT_DIMMED } else { COLOR_TEXT_PRIMARY })), caret_ink: .Some(rgb(COLOR_TEXT_PRIMARY)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("in", if empty { if placeholder.is_empty() { " " } else { placeholder } } else { label }, f, ui.FieldSpec { h: .Fill, style }, send)
+        id = v.last_id()
+        v.on_input(|move e| match e.kind { .Focus => .Send(focus(true)), .Blur => .Send(focus(false)), _ => .Pass })
+    })
+    id
+}
+
+/// A select button; the caller opens a menu under it.
+pub fn select_box<Msg>(mut v: ui.View<Msg>, key: str, label: str, open: bool, disabled: bool, compact: bool, w: ui.Sizing, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(COLOR_SURFACE))
+        radius: RADIUS_CONTROL
+        border_w: 1.0
+        border: .Some(rgb(if open { COLOR_PRIMARY } else { COLOR_BORDER_SUBTLE }))
+        pad: ui.Insets.xy(if compact { 8.0 } else { 10.0 }, 0.0)
+        opacity: if disabled { DIM } else { 1.0 }
+    })
+    v.row(key, ui.Box { w, h: .Fixed { pt: if compact { 30.0 } else { 34.0 } }, gap: if compact { 6.0 } else { 8.0 }, align: .Center, style }, |mut v| {
+        if !disabled { v.on_click(move msg) }
+        txt_fill(mut v, "t", label, Ink { size: if compact { 12.0 } else { 13.0 }, color: if compact { COLOR_TEXT_DEFAULT } else { COLOR_TEXT_PRIMARY } })
+        icon(mut v, "c", .ChevronDown, if compact { 12.0 } else { 14.0 }, rgb(COLOR_TEXT_DIMMED), 2.0)
+    })
+}

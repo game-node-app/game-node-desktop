@@ -1,0 +1,37 @@
+namespace gn.plugin_tool
+
+const MANIFEST: str = "{\"schema\":1,\"id\":\"com.example.one\",\"kind\":\"extension\",\"name\":\"One\",\"version\":\"1.0.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.9.9\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"abi\":\"gnu\",\"entrypoint\":\"bin/one\"}],\"publisher\":{\"name\":\"Someone\",\"key_id\":\"main\",\"public_key\":\"KEY\"},\"license\":{\"expression\":\"MIT\",\"files\":[\"LICENSE\"]}}"
+
+fn t_run(list: [str]) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock, gn.os.Native } { try { run(list)? } catch { Stop { why } => "stop: $why" } }
+
+test "a key signs a package, a bundle and an update list" {
+    provide { std.sys.Host } { provide { gn.os.Native } {
+        let dir = std.r#test.TempDir.with_prefix("gn-tool")?
+        defer dir.close()?
+        let key = gn.os.join(dir.path(), "key.json")
+        let folder = gn.os.join(dir.path(), "one")
+        let one = gn.os.join(dir.path(), "one.gnplugin")
+        let set = gn.os.join(dir.path(), "set.gnbundle")
+        let list = gn.os.join(dir.path(), "index.json")
+        let made = t_run(["keygen", key.clone(), "--development"])
+        assert made.starts_with("public_key: ")
+        assert t_run(["keygen", key.clone()]).starts_with("stop: ")
+        let public = made.split("\n")[0][12u64..made.split("\n")[0].len()].clone()
+        std.sys.Fs.make_dir_all(gn.os.join(folder, "bin"))?
+        std.sys.Fs.write(gn.os.join(folder, "plugin.json"), std.bytes.of_str(MANIFEST))?
+        std.sys.Fs.write(gn.os.join(folder, "LICENSE"), std.bytes.of_str("MIT"))?
+        std.sys.Fs.write(gn.os.join(gn.os.join(folder, "bin"), "one"), std.bytes.of_str("program"))?
+        // The manifest must name the key that signs.
+        assert t_run(["pack", folder.clone(), one.clone(), "--key", key.clone()]).starts_with("stop: public_key")
+        std.sys.Fs.write(gn.os.join(folder, "plugin.json"), std.bytes.of_str(std.text.replace(MANIFEST, "KEY", public)))?
+        assert t_run(["pack", folder.clone(), one.clone(), "--key", key.clone()]).contains("(test key)")
+        assert t_run(["verify", one.clone()]).starts_with("extension com.example.one 1.0.0: One")
+        assert t_run(["bundle", set.clone(), "--key", key.clone(), "--id", "com.example.set", "--name", "Set", "--version", "1.0.0", one.clone()]).starts_with("bundle com.example.set 1.0.0: Set")
+        assert t_run(["index", list.clone(), "--key", key.clone(), "--sequence", "3", "https://example.com/one=1.gnplugin=$one"]).starts_with("Put it")
+        let x = gn.plugin_pack.read_index(std.sys.Fs.read(list)?, "com.example.one", public, 2u64, std.sys.Clock.wall().ns / 1_000_000_000)?
+        assert x.releases[0].package_url == "https://example.com/one=1.gnplugin"
+        assert x.newest("0.9.0", "linux", "x86_64") is .Some(_)
+        assert t_run(["index", list.clone(), "--key", key.clone(), "--sequence", "3", "http://example.com/a=$one"]).starts_with("stop: ")
+        assert t_run(["pack", folder.clone()]).starts_with("stop: gnplugin keygen")
+    } }
+}

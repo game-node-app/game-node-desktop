@@ -1,0 +1,58 @@
+namespace gn.store
+
+fn world() -> gn.library.Machine {
+    let m = gn.library.Machine { account: "u1", phase: .Ready, now: 100, account_read_at: 90 }
+    let fields: Map<str, str> = Map.new()
+    fields.insert("execution", "proton")
+    m.entries.insert("steam:1", gn.library.Entry { key: "steam:1", provider: "steam", store_id: "1", name: .Some("Ação \"x\""), fields: move fields, installed: true, target: .Some(gn.library.Target { spec: .Uri("steam://run/1"), approved: true }) })
+    m.scans.insert("steam", gn.library.Scan { provider: "steam", last_catalog_at: .Some(5), catalog_error: .Some(.Expired) })
+    m.games.insert(7u64, gn.library.Game { id: 7u64, name: "Game", platforms: ["PC"] })
+    m.favorites.insert(7u64, gn.library.Favorite { on: true, pending: true })
+    m.hidden.insert("steam:1")
+    m.account_entries.insert(7u64, gn.library.AccountEntry { id: "e", game_id: 7u64, status: .Some(.Playing) })
+    m.layout.scope = .Collection("c1")
+    m.layout.collapsed_groups = [gn.contract.CollapsedGroup { by: .Store, id: "steam" }]
+    m
+}
+
+fn round_trip() -> () needs { sql.Db } fails { sql.Error } {
+    prepare()?
+    prepare()?
+    let m = world()
+    let effects: Vec<gn.library.Effect> = [.SaveLayout, .SaveProvider("steam"), .SaveGames([7u64]), .SaveFavorite(7u64), .SaveHidden { keys: [], hidden: true }, .SaveAccount]
+    for f in effects { write(library_changes(m, f))? }
+    write([put(library_set("u1", "views"), "3", gn.contract.SavedView { id: 3u64, name: "V", payload: gn.contract.SavedViewPayload { filters: gn.contract.LibraryFilters { release: .Decade(1990) } } })])?
+    let (c, layout) = load_library("u1")?
+    assert c.entries.len() == 1u64
+    assert c.entries[0].name == .Some("Ação \"x\"")
+    assert c.entries[0].field("execution") == "proton"
+    assert c.entries[0].target is .Some(t) && t.approved && t.spec.same(.Uri("steam://run/1"))
+    assert c.scans[0].catalog_error == .Some(.Expired)
+    assert c.games[0].platforms == ["PC"]
+    assert c.favorites[0].1.pending
+    assert c.hidden == ["steam:1"]
+    assert c.account_read_at == .Some(90)
+    assert c.account_entries[0].status == .Some(.Playing)
+    assert c.saved_views[0].payload.filters.release == .Decade(1990)
+    assert layout == .Some(m.layout.clone())
+    let (none, no_layout) = load_library("u2")?
+    assert none.entries.is_empty() && no_layout is .None
+    write([.Drop { set: library_set("u1", "views"), key: "3" }, .Clear(library_set("u1", "games"))])?
+    let (after, _) = load_library("u1")?
+    assert after.games.is_empty() && after.saved_views.is_empty()
+}
+
+test "the library cache survives the database" { provide { sql.sqlite.Memory } { round_trip()? } }
+
+test "a file keeps its documents and a bad one is skipped" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-db")?
+        defer dir.close()?
+        let path = dir.join("a.sqlite3")?
+        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { round_trip()?; write([.Put { set: "x", key: "bad", value: "{" }, put("x", "good", 5u64)])? }
+        provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } {
+            assert read_docs<u64>("x")? == [("good", 5u64)]
+            assert load_library("u1")?.0.entries.len() == 1u64
+        }
+    }
+}

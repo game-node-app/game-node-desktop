@@ -1,0 +1,88 @@
+/// The library cache of one GameNode account as documents.
+namespace gn.store
+
+@derive(std.Json)
+struct Names { keys: Vec<str> = [] }
+@derive(std.Json)
+struct AccountDoc { read_at: i64, entries: Vec<gn.library.AccountEntry> = [], collections: Vec<gn.library.Collection> = [] }
+@derive(std.Json)
+struct FavoriteDoc { id: u64, on: bool, pending: bool }
+
+pub fn library_set(account: str, part: str) -> str { "library/$account/$part" }
+
+pub fn load_library(account: str) -> (gn.library.Cache, Option<gn.contract.LibraryLayout>) needs { sql.Db } fails { sql.Error } {
+    let c = gn.library.Cache {}
+    for d in read_docs<Vec<gn.library.Entry>>(library_set(account, "entries"))? { for e in d.1 { c.entries.push(e.clone()) } }
+    for d in read_docs<gn.library.Scan>(library_set(account, "scans"))? { c.scans.push(d.1.clone()) }
+    for d in read_docs<Vec<gn.library.AutoMatch>>(library_set(account, "matches"))? { for a in d.1 { c.auto_matches.push(a.clone()) } }
+    for d in read_docs<gn.library.Chosen>(library_set(account, "choices"))? { c.chosen.push(d.1.clone()) }
+    for d in read_docs<gn.library.Game>(library_set(account, "games"))? { c.games.push(d.1.clone()) }
+    for d in read_docs<gn.contract.SavedView>(library_set(account, "views"))? { c.saved_views.push(d.1.clone()) }
+    for d in read_docs<str>(library_set(account, "covers"))? { c.covers.push((d.0.clone(), d.1.clone())) }
+    for d in read_docs<str>(library_set(account, "names"))? { c.names.push((d.0.clone(), d.1.clone())) }
+    c.saved_views.sort_by(|a, b| a.position.cmp(b.position))
+    let one = library_set(account, "state")
+    if read_doc<Vec<FavoriteDoc>>(one, "favorites")? is .Some(list) { for f in list { c.favorites.push((f.id, gn.library.Favorite { on: f.on, pending: f.pending })) } }
+    if read_doc<Names>(one, "excluded")? is .Some(n) { c.excluded = n.keys.clone() }
+    if read_doc<Names>(one, "hidden")? is .Some(n) { c.hidden = n.keys.clone() }
+    if read_doc<AccountDoc>(one, "account")? is .Some(a) {
+        c.account_read_at = .Some(a.read_at)
+        c.account_entries = a.entries.clone()
+        c.collections = a.collections.clone()
+    }
+    (move c, read_doc<gn.contract.LibraryLayout>(one, "layout")?)
+}
+
+fn sorted_keys(s: Set<str>) -> Names {
+    let keys: Vec<str> = [k.clone() for k in s.items_view()]
+    keys.sort()
+    Names { keys }
+}
+
+fn account_doc(m: gn.library.Machine) -> AccountDoc {
+    let d = AccountDoc { read_at: m.account_read_at, collections: m.collections.clone() }
+    for a in m.account_entries.values_view() { d.entries.push(a.clone()) }
+    d
+}
+
+/// What a storage effect of the library writes. Other effects write nothing.
+pub fn library_changes(m: gn.library.Machine, f: gn.library.Effect) -> Vec<Change> {
+    let out: Vec<Change> = []
+    let a = m.account.clone()
+    if a.is_empty() { return out }
+    let one = library_set(a, "state")
+    match f {
+        .SaveLayout => out.push(put(one, "layout", m.layout))
+        .SaveProvider(id) => out = provider_changes(m, id)
+        .SaveTarget(key) => { if m.entries.get_view(key) is .Some(e) { out = provider_changes(m, e.provider) } }
+        .SaveGames(ids) => { for id in ids { if m.games.get_view(id) is .Some(g) { out.push(put(library_set(a, "games"), "$id", g)) } } }
+        .SaveMatches { category, .. } => {
+            let list: Vec<gn.library.AutoMatch> = []
+            for x in m.autos.values_view() { if x.category == category { list.push(x.clone()) } }
+            out.push(put(library_set(a, "matches"), "$category", list))
+        }
+        .SaveChoice(key) => { if m.chosen.get_view(key) is .Some(c) { out.push(put(library_set(a, "choices"), key, c)) } }
+        .ForgetChoice(key) => out.push(.Drop { set: library_set(a, "choices"), key: key.clone() })
+        .SaveFavorite(_) => {
+            let list: Vec<FavoriteDoc> = []
+            for (id, f) in m.favorites.entries() { if f.on || f.pending { list.push(FavoriteDoc { id, on: f.on, pending: f.pending }) } }
+            out.push(put(one, "favorites", list))
+        }
+        .DeleteView(id) => out.push(.Drop { set: library_set(a, "views"), key: "$id" })
+        .SaveHidden { .. } => out.push(put(one, "hidden", sorted_keys(m.hidden)))
+        .SaveExcluded => out.push(put(one, "excluded", sorted_keys(m.excluded)))
+        .SaveAccount | .SaveAccountEntry(_) => out.push(put(one, "account", account_doc(m)))
+        _ => {}
+    }
+    out
+}
+
+fn provider_changes(m: gn.library.Machine, id: str) -> Vec<Change> {
+    let list: Vec<gn.library.Entry> = []
+    for e in m.entries.values_view() { if e.provider == id && (e.visible() || m.chosen.contains(e.key)) { list.push(e.clone()) } }
+    let out = [put(library_set(m.account, "entries"), id, list)]
+    let all: Vec<Change> = []
+    for c in move out { all.push(move c) }
+    if m.scans.get_view(id) is .Some(s) { all.push(put(library_set(m.account, "scans"), id, s)) }
+    all
+}

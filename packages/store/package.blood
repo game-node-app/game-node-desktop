@@ -1,0 +1,11 @@
+/// The local database: one SQLite file with small JSON documents, grouped by name.
+Package {
+    name: "gn.store"
+    deps: [
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.library" }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+    test_caps: [.Fs, .Random, .Clock, .Process]
+}

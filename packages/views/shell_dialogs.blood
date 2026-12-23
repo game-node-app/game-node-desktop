@@ -1,0 +1,268 @@
+/// The small windows of the shell: palette, shortcuts, saved views and the sync explanation.
+namespace gn.views
+
+// ---- Command palette --------------------------------------------------------------------------
+
+enum Found {
+    Game { key: str, action: str, note: str }
+    Act { icon: gn.uikit.IconName, msg: Msg }
+}
+struct Hit { group: str, label: str, found: Found }
+
+const TOPICS: [(str, str, Topic); 12] = [
+    ("settings.account", "settings.sessionAndIdentity", .Account), ("settings.account", "settings.sync", .Account), ("settings.account", "settings.playtimeSource", .Account)
+    ("settings.stores", "settings.detectedStores", .Stores), ("settings.stores", "drmFree.drmFreeGames", .Stores), ("settings.stores", "settings.familyMember", .Stores)
+    ("plugins.navTitle", "plugins.navDescription", .Plugins), ("settings.backups", "settings.automaticProtection", .Backups), ("settings.backups", "Backup destination", .Backups)
+    ("settings.tools", "Tool download cache", .Tools), ("settings.tools", "Supported tools", .Tools), ("settings.about", "settings.aboutGamenodeDesktop", .About)
+]
+
+fn hits(a: App) -> Vec<Hit> {
+    let text: str = a.text("palette").trim().clone()
+    let needle = gn.text.lower(text)
+    let out: Vec<Hit> = []
+    let .Some(l) = a.snap.library else { return out }
+    let games = a.t("Palette::Games")
+    let any = false
+    for e in l.palette {
+        if !needle.is_empty() && !gn.text.lower(e.title).contains(needle) { continue }
+        any = true
+        if out.len() >= 5u64 { break }
+        let action = if e.installed { "Palette::Play" } else if l.rows.any(|r| r.key == e.key && r.owned) { "Palette::Install" } else { "Palette::Open" }
+        let time = if e.seconds is .Some(_) { short_time(a, e.seconds) } else { "" }
+        let note = if !e.installed { a.t1("Palette::{} · Not installed", e.provider_name) } else if time.is_empty() { "${e.provider_name} · ${a.t("Library::Installed")}" } else { a.t2("Palette::{} · Installed · {}", e.provider_name, time) }
+        out.push(Hit { group: games.clone(), label: e.title.clone(), found: .Game { key: e.key.clone(), action: action.clone(), note } })
+    }
+    let list = l.layout.view is .List
+    let acts: Vec<Hit> = []
+    let group = a.t("Palette::Actions")
+    if !text.is_empty() && !any { acts.push(Hit { group: group.clone(), label: a.t1("Palette::Search “{}” on GameNode", text), found: .Act { icon: .Compass, msg: .All([.Go(.Catalog), .Fill { name: "catalog", text: text.clone() }]) } }) }
+    let plain: [(str, gn.uikit.IconName, Msg); 4] = [
+        ("Palette::Add DRM-free game…", .Folder, .Do(.Local(.PickGame))), ("Palette::Rescan library", .Refresh, .Lib(.Scan))
+        ("Palette::Open keyboard shortcuts", .Keyboard, .Show(.Shortcuts)), ("Palette::Toggle grid / list", if list { .LayoutGrid } else { .LayoutList }, .All([.Go(.Library), .Lib(.SetView(if list { .Grid } else { .List }))]))
+    ]
+    for n in 0..4u64 {
+        let label = a.t(plain[n].0)
+        if needle.is_empty() || gn.text.lower(label).contains(needle) { acts.push(Hit { group: group.clone(), label, found: .Act { icon: plain[n].1, msg: plain[n].2.clone() } }) }
+    }
+    for n in 0..std.num.min<u64>(5u64, acts.len()) { out.push(acts[n].clone()) }
+    let settings = a.t("Palette::Settings")
+    let used: u64 = 0
+    for n in 0..TOPICS.len() {
+        let (topic, item, go) = TOPICS[n]
+        let label = "$settings › ${a.t(topic)} › ${a.t(item)}"
+        if used < 5u64 && (needle.is_empty() || gn.text.lower(label).contains(needle)) { used += 1u64; out.push(Hit { group: settings.clone(), label, found: .Act { icon: .Settings, msg: .Settings(go) } }) }
+    }
+    out
+}
+
+/// Shows game `key` even when a search, a filter or a group hides it, and selects it.
+fn go_to(mut a: App, key: str) {
+    let seen = a.snap.library is .Some(l) && l.rows.any(|r| r.key == key)
+    a.page = .Library
+    if !seen {
+        if !a.text("search").is_empty() { a.set_text("search", ""); send(mut a, .Library(.SetSearch(""))) }
+        send(mut a, .Library(.SetFilters(gn.contract.LibraryFilters {})))
+        send(mut a, .Library(.SetScope(.All)))
+        send(mut a, .Library(.SetAllGroupsCollapsed(false)))
+    }
+    send(mut a, .Library(.Select { key: key.clone(), mode: .Replace }))
+}
+
+fn palette_step(mut a: App, move step: PaletteStep, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    let all = hits(a)
+    if all.is_empty() { return }
+    let n = all.len()
+    let run = n
+    match step {
+        .Down => { a.palette_at = (a.palette_at + 1u64) % n }
+        .Up => { a.palette_at = (a.palette_at + n - 1u64) % n }
+        .Hover(x) => { a.palette_at = x }
+        .Run => { run = a.palette_at }
+        .Pick(x) => { run = x }
+        .Menu => {
+            let at = std.num.min<u64>(a.palette_at, n - 1u64)
+            if all[at].found is .Game { key, .. } {
+                let k = key.clone()
+                a.dialogs.retain(|x| !(x is .Palette))
+                go_to(mut a, k)
+                a.menu = .Game
+                a.at = ui.Rect { x: a.w / 2.0, y: a.h / 3.0, w: 0.0, h: 0.0 }
+            }
+        }
+    }
+    if run >= n { return }
+    a.dialogs.retain(|x| !(x is .Palette))
+    match all[run].found {
+        .Game { key, action, .. } => {
+            let k = key.clone()
+            let play = action == "Palette::Play"
+            go_to(mut a, k)
+            if action == "Palette::Open" { send(mut a, .Library(.SetDetailOpen(true))) } else { send(mut a, .Launch { key: k.clone(), kind: if play { .Play } else { .Install } }) }
+        }
+        .Act { msg, .. } => on(mut a, msg.clone(), mut cmds)
+    }
+}
+
+fn palette(a: App, mut v: ui.View<Msg>) {
+    let all = hits(a)
+    let w = std.num.min<f32>(600.0, v.width() - 32.0)
+    let most = std.num.min<f32>(520.0, v.height() - 140.0)
+    let tall: f32 = 12.0
+    let last = ""
+    for h in all { if h.group != last { tall += 27.4; last = h.group.clone() }; tall += 40.0 }
+    if all.is_empty() { tall += 64.8 }
+    let list_h = std.num.min<f32>(tall, most - 52.0 - 39.0 - 2.0)
+    let dim = gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }
+    let l = gn.uikit.layer(mut v, "palette", (v.width() - w) / 2.0, 96.0, 0.62, Msg.Hide)
+    v.key(.Up, ui.Mods {}, .Palette(.Up))
+    v.key(.Down, ui.Mods {}, .Palette(.Down))
+    v.key(.Enter, ui.Mods {}, .Palette(.Run))
+    v.key(.F { n: 10u8 }, ui.Mods { shift: true }, .Palette(.Menu))
+    let style = v.style(gn.uikit.shadow(ui.Style { overlay: true, blocks_input: true, clip_children: true, ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), 10.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_OVERLAY))) }, gn.uikit.SHADOW_DIALOG))
+    v.col("p", ui.Box { w: .Fixed { pt: w }, h: .Hug, style }, |mut v| {
+        v.describe_dialog()
+        v.row("q", ui.Box { h: .Fixed { pt: 52.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
+            gn.uikit.icon(mut v, "i", .Search, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+            field_bare(a, mut v, "palette", a.t("Palette::Search games, actions and settings"), a.t("Palette::Search games, actions and settings"), 14.0)
+            gn.uikit.kbd(mut v, "esc", ["Esc"])
+        })
+        gn.uikit.hr(mut v, "l1")
+        v.scroll("list", ui.Box { h: .Fixed { pt: list_h }, pad: ui.Insets.all(6.0) }, |mut v| {
+            let before = ""
+            for n in 0..all.len() {
+                let h = all[n]
+                if h.group != before {
+                    before = h.group.clone()
+                    v.row_at("g", n, ui.Box { h: .Fixed { pt: 27.4 }, pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 4.0, specified: true } }, |mut v| { gn.uikit.label_caps(mut v, "t", h.group, gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8) })
+                }
+                let on = n == std.num.min<u64>(a.palette_at, all.len() - 1u64)
+                let style = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.COLOR_RAISED) } else { ui.Color.clear() }), radius: 6.0, pad: ui.Insets.xy(10.0, 0.0) })
+                let row = v.open_row_at("r", n, ui.Box { h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center, style })
+                v.on_click(.Palette(.Pick(n)))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, h.label)
+                let name: gn.uikit.IconName = match h.found { .Game { .. } => .DeviceGamepad2, .Act { icon, .. } => icon }
+                gn.uikit.icon(mut v, "i", name, 16.0, gn.uikit.rgb(if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_SECONDARY }), 1.75)
+                let c = v.open_col("c", ui.Box { h: .Hug })
+                gn.uikit.txt_fill(mut v, "t", h.label, gn.uikit.Ink { size: 13.0, weight: if on { .Medium } else { .Regular }, color: if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT } })
+                if h.found is .Game { note, .. } { gn.uikit.txt_fill(mut v, "n", note, dim) }
+                v.end(move c)
+                if h.found is .Game { action, .. } { gn.uikit.txt(mut v, "a", a.t(action), dim) }
+                v.end(move row)
+                v.on_input(|move e| match e.kind { .Move => .Send(.Palette(.Hover(n))), _ => .Pass })
+            }
+            if all.is_empty() { v.col("none", ui.Box { h: .Hug, align: .Center, pad: ui.Insets.xy(12.0, 24.0) }, |mut v| { gn.uikit.txt(mut v, "t", a.t("Palette::No results"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }) }
+        })
+        gn.uikit.hr(mut v, "l2")
+        v.row("foot", ui.Box { h: .Fixed { pt: 38.0 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
+            let arrows = a.t("Palette::Arrows")
+            let keys: [(str, str); 3] = [(arrows, "Palette::navigate"), ("Enter", "Palette::open"), ("Shift F10", "Palette::game actions")]
+            for n in 0..3u64 { v.row_ix(n, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| { gn.uikit.kbd_text(mut v, "k", keys[n].0); gn.uikit.txt(mut v, "t", a.t(keys[n].1), dim) }) }
+        })
+    })
+    gn.uikit.layer_end(mut v, move l)
+}
+
+// ---- Shortcuts --------------------------------------------------------------------------------
+
+fn title(mut v: ui.View<Msg>, text: str) { gn.uikit.txt_fill(mut v, "title", text, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 18.0 }) }
+
+fn shortcuts(a: App, mut v: ui.View<Msg>) {
+    let click = "Ctrl ${a.t("Shortcuts::Click (key name)")}"
+    let all: [(str, str); 16] = [
+        ("Shortcuts::General", ""), ("Shortcuts::Command palette", "Ctrl K"), ("Shortcuts::Settings", "Ctrl ,"), ("Shortcuts::Rescan", "F5"), ("Shortcuts::Quit", "Ctrl Q")
+        ("Shortcuts::Library", ""), ("Shortcuts::Search", "Ctrl F"), ("Shortcuts::Filters", "Ctrl Shift F"), ("Shortcuts::Grid / list", "Ctrl L")
+        ("Shortcuts::Selected game", ""), ("Shortcuts::Play", "Enter"), ("Shortcuts::Favorite", "F"), ("Shortcuts::Details panel", "Ctrl I"), ("Shortcuts::Context menu", "Shift F10"), ("Shortcuts::Select several", click), ("Shortcuts::Select all", "Ctrl A")
+    ]
+    let p = gn.uikit.sheet(mut v, "shortcuts", 454.0, 16.0, 11.0, Msg.Hide)
+    v.row("h", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| { title(mut v, a.t("Shortcuts::Keyboard shortcuts")); gn.uikit.icon_button(mut v, "x", .X, a.t("Settings::Close"), gn.uikit.IconBtn {}, .Hide) })
+    v.scroll("b", ui.Box { h: .Fixed { pt: std.num.min<f32>(484.7, v.height() - 180.0) } }, |mut v| {
+        for n in 0..all.len() {
+            let (label, keys) = all[n]
+            if keys.is_empty() {
+                v.row_at("s", n, ui.Box { h: .Fixed { pt: if n == 0u64 { 17.4 } else { 28.9 } }, pad: ui.Insets { left: 0.0, top: if n == 0u64 { 0.0 } else { 11.5 }, right: 0.0, bottom: 2.0, specified: true } }, |mut v| { gn.uikit.label_caps(mut v, "t", a.t(label), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8) })
+            } else {
+                v.row_at("r", n, ui.Box { h: .Fixed { pt: 31.5 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }, |mut v| { gn.uikit.txt_fill(mut v, "t", a.t(label), gn.uikit.Ink { size: 13.0 }); gn.uikit.kbd_text(mut v, "k", keys) })
+            }
+        }
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+// ---- Saved views ------------------------------------------------------------------------------
+
+/// Saves or renames a view; `id` is 0 for a new one.
+fn save_view(a: App, mut v: ui.View<Msg>, id: u64) {
+    let .Some(l) = a.snap.library else { return }
+    let text: str = a.text("view-name").trim().clone()
+    let same = gn.text.lower(text)
+    let twice = l.saved_views.any(|x| x.id != id && gn.text.lower(x.name) == same)
+    let old = ""
+    for x in l.saved_views { if x.id == id { old = x.name.clone() } }
+    let ready = !text.is_empty() && !twice && text != old && (id > 0u64 || l.can_save_view)
+    let note = if twice { a.t("Views::A view with this name already exists") } else if text.is_empty() && a.value("view-touched") == "1" { a.t("Views::Enter a name for this view.") } else { "" }
+    let done: Msg = .All([.Lib(if id == 0u64 { .SaveView(text.clone()) } else { .RenameView { id, name: text.clone() } }), .Hide])
+    let p = gn.uikit.sheet(mut v, "save-view", 340.0, 16.0, 12.0, Msg.Hide)
+    if ready { v.key(.Enter, ui.Mods {}, done.clone()) }
+    title(mut v, a.t(if id == 0u64 { "Views::Save as view" } else { "Views::Rename view" }))
+    v.col("n", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+        gn.uikit.txt(mut v, "l", a.t("Views::Name"), gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY })
+        field_input(a, mut v, "i", "view-name", a.t("Views::Name"), "", gn.uikit.Input { focused: true })
+    })
+    let names: Vec<PillText> = [PillText { text: scope_title(a, l), tone: .Neutral }]
+    for c in filter_chips(a, l) { names.push(PillText { text: if c.value.is_empty() { c.label.clone() } else { "${c.label} ${c.value}" }, tone: .Neutral }) }
+    names.push(PillText { text: a.t1("Views::Sort: {}", sort_label(a, l.layout.sort)), tone: .Neutral })
+    names.push(PillText { text: a.t1("Views::Group: {}", if l.layout.group is .None { a.t("Library::No grouping") } else { group_by_label(a, l.layout.group) }), tone: .Neutral })
+    names.push(PillText { text: a.t(if l.layout.view is .Grid { "Library::Grid" } else { "Library::List" }), tone: .Neutral })
+    v.col("in", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.all(11.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 4.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        gn.uikit.label_caps(mut v, "l", a.t("Views::Includes"), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8)
+        pill_lines(mut v, names, 340.0 - 34.0 - 22.0)
+    })
+    v.row("w", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+        gn.uikit.icon(mut v, "i", .Bookmark, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+        gn.uikit.para(mut v, "t", a.t("Views::Appears under “Collections and views” in the sidebar"), 340.0 - 34.0 - 22.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+    })
+    if !note.is_empty() { gn.uikit.para(mut v, "err", note, 306.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER }) }
+    v.row("a", ui.Box { h: .Hug, gap: 8.0, justify: .End }, |mut v| {
+        gn.uikit.button(mut v, "c", a.t("Views::Cancel"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "s", a.t(if id == 0u64 { "Views::Save view" } else { "Views::Rename view" }), gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: !ready }, move done)
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+fn delete_view(a: App, mut v: ui.View<Msg>, id: u64) {
+    let name = "$id"
+    if a.snap.library is .Some(l) { for x in l.saved_views { if x.id == id { name = x.name.clone() } } }
+    let p = gn.uikit.sheet(mut v, "delete-view", 400.0, 16.0, 16.0, Msg.Hide)
+    gn.uikit.para(mut v, "title", a.t1("Views::Delete view “{}”?", name), 366.0, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+    v.row("a", ui.Box { h: .Hug, gap: 8.0, justify: .End }, |mut v| {
+        gn.uikit.button(mut v, "c", a.t("Views::Cancel"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "s", a.t("Views::Delete"), gn.uikit.Btn { kind: .Danger, h: 32.0 }, .All([.Lib(.DeleteView(id)), .Hide]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+// ---- Sync explanation -------------------------------------------------------------------------
+
+fn sync_info(a: App, mut v: ui.View<Msg>) {
+    let keep: Msg = .All([.Do(.MarkSyncExplained), .Hide])
+    let p = gn.uikit.confirm(mut v, "sync-info", .Success, .CloudCheck, a.t("app.playtimeSync"), a.t("app.syncExplanationDescription"), 0.0, keep, 480.0)
+    v.col("b", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        v.col("l", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+            let lines: [(str, bool); 5] = [("app.syncSendsPlaytime", true), ("app.syncSendsDetectedGames", true), ("app.syncSendsFavorites", true), ("app.syncStaysSaveFiles", false), ("app.syncStaysInstallPaths", false)]
+            for n in 0..5u64 {
+                let (key, yes) = lines[n]
+                v.row_ix(n, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    gn.uikit.icon(mut v, "i", if yes { .CircleCheck } else { .CircleX }, 14.0, gn.uikit.rgb(if yes { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_DIMMED }), 2.0)
+                    gn.uikit.txt_fill(mut v, "t", a.t(key), gn.uikit.Ink { size: 12.0, color: if yes { gn.uikit.COLOR_TEXT_DEFAULT } else { gn.uikit.COLOR_TEXT_DIMMED } })
+                })
+            }
+        })
+        if a.snap.info.background_supported { gn.uikit.para(mut v, "tray", a.t("app.closingTheWindowKeepsGamenodeRunningIn"), 430.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+    })
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "off", a.t("app.turnSyncOff"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .All([.Do(.SetSyncEnabled(false)), .Do(.MarkSyncExplained), .Hide]))
+        gn.uikit.flex(mut v, "f")
+        gn.uikit.button(mut v, "on", a.t("app.keepSyncOn"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, keep.clone())
+    })
+    gn.uikit.panel_end(mut v, move p)
+}

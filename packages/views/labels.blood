@@ -1,0 +1,226 @@
+/// Names, times and other short text of the interface.
+namespace gn.views
+
+pub fn provider_name(a: App, id: str) -> str {
+    if a.snap.library is .Some(l) { for p in l.providers { if p.id == id && !p.name.trim().is_empty() { return p.name.trim().clone() } } }
+    // A readable name for a store that the library does not know.
+    let words: Vec<str> = [capital(w) for w in id.replace("_", "-").split("-")]
+    std.text.join(words, " ")
+}
+
+pub fn capital(s: str) -> str {
+    if s.is_empty() { return "" }
+    let first: str = gn.text.initial(s)
+    let rest: str = s[std.num.min<u64>(first.len(), s.len())..s.len()].clone()
+    "$first$rest"
+}
+
+pub fn provider_icon(id: str) -> gn.uikit.IconName {
+    if id == "steam" { .BrandSteam } else if id == "manual" || id == "drm-free" { .Folder } else { .DeviceGamepad2 }
+}
+
+/// What a double click, Enter or the round button of a tile does.
+pub fn primary_action(r: gn.contract.Row) -> Option<gn.contract.LaunchKind> {
+    if r.running { .None } else if r.installed { .Some(.Play) }
+    else if (r.owned || r.shared) && r.provider != "manual" && r.provider != "drm-free" { .Some(.Install) }
+    else { .None }
+}
+
+pub fn match_tone(s: gn.contract.MatchStatus) -> gn.uikit.Tone {
+    match s { .Matched { .. } => .Success, .Ambiguous { .. } => .Warning, _ => .Neutral }
+}
+pub fn match_dot(s: gn.contract.MatchStatus) -> u32 {
+    match s { .Matched { .. } => gn.uikit.COLOR_SUCCESS, .Ambiguous { .. } => gn.uikit.COLOR_WARNING, .NoGame => gn.uikit.COLOR_TEXT_MUTED, .Unmatched => gn.uikit.COLOR_TEXT_DIMMED }
+}
+pub fn match_label(a: App, s: gn.contract.MatchStatus) -> str {
+    a.t(match s { .Matched { .. } => "Library::Matched", .Ambiguous { .. } => "Library::Review", .NoGame => "Library::Not a game", .Unmatched => "Library::No match" })
+}
+
+pub fn status_key(s: gn.contract.EntryStatus) -> str {
+    match s { .Playing => "Library::Playing", .Finished => "Library::Finished", .Planned => "Library::Planned", .Ongoing => "Library::Ongoing", .Dropped => "Library::Dropped" }
+}
+pub fn status_pill(a: App, s: Option<gn.contract.EntryStatus>) -> (str, gn.uikit.Tone) {
+    let .Some(x) = s else { return (a.t("Library::In library"), .Neutral) }
+    (a.t(status_key(x)), match x { .Playing => .Brand, .Finished => .Success, .Dropped => .Danger, _ => .Neutral })
+}
+
+/// "42 h", "45 min": for tiles.
+pub fn short_time(a: App, seconds: Option<i64>) -> str {
+    let .Some(s) = seconds else { return "—" }
+    if s < 0 { return "—" }
+    if s >= 3600 { a.t1("Library::{} h", "${s / 3600}") }
+    else if s >= 60 { a.t1("Library::{} min", "${s / 60}") }
+    else if s > 0 { a.t1("Library::{} s", "$s") }
+    else { a.t1("Library::{} min", "0") }
+}
+/// "42 h 18 min": for lists.
+pub fn long_time(a: App, seconds: Option<i64>) -> str {
+    if seconds is .Some(s) && s >= 3600 && s % 3600 >= 60 { return a.t2("Library::{} h {} min", "${s / 3600}", "${s % 3600 / 60}") }
+    short_time(a, seconds)
+}
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+/// `0:42:10`
+pub fn clock(seconds: i64) -> str { let s = std.num.max<i64>(0, seconds); "${s / 3600}:${two(s % 3600 / 60)}:${two(s % 60)}" }
+pub fn running_time(a: App, r: gn.contract.Row) -> str {
+    if r.session_started_at is .Some(at) { a.t1("Library::Running · {}", clock(a.snap.now - at)) } else { a.t("Library::Running") }
+}
+
+fn floor_div(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { (a - b + 1) / b } }
+pub fn local_day(a: App, at: i64) -> i64 { floor_div(at + a.snap.info.utc_offset, 86400) }
+pub fn local_date(a: App, at: i64) -> std.time.Date {
+    std.time.civil_from_days(std.num.clamp<i64>(local_day(a, at), -700000, 700000))
+}
+const MONTHS_EN: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const MONTHS_PT: [str; 12] = ["jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.", "dez."]
+pub fn month_name(a: App, month: u64) -> str {
+    let n = std.num.clamp<u64>(month, 1u64, 12u64) - 1u64
+    match a.loc { .En => MONTHS_EN[n].clone(), .PtBr => MONTHS_PT[n].clone() }
+}
+/// "Nov 15, 2026" and "15 de nov. de 2026".
+pub fn date_text(a: App, at: i64) -> str {
+    let d = local_date(a, at)
+    let m = month_name(a, d.month.to_u64())
+    match a.loc { .En => "$m ${d.day.to_u64()}, ${d.year}", .PtBr => "${d.day.to_u64()} de $m de ${d.year}" }
+}
+pub fn time_text(a: App, at: i64) -> str {
+    let s = at + a.snap.info.utc_offset - local_day(a, at) * 86400
+    let h = s / 3600
+    let m = two(s % 3600 / 60)
+    match a.loc { .PtBr => "${two(h)}:$m", .En => "${if h % 12 == 0 { 12 } else { h % 12 }}:$m ${if h < 12 { "AM" } else { "PM" }}" }
+}
+
+pub fn last_session(a: App, at: Option<i64>) -> str {
+    let .Some(t) = at else { return a.t("Library::Never") }
+    if t < 0 { return a.t("Library::Never") }
+    let days = local_day(a, a.snap.now) - local_day(a, t)
+    if days <= 0 { return a.t("Library::Now") }
+    if days == 1 { return a.t("Library::Yesterday") }
+    if days < 7 { return a.t1("Library::{} days ago", "$days") }
+    if days < 14 { return a.t("Library::Last week") }
+    let d = local_date(a, t)
+    if d.year == local_date(a, a.snap.now).year { capital("${month_name(a, d.month.to_u64())} ${d.year}") } else { "${d.year}" }
+}
+
+/// "just now", "5 min ago", "2 h ago".
+pub fn ago(a: App, at: i64) -> str {
+    let s = std.num.max<i64>(0, a.snap.now - at)
+    if s < 60 { a.t("StatusBar::just now") } else if s < 3600 { a.t1("StatusBar::{} min ago", "${s / 60}") } else { a.t1("StatusBar::{} h ago", "${s / 3600}") }
+}
+
+/// `7.1 MB`, in powers of 1024 with one decimal.
+pub fn bytes_text(a: App, n: u64) -> str {
+    let units: [str; 5] = ["B", "KB", "MB", "GB", "TB"]
+    let x = n.to_f64()
+    let u: u64 = 0
+    while x >= 1024.0 && u < 4u64 { x /= 1024.0; u += 1u64 }
+    if u == 0u64 { return "$n B" }
+    if x >= 100.0 { return "${std.f64.round(x).to_u64()} ${units[u]}" }
+    let tenths = std.f64.round(x * 10.0).to_u64()
+    let point = if a.loc is .PtBr { "," } else { "." }
+    if tenths % 10u64 == 0u64 { "${tenths / 10u64} ${units[u]}" } else { "${tenths / 10u64}$point${tenths % 10u64} ${units[u]}" }
+}
+
+pub fn execution_text(a: App, e: gn.contract.ExecutionView) -> str {
+    if e.mode is .Proton { return e.tool.clone() ?? a.t("Library::Proton") }
+    let runtime = if e.short is .Some(s) { s.clone() } else { e.tool.clone() ?? "" }
+    if runtime.is_empty() { a.t("Library::Native") } else { "${a.t("Library::Native")} - $runtime" }
+}
+
+/// Why an action is off, in words.
+pub fn reason(a: App, r: gn.contract.Reason) -> str {
+    match r {
+        .Running => a.t("Library::Running")
+        .NothingSelected => a.t("Library::Select a game first.")
+        .MultipleSelected => a.t("Library::Select a single game.")
+        .TargetNeedsApproval => a.t("Library::Review this target before GameNode can start it.")
+        .TargetUnavailable => a.t("Library::This target is missing or changed. Locate its executable to repair it.")
+        .NoLaunchRule => a.t("Library::This store cannot start games from GameNode.")
+        .NoInstallRule => a.t("Library::This store cannot install games from GameNode.")
+        .MissingField => a.t("Library::Details this action needs are missing. Rescan to refresh them.")
+        .NeedsVerifiedSession => a.t("Library::Your GameNode session is not verified yet. Retry the connection.")
+        .Offline => a.t("Library::GameNode cannot be reached right now.")
+        .NotMatched => a.t("Library::Match this game to a GameNode game first.")
+        .NoMatchedGames => a.t("Library::None of the selected games is matched to a GameNode game.")
+        .CheckingMembership => a.t("Library::Checking your GameNode library…")
+        .MembershipUnavailable => a.t("Library::Could not check your GameNode library. Try again.")
+        .AlreadyInLibrary { status } => if status is .Some(s) { a.t1("Library::Already in your GameNode library as {}.", a.t(status_key(s))) } else { a.t("Library::Already in your GameNode library.") }
+    }
+}
+pub fn why_not(a: App, x: gn.contract.Availability) -> str { if x is .Disabled(r) { reason(a, r) } else { "" } }
+
+pub fn scope_title(a: App, l: gn.contract.LibraryView) -> str {
+    match l.layout.scope {
+        .All => if l.layout.filters.stores.len() == 1u64 { provider_name(a, l.layout.filters.stores[0]) } else { a.t("Sidebar::All games") }
+        .Installed => a.t("Sidebar::Installed")
+        .Favorites => a.t("Sidebar::Favorites")
+        .Recent => a.t("Sidebar::Recently played")
+        .Running => a.t("Sidebar::Running")
+        .Collection(id) => { for c in l.collections { if c.id == id { return c.name.clone() } }; id.clone() }
+        .SavedView(id) => { for v in l.saved_views { if v.id == id { return v.name.clone() } }; "$id" }
+    }
+}
+
+pub fn sort_label(a: App, s: gn.contract.Sort) -> str {
+    a.t(match s.key {
+        .Title => if s.direction is .Descending { "Library::Title (Z–A)" } else { "Library::Title (A–Z)" }
+        .Provider => "Library::Store"
+        .MatchStatus => "Library::Match status"
+        .GameNodeStatus => "Library::GameNode status"
+        .ReleaseYear => "Library::Release year"
+        .Playtime => "Library::Playtime"
+        .LastPlayed => "Library::Recently played"
+        .DateAdded => "Library::Recently added"
+    })
+}
+pub fn group_by_label(a: App, g: gn.contract.GroupBy) -> str {
+    a.t(match g {
+        .None => "Library::No grouping", .Store => "Library::Store", .GameNodeStatus => "Library::GameNode status"
+        .MatchState => "Library::Match", .Installation => "Library::Installation", .ReleaseDecade => "Library::Release decade"
+    })
+}
+pub fn release_label(a: App, r: gn.contract.ReleaseFilter) -> str {
+    match r { .Any => a.t("Library::Any"), .Earlier => a.t("Library::Before 1990"), .Unknown => a.t("Library::Unknown"), .Decade(y) => a.t1("Library::{}s", "$y") }
+}
+pub fn age_label(a: App, x: gn.contract.AgeFilter, added: bool) -> str {
+    a.t(match x {
+        .Any => "Library::Any"
+        .Last7Days => if added { "Library::This week" } else { "Library::7 days" }
+        .Last30Days => if added { "Library::This month" } else { "Library::30 days" }
+        .Last90Days => "Library::90 days"
+        .LastYear => if added { "Library::This year" } else { "Library::Last year" }
+        .OlderThanYear => if added { "Library::Earlier" } else { "Library::Older" }
+    })
+}
+pub fn playtime_label(a: App, x: gn.contract.PlaytimeThreshold) -> str { a.t(match x { .Any => "Library::Any", .AtLeast10h => "Library::10 h+", .AtLeast100h => "Library::100 h+" }) }
+pub fn played_label(a: App, x: gn.contract.PlayedFilter) -> str { a.t(match x { .Any => "Library::All", .Played => "Library::Played", .Unplayed => "Library::Never played" }) }
+pub fn match_filter_label(a: App, x: gn.contract.MatchFilter) -> str { a.t(match x { .Matched => "Library::Matched", .Ambiguous => "Library::Needs review", .Unmatched => "Library::No match", .NoGame => "Library::Marked as not a game" }) }
+pub fn gamenode_filter_label(a: App, x: gn.contract.GameNodeFilter) -> str {
+    a.t(match x { .Playing => "Library::Playing", .Finished => "Library::Finished", .Planned => "Library::Planned", .Ongoing => "Library::Ongoing", .Dropped => "Library::Dropped", .InLibrary => "Library::In library", .NotInLibrary => "Library::Not on GameNode" })
+}
+pub fn execution_filter_label(a: App, x: gn.contract.ExecutionFilter) -> str { a.t(match x { .Native => "Filters::ExecutionNative", .Proton => "Filters::ExecutionProton", .Unknown => "Filters::ExecutionUnknown" }) }
+
+/// One active filter: its name, its value, and the filters without it.
+pub struct Chip { pub label: str, pub value: str = "", pub without: gn.contract.LibraryFilters }
+
+pub fn filter_chips(a: App, l: gn.contract.LibraryView) -> Vec<Chip> {
+    let f = l.layout.filters.clone()
+    let out: Vec<Chip> = []
+    let av: Vec<str> = []
+    if f.availability.installed { av.push(a.t("Library::Installed on this PC")) }
+    if f.availability.owned { av.push(a.t("Library::In library")) }
+    if f.availability.shared { av.push(a.t("Library::Family shared")) }
+    if !av.is_empty() { out.push(Chip { label: "${a.t("Library::Availability")}:", value: std.text.join(av, ", "), without: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter {}, ..f.clone() } }) }
+    if !f.stores.is_empty() { out.push(Chip { label: "${a.t("Library::Store")}:", value: std.text.join([provider_name(a, s) for s in f.stores], ", "), without: gn.contract.LibraryFilters { stores: [], ..f.clone() } }) }
+    if !f.match_states.is_empty() { out.push(Chip { label: "${a.t("Library::Match")}:", value: std.text.join([match_filter_label(a, x) for x in f.match_states], ", "), without: gn.contract.LibraryFilters { match_states: [], ..f.clone() } }) }
+    if !f.gamenode_status.is_empty() { out.push(Chip { label: "${a.t("Library::GameNode status")}:", value: std.text.join([gamenode_filter_label(a, x) for x in f.gamenode_status], ", "), without: gn.contract.LibraryFilters { gamenode_status: [], ..f.clone() } }) }
+    if !(f.playtime is .Any) { out.push(Chip { label: "${a.t("Library::Playtime")}:", value: playtime_label(a, f.playtime), without: gn.contract.LibraryFilters { playtime: .Any, ..f.clone() } }) }
+    if !(f.played is .Any) { out.push(Chip { label: "${a.t("Library::History")}:", value: played_label(a, f.played), without: gn.contract.LibraryFilters { played: .Any, ..f.clone() } }) }
+    if !(f.last_played is .Any) { out.push(Chip { label: "${a.t("Library::Last session")}:", value: age_label(a, f.last_played, false), without: gn.contract.LibraryFilters { last_played: .Any, ..f.clone() } }) }
+    if !(f.release is .Any) { out.push(Chip { label: "${a.t("Library::Release")}:", value: release_label(a, f.release), without: gn.contract.LibraryFilters { release: .Any, ..f.clone() } }) }
+    if !(f.added is .Any) { out.push(Chip { label: "${a.t("Library::Added")}:", value: age_label(a, f.added, true), without: gn.contract.LibraryFilters { added: .Any, ..f.clone() } }) }
+    if !f.execution.is_empty() { out.push(Chip { label: "${a.t("Filters::Execution")}:", value: std.text.join([execution_filter_label(a, x) for x in f.execution], ", "), without: gn.contract.LibraryFilters { execution: [], ..f.clone() } }) }
+    if f.favorites_only { out.push(Chip { label: a.t("Library::Favorites only"), without: gn.contract.LibraryFilters { favorites_only: false, ..f.clone() } }) }
+    if f.running_only { out.push(Chip { label: a.t("Library::Running only"), without: gn.contract.LibraryFilters { running_only: false, ..f.clone() } }) }
+    if f.show_hidden { out.push(Chip { label: a.t("Library::Show hidden"), without: gn.contract.LibraryFilters { show_hidden: false, ..f.clone() } }) }
+    out
+}

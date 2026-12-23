@@ -1,0 +1,229 @@
+/// The local copies of a DRM-free game's saves.
+namespace gn.views
+
+const KEEP: [u64; 4] = [5, 10, 20, 50]
+
+fn size_text(n: u64) -> str {
+    if n == 0u64 { return "0 B" }
+    let units: [str; 5] = ["B", "KB", "MB", "GB", "TB"]
+    let x = n.to_f64()
+    let u: u64 = 0
+    while x >= 1024.0 && u < 4u64 { x /= 1024.0; u += 1u64 }
+    let tenths = std.f64.round(x * 10.0).to_u64()
+    "${tenths / 10u64}.${tenths % 10u64} ${units[u]}"
+}
+
+fn profile_of(a: App, id: str) -> Option<gn.contract.SaveProfile> {
+    let out: Option<gn.contract.SaveProfile> = .None
+    for p in a.snap.local.profiles { if p.installation == id { out = .Some(p.clone()) } }
+    out
+}
+
+fn job_of(a: App, id: str, profile: str) -> Option<gn.contract.BackupJob> {
+    let best: Option<gn.contract.BackupJob> = .None
+    for want in 0..3u64 {
+        for j in a.snap.local.jobs {
+            if j.installation != id || j.profile != profile { continue }
+            if want == 0u64 && j.state is .Running { return .Some(j.clone()) }
+            if want == 1u64 && j.state is .Queued { return .Some(j.clone()) }
+            if want == 2u64 && (best is .None || best is .Some(b) && b.ready_at < j.ready_at) { best = .Some(j.clone()) }
+        }
+    }
+    best
+}
+
+fn support_text(a: App, s: Option<gn.contract.SaveSupport>) -> (str, gn.uikit.Tone) {
+    let .Some(x) = s else { return (a.t("drmFree.supportNotConfigured"), .Neutral) }
+    match x {
+        .Supported => (a.t("drmFree.supportSupported"), .Success)
+        .NeedsSelection => (a.t("drmFree.supportNeedsSelection"), .Warning)
+        .Unsupported => (a.t("drmFree.supportUnsupported"), .Danger)
+        .NoSaves => (a.t("drmFree.supportNoSaves"), .Neutral)
+    }
+}
+
+fn job_text(a: App, s: gn.contract.JobState) -> (str, gn.uikit.Tone) {
+    match s {
+        .Queued => (a.t("drmFree.queued"), .Brand)
+        .Running => (a.t("drmFree.running"), .Brand)
+        .Unchanged => (a.t("drmFree.unchanged"), .Success)
+        .Successful => (a.t("drmFree.backupCompleted"), .Success)
+        .Partial => (a.t("drmFree.partialFailure"), .Danger)
+        .Failed => (a.t("drmFree.backupFailed"), .Danger)
+        .Cancelled => (a.t("drmFree.cancelled"), .Neutral)
+    }
+}
+
+fn copy_time(a: App, x: gn.contract.BackupVersion) -> str {
+    let .Some(at) = x.created_at else { return x.label.clone() }
+    let days = local_day(a, a.snap.now) - local_day(a, at)
+    let time = time_text(a, at)
+    if days <= 0 { return a.tp("drmFree.todayAt", [("time", time)]) }
+    if days == 1 { return a.tp("drmFree.yesterdayAt", [("time", time)]) }
+    let d = local_date(a, at)
+    let month = month_name(a, d.month.to_u64())
+    a.tp("drmFree.dateAt", [("date", if a.loc is .PtBr { "${d.day.to_u64()} de $month" } else { "$month ${d.day.to_u64()}" }), ("time", time)])
+}
+
+fn copy_reason(a: App, x: gn.contract.BackupVersion) -> str {
+    let .Some(r) = x.reason else { return "" }
+    match r {
+        .AfterSession => if x.play_seconds is .Some(_) { a.tp("drmFree.afterPlaySessionDuration", [("duration", long_time(a, x.play_seconds))]) } else { a.t("drmFree.afterPlaySession") }
+        .Manual => a.t("drmFree.manualBackup")
+        .Recovery => a.t("drmFree.recoveryBackup")
+    }
+}
+
+/// Another installation keeps its saves in the same place.
+fn shares_saves(a: App, p: gn.contract.SaveProfile) -> bool {
+    a.snap.local.profiles.any(|x| x.installation != p.installation && ((!p.title.is_empty() && gn.text.lower(x.title) == gn.text.lower(p.title)) || x.files.any(|f| p.files.contains(f))))
+}
+
+fn restore_card(a: App, mut v: ui.View<Msg>, r: gn.contract.RestorePlan, w: f32) {
+    let room = w - 34.0
+    v.col("plan", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0, style: v.style(ui.Style { pad: ui.Insets.all(17.0), ..gn.uikit.surface(gn.uikit.Tone.Warning.bg(), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_WARNING))) }) }, |mut v| {
+        v.col("t", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", a.t("drmFree.restorePreview"), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_WARNING })
+            gn.uikit.para(mut v, "d", a.t("drmFree.restoreReplacesTheseTargetsAfterPreservingA"), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
+        })
+        v.stack("f", ui.Box { h: .Hug, max_h: 160.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+            if r.targets.is_empty() { gn.uikit.txt_fill(mut v, "n", a.t("drmFree.noSaveFilesExistOnDiskYet"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+            else {
+                let lines: Vec<str> = []
+                for t in r.targets { for c in gn.text.chunks(t, std.num.max<f32>(20.0, std.f32.floor((room - 26.0) / 7.23)).to_u64()) { lines.push(c.clone()) } }
+                let h = std.num.min<f32>(134.0, lines.len().to_f32() * 20.8)
+                mono_text(a, mut v, "m", "restore", wrapped(lines, mono_room(room - 26.0, 0.0)), room - 26.0, h, 0.0, 20.8)
+            }
+        })
+        v.row("a", ui.Box { h: .Hug, gap: 8.0, justify: .End }, |mut v| {
+            gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { h: 32.0 }, .Do(.Local(.CancelRestore)))
+            gn.uikit.button(mut v, "r", a.t("drmFree.confirmRestore"), gn.uikit.Btn { kind: .Danger, h: 32.0 }, .Do(.Local(.ConfirmRestore)))
+        })
+    })
+}
+
+fn copy_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.BackupVersion, last: bool) {
+    v.col_ix(n, ui.Box { h: .Hug }, |mut v| {
+        v.row("r", ui.Box { h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 10.0) }, |mut v| {
+            let rescue = x.reason is .Some(r) && r is .Recovery
+            gn.uikit.icon(mut v, "i", if rescue { .ShieldCheck } else if x.reason is .Some(r) && r is .Manual { .Archive } else { .History }, 16.0, gn.uikit.rgb(if rescue { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0)
+            v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                gn.uikit.txt_fill(mut v, "t", copy_time(a, x), gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                let why = copy_reason(a, x)
+                if !why.is_empty() { gn.uikit.txt_fill(mut v, "r", why, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+            })
+            gn.uikit.txt(mut v, "s", size_text(x.bytes), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            gn.uikit.button(mut v, "b", a.t("drmFree.restore"), gn.uikit.Btn { h: 32.0, icon: .Some(.ArrowBackUp) }, .Do(.Local(.PreviewRestore { installation: x.installation.clone(), backup: x.id.clone() })))
+        })
+        if !last { gn.uikit.hr(mut v, "h") }
+    })
+}
+
+fn path_chip(mut v: ui.View<Msg>, n: u64, text: str, w: f32, color: u32) {
+    v.col_ix(n, ui.Box { h: .Hug, style: v.style(ui.Style { pad: ui.Insets.xy(11.0, 4.5), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| { gn.uikit.para(mut v, "t", text, w - 24.0, gn.uikit.Ink { size: 12.0, color }) })
+}
+
+/// A field with a button at its right.
+fn with_button(a: App, mut v: ui.View<Msg>, key: str, label: str, name: str, hint: str, action: str, w: f32, off: bool, move msg: Msg) {
+    let m = move msg
+    let bw = gn.uikit.measure(mut v, a.t(action), gn.uikit.Ink { size: 14.0, weight: .Medium }) + 34.0
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .End }, |mut v| {
+        labelled(a, mut v, "f", label, name, .None, a.t(hint), w - 8.0 - bw)
+        gn.uikit.button(mut v, "b", a.t(action), gn.uikit.Btn { disabled: off || a.text(name).trim().is_empty() }, m.clone())
+    })
+}
+
+fn protected_files(a: App, mut v: ui.View<Msg>, id: str, p: Option<gn.contract.SaveProfile>, w: f32) {
+    let room = w - 26.0
+    let off = p is .None
+    v.col("files", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        gn.uikit.para(mut v, "d", a.t("drmFree.protectedFilesDescription"), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+        v.col("f", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+            caps_label(mut v, "l", a.t("drmFree.saveFoldersFiles"))
+            let files = if p is .Some(x) { x.files.clone() } else { [] }
+            if files.is_empty() { gn.uikit.txt_fill(mut v, "n", a.t("drmFree.noSaveLocationsResolvedYet"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+            for n in 0..files.len() { path_chip(mut v, n, files[n], room, gn.uikit.COLOR_TEXT_DEFAULT) }
+        })
+        if p is .Some(x) && !x.registry.is_empty() {
+            v.col("k", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+                caps_label(mut v, "l", a.t("drmFree.registryKeys"))
+                for n in 0..x.registry.len() { path_chip(mut v, n, x.registry[n], room, gn.uikit.COLOR_TEXT_DIMMED) }
+            })
+        }
+        v.row("b", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+            gn.uikit.button(mut v, "d", a.t("drmFree.changeSaveFolder"), gn.uikit.Btn { h: 32.0, disabled: off }, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
+            gn.uikit.button(mut v, "f", a.t("drmFree.changeSaveFile"), gn.uikit.Btn { h: 32.0, disabled: off }, .Do(.Local(.PickSaves { installation: id.clone(), folder: false })))
+        })
+        caps_label(mut v, "o", a.t("drmFree.saveLocationProfileOverride"))
+        with_button(a, mut v, "path", "drmFree.savePathPlaceholder", "save-path", "drmFree.savePathPlaceholder", "drmFree.useThisSaveLocation", room, off, .Do(.Local(.SetSaveLocation { installation: id.clone(), path: a.text("save-path").trim().clone() })))
+        with_button(a, mut v, "title", "drmFree.saveProfile", "save-title", "drmFree.saveProfileTitlePlaceholder", "drmFree.changeSaveProfile", room, off, .Do(.Local(.ChooseSaveProfile { installation: id.clone(), title: a.text("save-title").trim().clone() })))
+    })
+}
+
+fn retention_of(a: App, p: Option<gn.contract.SaveProfile>) -> u64 {
+    if p is .Some(x) && x.retention is .Some(n) && KEEP.any(|k| k == n) { return n }
+    if KEEP.any(|k| k == a.snap.local.settings.retention) { a.snap.local.settings.retention } else { 10u64 }
+}
+
+fn saves(a: App, mut v: ui.View<Msg>, key: str) {
+    let id = registration_id(key)
+    let p = profile_of(a, id)
+    let title = if a.snap.local.registration(id) is .Some(r) { r.title.clone() } else if p is .Some(x) { x.title.clone() } else { id.clone() }
+    let close: Msg = if a.snap.local.restore is .Some(_) { .Do(.Local(.CancelRestore)) } else { .Hide }
+    let copies = a.snap.local.versions.filter(|x| x.installation == id)
+    copies.sort_by(|x, y| (y.created_at ?? 0).cmp(x.created_at ?? 0))
+    let total: u64 = 0
+    for c in copies { total += c.bytes }
+    let on = if p is .Some(x) && x.automatic is .Some(b) { b } else { a.snap.local.settings.automatic }
+    let job: Option<gn.contract.BackupJob> = if p is .Some(x) { job_of(a, id, x.id) } else { .None }
+    let busy = job is .Some(j) && j.state is .Running | .Queued
+    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.localSaveProtection"), subtitle: "$title · ${a.t("Detail::DRM-free")}", w: 580.0, h: 700.0, at: a.float("saves"), footer: true, close_label: a.t("drmFree.close") }
+    let m = gn.uikit.modal(mut v, "saves", spec, close, |e| drag("saves", e))
+    let w = m.w - 40.0
+    v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        if a.snap.local.restore is .Some(r) { restore_card(a, mut v, r, w); return }
+        if p is .Some(x) && shares_saves(a, x) { strip(mut v, "same", .Warning, false, a.t("drmFree.anotherInstallationSharesTheseSavesBackupAnd"), w, 12.0) }
+        let (support, tone) = support_text(a, if p is .Some(x) { .Some(x.support) } else { .None })
+        let pw = gn.uikit.measure(mut v, support, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 16.0
+        inset(mut v, "on", w, Inset { icon: if on { .ShieldCheck } else { .ShieldOff }, color: if on { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_MUTED }, title: a.t(if on { "drmFree.protectionOn" } else { "drmFree.protectionOff" }), text: a.t(if on { "drmFree.protectionOnDescription" } else { "drmFree.protectionOffDescription" }), side: pw + 46.0 }, |mut v| {
+            gn.uikit.pill(mut v, "p", support, tone)
+            gn.uikit.gap_h(mut v, "g", 0.1)
+            gn.uikit.switch_box(mut v, "s", a.t("drmFree.backUpThisGameAutomatically"), on, p is .None, if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .Some(!on), retention: .None })) } else { .None })
+        })
+        gn.uikit.field(mut v, "folder", a.t("drmFree.saveFolder"), "", false, w, |mut v| {
+            box_and_button(mut v, .Folder, if p is .Some(x) && !x.files.is_empty() { x.files[0].clone() } else { a.t("drmFree.noSaveLocationsResolvedYet") }, .Fixed { pt: 219.0 }, false, a.t("drmFree.change"), p is .None, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
+        })
+        let half = (w - 16.0) / 2.0
+        v.row("two", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
+            gn.uikit.field(mut v, "k", a.t("drmFree.keep"), "", false, half, |mut v| { picker(a, mut v, "s", "keep:$id", a.tp("drmFree.mostRecentCopies", [("n", "${retention_of(a, p)}")]), p is .None, false, half) })
+            gn.uikit.field(mut v, "u", a.t("drmFree.spaceUsed"), "", false, half, |mut v| { shown_text(mut v, "t", .Database, a.tp("drmFree.spaceUsedValue", [("size", size_text(total)), ("n", "${copies.len()}")]), .Fill, false) })
+        })
+        v.col("hist", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+            caps_label(mut v, "l", a.t("drmFree.backupHistory"))
+            gn.uikit.para(mut v, "d", a.t("drmFree.backupHistoryDescription"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+            if job is .Some(j) {
+                v.row("j", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+                    let (text, look) = job_text(a, j.state)
+                    gn.uikit.pill(mut v, "p", text, look)
+                    if j.error is .Some(e) { gn.uikit.txt_fill(mut v, "e", e, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER }) }
+                })
+            }
+        })
+        v.col("list", ui.Box { h: .Hug, style: v.style(ui.Style { pad: ui.Insets.all(1.0), radius: 8.0, border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), clip_children: true }) }, |mut v| {
+            if copies.is_empty() { v.row("no", ui.Box { h: .Fixed { pt: 48.8 }, align: .Center, justify: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("drmFree.noCopiesYet"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }) }
+            for n in 0..copies.len() { copy_row(a, mut v, n, copies[n], n + 1u64 == copies.len()) }
+        })
+        let open = a.value("save-files") == "1"
+        v.col("more", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+            unfold(mut v, "u", a.t("drmFree.protectedFiles"), open, false, .Set { name: "save-files", value: if open { "" } else { "1" } })
+            if open { protected_files(a, mut v, id, p, w) }
+        })
+    })
+    let folder = if copies.is_empty() { a.snap.local.settings.destination.clone() } else { copies[0].destination.clone() }
+    gn.uikit.modal_end(mut v, move m, |e| drag("saves", e), |mut v| {
+        gn.uikit.button(mut v, "now", a.t("drmFree.backUpNow"), gn.uikit.Btn { h: 32.0, icon: .Some(.Archive), disabled: p is .None || busy || a.snap.local.restore is .Some(_) }, .Do(.Local(.BackUp(id.clone()))))
+        gn.uikit.button(mut v, "open", a.t("drmFree.openFolder"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.FolderOpen), disabled: folder.is_empty() }, .Do(.OpenFolder(folder.clone())))
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "ok", a.t("drmFree.close"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, close.clone())
+    })
+}

@@ -1,0 +1,161 @@
+/// Small pieces that several screens share.
+namespace gn.views
+
+/// Opens `menu` under the node just closed, on a left press, Enter or Space.
+pub fn opens(mut v: ui.View<Msg>, menu: Menu) {
+    v.on_input(|move e| match e.kind {
+        .Down { button, .. } => if button is .Left { .Send(.Open { menu: menu.clone(), at: e.rect }) } else { .Pass }
+        .Key { key, .. } => if key is .Enter | .Space { .Send(.Open { menu: menu.clone(), at: e.rect }) } else { .Pass }
+        _ => .Pass
+    })
+}
+
+/// Keeps where the field that `Msg.Focus` wants is in the window.
+fn field_seen(a: App, name: str, id: ui.Id) { if name == a.want_focus { a.field_id.store(id.raw(), .Relaxed) } }
+
+pub fn field_input(a: App, mut v: ui.View<Msg>, key: str, name: str, label: str, placeholder: str, i: gn.uikit.Input) {
+    let look = gn.uikit.Input { focused: a.focused == name, ..i }
+    let f = a.fields.lookup(name) ?? ui.TextField {}
+    let id = gn.uikit.text_input(mut v, key, label, placeholder, f, look, |move change| Msg.Edit { name: name.clone(), change: move change }, |on| Msg.Focused { name: name.clone(), on })
+    field_seen(a, name, id)
+}
+
+/// A text field with no frame of its own; see `ring` for the frame.
+pub fn field_bare(a: App, mut v: ui.View<Msg>, name: str, label: str, placeholder: str, size: f32) {
+    let f = a.fields.lookup(name) ?? ui.TextField {}
+    let id = gn.uikit.bare_input(mut v, name, label, placeholder, f, size, |move change| Msg.Edit { name: name.clone(), change: move change }, |on| Msg.Focused { name: name.clone(), on })
+    field_seen(a, name, id)
+}
+
+/// The colour of the frame around the field `name`.
+pub fn ring(a: App, name: str, rest: u32) -> Option<ui.Color> { .Some(gn.uikit.rgb(if a.focused == name { gn.uikit.COLOR_BRAND } else { rest })) }
+
+pub fn dot(mut v: ui.View<Msg>, key: str, size: f32, color: u32) {
+    v.rect(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(color)), radius: size / 2.0 }) })
+}
+
+/// Which items of these widths share a line: the first index of every line.
+pub fn wrap(widths: Vec<f32>, gap: f32, room: f32) -> Vec<u64> {
+    let starts: Vec<u64> = []
+    let x: f32 = 0.0
+    for n in 0..widths.len() {
+        if n == 0u64 || x + gap + widths[n] > room { starts.push(n); x = widths[n] } else { x += gap + widths[n] }
+    }
+    starts
+}
+
+/// The ground of a cover that has no picture.
+const EMPTY_COVER: str = "@empty-cover.jpg"
+
+/// The cover of a game, or its title on a gradient while there is no picture.
+pub fn cover(a: App, mut v: ui.View<Msg>, key: str, file: Option<str>, title: str, w: f32, h: f32, radius: f32, big: bool, shade: bool) {
+    let round = v.style(ui.Style { radius, clip_children: true, bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) })
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: round }, |mut v| {
+        let image: Option<ui.ImageId> = if file is .Some(f) { if w < 60.0 { a.covers.lookup(thumb(f)) } else { a.covers.lookup(f) } } else { .None }
+        if image is .Some(id) { v.image_styled("i", ui.Size { w, h }, id, v.style(ui.Style { radius })) }
+        else {
+            if a.covers.lookup(EMPTY_COVER) is .Some(id) { v.image_styled("e", ui.Size { w, h }, id, v.style(ui.Style { radius })) }
+            let ground = v.style(ui.Style { radius, gradient: if a.covers.lookup(EMPTY_COVER) is .Some(_) { .None } else { .Some(ui.Gradient { from: gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_BRAND, 0.3, gn.uikit.COLOR_SECONDARY)), to: gn.uikit.rgb(gn.uikit.COLOR_CANVAS), vertical: true, rim_alpha: 0.0 }) } })
+            v.col("p", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: ground, justify: .End, pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 12.0, specified: true } }, |mut v| {
+                if big { gn.uikit.para(mut v, "t", title, w - 20.0, gn.uikit.Ink { size: 18.0, weight: .Bold, color: 0xFFFFFFu32, lh: 19.0 }, 3u64) }
+            })
+        }
+        if shade {
+            v.col("s", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, justify: .End }, |mut v| {
+                v.rect("g", ui.Box { h: .Fixed { pt: h / 2.0 }, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0u32, 0.0), to: gn.uikit.rgba(0u32, 0.55), vertical: true, rim_alpha: 0.0 }) }) })
+            })
+        }
+    })
+}
+
+/// The bar at the right edge of a list that this package scrolls itself.
+pub fn scrollbar(mut v: ui.View<Msg>, list: str, at: f32, view: f32, total: f32) {
+    if total <= view + 0.5 { return }
+    let size = std.num.max<f32>(28.0, view * view / total)
+    let y = (view - size) * at / (total - view)
+    let ratio = (total - view) / (view - size)
+    v.row("bar", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| {
+        v.col("t", ui.Box { w: .Fixed { pt: 10.0 }, h: .Hug, pad: ui.Insets { left: 2.0, top: y, right: 2.0, bottom: 0.0, specified: true } }, |mut v| {
+            v.rect("h", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(0xFFFFFFu32, gn.uikit.SCROLLBAR_THUMB_ALPHA)), hover_bg: .Some(gn.uikit.rgba(0xFFFFFFu32, 0.4)), radius: 3.0, cursor: .Some(.Default) }) })
+            v.on_drag(|e| .Some(.DragBar { list: list.clone(), kind: e.kind, by: e.dy, ratio }))
+        })
+    })
+}
+
+/// Sends wheel turns over the node just closed to list `name`.
+pub fn wheel(mut v: ui.View<Msg>, name: str, view: f32, total: f32) {
+    v.on_input(|move e| match e.kind {
+        .Wheel { dy, .. } => .Send(.Wheel { list: name.clone(), dy: dy, view, total })
+        _ => .Pass
+    })
+}
+
+/// The bar under a table that is wider than its place.
+pub fn scrollbar_x(mut v: ui.View<Msg>, list: str, at: f32, view: f32, total: f32) {
+    if total <= view + 0.5 { return }
+    let size = std.num.max<f32>(28.0, view * view / total)
+    let x = (view - size) * at / (total - view)
+    let ratio = (total - view) / (view - size)
+    v.col("bar-x", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| {
+        v.row("t", ui.Box { w: .Hug, h: .Fixed { pt: 10.0 }, pad: ui.Insets { left: x, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }, |mut v| {
+            v.rect("h", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(0xFFFFFFu32, gn.uikit.SCROLLBAR_THUMB_ALPHA)), hover_bg: .Some(gn.uikit.rgba(0xFFFFFFu32, 0.4)), radius: 3.0, cursor: .Some(.Default) }) })
+            v.on_drag(|e| .Some(.DragBar { list: list.clone(), kind: e.kind, by: e.dx, ratio }))
+        })
+    })
+}
+
+/// Like `wheel`; sideways turns and Shift move list `side`.
+pub fn wheel_both(mut v: ui.View<Msg>, name: str, view: f32, total: f32, side: str, side_view: f32, side_total: f32) {
+    v.on_input(|move e| match e.kind {
+        .Wheel { dx, dy, .. } => if e.mods.shift || std.f32.abs(dx) > std.f32.abs(dy) { .Send(.Wheel { list: side.clone(), dy: if e.mods.shift && dx == 0.0 { dy } else { dx }, view: side_view, total: side_total }) } else { .Send(.Wheel { list: name.clone(), dy, view, total }) }
+        _ => .Pass
+    })
+}
+
+/// Explains the node just closed while the pointer is over it.
+pub fn tip(mut v: ui.View<Msg>, text: str) {
+    if text.is_empty() { return }
+    v.on_input(|move e| match e.kind { .Move => .Send(.Tip { text: text.clone(), at: e.rect }), .Leave => .Send(.Untip), _ => .Pass })
+}
+
+/// A section heading, and a link at its right end.
+pub fn section_head(mut v: ui.View<Msg>, label: str, link: str, off: bool, move msg: Msg) {
+    v.row("sh", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+        gn.uikit.label_caps(mut v, "l", label, gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8)
+        gn.uikit.flex(mut v, "f")
+        if !link.is_empty() { link_button(mut v, "a", link, 12.0, off, move msg) }
+    })
+}
+
+pub fn link_button(mut v: ui.View<Msg>, key: str, label: str, size: f32, off: bool, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug }, |mut v| {
+        if !off { v.on_click(move msg) }
+        gn.uikit.txt(mut v, "t", label, gn.uikit.Ink { size, weight: .Medium, color: if off { gn.uikit.COLOR_TEXT_DIMMED } else { gn.uikit.COLOR_BRAND }, hover: if off { 0u32 } else { gn.uikit.COLOR_BRAND_4 } })
+    })
+}
+
+pub fn stat(mut v: ui.View<Msg>, key: str, label: str, value: str, hint: str, ratio: Option<f32>, width: f32) {
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 80.4 }, gap: 4.0, style: v.style(ui.Style { pad: ui.Insets.all(10.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        gn.uikit.label_caps(mut v, "l", label, gn.uikit.Ink { size: 10.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.6, width - 22.0)
+        gn.uikit.txt_fill(mut v, "v", value, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        if ratio is .Some(r) { gn.uikit.gap_v(mut v, "g", 0.1); gn.uikit.progress_bar(mut v, "p", r, width - 22.0, 4.0) }
+        else if !hint.is_empty() { gn.uikit.txt_fill(mut v, "h", hint, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+    })
+}
+
+/// One line of a list of facts. With `msg` the whole line is a button.
+pub fn fact(mut v: ui.View<Msg>, key: str, label: str, value: str, empty: str, last: bool, pill: Option<gn.uikit.Tone>, move msg: Option<Msg>, room: f32) {
+    let button = msg is .Some(_)
+    v.col(key, ui.Box { h: .Hug, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: if button { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) } else { .None } }) }, |mut v| {
+        if move msg is .Some(m) { v.on_click(move m) }
+        v.row("r", ui.Box { h: .Fixed { pt: 30.2 }, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.txt(mut v, "l", label, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+            gn.uikit.flex(mut v, "f")
+            if value.is_empty() { gn.uikit.txt(mut v, "v", empty, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+            else if pill is .Some(tone) { gn.uikit.pill(mut v, "v", value, tone) }
+            else { gn.uikit.txt_max(mut v, "v", value, room, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_DEFAULT }) }
+            if button { gn.uikit.icon(mut v, "c", .ChevronRight, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0) }
+        })
+        if !last { gn.uikit.hr(mut v, "h") }
+    })
+}

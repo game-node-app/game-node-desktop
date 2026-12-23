@@ -1,0 +1,11 @@
+Package {
+    name: "gn.views"
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app" }
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.i18n" }
+        Dep { name: "gn.text" }
+        Dep { name: "gn.uikit" }
+    ]
+}

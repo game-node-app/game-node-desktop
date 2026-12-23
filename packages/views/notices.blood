@@ -1,0 +1,174 @@
+/// Short notifications: what finished runs become, and the cards at the bottom right.
+namespace gn.views
+
+/// The runs that were announced already, so that each one is announced once.
+pub struct Seen {
+    pub ready: bool = false
+    pub library: bool = false
+    pub account: str = ""
+    pub add: u64 = 0
+    pub undo: u64 = 0
+    pub bulk: u64 = 0
+    pub view: u64 = 0
+    pub hidden: u64 = 0
+    pub launch: str = ""
+    pub local: str = ""
+    pub announced: u64 = 0
+    /// Stores whose sign-in runs or waits for its first list, with the time of the list before it.
+    pub connecting: Map<str, i64> = Map.new()
+    pub preferences: u64 = 0
+}
+
+const STAY: i64 = 6
+
+pub fn App.toast(mut a: App, move t: Toast) {
+    let auto = t.until == 0 && !t.busy && !(t.tone is .Danger)
+    if auto { t.until = a.snap.now + STAY }
+    let id = t.id.clone()
+    a.toasts.retain(|x| x.id != id)
+    a.toasts.push(move t)
+    while a.toasts.len() > 4u64 { let _ = try { a.toasts.remove(0u64)?.id } catch { NotFound => "" } }
+}
+
+fn launch_mark(s: gn.contract.Snapshot) -> str {
+    if s.launch is .Some(x) && x.failed is .Some(e) { "${x.entry_key} ${if e is .Incomplete { "part" } else { "none" }}" } else { "" }
+}
+
+/// Says that a store is connected, after its first list of games came.
+fn store_notices(mut a: App, s: gn.contract.Snapshot) {
+    for x in s.store_accounts {
+        let before = a.seen.connecting.lookup(x.provider)
+        match x.state {
+            .SigningIn => { if before is .None { a.seen.connecting.insert(x.provider.clone(), x.last_synced_at ?? 0) } }
+            .Checking => {}
+            .Connected => {
+                if before is .Some(was) && x.last_synced_at is .Some(at) && at != was {
+                    let _ = a.seen.connecting.remove(x.provider)
+                    let games = x.owned_count + if x.shared_label is .Some(_) { x.shared_count } else { 0u64 }
+                    let title = a.tp("settings.storeConnectedToast", [("provider", provider_name(a, x.provider)), ("count", "$games")])
+                    a.toast(Toast { id: "store-in-${x.provider}", tone: .Success, title })
+                }
+            }
+            _ => { if before is .Some(_) { let _ = a.seen.connecting.remove(x.provider) } }
+        }
+    }
+    if s.preference_errors != a.seen.preferences {
+        a.seen.preferences = s.preference_errors
+        let title = a.t("settings.general.saveFailed")
+        a.toast(Toast { id: "preference", tone: .Danger, title })
+    }
+}
+
+pub fn notices(mut a: App, s: gn.contract.Snapshot) {
+    store_notices(mut a, s)
+    let account = if s.auth is .SignedIn(u) { u.id.clone() } else { "" }
+    let mark = launch_mark(s)
+    let .Some(l) = s.library else {
+        if !a.seen.ready || a.seen.account != account { a.seen = Seen { ready: true, account, launch: mark, preferences: s.preference_errors } }
+        return
+    }
+    let add = if s.add_notice is .Some(n) { n.summary.run_id } else { 0u64 }
+    let undo = if l.undo is .Some(u) { u.run } else { 0u64 }
+    let bulk = if l.bulk_run is .Some(b) { b.run } else { 0u64 }
+    let view = if l.last_saved_view is .Some(x) { x.run } else { 0u64 }
+    let hidden = if l.last_hidden is .Some(x) { x.run } else { 0u64 }
+    let error = s.local.error.clone() ?? ""
+    if !a.seen.ready || !a.seen.library || a.seen.account != account {
+        a.seen = Seen { ready: true, library: true, account, add, undo, bulk, view, hidden, launch: mark, local: error, preferences: s.preference_errors, connecting: std.mem.take(mut a.seen.connecting) }
+        return
+    }
+    if add != a.seen.add && s.add_notice is .Some(n) {
+        a.seen.add = add
+        let x = n.summary
+        if n.batch || x.added > 0u64 { add_toast(mut a, x) }
+    }
+    if undo != a.seen.undo && l.undo is .Some(u) {
+        a.seen.undo = undo
+        if a.seen.announced == undo { let done = u.state is .Done; let title = a.t(if done { "Notify::Add undone" } else { "Notify::Couldn't undo the add" }); a.toast(Toast { id: "undo-$undo", tone: if done { .Success } else { .Danger }, title }) }
+    }
+    if bulk != a.seen.bulk && l.bulk_run is .Some(b) {
+        a.seen.bulk = bulk
+        let title = if b.status is .Some(st) { a.t2("Notify::Status changed to {} for {} games", a.t(status_key(st)), "${b.changed}") } else { a.t1("Notify::Added to {}", b.collection_name.clone() ?? "") }
+        let body: Vec<str> = []
+        if b.skipped > 0u64 { body.push(a.t1("Notify::{} not on GameNode were skipped", "${b.skipped}")) }
+        if b.failed > 0u64 { body.push(a.t("Notify::Couldn't update GameNode")) }
+        a.toast(Toast { id: "bulk-$bulk", tone: if b.failed > 0u64 { .Danger } else if b.changed > 0u64 { .Success } else { .Neutral }, title, body: std.text.join(body, " · ") })
+    }
+    if view != a.seen.view && l.last_saved_view is .Some(x) { a.seen.view = view; let title = a.t1("Notify::View “{}” saved", x.name); a.toast(Toast { id: "view-$view", tone: .Success, title }) }
+    if hidden != a.seen.hidden && l.last_hidden is .Some(x) {
+        a.seen.hidden = hidden
+        if x.hidden && !x.keys.is_empty() {
+            let id = "hidden-$hidden"
+            let title = a.t1("Notify::{} hidden from the library", "${x.keys.len()}")
+            let again: Msg = .All([.DropToast(id.clone()), .Lib(.SetHidden { keys: x.keys.clone(), hidden: false })])
+            let label = a.t("Notify::Show again")
+            a.toast(Toast { id, title, actions: [(label, move again)] })
+        }
+    }
+    if mark != a.seen.launch {
+        a.seen.launch = mark.clone()
+        if s.launch is .Some(x) && x.failed is .Some(e) && e is .Incomplete && is_local(x.entry_key) {
+            let name = x.entry_key.clone()
+            for p in l.palette { if p.key == x.entry_key { name = p.title.clone() } }
+            let title = a.t1("Notify::Couldn't start {}", name)
+            let body = a.t("Notify::The executable was not found.")
+            let locate = a.t("Notify::Locate executable")
+            let log = a.t("Notify::View log")
+            a.toast(Toast { id: "launch", tone: .Danger, title, body, actions: [(locate, .Do(.Local(.Relocate(registration_id(x.entry_key))))), (log, .Do(.OpenLogFolder))] })
+        }
+    }
+    if error != a.seen.local {
+        a.seen.local = error.clone()
+        if !error.is_empty() { let title = local_error(a, error); a.toast(Toast { id: "local", tone: .Danger, title }) }
+    }
+}
+
+pub fn local_error(a: App, code: str) -> str { a.t(code) }
+
+fn four(a: App, x: gn.contract.AddSummary, key: str) -> str { put(put(put(put(a.t(key), "${x.added}"), "${x.already_present}"), "${x.skipped}"), "${x.failed}") }
+
+fn add_toast(mut a: App, x: gn.contract.AddSummary) {
+    let ok = x.added > 0u64
+    let title = if ok { a.tn("Notify::1 game added to GameNode", "Notify::{} games added to GameNode", x.added) } else if x.failed > 0u64 { a.t("Notify::Couldn't update GameNode") } else { a.t("Notify::No games were added to GameNode") }
+    let parts: Vec<str> = []
+    if x.skipped > 0u64 { parts.push(a.t1("Notify::{} not on GameNode were skipped", "${x.skipped}")) }
+    if x.failed > 0u64 { parts.push(a.t("Notify::Couldn't update GameNode")) }
+    let body = if ok { if x.already_present > 0u64 { four(a, x, "Library::Saved {} · already in your library {} · skipped {} · failed {}") } else { std.text.join(parts, " · ") } } else { four(a, x, "Notify::{} added · {} already in your library · {} skipped · {} failed") }
+    let id = "add-${x.run_id}"
+    let actions: Vec<(str, Msg)> = []
+    if x.undoable { a.seen.announced = x.run_id; actions.push((a.t("Notify::Undo"), .All([.DropToast(id.clone()), .Lib(.UndoAdd(x.run_id))]))) }
+    actions.push((a.t("Notify::View on GameNode"), .Do(.OpenWeb(.Library))))
+    a.toast(Toast { id, tone: if ok { .Success } else if x.failed > 0u64 { .Danger } else { .Neutral }, title, body, actions: move actions })
+}
+
+pub fn toasts(a: App, mut v: ui.View<Msg>) {
+    if a.toasts.is_empty() { return }
+    v.col("toasts", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .End, justify: .End, pad: ui.Insets.all(24.0), style: v.style(ui.Style { overlay: true }) }, |mut v| {
+        v.decorative()
+        for t in a.toasts {
+            let bar = if t.tone is .Neutral { gn.uikit.COLOR_BRAND } else { t.tone.color() }
+            let ink = if t.tone is .Neutral { gn.uikit.COLOR_TEXT_SECONDARY } else { t.tone.color() }
+            let name: gn.uikit.IconName = match t.tone { .Success => .CircleCheck, .Danger => .CircleX, .Warning => .AlertTriangle, .Brand => .Download, .Neutral => .InfoCircle }
+            let style = v.style(gn.uikit.shadow(ui.Style { blocks_input: true, pad: ui.Insets.all(12.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_OVERLAY))) }, gn.uikit.SHADOW_NOTIFICATION))
+            let room: f32 = 380.0 - 26.0 - 41.0 - 34.0
+            v.row(t.id, ui.Box { w: .Fixed { pt: 380.0 }, h: .Hug, gap: 10.0, align: .Center, style }, |mut v| {
+                v.rect("bar", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(bar)), radius: 2.0 }) })
+                gn.uikit.spin_icon(mut v, "i", if t.busy { .Loader2 } else { name }, 18.0, gn.uikit.rgb(ink))
+                v.col("c", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                    gn.uikit.para(mut v, "t", t.title, room, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 16.0 })
+                    if !t.body.is_empty() { gn.uikit.para(mut v, "b", t.body, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
+                    if !t.actions.is_empty() {
+                        v.row("a", ui.Box { h: .Hug, gap: 12.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
+                            for n in 0..std.num.min<u64>(2u64, t.actions.len()) {
+                                let action = t.actions[n].clone()
+                                link_button(mut v, "a$n", action.0, 12.0, false, action.1.clone())
+                            }
+                        })
+                    }
+                    if t.percent is .Some(p) { v.row("p", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { gn.uikit.progress_bar(mut v, "p", p.to_f32() / 100.0, room, 4.0) }) }
+                })
+                gn.uikit.icon_button(mut v, "x", .X, a.t("Dismiss"), gn.uikit.IconBtn { size: 24.0, icon_size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }, .DropToast(t.id.clone()))
+            })
+        }
+    })
+}

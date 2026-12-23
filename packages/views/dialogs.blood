@@ -1,0 +1,65 @@
+/// Windows over the page.
+namespace gn.views
+
+fn dialogs(a: App, mut v: ui.View<Msg>) {
+    if a.snap.library is .Some(l) {
+        if l.match_dialog is .Some(m) { match_dialog(a, mut v, m) }
+        if l.add_dialog is .Some(d) { add_dialog(a, mut v, l, d) }
+    }
+    if a.snap.tools.modal is .Some(t) { tool_dialog(a, mut v, t) }
+    if a.snap.achievements is .Some(x) { achievement_dialog(a, mut v, x) }
+    for d in a.dialogs {
+        match d {
+            .Palette => palette(a, mut v)
+            .Shortcuts => shortcuts(a, mut v)
+            .SaveView => save_view(a, mut v, 0u64)
+            .RenameView(id) => save_view(a, mut v, id)
+            .DeleteView(id) => delete_view(a, mut v, id)
+            .SyncInfo => sync_info(a, mut v)
+            .Settings => settings(a, mut v)
+            .Discovery => discovery(a, mut v)
+            .LocalEditor(key) => editor(a, mut v, key)
+            .RemoveLocal(key) => remove_local(a, mut v, key)
+            .Saves(key) => saves(a, mut v, key)
+            .Licenses => licenses(a, mut v)
+            .Log => recent_log(a, mut v)
+            .DiscardDraft => discard_draft(a, mut v)
+        }
+    }
+    if a.snap.local.pending_claim is .Some(c) { claim(a, mut v, c) }
+    if a.menu is .Select(name) && !a.showing(.Settings) { pick_menu(a, mut v, name) }
+    if a.signed_in() && !a.snap.sync.explained && !a.showing(.SyncInfo) { sync_info(a, mut v) }
+}
+
+/// The open list of a `picker`.
+fn pick_menu(a: App, mut v: ui.View<Msg>, name: str) {
+    let items: Vec<gn.uikit.MenuItem<Msg>> = []
+    let right = false
+    let w = a.at.w
+    let at = name.find(":") ?? name.len()
+    let rest: str = if at < name.len() { name[at + 1u64..name.len()].clone() } else { "" }
+    match name[0u64..at] {
+        "ach-sort" => {
+            right = true
+            w = 180.0
+            if a.snap.achievements is .Some(x) {
+                let (now, _) = ach_sort(a, x)
+                for s in ACH_SORTS { if x.has_rarity || s.0 is .MostRecent | .Name { items.push(choice_item(a.t(s.2), s.0 == now, .All([.Set { name: "ach-sort", value: s.1.clone() }, .Wheel { list: "ach", dy: -1000000.0, view: 0.0, total: 0.0 }]))) } }
+            }
+        }
+        "target" => { for c in a.snap.local.candidates { if c.fingerprint == rest { for t in c.targets { items.push(choice_item(file_name(t), t == found_target(a, c), .Set { name: name.clone(), value: t.clone() })) } } } }
+        "editor-target" => {
+            for d in a.dialogs {
+                if d is .LocalEditor(key) && a.snap.local.registration(registration_id(key)) is .Some(r) { for t in same_folder(a, r) { items.push(choice_item(t, t == a.text("ed-exe"), .EditorTarget(t.clone()))) } }
+            }
+        }
+        "keep" => {
+            let p = profile_of(a, rest)
+            for n in KEEP { items.push(choice_item(a.tp("drmFree.mostRecentCopies", [("n", "$n")]), n == retention_of(a, p), if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .None, retention: .Some(n) })) } else { .None })) }
+        }
+        "tool-version" => { if a.snap.tools.modal is .Some(t) { for n in 0..t.available_versions.len() { let r = t.available_versions[n].version.clone(); items.push(choice_item(tool_release_label(a, t, n), t.selected_version is .Some(x) && x == r, .Do(.Tool(.SelectVersion(r))))) } } }
+        "tool-proxy" => { if a.snap.tools.modal is .Some(t) { for d in gn.contract.PROXY_DLLS { items.push(choice_item("$d.dll", d == t.selected_proxy, .Do(.Tool(.SelectProxy(d.clone()))))) } } }
+        _ => {}
+    }
+    if !items.is_empty() { gn.uikit.menu(mut v, "pick", a.at, std.num.max<f32>(w, 140.0), right, items, Msg.CloseMenu) }
+}

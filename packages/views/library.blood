@@ -1,0 +1,752 @@
+/// The library page: header, tools, filter chips, banners, games and the bar for many games.
+namespace gn.views
+
+pub const PAD: f32 = 24.0
+
+pub fn App.detail_shown(a: App) -> bool {
+    a.page is .Library && a.snap.library is .Some(l) && l.layout.detail_open && l.empty is .None
+}
+pub fn App.detail_width(a: App) -> f32 {
+    if !a.detail_shown() { return 0.0 }
+    if a.detail_drag is .Some(w) { return w }
+    if a.snap.library is .Some(l) { std.num.clamp<f32>(l.layout.detail_width.to_f32(), DETAIL_MIN, std.num.clamp<f32>(a.w - a.sidebar_width() - 400.0, DETAIL_MIN, DETAIL_MAX)) } else { 0.0 }
+}
+/// The width of the column that holds the games.
+pub fn App.main_width(a: App) -> f32 { std.num.max<f32>(200.0, a.w - a.sidebar_width() - a.detail_width()) }
+
+// ---- Lines ------------------------------------------------------------------------------------
+
+/// One line of the game area: a group header, or `n` rows from `first`.
+@derive(Copy)
+pub struct Line { pub y: f32, pub h: f32, pub header: bool, pub first: u64, pub n: u64 }
+
+pub fn tile_size(s: gn.contract.CoverSize) -> (f32, f32, f32, f32) {
+    match s { .Small => (140.0, 227.0, 128.0, 171.0), .Medium => (172.0, 270.0, 160.0, 214.0), .Large => (216.0, 329.0, 204.0, 273.0) }
+}
+
+fn columns_in(width: f32, tile: f32) -> u64 { std.num.max<f32>(1.0, std.f32.floor((width - PAD * 2.0 + 16.0) / (tile + 16.0))).to_u64() }
+
+pub fn grid_columns(a: App) -> Option<u64> {
+    let .Some(l) = a.snap.library else { return .None }
+    if l.layout.view is .List { return .Some(1u64) }
+    let (tile, _, _, _) = tile_size(l.layout.cover_size)
+    .Some(columns_in(a.main_width(), tile))
+}
+
+pub fn lines(a: App, l: gn.contract.LibraryView) -> (Vec<Line>, f32) {
+    let out: Vec<Line> = []
+    let y: f32 = 0.0
+    let grid = l.layout.view is .Grid
+    let (_, tile_h, _, _) = tile_size(l.layout.cover_size)
+    let cols = grid_columns(a) ?? 1u64
+    let step = if grid { tile_h + 16.0 } else { 52.0 }
+    let spans: Vec<(u64, u64, bool)> = []
+    if l.groups.is_empty() { spans.push((0u64, l.rows.len(), false)) }
+    else { for g in l.groups { spans.push((g.first_index, if g.collapsed { 0u64 } else { g.count }, true)) } }
+    for n in 0..spans.len() {
+        let (first, count, headed) = spans[n]
+        if headed { out.push(Line { y, h: 36.0, header: true, first: n, n: 0u64 }); y += 36.0 }
+        let at: u64 = 0
+        while at < count {
+            let take = std.num.min<u64>(cols, count - at)
+            out.push(Line { y, h: step, header: false, first: first + at, n: take })
+            y += step
+            at += take
+        }
+    }
+    (move out, y + (if grid { PAD - 16.0 } else { PAD }))
+}
+
+/// Scrolls the library so that the focused game shows, once per focus change.
+pub fn reveal(mut a: App) {
+    let key = ""
+    let to: Option<f32> = .None
+    if a.snap.library is .Some(l) && l.focused is .Some(k) {
+        key = k.clone()
+        if a.revealed != k && l.rows.find_index(|r| r.key == k) is .Some(ix) {
+            let (all, _) = lines(a, l)
+            let view = a.list_h.load(.Relaxed).to_f32()
+            let at = a.scroll("library")
+            for line in all {
+                if line.header || ix < line.first || ix >= line.first + line.n { continue }
+                if line.y < at { to = .Some(std.num.max<f32>(0.0, line.y - (if line.y <= 36.0 { 36.0 } else { 0.0 }))) }
+                else if line.y + line.h > at + view { to = .Some(line.y + line.h - view) }
+            }
+        }
+    }
+    a.revealed = key
+    if to is .Some(y) { a.scrolls.insert("library", y) }
+}
+
+pub fn group_label(a: App, by: gn.contract.GroupBy, id: str) -> (str, gn.uikit.IconName) {
+    let name: gn.uikit.IconName = match by { .Store => provider_icon(id), .GameNodeStatus => .Bookmark, .MatchState => .Link, .Installation => .DeviceDesktop, .ReleaseDecade => .Calendar, .None => .Books }
+    let text = match by {
+        .Store => if id == "other" { a.t("Library::Unknown") } else { provider_name(a, id) }
+        .ReleaseDecade => if id == "earlier" { a.t("Library::Before 1990") } else if id == "unknown" { a.t("Library::Unknown release") } else { a.t1("Library::{}s", id) }
+        _ => a.t(if id == "playing" { "Library::Playing" } else if id == "finished" { "Library::Finished" } else if id == "planned" { "Library::Planned" }
+            else if id == "ongoing" { "Library::Ongoing" } else if id == "dropped" { "Library::Dropped" } else if id == "inLibrary" { "Library::In library" }
+            else if id == "notInLibrary" { "Library::Not on GameNode" } else if id == "matched" { "Library::Matched" } else if id == "ambiguous" { "Library::Needs review" }
+            else if id == "unmatched" { "Library::No match" } else if id == "noGame" { "Library::Marked as not a game" } else if id == "installed" { "Library::Installed on this PC" }
+            else if id == "notInstalled" { "Library::Not installed" } else { "Library::Unknown" })
+    }
+    (text, name)
+}
+
+fn group_line(a: App, mut v: ui.View<Msg>, n: u64, l: gn.contract.LibraryView, width: f32) {
+    let g = l.groups[n]
+    let (label, name) = group_label(a, l.layout.group, g.id)
+    let id = g.id.clone()
+    v.row_at("g", n, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(4.0, 0.0) }) }, |mut v| {
+        v.on_click(.Lib(.ToggleGroup(id)))
+        v.describe(0u8, label)
+        gn.uikit.icon(mut v, "c", if g.collapsed { .ChevronRight } else { .ChevronDown }, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+        gn.uikit.icon(mut v, "i", name, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+        gn.uikit.txt(mut v, "t", label, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        gn.uikit.txt(mut v, "n", if g.count == 1u64 { a.t("Library::1 game") } else { a.t1("Library::{} games", "${g.count}") }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        gn.uikit.hr(mut v, "l")
+    })
+}
+
+// ---- Page -------------------------------------------------------------------------------------
+
+pub fn library_page(a: App, mut v: ui.View<Msg>) {
+    let .Some(l) = a.snap.library else { return }
+    let w = a.main_width()
+    if !a.covered() { library_keys(l, mut v) }
+    v.stack("lib", ui.Box { w: .Fixed { pt: w }, h: .Fill }, |mut v| {
+        v.col("c", ui.Box.fill(), |mut v| {
+            let used = header(a, mut v, l)
+            used += banner(a, mut v, l, w)
+            used += toolbar(a, mut v, l, w)
+            used += chips(a, mut v, l, w)
+            let bare = l.scanning && l.rows.is_empty()
+            if l.scanning { used += scanning(a, mut v, l, w, bare) }
+            let h = std.num.max<f32>(60.0, a.body_height() - used)
+            if bare { return }
+            if l.empty is .Some(e) { nothing(a, mut v, l, e, w) }
+            else if l.layout.view is .Grid { a.list_h.store(h.to_u32(), .Relaxed); grid(a, mut v, l, w, h) }
+            else { a.list_h.store((h - 34.0).to_u32(), .Relaxed); table(a, mut v, l, w, h) }
+        })
+        if l.selected.len() >= 2u64 { batch_bar(a, mut v, l, w) }
+    })
+}
+
+fn library_keys(l: gn.contract.LibraryView, mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    let shift = ui.Mods { shift: true }
+    for (key, to) in [(ui.KeyIn.Up, gn.contract.Direction.Up), (ui.KeyIn.Down, gn.contract.Direction.Down), (ui.KeyIn.Left, gn.contract.Direction.Left), (ui.KeyIn.Right, gn.contract.Direction.Right), (ui.KeyIn.Home, gn.contract.Direction.Home), (ui.KeyIn.End, gn.contract.Direction.End)] {
+        v.key(key, none, .Move { to, extend: false })
+        v.key(key, shift, .Move { to, extend: true })
+    }
+    v.key(.Escape, none, .Escape)
+    v.key(.Char { ch: 'a' }, ui.Mods { ctrl: true }, .Lib(.SelectAll))
+    v.key(.Char { ch: 's' }, shift, .FlipSort)
+    if l.focused is .Some(k) {
+        v.key(.Enter, none, .Activate)
+        v.key(.Enter, ui.Mods { ctrl: true }, .Do(.Launch { key: k.clone(), kind: .Details }))
+        v.key(.Char { ch: 'f' }, none, .ToggleFavorite)
+        v.key(.F { n: 10u8 }, shift, .GameMenu)
+    }
+}
+
+fn header(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView) -> f32 {
+    let parts: Vec<str> = [a.tn("Library::1 game", "Library::{} games", l.total)]
+    if l.layout.group is .None {
+        parts.push(a.tn("Library::1 installed on this PC", "Library::{} installed on this PC", l.installed_total))
+        parts.push(a.tn("Library::1 store", "Library::{} stores", l.providers.len()))
+    } else {
+        let by = gn.text.lower(group_by_label(a, l.layout.group))
+        parts.push(a.t1("Library::grouped by {}", by))
+    }
+    if !l.selected.is_empty() { parts.push(a.tn("Library::1 selected", "Library::{} selected", l.selected.len())) }
+    v.row("head", ui.Box { h: .Fixed { pt: 81.7 }, gap: 8.0, align: .Center, pad: ui.Insets { left: PAD, top: 20.0, right: PAD, bottom: 14.0, specified: true } }, |mut v| {
+        v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "h", scope_title(a, l), gn.uikit.Ink { size: 22.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 27.5 })
+            gn.uikit.txt_fill(mut v, "s", std.text.join(parts, " · "), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        })
+        gn.uikit.button(mut v, "scan", a.t("Library::Rescan"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Refresh), busy: l.scanning }, .Lib(.Scan))
+        let why = why_not(a, l.actions.add_to_gamenode)
+        gn.uikit.button(mut v, "add", a.t("Library::Add to GameNode"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Plus), disabled: !why.is_empty() }, .Lib(.OpenAdd))
+        tip(mut v, why)
+    })
+    81.7
+}
+
+// ---- Toolbar ----------------------------------------------------------------------------------
+
+fn tool(mut v: ui.View<Msg>, key: str, name: gn.uikit.IconName, label: str, max: f32, active: bool, badge: u64, chevron: bool, menu: Menu) {
+    let style = v.style(ui.Style {
+        bg: .Some(if active { gn.uikit.subtle(gn.uikit.COLOR_BRAND) } else { gn.uikit.rgb(gn.uikit.COLOR_SURFACE) })
+        hover_border: if active { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_STRONG)) }
+        radius: 6.0, border_w: 1.0, border: .Some(gn.uikit.rgb(if active { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE })), pad: ui.Insets.xy(12.0, 0.0)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, gap: 6.0, align: .Center, style }, |mut v| {
+        v.on_click(.None)
+        v.describe(0u8, label)
+        gn.uikit.icon(mut v, "i", name, 16.0, gn.uikit.rgb(if active { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0)
+        gn.uikit.txt_max(mut v, "t", label, max, gn.uikit.Ink { size: 13.0, weight: if active { .Medium } else { .Regular }, color: if active { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT } })
+        if badge > 0u64 {
+            v.row("b", ui.Box { w: .Hug, min_w: 18.0, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)), radius: 9.0, pad: ui.Insets.xy(4.0, 0.0) }) }, |mut v| {
+                gn.uikit.txt(mut v, "n", "$badge", gn.uikit.Ink { size: 11.0, weight: .Bold, color: gn.uikit.COLOR_ON_PRIMARY, lh: 18.0 })
+            })
+        }
+        if chevron { gn.uikit.icon(mut v, "c", .ChevronDown, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0) }
+    })
+    opens(mut v, menu)
+}
+
+fn toolbar(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -> f32 {
+    let i = gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT }
+    let filters = a.t("Library::Filters")
+    let sort = sort_label(a, l.layout.sort)
+    let group = if l.layout.group is .None { a.t("Library::No grouping") } else { a.t1("Library::Group: {}", group_by_label(a, l.layout.group)) }
+    let active = filter_chips(a, l).len()
+    let widths: Vec<f32> = [
+        210.0
+        gn.uikit.measure(mut v, filters, i) + 48.0 + (if active > 0u64 { 24.0 } else { 0.0 })
+        std.num.min<f32>(195.0, gn.uikit.measure(mut v, sort, i) + 68.0)
+        std.num.min<f32>(180.0, gn.uikit.measure(mut v, group, i) + 68.0)
+        66.0
+        34.0
+    ]
+    let starts = wrap(widths, 8.0, w - PAD * 2.0)
+    let n = starts.len()
+    let h = n.to_f32() * 34.0 + (n - 1u64).to_f32() * 8.0 + 12.0
+    v.col("tools", ui.Box { h: .Fixed { pt: h }, gap: 8.0, pad: ui.Insets { left: PAD, top: 0.0, right: PAD, bottom: 12.0, specified: true }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)) }) }, |mut v| {
+        for line in 0..n {
+            let end = if line + 1u64 < n { starts[line + 1u64] } else { widths.len() }
+            v.row_ix(line, ui.Box { h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }, |mut v| {
+                for t in starts[line]..end {
+                    if t == 0u64 {
+                        let empty = a.text("search").is_empty()
+                        v.row("search", ui.Box { h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), 6.0, ring(a, "search", gn.uikit.COLOR_BORDER_SUBTLE)) }) }, |mut v| {
+                            gn.uikit.icon(mut v, "i", .Search, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                            field_bare(a, mut v, "search", a.t("Library::Search your games"), a.t("Library::Search your games"), 13.0)
+                            if empty { gn.uikit.kbd(mut v, "k", ["Ctrl", "F"]) }
+                            else { gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Clear search"), gn.uikit.IconBtn { size: 20.0, icon_size: 14.0 }, .Fill { name: "search", text: "" }) }
+                        })
+                    }
+                    else if t == 1u64 { tool(mut v, "filters", .AdjustmentsHorizontal, filters, 160.0, active > 0u64, active, false, .Filters) }
+                    else if t == 2u64 { tool(mut v, "sort", .ArrowsSort, sort, 127.0, false, 0u64, true, .Sort) }
+                    else if t == 3u64 { tool(mut v, "group", .Category, group, 112.0, !(l.layout.group is .None), 0u64, true, .Group) }
+                    else if t == 4u64 {
+                        let items: [gn.uikit.Segment; 2] = [gn.uikit.Segment { label: a.t("Library::Grid"), icon: .Some(.LayoutGrid), icon_only: true }, gn.uikit.Segment { label: a.t("Library::List"), icon: .Some(.LayoutList), icon_only: true }]
+                        gn.uikit.segments(mut v, "view", items, if l.layout.view is .Grid { 0u64 } else { 1u64 }, 6.0, false, |n| Msg.Lib(.SetView(if n == 0u64 { .Grid } else { .List })))
+                    }
+                    else { gn.uikit.icon_button(mut v, "details", .LayoutSidebarRight, a.t("Library::Details panel"), gn.uikit.IconBtn { kind: .Toggle, size: 34.0, pressed: l.layout.detail_open }, .Lib(.SetDetailOpen(!l.layout.detail_open))) }
+                }
+            })
+        }
+    })
+    h
+}
+
+pub fn sort_menu(a: App, mut v: ui.View<Msg>) {
+    let .Some(l) = a.snap.library else { return }
+    let now = l.layout.sort
+    let items: Vec<gn.uikit.MenuItem<Msg>> = [gn.uikit.heading(a.t("Library::Sort by"))]
+    let choices: Vec<gn.contract.Sort> = [gn.contract.Sort { key: .Title, direction: .Ascending }, gn.contract.Sort { key: .Title, direction: .Descending }]
+    for k in [gn.contract.SortKey.LastPlayed, .Playtime, .DateAdded, .ReleaseYear, .MatchStatus, .Provider, .GameNodeStatus] { choices.push(gn.contract.Sort { key: k, direction: k.default_direction() }) }
+    for c in choices {
+        let on = c.key == now.key && (!(c.key is .Title) || c.direction == now.direction)
+        items.push(gn.uikit.MenuItem { label: sort_label(a, c), checked: .Some(on), msg: .Some(.Lib(.SetSort(c))) })
+    }
+    items.push(gn.uikit.divider())
+    items.push(gn.uikit.MenuItem { label: a.t("Library::Descending order"), icon: .Some(if now.direction is .Descending { .SortDescending } else { .SortAscending }), keys: "Shift S", msg: .Some(.FlipSort) })
+    gn.uikit.menu(mut v, "sort-menu", a.at, 280.0, false, items, Msg.CloseMenu)
+}
+
+pub fn group_menu(a: App, mut v: ui.View<Msg>) {
+    let .Some(l) = a.snap.library else { return }
+    let items: Vec<gn.uikit.MenuItem<Msg>> = [gn.uikit.heading(a.t("Library::Group by"))]
+    for g in [gn.contract.GroupBy.None, .Store, .GameNodeStatus, .MatchState, .Installation, .ReleaseDecade] {
+        items.push(gn.uikit.MenuItem { label: group_by_label(a, g), checked: .Some(g == l.layout.group), msg: .Some(.Lib(.SetGroup(g))) })
+    }
+    let off = l.layout.group is .None
+    items.push(gn.uikit.divider())
+    items.push(gn.uikit.MenuItem { label: a.t("Library::Collapse all groups"), icon: .Some(.Minus), disabled: off, msg: .Some(.Lib(.SetAllGroupsCollapsed(true))) })
+    items.push(gn.uikit.MenuItem { label: a.t("Library::Expand all groups"), icon: .Some(.Plus), disabled: off, msg: .Some(.Lib(.SetAllGroupsCollapsed(false))) })
+    gn.uikit.menu(mut v, "group-menu", a.at, 240.0, false, items, Msg.CloseMenu)
+}
+
+// ---- Filter chips -----------------------------------------------------------------------------
+
+fn chips(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -> f32 {
+    let all = filter_chips(a, l)
+    if all.is_empty() { return 0.0 }
+    let small = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }
+    let strong = gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY }
+    let clear = a.t("Library::Clear filters")
+    let clear_i = gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_BRAND, hover: gn.uikit.COLOR_BRAND_4 }
+    let showing = a.t2("Library::Showing {} of {}", "${l.rows.len()}", "${l.total}")
+    let save = a.t("Library::Save as view")
+    let widths: Vec<f32> = []
+    for c in all { widths.push(gn.uikit.measure(mut v, c.label, small) + (if c.value.is_empty() { 0.0 } else { gn.uikit.measure(mut v, c.value, strong) + 6.0 }) + 40.0) }
+    widths.push(gn.uikit.measure(mut v, clear, clear_i) + 12.0)
+    let tail = gn.uikit.measure(mut v, showing, small) + gn.uikit.measure(mut v, save, gn.uikit.Ink { size: 14.0, weight: .Medium }) + 58.0
+    widths.push(tail)
+    let starts = wrap(widths, 8.0, w - PAD * 2.0)
+    let n = starts.len()
+    let h = n.to_f32() * 32.0 + (n - 1u64).to_f32() * 8.0 + 12.0
+    v.col("chips", ui.Box { h: .Fixed { pt: h }, gap: 8.0, pad: ui.Insets { left: PAD, top: 0.0, right: PAD, bottom: 12.0, specified: true }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)) }) }, |mut v| {
+        for line in 0..n {
+            let end = if line + 1u64 < n { starts[line + 1u64] } else { widths.len() }
+            v.row_ix(line, ui.Box { h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }, |mut v| {
+                for t in starts[line]..end {
+                    if t < all.len() {
+                        let c = all[t]
+                        v.row_at("c", t, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 6.0, bottom: 0.0, specified: true }, ..gn.uikit.surface(gn.uikit.subtle(gn.uikit.COLOR_BRAND), 14.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND))) }) }, |mut v| {
+                            gn.uikit.txt_max(mut v, "l", c.label, w - 200.0, small)
+                            if !c.value.is_empty() { gn.uikit.txt_max(mut v, "v", c.value, w - 260.0, strong) }
+                            gn.uikit.icon_button(mut v, "x", .X, a.t1("Library::Remove filter {}", c.label), gn.uikit.IconBtn { size: 16.0, icon_size: 12.0, round: true }, .Lib(.SetFilters(c.without.clone())))
+                        })
+                    }
+                    else if t == all.len() { v.row("clear", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(6.0, 0.0) }, |mut v| { v.on_click(.Lib(.SetFilters(gn.contract.LibraryFilters {}))); gn.uikit.txt(mut v, "t", clear, clear_i) }) }
+                    else {
+                        gn.uikit.flex(mut v, "f")
+                        gn.uikit.txt(mut v, "n", showing, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                        gn.uikit.button(mut v, "save", save, gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.BookmarkPlus) }, .Show(.SaveView))
+                    }
+                }
+            })
+        }
+    })
+    h
+}
+
+// ---- Banner and scan --------------------------------------------------------------------------
+
+struct Notice { kind: str, key: str, tone: gn.uikit.Tone, icon: gn.uikit.IconName, title: str, body: str, action: str = "", msg: Msg = .None }
+
+fn notice(a: App, l: gn.contract.LibraryView) -> Option<Notice> {
+    let all: Vec<Notice> = []
+    if l.access is .Offline { all.push(Notice { kind: "offline", key: "offline", tone: .Neutral, icon: .WifiOff, title: a.t("Library::You're offline"), body: a.t("Library::Showing the last synced copy. Playing still works.") }) }
+    for x in a.snap.store_accounts {
+        if x.state is .NotConnected | .Checking | .SigningIn { continue }
+        let name = provider_name(a, x.provider)
+        let since = x.last_synced_at ?? 0
+        if x.state is .Expired | .CredentialError || is_expired(x.catalog_error) {
+            all.push(Notice { kind: "expired", key: "expired:${x.provider}:$since", tone: .Warning, icon: .AlertTriangle, title: a.t1("Library::The {} session expired", name), body: a.t1("Library::Sign in again to refresh the {} games from this store.", "${x.owned_count + x.shared_count}"), action: a.t("Library::Sign in again"), msg: .Settings(.Stores) })
+        }
+    }
+    for x in a.snap.store_accounts {
+        if x.state is .NotConnected | .Checking | .SigningIn | .Expired | .CredentialError || is_expired(x.catalog_error) { continue }
+        if x.state is .Unreachable || is_unreachable(x.catalog_error) {
+            all.push(Notice { kind: "unreachable", key: "unreachable:${x.provider}:${x.last_synced_at ?? 0}", tone: .Danger, icon: .CloudOff, title: a.t1("Library::Couldn't reach {}", provider_name(a, x.provider)), body: a.t1("Library::We'll try again in {} min. Your games are still available.", "2"), action: a.t("Library::Try now"), msg: .Lib(.Scan) })
+        }
+    }
+    let found = a.snap.local.recently_added
+    if !found.is_empty() {
+        all.push(Notice { kind: "discovered", key: "discovered:${std.text.join(found, ",")}", tone: .Brand, icon: .Radar, title: a.tn("Library::1 new game discovered", "Library::{} new games discovered", found.len()), body: a.t("Library::Found in watched folders."), action: a.t("Library::Review"), msg: .Show(.Discovery) })
+    }
+    for n in move all { if !a.dismissed.contains(n.key) { return .Some(move n) } }
+    .None
+}
+
+fn banner(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -> f32 {
+    let .Some(n) = notice(a, l) else { return 0.0 }
+    let i = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }
+    let side = if n.action.is_empty() { 0.0 } else { gn.uikit.measure(mut v, n.action, gn.uikit.Ink { size: 14.0, weight: .Medium }) + 26.0 }
+    let room = w - PAD * 2.0 - 26.0 - 30.0 - 36.0 - (if side > 0.0 { side + 12.0 } else { 0.0 })
+    let body_lines = gn.uikit.break_lines(mut v, n.body, room, i, 0u64).len().to_f32()
+    let inner = 18.2 + 2.0 + body_lines * 16.8
+    let h = 26.0 + std.num.max<f32>(inner, if side > 0.0 { 32.0 } else { 24.0 }) + 14.0
+    let border = if n.tone is .Neutral { gn.uikit.COLOR_TEXT_MUTED } else { n.tone.color() }
+    v.row("notice", ui.Box { h: .Fixed { pt: h }, pad: ui.Insets { left: PAD, top: 0.0, right: PAD, bottom: 14.0, specified: true } }, |mut v| {
+        v.row("b", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), ..gn.uikit.surface(if n.tone is .Neutral { gn.uikit.rgb(gn.uikit.COLOR_SURFACE) } else { gn.uikit.subtle(n.tone.color()) }, 8.0, .Some(gn.uikit.rgb(border))) }) }, |mut v| {
+            gn.uikit.icon(mut v, "i", n.icon, 18.0, gn.uikit.rgb(border), 2.0)
+            v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                gn.uikit.txt_fill(mut v, "t", n.title, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                gn.uikit.para(mut v, "b", n.body, room, i)
+            })
+            if side > 0.0 { gn.uikit.button(mut v, "a", n.action, gn.uikit.Btn { h: 32.0 }, n.msg.clone()) }
+            gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Dismiss"), gn.uikit.IconBtn { size: 24.0, icon_size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }, .Dismiss(n.key.clone()))
+        })
+    })
+    h
+}
+
+fn scanning(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32, bare: bool) -> f32 {
+    let n = l.scan_progress.len().to_f32()
+    let h = 25.0 + 18.2 + (if n > 0.0 { 10.0 + n * 16.8 + (n - 1.0) * 8.0 } else { 0.0 })
+    v.col("scanning", ui.Box { h: .Fixed { pt: h }, gap: 10.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), pad: ui.Insets.all(12.0) }) }, |mut v| {
+        v.row("t", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+            gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
+            gn.uikit.txt_fill(mut v, "t", a.t("Library::Scanning the library…"), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        })
+        if l.scan_progress.is_empty() { return }
+        v.col("p", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+            for p in l.scan_progress {
+                let track = w - 24.0 - 120.0 - 40.0 - 20.0
+                v.row("p-${p.provider}", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+                    v.row("n", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug }, |mut v| { gn.uikit.txt_fill(mut v, "t", if p.provider == "drm-free" || p.provider == "manual" { a.t("Library::DRM-free folders") } else { provider_name(a, p.provider) }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) })
+                    let (part, color): (f32, u32) = match p.state { .Waiting => (0.0, 0u32), .Scanning => (0.3333, gn.uikit.COLOR_BRAND), .Done => (1.0, gn.uikit.COLOR_SUCCESS), .Failed => (1.0, gn.uikit.COLOR_DANGER) }
+                    v.row("b", ui.Box { w: .Fixed { pt: track }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: 2.0 }) }, |mut v| {
+                        if part > 0.0 { v.rect("f", ui.Box { w: .Fixed { pt: track * part }, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(color)), radius: 2.0 }) }) }
+                    })
+                    v.row("c", ui.Box { w: .Fixed { pt: 40.0 }, h: .Hug, justify: .End }, |mut v| { gn.uikit.txt(mut v, "t", match p.state { .Done => "${p.found ?? 0u64}", .Failed => a.t("Library::Failed"), _ => "…" }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
+                })
+            }
+        })
+    })
+    if bare {
+        let cols = columns_in(w, 172.0)
+        let each = (w - PAD * 2.0 - (cols - 1u64).to_f32() * 16.0) / cols.to_f32()
+        let grey = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: 6.0 })
+        v.col("bones", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, top: 16.0, right: PAD, bottom: 0.0, specified: true }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+            for r in 0..(12u64 + cols - 1u64) / cols {
+                v.row_ix(r, ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
+                    for c in 0..std.num.min<u64>(cols, 12u64 - r * cols) {
+                        v.col_ix(c, ui.Box { w: .Fixed { pt: each }, h: .Hug, gap: 8.0 }, |mut v| {
+                            v.rect("a", ui.Box { h: .Fixed { pt: 214.0 }, style: grey })
+                            v.rect("b", ui.Box { w: .Fixed { pt: 120.0 }, h: .Fixed { pt: 10.0 }, style: grey })
+                            v.rect("c", ui.Box { w: .Fixed { pt: 80.0 }, h: .Fixed { pt: 8.0 }, style: grey })
+                        })
+                    }
+                })
+            }
+        })
+    }
+    h
+}
+
+// ---- Grid -------------------------------------------------------------------------------------
+
+fn row_input(mut v: ui.View<Msg>, key: str) {
+    v.on_input(|move e| match e.kind {
+        .Down { button, clicks } => .Send(.Press { key: key.clone(), button, clicks, mods: e.mods, x: e.rect.x + e.x, y: e.rect.y + e.y })
+        _ => .Pass
+    })
+}
+
+/// The lines that show, two more on each side, and the top of the first against the viewport.
+fn shown(all: Vec<Line>, at: f32, h: f32) -> (u64, u64, f32) {
+    let first: u64 = 0
+    while first < all.len() && all[first].y + all[first].h < at { first += 1u64 }
+    first = if first > 1u64 { first - 1u64 } else { 0u64 }
+    let end = first
+    while end < all.len() && all[end].y < at + h { end += 1u64 }
+    end = std.num.min<u64>(end + 1u64, all.len())
+    (first, end, if first < all.len() { all[first].y - at } else { 0.0 })
+}
+
+fn grid(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32, h: f32) {
+    let (all, total) = lines(a, l)
+    let at = std.num.clamp<f32>(a.scroll("library"), 0.0, std.num.max<f32>(0.0, total - h))
+    let (first, end, top) = shown(all, at, h)
+    v.stack("games", ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        v.list("l", ui.Box { h: .Fixed { pt: h }, pad: ui.Insets.xy(PAD, 0.0) }, ui.ListAt { first, end, anchor: first, top, sticky: .None, count: all.len() }, |mut v| {
+            for n in first..end {
+                let line = all[n]
+                if line.header { group_line(a, mut v, line.first, l, w - PAD * 2.0); continue }
+                v.row_ix(n, ui.Box { h: .Fixed { pt: line.h }, gap: 16.0 }, |mut v| { for r in line.first..std.num.min<u64>(line.first + line.n, l.rows.len()) { tile(a, mut v, l, l.rows[r]) } })
+            }
+        })
+        scrollbar(mut v, "library", at, h, total)
+    })
+    wheel(mut v, "library", h, total)
+}
+
+fn badge(mut v: ui.View<Msg>, key: str, name: gn.uikit.IconName, label: str, running: bool) {
+    let style = v.style(ui.Style { bg: .Some(if running { gn.uikit.rgb(gn.uikit.COLOR_SUCCESS) } else { gn.uikit.rgba(0u32, 0.6) }), radius: 4.0, pad: ui.Insets.xy(6.0, 0.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, gap: 4.0, align: .Center, style }, |mut v| {
+        gn.uikit.icon(mut v, "i", name, 12.0, gn.uikit.rgb(if running { gn.uikit.COLOR_CANVAS } else if name is .DeviceDesktop { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_PRIMARY }), 2.0)
+        gn.uikit.txt_max(mut v, "t", label, 118.0, gn.uikit.Ink { size: 11.0, weight: if running { .SemiBold } else { .Medium }, color: if running { gn.uikit.COLOR_CANVAS } else { gn.uikit.COLOR_TEXT_PRIMARY } })
+    })
+}
+
+pub fn execution_badge(a: App, mut v: ui.View<Msg>, key: str, e: gn.contract.ExecutionView, compact: bool) {
+    let color = if e.mode is .Native { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_BRAND }
+    let style = v.style(ui.Style { bg: .Some(if compact { gn.uikit.rgba(gn.uikit.COLOR_BACKGROUND, 0.8) } else { ui.Color.clear() }), radius: 8.5, border_w: 1.0, border: .Some(gn.uikit.rgba(color, if e.mode is .Native { 0.3 } else { 0.4 })), pad: ui.Insets.xy(7.0, 0.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 17.0 }, gap: 5.0, align: .Center, style }, |mut v| {
+        dot(mut v, "d", 5.0, color)
+        gn.uikit.txt_max(mut v, "t", execution_text(a, e), 120.0, gn.uikit.Ink { size: 10.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY })
+    })
+}
+
+fn tile(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.contract.Row) {
+    let (tw, th, cw, ch) = tile_size(l.layout.cover_size)
+    let on = l.selected.contains(r.key)
+    let focus = l.focused is .Some(k) && k == r.key && l.selected.len() != 1u64
+    let id = v.scope_id().child(r.key)
+    let hot = v.hover_within(id)
+    let style = v.style(ui.Style {
+        bg: .Some(if on { gn.uikit.subtle(gn.uikit.COLOR_BRAND) } else { ui.Color.clear() }), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }
+        radius: 8.0, border_w: if on { 1.5 } else if focus { 2.0 } else { 0.0 }, border: if on || focus { .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)) } else { .None }, opacity: if r.hidden { gn.uikit.faded(0.5) } else { 1.0 }, cursor: .Some(.Pointer)
+    })
+    v.col(r.key, ui.Box { w: .Fixed { pt: tw }, h: .Fixed { pt: th }, gap: 8.0, pad: ui.Insets.all(6.0), style }, |mut v| {
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, r.title)
+        v.stack("cover", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch } }, |mut v| {
+            cover(a, mut v, "c", r.cover_file, r.title, cw, ch, 6.0, true, true)
+            v.col("b", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, gap: 4.0, pad: ui.Insets.all(6.0) }, |mut v| {
+                if r.running { badge(mut v, "run", .PlayerPlayFilled, running_time(a, r), true) }
+                else if r.installed { badge(mut v, "ins", .DeviceDesktop, a.t("Library::Installed"), false) }
+                if r.shared { badge(mut v, "fam", .UsersGroup, a.t("Library::Family"), false) }
+                if r.hidden { badge(mut v, "hid", .EyeOff, a.t("Library::Hidden"), false) }
+                v.spacer("s", .Fixed { pt: 1.0 }, .Fill)
+                if r.execution is .Some(e) { execution_badge(a, mut v, "ex", e, true) }
+            })
+            if r.is_favorite {
+                v.row("st", ui.Box { w: .Fixed { pt: cw }, h: .Hug, justify: .End, pad: ui.Insets.all(6.0) }, |mut v| {
+                    v.row("o", gn.uikit.box_fixed(22.0, 22.0, v.style(ui.Style { bg: .Some(gn.uikit.rgba(0u32, 0.6)), radius: 11.0 })), |mut v| { gn.uikit.icon(mut v, "i", .StarFilled, 12.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0) })
+                })
+            }
+            if hot && primary_action(r) is .Some(kind) {
+                v.rect("veil", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(0u32, 0.4)), radius: 6.0 }) })
+                v.row("go", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, align: .Center, justify: .Center }, |mut v| {
+                    v.row("o", gn.uikit.box_fixed(48.0, 48.0, v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_PRIMARY_HOVER)), radius: 24.0 })), |mut v| {
+                        v.on_click(.All([.Lib(.Select { key: r.key.clone(), mode: .Replace }), .Do(.Launch { key: r.key.clone(), kind })]))
+                        v.describe(0u8, a.t(if kind is .Play { "Library::Play" } else { "Library::Install" }))
+                        gn.uikit.icon(mut v, "i", if kind is .Play { .PlayerPlayFilled } else { .Download }, 20.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY), 2.0)
+                    })
+                })
+            }
+        })
+        v.col("t", ui.Box { h: .Hug, gap: 0.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 14.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 18.0 })
+            v.row("m", ui.Box { h: .Fixed { pt: 18.0 }, gap: 6.0, align: .Center }, |mut v| {
+                let i = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
+                dot(mut v, "d", 6.0, match_dot(r.status))
+                gn.uikit.icon(mut v, "i", provider_icon(r.provider), 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                gn.uikit.txt_fill(mut v, "p", provider_name(a, r.provider), i)
+                gn.uikit.txt(mut v, "h", short_time(a, r.playtime.seconds), i)
+            })
+        })
+    })
+    row_input(mut v, r.key)
+}
+
+// ---- List -------------------------------------------------------------------------------------
+
+const TABLE_MIN: f32 = 974.0
+
+fn table_head(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView) {
+    let now = l.layout.sort
+    v.col("th", ui.Box { h: .Fixed { pt: 34.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_CHROME)) }) }, |mut v| {
+        v.row("r", ui.Box { h: .Fixed { pt: 33.0 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+            let some = !l.selected.is_empty()
+            let full = some && l.selected.len() >= l.rows.len()
+            v.row("all", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } }, |mut v| {
+                v.on_click(.Lib(if full { .ClearSelection } else { .SelectAll }))
+                v.describe(0u8, a.t("Library::Select all"))
+                gn.uikit.check_mark(mut v, "c", if full { .On } else if some { .Mixed } else { .Off })
+            })
+            gn.uikit.gap_h(mut v, "cv", 30.0)
+            let cols: [(str, str, Option<gn.contract.SortKey>, f32); 6] = [
+                ("title", "Library::Title", .Some(.Title), 0.0), ("store", "Library::Store", .Some(.Provider), 130.0), ("on", "Library::On GameNode", .Some(.GameNodeStatus), 120.0)
+                ("match", "Library::Match", .Some(.MatchStatus), 130.0), ("time", "Library::Time", .Some(.Playtime), 90.0), ("last", "Library::Last session", .Some(.LastPlayed), 110.0)
+            ]
+            for (key, label, sort, width) in cols {
+                let on = sort is .Some(s) && s == now.key
+                v.row(key, ui.Box { w: if width > 0.0 { .Fixed { pt: width } } else { .Fill }, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+                    if sort is .Some(s) { v.on_click(.Lib(.SetSort(gn.contract.Sort { key: s, direction: if on { if now.direction is .Descending { .Ascending } else { .Descending } } else { s.default_direction() } }))) }
+                    gn.uikit.label_caps(mut v, "t", a.t(label), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: if on { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_MUTED }, hover: gn.uikit.COLOR_TEXT_DEFAULT }, 0.6)
+                    if on { gn.uikit.icon(mut v, "s", if now.direction is .Descending { .SortDescending } else { .SortAscending }, 12.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND), 2.0) }
+                })
+            }
+            gn.uikit.gap_h(mut v, "st", 28.0)
+        })
+        gn.uikit.hr(mut v, "l")
+    })
+}
+
+fn table(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32, h: f32) {
+    let (all, total) = lines(a, l)
+    let inner = std.num.max<f32>(TABLE_MIN, w)
+    let vh = h - 34.0
+    let at = std.num.clamp<f32>(a.scroll("library"), 0.0, std.num.max<f32>(0.0, total - vh))
+    let (first, end, top) = shown(all, at, vh)
+    let left = std.num.clamp<f32>(a.scroll("library-x"), 0.0, std.num.max<f32>(0.0, inner - (w)))
+    v.stack("games", ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        v.col("x", ui.Box { h: .Fixed { pt: h }, }, |mut v| {
+            v.list("head", ui.Box { h: .Fixed { pt: 34.0 }, style: v.style(ui.Style { clip_children: true }) }, ui.ListAt { first: 0, end: 1, anchor: 0, top: 0.0, sticky: .None, count: 1, left }, |mut v| {
+                v.col("h", ui.Box { w: .Fixed { pt: inner }, h: .Fixed { pt: 34.0 } }, |mut v| { table_head(a, mut v, l) })
+            })
+            v.list("l", ui.Box { h: .Fixed { pt: vh }, style: v.style(ui.Style { clip_children: true }) }, ui.ListAt { first, end, anchor: first, top, sticky: .None, count: all.len(), left }, |mut v| {
+                for n in first..end {
+                    let line = all[n]
+                    if line.header { group_line(a, mut v, line.first, l, inner) } else if line.first < l.rows.len() { table_row(a, mut v, l, l.rows[line.first], inner) }
+                }
+            })
+        })
+        scrollbar_x(mut v, "library-x", left, w, inner)
+        v.col("sb", ui.Box { h: .Fixed { pt: h }, pad: ui.Insets { left: 0.0, top: 34.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { scrollbar(mut v, "library", at, vh, total) })
+    })
+    wheel_both(mut v, "library", vh, total, "library-x", w, inner)
+}
+
+fn flag(mut v: ui.View<Msg>, key: str, name: Option<gn.uikit.IconName>, text: str, color: u32, mut n: u64, tint: u32 = 0u32) {
+    let i = gn.uikit.Ink { size: 12.0, color }
+    if n > 0u64 { gn.uikit.txt(mut v, "${key}s", "·", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+    n += 1u64
+    if name is .Some(x) { gn.uikit.icon(mut v, "${key}i", x, 12.0, gn.uikit.rgb(if tint == 0u32 { color } else { tint }), 2.0) }
+    gn.uikit.txt(mut v, key, text, i)
+}
+
+fn table_row(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.contract.Row, inner: f32) {
+    let on = l.selected.contains(r.key)
+    let focus = l.focused is .Some(k) && k == r.key
+    let dimmed = gn.uikit.COLOR_TEXT_DIMMED
+    let body = gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY }
+    let style = v.style(ui.Style {
+        bg: .Some(if on { gn.uikit.subtle(gn.uikit.COLOR_BRAND) } else { ui.Color.clear() }), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }
+        radius: 6.0, border_w: 1.0, border: .Some(if on || focus { gn.uikit.rgb(gn.uikit.COLOR_BRAND) } else { ui.Color.clear() }), opacity: if r.hidden { gn.uikit.faded(0.5) } else { 1.0 }, pad: ui.Insets.xy(11.0, 0.0), cursor: .Some(.Pointer)
+    })
+    v.row(r.key, ui.Box { w: .Fixed { pt: inner }, h: .Fixed { pt: 52.0 }, gap: 12.0, align: .Center, style }, |mut v| {
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, r.title)
+        v.row("ck", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } }, |mut v| {
+            v.on_click(.Lib(.Select { key: r.key.clone(), mode: .Toggle }))
+            gn.uikit.check_mark(mut v, "c", if on { .On } else { .Off })
+        })
+        cover(a, mut v, "cv", r.cover_file, r.title, 30.0, 40.0, 3.0, false, false)
+        v.col("t", ui.Box { h: .Hug }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 14.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            v.row("f", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                let n: u64 = 0
+                if r.execution is .Some(e) { execution_badge(a, mut v, "ex", e, false); n = 1u64 }
+                if r.running { flag(mut v, "run", .Some(.PlayerPlayFilled), running_time(a, r), dimmed, mut n, gn.uikit.COLOR_SUCCESS) }
+                else if r.installed { flag(mut v, "ins", .Some(.DeviceDesktop), a.t("Library::Installed"), dimmed, mut n, gn.uikit.COLOR_SUCCESS) }
+                else { flag(mut v, "not", .Some(.Download), a.t("Library::Not installed"), dimmed, mut n) }
+                if r.shared { flag(mut v, "fam", .Some(.UsersGroup), a.t("Library::Family shared"), dimmed, mut n) }
+                if r.execution is .Some(e) && e.mode is .Proton && e.native_build is .Some(true) { flag(mut v, "nat", .None, a.t("Library::Native build available"), gn.uikit.COLOR_SUCCESS, mut n) }
+                if r.hidden { flag(mut v, "hid", .Some(.EyeOff), a.t("Library::Hidden"), dimmed, mut n) }
+            })
+        })
+        v.row("s", ui.Box { w: .Fixed { pt: 130.0 }, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+            gn.uikit.icon(mut v, "i", provider_icon(r.provider), 14.0, gn.uikit.rgb(dimmed), 2.0)
+            gn.uikit.txt_fill(mut v, "t", provider_name(a, r.provider), body)
+        })
+        v.row("g", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug, align: .Center }, |mut v| {
+            if r.gamenode is .Some(g) { let (label, tone) = status_pill(a, g.status); gn.uikit.pill(mut v, "p", label, tone) }
+            else if l.filter_counts.gamenode_available { gn.uikit.txt(mut v, "t", "—", gn.uikit.Ink { size: 13.0, color: dimmed }) }
+        })
+        v.row("m", ui.Box { w: .Fixed { pt: 130.0 }, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+            dot(mut v, "d", 8.0, match_dot(r.status))
+            gn.uikit.txt_fill(mut v, "t", match_label(a, r.status), body)
+        })
+        v.row("p", ui.Box { w: .Fixed { pt: 90.0 }, h: .Hug }, |mut v| { gn.uikit.txt_fill(mut v, "t", long_time(a, r.playtime.seconds), body) })
+        v.row("l", ui.Box { w: .Fixed { pt: 110.0 }, h: .Hug }, |mut v| { gn.uikit.txt_fill(mut v, "t", last_session(a, r.playtime.last_played_at), body) })
+        gn.uikit.icon_button(mut v, "f", if r.is_favorite { .StarFilled } else { .Star }, a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), gn.uikit.IconBtn { color: if r.is_favorite { gn.uikit.COLOR_WARNING } else { dimmed }, disabled: !(r.status is .Matched { .. }) }, .Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite }))
+    })
+    row_input(mut v, r.key)
+}
+
+// ---- Nothing to show --------------------------------------------------------------------------
+
+fn nothing(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, e: gn.contract.EmptyState, w: f32) {
+    match e {
+        .NoGames { stores } => {
+            let connected = a.snap.store_accounts.any(|x| !(x.state is .NotConnected))
+            if !connected && a.snap.local.watches.is_empty() { first_run(a, mut v) }
+            else {
+                gn.uikit.empty_state(mut v, "none", .Books, a.t("Library::No games found."), a.t1("Library::Looked in: {}", std.text.join(stores, ", ")), w, |mut v| {
+                    gn.uikit.button(mut v, "r", a.t("Library::Rescan"), gn.uikit.Btn { h: 32.0, icon: .Some(.Refresh) }, .Lib(.Scan))
+                })
+            }
+        }
+        .NoInstalled { .. } => gn.uikit.empty_state(mut v, "noin", .DeviceDesktop, a.t("Library::Nothing is installed on this PC."), a.t("Library::Games you own or share are hidden by the Installed filter."), w, |mut v| {
+            let all = gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { installed: false, ..l.layout.filters.availability }, ..l.layout.filters.clone() }
+            gn.uikit.button(mut v, "r", a.t("Library::Show all games"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, if l.layout.scope is .Installed { .Scope(.All) } else { .Lib(.SetFilters(move all)) })
+        })
+        .NothingMatches => {
+            let n = filter_chips(a, l).len()
+            let title = if l.search.trim().is_empty() { a.t("Library::No game matches the filters") } else { a.t1("Library::No game matches “{}”", l.search.trim()) }
+            let body = if n == 0u64 { "" } else { a.tn("Library::1 active filter may be hiding results.", "Library::{} active filters may be hiding results.", n) }
+            gn.uikit.empty_state(mut v, "nores", .Search, title, body, w, |mut v| {
+                gn.uikit.button(mut v, "r", a.t("Library::Clear filters"), gn.uikit.Btn { h: 32.0, icon: .Some(.ArrowBackUp) }, .All([.Fill { name: "search", text: "" }, .Lib(.SetFilters(gn.contract.LibraryFilters {})), .Lib(.SetScope(.All))]))
+                if !l.search.trim().is_empty() && a.signed_in() { gn.uikit.button(mut v, "g", a.t("Library::Search GameNode"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Compass) }, .All([.Go(.Catalog), .Fill { name: "catalog", text: l.search.clone() }])) }
+            })
+        }
+    }
+}
+
+fn step_row(mut v: ui.View<Msg>, n: u64, done: bool, title: str, note: str, action: str, primary: bool, move msg: Msg) {
+    v.row_ix(n, ui.Box { h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.all(10.0) }, |mut v| {
+        v.row("o", gn.uikit.box_fixed(21.0, 21.0, v.style(ui.Style { bg: .Some(gn.uikit.rgb(if done { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_RAISED })), radius: 10.5 })), |mut v| {
+            if done { gn.uikit.icon(mut v, "i", .Check, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY), 2.0) } else { gn.uikit.txt(mut v, "t", "${n + 1u64}", gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
+        })
+        v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", title, gn.uikit.Ink { size: 13.0, weight: .Medium, align: .Center, lh: 18.2, color: if done { gn.uikit.COLOR_TEXT_DIMMED } else { gn.uikit.COLOR_TEXT_PRIMARY } })
+            if !note.is_empty() { gn.uikit.txt_fill(mut v, "d", note, gn.uikit.Ink { size: 11.0, align: .Center, lh: 15.4, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        })
+        if !done && !action.is_empty() { gn.uikit.button(mut v, "a", action, gn.uikit.Btn { kind: if primary { .Primary } else { .Secondary }, h: 32.0 }, move msg) }
+    })
+}
+
+fn first_run(a: App, mut v: ui.View<Msg>) {
+    v.col("first", ui.Box { h: .Fill, gap: 20.0, align: .Center, justify: .Center, pad: ui.Insets.all(PAD) }, |mut v| {
+        v.col("top", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+            v.row("o", gn.uikit.box_fixed(56.0, 56.0, v.style(gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), 28.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))))), |mut v| { gn.uikit.icon(mut v, "i", .Books, 28.0, gn.uikit.rgb(gn.uikit.COLOR_PRIMARY), 2.0) })
+            gn.uikit.txt(mut v, "t", a.t("Library::Your library is empty"), gn.uikit.Ink { size: 18.0, weight: .SemiBold, lh: 25.2, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.para(mut v, "b", a.t("Library::Connect a store or choose a DRM-free games folder to get started."), 420.0, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, align: .Center, lh: 18.2 })
+        })
+        v.col("steps", ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 2.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY)), radius: 8.0, pad: ui.Insets.all(6.0) }) }, |mut v| {
+            let who = user_name(a)
+            step_row(mut v, 0u64, a.signed_in(), a.t("Library::Sign in to GameNode"), if who.is_empty() { "" } else { a.t1("Library::Account {} connected", who) }, "", false, .None)
+            step_row(mut v, 1u64, false, a.t("Library::Connect a store"), a.t("Library::Steam or Epic Games Store"), a.t("Library::Connect"), true, .Settings(.Stores))
+            step_row(mut v, 2u64, false, a.t("Library::Add a DRM-free folder"), a.t("Library::GameNode finds the executables"), a.t("Library::Choose folder…"), false, .Do(.Local(.AddWatch)))
+        })
+        gn.uikit.button(mut v, "r", a.t("Library::Rescan"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Lib(.Scan))
+    })
+}
+
+// ---- Many games -------------------------------------------------------------------------------
+
+/// The selected rows that a status, match or favourite change can touch.
+fn picked(l: gn.contract.LibraryView, keep: |gn.contract.Row| -> bool) -> Vec<str> { [r.key.clone() for r in l.rows if l.selected.contains(r.key) && keep(r)] }
+
+pub fn reviewable(l: gn.contract.LibraryView) -> Vec<str> { picked(l, |r| r.status is .Unmatched | .Ambiguous { .. }) }
+
+fn batch_bar(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
+    let matched = picked(l, |r| r.status is .Matched { .. })
+    let stars = picked(l, |r| r.is_favorite)
+    let review = reviewable(l)
+    let known = !picked(l, |r| r.gamenode is .Some(g) && g.status is .Some(_)).is_empty()
+    let all_fav = !matched.is_empty() && stars.len() >= matched.len()
+    let why_match = if l.access is .Offline { reason(a, .Offline) } else if !(l.access is .Verified) { reason(a, .NeedsVerifiedSession) } else if review.is_empty() { a.t("Library::Not matched") } else { "" }
+    let words = gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY }
+    let count = gn.uikit.Ink { size: 12.0, weight: .Bold, color: gn.uikit.COLOR_ON_PRIMARY }
+    let label = gn.uikit.Ink { size: 14.0, weight: .Medium }
+    let names: Vec<str> = [a.t("Library::Add to GameNode…"), a.t("Library::Change status"), a.t(if all_fav { "Library::Remove from favorites" } else { "Library::Add to favorites" }), a.t("Library::Match…"), a.t("Library::Clear")]
+    let widths: Vec<f32> = [std.num.max<f32>(22.0, gn.uikit.measure(mut v, "${l.selected.len()}", count) + 12.0), gn.uikit.measure(mut v, a.t("Library::games selected"), words), 9.0]
+    for n in 0..4u64 { widths.push(gn.uikit.measure(mut v, names[n], gn.uikit.Ink { size: 14.0, weight: if n == 0u64 { .SemiBold } else { .Medium } }) + 48.0) }
+    widths.push(9.0)
+    widths.push(gn.uikit.measure(mut v, names[4], label) + 66.0)
+    // The bar keeps 16 free on each side; what does not fit goes to a next line.
+    let starts = wrap(widths, 8.0, w - 32.0 - 26.0)
+    let n = starts.len()
+    v.col("batch", ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 24.0, specified: true } }, |mut v| {
+        v.decorative()
+        let style = v.style(gn.uikit.shadow(ui.Style { blocks_input: true, pad: ui.Insets { left: 16.0, top: 10.0, right: 8.0, bottom: 10.0, specified: true }, ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), 10.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_FLOATING))) }, gn.uikit.SHADOW_TOAST))
+        v.col("bar", ui.Box { w: if n > 1u64 { .Fixed { pt: w - 32.0 } } else { .Hug }, h: .Fixed { pt: n.to_f32() * 40.0 + 14.0 }, gap: 8.0, align: .Center, justify: .Center, style }, |mut v| {
+            for line in 0..n {
+                let end = if line + 1u64 < n { starts[line + 1u64] } else { widths.len() }
+                v.row_ix(line, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }, |mut v| {
+                    for t in starts[line]..end {
+                        if t == 0u64 { v.row("n", ui.Box { w: .Hug, min_w: 22.0, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)), radius: 11.0, pad: ui.Insets.xy(6.0, 0.0) }) }, |mut v| { gn.uikit.txt(mut v, "t", "${l.selected.len()}", count) }) }
+                        else if t == 1u64 { gn.uikit.txt(mut v, "g", a.t("Library::games selected"), words) }
+                        else if t == 2u64 || t == 7u64 { v.row_at("d", t, ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 24.0 }, justify: .Center }, |mut v| { v.rect("r", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 24.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)) }) }) }) }
+                        else if t == 3u64 {
+                            let why = why_not(a, l.actions.add_to_gamenode)
+                            gn.uikit.button(mut v, "add", names[0], gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Plus), disabled: !why.is_empty() }, .Lib(.OpenAdd))
+                            tip(mut v, why)
+                        }
+                        else if t == 4u64 {
+                            gn.uikit.button(mut v, "status", names[1], gn.uikit.Btn { h: 32.0, icon: .Some(.Bookmark), disabled: !known }, .None)
+                            if known { opens(mut v, .Status) } else { tip(mut v, a.t("Library::Add to GameNode first")) }
+                        }
+                        else if t == 5u64 {
+                            gn.uikit.button(mut v, "fav", names[2], gn.uikit.Btn { h: 32.0, icon: .Some(if all_fav { .StarFilled } else { .Star }), disabled: matched.is_empty() }, .Lib(.SetFavorites { keys: matched.clone(), favorite: !all_fav }))
+                            if matched.is_empty() { tip(mut v, reason(a, .NotMatched)) }
+                        }
+                        else if t == 6u64 {
+                            gn.uikit.button(mut v, "match", names[3], gn.uikit.Btn { h: 32.0, icon: .Some(.Link), disabled: !why_match.is_empty() }, .MatchAll)
+                            tip(mut v, why_match)
+                        }
+                        else { gn.uikit.button(mut v, "clear", names[4], gn.uikit.Btn { kind: .Ghost, h: 32.0, esc: true }, .Lib(.ClearSelection)) }
+                    }
+                })
+            }
+        })
+    })
+}

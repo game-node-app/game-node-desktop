@@ -1,0 +1,307 @@
+/// DRM-free games: what was found, what a game is made of, and how it goes away.
+namespace gn.views
+
+fn file_name(path: str) -> str {
+    let last = ""
+    for p in path.replace("\\", "/").split("/") { if !p.is_empty() { last = p.clone() } }
+    last
+}
+
+// ---- Discovered games -------------------------------------------------------------------------
+
+fn found(a: App) -> Vec<gn.contract.Candidate> { a.snap.local.candidates.filter(|c| !c.ignored) }
+
+/// Everything starts picked, except what is probably not a game.
+fn found_on(a: App, c: gn.contract.Candidate) -> bool {
+    let x = a.value("pick:${c.fingerprint}")
+    if x.is_empty() { !c.likely_non_game } else { x == "1" }
+}
+
+fn found_target(a: App, c: gn.contract.Candidate) -> str {
+    let x = a.value("target:${c.fingerprint}")
+    if !x.is_empty() { return x }
+    if c.selected_target is .Some(t) { return t.clone() }
+    if c.targets.is_empty() { "" } else { c.targets[0].clone() }
+}
+
+fn found_picks(a: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for c in found(a) { if found_on(a, c) { out.push((c.fingerprint.clone(), found_target(a, c))) } }
+    out
+}
+
+fn found_all(list: [gn.contract.Candidate], on: bool) -> Msg {
+    let all: Vec<Msg> = []
+    for c in list { all.push(.Set { name: "pick:${c.fingerprint}", value: if on { "1" } else { "0" } }) }
+    .All(move all)
+}
+
+fn found_pill(a: App, mut v: ui.View<Msg>, c: gn.contract.Candidate) {
+    if c.likely_non_game { gn.uikit.pill(mut v, "p", a.t("drmFree.probablyNotAGame"), .Neutral, .Some(.AlertTriangle)) }
+    else if c.suggestion is .Some(s) { gn.uikit.pill(mut v, "p", if s.year is .Some(y) { "${s.title} ($y)" } else { s.title.clone() }, suggestion_tone(s.tone), .Some(.Link)) }
+    else { gn.uikit.pill(mut v, "p", a.t("drmFree.noMatch"), .Warning, .Some(.AlertTriangle)) }
+}
+
+fn found_row(a: App, mut v: ui.View<Msg>, n: u64, c: gn.contract.Candidate, last: bool) {
+    v.col_ix(n, ui.Box { h: .Hug }, |mut v| {
+        v.row("r", ui.Box { h: .Fixed { pt: 55.0 }, align: .Center }, |mut v| {
+            let on = found_on(a, c)
+            gn.uikit.checkbox(mut v, "c", "", if on { .On } else { .Off }, false, .Set { name: "pick:${c.fingerprint}", value: if on { "0" } else { "1" } })
+            cover(a, mut v, "i", if c.suggestion is .Some(s) { s.cover_file.clone() } else { .None }, c.title, 30.0, 40.0, 4.0, false, false)
+            v.col("t", ui.Box { h: .Hug, gap: 2.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0, specified: true } }, |mut v| {
+                gn.uikit.txt_fill(mut v, "t", c.title, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                gn.uikit.txt_fill(mut v, "r", c.root, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            })
+            v.row("e", ui.Box { w: .Fixed { pt: 190.0 }, h: .Hug, align: .Center }, |mut v| {
+                let name = file_name(found_target(a, c))
+                let w = std.num.min<f32>(182.0, gn.uikit.measure(mut v, name, gn.uikit.Ink { size: 12.0 }) + 36.0)
+                picker(a, mut v, "s", "target:${c.fingerprint}", name, false, true, w)
+            })
+            v.row("g", ui.Box { w: .Fixed { pt: 170.0 }, h: .Hug, align: .Center }, |mut v| { found_pill(a, mut v, c) })
+        })
+        if !last { gn.uikit.hr(mut v, "h") }
+    })
+}
+
+fn found_again(a: App, mut v: ui.View<Msg>, again: bool, off: bool) {
+    v.row("k", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center, style: v.style(ui.Style { opacity: if off { gn.uikit.DIM } else { 1.0 } }) }, |mut v| {
+        if !off { v.on_click(.Set { name: "found-again", value: if again { "0" } else { "1" } }) }
+        gn.uikit.check_mark(mut v, "c", if again { .On } else { .Off })
+        gn.uikit.txt(mut v, "t", a.t("drmFree.allowRediscoveryFutureScans"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+    })
+}
+
+fn discovery(a: App, mut v: ui.View<Msg>) {
+    let list = found(a)
+    let picks = found_picks(a)
+    let sub = if list.is_empty() { "" } else if list.len() == 1u64 { a.t("drmFree.oneNewGameInWatchedFolders") } else { a.tp("drmFree.newGamesInWatchedFolders", [("n", "${list.len()}")]) }
+    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.discoveredGames"), subtitle: sub, w: 720.0, h: 460.0, at: a.float("discovery"), footer: true, close_label: a.t("drmFree.close") }
+    let m = gn.uikit.modal(mut v, "discovery", spec, Msg.Hide, |e| drag("discovery", e))
+    let w = m.w - 40.0
+    v.scroll("b", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.xy(20.0, 8.0) }, |mut v| {
+        if a.snap.local.discovery_scanning { strip(mut v, "s", .Brand, true, a.t("drmFree.checkingWatchedFolders"), w, 14.0) }
+        if a.snap.local.discovery_error is .Some(e) { strip(mut v, "e", .Danger, false, e, w, 14.0) }
+        if !a.snap.local.discovery_incomplete.is_empty() { strip(mut v, "p", .Warning, false, a.tp("drmFree.discoveryIncompleteIn", [("folders", std.text.join(a.snap.local.discovery_incomplete, ", "))]), w, 14.0) }
+        if list.is_empty() { v.row("no", ui.Box { h: .Fixed { pt: 65.0 }, align: .Center, justify: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("drmFree.noDiscoveredGames"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }) }
+        else {
+            v.col("t", ui.Box { h: .Hug }, |mut v| {
+                v.row("h", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center }, |mut v| {
+                    let all = picks.len() == list.len()
+                    gn.uikit.checkbox(mut v, "c", "", if all { .On } else if picks.is_empty() { .Off } else { .Mixed }, false, found_all(list, !all))
+                    gn.uikit.gap_h(mut v, "g", 42.0)
+                    v.row("a", ui.Box { h: .Hug }, |mut v| { gn.uikit.label_caps(mut v, "t", a.t("drmFree.gameColumn"), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.66) })
+                    v.row("b", ui.Box { w: .Fixed { pt: 190.0 }, h: .Hug }, |mut v| { gn.uikit.label_caps(mut v, "t", a.t("drmFree.executableColumn"), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.66) })
+                    v.row("d", ui.Box { w: .Fixed { pt: 170.0 }, h: .Hug }, |mut v| { gn.uikit.label_caps(mut v, "t", a.t("drmFree.gamenodeColumn"), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.66) })
+                })
+                gn.uikit.hr(mut v, "l")
+                for n in 0..list.len() { found_row(a, mut v, n, list[n], n + 1u64 == list.len()) }
+            })
+        }
+    })
+    let again = a.value("found-again") != "0"
+    let none = picks.is_empty()
+    gn.uikit.modal_end(mut v, move m, |e| drag("discovery", e), |mut v| {
+        found_again(a, mut v, again, none)
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "i", a.t("drmFree.ignoreSelected"), gn.uikit.Btn { kind: .Ghost, h: 32.0, disabled: none }, .Do(.Local(.ReviewCandidates { add: false, picks: picks.clone(), allow_rediscovery: again })))
+        gn.uikit.button(mut v, "a", if picks.len() == 1u64 { a.t("drmFree.addOneGame") } else { a.tp("drmFree.addNGames", [("n", "${picks.len()}")]) }, gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Plus), disabled: none }, .Do(.Local(.ReviewCandidates { add: true, picks: picks.clone(), allow_rediscovery: again })))
+    })
+}
+
+// ---- Removal -----------------------------------------------------------------------------------
+
+fn remove_local(a: App, mut v: ui.View<Msg>, key: str) {
+    let mine = is_local(key)
+    let id = registration_id(key)
+    let title = "this game"
+    let root = ""
+    if a.snap.library is .Some(l) { for r in l.rows { if r.key == key { title = r.title.clone() } } }
+    if mine && a.snap.local.registration(id) is .Some(r) { title = r.title.clone(); root = r.root.clone() }
+    let p = gn.uikit.confirm(mut v, "remove", .Danger, .Trash, a.tp("drmFree.removeGameTitle", [("game", title)]), a.t("drmFree.removeGameDescription"), 0.0, Msg.Hide)
+    let again = a.value("remove-again") == "1"
+    v.col("c", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        gn.uikit.radio_card(mut v, "j", a.t("drmFree.justRemove"), a.t(if mine { "drmFree.justRemoveDescription" } else { "drmFree.storeJustRemoveDescription" }), again, false, 410.0, .Set { name: "remove-again", value: "1" })
+        gn.uikit.radio_card(mut v, "n", a.t("drmFree.removeAndDontImportAgain"), a.t(if mine { "drmFree.removeAndDontImportAgainDescription" } else { "drmFree.storeRemoveAndDontImportAgainDescription" }), !again, false, 410.0, .Set { name: "remove-again", value: "0" })
+    })
+    let go: Msg = if mine { .Do(.Local(.Remove { id: id.clone(), allow_rediscovery: again })) } else { .Lib(.RemoveEntry { key: key.clone(), allow_rediscovery: again }) }
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        if !root.is_empty() { gn.uikit.button(mut v, "o", a.t("drmFree.openFolder"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.FolderOpen) }, .Do(.OpenFolder(root.clone()))) }
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "r", a.t("drmFree.remove"), gn.uikit.Btn { kind: .Danger, h: 32.0, icon: .Some(.Trash) }, .All([go.clone(), .Hide]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+// ---- One game from two places ------------------------------------------------------------------
+
+fn claim_card(a: App, mut v: ui.View<Msg>, key: str, file: Option<str>, title: str, name: gn.uikit.IconName, meta: str) {
+    v.row(key, ui.Box { w: .Fixed { pt: 217.0 }, h: .Hug, gap: 8.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.all(9.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        cover(a, mut v, "c", file, title, 28.0, 37.0, 4.0, false, false)
+        v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", title, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            v.row("m", ui.Box { h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+                gn.uikit.icon(mut v, "i", name, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+                gn.uikit.txt_fill(mut v, "t", meta, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            })
+        })
+    })
+}
+
+fn claim(a: App, mut v: ui.View<Msg>, c: gn.contract.PendingClaim) {
+    let stop: Msg = .Do(.Local(.CancelClaim))
+    let p = gn.uikit.confirm(mut v, "claim", .Warning, .Link, a.t("drmFree.thisGameIsAlreadyTrackedByA"), a.t("drmFree.useTheExistingEntryOrTransferTracking"), 0.0, stop, 520.0)
+    let store = provider_name(a, c.store_provider)
+    v.row("c", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+        claim_card(a, mut v, "s", c.store_cover, c.store_title, provider_icon(c.store_provider), if c.store_seconds is .Some(_) { "$store · ${long_time(a, c.store_seconds)}" } else { store.clone() })
+        gn.uikit.icon(mut v, "i", .ChevronRight, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0)
+        claim_card(a, mut v, "l", c.local_cover, c.local_title, .Folder, a.tp("drmFree.drmFreeWithPath", [("path", c.local_root.clone())]))
+    })
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, stop.clone())
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "u", a.t("drmFree.useExistingEntry"), gn.uikit.Btn { h: 32.0 }, .Do(.Local(.ResolveClaim { keep_both: false })))
+        gn.uikit.button(mut v, "t", a.t("drmFree.transferTracking"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, .Do(.Local(.ResolveClaim { keep_both: true })))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+// ---- The game editor ---------------------------------------------------------------------------
+
+/// Splits typed arguments at spaces; double quotes keep words together.
+pub fn split_arguments(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let quoted = false
+    for c in text.chars() {
+        if c == '"' { quoted = !quoted }
+        if !quoted && (c == ' ' || c == '\t' || c == '\n' || c == '\r') { if !word.is_empty() { out.push(plain_argument(word)) }; word = "" }
+        else { word.push_char(c) }
+    }
+    if !word.is_empty() { out.push(plain_argument(word)) }
+    out
+}
+
+fn plain_argument(x: str) -> str { if x.len() >= 2u64 && x.starts_with("\"") && x.ends_with("\"") { x[1u64..x.len() - 1u64].clone() } else { x.clone() } }
+
+/// The arguments as text that `split_arguments` reads back.
+fn join_arguments(list: [str]) -> str {
+    let out: Vec<str> = []
+    for x in list { out.push(if x.contains(" ") && !x.contains("\"") { "\"$x\"" } else { x.clone() }) }
+    std.text.join(out, " ")
+}
+
+/// Copies the saved game to the fields, when the editor opens or the saved game changed.
+fn fill_editor(mut a: App, key: str, again: bool) {
+    let .Some(r) = a.snap.local.registration(registration_id(key)) else { return }
+    let mark = "${r.id}:${r.revision}"
+    if !again && a.value("editor-for") == mark { return }
+    a.values.insert("editor-for", mark)
+    a.set_text("ed-title", r.title)
+    a.set_text("ed-exe", r.executable)
+    a.set_text("ed-root", r.root)
+    a.set_text("ed-cwd", r.working_directory)
+    a.set_text("ed-args", join_arguments(r.arguments))
+    a.set_lines("ed-game", r.gameplay)
+    a.set_lines("ed-launch", r.launchers)
+    let usual = r.gameplay.is_empty() || (r.gameplay.len() == 1u64 && r.gameplay[0] == r.executable)
+    a.values.insert("ed-more", if usual && r.launchers.is_empty() { "" } else { "1" })
+    a.values.insert("ed-clear", "")
+}
+
+/// The cover the editor shows, and whether it is one the user picked.
+fn editor_cover(a: App, key: str, r: gn.contract.Registration) -> (Option<str>, bool) {
+    if a.snap.local.picked_cover is .Some(p) && p.0 == key { return (.Some(p.1.clone()), true) }
+    if r.custom_cover is .Some(f) && a.value("ed-clear") != "1" { return (.Some(f.clone()), true) }
+    if a.snap.library is .Some(l) { for x in l.rows { if x.key == key { return (x.game_cover_file.clone(), false) } } }
+    (.None, false)
+}
+
+fn save_editor(mut a: App, key: str) {
+    let .Some(r) = a.snap.local.registration(registration_id(key)) else { return }
+    let (file, mine) = editor_cover(a, key, r)
+    let next = gn.contract.Registration {
+        title: a.text("ed-title").trim().clone(), executable: a.text("ed-exe").trim().clone(), root: a.text("ed-root").trim().clone(), working_directory: a.text("ed-cwd").trim().clone()
+        arguments: split_arguments(a.text("ed-args")), gameplay: a.lines_of("ed-game"), launchers: a.lines_of("ed-launch"), custom_cover: if mine { file } else { .None }
+        ..r
+    }
+    send(mut a, .Local(.Save(move next)))
+}
+
+/// The found folder of this game, to choose another of its programs.
+fn same_folder(a: App, r: gn.contract.Registration) -> Vec<str> {
+    for c in a.snap.local.candidates {
+        if (!r.root.is_empty() && gn.text.lower(c.root) == gn.text.lower(r.root)) || c.targets.contains(r.executable) || (!c.title.is_empty() && gn.text.lower(c.title) == gn.text.lower(r.title)) { return c.targets.clone() }
+    }
+    []
+}
+
+fn labelled(a: App, mut v: ui.View<Msg>, key: str, label: str, name: str, icon: Option<gn.uikit.IconName>, hint: str, w: f32) {
+    gn.uikit.field(mut v, key, a.t(label), "", false, w, |mut v| { field_input(a, mut v, "i", name, a.t(label), hint, gn.uikit.Input { icon }) })
+}
+
+fn editor_left(a: App, mut v: ui.View<Msg>, key: str, r: gn.contract.Registration) {
+    let (file, mine) = editor_cover(a, key, r)
+    v.col("l", ui.Box { w: .Fixed { pt: 108.0 }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+        v.stack("c", ui.Box { w: .Fixed { pt: 108.0 }, h: .Fixed { pt: 144.0 }, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| { cover(a, mut v, "i", file, r.title, 106.0, 142.0, 5.0, false, false) })
+        link_button(mut v, "p", a.t("drmFree.changeCover"), 12.0, false, .Do(.PickCover(key.clone())))
+        v.col("g", ui.Box { h: .Hug, style: v.style(ui.Style { opacity: if mine { 1.0 } else { gn.uikit.DIM } }) }, |mut v| {
+            if mine { v.on_click(.All([.Do(.Local(.DiscardCover(key.clone()))), .Set { name: "ed-clear", value: "1" }])) }
+            gn.uikit.para(mut v, "t", a.t("drmFree.useGameNodeCover"), 108.0, gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY, align: .Center })
+        })
+    })
+}
+
+fn editor(a: App, mut v: ui.View<Msg>, key: str) {
+    let .Some(r) = a.snap.local.registration(registration_id(key)) else { return }
+    let stop: Msg = .All([.Do(.Local(.DiscardCover(key.clone()))), .Hide])
+    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.gameSettings"), subtitle: a.tp("drmFree.gameSettingsSubtitle", [("game", r.title.clone())]), w: 640.0, h: 660.0, at: a.float("editor"), footer: true, close_label: a.t("drmFree.close") }
+    let m = gn.uikit.modal(mut v, "editor", spec, stop, |e| drag("editor", e))
+    let w = m.w - 40.0
+    let right = w - 124.0
+    let half = (w - 12.0) / 2.0
+    let others = same_folder(a, r)
+    v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        v.row("top", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
+            editor_left(a, mut v, key, r)
+            v.col("r", ui.Box { w: .Fixed { pt: right }, h: .Hug, gap: 16.0 }, |mut v| {
+                labelled(a, mut v, "t", "drmFree.title", "ed-title", .None, "", right)
+                v.row("e", ui.Box { h: .Hug, gap: 8.0, align: .End }, |mut v| {
+                    let label = a.t("drmFree.locateExecutable")
+                    let bw = gn.uikit.measure(mut v, label, gn.uikit.Ink { size: 14.0, weight: .Medium }) + 34.0
+                    labelled(a, mut v, "f", "drmFree.executable", "ed-exe", .Some(.FileText), "", right - 8.0 - bw)
+                    gn.uikit.button(mut v, "b", label, gn.uikit.Btn {}, .Do(.Local(.Relocate(r.id.clone()))))
+                })
+                if others.len() > 1u64 {
+                    v.row("w", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                        gn.uikit.icon(mut v, "i", .InfoCircle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                        gn.uikit.txt_fill(mut v, "t", a.t("drmFree.severalPossibleExecutables"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING })
+                    })
+                    picker(a, mut v, "s", "editor-target", a.text("ed-exe"), false, true, 280.0)
+                }
+            })
+        })
+        if a.snap.local.cover_error is .Some(e) { gn.uikit.callout(mut v, "err", .Danger, .AlertTriangle, a.t(match e { .TooLarge => "drmFree.coverTooLarge", .Unreadable => "drmFree.coverUnreadable", .PickFailed => "drmFree.coverPickFailed" }), "", w) }
+        v.row("d", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
+            labelled(a, mut v, "f", "drmFree.gameFolder", "ed-root", .Some(.Folder), "", half)
+            labelled(a, mut v, "w", "drmFree.workingDirectory", "ed-cwd", .Some(.Folder), "", half)
+        })
+        labelled(a, mut v, "a", "drmFree.arguments", "ed-args", .Some(.Terminal2), "-flag --param=value", w)
+        let more = a.value("ed-more") == "1"
+        v.col("m", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
+            unfold(mut v, "u", a.t("drmFree.advancedProcessDetection"), more, true, .Set { name: "ed-more", value: if more { "" } else { "1" } })
+            if more {
+                v.row("x", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
+                    gn.uikit.field(mut v, "g", a.t("drmFree.gameExecutablesOnePerLine"), "", false, half, |mut v| { line_box(a, mut v, "b", "ed-game", a.t("drmFree.gameExecutablesOnePerLine"), half) })
+                    gn.uikit.field(mut v, "l", a.t("drmFree.launcherExecutablesOnePerLine"), "", false, half, |mut v| { line_box(a, mut v, "b", "ed-launch", a.t("drmFree.launcherExecutablesOnePerLine"), half) })
+                })
+            }
+        })
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("editor", e), |mut v| {
+        gn.uikit.button(mut v, "r", a.t("drmFree.removeFromLibraryEllipsis"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Trash) }, .All([stop.clone(), .Show(.RemoveLocal(key.clone()))]))
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { h: 32.0 }, stop.clone())
+        gn.uikit.button(mut v, "s", a.t("drmFree.save"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Check) }, .All([.SaveEditor(key.clone()), .Hide]))
+    })
+}

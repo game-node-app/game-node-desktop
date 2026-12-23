@@ -1,0 +1,122 @@
+/// Pieces of the dialogs about one game: cards, read-only boxes, selects and text over many lines.
+namespace gn.views
+
+/// A card with an icon, two texts and something at its right end, `side` wide.
+pub struct Inset {
+    icon: gn.uikit.IconName
+    size: f32 = 20.0
+    color: u32 = gn.uikit.COLOR_BRAND
+    boxed: bool = false
+    title: str
+    after: str = ""
+    text: str = ""
+    side: f32 = 0.0
+    bar: Option<f32> = .None
+}
+
+fn inset(mut v: ui.View<Msg>, key: str, w: f32, x: Inset, end: |mut ui.View<Msg>| -> ()) {
+    let lead: f32 = if x.boxed { 40.0 } else { x.size }
+    let room = w - 26.0 - lead - 12.0 - (if x.side > 0.0 { x.side + 12.0 } else { 0.0 })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        if x.boxed { icon_box(mut v, "i", x.icon, true) } else { gn.uikit.icon(mut v, "i", x.icon, x.size, gn.uikit.rgb(x.color), 2.0) }
+        v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 2.0 }, |mut v| {
+            v.row("n", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.txt(mut v, "t", x.title, gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                if !x.after.is_empty() { gn.uikit.txt(mut v, "a", x.after, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+            })
+            if !x.text.is_empty() { gn.uikit.para(mut v, "d", x.text, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+            if x.bar is .Some(r) { v.col("b", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { gn.uikit.progress_bar(mut v, "p", r, room) }) }
+        })
+        if x.side > 0.0 { v.row("e", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| { end(mut v) }) }
+    })
+}
+
+/// A box with text nobody can change.
+fn shown_text(mut v: ui.View<Msg>, key: str, name: gn.uikit.IconName, text: str, w: ui.Sizing, faint: bool) {
+    v.row(key, ui.Box { w, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        gn.uikit.icon(mut v, "i", name, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+        gn.uikit.txt_fill(mut v, "t", text, gn.uikit.Ink { size: 13.0, color: if faint { gn.uikit.COLOR_TEXT_DIMMED } else { gn.uikit.COLOR_TEXT_PRIMARY } })
+    })
+}
+
+fn box_and_button(mut v: ui.View<Msg>, name: gn.uikit.IconName, text: str, w: ui.Sizing, faint: bool, action: str, off: bool, move msg: Msg) {
+    let m = move msg
+    v.row("r", ui.Box { h: .Hug, gap: 8.0, align: .End }, |mut v| {
+        shown_text(mut v, "t", name, text, w, faint)
+        gn.uikit.button(mut v, "b", action, gn.uikit.Btn { disabled: off }, m.clone())
+    })
+}
+
+/// A select whose list `pick_menu` draws.
+fn picker(a: App, mut v: ui.View<Msg>, key: str, name: str, label: str, disabled: bool, compact: bool, w: f32) {
+    let menu: Menu = .Select(name.clone())
+    gn.uikit.select_box(mut v, key, label, a.menu == menu, disabled, compact, .Fixed { pt: w }, .None)
+    if !disabled { opens(mut v, menu) }
+}
+
+fn caps_label(mut v: ui.View<Msg>, key: str, text: str) { gn.uikit.label_caps(mut v, key, text, gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8) }
+
+/// A thin box with a message, in the colour of its meaning.
+fn strip(mut v: ui.View<Msg>, key: str, tone: gn.uikit.Tone, busy: bool, text: str, w: f32, size: f32) {
+    let style = v.style(ui.Style { pad: ui.Insets.xy(if size > 12.0 { 16.0 } else { 12.0 }, if size > 12.0 { 12.0 } else { 8.0 }), ..gn.uikit.surface(tone.bg(), 6.0, .Some(gn.uikit.rgb(tone.color()))) })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .Center, style }, |mut v| {
+        if busy { gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND)) }
+        gn.uikit.para(mut v, "t", text, w - 34.0 - (if busy { 24.0 } else { 0.0 }), gn.uikit.Ink { size, color: gn.uikit.COLOR_TEXT_DEFAULT })
+    })
+}
+
+/// A heading that shows and hides what is under it.
+fn unfold(mut v: ui.View<Msg>, key: str, text: str, open: bool, caps: bool, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 17.0 }, gap: if caps { 8.0 } else { 6.0 }, align: .Center, style: v.style(ui.Style { cursor: .Some(.Pointer) }) }, |mut v| {
+        v.on_click(move msg)
+        gn.uikit.icon(mut v, "i", if open { .ChevronDown } else { .ChevronRight }, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
+        if caps { caps_label(mut v, "t", text) } else { gn.uikit.txt(mut v, "t", text, gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY, hover: gn.uikit.COLOR_TEXT_DEFAULT }) }
+    })
+}
+
+// ---- Text over many lines -----------------------------------------------------------------------
+
+/// The lines of the field group `name`, without the empty ones.
+pub fn App.lines_of(a: App, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in 0..a.line_count(name) { let t = a.text("$name#$n"); if !t.trim().is_empty() { out.push(t.trim().clone()) } }
+    out
+}
+
+fn App.line_count(a: App, name: str) -> u64 { std.num.parse_u64(a.value("$name#")) catch { _ => 1u64 } }
+
+fn App.set_lines(mut a: App, name: str, list: [str]) {
+    for n in 0..list.len() { a.set_text("$name#$n", list[n]) }
+    a.set_text("$name#${list.len()}", "")
+    a.values.insert("$name#", "${list.len() + 1u64}")
+}
+
+/// Keeps one empty line after the last one, to type in.
+fn App.grow_lines(mut a: App, field: str) {
+    let at = field.find("#") ?? field.len()
+    if at == field.len() { return }
+    let name: str = field[0..at].clone()
+    let n = a.line_count(name)
+    if !a.text("$name#${n - 1u64}").is_empty() { a.set_text("$name#$n", ""); a.values.insert("$name#", "${n + 1u64}") }
+}
+
+/// A box with one line of text per field; Enter goes to the next line.
+fn line_box(a: App, mut v: ui.View<Msg>, key: str, name: str, label: str, w: f32) {
+    let count = a.line_count(name)
+    let on = a.focused.starts_with("$name#")
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 64.0 }, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), 6.0, .Some(gn.uikit.rgb(if on { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE }))) }) }, |mut v| {
+        v.scroll("s", ui.Box { h: .Fixed { pt: 62.0 }, pad: ui.Insets { left: 9.0, top: 6.0, right: 9.0, bottom: 0.0, specified: true } }, |mut v| {
+            for n in 0..count {
+                v.col_ix(n, ui.Box { h: .Fixed { pt: 19.0 }, justify: .Center }, |mut v| {
+                    let next = "$name#${n + 1u64}"
+                    let back = if n > 0u64 { "$name#${n - 1u64}" } else { "" }
+                    field_bare(a, mut v, "$name#$n", label, "", 13.0)
+                    v.on_input(|move e| match e.kind {
+                        .Key { key, .. } => if key is .Enter | .Down { if n + 1u64 < count { .Send(.Focus(next.clone())) } else { .Pass } } else if key is .Up { if n > 0u64 { .Send(.Focus(back.clone())) } else { .Pass } } else { .Pass }
+                        _ => .Pass
+                    })
+                })
+            }
+        })
+    })
+}

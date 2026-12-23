@@ -432,7 +432,7 @@ def tabler_icon(variant: str, paths: list[dict]) -> dict:
         (fills if path.get("fill") else strokes).append((op_string(normalize_path(path["d"])), 0))
     return {
         "variant": variant,
-        "label": re.sub(r"(?<!^)(?=[A-Z])", "-", variant).lower(),
+        "label": re.sub(r"(?<!^)(?=[A-Z])|(?<=[a-z])(?=\d)", "-", variant).lower(),
         "width": 24.0,
         "height": 24.0,
         "strokes": strokes,
@@ -572,6 +572,15 @@ def main() -> int:
     lines.append("    match name {")
     for icon in icons:
         lines.append(f'        IconName.{icon["variant"]} => "{icon["label"]}"')
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("/// The icon with this name, such as `package`.")
+    lines.append("pub fn IconName.named(label: str) -> Option<IconName> {")
+    lines.append("    match label {")
+    for icon in icons:
+        lines.append(f'        "{icon["label"]}" => .Some(.{icon["variant"]})')
+    lines.append("        _ => .None")
     lines.append("    }")
     lines.append("}")
     lines.append("")

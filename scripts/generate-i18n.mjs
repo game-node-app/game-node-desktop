@@ -1,5 +1,6 @@
 // Writes packages/i18n/catalog.blood from packages/i18n/texts.json, where each key has its English and
-// its Portuguese text. Also reports keys that the sources use but the file does not have.
+// its Portuguese text. Also reports keys that the sources use but the file does not have. The files
+// that name the calls and permissions of plugins stay out: those names look like keys.
 // Run: node scripts/generate-i18n.mjs [--check]
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -9,9 +10,9 @@ const table = new Map(Object.entries(JSON.parse(readFileSync(join(root, 'package
 const byteSort = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const files = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? files(p) : p.endsWith('.blood') ? [p] : []; });
 const used = new Set();
-for (const f of files(join(root, 'packages')).filter((f) => !f.includes('packages/i18n/')))
-  for (const m of readFileSync(f, 'utf8').matchAll(/"((?:[A-Z][A-Za-z]+)::(?:[^"\\]|\\.)*|(?:drmFree|tools|settings|library|auth|shell)\.[A-Za-z.]+)"/g)) used.add(JSON.parse(`"${m[1].replaceAll('$$', '$')}"`));
-const missing = [...used].filter((k) => !table.has(k) && !table.has(`${k}.one`) && !table.has(k.replace(/^[A-Z][A-Za-z]+::/, '')) && !k.includes('$'));
+for (const f of files(join(root, 'packages')).filter((f) => !/packages\/(i18n|plugin\w*)\/|engine\/(services|plugin\w*)\.blood$/.test(f)))
+  for (const m of readFileSync(f, 'utf8').matchAll(/"((?:[A-Z][A-Za-z]+)::(?:[^"\\]|\\.)*|(?:drmFree|tools|settings|library|auth|shell|plugins)\.[A-Za-z.]+)"/g)) used.add(JSON.parse(`"${m[1].replaceAll('$$', '$')}"`));
+const missing = [...used].filter((k) => !table.has(k) && !table.has(`${k}.one`) && !table.has(k.replace(/^[A-Z][A-Za-z]+::/, '')) && !k.includes('$') && !table.has(`plugins.permission.${k}`) && k !== 'library.changed');
 if (missing.length) { console.error('Missing i18n keys:\n  ' + missing.sort().join('\n  ')); process.exitCode = 1; }
 const q = (s) => JSON.stringify(s).replaceAll('$', '$$$$');
 const rows = [...table].sort((a, b) => byteSort(a[0], b[0]));

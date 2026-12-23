@@ -258,8 +258,21 @@ fn add_region(mut r: Routing, overlay: bool, area: ui.authority.Region) {
     if overlay { r.overlays.push(area) } else { r.scratch.rows.push(area) }
 }
 
+/// GameNode: whether Tab may stop at node `i`. With a modal open only the controls in its subtree
+/// count. The modal's own `decorative` hit areas, such as the one that closes it, are for the pointer.
+@budget(max_heap_allocs: 0)
+priv fn is_tab_stop(d: Decl, modal: Option<u32>, i: u64) -> bool {
+    let .Some(top) = modal else { return true }
+    let from = top.to_u64()
+    if from >= d.len() || i < from || i >= d.end[from].to_u64() { return false }
+    for mk in d.marks {
+        if mk.decorative && mk.node.to_u64() == i { return false }
+    }
+    true
+}
+
 fn push_region(mut r: Routing, h: Hit, m: Membership, decl: Decl, laid: Laid, shown: Shown,
-    fields: [FieldBinding], stops: [ui.authority.GlyphStop], mut slide: u64) {
+    fields: [FieldBinding], stops: [ui.authority.GlyphStop], modal: Option<u32>, mut slide: u64) {
     let rect = h.at
     let area = if ui.has_clip_radii(h.clip_radii.to_array()) {
         ui.authority.Region {
@@ -286,7 +299,7 @@ fn push_region(mut r: Routing, h: Hit, m: Membership, decl: Decl, laid: Laid, sh
     if target.window != r.window { return }
     let lane: ui.authority.Lane = if h.kind is .Scroll { .Scroll } else { .Control }
     add_region(mut r, h.overlay, ui.authority.Region { lane, target: .Some(target), ..area })
-    if h.kind is .Button { r.staged.tabs.push(target) }
+    if h.kind is .Button && is_tab_stop(decl, modal, h.node.to_u64()) { r.staged.tabs.push(target) }
     if h.kind is .Scroll {
         let i = h.node.to_u64()
         let height = scroll_viewport_h(decl, i, laid.target[i])
@@ -398,6 +411,52 @@ priv fn collect_modal_backdrops(d: Decl, s: Shown, vw: f32, vh: f32, mut out: Ve
     top
 }
 
+/// GameNode: an open modal, and the control that had the focus when it opened.
+@derive(Copy, Eq)
+pub struct ModalFocus { modal: ui.Id, trigger: ui.Id }
+
+/// GameNode: what `sync_modal_focus` found. `restore` is the control to give the focus back to.
+@derive(Copy, Eq)
+pub struct ModalChange { opened: bool = false, restore: ui.Id = ui.Id.none() }
+
+/// GameNode: brings `open` in line with the modals of this frame, lowest first. A modal is a
+/// container that has `overlay` and `blocks_input` and covers the window. Of modals that close
+/// together, the lowest one's trigger gets the focus. A modal that takes the place of another, such
+/// as a dialog opened from a menu, also takes over its trigger.
+fn sync_modal_focus(d: Decl, s: Shown, vw: f32, vh: f32, focus: ui.Id, mut open: Vec<ModalFocus>) -> ModalChange {
+    let change = ModalChange {}
+    if d.len() != s.exiting_from.to_u64() || !(vw > 0.0 && vh > 0.0) { return change }
+    if !d.has_overlay && open.len() == 0 { return change }
+    let vp = ui.Rect.new(0.0, 0.0, vw, vh)
+    let depth: u64 = 0
+    let trigger = focus
+    for k in 0..d.len() {
+        let .Some(cover) = modal_backdrop_cover(d, s, k) else { continue }
+        if clip_to(cover, vp) != vp { continue }
+        if depth < open.len() && open[depth].modal == d.id[k] { depth += 1; continue }
+        if depth < open.len() {
+            trigger = open[depth].trigger
+            open.truncate(depth)
+        }
+        open.push(ModalFocus { modal: d.id[k], trigger })
+        change.opened = true
+        depth += 1
+    }
+    if depth < open.len() {
+        change.restore = open[depth].trigger
+        open.truncate(depth)
+    }
+    change
+}
+
+/// GameNode: whether `id` is in the subtree of `modal`.
+@budget(max_heap_allocs: 0)
+fn is_inside(d: Decl, modal: ui.Id, id: ui.Id) -> bool {
+    let .Some(top) = d.find(modal) else { return false }
+    let .Some(node) = d.find(id) else { return false }
+    node >= top && node < d.end[top.to_u64()]
+}
+
 @budget(max_heap_allocs: 0)
 priv fn is_occlusion_target(d: Decl, i: u64, focus: ui.Id) -> bool {
     d.kind[i] is .Button || d.msg[i] is .Some(_) || is_draggable_node(d, i) || is_input_handler_node(d, i) || (!focus.is_none() && d.id[i] == focus)
@@ -436,16 +495,16 @@ fn Routing.prepare_at(mut r: Routing, mut latch: ui.authority.DisplayedLatch, m:
     r.staged.tabs.clear()
     r.overlays.clear()
     r.backdrops.clear()
-    let slide: u64 = 0u64
-    for h in hits { push_region(mut r, h, m, d, laid, shown, fields, stops, mut slide) }
-    r.staged.focused_field = focused_offscreen_field(r.window, m, d, shown, fields)
-    r.staged.focused_input = focused_offscreen_input(r.window, m, d, shown, focus, use_m_index)
     let aligned = d.len() == shown.exiting_from.to_u64()
     let top_modal = if aligned && d.has_overlay {
         collect_modal_backdrops(d, shown, vw, vh, mut r.backdrops)
     } else {
         Option<u32>.None
     }
+    let slide: u64 = 0u64
+    for h in hits { push_region(mut r, h, m, d, laid, shown, fields, stops, top_modal, mut slide) }
+    r.staged.focused_field = focused_offscreen_field(r.window, m, d, shown, fields)
+    r.staged.focused_input = focused_offscreen_input(r.window, m, d, shown, focus, use_m_index)
     if r.current is .Some(_) && d.keys.len() > 0 && aligned {
         r.staged.top_modal = top_modal
         for k in d.keys {

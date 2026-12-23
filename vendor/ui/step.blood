@@ -171,6 +171,10 @@ pub struct Scene<Msg> {
     scroll_moved: bool = false
     /// At most one deferred `Effect.Focus` request waiting for a newly mounted route in this update.
     pending_focus: Option<ui.authority.Target> = .None
+    /// GameNode: the control that lost the focus to `pending_focus`.
+    priv pending_focus_from: ui.Id = ui.Id.none()
+    /// GameNode: the open modals, lowest first, with the control that each gives the focus back to.
+    priv modal_focus: Vec<ui.engine.ModalFocus> = []
     /// Fingerprint of `members` after the latest live `Membership.sync`.
     live_routes_hash: u64 = 0
     /// Tracked reserved capacities for lazily-allocated `Decl` and rotating `Shown` sidecars.
@@ -512,6 +516,37 @@ fn activate_confirmed_focus<Msg>(mut w: Scene<Msg>, target: ui.authority.Target)
     w.eph.focus_owner = .Some(target.owner)
     let field_moved = ui.engine.place_field_focus(mut w, id)
     moved || field_moved
+}
+
+/// GameNode: notes the modals that opened or closed in the committed frame. A new modal takes the
+/// focus from the control behind it; a closed one gives it back, unless something else has the
+/// focus or asked for it. True when the focus moved.
+priv fn follow_modal_focus<Msg>(mut w: Scene<Msg>) -> bool {
+    let from = if w.eph.focus.is_none() && w.pending_focus is .Some(_) { w.pending_focus_from } else { w.eph.focus }
+    let change = ui.engine.sync_modal_focus(w.slab.v.decl, w.slab.shown, w.slab.v.vw, w.slab.v.vh, from, mut w.modal_focus)
+    if change.opened {
+        if !w.auto_confirm || w.eph.focus.is_none() { return false }
+        let top = w.modal_focus[w.modal_focus.len() - 1].modal
+        if ui.engine.is_inside(w.slab.v.decl, top, w.eph.focus) { return false }
+        ui.engine.clear_focus_state(mut w.eph)
+        return true
+    }
+    let id = change.restore
+    if id.is_none() || !w.eph.focus.is_none() || w.pending_focus is .Some(_) { return false }
+    let .Some(r) = w.authority.right(id.bits) else { return false }
+    if !r.enabled || r.target.window != w.routing.window { return false }
+    if r.target.action != ui.engine.Action.Press.to_u32() && r.target.action != ui.engine.Action.Field.to_u32() { return false }
+    if !w.auto_confirm {
+        w.pending_focus = .Some(r.target)
+        w.pending_focus_from = ui.Id.none()
+        return false
+    }
+    if !ui.engine.ring_visible(w.slab.v.decl, w.slab.shown, id) { return false }
+    let _ = focus_button(mut w.eph, id)
+    w.eph.focus_owner = .Some(r.target.owner)
+    let _ = ui.engine.place_field_focus(mut w, id)
+    w.eph.pointer_focus = w.eph.by_pointer
+    true
 }
 
 @budget(max_heap_allocs: 0)
@@ -1258,7 +1293,8 @@ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem
             w.surfaces_dirty = ui.engine.surfaces_differ(w.slab.prev.surfaces.view_of(), w.slab.shown.surfaces.view_of())
             let focus_before = w.eph.focus
             let vis_before = w.slab.shown.focus_visible
-            let released_occluded = w.auto_confirm && w.release_occluded()
+            let modal_moved = follow_modal_focus(mut w)
+            let released_occluded = (w.auto_confirm && w.release_occluded()) || modal_moved
             if released_occluded {
                 ui.engine.sync_focus_shown(w.slab.v.decl, w.eph, mut w.slab.shown)
             }
@@ -1441,6 +1477,7 @@ priv fn run_effect<Msg>(mut w: ui.Scene<Msg>, move effect: ui.Effect<Msg>) {
             w.later.push(ui.engine.Later<Msg> { due_ns, msg: move msg })
         }
         ui.Effect.Focus { key } => {
+            let from = if w.eph.focus.is_none() && w.pending_focus is .Some(_) { w.pending_focus_from } else { w.eph.focus }
             clear_pending_focus(mut w)
             if key.is_none() {
                 if focus_button(mut w.eph, ui.Id.none()) { w.pending = w.pending.join(.Paint) }
@@ -1455,6 +1492,7 @@ priv fn run_effect<Msg>(mut w: ui.Scene<Msg>, move effect: ui.Effect<Msg>) {
                     && r.target.window == w.routing.window
                     && (r.target.action == ui.engine.Action.Press.to_u32() || r.target.action == ui.engine.Action.Field.to_u32()) {
                     w.pending_focus = .Some(r.target)
+                    w.pending_focus_from = from
                     w.pending = w.pending.join(.Paint)
                 } else if moved {
                     w.pending = w.pending.join(.Paint)
@@ -2378,6 +2416,7 @@ priv fn accept_input_down<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>, grip: I
     w.eph.focus_owner = .Some(grip.owner)
     let was_ptr = w.eph.pointer_focus
     w.eph.pointer_focus = true
+    w.eph.by_pointer = true
     let fm = ui.engine.place_field_focus(mut w, gid)
     d.need = d.need.join(ui.paint_if(rel || foc || !was_ptr || fm))
     let prev_x = w.eph.pointer_x
@@ -3038,6 +3077,7 @@ fn InputDriver.after_draw<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<Ms
                         w.input_stashed = .None
                         let reveal = w.eph.pointer_focus
                         w.eph.pointer_focus = false
+                        w.eph.by_pointer = false
                         if reveal { d.need = d.need.join(ui.engine.FrameKind.Paint) }
                         if reply is .Some(msg) {
                             d.phase = .AfterDraw
@@ -3861,6 +3901,7 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
             let was_ptr = w.eph.pointer_focus
             let focused = focus_button(mut w.eph, id)
             w.eph.pointer_focus = !id.is_none()
+            w.eph.by_pointer = true
             let modality = w.eph.pointer_focus != was_ptr
             let placed = if id.is_none() { false } else { ui.engine.place_field_hit(mut w, id, x, keep) }
             let down_need = paint_if(pressed || focused || modality || placed)
@@ -3922,6 +3963,7 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
         ui.Input.Key { key, mods } => {
             let reveal = w.eph.pointer_focus
             w.eph.pointer_focus = false
+            w.eph.by_pointer = false
             let (kn, act): (ui.engine.FrameKind, InputAction<Msg>) = if bound_key_slot(w, key, mods) is .Some((b, i)) {
                 (.Idle, .Send { msg: w.bindings[b].msgs[i.to_u64()].clone() })
             } else {

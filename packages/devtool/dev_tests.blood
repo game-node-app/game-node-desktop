@@ -58,11 +58,6 @@ test "the options of a build become options of Blood" {
     assert bad == "-o needs a value"
 }
 
-test "the keys of texts are found in a source" {
-    let source = "t(\"library.empty.title\") x(\"Group::say \\\"hi\\\"\") y(\"other.key\") z(\"shell.\") w(\"a\")"
-    assert std.text.join(keys_in(source)?, "|") == "library.empty.title|Group::say \"hi\""
-}
-
 test "a path becomes absolute lines and curves" {
     assert path_text(plain_path("m1 2 3 4h1v-1z l1,1")?) == "M 1.0 2.0 L 4.0 6.0 L 5.0 6.0 L 5.0 5.0 Z L 2.0 3.0"
     assert path_text(plain_path("M0 0q1 1 2 0t2 0")?) == "M 0.0 0.0 Q 1.0 1.0 2.0 0.0 Q 3.0 -1.0 4.0 0.0"

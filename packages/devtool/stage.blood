@@ -81,6 +81,18 @@ fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: boo
     }
 }
 
+/// Puts the `plugin.json` of each plugin beside its program.
+fn place_manifests(list: Vec<Program>, out: str) -> () needs { std.sys.Fs } fails { Stop } {
+    for p in list { if !p.manifest.is_empty() { copy(p.manifest, "$out/${folder_of(p.place)}/plugin.json")? } }
+}
+
+/// Builds the plugins of the app as they are in the sources now, in `out`/plugins.
+fn build_plugins(top: str, system: str, end: str, out: str) -> () needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let list: Vec<Program> = [p.clone() for p in programs(top, system, end)? if !p.manifest.is_empty()]
+    build_all(top, list, out, system == "windows", false)?
+    place_manifests(list, out)?
+}
+
 /// Puts the folder in one file. The .pdb files stay out: they are only for a debugger.
 fn archive(top: str, out: str, windows: bool) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let target = "$top/dist/GameNode-Desktop-Blood-$VERSION-${if windows { "windows-x64.zip" } else { "linux-x64.tar.gz" }}"
@@ -105,7 +117,7 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     let list = programs(top, system, if windows { ".exe" } else { "" })?
     // A plugin that is gone from the repository must not stay in the package.
     if !has(options, "--no-build") { remove_folder("$out/plugins")?; build_all(top, list, out, windows, release)? }
-    for p in list { if !p.manifest.is_empty() { copy(p.manifest, "$out/${folder_of(p.place)}/plugin.json")? } }
+    place_manifests(list, out)?
     if windows {
         copy("$top/vendor/webview2/x64/WebView2Loader.dll", "$out/WebView2Loader.dll")?
         let cache = "$top/dist/backup-assets"

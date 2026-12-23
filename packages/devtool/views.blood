@@ -17,18 +17,16 @@ pub fn quoted_after(text: str, mark: str, at: u64) -> Option<(str, u64)> {
 
 /// Reads the name and the workspace dependencies of a `package.blood`.
 pub fn read_member(path: str, text: str) -> Option<Member> {
-    let name = ""
-    for line in text.lines() { if line.trim().starts_with("name:") { if quoted_after(line, "name:", 0u64) is .Some(q) { name = q.0.clone(); break } } }
+    let list = code_of(text)
+    let open = block_of(list, "Package") ?? return .None
+    let name = text_field(list, open, "name") ?? return .None
     if name.is_empty() { return .None }
     let m = Member { name, path: path.clone() }
-    let at = 0u64
-    loop {
-        let n = text.find_from("Dep {", at) ?? break
-        let end = text.find_from("}", n) ?? break
-        let part = text[n..end].clone()
+    for n in open..list.len() {
+        if !is_word(list, n, "Dep") || !is_sign(list, n + 1u64, "{") { continue }
         // The packages of Blood itself are not in the workspace.
-        if !part.contains("source: .Blood") { if quoted_after(part, "name:", 0u64) is .Some(q) { m.deps.push(q.0.clone()) } }
-        at = end
+        if field_of(list, n + 1u64, "source") is .Some(s) { if is_sign(list, s + 2u64, ".") && is_word(list, s + 3u64, "Blood") { continue } }
+        if text_field(list, n + 1u64, "name") is .Some(d) { m.deps.push(d.clone()) }
     }
     .Some(m)
 }
@@ -89,10 +87,16 @@ fn mirror(from: str, to: str, inside: str, skip: Vec<str>) -> () needs { std.sys
 
 /// The part of `workspace.blood` where the workspace approves what packages of Blood may do.
 pub fn grants_of(text: str) -> str {
-    let from = text.find("    grants: [") ?? return ""
-    let end = text.find_from("\n    ]\n", from) ?? return ""
-    text[from..end + 7u64].clone()
+    let list = code_of(text)
+    let open = block_of(list, "Workspace") ?? return ""
+    let name = field_of(list, open, "grants") ?? return ""
+    if !is_sign(list, name + 2u64, "[") { return "" }
+    let end = closing(list, name + 2u64) ?? return ""
+    "    ${text[list[name].from..list[end].end].clone()}\n"
 }
+
+/// Whether a `package.blood` names this text outside its comments.
+fn names(text: str, what: str) -> bool { code_of(text).any(|t| t.kind == Kind.Text && t.text == what) }
 
 /// Brings the view of a package up to date and answers with the package.
 fn sync(top: str, view: str, name: str) -> Member needs { std.sys.Fs } fails { Stop } {
@@ -106,7 +110,7 @@ fn sync(top: str, view: str, name: str) -> Member needs { std.sys.Fs } fails { S
     for base in ["packages", "vendor", "examples"] { find_members(view, base, mut old) }
     for o in old { if !used.any(|m| m.path == o.path) && !used.any(|m| m.path.starts_with("${o.path}/")) { remove_folder("$view/${o.path}")? } }
     let sql = false
-    for m in used { if text_of("$top/${m.path}/package.blood")?.contains("sql.sqlite") { sql = true } }
+    for m in used { if names(text_of("$top/${m.path}/package.blood")?, "sql.sqlite") { sql = true } }
     let list = std.text.join([("\"${m.path}\"") for m in used], ", ")
     let text = "Workspace {\n    members: [$list]\n${if sql { grants_of(text_of("$top/workspace.blood")?) } else { "" }}}\n"
     if (std.sys.Fs.read_text("$view/workspace.blood") ?? "") != text { save("$view/workspace.blood", std.bytes.of_str(text))? }

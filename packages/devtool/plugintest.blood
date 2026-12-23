@@ -1,6 +1,7 @@
-/// Builds the example plugins and `gn.pluginlab`, packs the examples, and runs the check with the
-/// plugins of the app, which `scripts/gnb stage` made. The key of the packages is new each time and
-/// only for tests. For Windows it only makes dist/plugin-test/windows, for a run there.
+/// Builds the plugins of the app, the example plugins and `gn.pluginlab`, packs the examples, and runs
+/// the check. Everything is made again from the sources in dist/plugin-test; the folder of
+/// `scripts/gnb stage` is not used or changed. The key of the packages is new each time and only for
+/// tests. For Windows it only makes dist/plugin-test/windows, for a run there.
 namespace gn.dev
 
 /// The same object with another value for `key`; `json` is that value.
@@ -44,6 +45,7 @@ fn plugin_test(windows: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
         jobs.push(words)
     }
     let _ = run_all(jobs, top)?
+    build_plugins(top, system, end, target)?
     let public = run(["$base/gnplugin", "keygen", "$work/key.json", "--development"], top)?.lines()[0].clone()
     public = std.text.replace(public, "public_key: ", "").trim().clone()
     for name in ["shelf", "diary"] {
@@ -56,7 +58,7 @@ fn plugin_test(windows: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     }
     if windows { remove_folder(work)?; say(target); return 0u8 }
     make_folder("$work/room")?
-    let code = run_here(["$target/pluginlab", "$work/room", "$top/dist/linux/GameNode/plugins", "$target/shelf.gnplugin", "$target/diary.gnplugin"], top)?
+    let code = run_here(["$target/pluginlab", "$work/room", "$target/plugins", "$target/shelf.gnplugin", "$target/diary.gnplugin"], top)?
     remove_folder(work)?
     code
 }

@@ -1,55 +1,159 @@
 /// Makes the table of texts of the app from `packages/i18n/texts.json`, where each key has its English
-/// and its Portuguese text. It also finds keys that the sources use but the file does not have.
+/// and its Portuguese text. It also finds keys that the screens use but the file does not have, and
+/// keys of the file that no screen uses.
 namespace gn.dev
 
-const PARTS: [str; 7] = ["drmFree", "tools", "settings", "library", "auth", "shell", "plugins"]
+/// How a source uses a text: it asks for the text of a key, it asks with a number (`key.one` and
+/// `key.other`), or the text is only there, for example in a list of keys.
+@derive(Copy, Eq, Show)
+pub enum How { Asked, Counted, Loose }
 
-fn is_upper(c: u8) -> bool { c >= 'A' && c <= 'Z' }
-fn is_letter(c: u8) -> bool { is_upper(c) || (c >= 'a' && c <= 'z') }
+pub struct Use { pub text: str, pub how: How }
 
-/// The end of the key that starts at `from`, just after a quote: the place of its closing quote.
-fn key_end(s: str, from: u64) -> Option<u64> {
-    let n = from
-    while n < s.len() && is_letter(s.byte(n)) { n += 1u64 }
-    // `Group::any text`
-    if n >= from + 2u64 && is_upper(s.byte(from)) && n + 1u64 < s.len() && s.byte(n) == ':' && s.byte(n + 1u64) == ':' {
-        n += 2u64
-        while n < s.len() { let c = s.byte(n); if c == '"' { return .Some(n) }; n += if c == '\\' { 2u64 } else { 1u64 } }
-        return .None
-    }
-    // `part.words.words`
-    if n >= s.len() || s.byte(n) != '.' || !has(PARTS, s[from..n].clone()) { return .None }
-    let start = n + 1u64
-    n = start
-    while n < s.len() && (is_letter(s.byte(n)) || s.byte(n) == '.') { n += 1u64 }
-    if n > start && n < s.len() && s.byte(n) == '"' { .Some(n) } else { .None }
+/// The functions that look up a key, with the first of their arguments that is a key and how many are.
+const LOOKUPS: [(str, u64, u64); 9] = [("t", 0, 1), ("t1", 0, 1), ("t2", 0, 1), ("tn", 0, 2), ("tp", 0, 1), ("count", 0, 1), ("tr", 1, 1), ("trp", 1, 1), ("tr1", 1, 1)]
+
+/// A text that the source compares with something, or a pattern of a `match`: nobody sees it.
+fn is_compared(list: [Token], n: u64) -> bool {
+    if is_sign(list, n + 1u64, "|") || (is_sign(list, n + 1u64, "=") && (is_sign(list, n + 2u64, "=") || is_sign(list, n + 2u64, ">"))) || (is_sign(list, n + 1u64, "!") && is_sign(list, n + 2u64, "=")) { return true }
+    if n < 1u64 { return false }
+    if is_sign(list, n - 1u64, "|") { return true }
+    n >= 2u64 && is_sign(list, n - 1u64, "=") && (is_sign(list, n - 2u64, "=") || is_sign(list, n - 2u64, "!"))
 }
 
-/// The keys that a source uses.
-pub fn keys_in(source: str) -> Vec<str> fails { Stop } {
-    let out: Vec<str> = []
-    let n = 0u64
-    while n < source.len() {
-        if source.byte(n) != '"' { n += 1u64; continue }
-        let .Some(end) = key_end(source, n + 1u64) else { n += 1u64; continue }
-        let raw = std.text.replace(source[n..end + 1u64].clone(), "$$", "$")
-        out.push(try { std.json.decode<str>(raw)? } catch { std.json.Bad { .. } => fail stop("cannot read the text $raw") })
-        n = end + 1u64
+/// The places of the texts that can be the key of a call, whose parenthesis is at `open`. The branches
+/// of an `if` or a `match` count; the arguments of another call in there do not.
+fn asked_in(list: [Token], open: u64, first: u64, count: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let end = closing(list, open) ?? return out
+    let inner = 0u64
+    let braces = 0u64
+    let argument = 0u64
+    for n in open + 1u64..end {
+        let t = list[n]
+        if t.kind == Kind.Text { if inner == 0u64 && argument >= first && argument < first + count { out.push(n) }; continue }
+        if t.kind == Kind.Word { continue }
+        if t.text == "(" || t.text == "[" { inner += 1u64 }
+        if (t.text == ")" || t.text == "]") && inner > 0u64 { inner -= 1u64 }
+        if t.text == "{" { braces += 1u64 }
+        if t.text == "}" && braces > 0u64 { braces -= 1u64 }
+        if t.text == "," && inner == 0u64 && braces == 0u64 { argument += 1u64 }
     }
     out
 }
 
-/// The files that name the calls and permissions of plugins stay out: those names look like keys.
-fn has_keys(path: str) -> bool {
-    if !path.ends_with(".blood") || path.starts_with("i18n/") || path.starts_with("plugin") || path.starts_with("devtool/") { return false }
-    !path.starts_with("engine/services.blood") && !path.starts_with("engine/plugin")
+/// All texts of a source that somebody can see, and how it uses them.
+pub fn uses_in(source: str) -> Vec<Use> {
+    let out: Vec<Use> = []
+    for list in tokens_of(source) {
+        let (asked, counted): (Set<u64>, Set<u64>) = (Set.new(), Set.new())
+        for n in 1u64..list.len() {
+            if !is_sign(list, n - 1u64, ".") || !is_sign(list, n + 1u64, "(") { continue }
+            for (name, first, count) in LOOKUPS {
+                if !is_word(list, n, name) { continue }
+                for place in asked_in(list, n + 1u64, first, count) { let _ = if name == "count" { counted.insert(place) } else { asked.insert(place) } }
+            }
+        }
+        for n in 0..list.len() {
+            if list[n].kind != Kind.Text || is_compared(list, n) { continue }
+            out.push(Use { text: list[n].text.clone(), how: if asked.contains(n) { .Asked } else if counted.contains(n) { .Counted } else { .Loose } })
+        }
+    }
+    out
 }
 
-fn known(table: Map<str, Vec<str>>, key: str) -> bool {
-    if table.contains(key) || table.contains("$key.one") || table.contains("plugins.permission.$key") || key.contains("$") || key == "library.changed" { return true }
-    let n = key.find("::") ?? return false
-    table.contains(key[n + 2u64..key.len()].clone())
+/// The first words of the keys such as `settings.nav.about`.
+pub fn parts_of(keys: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in keys {
+        let words = k.split(".")
+        if words.len() > 1u64 && !words.any(|w| w.is_empty() || !is_plain(w)) && !has(out, words[0]) { out.push(words[0].clone()) }
+    }
+    out
 }
+
+fn is_plain(s: str) -> bool { for n in 0..s.len() { if !is_name(s.byte(n)) { return false } }; true }
+
+/// Whether a text has the form of a key: `Group::any text`, or words with points after one of `parts`.
+pub fn is_key(text: str, parts: [str]) -> bool {
+    if text.contains("::") {
+        let n = text.find("::") ?? 0u64
+        if n < 2u64 || !is_upper(text.byte(0u64)) { return false }
+        return is_plain(std.text.replace(text[0u64..n].clone(), "-", ""))
+    }
+    let words = text.split(".")
+    if words.len() < 2u64 || !has(parts, words[0]) { return false }
+    for w in words { if w.is_empty() || !is_plain(std.text.replace(w, HOLE, "")) { return false } }
+    true
+}
+
+/// The key whose text the app shows: without that key, `Group::` is not part of it.
+fn found(table: Map<str, Vec<str>>, text: str) -> Option<str> {
+    let key = text.clone()
+    loop {
+        if table.contains(key) { return .Some(key) }
+        let n = key.find("::") ?? return .None
+        key = key[n + 2u64..key.len()].clone()
+    }
+}
+
+/// Whether a key can come from a text with holes. A hole has one character or more.
+pub fn fits(key: str, text: str) -> bool {
+    let pieces = text.split(HOLE)
+    let last = pieces.len() - 1u64
+    if last == 0u64 { return key == text }
+    if !key.starts_with(pieces[0]) { return false }
+    let n = pieces[0].len()
+    for i in 1u64..last { if n >= key.len() { return false }; n = (key.find_from(pieces[i], n + 1u64) ?? return false) + pieces[i].len() }
+    key.ends_with(pieces[last]) && key.len() > n + pieces[last].len()
+}
+
+/// The keys that a use needs and the table does not have.
+pub fn missing_of(table: Map<str, Vec<str>>, u: Use, parts: [str]) -> Vec<str> {
+    let shaped = is_key(u.text, parts)
+    if u.text.contains(HOLE) {
+        if !shaped || table.keys().any(|k| fits(k, u.text)) { return [] }
+        return [std.text.replace(u.text, HOLE, "{..}")]
+    }
+    let forms: Vec<str> = ["${u.text}.one", "${u.text}.other"]
+    let without: Vec<str> = [f.clone() for f in forms if !table.contains(f)]
+    match u.how {
+        .Asked => if u.text.is_empty() || found(table, u.text) is .Some(_) { [] } else { [u.text.clone()] }
+        // `count` is also a function of other types.
+        .Counted => if shaped { without } else { [] }
+        .Loose => if !shaped || without.is_empty() || found(table, u.text) is .Some(_) { [] } else { [u.text.clone()] }
+    }
+}
+
+/// The keys of the table that no use needs.
+pub fn unused_in(table: Map<str, Vec<str>>, uses: Vec<Use>, parts: [str]) -> Vec<str> {
+    let used: Set<str> = Set.new()
+    let open: Vec<str> = []
+    for u in uses {
+        if u.text.contains(HOLE) { if is_key(u.text, parts) && !has(open, u.text) { open.push(u.text.clone()) }; continue }
+        if u.how != How.Counted { if found(table, u.text) is .Some(k) { let _ = used.insert(k.clone()) } }
+        if u.how != How.Asked { let _ = used.insert("${u.text}.one"); let _ = used.insert("${u.text}.other") }
+    }
+    let out: Vec<str> = [k.clone() for k in table.keys() if !used.contains(k) && !open.any(|t| fits(k, t))]
+    out.sort()
+    out
+}
+
+/// Whether the texts of a file can be on a screen. `folders` has the packages that can look up texts. In
+/// the others, a name such as `library.list` is a call or a permission of plugins.
+pub fn has_texts(path: str, folders: [str]) -> bool {
+    if !path.ends_with(".blood") || path.ends_with("_tests.blood") || path.ends_with("package.blood") { return false }
+    has(folders, path[0u64..path.find("/") ?? 0u64].clone())
+}
+
+/// The folders of the packages that use `gn.i18n`, or the screens with their functions for texts.
+fn text_folders(top: str) -> Vec<str> needs { std.sys.Fs } {
+    let all: Vec<Member> = []
+    find_members("$top/packages", ".", mut all)
+    [name_of(m.path) for m in all if has(m.deps, "gn.i18n") || has(m.deps, "gn.views")]
+}
+
+fn lines(keys: Vec<str>) -> str { std.text.join(keys, "\n  ") }
 
 fn source_text(s: str) -> str { std.text.replace(std.json.encode(s), "$", "$$") }
 
@@ -60,12 +164,26 @@ fn texts(check: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fai
     let keys = table.keys()
     keys.sort()
     for k in keys { if (table.lookup(k) ?? []).len() != 2u64 { fail stop("$k needs an English and a Portuguese text") } }
+    let parts = parts_of(keys)
+    // The tests of `gn.i18n` need keys that are there.
+    let uses = uses_in(text_of("$top/packages/i18n/i18n_tests.blood")?)
     let missing: Vec<str> = []
+    let folders = text_folders(top)
     for f in files_in("$top/packages")? {
-        if !has_keys(f) { continue }
-        for k in keys_in(text_of("$top/packages/$f")?)? { if !known(table, k) && !missing.contains(k) { missing.push(k.clone()) } }
+        if !has_texts(f, folders) { continue }
+        for u in uses_in(text_of("$top/packages/$f")?) {
+            for k in missing_of(table, u, parts) { if !has(missing, k) { missing.push(k.clone()) } }
+            uses.push(Use { text: u.text.clone(), how: u.how })
+        }
     }
-    if !missing.is_empty() { missing.sort(); fail stop("texts.json does not have these keys:\n  ${std.text.join(missing, "\n  ")}") }
+    if !missing.is_empty() { missing.sort(); fail stop("texts.json does not have these keys:\n  ${lines(missing)}") }
+    let unused = unused_in(table, uses, parts)
+    if !unused.is_empty() {
+        let why = "no screen uses these keys of texts.json:\n  ${lines(unused)}"
+        // While a person writes a screen, a text can be there before its use.
+        if check { fail stop(why) }
+        say(why)
+    }
     let out = "/// Generated by `scripts/gnb texts` from texts.json; do not edit by hand.\nnamespace gn.i18n\n\npriv const COUNT: u64 = ${keys.len()}\n"
     for (n, name) in [(2u64, "KEYS"), (0u64, "EN"), (1u64, "PT")] {
         out.push("priv const $name: [str; ${keys.len()}] = [\n")

@@ -1,0 +1,212 @@
+/// The tools of a game: the window, the versions, and what is installed where.
+namespace gn.engine
+
+const RELEASES_FRESH: i64 = 3600
+const TOOLS_AGAIN: i64 = 86400
+
+pub struct ToolDocs { pub releases: Map<str, Vec<gn.contract.ToolRelease>> = Map.new() }
+
+pub struct Tools {
+    icon_bytes: u64 = 0
+    next_check: i64 = 0
+    records: Vec<ToolRecord> = []
+    cache: Vec<CachedPackage> = []
+    /// By `<tool>/<channel>`.
+    releases: Map<str, Vec<gn.contract.ToolRelease>> = Map.new()
+    fetched: Map<str, i64> = Map.new()
+    waiting: Map<str, bool> = Map.new()
+    modal: Option<gn.contract.ToolModalView> = .None
+    /// Grows with every window and job, so late answers fall away.
+    seq: u64 = 0
+}
+
+fn releases_key(tool: str, channel: gn.contract.ToolChannel) -> str { "$tool/${channel_word(channel)}" }
+
+fn read_tools() -> ToolDocs needs { sql.Db } fails { sql.Error } {
+    let out = ToolDocs {}
+    for d in gn.store.read_docs<Vec<gn.contract.ToolRelease>>("tools")? { out.releases.insert(d.0.clone(), d.1.clone()) }
+    out
+}
+
+fn tool_boot(mut c: Core, d: ToolDocs) {
+    c.tools.releases = d.releases.clone()
+    c.long.push(.Tool(.Load(c.setup.paths.clone())))
+}
+
+fn fetch_releases(mut c: Core, tool: str, channel: gn.contract.ToolChannel) {
+    let key = releases_key(tool, channel)
+    if c.tools.waiting.contains(key) { return }
+    c.tools.waiting.insert(key, true)
+    c.jobs.push(.Tool(.Fetch { tool: tool.clone(), channel: channel.clone() }))
+}
+
+fn tool_tick(mut c: Core) {
+    if !c.settings.preferences.tool_auto_check || c.now < c.tools.next_check { return }
+    c.tools.next_check = c.now + TOOLS_AGAIN
+    for t in game_tools() { fetch_releases(mut c, t.id, .Stable) }
+    for r in c.tools.records.clone() { fetch_releases(mut c, r.tool, r.channel) }
+}
+
+fn busy_tool(m: gn.contract.ToolModalView) -> bool { m.operation is .Some(o) && !(o is .Failed { .. }) }
+
+fn tool_failed(mut m: gn.contract.ToolModalView, text: str) { m.operation = .Some(.Failed { message: text.clone(), code: .None }) }
+
+fn show_versions(c: Core, mut m: gn.contract.ToolModalView) {
+    m.available_versions = match c.tools.releases.lookup(releases_key(m.active_tool_id, m.selected_channel)) { .Some(l) => offered(l, [], c.tools.cache), .None => [] }
+    let there = false
+    for r in m.available_versions { if m.selected_version is .Some(v) && v == r.version { there = true } }
+    if !there { m.selected_version = if m.available_versions.is_empty() { .None } else { .Some(m.available_versions[0].version.clone()) } }
+}
+
+fn refresh_old(mut c: Core, tool: str, channel: gn.contract.ToolChannel) {
+    let key = releases_key(tool, channel)
+    if c.now - (c.tools.fetched.lookup(key) ?? 0) > RELEASES_FRESH || !c.tools.releases.contains(key) { fetch_releases(mut c, tool, channel) }
+}
+
+fn open_tools(mut c: Core, key: str) {
+    if c.tools.modal is .Some(m) { if busy_tool(m) { return } }
+    let (title, root, chosen) = ("", "", "")
+    let mine = if provider_of(key) == MANUAL { active_game(c, store_id_of(key)) } else { Option<LocalGame>.None }
+    if mine is .Some(g) { title = g.r.title.clone(); root = g.r.root.clone(); chosen = g.r.executable.clone() }
+    else if c.m.entries.get_view(key) is .Some(e) { title = match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }; root = e.install_dir.clone() }
+    if root.trim().is_empty() { return }
+    let tool = game_tools()[0].id.clone()
+    let m = gn.contract.ToolModalView { entry_key: key.clone(), title: title.clone(), install_dir: root.clone(), active_tool_id: tool.clone(), selected_channel: c.settings.preferences.tool_default_channel.clone() }
+    for r in c.tools.records { if r.entry == key && r.tool == tool { m.selected_channel = r.channel.clone(); m.selected_proxy = r.proxy.clone(); m.selected_version = .Some(r.version.clone()) } }
+    show_versions(c, mut m)
+    refresh_old(mut c, tool, m.selected_channel)
+    c.tools.seq += 1u64
+    c.jobs.push(.Tool(.Inspect { seq: c.tools.seq, entry: key.clone(), title, root, chosen, names: c.setup.save_tool.clone() }))
+    c.tools.modal = .Some(m)
+}
+
+fn tool_input(mut c: Core, i: gn.contract.ToolInput) {
+    match i {
+        .Open(key) => { open_tools(mut c, key); return }
+        .Close => { if c.tools.modal is .Some(m) { if !busy_tool(m) { c.tools.modal = .None; c.tools.seq += 1u64 } }; return }
+        .ClearCache => { if !working(c) { c.long.push(.Tool(.DropPackages { paths: c.setup.paths.clone(), path: "" })); ach_clear_icons(mut c) }; return }
+        .RemoveCacheEntry { tool_id, version } => { if !working(c) { for x in c.tools.cache.clone() { if x.tool == tool_id && x.version == path_part(version) { c.long.push(.Tool(.DropPackages { paths: c.setup.paths.clone(), path: x.path.clone() })) } } }; return }
+        .ClearAchievementIcons => { ach_clear_icons(mut c); return }
+        _ => {}
+    }
+    let .Some(open) = c.tools.modal.clone() else { return }
+    let m = open.clone()
+    if busy_tool(m) { return }
+    match i {
+        .SelectTool(id) => { if tool_named(id) is .Some(_) && id != m.active_tool_id { m.active_tool_id = id.clone(); show_versions(c, mut m); refresh_old(mut c, id, m.selected_channel) } }
+        .SelectChannel(ch) => { if ch != m.selected_channel { m.selected_channel = ch.clone(); m.selected_version = .None; show_versions(c, mut m); refresh_old(mut c, m.active_tool_id, ch) } }
+        .SelectVersion(v) => { m.selected_version = .Some(v.clone()) }
+        .SelectProxy(p) => { if is_proxy(p) { m.selected_proxy = p.clone() } }
+        .SelectTarget(x) => select_target(mut m, x)
+        .PickTarget => { c.jobs.push(.Tool(.Pick { seq: c.tools.seq, root: m.install_dir.clone(), title: local_word(c, "Choose the game program", "Escolha o programa do jogo"), kind: local_word(c, "Programs", "Programas") })) }
+        .ConfirmAntiCheat(on) => { m.anticheat_confirmed = on }
+        .SetResetConfig(on) => { m.reset_config = on }
+        .RefreshVersions => fetch_releases(mut c, m.active_tool_id, m.selected_channel)
+        .DismissError => { m.operation = .None }
+        .Install => install_tool(mut c, mut m, false)
+        .Update => install_tool(mut c, mut m, true)
+        .Uninstall => {
+            if c.play.runs.contains(m.entry_key) { tool_failed(mut m, GAME_RUNS) } else {
+                m.operation = .Some(.Uninstalling)
+                c.tools.seq += 1u64
+                c.long.push(.Tool(.Remove { seq: c.tools.seq, entry: m.entry_key.clone(), tool: m.active_tool_id.clone(), root: m.install_dir.clone(), paths: c.setup.paths.clone() }))
+            }
+        }
+        _ => {}
+    }
+    c.tools.modal = .Some(m)
+}
+
+const GAME_RUNS: str = "Game is currently running; stop the game before modifying tools"
+
+fn working(c: Core) -> bool { match c.tools.modal { .Some(m) => busy_tool(m), .None => false } }
+
+fn select_target(mut m: gn.contract.ToolModalView, exe: str) {
+    let now = match m.inspection { .Some(n) => n.clone(), .None => gn.contract.TargetInspection { entry_key: m.entry_key.clone(), install_dir: m.install_dir.clone() } }
+    now.selected_exe = .Some(exe.clone())
+    m.inspection = .Some(now)
+}
+
+fn install_tool(mut c: Core, mut m: gn.contract.ToolModalView, update: bool) {
+    if c.play.runs.contains(m.entry_key) { tool_failed(mut m, GAME_RUNS); return }
+    let (target, warned) = match m.inspection { .Some(n) => (match n.selected_exe { .Some(x) => x.clone(), .None => "" }, !n.anticheat.detected.is_empty()), .None => ("", false) }
+    if warned && !m.anticheat_confirmed { tool_failed(mut m, "Anti-cheat warning must be confirmed before installing"); return }
+    if target.is_empty() { tool_failed(mut m, "No target executable selected"); return }
+    let version = match m.selected_version { .Some(v) => v.clone(), .None => "" }
+    if version.is_empty() { tool_failed(mut m, "No version selected"); return }
+    let chosen: Option<gn.contract.ToolRelease> = .None
+    for r in m.available_versions { if r.version == version { chosen = .Some(r.clone()) } }
+    let .Some(release) = chosen else { tool_failed(mut m, "Release not found for version $version"); return }
+    let name = match tool_named(m.active_tool_id) { .Some(t) => t.name.clone(), .None => m.active_tool_id.clone() }
+    m.operation = .Some(if update { .Updating { percent: .None, message: "Updating $name to $version..." } } else { .Installing { percent: .None, message: "Installing $name $version..." } })
+    c.tools.seq += 1u64
+    c.long.push(.Tool(.Install { seq: c.tools.seq, wish: ToolWish { entry: m.entry_key.clone(), title: m.title.clone(), root: m.install_dir.clone(), target, proxy: m.selected_proxy.clone(), reset: m.reset_config, confirmed: m.anticheat_confirmed, release, paths: c.setup.paths.clone() } }))
+}
+
+fn tool_event(mut c: Core, e: ToolEvent) {
+    match e {
+        .Loaded { records, cache } => { c.tools.records = records.clone(); c.tools.cache = cache.clone() }
+        .Cache(cache) => { c.tools.cache = cache.clone() }
+        .Fetched { tool, channel, releases } => {
+            let key = releases_key(tool, channel)
+            if c.tools.waiting.contains(key) { let _ = c.tools.waiting.remove(key) }
+            if releases is .Some(list) {
+                let old: Vec<gn.contract.ToolRelease> = match c.tools.releases.lookup(key) { .Some(l) => l.clone(), .None => [] }
+                let next = offered(list, old, c.tools.cache)
+                c.tools.fetched.insert(key.clone(), c.now)
+                c.writes.push(.Write([gn.store.put("tools", key, next)]))
+                c.tools.releases.insert(key, next)
+            }
+        }
+        .Inspected { seq, found } => {
+            if seq != c.tools.seq { return }
+            if c.tools.modal.clone() is .Some(open) && found is .Some(f) {
+                let m = open.clone()
+                // The user can choose a program before the search ends.
+                let mine = match m.inspection { .Some(n) => match n.selected_exe { .Some(x) => x.clone(), .None => "" }, .None => "" }
+                m.inspection = .Some(f.clone())
+                if !mine.is_empty() { select_target(mut m, mine) }
+                c.tools.modal = .Some(m)
+            }
+        }
+        .Picked { seq, target, error } => {
+            if seq != c.tools.seq { return }
+            if c.tools.modal.clone() is .Some(open) {
+                let m = open.clone()
+                if error is .Some(why) { m.operation = .Some(why.clone()) } else if !target.is_empty() { select_target(mut m, target); m.operation = .None }
+                c.tools.modal = .Some(m)
+            }
+        }
+        .Done { seq, error, records, cache } => {
+            c.tools.records = records.clone()
+            c.tools.cache = cache.clone()
+            if c.tools.modal.clone() is .Some(open) && seq == c.tools.seq {
+                let m = open.clone()
+                if error.is_empty() { m.operation = .None } else { tool_failed(mut m, error) }
+                c.tools.modal = .Some(m)
+            }
+        }
+    }
+    if c.tools.modal.clone() is .Some(open) { let m = open.clone(); show_versions(c, mut m); c.tools.modal = .Some(m) }
+}
+
+fn tool_source(mut c: Core, id: str) { if tool_named(id) is .Some(t) { c.jobs.push(.Open(t.source.clone())) } }
+
+fn tool_publish(mut c: Core) {
+    let v = gn.contract.ToolsView { achievement_icon_cache_bytes: c.tools.icon_bytes }
+    for r in c.tools.records { v.installed.push((r.entry.clone(), r.view())) }
+    for t in game_tools() { v.catalog.push(gn.contract.ToolCatalogItem { id: t.id.clone(), name: t.name.clone(), summary: t.summary.clone(), license: t.license.clone(), source_url: t.source.clone() }) }
+    for x in c.tools.cache {
+        let used = c.tools.records.any(|r| r.tool == x.tool && r.channel == x.channel && path_part(r.version) == x.version)
+        v.cache_entries.push(gn.contract.ToolCacheEntry { tool_id: x.tool.clone(), version: x.version.clone(), channel: x.channel.clone(), bytes: x.bytes, sha256_verified: x.verified, in_use: used })
+        v.total_cache_bytes += x.bytes
+    }
+    v.total_cache_archives = v.cache_entries.len()
+    if c.tools.modal is .Some(open) {
+        let m = open.clone()
+        m.tools = []
+        for r in c.tools.records { if r.entry == m.entry_key { m.tools.push(r.view()) } }
+        v.modal = .Some(m)
+    }
+    c.snap.tools = move v
+}

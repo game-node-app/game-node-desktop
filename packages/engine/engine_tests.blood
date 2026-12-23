@@ -1,0 +1,250 @@
+namespace gn.engine
+
+/// A server, a store and a computer that live in memory.
+struct Lab { login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], expired: bool = false, procs: Vec<gn.os.Process> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "" }
+
+
+layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
+
+layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
+    fn progress(slot: u64) -> u64 { 0u64 }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        let body = std.text.from_utf8(request.body.clone()) ?? ""
+        let (path, refuse) = std.sync.Shared.with_mutex(lab, |mut l| { l.sent.push("${request.method} ${request.url} $body"); (request.url.clone(), l.refuse) })
+        if refuse { return gn.net.Response { status: 401u32 } }
+        let out = "{}"
+        if path.contains("auth/sign-in/social") { out = "{\"url\":\"https://accounts.example/x\"}" }
+        else if path.contains("auth/get-session") { out = "{\"user\":{\"id\":\"u1\",\"name\":\"Ana\"}}" }
+        else if path.contains("game/external") { out = "{\"data\":[{\"uid\":\"10\",\"gameId\":7,\"game\":{\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\",\"cover\":{\"url\":\"//images.igdb.com/igdb/image/upload/t_thumb/co1.jpg\"}}}]}" }
+        else if path.contains("search/games") { out = "{\"data\":{\"items\":[{\"id\":7,\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\"}],\"hasNextPage\":false}}" }
+        else if path.contains("collections/library") { out = "[]" }
+        else if path.contains("collections-entries") { out = "{\"data\":[]}" }
+        else if path.contains("media.steampowered") { return gn.net.Response { status: 200u32, headers: [("content-type", "image/jpeg")], body: [0xffu8, 0xd8u8, 0xffu8, 0u8] } }
+        else if path.contains("igdb") { return gn.net.Response { status: 200u32, body: [0xffu8, 0xd8u8, 0xffu8, 0u8] } }
+        gn.net.Response { status: 200u32, body: std.bytes.of_str(out) }
+    }
+}
+
+layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk {
+    fn secret_get(name: str) -> str fails { gn.os.DeskError } { match std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup(name)) { .Some(s) => s.clone(), .None => fail gn.os.DeskError.NotFound } }
+    fn secret_set(name: str, value: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert(name.clone(), value.clone())) }
+    fn secret_delete(name: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| { let _ = l.secrets.remove(name) }) }
+    fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
+    fn pick_folder(title: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
+    fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { for f in std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()) { if f.path == path { return f.clone() } }; fail gn.os.DeskError.NotFound }
+    fn folder(path: str) -> str fails { gn.os.DeskError } { path.clone() }
+    fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { (std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()).filter(|f| f.path.starts_with("$folder/")), false) }
+    fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { fail gn.os.DeskError.NotFound }
+    fn processes() -> Vec<gn.os.Process> fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.procs.clone()) }
+    fn run(dir: str, args: Vec<str>) -> (i64, str) fails { gn.os.DeskError } { let made = std.sync.Shared.with_mutex(lab, |mut l| l.login.clone()); (if made.is_empty() { 1 } else { 0 }, made) }
+    fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { 1u32 }
+    fn stop(pid: u32) -> () fails { gn.os.DeskError } {}
+    fn open(target: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.opened.push(target.clone())) }
+    fn reg_get(key: str, name: str) -> Option<str> { .None }
+    fn reg_set(key: str, name: str, value: str) -> () fails { gn.os.DeskError } {}
+    fn reg_delete(key: str, name: str) -> () fails { gn.os.DeskError } {}
+}
+
+/// The real computer for the other parts, but nothing opens on it: a test must never start the
+/// browser or a folder window of the person at the computer.
+layer gn.os.Desk.Indoors: gn.os.Desk needs { gn.os.Desk } {
+    fn secret_get(name: str) -> str fails { gn.os.DeskError } { gn.os.Desk.secret_get(name)? }
+    fn secret_set(name: str, value: str) -> () fails { gn.os.DeskError } { gn.os.Desk.secret_set(name, value)? }
+    fn secret_delete(name: str) -> () fails { gn.os.DeskError } { gn.os.Desk.secret_delete(name)? }
+    fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { gn.os.Desk.pick_file(title, kind, patterns)? }
+    fn pick_folder(title: str) -> str fails { gn.os.DeskError } { gn.os.Desk.pick_folder(title)? }
+    fn processes() -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes()? }
+    fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
+    fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
+    fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { gn.os.Desk.programs(folder)? }
+    fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { gn.os.Desk.unpack(archive, dest, limit)? }
+    fn run(dir: str, args: Vec<str>) -> (i64, str) fails { gn.os.DeskError } { gn.os.Desk.run(dir, args.clone())? }
+    fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { gn.os.Desk.spawn(dir, args.clone())? }
+    fn stop(pid: u32) -> () fails { gn.os.DeskError } { gn.os.Desk.stop(pid)? }
+    fn open(target: str) -> () fails { gn.os.DeskError } {}
+    fn reg_get(key: str, name: str) -> Option<str> { gn.os.Desk.reg_get(key, name) }
+    fn reg_set(key: str, name: str, value: str) -> () fails { gn.os.DeskError } { gn.os.Desk.reg_set(key, name, value)? }
+    fn reg_delete(key: str, name: str) -> () fails { gn.os.DeskError } { gn.os.Desk.reg_delete(key, name)? }
+}
+
+layer Stores.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Stores {
+    fn scan(store: str, last: Map<str, Map<str, str>>) -> StoreScan { StoreScan { records: [gn.library.Record { id: "10", name: .Some("Portal"), install_dir: "/games/Portal" }], root: .Some("/steam"), folders: .Some(1u64) } }
+    fn session(store: str, credential: str) -> StoreSession fails { gn.contract.CatalogError } {
+        if std.sync.Shared.with_mutex(lab, |mut l| l.expired) { fail gn.contract.CatalogError.Expired }
+        if std.sync.Shared.with_mutex(lab, |mut l| l.offline) { fail gn.contract.CatalogError.Unreachable }
+        StoreSession { id: "s1", name: .Some("ana"), token: "t", credential: "$credential+" }
+    }
+    fn owned(store: str, session: StoreSession) -> Vec<gn.library.CatalogRecord> fails { gn.contract.CatalogError } { [gn.library.CatalogRecord { id: "10", name: "Portal" }, gn.library.CatalogRecord { id: "20", name: "Hades" }] }
+    fn shared(store: str, session: StoreSession) -> Vec<gn.library.CatalogRecord> fails { gn.contract.CatalogError } { [gn.library.CatalogRecord { id: "30", name: "Family Game" }] }
+    fn achievements(store: str, session: StoreSession, id: str, pt_br: bool) -> Option<Vec<gn.contract.AchievementRecord>> fails { gn.contract.CatalogError } { .Some([gn.contract.AchievementRecord { id: "A", name: "First", icon_file: .Some("https://media.steampowered.com/a.jpg"), unlocked: true, unlocked_at: .Some(5) }, gn.contract.AchievementRecord { id: "B", name: "Secret", hidden: true }]) }
+    fn counters(store: str) -> Vec<(str, Counter)> { [("10", Counter { seconds: 7200, last_played: .Some(900) })] }
+}
+
+fn setup(dir: str) -> Setup { Setup { paths: gn.os.DataPaths.at(dir), storage: .PrivateFile } }
+
+/// Runs the core and all its jobs in this task until nothing is left.
+fn settle_all(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    for _ in 0..200u64 {
+        for w in std.mem.take(mut c.writes) { run_store(w, ["steam"]) }
+        for j in std.mem.take(mut c.jobs) { run_job(j.clone()) }
+        for j in std.mem.take(mut c.long) { run_job(j.clone()) }
+        let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+        if got.is_empty() && c.jobs.is_empty() && c.writes.is_empty() && c.long.is_empty() { break }
+        for m in got { c.nonce = "abc"; c.handle(m.clone()) }
+    }
+    c.publish()
+}
+
+fn state_of(c: Core) -> gn.contract.StoreAccountState { c.snap.store_accounts[0].state }
+fn row(c: Core, key: str) -> Option<gn.contract.Row> { if c.snap.library is .Some(l) { for r in l.rows { if r.key == key { return .Some(r.clone()) } } }; .None }
+
+test "sign-in, scan, matching, the store account and play time work together" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("store/steam", "cookie"))
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab) } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedOut
+            assert state_of(c) is .Connected
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("store/steam")) == .Some("cookie+")
+
+            c.nonce = "n1"
+            c.handle(.Command(.Auth(.StartSignIn(.Google))))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .Pending { .. }
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.len()) == 1u64
+            c.handle(.Outside("app.gamenode://home?desktop_attempt=n1&cookie=better-auth.session_token%3Dtok.sig%3B%20Path%3D%2F"))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedIn(u) && u.name == "Ana"
+            assert c.snap.raise == 1u64
+            let portal = row(c, "steam:10")
+            assert portal is .Some(p) && p.installed && p.owned && p.matched_name == .Some("Portal") && p.playtime.seconds == .Some(7200)
+            assert row(c, "steam:20") is .Some(p) && !p.installed && p.owned
+            assert row(c, "steam:30") is .Some(p) && p.shared
+            assert c.snap.store_accounts[0].owned_count == 2u64 && c.snap.store_accounts[0].shared_count == 1u64
+
+            // Nothing is sent before the user read the explanation.
+            assert !std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|s| s.contains("/playtime")))
+            c.handle(.Command(.MarkSyncExplained))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|s| s.contains("/playtime") && s.contains("\"totalPlaytimeSeconds\":7200")).len()) == 1u64
+            assert c.snap.sync.summary is .Some(s) && s.accepted_games == 1u64 && s.held == 0u64
+            c.handle(.Command(.SyncNow))
+            settle_all(mut c, lab)
+            assert !c.snap.sync.running
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|s| s.contains("/playtime")).len()) == 1u64
+
+            // Achievements of the selected game.
+            c.handle(.Command(.Library(.Select { key: "steam:10", mode: .Replace })))
+            c.tick()
+            settle_all(mut c, lab)
+            // Pictures come only for a list that is open.
+            assert !std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|s| s.contains("media.steampowered")))
+            c.handle(.Command(.LoadAchievements("steam:10")))
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(b) && b.achievements[0].icon_file is .Some(f) && f.starts_with("achievement-icons/") && b.achievements[1].icon_gray_file is .None
+            assert c.snap.achievements is .Some(a) && a.all == 2u64 && a.unlocked == 1u64 && a.achievements[1].name.is_empty()
+
+            // A running game, then its end.
+            c.handle(.Command(.SetPlaytimeSource(.Internal)))
+            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 5u32, parent: 1u32, started: 1_000_000, app: "10", exe: "/games/Portal/portal" }, gn.os.Process { pid: 6u32, parent: 5u32, started: 1_000_000, exe: "/usr/bin/helper" }] })
+            c.now = 1100
+            c.tick()
+            settle_all(mut c, lab)
+            assert row(c, "steam:10") is .Some(p) && p.running
+            c.handle(.Command(.Launch { key: "steam:10", kind: .Play }))
+            assert c.snap.launch is .None
+            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [] })
+            c.now = 1200
+            c.tick()
+            settle_all(mut c, lab)
+            assert row(c, "steam:10") is .Some(p) && !p.running && p.playtime.seconds == .Some(100)
+
+            c.handle(.Command(.Launch { key: "steam:20", kind: .Install }))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened[1].clone()) == "steam://nav/games/details/20"
+
+            // The store session ends: the identity stays, the games stay.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.expired = true })
+            c.handle(.Command(.Account(.Check("steam"))))
+            settle_all(mut c, lab)
+            assert state_of(c) is .Expired
+            assert c.snap.store_accounts[0].account_name == .Some("ana")
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("store/steam")) is .None
+            assert row(c, "steam:20") is .Some(_)
+            c.handle(.Command(.Account(.SignOut("steam"))))
+            settle_all(mut c, lab)
+            assert state_of(c) is .NotConnected
+            assert row(c, "steam:20") is .None
+
+            // A second start of the app finds everything again.
+            c.handle(.Command(.Library(.SetView(.List))))
+            settle_all(mut c, lab)
+            let d = Core.new(setup(dir.path()), 2000)
+            settle_all(mut d, lab)
+            assert d.snap.auth is .SignedIn(_)
+            assert d.snap.library is .Some(l) && l.layout.view == .List && l.rows.len() == 1u64
+            // Without a window the rows are not made; the message that opens it brings them back.
+            d.handle(.Command(.Watch(false)))
+            d.publish()
+            assert d.snap.library is .None && d.m.rows.is_empty()
+            d.handle(.Outside("show"))
+            d.publish()
+            assert d.snap.library is .Some(l) && l.rows.len() == 1u64
+            std.sync.Shared.with_mutex(lab, |mut l| { l.refuse = true })
+            let e = Core.new(setup(dir.path()), 3000)
+            settle_all(mut e, lab)
+            assert e.snap.auth is .SignedOut
+            assert e.snap.notice == .Some(.SessionRejected)
+            assert e.snap.library is .None
+        }
+    }
+}
+
+test "the log keeps ten days, hides the user's folder and shows its end" {
+    assert hide_home("no file /home/ana/games", "/home/ana", false) == "no file ~/games"
+    assert hide_home("no C:\\Users\\Ana\\x or C:/Users/Ana/y", "C:\\Users\\Ana", true) == "no %USERPROFILE%\\x or %USERPROFILE%/y"
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-log")?
+        defer temp.close()?
+        let dir = "${temp.path()}/logs"
+        for n in 10u64..25u64 { write_log(dir, "gamenode.2026-12-$n.log", ["first", "second $n"]) }
+        assert log_names(dir).len() == 10u64
+        assert log_tail(dir) == .Some(["first", "second 24"])
+        write_log(dir, "gamenode.2026-12-24.log", ["line $n" for n in 0..600])
+        let tail = log_tail(dir) ?? []
+        assert tail.len() == 501u64 && tail[0] == LOG_CUT && tail[500] == "line 599"
+    }
+}
+
+test "a store sign-in that could not be checked is kept and checked again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-login")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab) } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            assert state_of(c) is .NotConnected
+            // The user closes the window.
+            c.handle(.Command(.Account(.Connect("steam"))))
+            settle_all(mut c, lab)
+            assert state_of(c) is .NotConnected
+            std.sync.Shared.with_mutex(lab, |mut l| { l.login = "who=me"; l.offline = true })
+            c.handle(.Command(.Account(.Connect("steam"))))
+            settle_all(mut c, lab)
+            assert state_of(c) is .Unreachable
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("store/steam")) == .Some("who=me")
+            std.sync.Shared.with_mutex(lab, |mut l| { l.offline = false })
+            c.handle(.Command(.Account(.Check("steam"))))
+            settle_all(mut c, lab)
+            assert state_of(c) is .Connected
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("store/steam")) == .Some("who=me+")
+        }
+    }
+}

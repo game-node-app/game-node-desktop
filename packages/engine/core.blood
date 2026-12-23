@@ -1,0 +1,472 @@
+/// The one owner of the state. It never waits: it takes messages and leaves jobs behind.
+namespace gn.engine
+
+pub const MANUAL: str = "manual"
+const COVER_WALL: u64 = 25
+
+pub struct Setup {
+    pub paths: gn.os.DataPaths
+    pub info: gn.contract.AppInfo = gn.contract.AppInfo {}
+    pub windows: bool = false
+    pub storage: gn.contract.StorageMethod = .SecretService
+    /// The command that starts this program; the login startup uses it.
+    pub exe: str = ""
+    pub home: str = ""
+    /// The program that shows a store's sign-in window.
+    pub login_helper: str = ""
+    /// Ludusavi and its manifest.
+    pub save_tool: SaveTool = SaveTool {}
+    pub api: str = gn.account.SERVER_URL
+    pub web: str = gn.account.WEB_URL
+}
+
+pub struct Core {
+    pub setup: Setup
+    pub m: gn.library.Machine = gn.library.Machine {}
+    pub auth: gn.account.Auth = gn.account.Auth {}
+    pub snap: gn.contract.Snapshot = gn.contract.Snapshot {}
+    pub now: i64 = 0
+    pub jobs: Vec<Job> = []
+    pub long: Vec<Job> = []
+    pub writes: Vec<StoreJob> = []
+    /// Log lines that wait for the keeper.
+    lines: Vec<str> = []
+    pub stores: Vec<StoreAccount> = []
+    pub play: Play = Play {}
+    pub ach: Ach = Ach {}
+    pub local: Local = Local {}
+    pub tools: Tools = Tools {}
+    settings: gn.contract.Settings = gn.contract.Settings {}
+    user: Option<gn.contract.User> = .None
+    launch_seq: u64 = 0
+    scanning: bool = false
+    lookups: u64 = 0
+    /// A fresh random text for the next sign-in.
+    pub nonce: str = ""
+    pub dirty: bool = true
+    /// A window shows the snapshots.
+    pub watched: bool = true
+    pub quit: bool = false
+    booted: bool = false
+    /// The program that opened sign-in addresses before this one took them.
+    scheme_before: str = ""
+    view_op: u64 = 0
+}
+
+pub fn Core.new(move setup: Setup, now: i64) -> Core {
+    let c = Core { now, setup: move setup }
+    c.snap.info = c.setup.info.clone()
+    c.snap.storage = c.setup.storage.clone()
+    c.snap.now = now
+    for info in known_stores(c.setup.windows) { c.stores.push(StoreAccount { info: info.clone() }) }
+    c.m.now = now
+    c.m.layout.detail_open = true
+    show_providers(mut c)
+    info(mut c, "GameNode Desktop ${c.setup.info.version} starts on ${c.setup.info.os_version} (${c.setup.info.arch})")
+    c.writes.push(.Boot)
+    c.jobs.push(.ClearLogins(c.setup.paths.clone()))
+    c.jobs.push(.Mural(c.setup.paths.covers_dir()))
+    c.jobs.push(.MeasureIcons(c.setup.paths.covers_dir()))
+    c
+}
+
+fn show_providers(mut c: Core) {
+    let list: Vec<gn.library.ProviderRef> = []
+    for s in c.stores { if s.enabled { list.push(s.info.provider()) } }
+    list.push(gn.library.ProviderRef { id: MANUAL.clone(), name: "DRM-free", can_install: false })
+    c.m.set_providers(move list)
+}
+
+pub fn pt_br(c: Core) -> bool { match c.settings.preferences.locale { .PtBr => true, .En => false, .System => c.setup.info.system_pt_br } }
+
+fn api_of(c: Core) -> gn.account.Api {
+    let api = gn.account.Api { base: c.setup.api.clone(), agent: "GameNode-Desktop/${c.setup.info.version}" }
+    if c.auth.verified() is .Some(k) { api.token = k.expose() }
+    if c.auth.user() is .Some(u) { api.user = u.id.clone() }
+    api
+}
+
+/// Takes one message and everything that follows from it.
+pub fn Core.handle(mut c: Core, move msg: Msg) {
+    c.m.now = c.now
+    c.auth.now = c.now
+    journal(mut c, msg)
+    match move msg {
+        .Command(x) => { command(mut c, move x); c.dirty = true }
+        .Boot(b) => { boot(mut c, b); c.dirty = true }
+        .Library { op, cache, layout, play } => {
+            if op == c.m.op && c.m.phase is .Loading {
+                if layout is .Some(l) { c.m.layout = l.clone() }
+                start_scope(mut c)
+                play_loaded(mut c, play)
+                c.m.shared_excluded = c.settings.preferences.shared_excluded.clone()
+                c.m.event(.CacheLoaded { op, cache: move cache })
+                local_shown(mut c)
+                show_play(mut c)
+            }
+            c.dirty = true
+        }
+        .Lib(e) => {
+            let lookup = e is .LookedUp { .. }
+            c.m.event(move e)
+            if lookup { submit(mut c) }
+            c.dirty = true
+        }
+        .Auth(e) => { c.auth.event(e); c.dirty = true }
+        .Store(e) => { store_event(mut c, e); c.dirty = true }
+        .Launched { seq, error } => launched(mut c, seq, error)
+        .Mural(files) => { c.snap.mural = files.clone(); c.dirty = true }
+        .Processes(list) => processes_answer(mut c, list)
+        .Counters { gen, list } => counters_read(mut c, gen, list)
+        .Submitted { gen, results, stopped } => submitted(mut c, gen, results, stopped)
+        .Achievements { store, gen, results } => ach_answer(mut c, store, gen, results)
+        .AchievementCache { store, account, games } => ach_loaded(mut c, store, account, games)
+        .AchievementList { store, account, id, list } => ach_read(mut c, store, account, id, list)
+        .Opened(ok) => { if !ok { c.snap.open_errors += 1u64; c.dirty = true } }
+        .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.dirty = true }
+        .LogLines(lines) => { match lines { .Some(l) => { c.snap.log = l.clone(); c.snap.log_state = .Ready }, .None => { c.snap.log_state = .Failed } }; c.dirty = true }
+        .Icons(list) => ach_icons(mut c, list)
+        .IconBytes(n) => { if c.tools.icon_bytes != n { c.tools.icon_bytes = n; c.dirty = true } }
+        .Local(e) => { local_event(mut c, e); c.dirty = true }
+        .Tool(e) => { tool_event(mut c, e); c.dirty = true }
+        .Outside(line) => { outside(mut c, line); c.dirty = true }
+        .SchemeClaimed(before) => { c.scheme_before = before.clone(); if !before.is_empty() { c.writes.push(.Write([gn.store.put("app", "scheme", before)])) } }
+        .Storage(kind) => { c.snap.storage = kind; c.dirty = true }
+        .Note(_) => {}
+        .Quit => { c.quit = true }
+    }
+    flow(mut c)
+}
+
+/// Once a second or more: timers of the parts.
+pub fn Core.tick(mut c: Core) {
+    if !c.booted { return }
+    c.m.now = c.now
+    c.auth.now = c.now
+    let notice = c.auth.notice is .Some(_)
+    c.auth.tick()
+    if notice != (c.auth.notice is .Some(_)) { c.dirty = true }
+    play_tick(mut c)
+    ach_tick(mut c)
+    local_tick(mut c)
+    tool_tick(mut c)
+    flow(mut c)
+}
+
+fn start_scope(mut c: Core) {
+    c.m.layout.scope = match c.settings.preferences.start_scope { .Last => c.m.layout.scope.clone(), .All => .All, .Installed => .Installed, .Favorites => .Favorites, .Recent => .Recent }
+}
+
+fn start_at_login(mut c: Core, before: Option<gn.contract.Settings>) {
+    let p = c.settings.preferences.clone()
+    c.jobs.push(.Autostart { exe: c.setup.exe.clone(), on: p.start_with_windows, background: p.start_minimized, before: before.clone() })
+}
+
+fn boot(mut c: Core, b: Boot) {
+    c.booted = true
+    c.settings = b.settings.clone()
+    c.snap.window = b.settings.window.clone()
+    c.snap.ready = true
+    c.user = b.user.clone()
+    c.play.prefs = b.sync
+    c.play.source = b.source.clone()
+    c.scheme_before = b.scheme.clone()
+    start_at_login(mut c, .None)
+    boot_accounts(mut c, b)
+    show_providers(mut c)
+    local_boot(mut c, b.local)
+    tool_boot(mut c, b.tools)
+    c.auth.start()
+}
+
+/// Turns the wishes of the state machines into jobs until they have none left.
+fn flow(mut c: Core) {
+    if !c.scheme_before.is_empty() && c.booted && !(c.auth.view() is .Pending { .. }) {
+        c.jobs.push(.ReleaseScheme(c.scheme_before.clone()))
+        c.scheme_before = ""
+        c.writes.push(.Write([.Drop { set: "app", key: "scheme" }]))
+    }
+    for _ in 0..200u64 {
+        follow_session(mut c)
+        let scanning = !c.m.scan_waiting.is_empty()
+        if c.scanning && !scanning { c.scanning = false; scan_finished(mut c); local_scanned(mut c) }
+        if scanning { c.scanning = true }
+        ach_selected(mut c)
+        let mine = std.mem.take(mut c.auth.fx)
+        let fx = std.mem.take(mut c.m.fx)
+        if mine.is_empty() && fx.is_empty() { break }
+        for e in move mine { auth_effect(mut c, move e) }
+        for e in move fx { library_effect(mut c, move e) }
+        c.dirty = true
+    }
+}
+
+/// The library follows the sign-in: whose it is, and whether the server may be asked.
+fn follow_session(mut c: Core) {
+    if !c.booted { return }
+    let access: gn.contract.Access = .Unverified
+    let user: Option<gn.contract.User> = .None
+    match c.auth.view() {
+        .SignedIn(u) => { user = .Some(u.clone()); access = .Verified }
+        .Verifying => { if !c.auth.restoring() { return }; user = c.user.clone() }
+        .RestoreFailed => { user = c.user.clone() }
+        .SignedOut | .SigningOut => {}
+        .Starting | .Pending { .. } => { return }
+    }
+    let id = match user { .Some(u) => u.id.clone(), .None => "" }
+    if user != c.user && !(c.auth.view() is .Verifying | .RestoreFailed) {
+        c.user = user.clone()
+        c.writes.push(.Write([match user { .Some(u) => gn.store.put("app", "user", u), .None => .Drop { set: "app", key: "user" } }]))
+    }
+    if id != c.m.account {
+        play_reset(mut c)
+        c.m.set_account(id)
+        c.snap.achievements = .None
+    }
+    if access != c.m.access { c.m.set_access(access) }
+    favorites_gate(mut c)
+}
+
+fn auth_effect(mut c: Core, move e: gn.account.AuthEffect) {
+    match e {
+        .LoadCredential(op) => c.writes.push(.LoadSession(op))
+        .Store { op, credential } => c.writes.push(.SaveSession { op, value: credential.expose() })
+        .DeleteCredential => c.writes.push(.DeleteSession)
+        .SignOut { op, credential } => {
+            let api = api_of(c)
+            if credential is .Some(k) { api.token = k.expose() }
+            c.writes.push(.SignOut { op, api, remote: credential is .Some(_) })
+        }
+        .Verify { credential, .. } => {
+            let api = api_of(c)
+            api.token = credential.expose()
+            c.jobs.push(.Auth { api, effect: move e })
+        }
+        .BeginSignIn { .. } => { let api = api_of(c); api.token = ""; c.jobs.push(.ClaimScheme { exe: c.setup.exe.clone(), home: c.setup.home.clone() }); c.jobs.push(.Auth { api, effect: move e }) }
+        .OpenBrowser(_) => c.jobs.push(.Auth { api: gn.account.Api {}, effect: move e })
+    }
+}
+
+fn library_effect(mut c: Core, move e: gn.library.Effect) {
+    match e {
+        .LoadCache { op, account_id } => c.writes.push(.Library { op, account: account_id.clone() })
+        .Scan { op, provider } => {
+            if provider == MANUAL { local_scan(mut c, op); return }
+            let last: Map<str, Map<str, str>> = Map.new()
+            for x in c.m.entries.values_view() { if x.provider == provider && x.installed { last.insert(x.store_id.clone(), x.fields.clone()) } }
+            c.jobs.push(.Scan { op, store: provider.clone(), last })
+        }
+        .SyncCatalog { op, provider } => sync_store(mut c, op, provider.clone())
+        .SaveView { op, view } => {
+            let id = view.id
+            if id == 0u64 { for v in c.m.saved_views { id = std.num.max(id, v.id) }; id = std.num.max(id, c.view_op) + 1u64; c.view_op = id }
+            let v = gn.contract.SavedView { id, ..view.clone() }
+            c.writes.push(.View { op, id, changes: [gn.store.put(gn.store.library_set(c.m.account, "views"), "$id", v)] })
+        }
+        .SyncAccount(_) | .SyncFavorites(_) | .PushFavorite { .. } | .Lookup { .. } | .Search { .. } | .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. }
+        | .ListCollections(_) | .CreateCollection { .. } | .FetchCover { .. } | .FetchArtwork { .. } => c.jobs.push(.Lib { api: api_of(c), covers: c.setup.paths.covers_dir(), effect: move e })
+        _ => {
+            let changes = gn.store.library_changes(c.m, e)
+            if !changes.is_empty() { c.writes.push(.Write(changes)) }
+            if e is .SaveChoice(_) | .ForgetChoice(_) { read_counters(mut c) }
+        }
+    }
+}
+
+// --- commands ----------------------------------------------------------------------------------
+
+fn command(mut c: Core, move x: gn.contract.Command) {
+    match move x {
+        .Library(input) => {
+            if input is .RemoveEntry { key, allow_rediscovery } { if provider_of(key) == MANUAL { local_input(mut c, .Remove { id: store_id_of(key), allow_rediscovery }); return } }
+            if input.is_text_edit() { c.snap.edits += 1u64 }
+            c.m.apply(input)
+        }
+        .Auth(input) => { c.auth.apply(input, c.nonce); c.nonce = "" }
+        .Local(input) => local_input(mut c, input)
+        .Tool(input) => tool_input(mut c, input)
+        .Account(input) => account_input(mut c, input)
+        .Preference(p) => preference(mut c, p)
+        .SetPlaytimeSource(s) => set_source(mut c, s)
+        .SetSyncEnabled(on) => set_sync(mut c, SyncPrefs { enabled: on, ..c.play.prefs })
+        .MarkSyncExplained => set_sync(mut c, SyncPrefs { explained: true, ..c.play.prefs })
+        .SyncNow => sync_now(mut c)
+        .Launch { key, kind } => launch(mut c, key, kind)
+        .DismissLaunch => { c.launch_seq += 1u64; c.snap.launch = .None }
+        .StopGame(key) => { if c.play.runs.lookup(key) is .Some(r) { c.jobs.push(.StopGame(r.pids.clone())) } }
+        .ApproveTarget { key, revision } => { let _ = c.m.approve_target(key, revision) }
+        .OpenFolder(key) => { if c.m.entries.get_view(key) is .Some(e) { if !e.install_dir.is_empty() { c.jobs.push(.Open(e.install_dir.clone())) } } }
+        .OpenWeb(page) => { let url = web_url(c, page); if !url.is_empty() { c.jobs.push(.Open(url)) } }
+        .LoadAchievements(key) => { ach_open(mut c, key.clone()); ach_want(mut c, provider_of(key), [store_id_of(key)], .Selected) }
+        .RefreshAchievements(key) => ach_refresh(mut c, key)
+        .CloseAchievements => { c.snap.achievements = .None; c.ach.asked = Set.new(); c.ach.open = ""; c.ach.list = .None }
+        .OpenAchievementPage(key) => {
+            for s in c.stores { if s.info.id == provider_of(key) { let url = fill_id(s.info.achievements_page, store_id_of(key)); if !url.is_empty() { c.jobs.push(.Open(url)); return } } }
+        }
+        .PickCover(key) => local_pick_cover(mut c, key)
+        .ResetCover(key) => local_reset_cover(mut c, key)
+        .SetPluginEnabled { plugin_id, enabled } => {
+            for s in mut c.stores { if s.info.plugin_id == plugin_id { s.enabled = enabled } }
+            c.writes.push(.Write([if enabled { .Drop { set: "disabled", key: plugin_id.clone() } } else { gn.store.put("disabled", plugin_id, true) }]))
+            show_providers(mut c)
+            c.m.request_scan()
+        }
+        .RestartPlugin(id) => { for n in 0..c.stores.len() { if c.stores[n].info.plugin_id == id && !c.stores[n].credential.is_empty() { ask_check(mut c, n) } }; c.m.request_scan() }
+        .Watch(on) => { c.watched = on }
+        .SaveWindow(g) => {
+            c.settings.window = .Some(g)
+            c.snap.window = c.settings.window.clone()
+            c.writes.push(.Write([gn.store.put("app", "settings", c.settings)]))
+        }
+        .CopyText(_) => {}
+        .OpenToolSource(id) => tool_source(mut c, id)
+        .LoadLog => { c.snap.log_state = .Loading; c.jobs.push(.ReadLog(c.setup.paths.logs_dir())) }
+        .OpenLogFolder => c.jobs.push(.Open(c.setup.paths.logs_dir()))
+        .OpenDataFolder => c.jobs.push(.Open(c.setup.paths.data_dir()))
+    }
+}
+
+fn web_url(c: Core, page: gn.contract.WebPage) -> str {
+    let web = c.setup.web.clone()
+    let user = match c.auth.user() { .Some(u) => gn.net.percent_encode(u.id), .None => "" }
+    match page {
+        .Website => web
+        .Terms => "$web/terms"
+        .Privacy => "$web/privacy"
+        .ReportIssue => "$web/report"
+        .Game(id) => "$web/game/$id"
+        .Library => if user.is_empty() { "" } else { "$web/library/$user" }
+        .Profile => if user.is_empty() { "" } else { "$web/profile/$user" }
+    }
+}
+
+fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
+    let before = c.settings.clone()
+    let next = c.settings.preferences.clone()
+    match p {
+        .StartWithWindows(on) => { next.start_with_windows = on }
+        .StartMinimized(on) => { next.start_minimized = on }
+        .CloseToTray(on) => { next.close_to_tray = on }
+        .Locale(l) => { next.locale = l.clone() }
+        .ShowStatusBar(on) => { next.show_status_bar = on }
+        .StartScope(s) => { next.start_scope = s.clone() }
+        .DiscoveryOnStart(on) => { next.discovery_on_start = on }
+        .DiscoveryRealtime(on) => { next.discovery_realtime = on }
+        .ToolAutoCheck(on) => { next.tool_auto_check = on }
+        .ToolDefaultChannel(ch) => { next.tool_default_channel = ch.clone() }
+        .SharedExcluded(ids) => { next = move next.with_shared_excluded(ids.clone()) }
+    }
+    if next == c.settings.preferences { return }
+    c.settings.preferences = move next
+    c.writes.push(.Settings { changes: [gn.store.put("app", "settings", c.settings)], before: before.clone() })
+    if p is .StartWithWindows(_) | .StartMinimized(_) { start_at_login(mut c, .Some(before)) }
+    if p is .SharedExcluded(_) { c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.m.rows_stale = true }
+    if p is .DiscoveryRealtime(true) { local_check_watches(mut c) }
+    if p is .ToolAutoCheck(true) { c.tools.next_check = 0 }
+}
+
+/// A second start, the tray menu or the browser.
+fn outside(mut c: Core, line: str) {
+    match line {
+        "tray on" => { c.snap.info.background_supported = true }
+        "tray off" => { c.snap.info.background_supported = false }
+        "quit" => { c.snap.quit = true }
+        "background" => {}
+        "folders changed" => { c.local.changed_at = c.now }
+        _ => {
+            c.snap.raise += 1u64
+            // The snapshot that opens the window must have the library.
+            c.watched = true
+            if line.starts_with(gn.account.NATIVE_ORIGIN) { c.auth.event(.Callback(line.clone())) }
+        }
+    }
+}
+
+// --- starting games ----------------------------------------------------------------------------
+
+fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
+    if c.snap.launch is .Some(l) { if l.entry_key == key && l.kind == kind && l.failed is .None { return } }
+    if kind is .Play && c.play.runs.contains(key) { return }
+    let .Some(found) = c.m.entries.get_view(key) else { return }
+    let e = found.clone()
+    c.launch_seq += 1u64
+    let seq = c.launch_seq
+    c.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: key.clone(), kind })
+    if e.provider == MANUAL {
+        if kind is .Play { local_launch(mut c, seq, e.store_id) } else { launched(mut c, seq, .Some(.Unsupported)) }
+        return
+    }
+    if kind is .Play && e.target is .Some(t) {
+        if !t.available || !t.approved { launched(mut c, seq, .Some(.Incomplete)); return }
+        if t.spec is .Uri(address) { c.jobs.push(.OpenGame { seq, address: address.clone() }) } else { launched(mut c, seq, .Some(.Unsupported)) }
+        return
+    }
+    for s in c.stores {
+        if s.info.id != e.provider { continue }
+        let page = s.info.page(kind)
+        if page.is_empty() { launched(mut c, seq, .Some(.Unsupported)); return }
+        let address = fill_id(page, e.store_id)
+        if address.is_empty() { launched(mut c, seq, .Some(.Incomplete)); return }
+        c.jobs.push(.OpenGame { seq, address })
+        return
+    }
+}
+
+fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>) {
+    if seq != c.launch_seq { return }
+    c.dirty = true
+    c.play.next_list = 0
+    match error {
+        .None => { c.snap.launch = .None }
+        .Some(why) => { if c.snap.launch.clone() is .Some(l) { c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), ..l.clone() }) } }
+    }
+}
+
+// --- the picture for the interface -------------------------------------------------------------
+
+/// Makes the snapshot current. Call it after a group of messages when `dirty` is set.
+fn watched_view(mut m: gn.library.Machine, watched: bool) -> Option<gn.contract.LibraryView> {
+    if watched { return m.view() }
+    m.drop_rows()
+    .None
+}
+
+pub fn Core.publish(mut c: Core) {
+    c.dirty = false
+    c.snap.revision += 1u64
+    c.snap.now = c.now
+    c.m.now = c.now
+    c.snap.auth = c.auth.view()
+    c.snap.notice = c.auth.notice.clone()
+    c.snap.preferences = c.settings.preferences.clone()
+    local_publish(mut c)
+    c.m.discovery_scanning = c.snap.local.discovery_scanning
+    // Nobody looks at the rows while the app rests in the tray, and a large library has many.
+    c.snap.library = match move watched_view(mut c.m, c.watched) {
+        .Some(v) => {
+            let next = move v
+            next.detail = match move std.mem.take(mut next.detail) {
+                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), ..d })
+                .None => .None
+            }
+            .Some(move next)
+        }
+        .None => .None
+    }
+    c.snap.add_notice = c.m.notice()
+    c.snap.sync = sync_view(c)
+    c.snap.playtime_source = c.play.source.clone()
+    c.snap.playtime_error = c.play.error
+    c.snap.tracking_available = c.play.available
+    c.snap.store_accounts = account_views(c)
+    c.snap.plugins = plugin_views(c)
+    tool_publish(mut c)
+}
+
+fn plugin_views(c: Core) -> Vec<gn.contract.PluginInfo> {
+    let out: Vec<gn.contract.PluginInfo> = []
+    for s in c.stores {
+        out.push(gn.contract.PluginInfo { plugin_id: s.info.plugin_id.clone(), provider_id: .Some(s.info.id.clone()), name: s.info.name.clone(), version: s.info.version.clone(), publisher: "GameNode", license: "MIT", running: s.enabled, enabled: s.enabled, capabilities: s.info.capabilities.clone(), native_access: s.info.native_access.clone() })
+    }
+    out
+}

@@ -1,0 +1,41 @@
+namespace gn.engine
+
+const SMALL: str = "---\n\"A \\\"B\\\": C\":\n  files:\n    \"<base>/Save [1]/*.sav\":\n      tags:\n        - save\n    <winAppData>/<game>/x:\n      tags:\n        - config\n  installDir:\n    ABC: {}\n  launch:\n    \"<base>/bin/abc.exe\":\n      - when:\n          - os: windows\n  steam:\n    id: 12\n  gog:\n    id: 34\nOld Name:\n  alias: \"A \\\"B\\\": C\"\nStore Only:\n  files:\n    \"<root>/userdata/x\": {}\n"
+
+test "the manifest answers by title, alias, folder and program" {
+    let m = Manifest.parse(SMALL.clone()) ?? Manifest {}
+    assert m.exact("a \"b\": c").len() == 1u64
+    let g = m.exact("OLD  name")[0].clone()
+    assert g.title == "A \"B\": C" && g.steam == "12" && g.gog == "34" && g.hints.len() == 1u64
+    let more = m.corroborate([gn.contract.Evidence { kind: .Folder, value: "x" }], "x", "bin\\ABC.exe")
+    assert more.len() == 2u64 && more[1].strong && more[1].value == g.title
+    let rules = execution_rules(g.title, g.definition, "C:\\Games\\My [Game]") ?? ""
+    assert rules.contains("  files:\n    \"C:/Games/My [[]Game[]]/Save [1]/*.sav\":\n      tags:\n        - save\n")
+    assert rules.contains("    \"<winAppData>/My [[]Game[]]/x\":\n")
+    assert rules.contains("  steam:\n    id: 12\n")
+    assert !rules.contains("installDir") && !rules.contains("launch")
+    assert execution_rules("Store Only", m.exact("Store Only")[0].definition, "/g/x") is .None
+}
+
+test "names say what a program is" {
+    assert is_maintenance("unins000.exe") && is_maintenance("MyGame-Updater.exe") && !is_maintenance("Hades.exe")
+    assert leaf_of("C:\\a\\b.exe") == "b.exe" && folder_of("C:\\a\\b.exe") == "C:\\a" && folder_of("C:\\b.exe") == "C:\\" && stem_of("/x/Play.x86_64") == "Play"
+    let who = infer([gn.contract.Evidence { kind: .Executable, value: "Hades" }, gn.contract.Evidence { kind: .Product, value: "Hades II" }])
+    assert who is .Some(x) && x.title == "Hades II" && x.strong == false && !x.conflict
+    let same = infer([gn.contract.Evidence { kind: .Executable, value: "hades" }, gn.contract.Evidence { kind: .Product, value: "Hades" }])
+    assert same is .Some(x) && x.strong
+    assert best_program("C:\\G", ["C:\\G\\Launcher.exe", "C:\\G\\bin\\win32\\g.exe", "C:\\G\\bin\\x64\\g.exe", "C:\\G\\setup.exe"], []) == Option.Some("C:\\G\\bin\\x64\\g.exe")
+    assert best_program("C:\\G", ["C:\\G\\a.exe", "C:\\G\\sub\\b.exe"], ["<base>/sub/b.exe"]) == Option.Some("C:\\G\\sub\\b.exe")
+}
+
+test "the real manifest is read whole" {
+    provide { std.sys.Host } {
+        // Prepared by scripts/stage-app --windows; a checkout without it has nothing to read.
+        let path = "${std.os.env("PWD") ?? "."}/dist/backup-assets/manifest.yaml"
+        let found = read_manifest(path)
+        if found is .Some(m) {
+            assert m.games.len() > 50_000u64
+            assert m.exact("Hades")[0].steam == "1145360"
+        } else { assert !(std.sys.Fs.exists(path) ?? false) }
+    }
+}

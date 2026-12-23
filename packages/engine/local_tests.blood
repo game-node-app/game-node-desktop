@@ -1,0 +1,164 @@
+namespace gn.engine
+
+fn put(path: str, text: str, run: bool) needs { std.sys.Fs, gn.os.Native } { let _ = try { std.sys.Fs.make_dir_all(folder_of(path))?; std.sys.Fs.write(path, std.bytes.of_str(text))?; true } catch { _ => false }; if run { let _ = gn.os.Native.chmod(path, 493u32) } }
+fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+/// Signs in with the memory server, so that the library is open.
+fn enter(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    settle_all(mut c, lab)
+    c.nonce = "n1"
+    c.handle(.Command(.Auth(.StartSignIn(.Google))))
+    settle_all(mut c, lab)
+    c.handle(.Outside("app.gamenode://home?desktop_attempt=n1&cookie=better-auth.session_token%3Dtok.sig%3B%20Path%3D%2F"))
+    settle_all(mut c, lab)
+}
+
+const RULES: str = "Portal:\n  files:\n    \"<base>/save/*.sav\":\n      tags:\n        - save\n  installDir:\n    Portal: {}\n  steam:\n    id: 10\nHades:\n  files:\n    \"<base>/h.sav\": {}\n"
+
+test "DRM-free games are added, found in folders, edited, claimed and removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-local")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab) } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/tool/manifest.yaml", RULES, false)
+            put("$dir/watched/Portal/Portal.exe", "a", true)
+            put("$dir/watched/Portal/unins000.exe", "b", true)
+            put("$dir/watched/Nothing Known/tool.exe", "c", true)
+            put("$dir/other/Hades/Hades.exe", "d", true)
+            let c = Core.new(Setup { windows: true, save_tool: SaveTool { helper: "$dir/none", manifest: "$dir/tool/manifest.yaml", data: dir.clone() }, ..setup("$dir/data") }, 1000)
+            enter(mut c, lab)
+            assert c.snap.auth is .SignedIn(_)
+            // A watched folder brings its game into the library.
+            c.handle(.Local(.WatchPicked { id: "w1", path: "$dir/watched", error: "" }))
+            settle_all(mut c, lab)
+            assert c.snap.local.discovery_completed && c.snap.local.discovery_error is .None
+            assert c.snap.local.recently_added == ["Portal"]
+            assert c.snap.local.watches[0].entry_count == 1u64
+            assert c.snap.local.registrations.len() == 1u64 && c.snap.local.candidates.len() == 1u64
+            let id = c.snap.local.registrations[0].id.clone()
+            assert row(c, "manual:$id") is .Some(r) && r.installed && r.title == "Portal"
+            // The catalog has exactly this title, so the game is matched without a question.
+            assert c.local.inferred.lookup(id) is .Some(i) && i.revision == 1u64
+            c.handle(.Command(.Local(.ReviewCandidates { add: true, picks: [(c.snap.local.candidates[0].fingerprint.clone(), "$dir/watched/Portal/Portal.exe")], allow_rediscovery: true })))
+            settle_all(mut c, lab)
+            assert c.snap.local.registrations.len() == 1u64 && c.snap.local.registrations[0].id == id
+            assert c.snap.local.candidates[0].ignored
+            // An edit is refused when a path is wrong or when it is old.
+            let r = c.snap.local.registrations[0].clone()
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { root: "$dir/other", ..r.clone() }))))
+            settle_all(mut c, lab)
+            assert c.snap.local.error == Option.Some(BAD_TARGET.clone()) && !c.snap.local.busy
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { title: "Portal One", arguments: ["-x", "a b"], ..r.clone() }))))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .None && c.snap.local.registrations[0].revision == r.revision + 1u64
+            assert row(c, "manual:$id") is .Some(x) && x.detected_name == "Portal One" && x.title == "Portal"
+            c.handle(.Command(.Local(.Save(r))))
+            settle_all(mut c, lab)
+            assert c.snap.local.error == Option.Some(CHANGED.clone())
+            // A removed game stays away until the user lets it come back.
+            c.handle(.Command(.Local(.Remove { id: id.clone(), allow_rediscovery: false })))
+            settle_all(mut c, lab)
+            assert row(c, "manual:$id") is .None
+            c.handle(.Command(.Local(.CheckWatches)))
+            settle_all(mut c, lab)
+            assert c.snap.local.registrations.is_empty()
+            c.handle(.Command(.Local(.ResetIgnores)))
+            settle_all(mut c, lab)
+            assert c.snap.local.registrations.len() == 1u64 && c.snap.local.registrations[0].id == id
+            // A picked program inside a store folder asks first.
+            c.m.entries.insert("steam:77", gn.library.Entry { key: "steam:77", provider: "steam", store_id: "77", name: .Some("Hades"), install_dir: "$dir/other/Hades", installed: true })
+            let .Some(f) = program("$dir/other/Hades/Hades.exe") else { assert false; return }
+            c.handle(.Local(.Picked { replace: "", game: .Some(new_game(f)), error: "" }))
+            c.publish()
+            assert c.snap.local.pending_claim is .Some(p) && p.store_key == "steam:77" && p.local_title == "Hades"
+            c.handle(.Command(.Local(.ResolveClaim { keep_both: true })))
+            settle_all(mut c, lab)
+            assert c.snap.local.pending_claim is .None && c.snap.local.registrations.len() == 2u64
+            assert transferred_keys(c) == ["steam:77"]
+            // It all comes back after a restart.
+            let again = Core.new(Setup { windows: true, ..setup("$dir/data") }, 2000)
+            settle_all(mut again, lab)
+            assert again.snap.local.registrations.len() == 2u64 && again.snap.local.watches.len() == 1u64
+        } }
+    }
+}
+
+/// `GN_TEST_LUDUSAVI` names a Ludusavi 0.31.0 program; without it there is nothing to run.
+test "saves are copied, listed and brought back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let helper_path = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if helper_path.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-saves")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab) } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/tool/manifest.yaml", RULES, false)
+            put("$dir/watched/Portal/Portal.exe", "a", true)
+            put("$dir/watched/Portal/save/one [1].sav", "first", false)
+            let c = Core.new(Setup { windows: true, save_tool: SaveTool { helper: helper_path, manifest: "$dir/tool/manifest.yaml", data: "$dir/data" }, ..setup("$dir/data") }, 1000)
+            enter(mut c, lab)
+            c.handle(.Local(.WatchPicked { id: "w1", path: "$dir/watched", error: "" }))
+            settle_all(mut c, lab)
+            let id = c.snap.local.registrations[0].id.clone()
+            assert c.snap.local.profiles.len() == 1u64
+            assert c.snap.local.profiles[0].support is .Supported
+            assert c.snap.local.profiles[0].files.len() == 1u64 && c.snap.local.profiles[0].files[0].ends_with("one [1].sav")
+            // The user asks for a copy.
+            c.handle(.Command(.Local(.BackUp(id.clone()))))
+            settle_all(mut c, lab)
+            assert c.snap.local.jobs[0].error is .None
+            assert c.snap.local.jobs[0].state is .Successful
+            assert c.snap.local.versions.len() == 1u64 && c.snap.local.versions[0].bytes == 5u64
+            assert c.snap.local.versions[0].reason is .Some(.Manual)
+            // The end of a play session makes the next one, 13 seconds later.
+            put("$dir/watched/Portal/save/one [1].sav", "second!", false)
+            std.tasks.sleep(std.time.millis(1100))?
+            local_stopped(mut c, "manual:$id", "p1", c.now, 60)
+            settle_all(mut c, lab)
+            assert c.snap.local.jobs.len() == 2u64 && c.snap.local.jobs[1].state is .Queued
+            c.now += 14
+            c.tick()
+            settle_all(mut c, lab)
+            assert c.snap.local.jobs[1].state is .Successful
+            assert c.snap.local.versions.len() == 2u64 && c.snap.local.versions[0].bytes == 7u64
+            assert c.snap.local.versions[0].reason is .Some(.AfterSession) && c.snap.local.versions[0].play_seconds == .Some(60)
+            // Nothing changed, so nothing new is kept.
+            c.handle(.Command(.Local(.BackUp(id.clone()))))
+            settle_all(mut c, lab)
+            assert c.snap.local.jobs[2].state is .Unchanged && c.snap.local.versions.len() == 2u64
+            // The first copy comes back, and the present files are kept beside it.
+            c.handle(.Command(.Local(.PreviewRestore { installation: id.clone(), backup: c.snap.local.versions[1].id.clone() })))
+            settle_all(mut c, lab)
+            assert c.snap.local.restore is .Some(p) && p.targets.len() == 1u64
+            std.tasks.sleep(std.time.millis(1100))?
+            c.handle(.Command(.Local(.ConfirmRestore)))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .None
+            assert read("$dir/watched/Portal/save/one [1].sav") == "first"
+            assert c.snap.local.versions.len() == 3u64
+            assert c.snap.local.versions.any(|v| v.reason is .Some(.Recovery) && v.bytes == 7u64)
+            c.handle(.Command(.Local(.LoadUsage)))
+            settle_all(mut c, lab)
+            assert c.snap.backup_usage is .Some(u) && u.total_versions == 3u64 && u.games.len() == 1u64 && u.games[0].title == "Portal"
+            // A place for copies must not lie inside a game.
+            c.handle(.Command(.Local(.SaveBackupSettings(gn.contract.BackupSettings { destination: "$dir/watched/Portal/copies" }))))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .Some(e) && e.contains("overlaps")
+            c.handle(.Command(.Local(.SaveBackupSettings(gn.contract.BackupSettings { destination: "$dir/copies", retention: 20u64, automatic: false }))))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .None && c.snap.local.settings.retention == 20u64
+            // A folder that the user picked in place of the rule of the manifest.
+            put("$dir/elsewhere/deep/x.dat", "123", false)
+            c.handle(.Command(.Local(.SetSaveLocation { installation: id.clone(), path: "$dir/elsewhere" })))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .None
+            assert c.snap.local.profiles.len() == 2u64 && c.snap.local.profiles[1].files.len() == 1u64 && c.snap.local.profiles[1].support is .Supported
+        } }
+    }
+}

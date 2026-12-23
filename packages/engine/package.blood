@@ -1,0 +1,17 @@
+/// `gn.engine`: the real host of the interface. One task owns all state; workers answer its jobs.
+Package {
+    name: "gn.engine"
+    src: "."
+    test_caps: [.Scheduler, .Net, .Clock, .Env, .Fs, .Process, .Random, .Stdio]
+    deps: [
+        Dep { name: "gn.account" }
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.library" }
+        Dep { name: "gn.net", allow_ffi: true }
+        Dep { name: "gn.os", allow_ffi: true }
+        Dep { name: "gn.steam" }
+        Dep { name: "gn.store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "gn.text" }
+        Dep { name: "zip", source: .Blood }
+    ]
+}

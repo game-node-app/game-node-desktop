@@ -1,0 +1,264 @@
+/// The saves of DRM-free games: which files they are, when a copy is made, and how one comes back.
+/// `savework.blood` does the work with Ludusavi.
+namespace gn.engine
+
+const SETTLE_AFTER_PLAY: i64 = 13
+const KEEP: [u64; 4] = [5u64, 10u64, 20u64, 50u64]
+const KEEP_USUAL: u64 = 10
+const KEPT_JOBS: u64 = 200
+
+/// Which files belong to a game, and the rule that finds them.
+@derive(std.Json)
+pub struct Save { pub p: gn.contract.SaveProfile, pub hash: str = "", pub definition: str = "" }
+
+@derive(std.Json)
+pub struct Work {
+    pub j: gn.contract.BackupJob
+    pub revision: u64 = 1
+    /// The play session that asked for this copy; empty when the user did.
+    pub period: str = ""
+    pub seconds: i64 = 0
+}
+
+/// Why a stored copy was made.
+@derive(std.Json)
+pub struct Meta { pub installation: str, pub profile: str, pub backup: str, pub reason: gn.contract.BackupReason, pub seconds: Option<i64> = .None, pub created: i64 = 0 }
+
+fn keep_valid(n: u64) -> bool { for k in KEEP { if k == n { return true } }; false }
+
+fn put_save(mut c: Core, s: Save) {
+    let known = c.local.saves.find_index(|x| x.p.id == s.p.id)
+    if known is .Some(n) { c.local.saves[n] = s.clone() } else { c.local.saves.push(s.clone()) }
+    c.writes.push(.Write([gn.store.put("local/saves", s.p.id, s)]))
+}
+
+fn put_work(mut c: Core, w: Work) {
+    let known = c.local.works.find_index(|x| x.j.id == w.j.id)
+    if known is .Some(n) { c.local.works[n] = w.clone() } else { c.local.works.push(w.clone()) }
+    c.writes.push(.Write([gn.store.put("local/works", w.j.id, w)]))
+}
+
+fn put_meta(mut c: Core, m: Meta) {
+    c.local.metas.retain(|x| !(x.installation == m.installation && x.profile == m.profile && x.backup == m.backup))
+    c.local.metas.push(m.clone())
+    c.writes.push(.Write([gn.store.put("local/versions", "${m.installation}|${m.profile}|${m.backup}", m)]))
+}
+
+/// The rule in use: the newest one of the game.
+fn save_of(c: Core, id: str) -> Option<Save> { let out: Option<Save> = .None; for s in c.local.saves { if s.p.installation == id { out = .Some(s.clone()) } }; out }
+
+/// Work with the backup program waits for its turn, because two copies of it share one folder.
+fn lane(mut c: Core, move j: LocalJob) { c.local.lane.push(move j); next_in_lane(mut c) }
+
+fn next_in_lane(mut c: Core) {
+    if c.local.lane_busy || c.local.lane.is_empty() { return }
+    c.local.lane_busy = true
+    let all = std.mem.take(mut c.local.lane)
+    for n in 1..all.len() { c.local.lane.push(all[n].clone()) }
+    c.long.push(.Local(all[0].clone()))
+}
+
+fn exec_of(c: Core, g: LocalGame, s: Save, dest: str) -> Exec {
+    let keep = s.p.retention ?? c.local.settings.retention
+    Exec { tool: c.setup.save_tool.clone(), game: g.clone(), save: s.clone(), dest: dest.clone(), keep: if keep_valid(keep) { keep } else { KEEP_USUAL } }
+}
+
+fn saves_input(mut c: Core, i: gn.contract.LocalInput) {
+    if !c.setup.windows { local_failed(mut c, NOT_HERE); return }
+    match i {
+        .PickSaves { installation, folder } => { if active_game(c, installation) is .Some(_) { c.jobs.push(.Local(.PickSave { id: installation.clone(), folder, title: if folder { local_word(c, "Choose the save folder", "Escolha a pasta dos saves") } else { local_word(c, "Choose the save file", "Escolha o arquivo de save") } })) } }
+        .SetSaveLocation { installation, path } => make_save(mut c, installation, .Path(path.trim().clone()))
+        .ChooseSaveProfile { installation, title } => make_save(mut c, installation, .Title(title.trim().clone()))
+        .PickBackupDestination => c.jobs.push(.Local(.PickDestination(local_word(c, "Choose where to keep the copies", "Escolha onde guardar as cópias"))))
+        .SaveBackupSettings(s) => {
+            if !start(mut c) { return }
+            if !keep_valid(s.retention) { finish(mut c, BAD_TARGET); return }
+            let guarded: Vec<str> = []
+            for g in c.local.games { if !g.r.removed { guarded.push(g.r.root.clone()) } }
+            for x in c.local.saves { for f in x.p.files { guarded.push(f.clone()) } }
+            for w in c.local.watches { guarded.push(w.path.clone()) }
+            c.jobs.push(.Local(.CheckSettings { settings: s.clone(), guarded }))
+        }
+        .SetSaveProfile { profile, automatic, retention } => {
+            for s in c.local.saves.clone() {
+                if s.p.id != profile { continue }
+                let p = s.p.clone()
+                if automatic is .Some(_) { p.automatic = automatic }
+                if retention is .Some(n) { if keep_valid(n) { p.retention = retention } }
+                put_save(mut c, Save { p, ..s.clone() })
+                if automatic is .Some(false) { cancel_works(mut c, s.p.installation) }
+            }
+        }
+        .BackUp(id) => back_up(mut c, id)
+        .LoadHistory(id) => load_history(mut c, id)
+        .PreviewRestore { installation, backup } => preview_restore(mut c, installation, backup)
+        .ConfirmRestore => confirm_restore(mut c)
+        .CancelRestore => { c.snap.local.restore = .None; c.local.restore = .None }
+        .LoadUsage => c.jobs.push(.Local(.MeasureUsage { dest: c.local.settings.destination.clone(), names: [(g.r.id.clone(), g.r.title.clone()) for g in c.local.games] }))
+        _ => {}
+    }
+}
+
+fn make_save(mut c: Core, id: str, wish: SaveWish) {
+    if !start(mut c) { return }
+    let .Some(g) = active_game(c, id) else { finish(mut c, BAD_TARGET); return }
+    lane(mut c, .MakeSave { game: g, wish: wish.clone(), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone() })
+}
+
+fn cancel_works(mut c: Core, id: str) {
+    for w in c.local.works.clone() { if (id.is_empty() || w.j.installation == id) && !w.period.is_empty() && w.j.state is .Queued { put_work(mut c, Work { j: gn.contract.BackupJob { state: .Cancelled, ..w.j.clone() }, ..w.clone() }) } }
+}
+
+fn work_id(mut c: Core) -> str { c.local.serial += 1u64; "b${c.now}-${c.local.serial}" }
+
+fn back_up(mut c: Core, id: str) {
+    if !start(mut c) { return }
+    let ready: Option<Save> = match save_of(c, id) { .Some(s) => if s.p.support is .Supported | .NoSaves { .Some(s) } else { .None }, .None => .None }
+    let .Some(s) = ready else { finish(mut c, BAD_TARGET); return }
+    let job = work_id(mut c)
+    put_work(mut c, Work { j: gn.contract.BackupJob { id: job, installation: id.clone(), profile: s.p.id.clone(), destination: c.local.settings.destination.clone(), state: .Queued, ready_at: c.now }, revision: s.p.revision })
+    finish(mut c, "")
+    drive_backups(mut c)
+}
+
+/// A play session ended: its saves are copied once the game had time to write them.
+fn local_stopped(mut c: Core, key: str, period: str, at: i64, seconds: i64) {
+    if !c.setup.windows { return }
+    let .Some(g) = active_game(c, store_id_of(key)) else { return }
+    let .Some(s) = save_of(c, g.r.id) else { return }
+    if !c.local.settings.automatic || s.p.automatic == Option.Some(false) || !(s.p.support is .Supported | .NoSaves) { return }
+    for w in c.local.works.clone() {
+        if w.j.installation != g.r.id || w.j.profile != s.p.id { continue }
+        if w.revision == s.p.revision && w.period == period { return }
+        if !w.period.is_empty() && w.j.state is .Queued { put_work(mut c, Work { j: gn.contract.BackupJob { state: .Cancelled, ..w.j.clone() }, ..w.clone() }) }
+    }
+    let job = work_id(mut c)
+    put_work(mut c, Work { j: gn.contract.BackupJob { id: job, installation: g.r.id.clone(), profile: s.p.id.clone(), destination: c.local.settings.destination.clone(), state: .Queued, ready_at: at + SETTLE_AFTER_PLAY }, revision: s.p.revision, period: period.clone(), seconds })
+    c.dirty = true
+}
+
+/// Starts the next copy that is due, one at a time and never while the game runs.
+fn drive_backups(mut c: Core) {
+    if c.local.backing_up { return }
+    for w in c.local.works.clone() {
+        if !(w.j.state is .Queued) || w.j.ready_at > c.now { continue }
+        let .Some(g) = active_game(c, w.j.installation) else { continue }
+        if c.play.runs.contains(g.key()) { continue }
+        for s in c.local.saves.clone() {
+            if s.p.id != w.j.profile || s.p.revision != w.revision { continue }
+            if !w.period.is_empty() && (!c.local.settings.automatic || s.p.automatic == Option.Some(false)) { continue }
+            let next = Work { j: gn.contract.BackupJob { state: .Running, ..w.j.clone() }, ..w.clone() }
+            put_work(mut c, next)
+            c.local.backing_up = true
+            c.dirty = true
+            lane(mut c, .Backup { work: next, exec: exec_of(c, g, s, w.j.destination) })
+            return
+        }
+    }
+}
+
+fn backed_up(mut c: Core, w: Work, meta: Option<Meta>) {
+    c.local.backing_up = false
+    let done = w.clone()
+    if done.j.state is .Failed {
+        let wait: i64 = match done.j.attempts { 0 => 30, 1 => 120, 2 => 600, _ => 0 }
+        if wait > 0 { done.j.state = .Queued; done.j.ready_at = c.now + wait; done.j.attempts += 1u64 }
+    }
+    put_work(mut c, done)
+    if meta is .Some(m) { put_meta(mut c, m) }
+    // Old copies stay on the disk; only the record of their jobs goes.
+    while c.local.works.len() > KEPT_JOBS {
+        let first = c.local.works[0].clone()
+        if first.j.state is .Queued | .Running { break }
+        c.local.works.retain(|x| x.j.id != first.j.id)
+        c.writes.push(.Write([.Drop { set: "local/works", key: first.j.id.clone() }]))
+    }
+    load_history(mut c, w.j.installation)
+    drive_backups(mut c)
+}
+
+fn load_history(mut c: Core, id: str) {
+    let .Some(g) = game_of(c, id) else { return }
+    let list: Vec<Exec> = []
+    for w in c.local.works {
+        if w.j.installation != id || list.any(|x| x.save.p.id == w.j.profile && x.dest == w.j.destination) { continue }
+        for s in c.local.saves { if s.p.id == w.j.profile { list.push(exec_of(c, g, s, w.j.destination)) } }
+    }
+    // The record of a job may be gone, so the present place is always read.
+    if save_of(c, id) is .Some(s) { if !list.any(|x| x.save.p.id == s.p.id && x.dest == c.local.settings.destination) { list.push(exec_of(c, g, s, c.local.settings.destination)) } }
+    if list.is_empty() { history_read(mut c, id, []); return }
+    lane(mut c, .ReadHistory { id: id.clone(), list, metas: c.local.metas.filter(|m| m.installation == id) })
+}
+
+fn history_read(mut c: Core, id: str, versions: Vec<gn.contract.BackupVersion>) {
+    if !c.m.selected_keys().is_empty() && c.m.selected_keys()[0] != "$MANUAL:$id" { return }
+    let sum: u64 = 0
+    for v in versions { sum += v.bytes }
+    c.snap.local.versions = versions.clone()
+    c.snap.local.history_bytes = sum
+    c.snap.local.history_count = versions.len()
+}
+
+fn version_exec(c: Core, v: gn.contract.BackupVersion) -> Option<Exec> {
+    let .Some(g) = active_game(c, v.installation) else { return .None }
+    let base: Option<Save> = save_of(c, v.installation)
+    for s in c.local.saves { if s.p.id == v.profile || v.profile.starts_with("${s.p.id}_recovery_") { base = .Some(s.clone()) } }
+    let .Some(s) = base else { return .None }
+    .Some(exec_of(c, g, Save { p: gn.contract.SaveProfile { id: v.profile.clone(), ..s.p.clone() }, ..s.clone() }, v.destination))
+}
+
+fn preview_restore(mut c: Core, id: str, backup: str) {
+    for v in c.snap.local.versions.clone() {
+        if v.installation != id || v.id != backup { continue }
+        let .Some(x) = version_exec(c, v) else { local_failed(mut c, BAD_TARGET); return }
+        lane(mut c, .PlanRestore { version: v.clone(), exec: x })
+        return
+    }
+}
+
+fn confirm_restore(mut c: Core) {
+    let .Some(v) = c.local.restore.clone() else { return }
+    c.local.restore = .None
+    c.snap.local.restore = .None
+    if !start(mut c) { return }
+    let .Some(x) = version_exec(c, v) else { finish(mut c, BAD_TARGET); return }
+    if c.play.runs.contains(x.game.key()) { finish(mut c, "local operation failed: game is running"); return }
+    lane(mut c, .Restore { version: v, exec: x, now: c.now })
+}
+
+fn saves_event(mut c: Core, e: LocalEvent) {
+    match e {
+        .SavePicked { id, path, error } => { local_failed(mut c, error); if !path.is_empty() { make_save(mut c, id, .Path(path.clone())) } }
+        .SaveMade { save, error } => { if save is .Some(s) { put_save(mut c, s) }; finish(mut c, error) }
+        .DestinationPicked { path, error } => { local_failed(mut c, error); if !path.is_empty() { c.snap.local.picked_destination = path.clone(); c.snap.local.picked_run += 1u64 } }
+        .SettingsChecked { settings, error } => {
+            if error.is_empty() {
+                c.local.settings = settings.clone()
+                c.writes.push(.Write([gn.store.put("app", "backups", settings)]))
+                if !settings.automatic { cancel_works(mut c, "") }
+            }
+            finish(mut c, error)
+        }
+        .BackupDone { work, meta } => backed_up(mut c, work, meta)
+        .History { id, versions, error } => { if error.is_empty() { history_read(mut c, id, versions) } else { local_failed(mut c, error) } }
+        .Plan { id, version, targets, error } => {
+            local_failed(mut c, error)
+            if !error.is_empty() || active_game(c, id) is .None { return }
+            c.local.restore = .Some(version.clone())
+            c.snap.local.restore = .Some(gn.contract.RestorePlan { installation: id.clone(), profile: version.profile.clone(), backup: version.id.clone(), targets: targets.clone() })
+        }
+        .Restored { id, meta, error } => { if meta is .Some(m) { put_meta(mut c, m) }; finish(mut c, error); load_history(mut c, id) }
+        .Usage(u) => {
+            let next = u.clone()
+            for g in mut next.games { g.cover_file = cover_of(c, g.entry_key) }
+            c.snap.backup_usage = .Some(move next)
+        }
+        _ => {}
+    }
+}
+
+fn saves_publish(mut c: Core) {
+    c.snap.local.profiles = [s.p.clone() for s in c.local.saves]
+    c.snap.local.jobs = [w.j.clone() for w in c.local.works]
+    c.snap.local.settings = c.local.settings.clone()
+}

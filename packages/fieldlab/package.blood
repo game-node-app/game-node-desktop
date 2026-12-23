@@ -1,0 +1,14 @@
+/// `gn.fieldlab`: a check of the engine on a real computer, in a folder of its own. It is not part of the app.
+Package {
+    name: "gn.fieldlab"
+    entry: "gn.fieldlab.main"
+    deps: [
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.engine", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio] }
+        Dep { name: "gn.library" }
+        Dep { name: "gn.net", allow_ffi: true }
+        Dep { name: "gn.os", allow_ffi: true }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

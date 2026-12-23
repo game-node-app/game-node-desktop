@@ -1,0 +1,169 @@
+namespace gn.engine
+
+test "releases, checksums and installs follow the rules of the tool" {
+    let tool = game_tools()[0].clone()
+    let sum = "77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662"
+    let text = "[{\"tag_name\":\"nightly\",\"assets\":[]},{\"tag_name\":\"v1.2\",\"name\":null,\"published_at\":\"2026-01-02T00:00:00Z\",\"draft\":false,\"body\":\"x\\n| a.7z | `${gn.text.upper(sum)}` |\",\"assets\":[{\"name\":\"a.zip\",\"browser_download_url\":\"https://github.com/z\",\"size\":1},{\"name\":\"a.7z\",\"browser_download_url\":\"https://github.com/a\",\"size\":5,\"digest\":null}]},{\"tag_name\":\"v1.1\",\"draft\":true,\"assets\":[{\"name\":\"a.7z\",\"browser_download_url\":\"\",\"size\":5}]},{\"tag_name\":\"1.0\",\"assets\":[{\"name\":\"b.zip\",\"browser_download_url\":\"https://github.com/b\",\"size\":7,\"digest\":\"sha256:$sum\"}]}]"
+    let list = read_releases(tool, .Stable, text) ?? []
+    assert list.len() == 2u64
+    assert list[0].version == "1.2" && list[0].asset_name == "a.7z" && list[0].sha256 == Option.Some(sum.clone())
+    assert list[1].asset_name == "b.zip" && list[1].sha256 == Option.Some(sum.clone())
+    assert read_releases(tool, .Stable, "{\"message\":\"limit\"}") is .None
+    // An older release stays on the list while its package is on the disk.
+    let cache: Vec<CachedPackage> = [CachedPackage { tool: "optiscaler", channel: .Stable, version: "1.0", path: "/c/b.zip" }]
+    let shown = offered([list[0].clone()], list, cache)
+    assert shown.len() == 2u64 && shown[0].cached_path is .None && shown[1].cached_path == Option.Some("/c/b.zip")
+    assert offered([list[0].clone()], list, []).len() == 1u64
+
+    assert from_github("https://github.com/a/b") && from_github("https://release-assets.githubusercontent.com/x")
+    assert !from_github("http://github.com/a") && !from_github("https://github.com.evil.example/a") && !from_github("https://githubusercontent.com.example/a")
+
+    let entries: Vec<gn.os.Packed> = [gn.os.Packed { path: "O 1", folder: true }, gn.os.Packed { path: "O 1/optiscaler.dll" }, gn.os.Packed { path: "O 1/OptiScaler.ini" }, gn.os.Packed { path: "O 1/go.BAT" }, gn.os.Packed { path: "O 1/sub/x.dll" }]
+    let plan = plan_install(tool, entries, "bin/x64/Game.exe", "winmm")?
+    assert [m.to.clone() for m in plan] == ["bin/x64/winmm.dll", "bin/x64/OptiScaler.ini", "bin/x64/sub/x.dll"]
+    assert plan[0].from == "O 1/optiscaler.dll" && plan[1].settings && !plan[2].settings
+    assert plan_install(tool, entries, "Game.exe", "dxgi")?[0].to == "dxgi.dll"
+    assert (try { let _ = plan_install(tool, entries, "Game.exe", "kernel32")?; false } catch { _ => true })
+    assert (try { let _ = plan_install(tool, [gn.os.Packed { path: "readme.txt" }], "Game.exe", "dxgi")?; false } catch { _ => true })
+
+    assert anticheat("steam:1172470", "X", []).detected == [.Blocklisted]
+    assert anticheat("a:1", "Rust 2", []).detected == [.Blocklisted]
+    assert anticheat("a:1", "Portal", ["bin/EasyAntiCheat/x.sys", "BEService_x64.exe", "notbattleye/readme.txt"]).detected == [.EasyAntiCheat, .BattlEye]
+    assert anticheat("a:1", "Portal", ["bin/game.exe"]).detected.is_empty()
+
+    let list: Vec<GameProgram> = [GameProgram { path: "Game.exe", wide: true }, GameProgram { path: "GameLauncher.exe", wide: true }, GameProgram { path: "G/Binaries/Win64/Game-Win64-Shipping.exe", wide: true }, GameProgram { path: "bin/old.exe", wide: false }]
+    order_programs(mut list, "", [])
+    assert [p.path.clone() for p in list] == ["G/Binaries/Win64/Game-Win64-Shipping.exe", "bin/old.exe", "Game.exe", "GameLauncher.exe"]
+    order_programs(mut list, "", ["<base>/bin/old.exe"])
+    assert list[0].path == "bin/old.exe"
+    order_programs(mut list, "GameLauncher.exe", ["<base>/bin/old.exe"])
+    assert list[0].path == "GameLauncher.exe" && candidate(list[0], true).label == "Launcher"
+}
+
+/// A file that looks like a 64-bit program of Windows.
+fn fake_program(path: str) needs { std.sys.Fs } {
+    let d: Vec<u8> = Vec.zeroed_u8(512u64)
+    let marks: Vec<(u64, u8)> = [(0u64, 'M'), (1u64, 'Z'), (60u64, 64u8), (64u64, 'P'), (65u64, 'E'), (68u64, 0x64u8), (69u64, 0x86u8), (70u64, 1u8), (84u64, 240u8), (86u64, 2u8), (88u64, 0x0bu8), (89u64, 2u8), (156u64, 2u8)]
+    for (at, b) in marks { d[at] = b }
+    let _ = try { std.sys.Fs.make_dir_all(folder_of(path))?; std.sys.Fs.write(path, d)?; true } catch { _ => false }
+}
+
+/// Every file below a folder with its text, in order.
+fn picture(dir: str, under: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let list = std.sys.Fs.list(dir) ?? []
+    list.sort_by(|a, b| a.name.cmp(b.name))
+    for e in list {
+        if e.kind is .Dir { out.push("$under${e.name}/"); picture("$dir/${e.name}", "$under${e.name}/", mut out) }
+        else if e.name.ends_with(".exe") { out.push("$under${e.name}") }
+        else { out.push("$under${e.name}=${std.sys.Fs.read_text("$dir/${e.name}") ?? "?"}") }
+    }
+}
+fn picture_of(dir: str) -> Vec<str> needs { std.sys.Fs } { let out: Vec<str> = []; picture(dir, "", mut out); out }
+
+/// Puts a package where the download would be.
+fn have_package(data: str, version: str, from: str) -> gn.contract.ToolRelease needs { std.sys.Fs } {
+    let dir = "$data/tools/cache/optiscaler/stable/$version"
+    let sum = try { std.sys.Fs.make_dir_all(dir)?; let b = std.sys.Fs.read(from)?; let s = std.enc.hex_str(std.crypto.sha256(b)); std.sys.Fs.write("$dir/o.7z", b)?; s } catch { _ => "" }
+    gn.contract.ToolRelease { tool_id: "optiscaler", version: version.clone(), asset_name: "o.7z", download_url: "https://example.org/o.7z", sha256: .Some(sum) }
+}
+
+test "a tool goes into a game folder and leaves it as it was" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-tool")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let packs = "${std.os.env("PWD") ?? "."}/packages/os/fixtures"
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab) } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let game = "$dir/Steam Game"
+            fake_program("$game/bin/Game.exe")
+            fake_program("$game/unins000.exe")
+            put("$game/bin/dxgi.dll", "from the game", false)
+            put("$game/bin/OptiScaler.ini", "my own", false)
+            let before = picture_of(game)
+            let c = Core.new(setup("$dir/data"), 1000)
+            enter(mut c, lab)
+            c.tools.releases.insert("optiscaler/stable", [have_package("$dir/data", "2.0", "$packs/two.7z"), have_package("$dir/data", "1.0", "$packs/one.7z")])
+            c.tools.fetched.insert("optiscaler/stable", c.now)
+            c.m.event(.Scanned { op: c.m.op, provider: "steam", records: [], error: .None })
+            open_at(mut c, game)
+            settle_all(mut c, lab)
+            let .Some(m) = c.snap.tools.modal else { assert false; return }
+            assert m.inspection is .Some(n) && n.candidates.len() == 1u64 && n.selected_exe == Option.Some("bin/Game.exe") && n.candidates[0].architecture == "x64" && n.anticheat.detected.is_empty()
+            assert m.selected_version == Option.Some("2.0")
+
+            c.handle(.Command(.Tool(.SelectVersion("1.0"))))
+            c.handle(.Command(.Tool(.Install)))
+            c.publish()
+            assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Installing { .. }
+            settle_all(mut c, lab)
+            assert c.snap.tools.modal is .Some(m) && m.operation is .None && m.tools.len() == 1u64 && m.tools[0].version == "1.0" && m.tools[0].proxy_dll == Option.Some("dxgi.dll")
+            let one = picture_of("$game/bin")
+            assert one == ["D3D12_OptiScaler/", "D3D12_OptiScaler/core.dll=core one", "Game.exe", "Old.dll=old one", "OptiScaler.ini=my own", "dxgi.dll=main one"]
+
+            // An update keeps the settings, drops what the new version does not have and moves the main file.
+            c.handle(.Command(.Tool(.SelectVersion("2.0"))))
+            c.handle(.Command(.Tool(.SelectProxy("winmm"))))
+            c.handle(.Command(.Tool(.Update)))
+            settle_all(mut c, lab)
+            assert c.snap.tools.modal is .Some(m) && m.operation is .None
+            assert picture_of("$game/bin") == ["D3D12_OptiScaler/", "D3D12_OptiScaler/core.dll=core two", "Game.exe", "OptiScaler.ini=my own", "dxgi.dll=from the game", "new/", "new/deep/", "new/deep/x.dll=x two", "winmm.dll=main two"]
+
+            // While the game runs nothing changes.
+            std.sync.Shared.with_mutex(lab, |mut l| l.sent = [])
+            c.play.runs.insert("steam:77", Run { started: 1, last_seen: 1, first: 1 })
+            c.handle(.Command(.Tool(.Uninstall)))
+            c.publish()
+            assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Failed { .. }
+            let _ = c.play.runs.remove("steam:77")
+
+            // A bad package changes nothing and the old version stays.
+            c.tools.releases.insert("optiscaler/stable", [have_package("$dir/data", "3.0", "$packs/up.7z")])
+            c.handle(.Command(.Tool(.DismissError)))
+            c.handle(.Command(.Tool(.SelectVersion("3.0"))))
+            show_again(mut c)
+            c.handle(.Command(.Tool(.Update)))
+            settle_all(mut c, lab)
+            assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Failed { message, .. } && message.contains("forbidden path") && m.tools[0].version == "2.0"
+            assert !there("$dir/out.dll") && picture_of("$game/bin").contains("winmm.dll=main two")
+
+            // The end of the app in the middle of an update: the next start takes everything back.
+            let r = c.tools.records[0].clone()
+            write_record(c.setup.paths, ToolRecord { phase: .Updating, ..r.clone() })?
+            tool_job(.Load(c.setup.paths.clone()))
+            settle_all(mut c, lab)
+            assert c.tools.records.is_empty()
+            assert picture_of(game) == before
+
+            c.tools.releases.insert("optiscaler/stable", [have_package("$dir/data", "2.0", "$packs/two.7z")])
+            c.handle(.Command(.Tool(.DismissError)))
+            c.handle(.Command(.Tool(.SetResetConfig(true))))
+            show_again(mut c)
+            c.handle(.Command(.Tool(.Install)))
+            settle_all(mut c, lab)
+            assert picture_of("$game/bin").contains("OptiScaler.ini=[a]\nx=2\n")
+            c.handle(.Command(.Tool(.Uninstall)))
+            settle_all(mut c, lab)
+            assert picture_of(game) == before && c.snap.tools.installed.is_empty()
+            assert c.snap.tools.total_cache_archives == 3u64
+            c.handle(.Command(.Tool(.RemoveCacheEntry { tool_id: "optiscaler", version: "3.0" })))
+            settle_all(mut c, lab)
+            assert c.snap.tools.total_cache_archives == 2u64
+            c.handle(.Command(.Tool(.ClearCache)))
+            settle_all(mut c, lab)
+            assert c.snap.tools.cache_entries.is_empty() && c.snap.tools.total_cache_bytes == 0u64
+            assert (std.sys.Fs.list("$dir/data/private/tool-staging") ?? []).is_empty()
+        } }
+    }
+}
+
+fn show_again(mut c: Core) { if c.tools.modal.clone() is .Some(open) { let m = open.clone(); m.selected_version = .None; show_versions(c, mut m); c.tools.modal = .Some(m) } }
+
+/// Opens the window for one store game in this folder.
+fn open_at(mut c: Core, dir: str) {
+    let e = gn.library.Entry { key: "steam:77", provider: "steam", store_id: "77", installed: true, install_dir: dir.clone() }
+    c.m.entries.insert("steam:77", e)
+    c.handle(.Command(.Tool(.Open("steam:77"))))
+}

@@ -1,4 +1,4 @@
-/// Buttons, chips, switches and other controls of `ui/src/components/ui`.
+/// Buttons, chips, switches and other controls.
 namespace gn.uikit
 
 /// CSS `opacity: .5` of a disabled control.

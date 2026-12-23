@@ -1,4 +1,4 @@
-/// Navigation, headings, cards, notices, menus and modal windows of the React UI.
+/// Navigation, headings, cards, notices, menus and modal windows.
 namespace gn.uikit
 
 pub fn section_label<Msg>(mut v: ui.View<Msg>, key: str, text: str, inset: f32 = 10.0) {

@@ -21,7 +21,7 @@ pub fn icon_size(name: IconName, size: f32) -> ui.Size {
 
 /// Draws `name` inside a `size`-point square (non-square icons keep their aspect ratio).
 /// `color` tints outline strokes and tinted fills; `stroke` is the Tabler stroke width in
-/// its 24-unit viewBox (pass `2.0` for the React UI's default).
+/// its 24-unit viewBox (`2.0` is the usual width).
 pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, name: IconName, size: f32, color: ui.Color, stroke: f32) {
     let meta = icon_meta(name)
     let sz = icon_size(name, size)

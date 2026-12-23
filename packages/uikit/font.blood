@@ -1,6 +1,6 @@
 /// Roboto typography for `gn.uikit`.
 ///
-/// The React UI loads `Roboto-Variable.ttf` with `font-weight: 100 900`. The Linux `ui`
+/// `Roboto-Variable.ttf` has the weights 100 to 900. The Linux `ui`
 /// host opens registered font files with FreeType at their default instance, so the
 /// variable file would draw every weight at 400. `packages/uikit/assets` therefore carries
 /// static instances at the four weights the UI uses (400, 500, 600, 700), generated with
@@ -14,7 +14,7 @@ pub const FACE_UI_MEDIUM: u8 = ui.FACE_USER + 1u8
 pub const FACE_UI_SEMIBOLD: u8 = ui.FACE_USER + 2u8
 pub const FACE_UI_BOLD: u8 = ui.FACE_USER + 3u8
 
-/// Font weights used by the React UI (`font-normal` / `font-medium` / `font-semibold` / `font-bold`).
+/// Font weights the app uses: 400, 500, 600 and 700.
 @derive(Eq, Show, Copy)
 pub enum Weight { Regular, Medium, SemiBold, Bold }
 

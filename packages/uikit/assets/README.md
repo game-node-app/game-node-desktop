@@ -1,11 +1,11 @@
 # Bundled font assets
 
-`Roboto-Variable.ttf` is copied verbatim from `ui/src/assets/fonts/Roboto-Variable.ttf`
+`Roboto-Variable.ttf` is the unmodified file from Google Fonts
 (SIL Open Font License 1.1, see `licenses/Roboto-OFL-1.1.txt`).
 
 The Linux `ui` host opens registered font files with FreeType's default instance and has
 no variation-axis control, so a variable font only renders its default 400 instance.
-The four static instances used by the React UI (`font-weight` 400, 500, 600, 700) are
+The four static instances the app uses (`font-weight` 400, 500, 600, 700) are
 generated with fontTools:
 
 ```sh

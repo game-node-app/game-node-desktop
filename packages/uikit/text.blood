@@ -1,4 +1,4 @@
-/// Text the way the React UI sets it: a CSS line height per line, ellipsis on overflow, and
+/// Text the way the design sets it: a CSS line height per line, ellipsis on overflow, and
 /// paragraphs broken into lines here, because the `ui` hosts wrap at the font's own line height.
 namespace gn.uikit
 

@@ -90,7 +90,7 @@ fn draw_menu(mut v: ui.View<Msg>) {
 fn draw_modal(mut v: ui.View<Msg>) {
     let m = gn.uikit.modal(mut v, "modal", gn.uikit.ModalSpec { title: "Match game", subtitle: "Choose the catalog entry for this game", w: 640.0, h: 420.0, footer: true }, Msg.None, |d| Msg.Moved { d })
     let w = m.w
-    v.col("c", ui.Box { h: .Hug, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| { gn.uikit.para(mut v, "p", "Paragraph text in the modal body that must wrap at the edge of the modal and keep the line height from the style sheet of the React interface.", w - 40.0, gn.uikit.Ink { size: 13.0, lh: 20.0 }) })
+    v.col("c", ui.Box { h: .Hug, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| { gn.uikit.para(mut v, "p", "Paragraph text in the modal body that must wrap at the edge of the modal and keep the line height.", w - 40.0, gn.uikit.Ink { size: 13.0, lh: 20.0 }) })
     gn.uikit.modal_end(mut v, move m, |d| Msg.Moved { d }, |mut v| {
         gn.uikit.flex(mut v, "f")
         gn.uikit.button(mut v, "c", "Cancel", gn.uikit.Btn { h: 32.0 }, .None)

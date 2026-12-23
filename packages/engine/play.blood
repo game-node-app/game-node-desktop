@@ -87,10 +87,18 @@ fn uses_counter(c: Core, provider: str) -> bool {
     false
 }
 
-fn folder_text(p: str) -> str {
-    let t = std.text.replace(p, "\\", "/")
-    while t.len() > 1u64 && t.ends_with("/") { t = t[0..t.len() - 1u64].clone() }
-    if std.os.windows() { std.text.lower(t) } else { t }
+/// A path as the process list is compared with it. Windows ignores the case.
+fn folder_text(p: str) -> str { let t = gn.contract.plain_path(p); if std.os.windows() { gn.text.lower(t) } else { t } }
+
+/// What the stores say about the processes of their games. With the id of the store as its name, a rule finds the key
+/// of an entry.
+fn process_rules(c: Core) -> Vec<gn.os.ProcessRule> {
+    let out: Vec<gn.os.ProcessRule> = []
+    if c.setup.windows { return out }
+    for s in c.stores {
+        if s.info.process_rules is .Some(r) { out.push(gn.os.ProcessRule { name: s.info.id.clone(), programs: r.programs.clone(), paths: r.paths.clone(), variables: r.variables.clone(), path_variables: r.path_variables.clone(), argument_marker: r.argument_marker.clone(), argument: r.argument.clone(), digits: r.digits }) }
+    }
+    out
 }
 
 fn watched(c: Core) -> Vec<Watched> {
@@ -101,7 +109,7 @@ fn watched(c: Core) -> Vec<Watched> {
         if !e.installed || c.m.excluded.contains(e.key) || taken.contains(e.key) { continue }
         let manual = e.provider == MANUAL
         let by_app = false
-        for s in c.stores { if s.info.id == e.provider { by_app = linux && s.info.linux_app_id } }
+        for s in c.stores { if s.info.id == e.provider { by_app = linux && s.info.process_rules is .Some(_) } }
         let dir = folder_text(e.install_dir)
         let w = Watched { key: e.key.clone(), depth: dir.len(), dir, provider: e.provider.clone(), store_id: e.store_id.clone(), by_app, manual, counter: uses_counter(c, e.provider), game_id: c.m.match_status(e).game_id() }
         if manual {
@@ -112,8 +120,6 @@ fn watched(c: Core) -> Vec<Watched> {
     out
 }
 
-fn inside(exe: str, dir: str) -> bool { !dir.is_empty() && exe.len() > dir.len() && exe.starts_with(dir) && exe.byte(dir.len()) == '/' }
-
 fn owner_of(p: gn.os.Process, list: Vec<Watched>) -> str {
     let exe = folder_text(p.exe)
     for w in list { if w.gameplay.contains(exe) { return w.key.clone() } }
@@ -121,8 +127,8 @@ fn owner_of(p: gn.os.Process, list: Vec<Watched>) -> str {
     let depth: u64 = 0
     for w in list {
         if w.manual { continue }
-        if w.by_app { if !p.app.is_empty() && p.app == w.store_id { return w.key.clone() }; continue }
-        if inside(exe, w.dir) && w.depth > depth { best = w.key.clone(); depth = w.depth }
+        if w.by_app { if p.app == w.key { return w.key.clone() }; continue }
+        if exe != w.dir && gn.contract.path_holds(w.dir, exe) && w.depth > depth { best = w.key.clone(); depth = w.depth }
     }
     best
 }
@@ -183,13 +189,10 @@ fn close_run(mut c: Core, key: str, at: i64) {
     let _ = c.play.runs.remove(key)
     game_event(mut c, "game.stopped", key)
     c.play.floor = std.num.max(c.play.floor, at)
-    if uses_counter(c, provider_of(key)) { c.play.retries.push(c.now + 60); c.play.retries.push(c.now + 300) }
+    if uses_counter(c, gn.contract.provider_of(key)) { c.play.retries.push(c.now + 60); c.play.retries.push(c.now + 300) }
     ach_exited(mut c, key)
-    if provider_of(key) == MANUAL { local_stopped(mut c, key, "${r.first}-$key", at, std.num.max(0, at - r.first)) }
+    if gn.contract.is_manual_key(key) { local_stopped(mut c, key, "${r.first}-$key", at, std.num.max(0, at - r.first)) }
 }
-
-pub fn provider_of(key: str) -> str { let at = key.find(":") ?? 0u64; key[0..at].clone() }
-pub fn store_id_of(key: str) -> str { let at = key.find(":") ?? key.len(); if at + 1u64 >= key.len() { "" } else { key[at + 1u64..key.len()].clone() } }
 
 fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
     let all = watched(c)
@@ -228,7 +231,7 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
     for key in c.play.runs.keys() {
         if live.contains(key) { continue }
         let .Some(r) = c.play.runs.lookup(key) else { continue }
-        if provider_of(key) == MANUAL && now - r.last_seen < MANUAL_SETTLE { continue }
+        if gn.contract.is_manual_key(key) && now - r.last_seen < MANUAL_SETTLE { continue }
         close_run(mut c, key, r.last_seen)
     }
     show_play(mut c)
@@ -279,7 +282,7 @@ fn play_tick(mut c: Core) {
     if c.play.available && !c.play.listing && c.now >= c.play.next_list {
         c.play.listing = true
         c.play.next_list = c.now + if c.play.runs.is_empty() { LIST_EVERY } else { LIST_RUNNING }
-        c.jobs.push(.Processes)
+        c.jobs.push(.Processes(process_rules(c)))
     }
 }
 

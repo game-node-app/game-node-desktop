@@ -7,7 +7,7 @@ namespace gn.engine
 pub struct GameTool {
     pub id: str
     pub name: str
-    pub summary: str
+    pub kind: gn.contract.ToolKind
     pub license: str
     pub source: str
     /// GitHub repositories, as `owner/name`.
@@ -24,7 +24,7 @@ pub struct GameTool {
 pub fn game_tools() -> Vec<GameTool> {
     [GameTool {
         id: "optiscaler", name: "OptiScaler", license: "GPL-3.0"
-        summary: "Universal upscaler and frame generation drop-in replacement with DLSS, FSR, and XeSS backends."
+        kind: .Upscaler
         source: "https://github.com/optiscaler/OptiScaler"
         stable: "optiscaler/OptiScaler", nightly: "optiscaler/OptiScaler-nightly"
         mains: ["OptiScaler.dll", "nvngx.dll"], settings: ["OptiScaler.ini", "fakenvapi.ini"], skipped: [".bat", ".cmd", ".sh", ".ps1"]
@@ -71,9 +71,9 @@ pub struct ToolRecord {
 }
 
 pub fn ToolRecord.view(r: ToolRecord) -> gn.contract.GameToolView {
-    let (name, summary) = match tool_named(r.tool) { .Some(t) => (t.name.clone(), t.summary.clone()), .None => (r.tool.clone(), "") }
+    let (name, kind): (str, gn.contract.ToolKind) = match tool_named(r.tool) { .Some(t) => (t.name.clone(), t.kind), .None => (r.tool.clone(), .Other) }
     gn.contract.GameToolView {
-        tool_id: r.tool.clone(), name, channel: r.channel.clone(), version: r.version.clone(), proxy_dll: if r.proxy.is_empty() { .None } else { .Some("${r.proxy}.dll") }, target_exe: r.target.clone(), summary
+        tool_id: r.tool.clone(), name, channel: r.channel.clone(), version: r.version.clone(), proxy_dll: if r.proxy.is_empty() { .None } else { .Some("${r.proxy}.dll") }, target_exe: r.target.clone(), kind
         state: match r.phase { .Installing => .Installing, .Installed => .Installed, .Updating => .Updating, .Uninstalling => .Uninstalling }
     }
 }
@@ -94,18 +94,18 @@ const BLOCKED_TITLES: [str; 13] = ["apex legends", "destiny 2", "pubg", "rainbow
 /// of its store names.
 pub fn anticheat(listed: bool, title: str, paths: Vec<str>) -> gn.contract.AntiCheatReport {
     let (eac, battle, blocked) = (false, false, false)
-    let evidence: Vec<str> = []
-    if listed { blocked = true; evidence.push("The store lists '$title' as a game with anti-cheat") }
+    let evidence: Vec<gn.contract.AntiCheatEvidence> = []
+    if listed { blocked = true; evidence.push(.StoreList) }
     let plain = gn.text.lower(title.trim())
-    for t in BLOCKED_TITLES { if plain.contains(t) { blocked = true; evidence.push("Title '$title' matches blocklist entry '$t'"); break } }
+    for t in BLOCKED_TITLES { if plain.contains(t) { blocked = true; evidence.push(.BlockedTitle(t.clone())); break } }
     for path in paths {
-        let parts = gn.text.lower(slashes(path)).split("/")
+        let parts = gn.text.lower(gn.contract.slashes(path)).split("/")
         let last = parts.len() - 1u64
         let name = parts[last].clone()
         let (a, b) = (name.starts_with("easyanticheat") || name.starts_with("install_easyanticheat"), name.starts_with("beservice") || name.starts_with("beclient") || name.starts_with("install_battleye"))
         for n in 0..last { if parts[n] == "easyanticheat" { a = true }; if parts[n] == "battleye" { b = true } }
-        if a { eac = true; evidence.push("Found EasyAntiCheat marker: $path") }
-        if b { battle = true; evidence.push("Found BattlEye marker: $path") }
+        if a { eac = true; evidence.push(.EasyAntiCheatFile(path.clone())) }
+        if b { battle = true; evidence.push(.BattlEyeFile(path.clone())) }
     }
     let detected: Vec<gn.contract.AntiCheatSystem> = []
     if eac { detected.push(.EasyAntiCheat) }
@@ -211,13 +211,13 @@ fn is_proxy(name: str) -> bool { for p in gn.contract.PROXY_DLLS { if p == name 
 
 /// `target` is the game program below the game folder. Fails when the package has no main library.
 pub fn plan_install(t: GameTool, entries: Vec<gn.os.Packed>, target: str, proxy: str) -> Vec<ToolMove> fails { ToolError } {
-    if !is_proxy(proxy) { fail ToolError { text: "Deployment planning failed: Unsupported proxy DLL $proxy for tool" } }
+    if !is_proxy(proxy) { fail ToolError { code: .BadProxy, text: "Deployment planning failed: Unsupported proxy DLL $proxy for tool" } }
     let wrap = wrapper_of(entries)
-    let above = folder_of(target)
+    let above = gn.contract.folder_of(target)
     let dir = if above.is_empty() { "" } else { "$above/" }
     let main = ""
     for m in t.mains { for e in entries { if main.is_empty() && !e.folder && gn.text.lower(e.path) == gn.text.lower("$wrap$m") { main = e.path.clone() } } }
-    if main.is_empty() { fail ToolError { text: "Deployment planning failed: Main DLL candidate not found in archive" } }
+    if main.is_empty() { fail ToolError { code: .BadPackage, text: "Deployment planning failed: Main DLL candidate not found in archive" } }
     let out = [ToolMove { from: main.clone(), to: "$dir$proxy.dll" }]
     for e in entries {
         if e.folder || e.path == main { continue }
@@ -227,23 +227,24 @@ pub fn plan_install(t: GameTool, entries: Vec<gn.os.Packed>, target: str, proxy:
         for end in t.skipped { if low.ends_with(end) { skip = true } }
         if skip { continue }
         let settings = false
-        for s in t.settings { if gn.text.lower(s) == leaf_of(low) { settings = true } }
+        for s in t.settings { if gn.text.lower(s) == gn.contract.leaf_of(low) { settings = true } }
         out.push(ToolMove { from: e.path.clone(), to: "$dir$name", settings })
     }
     out
 }
 
-pub struct ToolError { pub text: str, pub code: Option<gn.contract.ToolErrorCode> = .None }
+/// The interface explains `code`; `text` is a detail for the log.
+pub struct ToolError { pub code: gn.contract.ToolErrorCode, pub text: str }
 
 // --- the program of a game ------------------------------------------------------------------------
 
 fn is_shipping(path: str) -> bool {
     let low = gn.text.lower(path)
-    leaf_of(low).contains("shipping") || ((low.contains("binaries/win64/") || low.contains("binaries/win32/")) && low.ends_with(".exe"))
+    gn.contract.leaf_of(low).contains("shipping") || ((low.contains("binaries/win64/") || low.contains("binaries/win32/")) && low.ends_with(".exe"))
 }
 
 fn is_no_target(name: str) -> bool {
-    let low = stem_of(gn.text.lower(name))
+    let low = gn.contract.stem_of(gn.text.lower(name))
     is_maintenance(name) || low.starts_with("vcredist") || low.contains("redist") || low.starts_with("crashhandler") || low.starts_with("unitycrashhandler")
 }
 
@@ -257,7 +258,7 @@ fn rank(p: GameProgram, shipping: bool, hints: Vec<str>) -> (u64, u64, u64, u64)
     for h in hints {
         let hint = gn.text.lower(plain_hint(h))
         if hint.is_empty() { continue }
-        if hint == gn.text.lower(p.path) { named = 0u64 } else if !hint.contains("/") && hint == gn.text.lower(leaf_of(p.path)) { named = std.num.min(named, 1u64) }
+        if hint == gn.text.lower(p.path) { named = 0u64 } else if !hint.contains("/") && hint == gn.text.lower(gn.contract.leaf_of(p.path)) { named = std.num.min(named, 1u64) }
     }
     let ship = is_shipping(p.path)
     let role = if ship { 0u64 } else if is_launcher(p.path) || (shipping && !p.path.contains("/")) { 2u64 } else { 1u64 }
@@ -279,6 +280,6 @@ pub fn order_programs(mut list: Vec<GameProgram>, chosen: str, hints: Vec<str>) 
 }
 
 pub fn candidate(p: GameProgram, preferred: bool) -> gn.contract.TargetCandidate {
-    let name = leaf_of(p.path)
-    gn.contract.TargetCandidate { relative_exe: p.path.clone(), label: if is_shipping(p.path) { "Shipping Executable" } else if is_launcher(name) { "Launcher" } else { name }, architecture: if p.wide { "x64" } else { "x86" }, preferred }
+    let name = gn.contract.leaf_of(p.path)
+    gn.contract.TargetCandidate { relative_exe: p.path.clone(), role: if is_shipping(p.path) { .Shipping } else if is_launcher(name) { .Launcher } else { .Game }, architecture: if p.wide { "x64" } else { "x86" }, preferred }
 }

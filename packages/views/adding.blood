@@ -26,7 +26,7 @@ fn status_cards(a: App, mut v: ui.View<Msg>, now: gn.contract.EntryStatus, w: f3
         for n in 0..5u64 {
             let s = STATUSES[n]
             let on = s == now
-            let style = v.style(ui.Style { bg: .Some(gn.uikit.rgb(if on { gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.12, gn.uikit.COLOR_SECONDARY) } else { gn.uikit.COLOR_SURFACE })), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: 8.0, pad: ui.Insets.all(10.0) })
+            let style = v.style(ui.Style { bg: .Some(gn.uikit.rgb(if on { gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.12, gn.uikit.COLOR_SECONDARY) } else { gn.uikit.COLOR_SURFACE })), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: gn.uikit.RADIUS_MD, pad: ui.Insets.all(10.0) })
             v.col_ix(n, ui.Box { w: .Fixed { pt: (w - 32.0) / 5.0 }, h: .Fixed { pt: 61.0 }, gap: 6.0, style }, |mut v| {
                 v.on_click(.Lib(.SetAddStatus(s)))
                 gn.uikit.icon(mut v, "i", status_icon(s), 18.0, gn.uikit.rgb(if on { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0)
@@ -41,7 +41,7 @@ fn pick_collections(a: App, mut v: ui.View<Msg>, d: gn.contract.AddDialogView, w
     let amber = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }
     v.col("col", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
         v.row("h", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center }, |mut v| {
-            gn.uikit.label_caps(mut v, "l", a.t("Library::Collections (optional)"), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8)
+            caps_label(mut v, "l", a.t("Library::Collections (optional)"))
             gn.uikit.flex(mut v, "f")
             v.row("n", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
                 v.on_click(.All([.Fill { name: "new-collection", text: "" }, .Lib(.StartNewCollection)]))
@@ -76,10 +76,10 @@ fn pick_collections(a: App, mut v: ui.View<Msg>, d: gn.contract.AddDialogView, w
                 if all.is_empty() { gn.uikit.txt(mut v, "empty", a.t("Library::You have no collections."), small) }
                 else {
                     let box_h = std.num.min<f32>(212.0, all.len().to_f32() * 36.0 + 8.0)
-                    v.scroll("all", ui.Box { h: .Fixed { pt: box_h }, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.all(5.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+                    v.scroll("all", ui.Box { h: .Fixed { pt: box_h }, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.all(5.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
                         for n in 0..all.len() {
                             let c = all[n].clone()
-                            v.row_ix(n, ui.Box { h: .Fixed { pt: 34.0 }, gap: 10.0, align: .Center, style: v.style(ui.Style { radius: 2.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
+                            v.row_ix(n, ui.Box { h: .Fixed { pt: 34.0 }, gap: 10.0, align: .Center, style: v.style(ui.Style { radius: gn.uikit.RADIUS_XS, bg: .Some(ui.Color.clear()), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
                                 v.on_click(.Lib(.ToggleAddCollection(c.id.clone())))
                                 gn.uikit.check_mark(mut v, "c", if c.picked { .On } else { .Off })
                                 gn.uikit.txt_fill(mut v, "t", c.name, gn.uikit.Ink { size: 13.0, color: if c.picked { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT } })
@@ -128,7 +128,7 @@ pub fn add_dialog(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn
                     let (text, color, mark) = item_text(a, x)
                     v.col_ix(k, ui.Box { h: .Hug }, |mut v| {
                         v.row("r", ui.Box { h: .Fixed { pt: 52.0 }, gap: 10.0, align: .Center }, |mut v| {
-                            cover(a, mut v, "c", if k < d.targets.len() { d.targets[k].cover_file.clone() } else { .None }, x.title, 24.0, 28.0, 4.0, false, false)
+                            cover(a, mut v, "c", if k < d.targets.len() { d.targets[k].cover_file.clone() } else { .None }, x.title, 24.0, 28.0, gn.uikit.RADIUS_SM, false, false)
                             v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
                                 gn.uikit.txt_fill(mut v, "n", x.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
                                 gn.uikit.txt_fill(mut v, "s", text, gn.uikit.Ink { size: 11.0, color })
@@ -144,14 +144,14 @@ pub fn add_dialog(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn
     } else {
         v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
             v.col("s", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
-                gn.uikit.label_caps(mut v, "l", a.t("Library::Status"), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8)
+                caps_label(mut v, "l", a.t("Library::Status"))
                 status_cards(a, mut v, d.status, w)
                 let line = if count == 1u64 { if first.matched { first.title.clone() } else { a.t1("Library::{} (no GameNode match, will be skipped)", first.title) } }
                     else { let t = a.t1("Library::{} games", "$count"); for x in d.targets { if !x.matched { t = "$t · ${a.t1("Library::{} (no GameNode match, will be skipped)", x.title)}" } }; t }
                 gn.uikit.para(mut v, "g", line, w, small)
                 let from = if d.applied_from is .Some(f) { f.clone() } else {
                     let name = "GameNode"
-                    if first.entry_key is .Some(k) { let id: str = k[0..k.find(":") ?? k.len()].clone(); for p in l.providers { if p.id == id { name = p.name.clone() } } }
+                    if first.entry_key is .Some(k) { let id = gn.contract.provider_of(k); for p in l.providers { if p.id == id { name = p.name.clone() } } }
                     name
                 }
                 gn.uikit.para(mut v, "d", a.t2("Library::With no choice, GameNode uses {}, the default status of {}.", status, from), w, small)

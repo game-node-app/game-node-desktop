@@ -57,12 +57,12 @@ pub fn cover(a: App, mut v: ui.View<Msg>, key: str, file: Option<str>, title: st
             if a.covers.lookup(EMPTY_COVER) is .Some(id) { v.image_styled("e", ui.Size { w, h }, id, v.style(ui.Style { radius })) }
             let ground = v.style(ui.Style { radius, gradient: if a.covers.lookup(EMPTY_COVER) is .Some(_) { .None } else { .Some(ui.Gradient { from: gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_BRAND, 0.3, gn.uikit.COLOR_SECONDARY)), to: gn.uikit.rgb(gn.uikit.COLOR_CANVAS), vertical: true, rim_alpha: 0.0 }) } })
             v.col("p", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: ground, justify: .End, pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 12.0, specified: true } }, |mut v| {
-                if big { gn.uikit.para(mut v, "t", title, w - 20.0, gn.uikit.Ink { size: 18.0, weight: .Bold, color: 0xFFFFFFu32, lh: 19.0 }, 3u64) }
+                if big { gn.uikit.para(mut v, "t", title, w - 20.0, gn.uikit.Ink { size: 18.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 19.0 }, 3u64) }
             })
         }
         if shade {
             v.col("s", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, justify: .End }, |mut v| {
-                v.rect("g", ui.Box { h: .Fixed { pt: h / 2.0 }, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0u32, 0.0), to: gn.uikit.rgba(0u32, 0.55), vertical: true, rim_alpha: 0.0 }) }) })
+                v.rect("g", ui.Box { h: .Fixed { pt: h / 2.0 }, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(gn.uikit.COLOR_SHADE, 0.0), to: gn.uikit.rgba(gn.uikit.COLOR_SHADE, 0.55), vertical: true, rim_alpha: 0.0 }) }) })
             })
         }
     })
@@ -76,7 +76,7 @@ pub fn scrollbar(mut v: ui.View<Msg>, list: str, at: f32, view: f32, total: f32)
     let ratio = (total - view) / (view - size)
     v.row("bar", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| {
         v.col("t", ui.Box { w: .Fixed { pt: 10.0 }, h: .Hug, pad: ui.Insets { left: 2.0, top: y, right: 2.0, bottom: 0.0, specified: true } }, |mut v| {
-            v.rect("h", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(0xFFFFFFu32, gn.uikit.SCROLLBAR_THUMB_ALPHA)), hover_bg: .Some(gn.uikit.rgba(0xFFFFFFu32, 0.4)), radius: 3.0, cursor: .Some(.Default) }) })
+            v.rect("h", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SCROLLBAR, gn.uikit.SCROLLBAR_THUMB_ALPHA)), hover_bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SCROLLBAR, gn.uikit.SCROLLBAR_HOVER_ALPHA)), radius: gn.uikit.radius_round(6.0), cursor: .Some(.Default) }) })
             v.on_drag(|e| .Some(.DragBar { list: list.clone(), kind: e.kind, by: e.dy, ratio }))
         })
     })
@@ -98,7 +98,7 @@ pub fn scrollbar_x(mut v: ui.View<Msg>, list: str, at: f32, view: f32, total: f3
     let ratio = (total - view) / (view - size)
     v.col("bar-x", ui.Box { w: .Fill, h: .Fill, justify: .End }, |mut v| {
         v.row("t", ui.Box { w: .Hug, h: .Fixed { pt: 10.0 }, pad: ui.Insets { left: x, top: 2.0, right: 0.0, bottom: 2.0, specified: true } }, |mut v| {
-            v.rect("h", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(0xFFFFFFu32, gn.uikit.SCROLLBAR_THUMB_ALPHA)), hover_bg: .Some(gn.uikit.rgba(0xFFFFFFu32, 0.4)), radius: 3.0, cursor: .Some(.Default) }) })
+            v.rect("h", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SCROLLBAR, gn.uikit.SCROLLBAR_THUMB_ALPHA)), hover_bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_SCROLLBAR, gn.uikit.SCROLLBAR_HOVER_ALPHA)), radius: gn.uikit.radius_round(6.0), cursor: .Some(.Default) }) })
             v.on_drag(|e| .Some(.DragBar { list: list.clone(), kind: e.kind, by: e.dx, ratio }))
         })
     })
@@ -121,7 +121,7 @@ pub fn tip(mut v: ui.View<Msg>, text: str) {
 /// A section heading, and a link at its right end.
 pub fn section_head(mut v: ui.View<Msg>, label: str, link: str, off: bool, move msg: Msg) {
     v.row("sh", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-        gn.uikit.label_caps(mut v, "l", label, gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8)
+        caps_label(mut v, "l", label)
         gn.uikit.flex(mut v, "f")
         if !link.is_empty() { link_button(mut v, "a", link, 12.0, off, move msg) }
     })
@@ -131,15 +131,6 @@ pub fn link_button(mut v: ui.View<Msg>, key: str, label: str, size: f32, off: bo
     v.row(key, ui.Box { w: .Hug, h: .Hug }, |mut v| {
         if !off { v.on_click(move msg) }
         gn.uikit.txt(mut v, "t", label, gn.uikit.Ink { size, weight: .Medium, color: if off { gn.uikit.COLOR_TEXT_DIMMED } else { gn.uikit.COLOR_BRAND }, hover: if off { 0u32 } else { gn.uikit.COLOR_BRAND_4 } })
-    })
-}
-
-pub fn stat(mut v: ui.View<Msg>, key: str, label: str, value: str, hint: str, ratio: Option<f32>, width: f32) {
-    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 80.4 }, gap: 4.0, style: v.style(ui.Style { pad: ui.Insets.all(10.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
-        gn.uikit.label_caps(mut v, "l", label, gn.uikit.Ink { size: 10.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.6, width - 22.0)
-        gn.uikit.txt_fill(mut v, "v", value, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
-        if ratio is .Some(r) { gn.uikit.gap_v(mut v, "g", 0.1); gn.uikit.progress_bar(mut v, "p", r, width - 22.0, 4.0) }
-        else if !hint.is_empty() { gn.uikit.txt_fill(mut v, "h", hint, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
     })
 }
 

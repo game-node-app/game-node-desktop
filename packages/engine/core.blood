@@ -1,7 +1,7 @@
 /// The one owner of the state. It never waits: it takes messages and leaves jobs behind.
 namespace gn.engine
 
-pub const MANUAL: str = "manual"
+pub const MANUAL: str = gn.contract.MANUAL_PROVIDER
 const COVER_WALL: u64 = 25
 
 pub struct Setup {
@@ -21,6 +21,8 @@ pub struct Setup {
     pub plugins: Vec<Plugin> = []
     /// The folder of the plugins that came with the app.
     pub official_dir: str = ""
+    pub texts_en: HostTexts = HostTexts.none()
+    pub texts_pt: HostTexts = HostTexts.none()
 }
 
 pub struct Core {
@@ -73,6 +75,7 @@ pub fn Core.new(move setup: Setup, now: i64) -> Core {
     info(mut c, "GameNode Desktop ${c.setup.info.version} starts on ${c.setup.info.os_version} (${c.setup.info.arch})")
     c.writes.push(.Boot([s.info.id.clone() for s in c.stores]))
     c.jobs.push(.ClearLogins(c.setup.paths.clone()))
+    if c.setup.storage is .SecretService { c.jobs.push(.FindStorage) }
     c.jobs.push(.Mural(c.setup.paths.covers_dir()))
     c.jobs.push(.MeasureIcons(c.setup.paths.covers_dir()))
     c
@@ -81,7 +84,7 @@ pub fn Core.new(move setup: Setup, now: i64) -> Core {
 fn show_providers(mut c: Core) {
     let list: Vec<gn.library.ProviderRef> = []
     for s in c.stores { if s.enabled { list.push(s.info.provider()) } }
-    list.push(gn.library.ProviderRef { id: MANUAL.clone(), name: "DRM-free", icon: "folder", can_install: false })
+    list.push(gn.library.ProviderRef { id: MANUAL.clone(), name: host_texts(c).drm_free, icon: "folder", can_install: false })
     c.m.set_providers(move list)
 }
 
@@ -131,6 +134,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .AchievementCache { store, account, games } => ach_loaded(mut c, store, account, games)
         .AchievementList { store, account, id, list } => ach_read(mut c, store, account, id, list)
         .Opened(ok) => { if !ok { c.snap.open_errors += 1u64; c.dirty = true } }
+        .Copied(ok) => { if !ok { c.snap.copy_errors += 1u64; c.dirty = true } }
         .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.dirty = true }
         .LogLines(lines) => { match lines { .Some(l) => { c.snap.log = l.clone(); c.snap.log_state = .Ready }, .None => { c.snap.log_state = .Failed } }; c.dirty = true }
         .Icons(list) => ach_icons(mut c, list)
@@ -293,7 +297,7 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
 fn command(mut c: Core, move x: gn.contract.Command) {
     match move x {
         .Library(input) => {
-            if input is .RemoveEntry { key, allow_rediscovery } { if provider_of(key) == MANUAL { local_input(mut c, .Remove { id: store_id_of(key), allow_rediscovery }); return } }
+            if input is .RemoveEntry { key, allow_rediscovery } { if gn.contract.is_manual_key(key) { local_input(mut c, .Remove { id: gn.contract.store_id_of(key), allow_rediscovery }); return } }
             if input.is_text_edit() { c.snap.edits += 1u64 }
             c.m.apply(input)
         }
@@ -312,11 +316,11 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .ApproveTarget { key, revision } => { let _ = c.m.approve_target(key, revision) }
         .OpenFolder(key) => { if c.m.entries.get_view(key) is .Some(e) { if !e.install_dir.is_empty() { c.jobs.push(.Open(e.install_dir.clone())) } } }
         .OpenWeb(page) => { let url = web_url(c, page); if !url.is_empty() { c.jobs.push(.Open(url)) } }
-        .LoadAchievements(key) => { ach_open(mut c, key.clone()); ach_want(mut c, provider_of(key), [store_id_of(key)], .Selected) }
+        .LoadAchievements(key) => { ach_open(mut c, key.clone()); ach_want(mut c, gn.contract.provider_of(key), [gn.contract.store_id_of(key)], .Selected) }
         .RefreshAchievements(key) => ach_refresh(mut c, key)
         .CloseAchievements => { c.snap.achievements = .None; c.ach.asked = Set.new(); c.ach.open = ""; c.ach.list = .None }
         .OpenAchievementPage(key) => {
-            for s in c.stores { if s.info.id == provider_of(key) { let url = fill_id(s.info.achievements_page, store_id_of(key)); if !url.is_empty() { c.jobs.push(.Open(url)); return } } }
+            for s in c.stores { if s.info.id == gn.contract.provider_of(key) { let url = fill_id(s.info.achievements_page, gn.contract.store_id_of(key)); if !url.is_empty() { c.jobs.push(.Open(url)); return } } }
         }
         .PickCover(key) => local_pick_cover(mut c, key)
         .ResetCover(key) => local_reset_cover(mut c, key)
@@ -332,7 +336,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
             c.snap.window = c.settings.window.clone()
             c.writes.push(.Write([.Settings(c.settings.clone())]))
         }
-        .CopyText(_) => {}
+        .CopyText(text) => c.jobs.push(.CopyText(text))
         .OpenToolSource(id) => tool_source(mut c, id)
         .LoadLog => { c.snap.log_state = .Loading; c.jobs.push(.ReadLog(c.setup.paths.logs_dir())) }
         .OpenLogFolder => c.jobs.push(.Open(c.setup.paths.logs_dir()))
@@ -375,6 +379,7 @@ fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
     c.writes.push(.Settings { settings: c.settings.clone(), before: before.clone() })
     if p is .StartWithWindows(_) | .StartMinimized(_) { start_at_login(mut c, .Some(before)) }
     if p is .SharedExcluded(_) { c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.m.rows_stale = true }
+    if p is .Locale(_) { show_providers(mut c) }
     if p is .DiscoveryRealtime(true) { local_check_watches(mut c) }
     if p is .ToolAutoCheck(true) { c.tools.next_check = 0 }
 }
@@ -476,6 +481,7 @@ pub fn Core.publish(mut c: Core) {
     c.snap.library = match move watched_view(mut c.m, c.watched) {
         .Some(v) => {
             let next = move v
+            for p in mut next.providers { p.can_install = c.m.provider(p.id) is .Some(x) && x.can_install }
             next.detail = match move std.mem.take(mut next.detail) {
                 .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), ..d })
                 .None => .None

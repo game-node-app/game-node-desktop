@@ -11,9 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 /* --- Secret Service --------------------------------------------------------------------------- */
@@ -311,53 +313,87 @@ static const char *base_name(const char *path) {
     return slash != NULL ? slash + 1 : path;
 }
 
-/* Processes that Steam starts carry the application id in their environment. */
-static int may_be_steam(const char *exe) {
-    static const char *names[] = {"reaper", "pv-adverb", "srt-bwrap", "srt-launcher-service", "steam-runtime-supervisor",
-                                  "steam-runtime-launch-client", "proton", "wine-preloader", "wine64-preloader",
-                                  "wineserver", "winedevice.exe"};
-    if (strstr(exe, "/steamapps/") != NULL || strstr(exe, "/Steam/steamrt") != NULL) return 1;
-    for (size_t n = 0; n < sizeof names / sizeof *names; n++)
-        if (strcmp(base_name(exe), names[n]) == 0) return 1;
+/* A rule is a list of fields that start with a letter and end with a NUL (`rule_text` in desk.blood):
+ * n name, d digits, m marker argument, a argument, p program, f part of a path, v variable, l variable with a folder. */
+typedef struct {
+    const char *at, *end;
+} Rule;
+
+#define ID_ROOM 65
+
+static Rule read_rule(char *text) {
+    Rule r = {text, text + strlen(text)};
+    for (char *c = text; *c != 0; c++)
+        if (*c == '\x1f') *c = 0;
+    return r;
+}
+
+/* The next value with this letter after `last`, or the first one when `last` is NULL. */
+static const char *rule_next(const Rule *r, char kind, const char *last) {
+    for (const char *f = last == NULL ? r->at : last + strlen(last) + 1; f < r->end; f += strlen(f) + 1)
+        if (f[0] == kind && f[1] != 0) return f + 1;
+    return NULL;
+}
+
+static int rule_wants(const Rule *r, const char *exe) {
+    for (const char *f = NULL; (f = rule_next(r, 'f', f)) != NULL;)
+        if (strstr(exe, f) != NULL) return 1;
+    for (const char *p = NULL; (p = rule_next(r, 'p', p)) != NULL;)
+        if (strcmp(base_name(exe), p) == 0) return 1;
     return 0;
 }
 
-static int app_id(const char *text, char out[12]) {
-    size_t len = strlen(text);
-    if (len == 0 || len > 10 || strspn(text, "0123456789") != len) return 0;
-    memcpy(out, text, len + 1);
+static int game_id(const Rule *r, const char *text, size_t len, char out[ID_ROOM]) {
+    const char *most = rule_next(r, 'd', NULL);
+    size_t digits = most != NULL ? strtoul(most, NULL, 10) : 0;
+    if (len == 0 || len >= ID_ROOM || (digits > 0 && len > digits)) return 0;
+    for (size_t n = 0; n < len; n++)
+        if (!(digits > 0 ? g_ascii_isdigit(text[n]) : g_ascii_isalnum(text[n]) || strchr("-_.", text[n]) != NULL)) return 0;
+    memcpy(out, text, len);
+    out[len] = 0;
     return 1;
 }
 
-static void steam_app(int pid, char out[12]) {
-    static _Thread_local char text[65536];
-    static const char *keys[] = {"STEAM_COMPAT_APP_ID=", "SteamAppId=", "SteamGameId="};
-    out[0] = 0;
-    size_t len = read_proc(pid, "environ", text, sizeof text);
-    for (size_t k = 0; k < 3; k++)
-        for (size_t at = 0; at < len; at += strlen(text + at) + 1)
-            if (strncmp(text + at, keys[k], strlen(keys[k])) == 0 && app_id(text + at + strlen(keys[k]), out)) return;
-    for (size_t at = 0; at < len; at += strlen(text + at) + 1) {
-        if (strncmp(text + at, "STEAM_COMPAT_DATA_PATH=", 23) != 0) continue;
-        char *path = text + at;
-        size_t end = strlen(path);
-        while (end > 0 && path[end - 1] == '/') end--;
-        char last[16] = {0};
-        size_t from = end;
-        while (from > 0 && path[from - 1] != '/' && path[from - 1] != '=') from--;
-        if (end - from < sizeof last) memcpy(last, path + from, end - from);
-        if (app_id(last, out)) return;
-        break;
-    }
-    len = read_proc(pid, "cmdline", text, sizeof text);
-    int launch = 0;
-    for (size_t at = 0; at < len; at += strlen(text + at) + 1) launch |= strcmp(text + at, "SteamLaunch") == 0;
-    for (size_t at = 0; launch && at < len; at += strlen(text + at) + 1)
-        if (strncmp(text + at, "AppId=", 6) == 0 && app_id(text + at + 6, out)) return;
+/* The value of `name` when `entry` is `name=value`. */
+static const char *value_of(const char *entry, const char *name) {
+    size_t len = strlen(name);
+    return strncmp(entry, name, len) == 0 && entry[len] == '=' ? entry + len + 1 : NULL;
 }
 
-/* One line per process: pid, parent, start time in milliseconds, Steam id, executable. */
-static int32_t processes(GnosBuffer *out) {
+static int rule_id(const Rule *r, int pid, char out[ID_ROOM]) {
+    static _Thread_local char text[65536];
+    size_t len = read_proc(pid, "environ", text, sizeof text);
+    for (const char *v = NULL; (v = rule_next(r, 'v', v)) != NULL;)
+        for (size_t at = 0; at < len; at += strlen(text + at) + 1) {
+            const char *value = value_of(text + at, v);
+            if (value != NULL && game_id(r, value, strlen(value), out)) return 1;
+        }
+    for (const char *l = NULL; (l = rule_next(r, 'l', l)) != NULL;)
+        for (size_t at = 0; at < len; at += strlen(text + at) + 1) {
+            const char *value = value_of(text + at, l);
+            if (value == NULL) continue;
+            size_t end = strlen(value);
+            while (end > 0 && value[end - 1] == '/') end--;
+            size_t from = end;
+            while (from > 0 && value[from - 1] != '/') from--;
+            if (game_id(r, value + from, end - from, out)) return 1;
+        }
+    const char *marker = rule_next(r, 'm', NULL), *argument = rule_next(r, 'a', NULL);
+    if (marker == NULL || argument == NULL) return 0;
+    len = read_proc(pid, "cmdline", text, sizeof text);
+    int marked = 0;
+    for (size_t at = 0; at < len; at += strlen(text + at) + 1) marked |= strcmp(text + at, marker) == 0;
+    size_t skip = strlen(argument);
+    for (size_t at = 0; marked && at < len; at += strlen(text + at) + 1)
+        if (strncmp(text + at, argument, skip) == 0 && game_id(r, text + at + skip, strlen(text + at + skip), out)) return 1;
+    return 0;
+}
+
+/* One line per process: pid, parent, start time in milliseconds, `name:id` of the first rule that found an id, and
+ * the executable. */
+static int32_t processes(char **arg, int count, GnosBuffer *out) {
+    Rule rules[256];
+    for (int n = 0; n < count; n++) rules[n] = read_rule(arg[n]);
     static _Thread_local char text[8192];
     long long boot = 0;
     FILE *file = fopen("/proc/stat", "re");
@@ -391,12 +427,20 @@ static int32_t processes(GnosBuffer *out) {
                                    " %*c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu",
                                    &parent, &started) != 2)
             continue;
-        char app[12] = {0};
-        if (may_be_steam(exe)) steam_app(pid, app);
         char head[96];
-        snprintf(head, sizeof head, "%d\t%d\t%lld\t%s\t", pid, parent,
-                 boot * 1000 + (long long)(started * 1000 / (unsigned long long)ticks), app);
+        snprintf(head, sizeof head, "%d\t%d\t%lld\t", pid, parent,
+                 boot * 1000 + (long long)(started * 1000 / (unsigned long long)ticks));
         gnos_buffer_text(out, head);
+        for (int n = 0; n < count; n++) {
+            char id[ID_ROOM];
+            const char *name = rule_next(&rules[n], 'n', NULL);
+            if (name == NULL || !rule_wants(&rules[n], exe) || !rule_id(&rules[n], pid, id)) continue;
+            gnos_buffer_text(out, name);
+            gnos_buffer_text(out, ":");
+            gnos_buffer_text(out, id);
+            break;
+        }
+        gnos_buffer_text(out, "\t");
         gnos_buffer_text(out, exe);
         gnos_buffer_text(out, "\n");
     }
@@ -447,6 +491,61 @@ static int32_t spawn_program(char **arg, int count, GnosBuffer *out) {
     return GNOS_OK;
 }
 
+/* --- clipboard -------------------------------------------------------------------------------- */
+
+/* The clipboard service of KDE keeps the text itself. Other desktops have no such service. */
+static int32_t copy_text(GDBusConnection *bus, const char *text) {
+    if (!g_utf8_validate(text, -1, NULL)) return GNOS_ERR_FAILED;
+    GVariant *r = g_dbus_connection_call_sync(bus, "org.kde.klipper", "/klipper", "org.kde.klipper.klipper",
+                                              "setClipboardContents", g_variant_new("(s)", text), NULL,
+                                              G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, NULL, NULL);
+    if (r == NULL) return GNOS_ERR_UNSUPPORTED;
+    g_variant_unref(r);
+    return GNOS_OK;
+}
+
+#define GIVE_MS 5000
+
+/* Runs a program with `arg[0]` as its input and waits until it ends well. A clipboard program leaves a child
+ * behind that owns the text, so the program gets its own session and no pipe that the child would hold. */
+static int32_t give_text(char **arg, int count) {
+    int input = memfd_create("gamenode-text", MFD_CLOEXEC);
+    int none = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    size_t len = strlen(arg[0]), at = 0;
+    while (input >= 0 && at < len) {
+        ssize_t put = write(input, arg[0] + at, len - at);
+        if (put < 0 && errno == EINTR) continue;
+        if (put <= 0) break;
+        at += (size_t)put;
+    }
+    int32_t status = GNOS_ERR_FAILED;
+    if (input >= 0 && none >= 0 && at == len && lseek(input, 0, SEEK_SET) == 0) {
+        char *argv[258] = {0};
+        for (int n = 1; n < count; n++) argv[n - 1] = arg[n];
+        GPid pid = 0;
+        GError *error = NULL;
+        if (g_spawn_async_with_fds(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD, own_session, NULL,
+                                   &pid, input, none, none, &error)) {
+            gint64 end = g_get_monotonic_time() + GIVE_MS * 1000;
+            int code = 0;
+            pid_t got;
+            while ((got = waitpid(pid, &code, WNOHANG)) == 0 && g_get_monotonic_time() < end) g_usleep(5000);
+            if (got == 0) {
+                kill(-pid, SIGKILL);
+                waitpid(pid, &code, 0);
+            } else if (got == pid && WIFEXITED(code) && WEXITSTATUS(code) == 0) {
+                status = GNOS_OK;
+            }
+        } else {
+            if (g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_NOENT)) status = GNOS_ERR_NOT_FOUND;
+            g_clear_error(&error);
+        }
+    }
+    if (input >= 0) close(input);
+    if (none >= 0) close(none);
+    return status;
+}
+
 int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait);
 
 static int32_t with_bus(int32_t op, char **arg, int count, GnosBuffer *out) {
@@ -466,19 +565,21 @@ static int32_t with_bus(int32_t op, char **arg, int count, GnosBuffer *out) {
     if (op == GNOS_OP_SECRET_DELETE && count == 2) status = secret_delete(bus, arg[0], arg[1]);
     if (op == GNOS_OP_PICK_FILE && count == 3) status = pick(bus, arg[0], arg[1], arg[2], 0, out);
     if (op == GNOS_OP_PICK_FOLDER && count >= 1) status = pick(bus, arg[0], "", "", 1, out);
+    if (op == GNOS_OP_COPY && count == 1) status = copy_text(bus, arg[0]);
     g_dbus_connection_close_sync(bus, NULL, NULL);
     g_object_unref(bus);
     return status;
 }
 
 int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
-    if (op == GNOS_OP_PROCESSES) return processes(out);
+    if (op == GNOS_OP_PROCESSES) return processes(arg, count, out);
     if (count < 1) return GNOS_ERR_FAILED;
     if (op == GNOS_OP_INSPECT && count == 1) return gnos_inspect(arg[0], out);
     if (op == GNOS_OP_FOLDER && count == 1) return gnos_folder(arg[0], out);
     if (op == GNOS_OP_PROGRAMS && count == 1) return gnos_programs(arg[0], out);
     if (op == GNOS_OP_RUN && count > 1) return run_program(arg, count, out);
     if (op == GNOS_OP_SPAWN && count > 1) return spawn_program(arg, count, out);
+    if (op == GNOS_OP_GIVE && count > 1) return give_text(arg, count);
     if (op == GNOS_OP_OPEN) return gnos_open((const uint8_t *)arg[0], strlen(arg[0]), 1);
     GMainContext *context = g_main_context_new();
     g_main_context_push_thread_default(context);

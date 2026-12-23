@@ -19,6 +19,13 @@ test "adding a game in the mock ends with an undo offer" {
     assert w.snap.add_notice is .Some(n) && n.summary.added == 1u64 && n.summary.undoable
 }
 
+test "the stores of the mock install games, the DRM-free games and Dolphin do not" {
+    let w = World.new(Scenario { library: "variants" }, 1_763_000_000)
+    let .Some(v) = w.snap.library.clone() else { assert false; return }
+    for p in v.providers { assert p.can_install == (p.id != "manual" && p.id != "dolphin") }
+    assert v.providers.len() == 5u64
+}
+
 test "every scenario starts" {
     for name in ["large", "variants", "empty", "no-installed"] {
         let w = World.new(Scenario { library: name.clone() }, 1_763_000_000)

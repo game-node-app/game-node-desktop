@@ -40,13 +40,13 @@ fn tell(move e: LocalEvent) needs { Inbox } { Inbox.put(.Local(move e)) }
 const MAX_COVER: u64 = 20_971_520
 
 /// A folder window: the path, empty when the user closed it, and what went wrong.
-fn ask_folder(title: str) -> (str, str) needs { gn.os.Desk } { try { (gn.os.Desk.pick_folder(title)?, "") } catch { gn.os.DeskError.Cancelled => ("", ""), gn.os.DeskError.Unsupported => ("", NOT_HERE.clone()), _ => ("", "local operation failed: folder picker failed") } }
-fn ask_file(title: str, kind: str, patterns: str) -> (str, str) needs { gn.os.Desk } { try { (gn.os.Desk.pick_file(title, kind, patterns)?, "") } catch { gn.os.DeskError.Cancelled => ("", ""), gn.os.DeskError.Unsupported => ("", NOT_HERE.clone()), _ => ("", "local operation failed: file picker failed") } }
+fn ask_folder(title: str) -> (str, str) needs { gn.os.Desk } { try { (gn.os.Desk.pick_folder(title)?, "") } catch { gn.os.DeskError.Cancelled => ("", ""), gn.os.DeskError.Unsupported => ("", not_here()), _ => ("", bad(.PickerFailed, "folder picker failed").text) } }
+fn ask_file(title: str, kind: str, patterns: str) -> (str, str) needs { gn.os.Desk } { try { (gn.os.Desk.pick_file(title, kind, patterns)?, "") } catch { gn.os.DeskError.Cancelled => ("", ""), gn.os.DeskError.Unsupported => ("", not_here()), _ => ("", bad(.PickerFailed, "file picker failed").text) } }
 
 /// The game that a program is, with a new id.
 fn new_game(f: gn.os.FileFacts) -> gn.store.LocalGame needs { std.sys.Random } {
-    let title = stem_of(f.path)
-    let dir = folder_of(f.path)
+    let title = gn.contract.stem_of(f.path)
+    let dir = gn.contract.folder_of(f.path)
     let starts = is_launcher(title)
     gn.store.LocalGame {
         r: gn.contract.Registration {
@@ -68,7 +68,7 @@ fn real_game(g: gn.store.LocalGame, fresh: bool) -> Option<gn.store.LocalGame> n
     if g.r.removed || !holds(root, f.path) || (!fresh && f.identity != g.identity) { return .None }
     let play: Vec<str> = []
     let starters: Vec<str> = []
-    for p in g.r.gameplay { let .Some(x) = program(p) else { return .None }; if !holds(root, x.path) || is_maintenance(leaf_of(x.path)) { return .None }; if !play.contains(x.path) { play.push(x.path.clone()) } }
+    for p in g.r.gameplay { let .Some(x) = program(p) else { return .None }; if !holds(root, x.path) || is_maintenance(gn.contract.leaf_of(x.path)) { return .None }; if !play.contains(x.path) { play.push(x.path.clone()) } }
     for p in g.r.launchers { let .Some(x) = program(p) else { return .None }; if !holds(root, x.path) || play.contains(x.path) { return .None }; if !starters.contains(x.path) { starters.push(x.path.clone()) } }
     play.sort()
     starters.sort()
@@ -90,18 +90,18 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
         .PickGame { replace, title, kind } => {
             let (path, error) = ask_file(title, kind, "*.exe")
             let game: Option<gn.store.LocalGame> = .None
-            if !path.is_empty() { match program(path) { .Some(f) => { game = .Some(new_game(f)) }, .None => { error = BAD_TARGET.clone() } } }
+            if !path.is_empty() { match program(path) { .Some(f) => { game = .Some(new_game(f)) }, .None => { error = bad_target() } } }
             tell(.Picked { replace: replace.clone(), game, error })
         }
         .Check { game, was, fresh } => match real_game(game, fresh) {
             .Some(g) => tell(.Checked { game: g, was, transfer: !fresh, error: "" })
-            .None => tell(.Checked { game: game.clone(), was, transfer: !fresh, error: BAD_TARGET.clone() })
+            .None => tell(.Checked { game: game.clone(), was, transfer: !fresh, error: bad_target() })
         }
         .Discover { watches, tool, everything } => tell(.Found { reports: search_folders(watches, tool), everything })
         .Review(picks) => {
             let games: Vec<(str, gn.store.LocalGame)> = []
             let error = ""
-            for p in picks { match program(p.1) { .Some(f) => games.push((p.0.clone(), new_game(f))), .None => { error = BAD_TARGET.clone() } } }
+            for p in picks { match program(p.1) { .Some(f) => games.push((p.0.clone(), new_game(f))), .None => { error = bad_target() } } }
             tell(.Reviewed { games, error })
         }
         .Look(list) => tell(.Looked([(w.0.clone(), real_folder(w.1) is .Some(_)) for w in list]))
@@ -112,7 +112,7 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
         }
         .PickWatch(title) => {
             let (path, error) = ask_folder(title)
-            if !path.is_empty() { match real_folder(path) { .Some(p) => { path = p }, .None => { path = ""; error = BAD_TARGET.clone() } } }
+            if !path.is_empty() { match real_folder(path) { .Some(p) => { path = p }, .None => { path = ""; error = bad_target() } } }
             tell(.WatchPicked { id: random_text(16u64), path, error })
         }
         .PickCover { id, epoch, dir, title, kind } => {
@@ -182,7 +182,7 @@ fn same_game(g: gn.store.LocalGame, programs: Vec<str>) -> Vec<str> needs { gn.o
     let .Some(who) = infer(evidence_of(own, g.r.root)) else { return out }
     if !who.strong || who.conflict { return out }
     for p in programs {
-        if is_maintenance(leaf_of(p)) || is_launcher(p) { continue }
+        if is_maintenance(gn.contract.leaf_of(p)) || is_launcher(p) { continue }
         let .Some(f) = program(p) else { continue }
         let .Some(x) = infer(evidence_of(f, g.r.root)) else { continue }
         if x.strong && !x.conflict && plain_title(x.title) == plain_title(who.title) { out.push(f.path.clone()) }
@@ -217,7 +217,7 @@ fn search_folders(watches: Vec<(str, str)>, tool: SaveTool) -> Vec<WatchReport> 
             if whole.any(|x| holds(x, root)) { continue }
             match manifest {
                 .Some(m) => search_folder(m, root, mut r)
-                .None => { r.error = "local operation failed: the list of games is missing"; r.incomplete = true }
+                .None => { r.error = bad(.GameListMissing, "the list of games is missing").text; r.incomplete = true }
             }
             r.checked = r.error.is_empty()
             if !r.incomplete { whole.push(root) }
@@ -228,7 +228,7 @@ fn search_folders(watches: Vec<(str, str)>, tool: SaveTool) -> Vec<WatchReport> 
 }
 
 fn search_folder(m: Manifest, root: str, mut r: WatchReport) needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
-    let children = try { std.sys.Fs.list(root)? } catch { _ => { r.error = "local operation failed: the folder could not be read"; r.incomplete = true; return } }
+    let children = try { std.sys.Fs.list(root)? } catch { _ => { r.error = bad(.FolderUnreadable, "the folder could not be read").text; r.incomplete = true; return } }
     for child in children {
         if !(child.kind is .Dir) { continue }
         let dir = gn.os.join(root, child.name)
@@ -240,7 +240,7 @@ fn search_folder(m: Manifest, root: str, mut r: WatchReport) needs { gn.os.Desk,
         let evidence: Vec<gn.contract.Evidence> = []
         let marks: Vec<str> = []
         for f in files {
-            if !f.program || is_maintenance(leaf_of(f.path)) { continue }
+            if !f.program || is_maintenance(gn.contract.leaf_of(f.path)) { continue }
             let known = m.corroborate(evidence_of(f, dir), child.name, below(dir, f.path))
             let .Some(who) = infer(known) else { continue }
             if !who.strong || who.conflict || m.exact(who.title).len() != 1u64 { continue }

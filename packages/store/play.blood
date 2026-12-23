@@ -15,7 +15,7 @@ struct LocalMatchRow { local_game_id: str, revision: u64, game_id: Option<u64>, 
 fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.Error } {
     let out = PlayDocs {}
     for s in tx.query_as<SessionRow>(sql"SELECT * FROM play_sessions WHERE account_id = ${account} ORDER BY started_at, id")? { out.sessions.push(PlaySession { id: s.id.clone(), key: s.entry_key.clone(), started_at: s.started_at, ended_at: s.ended_at, checkpoint_at: s.checkpoint_at, game_id: s.game_id }) }
-    for t in tx.query_as<TotalRow>(sql"SELECT * FROM play_totals WHERE account_id = ${account} ORDER BY entry_key")? { out.totals.push(Total { key: t.entry_key.clone(), provider: store_of(t.entry_key), seconds: t.seconds, last_played: t.last_played_at, game_id: t.game_id }) }
+    for t in tx.query_as<TotalRow>(sql"SELECT * FROM play_totals WHERE account_id = ${account} ORDER BY entry_key")? { out.totals.push(Total { key: t.entry_key.clone(), provider: gn.contract.provider_of(t.entry_key), seconds: t.seconds, last_played: t.last_played_at, game_id: t.game_id }) }
     for s in tx.query_as<SentRow>(sql"SELECT * FROM play_submissions WHERE account_id = ${account} ORDER BY store, game_id")? { out.sent.push(Sent { provider: s.store.clone(), game_id: s.game_id, accepted: s.accepted_seconds, rejected: s.rejected_seconds }) }
     if tx.query_opt<SummaryRow>(sql"SELECT * FROM sync_summaries WHERE account_id = ${account}")? is .Some(s) { out.summary = .Some(gn.contract.SyncSummary { completed_at: s.completed_at, accepted_games: s.accepted_games, stores: s.stores, held: s.held }) }
     for x in tx.query_as<LocalMatchRow>(sql"SELECT m.local_game_id AS local_game_id, m.revision AS revision, m.game_id AS game_id, g.name AS name, g.release_year AS release_year, g.cover_url AS cover_url FROM local_game_matches m LEFT JOIN games g ON g.id = m.game_id WHERE m.account_id = ${account} ORDER BY m.local_game_id")? {
@@ -27,9 +27,6 @@ fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.
     }
     out
 }
-
-/// The store of an entry key, `<store>:<id>`.
-fn store_of(key: str) -> str { match std.text.find(key, ":") ?? key.len() { n => key[0u64..n].clone() } }
 
 fn save_session(tx: sql.Tx, account: str, s: PlaySession) needs { sql.Db } fails { sql.Error } {
     need_account(tx, account)?

@@ -17,7 +17,7 @@ pub struct Inset {
 fn inset(mut v: ui.View<Msg>, key: str, w: f32, x: Inset, end: |mut ui.View<Msg>| -> ()) {
     let lead: f32 = if x.boxed { 40.0 } else { x.size }
     let room = w - 26.0 - lead - 12.0 - (if x.side > 0.0 { x.side + 12.0 } else { 0.0 })
-    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
         if x.boxed { icon_box(mut v, "i", x.icon, true) } else { gn.uikit.icon(mut v, "i", x.icon, x.size, gn.uikit.rgb(x.color), 2.0) }
         v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 2.0 }, |mut v| {
             v.row("n", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
@@ -33,7 +33,7 @@ fn inset(mut v: ui.View<Msg>, key: str, w: f32, x: Inset, end: |mut ui.View<Msg>
 
 /// A box with text nobody can change.
 fn shown_text(mut v: ui.View<Msg>, key: str, name: gn.uikit.IconName, text: str, w: ui.Sizing, faint: bool) {
-    v.row(key, ui.Box { w, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+    v.row(key, ui.Box { w, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
         gn.uikit.icon(mut v, "i", name, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
         gn.uikit.txt_fill(mut v, "t", text, gn.uikit.Ink { size: 13.0, color: if faint { gn.uikit.COLOR_TEXT_DIMMED } else { gn.uikit.COLOR_TEXT_PRIMARY } })
     })
@@ -54,11 +54,11 @@ fn picker(a: App, mut v: ui.View<Msg>, key: str, name: str, label: str, disabled
     if !disabled { opens(mut v, menu) }
 }
 
-fn caps_label(mut v: ui.View<Msg>, key: str, text: str) { gn.uikit.label_caps(mut v, key, text, gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8) }
+fn caps_label(mut v: ui.View<Msg>, key: str, text: str) { gn.uikit.label_caps(mut v, key, text, gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, gn.uikit.LETTER_SPACING_LABEL) }
 
 /// A thin box with a message, in the colour of its meaning.
 fn strip(mut v: ui.View<Msg>, key: str, tone: gn.uikit.Tone, busy: bool, text: str, w: f32, size: f32) {
-    let style = v.style(ui.Style { pad: ui.Insets.xy(if size > 12.0 { 16.0 } else { 12.0 }, if size > 12.0 { 12.0 } else { 8.0 }), ..gn.uikit.surface(tone.bg(), 6.0, .Some(gn.uikit.rgb(tone.color()))) })
+    let style = v.style(ui.Style { pad: ui.Insets.xy(if size > 12.0 { 16.0 } else { 12.0 }, if size > 12.0 { 12.0 } else { 8.0 }), ..gn.uikit.surface(tone.bg(), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(tone.color()))) })
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .Center, style }, |mut v| {
         if busy { gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND)) }
         gn.uikit.para(mut v, "t", text, w - 34.0 - (if busy { 24.0 } else { 0.0 }), gn.uikit.Ink { size, color: gn.uikit.COLOR_TEXT_DEFAULT })
@@ -104,7 +104,7 @@ fn App.grow_lines(mut a: App, field: str) {
 fn line_box(a: App, mut v: ui.View<Msg>, key: str, name: str, label: str, w: f32) {
     let count = a.line_count(name)
     let on = a.focused.starts_with("$name#")
-    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 64.0 }, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), 6.0, .Some(gn.uikit.rgb(if on { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE }))) }) }, |mut v| {
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 64.0 }, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(if on { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE }))) }) }, |mut v| {
         v.scroll("s", ui.Box { h: .Fixed { pt: 62.0 }, pad: ui.Insets { left: 9.0, top: 6.0, right: 9.0, bottom: 0.0, specified: true } }, |mut v| {
             for n in 0..count {
                 v.col_ix(n, ui.Box { h: .Fixed { pt: 19.0 }, justify: .Center }, |mut v| {

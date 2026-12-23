@@ -1,0 +1,37 @@
+/// The key of a library entry, `<provider>:<id>`. An id may have a `:` itself; a provider may not.
+namespace gn.contract
+
+/// The provider of the DRM-free games. No store has it.
+pub const MANUAL_PROVIDER: str = "manual"
+/// The check of the watched folders in `LibraryView.scan_progress`. No provider has this name.
+pub const FOLDER_SCAN: str = "drm-free"
+
+@derive(Eq, Show)
+pub struct EntryKey { pub provider: str, pub id: str }
+
+/// Both parts of a key, cut at the first `:`. A text without `:` is no key, and gives two empty parts.
+pub fn EntryKey.split(key: str) -> EntryKey { EntryKey { provider: provider_of(key), id: store_id_of(key) } }
+
+/// The key, only when it has a provider and an id.
+pub fn EntryKey.parse(key: str) -> Option<EntryKey> {
+    let k = EntryKey.split(key)
+    if k.provider.is_empty() || k.id.is_empty() { .None } else { .Some(k) }
+}
+
+/// The key of a DRM-free game.
+pub fn EntryKey.manual(id: str) -> EntryKey { EntryKey { provider: MANUAL_PROVIDER.clone(), id: id.clone() } }
+
+pub fn EntryKey.format(k: EntryKey) -> str { entry_key(k.provider, k.id) }
+pub fn EntryKey.is_manual(k: EntryKey) -> bool { k.provider == MANUAL_PROVIDER }
+
+pub fn entry_key(provider: str, id: str) -> str { "$provider:$id" }
+pub fn manual_key(id: str) -> str { entry_key(MANUAL_PROVIDER, id) }
+
+/// The provider of a key; "" for a text without `:`.
+pub fn provider_of(key: str) -> str { let at = key.find(":") ?? 0u64; key[0u64..at].clone() }
+
+/// The id that the provider gave to the game; "" for a text without `:`.
+pub fn store_id_of(key: str) -> str { let at = key.find(":") ?? return ""; key[at + 1u64..key.len()].clone() }
+
+/// The key belongs to a DRM-free game.
+pub fn is_manual_key(key: str) -> bool { key.starts_with("manual:") }

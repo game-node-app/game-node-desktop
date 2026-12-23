@@ -36,11 +36,14 @@ pub fn nav_item<Msg>(mut v: ui.View<Msg>, key: str, label: str, n: Nav, move msg
     })
 }
 
-pub fn stat_card<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, ratio: Option<f32>, width: f32) {
-    v.col(key, ui.Box { w: .Fixed { pt: width }, h: .Hug, gap: 4.0, style: v.style(ui.Style { pad: ui.Insets.all(10.0), ..surface(rgb(COLOR_BACKGROUND), RADIUS_CONTROL, .Some(rgb(COLOR_BORDER_SUBTLE))) }) }, |mut v| {
-        label_caps(mut v, "l", label, Ink { size: 10.0, weight: .SemiBold, color: COLOR_TEXT_MUTED }, LETTER_SPACING_OVERLINE)
+/// A figure with its label, and under it a bar for `ratio` or else a small `hint`. Cards in a row take
+/// the same `h`, so that one with nothing under the figure is as high as the others.
+pub fn stat_card<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, ratio: Option<f32>, width: f32, hint: str = "", h: ui.Sizing = .Hug) {
+    v.col(key, ui.Box { w: .Fixed { pt: width }, h, gap: 4.0, style: v.style(ui.Style { pad: ui.Insets.all(10.0), ..surface(rgb(COLOR_BACKGROUND), RADIUS_CONTROL, .Some(rgb(COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        label_caps(mut v, "l", label, Ink { size: 10.0, weight: .SemiBold, color: COLOR_TEXT_MUTED }, LETTER_SPACING_OVERLINE, width - 22.0)
         txt_fill(mut v, "v", value, Ink { size: 15.0, weight: .SemiBold, color: COLOR_TEXT_PRIMARY })
-        if ratio is .Some(r) { progress_bar(mut v, "b", r, width - 20.0, 4.0) }
+        if ratio is .Some(r) { gap_v(mut v, "g", 0.1); progress_bar(mut v, "b", r, width - 22.0, 4.0) }
+        else if !hint.is_empty() { txt_fill(mut v, "h", hint, Ink { size: 11.0, color: COLOR_TEXT_DIMMED }) }
     })
 }
 
@@ -158,6 +161,9 @@ fn at_box(x: f32, y: f32) -> ui.Box { ui.Box { w: .Hug, h: .Hug, pad: ui.Insets 
 /// `layer_end`. A click outside it, or Escape, sends `close`. `dim` darkens what is below.
 /// The panel inside must have `overlay` and `blocks_input` in its style: without both, a click on
 /// an empty part of the panel falls through to `close`.
+/// The UI engine sees a layer as a modal, because its box has `overlay` and `blocks_input` and covers
+/// the window: Tab stays inside the top layer, and the control that had the focus when the layer
+/// opened gets it back when the layer closes. Callers do nothing for this.
 /// Layers are open groups and not closures so that their content can use closures of its own.
 pub struct Layer { back: ui.Group, at: ui.Group }
 
@@ -277,7 +283,7 @@ fn menu_row<Msg: std.Clone>(mut v: ui.View<Msg>, n: u64, it: MenuItem<Msg>) {
         if it.more { icon(mut v, "r", .ChevronRight, 14.0, rgb(COLOR_TEXT_DIMMED), 2.0) }
         v.end(move g)
     } else if it.label.is_empty() {
-        v.col_ix(n, ui.Box { h: .Fixed { pt: 9.0 }, justify: .Center }, |mut v| { hr(mut v, "l", 0x424242u32) })
+        v.col_ix(n, ui.Box { h: .Fixed { pt: 9.0 }, justify: .Center }, |mut v| { hr(mut v, "l", COLOR_BORDER_MENU) })
     } else {
         v.row_ix(n, ui.Box { h: .Fixed { pt: 21.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }, |mut v| { label_caps(mut v, "t", it.label, Ink { size: 10.0, weight: .SemiBold, color: COLOR_TEXT_MUTED }, LETTER_SPACING_OVERLINE) })
     }
@@ -348,6 +354,10 @@ pub struct ModalSpec {
     pub lead: bool = false
     pub lead_image: Option<ui.ImageId> = .None
     pub head_h: f32 = 0.0
+    /// An icon before the title.
+    pub icon: Option<IconName> = .None
+    /// The colour of the window, its header included.
+    pub ground: u32 = COLOR_SECONDARY
     /// The look of the older windows: the title in the middle and a dark footer.
     pub plain: bool = false
 }
@@ -362,7 +372,7 @@ pub fn modal<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: ModalSpec, close:
     let vw = v.width()
     let vh = v.height()
     let base = Float { dx: r.x - (vw - r.w) / 2.0, dy: r.y - (vh - r.h) / 2.0, w: r.w, h: r.h }
-    let style = v.style(shadow(ui.Style { overlay: true, blocks_input: true, clip_children: true, ..surface(rgb(COLOR_SECONDARY), RADIUS_DIALOG, .Some(rgb(COLOR_BORDER_OVERLAY))) }, SHADOW_DIALOG))
+    let style = v.style(shadow(ui.Style { overlay: true, blocks_input: true, clip_children: true, ..surface(rgb(m.ground), RADIUS_DIALOG, .Some(rgb(COLOR_BORDER_OVERLAY))) }, SHADOW_DIALOG))
     let head_h: f32 = if m.head_h > 0.0 { m.head_h } else if m.subtitle.is_empty() { 60.0 } else { 73.2 }
     let foot_h: f32 = if m.footer { 62.0 } else { 0.0 }
     let l = layer(mut v, key, r.x, r.y, 0.62, close)
@@ -373,9 +383,10 @@ pub fn modal<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, m: ModalSpec, close:
     let grip = v.open_row("grip", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, style: v.style(ui.Style { cursor: .Some(.Default) }) })
     v.on_drag(|e| .Some(moved(FloatDrag { kind: e.kind, resize: false, dx: e.dx, dy: e.dy, base })))
     icon(mut v, "dots", .DotsVertical, 16.0, rgb(COLOR_TEXT_MUTED), 2.0)
+    if m.icon is .Some(name) { icon(mut v, "icon", name, 16.0, rgb(COLOR_TEXT_SECONDARY), 2.0) }
     if m.lead {
-        v.row("lead", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 35.0 }, style: v.style(ui.Style { bg: .Some(rgb(COLOR_SURFACE)), radius: 4.0, clip_children: true }) }, |mut v| {
-            if m.lead_image is .Some(id) { v.image_styled("i", ui.Size { w: 30.0, h: 35.0 }, id, v.style(ui.Style { radius: 4.0 })) }
+        v.row("lead", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 35.0 }, style: v.style(ui.Style { bg: .Some(rgb(COLOR_SURFACE)), radius: RADIUS_SM, clip_children: true }) }, |mut v| {
+            if m.lead_image is .Some(id) { v.image_styled("i", ui.Size { w: 30.0, h: 35.0 }, id, v.style(ui.Style { radius: RADIUS_SM })) }
         })
     }
     v.col("t", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
@@ -411,10 +422,9 @@ pub fn modal_end<Msg: std.Clone>(mut v: ui.View<Msg>, move m: Modal, moved: |Flo
 }
 
 /// Begins a question in the middle of the window: icon, title and text. Draw extra content
-/// (`extra_h` high) and then a `confirm_actions` row, then call `panel_end`.
-pub fn confirm<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, tone: Tone, name: IconName, title: str, body: str, extra_h: f32, close: Msg, width: f32 = 460.0) -> Panel {
+/// and then a row in `actions_box`, then call `panel_end`.
+pub fn confirm<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, tone: Tone, name: IconName, title: str, body: str, close: Msg, width: f32 = 460.0) -> Panel {
     let w = std.num.min<f32>(width, v.width() - 32.0)
-    let _ = extra_h
     let inner = w - 50.0
     let i = Ink { size: 13.0, color: COLOR_TEXT_SECONDARY, lh: 20.0 }
     let ti = Ink { size: 17.0, weight: .SemiBold, color: COLOR_TEXT_PRIMARY, lh: 20.0 }

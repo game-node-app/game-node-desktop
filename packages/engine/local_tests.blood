@@ -1,6 +1,6 @@
 namespace gn.engine
 
-fn put(path: str, text: str, run: bool) needs { std.sys.Fs, gn.os.Native } { let _ = try { std.sys.Fs.make_dir_all(folder_of(path))?; std.sys.Fs.write(path, std.bytes.of_str(text))?; true } catch { _ => false }; if run { let _ = gn.os.Native.chmod(path, 493u32) } }
+fn put(path: str, text: str, run: bool) needs { std.sys.Fs, gn.os.Native } { let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, std.bytes.of_str(text))?; true } catch { _ => false }; if run { let _ = gn.os.Native.chmod(path, 493u32) } }
 fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 
 /// Signs in with the memory server, so that the library is open.
@@ -51,14 +51,14 @@ test "DRM-free games are added, found in folders, edited, claimed and removed" {
             let r = c.snap.local.registrations[0].clone()
             c.handle(.Command(.Local(.Save(gn.contract.Registration { root: "$dir/other", ..r.clone() }))))
             settle_all(mut c, lab)
-            assert c.snap.local.error == Option.Some(BAD_TARGET.clone()) && !c.snap.local.busy
+            assert c.snap.local.error == Option.Some(bad_target()) && !c.snap.local.busy
             c.handle(.Command(.Local(.Save(gn.contract.Registration { title: "Portal One", arguments: ["-x", "a b"], ..r.clone() }))))
             settle_all(mut c, lab)
             assert c.snap.local.error is .None && c.snap.local.registrations[0].revision == r.revision + 1u64
             assert row(c, "manual:$id") is .Some(x) && x.detected_name == "Portal One" && x.title == "Portal"
             c.handle(.Command(.Local(.Save(r))))
             settle_all(mut c, lab)
-            assert c.snap.local.error == Option.Some(CHANGED.clone())
+            assert c.snap.local.error == Option.Some(changed())
             // A removed game stays away until the user lets it come back.
             c.handle(.Command(.Local(.Remove { id: id.clone(), allow_rediscovery: false })))
             settle_all(mut c, lab)
@@ -149,7 +149,7 @@ test "saves are copied, listed and brought back" {
             // A place for copies must not lie inside a game.
             c.handle(.Command(.Local(.SaveBackupSettings(gn.contract.BackupSettings { destination: "$dir/watched/Portal/copies" }))))
             settle_all(mut c, lab)
-            assert c.snap.local.error is .Some(e) && e.contains("overlaps")
+            assert c.snap.local.error is .Some(e) && gn.contract.LocalProblem.of(e) == .Some(.Overlap)
             c.handle(.Command(.Local(.SaveBackupSettings(gn.contract.BackupSettings { destination: "$dir/copies", retention: 20u64, automatic: false }))))
             settle_all(mut c, lab)
             assert c.snap.local.error is .None && c.snap.local.settings.retention == 20u64

@@ -65,9 +65,9 @@ fn ach_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.AchievementRecord
     let secret = x.hidden && !x.unlocked
     v.col_ix(n, ui.Box { h: .Fixed { pt: ACH_ROW } }, |mut v| {
         v.row("r", ui.Box { h: .Fixed { pt: ACH_ROW - 1.0 }, gap: 10.5, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: if scrolls { 12.0 } else { 0.0 }, bottom: 0.0, specified: true } }, |mut v| {
-            v.row("i", ui.Box { w: .Fixed { pt: 38.5 }, h: .Fixed { pt: 38.5 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: 8.0, clip_children: true }) }, |mut v| {
+            v.row("i", ui.Box { w: .Fixed { pt: 38.5 }, h: .Fixed { pt: 38.5 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_MD, clip_children: true }) }, |mut v| {
                 let image: Option<ui.ImageId> = if ach_icon(x) is .Some(f) { a.covers.lookup("i:$f") } else { .None }
-                if image is .Some(id) { v.image_styled("p", ui.Size { w: 38.5, h: 38.5 }, id, v.style(ui.Style { radius: 8.0 })) }
+                if image is .Some(id) { v.image_styled("p", ui.Size { w: 38.5, h: 38.5 }, id, v.style(ui.Style { radius: gn.uikit.RADIUS_MD })) }
                 else { gn.uikit.icon(mut v, "t", if x.unlocked { .Trophy } else { .Lock }, 20.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_MUTED), 2.0) }
             })
             v.col("t", ui.Box { h: .Hug }, |mut v| {
@@ -112,7 +112,7 @@ fn achievement_dialog(a: App, mut v: ui.View<Msg>, x: gn.contract.AchievementLis
             let items = [gn.uikit.Segment { label: "${a.t("Library::All achievements")} · ${x.all}" }, gn.uikit.Segment { label: "${a.t("Library::Unlocked")} · ${x.unlocked}" }, gn.uikit.Segment { label: "${a.t("Library::Locked")} · ${x.locked}" }]
             gn.uikit.segments(mut v, "s", items, if filter == "on" { 1u64 } else if filter == "off" { 2u64 } else { 0u64 }, 6.0, false, |n| Msg.All([.Set { name: "ach-filter", value: if n == 1u64 { "on" } else if n == 2u64 { "off" } else { "" } }, .Wheel { list: "ach", dy: -1000000.0, view: 0.0, total: 0.0 }]))
             gn.uikit.flex(mut v, "x")
-            v.row("o", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+            v.row("o", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
                 gn.uikit.icon(mut v, "i", .ArrowsSort, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
                 gn.uikit.txt(mut v, "t", a.t(by), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
                 gn.uikit.icon(mut v, "c", .ChevronDown, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)

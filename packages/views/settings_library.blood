@@ -82,7 +82,7 @@ fn store_line(a: App, x: gn.contract.StoreAccountView, name: str) -> str {
 }
 
 fn tile_stat(mut v: ui.View<Msg>, n: u64, value: str, caption: str, w: f32) {
-    v.col_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 61.8 }, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.all(11.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_CANVAS), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+    v.col_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 61.8 }, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.all(11.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_CANVAS), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
         gn.uikit.txt_fill(mut v, "v", value, gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
         gn.uikit.txt_fill(mut v, "c", caption, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
     })
@@ -105,7 +105,7 @@ fn store_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoreAccountView, w: f
             gn.uikit.para(mut v, "s", store_line(a, x, name), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
         })
         if spins {
-            v.row("p", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, gap: 4.0, align: .Center, style: v.style(ui.Style { bg: .Some(tone.bg()), radius: 9.0, pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
+            v.row("p", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, gap: 4.0, align: .Center, style: v.style(ui.Style { bg: .Some(tone.bg()), radius: gn.uikit.radius_round(18.0), pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
                 gn.uikit.spin_icon(mut v, "i", .Loader2, 12.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
                 gn.uikit.txt(mut v, "t", label, gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_BRAND, lh: 14.0 })
             })
@@ -118,7 +118,7 @@ fn store_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoreAccountView, w: f
             n += 1u64
         }
         if many {
-            v.row("m", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| { gn.uikit.icon(mut v, "i", .Dots, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0) })
+            gn.uikit.icon_button(mut v, "m", .Dots, a.t("Detail::More actions"), gn.uikit.IconBtn { kind: .Outlined, size: 30.0 }, .None)
             opens(mut v, .Select("store:${x.provider}"))
         }
     })
@@ -280,7 +280,7 @@ fn usage(a: App, mut v: ui.View<Msg>, w: f32) {
         v.col(g.entry_key, ui.Box { h: .Hug }, |mut v| {
             gn.uikit.hr(mut v, "h")
             v.row("r", ui.Box { h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets.xy(16.0, 12.0) }, |mut v| {
-                cover(a, mut v, "c", g.cover_file, title, 18.0, 24.0, 2.0, false, false)
+                cover(a, mut v, "c", g.cover_file, title, 18.0, 24.0, gn.uikit.RADIUS_XS, false, false)
                 gn.uikit.txt_fill(mut v, "t", title, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
                 gn.uikit.txt(mut v, "u", usage_text(a, g.bytes, g.versions), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
             })
@@ -289,7 +289,7 @@ fn usage(a: App, mut v: ui.View<Msg>, w: f32) {
 }
 
 fn folder_box(a: App, mut v: ui.View<Msg>, moved: bool) {
-    v.row("p", ui.Box { w: .Fixed { pt: 230.0 }, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_CANVAS), 6.0, ring(a, "backup-destination", if moved { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE })) }) }, |mut v| {
+    v.row("p", ui.Box { w: .Fixed { pt: 230.0 }, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_CANVAS), gn.uikit.RADIUS_CONTROL, ring(a, "backup-destination", if moved { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE })) }) }, |mut v| {
         gn.uikit.icon(mut v, "i", .Folder, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
         field_bare(a, mut v, "backup-destination", a.t("settings.backups.destination"), "", 12.0)
     })
@@ -317,7 +317,7 @@ fn backups_page(a: App, mut v: ui.View<Msg>, w: f32) {
             folder_side(a, mut v, pick, moved)
         })
         line(a, mut v, "keep", w, SettingLine { label: a.t("settings.backups.copiesKept"), help: a.t("settings.backups.copiesKeptHelp"), changed: changed.contains("settings.backups.copiesKept"), side: 140.0 }, |mut v| {
-            chooser(a, mut v, "c", "retention", a.tp("settings.backups.copies", [("n", "${d.retention}")]), 140.0)
+            picker(a, mut v, "c", "retention", a.tp("settings.backups.copies", [("n", "${d.retention}")]), false, true, 140.0)
         })
         note_line(mut v, "note", "${a.t("settings.backups.localNote")} ${a.t("settings.perGameControlsAreInEachGame")}", w)
     })
@@ -379,16 +379,16 @@ fn tool_line(a: App, mut v: ui.View<Msg>, x: gn.contract.ToolCatalogItem, w: f32
     v.col(x.id, ui.Box { h: .Hug }, |mut v| {
         gn.uikit.hr(mut v, "h")
         v.row("r", ui.Box { h: .Hug, gap: 14.0, align: .Center, pad: ui.Insets.xy(16.0, 14.0) }, |mut v| {
-            icon_box(mut v, "i", if x.id == "optiscaler" { .Bolt } else { .Tool }, true)
+            icon_box(mut v, "i", tool_icon(x.kind), true)
             let state = if games.is_empty() { a.t("settings.tools.notInstalled") } else { a.count("settings.tools.inGames", games.len()) }
             let open = a.t("settings.tools.viewGames")
             let side = gn.uikit.measure(mut v, state, gn.uikit.Ink { size: 12.0, weight: .Medium }) + (if games.is_empty() { 17.0 } else { 47.0 + btn_w(mut v, open, false) }) + 14.0
             let room = w - 32.0 - 54.0 - side
             v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
                 gn.uikit.txt_fill(mut v, "n", x.name, gn.uikit.Ink { size: 15.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
-                gn.uikit.para(mut v, "s", x.summary, std.num.min<f32>(400.0, room), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+                gn.uikit.para(mut v, "s", tool_about(a, x.kind), std.num.min<f32>(400.0, room), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
                 v.row("l", ui.Box { w: .Hug, h: .Hug }, |mut v| {
-                    if !x.source_url.is_empty() { v.on_click(.Do(.OpenToolSource(x.source_url.clone()))) }
+                    if !x.source_url.is_empty() { v.on_click(.Do(.OpenToolSource(x.id.clone()))) }
                     gn.uikit.txt(mut v, "t", a.tp("settings.tools.licenseSource", [("license", x.license.clone())]), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, hover: gn.uikit.COLOR_TEXT_DEFAULT })
                 })
             })

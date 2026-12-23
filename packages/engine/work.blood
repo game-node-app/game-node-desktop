@@ -41,9 +41,11 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ClaimScheme { exe, home } => Inbox.put(.SchemeClaimed(gn.os.claim_scheme(gn.account.SCHEME, exe, home)))
         .ReleaseScheme(before) => gn.os.release_scheme(gn.account.SCHEME, before)
         .Open(target) => Inbox.put(.Opened(try { gn.os.Desk.open(target)?; true } catch { _ => false }))
+        .CopyText(text) => Inbox.put(.Copied(try { gn.os.Desk.copy_text(text)?; true } catch { _ => false }))
+        .FindStorage => { if !gn.os.has_secret_storage() { Inbox.put(.Storage(.PrivateFile)) } }
         .StopGame(pids) => { for p in pids { let _ = try { gn.os.Desk.stop(p)?; true } catch { _ => false } } }
         .Mural(dir) => Inbox.put(.Mural(mural(dir)))
-        .Processes => Inbox.put(.Processes(try { .Some(gn.os.Desk.processes()?) } catch { _ => Option<Vec<gn.os.Process>>.None }))
+        .Processes(rules) => Inbox.put(.Processes(try { .Some(gn.os.Desk.processes(rules)?) } catch { _ => Option<Vec<gn.os.Process>>.None }))
         .Counters { gen, stores } => Inbox.put(.Counters { gen, list: [(s.store.clone(), Stores.counters(s.start, s.session)) for s in stores] })
         .Submit { gen, api, list } => submit_job(gen, api, list)
         .Achievements { store, start, gen, session, ids, pt_br } => Inbox.put(.Achievements { store: store.clone(), gen, results: Stores.achievements(start, session, ids, pt_br) })

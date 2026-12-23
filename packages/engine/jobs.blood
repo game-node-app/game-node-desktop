@@ -34,6 +34,8 @@ pub enum Msg {
     /// The saved list of the game that the interface opened.
     AchievementList { store: str, account: str, id: str, list: Vec<gn.contract.AchievementRecord> }
     Opened(bool)
+    /// Whether a text reached the clipboard.
+    Copied(bool)
     SchemeClaimed(str)
     SettingFailed(gn.contract.Settings)
     LogLines(Option<Vec<str>>)
@@ -76,9 +78,13 @@ pub enum Job {
     OpenGame { seq: u64, address: str }
     StartGame { seq: u64, dir: str, args: Vec<str> }
     Open(str)
+    CopyText(str)
+    /// Looks whether the system can keep secrets.
+    FindStorage
     StopGame(Vec<u32>)
     Mural(str)
-    Processes
+    /// The running programs, with the game ids that these rules find.
+    Processes(Vec<gn.os.ProcessRule>)
     Counters { gen: u64, stores: Vec<CounterAsk> }
     Submit { gen: u64, api: gn.account.Api, list: Vec<Submission> }
     Achievements { store: str, start: gn.plugin_host.Start, gen: u64, session: StoreSession, ids: Vec<str>, pt_br: bool }

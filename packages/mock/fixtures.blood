@@ -200,7 +200,7 @@ fn releases() -> Vec<gn.contract.ToolRelease> {
     ]
 }
 
-fn installed_tool() -> gn.contract.GameToolView { gn.contract.GameToolView { tool_id: "optiscaler", name: "OptiScaler", version: "0.7.9", proxy_dll: .Some("dxgi.dll"), target_exe: "bin/x64/Launcher.exe", summary: "Installed version 0.7.9" } }
+fn installed_tool() -> gn.contract.GameToolView { gn.contract.GameToolView { tool_id: "optiscaler", name: "OptiScaler", version: "0.7.9", proxy_dll: .Some("dxgi.dll"), target_exe: "bin/x64/Launcher.exe", kind: .Upscaler } }
 
 fn achievements(now: i64) -> Vec<gn.contract.AchievementRecord> {
     let out: Vec<gn.contract.AchievementRecord> = []

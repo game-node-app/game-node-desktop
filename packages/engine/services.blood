@@ -8,12 +8,14 @@ namespace gn.engine
 /// The answer of the core. `code` is empty when it worked.
 pub struct Reply { pub value: str = "null", pub code: str = "", pub message: str = "" }
 
+/// A question that a worker still waits for, and where its answer goes. The worker wakes when the answer
+/// comes, and also when the sink goes away.
+linear struct Waiter { ticket: u64, to: std.sync.Sink<Reply> }
+
 /// Where the core and the workers of plugins meet.
-pub struct Exchange {
+pub linear struct Exchange {
     serial: u64 = 0
-    replies: Map<u64, Reply> = Map.new()
-    /// Questions that a worker still waits for.
-    waiting: Set<u64> = Set.new()
+    waiting: Vec<Waiter> = Vec.new_linear<Waiter>()
     /// Events for the extensions that stay open, by plugin.
     events: Map<str, Vec<(str, str)>> = Map.new()
     /// Extensions that must end now.
@@ -26,10 +28,36 @@ pub fn exchange() -> std.sync.Shared<std.sync.Mutex<Exchange>> { std.sync.Shared
 /// A question of a plugin for the core.
 pub struct PluginCall { pub ticket: u64, pub plugin: str, pub account: str, pub method: str, pub params: str }
 
-fn Exchange.leave(mut x: Exchange, ticket: u64, r: Reply) { if x.waiting.contains(ticket) { x.replies.insert(ticket, r.clone()) } }
+fn drop_waiter(move w: Waiter) { let Waiter { ticket: _, to } = move w; std.sync.Sink.release(move to) }
+
+/// Nobody waits for this question any more.
+fn Exchange.forget(mut x: Exchange, ticket: u64) { x.leave(ticket, .None) }
+
+/// Gives the answer to the worker that waits for it. Without an answer the worker only wakes.
+fn Exchange.leave(mut x: Exchange, ticket: u64, r: Option<Reply>) {
+    for n in 0..x.waiting.len() {
+        if x.waiting[n].ticket != ticket { continue }
+        if r is .Some(a) { let _ = x.waiting[n].to.try_send(a.clone()) }
+        try { drop_waiter(x.waiting.swap_remove(n)?) } catch { std.NotFound { .. } => {} }
+        return
+    }
+}
 
 /// Ends all waiting: the program ends.
-fn close_exchange(ex: std.sync.Shared<std.sync.Mutex<Exchange>>) { std.sync.Shared.with_mutex(ex, |mut x| { x.closed = true }) }
+fn close_exchange(ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
+    std.sync.Shared.with_mutex(ex, |mut x| {
+        x.closed = true
+        while !x.waiting.is_empty() { try { drop_waiter(x.waiting.swap_remove(0u64)?) } catch { std.NotFound { .. } => break } }
+    })
+}
+
+fn release_exchange(move ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
+    close_exchange(ex)
+    std.sync.Shared.release_mutex_with(move ex, |move x| {
+        let Exchange { waiting, .. } = move x
+        Vec.drain_with(move waiting, |move w| drop_waiter(move w))
+    })
+}
 
 /// The largest value that a plugin may keep, and how many of them.
 const VALUE: u64 = 1_048_576
@@ -61,7 +89,7 @@ fn trouble_of(why: str) -> gn.plugin.Fault { gn.plugin.fault("storage", why) }
 /// Writes a file so that a stop in the middle leaves the old one.
 fn write_whole(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { gn.plugin.Fault } {
     let coming = "$path.new"
-    try { std.sys.Fs.make_dir_all(folder_of(path))?; std.sys.Fs.write(coming, bytes)?; std.sys.Fs.rename(coming, path)? } catch { _ => fail trouble_of("the value could not be kept") }
+    try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(coming, bytes)?; std.sys.Fs.rename(coming, path)? } catch { _ => fail trouble_of("the value could not be kept") }
 }
 
 /// The value of `key` in the parameters, as the JSON text that came.
@@ -170,25 +198,22 @@ fn plugin_fetch(start: gn.plugin_host.Start, c: std.json.Cursor) -> str needs { 
     fail gn.plugin.fault("network", "too many redirects")
 }
 
-/// Asks the core and waits.
-fn ask_core(ex: std.sync.Shared<std.sync.Mutex<Exchange>>, start: gn.plugin_host.Start, method: str, params: str) -> str needs { Inbox, std.sys.Clock, std.tasks.Tasks } fails { gn.plugin.Fault } {
-    let ticket = std.sync.Shared.with_mutex(ex, |mut x| { x.serial += 1u64; let _ = x.waiting.insert(x.serial); x.serial })
+/// Asks the core and waits for `wait` nanoseconds at most. The worker sleeps until the answer is there.
+fn ask_core(ex: std.sync.Shared<std.sync.Mutex<Exchange>>, start: gn.plugin_host.Start, method: str, params: str, wait: u64) -> str needs { Inbox } fails { gn.plugin.Fault } {
+    let answer = std.sync.Channel.new<Reply>(1u64)
+    let ticket = std.sync.Shared.with_mutex(ex, |mut x| {
+        x.serial += 1u64
+        if !x.closed { x.waiting.push_linear(Waiter { ticket: x.serial, to: answer.sink() }) }
+        if x.closed { 0u64 } else { x.serial }
+    })
+    if ticket == 0u64 { std.sync.Channel.release(move answer); fail gn.plugin.fault("slow", method) }
     Inbox.put(.Plugin(PluginCall { ticket, plugin: start.context.plugin_id.clone(), account: start.account.clone(), method: method.clone(), params: params.clone() }))
-    let until = std.sys.Clock.now() + WAIT_CORE
-    loop {
-        let (got, closed) = std.sync.Shared.with_mutex(ex, |mut x| {
-            let r = x.replies.remove(ticket)
-            if r is .Some(_) { let _ = x.waiting.remove(ticket) }
-            (r, x.closed)
-        })
-        if got is .Some(r) { if r.code.is_empty() { return r.value.clone() }; fail gn.plugin.fault(r.code, r.message) }
-        if closed || std.sys.Clock.now() >= until {
-            std.sync.Shared.with_mutex(ex, |mut x| { let _ = x.waiting.remove(ticket) })
-            Inbox.put(.PluginGone(ticket))
-            fail gn.plugin.fault("slow", method)
-        }
-        try { std.tasks.sleep(std.time.millis(4))? } catch { _ => fail gn.plugin.fault("closed", method) }
-        continue
+    let got = std.sync.Channel.recv_timeout(answer, wait)
+    std.sync.Shared.with_mutex(ex, |mut x| x.forget(ticket))
+    std.sync.Channel.release(move answer)
+    match move got {
+        .Ok(r) => { if !r.code.is_empty() { fail gn.plugin.fault(r.code, r.message) }; r.value.clone() }
+        .Err(_) => { Inbox.put(.PluginGone(ticket)); fail gn.plugin.fault("slow", method) }
     }
 }
 
@@ -205,8 +230,8 @@ pub layer gn.plugin_host.Services.Engine(root: str, ex: std.sync.Shared<std.sync
             "settings.get" => { let text = std.sys.Fs.read_text(gn.os.join(mine, "settings.json")) ?? "{}"; "{\"values\":$text}" }
             "network.fetch" => plugin_fetch(start, c)?
             _ => provide { Inbox.Live(msgs) } {
-                if method == "files.list" || method == "files.read" || method == "files.write" || method == "files.delete" { let place = ask_core(ex, start, "files.place", params)?; return place_work(place, method, c)? }
-                ask_core(ex, start, method, params)?
+                if method == "files.list" || method == "files.read" || method == "files.write" || method == "files.delete" { let place = ask_core(ex, start, "files.place", params, WAIT_CORE)?; return place_work(place, method, c)? }
+                ask_core(ex, start, method, params, WAIT_CORE)?
             }
         }
     }

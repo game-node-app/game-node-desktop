@@ -164,7 +164,8 @@ static int32_t pick(const char *title, const char *kind, const char *patterns, i
 
 /* --- processes -------------------------------------------------------------------------------- */
 
-/* One line per process: pid, parent, start time in milliseconds, empty, executable. */
+/* One line per process: pid, parent, start time in milliseconds, empty, executable. The rules that find a game id
+ * are only for Linux; here a game is known by its folder. */
 static int32_t processes(GnosBuffer *out) {
     HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (all == INVALID_HANDLE_VALUE) return GNOS_ERR_FAILED;
@@ -305,6 +306,36 @@ static int32_t spawn_program(char **arg, int count, GnosBuffer *out) {
     return status;
 }
 
+/* --- clipboard -------------------------------------------------------------------------------- */
+
+/* The clipboard needs a window as its owner while the text goes in. Then the system keeps the text. */
+static int32_t copy_text(const char *text) {
+    wchar_t *from = wide(text);
+    if (from == NULL) return GNOS_ERR_FAILED;
+    size_t bytes = (wcslen(from) + 1) * sizeof(wchar_t);
+    HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    wchar_t *to = block != NULL ? GlobalLock(block) : NULL;
+    if (to != NULL) {
+        memcpy(to, from, bytes);
+        GlobalUnlock(block);
+    }
+    free(from);
+    HWND owner = to != NULL ? CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, GetModuleHandleW(NULL), NULL) : NULL;
+    int32_t status = GNOS_ERR_FAILED;
+    /* Another program can hold the clipboard for a moment. */
+    for (int n = 0; owner != NULL && n < 25; n++) {
+        if (OpenClipboard(owner)) {
+            if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, block) != NULL) status = GNOS_OK;
+            CloseClipboard();
+            break;
+        }
+        Sleep(20);
+    }
+    if (owner != NULL) DestroyWindow(owner);
+    if (status != GNOS_OK && block != NULL) GlobalFree(block);
+    return status;
+}
+
 int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait);
 
 int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
@@ -319,6 +350,7 @@ int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
     if (op == GNOS_OP_PROGRAMS && count == 1) return gnos_programs(arg[0], out);
     if (op == GNOS_OP_RUN && count > 1) return run_program(arg, count, out);
     if (op == GNOS_OP_SPAWN && count > 1) return spawn_program(arg, count, out);
+    if (op == GNOS_OP_COPY && count == 1) return copy_text(arg[0]);
     if (op == GNOS_OP_OPEN && count == 1) {
         HRESULT started = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         int32_t status = gnos_open((const uint8_t *)arg[0], strlen(arg[0]), 1);

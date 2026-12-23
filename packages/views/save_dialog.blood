@@ -81,12 +81,12 @@ fn shares_saves(a: App, p: gn.contract.SaveProfile) -> bool {
 
 fn restore_card(a: App, mut v: ui.View<Msg>, r: gn.contract.RestorePlan, w: f32) {
     let room = w - 34.0
-    v.col("plan", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0, style: v.style(ui.Style { pad: ui.Insets.all(17.0), ..gn.uikit.surface(gn.uikit.Tone.Warning.bg(), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_WARNING))) }) }, |mut v| {
+    v.col("plan", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0, style: v.style(ui.Style { pad: ui.Insets.all(17.0), ..gn.uikit.surface(gn.uikit.Tone.Warning.bg(), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_WARNING))) }) }, |mut v| {
         v.col("t", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
             gn.uikit.txt_fill(mut v, "t", a.t("drmFree.restorePreview"), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_WARNING })
             gn.uikit.para(mut v, "d", a.t("drmFree.restoreReplacesTheseTargetsAfterPreservingA"), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
         })
-        v.stack("f", ui.Box { h: .Hug, max_h: 160.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        v.stack("f", ui.Box { h: .Hug, max_h: 160.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
             if r.targets.is_empty() { gn.uikit.txt_fill(mut v, "n", a.t("drmFree.noSaveFilesExistOnDiskYet"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
             else {
                 let lines: Vec<str> = []
@@ -120,7 +120,7 @@ fn copy_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.BackupVersion, l
 }
 
 fn path_chip(mut v: ui.View<Msg>, n: u64, text: str, w: f32, color: u32) {
-    v.col_ix(n, ui.Box { h: .Hug, style: v.style(ui.Style { pad: ui.Insets.xy(11.0, 4.5), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| { gn.uikit.para(mut v, "t", text, w - 24.0, gn.uikit.Ink { size: 12.0, color }) })
+    v.col_ix(n, ui.Box { h: .Hug, style: v.style(ui.Style { pad: ui.Insets.xy(11.0, 4.5), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| { gn.uikit.para(mut v, "t", text, w - 24.0, gn.uikit.Ink { size: 12.0, color }) })
 }
 
 /// A field with a button at its right.
@@ -134,30 +134,31 @@ fn with_button(a: App, mut v: ui.View<Msg>, key: str, label: str, name: str, hin
 }
 
 fn protected_files(a: App, mut v: ui.View<Msg>, id: str, p: Option<gn.contract.SaveProfile>, w: f32) {
-    let room = w - 26.0
+    gn.uikit.card(mut v, "files", .Fixed { pt: w }, 12.0, 13.0, |mut v| { save_places(a, mut v, id, p, w - 26.0) })
+}
+
+fn save_places(a: App, mut v: ui.View<Msg>, id: str, p: Option<gn.contract.SaveProfile>, room: f32) {
     let off = p is .None
-    v.col("files", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
-        gn.uikit.para(mut v, "d", a.t("drmFree.protectedFilesDescription"), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
-        v.col("f", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
-            caps_label(mut v, "l", a.t("drmFree.saveFoldersFiles"))
-            let files = if p is .Some(x) { x.files.clone() } else { [] }
-            if files.is_empty() { gn.uikit.txt_fill(mut v, "n", a.t("drmFree.noSaveLocationsResolvedYet"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
-            for n in 0..files.len() { path_chip(mut v, n, files[n], room, gn.uikit.COLOR_TEXT_DEFAULT) }
-        })
-        if p is .Some(x) && !x.registry.is_empty() {
-            v.col("k", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
-                caps_label(mut v, "l", a.t("drmFree.registryKeys"))
-                for n in 0..x.registry.len() { path_chip(mut v, n, x.registry[n], room, gn.uikit.COLOR_TEXT_DIMMED) }
-            })
-        }
-        v.row("b", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
-            gn.uikit.button(mut v, "d", a.t("drmFree.changeSaveFolder"), gn.uikit.Btn { h: 32.0, disabled: off }, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
-            gn.uikit.button(mut v, "f", a.t("drmFree.changeSaveFile"), gn.uikit.Btn { h: 32.0, disabled: off }, .Do(.Local(.PickSaves { installation: id.clone(), folder: false })))
-        })
-        caps_label(mut v, "o", a.t("drmFree.saveLocationProfileOverride"))
-        with_button(a, mut v, "path", "drmFree.savePathPlaceholder", "save-path", "drmFree.savePathPlaceholder", "drmFree.useThisSaveLocation", room, off, .Do(.Local(.SetSaveLocation { installation: id.clone(), path: a.text("save-path").trim().clone() })))
-        with_button(a, mut v, "title", "drmFree.saveProfile", "save-title", "drmFree.saveProfileTitlePlaceholder", "drmFree.changeSaveProfile", room, off, .Do(.Local(.ChooseSaveProfile { installation: id.clone(), title: a.text("save-title").trim().clone() })))
+    gn.uikit.para(mut v, "d", a.t("drmFree.protectedFilesDescription"), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+    v.col("f", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+        caps_label(mut v, "l", a.t("drmFree.saveFoldersFiles"))
+        let files = if p is .Some(x) { x.files.clone() } else { [] }
+        if files.is_empty() { gn.uikit.txt_fill(mut v, "n", a.t("drmFree.noSaveLocationsResolvedYet"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        for n in 0..files.len() { path_chip(mut v, n, files[n], room, gn.uikit.COLOR_TEXT_DEFAULT) }
     })
+    if p is .Some(x) && !x.registry.is_empty() {
+        v.col("k", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+            caps_label(mut v, "l", a.t("drmFree.registryKeys"))
+            for n in 0..x.registry.len() { path_chip(mut v, n, x.registry[n], room, gn.uikit.COLOR_TEXT_DIMMED) }
+        })
+    }
+    v.row("b", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        gn.uikit.button(mut v, "d", a.t("drmFree.changeSaveFolder"), gn.uikit.Btn { h: 32.0, disabled: off }, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
+        gn.uikit.button(mut v, "f", a.t("drmFree.changeSaveFile"), gn.uikit.Btn { h: 32.0, disabled: off }, .Do(.Local(.PickSaves { installation: id.clone(), folder: false })))
+    })
+    caps_label(mut v, "o", a.t("drmFree.saveLocationProfileOverride"))
+    with_button(a, mut v, "path", "drmFree.savePathPlaceholder", "save-path", "drmFree.savePathPlaceholder", "drmFree.useThisSaveLocation", room, off, .Do(.Local(.SetSaveLocation { installation: id.clone(), path: a.text("save-path").trim().clone() })))
+    with_button(a, mut v, "title", "drmFree.saveProfile", "save-title", "drmFree.saveProfileTitlePlaceholder", "drmFree.changeSaveProfile", room, off, .Do(.Local(.ChooseSaveProfile { installation: id.clone(), title: a.text("save-title").trim().clone() })))
 }
 
 fn retention_of(a: App, p: Option<gn.contract.SaveProfile>) -> u64 {
@@ -205,11 +206,11 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
                 v.row("j", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
                     let (text, look) = job_text(a, j.state)
                     gn.uikit.pill(mut v, "p", text, look)
-                    if j.error is .Some(e) { gn.uikit.txt_fill(mut v, "e", e, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER }) }
+                    if j.error is .Some(e) { gn.uikit.txt_fill(mut v, "e", local_error(a, e), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER }) }
                 })
             }
         })
-        v.col("list", ui.Box { h: .Hug, style: v.style(ui.Style { pad: ui.Insets.all(1.0), radius: 8.0, border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), clip_children: true }) }, |mut v| {
+        v.col("list", ui.Box { h: .Hug, style: v.style(ui.Style { pad: ui.Insets.all(1.0), radius: gn.uikit.RADIUS_MD, border_w: 1.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)), clip_children: true }) }, |mut v| {
             if copies.is_empty() { v.row("no", ui.Box { h: .Fixed { pt: 48.8 }, align: .Center, justify: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("drmFree.noCopiesYet"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }) }
             for n in 0..copies.len() { copy_row(a, mut v, n, copies[n], n + 1u64 == copies.len()) }
         })

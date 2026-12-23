@@ -41,7 +41,7 @@ fn tool_tick(mut c: Core) {
 
 fn busy_tool(m: gn.contract.ToolModalView) -> bool { m.operation is .Some(o) && !(o is .Failed { .. }) }
 
-fn tool_failed(mut m: gn.contract.ToolModalView, text: str) { m.operation = .Some(.Failed { message: text.clone(), code: .None }) }
+fn tool_failed(mut m: gn.contract.ToolModalView, code: gn.contract.ToolErrorCode, detail: str) { m.operation = .Some(.Failed { message: detail.clone(), code }) }
 
 fn show_versions(c: Core, mut m: gn.contract.ToolModalView) {
     m.available_versions = match c.tools.releases.lookup(releases_key(m.active_tool_id, m.selected_channel)) { .Some(l) => offered(l, [], c.tools.cache), .None => [] }
@@ -58,7 +58,7 @@ fn refresh_old(mut c: Core, tool: str, channel: gn.contract.ToolChannel) {
 fn open_tools(mut c: Core, key: str) {
     if c.tools.modal is .Some(m) { if busy_tool(m) { return } }
     let (title, root, chosen) = ("", "", "")
-    let mine = if provider_of(key) == MANUAL { active_game(c, store_id_of(key)) } else { Option<gn.store.LocalGame>.None }
+    let mine = if gn.contract.is_manual_key(key) { active_game(c, gn.contract.store_id_of(key)) } else { Option<gn.store.LocalGame>.None }
     if mine is .Some(g) { title = g.r.title.clone(); root = g.r.root.clone(); chosen = g.r.executable.clone() }
     else if c.m.entries.get_view(key) is .Some(e) { title = match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }; root = e.install_dir.clone() }
     if root.trim().is_empty() { return }
@@ -90,7 +90,7 @@ fn tool_input(mut c: Core, i: gn.contract.ToolInput) {
         .SelectVersion(v) => { m.selected_version = .Some(v.clone()) }
         .SelectProxy(p) => { if is_proxy(p) { m.selected_proxy = p.clone() } }
         .SelectTarget(x) => select_target(mut m, x)
-        .PickTarget => { c.jobs.push(.Tool(.Pick { seq: c.tools.seq, root: m.install_dir.clone(), title: local_word(c, "Choose the game program", "Escolha o programa do jogo"), kind: local_word(c, "Programs", "Programas") })) }
+        .PickTarget => { c.jobs.push(.Tool(.Pick { seq: c.tools.seq, root: m.install_dir.clone(), title: host_texts(c).pick_target, kind: host_texts(c).kind_target })) }
         .ConfirmAntiCheat(on) => { m.anticheat_confirmed = on }
         .SetResetConfig(on) => { m.reset_config = on }
         .RefreshVersions => fetch_releases(mut c, m.active_tool_id, m.selected_channel)
@@ -98,7 +98,7 @@ fn tool_input(mut c: Core, i: gn.contract.ToolInput) {
         .Install => install_tool(mut c, mut m, false)
         .Update => install_tool(mut c, mut m, true)
         .Uninstall => {
-            if c.play.runs.contains(m.entry_key) { tool_failed(mut m, GAME_RUNS) } else {
+            if c.play.runs.contains(m.entry_key) { tool_failed(mut m, .GameRunning, "") } else {
                 m.operation = .Some(.Uninstalling)
                 c.tools.seq += 1u64
                 c.long.push(.Tool(.Remove { seq: c.tools.seq, entry: m.entry_key.clone(), tool: m.active_tool_id.clone(), root: m.install_dir.clone(), paths: c.setup.paths.clone() }))
@@ -109,8 +109,6 @@ fn tool_input(mut c: Core, i: gn.contract.ToolInput) {
     c.tools.modal = .Some(m)
 }
 
-const GAME_RUNS: str = "Game is currently running; stop the game before modifying tools"
-
 fn working(c: Core) -> bool { match c.tools.modal { .Some(m) => busy_tool(m), .None => false } }
 
 fn select_target(mut m: gn.contract.ToolModalView, exe: str) {
@@ -120,17 +118,17 @@ fn select_target(mut m: gn.contract.ToolModalView, exe: str) {
 }
 
 fn install_tool(mut c: Core, mut m: gn.contract.ToolModalView, update: bool) {
-    if c.play.runs.contains(m.entry_key) { tool_failed(mut m, GAME_RUNS); return }
+    if c.play.runs.contains(m.entry_key) { tool_failed(mut m, .GameRunning, ""); return }
     let (target, warned) = match m.inspection { .Some(n) => (match n.selected_exe { .Some(x) => x.clone(), .None => "" }, !n.anticheat.detected.is_empty()), .None => ("", false) }
-    if warned && !m.anticheat_confirmed { tool_failed(mut m, "Anti-cheat warning must be confirmed before installing"); return }
-    if target.is_empty() { tool_failed(mut m, "No target executable selected"); return }
+    if warned && !m.anticheat_confirmed { tool_failed(mut m, .AntiCheatUnconfirmed, ""); return }
+    if target.is_empty() { tool_failed(mut m, .NoTarget, ""); return }
     let version = match m.selected_version { .Some(v) => v.clone(), .None => "" }
-    if version.is_empty() { tool_failed(mut m, "No version selected"); return }
+    if version.is_empty() { tool_failed(mut m, .NoVersion, ""); return }
     let chosen: Option<gn.contract.ToolRelease> = .None
     for r in m.available_versions { if r.version == version { chosen = .Some(r.clone()) } }
-    let .Some(release) = chosen else { tool_failed(mut m, "Release not found for version $version"); return }
+    let .Some(release) = chosen else { tool_failed(mut m, .NoVersion, version); return }
     let name = match tool_named(m.active_tool_id) { .Some(t) => t.name.clone(), .None => m.active_tool_id.clone() }
-    m.operation = .Some(if update { .Updating { percent: .None, message: "Updating $name to $version..." } } else { .Installing { percent: .None, message: "Installing $name $version..." } })
+    m.operation = .Some(if update { .Updating { percent: .None, tool: name, version } } else { .Installing { percent: .None, tool: name, version } })
     c.tools.seq += 1u64
     c.long.push(.Tool(.Install { seq: c.tools.seq, wish: ToolWish { entry: m.entry_key.clone(), listed: is_protected(c, m.entry_key), title: m.title.clone(), root: m.install_dir.clone(), target, proxy: m.selected_proxy.clone(), reset: m.reset_config, confirmed: m.anticheat_confirmed, release, paths: c.setup.paths.clone() } }))
 }
@@ -174,7 +172,7 @@ fn tool_event(mut c: Core, e: ToolEvent) {
             c.tools.cache = cache.clone()
             if c.tools.modal.clone() is .Some(open) && seq == c.tools.seq {
                 let m = open.clone()
-                if error.is_empty() { m.operation = .None } else { tool_failed(mut m, error) }
+                if error is .Some(x) { tool_failed(mut m, x.code, x.text) } else { m.operation = .None }
                 c.tools.modal = .Some(m)
             }
         }
@@ -187,7 +185,7 @@ fn tool_source(mut c: Core, id: str) { if tool_named(id) is .Some(t) { c.jobs.pu
 fn tool_publish(mut c: Core) {
     let v = gn.contract.ToolsView { achievement_icon_cache_bytes: c.tools.icon_bytes }
     for r in c.tools.records { v.installed.push((r.entry.clone(), r.view())) }
-    for t in game_tools() { v.catalog.push(gn.contract.ToolCatalogItem { id: t.id.clone(), name: t.name.clone(), summary: t.summary.clone(), license: t.license.clone(), source_url: t.source.clone() }) }
+    for t in game_tools() { v.catalog.push(gn.contract.ToolCatalogItem { id: t.id.clone(), name: t.name.clone(), kind: t.kind, license: t.license.clone(), source_url: t.source.clone(), config_file: if t.settings.is_empty() { "" } else { t.settings[0].clone() } }) }
     for x in c.tools.cache {
         let used = c.tools.records.any(|r| r.tool == x.tool && r.channel == x.channel && path_part(r.version) == x.version)
         v.cache_entries.push(gn.contract.ToolCacheEntry { tool_id: x.tool.clone(), version: x.version.clone(), channel: x.channel.clone(), bytes: x.bytes, sha256_verified: x.verified, in_use: used })

@@ -23,13 +23,14 @@ test "releases, checksums and installs follow the rules of the tool" {
     assert [m.to.clone() for m in plan] == ["bin/x64/winmm.dll", "bin/x64/OptiScaler.ini", "bin/x64/sub/x.dll"]
     assert plan[0].from == "O 1/optiscaler.dll" && plan[1].settings && !plan[2].settings
     assert plan_install(tool, entries, "Game.exe", "dxgi")?[0].to == "dxgi.dll"
-    assert (try { let _ = plan_install(tool, entries, "Game.exe", "kernel32")?; false } catch { _ => true })
-    assert (try { let _ = plan_install(tool, [gn.os.Packed { path: "readme.txt" }], "Game.exe", "dxgi")?; false } catch { _ => true })
+    assert (try { let _ = plan_install(tool, entries, "Game.exe", "kernel32")?; false } catch { ToolError { code, .. } => code is .BadProxy })
+    assert (try { let _ = plan_install(tool, [gn.os.Packed { path: "readme.txt" }], "Game.exe", "dxgi")?; false } catch { ToolError { code, .. } => code is .BadPackage })
 
     assert anticheat(true, "X", []).detected == [.Blocklisted]
     assert anticheat(false, "Rust 2", []).detected == [.Blocklisted]
     assert anticheat(false, "Portal", ["bin/EasyAntiCheat/x.sys", "BEService_x64.exe", "notbattleye/readme.txt"]).detected == [.EasyAntiCheat, .BattlEye]
     assert anticheat(false, "Portal", ["bin/game.exe"]).detected.is_empty()
+    assert anticheat(true, "Rust 2", ["bin/EasyAntiCheat/x.sys", "BEService_x64.exe"]).evidence == [.StoreList, .BlockedTitle("rust"), .EasyAntiCheatFile("bin/EasyAntiCheat/x.sys"), .BattlEyeFile("BEService_x64.exe")]
 
     let list: Vec<GameProgram> = [GameProgram { path: "Game.exe", wide: true }, GameProgram { path: "GameLauncher.exe", wide: true }, GameProgram { path: "G/Binaries/Win64/Game-Win64-Shipping.exe", wide: true }, GameProgram { path: "bin/old.exe", wide: false }]
     order_programs(mut list, "", [])
@@ -37,7 +38,7 @@ test "releases, checksums and installs follow the rules of the tool" {
     order_programs(mut list, "", ["<base>/bin/old.exe"])
     assert list[0].path == "bin/old.exe"
     order_programs(mut list, "GameLauncher.exe", ["<base>/bin/old.exe"])
-    assert list[0].path == "GameLauncher.exe" && candidate(list[0], true).label == "Launcher"
+    assert list[0].path == "GameLauncher.exe" && candidate(list[0], true).role is .Launcher
 }
 
 /// A file that looks like a 64-bit program of Windows.
@@ -45,7 +46,7 @@ fn fake_program(path: str) needs { std.sys.Fs } {
     let d: Vec<u8> = Vec.zeroed_u8(512u64)
     let marks: Vec<(u64, u8)> = [(0u64, 'M'), (1u64, 'Z'), (60u64, 64u8), (64u64, 'P'), (65u64, 'E'), (68u64, 0x64u8), (69u64, 0x86u8), (70u64, 1u8), (84u64, 240u8), (86u64, 2u8), (88u64, 0x0bu8), (89u64, 2u8), (156u64, 2u8)]
     for (at, b) in marks { d[at] = b }
-    let _ = try { std.sys.Fs.make_dir_all(folder_of(path))?; std.sys.Fs.write(path, d)?; true } catch { _ => false }
+    let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, d)?; true } catch { _ => false }
 }
 
 /// Every file below a folder with its text, in order.
@@ -97,7 +98,7 @@ test "a tool goes into a game folder and leaves it as it was" {
             c.handle(.Command(.Tool(.SelectVersion("1.0"))))
             c.handle(.Command(.Tool(.Install)))
             c.publish()
-            assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Installing { .. }
+            assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Installing { tool, version, .. } && tool == "OptiScaler" && version == "1.0"
             settle_all(mut c, lab)
             assert c.snap.tools.modal is .Some(m) && m.operation is .None && m.tools.len() == 1u64 && m.tools[0].version == "1.0" && m.tools[0].proxy_dll == Option.Some("dxgi.dll")
             let one = picture_of("$game/bin")
@@ -116,7 +117,7 @@ test "a tool goes into a game folder and leaves it as it was" {
             c.play.runs.insert("shop:77", Run { started: 1, last_seen: 1, first: 1 })
             c.handle(.Command(.Tool(.Uninstall)))
             c.publish()
-            assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Failed { .. }
+            assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Failed { code, .. } && code is .GameRunning
             let _ = c.play.runs.remove("shop:77")
 
             // A bad package changes nothing and the old version stays.
@@ -126,7 +127,7 @@ test "a tool goes into a game folder and leaves it as it was" {
             show_again(mut c)
             c.handle(.Command(.Tool(.Update)))
             settle_all(mut c, lab)
-            assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Failed { message, .. } && message.contains("forbidden path") && m.tools[0].version == "2.0"
+            assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Failed { message, code } && code is .BadPackage && message.contains("forbidden path") && m.tools[0].version == "2.0"
             assert !there("$dir/out.dll") && picture_of("$game/bin").contains("winmm.dll=main two")
 
             // The end of the app in the middle of an update: the next start takes everything back.
@@ -157,6 +158,35 @@ test "a tool goes into a game folder and leaves it as it was" {
             assert (std.sys.Fs.list("$dir/data/private/tool-staging") ?? []).is_empty()
         } }
     }
+}
+
+fn failure(m: gn.contract.ToolModalView) -> Option<gn.contract.ToolErrorCode> { if m.operation is .Some(o) && o is .Failed { code, .. } { .Some(code) } else { .None } }
+
+test "an install that cannot start says why with a code" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    let release = gn.contract.ToolRelease { tool_id: "optiscaler", version: "1.0" }
+    let m = gn.contract.ToolModalView { entry_key: "shop:77", title: "X", active_tool_id: "optiscaler" }
+    install_tool(mut c, mut m, false)
+    assert failure(m) == .Some(.NoTarget)
+    m.inspection = .Some(gn.contract.TargetInspection { entry_key: "shop:77", install_dir: "/x", selected_exe: .Some("a.exe"), anticheat: gn.contract.AntiCheatReport { detected: [.BattlEye] } })
+    install_tool(mut c, mut m, false)
+    assert failure(m) == .Some(.AntiCheatUnconfirmed)
+    m.anticheat_confirmed = true
+    install_tool(mut c, mut m, false)
+    assert failure(m) == .Some(.NoVersion)
+    m.selected_version = .Some("1.0")
+    install_tool(mut c, mut m, false)
+    assert failure(m) == .Some(.NoVersion)
+    m.available_versions = [release]
+    install_tool(mut c, mut m, true)
+    assert m.operation is .Some(o) && o is .Updating { tool, version, .. } && tool == "OptiScaler" && version == "1.0"
+}
+
+test "the catalog of tools tells the interface what each tool is" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.publish()
+    let list = c.snap.tools.catalog.clone()
+    assert list.len() == 1u64 && list[0].kind is .Upscaler && list[0].config_file == "OptiScaler.ini"
 }
 
 fn show_again(mut c: Core) { if c.tools.modal.clone() is .Some(open) { let m = open.clone(); m.selected_version = .None; show_versions(c, mut m); c.tools.modal = .Some(m) } }

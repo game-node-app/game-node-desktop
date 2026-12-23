@@ -8,7 +8,24 @@ fn desk_error(status: i32) -> DeskError {
     match status { 1 => .Cancelled, 2 => .Unsupported, 3 => .NoHandler, 4 => .Denied, 5 => .NotFound, 7 => .NotFound, _ => .Failed }
 }
 
-/// One running program. `started` is in milliseconds since 1970; `app` is its Steam id or empty.
+/// How the processes of one kind of game are known, on Linux. A process that `programs` (exact file names) or
+/// `paths` (parts of its path) names is looked at, and the first valid id wins: the value of one of `variables`,
+/// the last part of the folder in one of `path_variables`, or what comes after `argument` in the command line
+/// when `argument_marker` is one of its arguments. With `digits`, an id is a number of at most that length.
+@derive(Eq)
+pub struct ProcessRule {
+    pub name: str
+    pub programs: Vec<str> = []
+    pub paths: Vec<str> = []
+    pub variables: Vec<str> = []
+    pub path_variables: Vec<str> = []
+    pub argument_marker: str = ""
+    pub argument: str = ""
+    pub digits: u64 = 0
+}
+
+/// One running program. `started` is in milliseconds since 1970. `app` is `name:id` of the first rule that
+/// found an id, or empty.
 @derive(Eq)
 pub struct Process { pub pid: u32, pub parent: u32, pub started: i64, pub app: str = "", pub exe: str }
 
@@ -31,7 +48,8 @@ pub shareable service Desk {
     /// `patterns` is a list such as `*.png;*.jpg`; empty shows every file.
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { DeskError }
     fn pick_folder(title: str) -> str fails { DeskError }
-    fn processes() -> Vec<Process> fails { DeskError }
+    /// Every running program. Only Linux uses `rules`.
+    fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError }
     fn inspect(path: str) -> FileFacts fails { DeskError }
     /// The full path of a folder, without links.
     fn folder(path: str) -> str fails { DeskError }
@@ -46,6 +64,8 @@ pub shareable service Desk {
     fn stop(pid: u32) -> () fails { DeskError }
     /// Gives an address or a folder to the program that opens it.
     fn open(target: str) -> () fails { DeskError }
+    /// Puts a text in the clipboard. `Unsupported` when this session has nothing that can keep it.
+    fn copy_text(text: str) -> () fails { DeskError }
     fn reg_get(key: str, name: str) -> Option<str>
     fn reg_set(key: str, name: str, value: str) -> () fails { DeskError }
     fn reg_delete(key: str, name: str) -> () fails { DeskError }
@@ -81,6 +101,18 @@ fn work(op: i32, parts: Vec<str>) -> Vec<u8> needs { Native, std.tasks.Tasks } f
 
 fn work_text(op: i32, parts: Vec<str>) -> str needs { Native, std.tasks.Tasks } fails { DeskError } { std.text.from_utf8(work(op, parts)?) ?? "" }
 
+/// A rule as the C part reads it: fields with a letter in front, divided by \x1f.
+fn rule_text(r: ProcessRule) -> str fails { DeskError } {
+    let fields: Vec<str> = ["n${r.name}", "d${r.digits}", "m${r.argument_marker}", "a${r.argument}"]
+    for x in r.programs { fields.push("p$x") }
+    for x in r.paths { fields.push("f$x") }
+    for x in r.variables { fields.push("v$x") }
+    for x in r.path_variables { fields.push("l$x") }
+    let out = ""
+    for f in fields { if f.contains("\x1f") { fail DeskError.Failed }; if !out.is_empty() { out.push("\x1f") }; out.push(f) }
+    out
+}
+
 fn one_process(line: str) -> Option<Process> {
     let p = line.split("\t")
     if p.len() != 5u64 { return .None }
@@ -105,6 +137,21 @@ fn run_answer(text: str) -> (i64, str) {
     let code = try { std.num.parse_i64(text[0..at])? } catch { _ => -1 }
     let rest: str = if at < text.len() { text[at + 1u64..text.len()].clone() } else { "" }
     (code, rest)
+}
+
+/// Programs that keep a text in the clipboard of a Linux session. One for another kind of session ends at once.
+fn clipboard_programs() -> Vec<Vec<str>> { [["wl-copy", "--type", "text/plain;charset=utf-8"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]] }
+
+/// Gives `text` to the first of these programs that takes it.
+fn give_text(text: str, programs: Vec<Vec<str>>) -> () needs { Native, std.tasks.Tasks } fails { DeskError } {
+    let found = false
+    for p in programs {
+        let parts: Vec<str> = [text.clone()]
+        for a in p { parts.push(a.clone()) }
+        try { let _ = work(15i32, parts)?; return } catch { DeskError.NotFound => {}, DeskError.Cancelled => fail DeskError.Cancelled, _ => { found = true } }
+    }
+    if found { fail DeskError.Failed }
+    fail DeskError.Unsupported
 }
 
 /// The private-file store of Linux sessions without a Secret Service.
@@ -161,7 +208,11 @@ pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.ta
     }
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { DeskError } { work_text(4i32, [title.clone(), kind.clone(), patterns.clone()])? }
     fn pick_folder(title: str) -> str fails { DeskError } { work_text(5i32, [title.clone()])? }
-    fn processes() -> Vec<Process> fails { DeskError } { read_processes(work_text(6i32, [])?) }
+    fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError } {
+        let parts: Vec<str> = []
+        for r in rules { parts.push(rule_text(r)?) }
+        read_processes(work_text(6i32, parts)?)
+    }
     fn inspect(path: str) -> FileFacts fails { DeskError } { read_facts(work_text(10i32, [path.clone()])?) ?? fail DeskError.Failed }
     fn folder(path: str) -> str fails { DeskError } { work_text(11i32, [path.clone()])? }
     fn programs(folder: str) -> (Vec<FileFacts>, bool) fails { DeskError } {
@@ -196,6 +247,10 @@ pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.ta
     }
     fn stop(pid: u32) -> () fails { DeskError } { let s = Native.kill(pid); if s != 0i32 { fail desk_error(s) } }
     fn open(target: str) -> () fails { DeskError } { let _ = work(9i32, [target.clone()])? }
+    fn copy_text(text: str) -> () fails { DeskError } {
+        // On Linux the text needs an owner that stays: the clipboard service of the desktop, or a program.
+        try { let _ = work(14i32, [text.clone()])? } catch { DeskError.Unsupported => give_text(text, clipboard_programs())?, e => fail e }
+    }
     fn reg_get(key: str, name: str) -> Option<str> {
         let out: Vec<u8> = Vec.zeroed_u8(8192u64)
         let n = Native.reg_get(key, name, mut out)

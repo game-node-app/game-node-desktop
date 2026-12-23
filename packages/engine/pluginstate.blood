@@ -247,7 +247,7 @@ fn plugin_input(mut c: Core, i: gn.contract.PluginInput) {
             if c.px.view.reading || c.px.view.review is .Some(_) { return }
             if c.m.account.is_empty() { plugin_trouble(mut c, "account"); return }
             c.px.view.reading = true
-            c.jobs.push(.Plugin(.Pick { title: local_word(c, "Choose a plugin package", "Escolha um pacote de plugin"), kind: local_word(c, "GameNode plugins", "Plugins do GameNode") }))
+            c.jobs.push(.Plugin(.Pick { title: host_texts(c).pick_plugin, kind: host_texts(c).kind_plugin }))
         }
         .CloseReview => { if c.px.view.review is .Some(r) { if r.busy { return } }; drop_offer(mut c) }
         .Install { granted } => {
@@ -371,7 +371,7 @@ fn answer_question(mut c: Core, ticket: u64, allow: bool) {
         .Folder | .Program => {
             for x in mut c.px.questions { if x.ticket == ticket { x.asked = true } }
             let kind: gn.store.PlaceKind = if q.kind is .Folder { .Folder } else { .Program }
-            c.jobs.push(.Plugin(.AskPlace { ticket, plugin: q.plugin.clone(), kind, title: if q.kind is .Folder { local_word(c, "Choose a folder", "Escolha uma pasta") } else { local_word(c, "Choose a program", "Escolha um programa") } }))
+            c.jobs.push(.Plugin(.AskPlace { ticket, plugin: q.plugin.clone(), kind, title: if q.kind is .Folder { host_texts(c).pick_plugin_folder } else { host_texts(c).pick_plugin_program } }))
         }
         .Launch => {
             let r = rights_of(c, q.plugin)
@@ -383,7 +383,7 @@ fn answer_question(mut c: Core, ticket: u64, allow: bool) {
         .Restore => {
             c.m.apply(.Select { key: q.key.clone(), mode: .Replace })
             c.m.apply(.SetDetailOpen(true))
-            local_input(mut c, .LoadHistory(store_id_of(q.key)))
+            local_input(mut c, .LoadHistory(gn.contract.store_id_of(q.key)))
             end_question(mut c, ticket, Reply {})
         }
         .Tools => { open_tools(mut c, q.key); end_question(mut c, ticket, Reply {}) }
@@ -450,11 +450,11 @@ fn plugin_event(mut c: Core, move e: PluginEvent) {
             let id = "p${c.now}-${c.px.serial}"
             for p in r.places { if p.path == path && p.kind == kind { id = p.id.clone() } }
             if !r.places.any(|p| p.id == id) { r.places.push(gn.store.Place { id: id.clone(), kind, path: path.clone() }); put_rights(mut c, r) }
-            end_question(mut c, ticket, Reply { value: "{\"id\":${std.json.encode(id)},\"name\":${std.json.encode(last_part(path))}}" })
+            end_question(mut c, ticket, Reply { value: "{\"id\":${std.json.encode(id)},\"name\":${std.json.encode(gn.contract.leaf_of(path))}}" })
         }
         .Reply { ticket, reply: r } => reply(mut c, ticket, r)
         .Covered { ticket, key, file } => {
-            let game = active_game(c, store_id_of(key))
+            let game = active_game(c, gn.contract.store_id_of(key))
             if file.is_empty() { reply(mut c, ticket, Reply { code: "storage" }); return }
             let .Some(g) = game else { reply(mut c, ticket, Reply { code: "not_found" }); return }
             put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { custom_cover: .Some(file.clone()), revision: g.r.revision + 1u64, ..g.r.clone() }, ..g.clone() })
@@ -468,8 +468,6 @@ fn tell_settings(mut c: Core, plugin: str) {
     let .Some(p) = plugin_named(c, plugin) else { return }
     if p.manifest.events.contains("settings.changed") && active(c, p) { tell_extension(mut c, plugin, "settings.changed", "{}") }
 }
-
-fn last_part(path: str) -> str { let parts = slashes(path).split("/"); parts[parts.len() - 1u64].clone() }
 
 fn installed(mut c: Core, packs: Vec<(gn.store.Kept, bool)>) {
     let o = c.px.offer.clone()
@@ -625,12 +623,12 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
             done_reply()
         }
         "artwork.set" => {
-            if active_game(c, store_id_of(key)) is .None || provider_of(key) != MANUAL { return no_reply("not_found") }
+            if active_game(c, gn.contract.store_id_of(key)) is .None || !gn.contract.is_manual_key(key) { return no_reply("not_found") }
             let data = std.enc.base64_decode_vec(std.bytes.of_str(given_text(at, "base64")), .Standard) ?? []
             let end = picture_end(data)
             if end.is_empty() { return no_reply("bad_params") }
             c.px.serial += 1u64
-            c.jobs.push(.Plugin(.Cover { ticket: q.ticket, key: key.clone(), dir: c.setup.paths.covers_dir(), name: "${cover_prefix(store_id_of(key))}${c.now}${c.px.serial}.$end", bytes: data }))
+            c.jobs.push(.Plugin(.Cover { ticket: q.ticket, key: key.clone(), dir: c.setup.paths.covers_dir(), name: "${cover_prefix(gn.contract.store_id_of(key))}${c.now}${c.px.serial}.$end", bytes: data }))
             .None
         }
         "games.running" => { let keys = c.play.runs.keys(); .Some(Reply { value: "{\"keys\":${std.json.encode(keys)}}" }) }
@@ -643,7 +641,7 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
         "files.request" => question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Folder, reason: cut_text(given_text(at, "reason"), 300u64) })
         "runtimes.list" | "files.places" => {
             let kind: gn.store.PlaceKind = if q.method == "files.places" { .Folder } else { .Program }
-            .Some(Reply { value: "{\"items\":[${std.text.join(["{\"id\":${std.json.encode(x.id)},\"name\":${std.json.encode(last_part(x.path))}}" for x in r.places if x.kind == kind], ",")}]}" })
+            .Some(Reply { value: "{\"items\":[${std.text.join(["{\"id\":${std.json.encode(x.id)},\"name\":${std.json.encode(gn.contract.leaf_of(x.path))}}" for x in r.places if x.kind == kind], ",")}]}" })
         }
         "runtimes.remove" => { let id = given_text(at, "id"); r.places.retain(|x| x.id != id); r.launches.retain(|l| l.program != id); put_rights(mut c, r); done_reply() }
         "files.place" => { let id = given_text(at, "place"); for x in r.places { if x.id == id && x.kind is .Folder { return .Some(Reply { value: std.json.encode(x.path) }) } }; no_reply("not_found") }
@@ -659,26 +657,26 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
             question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Launch, reason: cut_text(given_text(at, "reason"), 300u64), key: key.clone(), program, arguments })
         }
         "backups.list" => {
-            let id = store_id_of(key)
-            if provider_of(key) != MANUAL || active_game(c, id) is .None { return no_reply("not_found") }
+            let id = gn.contract.store_id_of(key)
+            if !gn.contract.is_manual_key(key) || active_game(c, id) is .None { return no_reply("not_found") }
             .Some(Reply { value: "{\"items\":${std.json.encode([m.backup.clone() for m in c.local.metas if m.installation == id])}}" })
         }
         "backups.create" => {
             if !c.setup.windows { return no_reply("unsupported") }
-            if provider_of(key) != MANUAL || save_of(c, store_id_of(key)) is .None { return no_reply("not_found") }
-            local_input(mut c, .BackUp(store_id_of(key)))
+            if !gn.contract.is_manual_key(key) || save_of(c, gn.contract.store_id_of(key)) is .None { return no_reply("not_found") }
+            local_input(mut c, .BackUp(gn.contract.store_id_of(key)))
             done_reply()
         }
         "backups.restore" => {
             if !c.setup.windows { return no_reply("unsupported") }
-            if provider_of(key) != MANUAL || active_game(c, store_id_of(key)) is .None { return no_reply("not_found") }
+            if !gn.contract.is_manual_key(key) || active_game(c, gn.contract.store_id_of(key)) is .None { return no_reply("not_found") }
             question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Restore, reason: cut_text(given_text(at, "reason"), 300u64), key: key.clone() })
         }
         "saves.set" => {
             if !c.setup.windows { return no_reply("unsupported") }
             let place = given_text(at, "place")
-            if provider_of(key) != MANUAL || active_game(c, store_id_of(key)) is .None { return no_reply("not_found") }
-            for x in r.places { if x.id == place && x.kind is .Folder { local_input(mut c, .SetSaveLocation { installation: store_id_of(key), path: x.path.clone() }); return done_reply() } }
+            if !gn.contract.is_manual_key(key) || active_game(c, gn.contract.store_id_of(key)) is .None { return no_reply("not_found") }
+            for x in r.places { if x.id == place && x.kind is .Folder { local_input(mut c, .SetSaveLocation { installation: gn.contract.store_id_of(key), path: x.path.clone() }); return done_reply() } }
             no_reply("bad_params")
         }
         "tools.list" => .Some(Reply { value: "{\"items\":[${std.text.join(["{\"tool\":${std.json.encode(t.tool)},\"version\":${std.json.encode(t.version)}}" for t in c.tools.records if t.entry == key], ",")}]}" })
@@ -706,7 +704,7 @@ fn custom_start(c: Core, key: str) -> Option<(str, Vec<str>)> {
         if p.official || !active(c, p) { continue }
         let r = rights_of(c, p.manifest.id)
         if !r.granted.contains("game.custom_launch") { continue }
-        for l in r.launches { if l.key == key { for x in r.places { if x.id == l.program { let args: Vec<str> = [x.path.clone()]; for a in l.arguments { args.push(a.clone()) }; return .Some((folder_of(x.path), args)) } } } }
+        for l in r.launches { if l.key == key { for x in r.places { if x.id == l.program { let args: Vec<str> = [x.path.clone()]; for a in l.arguments { args.push(a.clone()) }; return .Some((gn.contract.folder_of(x.path), args)) } } } }
     }
     .None
 }

@@ -33,14 +33,17 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
     if a.signed_in() && !a.snap.sync.explained && !a.showing(.SyncInfo) { sync_info(a, mut v) }
 }
 
+/// The parts of the name of a list, such as "keep:<id>"; most names have only the first. It is not the
+/// key of a game.
+fn menu_parts(name: str) -> (str, str) { if name.contains(":") { (gn.contract.provider_of(name), gn.contract.store_id_of(name)) } else { (name.clone(), "") } }
+
 /// The open list of a `picker`.
 fn pick_menu(a: App, mut v: ui.View<Msg>, name: str) {
     let items: Vec<gn.uikit.MenuItem<Msg>> = []
     let right = false
     let w = a.at.w
-    let at = name.find(":") ?? name.len()
-    let rest: str = if at < name.len() { name[at + 1u64..name.len()].clone() } else { "" }
-    match name[0u64..at] {
+    let (kind, rest) = menu_parts(name)
+    match kind {
         "ach-sort" => {
             right = true
             w = 180.0
@@ -49,7 +52,7 @@ fn pick_menu(a: App, mut v: ui.View<Msg>, name: str) {
                 for s in ACH_SORTS { if x.has_rarity || s.0 is .MostRecent | .Name { items.push(choice_item(a.t(s.2), s.0 == now, .All([.Set { name: "ach-sort", value: s.1.clone() }, .Wheel { list: "ach", dy: -1000000.0, view: 0.0, total: 0.0 }]))) } }
             }
         }
-        "target" => { for c in a.snap.local.candidates { if c.fingerprint == rest { for t in c.targets { items.push(choice_item(file_name(t), t == found_target(a, c), .Set { name: name.clone(), value: t.clone() })) } } } }
+        "target" => { for c in a.snap.local.candidates { if c.fingerprint == rest { for t in c.targets { items.push(choice_item(gn.contract.leaf_of(t), t == found_target(a, c), .Set { name: name.clone(), value: t.clone() })) } } } }
         "editor-target" => {
             for d in a.dialogs {
                 if d is .LocalEditor(key) && a.snap.local.registration(registration_id(key)) is .Some(r) { for t in same_folder(a, r) { items.push(choice_item(t, t == a.text("ed-exe"), .EditorTarget(t.clone()))) } }

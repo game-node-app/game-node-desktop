@@ -47,15 +47,15 @@ fn exec_of(c: Core, g: gn.store.LocalGame, s: gn.store.Save, dest: str) -> Exec 
 }
 
 fn saves_input(mut c: Core, i: gn.contract.LocalInput) {
-    if !c.setup.windows { local_failed(mut c, NOT_HERE); return }
+    if !c.setup.windows { local_failed(mut c, not_here()); return }
     match i {
-        .PickSaves { installation, folder } => { if active_game(c, installation) is .Some(_) { c.jobs.push(.Local(.PickSave { id: installation.clone(), folder, title: if folder { local_word(c, "Choose the save folder", "Escolha a pasta dos saves") } else { local_word(c, "Choose the save file", "Escolha o arquivo de save") } })) } }
+        .PickSaves { installation, folder } => { if active_game(c, installation) is .Some(_) { c.jobs.push(.Local(.PickSave { id: installation.clone(), folder, title: if folder { host_texts(c).pick_save_folder } else { host_texts(c).pick_save_file } })) } }
         .SetSaveLocation { installation, path } => make_save(mut c, installation, .Path(path.trim().clone()))
         .ChooseSaveProfile { installation, title } => make_save(mut c, installation, .Title(title.trim().clone()))
-        .PickBackupDestination => c.jobs.push(.Local(.PickDestination(local_word(c, "Choose where to keep the copies", "Escolha onde guardar as cópias"))))
+        .PickBackupDestination => c.jobs.push(.Local(.PickDestination(host_texts(c).pick_backups)))
         .SaveBackupSettings(s) => {
             if !start(mut c) { return }
-            if !keep_valid(s.retention) { finish(mut c, BAD_TARGET); return }
+            if !keep_valid(s.retention) { finish(mut c, bad_target()); return }
             let guarded: Vec<str> = []
             for g in c.local.games { if !g.r.removed { guarded.push(g.r.root.clone()) } }
             for x in c.local.saves { for f in x.p.files { guarded.push(f.clone()) } }
@@ -84,7 +84,7 @@ fn saves_input(mut c: Core, i: gn.contract.LocalInput) {
 
 fn make_save(mut c: Core, id: str, wish: SaveWish) {
     if !start(mut c) { return }
-    let .Some(g) = active_game(c, id) else { finish(mut c, BAD_TARGET); return }
+    let .Some(g) = active_game(c, id) else { finish(mut c, bad_target()); return }
     lane(mut c, .MakeSave { game: g, wish: wish.clone(), dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone() })
 }
 
@@ -97,7 +97,7 @@ fn work_id(mut c: Core) -> str { c.local.serial += 1u64; "b${c.now}-${c.local.se
 fn back_up(mut c: Core, id: str) {
     if !start(mut c) { return }
     let ready: Option<gn.store.Save> = match save_of(c, id) { .Some(s) => if s.p.support is .Supported | .NoSaves { .Some(s) } else { .None }, .None => .None }
-    let .Some(s) = ready else { finish(mut c, BAD_TARGET); return }
+    let .Some(s) = ready else { finish(mut c, bad_target()); return }
     let job = work_id(mut c)
     put_work(mut c, gn.store.Work { j: gn.contract.BackupJob { id: job, installation: id.clone(), profile: s.p.id.clone(), destination: c.local.settings.destination.clone(), state: .Queued, ready_at: c.now }, revision: s.p.revision })
     finish(mut c, "")
@@ -107,7 +107,7 @@ fn back_up(mut c: Core, id: str) {
 /// A play session ended: its saves are copied once the game had time to write them.
 fn local_stopped(mut c: Core, key: str, period: str, at: i64, seconds: i64) {
     if !c.setup.windows { return }
-    let .Some(g) = active_game(c, store_id_of(key)) else { return }
+    let .Some(g) = active_game(c, gn.contract.store_id_of(key)) else { return }
     let .Some(s) = save_of(c, g.r.id) else { return }
     if !c.local.settings.automatic || s.p.automatic == Option.Some(false) || !(s.p.support is .Supported | .NoSaves) { return }
     for w in c.local.works.clone() {
@@ -174,7 +174,7 @@ fn load_history(mut c: Core, id: str) {
 }
 
 fn history_read(mut c: Core, id: str, versions: Vec<gn.contract.BackupVersion>) {
-    if !c.m.selected_keys().is_empty() && c.m.selected_keys()[0] != "$MANUAL:$id" { return }
+    if !c.m.selected_keys().is_empty() && c.m.selected_keys()[0] != gn.contract.manual_key(id) { return }
     let sum: u64 = 0
     for v in versions { sum += v.bytes }
     c.snap.local.versions = versions.clone()
@@ -193,7 +193,7 @@ fn version_exec(c: Core, v: gn.contract.BackupVersion) -> Option<Exec> {
 fn preview_restore(mut c: Core, id: str, backup: str) {
     for v in c.snap.local.versions.clone() {
         if v.installation != id || v.id != backup { continue }
-        let .Some(x) = version_exec(c, v) else { local_failed(mut c, BAD_TARGET); return }
+        let .Some(x) = version_exec(c, v) else { local_failed(mut c, bad_target()); return }
         lane(mut c, .PlanRestore { version: v.clone(), exec: x })
         return
     }
@@ -204,8 +204,8 @@ fn confirm_restore(mut c: Core) {
     c.local.restore = .None
     c.snap.local.restore = .None
     if !start(mut c) { return }
-    let .Some(x) = version_exec(c, v) else { finish(mut c, BAD_TARGET); return }
-    if c.play.runs.contains(x.game.key()) { finish(mut c, "local operation failed: game is running"); return }
+    let .Some(x) = version_exec(c, v) else { finish(mut c, bad_target()); return }
+    if c.play.runs.contains(x.game.key()) { finish(mut c, bad(.GameRunning, "game is running").text); return }
     lane(mut c, .Restore { version: v, exec: x, now: c.now })
 }
 

@@ -109,6 +109,8 @@ pub struct App {
     pub snap: gn.contract.Snapshot = gn.contract.Snapshot {}
     pub loc: gn.i18n.Locale = .En
     pub out: Vec<gn.contract.Command> = []
+    /// What `on` asks of the window after a message.
+    window_out: Vec<ui.WindowCommand> = []
     pub w: f32 = 1280.0
     pub h: f32 = 800.0
     pub maximized: bool = false
@@ -243,15 +245,32 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
 /// A store account that was checked this many seconds ago is checked again when its page opens.
 const FRESH: i64 = 300
 
-fn send(mut a: App, move c: gn.contract.Command) { if c is .Library(x) && x.is_text_edit() { a.edits += 1u64 }; a.out.push(move c) }
+fn send(mut a: App, move c: gn.contract.Command) {
+    if c is .Library(x) && x.is_text_edit() { a.edits += 1u64 }
+    // A new copy answers the old failure.
+    if c is .CopyText(_) { a.toasts.retain(|t| t.id != COPY_FAILED) }
+    a.out.push(move c)
+}
 
 pub fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+    let resized = msg is .Changed(_)
+    // Read before the update, because a hidden window has no place.
+    let place: Option<gn.contract.WindowGeometry> = if msg is .CloseAsked { a.leaving() } else { .None }
+    update(mut a, move msg, mut cmds)
+    for cmd in std.mem.take(mut a.window_out) { let _ = ui.window_command(ui.main_window(), cmd) }
+    if resized { a.maximized = ui.window_state(ui.main_window()).maximized }
+    // When the program quits instead, its end saves the place.
+    if a.hidden && place is .Some(g) { send(mut a, .SaveWindow(g)) }
+}
+
+/// What a message does to the state. It does not touch the window: `on` runs `window_out`.
+fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     a.touched = true
     match move msg {
         .None => {}
         .Do(c) => { close_menu(mut a); send(mut a, move c) }
         .Lib(i) => { close_menu(mut a); send(mut a, .Library(move i)) }
-        .All(list) => { for m in move list { on(mut a, move m, mut cmds) } }
+        .All(list) => { for m in move list { update(mut a, move m, mut cmds) } }
         .Go(p) => { close_menu(mut a); if p is .Catalog && !(a.page is .Catalog) { want(mut a, "catalog") }; a.page = p }
         .Scope(s) => {
             close_menu(mut a)
@@ -319,21 +338,19 @@ pub fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHo
         .Dismiss(key) => a.dismissed.push(move key)
         .DropToast(id) => a.toasts.retain(|t| t.id != id)
         .Set { name, value } => { close_menu(mut a); a.values.insert(move name, move value) }
-        .Window(cmd) => { let _ = ui.window_command(ui.main_window(), cmd) }
+        .Window(cmd) => a.window_out.push(cmd)
         .Changed(info) => {
             a.w = info.w
             a.h = info.h
-            a.maximized = ui.window_state(ui.main_window()).maximized
             columns(mut a)
         }
         .CloseAsked => {
             // Only Windows keeps the app in the tray; a Linux desktop may have no tray at all.
             if !(a.snap.info.windows && a.snap.preferences.close_to_tray && a.snap.info.background_supported) { cmds.quit(); return }
             close_menu(mut a)
-            if a.leaving() is .Some(g) { send(mut a, .SaveWindow(g)) }
             a.hidden = true
         }
-        .Raise => { let _ = ui.window_command(ui.main_window(), .Focus) }
+        .Raise => a.window_out.push(.Focus)
         .Quit => { cmds.quit() }
         .Tick => { let now = a.snap.now; a.toasts.retain(|t| t.until == 0 || t.until > now) }
         .Wake => {}
@@ -350,7 +367,7 @@ pub fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHo
         .Discard => {
             drop_draft(mut a)
             a.dialogs.retain(|d| !(d is .DiscardDraft))
-            if a.after is .Some(t) { on(mut a, .Settings(t), mut cmds) } else { a.dialogs.retain(|d| !(d is .Settings)) }
+            if a.after is .Some(t) { update(mut a, .Settings(t), mut cmds) } else { a.dialogs.retain(|d| !(d is .Settings)) }
         }
         .Say(key) => say(mut a, key)
         .CatalogPress { id, button, x, y } => catalog_press(mut a, id, button, x, y)
@@ -383,7 +400,7 @@ fn say(mut a: App, key: str) { let text = a.t(key); a.toast(Toast { id: key.clon
 
 fn close_menu(mut a: App) { a.menu = .None; a.sub = .None; a.tip = "" }
 
-fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) {
     match d {
         .Palette => { a.set_text("palette", ""); a.palette_at = 0u64; a.dialogs.retain(|x| !(x is .Palette)); want(mut a, "palette") }
         .SaveView => { a.set_text("view-name", ""); let _ = a.values.remove("view-touched"); want(mut a, "view-name") }
@@ -455,7 +472,7 @@ fn activate(mut a: App) {
 
 fn launch_or_install(mut a: App, key: str) {
     let kind: Option<gn.contract.LaunchKind> = .None
-    if a.snap.library is .Some(l) { for r in l.rows { if r.key == key { kind = primary_action(r) } } }
+    if a.snap.library is .Some(l) { for r in l.rows { if r.key == key { kind = primary_action(a, r) } } }
     if kind is .Some(k) { send(mut a, .Launch { key: key.clone(), kind: k }) }
 }
 

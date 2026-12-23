@@ -22,10 +22,10 @@ fn wall(a: App) -> Vec<str> {
 
 fn provider_button(a: App, mut v: ui.View<Msg>, p: gn.contract.Provider, w: f32) {
     let (name, letter) = match p { .Google => ("Google", "G"), .Discord => ("Discord", "D"), .Twitter => ("Twitter", "X") }
-    let style = v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), pad: ui.Insets.xy(13.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) })
+    let style = v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), pad: ui.Insets.xy(13.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) })
     v.row(name, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 44.0 }, gap: 12.0, align: .Center, style }, |mut v| {
         v.on_click(.Do(.Auth(.StartSignIn(p.clone()))))
-        v.row("l", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_FLOATING)), radius: 5.0 }) }, |mut v| {
+        v.row("l", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_FLOATING)), radius: gn.uikit.RADIUS_SEGMENT }) }, |mut v| {
             gn.uikit.txt(mut v, "t", letter, gn.uikit.Ink { size: 12.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY })
         })
         gn.uikit.txt_fill(mut v, "t", a.tp("auth.continueWith", [("provider", name.clone())]), gn.uikit.Ink { size: 14.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
@@ -74,13 +74,13 @@ fn mural(a: App, mut v: ui.View<Msg>, w: f32) {
             if x >= w || y >= h { continue }
             // A list moves its rows to any place, also over the left and top edges.
             v.list("t$n", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }, ui.ListAt { first: 0, end: 1, anchor: 0, top: y, sticky: .None, count: 1, left: 0.0 - x }, |mut v| {
-                let round = v.style(ui.Style { radius: 8.0, bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_RAISED, 0.55)), opacity: 0.3 })
+                let round = v.style(ui.Style { radius: gn.uikit.RADIUS_MD, bg: .Some(gn.uikit.rgba(gn.uikit.COLOR_RAISED, 0.55)), opacity: 0.3 })
                 if a.covers.lookup(files[n]) is .Some(id) { v.image_styled("i", ui.Size { w: 150.0, h: 200.0 }, id, round) }
                 else { v.rect("i", ui.Box { w: .Fixed { pt: 150.0 }, h: .Fixed { pt: 200.0 }, style: round }) }
             })
         }
-        fade(mut v, "side", w, h, 0x111111u32, 0.25, 0.95, false)
-        fade(mut v, "down", w, h, 0x161616u32, 0.6, 1.0, true)
+        fade(mut v, "side", w, h, gn.uikit.COLOR_CHROME, 0.25, 0.95, false)
+        fade(mut v, "down", w, h, gn.uikit.COLOR_BACKGROUND, 0.6, 1.0, true)
         v.col("text", ui.Box { h: .Fill, gap: 8.0, justify: .End, pad: ui.Insets.all(42.0) }, |mut v| {
             gn.uikit.para(mut v, "a", a.t("auth.storesHeadline"), std.num.min<f32>(520.0, w - 84.0), gn.uikit.Ink { size: 28.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
             gn.uikit.para(mut v, "b", a.t("auth.storesBody"), std.num.min<f32>(520.0, w - 84.0), gn.uikit.Ink { size: 15.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 22.0 })
@@ -99,7 +99,7 @@ pub fn signed_out(a: App, mut v: ui.View<Msg>) {
         v.stack("right", ui.Box { w: .Fixed { pt: vw - left }, h: .Fill }, |mut v| {
             v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }, |mut v| {
                 v.col("b", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 20.0 }, |mut v| {
-                    gn.uikit.logo_in(mut v, "logo", 83.0, 32.0, gn.uikit.rgb(0xFFFFFFu32))
+                    gn.uikit.logo_in(mut v, "logo", 83.0, 32.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_PRIMARY))
                     v.col("t", ui.Box { h: .Hug, gap: 5.3 }, |mut v| {
                         gn.uikit.para(mut v, "h", a.t("Welcome to GameNode"), room, gn.uikit.Ink { size: 26.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
                         gn.uikit.para(mut v, "s", a.t("Sign in with your GameNode account in your browser."), room, gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
@@ -137,8 +137,8 @@ pub fn signed_out(a: App, mut v: ui.View<Msg>) {
         })
     })
     if auth is .Pending { awaiting_browser, can_reopen, reopen_failed, .. } {
-        let p = gn.uikit.confirm(mut v, "pending", .Brand, .ExternalLink, a.t("auth.pendingTitle"), a.t("auth.pendingBody"), 0.0, Msg.Do(.Auth(.CancelSignIn)), 420.0)
-        v.row("w", ui.Box { h: .Hug, gap: 10.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.all(11.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        let p = gn.uikit.confirm(mut v, "pending", .Brand, .ExternalLink, a.t("auth.pendingTitle"), a.t("auth.pendingBody"), Msg.Do(.Auth(.CancelSignIn)), 420.0)
+        v.row("w", ui.Box { h: .Hug, gap: 10.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.all(11.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
             gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
             gn.uikit.para(mut v, "t", a.t(if awaiting_browser { "auth.pendingWaiting" } else { "auth.pendingConfirming" }), 320.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
         })

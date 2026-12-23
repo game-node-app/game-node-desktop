@@ -83,14 +83,14 @@ fn ach_want(mut c: Core, store: str, ids: Vec<str>, why: Why) {
 fn store_ids(c: Core, store: str) -> Vec<str> { [e.store_id.clone() for e in c.m.entries.values_view() if e.provider == store && e.visible() && !c.m.excluded.contains(e.key)] }
 
 fn ach_import(mut c: Core, store: str) { let ids = store_ids(c, store); ach_want(mut c, store, ids, .Import) }
-fn ach_exited(mut c: Core, key: str) { ach_want(mut c, provider_of(key), [store_id_of(key)], .Exit) }
+fn ach_exited(mut c: Core, key: str) { ach_want(mut c, gn.contract.provider_of(key), [gn.contract.store_id_of(key)], .Exit) }
 
 /// The selected game gets fresh achievements first.
 fn ach_selected(mut c: Core) {
     let key = if c.m.selected.len() == 1u64 { c.m.focus.clone() } else { "" }
     if key == c.ach.last_selected { return }
     c.ach.last_selected = key.clone()
-    if !key.is_empty() { ach_want(mut c, provider_of(key), [store_id_of(key)], .Selected) }
+    if !key.is_empty() { ach_want(mut c, gn.contract.provider_of(key), [gn.contract.store_id_of(key)], .Selected) }
 }
 
 fn ach_tick(mut c: Core) {
@@ -157,7 +157,7 @@ fn ach_answer(mut c: Core, store: str, gen: u64, results: Vec<AchResult>) {
         let g = match r.answer {
             .Ready(list) => {
                 let next = list.clone()
-                if c.ach.open == "$store:${r.id}" {
+                if c.ach.open == gn.contract.entry_key(store, r.id) {
                     if c.ach.list.clone() is .Some(shown) { keep_rarity(mut next, shown) }
                     c.ach.list = .Some(next.clone())
                 }
@@ -180,13 +180,13 @@ fn ach_answer(mut c: Core, store: str, gen: u64, results: Vec<AchResult>) {
     }
     if slow { c.ach.stores[k].wait = std.num.clamp(c.ach.stores[k].wait * 2, 60, HOUR); c.ach.stores[k].paused = c.now + c.ach.stores[k].wait } else { c.ach.stores[k].wait = 0 }
     if !saves.is_empty() { c.writes.push(.Write([.Achievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), games: move saves }])) }
-    if c.snap.achievements is .Some(v) { if provider_of(v.entry_key) == store && results.any(|r| r.id == store_id_of(v.entry_key)) { ach_open(mut c, v.entry_key.clone()) } }
+    if c.snap.achievements is .Some(v) { if gn.contract.provider_of(v.entry_key) == store && results.any(|r| r.id == gn.contract.store_id_of(v.entry_key)) { ach_open(mut c, v.entry_key.clone()) } }
     c.dirty = true
 }
 
 fn ach_summary(c: Core, key: str) -> Option<gn.contract.AchievementSummary> {
-    let .Some(k) = ach_at(c, provider_of(key)) else { return .None }
-    match c.ach.stores[k].games.lookup(store_id_of(key)) { .Some(g) => .Some(g.summary.clone()), .None => .None }
+    let .Some(k) = ach_at(c, gn.contract.provider_of(key)) else { return .None }
+    match c.ach.stores[k].games.lookup(gn.contract.store_id_of(key)) { .Some(g) => .Some(g.summary.clone()), .None => .None }
 }
 
 /// The cache keeps the address of a picture; the view gets its file, when it is here.
@@ -219,7 +219,7 @@ fn ach_clear_icons(mut c: Core) { c.ach.icons = Map.new(); c.jobs.push(.ClearIco
 
 /// The saved list of the open game arrived.
 fn ach_read(mut c: Core, store: str, account: str, id: str, list: Vec<gn.contract.AchievementRecord>) {
-    let key = "$store:$id"
+    let key = gn.contract.entry_key(store, id)
     let .Some(k) = ach_at(c, store) else { return }
     if c.ach.open != key || c.ach.list is .Some(_) || c.ach.stores[k].owner != account { return }
     c.ach.list = .Some(list.clone())
@@ -228,16 +228,16 @@ fn ach_read(mut c: Core, store: str, account: str, id: str, list: Vec<gn.contrac
 
 /// Opens (or renews) the list of one game. The text of a hidden, locked achievement stays away from the view.
 fn ach_open(mut c: Core, key: str) {
-    let store = provider_of(key)
+    let store = gn.contract.provider_of(key)
     if c.ach.open != key { c.ach.open = key.clone(); c.ach.list = .None }
     let v = gn.contract.AchievementListView { entry_key: key.clone(), provider_name: store.clone() }
-    for s in c.stores { if s.info.id == store { v.provider_name = s.info.name.clone(); v.connected = s.state is .Connected | .Checking | .Unreachable; v.has_provider_page = !fill_id(s.info.achievements_page, store_id_of(key)).is_empty() } }
+    for s in c.stores { if s.info.id == store { v.provider_name = s.info.name.clone(); v.connected = s.state is .Connected | .Checking | .Unreachable; v.has_provider_page = !fill_id(s.info.achievements_page, gn.contract.store_id_of(key)).is_empty() } }
     if ach_at(c, store) is .Some(k) {
-        if c.ach.stores[k].games.lookup(store_id_of(key)) is .Some(g) {
+        if c.ach.stores[k].games.lookup(gn.contract.store_id_of(key)) is .Some(g) {
             let list: Vec<gn.contract.AchievementRecord> = []
             // Until the saved list is here, the state stays empty: the dialog shows that it loads.
             if c.ach.list.clone() is .Some(l) { list = l.clone() } else if g.summary.total > 0u64 {
-                c.writes.push(.ReadAchievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), id: store_id_of(key) })
+                c.writes.push(.ReadAchievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), id: gn.contract.store_id_of(key) })
                 c.snap.achievements = .Some(move v)
                 c.dirty = true
                 return
@@ -259,10 +259,10 @@ fn ach_open(mut c: Core, key: str) {
 }
 
 fn ach_refresh(mut c: Core, key: str) {
-    let store = provider_of(key)
+    let store = gn.contract.provider_of(key)
     let .Some(k) = ach_at(c, store) else { return }
     c.ach.order += 1u64
-    let id = store_id_of(key)
+    let id = gn.contract.store_id_of(key)
     c.ach.stores[k].queue = [w.clone() for w in c.ach.stores[k].queue if w.id != id]
     c.ach.stores[k].queue.push(Want { id, level: 1u64, due: c.now, order: c.ach.order })
     ach_next(mut c, k)

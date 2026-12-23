@@ -84,11 +84,12 @@ fn journal(mut c: Core, msg: Msg) {
             .Finished => {}
         }
         .Opened(ok) => { if !ok { warn(mut c, "could not open an address or a folder") } }
+        .Copied(ok) => { if !ok { warn(mut c, "could not copy a text to the clipboard") } }
         .SettingFailed(_) => warn(mut c, "could not save the settings")
         .Local(e) => local_line(mut c, e)
         .Tool(e) => match e {
             .Fetched { tool, releases, .. } => { if releases is .None { warn(mut c, "could not read the $tool releases") } }
-            .Done { error, .. } => { if !error.is_empty() { warn(mut c, "game tool operation failed: $error") } }
+            .Done { error, .. } => { if error is .Some(x) { warn(mut c, "game tool operation failed: ${x.code}: ${x.text}") } }
             _ => {}
         }
         .Note(text) => warn(mut c, text)

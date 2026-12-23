@@ -17,6 +17,8 @@
 #define GNOS_OP_FOLDER 11
 #define GNOS_OP_PROGRAMS 12
 #define GNOS_OP_UNPACK 13
+#define GNOS_OP_COPY 14
+#define GNOS_OP_GIVE 15
 
 typedef struct {
     uint8_t *data;

@@ -2,6 +2,10 @@ namespace gn.contract
 
 // Game tools (ReShade, OptiScaler, ...).
 
+/// What a tool does. The interface has a picture and a description for each kind.
+@derive(Copy, Eq, Show)
+pub enum ToolKind { Other, Upscaler }
+
 @derive(Copy, Eq, Show)
 pub enum ToolInstallState { Installing, Installed, Updating, Uninstalling }
 
@@ -16,13 +20,17 @@ pub struct GameToolView {
     pub proxy_dll: Option<str> = .None
     pub target_exe: str = ""
     pub state: ToolInstallState = .Installed
-    pub summary: str = ""
+    pub kind: ToolKind = .Other
 }
+
+/// What a found program is. `Shipping` is the real program of a game made with Unreal Engine.
+@derive(Copy, Eq, Show)
+pub enum TargetRole { Game, Shipping, Launcher }
 
 @derive(Eq)
 pub struct TargetCandidate {
     pub relative_exe: str
-    pub label: str
+    pub role: TargetRole = .Game
     pub architecture: str = ""
     pub preferred: bool = false
 }
@@ -30,10 +38,22 @@ pub struct TargetCandidate {
 @derive(Copy, Eq, Show)
 pub enum AntiCheatSystem { EasyAntiCheat, BattlEye, Blocklisted }
 
+/// What shows that a game has anti-cheat.
+@derive(Eq)
+pub enum AntiCheatEvidence {
+    /// The plugin of the store names the game.
+    StoreList
+    /// The part of the title that is on the list of the app.
+    BlockedTitle(str)
+    /// Files, below the game folder.
+    EasyAntiCheatFile(str)
+    BattlEyeFile(str)
+}
+
 @derive(Eq)
 pub struct AntiCheatReport {
     pub detected: Vec<AntiCheatSystem> = []
-    pub evidence: Vec<str> = []
+    pub evidence: Vec<AntiCheatEvidence> = []
 }
 
 @derive(Eq)
@@ -60,14 +80,23 @@ pub struct ToolRelease {
 }
 
 @derive(Copy, Eq, Show)
-pub enum ToolErrorCode { PickerUnsupported, PickerFailed, TargetOutsideInstallDir, TargetExeNotFound, InstallDirNotFound }
+pub enum ToolErrorCode {
+    PickerUnsupported, PickerFailed, TargetOutsideInstallDir, TargetExeNotFound, InstallDirNotFound
+    GameRunning, ProcessesUnknown, AntiCheatUnconfirmed, NoTarget, NoVersion, UnknownTool, BadProxy
+    DownloadFailed, ChecksumMismatch, BadPackage
+    /// A copy of a file of the game is not as it was, so the tool cannot go.
+    BackupDamaged
+    DiskFailed
+}
 
 @derive(Eq)
 pub enum ToolOperation {
-    Installing { percent: Option<u64>, message: str }
-    Updating { percent: Option<u64>, message: str }
+    /// `tool` is the name of the tool.
+    Installing { percent: Option<u64>, tool: str, version: str }
+    Updating { percent: Option<u64>, tool: str, version: str }
     Uninstalling
-    Failed { message: str, code: Option<ToolErrorCode> }
+    /// The interface explains `code`; `message` is a detail for the log.
+    Failed { message: str, code: ToolErrorCode }
 }
 
 @derive(Eq)
@@ -91,9 +120,11 @@ pub struct ToolModalView {
 pub struct ToolCatalogItem {
     pub id: str
     pub name: str
-    pub summary: str = ""
+    pub kind: ToolKind = .Other
     pub license: str = ""
     pub source_url: str = ""
+    /// The settings file that an install can put back to its first state; empty when there is none.
+    pub config_file: str = ""
 }
 
 @derive(Eq)

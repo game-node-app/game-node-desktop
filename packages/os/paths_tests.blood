@@ -9,14 +9,14 @@ test "locations follow the documented layout" {
         assert paths.tools_cache_dir().ends_with("tools\\cache")
         assert paths.tool_backups_dir().ends_with("private\\tool-backups")
         assert paths.credential_file().ends_with("session-token")
-        assert paths.login_profile_dir("steam").ends_with("login\\steam")
+        assert paths.login_profile_dir("shop").ends_with("login\\shop")
         return
     }
     assert paths.data_dir() == "/base/gamenode-blood"
     assert paths.database_file() == "/base/gamenode-blood/gamenode.sqlite3"
     assert paths.covers_dir() == "/base/gamenode-blood/covers"
     assert paths.credential_file() == "/base/gamenode-blood/private/session-token"
-    assert paths.login_profile_dir("steam") == "/base/gamenode-blood/private/login/steam"
+    assert paths.login_profile_dir("shop") == "/base/gamenode-blood/private/login/shop"
     assert paths.tools_cache_dir() == "/base/gamenode-blood/tools/cache"
     assert paths.tool_backups_dir() == "/base/gamenode-blood/private/tool-backups"
     assert paths.logs_dir() == "/base/gamenode-blood/logs"

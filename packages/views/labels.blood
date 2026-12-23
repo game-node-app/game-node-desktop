@@ -15,17 +15,26 @@ pub fn capital(s: str) -> str {
     "$first$rest"
 }
 
+/// The library knows this provider, and it can install games.
+pub fn can_install(a: App, id: str) -> bool {
+    if a.snap.library is .Some(l) { for p in l.providers { if p.id == id { return p.can_install } } }
+    false
+}
+
 pub fn provider_icon(a: App, id: str) -> gn.uikit.IconName {
     if a.snap.library is .Some(l) { for p in l.providers { if p.id == id { return gn.uikit.IconName.named(p.icon) ?? .DeviceGamepad2 } } }
-    if id == "manual" || id == "drm-free" { .Folder } else { .DeviceGamepad2 }
+    .DeviceGamepad2
 }
 
 /// What a double click, Enter or the round button of a tile does.
-pub fn primary_action(r: gn.contract.Row) -> Option<gn.contract.LaunchKind> {
+pub fn primary_action(a: App, r: gn.contract.Row) -> Option<gn.contract.LaunchKind> {
     if r.running { .None } else if r.installed { .Some(.Play) }
-    else if (r.owned || r.shared) && r.provider != "manual" && r.provider != "drm-free" { .Some(.Install) }
+    else if (r.owned || r.shared) && can_install(a, r.provider) { .Some(.Install) }
     else { .None }
 }
+
+pub fn tool_icon(k: gn.contract.ToolKind) -> gn.uikit.IconName { match k { .Upscaler => .Bolt, .Other => .Tool } }
+pub fn tool_about(a: App, k: gn.contract.ToolKind) -> str { match k { .Upscaler => a.t("tools.aboutUpscaler"), .Other => "" } }
 
 pub fn match_tone(s: gn.contract.MatchStatus) -> gn.uikit.Tone {
     match s { .Matched { .. } => .Success, .Ambiguous { .. } => .Warning, _ => .Neutral }

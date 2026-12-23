@@ -20,6 +20,7 @@ pub struct Seen {
     pub storage: Option<gn.contract.StorageProblem> = .None
     pub plugin_problems: u64 = 0
     pub plugin_note: u64 = 0
+    pub copies: u64 = 0
 }
 
 const STAY: i64 = 6
@@ -73,13 +74,29 @@ fn store_notices(mut a: App, s: gn.contract.Snapshot) {
     }
 }
 
+/// The text of `Msg.Say` that says that a copy is in the clipboard.
+const COPIED: str = "Copied to the clipboard."
+const INFO_COPIED: str = "settings.about.infoCopied"
+const COPY_FAILED: str = "copy-failed"
+
+/// The interface says "copied" at once; this takes it back when the copy did not reach the clipboard.
+fn copy_notice(mut a: App, s: gn.contract.Snapshot) {
+    if s.copy_errors == a.seen.copies { return }
+    a.seen.copies = s.copy_errors
+    a.toasts.retain(|t| t.id != COPIED && t.id != INFO_COPIED)
+    if a.value("log-copied") == "1" { a.values.insert("log-copied", "") }
+    let title = a.t("Notify::Could not copy to the clipboard. Try again.")
+    a.toast(Toast { id: COPY_FAILED.clone(), tone: .Danger, title })
+}
+
 pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     store_notices(mut a, s)
+    copy_notice(mut a, s)
     plugin_notices(mut a, s)
     let account = if s.auth is .SignedIn(u) { u.id.clone() } else { "" }
     let mark = launch_mark(s)
     let .Some(l) = s.library else {
-        if !a.seen.ready || a.seen.account != account { a.seen = Seen { plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, account, launch: mark, preferences: s.preference_errors, storage: a.seen.storage } }
+        if !a.seen.ready || a.seen.account != account { a.seen = Seen { plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, account, launch: mark, preferences: s.preference_errors, storage: a.seen.storage, copies: s.copy_errors } }
         return
     }
     let add = if s.add_notice is .Some(n) { n.summary.run_id } else { 0u64 }
@@ -89,7 +106,7 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     let hidden = if l.last_hidden is .Some(x) { x.run } else { 0u64 }
     let error = s.local.error.clone() ?? ""
     if !a.seen.ready || !a.seen.library || a.seen.account != account {
-        a.seen = Seen { plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, library: true, account, add, undo, bulk, view, hidden, launch: mark, local: error, preferences: s.preference_errors, storage: a.seen.storage, connecting: std.mem.take(mut a.seen.connecting) }
+        a.seen = Seen { plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, library: true, account, add, undo, bulk, view, hidden, launch: mark, local: error, preferences: s.preference_errors, storage: a.seen.storage, copies: s.copy_errors, connecting: std.mem.take(mut a.seen.connecting) }
         return
     }
     if add != a.seen.add && s.add_notice is .Some(n) {
@@ -122,7 +139,7 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     }
     if mark != a.seen.launch {
         a.seen.launch = mark.clone()
-        if s.launch is .Some(x) && x.failed is .Some(e) && e is .Incomplete && is_local(x.entry_key) {
+        if s.launch is .Some(x) && x.failed is .Some(e) && e is .Incomplete && gn.contract.is_manual_key(x.entry_key) {
             let name = x.entry_key.clone()
             for p in l.palette { if p.key == x.entry_key { name = p.title.clone() } }
             let title = a.t1("Notify::Couldn't start {}", name)
@@ -138,7 +155,19 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     }
 }
 
-pub fn local_error(a: App, code: str) -> str { a.t(code) }
+/// Explains a text of `gn.contract.LocalProblem`; its detail is only for the log.
+pub fn local_error(a: App, text: str) -> str {
+    let .Some(p) = gn.contract.LocalProblem.of(text) else { return a.t("Library::The request could not be completed") }
+    a.t(match p {
+        .NotHere => "drmFree.problemNotHere", .BadTarget => "drmFree.problemBadTarget", .Changed => "drmFree.problemChanged"
+        .PickerFailed => "drmFree.problemPickerFailed", .GameListMissing => "drmFree.problemGameListMissing", .FolderUnreadable => "drmFree.problemFolderUnreadable"
+        .Overlap => "drmFree.problemOverlap", .DiskFailed => "drmFree.problemDiskFailed", .LinkInBackup => "drmFree.problemLinkInBackup"
+        .StopUnknown => "drmFree.problemStopUnknown", .GameRunning => "drmFree.problemGameRunning", .NeedsPlace => "drmFree.problemNeedsPlace"
+        .HelperMissing => "drmFree.problemHelperMissing", .HelperFailed => "drmFree.problemHelperFailed", .ChooseProfile => "drmFree.problemChooseProfile"
+        .PreviewFailed => "drmFree.problemPreviewFailed", .VersionMissing => "drmFree.problemVersionMissing", .RestorePreviewFailed => "drmFree.problemRestorePreviewFailed"
+        .RecoveryFailed => "drmFree.problemRecoveryFailed", .RestorePartial => "drmFree.problemRestorePartial"
+    })
+}
 
 fn four(a: App, x: gn.contract.AddSummary, key: str) -> str { put(put(put(put(a.t(key), "${x.added}"), "${x.already_present}"), "${x.skipped}"), "${x.failed}") }
 
@@ -156,18 +185,20 @@ fn add_toast(mut a: App, x: gn.contract.AddSummary) {
     a.toast(Toast { id, tone: if ok { .Success } else if x.failed > 0u64 { .Danger } else { .Neutral }, title, body, actions: move actions })
 }
 
+/// The cards lie over everything, but only the cards take the pointer: the page or the window under
+/// them keeps the keyboard and its clicks.
 pub fn toasts(a: App, mut v: ui.View<Msg>) {
     if a.toasts.is_empty() { return }
-    v.col("toasts", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .End, justify: .End, pad: ui.Insets.all(24.0), style: v.style(ui.Style { overlay: true }) }, |mut v| {
+    v.col("toasts", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .End, justify: .End, pad: ui.Insets.all(24.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }, |mut v| {
         v.decorative()
         for t in a.toasts {
             let bar = if t.tone is .Neutral { gn.uikit.COLOR_BRAND } else { t.tone.color() }
             let ink = if t.tone is .Neutral { gn.uikit.COLOR_TEXT_SECONDARY } else { t.tone.color() }
             let name: gn.uikit.IconName = match t.tone { .Success => .CircleCheck, .Danger => .CircleX, .Warning => .AlertTriangle, .Brand => .Download, .Neutral => .InfoCircle }
-            let style = v.style(gn.uikit.shadow(ui.Style { blocks_input: true, pad: ui.Insets.all(12.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_OVERLAY))) }, gn.uikit.SHADOW_NOTIFICATION))
+            let style = v.style(gn.uikit.shadow(ui.Style { blocks_input: true, pad: ui.Insets.all(12.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_OVERLAY))) }, gn.uikit.SHADOW_NOTIFICATION))
             let room: f32 = 380.0 - 26.0 - 41.0 - 34.0
             v.row(t.id, ui.Box { w: .Fixed { pt: 380.0 }, h: .Hug, gap: 10.0, align: .Center, style }, |mut v| {
-                v.rect("bar", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(bar)), radius: 2.0 }) })
+                v.rect("bar", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 36.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(bar)), radius: gn.uikit.RADIUS_XS }) })
                 gn.uikit.spin_icon(mut v, "i", if t.busy { .Loader2 } else { name }, 18.0, gn.uikit.rgb(ink))
                 v.col("c", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
                     gn.uikit.para(mut v, "t", t.title, room, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 16.0 })

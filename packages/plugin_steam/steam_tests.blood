@@ -146,7 +146,7 @@ test "an old session is renewed with the login cookie and a dead one expires" {
     provide { std.sys.Clock.Live, std.tasks.PoolTasks, Fake(move log, answers) } {
         let s = open_session("steamLoginSecure=old; steamRefresh_steam=765%7C%7Ctoken", "n")?
         assert s.cookie == "steamLoginSecure=fresh; steamRefresh_steam=765%7C%7Ctoken"
-        assert (try { let _ = renew("steamLoginSecure=old", "n")?; false } catch { gn.contract.CatalogError.Expired => true, _ => false })
+        assert (try { let _ = renew("steamLoginSecure=old", "n")?; false } catch { StoreError.Expired => true, _ => false })
     }
 }
 
@@ -165,7 +165,7 @@ test "games and achievements are read, a private account is told apart" {
         let s = Session { id: "765", token: "t&k", cookie: "" }
         let mine = owned_games(s)?
         assert mine.len() == 1u64 && mine[0].name == "Half-Life"
-        assert (try { let _ = owned_games(s)?; false } catch { gn.contract.CatalogError.Privacy => true, _ => false })
+        assert (try { let _ = owned_games(s)?; false } catch { StoreError.Privacy => true, _ => false })
         let shared = family_games(s)?
         assert shared.len() == 1u64 && shared[0].id == "5"
         let .Some(a) = achievements(s, "10", "english")? else { assert false; return }
@@ -188,7 +188,82 @@ test "store pages of an unknown shape do not stop a sign-in" {
         assert s.name is .None
         let named = open_session("steamLoginSecure=76561197960287930%7C%7Ca.eyJleHAiOjQxMDI0NDQ4MDB9.c", "n")?
         assert named.name == .Some("Ana")
-        assert (try { let _ = open_session("steamLoginSecure=765%7C%7Ca.eyJleHAiOjF9.c", "n")?; false } catch { gn.contract.CatalogError.Expired => true, _ => false })
-        assert (try { let _ = open_session("steamLoginSecure=765%7C%7Cx", "n")?; false } catch { gn.contract.CatalogError.Changed => true, _ => false })
+        assert (try { let _ = open_session("steamLoginSecure=765%7C%7Ca.eyJleHAiOjF9.c", "n")?; false } catch { StoreError.Expired => true, _ => false })
+        assert (try { let _ = open_session("steamLoginSecure=765%7C%7Cx", "n")?; false } catch { StoreError.Changed => true, _ => false })
+    }
+}
+
+/// The app as the plugin sees it: only the places of Steam.
+layer Asker(roots: Vec<str>): gn.plugin_sdk.Link {
+    fn next() -> Option<gn.plugin_sdk.Incoming> { .None }
+    fn answer(id: u64, result: Result<str, gn.plugin.Fault>) -> () { }
+    fn call(method: str, params: str) -> str fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", method) }
+    fn context() -> gn.plugin.Context { gn.plugin.Context { api: gn.plugin.API, plugin_id: "", os: "", roots: roots.clone() } }
+}
+
+const SIGNED_IN: str = "\"session\":{\"id\":\"765\",\"token\":\"t\",\"credential\":\"c\"}"
+
+/// What the program answers to one question: the JSON of the result, or `code|message` of the fault.
+fn said(answers: Vec<(str, u32, str, str, str)>, roots: Vec<str>, method: str, params: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    provide { Asker(roots), Fake(std.sync.Shared.new_mutex<Vec<Said>>([]), answers) } { provide { gn.plugin_sdk.Store.Steam } { provide { gn.plugin_sdk.Plugin.Provider } {
+        try { gn.plugin_sdk.Plugin.ask(method, params)? } catch { gn.plugin.Fault { code, message } => "$code|$message" }
+    } } }
+}
+
+fn owned_said(status: u32, body: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } { said([("https://api.steampowered.com/", status, body.clone(), "", "")], [], "owned", "{$SIGNED_IN}") }
+
+test "each problem of the store has its code and no details" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert said(no_answers(), [], "owned", "{$SIGNED_IN}") == "unreachable|"
+        assert owned_said(429u32, "") == "rate_limited|"
+        assert owned_said(500u32, "") == "server|"
+        assert owned_said(401u32, "") == "expired|"
+        assert owned_said(403u32, "") == "expired|"
+        assert owned_said(404u32, "") == "changed|"
+        assert owned_said(302u32, "") == "changed|"
+        assert owned_said(200u32, "no json") == "changed|"
+        assert owned_said(200u32, "{\"response\":{}}") == "privacy|"
+        for bad in ["", "a\\nb"] { assert said(no_answers(), [], "session", "{\"credential\":\"$bad\"}") == "invalid_credential|" }
+        assert said(no_answers(), [], "shared", "{$SIGNED_IN}") == "unreachable|"
+        assert said([("https://api.steampowered.com/", 403u32, "{}", "", "")], [], "achievements", "{$SIGNED_IN,\"id\":\"10\",\"locale\":\"en\"}") == "privacy|"
+    }
+}
+
+test "the answers have the shape of the protocol" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let answers = no_answers()
+        answers.push(("https://api.steampowered.com/IPlayerService/", 200u32, "{\"response\":{\"games\":[{\"appid\":10,\"name\":\"Half-Life®\"}]}}", "", ""))
+        answers.push(("https://api.steampowered.com/IFamilyGroupsService/GetFamilyGroupForUser", 200u32, "{\"response\":{\"family_groupid\":\"77\"}}", "", ""))
+        answers.push(("https://api.steampowered.com/IFamilyGroupsService/GetSharedLibraryApps", 200u32, "{\"response\":{\"apps\":[{\"appid\":5,\"name\":\"A\"}]}}", "", ""))
+        answers.push(("https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?access_token=t&key=&appid=10&l=brazilian&", 200u32, "{\"game\":{\"availableGameStats\":{\"achievements\":[{\"name\":\"A1\",\"displayName\":\"One\",\"description\":\"Do it\",\"hidden\":1,\"icon\":\"https://cdn/i.jpg\",\"icongray\":\"https://cdn/g.jpg\"},{\"name\":\"A2\",\"displayName\":\"Two\"}]}}}", "", ""))
+        answers.push(("https://api.steampowered.com/ISteamUserStats/GetSchemaForGame", 400u32, "{}", "", ""))
+        answers.push(("https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements", 200u32, "{\"playerstats\":{\"success\":true,\"achievements\":[{\"apiname\":\"A1\",\"achieved\":1,\"unlocktime\":99}]}}", "", ""))
+        answers.push(("https://api.steampowered.com/ISteamUserStats/GetGlobal", 200u32, "{\"achievementpercentages\":{\"achievements\":[{\"name\":\"A1\",\"percent\":\"12.34\"}]}}", "", ""))
+        assert said(answers, [], "owned", "{$SIGNED_IN}") == "{\"games\":[{\"id\":\"10\",\"name\":\"Half-Life\",\"fields\":{}}]}"
+        assert said(answers, [], "shared", "{$SIGNED_IN}") == "{\"games\":[{\"id\":\"5\",\"name\":\"A\",\"fields\":{}}]}"
+        assert said(answers, [], "achievements", "{$SIGNED_IN,\"id\":\"10\",\"locale\":\"pt-BR\"}") == "{\"known\":true,\"achievements\":[{\"id\":\"A1\",\"name\":\"One\",\"description\":\"Do it\",\"hidden\":true,\"icon\":\"https://cdn/i.jpg\",\"icon_gray\":\"https://cdn/g.jpg\",\"unlocked\":true,\"unlocked_at\":99,\"global_centi\":1234},{\"id\":\"A2\",\"name\":\"Two\",\"description\":\"\",\"hidden\":false,\"icon\":null,\"icon_gray\":null,\"unlocked\":false,\"unlocked_at\":null,\"global_centi\":null}]}"
+        assert said(answers, [], "achievements", "{$SIGNED_IN,\"id\":\"12\",\"locale\":\"en\"}") == "{\"known\":false,\"achievements\":[]}"
+        let dir = std.r#test.TempDir.with_prefix("gn-steam")?
+        defer dir.close()?
+        let root = normalize(std.sys.Fs.resolve(dir.path())?)
+        for g in [("10", "\"name\" \"Native\" \"StateFlags\" \"4\""), ("20", "")] {
+            place(root, "steamapps/appmanifest_${g.0}.acf", "\"AppState\" { \"appid\" \"${g.0}\" ${g.1} \"installdir\" \"G${g.0}\" }")?
+            std.sys.Fs.make_dir_all("$root/steamapps/common/G${g.0}")?
+        }
+        assert std.text.replace(said(answers, [root.clone()], "scan", "{}"), root, "ROOT") == "{\"records\":[{\"id\":\"10\",\"name\":\"Native\",\"install_dir\":\"ROOT/steamapps/common/G10\",\"fields\":{\"state_flags\":\"4\"},\"target\":null},{\"id\":\"20\",\"name\":null,\"install_dir\":\"ROOT/steamapps/common/G20\",\"fields\":{},\"target\":null}],\"root\":\"ROOT\",\"folders\":1}"
+        assert said(answers, ["$root/none"], "scan", "{}") == "{\"records\":[],\"root\":null,\"folders\":null}"
+    }
+}
+
+test "the manifest names the processes of a game and the lists with its id" {
+    provide { std.sys.Host } {
+        let path = "${std.os.env("PWD") ?? "."}/packages/plugin_steam/plugin.json"
+        if !(std.sys.Fs.exists(path)?) { return }
+        let m = gn.plugin.Manifest.read(std.sys.Fs.read(path)?, true)?
+        assert m.provider.category == Option.Some(1u64) && m.provider.save_list == "steam"
+        let .Some(r) = m.provider.process_rules else { assert false; return }
+        assert r.programs.contains("reaper") && r.programs.contains("proton") && r.paths == ["/steamapps/", "/Steam/steamrt"]
+        assert r.variables == ["STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId"] && r.path_variables == ["STEAM_COMPAT_DATA_PATH"]
+        assert r.argument_marker == "SteamLaunch" && r.argument == "AppId=" && r.digits == 10u64
     }
 }

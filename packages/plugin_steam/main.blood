@@ -1,19 +1,18 @@
 /// The program of the Steam plugin. The app starts it, asks, and closes it.
 namespace gn.steam
 
-fn fault(e: gn.contract.CatalogError) -> gn.plugin.Fault {
-    gn.plugin.fault(match e { .Unreachable => "unreachable", .RateLimited => "rate_limited", .Server => "server", .Expired => "expired", .Privacy => "privacy", .Changed => "changed", .InvalidCredential | .InvalidCookies => "invalid_credential", .SharedUnavailable | .FamilyUnavailable => "shared_unavailable" }, "")
+fn fault(e: StoreError) -> gn.plugin.Fault {
+    gn.plugin.fault(match e { .Unreachable => "unreachable", .RateLimited => "rate_limited", .Server => "server", .Expired => "expired", .Privacy => "privacy", .Changed => "changed", .InvalidCredential => "invalid_credential" }, "")
 }
 
 fn session_of(s: gn.plugin.Session) -> Session { Session { id: s.id.clone(), name: s.name.clone(), token: s.token.clone(), cookie: s.credential.clone() } }
-fn owned_of(list: Vec<gn.library.CatalogRecord>) -> Vec<gn.plugin.Owned> { [gn.plugin.Owned { id: g.id.clone(), name: g.name.clone(), fields: g.fields.clone() } for g in list] }
 
 layer gn.plugin_sdk.Store.Steam: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, gn.net.Http, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } {
         let kept = last.clone()
         let s = scan(gn.plugin_sdk.Link.context().roots, !std.os.windows(), mut kept)
         gn.plugin.ScanAnswer {
-            records: [gn.plugin.Record { id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), fields: r.fields.clone() } for r in s.records]
+            records: s.records.clone()
             root: s.root.clone(), folders: if s.root is .Some(_) { .Some(s.folders) } else { .None }
         }
     }
@@ -22,13 +21,13 @@ layer gn.plugin_sdk.Store.Steam: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link,
         let s = try { open_session(credential, nonce)? } catch { e => fail fault(e) }
         gn.plugin.Session { id: s.id.clone(), name: s.name.clone(), token: s.token.clone(), credential: s.cookie.clone() }
     }
-    fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { try { owned_of(owned_games(session_of(session))?) } catch { e => fail fault(e) } }
-    fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { try { owned_of(family_games(session_of(session))?) } catch { e => fail fault(e) } }
+    fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { try { owned_games(session_of(session))? } catch { e => fail fault(e) } }
+    fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { try { family_games(session_of(session))? } catch { e => fail fault(e) } }
     fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } { [gn.plugin.Count { id: c.0.clone(), seconds: c.1, last_played: c.2 } for c in counters(gn.plugin_sdk.Link.context().roots)] }
     fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } {
         let found = try { achievements(session_of(ask.session), ask.id, language(ask.locale == "pt-BR"))? } catch { e => fail fault(e) }
         let .Some(list) = found else { return gn.plugin.AchievementsAnswer { known: false } }
-        gn.plugin.AchievementsAnswer { achievements: [gn.plugin.Achievement { id: a.id.clone(), name: a.name.clone(), description: a.description.clone(), hidden: a.hidden, icon: a.icon_file.clone(), icon_gray: a.icon_gray_file.clone(), unlocked: a.unlocked, unlocked_at: a.unlocked_at, global_centi: a.global_centi } for a in list] }
+        gn.plugin.AchievementsAnswer { achievements: list }
     }
     fn sign_out(session: gn.plugin.Session) -> () { }
 }

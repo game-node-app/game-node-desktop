@@ -36,7 +36,7 @@ layer gn.os.Desk.Room(desk: std.sync.Shared<std.sync.Mutex<Desk>>): gn.os.Desk n
     fn secret_delete(name: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(desk, |mut l| { let _ = l.secrets.remove(name) }) }
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { std.sync.Shared.with_mutex(desk, |mut l| l.picked.clone()) }
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { std.sync.Shared.with_mutex(desk, |mut l| l.picked.clone()) }
-    fn processes() -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes()? }
+    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes(rules)? }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
     fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { gn.os.Desk.programs(folder)? }
@@ -45,6 +45,7 @@ layer gn.os.Desk.Room(desk: std.sync.Shared<std.sync.Mutex<Desk>>): gn.os.Desk n
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { gn.os.Desk.spawn(dir, args.clone())? }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } { gn.os.Desk.stop(pid)? }
     fn open(target: str) -> () fails { gn.os.DeskError } {}
+    fn copy_text(text: str) -> () fails { gn.os.DeskError } {}
     fn reg_get(key: str, name: str) -> Option<str> { gn.os.Desk.reg_get(key, name) }
     fn reg_set(key: str, name: str, value: str) -> () fails { gn.os.DeskError } {}
     fn reg_delete(key: str, name: str) -> () fails { gn.os.DeskError } {}
@@ -167,40 +168,18 @@ fn room(args: Vec<str>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, mut n: Coun
     let exe = gn.os.own_path()
     let info = gn.contract.AppInfo { version: "0.1.0", arch: "x86_64", windows: std.os.windows(), data_directory: paths.data_dir() }
     let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, info, storage: .PrivateFile, exe: exe.clone(), home: dir.clone(), api: "https://api.example", web: "https://www.example", official_dir: args[1].clone() }
-    let board = gn.engine.board()
-    let msgs = std.sync.Channel.new<gn.engine.Msg>(8000u64)
-    let quick = std.sync.Channel.new<gn.engine.Job>(4000u64)
-    let slow = std.sync.Channel.new<gn.engine.Job>(1000u64)
-    let stays = std.sync.Channel.new<gn.engine.Job>(1000u64)
-    let keep = std.sync.Channel.new<gn.engine.StoreJob>(4000u64)
-    let busy = std.sync.Shared.new_atomic<u64>(0u64)
-    let exchange = gn.engine.exchange()
     let names = gn.engine.system_places()
     names.insert("USERPROFILE", dir.clone())
-    provide { gn.plugin_host.Services.Engine("${paths.data_dir()}${gn.os.separator()}plugins", exchange, msgs) } { provide { gn.engine.Stores.Live(names) } {
-        scope {
-            let core = fork { gn.engine.core_task(setup, board, msgs, quick, slow, stays, keep, exchange) }
-            let store = fork { gn.engine.keep_task(paths.database_file(), keep, msgs) }
-            let short = fork { gn.engine.crew_task(quick, msgs, 6u64, busy, exchange) }
-            let long = fork { gn.engine.crew_task(slow, msgs, 4u64, busy, exchange) }
-            let open = fork { gn.engine.crew_task(stays, msgs, 16u64, busy, exchange) }
-            provide { gn.contract.Backend.Engine(board, msgs) } { check(desk, msgs, dir, exe, args[2], args[3], mut n) }
-            let _ = std.sync.Channel.send(msgs, gn.engine.Msg.Quit)
-            std.tasks.Task.join_ok(move core)
-            std.tasks.Task.join_ok(move store)
-            std.tasks.Task.join_ok(move short)
-            std.tasks.Task.join_ok(move long)
-            std.tasks.Task.join_ok(move open)
-        }
-    } }
-    std.sync.Channel.release(move quick)
-    std.sync.Channel.release(move slow)
-    std.sync.Channel.release(move stays)
-    std.sync.Channel.release(move keep)
-    std.sync.Channel.release(move msgs)
-    std.sync.Shared.release_atomic(move busy)
-    std.sync.Shared.release_mutex(move board)
-    std.sync.Shared.release_mutex(move exchange)
+    let board = gn.engine.board()
+    let msgs = gn.engine.messages()
+    let ended = gn.engine.ending()
+    scope {
+        let engine = fork { gn.engine.run_engine(setup, names, board, msgs, ended) }
+        provide { gn.contract.Backend.Engine(board, msgs) } { check(desk, msgs, dir, exe, args[2], args[3], mut n) }
+        gn.engine.stop_engine(msgs, ended)
+        std.tasks.Task.join_ok(move engine)
+    }
+    gn.engine.release_engine(move board, move msgs, move ended)
 }
 
 pub fn main() -> u8 {

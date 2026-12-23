@@ -122,6 +122,8 @@ pub struct Snapshot {
     pub preference_errors: u64 = 0
     /// The program that could not open an address: it grows with every failure.
     pub open_errors: u64 = 0
+    /// Grows each time a `Command.CopyText` did not reach the clipboard.
+    pub copy_errors: u64 = 0
 }
 
 pub fn Snapshot.game_running(s: Snapshot, key: str) -> bool {

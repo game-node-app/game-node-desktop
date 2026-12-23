@@ -163,6 +163,7 @@ pub enum Command {
     /// Whether a window shows the snapshots. Without one, they come without the library.
     Watch(bool)
     CopyText(str)
+    /// The id of the tool.
     OpenToolSource(str)
     LoadLog
     OpenLogFolder

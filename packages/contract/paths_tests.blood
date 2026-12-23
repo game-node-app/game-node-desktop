@@ -1,0 +1,22 @@
+namespace gn.contract
+
+test "a path of any system has a last part, a folder and a stem" {
+    assert leaf_of("C:\\a\\b.exe") == "b.exe" && leaf_of("/x/y/") == "y" && leaf_of("a") == "a" && leaf_of("D:\\Mods\\") == "Mods"
+    assert leaf_of("").is_empty() && leaf_of("/").is_empty() && leaf_of("\\\\").is_empty()
+    assert folder_of("C:\\a\\b.exe") == "C:\\a" && folder_of("C:\\b.exe") == "C:\\" && folder_of("C:/a/b/") == "C:/a"
+    assert folder_of("/x") == "/" && folder_of("/x/y") == "/x"
+    assert folder_of("").is_empty() && folder_of("/").is_empty() && folder_of("a").is_empty() && folder_of("a/").is_empty()
+    assert stem_of("/x/Play.x86_64") == "Play" && stem_of("a.b.exe") == "a.b" && stem_of("none") == "none" && stem_of(".hidden") == ".hidden"
+}
+
+test "paths are compared without their kind of slash" {
+    assert slashes("C:\\a/b\\") == "C:/a/b/" && cut_slashes("a//") == "a" && cut_slashes("/").is_empty()
+    assert plain_path("C:\\a\\b\\") == "C:/a/b" && plain_path("C:\\") == "C:" && plain_path("/x//") == "/x"
+    assert plain_path("/") == "/" && plain_path("\\") == "/" && plain_path("").is_empty()
+}
+
+test "a folder holds itself and what is below it" {
+    assert path_holds("C:\\Games", "C:/Games/a/b.exe") && path_holds("/g/", "/g") && path_holds("/g", "/g/") && path_holds("C:\\", "C:\\a.exe")
+    assert !path_holds("/g", "/games/a") && !path_holds("/g/a", "/g") && !path_holds("/G", "/g/a")
+    assert !path_holds("", "/a") && !path_holds("/", "/a") && !path_holds("", "")
+}

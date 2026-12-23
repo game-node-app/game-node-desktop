@@ -7,7 +7,8 @@ namespace gn.engine
 pub const MANIFEST_SOURCE: str = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml"
 pub const MANIFEST_LIMIT: u64 = 33_554_432
 
-pub struct ManifestGame { pub title: str, pub hints: Vec<str> = [], pub ids: Vec<(u64, str)> = [], pub definition: str = "" }
+/// `ids` has the name of a store list in the file and the id of the game there.
+pub struct ManifestGame { pub title: str, pub hints: Vec<str> = [], pub ids: Vec<(str, str)> = [], pub definition: str = "" }
 
 struct Chunk { title: str, from: u64, to: u64 }
 
@@ -153,8 +154,12 @@ fn value_after(text: str, after: u64, stop: u64) -> (str, u64) {
     scalar(text, n, stop)
 }
 
-/// The parts of the file with the number of a game in a catalog, and the same catalog at GameNode.
-const LISTS: [(str, u64); 2] = [("steam", 1u64), ("gog", 5u64)]
+/// The ids that GameNode can look up: the number of the store there, and the id. A plugin names its list in `save_list`.
+fn catalog_ids(stores: Vec<StoreInfo>, ids: Vec<(str, str)>) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    for x in ids { for s in stores { if !s.save_list.is_empty() && s.save_list == x.0 { if s.category is .Some(n) { out.push((n, x.1.clone())) } } } }
+    out
+}
 
 /// The games with exactly this title or alias.
 pub fn Manifest.exact(m: Manifest, title: str) -> Vec<ManifestGame> { [m.game(id) for id in (m.names.lookup(plain_title(title)) ?? [])] }
@@ -174,7 +179,7 @@ fn Manifest.game(m: Manifest, id: u64) -> ManifestGame {
         else if room == 4u64 && part == "launch" { g.hints.push(name) }
         else if room == 4u64 && name == "id" {
             let (id, _) = value_after(line, after, line.len())
-            for x in LISTS { if x.0 == part { g.ids.push((x.1, id.clone())) } }
+            g.ids.push((part.clone(), id))
         }
     }
     g
@@ -183,8 +188,8 @@ fn Manifest.game(m: Manifest, id: u64) -> ManifestGame {
 /// Adds the manifest title when the names of the program point at exactly one game.
 pub fn Manifest.corroborate(m: Manifest, evidence: Vec<gn.contract.Evidence>, folder: str, program: str) -> Vec<gn.contract.Evidence> {
     let out = evidence.clone()
-    let low = gn.text.lower(slashes(program))
-    let stem = cut_end(leaf_of(slashes(program)), ".exe")
+    let low = gn.text.lower(gn.contract.slashes(program))
+    let stem = cut_end(gn.contract.leaf_of(gn.contract.slashes(program)), ".exe")
     if is_maintenance(stem) || is_launcher(stem) { return out }
     if infer(evidence) is .Some(who) { if who.conflict { return out } }
     let found: Vec<u64> = m.launches.lookup(low) ?? []
@@ -198,13 +203,13 @@ pub fn Manifest.corroborate(m: Manifest, evidence: Vec<gn.contract.Evidence>, fo
 }
 
 /// Escapes what a path pattern would read as a wildcard.
-pub fn literal_path(path: str) -> str { slashes(path).replace("[", "\u{1}").replace("]", "\u{2}").replace("*", "[*]").replace("?", "[?]").replace("\u{1}", "[[]").replace("\u{2}", "[]]") }
+pub fn literal_path(path: str) -> str { gn.contract.slashes(path).replace("[", "\u{1}").replace("]", "\u{2}").replace("*", "[*]").replace("?", "[?]").replace("\u{1}", "[[]").replace("\u{2}", "[]]") }
 
 /// The rules of one game for the backup program: its own folder in place of the marks, and nothing
 /// that would let it search other folders. `.None` when a rule needs a store folder.
 pub fn execution_rules(title: str, definition: str, root: str) -> Option<str> {
     let base = literal_path(root)
-    let game = literal_path(leaf_of(root))
+    let game = literal_path(gn.contract.leaf_of(root))
     if game.is_empty() { return .None }
     let out = "${quoted(title)}:\n"
     let part = ""

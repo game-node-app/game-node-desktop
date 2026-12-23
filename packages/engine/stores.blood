@@ -26,8 +26,10 @@ pub struct StoreInfo {
     pub has_catalog: bool = false
     pub has_shared: bool = false
     pub has_achievements: bool = false
-    /// On Linux a game of this store is known only by the id its processes carry.
-    pub linux_app_id: bool = false
+    /// The part of the list of save folders with the ids of this store.
+    pub save_list: str = ""
+    /// With these, a game of this store is known on Linux only by the id its processes carry.
+    pub process_rules: Option<gn.plugin.ProcessRules> = .None
     pub icon_hosts: Vec<str> = []
     pub login: Option<gn.plugin.Login> = .None
 }
@@ -40,7 +42,7 @@ pub fn StoreInfo.of(m: gn.plugin.Manifest) -> Option<StoreInfo> {
         launch: p.launch.clone(), install: p.install.clone(), details: p.details.clone(), achievements_page: p.achievements_page.clone()
         playtime_source: match p.playtime { .Some(t) => t.source.clone(), .None => "" }, counter_account: match p.playtime { .Some(t) => t.needs_account, .None => false }
         has_counter: m.has("playtime.counter"), has_catalog: m.has("library.catalog"), has_shared: p.shared_label is .Some(_), has_achievements: m.has("achievements.read")
-        linux_app_id: p.process_app_id, icon_hosts: p.icon_hosts.clone(), login: p.login.clone()
+        save_list: p.save_list.clone(), process_rules: p.process_rules.clone(), icon_hosts: p.icon_hosts.clone(), login: p.login.clone()
     })
 }
 
@@ -54,7 +56,7 @@ pub fn StoreInfo.provider(s: StoreInfo) -> gn.library.ProviderRef {
 pub fn StoreInfo.page(s: StoreInfo, kind: gn.contract.LaunchKind) -> str { match kind { .Play => s.launch.clone(), .Install => s.install.clone(), .Details => s.details.clone() } }
 
 /// A game that must not get changed files, by the plugin of its store.
-fn is_protected(c: Core, key: str) -> bool { for s in c.stores { if s.info.id == provider_of(key) { return s.info.protected_ids.contains(store_id_of(key)) } }; false }
+fn is_protected(c: Core, key: str) -> bool { for s in c.stores { if s.info.id == gn.contract.provider_of(key) { return s.info.protected_ids.contains(gn.contract.store_id_of(key)) } }; false }
 
 /// Puts a store id into an address. An id with other characters than letters, digits, `-`, `_` and `.` gives "".
 pub fn fill_id(address: str, id: str) -> str {

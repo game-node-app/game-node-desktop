@@ -10,7 +10,7 @@ pub const NOT_GAMES: [str; 24] = [
 fn not_game(id: str) -> bool { for n in NOT_GAMES { if n == id { return true } }; false }
 
 pub struct Scan {
-    pub records: Vec<gn.library.Record> = []
+    pub records: Vec<gn.plugin.Record> = []
     pub root: Option<str> = .None
     pub folders: u64 = 0
 }
@@ -87,7 +87,7 @@ pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>) -> 
                 if !fields.is_empty() { facts.insert(g.id.clone(), fields.clone()) }
             }
             if !g.flags.is_empty() { fields.insert("state_flags", g.flags.clone()) }
-            out.records.push(gn.library.Record { id: g.id.clone(), name: if g.name.is_empty() { .None } else { .Some(g.name.clone()) }, install_dir: g.dir.clone(), fields: move fields })
+            out.records.push(gn.plugin.Record { id: g.id.clone(), name: if g.name.is_empty() { .None } else { .Some(g.name.clone()) }, install_dir: g.dir.clone(), fields: move fields })
         }
     }
     last = move facts

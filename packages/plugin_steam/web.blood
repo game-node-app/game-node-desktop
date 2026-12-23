@@ -18,18 +18,22 @@ pub const COOKIES: [str; 3] = ["steamLoginSecure", "sessionid", "steamRefresh_st
 /// One open store session. `token` lives for hours; `cookie` is the saved credential.
 pub struct Session { pub id: str, pub name: Option<str> = .None, pub token: str, pub cookie: str }
 
+/// Why Steam's pages gave no answer. `main.blood` turns it into a code of the protocol.
+@derive(Copy, Eq, Show)
+pub enum StoreError { Unreachable, RateLimited, Server, Expired, Privacy, Changed, InvalidCredential }
+
 pub fn is_steam_host(host: str) -> bool { gn.net.host_matches(host, "steampowered.com") || gn.net.host_matches(host, "steamcommunity.com") }
 
-fn changed<T>(move x: Option<T>) -> T fails { gn.contract.CatalogError } { match move x { .Some(v) => move v, .None => fail gn.contract.CatalogError.Changed } }
+fn changed<T>(move x: Option<T>) -> T fails { StoreError } { match move x { .Some(v) => move v, .None => fail StoreError.Changed } }
 
-fn send(r: gn.net.Request) -> gn.net.Response needs { gn.net.Http, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+fn send(r: gn.net.Request) -> gn.net.Response needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
     let tries: u64 = 0
     loop {
-        let got = try { gn.net.Http.send(gn.net.Request { agent: AGENT.clone(), max_bytes: 16_777_216u64, total_ms: 20_000u32, ..r.clone() })? } catch { gn.net.NetError { why } => { if why is .TooLarge { fail gn.contract.CatalogError.Changed }; fail gn.contract.CatalogError.Unreachable } }
+        let got = try { gn.net.Http.send(gn.net.Request { agent: AGENT.clone(), max_bytes: 16_777_216u64, total_ms: 20_000u32, ..r.clone() })? } catch { gn.net.NetError { why } => { if why is .TooLarge { fail StoreError.Changed }; fail StoreError.Unreachable } }
         if !(got.status == 429u32 || got.status >= 500u32) || tries >= 3u64 { return got }
         let wait = 100 << tries.to_i64()
         if got.header("retry-after") is .Some(s) { wait = std.num.min((std.num.parse_u64(s.trim()) ?? 1u64).to_i64(), 5) * 1000 }
-        try { std.tasks.sleep(std.time.millis(wait))? } catch { std.tasks.Cancelled {} => fail gn.contract.CatalogError.Unreachable }
+        try { std.tasks.sleep(std.time.millis(wait))? } catch { std.tasks.Cancelled {} => fail StoreError.Unreachable }
         tries += 1u64
     }
 }
@@ -41,7 +45,7 @@ fn target(url: str, r: gn.net.Response) -> Option<gn.net.Url> {
 
 fn redirects(status: u32) -> bool { status >= 300u32 && status < 400u32 && status != 304u32 }
 
-fn status_error(status: u32) -> gn.contract.CatalogError {
+fn status_error(status: u32) -> StoreError {
     match status { 401u32 | 403u32 => .Expired, 429u32 => .RateLimited, 404u32 => .Changed, _ => .Server }
 }
 
@@ -86,7 +90,7 @@ fn id_in(header: str, name: str) -> str { let id = halves(cookie(header, name)).
 struct Page { text: str, saved: str, sent: str }
 
 /// A store page. Steam may first set cookies and send the client to the same address again.
-fn store_page(path: str, accept: str, saved0: str, sent0: str) -> Page needs { gn.net.Http, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+fn store_page(path: str, accept: str, saved0: str, sent0: str) -> Page needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
     let url = "$STORE$path"
     let saved = saved0.clone()
     let sent = sent0.clone()
@@ -100,17 +104,17 @@ fn store_page(path: str, accept: str, saved0: str, sent0: str) -> Page needs { g
         saved = with_set_cookies(saved, r, true)
         if redirects(r.status) {
             let to = changed(target(url, r))?
-            if to.path == "/login" || to.path.starts_with("/login/") { fail gn.contract.CatalogError.Expired }
+            if to.path == "/login" || to.path.starts_with("/login/") { fail StoreError.Expired }
             let next = to.to_str()
-            if !next.starts_with("https://") || !is_steam_host(to.host) { fail gn.contract.CatalogError.Changed }
-            if next == url { let more = with_set_cookies(sent, r, false); if more == sent { fail gn.contract.CatalogError.Changed }; sent = more }
+            if !next.starts_with("https://") || !is_steam_host(to.host) { fail StoreError.Changed }
+            if next == url { let more = with_set_cookies(sent, r, false); if more == sent { fail StoreError.Changed }; sent = more }
             url = next
             continue
         }
         if r.status >= 400u32 { fail status_error(r.status) }
         return Page { text: r.text(), saved, sent }
     }
-    fail gn.contract.CatalogError.Changed
+    fail StoreError.Changed
 }
 
 fn entity(name: str) -> str {
@@ -163,9 +167,9 @@ fn id_text(c: std.json.Cursor, key: str) -> str {
     if is_number(made) { made } else { "" }
 }
 
-fn read_page(body: str) -> (str, Option<str>, str) fails { gn.contract.CatalogError } {
+fn read_page(body: str) -> (str, Option<str>, str) fails { StoreError } {
     let at = body.find("id=\"application_config\"") ?? (body.find("id='application_config'") ?? body.len())
-    if at == body.len() { fail gn.contract.CatalogError.Changed }
+    if at == body.len() { fail StoreError.Changed }
     let start = at
     while start > 0u64 && body.byte(start) != '<' { start -= 1u64 }
     let end = at + (body[at..body.len()].find(">") ?? 0u64)
@@ -174,14 +178,14 @@ fn read_page(body: str) -> (str, Option<str>, str) fails { gn.contract.CatalogEr
         let user = std.bytes.of_str(attribute(tag, "data-userinfo"))
         let u = std.json.Cursor.new(user)
         let signed_in = u.opt_bool("logged_in")?
-        if signed_in == Option.Some(false) { fail gn.contract.CatalogError.Expired }
+        if signed_in == Option.Some(false) { fail StoreError.Expired }
         let id = id_text(u, "steamid")
         let name = tidy(u.opt_str("account_name")? ?? "", 120u64)
         let config = std.bytes.of_str(attribute(tag, "data-store_user_config"))
         let token = std.json.Cursor.new(config).opt_str("webapi_token")? ?? ""
-        if signed_in is .None || id.is_empty() || token.is_empty() { fail gn.contract.CatalogError.Changed }
+        if signed_in is .None || id.is_empty() || token.is_empty() { fail StoreError.Changed }
         (id, if name.is_empty() { Option<str>.None } else { Option.Some(name) }, token)
-    } catch { std.json.Bad { .. } => fail gn.contract.CatalogError.Changed, _ => ? }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
 }
 
 /// The time a signed token ends, 0 when it does not tell.
@@ -196,35 +200,35 @@ fn token_end(token: str) -> i64 {
 
 /// The last way, for pages of an unknown shape: the store cookie is the account id and a token the
 /// web API takes. The API answers `Expired` when it does not.
-fn cookie_session(saved: str) -> Session needs { std.sys.Clock } fails { gn.contract.CatalogError } {
+fn cookie_session(saved: str) -> Session needs { std.sys.Clock } fails { StoreError } {
     let id = id_in(saved, "steamLoginSecure")
     let token = halves(cookie(saved, "steamLoginSecure")).1
     let end = token_end(token)
-    if id.is_empty() || end == 0 { fail gn.contract.CatalogError.Changed }
-    if end <= std.sys.Clock.wall().ns / 1_000_000_000 { fail gn.contract.CatalogError.Expired }
+    if id.is_empty() || end == 0 { fail StoreError.Changed }
+    if end <= std.sys.Clock.wall().ns / 1_000_000_000 { fail StoreError.Expired }
     Session { id, token, cookie: saved.clone() }
 }
 
-fn read_session(credential: str) -> Session needs { gn.net.Http, std.sys.Clock, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+fn read_session(credential: str) -> Session needs { gn.net.Http, std.sys.Clock, std.tasks.Tasks } fails { StoreError } {
     let saved = credential.trim()
     let sent = saved.clone()
-    if saved.is_empty() || saved.contains("\n") || saved.contains("\r") { fail gn.contract.CatalogError.InvalidCookies }
+    if saved.is_empty() || saved.contains("\n") || saved.contains("\r") { fail StoreError.InvalidCredential }
     for path in ["/explore/", "/"] {
-        let page = try { store_page(path, ACCEPT_PAGE, saved, sent)? } catch { gn.contract.CatalogError.Changed => continue, e => fail e }
+        let page = try { store_page(path, ACCEPT_PAGE, saved, sent)? } catch { StoreError.Changed => continue, e => fail e }
         saved = page.saved.clone()
         sent = page.sent.clone()
-        let made = try { Option.Some(read_page(page.text)?) } catch { gn.contract.CatalogError.Changed => Option<(str, Option<str>, str)>.None, e => fail e }
+        let made = try { Option.Some(read_page(page.text)?) } catch { StoreError.Changed => Option<(str, Option<str>, str)>.None, e => fail e }
         if made is .Some(m) { return Session { id: m.0.clone(), name: m.1.clone(), token: m.2.clone(), cookie: saved } }
     }
-    let page = try { store_page("/pointssummary/ajaxgetasyncconfig", ACCEPT_JSON, saved, sent)? } catch { gn.contract.CatalogError.Changed => return cookie_session(saved)?, e => fail e }
+    let page = try { store_page("/pointssummary/ajaxgetasyncconfig", ACCEPT_JSON, saved, sent)? } catch { StoreError.Changed => return cookie_session(saved)?, e => fail e }
     let token = try {
         let c = std.json.Cursor.new(std.bytes.of_str(page.text))
         if c.i64_or("success", 0)? != 1 { "" } else { match c.opt_field("data")? { .Some(d) => d.opt_str("webapi_token")? ?? "", .None => "" } }
     } catch { std.json.Bad { .. } => return cookie_session(page.saved)? }
-    if token.is_empty() { fail gn.contract.CatalogError.Expired }
+    if token.is_empty() { fail StoreError.Expired }
     // This answer has no account id; the session cookie carries it.
     let id = id_in(page.saved, "steamLoginSecure")
-    if id.is_empty() { fail gn.contract.CatalogError.Changed }
+    if id.is_empty() { fail StoreError.Changed }
     Session { id, token, cookie: page.saved.clone() }
 }
 
@@ -234,19 +238,19 @@ fn form(fields: Vec<(str, str)>) -> Vec<u8> {
     std.bytes.of_str(out)
 }
 
-fn post(url: str, cookies: str, fields: Vec<(str, str)>) -> gn.net.Response needs { gn.net.Http, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+fn post(url: str, cookies: str, fields: Vec<(str, str)>) -> gn.net.Response needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
     let r = send(gn.net.Request { url: url.clone(), method: "POST", headers: [("accept", ACCEPT_JSON.clone()), ("content-type", "application/x-www-form-urlencoded"), ("cookie", cookies.clone())], body: form(fields) })?
-    if r.status == 401u32 || r.status == 403u32 { fail gn.contract.CatalogError.Expired }
-    if r.status == 429u32 { fail gn.contract.CatalogError.RateLimited }
-    if r.status >= 500u32 { fail gn.contract.CatalogError.Server }
-    if !r.ok() { fail gn.contract.CatalogError.Changed }
+    if r.status == 401u32 || r.status == 403u32 { fail StoreError.Expired }
+    if r.status == 429u32 { fail StoreError.RateLimited }
+    if r.status >= 500u32 { fail StoreError.Server }
+    if !r.ok() { fail StoreError.Changed }
     r
 }
 
 /// A fresh store cookie from the long-lived login cookie. Fails with `Expired` when there is none.
-fn renew(credential: str, nonce: str) -> str needs { gn.net.Http, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+fn renew(credential: str, nonce: str) -> str needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
     let refresh = cookie(credential, "steamRefresh_steam")
-    if refresh.is_empty() { fail gn.contract.CatalogError.Expired }
+    if refresh.is_empty() { fail StoreError.Expired }
     let session = cookie(credential, "sessionid")
     if session.is_empty() { session = nonce.clone() }
     let r = post("$LOGIN/jwt/finalizelogin", "steamRefresh_steam=$refresh; sessionid=$session", [("nonce", halves(refresh).1), ("sessionid", session.clone()), ("redir", "$STORE/login/?redir=&redir_ssl=1")])?
@@ -255,7 +259,7 @@ fn renew(credential: str, nonce: str) -> str needs { gn.net.Http, std.tasks.Task
     let fields: Vec<(str, str)> = []
     try {
         let c = std.json.Cursor.new(r.body)
-        if c.opt_field("error")? is .Some(e) { if !(e.kind()? is .Null) { fail gn.contract.CatalogError.Expired } }
+        if c.opt_field("error")? is .Some(e) { if !(e.kind()? is .Null) { fail StoreError.Expired } }
         let id = id_text(c, "steamID")
         if id.is_empty() { id = id_in(next, "steamLoginSecure") }
         if id.is_empty() { id = id_in(next, "steamRefresh_steam") }
@@ -268,11 +272,11 @@ fn renew(credential: str, nonce: str) -> str needs { gn.net.Http, std.tasks.Task
                 if t.opt_field("params")? is .Some(p) { for k in ["nonce", "auth"] { let v = p.str_or(k, "")?; if !v.is_empty() { fields.push((k.clone(), v)) } } }
             }
         }
-    } catch { std.json.Bad { .. } => fail gn.contract.CatalogError.Changed, _ => ? }
-    if url.is_empty() || fields[0].1.is_empty() { fail gn.contract.CatalogError.Changed }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
+    if url.is_empty() || fields[0].1.is_empty() { fail StoreError.Changed }
     let done = post(url, "sessionid=$session", fields)?
     let out = with_set_cookies(next, done, true)
-    if cookie(out, "steamLoginSecure").is_empty() { fail gn.contract.CatalogError.Expired }
+    if cookie(out, "steamLoginSecure").is_empty() { fail StoreError.Expired }
     out
 }
 
@@ -290,31 +294,31 @@ fn public_name(id: str) -> Option<str> needs { gn.net.Http, std.tasks.Tasks } {
 
 /// Opens the store with the saved cookies and renews them once when they are too old.
 /// `nonce` is any random text. `Expired` means the user must sign in again.
-pub fn open_session(credential: str, nonce: str) -> Session needs { gn.net.Http, std.sys.Clock, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+pub fn open_session(credential: str, nonce: str) -> Session needs { gn.net.Http, std.sys.Clock, std.tasks.Tasks } fails { StoreError } {
     let s = open_saved(credential, nonce)?
     if s.name is .None { s.name = public_name(s.id) }
     s
 }
 
-fn open_saved(credential: str, nonce: str) -> Session needs { gn.net.Http, std.sys.Clock, std.tasks.Tasks } fails { gn.contract.CatalogError } {
-    try { return read_session(credential)? } catch { gn.contract.CatalogError.Expired => {}, e => fail e }
+fn open_saved(credential: str, nonce: str) -> Session needs { gn.net.Http, std.sys.Clock, std.tasks.Tasks } fails { StoreError } {
+    try { return read_session(credential)? } catch { StoreError.Expired => {}, e => fail e }
     let fresh = renew(credential, nonce)?
-    try { read_session(fresh)? } catch { gn.contract.CatalogError.Expired => fail gn.contract.CatalogError.Changed, e => fail e }
+    try { read_session(fresh)? } catch { StoreError.Expired => fail StoreError.Changed, e => fail e }
 }
 
 // --- games -------------------------------------------------------------------------------------
 
 fn api_url(path: str, query: Vec<(str, str)>) -> str { "$API$path?${std.text.from_utf8(form(query)) ?? ""}" }
 
-fn api_body(url: str) -> Vec<u8> needs { gn.net.Http, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+fn api_body(url: str) -> Vec<u8> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
     let r = send(gn.net.Request { url: url.clone() })?
     if r.ok() { return r.body.clone() }
-    if redirects(r.status) { fail gn.contract.CatalogError.Changed }
+    if redirects(r.status) { fail StoreError.Changed }
     fail status_error(r.status)
 }
 
-fn game_list(source: Option<std.json.Cursor>, skip_excluded: bool) -> Vec<gn.library.CatalogRecord> fails { std.json.Bad } {
-    let out: Vec<gn.library.CatalogRecord> = []
+fn game_list(source: Option<std.json.Cursor>, skip_excluded: bool) -> Vec<gn.plugin.Owned> fails { std.json.Bad } {
+    let out: Vec<gn.plugin.Owned> = []
     let .Some(found) = source else { return out }
     let all = found
     let seen: Set<str> = Set.new()
@@ -323,35 +327,35 @@ fn game_list(source: Option<std.json.Cursor>, skip_excluded: bool) -> Vec<gn.lib
         let id = id_text(g, "appid")
         let name = tidy(std.text.replace(std.text.replace(std.text.replace(g.opt_str("name")? ?? "", "™", ""), "®", ""), "©", ""), 300u64)
         if id.is_empty() || name.is_empty() || !seen.insert(id.clone()) { continue }
-        out.push(gn.library.CatalogRecord { id, name })
+        out.push(gn.plugin.Owned { id, name })
     }
     out
 }
 
-pub fn owned_games(s: Session) -> Vec<gn.library.CatalogRecord> needs { gn.net.Http, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+pub fn owned_games(s: Session) -> Vec<gn.plugin.Owned> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
     let body = api_body(api_url("/IPlayerService/GetOwnedGames/v1/", [("access_token", s.token.clone()), ("steamid", s.id.clone()), ("format", "json"), ("language", "english"), ("include_appinfo", "true"), ("include_played_free_games", "true"), ("include_free_sub", "false"), ("skip_unvetted_apps", "false")]))?
     try {
         let r = std.json.Cursor.new(body).opt_field("response")?
         // No list at all means that the account hides its games. An empty list is a real answer.
         let games = match r { .Some(x) => x.opt_field("games")?, .None => Option<std.json.Cursor>.None }
-        if games is .None { fail gn.contract.CatalogError.Privacy }
+        if games is .None { fail StoreError.Privacy }
         game_list(games, false)?
-    } catch { std.json.Bad { .. } => fail gn.contract.CatalogError.Changed, _ => ? }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
 }
 
 /// The games other people of the Steam Family share. No family gives an empty list.
-pub fn family_games(s: Session) -> Vec<gn.library.CatalogRecord> needs { gn.net.Http, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+pub fn family_games(s: Session) -> Vec<gn.plugin.Owned> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
     let body = api_body(api_url("/IFamilyGroupsService/GetFamilyGroupForUser/v1/", [("access_token", s.token.clone()), ("steamid", s.id.clone())]))?
     let group = try {
-        let .Some(g) = std.json.Cursor.new(body).opt_field("response")? else { fail gn.contract.CatalogError.Changed }
+        let .Some(g) = std.json.Cursor.new(body).opt_field("response")? else { fail StoreError.Changed }
         if g.bool_or("is_not_member_of_any_group", false)? { "" } else { id_text(g, "family_groupid") }
-    } catch { std.json.Bad { .. } => fail gn.contract.CatalogError.Changed, _ => ? }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
     if group.is_empty() { return [] }
     let shared = api_body(api_url("/IFamilyGroupsService/GetSharedLibraryApps/v1/", [("access_token", s.token.clone()), ("steamid", s.id.clone()), ("family_groupid", group), ("language", "english"), ("include_own", "false"), ("include_excluded", "false"), ("include_free", "false"), ("include_non_games", "false"), ("max_apps", "10000")]))?
     try {
-        let .Some(r) = std.json.Cursor.new(shared).opt_field("response")? else { fail gn.contract.CatalogError.Changed }
+        let .Some(r) = std.json.Cursor.new(shared).opt_field("response")? else { fail StoreError.Changed }
         game_list(r.opt_field("apps")?, true)?
-    } catch { std.json.Bad { .. } => fail gn.contract.CatalogError.Changed, _ => ? }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
 }
 
 // --- achievements ------------------------------------------------------------------------------
@@ -359,16 +363,15 @@ pub fn family_games(s: Session) -> Vec<gn.library.CatalogRecord> needs { gn.net.
 /// The Steam name of the interface language.
 pub fn language(pt_br: bool) -> str { if pt_br { "brazilian" } else { "english" } }
 
-/// An achievement with the addresses of its pictures in the `icon_*` fields.
-fn achievement_body(url: str) -> Option<Vec<u8>> needs { gn.net.Http, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+fn achievement_body(url: str) -> Option<Vec<u8>> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
     let r = send(gn.net.Request { url: url.clone() })?
     if r.ok() { return .Some(r.body.clone()) }
     let text = std.text.lower(r.text().trim())
     // A game without achievements and an unknown app answer 400 with JSON.
-    if r.status == 400u32 { if text == "{}" || text.contains("no stats") { return .None }; fail gn.contract.CatalogError.Changed }
+    if r.status == 400u32 { if text == "{}" || text.contains("no stats") { return .None }; fail StoreError.Changed }
     // A JSON refusal is about privacy; an old token gets a web page.
-    if r.status == 403u32 && text.starts_with("{") { fail gn.contract.CatalogError.Privacy }
-    if r.status == 404u32 { fail gn.contract.CatalogError.Server }
+    if r.status == 403u32 && text.starts_with("{") { fail StoreError.Privacy }
+    if r.status == 404u32 { fail StoreError.Server }
     fail status_error(r.status)
 }
 
@@ -380,28 +383,28 @@ fn percent(c: std.json.Cursor) -> Option<u64> {
     .Some((x * 100.0 + 0.5).to_u64())
 }
 
-/// `.None` when the game has no achievements.
-pub fn achievements(s: Session, id: str, language: str) -> Option<Vec<gn.contract.AchievementRecord>> needs { gn.net.Http, std.tasks.Tasks } fails { gn.contract.CatalogError } {
+/// The icons are addresses of pictures. `.None` when the game has no achievements.
+pub fn achievements(s: Session, id: str, language: str) -> Option<Vec<gn.plugin.Achievement>> needs { gn.net.Http, std.tasks.Tasks } fails { StoreError } {
     let .Some(schema) = achievement_body(api_url("/ISteamUserStats/GetSchemaForGame/v2/", [("access_token", s.token.clone()), ("key", ""), ("appid", id.clone()), ("l", language.clone()), ("format", "json")]))? else { return .None }
-    let out: Vec<gn.contract.AchievementRecord> = []
+    let out: Vec<gn.plugin.Achievement> = []
     try {
-        let .Some(game) = std.json.Cursor.new(schema).opt_field("game")? else { fail gn.contract.CatalogError.Changed }
+        let .Some(game) = std.json.Cursor.new(schema).opt_field("game")? else { fail StoreError.Changed }
         let .Some(stats) = game.opt_field("availableGameStats")? else { return .None }
         let .Some(found) = stats.opt_field("achievements")? else { return .None }
         let all = found
         while all.next_elem()? is .Some(a) {
             let key = (a.opt_str("name")? ?? "").trim()
             if key.is_empty() { continue }
-            out.push(gn.contract.AchievementRecord { id: key, name: flat(a.opt_str("displayName")? ?? ""), description: flat(a.opt_str("description")? ?? ""), hidden: (a.opt_i64("hidden")? ?? 0) != 0, icon_file: a.opt_str("icon")?, icon_gray_file: a.opt_str("icongray")?, position: out.len() })
+            out.push(gn.plugin.Achievement { id: key, name: flat(a.opt_str("displayName")? ?? ""), description: flat(a.opt_str("description")? ?? ""), hidden: (a.opt_i64("hidden")? ?? 0) != 0, icon: a.opt_str("icon")?, icon_gray: a.opt_str("icongray")? })
         }
-    } catch { std.json.Bad { .. } => fail gn.contract.CatalogError.Changed, _ => ? }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
     if out.is_empty() { return .None }
     let .Some(mine) = achievement_body(api_url("/ISteamUserStats/GetPlayerAchievements/v1/", [("access_token", s.token.clone()), ("key", ""), ("steamid", s.id.clone()), ("appid", id.clone()), ("l", language.clone()), ("format", "json")]))? else { return .None }
     let place: Map<str, u64> = Map.new()
     for n in 0..out.len() { place.insert(out[n].id.clone(), n) }
     try {
-        let .Some(stats) = std.json.Cursor.new(mine).opt_field("playerstats")? else { fail gn.contract.CatalogError.Changed }
-        if !stats.bool_or("success", false)? { fail gn.contract.CatalogError.Privacy }
+        let .Some(stats) = std.json.Cursor.new(mine).opt_field("playerstats")? else { fail StoreError.Changed }
+        if !stats.bool_or("success", false)? { fail StoreError.Privacy }
         let .Some(found) = stats.opt_field("achievements")? else { return .None }
         let all = found
         while all.next_elem()? is .Some(a) {
@@ -414,7 +417,7 @@ pub fn achievements(s: Session, id: str, language: str) -> Option<Vec<gn.contrac
             if !name.is_empty() { out[n].name = name }
             if !text.is_empty() { out[n].description = text }
         }
-    } catch { std.json.Bad { .. } => fail gn.contract.CatalogError.Changed, _ => ? }
+    } catch { std.json.Bad { .. } => fail StoreError.Changed, _ => ? }
     // How rare an achievement is comes from a public page; the list is still good without it.
     try {
         if achievement_body(api_url("/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/", [("gameid", id.clone()), ("format", "json")]))? is .Some(world) {

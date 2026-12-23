@@ -174,7 +174,7 @@ fn plugin_card(a: App, mut v: ui.View<Msg>, p: gn.contract.PluginInfo, w: f32) {
                 if p.development { gn.uikit.pill(mut v, "d", a.t("plugins.testKey"), .Warning) }
             })
             v.row("id", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
-                v.on_click(.All([.Do(.CopyText(p.plugin_id.clone())), .Say("Copied to the clipboard.")]))
+                v.on_click(.All([.Do(.CopyText(p.plugin_id.clone())), .Say(COPIED.clone())]))
                 gn.uikit.icon(mut v, "i", .Copy, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
                 gn.uikit.txt(mut v, "t", p.plugin_id, gn.uikit.Ink { hover: gn.uikit.COLOR_TEXT_DEFAULT, ..dim })
             })
@@ -250,7 +250,7 @@ fn part_title(a: App, x: gn.contract.PluginPart) -> str {
 
 fn review_part(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.PluginPart, w: f32) {
     let room = w - 32.0
-    v.col_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(16.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+    v.col_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(16.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
         v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
             gn.uikit.txt(mut v, "n", x.name, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
             gn.uikit.txt(mut v, "v", part_title(a, x), dim_ink())
@@ -285,7 +285,7 @@ fn review_part(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.PluginPart, w
                 let lines: Vec<str> = []
                 for t in std.text.split(x.license_text, "\n") { for c in gn.text.chunks(t, std.num.max<f32>(20.0, std.f32.floor((room - 26.0) / 7.23)).to_u64()) { lines.push(c.clone()) } }
                 let h = std.num.min<f32>(180.0, lines.len().to_f32() * 16.8 + 16.0)
-                v.stack("b", ui.Box { h: .Hug, style: v.style(ui.Style { clip_children: true, ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| { mono_text(a, mut v, "m", name, lines, room - 2.0, h, 8.0, 16.8) })
+                v.stack("b", ui.Box { h: .Hug, style: v.style(ui.Style { clip_children: true, ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SURFACE), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| { mono_text(a, mut v, "m", name, lines, room - 2.0, h, 8.0, 16.8) })
             }
         })
     })
@@ -342,9 +342,9 @@ fn plugin_question(a: App, mut v: ui.View<Msg>, q: gn.contract.PluginQuestion) {
         .Restore => ("restore", "plugins.openRestore", gn.uikit.IconName.ArrowBackUp)
         .Tools => ("tools", "plugins.openTools", gn.uikit.IconName.Tool)
     }
-    let p = gn.uikit.confirm(mut v, "plugin-question", .Warning, name, a.tp("plugins.ask.$key", [("plugin", q.plugin.clone()), ("game", q.game.clone())]), a.t("plugins.ask.$key.note"), 0.0, no, 480.0)
+    let p = gn.uikit.confirm(mut v, "plugin-question", .Warning, name, a.tp("plugins.ask.$key", [("plugin", q.plugin.clone()), ("game", q.game.clone())]), a.t("plugins.ask.$key.note"), no, 480.0)
     if !q.reason.is_empty() || !q.detail.is_empty() {
-        v.col("w", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 6.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        v.col("w", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
             if !q.reason.is_empty() { gn.uikit.para(mut v, "r", a.tp("plugins.itsReason", [("plugin", q.plugin.clone()), ("reason", q.reason.clone())]), 404.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT, lh: 17.0 }) }
             if !q.detail.is_empty() { gn.uikit.para(mut v, "d", q.detail, 404.0, dim_ink()) }
         })
@@ -417,7 +417,7 @@ fn remove_plugin(a: App, mut v: ui.View<Msg>, id: str) {
     let name = id.clone()
     let bundle = ""
     for p in a.snap.plugins { if p.plugin_id == id { name = p.name.clone(); bundle = p.bundle.clone() } }
-    let p = gn.uikit.confirm(mut v, "remove-plugin", .Danger, .Trash, a.tp("plugins.removeTitle", [("name", name)]), if bundle.is_empty() { a.t("plugins.removeNote") } else { a.tp("plugins.removeBundle", [("name", bundle)]) }, 0.0, Msg.Hide)
+    let p = gn.uikit.confirm(mut v, "remove-plugin", .Danger, .Trash, a.tp("plugins.removeTitle", [("name", name)]), if bundle.is_empty() { a.t("plugins.removeNote") } else { a.tp("plugins.removeBundle", [("name", bundle)]) }, Msg.Hide)
     let keep = a.value("plugin-keep") != "0"
     v.col("c", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
         gn.uikit.radio_card(mut v, "k", a.t("plugins.keepData"), a.t("plugins.keepDataNote"), keep, false, 410.0, .Set { name: "plugin-keep", value: "1" })

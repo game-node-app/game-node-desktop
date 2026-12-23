@@ -320,6 +320,8 @@ pub struct ProviderCount {
     pub install_root: Option<str> = .None
     pub library_folders: Option<u64> = .None
     pub detected: bool = false
+    /// It can install a game that is not on this computer. The DRM-free games cannot, nor can a store without that.
+    pub can_install: bool = false
 }
 
 /// Facet counts, in the order of the matching filter enum; index 0 of the `Any` families is "any".

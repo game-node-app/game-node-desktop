@@ -52,7 +52,7 @@ pub struct LocalGame {
     /// The store entry whose play this game took over.
     pub transferred: str = ""
 }
-pub fn LocalGame.key(g: LocalGame) -> str { "manual:${g.r.id}" }
+pub fn LocalGame.key(g: LocalGame) -> str { gn.contract.manual_key(g.r.id) }
 
 @derive(std.Json)
 pub struct Watch { pub id: str, pub path: str, pub enabled: bool = true, pub checked: Option<i64> = .None, pub missing: Option<i64> = .None }

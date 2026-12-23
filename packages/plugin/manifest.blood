@@ -118,6 +118,26 @@ pub struct Playtime {
     pub needs_account: bool = false
 }
 
+/// How the processes of a game tell which game they belong to, on Linux. A process that `programs` or `paths`
+/// names is looked at; the first valid id wins, in the order variables, path variables, argument.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct ProcessRules {
+    /// Exact file names of programs.
+    pub programs: Vec<str> = []
+    /// Parts of the full path of a program.
+    pub paths: Vec<str> = []
+    /// Environment variables whose value is the id of the game.
+    pub variables: Vec<str> = []
+    /// Environment variables with a folder whose last part is the id of the game.
+    pub path_variables: Vec<str> = []
+    /// The id comes after `argument` in the command line, when `argument_marker` is one of its arguments.
+    pub argument_marker: str = ""
+    pub argument: str = ""
+    /// An id is a number with at most this many digits; 0 allows every id.
+    pub digits: u64 = 0
+}
+
 /// What the app must know about a store. Addresses have `{id}` for the id of the game.
 @derive(Eq, std.Json)
 @std.Json(deny_unknown_fields: true)
@@ -126,6 +146,8 @@ pub struct Provider {
     /// The number of the store in GameNode's list of external games, and the field with its id there.
     pub category: Option<u64> = .None
     pub uid_field: Option<str> = .None
+    /// The part of the public list of save folders that has the ids of this store. They are the ids of `category`.
+    pub save_list: str = ""
     /// The name of a picture of the app's icon set.
     pub icon: str = ""
     pub launch: str = ""
@@ -133,8 +155,8 @@ pub struct Provider {
     pub details: str = ""
     pub achievements_page: str = ""
     pub playtime: Option<Playtime> = .None
-    /// On Linux the processes of a game carry the id of the game in `SteamAppId`.
-    pub process_app_id: bool = false
+    /// With these rules, a game on Linux is known only by the id that its processes carry.
+    pub process_rules: Option<ProcessRules> = .None
     pub icon_hosts: Vec<str> = []
     pub exclude_ids: Vec<str> = []
     /// Games with an anti-cheat: the app offers no tool that changes their files.
@@ -240,8 +262,23 @@ pub fn valid_origin(o: str) -> bool { web(o) && !o[8u64..o.len()].contains("/") 
 
 fn no(code: str, part: str) -> Bad { Bad { code: code.clone(), part: part.clone() } }
 
+fn variable(name: str) -> bool {
+    for n in 0..name.len() { let c = name.byte(n); if !(std.text.is_ascii_alnum(c) || c == '_') { return false } }
+    !name.is_empty() && name.len() <= 128u64 && !std.text.is_ascii_digit(name.byte(0u64))
+}
+
+/// Whether the rules can find a process and an id.
+fn ProcessRules.valid(r: ProcessRules) -> bool {
+    for count in [r.programs.len(), r.paths.len(), r.variables.len(), r.path_variables.len()] { if count > 16u64 { return false } }
+    if !r.programs.all(|p| clean_text(p, 128u64) && !p.contains("/")) || !r.paths.all(|p| clean_text(p, 128u64)) { return false }
+    if !r.variables.all(|v| variable(v)) || !r.path_variables.all(|v| variable(v)) { return false }
+    if r.argument.is_empty() != r.argument_marker.is_empty() || r.digits > 20u64 { return false }
+    if !r.argument.is_empty() && !(clean_text(r.argument, 128u64) && clean_text(r.argument_marker, 128u64)) { return false }
+    !(r.programs.is_empty() && r.paths.is_empty()) && !(r.variables.is_empty() && r.path_variables.is_empty() && r.argument.is_empty())
+}
+
 /// Reads and checks a manifest. `official` is for the plugins that come with the app: only they may
-/// describe a sign-in window, addresses to open and the ids of a store.
+/// describe a sign-in window, addresses to open, the ids of a store and its shared games.
 pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
     let m = try { std.json.Cursor.new(bytes).decode<Manifest>()? } catch { std.json.Bad { .. } => fail no("json", MANIFEST_FILE) }
     if m.schema != 1u64 { fail no("schema", "${m.schema}") }
@@ -289,8 +326,10 @@ pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
     if !official {
         if p.login is .Some(_) { fail no("provider_official", "login") }
         if !p.launch.is_empty() || !p.install.is_empty() || !p.details.is_empty() || !p.achievements_page.is_empty() { fail no("provider_official", "addresses") }
-        if !p.icon_hosts.is_empty() || p.process_app_id || p.playtime is .Some(_) || p.category is .Some(_) { fail no("provider_official", "store") }
+        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.shared_label is .Some(_) { fail no("provider_official", "store") }
     }
+    if p.process_rules is .Some(r) { if !r.valid() { fail no("process_rules", "") } }
+    if !p.save_list.is_empty() && (p.category is .None || !all_in(p.save_list, "-_") || p.save_list.len() > 48u64) { fail no("save_list", p.save_list) }
     m
 }
 

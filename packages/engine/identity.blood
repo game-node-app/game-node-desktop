@@ -31,37 +31,12 @@ pub fn is_maintenance(name: str) -> bool {
     false
 }
 
-/// The last part of a path of any system.
-pub fn leaf_of(path: str) -> str {
-    let end = path.len()
-    while end > 0u64 && (path.byte(end - 1u64) == '/' || path.byte(end - 1u64) == '\\') { end -= 1u64 }
-    let at = end
-    while at > 0u64 && path.byte(at - 1u64) != '/' && path.byte(at - 1u64) != '\\' { at -= 1u64 }
-    path[at..end].clone()
-}
-
-pub fn folder_of(path: str) -> str {
-    let leaf = leaf_of(path)
-    let at = path.len()
-    while at > 0u64 && (path.byte(at - 1u64) == '/' || path.byte(at - 1u64) == '\\') { at -= 1u64 }
-    if at <= leaf.len() { return "" }
-    let end = at - leaf.len()
-    // The slash of a drive or of the root stays.
-    if end <= 1u64 || (end == 3u64 && path.byte(1u64) == ':') { path[0..end].clone() } else { path[0..end - 1u64].clone() }
-}
-
-/// The file name without its ending.
-pub fn stem_of(path: str) -> str {
-    let leaf = leaf_of(path)
-    let at = leaf.len()
-    while at > 1u64 && leaf.byte(at - 1u64) != '.' { at -= 1u64 }
-    if at > 1u64 { leaf[0..at - 1u64].clone() } else { leaf }
-}
+pub fn folder_of(path: str) -> str { gn.contract.folder_of(path) }
 
 pub fn probably_no_game(c: gn.contract.Candidate) -> bool {
     for e in c.evidence { if e.strong { return false } }
     let exe = match c.selected_target { .Some(t) => t.clone(), .None => if c.targets.is_empty() { "" } else { c.targets[0].clone() } }
-    is_maintenance(leaf_of(exe)) || is_maintenance(leaf_of(c.root))
+    is_maintenance(gn.contract.leaf_of(exe)) || is_maintenance(gn.contract.leaf_of(c.root))
 }
 
 /// The words tell something about the game itself.
@@ -99,8 +74,8 @@ pub fn evidence_of(f: gn.os.FileFacts, root: str) -> Vec<gn.contract.Evidence> {
     if !f.product.is_empty() { out.push(gn.contract.Evidence { kind: .Product, value: f.product.clone() }) }
     if !f.description.is_empty() { out.push(gn.contract.Evidence { kind: .Description, value: f.description.clone() }) }
     if !f.original.is_empty() { out.push(gn.contract.Evidence { kind: .Executable, value: cut_end(cut_end(f.original, ".exe"), ".EXE") }) }
-    out.push(gn.contract.Evidence { kind: .Executable, value: stem_of(f.path) })
-    let folder = leaf_of(root)
+    out.push(gn.contract.Evidence { kind: .Executable, value: gn.contract.stem_of(f.path) })
+    let folder = gn.contract.leaf_of(root)
     if !folder.is_empty() { out.push(gn.contract.Evidence { kind: .Folder, value: folder }) }
     out
 }
@@ -120,17 +95,14 @@ pub fn only_match(who: Identity, games: Vec<gn.library.Game>, complete: bool) ->
 
 /// The path below `root`, with `/`; the whole path when it is somewhere else.
 pub fn below(root: str, path: str) -> str {
-    let base = cut_slashes(slashes(root))
-    let full = slashes(path)
+    let base = gn.contract.cut_slashes(gn.contract.slashes(root))
+    let full = gn.contract.slashes(path)
     if !base.is_empty() && full.len() > base.len() && full.byte(base.len()) == '/' && gn.text.lower(full[0..base.len()]) == gn.text.lower(base) { full[base.len() + 1u64..full.len()].clone() } else { full }
 }
 
-pub fn slashes(path: str) -> str { path.replace("\\", "/") }
-pub fn cut_slashes(path: str) -> str { let end = path.len(); while end > 0u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }; path[0..end].clone() }
-
 /// A launch rule of the manifest as a path below the game folder; empty when it is a pattern.
 pub fn plain_hint(rule: str) -> str {
-    let t = slashes(rule)
+    let t = gn.contract.slashes(rule)
     if t.starts_with("<base>/") { t = t[7u64..t.len()].clone() }
     if contains_any(t, ["*", "?", "<", ">"]) { "" } else { t }
 }
@@ -141,7 +113,7 @@ pub fn best_program(root: str, programs: Vec<str>, hints: Vec<str>) -> Option<st
     for p in programs {
         let rel = below(root, p)
         let low = gn.text.lower(rel)
-        let name = leaf_of(rel)
+        let name = gn.contract.leaf_of(rel)
         let known: u64 = 2
         for h in hints {
             let t = gn.text.lower(plain_hint(h))

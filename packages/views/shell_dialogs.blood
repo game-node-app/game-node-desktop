@@ -68,7 +68,7 @@ fn go_to(mut a: App, key: str) {
     send(mut a, .Library(.Select { key: key.clone(), mode: .Replace }))
 }
 
-fn palette_step(mut a: App, move step: PaletteStep, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost } {
+fn palette_step(mut a: App, move step: PaletteStep, mut cmds: ui.Cmds<Msg>) {
     let all = hits(a)
     if all.is_empty() { return }
     let n = all.len()
@@ -99,7 +99,7 @@ fn palette_step(mut a: App, move step: PaletteStep, mut cmds: ui.Cmds<Msg>) need
             go_to(mut a, k)
             if action == "Palette::Open" { send(mut a, .Library(.SetDetailOpen(true))) } else { send(mut a, .Launch { key: k.clone(), kind: if play { .Play } else { .Install } }) }
         }
-        .Act { msg, .. } => on(mut a, msg.clone(), mut cmds)
+        .Act { msg, .. } => update(mut a, msg.clone(), mut cmds)
     }
 }
 
@@ -118,7 +118,7 @@ fn palette(a: App, mut v: ui.View<Msg>) {
     v.key(.Down, ui.Mods {}, .Palette(.Down))
     v.key(.Enter, ui.Mods {}, .Palette(.Run))
     v.key(.F { n: 10u8 }, ui.Mods { shift: true }, .Palette(.Menu))
-    let style = v.style(gn.uikit.shadow(ui.Style { overlay: true, blocks_input: true, clip_children: true, ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), 10.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_OVERLAY))) }, gn.uikit.SHADOW_DIALOG))
+    let style = v.style(gn.uikit.shadow(ui.Style { overlay: true, blocks_input: true, clip_children: true, ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), gn.uikit.RADIUS_POPOVER, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_OVERLAY))) }, gn.uikit.SHADOW_DIALOG))
     v.col("p", ui.Box { w: .Fixed { pt: w }, h: .Hug, style }, |mut v| {
         v.describe_dialog()
         v.row("q", ui.Box { h: .Fixed { pt: 52.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
@@ -133,10 +133,10 @@ fn palette(a: App, mut v: ui.View<Msg>) {
                 let h = all[n]
                 if h.group != before {
                     before = h.group.clone()
-                    v.row_at("g", n, ui.Box { h: .Fixed { pt: 27.4 }, pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 4.0, specified: true } }, |mut v| { gn.uikit.label_caps(mut v, "t", h.group, gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8) })
+                    v.row_at("g", n, ui.Box { h: .Fixed { pt: 27.4 }, pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 4.0, specified: true } }, |mut v| { caps_label(mut v, "t", h.group) })
                 }
                 let on = n == std.num.min<u64>(a.palette_at, all.len() - 1u64)
-                let style = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.COLOR_RAISED) } else { ui.Color.clear() }), radius: 6.0, pad: ui.Insets.xy(10.0, 0.0) })
+                let style = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.COLOR_RAISED) } else { ui.Color.clear() }), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(10.0, 0.0) })
                 let row = v.open_row_at("r", n, ui.Box { h: .Fixed { pt: 40.0 }, gap: 12.0, align: .Center, style })
                 v.on_click(.Palette(.Pick(n)))
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, h.label)
@@ -179,7 +179,7 @@ fn shortcuts(a: App, mut v: ui.View<Msg>) {
         for n in 0..all.len() {
             let (label, keys) = all[n]
             if keys.is_empty() {
-                v.row_at("s", n, ui.Box { h: .Fixed { pt: if n == 0u64 { 17.4 } else { 28.9 } }, pad: ui.Insets { left: 0.0, top: if n == 0u64 { 0.0 } else { 11.5 }, right: 0.0, bottom: 2.0, specified: true } }, |mut v| { gn.uikit.label_caps(mut v, "t", a.t(label), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8) })
+                v.row_at("s", n, ui.Box { h: .Fixed { pt: if n == 0u64 { 17.4 } else { 28.9 } }, pad: ui.Insets { left: 0.0, top: if n == 0u64 { 0.0 } else { 11.5 }, right: 0.0, bottom: 2.0, specified: true } }, |mut v| { caps_label(mut v, "t", a.t(label)) })
             } else {
                 v.row_at("r", n, ui.Box { h: .Fixed { pt: 31.5 }, gap: 12.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }, |mut v| { gn.uikit.txt_fill(mut v, "t", a.t(label), gn.uikit.Ink { size: 13.0 }); gn.uikit.kbd_text(mut v, "k", keys) })
             }
@@ -213,8 +213,8 @@ fn save_view(a: App, mut v: ui.View<Msg>, id: u64) {
     names.push(PillText { text: a.t1("Views::Sort: {}", sort_label(a, l.layout.sort)), tone: .Neutral })
     names.push(PillText { text: a.t1("Views::Group: {}", if l.layout.group is .None { a.t("Library::No grouping") } else { group_by_label(a, l.layout.group) }), tone: .Neutral })
     names.push(PillText { text: a.t(if l.layout.view is .Grid { "Library::Grid" } else { "Library::List" }), tone: .Neutral })
-    v.col("in", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.all(11.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 4.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
-        gn.uikit.label_caps(mut v, "l", a.t("Views::Includes"), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8)
+    v.col("in", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.all(11.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_SM, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+        caps_label(mut v, "l", a.t("Views::Includes"))
         pill_lines(mut v, names, 340.0 - 34.0 - 22.0)
     })
     v.row("w", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
@@ -243,20 +243,23 @@ fn delete_view(a: App, mut v: ui.View<Msg>, id: u64) {
 
 // ---- Sync explanation -------------------------------------------------------------------------
 
+/// What the playtime sync sends, and what stays on this computer.
+fn sync_facts(a: App, mut v: ui.View<Msg>) {
+    let lines: [(str, bool); 5] = [("app.syncSendsPlaytime", true), ("app.syncSendsDetectedGames", true), ("app.syncSendsFavorites", true), ("app.syncStaysSaveFiles", false), ("app.syncStaysInstallPaths", false)]
+    for n in 0..5u64 {
+        let (key, yes) = lines[n]
+        v.row_ix(n, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.icon(mut v, "i", if yes { .CircleCheck } else { .CircleX }, 14.0, gn.uikit.rgb(if yes { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_DIMMED }), 2.0)
+            gn.uikit.txt_fill(mut v, "t", a.t(key), gn.uikit.Ink { size: 12.0, color: if yes { gn.uikit.COLOR_TEXT_DEFAULT } else { gn.uikit.COLOR_TEXT_DIMMED } })
+        })
+    }
+}
+
 fn sync_info(a: App, mut v: ui.View<Msg>) {
     let keep: Msg = .All([.Do(.MarkSyncExplained), .Hide])
-    let p = gn.uikit.confirm(mut v, "sync-info", .Success, .CloudCheck, a.t("app.playtimeSync"), a.t("app.syncExplanationDescription"), 0.0, keep, 480.0)
+    let p = gn.uikit.confirm(mut v, "sync-info", .Success, .CloudCheck, a.t("app.playtimeSync"), a.t("app.syncExplanationDescription"), keep, 480.0)
     v.col("b", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
-        v.col("l", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(13.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
-            let lines: [(str, bool); 5] = [("app.syncSendsPlaytime", true), ("app.syncSendsDetectedGames", true), ("app.syncSendsFavorites", true), ("app.syncStaysSaveFiles", false), ("app.syncStaysInstallPaths", false)]
-            for n in 0..5u64 {
-                let (key, yes) = lines[n]
-                v.row_ix(n, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                    gn.uikit.icon(mut v, "i", if yes { .CircleCheck } else { .CircleX }, 14.0, gn.uikit.rgb(if yes { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_DIMMED }), 2.0)
-                    gn.uikit.txt_fill(mut v, "t", a.t(key), gn.uikit.Ink { size: 12.0, color: if yes { gn.uikit.COLOR_TEXT_DEFAULT } else { gn.uikit.COLOR_TEXT_DIMMED } })
-                })
-            }
-        })
+        gn.uikit.card(mut v, "l", .Fill, 8.0, 13.0, |mut v| { sync_facts(a, mut v) })
         if a.snap.info.background_supported { gn.uikit.para(mut v, "tray", a.t("app.closingTheWindowKeepsGamenodeRunningIn"), 430.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
     })
     v.row("a", gn.uikit.actions_box(), |mut v| {

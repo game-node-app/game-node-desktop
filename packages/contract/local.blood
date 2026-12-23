@@ -2,6 +2,49 @@ namespace gn.contract
 
 // DRM-free games, watched folders, saves and backups.
 
+/// Why work with a DRM-free game or its saves failed. The errors of `LocalView` and `BackupJob` are texts
+/// that `LocalProblem.text` made: the name of the problem, which the interface explains in the user's
+/// language, and a detail that is only for the log.
+@derive(Copy, Eq, Show, std.Json)
+pub enum LocalProblem {
+    NotHere
+    /// A program, a folder or a value that cannot be used.
+    BadTarget
+    /// The game changed after the editor opened.
+    Changed
+    PickerFailed
+    GameListMissing
+    FolderUnreadable
+    /// The folder for copies holds a game or its saves, or lies in them.
+    Overlap
+    DiskFailed
+    LinkInBackup
+    StopUnknown
+    GameRunning
+    /// The save rule does not say where the files of this game are.
+    NeedsPlace
+    HelperMissing
+    HelperFailed
+    /// No save profile, or more than one, has the title.
+    ChooseProfile
+    PreviewFailed
+    VersionMissing
+    RestorePreviewFailed
+    RecoveryFailed
+    RestorePartial
+}
+
+pub fn LocalProblem.text(p: LocalProblem, detail: str) -> str {
+    let word = std.json.encode(p)
+    "${word[1u64..word.len() - 1u64]}: $detail"
+}
+
+/// The problem of an error text; `.None` for the texts of older versions, which had no name.
+pub fn LocalProblem.of(text: str) -> Option<LocalProblem> {
+    let end = text.find(":") ?? text.len()
+    try { Option.Some(std.json.decode<LocalProblem>(std.json.encode(text[0u64..end].clone()))?) } catch { _ => .None }
+}
+
 @derive(Eq, std.Json)
 pub struct Registration {
     pub id: str
@@ -86,6 +129,7 @@ pub struct BackupJob {
     pub attempts: u64 = 0
     pub ready_at: i64 = 0
     pub backup_id: Option<str> = .None
+    /// A text of `LocalProblem`.
     pub error: Option<str> = .None
 }
 
@@ -155,6 +199,7 @@ pub struct LocalView {
     pub recently_added: Vec<str> = []
     pub discovery_scanning: bool = false
     pub discovery_completed: bool = false
+    /// A text of `LocalProblem`.
     pub discovery_error: Option<str> = .None
     /// Watched folders that could not be read completely.
     pub discovery_incomplete: Vec<str> = []
@@ -165,6 +210,7 @@ pub struct LocalView {
     pub history_count: u64 = 0
     pub restore: Option<RestorePlan> = .None
     pub busy: bool = false
+    /// A text of `LocalProblem`.
     pub error: Option<str> = .None
     pub registrations: Vec<Registration> = []
     pub candidates: Vec<Candidate> = []

@@ -53,12 +53,6 @@ pub fn font_aligned(size_pt: f32, weight: Weight, align: ui.TextAlign) -> ui.Fon
     ui.Font.aligned(size_pt, weight.face(), align)
 }
 
-/// Text font for a `ui.Style`: CSS `font-size` px and weight.
-@budget(max_heap_allocs: 0)
-pub fn font_style(size_pt: f32, weight: Weight) -> ui.Style {
-    ui.Style { font: font(size_pt, weight), ..ui.Style.plain() }
-}
-
 /// Path of the bundled Roboto file for `weight` inside `dir`.
 pub fn font_path(weight: Weight, dir: str) -> str {
     let file = match weight {
@@ -78,11 +72,6 @@ pub fn font_set_in(dir: str) -> ui.app.FontSet {
     fs.add(FACE_UI_SEMIBOLD, font_path(Weight.SemiBold, dir), 2u8)
     fs.add(FACE_UI_BOLD, font_path(Weight.Bold, dir), 3u8)
     fs
-}
-
-/// Builds the font set from the repository-relative bundled asset directory.
-pub fn font_set() -> ui.app.FontSet {
-    font_set_in(ASSET_DIR)
 }
 
 /// Registers the four Roboto weights on `sh` directly. Returns true when all succeeded.

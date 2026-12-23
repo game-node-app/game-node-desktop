@@ -4,6 +4,9 @@
 /// session, `--headless-render out.png --frames 30` writes the selected page to PNG.
 namespace gn.uikit_gallery
 
+/// The names that `--page` accepts, besides `list`.
+const PAGES: [str; 5] = ["foundations", "components", "menu", "modal", "confirm"]
+
 struct State {
     page: str = "components"
 }
@@ -99,7 +102,7 @@ fn draw_modal(mut v: ui.View<Msg>) {
 }
 
 fn draw_confirm(mut v: ui.View<Msg>) {
-    let p = gn.uikit.confirm(mut v, "confirm", .Danger, .Trash, "Remove this game from your library?", "The game files stay on this computer. Your play time stays in your GameNode account and comes back when you add the game again.", 0.0, Msg.None)
+    let p = gn.uikit.confirm(mut v, "confirm", .Danger, .Trash, "Remove this game from your library?", "The game files stay on this computer. Your play time stays in your GameNode account and comes back when you add the game again.", Msg.None)
     v.row("a", gn.uikit.actions_box(), |mut v| {
         gn.uikit.button(mut v, "c", "Cancel", gn.uikit.Btn {}, .None)
         gn.uikit.button(mut v, "o", "Remove", gn.uikit.Btn { kind: .Danger }, .None)
@@ -148,16 +151,21 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
 priv fn on(mut _s: State, move _msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { cmds }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.SystemEnv } { gallery_main() }
+    provide { ui.WindowHost, std.sys.SystemEnv, std.sys.SystemStdio } { gallery_main() }
 }
 
-fn gallery_main() -> u8 needs { ui.WindowHost, std.sys.Env } {
+fn gallery_main() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
     let found = "foundations"
     for idx in 0..args.len() {
         if args[idx] == "--page" && idx + 1u64 < args.len() {
             found = args[idx + 1u64].clone()
         }
+    }
+    if found == "list" {
+        let text = ""
+        for name in PAGES { text = "$text$name\n" }
+        return try { std.sys.Stdio.write_out(std.bytes.of_str(text))?; 0u8 } catch { _ => 1u8 }
     }
     gn.uikit.run_app("GameNode UI kit", 960.0, 640.0, State { page: found }, draw, on)
 }

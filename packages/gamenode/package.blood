@@ -9,6 +9,7 @@ Package {
         Dep { name: "gn.app" }
         Dep { name: "gn.contract" }
         Dep { name: "gn.engine", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "gn.i18n" }
         Dep { name: "gn.net", allow_ffi: true }
         Dep { name: "gn.os", allow_ffi: true }
         Dep { name: "gn.plugin_host", caps: [.Clock, .Process] }

@@ -61,6 +61,7 @@
   "provider": {
     "shared_label": "Steam Family",
     "category": 1,
+    "save_list": "steam",
     "icon": "brand-steam",
     "launch": "steam://rungameid/{id}",
     "install": "steam://nav/games/details/{id}",
@@ -69,7 +70,36 @@
     "playtime": {
       "source": "steam"
     },
-    "process_app_id": true,
+    "process_rules": {
+      "programs": [
+        "reaper",
+        "pv-adverb",
+        "srt-bwrap",
+        "srt-launcher-service",
+        "steam-runtime-supervisor",
+        "steam-runtime-launch-client",
+        "proton",
+        "wine-preloader",
+        "wine64-preloader",
+        "wineserver",
+        "winedevice.exe"
+      ],
+      "paths": [
+        "/steamapps/",
+        "/Steam/steamrt"
+      ],
+      "variables": [
+        "STEAM_COMPAT_APP_ID",
+        "SteamAppId",
+        "SteamGameId"
+      ],
+      "path_variables": [
+        "STEAM_COMPAT_DATA_PATH"
+      ],
+      "argument_marker": "SteamLaunch",
+      "argument": "AppId=",
+      "digits": 10
+    },
     "icon_hosts": [
       "cdn.akamai.steamstatic.com",
       "cdn.cloudflare.steamstatic.com",

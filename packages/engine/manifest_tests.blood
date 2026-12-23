@@ -6,7 +6,7 @@ test "the manifest answers by title, alias, folder and program" {
     let m = Manifest.parse(SMALL.clone()) ?? Manifest {}
     assert m.exact("a \"b\": c").len() == 1u64
     let g = m.exact("OLD  name")[0].clone()
-    assert g.title == "A \"B\": C" && g.ids == [(1u64, "12"), (5u64, "34")] && g.hints.len() == 1u64
+    assert g.title == "A \"B\": C" && g.ids == [("steam", "12"), ("gog", "34")] && g.hints.len() == 1u64
     let more = m.corroborate([gn.contract.Evidence { kind: .Folder, value: "x" }], "x", "bin\\ABC.exe")
     assert more.len() == 2u64 && more[1].strong && more[1].value == g.title
     let rules = execution_rules(g.title, g.definition, "C:\\Games\\My [Game]") ?? ""
@@ -17,9 +17,16 @@ test "the manifest answers by title, alias, folder and program" {
     assert execution_rules("Store Only", m.exact("Store Only")[0].definition, "/g/x") is .None
 }
 
+test "the plugins say which store list has which number" {
+    let ids: Vec<(str, str)> = [("one", "12"), ("two", "34"), ("three", "56"), ("", "78")]
+    let stores: Vec<StoreInfo> = [StoreInfo { id: "b", plugin_id: "x.b", name: "B", category: .Some(5u64), save_list: "two" }, StoreInfo { id: "a", plugin_id: "x.a", name: "A", category: .Some(1u64), save_list: "one" }, StoreInfo { id: "c", plugin_id: "x.c", name: "C", category: .Some(9u64) }]
+    assert catalog_ids(stores, ids) == [(1u64, "12"), (5u64, "34")]
+    assert catalog_ids([], ids).is_empty()
+}
+
 test "names say what a program is" {
     assert is_maintenance("unins000.exe") && is_maintenance("MyGame-Updater.exe") && !is_maintenance("Hades.exe")
-    assert leaf_of("C:\\a\\b.exe") == "b.exe" && folder_of("C:\\a\\b.exe") == "C:\\a" && folder_of("C:\\b.exe") == "C:\\" && stem_of("/x/Play.x86_64") == "Play"
+    assert gn.contract.leaf_of("C:\\a\\b.exe") == "b.exe" && gn.contract.folder_of("C:\\a\\b.exe") == "C:\\a" && gn.contract.folder_of("C:\\b.exe") == "C:\\" && gn.contract.stem_of("/x/Play.x86_64") == "Play"
     let who = infer([gn.contract.Evidence { kind: .Executable, value: "Hades" }, gn.contract.Evidence { kind: .Product, value: "Hades II" }])
     assert who is .Some(x) && x.title == "Hades II" && x.strong == false && !x.conflict
     let same = infer([gn.contract.Evidence { kind: .Executable, value: "hades" }, gn.contract.Evidence { kind: .Product, value: "Hades" }])
@@ -35,7 +42,7 @@ test "the real manifest is read whole" {
         let found = read_manifest(path)
         if found is .Some(m) {
             assert m.games.len() > 50_000u64
-            assert m.exact("Hades")[0].ids.contains((1u64, "1145360"))
+            assert m.exact("Hades")[0].ids.contains(("steam", "1145360"))
         } else { assert !(std.sys.Fs.exists(path) ?? false) }
     }
 }

@@ -33,7 +33,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     w.snap.storage_problem = w.s.storage
     w.snap.tools = gn.contract.ToolsView {
         installed: if w.s.first_run || w.s.library != "" { [] } else { [("epic:6", installed_tool()), ("epic:8", installed_tool())] }
-        catalog: [gn.contract.ToolCatalogItem { id: "optiscaler", name: "OptiScaler", summary: "Upscaler & frame generation middleware (DLSS / XeSS / FSR 2/3/4)", license: "GPL-3.0", source_url: "https://github.com/optiscaler/OptiScaler" }]
+        catalog: [gn.contract.ToolCatalogItem { id: "optiscaler", name: "OptiScaler", kind: .Upscaler, license: "GPL-3.0", source_url: "https://github.com/optiscaler/OptiScaler", config_file: "OptiScaler.ini" }]
     }
     for r in releases() { w.snap.tools.cache_entries.push(gn.contract.ToolCacheEntry { tool_id: r.tool_id.clone(), version: r.version.clone(), channel: r.channel, bytes: r.size_bytes, sha256_verified: r.sha256 is .Some(_), in_use: r.version == "0.7.9" }) }
     count_cache(mut w)
@@ -193,12 +193,13 @@ fn publish(mut w: World) {
     w.snap.add_notice = w.m.notice()
     if w.snap.library is .Some(v) {
         let next = v.clone()
+        for p in mut next.providers { p.can_install = w.m.provider(p.id) is .Some(x) && x.can_install }
         if next.detail is .Some(d) {
             let steam = d.row.provider == "steam"
             let counts = gn.contract.AchievementSummary { state: .Ready, unlocked: 31u64, total: 58u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "ACH_0", name: "Achievement 1", unlocked_at: .Some(w.snap.now - 300) }), last_success_at: .Some(w.snap.now - 60) }
             next.detail = .Some(gn.contract.DetailView { achievement_backend: steam, achievements: if steam { .Some(move counts) } else { .None }, ..d.clone() })
-            w.snap.library = .Some(move next)
         }
+        w.snap.library = .Some(move next)
     }
 }
 
@@ -360,8 +361,8 @@ fn tool(mut w: World, i: gn.contract.ToolInput) {
                 entry_key: key.clone(), title, install_dir: "/games/$title", tools: move have, active_tool_id: "optiscaler", available_versions: move all, selected_version: .Some("0.7.9")
                 inspection: .Some(gn.contract.TargetInspection {
                     entry_key: key.clone(), install_dir: "D:\\Games\\Game", selected_exe: .Some("bin/x64/Game.exe")
-                    candidates: [gn.contract.TargetCandidate { relative_exe: "bin/x64/Game.exe", label: "Shipping Executable", architecture: "x64", preferred: true }, gn.contract.TargetCandidate { relative_exe: "bin/x64/Launcher.exe", label: "Launcher", architecture: "x64" }]
-                    anticheat: if bad { gn.contract.AntiCheatReport { detected: [.EasyAntiCheat], evidence: ["EasyAntiCheat/EasyAntiCheat_x64.dll"] } } else { gn.contract.AntiCheatReport {} }
+                    candidates: [gn.contract.TargetCandidate { relative_exe: "bin/x64/Game.exe", role: .Shipping, architecture: "x64", preferred: true }, gn.contract.TargetCandidate { relative_exe: "bin/x64/Launcher.exe", role: .Launcher, architecture: "x64" }]
+                    anticheat: if bad { gn.contract.AntiCheatReport { detected: [.EasyAntiCheat], evidence: [.EasyAntiCheatFile("EasyAntiCheat/EasyAntiCheat_x64.dll")] } } else { gn.contract.AntiCheatReport {} }
                 })
             })
             return

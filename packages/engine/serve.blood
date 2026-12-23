@@ -32,7 +32,7 @@ fn hand_out(mut c: Core, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Jo
     let halts = std.mem.take(mut c.px.halts)
     if !replies.is_empty() || !posts.is_empty() || !halts.is_empty() {
         std.sync.Shared.with_mutex(ex, |mut x| {
-            for r in replies { x.leave(r.0, r.1) }
+            for r in replies { x.leave(r.0, .Some(r.1.clone())) }
             for p in posts { let list = x.events.remove(p.0) ?? []; if list.len() < EVENTS_WAIT { list.push((p.1.clone(), p.2.clone())) }; x.events.insert(p.0.clone(), move list) }
             for h in halts { let _ = x.stops.insert(h.clone()) }
         })
@@ -45,10 +45,10 @@ const EVENTS_WAIT: u64 = 100
 
 /// The tray icon's title, and its two menu lines.
 fn tray_text(c: Core) -> (str, str, str) {
-    let pt = match c.snap.preferences.locale { .System => c.snap.info.system_pt_br, .En => false, .PtBr => true }
     let title = "GameNode"
     if c.m.running_title() is .Some(t) { title = "GameNode — $t" }
-    if pt { (title, "Abrir o GameNode", "Sair") } else { (title, "Open GameNode", "Quit") }
+    let t = host_texts(c)
+    (title, t.tray_open.clone(), t.tray_quit.clone())
 }
 
 /// The snapshot for the interface. The library goes with it: a copy of all rows stays in no other place.
@@ -59,11 +59,10 @@ fn hand_over(mut c: Core) -> gn.contract.Snapshot {
     next
 }
 
-/// Owns the state until `Msg.Quit`. It closes the job channels when it ends.
-pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { gn.os.Native, gn.os.Desk, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    let full = setup.clone()
-    if full.plugins.is_empty() { full.plugins = official_plugins(full.official_dir, full.info.arch) }
-    let c = Core.new(move full, seconds())
+/// Owns the state until `Msg.Quit`. It closes the job channels when it ends. It reads no files: `setup` has
+/// the plugins of the app already.
+pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { gn.os.Native, std.sys.Clock, std.sys.Random } {
+    let c = Core.new(setup.clone(), seconds())
     let ticked: i64 = 0
     let shown: u64 = 0
     let labels = ("", "", "")

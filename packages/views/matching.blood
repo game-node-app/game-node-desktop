@@ -26,7 +26,7 @@ fn search_error(a: App, e: gn.contract.SearchFailure) -> str {
 }
 
 fn option_row(a: App, mut v: ui.View<Msg>, n: u64, o: gn.contract.MatchOption, on: bool, w: f32) {
-    let style = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.12, gn.uikit.COLOR_SECONDARY)) } else { ui.Color.clear() }), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: 8.0, pad: ui.Insets.xy(8.0, 8.0) })
+    let style = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.12, gn.uikit.COLOR_SECONDARY)) } else { ui.Color.clear() }), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: gn.uikit.RADIUS_MD, pad: ui.Insets.xy(8.0, 8.0) })
     v.row_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 66.0 }, gap: 10.0, align: .Center, style }, |mut v| {
         let id = o.game_id
         v.on_input(|move e| match e.kind {
@@ -35,9 +35,9 @@ fn option_row(a: App, mut v: ui.View<Msg>, n: u64, o: gn.contract.MatchOption, o
             _ => .Pass
         })
         let has = o.cover_file is .Some(f) && a.covers.lookup(thumb(f)) is .Some(_)
-        if has { cover(a, mut v, "c", o.cover_file, o.name, 31.5, 42.0, 4.0, false, false) }
+        if has { cover(a, mut v, "c", o.cover_file, o.name, 31.5, 42.0, gn.uikit.RADIUS_SM, false, false) }
         else {
-            v.col("c", ui.Box { w: .Fixed { pt: 31.5 }, h: .Fixed { pt: 42.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: 4.0, clip_children: true }) }, |mut v| {
+            v.col("c", ui.Box { w: .Fixed { pt: 31.5 }, h: .Fixed { pt: 42.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.RADIUS_SM, clip_children: true }) }, |mut v| {
                 gn.uikit.para(mut v, "t", o.name, 48.0, gn.uikit.Ink { size: 8.0, color: gn.uikit.COLOR_TEXT_DIMMED, align: .Center }, 3u64)
             })
         }
@@ -100,7 +100,7 @@ pub fn match_dialog(a: App, mut v: ui.View<Msg>, d: gn.contract.MatchDialogView)
             if total > 0u64 {
                 v.col("r", ui.Box { h: .Fill, gap: 5.0 }, |mut v| {
                     v.row("h", ui.Box { h: .Hug, align: .Center }, |mut v| {
-                        gn.uikit.label_caps(mut v, "l", a.t(if d.candidates.is_empty() { "Library::Search results" } else { "Library::Several possible matches" }), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8)
+                        caps_label(mut v, "l", a.t(if d.candidates.is_empty() { "Library::Search results" } else { "Library::Several possible matches" }))
                         gn.uikit.flex(mut v, "f")
                         gn.uikit.txt(mut v, "n", a.tn("Library::1 result", "Library::{} results", total), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
                     })
@@ -113,14 +113,14 @@ pub fn match_dialog(a: App, mut v: ui.View<Msg>, d: gn.contract.MatchDialogView)
                 })
             }
         })
-        let card = v.style(ui.Style { pad: ui.Insets.all(15.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), 8.0, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) })
+        let card = v.style(ui.Style { pad: ui.Insets.all(15.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) })
         v.col("r", ui.Box { w: .Fixed { pt: right }, h: .Fixed { pt: inner }, gap: 12.0, style: card }, |mut v| {
             let room = right - 30.0
             if d.selected is .Some(s) {
                 v.row("g", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
                     let has = s.cover_file is .Some(f) && a.covers.lookup(f) is .Some(_)
-                    if has { cover(a, mut v, "c", s.cover_file, s.name, 84.0, 98.0, 6.0, false, false) }
-                    else { v.rect("c", ui.Box { w: .Fixed { pt: 84.0 }, h: .Fixed { pt: 98.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: 6.0 }) }) }
+                    if has { cover(a, mut v, "c", s.cover_file, s.name, 84.0, 98.0, gn.uikit.RADIUS_CONTROL, false, false) }
+                    else { v.rect("c", ui.Box { w: .Fixed { pt: 84.0 }, h: .Fixed { pt: 98.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.RADIUS_CONTROL }) }) }
                     v.col("t", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
                         gn.uikit.para(mut v, "n", s.name, room - 96.0, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
                         if s.release_year is .Some(y) { gn.uikit.txt(mut v, "y", "$y", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
@@ -128,7 +128,7 @@ pub fn match_dialog(a: App, mut v: ui.View<Msg>, d: gn.contract.MatchDialogView)
                     })
                 })
                 v.col("w", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
-                    gn.uikit.label_caps(mut v, "l", a.t("Library::Why we suggest it"), gn.uikit.Ink { size: 11.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_MUTED }, 0.8)
+                    caps_label(mut v, "l", a.t("Library::Why we suggest it"))
                     gn.uikit.gap_v(mut v, "g", 0.1)
                     for n in 0..s.reasons.len() {
                         let (text, good) = match_reason(a, s.reasons[n])

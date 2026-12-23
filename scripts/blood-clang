@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Clang driver used through BLOOD_CC. The file name must contain "clang": Blood 0.0.19 reads the
+# compiler family from it, and emits non-TLS runtime counters (which do not link) for other names.
+# For the x86_64-pc-windows-msvc target it adds the Windows SDK and CRT that `cargo xwin` / `xwin
+# splat` unpack, so Linux can cross-build the Windows binaries.
+set -euo pipefail
+clang=${GNB_CLANG:-clang}
+xwin=${GNB_XWIN:-$HOME/.cache/cargo-xwin/xwin}
+windows=0 link=1 ir=0
+for arg in "$@"; do
+    case "$arg" in
+        --target=*windows-msvc) windows=1 ;;
+        -c|-E|-S|-fsyntax-only|-M|-MM) link=0 ;;
+        *.ll) ir=1 ;;
+    esac
+done
+if [[ $windows == 0 || $ir == 1 ]]; then exec "$clang" "$@"; fi
+if [[ ! -d "$xwin/sdk" ]]; then
+    echo "blood-clang: no Windows SDK in $xwin (run scripts/fetch-native-deps.sh --windows-sdk)" >&2
+    exit 1
+fi
+if [[ $link == 1 ]]; then
+    # Blood links its own version and manifest. scripts/stage-app makes a file with the icon, the
+    # version and the same manifest, which takes its place.
+    if [[ -n ${GNB_RESOURCE:-} ]]; then
+        args=()
+        for arg in "$@"; do
+            if [[ $arg == @* && -f ${arg#@} ]]; then
+                # Blood removes the folder of its response file after the link, so also this copy.
+                sed -E 's#("[^"]*|[^ "]*)/blood-embed\.res"?##g' "${arg#@}" > "${arg#@}.icon"
+                arg+=.icon
+            fi
+            args+=("$arg")
+        done
+        set -- "${args[@]}" "$GNB_RESOURCE"
+    fi
+    exec "$clang" "-L$xwin/crt/lib/x86_64" "-L$xwin/sdk/lib/um/x86_64" "-L$xwin/sdk/lib/ucrt/x86_64" "$@"
+fi
+exec "$clang" -isystem "$xwin/crt/include" -isystem "$xwin/sdk/include/ucrt" \
+    -isystem "$xwin/sdk/include/um" -isystem "$xwin/sdk/include/shared" \
+    -isystem "$xwin/sdk/include/winrt" "$@"

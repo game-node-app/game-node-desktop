@@ -5,3 +5,8 @@ target/
 ui/dist/
 __pycache__/
 *.py[cod]
+
+# Native libraries from scripts/fetch-native-deps.sh
+/vendor/webview2/
+/vendor/ui/linux/third_party/wgpu/lib/
+/packages/login/shim/windows/webview2/

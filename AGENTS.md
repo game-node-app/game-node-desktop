@@ -36,6 +36,9 @@ Read [docs/development.md](docs/development.md) for the build steps and the pack
   message. Workers end when they have no work, so that an app in the tray stays small.
 - **Memory** is a feature. Compare with the table in docs/development.md when you change the engine, the
   picture loading or `vendor/ui`.
+- **The database** is relational (`packages/store/schema.blood`; its header has the rules). A new thing to keep
+  is a table or a column with a new migration, a case of `gn.store.Change` and a round trip in
+  `store_tests.blood`. Do not keep JSON or lists in a column. Never save after a read that failed.
 - **Stores are plugins**: separate programs in `packages/plugin_*`, described by `plugin.json`
   ([docs/plugins.md](docs/plugins.md)). No store name, address or rule belongs in the engine, the contract or
   the screens. A new need of a store is a field of the manifest or a message, not a condition in the core.

@@ -88,7 +88,7 @@ run on Windows; `gn.fieldlab` is a program that checks the Windows services ther
 | `gn.steam`, `gn.epic`, `gn.packages` | The plugins that come with the app, in `packages/plugin_*`. No other package uses them |
 | `example.shelf`, `example.diary` | Example plugins, in `examples/plugins` |
 | `gn.account` | The GameNode API |
-| `gn.store` | Documents in SQLite |
+| `gn.store` | The database: the tables (`schema.blood`), the changes that write them, and the reads |
 | `gn.net` | HTTPS through the operating system: WinHTTP or libsoup 3 |
 | `gn.os` | Saved sign-ins, tray, single instance, processes, files, pickers (small C parts) |
 | `gn.login` | `gamenode-login`: the store sign-in window, WebView2 or WebKitGTK, in its own process |

@@ -93,3 +93,19 @@ recorded a complete sign-in. Nobody checked an installed Epic game on this compu
 
 Not verified: an installed Epic game, the file window for importing a plugin in the installed app, a
 plugin's own window, and an update from a real server. `gn.fieldlab` was not run again.
+
+## Relational database — 2026-12-23
+
+The release build was installed over the previous one and started without a database: the file of the earlier
+build was moved away, because there is no import. The saved sign-ins of GameNode and Steam worked. The app
+filled the tables again from the servers: 1421 library entries, and the achievements of 1385 games (59 878
+rows) at about 60 games a minute. `PRAGMA integrity_check` and `foreign_key_check` found nothing. The file has
+28 MB with all achievements. The app was ended by force and started again: it kept the rows and went on
+with the download.
+
+`pluginlab` ran again on Windows in a temporary folder: 15 checks good, none bad.
+
+Memory with the saved data: 9.5 MB started in the tray, 47 MB with the window open, 11.6 MB in the tray after
+the window was closed.
+The first download of achievements used 32–35 MB in the tray, without a window, and memory went back to
+11 MB when it ended.

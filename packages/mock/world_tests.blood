@@ -1,0 +1,29 @@
+namespace gn.mock
+
+test "the default world matches the web mock" {
+    let w = World.new(Scenario {}, 1_763_000_000)
+    let .Some(v) = w.snap.library.clone() else { assert false; return }
+    assert v.total == 12u64
+    assert v.installed_total == 9u64
+    assert v.rows[0].title == "Aster Vale" && v.rows[0].running
+    assert v.providers.len() == 3u64 && v.providers[0].count == 6u64
+    assert v.collections.len() == 2u64 && v.saved_views.len() == 1u64
+    assert v.scope_counts.favorites == 2u64
+}
+
+test "adding a game in the mock ends with an undo offer" {
+    let w = World.new(Scenario {}, 1_763_000_000)
+    w.send(.Library(.Select { key: "epic:8", mode: .Replace }))
+    w.send(.Library(.OpenAdd))
+    w.send(.Library(.ConfirmAdd))
+    assert w.snap.add_notice is .Some(n) && n.summary.added == 1u64 && n.summary.undoable
+}
+
+test "every scenario starts" {
+    for name in ["large", "variants", "empty", "no-installed"] {
+        let w = World.new(Scenario { library: name.clone() }, 1_763_000_000)
+        assert w.snap.library is .Some(_)
+    }
+    let out = World.new(Scenario { signed_out: true }, 1_763_000_000)
+    assert out.snap.library is .None
+}

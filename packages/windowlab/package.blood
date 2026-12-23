@@ -1,0 +1,8 @@
+Package {
+    name: "gn.windowlab"
+    entry: "gn.windowlab.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app" }
+    ]
+}

@@ -113,7 +113,8 @@ colour). A line without a height of its own is 1.4 times its size.
 
 - **Top bar.** The program draws the title bar and its window buttons. The empty parts move the window.
 - **Sidebar and detail pane.** The user can resize both; the engine keeps the widths in the layout.
-- **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large), with a 3:4 cover and 16 px between them.
+- **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large), with a cover of 227, 270 or 329 px
+  (about 10:16) and 16 px between them.
 - **List.** Rows are 52 px high. The table scrolls sideways when the window is narrower than its columns.
 - **Virtual rows.** The library, the catalog and long lists draw only the rows that the window shows.
 
@@ -125,7 +126,7 @@ Use what `gn.uikit` has before you create something new.
 
 | Need | Use |
 | --- | --- |
-| Large work area (settings, tools, saves) | `modal`: drag by the header, resize by the corner, 960×720 px at most |
+| Large work area (settings, tools, saves) | `modal`: drag by the header, resize by the corner, 960×720 px by default and never larger than the window |
 | Question or short warning | `confirm` |
 | Menu, context menu | `menu` with `MenuItem` |
 | Panel at a control | `popover` |

@@ -13,8 +13,8 @@ Stores are plugins: separate programs that the app starts for a job. Steam, Epic
 packages of Linux distributions come with the app. [plugins.md](plugins.md) tells how they work and how to
 write one.
 
-These parts work only on Windows: DRM-free games, folder checks and save backups.
-On Linux, closing the window quits.
+These parts work only on Windows: DRM-free games, folder checks, save backups, game tools, and the Epic
+Games store (its `plugin.json` names one target, `windows`). On Linux, closing the window quits.
 
 ## Build and run
 

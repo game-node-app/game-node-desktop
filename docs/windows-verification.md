@@ -88,6 +88,8 @@ seen. The pages for stores and plugins were opened. The sign-in window of the Ep
 was closed without a sign-in. Memory: 10.3 MB started in the tray, 12.6 MB in the tray after the window was
 closed, 47 MB with the settings open.
 
-Not verified: a real Epic account and installed Epic games (this computer has none), the file window for
-importing a plugin in the installed app, a plugin's own window, and an update from a real server.
-`gn.fieldlab` was not run again.
+On the same day the user signed in to a real Epic Games account in the installed app, and the log
+recorded a complete sign-in. Nobody checked an installed Epic game on this computer.
+
+Not verified: an installed Epic game, the file window for importing a plugin in the installed app, a
+plugin's own window, and an update from a real server. `gn.fieldlab` was not run again.

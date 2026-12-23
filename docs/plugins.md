@@ -122,7 +122,11 @@ at the address that a name leads to.
 Error codes of the app: `permission_denied`, `bad_params`, `not_found`, `unsupported`, `too_large`, `full`,
 `storage`, `network`, `rate_limited`, `account`, `chosen_by_user`, `denied` (the user said no), `slow`, `stopped`.
 
-Saves, backups and tools work only on Windows, and backups only for DRM-free games.
+Saves, backups and tools work only on Windows, and backups only for DRM-free games. A plugin that asks for
+them on another system receives `unsupported`.
+
+The Epic Games plugin names a Windows target only, so it is not loaded on Linux. A window for its sign-in
+exists only there.
 
 ## `plugin.json`
 

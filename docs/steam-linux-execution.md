@@ -13,7 +13,7 @@ data folder). Each root is read once per scan.
 | --- | --- |
 | Installed build platform | `userdata/<account>/config/compat.vdf`, `platform_overrides/<appid>.src` (`windows` or `linux`); the most recently used account wins |
 | User tool choice | `config/config.vdf`, `InstallConfigStore/Software/Valve/Steam/CompatToolMapping/<appid>.name` and the `0` default |
-| App platforms, launch options and depots | `appcache/appinfo.vdf`, v41, `appinfo/common`, `appinfo/config/launch`, `appinfo/depots` |
+| App platforms, launch options and depots | the appinfo cache (`appcache/appinfo/` shards or the single `appcache/appinfo.vdf`), `appinfo/common`, `appinfo/config/launch`, `appinfo/depots` |
 | App default tool | the app's `appinfo/config/app_mappings` and `appinfo/extended/app_mappings` of app `891390` |
 | Built-in tool names and aliases | `appinfo/extended/compat_tools` of app `891390` |
 | Custom tool names | `<steam root>/compatibilitytools.d/<tool>/compatibilitytool.vdf` |
@@ -52,16 +52,27 @@ A missing field means unknown. Values are trimmed, stripped of control character
 
 ## File format and bounds
 
-`appcache/appinfo.vdf` is Valve's undocumented binary cache. This reader supports the current v41
-layout, magic `0x07564429`, with a header string table and per-app binary KeyValues. It reads the
-string table once, seeks over entries it does not need, and parses only the installed app ids plus
-`891390`. It rejects any other magic, a file larger than 512 MiB, a string table larger than
-64 MiB, an entry larger than 64 MiB, deeper nesting than 32 levels, and lengths that overrun the
-file. A rejected or malformed file is not guessed at: the scan keeps the last facts it resolved
-for the same installed game (in memory only), and a game that
-never had facts reports none. A later scan that reads every source replaces or removes them.
+Steam's appinfo cache is undocumented binary data, and the client writes it in one of two layouts.
+Both carry the same per-app binary KeyValues, so the facts are identical.
 
-Other versions of appinfo are treated as unsupported until the reader supports them.
+- **Sharded** (`appcache/appinfo/appinfo_XX.vdf`, magic `0x0756442a`, version 1), which Steam writes
+  now. Each shard has a 44-byte header, an entry table, a shared string table and the app bytes.
+  An entry is a 16-byte prefix (app id, data offset, data size, tail length) followed by a tail of
+  at least 64 bytes; some entries carry longer tails, so the reader advances by the length each
+  entry declares. Each app's bytes start with a 20-byte SHA-1 of the rest. The reader walks every
+  shard, reads strings and app bytes only for the wanted ids, and treats a shard it cannot parse
+  as degraded while still using the others.
+- **Single file** (`appcache/appinfo.vdf`, magic `0x07564429`), the older v41 layout, read when the
+  shard folder is absent.
+
+This reader parses only the installed app ids plus `891390`. It rejects a cache of another magic
+or version, a file larger than 512 MiB, a string table larger than 64 MiB, an entry larger than
+64 MiB, deeper nesting than 32 levels, more than 1024 shards, and lengths that overrun the file. A
+rejected or malformed cache is not guessed at: the scan keeps the last facts it resolved for the
+same installed game (in memory only), and a game that never had facts reports none. A later scan
+that reads every source replaces or removes them.
+
+The reference client on 2026-12-21 had already moved from the single file to the shard folder.
 
 ## Playtime and tracking are separate
 

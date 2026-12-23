@@ -4,29 +4,54 @@ schema: spec-driven
 # Add only constraints that should guide OpenSpec artifacts and workflows.
 # Include constraints an agent cannot infer by reading the code.
 # Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+
+context: |
+  GameNode Desktop is a native desktop launcher written in Blood 0.0.19, in `packages/`.
+  It runs on Windows and Linux from the same source. There is no Rust and no React any more:
+  the previous edition was replaced. Read `docs/development.md`, `docs/plugins.md`,
+  `DESIGN.md` and `AGENTS.md` before writing a proposal.
+
+  Architecture rules that a proposal, a design and its tasks must respect:
+  - The screens (`gn.views`) know only `gn.contract`: they draw a `Snapshot` and send a `Command`.
+    No file, network, database or image work happens in `draw` or `on` handlers.
+  - Engine state changes only in `Core.handle`, which does no I/O. Workers do the I/O and answer
+    with a message. Workers end when they have no work.
+  - Stores are plugins: separate programs in `packages/plugin_*`, described by `plugin.json`
+    ([docs/plugins.md](../docs/plugins.md)). No store name, address or rule belongs in the
+    engine, the contract or the screens.
+  - Every package in the repository is Blood, plugins and SDK included. The plugin protocol stays
+    open to plugins written in other languages, over one JSON message per line.
+  - Controls come from `gn.uikit`; colours, radii and shadows come from
+    `packages/uikit/theme.blood`.
+  - Texts are in `packages/i18n/texts.json`, in English and Brazilian Portuguese. Icons are in
+    `packages/uikit/icons.json`.
+
+  Scope in this version: Windows-only parts are DRM-free games, folder checks, save backups, game
+  tools and Epic Games. Linux closes the window by quitting. Do not write a requirement that a
+  part works on a platform where it does not.
+
+  When a requirement changes, keep this repository's specs and guides true in the same change:
+  `openspec/specs/` describes the program as it is now, not as a former edition was.
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+
+rules:
+  proposal:
+    - State what is out of scope.
+    - Name the packages that change, not former Rust crates or React components.
+  specs:
+    - Keep each requirement under 500 characters and put the detail in its scenarios.
+    - Describe behaviour that exists in `packages/` when the change is applied.
+    - Name a store only where the behaviour belongs to that store's plugin.
 
 # Per-operation guidance (optional)
 # Add advisory guidance for how apply and archive work should be conducted.
 # This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+
+operations:
+  archive:
+    guidance:
+      - A change written for the former Rust edition is archived without applying its delta
+        specs, because those deltas describe code that no longer exists.
+      - Say in the archived proposal what happened to the work, checked against `packages/`.

@@ -1,5 +1,4 @@
 /// The library query: scopes, facets, facet counts, order and groups.
-/// Same rules as crates/core/src/library/query.rs.
 namespace gn.library
 
 const DAY: i64 = 86400

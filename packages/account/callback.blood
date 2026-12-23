@@ -1,5 +1,5 @@
 /// The `app.gamenode://` callback of the browser sign-in. It is untrusted text until the active
-/// attempt accepts it, and nothing here logs it. Same rules as crates/core/src/callback.rs.
+/// attempt accepts it, and nothing here logs it.
 namespace gn.account
 
 /// The native origin the server trusts (`capacitor-origin` header and callback scheme).

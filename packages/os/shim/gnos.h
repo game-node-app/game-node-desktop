@@ -30,7 +30,7 @@
 /* Longest path either platform accepts in UTF-8 bytes, plus one for a NUL. */
 #define GNOS_PATH_MAX 4096
 
-/* Maximum bytes read for one `/proc` metadata file, as in the Rust adapter. */
+/* Maximum bytes read for one `/proc` metadata file. */
 #define GNOS_METADATA_LIMIT 65536
 
 #endif

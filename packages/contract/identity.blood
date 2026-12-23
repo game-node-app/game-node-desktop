@@ -1,13 +1,12 @@
 namespace gn.contract
 
 // The identity, credential and preference facts the host shows and stores.
-// Mirrors crates/core/src/{auth,callback,credential,notice,playtime,settings}.rs.
 //
-// Only the values the Rust code persists (window geometry and the app preferences) carry a
+// Only the values the app persists (window geometry and the app preferences) carry a
 // `std.Json` codec here. Everything the UI and the engine exchange in-process is a plain Blood
-// type; see docs/blood-migration.md, "JSON only where bytes leave the process".
+// type; see docs/development.md.
 
-/// The GameNode sign-in provider. `crates/core/src/callback.rs`.
+/// The GameNode sign-in provider.
 @derive(Eq, Show, std.Json)
 pub enum Provider {
     Google,
@@ -15,7 +14,7 @@ pub enum Provider {
     Twitter,
 }
 
-/// The signed-in account. `crates/core/src/auth.rs`. Never carries a credential.
+/// The signed-in account. Never carries a credential.
 @derive(Eq, std.Json)
 pub struct User {
     pub id: str,
@@ -24,7 +23,7 @@ pub struct User {
     pub image: Option<str> = .None,
 }
 
-/// Where the account credential is kept. `crates/core/src/credential.rs`.
+/// Where the account credential is kept.
 @derive(Eq, Show)
 pub enum StorageMethod {
     WindowsCredentialManager,
@@ -32,7 +31,7 @@ pub enum StorageMethod {
     PrivateFile,
 }
 
-/// The one-line notice the sign-in screen shows. `crates/core/src/notice.rs`.
+/// The one-line notice the sign-in screen shows.
 @derive(Eq, Show)
 pub enum Notice {
     BrowserLaunchFailed,
@@ -50,7 +49,7 @@ pub enum Notice {
 }
 
 /// The remembered window rectangle. `x`/`y` are absent until the window manager reports a
-/// position. Stored per PC, so it keeps the serde shape: `{"x":null,"y":null,"width":..,..}`.
+/// position. Stored per PC, in this shape: `{"x":null,"y":null,"width":..,..}`.
 @derive(Eq, std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct WindowGeometry {
@@ -85,7 +84,7 @@ pub enum StartScopePreference {
 
 pub fn StartScopePreference.default() -> StartScopePreference { .Last }
 
-/// A game-tools release channel. `crates/core/src/tools/registry.rs`.
+/// A game-tools release channel.
 @derive(Eq, std.Json)
 @std.Json(rename_all: "camelCase")
 pub enum ToolChannel {
@@ -95,7 +94,7 @@ pub enum ToolChannel {
 
 pub fn ToolChannel.default() -> ToolChannel { .Stable }
 
-/// Which playtime source the status bar counts. Rust's default is `Store`.
+/// Which playtime source the status bar counts. The default is `Store`.
 @derive(Eq, Show, std.Json)
 pub enum PlaytimeSource {
     Store,
@@ -122,7 +121,7 @@ pub struct SyncSummary {
     pub held: u64,
 }
 
-/// The playtime sync toggle and its last pass. `crates/core/src/sync.rs`.
+/// The playtime sync toggle and its last pass.
 @derive(Eq)
 pub struct SyncView {
     pub enabled: bool,
@@ -133,7 +132,7 @@ pub struct SyncView {
 
 /// Every preference is stored per PC, independently of the signed-in account.
 ///
-/// `sharedExcluded` mirrors the Rust `BTreeSet<String>`: the array is sorted and holds no
+/// `sharedExcluded` is a set: the array is sorted and holds no
 /// duplicates. Build one with `AppPreferences.exclude_providers`, which keeps that invariant.
 @derive(Eq, std.Json)
 @std.Json(rename_all: "camelCase")
@@ -154,7 +153,7 @@ pub struct AppPreferences {
 
 pub fn AppPreferences.default() -> AppPreferences { AppPreferences {} }
 
-/// Replaces `sharedExcluded` with the sorted, duplicate-free set the Rust `BTreeSet` stores.
+/// Replaces `sharedExcluded` with the sorted, duplicate-free `ids`.
 pub fn AppPreferences.with_shared_excluded(move p: AppPreferences, move provider_ids: Vec<str>) -> AppPreferences {
     let ids = provider_ids
     ids.sort()
@@ -185,7 +184,7 @@ pub enum AppPreferencePatch {
 }
 
 /// The window rectangle the host restores, plus the stored preference copy.
-/// `crates/core/src/settings.rs` keeps `preferences` here as well as on the snapshot.
+/// `preferences` is here as well as on the snapshot.
 @derive(Eq, std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct Settings {
@@ -195,7 +194,7 @@ pub struct Settings {
 
 pub fn Settings.default() -> Settings { Settings {} }
 
-/// The live tracking status bar facts. Running keys are ordered by the Rust `BTreeSet`.
+/// The live tracking status bar facts. Running keys are sorted.
 @derive(Eq)
 pub struct TrackingView {
     pub title: str,

@@ -1,6 +1,6 @@
 namespace gn.contract
 
-// DRM-free games, watched folders, saves and backups. Mirrors crates/core/src/drm_free*.rs.
+// DRM-free games, watched folders, saves and backups.
 
 @derive(Eq, std.Json)
 pub struct Registration {

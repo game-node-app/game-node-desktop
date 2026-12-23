@@ -1,6 +1,6 @@
 namespace gn.contract
 
-// Game tools (ReShade, OptiScaler, ...). Mirrors crates/core/src/tools.
+// Game tools (ReShade, OptiScaler, ...).
 
 @derive(Copy, Eq, Show)
 pub enum ToolInstallState { Installing, Installed, Updating, Uninstalling }

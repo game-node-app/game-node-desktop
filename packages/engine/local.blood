@@ -1,6 +1,5 @@
 /// DRM-free games: what the user added, what the watched folders hold, and the claims between them
-/// and the stores. Same rules as crates/app/src/engine/drm_free.rs. The disk work is in
-/// `localwork.blood`, the saves are in `saves.blood`.
+/// and the stores. The disk work is in `localwork.blood`, the saves are in `saves.blood`.
 namespace gn.engine
 
 const NOT_HERE: str = "this operation is unavailable on this platform"

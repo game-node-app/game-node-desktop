@@ -1,5 +1,5 @@
 /// The sign-in state machine. The host feeds it inputs and executes the effects; a late answer has
-/// an old operation id and changes nothing. Same rules as crates/core/src/auth.rs.
+/// an old operation id and changes nothing.
 namespace gn.account
 
 /// How long a browser sign-in may take, in seconds.

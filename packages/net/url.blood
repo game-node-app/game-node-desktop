@@ -1,5 +1,5 @@
 /// URLs and addresses without unaudited TLS/crypto packages: RFC 3986 parsing, origin comparison,
-/// redirect resolution and the address judgments used by the plugin policy. Host names are
+/// redirect resolution and the address judgments used by the fetch policy. Host names are
 /// lowercased and non-ASCII labels become punycode; numeric IPv4 forms are normalised per the URL
 /// standard, so policy checks never see a host that the transport would interpret differently.
 namespace gn.net
@@ -267,7 +267,7 @@ priv fn public_v6(segs: [u16; 8]) -> bool {
     true
 }
 
-/// Whether `ip` is a public, routable address: the plugin fetch policy refuses every other one.
+/// Whether `ip` is a public, routable address: the fetch policy refuses every other one.
 pub fn is_public_ip(ip: IpAddr) -> bool {
     match ip {
         .V4(a, b, c, d) => public_v4(a, b, c, d),

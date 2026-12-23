@@ -1,6 +1,5 @@
 /// Copies of saves with Ludusavi. A copy is made in a second folder and takes the place of the old
-/// one only when it is whole, so a crash never leaves a broken one. Same files and same rules as
-/// crates/platform/src/backups.rs.
+/// one only when it is whole, so a crash never leaves a broken one.
 namespace gn.engine
 
 const HELPER_VERSION: str = "ludusavi 0.31.0"

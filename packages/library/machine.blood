@@ -1,5 +1,5 @@
 /// The library state machine. It owns no clock, thread, file or socket: the host sends inputs and
-/// events, then executes the effects in `fx`. Same rules as crates/core/src/library/*.rs.
+/// events, then executes the effects in `fx`.
 namespace gn.library
 
 const LOOKUP_MAX_AGE: i64 = 86400

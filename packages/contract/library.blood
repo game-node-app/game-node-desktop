@@ -1,7 +1,6 @@
 namespace gn.contract
 
-// The library view the engine publishes. Mirrors crates/core/src/library/{view,layout,machine}.rs
-// and ui/src/api/types.ts.
+// The library view the engine publishes.
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum MatchSource { Automatic, Chosen }

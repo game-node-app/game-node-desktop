@@ -1,4 +1,4 @@
-/// Fictional games and accounts. The same data as ui/src/mock/host.ts, without the PC ports.
+/// Fictional games and accounts.
 namespace gn.mock
 
 const DAY: i64 = 86400

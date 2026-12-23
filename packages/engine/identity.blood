@@ -1,4 +1,4 @@
-/// Which game a program is. Same rules as crates/core/src/drm_free/identity.rs.
+/// Which game a program is.
 namespace gn.engine
 
 /// A title without the differences that people and stores do not care about.

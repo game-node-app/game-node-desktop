@@ -1,5 +1,5 @@
 /// The GameNode server, as the desktop app uses it. Calls never retry; 401 is `.Rejected` and every
-/// other failure is `.Failed`. Same wire rules as crates/api/src.
+/// other failure is `.Failed`.
 namespace gn.account
 
 pub const SERVER_URL: str = "https://server.gamenode.app"

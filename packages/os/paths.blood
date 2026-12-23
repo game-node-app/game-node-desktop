@@ -31,12 +31,6 @@ pub const TOOLS_DIR: str = "tools"
 pub const TOOLS_CACHE_DIR: str = "cache"
 /// Directory inside [`PRIVATE_DIR`] for original file backups before tool modifications.
 pub const TOOL_BACKUPS_DIR: str = "tool-backups"
-/// Directory of immutable third-party plugin versions and activation pointers.
-pub const PLUGIN_PACKAGES_DIR: str = "plugin-packages"
-/// Private data of third-party plugins, one namespace per plugin and account profile.
-pub const PLUGIN_DATA_DIR: str = "plugin-data"
-/// The host-owned durable public shared-data pool.
-pub const PLUGIN_SHARED_DATA_FILE: str = "plugin-shared-data.gnpersistence"
 /// Environment variable that replaces the whole data directory.
 pub const DATA_DIR_ENV: str = "GAMENODE_DATA_DIR"
 
@@ -141,17 +135,6 @@ pub fn DataPaths.data_dir(p: DataPaths) -> str { p.data_dir.clone() }
 pub fn DataPaths.database_file(p: DataPaths) -> str { join(p.data_dir, DATABASE_FILE) }
 
 pub fn DataPaths.covers_dir(p: DataPaths) -> str { join(p.data_dir, COVERS_DIR) }
-
-/// Per-user immutable third-party plugin versions and activation pointers.
-pub fn DataPaths.plugin_packages_dir(p: DataPaths) -> str { join(p.data_dir, PLUGIN_PACKAGES_DIR) }
-
-/// Private data of third-party plugins. Only the host reads or reveals this location.
-pub fn DataPaths.plugin_data_dir(p: DataPaths) -> str { join(p.data_dir, PLUGIN_DATA_DIR) }
-
-/// The host-owned durable public shared-data pool.
-pub fn DataPaths.plugin_shared_data_file(p: DataPaths) -> str {
-    join(p.data_dir, PLUGIN_SHARED_DATA_FILE)
-}
 
 pub fn DataPaths.private_dir(p: DataPaths) -> str { join(p.data_dir, PRIVATE_DIR) }
 

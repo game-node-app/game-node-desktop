@@ -1,4 +1,4 @@
-/// Title comparison for match suggestions. Same rules as crates/core/src/library/suggest.rs.
+/// Title comparison for match suggestions.
 namespace gn.library
 
 /// Dice similarity of the letter pairs, in thousandths.

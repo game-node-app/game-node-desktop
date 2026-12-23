@@ -1,6 +1,6 @@
 namespace gn.contract
 
-// Everything the UI can ask for. Mirrors crates/app/src/commands.rs, `AuthInput` and `LibraryInput`.
+// Everything the UI can ask for.
 
 @derive(Copy, Eq, Show)
 pub enum SelectMode { Replace, Toggle, Range }

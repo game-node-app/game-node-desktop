@@ -1,12 +1,12 @@
 namespace gn.contract
 
-test "provider and storage method values are the Rust variants" {
+test "provider and storage method values keep their names" {
     assert Provider.Discord == .Discord
     assert StorageMethod.WindowsCredentialManager != .PrivateFile
     assert Notice.SignOutNotConfirmed != .SignInUnavailable
 }
 
-test "user keeps the Rust serde fields" {
+test "user keeps its fields" {
     let user = User { id: "u1", name: "cassi", email: .Some("c@example.test"), image: .None }
     assert user.name == "cassi"
     assert user.email == .Some("c@example.test")
@@ -26,7 +26,7 @@ test "window geometry round trips a stored payload" {
     assert geometry.maximized == false
 }
 
-test "app preferences defaults match the Rust defaults" {
+test "app preferences defaults are right" {
     let preferences = AppPreferences.default()
     assert preferences.start_with_windows
     assert preferences.start_minimized

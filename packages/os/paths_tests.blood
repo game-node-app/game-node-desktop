@@ -8,7 +8,6 @@ test "locations follow the documented layout" {
         assert paths.covers_dir().ends_with("covers")
         assert paths.tools_cache_dir().ends_with("tools\\cache")
         assert paths.tool_backups_dir().ends_with("private\\tool-backups")
-        assert paths.plugin_shared_data_file().ends_with("plugin-shared-data.gnpersistence")
         assert paths.credential_file().ends_with("session-token")
         assert paths.login_profile_dir("steam").ends_with("login\\steam")
         return
@@ -20,7 +19,6 @@ test "locations follow the documented layout" {
     assert paths.login_profile_dir("steam") == "/base/gamenode-blood/private/login/steam"
     assert paths.tools_cache_dir() == "/base/gamenode-blood/tools/cache"
     assert paths.tool_backups_dir() == "/base/gamenode-blood/private/tool-backups"
-    assert paths.plugin_shared_data_file() == "/base/gamenode-blood/plugin-shared-data.gnpersistence"
     assert paths.logs_dir() == "/base/gamenode-blood/logs"
     assert paths.log_file_name("2026-12-22") == "gamenode.2026-12-22.log"
 }

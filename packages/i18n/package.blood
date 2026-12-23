@@ -1,0 +1,4 @@
+Package {
+    name: "gn.i18n"
+    deps: [Dep { name: "gn.text" }]
+}

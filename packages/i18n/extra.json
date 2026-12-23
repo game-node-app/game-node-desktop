@@ -1,0 +1,66 @@
+{
+  "Library::Steam or Epic Games Store": [
+    "Steam",
+    "Steam"
+  ],
+  "auth.storesBody": [
+    "Steam and DRM-free games synced with your GameNode profile.",
+    "Steam e jogos DRM-free sincronizados com o seu perfil GameNode."
+  ],
+  "library.storeSignInExpired": [
+    "{provider} sign-in expired. Showing your saved {provider} library.",
+    "O login da {provider} expirou. Exibindo sua biblioteca salva da {provider}."
+  ],
+  "library.storeCannotBeReached": [
+    "{provider} cannot be reached. Showing your saved {provider} library.",
+    "Não foi possível acessar a {provider}. Exibindo sua biblioteca salva da {provider}."
+  ],
+  "settings.storeDescriptionNotConnected": [
+    "Sign in to include games you own in {provider}, even when they are not installed on this PC.",
+    "Entre para incluir os jogos que você possui na {provider}, mesmo os que não estão instalados neste PC."
+  ],
+  "settings.storeDescriptionChecking": [
+    "Checking your saved {provider} sign-in and refreshing your library…",
+    "Verificando seu login salvo da {provider} e atualizando sua biblioteca…"
+  ],
+  "settings.storeDescriptionSigningIn": [
+    "Complete sign-in on {provider}'s own page in the separate window. GameNode never sees your {provider} password.",
+    "Conclua o login na própria página da {provider}, em uma janela separada. O GameNode nunca vê sua senha da {provider}."
+  ],
+  "settings.storeDescriptionConnected": [
+    "Your {provider} library is up to date. Owned games stay here even when they are not installed.",
+    "Sua biblioteca da {provider} está atualizada. Os jogos próprios continuam aqui mesmo quando não estão instalados."
+  ],
+  "settings.storeDescriptionExpired": [
+    "Your {provider} session expired. Installed games still work; sign in again to refresh owned games.",
+    "Sua sessão da {provider} expirou. Os jogos instalados continuam funcionando; entre de novo para atualizar os jogos próprios."
+  ],
+  "settings.storeDescriptionUnreachable": [
+    "{provider} cannot be reached right now. Showing your saved library; installed games still work.",
+    "Não foi possível acessar a {provider} agora. Exibindo sua biblioteca salva; os jogos instalados continuam funcionando."
+  ],
+  "settings.storeDescriptionCredentialError": [
+    "GameNode could not read the saved {provider} sign-in. Unlock your keyring and retry, or sign in again.",
+    "O GameNode não conseguiu ler o login salvo da {provider}. Desbloqueie seu chaveiro e tente novamente, ou entre de novo."
+  ],
+  "settings.storeCountsLabel": [
+    "{provider} library counts",
+    "Contagens da biblioteca da {provider}"
+  ],
+  "settings.storePrivateFileWarning": [
+    "{provider} sign-in will be saved in a private file readable only by your user account. The file is not encrypted. Install a system keyring (Secret Service) to protect it.",
+    "O login da {provider} será salvo em um arquivo privado legível apenas pela sua conta de usuário. O arquivo não é criptografado. Instale um chaveiro do sistema (Secret Service) para protegê-lo."
+  ],
+  "settings.storeNeverSeesPassword": [
+    "GameNode never sees your {provider} password. Sign-in happens on {provider}'s own page in a separate window.",
+    "O GameNode nunca vê sua senha da {provider}. O login acontece na própria página da {provider}, em uma janela separada."
+  ],
+  "settings.storeCatalogWarning": [
+    "The last {provider} library sync did not finish. Saved games stay visible.",
+    "A última sincronização da biblioteca da {provider} não terminou. Os jogos salvos continuam visíveis."
+  ],
+  "settings.plugins.description": [
+    "Store integrations and what each one may use.",
+    "Integrações de loja e o que cada uma pode usar."
+  ]
+}

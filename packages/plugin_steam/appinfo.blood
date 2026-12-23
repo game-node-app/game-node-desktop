@@ -1,9 +1,20 @@
-/// `appcache/appinfo.vdf`: what Steam knows about each app (format 0x07564429).
+/// Steam's appinfo cache: what Steam knows about each app. Steam writes either the single
+/// `appcache/appinfo.vdf` (format 0x07564429) or the sharded `appcache/appinfo/appinfo_XX.vdf`
+/// files (format 0x0756442a).
 namespace gn.steam
 
 const MAGIC: u32 = 0x07564429
 const ENTRY_FIXED: u64 = 60
 const MAX_ENTRY: u64 = 67_108_864
+const SHARD_MAGIC: u32 = 0x0756442A
+const SHARD_VERSION: u32 = 1
+const SHARD_HEADER: u64 = 44
+/// App id, data offset, data size and the length of the tail that follows them.
+const SHARD_ENTRY_PREFIX: u64 = 16
+/// Each app's bytes start with the SHA-1 of the rest.
+const SHARD_HASH: u64 = 20
+const MAX_SHARDS: u64 = 1024
+const MAX_TABLE: u64 = 67_108_864
 /// The app that lists Steam's compatibility tools.
 pub const STEAMPLAY: u64 = 891_390
 
@@ -137,4 +148,104 @@ pub fn read_appinfo(path: str, wanted: Set<u64>) -> AppInfo needs { std.sys.Fs }
     let out = try { read_open(fd, wanted)? } catch { BadAppInfo {} => AppInfo { degraded: true } }
     std.sys.Fs.close_quiet(move fd)
     out
+}
+
+/// The first path that exists, or `""`.
+fn first_path(paths: Vec<str>) -> str needs { std.sys.Fs } {
+    for p in paths { if std.sys.Fs.exists(p.clone()) ?? false { return p.clone() } }
+    ""
+}
+
+/// The 44-byte header of one shard: its fixed parts and where its entry table, strings and app
+/// bytes start.
+struct Shard { entries: u64, entry_bytes: u64, names: u64, name_bytes: u64, data: u64, strings_at: u64, data_at: u64, end: u64 }
+
+fn shard_head(fd: std.os.Fd, size: u64) -> Option<Shard> needs { std.sys.Fs } fails { BadAppInfo } {
+    if size < SHARD_HEADER { fail BadAppInfo {} }
+    let head = piece(fd, 0u64, SHARD_HEADER)?
+    if u32_at(mut head)? != SHARD_MAGIC || u32_at(mut head)? != SHARD_VERSION { fail BadAppInfo {} }
+    let _ = u32_at(mut head)?                                                  // number of this shard
+    let _ = u32_at(mut head)?                                                  // the size each entry had
+    let entries = u32_at(mut head)?.to_u64()
+    let entry_bytes = u32_at(mut head)?.to_u64()
+    let names = u32_at(mut head)?.to_u64()
+    let name_bytes = u32_at(mut head)?.to_u64()
+    let data = u32_at(mut head)?.to_u64()
+    // An entry may carry fewer than its 16 fixed bytes only if the table is not that long.
+    if names > 1_000_000u64 || name_bytes > MAX_TABLE || entries * SHARD_ENTRY_PREFIX > entry_bytes { fail BadAppInfo {} }
+    let strings_at = SHARD_HEADER + entry_bytes
+    let data_at = strings_at + name_bytes
+    let end = data_at + data
+    if end > size { fail BadAppInfo {} }
+    .Some(Shard { entries, entry_bytes, names, name_bytes, data, strings_at, data_at, end })
+}
+
+/// Reads one shard and keeps the `wanted` apps in it. `None` means the shard is not one.
+fn read_shard(fd: std.os.Fd, size: u64, wanted: Set<u64>, mut out: AppInfo) -> Option<()> needs { std.sys.Fs } fails { BadAppInfo } {
+    let Some(s) = shard_head(fd, size)? else { return .None }
+    let table = piece(fd, SHARD_HEADER, s.entry_bytes)?
+    let names: Vec<str> = []
+    let strings = piece(fd, s.strings_at, s.name_bytes)?
+    let at = strings
+    for _ in 0..s.names { names.push(text_at(mut at)?) }
+    let entry = table
+    for _ in 0..s.entries {
+        if entry.at + SHARD_ENTRY_PREFIX > entry.data.len() { fail BadAppInfo {} }
+        let id = u32_at(mut entry)?.to_u64()
+        let offset = u32_at(mut entry)?.to_u64()
+        let len = u32_at(mut entry)?.to_u64()
+        let tail = u32_at(mut entry)?.to_u64()
+        // The shard says how long each entry is; a longer tail is skipped, never guessed.
+        if entry.at + tail > entry.data.len() || len < SHARD_HASH || len > MAX_ENTRY || offset + len > s.data { fail BadAppInfo {} }
+        if wanted.contains(id) {
+            let body = piece(fd, s.data_at + offset + SHARD_HASH, len - SHARD_HASH)?
+            let tree = try { Option.Some(Value.Block(block_at(mut body, names, 0u64)?)) } catch { BadAppInfo {} => Option<Value>.None }
+            match tree {
+                .Some(root) => { if id == STEAMPLAY { read_tools(root, mut out) }; out.apps.insert(id, read_app(root)) }
+                .None => { out.degraded = true }
+            }
+        }
+        entry.at += tail
+    }
+    .Some(())
+}
+
+fn is_shard(name: str) -> bool {
+    let low = std.text.lower(name)
+    if !low.starts_with("appinfo_") || !low.ends_with(".vdf") { return false }
+    let middle: str = low[8u64..low.len() - 4u64].clone()
+    !middle.is_empty() && middle.len() <= 2u64 && std.text.is_ascii_hexdigit(middle.byte(0u64)) && (middle.len() == 1u64 || std.text.is_ascii_hexdigit(middle.byte(1u64)))
+}
+
+/// The cache from the sharded layout Steam writes now, or `None` when it has no such files.
+fn read_shards(dir: str, wanted: Set<u64>) -> Option<AppInfo> needs { std.sys.Fs } {
+    if !is_folder(dir) { return .None }
+    let shards: Vec<str> = []
+    for name in names_in(dir) { if is_shard(name.clone()) { shards.push(name.clone()) } }
+    if shards.is_empty() || shards.len() > MAX_SHARDS { return .None }
+    let out = AppInfo {}
+    let read = false
+    for name in shards {
+        if out.apps.len() >= wanted.len() { break }
+        let path = join(dir, name)
+        let fd = try { std.sys.Fs.open(path, .Read)? } catch { _ => { out.degraded = true; continue } }
+        let size = try { std.sys.Fs.size(fd)? } catch { _ => 0u64 }
+        let part = try { read_shard(fd, size, wanted, mut out)? } catch { BadAppInfo {} => { out.degraded = true; .None } }
+        std.sys.Fs.close_quiet(move fd)
+        if part is .None { out.degraded = true } else { read = true }
+    }
+    if !read && out.apps.is_empty() && !out.degraded { return .None }
+    .Some(out)
+}
+
+/// The facts of the `wanted` apps under one Steam root: the sharded cache when Steam wrote it,
+/// else the single file. A cache that cannot be read gives none and is `degraded`.
+pub fn appinfo_facts(root: str, wanted: Set<u64>) -> AppInfo needs { std.sys.Fs } {
+    match read_shards(join(root, "appcache/appinfo"), wanted) {
+        .Some(found) => return found
+        .None => { }
+    }
+    let path = first_path([join(root, "appcache/appinfo.vdf")])
+    if path.is_empty() { return AppInfo { degraded: true } }
+    read_appinfo(path, wanted)
 }

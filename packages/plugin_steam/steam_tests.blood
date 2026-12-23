@@ -45,6 +45,52 @@ fn place(root: str, file: str, text: str) needs { std.sys.Fs } fails { std.sys.I
     std.sys.Fs.write(path, std.bytes.of_str(text))?
 }
 
+fn put64(mut out: Vec<u8>, n: u64) { for k in 0..8u64 { out.push((n >> (k * 8u64) & 255u64).to_u8()) } }
+
+/// One shard of the format Steam writes now, for made-up apps. `tails` adds bytes to an entry's
+/// tail, as some real shards do; the entry table says how long each one is.
+fn shard_file(apps: Vec<(u64, str)>, tails: Vec<u64>) -> Vec<u8> fails { ParseError } {
+    let names: Vec<str> = []
+    let blobs: Vec<Vec<u8>> = []
+    for a in apps { let blob: Vec<u8> = []; pack(parse(a.1)?, mut names, mut blob); blobs.push(blob) }
+    let table: Vec<u8> = []
+    let data: Vec<u8> = []
+    for n in 0..blobs.len() {
+        let tail = 64u64 + (tails.get(n) ?? 0u64)
+        put32(mut table, apps[n].0)
+        put32(mut table, data.len())
+        put32(mut table, 20u64 + blobs[n].len())
+        put32(mut table, tail)
+        for _ in 0..tail { table.push(0u8) }
+        for _ in 0..20u64 { data.push(0u8) }
+        for b in blobs[n].clone() { data.push(b) }
+    }
+    let strings: Vec<u8> = []
+    for n in names { for b in std.bytes.of_str(n.clone()) { strings.push(b) }; strings.push(0u8) }
+    let out: Vec<u8> = []
+    put32(mut out, 0x0756442A)
+    put32(mut out, 1u64)
+    put32(mut out, 0u64)
+    put32(mut out, 256u64)
+    put32(mut out, apps.len())
+    put32(mut out, table.len())
+    put32(mut out, names.len())
+    put32(mut out, strings.len())
+    put32(mut out, data.len())
+    put64(mut out, 0u64)
+    for b in table { out.push(b) }
+    for b in strings { out.push(b) }
+    for b in data { out.push(b) }
+    out
+}
+
+fn put_bytes(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cut = 0u64
+    for n in 0..path.len() { if path.byte(n) == '/' { cut = n } }
+    std.sys.Fs.make_dir_all(path[0..cut])?
+    std.sys.Fs.write(path, bytes)?
+}
+
 fn field(s: Scan, id: str, name: str) -> str { for r in s.records { if r.id == id { return r.fields.lookup(name).unwrap_or("") } }; "gone" }
 
 test "installed games, second libraries and execution facts come from Steam's files" {
@@ -92,6 +138,46 @@ test "installed games, second libraries and execution facts come from Steam's fi
 }
 
 struct Said { url: str, cookie: str, body: str }
+
+/// A game whose only identity is the shard's app bytes, next to the SteamPlay tools, and an entry
+/// with a longer tail before it, which a fixed-length reader would misplace.
+test "the sharded appinfo cache gives the same execution facts as the single file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-steam")?
+        defer dir.close()?
+        let root = "${dir.path()}/steam"
+        for g in [("10", "Native"), ("20", "Windows Only")] {
+            place(root, "steamapps/appmanifest_${g.0}.acf", "\"AppState\" { \"appid\" \"${g.0}\" \"name\" \"${g.1}\" \"installdir\" \"G${g.0}\" \"StateFlags\" \"4\" \"InstalledDepots\" { \"${g.0}1\" { } } }")?
+            std.sys.Fs.make_dir_all("$root/steamapps/common/G${g.0}")?
+        }
+        place(root, "steamapps/libraryfolders.vdf", "\"libraryfolders\" { \"0\" { \"path\" \"$root\" } }")?
+        let both = "\"appinfo\" { \"common\" { \"type\" \"Game\" \"oslist\" \"windows,linux\" } \"depots\" { \"101\" { \"config\" { \"oslist\" \"linux\" } } } }"
+        let sniper = "\"appinfo\" { \"common\" { \"type\" \"Config\" } \"extended\" { \"compat_tools\" { \"steamlinuxruntime_sniper\" { \"display_name\" \"Steam Linux Runtime 3.0 (sniper)\" \"from_oslist\" \"linux\" } } \"app_mappings\" { \"10\" { \"tool\" \"SteamLinuxRuntime_sniper\" } } } }"
+        put_bytes("$root/appcache/appinfo/appinfo_00.vdf", shard_file([(90u64, "\"appinfo\" { \"common\" { \"type\" \"Game\" } }"), (10u64, both.clone())], [2u64, 0u64])?)?
+        put_bytes("$root/appcache/appinfo/appinfo_a1.vdf", shard_file([(STEAMPLAY, sniper), (20u64, "\"appinfo\" { \"common\" { \"type\" \"game\" \"oslist\" \"windows\" } }")], [])?)?
+        put_bytes("$root/appcache/appinfo/not-a-shard.txt", std.bytes.of_str("ignored"))?
+        let lasta: Map<str, Map<str, str>> = Map.new()
+        let s = scan([root.clone()], true, mut lasta)
+        assert [r.id.clone() for r in s.records] == ["10", "20"]
+        assert field(s, "10", "execution") == "native"
+        assert field(s, "10", "execution_short") == "sniper 3.0"
+        assert field(s, "10", "native_build") == "available"
+        assert field(s, "20", "execution") == "proton"
+        assert field(s, "20", "native_build") == "unavailable"
+        // A broken shard is degraded, and the last good facts stay.
+        put_bytes("$root/appcache/appinfo/appinfo_a1.vdf", std.bytes.of_str("nope"))?
+        let again = scan([root.clone()], true, mut lasta)
+        assert field(again, "20", "execution") == "proton"
+        assert field(again, "10", "execution") == "native"
+        // Without the shards the single file is read as before.
+        std.sys.Fs.remove_tree("$root/appcache/appinfo")?
+        put_bytes("$root/appcache/appinfo.vdf", appinfo_file([(10u64, both.clone())])?)?
+        let lastb: Map<str, Map<str, str>> = Map.new()
+        let old = scan([root.clone()], true, mut lastb)
+        assert field(old, "10", "execution") == "native"
+        assert field(old, "20", "execution") == ""
+    }
+}
 
 /// Answers from a list of (address start, status, body, set-cookie, location); each answer serves once
 /// unless it is the last one for its address.

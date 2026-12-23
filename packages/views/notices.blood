@@ -17,6 +17,7 @@ pub struct Seen {
     /// Stores whose sign-in runs or waits for its first list, with the time of the list before it.
     pub connecting: Map<str, i64> = Map.new()
     pub preferences: u64 = 0
+    pub storage: Option<gn.contract.StorageProblem> = .None
     pub plugin_problems: u64 = 0
     pub plugin_note: u64 = 0
 }
@@ -54,6 +55,17 @@ fn store_notices(mut a: App, s: gn.contract.Snapshot) {
             _ => { if before is .Some(_) { let _ = a.seen.connecting.remove(x.provider) } }
         }
     }
+    if s.storage_problem != a.seen.storage {
+        a.seen.storage = s.storage_problem
+        if s.storage_problem is .Some(p) {
+            let (title, body) = match p {
+                .Newer => (a.t("storage.newerTitle"), a.t("storage.newerBody"))
+                .Unreadable => (a.t("storage.unreadableTitle"), a.t("storage.unreadableBody"))
+                .NotSaved => (a.t("storage.notSavedTitle"), a.t("storage.notSavedBody"))
+            }
+            a.toast(Toast { id: "storage", tone: .Danger, title, body, actions: [(a.t("storage.openFolder"), .Do(.OpenDataFolder))] })
+        }
+    }
     if s.preference_errors != a.seen.preferences {
         a.seen.preferences = s.preference_errors
         let title = a.t("settings.general.saveFailed")
@@ -67,7 +79,7 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     let account = if s.auth is .SignedIn(u) { u.id.clone() } else { "" }
     let mark = launch_mark(s)
     let .Some(l) = s.library else {
-        if !a.seen.ready || a.seen.account != account { a.seen = Seen { plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, account, launch: mark, preferences: s.preference_errors } }
+        if !a.seen.ready || a.seen.account != account { a.seen = Seen { plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, account, launch: mark, preferences: s.preference_errors, storage: a.seen.storage } }
         return
     }
     let add = if s.add_notice is .Some(n) { n.summary.run_id } else { 0u64 }
@@ -77,7 +89,7 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     let hidden = if l.last_hidden is .Some(x) { x.run } else { 0u64 }
     let error = s.local.error.clone() ?? ""
     if !a.seen.ready || !a.seen.library || a.seen.account != account {
-        a.seen = Seen { plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, library: true, account, add, undo, bulk, view, hidden, launch: mark, local: error, preferences: s.preference_errors, connecting: std.mem.take(mut a.seen.connecting) }
+        a.seen = Seen { plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, library: true, account, add, undo, bulk, view, hidden, launch: mark, local: error, preferences: s.preference_errors, storage: a.seen.storage, connecting: std.mem.take(mut a.seen.connecting) }
         return
     }
     if add != a.seen.add && s.add_notice is .Some(n) {

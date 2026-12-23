@@ -3,6 +3,7 @@
 ///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|empty|no-installed]
 ///             [--scanning] [--discoveries] [--claim] [--sync-first] [--offline] [--linux] [--pending]
 ///             [--plugin review|refused|bundle|folder|launch|form|note]
+///             [--storage newer|unreadable|not-saved]
 ///             [--go STEP]...
 ///
 /// `--go` opens a part of the interface at the start, for pictures; see `step`.
@@ -78,6 +79,7 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--library" => { f.scenario.library = move next }
             "--steam" => { f.scenario.steam = match next { "expired" => .Expired, "unreachable" => .Unreachable, "none" => .NotConnected, "signing" => .SigningIn, "error" => .CredentialError, _ => .Connected } }
             "--size" => { let at = next.find("x") ?? 0u64; f.w = (std.num.parse_u64(next[0..at]) ?? 1280u64).to_u32(); f.h = (std.num.parse_u64(next[at + 1u64..next.len()]) ?? 800u64).to_u32() }
+            "--storage" => { f.scenario.storage = .Some(match next { "newer" => .Newer, "not-saved" => .NotSaved, _ => .Unreadable }) }
             "--plugin" => { f.scenario.plugin = move next }
             "--root" => { f.root = move next }
             "--go" => {

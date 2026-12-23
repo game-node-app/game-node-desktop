@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "org.gamenode.plugin.packagekit-discovery",
+  "kind": "provider",
+  "provider_id": "packagekit",
+  "name": "Linux packages",
+  "version": "1.0.0",
+  "description": "Games that the package manager of Linux installed.",
+  "api": {
+    "min": "2.0.0",
+    "max": "2.0.0"
+  },
+  "targets": [
+    {
+      "os": "linux",
+      "arch": "x86_64",
+      "abi": "gnu",
+      "entrypoint": "gamenode-plugin-packages"
+    }
+  ],
+  "publisher": {
+    "name": "GameNode"
+  },
+  "license": {
+    "expression": "GPL-3.0-only"
+  },
+  "permissions": [
+    {
+      "id": "library.discovery",
+      "required": true,
+      "reason": "Asks the package manager which package a game belongs to."
+    }
+  ],
+  "native_access": [
+    "files",
+    "process"
+  ],
+  "provider": {
+    "icon": "package"
+  }
+}

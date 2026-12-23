@@ -1,0 +1,35 @@
+namespace gn.packages
+
+test "a desktop entry is a game only when it is one" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("packages")?
+        defer dir.close()?
+        let bin = "${dir.path()}/bin"
+        std.sys.Fs.make_dir_all(bin)?
+        std.sys.Fs.write("$bin/quest", std.bytes.of_str("x"))?
+        std.sys.Fs.write("${dir.path()}/a.desktop", std.bytes.of_str("[Desktop Entry]\nType=Application\nName=Quest\nExec=quest --full %U\nCategories=Game;ActionGame;\n[Desktop Action New]\nName=Other\n"))?
+        std.sys.Fs.write("${dir.path()}/b.desktop", std.bytes.of_str("[Desktop Entry]\nType=Application\nName=Editor\nExec=quest\nCategories=Utility;\n"))?
+        std.sys.Fs.write("${dir.path()}/c.desktop", std.bytes.of_str("[Desktop Entry]\nType=Application\nName=Hidden\nExec=quest\nCategories=Game;\nNoDisplay=true\n"))?
+        std.sys.Fs.write("${dir.path()}/d.desktop", std.bytes.of_str("[Desktop Entry]\nType=Application\nName=Gone\nExec=nothere\nCategories=Game;\n"))?
+        let all = entries([dir.path()], bin)
+        assert all.len() == 1u64 && all[0].name == "Quest" && all[0].program == "$bin/quest"
+    }
+}
+
+test "the program of an Exec line" {
+    assert exec_program("quest --a %U") == "quest"
+    assert exec_program("\"/opt/My Game/run\" -x") == "/opt/My Game/run"
+    assert exec_program("/opt/My\\ Game/run") == "/opt/My Game/run"
+    assert exec_program("\"open").is_empty() && exec_program("%U").is_empty()
+}
+
+test "each package manager answers in its own way" {
+    assert manager("NAME=x\nID=cachyos\nID_LIKE=arch\n") is .Some(.Pacman)
+    assert manager("ID=\"ubuntu\"\n") is .Some(.Dpkg)
+    assert manager("ID=nobara\nID_LIKE=\"rhel fedora\"\n") is .Some(.Rpm)
+    assert manager("ID=other\n") is .None
+    assert owner_in(.Pacman, "supertux\n") == "supertux"
+    assert owner_in(.Dpkg, "supertux:amd64: /usr/share/applications/a.desktop\n") == "supertux"
+    assert owner_in(.Dpkg, "a, b: /usr/x\n").is_empty()
+    assert owner_in(.Rpm, "a\nb\n").is_empty()
+}

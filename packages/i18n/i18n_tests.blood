@@ -8,7 +8,7 @@ test "both languages" {
 test "an unknown key shows itself" { assert tr(.En, "no.such.key") == "no.such.key" }
 
 test "parameters are replaced" {
-    assert trp(.En, "app.gamenodeCouldNotInitializeSoftwareRenderingError", [("software", "boom")]).contains("Error: boom")
+    assert trp(.En, "settings.drmFree.ignored.other", [("n", "3")]).starts_with("3 items")
 }
 
 test "every key is found" {

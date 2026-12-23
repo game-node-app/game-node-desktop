@@ -1,4 +1,4 @@
-/// English and Brazilian Portuguese interface text, keyed like `ui/src/i18n`.
+/// English and Brazilian Portuguese interface text.
 namespace gn.i18n
 
 @derive(Copy, Eq, Show)

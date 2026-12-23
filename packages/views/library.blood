@@ -683,7 +683,7 @@ fn first_run(a: App, mut v: ui.View<Msg>) {
         v.col("steps", ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 2.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY)), radius: 8.0, pad: ui.Insets.all(6.0) }) }, |mut v| {
             let who = user_name(a)
             step_row(mut v, 0u64, a.signed_in(), a.t("Library::Sign in to GameNode"), if who.is_empty() { "" } else { a.t1("Library::Account {} connected", who) }, "", false, .None)
-            step_row(mut v, 1u64, false, a.t("Library::Connect a store"), a.t("Library::Steam or Epic Games Store"), a.t("Library::Connect"), true, .Settings(.Stores))
+            step_row(mut v, 1u64, false, a.t("Library::Connect a store"), a.t("library.firstStore"), a.t("Library::Connect"), true, .Settings(.Stores))
             step_row(mut v, 2u64, false, a.t("Library::Add a DRM-free folder"), a.t("Library::GameNode finds the executables"), a.t("Library::Choose folder…"), false, .Do(.Local(.AddWatch)))
         })
         gn.uikit.button(mut v, "r", a.t("Library::Rescan"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Lib(.Scan))

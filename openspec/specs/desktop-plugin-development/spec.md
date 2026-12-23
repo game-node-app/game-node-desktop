@@ -44,7 +44,7 @@ The repository SHALL hold a provider example and an extension example, in
 with the whole engine and a made-up account.
 
 #### Scenario: The examples
-- **WHEN** a person runs `scripts/gnb test example.shelf` and `scripts/plugin-test`
+- **WHEN** a person runs `scripts/gnb test example.shelf` and `scripts/gnb plugin-test`
 - **THEN** the example provider finds the games of a folder and the example extension counts
   sessions with its settings form
 

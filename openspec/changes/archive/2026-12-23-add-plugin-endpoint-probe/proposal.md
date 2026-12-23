@@ -1,6 +1,6 @@
 # Proposal
 
-**What happened:** replaced. Instead of probing routes one by one, `scripts/plugin-test` and
+**What happened:** replaced. Instead of probing routes one by one, `scripts/gnb plugin-test` and
 `packages/pluginlab` pack the example plugins and drive the whole engine with real plugin programs
 and a made-up account. There is no route-by-route check of the protocol.
 

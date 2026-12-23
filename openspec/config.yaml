@@ -19,7 +19,7 @@ context: |
   - Stores are plugins: separate programs in `packages/plugin_*`, described by `plugin.json`
     ([docs/plugins.md](../docs/plugins.md)). No store name, address or rule belongs in the
     engine, the contract or the screens.
-  - Every package in the repository is Blood, plugins and SDK included. The plugin protocol stays
+  - Every package in the repository is Blood, plugins, SDK and repository tasks (`scripts/gnb`) included. The plugin protocol stays
     open to plugins written in other languages, over one JSON message per line.
   - Controls come from `gn.uikit`; colours, radii and shadows come from
     `packages/uikit/theme.blood`.

@@ -1174,7 +1174,7 @@ pub fn IconName.label(name: IconName) -> str {
         IconName.Cpu => "cpu"
         IconName.Database => "database"
         IconName.DeviceDesktop => "device-desktop"
-        IconName.DeviceGamepad2 => "device-gamepad2"
+        IconName.DeviceGamepad2 => "device-gamepad-2"
         IconName.Dots => "dots"
         IconName.DotsVertical => "dots-vertical"
         IconName.Download => "download"
@@ -1195,7 +1195,7 @@ pub fn IconName.label(name: IconName) -> str {
         IconName.LayoutList => "layout-list"
         IconName.LayoutSidebarRight => "layout-sidebar-right"
         IconName.Link => "link"
-        IconName.Loader2 => "loader2"
+        IconName.Loader2 => "loader-2"
         IconName.Lock => "lock"
         IconName.Logout => "logout"
         IconName.MapPin => "map-pin"
@@ -1223,7 +1223,7 @@ pub fn IconName.label(name: IconName) -> str {
         IconName.Square => "square"
         IconName.Star => "star"
         IconName.StarFilled => "star-filled"
-        IconName.Terminal2 => "terminal2"
+        IconName.Terminal2 => "terminal-2"
         IconName.Tool => "tool"
         IconName.Trash => "trash"
         IconName.Trophy => "trophy"
@@ -1233,6 +1233,99 @@ pub fn IconName.label(name: IconName) -> str {
         IconName.World => "world"
         IconName.WorldSearch => "world-search"
         IconName.X => "x"
+    }
+}
+
+/// The icon with this name, such as `package`.
+pub fn IconName.named(label: str) -> Option<IconName> {
+    match label {
+        "adjustments-horizontal" => .Some(.AdjustmentsHorizontal)
+        "alert-triangle" => .Some(.AlertTriangle)
+        "archive" => .Some(.Archive)
+        "arrow-back-up" => .Some(.ArrowBackUp)
+        "arrows-sort" => .Some(.ArrowsSort)
+        "bolt" => .Some(.Bolt)
+        "bookmark" => .Some(.Bookmark)
+        "bookmark-plus" => .Some(.BookmarkPlus)
+        "books" => .Some(.Books)
+        "brand-steam" => .Some(.BrandSteam)
+        "calendar" => .Some(.Calendar)
+        "category" => .Some(.Category)
+        "check" => .Some(.Check)
+        "chevron-down" => .Some(.ChevronDown)
+        "chevron-left" => .Some(.ChevronLeft)
+        "chevron-right" => .Some(.ChevronRight)
+        "circle-check" => .Some(.CircleCheck)
+        "circle-play" => .Some(.CirclePlay)
+        "circle-x" => .Some(.CircleX)
+        "clock" => .Some(.Clock)
+        "cloud-check" => .Some(.CloudCheck)
+        "cloud-off" => .Some(.CloudOff)
+        "compass" => .Some(.Compass)
+        "copy" => .Some(.Copy)
+        "cpu" => .Some(.Cpu)
+        "database" => .Some(.Database)
+        "device-desktop" => .Some(.DeviceDesktop)
+        "device-gamepad-2" => .Some(.DeviceGamepad2)
+        "dots" => .Some(.Dots)
+        "dots-vertical" => .Some(.DotsVertical)
+        "download" => .Some(.Download)
+        "external-link" => .Some(.ExternalLink)
+        "eye" => .Some(.Eye)
+        "eye-off" => .Some(.EyeOff)
+        "file-text" => .Some(.FileText)
+        "filter" => .Some(.Filter)
+        "folder" => .Some(.Folder)
+        "folder-open" => .Some(.FolderOpen)
+        "folder-search" => .Some(.FolderSearch)
+        "gamenode-logo" => .Some(.GameNodeLogo)
+        "history" => .Some(.History)
+        "infinity" => .Some(.Infinity)
+        "info-circle" => .Some(.InfoCircle)
+        "keyboard" => .Some(.Keyboard)
+        "layout-grid" => .Some(.LayoutGrid)
+        "layout-list" => .Some(.LayoutList)
+        "layout-sidebar-right" => .Some(.LayoutSidebarRight)
+        "link" => .Some(.Link)
+        "loader-2" => .Some(.Loader2)
+        "lock" => .Some(.Lock)
+        "logout" => .Some(.Logout)
+        "map-pin" => .Some(.MapPin)
+        "minus" => .Some(.Minus)
+        "mood-empty" => .Some(.MoodEmpty)
+        "package" => .Some(.Package)
+        "pencil" => .Some(.Pencil)
+        "player-play" => .Some(.PlayerPlay)
+        "player-play-filled" => .Some(.PlayerPlayFilled)
+        "player-stop" => .Some(.PlayerStop)
+        "plug-connected" => .Some(.PlugConnected)
+        "plus" => .Some(.Plus)
+        "power" => .Some(.Power)
+        "puzzle" => .Some(.Puzzle)
+        "radar" => .Some(.Radar)
+        "refresh" => .Some(.Refresh)
+        "resize" => .Some(.Resize)
+        "search" => .Some(.Search)
+        "settings" => .Some(.Settings)
+        "shield-check" => .Some(.ShieldCheck)
+        "shield-off" => .Some(.ShieldOff)
+        "sort-ascending" => .Some(.SortAscending)
+        "sort-descending" => .Some(.SortDescending)
+        "sparkles" => .Some(.Sparkles)
+        "square" => .Some(.Square)
+        "star" => .Some(.Star)
+        "star-filled" => .Some(.StarFilled)
+        "terminal-2" => .Some(.Terminal2)
+        "tool" => .Some(.Tool)
+        "trash" => .Some(.Trash)
+        "trophy" => .Some(.Trophy)
+        "user" => .Some(.User)
+        "users-group" => .Some(.UsersGroup)
+        "wifi-off" => .Some(.WifiOff)
+        "world" => .Some(.World)
+        "world-search" => .Some(.WorldSearch)
+        "x" => .Some(.X)
+        _ => .None
     }
 }
 

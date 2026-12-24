@@ -14,6 +14,7 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .Source(s) => { run(tx, sql"INSERT INTO playtime_preferences (id, source) VALUES (1, ${word(s)}) ON CONFLICT (id) DO UPDATE SET source = excluded.source")? }
         .Scheme(s) => { run(tx, sql"INSERT INTO app_state (id, previous_scheme_handler) VALUES (1, ${filled(s)}) ON CONFLICT (id) DO UPDATE SET previous_scheme_handler = excluded.previous_scheme_handler")? }
         .FoldersChecked(at) => { run(tx, sql"INSERT INTO app_state (id, folders_checked_at) VALUES (1, ${at}) ON CONFLICT (id) DO UPDATE SET folders_checked_at = excluded.folders_checked_at")? }
+        .UpdateLater { version, until } => { run(tx, sql"INSERT INTO app_state (id, update_later_version, update_later_until) VALUES (1, ${version}, ${until}) ON CONFLICT (id) DO UPDATE SET update_later_version = excluded.update_later_version, update_later_until = excluded.update_later_until")? }
         .Backups(b) => { run(tx, sql"INSERT OR REPLACE INTO backup_preferences (id, automatic, destination, retention) VALUES (1, ${b.automatic}, ${b.destination}, ${b.retention})")? }
         .StoreAccount { store, saved } => save_store_account(tx, store, saved)?
 

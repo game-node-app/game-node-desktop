@@ -98,6 +98,7 @@ pub struct Snapshot {
     pub add_notice: Option<AddNotice> = .None
     pub local: LocalView = LocalView {}
     pub tools: ToolsView = ToolsView {}
+    pub updates: UpdateView = UpdateView {}
     pub store_accounts: Vec<StoreAccountView> = []
     pub plugins: Vec<PluginInfo> = []
     pub plugin_view: PluginsView = PluginsView {}

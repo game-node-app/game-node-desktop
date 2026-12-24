@@ -172,13 +172,15 @@ fn secret_at(s: [Sign], at: u64) -> Option<Cut> {
     let strong = ["token", "passw", "secret", "cookie", "credential", "authorization", "apikey", "api_key", "api-key", "sessionid", "session_id", "session-id"].to_vec().any(|x| name.contains(x))
     if !strong && !(is(s, n, '=') && ["code", "session", "key", "sid", "state", "ticket", "auth", "pwd", "sig", "signature"].to_vec().any(|x| name == x)) { return .None }
     n += 1u64
+    // The value of a header can have spaces.
+    if name.starts_with("x-") && is(s, n - 1u64, ':') { return cut(n, s.len(), "<removed>") }
     let quote = 0u32
     while is_any(s, n, " \"'/") { if is_any(s, n, "\"'") { quote = s[n].c }; n += 1u64 }
     if n >= s.len() { return .None }
     // These can have spaces, and nothing says where they end.
     if name.contains("cookie") || name.contains("authorization") || (name.contains("passw") && quote == 0u32) { return cut(n, s.len(), "<removed>") }
     let stop = n
-    if quote != 0u32 { while stop < s.len() && s[stop].c != quote { stop += 1u64 } } else {
+    if quote != 0u32 { while stop < s.len() && (s[stop].c != quote || is(s, stop - 1u64, '/')) { stop += 1u64 } } else {
         for kind in ["bearer ", "basic "] { if text_of_signs(s, n, std.num.min(n + kind.len(), s.len())) == kind { stop = n + kind.len() } }
         while stop < s.len() && !(s[stop].plain && is_any(s, stop, " \t,;&\"')]}")) { stop += 1u64 }
     }

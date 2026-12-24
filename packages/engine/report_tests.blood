@@ -66,6 +66,8 @@ test "tokens and passwords go away" {
     assert t_clean("{\"access_token\":\"abc def\",\"n\":1}") == "{\"access_token\":\"<removed>\",\"n\":1}"
     assert t_clean("refresh-token = abc, code=x1 done") == "refresh-token = <removed>, code=<removed> done"
     assert t_clean("password: my long phrase") == "password: <removed>"
+    assert t_clean("{\"password\":\"a\\\"b secretpart\",\"n\":1}") == "{\"password\":\"<removed>\",\"n\":1}"
+    assert t_clean("x-api-key: abc def") == "x-api-key:<removed>"
     assert t_clean("got eyJhbGciOi.eyJzdWIi.c2ln here") == "got <token> here"
     assert t_clean("got 9f86d081884c7d659a2feaa0c55ad015 here") == "got <token> here"
     assert t_clean("got q83vEjRWeJCrze8SNFZ4kKvN7w+/a9== here") == "got <token> here"

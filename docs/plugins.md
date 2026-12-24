@@ -1,7 +1,7 @@
 # Plugins
 
 A plugin is a separate program with a `plugin.json`. GameNode Desktop starts it, talks to it over standard
-input and output, and closes it. The app has no code for a particular store: Steam, Epic Games and the
+input and output, and closes it. The app has no code for a particular store: Steam, Epic Games, GOG and the
 packages of Linux distributions are plugins too, in `packages/plugin_*`.
 
 | Kind | Use |
@@ -125,8 +125,8 @@ Error codes of the app: `permission_denied`, `bad_params`, `not_found`, `unsuppo
 Saves, backups and tools work only on Windows, and backups only for DRM-free games. A plugin that asks for
 them on another system receives `unsupported`.
 
-The Epic Games plugin names a Windows target only, so it is not loaded on Linux. A window for its sign-in
-exists only there.
+The Epic Games and GOG plugins name a Windows target only, so they are not loaded on Linux. A window for their
+sign-in exists only there. GOG has no program for Linux that could install or start a game.
 
 ## `plugin.json`
 

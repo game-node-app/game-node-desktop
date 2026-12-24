@@ -43,7 +43,7 @@ is added to the engine.
 
 ### D2. Discover from the launcher's install records, not from private WebView state
 
-The spike of 2026-12-24 (Arch Linux, launcher `0.139.0+g4a988bb`, Torchlight II) found that the
+The spike of 2026-12-23 (local time, UTC-3; Arch Linux, launcher `0.139.0+g4a988bb`, Torchlight II) found that the
 native launcher does not write the Windows `Manifests/*.item` files. Its current source is
 `~/.local/share/com.epicgames.eglv2/installations.jsonl`: an append-only JSONL log where the last
 record for one `installationId` is the state. Each record carries `complete`, `dir`, `namespace`,

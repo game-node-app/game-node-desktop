@@ -1,0 +1,111 @@
+# Design
+
+## Context
+
+The Blood Epic plugin is a provider plus launcher-action URI templates. `packages/plugin_epic`
+reads the Windows launcher's `Manifests/*.item` files under the registry/`ProgramData` roots and
+uses the generic provider account, catalogue and play-time paths. Its manifest currently names one
+target (`windows x86_64 msvc`) and only Windows roots, so the engine does not load it on Linux
+(`packages/plugin/manifest.blood`, `packages/engine/pluginstate.blood`).
+
+The native Epic Games Launcher AppImage preview runs on Linux and starts Windows games through
+Proton. Its installed-game metadata and WebView state are not documented. The old proposal recorded
+the WebView state under `~/.local/share/com.epicgames.eglv2`, but that is not, by itself, a game
+install manifest.
+
+## Goals / Non-goals
+
+**Goals**
+
+- Deliver the same official Epic provider on Linux: account, owned catalogue, play time, Play and
+  Install, with the same identity `epic` and the same package.
+- Discover installed games from the native launcher with a bounded, read-only adapter.
+- Fail closed when the preview layout changes, without erasing what the app knew.
+- Keep Windows discovery, actions and packaging unchanged.
+
+**Non-goals**
+
+- Managing Proton/Wine or running games from GameNode.
+- Installing or integrating the AppImage, or registering the URI handler automatically.
+- Reading the launcher's cookies, tokens or private WebView storage.
+- macOS or a new provider identity.
+
+## Decisions
+
+### D1. One provider, platform-specific roots and targets
+
+Keep plugin id `org.gamenode.plugin.epic`, provider id `epic` and the `epicgames` play-time source.
+Add a `linux x86_64 gnu` target and `provider.roots.linux`; keep the Windows registry and
+`ProgramData` roots unchanged. The host already selects the target and roots for the running system
+(`packages/engine/pluginstate.blood`, `packages/plugin/manifest.blood`), so no store-specific branch
+is added to the engine.
+
+### D2. Discover from the launcher's install records, not from private WebView state
+
+The spike of 2026-12-24 (Arch Linux, launcher `0.139.0+g4a988bb`, Torchlight II) found that the
+native launcher does not write the Windows `Manifests/*.item` files. Its current source is
+`~/.local/share/com.epicgames.eglv2/installations.jsonl`: an append-only JSONL log where the last
+record for one `installationId` is the state. Each record carries `complete`, `dir`, `namespace`,
+`itemId`, `artifactId`, `platform`, `launchExecutable` and `version`; a game build says
+`platform: "Windows"`. The install folder also has `.egstore/<installationId>.manifest`, written at
+completion, and the cache has a manifest summary. The display name and categories are not in the
+install record; they come from the account catalogue
+(`cache/prod/account/<account>/library-cache.json`).
+
+The adapter keeps the existing filters: no add-ons, no incomplete records, no engine builds, a
+stable `epic:<artifactId>` id and the install location. Missing launcher data is an empty successful
+scan. An unknown or changed layout is an explicit provider error that preserves previous records;
+the adapter never guesses installations from arbitrary folders. It reads at most 8 MiB and 10 000
+records from `installations.jsonl`, with paths up to 4 096 bytes, and never reads `auth/`,
+`localstorage/`, cookies, tokens or other private WebView state. The full record is documented in
+[`docs/epic-games-store.md`](../../../docs/epic-games-store.md).
+
+### D3. Play and Install stay a URI handoff
+
+Both actions keep the existing `com.epicgames.launcher://...` templates. The host opens the
+registered desktop handler; the launcher owns Proton execution. If the scheme has no handler, the
+existing handler-missing path shows an actionable error and starts no process. GameNode must not
+spawn the AppImage, a Wine/Proton command or an arbitrary executable, because that would bypass the
+reviewed launch boundary. The reference AppImage was **not** registered as the handler
+(`xdg-mime` returned empty); its desktop shortcut calls the AppImage directly. The acceptance run
+therefore needs the AppImage integrated first, or a separate decision to add a reviewed fallback.
+
+### D4. Reuse account, catalogue and play time
+
+The Linux build reuses the generic WebView sign-in (`gamenode-login` uses WebKitGTK on Linux), the
+per-provider secret slot, refresh rotation, owned-library sync, namespace matching and the
+`epicgames` counter. No new provider method or permission is required. The manifest's
+`native_access` list stays `files`, `network`, `registry`: the Windows registry entry is a Windows
+disclosure and is inert on Linux, and adding a per-platform list is not needed for this feature.
+
+### D5. Windows stays byte-compatible
+
+The Windows target, roots, discovery adapter and tests remain as they are. Platform-specific code
+is split by branch inside the plugin, not by a second provider identity.
+
+### D6. Packaging follows the target
+
+`packages/devtool/stage.blood` already builds every `packages/plugin_*` whose manifest names a
+target for the system. Adding the Linux target and entrypoint is enough to ship the plugin on
+Linux; a packaging test asserts the executable and manifest are present.
+
+## Risks / Trade-offs
+
+- **Preview layout is undocumented and may move** → spike first, version-tolerant roots, fail
+  closed with previous records kept.
+- **AppImage not integrated** → explicit error and documentation; no auto-spawn.
+- **No installed Epic game during development** → fixture manifests plus a packaged Linux
+  acceptance with one user-installed game.
+- **Antivirus/anti-cheat or launcher policy** → the launcher owns launch and Proton; GameNode only
+  hands off the reviewed URI.
+- **Shared `native_access` list** → `registry` remains a harmless Windows disclosure on Linux;
+  revisit only if per-platform declarations become necessary.
+
+## Migration Plan
+
+1. Spike the native launcher data and record paths, schema and version.
+2. Add the Linux target and roots, then the adapter and fixtures.
+3. Reuse the account/catalogue/play-time flow and test it on Linux.
+4. Add handler-present/handler-missing action tests and packaging coverage.
+5. Run a packaged Linux acceptance with the AppImage integrated and one installed Epic game.
+6. Rollback: remove the Linux target and roots; Windows behaviour and saved Epic data remain.

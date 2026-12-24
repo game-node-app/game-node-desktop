@@ -70,6 +70,9 @@ Only `scan` is open to all; the others need permissions that only plugins of the
 have a `target`: a program inside the game folder (`root`, `path`, `arguments`, `working_directory`). The app
 asks the user before it starts such a program for the first time.
 
+A record is an installed game. A store without the permission `library.catalog` may also give the games that the
+user has and did not install: `"installed": false, "owned": true`. The app ignores `owned` for other stores.
+
 Error codes that the app explains to the user: `unreachable`, `rate_limited`, `server`, `expired`, `privacy`,
 `changed`, `invalid_credential`, `shared_unavailable`. A provider does not stay open: the app starts it for a job
 and closes it after the answer, which must come in five minutes.
@@ -151,12 +154,17 @@ See the examples for complete files. An unknown field is an error.
 
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
 `install`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
-are optional:
+are optional.
+
+`launch`, `install` and `details` are addresses with `{id}` for the id of the game. They can also name a field of the
+record, such as `{application}`. Each value has only letters, digits, `-`, `_` and `.`, and at most 200 characters.
+With another value, or without the field, the address does not open.
 
 | Field | Type | Contents |
 |---|---|---|
 | `category` | number | The number of the store in GameNode's list of external games |
 | `uid_field` | text | The name in a record's `fields` that has the id for `category`. Without it, the app uses the `id` of the game |
+| `category_field` | text | For a launcher with the games of more than one store, instead of `category`: the name in a record's `fields` that has the number, with at most 6 digits. Needs `uid_field`. A game without the two values is found by its title. The counters, the achievements and `save_list` do not use it |
 | `shared_label` | text | The name of the games that others share with the account, such as `Steam Family`. With it, the app asks for `shared` |
 | `save_list` | text, empty by default | The part of the public list of save folders that has the ids of this store, such as `steam`. Needs `category`; at most 48 small letters, digits, `-` and `_` |
 | `captures` | text, empty by default | Where the store keeps pictures of the screen, below its own folder, such as `shots/*/{id}`. `*` is any folder and `{id}` is the game. The session recap and the diary of the game show them |
@@ -164,9 +172,10 @@ are optional:
 
 ### `process_rules`
 
-With these rules, the app knows a running game on Linux only by the id that its processes carry. Windows
-ignores them. The app looks at a process when `programs` or `paths` names it. The first valid id wins, in the
-order `variables`, `path_variables`, `argument`.
+With these rules, the app knows a running game on Linux only by the id or the name that its processes carry.
+Windows ignores them. The app looks at a process when `programs` or `paths` names it. The first valid value wins,
+in the order `variables`, `path_variables`, `argument`, `name_variables`. The app uses the rules of a store only
+while a game of that store is installed.
 
 | Field | Default | Contents |
 |---|---|---|
@@ -176,9 +185,29 @@ order `variables`, `path_variables`, `argument`.
 | `path_variables` | `[]` | Environment variables with a folder whose last part is the id |
 | `argument_marker`, `argument` | empty | Both or none. When `argument_marker` is an argument of the process, the id is the rest of the argument that starts with `argument` |
 | `digits` | `0` | An id is a number with at most this many digits, up to 20. `0` also allows letters, `-`, `_` and `.` |
+| `name_variables` | `[]` | Environment variables whose value is the `name` of the game in its record, for a launcher that does not give an id. When two games have the same name, the app takes one of them |
+| `priority` | `0` | Up to 100. When the rules of two stores find a game in one process, the higher number wins |
 
-The rules need at least one of `programs` and `paths`, and at least one of `variables`, `path_variables` and
-`argument`. Each list has at most 16 values. `packages/plugin_steam/plugin.json` is a complete example.
+The rules need at least one of `programs` and `paths`, and at least one of `variables`, `path_variables`,
+`argument` and `name_variables`. Each list has at most 16 values. `packages/plugin_steam/plugin.json` is a complete
+example.
+
+### Heroic and Lutris
+
+| | Heroic | Lutris |
+|---|---|---|
+| Files | The lists of installed games and of each library, never the files with sign-ins | A private copy of `pga.db`, which the plugin deletes after the scan |
+| Places | The usual package and the Flatpak, together | The first place that has a database |
+| Games | Epic, GOG, Amazon and added games; also the ones that are not installed | Installed games, without the ones that Steam starts |
+| Process | `HEROIC_APP_NAME` | `GAME_NAME`, from Lutris 0.5.17. `LUTRIS_GAME_UUID` is another number at each start |
+
+Both start Windows games with the tools of Proton, which put a Steam number in the same processes. For a game
+that is also on Steam, it can be the real number of the Steam copy. So their rules have a higher `priority` than
+the ones of Steam, and `"paths": ["/"]`: a native game can be in any folder. The app then reads the environment of
+each process of the user, and keeps only the value of the named variable.
+
+The launch address of Heroic needs version 2.16 or newer. The two plugins send no play time of the launcher: the app
+measures the sessions itself. A game that is in Heroic and in Lutris is one game in GameNode with two entries.
 
 ## What the permissions do and do not do
 

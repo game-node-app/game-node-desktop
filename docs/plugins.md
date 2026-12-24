@@ -1,8 +1,8 @@
 # Plugins
 
 A plugin is a separate program with a `plugin.json`. GameNode Desktop starts it, talks to it over standard
-input and output, and closes it. The app has no code for a particular store: Steam, Epic Games, GOG and the
-packages of Linux distributions are plugins too, in `packages/plugin_*`.
+input and output, and closes it. The app has no code for a particular store: Steam, Epic Games, GOG, Heroic,
+Lutris and the packages of Linux distributions are plugins too, in `packages/plugin_*`.
 
 | Kind | Use |
 |---|---|

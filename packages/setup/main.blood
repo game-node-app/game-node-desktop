@@ -1,7 +1,10 @@
 /// Installs, renews or removes GameNode Desktop for the user of the computer.
 ///
-///     GameNode-Setup.exe [--quiet] [--dir FOLDER]
+///     GameNode-Setup.exe [--quiet | --update] [--dir FOLDER]
 ///     uninstall.exe [--quiet]
+///
+/// `--update` is how the app updates itself: no question, but the progress and a failure show, and the app
+/// opens again at the end, also when the old version had to stay.
 ///
 /// No administrator rights are necessary. The library and the settings are in another folder, and neither
 /// program changes them.
@@ -16,13 +19,14 @@ const SCHEME_KEY: str = "Software\\Classes\\app.gamenode"
 /// How long the app may take to save its work and close.
 const CLOSE_WAIT: u64 = 100
 
-struct Wish { quiet: bool = false, dir: str = "" }
+struct Wish { quiet: bool = false, update: bool = false, dir: str = "" }
 
 fn wish() -> Wish needs { std.sys.Env } {
     let w = Wish {}
     let args = std.os.args()
     for n in 0..args.len() {
         if args[n] == "--quiet" { w.quiet = true }
+        if args[n] == "--update" { w.update = true }
         if args[n] == "--dir" && n + 1u64 < args.len() { w.dir = args[n + 1u64].clone() }
     }
     if w.dir.is_empty() { w.dir = gn.os.join(std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "", "Programs\\GameNode Desktop Blood") }
@@ -85,52 +89,26 @@ fn forget(dir: str) needs { Shell, gn.os.Desk, std.sys.Fs } {
     if gn.os.Desk.reg_get("HKCU\\$UNINSTALL_KEY", "InstallLocation") is .Some(at) && same_path(at, dir) { let _ = Shell.drop_key(std.bytes.of_str("$UNINSTALL_KEY\0")) }
 }
 
-/// Reads a slice `[at..at + len]` from `path` without loading the entire self-extracting installer.
-fn read_range(path: str, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
-    let fd = try { std.sys.Fs.open(path, .Read)? } catch { _ => fail Trouble.Disk }
-    defer { let _ = try { std.sys.Fs.close(move fd)?; true } catch { _ => false } }
-    let out = std.bytes.Bytes.new()
-    let got: u64 = 0
-    while got < len {
-        let step = std.num.min<u64>(len - got, 1_048_576u64)
-        let n = try { std.sys.Fs.read_at(fd, at + got, step, mut out)? } catch { _ => fail Trouble.Disk }
-        if n == 0u64 { fail Trouble.Disk }
-        got += n
-    }
-    out.into_vec()
-}
-
-/// Checks only the last 16 bytes of `path` for an embedded package trailer.
-fn package_range(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } fails { Trouble } {
-    let size = try { std.sys.Fs.stat(path)?.len } catch { _ => fail Trouble.Disk }
-    if size < 16u64 { return .None }
-    let tail = read_range(path, size - 16u64, 16u64)?
-    if tail[8u64..16u64].to_vec() != std.bytes.of_str("GNSETUP1") { return .None }
-    let pack_len: u64 = 0
-    for n in 0..8u64 { pack_len |= tail[n].to_u64() << (n * 8u64).to_u32() }
-    if pack_len == 0u64 || pack_len + 16u64 > size { return .None }
-    .Some((size - 16u64 - pack_len, size - 16u64))
-}
+fn open_app(dir: str) needs { gn.os.Desk } { let _ = try { gn.os.Desk.spawn(dir, [gn.os.join(dir, PROGRAM)])? } catch { _ => 0u32 } }
 
 fn install_from(w: Wish, lang: gn.i18n.Locale, exe_path: str, from: u64, to: u64) -> () needs { Shell, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
     if !free_for_app(w.dir) { fail Trouble.OtherProgram }
     let before = installed(w.dir)
     let desktop = false
-    if !w.quiet {
+    if !w.quiet && !w.update {
         let text = say(lang, if running(w.dir) > 0u64 { "closeFirst" } else if before { "updateText" } else { "installText" })
         let (yes, checked) = question(say(lang, "title"), say(lang, if before { "updateHead" } else { "installHead" }), text, say(lang, if before { "update" } else { "install" }), say(lang, "cancel"), if before { "" } else { say(lang, "desktopLink") })
         if !yes { return }
         desktop = checked
-        let _ = Shell.progress_open(std.bytes.of_str(texts([say(lang, "title"), say(lang, "working")])))
     }
+    if !w.quiet { let _ = Shell.progress_open(std.bytes.of_str(texts([say(lang, "title"), say(lang, "working")]))) }
     let bytes: u64 = to - from
     let result = try {
         if !close_app(w.dir) { fail Trouble.StillRuns }
         let pack = read_range(exe_path, from, bytes)?
         place(move pack, w.dir)?
-        // Without its package this program is the uninstaller.
-        let stub = read_range(exe_path, 0u64, from)?
-        std.sys.Fs.write(gn.os.join(w.dir, UNINSTALLER), stub)?
+        // Without its package this program is the uninstaller. A signed release brings its own.
+        if !there(gn.os.join(w.dir, UNINSTALLER)) { std.sys.Fs.write(gn.os.join(w.dir, UNINSTALLER), read_range(exe_path, 0u64, from)?)? }
         Option<Trouble>.None
     } catch { std.sys.IoError { .. } => .Some(Trouble.Disk), Trouble.NoPackage => .Some(.NoPackage), Trouble.BadPackage => .Some(.BadPackage), Trouble.OtherProgram => .Some(.OtherProgram), Trouble.NotInstalled => .Some(.NotInstalled), Trouble.StillRuns => .Some(.StillRuns), Trouble.Disk => .Some(.Disk) }
     if result is .None {
@@ -140,7 +118,7 @@ fn install_from(w: Wish, lang: gn.i18n.Locale, exe_path: str, from: u64, to: u64
     }
     Shell.progress_close()
     if move result is .Some(t) { fail t }
-    if !w.quiet { let _ = try { gn.os.Desk.spawn(w.dir, [gn.os.join(w.dir, PROGRAM)])? } catch { _ => 0u32 } }
+    if !w.quiet { open_app(w.dir) }
 }
 
 /// The uninstaller is in the folder that it removes, and Windows keeps a program that runs. So it first
@@ -175,7 +153,12 @@ pub fn main() -> u8 {
                 let exe_path = gn.os.own_path()
                 match package_range(exe_path)? { .Some(p) => install_from(w, lang, exe_path, p.0, p.1)?, .None => uninstall(w, lang)? }
                 0u8
-            } catch { t => { if !w.quiet { let _ = Shell.ask(std.bytes.of_str(texts([say(lang, "title"), say(lang, "failed"), trouble_text(lang, t), say(lang, "close")])), 1) }; 1u8 } }
+            } catch { t => {
+                if !w.quiet { let _ = Shell.ask(std.bytes.of_str(texts([say(lang, "title"), say(lang, if w.update { "updateFailed" } else { "failed" }), trouble_text(lang, t), say(lang, "close")])), 1) }
+                // The user had the app open before the update. The old version, or what is there, opens again.
+                if w.update && installed(w.dir) { open_app(w.dir) }
+                1u8
+            } }
         }
     }
 }

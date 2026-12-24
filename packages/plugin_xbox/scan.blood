@@ -9,9 +9,10 @@ const MOST_GAMES: u64 = 5_000
 
 fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
 
-/// A file that is not too large, or nothing.
-fn small_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
-    try { if std.sys.Fs.stat(path)?.len > MOST_BYTES { return .None }; .Some(std.sys.Fs.read(path)?) } catch { _ => .None }
+/// A file that is not too large; nothing when there is none. A file that cannot be read now is an error, because an
+/// answer without its games would say that they are not installed.
+fn small_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    try { if !std.sys.Fs.exists(path)? || std.sys.Fs.stat(path)?.len > MOST_BYTES { return .None }; .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => fail gn.plugin.fault("unreadable", std.path.file_name(path) ?? "") }
 }
 
 /// The folders in a `.GamingRoot` file: `RGBX`, a count of 32 bits, then texts in UTF-16LE that each end with a zero.
@@ -129,7 +130,7 @@ pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails 
     let out = gn.plugin.ScanAnswer {}
     let seen: Set<str> = Set.new()
     for root in roots {
-        let folders = match small_file(std.path.join(root, ".GamingRoot")) { .Some(b) => gaming_folders(b), .None => [] }
+        let folders = match small_file(std.path.join(root, ".GamingRoot"))? { .Some(b) => gaming_folders(b), .None => [] }
         if !folders.any(|f| std.text.lower(f) == std.text.lower(USUAL)) { folders.push(USUAL.clone()) }
         for f in folders {
             let at = std.path.join(root, f)
@@ -140,9 +141,9 @@ pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails 
             for n in names {
                 if out.records.len() >= MOST_GAMES { return out }
                 let dir = std.path.join(std.path.join(at, n), "Content")
-                let .Some(raw) = small_file(std.path.join(dir, "MicrosoftGame.config")) else { continue }
+                let .Some(raw) = small_file(std.path.join(dir, "MicrosoftGame.config"))? else { continue }
                 let .Some(config) = read_xml(raw) else { continue }
-                let manifest: Vec<Element> = match small_file(std.path.join(dir, "appxmanifest.xml")) { .Some(b) => read_xml(b) ?? [], .None => [] }
+                let manifest: Vec<Element> = match small_file(std.path.join(dir, "appxmanifest.xml"))? { .Some(b) => read_xml(b) ?? [], .None => [] }
                 if game(config, manifest, n, dir) is .Some(r) { if seen.insert(r.id.clone()) { out.records.push(r.clone()) } }
             }
         }

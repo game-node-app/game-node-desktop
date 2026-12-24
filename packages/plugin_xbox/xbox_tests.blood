@@ -108,5 +108,8 @@ test "every drive is looked at, in the folder it names and in the usual one" {
         assert a.root == Option.Some("$c/XboxGames")
         let none = scan([e])?
         assert none.records.is_empty() && none.root is .None
+        // A folder in the place of a file can be found but not read.
+        std.sys.Fs.make_dir_all("$c/XboxGames/Locked/Content/MicrosoftGame.config")?
+        assert (try { let _ = scan([c])?; false } catch { _ => true })
     }
 }

@@ -20,7 +20,7 @@ fn topics() -> Vec<(str, Vec<TopicInfo>)> {
             TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", note: "settings.general.description", rows: ["settings.general.startWithWindows", "settings.general.startMinimized", "settings.general.closeToTray", "settings.general.sessionRecap", "settings.general.defaultView", "settings.general.coverSize", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"] }
             TopicInfo { topic: .Tools, icon: .Tool, title: "settings.nav.tools", note: "settings.tools.description", rows: ["settings.tools.supportedTools", "settings.tools.autoCheck", "settings.tools.defaultChannel", "settings.tools.downloadCache", "settings.tools.clearCache"] }
             TopicInfo { topic: .Plugins, icon: .Puzzle, title: "settings.nav.plugins", note: "settings.plugins.description", rows: ["settings.plugins.filter.all", "settings.plugins.permissions", "settings.plugins.details", "settings.plugins.communityNote"] }
-            TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", note: "settings.about.description", rows: ["settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
+            TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", note: "settings.about.description", rows: ["updates.title", "updates.check", "updates.auto", "settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
         ])
     ]
 }
@@ -463,6 +463,7 @@ fn about_page(a: App, mut v: ui.View<Msg>, w: f32) {
         })
     })
     v.end(move card)
+    updates_group(a, mut v, w)
     let no_log = i.log_directory.is_empty()
     group(mut v, "diag", a.t("settings.about.diagnostics"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
         let show = a.t("settings.about.showRecentLog")

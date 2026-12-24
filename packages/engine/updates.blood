@@ -1,0 +1,196 @@
+/// The update of the app itself: when to look, what the user sees, and what the workers do next. The files
+/// and the network are in `updatework.blood`.
+namespace gn.engine
+
+pub const UPDATE_URL: str = "https://github.com/game-node-app/game-node-desktop/releases/latest/download"
+/// The page for a copy that cannot update itself.
+pub const UPDATE_PAGE: str = "https://github.com/game-node-app/game-node-desktop/releases/latest"
+/// The first look comes when the start is long over.
+const UPDATE_FIRST: i64 = 300
+const UPDATE_AGAIN: i64 = 86_400
+/// After a look that did not work, for example without a network.
+const UPDATE_RETRY: i64 = 14_400
+/// How long "Later" hides a version.
+const UPDATE_LATER: i64 = 259_200
+/// The setup program closes the app much sooner than this.
+const UPDATE_PATIENCE: i64 = 180
+
+/// A new version, from a description with a good signature.
+pub struct UpdateOffer { pub version: str, pub date: str, pub notes_en: str, pub notes_pt: str, pub size: u64 }
+/// A downloaded and checked file.
+pub struct UpdateFile { pub path: str, pub size: u64, pub sha256: str }
+
+pub struct Updates {
+    phase: gn.contract.UpdatePhase = .Unknown
+    checking: bool = false
+    installed: bool = false
+    offer: Option<UpdateOffer> = .None
+    file: Option<UpdateFile> = .None
+    received: u64 = 0
+    checked_at: Option<i64> = .None
+    trouble: Option<gn.contract.UpdateTrouble> = .None
+    next_check: i64 = 0
+    later: str = ""
+    later_until: i64 = 0
+    /// Grows with every download and installation, so late answers fall away.
+    seq: u64 = 0
+    /// The download that must stop; the exchange tells its worker.
+    stop: u64 = 0
+    began: i64 = 0
+}
+
+fn update_ask(c: Core) -> UpdateAsk {
+    let s = c.setup.clone()
+    UpdateAsk { base: s.updates, keys: s.update_keys.filter(|k| !k.is_empty()), version: s.info.version.clone(), windows: s.windows, exe: s.exe, paths: s.paths }
+}
+
+fn updates_on(c: Core) -> bool { c.setup.update_keys.any(|k| !k.is_empty()) }
+
+fn update_boot(mut c: Core, later: str, until: i64) {
+    if !updates_on(c) { return }
+    c.updates.later = later.clone()
+    c.updates.later_until = until
+    c.updates.next_check = c.now + UPDATE_FIRST
+    c.long.push(.Update(.Clean(c.setup.paths.clone())))
+}
+
+/// Nothing is on its way that a new look would disturb.
+fn update_idle(c: Core) -> bool { !c.updates.checking && c.updates.phase is .Unknown | .Current | .Available }
+
+fn check_updates(mut c: Core) {
+    c.updates.checking = true
+    c.updates.trouble = .None
+    c.updates.next_check = c.now + UPDATE_AGAIN
+    c.long.push(.Update(.Check(update_ask(c))))
+}
+
+/// The message over the pages: never during a game, and not for a version that the user put off.
+fn update_notice(c: Core) -> bool {
+    if !c.play.runs.is_empty() || c.updates.phase is .Unknown | .Current { return false }
+    let .Some(o) = c.updates.offer else { return false }
+    !(c.updates.phase is .Available | .Ready && c.updates.later == o.version && c.now < c.updates.later_until)
+}
+
+fn update_tick(mut c: Core) {
+    if !updates_on(c) { return }
+    if c.settings.preferences.update_auto_check && c.now >= c.updates.next_check && c.play.runs.is_empty() && update_idle(c) { check_updates(mut c); c.dirty = true }
+    if c.updates.phase is .Installing && c.setup.windows && c.now - c.updates.began > UPDATE_PATIENCE { update_stopped(mut c, .Installer); c.dirty = true }
+    if update_notice(c) != c.snap.updates.notice { c.dirty = true }
+}
+
+/// The user must start again from the beginning: the file is gone.
+fn update_stopped(mut c: Core, why: gn.contract.UpdateTrouble) {
+    warn(mut c, "update: $why")
+    c.updates.seq += 1u64
+    c.updates.phase = .Available
+    c.updates.trouble = .Some(why)
+    c.updates.file = .None
+    c.updates.received = 0u64
+}
+
+fn install_update(mut c: Core) {
+    let .Some(file) = c.updates.file.clone() else { return }
+    c.updates.seq += 1u64
+    c.updates.phase = .Installing
+    c.updates.began = c.now
+    c.long.push(.Update(.Install { seq: c.updates.seq, ask: update_ask(c), file }))
+}
+
+fn update_input(mut c: Core, i: gn.contract.UpdateInput) {
+    if !updates_on(c) { return }
+    match i {
+        .Later => {
+            if c.updates.offer is .Some(o) {
+                c.updates.later = o.version.clone()
+                c.updates.later_until = c.now + UPDATE_LATER
+                c.writes.push(.Write([.UpdateLater { version: o.version.clone(), until: c.now + UPDATE_LATER }]))
+            }
+            return
+        }
+        .Cancel => {
+            if !(c.updates.phase is .Downloading) { return }
+            c.updates.stop = c.updates.seq
+            c.updates.seq += 1u64
+            c.updates.phase = .Available
+            c.updates.received = 0u64
+            return
+        }
+        _ => {}
+    }
+    // Everything else starts something, and a game is not the time for it.
+    if !c.play.runs.is_empty() { c.updates.trouble = .Some(.GameRunning); return }
+    match i {
+        .Check => { if update_idle(c) { check_updates(mut c) } }
+        .Start => {
+            if c.updates.checking { return }
+            let .Some(o) = c.updates.offer.clone() else { return }
+            if !c.updates.installed { c.jobs.push(.Open(UPDATE_PAGE.clone())); return }
+            c.updates.trouble = .None
+            if c.updates.phase is .Ready { install_update(mut c); return }
+            if !(c.updates.phase is .Available) { return }
+            c.updates.seq += 1u64
+            c.updates.phase = .Downloading
+            c.updates.received = 0u64
+            c.long.push(.Update(.Fetch { seq: c.updates.seq, ask: update_ask(c), offered: o.version.clone() }))
+        }
+        .Restart => { if c.updates.phase is .Restart { c.jobs.push(.Update(.Restart(c.setup.exe.clone()))) } }
+        _ => {}
+    }
+}
+
+fn update_event(mut c: Core, e: UpdateEvent) {
+    match e {
+        .Checked { installed, result } => {
+            c.updates.checking = false
+            c.updates.installed = installed
+            match result {
+                .Ok(found) => {
+                    c.updates.checked_at = .Some(c.now)
+                    c.updates.phase = if found is .Some(_) { .Available } else { .Current }
+                    c.updates.offer = found.clone()
+                    if found is .Some(o) { info(mut c, "update: version ${o.version} is there") }
+                }
+                .Err(why) => {
+                    warn(mut c, "update: the check did not work: $why")
+                    c.updates.trouble = .Some(why)
+                    c.updates.next_check = c.now + UPDATE_RETRY
+                }
+            }
+        }
+        .Progress { seq, received } => { if seq == c.updates.seq { c.updates.received = received } }
+        .Fetched { seq, result } => {
+            if seq != c.updates.seq || !(c.updates.phase is .Downloading) { return }
+            match result {
+                .Ok(x) => {
+                    c.updates.offer = .Some(x.0.clone())
+                    c.updates.file = .Some(x.1.clone())
+                    // A game that started during the download goes on; the user installs after it.
+                    if c.play.runs.is_empty() { install_update(mut c) } else { c.updates.phase = .Ready }
+                }
+                .Err(why) => update_stopped(mut c, why)
+            }
+        }
+        .Installed { seq, trouble } => {
+            if seq != c.updates.seq { return }
+            match trouble {
+                .Some(why) => update_stopped(mut c, why)
+                // On Windows the setup program works now, and closes this app.
+                .None => { if !c.setup.windows { info(mut c, "update: installed"); c.updates.phase = .Restart; c.updates.file = .None } }
+            }
+        }
+        .Restarts(ok) => { if ok { c.snap.quit = true } else { c.updates.trouble = .Some(.Installer) } }
+    }
+}
+
+fn update_publish(mut c: Core) {
+    let u = gn.contract.UpdateView { enabled: updates_on(c), phase: c.updates.phase, checking: c.updates.checking, installed: c.updates.installed, received: c.updates.received, checked_at: c.updates.checked_at, trouble: c.updates.trouble, notice: update_notice(c) }
+    if c.updates.offer is .Some(o) {
+        u.version = o.version.clone()
+        u.date = o.date.clone()
+        u.notes = if pt_br(c) { o.notes_pt.clone() } else { o.notes_en.clone() }
+        u.size = o.size
+    }
+    // The trouble with a game is over when the game is.
+    if u.trouble is .Some(.GameRunning) && c.play.runs.is_empty() { u.trouble = .None; c.updates.trouble = .None }
+    c.snap.updates = u
+}

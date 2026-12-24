@@ -19,7 +19,7 @@ pub enum Menu { None, App, Sort, Group, Filters, SavedView(u64), Game, More, Sta
 pub enum Dialog {
     Settings, Palette, Shortcuts, SaveView, RenameView(u64), DeleteView(u64)
     Discovery, LocalEditor(str), RemoveLocal(str), Saves(str), Share(str)
-    Licenses, Log, Report, DiscardDraft, SyncInfo, RemovePlugin(str), EditSession(str)
+    Licenses, Log, Report, UpdateNotes, DiscardDraft, SyncInfo, RemovePlugin(str), EditSession(str)
     /// The copies of the data of the app, the question before one of them is used, and the one before an empty start.
     DataCopies, DataRestore(str), DataEmpty
 }

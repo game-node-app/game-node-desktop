@@ -42,7 +42,7 @@ fn machine() -> str needs { gn.os.Native } {
 fn app_info(paths: gn.os.DataPaths, assets: str) -> gn.contract.AppInfo needs { gn.os.Native, gn.os.Desk, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let about = lines("$assets/version.txt")
     gn.contract.AppInfo {
-        version: if about.len() > 0u64 { about[0].clone() } else { "0.1.0" }
+        version: if about.len() > 0u64 { about[0].clone() } else { "0.0.0" }
         build_date: if about.len() > 1u64 { about[1].clone() } else { "" }
         os_version: gn.os.os_label()
         arch: machine()
@@ -72,11 +72,11 @@ fn server(name: str, usual: str) -> Option<str> needs { std.sys.Env } {
     .Some(given)
 }
 
-fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: str, exe: str, api: str, web: str) -> u8 needs { ui.WindowHost, gn.os.Native, gn.net.Http, gn.os.Desk, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: str, exe: str, api: str, web: str, updates: str) -> u8 needs { ui.WindowHost, gn.os.Native, gn.net.Http, gn.os.Desk, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let info = app_info(paths, assets)
     let helper = gn.os.join(gn.contract.folder_of(exe), "gamenode-login")
     if info.windows { helper.push(".exe") }
-    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, hidden: start.background, info: info.clone(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), home: home.clone(), api: api.clone(), web: web.clone(), login_helper: helper, official_dir: plugins.clone(), texts_en: host_texts(.En), texts_pt: host_texts(.PtBr), save_tool: gn.engine.SaveTool.beside(gn.contract.folder_of(gn.os.own_path()), paths.data_dir()) }
+    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, hidden: start.background, info: info.clone(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), home: home.clone(), api: api.clone(), web: web.clone(), updates: updates.clone(), update_keys: [UPDATE_KEYS[0].clone(), UPDATE_KEYS[1].clone()], login_helper: helper, official_dir: plugins.clone(), texts_en: host_texts(.En), texts_pt: host_texts(.PtBr), save_tool: gn.engine.SaveTool.beside(gn.contract.folder_of(gn.os.own_path()), paths.data_dir()) }
     // Until the tray answers, a start without a window must not open one.
     if start.background { setup.info.background_supported = true }
     icon(assets, if info.system_pt_br { setup.texts_pt } else { setup.texts_en })
@@ -148,11 +148,12 @@ pub fn main() -> u8 {
         let home = std.sys.Env.var_non_empty(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
         let api = match server("GAMENODE_SERVER_URL", gn.account.SERVER_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_SERVER_URL is not a valid address"); return 1u8 } }
         let web = match server("GAMENODE_WEB_URL", gn.account.WEB_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_WEB_URL is not a valid address"); return 1u8 } }
+        let updates = match server("GAMENODE_UPDATE_URL", gn.engine.UPDATE_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_UPDATE_URL is not a valid address"); return 1u8 } }
         // Another data folder has its own secrets.
         let other = std.sys.Env.var_non_empty("GAMENODE_DATA_DIR")
         let service = if other is .Some(d) { "${gn.os.SECRET_SERVICE} $d" } else { gn.os.SECRET_SERVICE.clone() }
         provide { gn.net.Http.Live, gn.os.Desk.Live(paths.private_dir(), service) } {
-            run(start, paths, assets, plugins, home, exe, api, web)
+            run(start, paths, assets, plugins, home, exe, api, web, updates)
         }
     }
 }

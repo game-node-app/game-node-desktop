@@ -28,12 +28,27 @@ fi
 mkdir -p -- "$install_dir" "$(dirname -- "$entry")"
 # The mark comes first: an installation that stops halfway can be repeated or removed.
 printf 'product=app.gamenode.desktop.blood\nentry=%s\n' "$entry" > "$marker"
-# A program that runs keeps the old files: they are removed, not overwritten.
+# All files are copied before the first one changes, so a full disk leaves the installed copy as it is.
+# A program that runs keeps the old files: they are moved away, not overwritten.
+next=$install_dir/.next
+old=$install_dir/.old
+undo() {
+    for name in "${names[@]}"; do
+        if [[ -e $old/$name ]]; then rm -rf -- "${install_dir:?}/$name"; mv -- "$old/$name" "$install_dir/"; fi
+    done
+    rm -rf -- "$next" "$old"
+}
+trap undo EXIT
+rm -rf -- "$next" "$old"
+mkdir -- "$next" "$old"
+for name in "${names[@]}"; do cp -R -- "$source_dir/$name" "$next/"; done
+chmod 755 "$next"/{gamenode,gamenode-login,install.sh,uninstall.sh} "$next"/plugins/*/gamenode-plugin-*
 for name in "${names[@]}"; do
-    rm -rf -- "${install_dir:?}/$name"
-    cp -R -- "$source_dir/$name" "$install_dir/"
+    if [[ -e $install_dir/$name ]]; then mv -- "$install_dir/$name" "$old/"; fi
+    mv -- "$next/$name" "$install_dir/"
 done
-chmod 755 "$install_dir"/{gamenode,gamenode-login,install.sh,uninstall.sh} "$install_dir"/plugins/*/gamenode-plugin-*
+trap - EXIT
+rm -rf -- "$next" "$old"
 cat > "$entry" <<EOF
 [Desktop Entry]
 Type=Application

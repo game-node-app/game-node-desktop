@@ -37,6 +37,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     w.snap.plugins = plugins()
     w.snap.plugin_view = plugin_view(w.s.plugin)
     w.snap.storage_problem = w.s.storage
+    w.snap.updates = updates(w.s, now)
     w.snap.tools = gn.contract.ToolsView {
         installed: if w.s.first_run || w.s.library != "" { [] } else { [("epic:6", installed_tool()), ("epic:8", installed_tool())] }
         catalog: [gn.contract.ToolCatalogItem { id: "optiscaler", name: "OptiScaler", kind: .Upscaler, license: "GPL-3.0", source_url: "https://github.com/optiscaler/OptiScaler", config_file: "OptiScaler.ini" }]
@@ -271,6 +272,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Auth(a) => auth(mut w, a)
         .Local(i) => local(mut w, i)
         .Tool(i) => tool(mut w, i)
+        .Update(i) => update(mut w, i)
         .Account(a) => store(mut w, a)
         .Preference(p) => preference(mut w, p)
         .SetPlaytimeSource(p) => { w.snap.playtime_source = p }
@@ -415,6 +417,7 @@ fn preference(mut w: World, p: gn.contract.AppPreferencePatch) {
         .DiscoveryOnStart(v) => { w.snap.preferences.discovery_on_start = v }
         .DiscoveryRealtime(v) => { w.snap.preferences.discovery_realtime = v }
         .ToolAutoCheck(v) => { w.snap.preferences.tool_auto_check = v }
+        .UpdateAutoCheck(v) => { w.snap.preferences.update_auto_check = v }
         .ToolDefaultChannel(v) => { w.snap.preferences.tool_default_channel = v.clone() }
         .SharedExcluded(ids) => { w.snap.preferences.shared_excluded = ids.clone(); w.m.shared_excluded = ids.clone(); w.m.rows_stale = true }
     }

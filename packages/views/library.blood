@@ -328,7 +328,7 @@ fn chips(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -> f32
 
 // ---- Banner and scan --------------------------------------------------------------------------
 
-struct Notice { kind: str, key: str, tone: gn.uikit.Tone, icon: gn.uikit.IconName, title: str, body: str, action: str = "", msg: Msg = .None }
+struct Notice { kind: str, key: str, tone: gn.uikit.Tone, icon: gn.uikit.IconName, title: str, body: str, action: str = "", msg: Msg = .None, more: Vec<(str, Msg)> = [], stays: bool = false }
 
 fn notice(a: App, l: gn.contract.LibraryView) -> Option<Notice> {
     let all: Vec<Notice> = []
@@ -351,7 +351,8 @@ fn notice(a: App, l: gn.contract.LibraryView) -> Option<Notice> {
     if !found.is_empty() {
         all.push(Notice { kind: "discovered", key: "discovered:${std.text.join(found, ",")}", tone: .Brand, icon: .Radar, title: a.tn("Library::1 new game discovered", "Library::{} new games discovered", found.len()), body: a.t("Library::Found in watched folders."), action: a.t("Library::Review"), msg: .Show(.Discovery) })
     }
-    for n in move all { if !a.dismissed.contains(n.key) { return .Some(move n) } }
+    if update_notice(a) is .Some(n) { all.push(n) }
+    for n in move all { if n.stays || !a.dismissed.contains(n.key) { return .Some(move n) } }
     .None
 }
 
@@ -359,7 +360,8 @@ fn banner(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -> f3
     let .Some(n) = notice(a, l) else { return 0.0 }
     let i = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }
     let side = if n.action.is_empty() { 0.0 } else { gn.uikit.measure(mut v, n.action, gn.uikit.Ink { size: 14.0, weight: .Medium }) + 26.0 }
-    let room = w - PAD * 2.0 - 26.0 - 30.0 - 36.0 - (if side > 0.0 { side + 12.0 } else { 0.0 })
+    for x in n.more { side += gn.uikit.measure(mut v, x.0, gn.uikit.Ink { size: 14.0, weight: .Medium }) + 26.0 + (if side > 0.0 { 12.0 } else { 0.0 }) }
+    let room = w - PAD * 2.0 - 26.0 - 30.0 - (if n.stays { 0.0 } else { 36.0 }) - (if side > 0.0 { side + 12.0 } else { 0.0 })
     let body_lines = gn.uikit.break_lines(mut v, n.body, room, i, 0u64).len().to_f32()
     let inner = 18.2 + 2.0 + body_lines * 16.8
     let h = 26.0 + std.num.max<f32>(inner, if side > 0.0 { 32.0 } else { 24.0 }) + 14.0
@@ -371,8 +373,9 @@ fn banner(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -> f3
                 gn.uikit.txt_fill(mut v, "t", n.title, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
                 gn.uikit.para(mut v, "b", n.body, room, i)
             })
-            if side > 0.0 { gn.uikit.button(mut v, "a", n.action, gn.uikit.Btn { h: 32.0 }, n.msg.clone()) }
-            gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Dismiss"), gn.uikit.IconBtn { size: 24.0, icon_size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }, .Dismiss(n.key.clone()))
+            for x in n.more { gn.uikit.button(mut v, "m-${x.0}", x.0, gn.uikit.Btn { kind: .Ghost, h: 32.0 }, x.1.clone()) }
+            if !n.action.is_empty() { gn.uikit.button(mut v, "a", n.action, gn.uikit.Btn { h: 32.0 }, n.msg.clone()) }
+            if !n.stays { gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Dismiss"), gn.uikit.IconBtn { size: 24.0, icon_size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }, .Dismiss(n.key.clone())) }
         })
     })
     h

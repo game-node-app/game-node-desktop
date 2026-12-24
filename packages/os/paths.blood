@@ -188,6 +188,19 @@ pub fn DataPaths.ensure_login_profile_dir(p: DataPaths, provider: str) -> str ne
     path
 }
 
+/// The directory of the downloaded updates of the app, which only this user can open.
+pub fn DataPaths.updates_dir(p: DataPaths) -> str { join(p.private_dir(), "updates") }
+
+/// Makes a new directory in [`DataPaths.updates_dir`] with owner-only permissions.
+pub fn DataPaths.ensure_update_dir(p: DataPaths, name: str) -> str needs { std.sys.Fs, Native } fails { PathError } {
+    validate_provider(name)?
+    owner_only_dir(p.private_dir())?
+    owner_only_dir(p.updates_dir())?
+    let path: str = join(p.updates_dir(), name)
+    owner_only_dir(path.clone())?
+    path
+}
+
 /// Removes one provider's login profile directory and its contents. A missing directory is
 /// success, and a link is removed itself, never followed.
 pub fn DataPaths.remove_login_profile_dir(p: DataPaths, provider: str) -> () needs { std.sys.Fs } fails { PathError } {

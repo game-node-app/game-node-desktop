@@ -64,8 +64,12 @@ fn home_first(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
 fn home_notice(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
     let .Some(n) = notice(a, l) else { return }
     let side = if n.action.is_empty() { 0.0 } else { btn_w(mut v, n.action, false) }
-    let msg = n.msg.clone()
-    gn.uikit.banner(mut v, "b", n.tone, n.icon, n.title, n.body, w, .Some((a.t("Library::Dismiss"), .Dismiss(n.key.clone()))), side, |mut v| { act(mut v, "x", n.action, gn.uikit.Btn { h: 32.0 }, msg.clone()) })
+    for x in n.more { side += btn_w(mut v, x.0, false) + (if side > 0.0 { 8.0 } else { 0.0 }) }
+    let close: Option<(str, Msg)> = if n.stays { .None } else { .Some((a.t("Library::Dismiss"), .Dismiss(n.key.clone()))) }
+    gn.uikit.banner(mut v, "b", n.tone, n.icon, n.title, n.body, w, close, side, |mut v| {
+        for x in n.more { act(mut v, "m-${x.0}", x.0, gn.uikit.Btn { kind: .Ghost }, x.1.clone()) }
+        if !n.action.is_empty() { act(mut v, "x", n.action, gn.uikit.Btn { h: 32.0 }, n.msg.clone()) }
+    })
 }
 
 fn play_button(a: App, mut v: ui.View<Msg>, g: gn.contract.HomeGame, kind: gn.uikit.ButtonKind) {

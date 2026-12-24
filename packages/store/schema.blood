@@ -813,6 +813,13 @@ const RESTORED: str = """
     ALTER TABLE device ADD COLUMN restored INTEGER NOT NULL DEFAULT 0 CHECK (restored IN (0, 1));
     """
 
+/// The check for new versions of the app, and the version that the user put off.
+const UPDATES: str = """
+    ALTER TABLE preferences ADD COLUMN update_auto_check INTEGER NOT NULL DEFAULT 1 CHECK (update_auto_check IN (0, 1));
+    ALTER TABLE app_state ADD COLUMN update_later_version TEXT;
+    ALTER TABLE app_state ADD COLUMN update_later_until INTEGER;
+    """
+
 /// The filters and orders by mood, length, achievements and size, and the size of a game on this computer.
 const SIZES_AND_MOODS: str = """
     CREATE TABLE new_views (
@@ -882,10 +889,11 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
         sql.Migration { version: 3, name: "first page", up: HOME.clone() }, sql.Migration { version: 4, name: "diary", up: DIARY.clone() }
         sql.Migration { version: 5, name: "indexes and icon base", up: INDEXES_AND_ICONS.clone() }, sql.Migration { version: 6, name: "measured play time", up: MEASURED.clone() }
-        sql.Migration { version: 7, name: "restored copies", up: RESTORED.clone() }, sql.Migration { version: 8, name: "sizes and moods", up: SIZES_AND_MOODS.clone() }
+        sql.Migration { version: 7, name: "restored copies", up: RESTORED.clone() }
+        sql.Migration { version: 8, name: "updates of the app", up: UPDATES.clone() }, sql.Migration { version: 9, name: "sizes and moods", up: SIZES_AND_MOODS.clone() }
     ]
 }
-const NEWEST: i64 = 8
+const NEWEST: i64 = 9
 
 /// Applies runtime memory tuning (2 MiB page cache cap instead of 16 MiB default).
 pub fn tune() -> () needs { sql.Db } {

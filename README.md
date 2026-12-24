@@ -72,7 +72,8 @@ The app has no analytics and no telemetry. This is what leaves your computer:
 - **Pictures**: covers come from `images.igdb.com` and achievement icons from the servers of the store.
 - **Stores**: the plugin of a store talks to that store, with the sign-in that you gave it. GameNode does not get
   that sign-in.
-- **GitHub**: downloads of game tools and of the list of save folders
+- **GitHub**: a look for a new version of the app once a day, with only the name and the version of the app; you can
+  switch it off in *Settings > About*. Also downloads of game tools and of the list of save folders
   ([Ludusavi](https://github.com/mtkennerly/ludusavi-manifest)).
 - **Plugins of others** can use the network by themselves.
 
@@ -86,6 +87,7 @@ user can read.
 
 - [Development](docs/development.md): build, checks and the map of the packages
 - [Plugins](docs/plugins.md)
+- [Releases and updates](docs/releasing.md)
 - [Design](DESIGN.md)
 - [Contributing](CONTRIBUTING.md)
 - What was run on [Windows](docs/windows-verification.md) and on [Linux](docs/linux-verification.md)

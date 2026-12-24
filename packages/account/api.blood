@@ -13,7 +13,7 @@ const MAX_COVER_BYTES: u64 = 5_242_880
 
 pub struct Api {
     pub base: str = SERVER_URL
-    pub agent: str = "GameNode-Desktop/0.1.0"
+    pub agent: str = "GameNode-Desktop"
     /// Empty while nobody is signed in.
     pub token: str = ""
     pub user: str = ""

@@ -27,6 +27,8 @@ pub struct Scenario {
     pub plugin: str = ""
     pub sign_in_pending: bool = false
     pub storage: Option<gn.contract.StorageProblem> = .None
+    /// How far the update of the app is; see `updates`.
+    pub update: str = ""
     pub steam: gn.contract.StoreAccountState = .Connected
     /// What goes wrong with the ratings: loading, unread or unsaved.
     pub rating: str = ""

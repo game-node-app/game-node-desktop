@@ -31,6 +31,7 @@ fn hand_out(mut c: Core, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Jo
     let replies = std.mem.take(mut c.px.replies)
     let posts = std.mem.take(mut c.px.posts)
     let halts = std.mem.take(mut c.px.halts)
+    if c.updates.stop != 0u64 { let n = c.updates.stop; c.updates.stop = 0u64; std.sync.Shared.with_mutex(ex, |mut x| { x.update_stop = n }) }
     if !replies.is_empty() || !posts.is_empty() || !halts.is_empty() {
         std.sync.Shared.with_mutex(ex, |mut x| {
             for r in replies { x.leave(r.0, .Some(r.1.clone())) }
@@ -129,9 +130,11 @@ pub fn crew_task(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, most:
     std.sync.Shared.release_atomic(move idle)
 }
 
-/// An extension that stays open keeps its worker; it hears its events at the exchange.
+/// An extension that stays open keeps its worker; it hears its events at the exchange. The download of an
+/// update looks there too, for the word that stops it.
 fn do_job(move job: Job, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     if job is .Plugin(.Stay { plugin, run, start }) { tell_plugin(.Ended { plugin: plugin.clone(), run, error: stay(start, ex) }); return }
+    if job is .Update(.Fetch { seq, ask, offered }) { fetch_update(seq, ask, offered, ex); return }
     run_job(move job)
 }
 

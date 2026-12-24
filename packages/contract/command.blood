@@ -172,6 +172,7 @@ pub enum Command {
     Library(LibraryInput)
     Local(LocalInput)
     Tool(ToolInput)
+    Update(UpdateInput)
     Account(AccountInput)
     Preference(AppPreferencePatch)
     Recap(RecapInput)

@@ -186,6 +186,9 @@ pub struct Start {
     pub accounts: Vec<(str, SavedAccount)> = []
     pub disabled: Vec<str> = []
     pub scheme: str = ""
+    /// The new version of the app that the user put off, and until when.
+    pub later: str = ""
+    pub later_until: i64 = 0
     pub local: LocalDocs = LocalDocs {}
     pub tools: Vec<ToolList> = []
     pub plugins: PluginDocs = PluginDocs {}
@@ -206,6 +209,8 @@ pub enum Change {
     /// The program that opened our addresses before; "" for none.
     Scheme(str)
     FoldersChecked(i64)
+    /// The user does not want to see the message about this version of the app until then.
+    UpdateLater { version: str, until: i64 }
     Backups(gn.contract.BackupSettings)
     StoreAccount { store: str, saved: Option<SavedAccount> }
 

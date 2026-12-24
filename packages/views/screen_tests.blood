@@ -863,3 +863,74 @@ test "a start from the tray that needs the user shows its game" {
     a.show(next)
     assert a.page is .Home && a.out.is_empty()
 }
+
+// ---- The update of the app ------------------------------------------------------------------------
+
+fn updated(phase: gn.contract.UpdatePhase, trouble: Option<gn.contract.UpdateTrouble> = .None) -> gn.contract.Snapshot {
+    let s = home_snapshot(someone())
+    s.updates = gn.contract.UpdateView { enabled: true, installed: true, notice: true, phase, trouble, version: "0.2.0", notes: "New things\n\nAnd more", size: 100u64, received: 40u64 }
+    s
+}
+
+test "the message of an update has its actions and is quiet when the engine says so" {
+    let a = App {}
+    a.show(updated(.Available))
+    assert update_notice(a) is .Some(n) && n.msg is .Do(.Update(.Start)) && n.more.len() == 2u64 && n.more[0].1 is .Show(.UpdateNotes) && n.more[1].1 is .Do(.Update(.Later))
+    a.show(updated(.Downloading))
+    assert update_notice(a) is .Some(n) && n.msg is .Do(.Update(.Cancel)) && n.more.is_empty()
+    a.show(updated(.Restart))
+    assert update_notice(a) is .Some(n) && n.msg is .Do(.Update(.Restart))
+    let s = updated(.Available)
+    s.updates.notice = false
+    a.show(s)
+    assert update_notice(a) is .None
+    // Every trouble has its own text.
+    let seen: Vec<str> = []
+    for t in [gn.contract.UpdateTrouble.Offline, .Server, .Signature, .Unreadable, .TooLarge, .Incomplete, .Changed, .NoSpace, .Disk, .Installer, .GameRunning] {
+        a.show(updated(.Available, .Some(t)))
+        let text = update_body(a)
+        assert !text.is_empty() && !text.starts_with("updates.") && !seen.contains(text)
+        seen.push(text)
+    }
+}
+
+test "the page About has the actions of every state, and what is new opens over it" {
+    for (phase, check, go, bar) in [(gn.contract.UpdatePhase.Unknown, true, false, false), (.Current, true, false, false), (.Available, true, true, false), (.Downloading, false, true, true), (.Ready, false, true, false), (.Installing, false, false, false), (.Restart, false, true, false)] {
+        let a = App {}
+        a.show(updated(phase))
+        let r = rig(move a)
+        r.a.dialogs.push(.Settings)
+        r.a.topic = .About
+        r.again()
+        let at = "$WIN/body/b/pane/p0/upd"
+        assert r.has("$at/state")
+        assert r.has("$at/state/s/r/c/b/check") == check
+        assert r.has("$at/state/s/r/c/b/go") == go
+        assert r.has("$at/bar") == bar
+        assert r.has("$at/auto")
+        if phase is .Available {
+            r.click("$at/state/s/r/c/b/check")
+            assert r.a.out.any(|c| c is .Update(.Check))
+            r.click("$at/state/s/r/c/b/go")
+            assert r.a.out.any(|c| c is .Update(.Start))
+            r.click("$at/news/s/r/c/n")
+            assert r.a.showing(.UpdateNotes)
+            r.key(.Escape)
+            assert !r.a.showing(.UpdateNotes) && r.a.showing(.Settings)
+        }
+    }
+    // Without a key the page says that this copy does not update itself, and has no button.
+    let r = rig(signed_app())
+    r.a.dialogs.push(.Settings)
+    r.a.topic = .About
+    r.again()
+    assert r.has("$WIN/body/b/pane/p0/upd/off") && !r.has("$WIN/body/b/pane/p0/upd/state")
+}
+
+test "the buttons of the update message work on the first page" {
+    let a = App {}
+    a.show(updated(.Available))
+    let r = rig(move a)
+    r.click("shell/body/home/s/b/a/m-Later")
+    assert r.a.out.any(|c| c is .Update(.Later))
+}

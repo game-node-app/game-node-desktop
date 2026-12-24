@@ -79,8 +79,10 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .Submit { gen, api, list } => submit_job(gen, api, list)
         .Achievements { store, start, gen, session, ids, pt_br } => Inbox.put(.Achievements { store: store.clone(), gen, results: Stores.achievements(start, session, ids, pt_br) })
         .Icons { covers, hosts, urls } => {
-            Inbox.put(.Icons([(u.clone(), icon(u, covers, hosts)) for u in urls]))
-            Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS")))
+            let results: Vec<(str, Option<str>)> = [(u.clone(), icon(u, covers, hosts)) for u in urls]
+            let fetched = results.any(|x| x.1 is .Some(_))
+            Inbox.put(.Icons(move results))
+            if fetched { Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS"))) }
         }
         .MeasureIcons(covers) => Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS")))
         .ClearIcons(covers) => { let _ = try { std.sys.Fs.remove_tree("$covers/$ICONS")?; true } catch { _ => false }; Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS"))) }

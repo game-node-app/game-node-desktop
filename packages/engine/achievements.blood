@@ -13,7 +13,7 @@ enum Why { Selected, Exit, Import, Reconcile }
 
 struct Want { id: str, level: u64, due: i64, order: u64 }
 
-struct AchStore { store: str, games: Map<str, gn.store.AchGame> = Map.new(), queue: Vec<Want> = [], busy: bool = false, paused: i64 = 0, wait: i64 = 0, stopped: bool = false, next: i64 = 0, owner: str = "" }
+struct AchStore { store: str, games: Map<str, gn.store.AchGame> = Map.new(), queue: Vec<Want> = [], queued: Map<str, u64> = Map.new(), busy: bool = false, paused: i64 = 0, wait: i64 = 0, stopped: bool = false, next: i64 = 0, owner: str = "" }
 
 pub struct Ach { stores: Vec<AchStore> = [], order: u64 = 0, reconcile_at: i64 = 0, last_selected: str = "", open: str = "", list: Option<Vec<gn.contract.AchievementRecord>> = .None, icons: Map<str, str> = Map.new(), asked: Set<str> = Set.new() }
 
@@ -76,7 +76,14 @@ fn ach_want(mut c: Core, store: str, ids: Vec<str>, why: Why) {
         if !ach_stale(c.ach.stores[k].games.lookup(id), why, c.now, pt_br(c)) { continue }
         c.ach.order += 1u64
         let next = Want { id: id.clone(), level, due, order: c.ach.order }
-        if c.ach.stores[k].queue.find_index(|w| w.id == id) is .Some(at) { if level < c.ach.stores[k].queue[at].level { c.ach.stores[k].queue[at] = next } } else { c.ach.stores[k].queue.push(next) }
+        match c.ach.stores[k].queued.lookup(id) {
+            .Some(at) => { if at < c.ach.stores[k].queue.len() && level < c.ach.stores[k].queue[at].level { c.ach.stores[k].queue[at] = next } }
+            .None => {
+                let idx = c.ach.stores[k].queue.len()
+                c.ach.stores[k].queue.push(next)
+                c.ach.stores[k].queued.insert(id.clone(), idx)
+            }
+        }
     }
 }
 
@@ -121,24 +128,49 @@ fn ach_next(mut c: Core, k: u64) {
     let .Some(session) = a.session else { return }
     if !(a.state is .Connected) { return }
     let now = c.now
-    let ready = [w.clone() for w in c.ach.stores[k].queue if w.due <= now]
+    let throttled = now < c.ach.stores[k].paused || now < c.ach.stores[k].next
+    // When paused/throttled, only consider urgent (level <= 2) items without cloning/sorting the full queue.
+    let urgent = c.ach.stores[k].queue.any(|w| w.due <= now && w.level <= 2u64)
+    if throttled && !urgent { return }
+    let ready: Vec<Want> = if urgent {
+        [w.clone() for w in c.ach.stores[k].queue if w.due <= now && w.level <= 2u64]
+    } else {
+        [w.clone() for w in c.ach.stores[k].queue if w.due <= now]
+    }
+    if ready.is_empty() { return }
     ready.sort_by(|x, y| if x.level != y.level { x.level.cmp(y.level) } else { x.order.cmp(y.order) })
-    let urgent = ready.any(|w| w.level <= 2u64)
-    if !urgent && (now < c.ach.stores[k].paused || now < c.ach.stores[k].next) { return }
+    let limit = if urgent { 20u64 } else { 5u64 }
     let ids: Vec<str> = []
-    for w in ready { if (urgent && w.level > 2u64) || ids.contains(w.id) { continue }; if ids.len() < if urgent { 20u64 } else { 5u64 } { ids.push(w.id.clone()) } }
+    let picked: Set<str> = Set.new()
+    for w in ready {
+        if ids.len() >= limit { break }
+        if picked.insert(w.id.clone()) { ids.push(w.id.clone()) }
+    }
     if ids.is_empty() { return }
     let .Some(start) = start_of(c, a.info.plugin_id) else { return }
     // The second question about a closed game stays until its time.
-    c.ach.stores[k].queue = [w.clone() for w in c.ach.stores[k].queue if w.due > now || !ids.contains(w.id)]
+    let kept: Vec<Want> = []
+    let next_index: Map<str, u64> = Map.new()
+    for w in c.ach.stores[k].queue {
+        if w.due > now || !picked.contains(w.id) {
+            let idx = kept.len()
+            next_index.insert(w.id.clone(), idx)
+            kept.push(w.clone())
+        }
+    }
+    c.ach.stores[k].queue = move kept
+    c.ach.stores[k].queued = move next_index
     c.ach.stores[k].busy = true
     if !urgent { c.ach.stores[k].next = now + ids.len().to_i64() }
     c.long.push(.Achievements { store, start, gen: a.gen, session, ids, pt_br: pt_br(c) })
 }
 
-/// A missing rarity keeps the last known one.
+/// A missing rarity keeps the last known one (O(A) via Map).
 fn keep_rarity(mut next: Vec<gn.contract.AchievementRecord>, old: Vec<gn.contract.AchievementRecord>) {
-    for x in mut next { if x.global_centi is .None { for y in old { if y.id == x.id { x.global_centi = y.global_centi } } } }
+    let known: Map<str, u64> = Map.new()
+    for y in old { if y.global_centi is .Some(v) { known.insert(y.id.clone(), v) } }
+    if known.is_empty() { return }
+    for x in mut next { if x.global_centi is .None { x.global_centi = known.lookup(x.id) } }
 }
 
 fn summarize(list: Vec<gn.contract.AchievementRecord>, now: i64) -> gn.contract.AchievementSummary {

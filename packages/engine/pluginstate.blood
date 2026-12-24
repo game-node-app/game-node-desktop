@@ -411,12 +411,18 @@ fn plugin_event(mut c: Core, move e: PluginEvent) {
         }
         .Refused { code, part } => {
             c.px.view.reading = false
-            c.px.busy = Set.new()
+            if c.px.offer is .Some(o) { for p in o.packs { let _ = c.px.busy.remove(p.manifest.id) } }
             warn(mut c, "a plugin package was refused: $code $part")
             plugin_trouble(mut c, code)
         }
         .Installed { packs } => installed(mut c, packs)
-        .InstallFailed(code) => { c.px.busy = Set.new(); drop_offer(mut c); warn(mut c, "a plugin was not installed: $code"); plugin_trouble(mut c, code); refresh_plugins(mut c) }
+        .InstallFailed(code) => {
+            if c.px.offer is .Some(o) { for p in o.packs { let _ = c.px.busy.remove(p.manifest.id) } }
+            drop_offer(mut c)
+            warn(mut c, "a plugin was not installed: $code")
+            plugin_trouble(mut c, code)
+            refresh_plugins(mut c)
+        }
         .Looked { plugin, sequence, release, error } => {
             let _ = c.px.busy.remove(plugin)
             if !error.is_empty() { warn(mut c, "update of $plugin: $error"); plugin_trouble(mut c, error); return }

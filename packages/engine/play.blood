@@ -2,6 +2,7 @@
 namespace gn.engine
 
 const LIST_EVERY: i64 = 5
+const LIST_TRAY: i64 = 10
 const LIST_RUNNING: i64 = 2
 const CHECKPOINT_EVERY: i64 = 60
 const SCAN_EVERY: i64 = 1800
@@ -110,6 +111,13 @@ fn process_rules(c: Core) -> Vec<gn.os.ProcessRule> {
     out
 }
 
+fn has_watched(c: Core) -> bool {
+    for e in c.m.entries.values_view() {
+        if e.installed && !c.m.excluded.contains(e.key) { return true }
+    }
+    false
+}
+
 fn watched(c: Core) -> Vec<Watched> {
     let out: Vec<Watched> = []
     let linux = !c.setup.windows
@@ -129,8 +137,9 @@ fn watched(c: Core) -> Vec<Watched> {
     out
 }
 
-fn owner_of(p: gn.os.Process, list: Vec<Watched>) -> str {
-    let exe = folder_text(p.exe)
+fn owner_of(p: gn.os.Process, list: Vec<Watched>) -> str { owner_of_exe(p, folder_text(p.exe), list) }
+
+fn owner_of_exe(p: gn.os.Process, exe: str, list: Vec<Watched>) -> str {
     for w in list { if w.gameplay.contains(exe) { return w.key.clone() } }
     let best = ""
     let depth: u64 = 0
@@ -144,16 +153,19 @@ fn owner_of(p: gn.os.Process, list: Vec<Watched>) -> str {
 
 /// The entry of every process, itself or through its parents.
 fn attribute(list: Vec<gn.os.Process>, all: Vec<Watched>, before: Map<u32, str>) -> Map<u32, str> {
+    if all.is_empty() { return Map.new() }
+    let has_launchers = all.any(|w| !w.launchers.is_empty())
     let direct: Map<u32, str> = Map.new()
-    let parents: Map<u32, u32> = Map.new()
     let launchers: Set<u32> = Set.new()
     for p in list {
-        parents.insert(p.pid, p.parent)
         let exe = folder_text(p.exe)
-        if all.any(|w| w.launchers.contains(exe)) { launchers.insert(p.pid) }
-        let key = owner_of(p, all)
+        if has_launchers && all.any(|w| w.launchers.contains(exe)) { launchers.insert(p.pid) }
+        let key = owner_of_exe(p, exe, all)
         if !key.is_empty() { direct.insert(p.pid, key) }
     }
+    if direct.is_empty() && before.is_empty() { return Map.new() }
+    let parents: Map<u32, u32> = Map.new()
+    for p in list { parents.insert(p.pid, p.parent) }
     let out: Map<u32, str> = Map.new()
     for p in list {
         if launchers.contains(p.pid) { continue }
@@ -216,6 +228,7 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
         pids.push(p.pid)
         live.insert(key.clone(), (std.num.min(first, at), pids))
     }
+    let changed = false
     for w in all {
         let .Some((first, pids)) = live.lookup(w.key) else { continue }
         match c.play.runs.lookup(w.key) {
@@ -225,6 +238,7 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
                 let session = open_session(mut c, w, start)
                 c.play.runs.insert(w.key.clone(), Run { started: start, first: start, last_seen: now, session, pids: pids.clone() })
                 game_event(mut c, "game.started", w.key)
+                changed = true
             }
             .Some(old) => {
                 let r = old.clone()
@@ -234,6 +248,7 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
                     end_session(mut c, r.session, r.started + LONGEST_SESSION)
                     r.started += LONGEST_SESSION
                     r.session = open_session(mut c, w, r.started)
+                    changed = true
                 }
                 c.play.runs.insert(w.key.clone(), move r)
             }
@@ -246,8 +261,9 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
         let (first, last) = (r.first, r.last_seen)
         close_run(mut c, key, last)
         recap_made(mut c, key, first, last)
+        changed = true
     }
-    show_play(mut c)
+    if changed { show_play(mut c) }
 }
 
 /// Gives the library what runs and how long every game was played.
@@ -293,16 +309,18 @@ fn play_tick(mut c: Core) {
     if c.now >= c.play.next_scan { c.play.next_scan = c.now + SCAN_EVERY; c.m.request_scan(); c.dirty = true }
     if c.play.retries.any(|at| at <= c.now) { c.play.retries.retain(|at| at > c.now); read_counters(mut c) }
     if c.play.available && !c.play.listing && c.now >= c.play.next_list {
-        c.play.listing = true
-        c.play.next_list = c.now + if c.play.runs.is_empty() { LIST_EVERY } else { LIST_RUNNING }
-        c.jobs.push(.Processes(process_rules(c)))
+        let wait = if !c.play.runs.is_empty() { LIST_RUNNING } else if c.watched { LIST_EVERY } else { LIST_TRAY }
+        c.play.next_list = c.now + wait
+        if !c.play.runs.is_empty() || has_watched(c) {
+            c.play.listing = true
+            c.jobs.push(.Processes(process_rules(c)))
+        }
     }
 }
 
 fn processes_answer(mut c: Core, list: Option<Vec<gn.os.Process>>) {
     c.play.listing = false
     if c.m.account.is_empty() { return }
-    let before = c.play.runs.keys().len()
     match list {
         .Some(all) => {
             local_learn(mut c, all)
@@ -311,7 +329,7 @@ fn processes_answer(mut c: Core, list: Option<Vec<gn.os.Process>>) {
             let changed = was.len() != c.play.runs.len() || was.any(|k| !c.play.runs.contains(k))
             if changed { c.dirty = true }
         }
-        .None => { c.play.available = false; c.play.runs = Map.new(); show_play(mut c); c.dirty = before > 0u64 || true }
+        .None => { c.play.available = false; c.play.runs = Map.new(); show_play(mut c); c.dirty = true }
     }
 }
 

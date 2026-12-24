@@ -20,6 +20,8 @@ pub struct Manifest {
     names: Map<str, Vec<u64>> = Map.new()
     folders: Map<str, Vec<u64>> = Map.new()
     launches: Map<str, Vec<u64>> = Map.new()
+    /// `"<store_section>\x1f<store_id>"` -> position in `games` for O(1) store lookups.
+    stores: Map<str, u64> = Map.new()
 }
 
 /// Reads a plain or a double-quoted YAML scalar that starts at `at`; the position after it.
@@ -87,8 +89,10 @@ fn note(mut map: Map<str, Vec<u64>>, move key: str, game: u64) {
     map.insert(move key, move list)
 }
 
-pub fn Manifest.parse(move text: str) -> Option<Manifest> {
-    let m = Manifest {}
+pub fn Manifest.parse(move text: str) -> Option<Manifest> { Manifest.parse_with_hash(move text, "") }
+
+pub fn Manifest.parse_with_hash(move text: str, move hash: str) -> Option<Manifest> {
+    let m = Manifest { hash: move hash }
     let end = text.len()
     let other: Vec<(str, str)> = []
     let title = ""
@@ -97,6 +101,7 @@ pub fn Manifest.parse(move text: str) -> Option<Manifest> {
     let part = ""
     let folders: Vec<str> = []
     let launches: Vec<str> = []
+    let store_ids: Vec<(str, str)> = []
     let at: u64 = 0
     let open = false
     loop {
@@ -110,6 +115,7 @@ pub fn Manifest.parse(move text: str) -> Option<Manifest> {
                 note(mut m.names, plain_title(title), id)
                 for f in std.mem.take(mut folders) { note(mut m.folders, plain_title(f), id) }
                 for l in std.mem.take(mut launches) { let h = plain_hint(l); if !h.is_empty() { note(mut m.launches, gn.text.lower(h), id) } }
+                for s in std.mem.take(mut store_ids) { let key = "${s.0}\x1f${s.1}"; if !m.stores.contains(key) { m.stores.insert(move key, id) } }
                 m.games.push(Chunk { title: title.clone(), from: start, to: at })
             } else { other.push((title.clone(), alias.clone())) }
         }
@@ -123,13 +129,19 @@ pub fn Manifest.parse(move text: str) -> Option<Manifest> {
             part = ""
             folders = []
             launches = []
+            store_ids = []
         } else if open && room == 2u64 {
             let (name, after) = scalar(text, at + 2u64, stop)
             part = name
             if part == "alias" { let (t, _) = value_after(text, after, stop); alias = t }
-        } else if open && room == 4u64 && (part == "installDir" || part == "launch") {
-            let (name, _) = scalar(text, at + 4u64, stop)
-            if part == "launch" { launches.push(name) } else { folders.push(name) }
+        } else if open && room == 4u64 {
+            if part == "installDir" || part == "launch" {
+                let (name, _) = scalar(text, at + 4u64, stop)
+                if part == "launch" { launches.push(name) } else { folders.push(name) }
+            } else if !part.is_empty() && part != "files" && part != "registry" && part != "notes" {
+                let (name, after) = scalar(text, at + 4u64, stop)
+                if name == "id" { let (found, _) = value_after(text, after, stop); if !found.is_empty() { store_ids.push((part.clone(), found)) } }
+            }
         }
         at = stop + 1u64
     }
@@ -164,25 +176,10 @@ fn catalog_ids(stores: Vec<StoreInfo>, ids: Vec<(str, str)>) -> Vec<(u64, str)> 
 /// The games with exactly this title or alias.
 pub fn Manifest.exact(m: Manifest, title: str) -> Vec<ManifestGame> { [m.game(id) for id in (m.names.lookup(plain_title(title)) ?? [])] }
 
-/// The game with this id in the list of a store. This reads the whole text, so it is for a worker.
+/// The game with this id in the list of a store (O(1) via prebuilt index).
 pub fn Manifest.of_store(m: Manifest, list: str, id: str) -> Option<ManifestGame> {
     if list.is_empty() || id.is_empty() { return .None }
-    for n in 0..m.games.len() {
-        let part = false
-        let at = m.games[n].from
-        let end = m.games[n].to
-        while at < end {
-            let stop = line_end(m.text, at, end)
-            let room = blanks(m.text, at, stop)
-            if room == 2u64 { let (name, _) = scalar(m.text, at + 2u64, stop); part = name == list }
-            else if part && room == 4u64 {
-                let (name, after) = scalar(m.text, at + 4u64, stop)
-                if name == "id" { let (found, _) = value_after(m.text, after, stop); if found == id { return .Some(m.game(n)) } }
-            }
-            at = stop + 1u64
-        }
-    }
-    .None
+    match m.stores.lookup("$list\x1f$id") { .Some(n) => .Some(m.game(n)), .None => .None }
 }
 
 /// Puts the folder of the store in the rules of one of its games. Without a folder such rules go away.
@@ -289,9 +286,7 @@ fn read_manifest(path: str) -> Option<Manifest> needs { std.sys.Fs } {
     try { if std.sys.Fs.stat(path)?.len > MANIFEST_LIMIT { return .None }; bytes = std.sys.Fs.read(path)? } catch { _ => return .None }
     let hash = std.enc.hex_str(std.crypto.sha256(bytes))
     let text = std.text.from_utf8(bytes) ?? ""
-    let m = Manifest.parse(move text)
-    if m is .Some(x) { let out = x.clone(); out.hash = hash; return .Some(move out) }
-    .None
+    Manifest.parse_with_hash(move text, move hash)
 }
 
 pub fn load_manifest(t: SaveTool) -> Option<Manifest> needs { std.sys.Fs } {

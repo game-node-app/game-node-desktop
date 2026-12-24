@@ -8,6 +8,7 @@ pub struct Setup {
     pub paths: gn.os.DataPaths
     pub info: gn.contract.AppInfo = gn.contract.AppInfo {}
     pub windows: bool = false
+    pub hidden: bool = false
     pub storage: gn.contract.StorageMethod = .SecretService
     /// The command that starts this program; the login startup uses it.
     pub exe: str = ""
@@ -52,12 +53,12 @@ pub struct Core {
     user: Option<gn.contract.User> = .None
     launch_seq: u64 = 0
     scanning: bool = false
-    lookups: u64 = 0
     /// A fresh random text for the next sign-in.
     pub nonce: str = ""
     pub dirty: bool = true
     /// A window shows the snapshots.
     pub watched: bool = true
+    icons_measured: bool = false
     pub quit: bool = false
     booted: bool = false
     /// The program that opened sign-in addresses before this one took them.
@@ -67,6 +68,8 @@ pub struct Core {
 
 pub fn Core.new(move setup: Setup, now: i64) -> Core {
     let c = Core { now, setup: move setup }
+    c.watched = !c.setup.hidden
+    c.m.watched = c.watched
     c.snap.info = c.setup.info.clone()
     c.snap.storage = c.setup.storage.clone()
     c.snap.now = now
@@ -79,8 +82,7 @@ pub fn Core.new(move setup: Setup, now: i64) -> Core {
     c.writes.push(.Boot([s.info.id.clone() for s in c.stores]))
     c.jobs.push(.ClearLogins(c.setup.paths.clone()))
     if c.setup.storage is .SecretService { c.jobs.push(.FindStorage) }
-    c.jobs.push(.Mural(c.setup.paths.covers_dir()))
-    c.jobs.push(.MeasureIcons(c.setup.paths.covers_dir()))
+    if c.watched { c.icons_measured = true; c.jobs.push(.MeasureIcons(c.setup.paths.covers_dir())) }
     c
 }
 
@@ -194,6 +196,7 @@ fn boot(mut c: Core, b: Boot) {
     c.snap.window = b.data.settings.window.clone()
     c.snap.ready = true
     c.user = b.data.user.clone()
+    if c.user is .None && c.watched { c.jobs.push(.Mural(c.setup.paths.covers_dir())) }
     c.play.prefs = b.data.sync
     c.play.source = b.data.source.clone()
     c.scheme_before = b.data.scheme.clone()
@@ -346,7 +349,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         }
         .RestartPlugin(id) => { for n in 0..c.stores.len() { if c.stores[n].info.plugin_id == id && !c.stores[n].credential.is_empty() { ask_check(mut c, n) } }; let _ = c.px.falls.remove(id); restart_run(mut c, id); c.m.request_scan() }
         .Plugin(input) => plugin_input(mut c, input)
-        .Watch(on) => { c.watched = on }
+        .Watch(on) => set_watched(mut c, on)
         .SaveWindow(g) => {
             c.settings.window = .Some(g)
             c.snap.window = c.settings.window.clone()
@@ -357,6 +360,17 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .LoadLog => { c.snap.log_state = .Loading; c.jobs.push(.ReadLog(c.setup.paths.logs_dir())) }
         .OpenLogFolder => c.jobs.push(.Open(c.setup.paths.logs_dir()))
         .OpenDataFolder => c.jobs.push(.Open(c.setup.paths.data_dir()))
+    }
+}
+
+fn set_watched(mut c: Core, on: bool) {
+    if c.watched == on { return }
+    c.watched = on
+    c.m.set_watched(on)
+    if on {
+        if !c.icons_measured { c.icons_measured = true; c.jobs.push(.MeasureIcons(c.setup.paths.covers_dir())) }
+        if c.booted && c.user is .None && c.snap.mural.is_empty() { c.jobs.push(.Mural(c.setup.paths.covers_dir())) }
+        c.dirty = true
     }
 }
 
@@ -413,7 +427,7 @@ fn outside(mut c: Core, line: str) {
         _ => {
             c.snap.raise += 1u64
             // The snapshot that opens the window must have the library.
-            c.watched = true
+            set_watched(mut c, true)
             if line == RECAP_LINE { recap_open(mut c) }
             if line.starts_with(gn.account.NATIVE_ORIGIN) { c.auth.event(.Callback(line.clone())) }
         }

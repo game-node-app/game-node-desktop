@@ -1,0 +1,133 @@
+/// Keeps the cache of the views small.
+///
+/// Each view has its own compiled objects (`.blood`), and each worktree can have its own folder of views
+/// (`views-NAME`, through `GNB_VIEWS`). Blood cannot share these objects between views, so they grow with each
+/// package and each worktree. All of this can be made again; `blood` keeps its own shared cache for that.
+namespace gn.dev
+
+const HOUR_NS: i64 = 3_600_000_000_000
+const IDLE_NS: i64 = 604_800_000_000_000
+const GB: u64 = 1_000_000_000
+const USUAL_GB: u64 = 20
+
+/// The compiled objects of one view.
+pub struct Store { pub view: str, pub used_ns: i64, pub bytes: u64 }
+
+/// The names of the folders in the answer of `git worktree list --porcelain`.
+pub fn worktree_names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        if line.starts_with("worktree ") { out.push(name_of(line[9u64..line.len()].trim())) }
+    }
+    out
+}
+
+/// Whether a folder of the cache has the views of a worktree that is no longer there.
+pub fn is_orphan(folder: str, worktrees: [str]) -> bool {
+    folder.starts_with("views-") && folder.len() > 6u64 && !has(worktrees, folder[6u64..folder.len()])
+}
+
+/// The stores to remove: those with no use for a week, then the oldest until the rest is not above `limit`.
+/// A store with a use in the last hour always stays, because a build can have it open.
+pub fn stores_to_remove(stores: Vec<Store>, now_ns: i64, limit: u64) -> Vec<Store> {
+    let left = stores.clone()
+    left.sort_by(|a, b| a.used_ns.cmp(b.used_ns))
+    let total: u64 = 0
+    for s in left { total += s.bytes }
+    let out: Vec<Store> = []
+    for s in left {
+        let idle = now_ns - s.used_ns
+        if idle < HOUR_NS { continue }
+        if idle < IDLE_NS && total <= limit { continue }
+        total -= s.bytes
+        out.push(s.clone())
+    }
+    out
+}
+
+fn bytes_in(dir: str) -> u64 needs { std.sys.Fs } {
+    let total: u64 = 0
+    for e in (std.sys.Fs.list(dir) ?? []) {
+        let path = "$dir/${e.name}"
+        if e.kind is .Dir { total += bytes_in(path) } else { total += try { std.sys.Fs.lstat(path)?.len } catch { _ => 0u64 } }
+    }
+    total
+}
+
+/// The time of the last command on a view. Each command writes the list of its files again.
+fn last_use(folder: str, name: str, now_ns: i64) -> i64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat("$folder/.$name.sync")?.modified.ns } catch { _ => try { std.sys.Fs.stat("$folder/$name")?.modified.ns } catch { _ => now_ns } }
+}
+
+fn views_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    [e.name.clone() for e in (std.sys.Fs.list(folder) ?? []) if e.kind is .Dir && !e.name.starts_with(".")]
+}
+
+/// Removes a folder of a view while no other command has the view. Answers whether it did.
+fn remove_unused(folder: str, name: str, what: str) -> bool needs { std.sys.Fs } fails { Stop } {
+    let lock = try { std.sys.Fs.open("$folder/.$name.lock", .ReadWriteCreate)? } catch { _ => return false }
+    defer { let _ = try { std.sys.Fs.close(move lock)?; true } catch { _ => false } }
+    try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch { _ => return false }
+    remove_folder(what)?
+    true
+}
+
+fn size_text(bytes: u64) -> str { "${bytes / 1_000_000u64} MB" }
+
+/// Removes the views of worktrees that are gone, and the compiled objects that are old or above the limit.
+fn gc_stores(base: str, worktrees: [str], limit: u64, dry: bool, now_ns: i64) -> () needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let verb = if dry { "would remove" } else { "removed" }
+    let stores: Vec<Store> = []
+    for e in (std.sys.Fs.list(base) ?? []) {
+        if !(e.kind is .Dir) || (e.name != "views" && !e.name.starts_with("views-")) { continue }
+        let folder = "$base/${e.name}"
+        let names = views_in(folder)
+        if is_orphan(e.name, worktrees) && !names.any(|n| now_ns - last_use(folder, n, now_ns) < HOUR_NS) {
+            if !dry { remove_folder(folder)? }
+            say("gc: $verb ${e.name}, its worktree is gone")
+            continue
+        }
+        for n in names {
+            let view = "$folder/$n"
+            if there("$view/.blood") { stores.push(Store { view, used_ns: last_use(folder, n, now_ns), bytes: bytes_in("$view/.blood") }) }
+        }
+    }
+    let freed: u64 = 0
+    let count: u64 = 0
+    for s in stores_to_remove(stores, now_ns, limit) {
+        if !dry && !remove_unused(folder_of(s.view), name_of(s.view), "${s.view}/.blood")? { continue }
+        freed += s.bytes
+        count += 1u64
+    }
+    let total: u64 = 0
+    for s in stores { total += s.bytes }
+    say("gc: $verb the objects of $count view(s), ${size_text(freed)}; ${size_text(total - freed)} stay")
+}
+
+/// Reads the options of `gnb gc`: the limit in bytes, and whether to change nothing.
+pub fn gc_words(rest: [str]) -> (u64, bool) fails { Stop } {
+    let limit = USUAL_GB * GB
+    let dry = false
+    let wants = false
+    for x in rest {
+        if wants {
+            let n = try { std.num.parse_u64(x)? } catch { _ => fail stop("--max-gb needs a whole number") }
+            if n > 100_000u64 { fail stop("--max-gb is too large") }
+            limit = n * GB
+            wants = false
+            continue
+        }
+        match x { "--max-gb" => { wants = true }, "--dry-run" => { dry = true }, _ => fail stop("unknown option $x\n$USE") }
+    }
+    if wants { fail stop("--max-gb needs a whole number") }
+    (limit, dry)
+}
+
+fn gc(rest: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let (limit, dry) = gc_words(rest)?
+    // Without this list every worktree would look gone, so a failure of git stops here.
+    let worktrees = worktree_names(run(["git", "worktree", "list", "--porcelain"], root())?)
+    if worktrees.is_empty() { fail stop("git names no worktree") }
+    if !dry { gc_views()? }
+    gc_stores("${std.os.env("HOME") ?? "."}/.cache/gamenode-blood", worktrees, limit, dry, std.sys.Clock.wall().ns)?
+}

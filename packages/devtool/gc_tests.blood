@@ -1,0 +1,45 @@
+namespace gn.dev
+
+const T_NOW: i64 = 1_800_000_000_000_000_000
+
+fn t_store(view: str, hours: i64, bytes: u64) -> Store { Store { view: view.clone(), used_ns: T_NOW - hours * HOUR_NS, bytes } }
+
+fn t_removed(stores: Vec<Store>, limit: u64) -> str { std.text.join([s.view.clone() for s in stores_to_remove(stores, T_NOW, limit)], " ") }
+
+test "the folders of the worktrees come from git" {
+    assert std.text.join(worktree_names("worktree /a/repo\nHEAD 1\nbranch refs/heads/main\n\nworktree /b/t3 x\nHEAD 2\ndetached\n"), "|") == "repo|t3 x"
+    assert worktree_names("").is_empty()
+}
+
+test "only the views of a worktree that is gone are orphans" {
+    assert is_orphan("views-old", ["repo", "new"])
+    assert !is_orphan("views-new", ["repo", "new"])
+    assert !is_orphan("views", ["repo"])
+    assert !is_orphan("views-", ["repo"])
+    assert !is_orphan("tools", ["repo"])
+    assert !is_orphan("backup2", ["repo"])
+}
+
+test "objects with no use for a week go, even below the limit" {
+    assert t_removed([t_store("new", 2, 5u64), t_store("old", 169, 5u64), t_store("week", 167, 5u64)], 100u64) == "old"
+}
+
+test "above the limit the oldest objects go first, and only as many as necessary" {
+    assert t_removed([t_store("b", 20, 40u64), t_store("a", 30, 40u64), t_store("c", 10, 40u64)], 80u64) == "a"
+    assert t_removed([t_store("b", 20, 40u64), t_store("a", 30, 40u64), t_store("c", 10, 40u64)], 79u64) == "a b"
+}
+
+test "objects with a use in the last hour stay above any limit" {
+    assert t_removed([t_store("busy", 0, 90u64), t_store("other", 3, 10u64)], 0u64) == "other"
+    assert t_removed([], 0u64) == ""
+}
+
+fn t_words(rest: Vec<str>) -> str { try { let (limit, dry) = gc_words(rest)?; "$limit $dry" } catch { Stop { why, .. } => why.split("\n")[0].clone() } }
+
+test "the options of gc" {
+    assert t_words([]) == "20000000000 false"
+    assert t_words(["--max-gb", "5", "--dry-run"]) == "5000000000 true"
+    assert t_words(["--max-gb"]) == "--max-gb needs a whole number"
+    assert t_words(["--max-gb", "x"]) == "--max-gb needs a whole number"
+    assert t_words(["--all"]) == "unknown option --all"
+}

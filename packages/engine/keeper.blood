@@ -11,17 +11,20 @@ fn set_secret(name: str, value: str) -> bool needs { gn.os.Desk } { try { gn.os.
 fn drop_secret(name: str) -> bool needs { gn.os.Desk } { try { gn.os.Desk.secret_delete(name)?; true } catch { gn.os.DeskError.NotFound => true, _ => false } }
 
 /// Whether the core may save. After a read that failed it may not to the end of the run: it then has less
-/// than the file, and its next change would replace what could not be read.
+/// than the file, and its next change would replace what could not be read. `Replaced`: other data took the
+/// place of the file, and the program starts again. What this run still wants to save is old and goes away.
 @derive(Copy, Eq)
-pub enum Saving { Works, NotNow, Never }
+pub enum Saving { Works, NotNow, Never, Replaced }
 
 fn unread(e: sql.Error, mut saving: Saving) needs { Inbox } {
+    if saving is .Replaced { return }
     saving = .Never
     Inbox.put(.Trouble(if e is .MigrationMismatch { .. } { .Newer } else { .Unreadable }))
 }
 
 /// Saves all changes or none.
 fn saved(changes: Vec<gn.store.Change>, saving: Saving) -> bool needs { Inbox, sql.Db } {
+    if saving is .Replaced { return true }
     let ok = saving is .Works && try { gn.store.write(changes)?; true } catch { _ => false }
     if !ok { Inbox.put(.Trouble(.NotSaved)) }
     ok
@@ -81,5 +84,7 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os
             Inbox.put(.AchievementList { store: store.clone(), account: account.clone(), id: id.clone(), list })
         }
         .Log { dir, name, lines } => write_log(dir, name, lines)
+        // `closed_job` does these.
+        .ListCopies | .DailyCopy | .MakeCopy | .ReplaceData(_) => {}
     }
 }

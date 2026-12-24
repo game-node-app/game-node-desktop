@@ -807,6 +807,12 @@ const MEASURED: str = """
     ) STRICT;
     """
 
+const RESTORED: str = """
+    -- 1: this file was once a copy that took the place of newer data. GameNode can then have measured play time of
+    -- this computer that the file does not know, so the app compares.
+    ALTER TABLE device ADD COLUMN restored INTEGER NOT NULL DEFAULT 0 CHECK (restored IN (0, 1));
+    """
+
 /// The filters and orders by mood, length, achievements and size, and the size of a game on this computer.
 const SIZES_AND_MOODS: str = """
     CREATE TABLE new_views (
@@ -876,10 +882,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
         sql.Migration { version: 3, name: "first page", up: HOME.clone() }, sql.Migration { version: 4, name: "diary", up: DIARY.clone() }
         sql.Migration { version: 5, name: "indexes and icon base", up: INDEXES_AND_ICONS.clone() }, sql.Migration { version: 6, name: "measured play time", up: MEASURED.clone() }
-        sql.Migration { version: 7, name: "sizes and moods", up: SIZES_AND_MOODS.clone() }
+        sql.Migration { version: 7, name: "restored copies", up: RESTORED.clone() }, sql.Migration { version: 8, name: "sizes and moods", up: SIZES_AND_MOODS.clone() }
     ]
 }
-const NEWEST: i64 = 7
+const NEWEST: i64 = 8
 
 /// Applies runtime memory tuning (2 MiB page cache cap instead of 16 MiB default).
 pub fn tune() -> () needs { sql.Db } {
@@ -896,11 +902,16 @@ pub fn finish() -> () needs { sql.Db } {
     let _ = try { let _ = sql"PRAGMA wal_checkpoint(TRUNCATE)".exec()?; true } catch { _ => false }
 }
 
+/// The version of the shape that the file has; 0 for a new file.
+fn saved_shape() -> i64 needs { sql.Db } fails { sql.Error } {
+    if sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'".scalar<i64>()? == 0 { return 0 }
+    sql"SELECT coalesce(max(version), 0) FROM schema_migrations".scalar<i64>()?
+}
+
 /// Brings a new or older database to the present shape. A file of a newer version of the app stays as it is.
 pub fn prepare() -> () needs { sql.Db } fails { sql.Error } {
     tune()
     // `sql.migrate` accepts versions that it does not know.
-    let known = sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'".scalar<i64>()? == 1
-    if known { if sql"SELECT coalesce(max(version), 0) FROM schema_migrations".scalar<i64>()? > NEWEST { fail sql.Error.MigrationMismatch { version: NEWEST } } }
+    if saved_shape()? > NEWEST { fail sql.Error.MigrationMismatch { version: NEWEST } }
     let _ = sql.migrate(migrations())?
 }

@@ -31,6 +31,10 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "licenses" => .Show(.Licenses)
         "log" => .Show(.Log)
         "report" => .Show(.Report)
+        "copies" => .Show(.DataCopies)
+        "copies-ask" => .All([.Show(.DataCopies), .Show(.DataRestore(gn.mock.COPY_ID.clone()))])
+        "copies-empty" => .Show(.DataEmpty)
+        "copies-make" => .Do(.Copies(.Make))
         "discard" => .Show(.DiscardDraft)
         "remove-plugin" => .Show(.RemovePlugin(value.clone()))
         // Makes a window taller, for a picture of a long page.
@@ -99,7 +103,7 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--recap" => { f.scenario.recap = move next }
             "--steam" => { f.scenario.steam = match next { "expired" => .Expired, "unreachable" => .Unreachable, "none" => .NotConnected, "signing" => .SigningIn, "error" => .CredentialError, _ => .Connected } }
             "--size" => { let at = next.find("x") ?? 0u64; f.w = (std.num.parse_u64(next[0..at]) ?? 1280u64).to_u32(); f.h = (std.num.parse_u64(next[at + 1u64..next.len()]) ?? 800u64).to_u32() }
-            "--storage" => { f.scenario.storage = .Some(match next { "newer" => .Newer, "not-saved" => .NotSaved, _ => .Unreadable }) }
+            "--storage" => { f.scenario.storage = .Some(match next { "newer" => .Newer, "not-copied" => .NotCopied, "not-saved" => .NotSaved, _ => .Unreadable }) }
             "--plugin" => { f.scenario.plugin = move next }
             "--root" => { f.root = move next }
             "--card" => { f.card = move next }

@@ -62,6 +62,7 @@ pub enum Msg {
     Storage(gn.contract.StorageMethod)
     /// The saved data has a problem that the user must know about.
     Trouble(gn.contract.StorageProblem)
+    Copies(CopyEvent)
     /// A failure that only the log tells.
     Note(str)
     /// A question of a plugin, and one that nobody waits for any more.
@@ -104,6 +105,8 @@ pub enum Job {
     Rate { op: u64, api: gn.account.Api, game_id: u64, rating: u64 }
     /// Reads `file` and sends it; `capture` has the rest.
     SendCapture { share: u64, account: str, api: gn.account.Api, file: str, capture: gn.account.Capture }
+    /// Starts this program a second time. That process waits until this one ended.
+    Restart(str)
     /// Looks whether the system can keep secrets.
     FindStorage
     StopGame(Vec<u32>)
@@ -148,4 +151,11 @@ pub enum StoreJob {
     LoadAchievements { store: str, account: str }
     ReadAchievements { store: str, account: str, id: str }
     Log { dir: str, name: str, lines: Vec<str> }
+    /// Copies of the database. These run while it is closed.
+    ListCopies
+    /// Makes a copy when the last daily one is a day old.
+    DailyCopy
+    MakeCopy
+    /// Puts the copy with this id in the place of the database, or an empty database without an id.
+    ReplaceData(Option<str>)
 }

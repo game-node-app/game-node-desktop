@@ -335,8 +335,10 @@ fn report_facts(c: Core) -> Vec<str> {
     out.push("Language: ${if pt_br(c) { "pt-BR" } else { "en" }}${if c.settings.preferences.locale is .System { " (of the system)" } else { "" }}")
     let account = match c.auth.view() { .SignedIn(_) => "signed in", .SignedOut => "signed out", .RestoreFailed => "the session could not be checked", _ => "in progress" }
     out.push("GameNode account: $account")
-    let problem = match c.snap.storage_problem { .None => "in order", .Some(.Newer) => "made by a newer version, nothing is saved", .Some(.Unreadable) => "cannot be read, nothing is saved", .Some(.NotSaved) => "a change was not saved" }
+    let problem = match c.snap.storage_problem { .None => "in order", .Some(.Newer) => "made by a newer version, nothing is saved", .Some(.Unreadable) => "cannot be read, nothing is saved", .Some(.NotCopied) => "not updated, because no copy could be made, nothing is saved", .Some(.NotSaved) => "a change was not saved" }
     out.push("Database: $problem (this version knows schema ${gn.store.shape()})")
+    let copies = c.snap.copies
+    out.push("Copies of the database: ${if !copies.listed { "not looked at yet" } else if copies.list.is_empty() { "none" } else { "${copies.list.len()}, the last one of ${std.time.format_date(std.time.utc(std.time.Timestamp { ns: copies.list[0].at * 1_000_000_000 }).date)}" }}${if copies.failed is .Some((_, why)) { ", last problem: ${case_name("$why")}" } else { "" }}")
     // The author of a plugin chose its id, and it can have a name in it.
     let k = Cleaner.of(personal(c, true))
     out.push("Stores:")

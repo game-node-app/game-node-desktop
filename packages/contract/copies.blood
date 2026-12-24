@@ -1,0 +1,48 @@
+namespace gn.contract
+
+// Copies of the app's own data: the file with the sessions, the diary, the chosen matches and the folders.
+
+/// Starts the program again after its data was replaced. The new process waits until the old one ended.
+pub const RESTART: str = "--restart"
+
+/// Why a copy was made: once a day, before a new version of the app changed the file, because the user
+/// asked, or before the user went back to another copy.
+@derive(Copy, Eq, Show)
+pub enum CopyReason { Daily, Update, Manual, Restore }
+
+/// `id` is the name of its file.
+@derive(Eq)
+pub struct DataCopy { pub id: str, pub at: i64, pub bytes: u64, pub sessions: u64, pub reason: CopyReason }
+
+/// Why a copy was not made or not restored. The saved data is as it was before.
+@derive(Copy, Eq, Show)
+pub enum CopyProblem { NoRoom, Damaged, Newer, Failed }
+
+@derive(Copy, Eq, Show)
+pub enum CopyWork { Copying, Restoring }
+
+@derive(Eq)
+pub struct CopiesView {
+    /// The newest one first.
+    pub list: Vec<DataCopy> = []
+    /// The folder was read.
+    pub listed: bool = false
+    pub work: Option<CopyWork> = .None
+    /// What went wrong last, until the user starts again.
+    pub failed: Option<(CopyWork, CopyProblem)> = .None
+    /// Grows with every failure, and with every copy that the user asked for.
+    pub failures: u64 = 0
+    pub made: u64 = 0
+    /// The data was replaced, but the program could not start itself again: the user must do it.
+    pub restart: bool = false
+}
+
+pub enum CopiesInput {
+    Load
+    Make
+    /// Goes back to the copy with this id. The app then starts again.
+    Restore(str)
+    /// Only when the saved data cannot be read. The app then starts again.
+    StartEmpty
+    OpenFolder
+}

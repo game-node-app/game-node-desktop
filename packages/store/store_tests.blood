@@ -332,7 +332,7 @@ test "a database from before the diary keeps its saves" { provide { std.sys.Cloc
 /// The layout, a saved view and the games of the version before the sizes.
 fn older_views() needs { sql.Db } fails { sql.Error } {
     let first: Vec<sql.Migration> = []
-    for m in migrations() { if m.version < 7 { first.push(m.clone()) } }
+    for m in migrations() { if m.version < 8 { first.push(m.clone()) } }
     let _ = sql.migrate(first)?
     sql"INSERT INTO accounts (id) VALUES ('u')".exec()?
     let views: [(i64, Option<str>); 2] = [(0, .None), (3, .Some("V"))]

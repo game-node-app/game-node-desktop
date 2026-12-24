@@ -43,8 +43,10 @@ fn journal(mut c: Core, msg: Msg) {
         .Trouble(p) => match p {
             .Newer => warn(mut c, "the saved data is of a newer version; this run changes nothing in it")
             .Unreadable => warn(mut c, "could not read the saved data; this run changes nothing in it")
+            .NotCopied => warn(mut c, "no copy of the saved data before the update, so it was not updated; this run changes nothing in it")
             .NotSaved => { if c.snap.storage_problem is .None { warn(mut c, "could not save a change in the database") } }
         }
+        .Copies(e) => copies_line(mut c, e)
         .Lib(e) => library_line(mut c, e)
         .Auth(e) => match e {
             .Loaded { found, .. } => { if found is .Unreadable { warn(mut c, "could not read the saved session") } }

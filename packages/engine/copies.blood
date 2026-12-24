@@ -1,0 +1,153 @@
+/// Copies of the saved data, and the way back to one. The core decides when; the keeper does the work, with
+/// the database closed. After a change of the data the program starts again: the state in memory, and the
+/// answers that are still on their way, belong to the data that is gone.
+namespace gn.engine
+
+pub enum CopyEvent {
+    Listed(Vec<gn.contract.DataCopy>)
+    /// `.None` in `problem` when the copy was made.
+    Made { reason: gn.contract.CopyReason, problem: Option<gn.contract.CopyProblem> }
+    Replaced(Option<gn.contract.CopyProblem>)
+    /// Whether the program could start again.
+    Restarted(bool)
+}
+
+// --- the keeper ----------------------------------------------------------------------------------
+
+/// What the keeper knows about the file in this run. `LOST` is after a read that failed, `REPLACED` after
+/// other data took its place: the state of this run must not go into it.
+const FRESH: u64 = 0
+const GOOD: u64 = 1
+const LOST: u64 = 2
+const REPLACED: u64 = 3
+const COPY_DAY: i64 = 86_400
+
+fn copies_dir_of(file: str) -> str { gn.os.join(gn.contract.folder_of(file), gn.os.COPIES_DIR) }
+
+/// What the disk has left; nothing when the system does not tell.
+fn free_bytes(file: str) -> Option<u64> needs { gn.os.Native } {
+    let (total, free): (u64, u64) = (0u64, 0u64)
+    if gn.os.Native.capacity_and_free(gn.contract.folder_of(file), mut total, mut free) == 0i32 { .Some(free) } else { .None }
+}
+
+/// Looks after the file before its first use in this run: ends a change that was interrupted, and makes a
+/// copy when the file is about to get a new shape. A problem means that it must stay closed.
+fn ready_file(file: str) -> Option<gn.contract.StorageProblem> needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
+    let dir = copies_dir_of(file)
+    if !gn.store.settle(file, dir) || gn.store.is_lost(file, dir) { return .Some(.Unreadable) }
+    // A file that does not open has its answer when the core reads it.
+    let old = try { gn.store.needs_update(file)? } catch { _ => false }
+    if !old { return .None }
+    match copied(file, .Update, "") { .None => .None, .Some(.Damaged) => .Some(.Unreadable), .Some(_) => .Some(.NotCopied) }
+}
+
+fn copied(file: str, reason: gn.contract.CopyReason, spare: str) -> Option<gn.contract.CopyProblem> needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
+    try { gn.store.make_copy(file, copies_dir_of(file), reason, seconds(), free_bytes(file), spare)?; Option<gn.contract.CopyProblem>.None } catch { p => .Some(p) }
+}
+
+/// A copy of today is there. One from a time that has not come yet, after a wrong clock, does not count.
+fn copied_today(list: Vec<gn.contract.DataCopy>, now: i64) -> bool { list.any(|c| c.reason is .Daily && c.at <= now && now - c.at < COPY_DAY) }
+
+/// The jobs that need the database closed.
+fn wants_closed(job: StoreJob) -> bool { job is .ListCopies | .DailyCopy | .MakeCopy | .ReplaceData(_) }
+
+fn list_copies(file: str) needs { Inbox, std.sys.Fs } { Inbox.put(.Copies(.Listed(gn.store.copies_in(copies_dir_of(file))))) }
+
+/// Does a job of `wants_closed`, and gives what the keeper then knows about the file.
+fn closed_job(job: StoreJob, file: str, state: u64) -> u64 needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock } {
+    match job {
+        .DailyCopy => { if state == GOOD && !copied_today(gn.store.copies_in(copies_dir_of(file)), seconds()) { Inbox.put(.Copies(.Made { reason: .Daily, problem: copied(file, .Daily, "") })) } }
+        .MakeCopy => Inbox.put(.Copies(.Made { reason: .Manual, problem: if state == GOOD { copied(file, .Manual, "") } else { .Some(.Failed) } }))
+        .ReplaceData(id) => {
+            if state == REPLACED { return state }
+            let problem = replaced(file, id, state == GOOD)
+            // The new data can be in its place, or wait for the next start. Either way this run is over for it.
+            Inbox.put(.Copies(.Replaced(problem)))
+            if problem is .None { list_copies(file); return REPLACED }
+        }
+        _ => {}
+    }
+    list_copies(file)
+    state
+}
+
+/// Data that can be read gets a copy first, so that the user can come back to it.
+fn replaced(file: str, id: Option<str>, readable: bool) -> Option<gn.contract.CopyProblem> needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
+    let safe = false
+    if readable {
+        match copied(file, .Restore, id ?? "") { .None => { safe = true }, .Some(.Damaged) => {}, .Some(p) => return .Some(p) }
+    }
+    try { gn.store.replace_data(file, copies_dir_of(file), id, seconds(), free_bytes(file), safe)?; Option<gn.contract.CopyProblem>.None } catch { p => .Some(p) }
+}
+
+// --- the core ------------------------------------------------------------------------------------
+
+/// The first copy waits until the start is over. Later the core asks once an hour, and the keeper looks
+/// whether a day has passed: a copy that failed gets its next try then too.
+const FIRST_COPY: i64 = 75
+const COPY_LOOK: i64 = 3600
+
+pub struct Copies { next: i64 = 0 }
+
+/// The data can be saved, and so it can be copied.
+fn data_lives(c: Core) -> bool { !(c.snap.storage_problem is .Some(.Newer | .Unreadable | .NotCopied)) }
+
+fn copies_tick(mut c: Core) {
+    if c.copies.next == 0 { c.copies.next = c.now + FIRST_COPY }
+    if c.now < c.copies.next || c.snap.copies.work is .Some(_) { return }
+    c.copies.next = c.now + COPY_LOOK
+    if data_lives(c) { c.writes.push(.DailyCopy) }
+}
+
+fn copies_input(mut c: Core, x: gn.contract.CopiesInput) {
+    if x is .Load { c.writes.push(.ListCopies); return }
+    if x is .OpenFolder {
+        c.jobs.push(.Open(if c.snap.copies.list.is_empty() { c.setup.paths.data_dir() } else { c.setup.paths.copies_dir() }))
+        return
+    }
+    if !c.booted || c.snap.copies.work is .Some(_) || c.snap.copies.restart { return }
+    let unreadable = c.snap.storage_problem is .Some(.Unreadable)
+    match x {
+        .Make => { if data_lives(c) { copies_begin(mut c, .Copying, .MakeCopy) } }
+        .Restore(id) => { if data_lives(c) || unreadable { copies_begin(mut c, .Restoring, .ReplaceData(.Some(id.clone()))) } }
+        .StartEmpty => { if unreadable { copies_begin(mut c, .Restoring, .ReplaceData(.None)) } }
+        _ => {}
+    }
+}
+
+fn copies_begin(mut c: Core, work: gn.contract.CopyWork, job: StoreJob) {
+    c.snap.copies.work = .Some(work)
+    c.snap.copies.failed = .None
+    c.writes.push(job.clone())
+}
+
+fn copies_event(mut c: Core, e: CopyEvent) {
+    match e {
+        .Listed(list) => { c.snap.copies.list = list.clone(); c.snap.copies.listed = true }
+        .Made { reason, problem } => {
+            let asked = reason is .Manual
+            if asked { c.snap.copies.work = .None }
+            let before = c.snap.copies.failed.clone()
+            // A daily copy that worked does not take the answer to the user's last restore away.
+            if problem is .Some(p) { c.snap.copies.failed = .Some((.Copying, p)) } else if asked || before is .Some((.Copying, _)) { c.snap.copies.failed = .None }
+            if problem is .Some(p) {
+                // The daily copy tells the user only that the data itself is damaged, and only once.
+                if asked || (p is .Damaged && before != c.snap.copies.failed) { c.snap.copies.failures += 1u64 }
+            } else if asked { c.snap.copies.made += 1u64 }
+        }
+        .Replaced(problem) => {
+            if problem is .Some(p) { c.snap.copies.work = .None; c.snap.copies.failed = .Some((.Restoring, p)); c.snap.copies.failures += 1u64 }
+            else { c.jobs.push(.Restart(c.setup.exe.clone())) }
+        }
+        .Restarted(ok) => { if ok { c.snap.quit = true } else { c.snap.copies.work = .None; c.snap.copies.restart = true } }
+    }
+}
+
+fn copies_line(mut c: Core, e: CopyEvent) {
+    match e {
+        .Listed(_) => {}
+        .Made { reason, problem } => match problem { .None => info(mut c, "copy of the saved data made: $reason"), .Some(why) => warn(mut c, "copy of the saved data not made: $why") }
+        .Replaced(problem) => match problem { .None => info(mut c, "the saved data was replaced"), .Some(why) => warn(mut c, "the saved data was not replaced: $why") }
+        .Restarted(ok) => { if !ok { warn(mut c, "the program could not start itself again") } }
+    }
+}

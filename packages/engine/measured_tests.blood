@@ -317,6 +317,38 @@ test "the time of other computers shows once, and never goes back to GameNode" {
     }
 }
 
+test "after a restore the totals at GameNode follow the older data" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            serve_as(lab, 200u32)
+            let c = Core.new(two_stores(dir.path()), 1000)
+            enter(mut c, lab)
+            allow(mut c)
+            session(mut c, DISK, 3000, 3300)
+            wake(mut c, lab, 4000)
+            assert at_server(c, lab, DISK) == .Some((7u64, 300))
+            // What a restore does with the file. GameNode has a later total, and one of an entry that the copy does not know.
+            let _ = sql"UPDATE device SET restored = 1".exec()?
+            let _ = sql"UPDATE measured_submissions SET confirmed = 0".exec()?
+            let (known, lost) = (counter_key(c.measured.device, DISK), counter_key(c.measured.device, "disk:99"))
+            let mine = c.measured.device.clone()
+            let list: Vec<str> = []
+            for (k, n) in [(known.clone(), 900i64), (lost.clone(), 700i64)] { list.push("{\"deviceId\":\"$mine\",\"key\":\"$k\",\"gameId\":7,\"platformId\":6,\"totalPlaytimeSeconds\":$n,\"firstPlayedDate\":null,\"lastPlayedDate\":null}") }
+            std.sync.Shared.with_mutex(lab, |mut l| { l.desktop.list = std.text.join(list, ","); l.desktop.counters.insert(known.clone(), (7u64, 900)); l.desktop.counters.insert(lost.clone(), (7u64, 700)) })
+            let d = Core.new(two_stores(dir.path()), 5000)
+            settle_all(mut d, lab)
+            wake(mut d, lab, 5100)
+            assert d.measured.restored
+            assert at_server(d, lab, DISK) == .Some((7u64, 300))
+            assert !held(lab).counters.contains(lost)
+        }
+    }
+}
+
 test "a DRM-free game goes only when no counter of a store can see the same play" {
     let c = Core.new(two_stores("/none"), 1000)
     for id in ["own", "shop", "disk", "gone", "new"] {

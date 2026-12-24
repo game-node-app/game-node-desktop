@@ -60,3 +60,12 @@ test "the mock shows sizes, achievements and the games that only take room" {
     w.send(.Library(.SetScope(.FreeSpace)))
     assert w.snap.library is .Some(l) && l.rows.len() == n && l.shown_size.bytes > 0u64 && l.layout.sort.key is .SizeOnDisk
 }
+
+test "the mock has copies of its data, and makes more" {
+    let w = World.new(Scenario {}, 1_763_000_000)
+    w.send(.Copies(.Load))
+    assert w.snap.copies.listed && w.snap.copies.list[0].id == COPY_ID
+    let before = w.snap.copies.list.len()
+    w.send(.Copies(.Make))
+    assert w.snap.copies.made == 1u64 && w.snap.copies.list.len() == before + 1u64
+}

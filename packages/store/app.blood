@@ -187,6 +187,7 @@ pub fn load_start() -> Start needs { sql.Db } fails { sql.Error } {
         let out = Start { settings: load_settings(tx)?, tools: load_tools(tx)?, plugins: load_plugins(tx)?, local: load_local(tx)?, disabled: texts_of(tx, sql"SELECT plugin_id AS value FROM disabled_plugins ORDER BY plugin_id")? }
         if tx.query_opt<UserRow>(sql"SELECT id, name, email, image FROM accounts WHERE is_current = 1")? is .Some(u) { out.user = .Some(gn.contract.User { id: u.id.clone(), name: u.name.clone(), email: u.email.clone(), image: u.image.clone() }) }
         out.device = tx.scalar_opt<str>(sql"SELECT name FROM device")? ?? ""
+        out.restored = tx.scalar_opt<bool>(sql"SELECT restored FROM device")? ?? false
         if tx.query_opt<PlaytimeRow>(sql"SELECT * FROM playtime_preferences")? is .Some(p) {
             out.sync = SyncPrefs { enabled: p.sync_enabled, explained: p.sync_explained, measured: p.measured_explained }
             out.source = unword<gn.contract.PlaytimeSource>(p.source)?

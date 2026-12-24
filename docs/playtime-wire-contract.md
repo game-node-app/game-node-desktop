@@ -70,6 +70,15 @@ The app leaves out its own `deviceId`, and never sends the time of other compute
 The app reads before it sends: after the sign-in, once a day and with "Sync now". So an older server gets one small
 request a day and no play time.
 
+## After a restore
+
+The user can go back to a copy of the database (`packages/store/copies.blood`). Its device id is the same, but
+GameNode can have newer totals than the copy. The restore marks the database (`device.restored`) and takes the
+confirmation from all rows, so the app sends every total again. At each read, the app also looks at the counters of
+its own device: it withdraws those that the database does not know, because their sessions are gone. A database that
+was never restored does not do this. A start with empty data gets a new device id; the old totals stay on the profile
+and count as those of another computer.
+
 ## What stays on the computer
 
 Single sessions, paths, names of programs and the name of the store. Turning the sync off stops the requests and does

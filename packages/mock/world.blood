@@ -298,11 +298,12 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .RestartPlugin(id) => { for p in mut w.snap.plugins { if p.plugin_id == id { p.running = true } } }
         .Plugin(i) => plugin(mut w, i)
         .LoadLog => { w.snap.log_state = .Ready; w.snap.log = ["2026-11-15T12:00:00Z INFO gamenode: started", "2026-11-15T12:00:01Z INFO gamenode: library loaded entries=13"] }
+        .Copies(x) => copies(mut w, x)
         .LoadReport { titles } => {
             let game = if titles { "Aster Vale" } else { "<game>" }
             w.snap.report = gn.contract.ReportView {
                 state: .Ready, titles
-                facts: ["GameNode Desktop 0.1.0, build 2026-11-15", "System: Windows 11 (26100), x86_64", "Language: en", "GameNode account: signed in", "Database: in order (this version knows schema 5)", "Stores:", "- steam: on, account Connected", "- epic: on, account Expired, games: Expired", "Plugins:", "- org.gamenode.steam 0.1.0: on", "- org.gamenode.epic 0.1.0: on"]
+                facts: ["GameNode Desktop 0.1.0, build 2026-11-15", "System: Windows 11 (26100), x86_64", "Language: en", "GameNode account: signed in", "Database: in order (this version knows schema 5)", "Copies of the database: 4, the last one of 2026-11-15", "Stores:", "- steam: on, account Connected", "- epic: on, account Expired, games: Expired", "Plugins:", "- org.gamenode.steam 0.1.0: on", "- org.gamenode.epic 0.1.0: on"]
                 log: ["2026-11-15T12:00:00Z INFO GameNode Desktop 0.1.0 starts on Windows 11 (<id>) (x86_64)", "2026-11-15T12:00:01Z INFO steam scan found 6 games", "2026-11-15T12:00:04Z WARN epic library not read: Expired", "2026-11-15T12:03:10Z WARN saves not found: $game in <home>\\Saved Games"]
             }
         }

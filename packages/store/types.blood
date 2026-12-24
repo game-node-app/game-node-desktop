@@ -180,6 +180,8 @@ pub struct Start {
     pub sync: SyncPrefs = SyncPrefs {}
     /// The name of this data folder for its measured play time; empty when it could not be read.
     pub device: str = ""
+    /// This data was a copy that took the place of newer data.
+    pub restored: bool = false
     pub source: gn.contract.PlaytimeSource = .Store
     pub accounts: Vec<(str, SavedAccount)> = []
     pub disabled: Vec<str> = []

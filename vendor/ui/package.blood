@@ -35,7 +35,6 @@ Package {
                 "optional=dbus-1",
             ]
             lib_dirs: ["linux/third_party/wgpu/lib"]
-            ld_flags: ["-Wl,-rpath,$$ORIGIN/lib"]
         }
         // Zero-external-DLL Windows native desktop shell: owned D3D12 + DirectWrite + Win32/DComp + UIA.
         windows: Link {

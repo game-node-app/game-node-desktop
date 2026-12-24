@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Clang driver used through BLOOD_CC. The file name must contain "clang": Blood 0.0.19 reads the
+# Clang driver used through BLOOD_CC. The file name must contain "clang": Blood reads the
 # compiler family from it, and emits non-TLS runtime counters (which do not link) for other names.
 # For the x86_64-pc-windows-msvc target it adds the Windows SDK and CRT that
 # `xwin splat` unpacks, so Linux can cross-build the Windows binaries.
@@ -16,7 +16,9 @@ for arg in "$@"; do
 done
 if [[ $windows == 0 || $ir == 1 ]]; then
     if [[ $windows == 0 && $link == 1 && $ir == 0 ]]; then
-        extra=()
+        # The programs find libwgpu_native.so in the lib/ folder beside them. Blood does not accept a path
+        # outside the package in `ld_flags`, so the flag is here.
+        extra=('-Wl,-rpath,$ORIGIN/lib')
         command -v ld.lld >/dev/null 2>&1 && extra+=("-fuse-ld=lld")
         [[ ${GNB_RELEASE:-0} == 1 ]] && extra+=("-Wl,--gc-sections")
         exec "$clang" "${extra[@]}" "$@"

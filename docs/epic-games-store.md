@@ -7,7 +7,7 @@ recorded below.
 
 ## Reference environment
 
-Observed on 2026-12-24 on Arch Linux rolling, with the native Epic Games Launcher AppImage
+Observed on 2026-12-23 (local time, UTC-3) on Arch Linux rolling, with the native Epic Games Launcher AppImage
 `0.139.0+g4a988bb` and Torchlight II installed:
 
 | Item | Value |

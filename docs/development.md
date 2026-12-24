@@ -81,7 +81,8 @@ The app copies the database once a day, before a migration, before a restore, an
 copy gets its name only after `integrity_check`. Without a copy there is no migration. The user goes back to a copy
 in Settings > Backups or from the message about data that cannot be read; the app then starts itself again with
 `--restart`. A file that could not be read stays beside the new one as `gamenode.sqlite3.old-<time>`; the app never
-deletes it. The copies have no sign-ins, but they have the name and the e-mail address of the account.
+deletes it. A copy from before a restore stays for at least 30 days, so that the user can try several copies and
+come back. The copies have no sign-ins, but they have the name and the e-mail address of the account.
 
 ## Check and test
 

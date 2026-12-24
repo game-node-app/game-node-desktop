@@ -20,6 +20,9 @@ const PART: str = ".part"
 const KEEP_DAILY: u64 = 5
 const KEEP_MANUAL: u64 = 5
 const KEEP_OTHER: u64 = 2
+/// A copy from before a restore can be the only one with the newest data, so it stays this long in any case. A user
+/// who tries one copy after the other must be able to come back.
+const RESTORE_STAYS: i64 = 30 * 86400
 /// What a copy leaves free on the disk.
 const SPARE: u64 = 67_108_864
 const SIDES: [str; 3] = ["", "-wal", "-shm"]
@@ -116,8 +119,9 @@ fn prune(dir: str, r: gn.contract.CopyReason, made: str, spare: str) needs { std
         for c in same { if c.sessions > best { best = c.sessions; rich = c.id.clone() } }
     }
     let kept: u64 = 1
+    let now = if copy_of(made) is .Some(c) { c.at } else { 0 }
     for c in same {
-        if c.id == made || c.id == rich || c.id == spare { continue }
+        if c.id == made || c.id == rich || c.id == spare || r is .Restore && now - c.at < RESTORE_STAYS { continue }
         if kept < most { kept += 1u64 } else { drop_file("$dir/${c.id}") }
     }
 }
@@ -205,7 +209,7 @@ pub fn replace_data(file: str, dir: str, id: Option<str>, at: i64, free: Option<
     let stamp = stamp_of(when)
     let part = "$file.part-$stamp"
     drop_all(part)
-    let problem = try { prepare_next(part, dir, id, free)?; Option<gn.contract.CopyProblem>.None } catch { p => .Some(p) }
+    let problem = try { prepare_next(part, dir, id, free, device_in(file))?; Option<gn.contract.CopyProblem>.None } catch { p => .Some(p) }
     if problem is .Some(p) { drop_all(part); fail p }
     let fresh = "$file.new-$stamp"
     let named = try { std.sys.Fs.rename(part, fresh)?; true } catch { _ => false }
@@ -231,8 +235,18 @@ fn mark_restored() needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE measured_submissions SET confirmed = 0".exec()?
 }
 
-/// Makes the next database in `part`.
-fn prepare_next(part: str, dir: str, id: Option<str>, free: Option<u64>) needs { std.sys.Fs, std.sys.Clock } fails { gn.contract.CopyProblem } {
+/// The name of this data folder at GameNode, if the file can be read and has one.
+fn device_in(file: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    if (length(file) ?? 0u64) == 0u64 { return .None }
+    try { provide { sql.sqlite.Open(file, open_options()) } { tune(); if saved_shape()? < DEVICE_SHAPE { Option<str>.None } else { sql"SELECT name FROM device".scalar_opt<str>()? } } } catch { _ => .None }
+}
+
+/// The first shape of the database with the table `device`.
+const DEVICE_SHAPE: i64 = 6
+
+/// Makes the next database in `part`. A copy from before the first measured play time at GameNode has no name for
+/// this data folder. It gets `device`: with a new name GameNode would count the same time twice.
+fn prepare_next(part: str, dir: str, id: Option<str>, free: Option<u64>, device: Option<str>) needs { std.sys.Fs, std.sys.Clock } fails { gn.contract.CopyProblem } {
     if id is .Some(name) {
         // Only a name that the app gives to its copies, so that no path can come in.
         if copy_of(name) is .None { fail gn.contract.CopyProblem.Failed }
@@ -242,8 +256,12 @@ fn prepare_next(part: str, dir: str, id: Option<str>, free: Option<u64>) needs {
     } else { need_room(0u64, free)? }
     try {
         provide { sql.sqlite.Open(part, open_options()) } {
+            let nameless = saved_shape()? < DEVICE_SHAPE
             prepare()?
-            if id is .Some(_) { mark_restored()? }
+            if id is .Some(_) {
+                if nameless && device is .Some(name) { let _ = sql"UPDATE device SET name = ${name}".exec()? }
+                mark_restored()?
+            }
             let _ = load_start()?
             fold()?
         }

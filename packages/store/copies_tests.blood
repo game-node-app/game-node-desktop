@@ -78,8 +78,13 @@ test "copies rotate, and files of others stay" {
         // The copy that the user goes back to must not make room for the one that is made before.
         for n in 1i64..3i64 { make_copy(p.file, p.copies, .Restore, NOON + n, .None, "")? }
         let oldest = copy_name(NOON + 1, .Restore, 0u64)
-        make_copy(p.file, p.copies, .Restore, NOON + 9, .None, oldest)?
+        let late = NOON + 40 * 86400
+        make_copy(p.file, p.copies, .Restore, late, .None, oldest)?
         assert std.sys.Fs.exists("${p.copies}/$oldest")?
+        // One restore after the other: the data from before the first one must stay.
+        for n in 1i64..6i64 { make_copy(p.file, p.copies, .Restore, late + n * 60, .None, "")? }
+        assert copies_in(p.copies).filter(|c| c.reason is .Restore && c.at >= late).len() == 6u64
+        assert !std.sys.Fs.exists("${p.copies}/$oldest")?
     }
 }
 
@@ -266,6 +271,10 @@ test "a copy of an old shape gets the present one, and the copy itself stays old
         assert needs_update("${p.copies}/$id")?
         assert count_in(p.file)? == 1u64
         provide { sql.sqlite.Open(p.file, open_options()) } { assert load_start()?.restored }
+        // The copy is older than the name of this folder at GameNode, which must not change.
+        let device = provide { sql.sqlite.Open(p.file, open_options()) } { load_start()?.device }
+        assert trouble_of(p.file, p.copies, .Some(id.clone()), NOON + 9, .None) is .None
+        provide { sql.sqlite.Open(p.file, open_options()) } { let s = load_start()?; assert s.restored && s.device == device && device.len() == 32u64 }
     }
 }
 

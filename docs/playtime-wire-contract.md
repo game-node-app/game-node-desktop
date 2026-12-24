@@ -73,7 +73,8 @@ request a day and no play time.
 
 ## After a restore
 
-The user can go back to a copy of the database (`packages/store/copies.blood`). Its device id is the same, but
+The user can go back to a copy of the database (`packages/store/copies.blood`). Its device id stays the same: a
+copy from before migration 6 has none and gets the present one. But
 GameNode can have newer totals than the copy. The restore marks the database (`device.restored`) and takes the
 confirmation from all rows, so the app sends every total again. At each read, the app also looks at the counters of
 its own device: it withdraws those that the database does not know, because their sessions are gone. A database that

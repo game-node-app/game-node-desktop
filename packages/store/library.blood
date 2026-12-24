@@ -45,14 +45,26 @@ struct AccountEntryRow { game_id: u64, entry_id: str, status: Option<str>, finis
 
 fn load_entries(tx: sql.Tx, account: str, store: Option<str>) -> Vec<gn.library.Entry> needs { sql.Db } fails { sql.Error } {
     let fields: Map<str, Map<str, str>> = Map.new()
-    for f in tx.query_as<FieldRow>(sql"SELECT entry_key, name, value FROM library_entry_fields WHERE account_id = ${account}")? {
+    let field_rows = match store {
+        .Some(st) => tx.query_as<FieldRow>(sql"SELECT f.entry_key, f.name, f.value FROM library_entry_fields f JOIN library_entries e ON e.account_id = f.account_id AND e.entry_key = f.entry_key WHERE f.account_id = ${account} AND e.store = ${st}")?
+        .None => tx.query_as<FieldRow>(sql"SELECT entry_key, name, value FROM library_entry_fields WHERE account_id = ${account}")?
+    }
+    for f in field_rows {
         let one = fields.remove(f.entry_key) ?? Map.new()
         one.insert(f.name.clone(), f.value.clone())
         fields.insert(f.entry_key.clone(), move one)
     }
-    let arguments = lines_of(tx.query_as<Line>(sql"SELECT entry_key AS owner, value FROM library_entry_target_arguments WHERE account_id = ${account} ORDER BY entry_key, position")?)
+    let arg_rows = match store {
+        .Some(st) => tx.query_as<Line>(sql"SELECT a.entry_key AS owner, a.value FROM library_entry_target_arguments a JOIN library_entries e ON e.account_id = a.account_id AND e.entry_key = a.entry_key WHERE a.account_id = ${account} AND e.store = ${st} ORDER BY a.entry_key, a.position")?
+        .None => tx.query_as<Line>(sql"SELECT entry_key AS owner, value FROM library_entry_target_arguments WHERE account_id = ${account} ORDER BY entry_key, position")?
+    }
+    let arguments = lines_of(arg_rows)
     let targets: Map<str, gn.library.Target> = Map.new()
-    for t in tx.query_as<TargetRow>(sql"SELECT * FROM library_entry_targets WHERE account_id = ${account}")? {
+    let target_rows = match store {
+        .Some(st) => tx.query_as<TargetRow>(sql"SELECT t.entry_key, t.address, t.root, t.path, t.working_directory, t.revision, t.approved, t.available, t.reported_at FROM library_entry_targets t JOIN library_entries e ON e.account_id = t.account_id AND e.entry_key = t.entry_key WHERE t.account_id = ${account} AND e.store = ${st}")?
+        .None => tx.query_as<TargetRow>(sql"SELECT * FROM library_entry_targets WHERE account_id = ${account}")?
+    }
+    for t in target_rows {
         let spec: gn.library.TargetSpec = match t.address {
             .Some(a) => .Uri(a.clone())
             .None => .Executable { root: t.root.clone() ?? "", path: t.path.clone() ?? "", arguments: arguments.lookup(t.entry_key) ?? [], working_directory: t.working_directory.clone() ?? "" }
@@ -60,7 +72,11 @@ fn load_entries(tx: sql.Tx, account: str, store: Option<str>) -> Vec<gn.library.
         targets.insert(t.entry_key.clone(), gn.library.Target { spec, revision: t.revision, approved: t.approved, available: t.available, reported_at: t.reported_at })
     }
     let out: Vec<gn.library.Entry> = []
-    for e in tx.query_as<EntryRow>(sql"SELECT * FROM library_entries WHERE account_id = ${account} AND (${store} IS NULL OR store = ${store}) ORDER BY entry_key")? {
+    let entry_rows = match store {
+        .Some(st) => tx.query_as<EntryRow>(sql"SELECT * FROM library_entries WHERE account_id = ${account} AND store = ${st} ORDER BY entry_key")?
+        .None => tx.query_as<EntryRow>(sql"SELECT * FROM library_entries WHERE account_id = ${account} ORDER BY entry_key")?
+    }
+    for e in entry_rows {
         out.push(gn.library.Entry { key: e.entry_key.clone(), provider: e.store.clone(), store_id: e.store_game_id.clone(), name: e.name.clone(), install_dir: e.install_dir.clone(), fields: fields.remove(e.entry_key) ?? Map.new(), installed: e.installed, owned: e.owned, shared: e.shared, first_seen: e.first_seen_at, target: targets.remove(e.entry_key) })
     }
     out
@@ -256,18 +272,22 @@ fn save_account_entry(tx: sql.Tx, account: str, game: u64, entry: Option<gn.libr
     for n in 0..e.platform_ids.len() { run(tx, sql"INSERT INTO account_entry_platforms (account_id, game_id, position, platform_id) VALUES (${account}, ${game}, ${n}, ${e.platform_ids[n]})")? }
 }
 
+fn same_account_entry(a: gn.library.AccountEntry, b: gn.library.AccountEntry) -> bool {
+    a.id == b.id && a.game_id == b.game_id && a.status == b.status && a.collection_ids == b.collection_ids && a.platform_ids == b.platform_ids && a.finished_at == b.finished_at
+}
+
 fn save_account(tx: sql.Tx, account: str, read_at: i64, entries: Vec<gn.library.AccountEntry>, collections: Vec<gn.library.Collection>) needs { sql.Db } fails { sql.Error } {
     need_account(tx, account)?
     run(tx, sql"UPDATE accounts SET library_read_at = ${read_at} WHERE id = ${account}")?
     run(tx, sql"DELETE FROM collections WHERE account_id = ${account}")?
     for n in 0..collections.len() { let c = collections[n].clone(); run(tx, sql"INSERT OR IGNORE INTO collections (account_id, id, position, name, default_status) VALUES (${account}, ${c.id}, ${n}, ${c.name}, ${word_of(c.default_status)})")? }
-    let before: Map<u64, str> = Map.new()
-    for e in load_account_entries(tx, account)? { before.insert(e.game_id, std.json.encode(e)) }
+    let before: Map<u64, gn.library.AccountEntry> = Map.new()
+    for e in move load_account_entries(tx, account)? { before.insert(e.game_id, move e) }
     for e in entries {
-        let was = before.remove(e.game_id)
-        if was != Option.Some(std.json.encode(e)) { save_account_entry(tx, account, e.game_id, .Some(e.clone()))? }
+        if before.remove(e.game_id) is .Some(old) && same_account_entry(old, e) { continue }
+        save_account_entry(tx, account, e.game_id, .Some(e.clone()))?
     }
-    for id in before.keys() { save_account_entry(tx, account, id, .None)? }
+    for id in before.keys_view() { save_account_entry(tx, account, id, .None)? }
 }
 
 // --- reading it all ----------------------------------------------------------------------------

@@ -96,6 +96,14 @@ pub fn Core.new(move setup: Setup, now: i64) -> Core {
     c
 }
 
+pub fn Core.set_utc_offset(mut c: Core, offset: i64) {
+    if c.setup.info.utc_offset == offset { return }
+    c.setup.info.utc_offset = offset
+    c.snap.info.utc_offset = offset
+    if c.summary.open is .Some(_) { summary_ask(mut c) }
+    c.dirty = true
+}
+
 fn show_providers(mut c: Core) {
     let list: Vec<gn.library.ProviderRef> = []
     for s in c.stores { if s.enabled { list.push(s.info.provider()) } }

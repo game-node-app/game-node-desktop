@@ -86,8 +86,9 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os
             let list = try { gn.store.load_achievement_list(store, account, id)? } catch { e => { unread(e, mut saving); [] } }
             Inbox.put(.AchievementList { store: store.clone(), account: account.clone(), id: id.clone(), list })
         }
-        .ReadSummary { period, utc_offset, owners } => {
+        .ReadSummary { period, utc_offset, since, owners } => {
             let days = summary_days(period, |at| zone_at(at, utc_offset))
+            if since is .Some(at) { days.since_offset = .Some(zone_at(at, utc_offset)) }
             let (from, to) = (days.starts[0], days.starts[days.starts.len() - 1u64])
             let unlocked: Vec<gn.store.Unlocked> = []
             if saving is .Works {

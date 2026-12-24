@@ -159,7 +159,7 @@ pub enum StoreJob {
     LoadAchievements { store: str, account: str }
     ReadAchievements { store: str, account: str, id: str }
     /// `owners` are the accounts at the stores; `utc_offset` is for a system that does not know its time zone.
-    ReadSummary { period: gn.contract.Period, utc_offset: i64, owners: Vec<(str, str)> }
+    ReadSummary { period: gn.contract.Period, utc_offset: i64, since: Option<i64>, owners: Vec<(str, str)> }
     Log { dir: str, name: str, lines: Vec<str> }
     /// Copies of the database. These run while it is closed.
     ListCopies

@@ -74,7 +74,14 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
             if c.nonce.is_empty() { c.nonce = random_text(16u64) }
             c.handle(move m)
         }
-        if c.now != ticked { ticked = c.now; c.tick() }
+        if c.now != ticked {
+            if c.now / 60 != ticked / 60 {
+                let zone: Option<i64> = try { .Some(std.sys.Clock.zone_offset(std.time.Timestamp { ns: c.now * 1_000_000_000 })?) } catch { std.sys.IoError { .. } => .None }
+                if zone is .Some(off) { c.set_utc_offset(off) }
+            }
+            ticked = c.now
+            c.tick()
+        }
         hand_out(mut c, quick, slow, stays, keep, ex)
         let at = std.sys.Clock.now()
         if c.dirty && (asked || at - shown >= CALM) {

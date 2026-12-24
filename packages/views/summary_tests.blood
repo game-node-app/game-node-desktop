@@ -59,6 +59,12 @@ test "the picture has the texts of the page" {
     assert c.games.len() == 2u64 && c.games[0].key == "shop:1" && c.games[0].time == "2 h" && c.games[0].cover.is_empty()
     let few = summary_card(a, gn.contract.SummaryView { period: NOV.whole_year(), seconds: 60, days: 2u64, games: 1u64 })
     assert few.title == "2026" && few.unlocks.is_empty() && few.rarest.is_empty() && few.facts == "2 days · 1 game" && few.label != c.label
+    // In the first period (`!can_back`), the picture does not claim "new games".
+    let first = summary_card(a, gn.contract.SummaryView { period: NOV, seconds: 3600, days: 1u64, games: 2u64, fresh: 2u64, can_back: false })
+    assert first.facts == "1 day · 2 games"
+    // `day_date_text` formats a local civil day independently of `utc_offset`.
+    a.snap.info.utc_offset = -5 * 3600
+    assert day_date_text(a, std.time.days_from_civil(std.time.Date { year: 2026i32, month: std.time.Month(7u8), day: 1u8 })) == "Jul 1, 2026"
 }
 
 test "the summary opens, moves through the months and closes with its page" {

@@ -39,7 +39,7 @@ pub fn Period.serial(p: Period) -> i64 { p.year * 12 + std.num.max<i64>(p.month.
 pub struct SummaryGame { pub key: str, pub title: str, pub cover_file: Option<str> = .None, pub seconds: i64 }
 
 @derive(Eq)
-pub struct SummarySession { pub key: str, pub title: str, pub started_at: i64, pub seconds: i64 }
+pub struct SummarySession { pub key: str, pub title: str, pub started_at: i64, pub seconds: i64, pub day: Option<i64> = .None }
 
 /// The achievement that the fewest players have, in hundredths of a percent.
 @derive(Eq)
@@ -55,6 +55,8 @@ pub struct SummaryView {
     pub running: bool = false
     /// The first session that this computer saw.
     pub since: Option<i64> = .None
+    /// Local calendar day of `since` (from 1970-01-01), using the time zone of that moment.
+    pub since_day: Option<i64> = .None
     pub seconds: i64 = 0
     /// Days with some play.
     pub days: u64 = 0

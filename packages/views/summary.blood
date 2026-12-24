@@ -52,7 +52,7 @@ fn percent_text(a: App, centi: u64) -> str { a.t("Library::{percent}% of players
 /// The texts of the picture. The engine adds the covers.
 fn summary_card(a: App, x: gn.contract.SummaryView) -> gn.contract.SummaryCard {
     let facts: Vec<str> = [a.tn("Summary::1 day", "Summary::{} days", x.days), a.tn("Summary::1 game", "Summary::{} games", x.games)]
-    if x.fresh > 0u64 { facts.push(a.tn("Summary::1 new game", "Summary::{} new games", x.fresh)) }
+    if x.fresh > 0u64 && x.can_back { facts.push(a.tn("Summary::1 new game", "Summary::{} new games", x.fresh)) }
     let games: Vec<gn.contract.SummaryCardGame> = []
     for g in x.top { if games.len() < gn.contract.SUMMARY_COVERS { games.push(gn.contract.SummaryCardGame { key: g.key.clone(), title: g.title.clone(), time: long_time(a, .Some(g.seconds)) }) } }
     gn.contract.SummaryCard {
@@ -177,7 +177,8 @@ fn summary_best(a: App, mut v: ui.View<Msg>, x: gn.contract.SummaryView, w: f32)
                 icon_box(mut v, "i", .Clock, false)
                 v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
                     gn.uikit.txt_fill(mut v, "k", a.t1("Summary::Longest session: {}", long_time(a, .Some(s.seconds))), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
-                    gn.uikit.txt_fill(mut v, "n", "${s.title} · ${date_text(a, s.started_at)}", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                    let when = if s.day is .Some(day) { day_date_text(a, day) } else { date_text(a, s.started_at) }
+                    gn.uikit.txt_fill(mut v, "n", "${s.title} · $when", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
                 })
             })
         }
@@ -196,7 +197,8 @@ fn summary_best(a: App, mut v: ui.View<Msg>, x: gn.contract.SummaryView, w: f32)
 
 /// What the numbers are, and what they are not.
 fn summary_notes(a: App, mut v: ui.View<Msg>, x: gn.contract.SummaryView, w: f32) {
-    let lines: Vec<str> = [if x.since is .Some(at) { a.t1("Summary::The play time is from the sessions that GameNode saw on this computer, since {}.", date_text(a, at)) } else { a.t("Summary::This page counts the sessions that GameNode sees on this computer.") }]
+    let since_text: Option<str> = if x.since_day is .Some(day) { .Some(day_date_text(a, day)) } else if x.since is .Some(at) { .Some(date_text(a, at)) } else { .None }
+    let lines: Vec<str> = [if since_text is .Some(when) { a.t1("Summary::The play time is from the sessions that GameNode saw on this computer, since {}.", when) } else { a.t("Summary::This page counts the sessions that GameNode sees on this computer.") }]
     if x.fresh > 0u64 { lines.push(a.t("Summary::A game is new when its first session here is in this period and no store counts older play.")) }
     if x.unlocks > 0u64 { lines.push(a.t("Summary::Achievements have the date of their store, and can come from another computer.")) }
     v.row("notes", ui.Box { w: .Fixed { pt: w }, h: .Hug }, |mut v| { gn.uikit.para(mut v, "t", std.text.join(lines, " "), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })

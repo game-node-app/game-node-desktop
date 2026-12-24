@@ -12,7 +12,7 @@ const READY_YEAR: i64 = 72000
 /// Unix seconds at which the days of a period begin, with the end of the last one, and at which the period
 /// before it begins.
 @derive(Eq)
-pub struct SummaryDays { pub before: i64, pub starts: Vec<i64> }
+pub struct SummaryDays { pub before: i64, pub starts: Vec<i64>, pub since_offset: Option<i64> = .None }
 
 pub struct Summary {
     open: Option<gn.contract.Period> = .None
@@ -147,11 +147,22 @@ fn summary_input(mut c: Core, x: gn.contract.SummaryInput) {
 
 fn this_month(c: Core) -> gn.contract.Period { gn.contract.Period.month_at(c.now, c.setup.info.utc_offset) }
 
-/// The month or the year of a second, as `like` is one or the other.
-fn period_of(c: Core, at: i64, like: gn.contract.Period) -> gn.contract.Period {
-    let month = gn.contract.Period.month_at(at, c.setup.info.utc_offset)
+/// The month or the year of a second with a given offset, as `like` is one or the other.
+fn period_of_at(at: i64, utc_offset: i64, like: gn.contract.Period) -> gn.contract.Period {
+    let month = gn.contract.Period.month_at(at, utc_offset)
     if like.month == 0u64 { month.whole_year() } else { month }
 }
+
+/// The month or the year of a second, as `like` is one or the other.
+fn period_of(c: Core, at: i64, like: gn.contract.Period) -> gn.contract.Period { period_of_at(at, c.setup.info.utc_offset, like) }
+
+fn earliest_span(spans: Vec<Span>) -> Option<i64> {
+    let out: Option<i64> = .None
+    for s in spans { out = .Some(std.num.min<i64>(out ?? s.from, s.from)) }
+    out
+}
+
+fn whole_day_of(at: i64) -> i64 { let d = at / 86400; if at % 86400 < 0 { d - 1 } else { d } }
 
 fn summary_open(mut c: Core, asked: gn.contract.Period) {
     let p = asked
@@ -168,7 +179,8 @@ fn summary_open(mut c: Core, asked: gn.contract.Period) {
 /// Asks the database again, for example after a store told new achievements.
 fn summary_ask(mut c: Core) {
     let .Some(period) = c.summary.open else { return }
-    c.writes.push(.ReadSummary { period, utc_offset: c.setup.info.utc_offset, owners: [(s.store.clone(), s.owner.clone()) for s in c.ach.stores if !s.owner.is_empty()] })
+    let since = earliest_span(summary_spans(c))
+    c.writes.push(.ReadSummary { period, utc_offset: c.setup.info.utc_offset, since, owners: [(s.store.clone(), s.owner.clone()) for s in c.ach.stores if !s.owner.is_empty()] })
 }
 
 fn summary_read(mut c: Core, period: gn.contract.Period, days: SummaryDays, unlocked: Vec<gn.store.Unlocked>) {
@@ -203,6 +215,11 @@ fn summary_publish(mut c: Core) {
     for s in spans { v.since = .Some(std.num.min<i64>(v.since ?? s.from, s.from)) }
     v.can_back = v.since is .Some(at) && period_of(c, at, p).first_day() < p.first_day()
     let .Some(d) = c.summary.days.clone() else { c.snap.summary = .Some(move v); return }
+    let since_offset = d.since_offset ?? c.setup.info.utc_offset
+    if v.since is .Some(at) {
+        v.can_back = period_of_at(at, since_offset, p).first_day() < p.first_day()
+        v.since_day = .Some(whole_day_of(at + since_offset))
+    }
     let t = tally(p, d, spans)
     v.loading = false
     v.running = c.now < d.starts[d.starts.len() - 1u64]
@@ -221,7 +238,12 @@ fn summary_publish(mut c: Core) {
         let (key, seconds) = t.games[n]
         if c.m.row(key) is .Some(row) { v.top.push(gn.contract.SummaryGame { key: key.clone(), title: row.title.clone(), cover_file: row.cover_file.clone(), seconds }) }
     }
-    if t.longest is .Some(s) { if c.m.row(s.key) is .Some(row) { v.longest = .Some(gn.contract.SummarySession { key: s.key.clone(), title: row.title.clone(), started_at: s.from, seconds: s.to - s.from }) } }
+    if t.longest is .Some(s) {
+        if c.m.row(s.key) is .Some(row) {
+            let day = p.first_day() + day_at(d.starts, s.from).to_i64()
+            v.longest = .Some(gn.contract.SummarySession { key: s.key.clone(), title: row.title.clone(), started_at: s.from, seconds: s.to - s.from, day: .Some(day) })
+        }
+    }
     for x in c.summary.unlocked { if visible(c, x.key) { v.unlocks += x.count } }
     if rarest(c) is .Some(x) { if c.m.row(x.key) is .Some(row) { v.rarest = .Some(gn.contract.SummaryUnlock { game: row.title.clone(), name: x.name.clone(), centi: x.rarity ?? 0u64, icon_file: icon_file(c, x.icon) }) } }
     c.snap.summary = .Some(move v)

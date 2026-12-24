@@ -86,12 +86,14 @@ pub fn month_name(a: App, month: u64) -> str {
     let n = std.num.clamp<u64>(month, 1u64, 12u64) - 1u64
     match a.loc { .En => MONTHS_EN[n].clone(), .PtBr => MONTHS_PT[n].clone() }
 }
-/// "Nov 15, 2026" and "15 de nov. de 2026".
-pub fn date_text(a: App, at: i64) -> str {
-    let d = local_date(a, at)
+/// "Nov 15, 2026" and "15 de nov. de 2026" from a civil day (since 1970-01-01).
+pub fn day_date_text(a: App, day: i64) -> str {
+    let d = std.time.civil_from_days(std.num.clamp<i64>(day, -700000, 700000))
     let m = month_name(a, d.month.to_u64())
     match a.loc { .En => "$m ${d.day.to_u64()}, ${d.year}", .PtBr => "${d.day.to_u64()} de $m de ${d.year}" }
 }
+/// "Nov 15, 2026" and "15 de nov. de 2026".
+pub fn date_text(a: App, at: i64) -> str { day_date_text(a, local_day(a, at)) }
 pub fn time_text(a: App, at: i64) -> str {
     let s = at + a.snap.info.utc_offset - local_day(a, at) * 86400
     let h = s / 3600

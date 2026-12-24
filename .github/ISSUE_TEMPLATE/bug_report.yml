@@ -148,7 +148,7 @@ body:
         Apenas para quem compilou o projeto: informe a versão do Blood, a versão do Clang e o comando de compilação.
         Revise a saída para remover caminhos ou informações sensíveis.
       placeholder: |
-        Blood: 0.0.19
+        Blood: 0.0.22
         clang --version: ...
         Comando: scripts/gnb stage --windows
       render: shell

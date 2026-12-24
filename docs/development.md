@@ -1,6 +1,6 @@
 # Development
 
-GameNode Desktop is written in [Blood](https://github.com/anomalyco/blood) 0.0.19. It runs on Windows and
+GameNode Desktop is written in [Blood](https://github.com/anomalyco/blood) 0.0.22. It runs on Windows and
 Linux from the same source, in `packages/`.
 
 ## Scope
@@ -26,7 +26,7 @@ scripts/gnb stage --windows                  # dist/windows/GameNode
 scripts/gnb stage --release --archive        # also the setup program, or a .tar.gz, in dist/
 ```
 
-A release build takes about two minutes. Requirements: Blood 0.0.19 in `~/.blood`, Clang 16 or newer, and
+A release build takes about two minutes. Requirements: Blood 0.0.22 in `~/.blood`, Clang 16 or newer, and
 on Linux the development files of GTK 3, WebKitGTK 4.1, libsoup 3, FreeType, HarfBuzz, Fontconfig,
 Wayland, XCB and xkbcommon. The Windows build is a cross-build from Linux, and also needs `lld` and
 `llvm-rc`. Downloads need `curl`; the SHA-256 of each file is checked before its use.

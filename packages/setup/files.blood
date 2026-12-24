@@ -1,0 +1,130 @@
+/// The files of the app: the package at the end of the installer, and the folder of the installed app.
+namespace gn.setup
+
+/// The mark in the folder of the installed app. The app reads it too: only an installed copy may start
+/// with Windows.
+pub const MARK: str = ".gamenode-desktop-install.json"
+/// As it is in the mark, with its quotes.
+pub const PRODUCT: str = "\"app.gamenode.desktop.blood\""
+pub const PROGRAM: str = "gamenode.exe"
+pub const UNINSTALLER: str = "uninstall.exe"
+/// Everything that an installation puts in the folder, also what older ones did. Only this is ever removed.
+const NAMES: [str; 11] = ["gamenode.exe", "gamenode-login.exe", "WebView2Loader.dll", "plugins", "assets", "backup-assets", "LICENSE.txt", "install.ps1", "uninstall.ps1", "uninstall.exe", ".gamenode-desktop-install.json"]
+/// The last bytes of an installer that has a package: its length in 8 bytes, and this.
+const TAIL: str = "GNSETUP1"
+/// The folder in the package.
+const INSIDE: str = "GameNode/"
+
+pub enum Trouble { NoPackage, BadPackage, OtherProgram, NotInstalled, StillRuns, Disk }
+
+/// Where the package starts in the installer, and where it ends; none for the uninstaller.
+pub fn package_at(all: Vec<u8>) -> Option<(u64, u64)> {
+    let n = all.len()
+    if n < 16u64 { return .None }
+    let mark = std.bytes.of_str(TAIL)
+    for i in 0..8u64 { if all[n - 8u64 + i] != mark[i] { return .None } }
+    let size: u64 = 0
+    for i in 0..8u64 { size = size | (all[n - 16u64 + i].to_u64() << (i * 8u64).to_u32()) }
+    if size == 0u64 || size > n - 16u64 { return .None }
+    .Some((n - 16u64 - size, n - 16u64))
+}
+
+fn same_path(a: str, b: str) -> bool { !a.is_empty() && gn.text.lower(std.text.replace(a, "/", "\\")) == gn.text.lower(std.text.replace(b, "/", "\\")) }
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// An installation of this app is in the folder.
+pub fn installed(dir: str) -> bool needs { std.sys.Fs } { (try { std.sys.Fs.read_text(gn.os.join(dir, MARK))? } catch { _ => "" }).contains(PRODUCT) }
+
+/// The app may go into the folder: it is new, empty, or has the app already.
+pub fn free_for_app(dir: str) -> bool needs { std.sys.Fs } {
+    if !there(dir) || installed(dir) { return true }
+    if there(gn.os.join(dir, MARK)) { return false }
+    try { std.sys.Fs.list(dir)?.is_empty() } catch { _ => false }
+}
+
+/// A path of the package that stays in the folder.
+fn good_path(p: str) -> bool {
+    if p.is_empty() || p.contains("\\") || p.contains(":") { return false }
+    !p.split("/").any(|x| x.is_empty() || x == "." || x == "..")
+}
+
+/// A program of Windows can hold a file for a moment after it ended, for example the virus scanner.
+fn patient(work: || -> bool) -> bool needs { std.tasks.Tasks } {
+    for n in 0..20u64 {
+        if work() { return true }
+        try { std.tasks.sleep(std.time.millis(150))? } catch { _ => return false }
+    }
+    false
+}
+
+fn removed(path: str) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
+    if !there(path) { return true }
+    patient(|| {
+        let folder = try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false }
+        try { if folder { std.sys.Fs.remove_tree(path)? } else { std.sys.Fs.remove(path)? }; true } catch { _ => !there(path) }
+    })
+}
+
+fn unpack_one(archive: zip.Archive, n: u64, options: zip.Options, to: str) -> () needs { std.sys.Fs } fails { Trouble } {
+    let data = try { archive.bytes_at(n, options)? } catch { _ => fail Trouble.BadPackage }
+    try { std.sys.Fs.make_dir_all(folder_of(to))?; std.sys.Fs.write(to, data)? } catch { _ => fail Trouble.Disk }
+}
+
+/// Puts the files of the package in the folder `next`. Gives their first folders and names.
+fn unpack(zip_bytes: Vec<u8>, next: str) -> Vec<str> needs { Shell, std.sys.Fs } fails { Trouble } {
+    let options = zip.Options { max_archive_bytes: 1_073_741_824u64, max_entry_bytes: 536_870_912u64, max_inflated_bytes: 1_073_741_824u64, max_inflate_bytes: 536_870_912u64 }
+    let archive = try { zip.Archive.from_bytes_with(zip_bytes, options)? } catch { _ => fail Trouble.BadPackage }
+    let tops: Vec<str> = []
+    let total: u64 = 1
+    let done: u64 = 0
+    for e in archive.entries() { total += e.uncompressed_size }
+    for n in 0..archive.entries().len() {
+        let e = archive.entries()[n].clone()
+        if !e.path.starts_with(INSIDE) || e.path.ends_with("/") { continue }
+        let name: str = e.path[INSIDE.len()..e.path.len()].clone()
+        if !good_path(name) { fail Trouble.BadPackage }
+        let top = name.split("/")[0].clone()
+        if !NAMES.any(|x| x == top) { fail Trouble.BadPackage }
+        if !tops.contains(top) { tops.push(top) }
+        let to = gn.os.join(next, std.text.replace(name, "/", gn.os.separator()))
+        unpack_one(archive, n, options, to)?
+        done += e.uncompressed_size
+        Shell.progress((done * 90u64 / total).to_i32())
+    }
+    if !tops.contains(PROGRAM) { fail Trouble.BadPackage }
+    tops
+}
+
+/// Puts the files of the package in a folder beside `dir` first. The installed app changes only when
+/// all of them are on the disk.
+pub fn place(zip_bytes: Vec<u8>, dir: str) -> () needs { Shell, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    if !free_for_app(dir) { fail Trouble.OtherProgram }
+    let next = "$dir.new"
+    if !removed(next) { fail Trouble.Disk }
+    let tops = try { unpack(zip_bytes, next)? } catch { t => { let _ = removed(next); fail t } }
+    // The mark comes first: an installation that stops halfway can be repeated or removed.
+    let mark = "{\"product\":$PRODUCT,\"binary\":${std.json.encode(gn.os.join(dir, PROGRAM))}}\n"
+    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write(gn.os.join(dir, MARK), std.bytes.of_str(mark))? } catch { _ => fail Trouble.Disk }
+    for name in NAMES {
+        if name == MARK { continue }
+        let (from, to) = (gn.os.join(next, name), gn.os.join(dir, name))
+        if !removed(to) { fail Trouble.Disk }
+        if tops.contains(name) && !patient(|| try { std.sys.Fs.rename(from, to)?; true } catch { _ => false }) { fail Trouble.Disk }
+    }
+    let _ = removed(next)
+}
+
+/// Removes what an installation made. Other files stay, and then the folder stays too.
+pub fn take_away(dir: str) -> () needs { std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    if !installed(dir) { fail Trouble.NotInstalled }
+    // The mark goes last, so that a removal that stops can be repeated.
+    for name in NAMES { if !removed(gn.os.join(dir, name)) { fail Trouble.Disk } }
+    let _ = try { if std.sys.Fs.list(dir)?.is_empty() { std.sys.Fs.remove_tree(dir)? }; true } catch { _ => false }
+}
+
+fn folder_of(path: str) -> str {
+    let cut: u64 = 0
+    for n in 0..path.len() { let c = path.byte(n); if c == '/' || c == '\\' { cut = n } }
+    path[0..cut].clone()
+}

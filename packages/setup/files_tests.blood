@@ -1,0 +1,57 @@
+namespace gn.setup
+
+fn package(files: [(str, str)]) -> Vec<u8> {
+    let a = zip.Archive.new()
+    for f in files { try { a.put(f.0, std.bytes.of_str(f.1), .Deflated)? } catch { _ => assert false } }
+    a.to_bytes()
+}
+
+fn text(path: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text(path)? } catch { _ => "" } }
+
+fn refuses(files: [(str, str)], dir: str) -> bool needs { Shell, std.sys.Fs, std.tasks.Tasks } { try { place(package(files), dir)?; false } catch { _ => true } }
+
+test "the package is at the end of the installer" {
+    let all: Vec<u8> = [1u8, 2u8, 3u8, 9u8, 9u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    for b in std.bytes.of_str(TAIL) { all.push(b) }
+    assert package_at(all) == .Some((3u64, 5u64))
+    // The uninstaller has nothing there, and a length that cannot be is nothing too.
+    assert package_at(all[0..5].to_vec()) is .None
+    all[12] = 1u8
+    assert package_at(all) is .None
+}
+
+test "the app is installed, renewed and removed, and other files stay" {
+    provide { Shell, std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-setup")?
+        defer temp.close()?
+        let dir = "${temp.path()}/app"
+        assert free_for_app(dir) && !installed(dir)
+        place(package([("GameNode/gamenode.exe", "one"), ("GameNode/plugins/a/a.exe", "a"), ("GameNode/assets/version.txt", "1.0")]), dir)?
+        assert installed(dir) && text("$dir/gamenode.exe") == "one" && text("$dir/plugins/a/a.exe") == "a" && !there("$dir.new")
+        std.sys.Fs.write("$dir/mine.txt", std.bytes.of_str("mine"))?
+        std.sys.Fs.write("$dir/install.ps1", std.bytes.of_str("old"))?
+        // A plugin that is gone from the package is gone from the folder.
+        place(package([("GameNode/gamenode.exe", "two"), ("GameNode/plugins/b/b.exe", "b")]), dir)?
+        assert text("$dir/gamenode.exe") == "two" && there("$dir/plugins/b/b.exe") && !there("$dir/plugins/a") && !there("$dir/install.ps1")
+        take_away(dir)?
+        assert !there("$dir/gamenode.exe") && !there("$dir/plugins") && !installed(dir) && text("$dir/mine.txt") == "mine"
+        assert !free_for_app(dir)
+    }
+}
+
+test "a bad package or a folder of another program changes nothing" {
+    provide { Shell, std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-setup-bad")?
+        defer temp.close()?
+        let dir = "${temp.path()}/app"
+        assert refuses([("GameNode/../gamenode.exe", "x")], dir)
+        assert refuses([("GameNode/gamenode.exe", "x"), ("GameNode/other.exe", "x")], dir)
+        assert refuses([("GameNode/assets/version.txt", "x")], dir)
+        assert !there(dir) && !there("$dir.new")
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write("$dir/game.exe", std.bytes.of_str("game"))?
+        assert refuses([("GameNode/gamenode.exe", "x")], dir)
+        assert text("$dir/game.exe") == "game" && !there("$dir/gamenode.exe")
+        assert (try { take_away(dir)?; false } catch { _ => true })
+    }
+}

@@ -1,0 +1,152 @@
+/// Installs, renews or removes GameNode Desktop for the user of the computer.
+///
+///     GameNode-Setup.exe [--quiet] [--dir FOLDER]
+///     uninstall.exe [--quiet]
+///
+/// No administrator rights are necessary. The library and the settings are in another folder, and neither
+/// program changes them.
+namespace gn.setup
+
+const START_LINK: str = "GameNode Desktop (Blood).lnk"
+const DESKTOP_LINK: str = "GameNode Desktop.lnk"
+const UNINSTALL_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GameNode Desktop Blood"
+const RUN_KEY: str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+const RUN_NAME: str = "GameNode Desktop Blood"
+const SCHEME_KEY: str = "Software\\Classes\\app.gamenode"
+/// How long the app may take to save its work and close.
+const CLOSE_WAIT: u64 = 100
+
+struct Wish { quiet: bool = false, dir: str = "" }
+
+fn wish() -> Wish needs { std.sys.Env } {
+    let w = Wish {}
+    let args = std.os.args()
+    for n in 0..args.len() {
+        if args[n] == "--quiet" { w.quiet = true }
+        if args[n] == "--dir" && n + 1u64 < args.len() { w.dir = args[n + 1u64].clone() }
+    }
+    if w.dir.is_empty() { w.dir = gn.os.join(std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "", "Programs\\GameNode Desktop Blood") }
+    w
+}
+
+fn say(lang: gn.i18n.Locale, key: str) -> str { gn.i18n.tr(lang, "setup.$key") }
+
+/// The programs that run from the folder, without this one.
+fn running(dir: str) -> u64 needs { gn.os.Desk, gn.os.Native } {
+    let own = gn.os.own_path()
+    let inside = gn.text.lower("$dir\\")
+    let n: u64 = 0
+    for p in (try { gn.os.Desk.processes([])? } catch { _ => return 0u64 }) { if gn.text.lower(p.exe).starts_with(inside) && !same_path(p.exe, own) { n += 1u64 } }
+    n
+}
+
+/// Asks the app to quit, as its tray menu does, and waits until it is gone.
+fn close_app(dir: str) -> bool needs { gn.os.Desk, gn.os.Native, std.sys.Env, std.tasks.Tasks } {
+    if running(dir) == 0u64 { return true }
+    let paths = gn.os.DataPaths.resolve() ?? return false
+    let _ = gn.os.claim_instance(paths.data_dir(), "quit")
+    for n in 0..CLOSE_WAIT {
+        if running(dir) == 0u64 { return true }
+        try { std.tasks.sleep(std.time.millis(200))? } catch { _ => return false }
+    }
+    false
+}
+
+fn trouble_text(lang: gn.i18n.Locale, t: Trouble) -> str {
+    say(lang, match t { .NoPackage | .BadPackage => "badPackage", .OtherProgram => "otherProgram", .NotInstalled => "notInstalled", .StillRuns => "stillRuns", .Disk => "disk" })
+}
+
+/// The files that show the app to the user, and its line in the list of installed apps.
+fn make_known(dir: str, desktop: bool, version: str, bytes: u64) needs { Shell, gn.os.Desk } {
+    let program = gn.os.join(dir, PROGRAM)
+    let start = special_folder(0)
+    if !start.is_empty() { let _ = Shell.shortcut(std.bytes.of_str("${gn.os.join(start, START_LINK)}\0"), std.bytes.of_str("$program\0"), std.bytes.of_str("$dir\0")) }
+    let desk = special_folder(1)
+    if desktop && !desk.is_empty() { let _ = Shell.shortcut(std.bytes.of_str("${gn.os.join(desk, DESKTOP_LINK)}\0"), std.bytes.of_str("$program\0"), std.bytes.of_str("$dir\0")) }
+    let gone = gn.os.join(dir, UNINSTALLER)
+    let key = "HKCU\\$UNINSTALL_KEY"
+    let _ = try {
+        for (name, value) in [("DisplayName", "GameNode Desktop"), ("DisplayVersion", version.clone()), ("Publisher", "GameNode"), ("DisplayIcon", program.clone()), ("InstallLocation", dir.clone()), ("UninstallString", "\"$gone\""), ("QuietUninstallString", "\"$gone\" --quiet"), ("URLInfoAbout", "https://gamenode.app")] { gn.os.Desk.reg_set(key, name, value)? }
+        true
+    } catch { _ => false }
+    for (name, value) in [("NoModify", 1u32), ("NoRepair", 1u32), ("EstimatedSize", (bytes / 1024u64).to_u32())] { let _ = Shell.number(std.bytes.of_str("$UNINSTALL_KEY\0"), std.bytes.of_str("$name\0"), value) }
+}
+
+/// Each mark on the computer goes only when it names this copy.
+fn forget(dir: str) needs { Shell, gn.os.Desk, std.sys.Fs } {
+    let program = gn.os.join(dir, PROGRAM)
+    for (which, name) in [(0i32, START_LINK), (1i32, DESKTOP_LINK)] {
+        let link = gn.os.join(special_folder(which), name)
+        if there(link) && starts(link, program) { let _ = try { std.sys.Fs.remove(link)?; true } catch { _ => false } }
+    }
+    let quoted = gn.text.lower("\"$program\"")
+    if gn.os.Desk.reg_get(RUN_KEY, RUN_NAME) is .Some(run) && gn.text.lower(run).starts_with(quoted) { let _ = try { gn.os.Desk.reg_delete(RUN_KEY, RUN_NAME)?; true } catch { _ => false } }
+    if gn.os.Desk.reg_get("HKCU\\$SCHEME_KEY\\shell\\open\\command", "") is .Some(open) && gn.text.lower(open).starts_with(quoted) { let _ = Shell.drop_key(std.bytes.of_str("$SCHEME_KEY\0")) }
+    if gn.os.Desk.reg_get("HKCU\\$UNINSTALL_KEY", "InstallLocation") is .Some(at) && same_path(at, dir) { let _ = Shell.drop_key(std.bytes.of_str("$UNINSTALL_KEY\0")) }
+}
+
+fn install(w: Wish, lang: gn.i18n.Locale, own: Vec<u8>, from: u64, to: u64) -> () needs { Shell, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    if !free_for_app(w.dir) { fail Trouble.OtherProgram }
+    let before = installed(w.dir)
+    let desktop = false
+    if !w.quiet {
+        let text = say(lang, if running(w.dir) > 0u64 { "closeFirst" } else if before { "updateText" } else { "installText" })
+        let (yes, checked) = question(say(lang, "title"), say(lang, if before { "updateHead" } else { "installHead" }), text, say(lang, if before { "update" } else { "install" }), say(lang, "cancel"), if before { "" } else { say(lang, "desktopLink") })
+        if !yes { return }
+        desktop = checked
+        let _ = Shell.progress_open(std.bytes.of_str(texts([say(lang, "title"), say(lang, "working")])))
+    }
+    let bytes: u64 = to - from
+    let result = try {
+        if !close_app(w.dir) { fail Trouble.StillRuns }
+        place(own[from..to].to_vec(), w.dir)?
+        // Without its package this program is the uninstaller.
+        std.sys.Fs.write(gn.os.join(w.dir, UNINSTALLER), own[0..from].to_vec())?
+        Option<Trouble>.None
+    } catch { std.sys.IoError { .. } => .Some(Trouble.Disk), Trouble.NoPackage => .Some(.NoPackage), Trouble.BadPackage => .Some(.BadPackage), Trouble.OtherProgram => .Some(.OtherProgram), Trouble.NotInstalled => .Some(.NotInstalled), Trouble.StillRuns => .Some(.StillRuns), Trouble.Disk => .Some(.Disk) }
+    if result is .None {
+        let about = try { std.sys.Fs.read_text(gn.os.join(w.dir, "assets\\version.txt"))? } catch { _ => "" }
+        make_known(w.dir, desktop, about.split("\n")[0].trim().clone(), bytes * 2u64)
+        Shell.progress(100)
+    }
+    Shell.progress_close()
+    if move result is .Some(t) { fail t }
+    if !w.quiet { let _ = try { gn.os.Desk.spawn(w.dir, [gn.os.join(w.dir, PROGRAM)])? } catch { _ => 0u32 } }
+}
+
+/// The uninstaller is in the folder that it removes, and Windows keeps a program that runs. So it first
+/// moves itself to the folder for temporary files.
+fn step_aside(dir: str, own: str) needs { std.sys.Env, std.sys.Fs } {
+    if !same_path(folder_of(own), dir) { return }
+    let temp = std.sys.Env.var_non_empty("TEMP") ?? return
+    let to = gn.os.join(temp, "gamenode-uninstall.exe")
+    let _ = try { std.sys.Fs.remove(to)?; true } catch { _ => false }
+    let _ = try { std.sys.Fs.rename(own, to)?; true } catch { _ => false }
+}
+
+fn uninstall(w: Wish, lang: gn.i18n.Locale) -> () needs { Shell, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    let own = gn.os.own_path()
+    let dir = folder_of(own)
+    if !installed(dir) { fail Trouble.NotInstalled }
+    if !w.quiet && !question(say(lang, "title"), say(lang, "removeHead"), say(lang, "removeText"), say(lang, "remove"), say(lang, "cancel"), "").0 { return }
+    if !close_app(dir) { fail Trouble.StillRuns }
+    forget(dir)
+    step_aside(dir, own)
+    take_away(dir)?
+    if !w.quiet { let _ = question(say(lang, "title"), say(lang, "removedHead"), say(lang, "removedText"), say(lang, "close"), "", "") }
+}
+
+pub fn main() -> u8 {
+    provide { Shell, gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
+        let paths = gn.os.DataPaths.resolve() ?? gn.os.DataPaths.at(".")
+        provide { gn.os.Desk.Live(paths.private_dir(), gn.os.SECRET_SERVICE) } {
+            let w = wish()
+            let lang: gn.i18n.Locale = if gn.os.Native.portuguese() == 1i32 { .PtBr } else { .En }
+            try {
+                let own = try { std.sys.Fs.read(gn.os.own_path())? } catch { _ => fail Trouble.Disk }
+                match package_at(own) { .Some(p) => install(w, lang, own, p.0, p.1)?, .None => uninstall(w, lang)? }
+                0u8
+            } catch { t => { if !w.quiet { let _ = Shell.ask(std.bytes.of_str(texts([say(lang, "title"), say(lang, "failed"), trouble_text(lang, t), say(lang, "close")])), 1) }; 1u8 } }
+        }
+    }
+}

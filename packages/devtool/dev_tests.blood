@@ -105,3 +105,9 @@ test "an example gets the key of the test and only one system" {
     assert program == "x"
     assert made == "{\"id\":\"x\",\"publisher\":{\"name\":\"n\",\"public_key\":\"new\"},\"targets\":[{\"os\":\"linux\",\"entrypoint\":\"x\"}]}"
 }
+
+test "the setup program has its package at the end" {
+    let all = with_package([7u8, 7u8, 7u8], [1u8, 2u8])
+    assert all.len() == 21u64 && all[3] == 1u8 && all[4] == 2u8 && all[5] == 2u8 && all[6] == 0u8
+    assert all[13..21].to_vec() == std.bytes.of_str(SETUP_TAIL)
+}

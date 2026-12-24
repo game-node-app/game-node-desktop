@@ -90,13 +90,13 @@ priv fn icon_parts<Msg>(mut v: ui.View<Msg>, name: IconName, w: f32, h: f32, col
     let stroke_w = ui.nonneg_f32(stroke) * sx
     let first_s = meta.stroke_first.to_u64()
     let s_count = meta.stroke_count.to_u64()
-    for i in 0..s_count {
-        let part = icon_stroke_part((first_s + i).to_u32())
-        let ink = if part.color == 0u32 { color } else { ui.Color.from_rgb(part.color, color.a) }
-        let d = part.d
-        let key = stroke_key(i)
-        v.canvas(key, ui.Size { w, h }, |mut c, _| {
-            paint_path(mut c, d, sx, sy, stroke_w, ink)
+    if s_count > 0u64 {
+        v.canvas("s", ui.Size { w, h }, |mut c, _| {
+            for i in 0..s_count {
+                let part = icon_stroke_part((first_s + i).to_u32())
+                let ink = if part.color == 0u32 { color } else { ui.Color.from_rgb(part.color, color.a) }
+                paint_path(mut c, part.d, sx, sy, stroke_w, ink)
+            }
         })
     }
     let first_t = meta.tri_first.to_u64()

@@ -75,12 +75,15 @@ fn failure(code: i32) -> Failure {
     }
 }
 
-fn header_lines(list: Vec<(str, str)>) -> str fails { NetError } {
+fn header_lines(list: Vec<(str, str)>, add_gzip: bool) -> str fails { NetError } {
     let out = ""
+    let has_enc = false
     for h in list {
         if h.0.contains("\n") || h.1.contains("\n") || h.0.contains("\r") || h.1.contains("\r") { fail NetError { why: .Denied } }
+        if h.0.eq_ignore_ascii_case("accept-encoding") { has_enc = true }
         out.push("${h.0}: ${h.1}\n")
     }
+    if add_gzip && !has_enc { out.push("Accept-Encoding: gzip\n") }
     out
 }
 
@@ -106,7 +109,7 @@ fn take_part(id: u64, part: i32) -> Vec<u8> needs { Native } {
 }
 
 fn once(r: Request, url: str) -> Response needs { Native, std.tasks.Tasks } fails { NetError } {
-    let lines = header_lines(r.headers)?
+    let lines = header_lines(r.headers, r.file.is_empty())?
     let id = Native.start(url, r.method, lines, r.body, r.agent, r.file, 1i32, r.connect_ms, r.total_ms, r.max_bytes, r.slot)
     if id == 0u64 { fail NetError { why: .Io } }
     let wait: i64 = 2
@@ -130,7 +133,6 @@ fn decode(move r: Response, max: u64) -> Response fails { NetError } {
     let body = try {
         match how {
             "gzip" | "x-gzip" => std.compress.gzip.decompress(r.body, max)?
-            "br" => brotli.decompress(r.body, max)?
             "deflate" => std.compress.deflate.inflate_raw(r.body, max)?
             _ => fail NetError { why: .Encoding }
         }

@@ -25,7 +25,8 @@ are downloaded by `scripts/gnb deps`.
 | Pictures for tests | `UI_HEADLESS_STILL=1` with `--headless-render`: no made-up input, 10 ms for each frame | `linux/shell_linux.c` |
 | Memory: glyph atlas | Only the used rows of the atlas are cleared, marked and uploaded; on Windows the upload buffer starts at 128 rows and grows, and the shape cache holds 24576 glyphs and 131072 text bytes | `win/{text_win,d3d12_win}.c`, `linux/text_linux.c` |
 | Memory: frame buffers | The Direct3D upload rings start small and grow to the old maximum on demand (`ring_room`) | `win/d3d12_win.c` |
-| Memory: pictures | One upload buffer serves every picture, instead of a new one for each | `win/d3d12_win.c` |
+| Memory: pictures | One upload buffer serves every picture, instead of a new one for each; buffers over 512 KiB are released after the upload finishes so artwork/card peaks do not stay pinned | `win/d3d12_win.c` |
+| Memory: swap chain | `SWAPCHAIN_BUFFERS` reduced from 3 to 2 for desktop VSync (`Present(1, 0)`), saving one full HiDPI backbuffer | `win/d3d12_win.c` |
 | Build | The `batches:` entries are removed: their paths only exist in Blood's own repository | every `package.blood` |
 
 Known defect: on Windows, at 150 % scale, a placeholder cover can show three almost black pixels at

@@ -66,30 +66,40 @@ fn removed(path: str) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
     })
 }
 
-fn unpack_one(archive: zip.Archive, n: u64, options: zip.Options, to: str) -> () needs { std.sys.Fs } fails { Trouble } {
-    let data = try { archive.bytes_at(n, options)? } catch { _ => fail Trouble.BadPackage }
-    try { std.sys.Fs.make_dir_all(folder_of(to))?; std.sys.Fs.write(to, data)? } catch { _ => fail Trouble.Disk }
+fn unpack_one(archive: zip.Archive, n: u64, options: zip.Options, mut scratch: zip.DecodeScratch, mut buf: Vec<u8>, to: str) -> () needs { std.sys.Fs } fails { Trouble } {
+    buf.clear()
+    let _ = try { archive.bytes_at_into(n, options, mut scratch, mut buf)? } catch { _ => fail Trouble.BadPackage }
+    try { std.sys.Fs.make_dir_all(folder_of(to))?; std.sys.Fs.write(to, buf)? } catch { _ => fail Trouble.Disk }
+    // Release oversized buffer after huge files (e.g., ludusavi.exe) so peak RAM drops promptly.
+    if buf.len() > 4_194_304u64 { buf = [] }
 }
 
 /// Puts the files of the package in the folder `next`. Gives their first folders and names.
-fn unpack(zip_bytes: Vec<u8>, next: str) -> Vec<str> needs { Shell, std.sys.Fs } fails { Trouble } {
+fn unpack(move zip_bytes: Vec<u8>, next: str) -> Vec<str> needs { Shell, std.sys.Fs } fails { Trouble } {
     let options = zip.Options { max_archive_bytes: 1_073_741_824u64, max_entry_bytes: 536_870_912u64, max_inflated_bytes: 1_073_741_824u64, max_inflate_bytes: 536_870_912u64 }
-    let archive = try { zip.Archive.from_bytes_with(zip_bytes, options)? } catch { _ => fail Trouble.BadPackage }
+    let archive = {
+        let raw = move zip_bytes
+        try { zip.Archive.from_bytes_with(raw, options)? } catch { _ => fail Trouble.BadPackage }
+    }
     let tops: Vec<str> = []
     let total: u64 = 1
     let done: u64 = 0
-    for e in archive.entries() { total += e.uncompressed_size }
-    for n in 0..archive.entries().len() {
-        let e = archive.entries()[n].clone()
-        if !e.path.starts_with(INSIDE) || e.path.ends_with("/") { continue }
-        let name: str = e.path[INSIDE.len()..e.path.len()].clone()
+    let entries = archive.entries()
+    for e in entries { total += e.uncompressed_size }
+    let scratch = zip.DecodeScratch.new()
+    let buf: Vec<u8> = []
+    for n in 0..entries.len() {
+        let path = entries[n].path.clone()
+        let size = entries[n].uncompressed_size
+        if !path.starts_with(INSIDE) || path.ends_with("/") { continue }
+        let name: str = path[INSIDE.len()..path.len()].clone()
         if !good_path(name) { fail Trouble.BadPackage }
         let top = name.split("/")[0].clone()
         if !NAMES.any(|x| x == top) { fail Trouble.BadPackage }
         if !tops.contains(top) { tops.push(top) }
         let to = gn.os.join(next, std.text.replace(name, "/", gn.os.separator()))
-        unpack_one(archive, n, options, to)?
-        done += e.uncompressed_size
+        unpack_one(archive, n, options, mut scratch, mut buf, to)?
+        done += size
         Shell.progress((done * 90u64 / total).to_i32())
     }
     if !tops.contains(PROGRAM) { fail Trouble.BadPackage }
@@ -98,11 +108,11 @@ fn unpack(zip_bytes: Vec<u8>, next: str) -> Vec<str> needs { Shell, std.sys.Fs }
 
 /// Puts the files of the package in a folder beside `dir` first. The installed app changes only when
 /// all of them are on the disk.
-pub fn place(zip_bytes: Vec<u8>, dir: str) -> () needs { Shell, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+pub fn place(move zip_bytes: Vec<u8>, dir: str) -> () needs { Shell, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
     if !free_for_app(dir) { fail Trouble.OtherProgram }
     let next = "$dir.new"
     if !removed(next) { fail Trouble.Disk }
-    let tops = try { unpack(zip_bytes, next)? } catch { t => { let _ = removed(next); fail t } }
+    let tops = try { unpack(move zip_bytes, next)? } catch { t => { let _ = removed(next); fail t } }
     // The mark comes first: an installation that stops halfway can be repeated or removed.
     let mark = "{\"product\":$PRODUCT,\"binary\":${std.json.encode(gn.os.join(dir, PROGRAM))}}\n"
     try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write(gn.os.join(dir, MARK), std.bytes.of_str(mark))? } catch { _ => fail Trouble.Disk }

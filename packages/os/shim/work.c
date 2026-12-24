@@ -159,17 +159,21 @@ void gnos_event_push(const char *text, size_t len) {
     release();
 }
 
-/* The oldest event into `out`; 0 when there is none. */
+/* The oldest event into `out`; 0 when there is none. When `room == 0`, returns pending length without popping. */
 uint64_t gnos_event_take(uint8_t *out, size_t room) {
     size_t len = 0;
     hold();
     if (slot_count > 0) {
         EventSlot *slot = &slots[slot_first];
-        len = slot->len <= room ? slot->len : room;
-        memcpy(out, slot->text, len);
-        memset(slot->text, 0, slot->len);
-        slot_first = (slot_first + 1) % EVENT_SLOTS;
-        slot_count--;
+        if (room == 0) {
+            len = slot->len;
+        } else {
+            len = slot->len <= room ? slot->len : room;
+            memcpy(out, slot->text, len);
+            memset(slot->text, 0, slot->len);
+            slot_first = (slot_first + 1) % EVENT_SLOTS;
+            slot_count--;
+        }
     }
     release();
     return len;

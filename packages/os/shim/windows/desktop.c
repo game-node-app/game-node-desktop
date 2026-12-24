@@ -171,7 +171,8 @@ static int32_t processes(GnosBuffer *out) {
     if (all == INVALID_HANDLE_VALUE) return GNOS_ERR_FAILED;
     PROCESSENTRY32W item = {.dwSize = sizeof item};
     wchar_t *path = malloc(32768 * sizeof(wchar_t));
-    for (BOOL more = Process32FirstW(all, &item); more && path != NULL; more = Process32NextW(all, &item)) {
+    char *utf8 = malloc(32768 * 3);
+    for (BOOL more = Process32FirstW(all, &item); more && path != NULL && utf8 != NULL; more = Process32NextW(all, &item)) {
         HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, item.th32ProcessID);
         if (process == NULL) continue;
         DWORD len = 32768;
@@ -182,11 +183,13 @@ static int32_t processes(GnosBuffer *out) {
             snprintf(head, sizeof head, "%lu\t%lu\t%llu\t\t", item.th32ProcessID, item.th32ParentProcessID,
                      at > 11644473600000ull ? at - 11644473600000ull : 0ull);
             gnos_buffer_text(out, head);
-            add_wide(out, path);
+            int ulen = WideCharToMultiByte(CP_UTF8, 0, path, (int)len, utf8, 32768 * 3 - 1, NULL, NULL);
+            if (ulen > 0) gnos_buffer_add(out, utf8, (size_t)ulen);
             gnos_buffer_text(out, "\n");
         }
         CloseHandle(process);
     }
+    free(utf8);
     free(path);
     CloseHandle(all);
     return GNOS_OK;

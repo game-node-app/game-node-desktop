@@ -1,7 +1,7 @@
 /// The tasks of this repository. Start it with `scripts/gnb`.
 namespace gn.dev
 
-const USE: str = "scripts/gnb test|check|lint|map PKG [blood args...]\n    for example: scripts/gnb map gn.uikit --sig 'ui.View.*'\nscripts/gnb build PKG [--windows] [-o OUT] [--entry NAME] [blood args...]\nscripts/gnb view PKG                              the private copy of the sources of a package\nscripts/gnb deps [--windows-sdk]                  downloads the native libraries; once\nscripts/gnb stage [--windows] [--release] [--no-build] [--archive]\n                                                  the app with all its files in dist/\nscripts/gnb install [--no-build] [--no-open] [--dir FOLDER]\n                                                  installs the Windows build here, from WSL\nscripts/gnb plugin-test [--windows]               real plugins with the whole engine\nscripts/gnb texts [--check]                       makes packages/i18n/catalog.blood\nscripts/gnb icons [--check]                       makes packages/uikit/icons_data.blood"
+const USE: str = "scripts/gnb test|check|lint|map PKG [blood args...]\n    for example: scripts/gnb map gn.uikit --sig 'ui.View.*'\nscripts/gnb test-all|check-all|lint-all [blood args...]\n                                                  all workspace packages in parallel\nscripts/gnb build PKG [--windows] [-o OUT] [--entry NAME] [blood args...]\nscripts/gnb view PKG                              the private copy of the sources of a package\nscripts/gnb gc                                    removes stale views from the cache\nscripts/gnb deps [--windows-sdk]                  downloads the native libraries; once\nscripts/gnb stage [--windows] [--release] [--no-build] [--archive]\n                                                  the app with all its files in dist/\nscripts/gnb install [--no-build] [--no-open] [--dev] [--dir FOLDER]\n                                                  installs the Windows build here, from WSL\nscripts/gnb plugin-test [--windows]               real plugins with the whole engine\nscripts/gnb texts [--check]                       makes packages/i18n/catalog.blood\nscripts/gnb icons [--check]                       makes packages/uikit/icons_data.blood"
 
 /// Why a task stops, for a person. Without `why`, a program that ran before said it.
 pub struct Stop { pub why: str, pub code: u8 = 1 }
@@ -79,14 +79,30 @@ fn run_here(words: Vec<str>, dir: str) -> u8 needs { std.sys.Process } fails { S
     match end { .Code { code } => code, _ => 1u8 }
 }
 
-/// Runs programs at the same time, and stops with the words of the first one that failed.
-fn run_all(list: Vec<Vec<str>>, dir: str) -> Vec<str> needs { std.sys.Process } fails { Stop } {
-    let done = try { std.sys.run_batch([command_of(w, dir) for w in list], 8u64)? } catch { _ => fail stop("cannot start ${list[0][0]}") }
+fn copy_if_changed(from: str, to: str) -> () needs { std.sys.Fs } fails { Stop } {
+    let a = try { std.sys.Fs.stat(from)? } catch { _ => fail stop("cannot stat $from") }
+    let same_file = try {
+        let b = std.sys.Fs.stat(to)?
+        b.len == a.len && b.modified.ns >= a.modified.ns && a.len > 4096u64
+    } catch { _ => false }
+    if same_file { return }
+    copy(from, to)?
+}
+
+/// Runs programs at the same time in their own working folders, and stops with the words of the first failure.
+fn run_all_in(jobs: Vec<(Vec<str>, str)>) -> Vec<str> needs { std.sys.Process } fails { Stop } {
+    if jobs.is_empty() { return [] }
+    let done = try { std.sys.run_batch([command_of(j.0, j.1) for j in jobs], 16u64)? } catch { _ => fail stop("cannot start ${jobs[0].0[0]}") }
     for n in 0..done.len() {
         let good = match done[n].status { .Code { code } => code == 0u8, _ => false }
-        if !good { fail stop("${std.text.join(list[n], " ")}\n${done[n].stdout}${done[n].stderr}") }
+        if !good { fail stop("${std.text.join(jobs[n].0, " ")}\n${done[n].stdout}${done[n].stderr}") }
     }
     [d.stdout.clone() for d in done]
+}
+
+/// Runs programs at the same time, and stops with the words of the first one that failed.
+fn run_all(list: Vec<Vec<str>>, dir: str) -> Vec<str> needs { std.sys.Process } fails { Stop } {
+    run_all_in([(w.clone(), dir.clone()) for w in list])?
 }
 
 fn run(words: Vec<str>, dir: str) -> str needs { std.sys.Process } fails { Stop } { run_all([words.clone()], dir)?[0].clone() }
@@ -101,6 +117,10 @@ fn task(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std
             if rest.is_empty() { fail stop(USE) }
             return blood(args[0], rest[0], rest[1u64..rest.len()].to_vec())?
         }
+        "test-all" => return blood_all("test", rest)?
+        "check-all" => return blood_all("check", rest)?
+        "lint-all" => return blood_all("lint", rest)?
+        "gc" => { only(rest, [])?; gc_views()? }
         "deps" => { only(rest, ["--windows-sdk"])?; native_deps(has(rest, "--windows-sdk"))? }
         "stage" => { only(rest, ["--windows", "--release", "--no-build", "--archive"])?; stage(rest)? }
         "install" => install(rest)?

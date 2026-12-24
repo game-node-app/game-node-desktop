@@ -13,7 +13,7 @@ pub const INSTALL_FOLDER: str = "Programs\\GameNode Desktop Blood"
 const TEMP_FOLDER: str = "gamenode-setup"
 
 /// What this task does, as the person asked.
-pub struct Wish { build: bool = true, open: bool = true, dir: str = "" }
+pub struct Wish { build: bool = true, open: bool = true, dev: bool = false, dir: str = "" }
 
 /// Reads the options of `scripts/gnb install`. `--dir` takes the next word.
 pub fn wish_of(rest: [str]) -> Wish fails { Stop } {
@@ -23,6 +23,7 @@ pub fn wish_of(rest: [str]) -> Wish fails { Stop } {
         let x = rest[n].clone()
         if x == "--no-build" { w.build = false }
         else if x == "--no-open" { w.open = false }
+        else if x == "--dev" { w.dev = true }
         else if x == "--dir" {
             if n + 1u64 >= rest.len() { fail stop("--dir needs a folder, as C:\\Users\\me\\Games\\GameNode") }
             n += 1u64
@@ -59,12 +60,16 @@ pub fn setup_args(dir: str) -> Vec<str> {
     out
 }
 
-/// What `%NAME%` says. It needs the Windows programs, which WSL gives to Linux.
-fn windows_var(name: str) -> str needs { std.sys.Env, std.sys.Process } fails { Stop } {
-    let out = try { run(["cmd.exe", "/c", "echo %$name%"], root())? } catch { _ => fail stop("scripts/gnb install runs in WSL, next to the Windows copy of the app") }
-    let value = out.trim().clone()
-    if value.is_empty() || value.starts_with("%") || !value.contains(":\\") { fail stop("Windows did not answer with %$name%") }
-    value
+/// Reads `%TEMP%` and `%LOCALAPPDATA%` in a single WSL interop call.
+fn windows_dirs() -> (str, str) needs { std.sys.Env, std.sys.Process } fails { Stop } {
+    let out = try { run(["cmd.exe", "/c", "echo %TEMP%& echo %LOCALAPPDATA%"], root())? } catch { _ => fail stop("scripts/gnb install runs in WSL, next to the Windows copy of the app") }
+    let found: Vec<str> = []
+    for line in out.split("\n") {
+        let v = line.trim().clone()
+        if v.contains(":\\") && !v.starts_with("%") { found.push(v) }
+    }
+    if found.len() < 2u64 { fail stop("Windows did not answer with %TEMP% and %LOCALAPPDATA%") }
+    (found[0].clone(), found[1].clone())
 }
 
 /// The version of the copy in `dir`, or `""` when there is none.
@@ -77,21 +82,27 @@ fn version_in(dir: str) -> str needs { std.sys.Fs } {
 
 /// Starts the installed program and lets it live after this task ends.
 fn open(dir: str) -> () needs { std.sys.Env, std.sys.Process } {
-    let _ = try { run(["powershell.exe", "-NoProfile", "-Command", "Start-Process -FilePath '$dir\\gamenode.exe'"], root())?; true } catch { _ => false }
+    let escaped = std.text.replace(dir, "'", "''")
+    let _ = try { run(["powershell.exe", "-NoProfile", "-Command", "Start-Process -FilePath '$escaped\\gamenode.exe'"], root())?; true } catch { _ => false }
 }
 
 pub fn install(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
     let w = wish_of(options)?
     if std.os.windows() { fail stop("scripts/gnb install runs in WSL; in Windows, start the Setup.exe") }
     let top = root()
-    if w.build { stage(["--windows", "--release", "--archive"])? }
+    if w.build {
+        let opts: Vec<str> = ["--windows", "--archive"]
+        if !w.dev { opts.push("--release") }
+        stage(opts)?
+    }
     let setup = "$top/dist/GameNode-Desktop-Setup-$VERSION.exe"
     if !there(setup) { fail stop("$setup is missing: run scripts/gnb stage --windows --release --archive") }
-    let folder = "${to_wsl(windows_var("TEMP")?)}/$TEMP_FOLDER"
+    let (win_temp, win_local) = windows_dirs()?
+    let folder = "${to_wsl(win_temp)}/$TEMP_FOLDER"
     remove_folder(folder)?
     make_folder(folder)?
     copy(setup, "$folder/Setup.exe")?
-    let where = if w.dir.is_empty() { "${windows_var("LOCALAPPDATA")?}\\$INSTALL_FOLDER" } else { to_windows(w.dir.clone()) }
+    let where = if w.dir.is_empty() { "$win_local\\$INSTALL_FOLDER" } else { to_windows(w.dir.clone()) }
     say("installing $VERSION in $where")
     let words: Vec<str> = ["$folder/Setup.exe"]
     for x in setup_args(w.dir.clone()) { words.push(x.clone()) }

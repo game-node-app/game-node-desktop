@@ -184,10 +184,7 @@ fn shard_head(fd: std.os.Fd, size: u64) -> Option<Shard> needs { std.sys.Fs } fa
 fn read_shard(fd: std.os.Fd, size: u64, wanted: Set<u64>, mut out: AppInfo) -> Option<()> needs { std.sys.Fs } fails { BadAppInfo } {
     let Some(s) = shard_head(fd, size)? else { return .None }
     let table = piece(fd, SHARD_HEADER, s.entry_bytes)?
-    let names: Vec<str> = []
-    let strings = piece(fd, s.strings_at, s.name_bytes)?
-    let at = strings
-    for _ in 0..s.names { names.push(text_at(mut at)?) }
+    let matches: Vec<(u64, u64, u64)> = []
     let entry = table
     for _ in 0..s.entries {
         if entry.at + SHARD_ENTRY_PREFIX > entry.data.len() { fail BadAppInfo {} }
@@ -197,15 +194,22 @@ fn read_shard(fd: std.os.Fd, size: u64, wanted: Set<u64>, mut out: AppInfo) -> O
         let tail = u32_at(mut entry)?.to_u64()
         // The shard says how long each entry is; a longer tail is skipped, never guessed.
         if entry.at + tail > entry.data.len() || len < SHARD_HASH || len > MAX_ENTRY || offset + len > s.data { fail BadAppInfo {} }
-        if wanted.contains(id) {
-            let body = piece(fd, s.data_at + offset + SHARD_HASH, len - SHARD_HASH)?
-            let tree = try { Option.Some(Value.Block(block_at(mut body, names, 0u64)?)) } catch { BadAppInfo {} => Option<Value>.None }
-            match tree {
-                .Some(root) => { if id == STEAMPLAY { read_tools(root, mut out) }; out.apps.insert(id, read_app(root)) }
-                .None => { out.degraded = true }
-            }
-        }
+        if wanted.contains(id) { matches.push((id, offset, len)) }
         entry.at += tail
+    }
+    if matches.is_empty() { return .Some(()) }
+    let names: Vec<str> = Vec.with_capacity<str>(s.names)
+    let strings = piece(fd, s.strings_at, s.name_bytes)?
+    let at = strings
+    for _ in 0..s.names { names.push(text_at(mut at)?) }
+    for m in matches {
+        let (id, offset, len) = (m.0, m.1, m.2)
+        let body = piece(fd, s.data_at + offset + SHARD_HASH, len - SHARD_HASH)?
+        let tree = try { Option.Some(Value.Block(block_at(mut body, names, 0u64)?)) } catch { BadAppInfo {} => Option<Value>.None }
+        match tree {
+            .Some(root) => { if id == STEAMPLAY { read_tools(root, mut out) }; out.apps.insert(id, read_app(root)) }
+            .None => { out.degraded = true }
+        }
     }
     .Some(())
 }

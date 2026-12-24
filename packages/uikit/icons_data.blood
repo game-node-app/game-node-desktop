@@ -137,86 +137,86 @@ const ICON_METAS: [IconMeta; 90] = [
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 24, stroke_count: 1, tri_first: 0, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 25, stroke_count: 3, tri_first: 0, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 28, stroke_count: 7, tri_first: 0, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 35, stroke_count: 1, tri_first: 0, tri_count: 38 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 36, stroke_count: 6, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 42, stroke_count: 4, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 46, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 47, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 48, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 49, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 50, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 52, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 54, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 56, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 58, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 60, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 62, stroke_count: 6, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 68, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 70, stroke_count: 10, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 80, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 83, stroke_count: 4, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 87, stroke_count: 5, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 92, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 95, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 98, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 101, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 104, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 106, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 109, stroke_count: 5, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 114, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 115, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 116, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 117, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 72.8, view_h: 28.0, stroke_first: 120, stroke_count: 0, tri_first: 38, tri_count: 159 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 120, stroke_count: 2, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 122, stroke_count: 3, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 125, stroke_count: 1, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 126, stroke_count: 3, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 129, stroke_count: 8, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 137, stroke_count: 4, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 141, stroke_count: 2, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 143, stroke_count: 2, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 145, stroke_count: 3, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 148, stroke_count: 1, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 149, stroke_count: 3, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 152, stroke_count: 3, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 155, stroke_count: 2, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 157, stroke_count: 1, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 158, stroke_count: 4, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 162, stroke_count: 3, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 165, stroke_count: 5, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 170, stroke_count: 2, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 172, stroke_count: 4, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 176, stroke_count: 1, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 177, stroke_count: 0, tri_first: 197, tri_count: 124 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 177, stroke_count: 1, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 178, stroke_count: 6, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 184, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 186, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 188, stroke_count: 1, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 189, stroke_count: 3, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 192, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 194, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 196, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 198, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 200, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 202, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 204, stroke_count: 5, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 209, stroke_count: 5, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 214, stroke_count: 1, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 215, stroke_count: 1, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 216, stroke_count: 1, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 217, stroke_count: 0, tri_first: 321, tri_count: 271 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 217, stroke_count: 3, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 220, stroke_count: 1, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 221, stroke_count: 5, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 226, stroke_count: 6, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 232, stroke_count: 2, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 234, stroke_count: 6, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 240, stroke_count: 5, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 245, stroke_count: 5, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 250, stroke_count: 7, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 257, stroke_count: 2, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 35, stroke_count: 1, tri_first: 0, tri_count: 18 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 36, stroke_count: 6, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 42, stroke_count: 4, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 46, stroke_count: 1, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 47, stroke_count: 1, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 48, stroke_count: 1, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 49, stroke_count: 1, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 50, stroke_count: 2, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 52, stroke_count: 2, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 54, stroke_count: 2, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 56, stroke_count: 2, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 58, stroke_count: 2, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 60, stroke_count: 2, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 62, stroke_count: 6, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 68, stroke_count: 2, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 70, stroke_count: 10, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 80, stroke_count: 3, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 83, stroke_count: 4, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 87, stroke_count: 5, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 92, stroke_count: 3, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 95, stroke_count: 3, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 98, stroke_count: 3, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 101, stroke_count: 3, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 104, stroke_count: 2, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 106, stroke_count: 3, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 109, stroke_count: 5, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 114, stroke_count: 1, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 115, stroke_count: 1, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 116, stroke_count: 1, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 117, stroke_count: 3, tri_first: 18, tri_count: 0 }
+    IconMeta { view_w: 72.8, view_h: 28.0, stroke_first: 120, stroke_count: 0, tri_first: 18, tri_count: 159 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 120, stroke_count: 2, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 122, stroke_count: 3, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 125, stroke_count: 1, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 126, stroke_count: 3, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 129, stroke_count: 8, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 137, stroke_count: 4, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 141, stroke_count: 2, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 143, stroke_count: 2, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 145, stroke_count: 3, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 148, stroke_count: 1, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 149, stroke_count: 3, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 152, stroke_count: 3, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 155, stroke_count: 2, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 157, stroke_count: 1, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 158, stroke_count: 4, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 162, stroke_count: 3, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 165, stroke_count: 5, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 170, stroke_count: 2, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 172, stroke_count: 4, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 176, stroke_count: 1, tri_first: 177, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 177, stroke_count: 0, tri_first: 177, tri_count: 66 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 177, stroke_count: 1, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 178, stroke_count: 6, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 184, stroke_count: 2, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 186, stroke_count: 2, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 188, stroke_count: 1, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 189, stroke_count: 3, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 192, stroke_count: 2, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 194, stroke_count: 2, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 196, stroke_count: 2, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 198, stroke_count: 2, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 200, stroke_count: 2, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 202, stroke_count: 2, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 204, stroke_count: 5, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 209, stroke_count: 5, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 214, stroke_count: 1, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 215, stroke_count: 1, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 216, stroke_count: 1, tri_first: 243, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 217, stroke_count: 0, tri_first: 243, tri_count: 151 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 217, stroke_count: 3, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 220, stroke_count: 1, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 221, stroke_count: 5, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 226, stroke_count: 6, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 232, stroke_count: 2, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 234, stroke_count: 6, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 240, stroke_count: 5, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 245, stroke_count: 5, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 250, stroke_count: 7, tri_first: 394, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 257, stroke_count: 2, tri_first: 394, tri_count: 0 }
 ]
 
 const ICON_STROKES: [IconStrokePart; 259] = [
@@ -481,45 +481,25 @@ const ICON_STROKES: [IconStrokePart; 259] = [
     IconStrokePart { d: "M 6.0 6.0 L 18.0 18.0", color: 0u32 }
 ]
 
-const ICON_TRIS: [IconTri; 592] = [
-    IconTri { ax: 16.5, ay: 8.5, bx: 16.662, by: 8.513, cx: 16.338, cy: 8.513, color: 0u32, sharp: 16u32 }
-    IconTri { ax: 16.338, ay: 8.513, bx: 16.662, by: 8.513, cx: 16.184, cy: 8.551, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 16.662, ay: 8.513, bx: 16.816, by: 8.551, cx: 16.184, cy: 8.551, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.184, ay: 8.551, bx: 16.816, by: 8.551, cx: 16.041, cy: 8.612, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 16.816, ay: 8.551, bx: 16.959, by: 8.612, cx: 16.041, cy: 8.612, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.041, ay: 8.612, bx: 16.959, by: 8.612, cx: 15.91, cy: 8.693, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 16.959, ay: 8.612, bx: 17.09, by: 8.693, cx: 15.91, cy: 8.693, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.91, ay: 8.693, bx: 17.09, by: 8.693, cx: 15.793, cy: 8.793, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.09, ay: 8.693, bx: 17.207, by: 8.793, cx: 15.793, cy: 8.793, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.793, ay: 8.793, bx: 17.207, by: 8.793, cx: 15.693, cy: 8.909, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.207, ay: 8.793, bx: 17.307, by: 8.909, cx: 15.693, cy: 8.909, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.693, ay: 8.909, bx: 17.307, by: 8.909, cx: 15.612, cy: 9.041, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.307, ay: 8.909, bx: 17.388, by: 9.041, cx: 15.612, cy: 9.041, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.612, ay: 9.041, bx: 17.388, by: 9.041, cx: 15.551, cy: 9.184, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.388, ay: 9.041, bx: 17.449, by: 9.184, cx: 15.551, cy: 9.184, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.551, ay: 9.184, bx: 17.449, by: 9.184, cx: 15.513, cy: 9.338, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.449, ay: 9.184, bx: 17.487, by: 9.338, cx: 15.513, cy: 9.338, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.513, ay: 9.338, bx: 17.487, by: 9.338, cx: 15.5, cy: 9.5, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.487, ay: 9.338, bx: 17.5, by: 9.5, cx: 15.5, cy: 9.5, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.5, ay: 9.5, bx: 17.5, by: 9.5, cx: 15.513, cy: 9.662, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.5, ay: 9.5, bx: 17.487, by: 9.662, cx: 15.513, cy: 9.662, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.513, ay: 9.662, bx: 17.487, by: 9.662, cx: 15.551, cy: 9.816, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.487, ay: 9.662, bx: 17.449, by: 9.816, cx: 15.551, cy: 9.816, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.551, ay: 9.816, bx: 17.449, by: 9.816, cx: 15.612, cy: 9.959, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.449, ay: 9.816, bx: 17.388, by: 9.959, cx: 15.612, cy: 9.959, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.612, ay: 9.959, bx: 17.388, by: 9.959, cx: 15.693, cy: 10.091, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.388, ay: 9.959, bx: 17.307, by: 10.091, cx: 15.693, cy: 10.091, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.693, ay: 10.091, bx: 17.307, by: 10.091, cx: 15.793, cy: 10.207, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.307, ay: 10.091, bx: 17.207, by: 10.207, cx: 15.793, cy: 10.207, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.793, ay: 10.207, bx: 17.207, by: 10.207, cx: 15.91, cy: 10.307, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.207, ay: 10.207, bx: 17.09, by: 10.307, cx: 15.91, cy: 10.307, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.91, ay: 10.307, bx: 17.09, by: 10.307, cx: 16.041, cy: 10.388, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 17.09, ay: 10.307, bx: 16.959, by: 10.388, cx: 16.041, cy: 10.388, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.041, ay: 10.388, bx: 16.959, by: 10.388, cx: 16.184, cy: 10.449, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 16.959, ay: 10.388, bx: 16.816, by: 10.449, cx: 16.184, cy: 10.449, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.184, ay: 10.449, bx: 16.816, by: 10.449, cx: 16.338, cy: 10.487, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 16.816, ay: 10.449, bx: 16.662, by: 10.487, cx: 16.338, cy: 10.487, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.338, ay: 10.487, bx: 16.662, by: 10.487, cx: 16.5, cy: 10.5, color: 0u32, sharp: 8u32 }
+const ICON_TRIS: [IconTri; 394] = [
+    IconTri { ax: 16.5, ay: 8.5, bx: 16.816, by: 8.551, cx: 16.184, cy: 8.551, color: 0u32, sharp: 16u32 }
+    IconTri { ax: 16.184, ay: 8.551, bx: 16.816, by: 8.551, cx: 15.91, cy: 8.693, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 16.816, ay: 8.551, bx: 17.09, by: 8.693, cx: 15.91, cy: 8.693, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 15.91, ay: 8.693, bx: 17.09, by: 8.693, cx: 15.693, cy: 8.91, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 17.09, ay: 8.693, bx: 17.307, by: 8.91, cx: 15.693, cy: 8.91, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 15.693, ay: 8.91, bx: 17.307, by: 8.91, cx: 15.551, cy: 9.184, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 17.307, ay: 8.91, bx: 17.449, by: 9.184, cx: 15.551, cy: 9.184, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 15.551, ay: 9.184, bx: 17.449, by: 9.184, cx: 15.5, cy: 9.5, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 17.449, ay: 9.184, bx: 17.5, by: 9.5, cx: 15.5, cy: 9.5, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 15.5, ay: 9.5, bx: 17.5, by: 9.5, cx: 15.551, cy: 9.816, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 17.5, ay: 9.5, bx: 17.449, by: 9.816, cx: 15.551, cy: 9.816, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 15.551, ay: 9.816, bx: 17.449, by: 9.816, cx: 15.693, cy: 10.091, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 17.449, ay: 9.816, bx: 17.307, by: 10.091, cx: 15.693, cy: 10.091, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 15.693, ay: 10.091, bx: 17.307, by: 10.091, cx: 15.91, cy: 10.307, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 17.307, ay: 10.091, bx: 17.09, by: 10.307, cx: 15.91, cy: 10.307, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 15.91, ay: 10.307, bx: 17.09, by: 10.307, cx: 16.184, cy: 10.449, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 17.09, ay: 10.307, bx: 16.816, by: 10.449, cx: 16.184, cy: 10.449, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 16.184, ay: 10.449, bx: 16.816, by: 10.449, cx: 16.5, cy: 10.5, color: 0u32, sharp: 8u32 }
     IconTri { ax: 16.286, ay: 0.0, bx: 16.286, by: 0.038, cx: 0.0, cy: 0.038, color: 16777215u32, sharp: 16u32 }
     IconTri { ax: 0.0, ay: 0.038, bx: 16.286, by: 0.038, cx: 0.0, cy: 3.877, color: 16777215u32, sharp: 24u32 }
     IconTri { ax: 16.286, ay: 0.038, bx: 16.306, by: 3.877, cx: 0.0, cy: 3.877, color: 16777215u32, sharp: 48u32 }
@@ -679,237 +659,129 @@ const ICON_TRIS: [IconTri; 592] = [
     IconTri { ax: 56.074, ay: 24.001, bx: 60.271, by: 24.001, cx: 56.074, cy: 27.942, color: 15814693u32, sharp: 24u32 }
     IconTri { ax: 60.271, ay: 24.001, bx: 72.8, by: 27.942, cx: 56.074, cy: 27.942, color: 15814693u32, sharp: 40u32 }
     IconTri { ax: 60.271, ay: 24.001, bx: 72.8, by: 24.001, cx: 72.8, cy: 27.942, color: 15814693u32, sharp: 32u32 }
-    IconTri { ax: 7.02, ay: 3.0, bx: 7.021, by: 3.0, cx: 6.916, cy: 3.003, color: 0u32, sharp: 16u32 }
-    IconTri { ax: 7.021, ay: 3.0, bx: 7.066, by: 3.003, cx: 6.916, cy: 3.003, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.916, ay: 3.003, bx: 7.066, by: 3.003, cx: 6.884, cy: 3.008, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.066, ay: 3.003, bx: 7.126, by: 3.008, cx: 6.884, cy: 3.008, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.884, ay: 3.008, bx: 7.126, by: 3.008, cx: 6.811, cy: 3.018, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.126, ay: 3.008, bx: 7.181, by: 3.018, cx: 6.811, cy: 3.018, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.811, ay: 3.018, bx: 7.181, by: 3.018, cx: 6.777, cy: 3.026, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.181, ay: 3.018, bx: 7.229, by: 3.026, cx: 6.777, cy: 3.026, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.777, ay: 3.026, bx: 7.229, by: 3.026, cx: 6.709, cy: 3.043, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.229, ay: 3.026, bx: 7.286, by: 3.043, cx: 6.709, cy: 3.043, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.709, ay: 3.043, bx: 7.286, by: 3.043, cx: 6.673, cy: 3.056, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.286, ay: 3.043, bx: 7.331, by: 3.056, cx: 6.673, cy: 3.056, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.673, ay: 3.056, bx: 7.331, by: 3.056, cx: 6.609, cy: 3.079, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.331, ay: 3.056, bx: 7.388, by: 3.079, cx: 6.609, cy: 3.079, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.609, ay: 3.079, bx: 7.388, by: 3.079, cx: 6.574, cy: 3.096, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.388, ay: 3.079, bx: 7.429, by: 3.096, cx: 6.574, cy: 3.096, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.574, ay: 3.096, bx: 7.429, by: 3.096, cx: 6.512, cy: 3.127, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.429, ay: 3.096, bx: 7.485, by: 3.127, cx: 6.512, cy: 3.127, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.512, ay: 3.127, bx: 7.485, by: 3.127, cx: 6.479, cy: 3.148, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.485, ay: 3.127, bx: 7.524, by: 3.148, cx: 6.479, cy: 3.148, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.479, ay: 3.148, bx: 7.524, by: 3.148, cx: 6.421, cy: 3.185, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.524, ay: 3.148, bx: 7.584, by: 3.185, cx: 6.421, cy: 3.185, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.421, ay: 3.185, bx: 7.584, by: 3.185, cx: 6.337, cy: 3.251, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.584, ay: 3.185, bx: 7.691, by: 3.251, cx: 6.337, cy: 3.251, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.337, ay: 3.251, bx: 7.691, by: 3.251, cx: 6.262, cy: 3.325, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.691, ay: 3.251, bx: 7.812, by: 3.325, cx: 6.262, cy: 3.325, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.262, ay: 3.325, bx: 7.812, by: 3.325, cx: 6.195, cy: 3.406, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.812, ay: 3.325, bx: 7.944, by: 3.406, cx: 6.195, cy: 3.406, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.195, ay: 3.406, bx: 7.944, by: 3.406, cx: 6.138, cy: 3.494, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.944, ay: 3.406, bx: 8.086, by: 3.494, cx: 6.138, cy: 3.494, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.138, ay: 3.494, bx: 8.086, by: 3.494, cx: 6.089, cy: 3.587, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.086, ay: 3.494, bx: 8.238, by: 3.587, cx: 6.089, cy: 3.587, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.089, ay: 3.587, bx: 8.238, by: 3.587, cx: 6.051, cy: 3.685, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.238, ay: 3.587, bx: 8.397, by: 3.685, cx: 6.051, cy: 3.685, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.051, ay: 3.685, bx: 8.397, by: 3.685, cx: 6.023, cy: 3.787, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.397, ay: 3.685, bx: 8.563, by: 3.787, cx: 6.023, cy: 3.787, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.023, ay: 3.787, bx: 8.563, by: 3.787, cx: 6.006, cy: 3.892, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.563, ay: 3.787, bx: 8.734, by: 3.892, cx: 6.006, cy: 3.892, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.006, ay: 3.892, bx: 8.734, by: 3.892, cx: 6.0, cy: 4.0, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.734, ay: 3.892, bx: 8.909, by: 4.0, cx: 6.0, cy: 4.0, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.915, ay: 3.003, bx: 6.916, by: 3.003, cx: 6.893, cy: 3.008, color: 0u32, sharp: 16u32 }
+    IconTri { ax: 6.916, ay: 3.003, bx: 7.125, by: 3.008, cx: 6.893, cy: 3.008, color: 0u32, sharp: 56u32 }
+    IconTri { ax: 6.916, ay: 3.003, bx: 7.128, by: 3.008, cx: 7.125, cy: 3.008, color: 0u32, sharp: 32u32 }
+    IconTri { ax: 6.893, ay: 3.008, bx: 7.125, by: 3.008, cx: 6.709, cy: 3.043, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.125, ay: 3.008, bx: 7.276, by: 3.043, cx: 6.709, cy: 3.043, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.709, ay: 3.043, bx: 7.276, by: 3.043, cx: 6.679, cy: 3.056, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.276, ay: 3.043, bx: 7.331, by: 3.056, cx: 6.679, cy: 3.056, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.679, ay: 3.056, bx: 7.331, by: 3.056, cx: 6.512, cy: 3.127, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.331, ay: 3.056, bx: 7.48, by: 3.127, cx: 6.512, cy: 3.127, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.512, ay: 3.127, bx: 7.48, by: 3.127, cx: 6.482, cy: 3.148, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.48, ay: 3.127, bx: 7.524, by: 3.148, cx: 6.482, cy: 3.148, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.482, ay: 3.148, bx: 7.524, by: 3.148, cx: 6.337, cy: 3.251, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.524, ay: 3.148, bx: 7.691, by: 3.251, cx: 6.337, cy: 3.251, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.337, ay: 3.251, bx: 7.691, by: 3.251, cx: 6.195, cy: 3.407, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.691, ay: 3.251, bx: 7.944, by: 3.407, cx: 6.195, cy: 3.407, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.195, ay: 3.407, bx: 7.944, by: 3.407, cx: 6.089, cy: 3.587, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.944, ay: 3.407, bx: 8.238, by: 3.587, cx: 6.089, cy: 3.587, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.089, ay: 3.587, bx: 8.238, by: 3.587, cx: 6.023, cy: 3.787, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 8.238, ay: 3.587, bx: 8.563, by: 3.787, cx: 6.023, cy: 3.787, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.023, ay: 3.787, bx: 8.563, by: 3.787, cx: 6.0, cy: 4.0, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 8.563, ay: 3.787, bx: 8.909, by: 4.0, cx: 6.0, cy: 4.0, color: 0u32, sharp: 48u32 }
     IconTri { ax: 6.0, ay: 4.0, bx: 8.909, by: 4.0, cx: 6.0, cy: 11.148, color: 0u32, sharp: 24u32 }
     IconTri { ax: 8.909, ay: 4.0, bx: 20.524, by: 11.148, cx: 6.0, cy: 11.148, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 11.148, bx: 20.524, by: 11.148, cx: 6.0, cy: 11.207, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.524, ay: 11.148, bx: 20.609, by: 11.207, cx: 6.0, cy: 11.207, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 11.207, bx: 20.609, by: 11.207, cx: 6.0, cy: 11.273, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.609, ay: 11.207, bx: 20.687, by: 11.273, cx: 6.0, cy: 11.273, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 11.273, bx: 20.687, by: 11.273, cx: 6.0, cy: 11.347, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.687, ay: 11.273, bx: 20.757, by: 11.347, cx: 6.0, cy: 11.347, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 11.347, bx: 20.757, by: 11.347, cx: 6.0, cy: 11.427, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.757, ay: 11.347, bx: 20.819, by: 11.427, cx: 6.0, cy: 11.427, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 11.427, bx: 20.819, by: 11.427, cx: 6.0, cy: 11.512, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.819, ay: 11.427, bx: 20.873, by: 11.512, cx: 6.0, cy: 11.512, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 11.512, bx: 20.873, by: 11.512, cx: 6.0, cy: 11.603, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.873, ay: 11.512, bx: 20.918, by: 11.603, cx: 6.0, cy: 11.603, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 11.603, bx: 20.918, by: 11.603, cx: 6.0, cy: 11.697, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.918, ay: 11.603, bx: 20.953, by: 11.697, cx: 6.0, cy: 11.697, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 11.697, bx: 20.953, by: 11.697, cx: 6.0, cy: 11.796, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.953, ay: 11.697, bx: 20.979, by: 11.796, cx: 6.0, cy: 11.796, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 11.796, bx: 20.979, by: 11.796, cx: 6.0, cy: 11.897, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.979, ay: 11.796, bx: 20.995, by: 11.897, cx: 6.0, cy: 11.897, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 11.897, bx: 20.995, by: 11.897, cx: 6.0, cy: 12.0, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.995, ay: 11.897, bx: 21.0, by: 12.0, cx: 6.0, cy: 12.0, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 12.0, bx: 21.0, by: 12.0, cx: 6.0, cy: 12.103, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 21.0, ay: 12.0, bx: 20.995, by: 12.103, cx: 6.0, cy: 12.103, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 12.103, bx: 20.995, by: 12.103, cx: 6.0, cy: 12.204, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.995, ay: 12.103, bx: 20.979, by: 12.204, cx: 6.0, cy: 12.204, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 12.204, bx: 20.979, by: 12.204, cx: 6.0, cy: 12.303, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.979, ay: 12.204, bx: 20.953, by: 12.303, cx: 6.0, cy: 12.303, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 12.303, bx: 20.953, by: 12.303, cx: 6.0, cy: 12.397, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.953, ay: 12.303, bx: 20.918, by: 12.397, cx: 6.0, cy: 12.397, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 12.397, bx: 20.918, by: 12.397, cx: 6.0, cy: 12.488, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.918, ay: 12.397, bx: 20.873, by: 12.488, cx: 6.0, cy: 12.488, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 12.488, bx: 20.873, by: 12.488, cx: 6.0, cy: 12.573, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.873, ay: 12.488, bx: 20.819, by: 12.573, cx: 6.0, cy: 12.573, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 12.573, bx: 20.819, by: 12.573, cx: 6.0, cy: 12.653, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.819, ay: 12.573, bx: 20.757, by: 12.653, cx: 6.0, cy: 12.653, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 12.653, bx: 20.757, by: 12.653, cx: 6.0, cy: 12.727, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.757, ay: 12.653, bx: 20.687, by: 12.727, cx: 6.0, cy: 12.727, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 12.727, bx: 20.687, by: 12.727, cx: 6.0, cy: 12.793, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.687, ay: 12.727, bx: 20.609, by: 12.793, cx: 6.0, cy: 12.793, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 12.793, bx: 20.609, by: 12.793, cx: 6.0, cy: 12.852, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 20.609, ay: 12.793, bx: 20.524, by: 12.852, cx: 6.0, cy: 12.852, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 11.148, bx: 20.524, by: 11.148, cx: 6.0, cy: 11.273, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 20.524, ay: 11.148, bx: 20.687, by: 11.273, cx: 6.0, cy: 11.273, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 11.273, bx: 20.687, by: 11.273, cx: 6.0, cy: 11.427, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 20.687, ay: 11.273, bx: 20.819, by: 11.427, cx: 6.0, cy: 11.427, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 11.427, bx: 20.819, by: 11.427, cx: 6.0, cy: 11.603, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 20.819, ay: 11.427, bx: 20.918, by: 11.603, cx: 6.0, cy: 11.603, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 11.603, bx: 20.918, by: 11.603, cx: 6.0, cy: 11.796, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 20.918, ay: 11.603, bx: 20.979, by: 11.796, cx: 6.0, cy: 11.796, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 11.796, bx: 20.979, by: 11.796, cx: 6.0, cy: 12.0, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 20.979, ay: 11.796, bx: 21.0, by: 12.0, cx: 6.0, cy: 12.0, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 12.0, bx: 21.0, by: 12.0, cx: 6.0, cy: 12.204, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 21.0, ay: 12.0, bx: 20.979, by: 12.204, cx: 6.0, cy: 12.204, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 12.204, bx: 20.979, by: 12.204, cx: 6.0, cy: 12.397, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 20.979, ay: 12.204, bx: 20.918, by: 12.397, cx: 6.0, cy: 12.397, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 12.397, bx: 20.918, by: 12.397, cx: 6.0, cy: 12.573, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 20.918, ay: 12.397, bx: 20.819, by: 12.573, cx: 6.0, cy: 12.573, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 12.573, bx: 20.819, by: 12.573, cx: 6.0, cy: 12.727, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 20.819, ay: 12.573, bx: 20.687, by: 12.727, cx: 6.0, cy: 12.727, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 12.727, bx: 20.687, by: 12.727, cx: 6.0, cy: 12.852, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 20.687, ay: 12.727, bx: 20.524, by: 12.852, cx: 6.0, cy: 12.852, color: 0u32, sharp: 48u32 }
     IconTri { ax: 6.0, ay: 12.852, bx: 20.524, by: 12.852, cx: 6.0, cy: 20.0, color: 0u32, sharp: 24u32 }
     IconTri { ax: 20.524, ay: 12.852, bx: 8.909, by: 20.0, cx: 6.0, cy: 20.0, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.0, ay: 20.0, bx: 8.909, by: 20.0, cx: 6.006, cy: 20.108, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.909, ay: 20.0, bx: 8.734, by: 20.108, cx: 6.006, cy: 20.108, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.006, ay: 20.108, bx: 8.734, by: 20.108, cx: 6.023, cy: 20.213, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.734, ay: 20.108, bx: 8.563, by: 20.213, cx: 6.023, cy: 20.213, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.023, ay: 20.213, bx: 8.563, by: 20.213, cx: 6.051, cy: 20.315, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.563, ay: 20.213, bx: 8.397, by: 20.315, cx: 6.051, cy: 20.315, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.051, ay: 20.315, bx: 8.397, by: 20.315, cx: 6.089, cy: 20.413, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.397, ay: 20.315, bx: 8.238, by: 20.413, cx: 6.089, cy: 20.413, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.089, ay: 20.413, bx: 8.238, by: 20.413, cx: 6.138, cy: 20.506, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.238, ay: 20.413, bx: 8.086, by: 20.506, cx: 6.138, cy: 20.506, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.138, ay: 20.506, bx: 8.086, by: 20.506, cx: 6.195, cy: 20.593, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.086, ay: 20.506, bx: 7.944, by: 20.593, cx: 6.195, cy: 20.593, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.195, ay: 20.593, bx: 7.944, by: 20.593, cx: 6.262, cy: 20.675, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.944, ay: 20.593, bx: 7.812, by: 20.675, cx: 6.262, cy: 20.675, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.262, ay: 20.675, bx: 7.812, by: 20.675, cx: 6.337, cy: 20.749, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.812, ay: 20.675, bx: 7.691, by: 20.749, cx: 6.337, cy: 20.749, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.337, ay: 20.749, bx: 7.691, by: 20.749, cx: 6.421, cy: 20.815, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.691, ay: 20.749, bx: 7.584, by: 20.815, cx: 6.421, cy: 20.815, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.421, ay: 20.815, bx: 7.584, by: 20.815, cx: 6.479, cy: 20.852, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.584, ay: 20.815, bx: 7.524, by: 20.852, cx: 6.479, cy: 20.852, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.479, ay: 20.852, bx: 7.524, by: 20.852, cx: 6.512, cy: 20.873, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.524, ay: 20.852, bx: 7.485, by: 20.873, cx: 6.512, cy: 20.873, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.512, ay: 20.873, bx: 7.485, by: 20.873, cx: 6.574, cy: 20.904, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.485, ay: 20.873, bx: 7.429, by: 20.904, cx: 6.574, cy: 20.904, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.574, ay: 20.904, bx: 7.429, by: 20.904, cx: 6.609, cy: 20.921, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.429, ay: 20.904, bx: 7.388, by: 20.921, cx: 6.609, cy: 20.921, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.609, ay: 20.921, bx: 7.388, by: 20.921, cx: 6.673, cy: 20.944, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.388, ay: 20.921, bx: 7.331, by: 20.944, cx: 6.673, cy: 20.944, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.673, ay: 20.944, bx: 7.331, by: 20.944, cx: 6.709, cy: 20.957, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.331, ay: 20.944, bx: 7.286, by: 20.957, cx: 6.709, cy: 20.957, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.709, ay: 20.957, bx: 7.286, by: 20.957, cx: 6.777, cy: 20.974, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.286, ay: 20.957, bx: 7.229, by: 20.974, cx: 6.777, cy: 20.974, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.777, ay: 20.974, bx: 7.229, by: 20.974, cx: 6.811, cy: 20.982, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.229, ay: 20.974, bx: 7.181, by: 20.982, cx: 6.811, cy: 20.982, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.811, ay: 20.982, bx: 7.181, by: 20.982, cx: 6.884, cy: 20.992, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.181, ay: 20.982, bx: 7.126, by: 20.992, cx: 6.884, cy: 20.992, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.884, ay: 20.992, bx: 7.126, by: 20.992, cx: 6.916, cy: 20.997, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.126, ay: 20.992, bx: 7.066, by: 20.997, cx: 6.916, cy: 20.997, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 6.916, ay: 20.997, bx: 7.066, by: 20.997, cx: 7.02, cy: 21.0, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.066, ay: 20.997, bx: 7.021, by: 21.0, cx: 7.02, cy: 21.0, color: 0u32, sharp: 32u32 }
-    IconTri { ax: 11.993, ay: 1.002, bx: 12.106, by: 1.008, cx: 11.88, cy: 1.008, color: 0u32, sharp: 16u32 }
-    IconTri { ax: 11.88, ay: 1.008, bx: 12.106, by: 1.008, cx: 11.77, cy: 1.027, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 12.106, ay: 1.008, bx: 12.216, by: 1.027, cx: 11.77, cy: 1.027, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 11.77, ay: 1.027, bx: 12.216, by: 1.027, cx: 11.663, cy: 1.058, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 12.216, ay: 1.027, bx: 12.323, by: 1.058, cx: 11.663, cy: 1.058, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 11.663, ay: 1.058, bx: 12.323, by: 1.058, cx: 11.561, cy: 1.1, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 12.323, ay: 1.058, bx: 12.425, by: 1.1, cx: 11.561, cy: 1.1, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 11.561, ay: 1.1, bx: 12.425, by: 1.1, cx: 11.465, cy: 1.153, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 12.425, ay: 1.1, bx: 12.521, by: 1.153, cx: 11.465, cy: 1.153, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 11.465, ay: 1.153, bx: 12.521, by: 1.153, cx: 11.375, cy: 1.216, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 12.521, ay: 1.153, bx: 12.611, by: 1.216, cx: 11.375, cy: 1.216, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 11.375, ay: 1.216, bx: 12.611, by: 1.216, cx: 11.292, cy: 1.289, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 12.611, ay: 1.216, bx: 12.694, by: 1.289, cx: 11.292, cy: 1.289, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 11.292, ay: 1.289, bx: 12.694, by: 1.289, cx: 11.217, cy: 1.371, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 12.694, ay: 1.289, bx: 12.769, by: 1.371, cx: 11.217, cy: 1.371, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 11.217, ay: 1.371, bx: 12.769, by: 1.371, cx: 11.152, cy: 1.461, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 12.769, ay: 1.371, bx: 12.834, by: 1.461, cx: 11.152, cy: 1.461, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 11.152, ay: 1.461, bx: 12.834, by: 1.461, cx: 11.096, cy: 1.56, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 12.834, ay: 1.461, bx: 12.89, by: 1.56, cx: 11.096, cy: 1.56, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.0, ay: 20.0, bx: 8.909, by: 20.0, cx: 6.023, cy: 20.213, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 8.909, ay: 20.0, bx: 8.563, by: 20.213, cx: 6.023, cy: 20.213, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.023, ay: 20.213, bx: 8.563, by: 20.213, cx: 6.089, cy: 20.413, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 8.563, ay: 20.213, bx: 8.238, by: 20.413, cx: 6.089, cy: 20.413, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.089, ay: 20.413, bx: 8.238, by: 20.413, cx: 6.195, cy: 20.594, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 8.238, ay: 20.413, bx: 7.944, by: 20.594, cx: 6.195, cy: 20.594, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.195, ay: 20.594, bx: 7.944, by: 20.594, cx: 6.337, cy: 20.749, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.944, ay: 20.594, bx: 7.691, by: 20.749, cx: 6.337, cy: 20.749, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.337, ay: 20.749, bx: 7.691, by: 20.749, cx: 6.482, cy: 20.852, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.691, ay: 20.749, bx: 7.524, by: 20.852, cx: 6.482, cy: 20.852, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.482, ay: 20.852, bx: 7.524, by: 20.852, cx: 6.512, cy: 20.873, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.524, ay: 20.852, bx: 7.48, by: 20.873, cx: 6.512, cy: 20.873, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.512, ay: 20.873, bx: 7.48, by: 20.873, cx: 6.679, cy: 20.944, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.48, ay: 20.873, bx: 7.331, by: 20.944, cx: 6.679, cy: 20.944, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.679, ay: 20.944, bx: 7.331, by: 20.944, cx: 6.709, cy: 20.957, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.331, ay: 20.944, bx: 7.276, by: 20.957, cx: 6.709, cy: 20.957, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.709, ay: 20.957, bx: 7.276, by: 20.957, cx: 6.893, cy: 20.992, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.276, ay: 20.957, bx: 7.125, by: 20.992, cx: 6.893, cy: 20.992, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 6.893, ay: 20.992, bx: 7.125, by: 20.992, cx: 6.915, cy: 20.997, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.125, ay: 20.992, bx: 6.916, by: 20.997, cx: 6.915, cy: 20.997, color: 0u32, sharp: 40u32 }
+    IconTri { ax: 7.125, ay: 20.992, bx: 7.128, by: 20.992, cx: 6.916, cy: 20.997, color: 0u32, sharp: 32u32 }
+    IconTri { ax: 11.993, ay: 1.002, bx: 12.216, by: 1.027, cx: 11.77, cy: 1.027, color: 0u32, sharp: 16u32 }
+    IconTri { ax: 11.77, ay: 1.027, bx: 12.216, by: 1.027, cx: 11.561, cy: 1.1, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 12.216, ay: 1.027, bx: 12.425, by: 1.1, cx: 11.561, cy: 1.1, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 11.561, ay: 1.1, bx: 12.425, by: 1.1, cx: 11.375, cy: 1.216, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 12.425, ay: 1.1, bx: 12.611, by: 1.216, cx: 11.375, cy: 1.216, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 11.375, ay: 1.216, bx: 12.611, by: 1.216, cx: 11.217, cy: 1.371, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 12.611, ay: 1.216, bx: 12.769, by: 1.371, cx: 11.217, cy: 1.371, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 11.217, ay: 1.371, bx: 12.769, by: 1.371, cx: 11.096, cy: 1.56, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 12.769, ay: 1.371, bx: 12.89, by: 1.56, cx: 11.096, cy: 1.56, color: 0u32, sharp: 48u32 }
     IconTri { ax: 11.096, ay: 1.56, bx: 12.89, by: 1.56, cx: 8.243, cy: 7.34, color: 0u32, sharp: 24u32 }
     IconTri { ax: 12.89, ay: 1.56, bx: 15.742, by: 7.34, cx: 8.243, cy: 7.34, color: 0u32, sharp: 48u32 }
     IconTri { ax: 8.243, ay: 7.34, bx: 15.742, by: 7.34, cx: 1.863, cy: 8.265, color: 0u32, sharp: 24u32 }
     IconTri { ax: 15.742, ay: 7.34, bx: 22.115, by: 8.265, cx: 1.863, cy: 8.265, color: 0u32, sharp: 48u32 }
     IconTri { ax: 1.863, ay: 8.265, bx: 22.115, by: 8.265, cx: 1.858, cy: 8.266, color: 0u32, sharp: 24u32 }
     IconTri { ax: 22.115, ay: 8.265, bx: 22.122, by: 8.266, cx: 1.858, cy: 8.266, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.858, ay: 8.266, bx: 22.122, by: 8.266, cx: 1.754, cy: 8.287, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.122, ay: 8.266, bx: 22.227, by: 8.287, cx: 1.754, cy: 8.287, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.754, ay: 8.287, bx: 22.227, by: 8.287, cx: 1.75, cy: 8.288, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.227, ay: 8.287, bx: 22.23, by: 8.288, cx: 1.75, cy: 8.288, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.75, ay: 8.288, bx: 22.23, by: 8.288, cx: 1.654, cy: 8.319, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.23, ay: 8.288, bx: 22.328, by: 8.319, cx: 1.654, cy: 8.319, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.654, ay: 8.319, bx: 22.328, by: 8.319, cx: 1.648, cy: 8.321, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.328, ay: 8.319, bx: 22.333, by: 8.321, cx: 1.648, cy: 8.321, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.648, ay: 8.321, bx: 22.333, by: 8.321, cx: 1.559, cy: 8.361, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.333, ay: 8.321, bx: 22.424, by: 8.361, cx: 1.559, cy: 8.361, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.559, ay: 8.361, bx: 22.424, by: 8.361, cx: 1.551, cy: 8.364, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.424, ay: 8.361, bx: 22.43, by: 8.364, cx: 1.551, cy: 8.364, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.551, ay: 8.364, bx: 22.43, by: 8.364, cx: 1.468, cy: 8.412, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.43, ay: 8.364, bx: 22.515, by: 8.412, cx: 1.468, cy: 8.412, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.468, ay: 8.412, bx: 22.515, by: 8.412, cx: 1.46, cy: 8.417, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.515, ay: 8.412, bx: 22.522, by: 8.417, cx: 1.46, cy: 8.417, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.46, ay: 8.417, bx: 22.522, by: 8.417, cx: 1.383, cy: 8.473, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.522, ay: 8.417, bx: 22.6, by: 8.473, cx: 1.383, cy: 8.473, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.383, ay: 8.473, bx: 22.6, by: 8.473, cx: 1.376, cy: 8.479, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.6, ay: 8.473, bx: 22.607, by: 8.479, cx: 1.376, cy: 8.479, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.376, ay: 8.479, bx: 22.607, by: 8.479, cx: 1.306, cy: 8.542, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.607, ay: 8.479, bx: 22.679, by: 8.542, cx: 1.306, cy: 8.542, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.306, ay: 8.542, bx: 22.679, by: 8.542, cx: 1.298, cy: 8.549, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.679, ay: 8.542, bx: 22.685, by: 8.549, cx: 1.298, cy: 8.549, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.298, ay: 8.549, bx: 22.685, by: 8.549, cx: 1.235, cy: 8.619, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.685, ay: 8.549, bx: 22.749, by: 8.619, cx: 1.235, cy: 8.619, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.235, ay: 8.619, bx: 22.749, by: 8.619, cx: 1.228, cy: 8.626, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.749, ay: 8.619, bx: 22.755, by: 8.626, cx: 1.228, cy: 8.626, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.228, ay: 8.626, bx: 22.755, by: 8.626, cx: 1.173, cy: 8.703, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.755, ay: 8.626, bx: 22.812, by: 8.703, cx: 1.173, cy: 8.703, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.173, ay: 8.703, bx: 22.812, by: 8.703, cx: 1.167, cy: 8.711, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.812, ay: 8.703, bx: 22.817, by: 8.711, cx: 1.167, cy: 8.711, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.167, ay: 8.711, bx: 22.817, by: 8.711, cx: 1.119, cy: 8.794, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.817, ay: 8.711, bx: 22.866, by: 8.794, cx: 1.119, cy: 8.794, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.119, ay: 8.794, bx: 22.866, by: 8.794, cx: 1.114, cy: 8.803, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.866, ay: 8.794, bx: 22.869, by: 8.803, cx: 1.114, cy: 8.803, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.114, ay: 8.803, bx: 22.869, by: 8.803, cx: 1.075, cy: 8.892, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.869, ay: 8.803, bx: 22.91, by: 8.892, cx: 1.075, cy: 8.892, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.075, ay: 8.892, bx: 22.91, by: 8.892, cx: 1.072, cy: 8.9, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.91, ay: 8.892, bx: 22.913, by: 8.9, cx: 1.072, cy: 8.9, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.072, ay: 8.9, bx: 22.913, by: 8.9, cx: 1.042, cy: 8.994, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.913, ay: 8.9, bx: 22.944, by: 8.994, cx: 1.042, cy: 8.994, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.042, ay: 8.994, bx: 22.944, by: 8.994, cx: 1.039, cy: 9.002, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.944, ay: 8.994, bx: 22.945, by: 9.002, cx: 1.039, cy: 9.002, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.039, ay: 9.002, bx: 22.945, by: 9.002, cx: 1.019, cy: 9.097, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.945, ay: 9.002, bx: 22.966, by: 9.097, cx: 1.019, cy: 9.097, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.019, ay: 9.097, bx: 22.966, by: 9.097, cx: 1.017, cy: 9.107, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.966, ay: 9.097, bx: 22.967, by: 9.107, cx: 1.017, cy: 9.107, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.017, ay: 9.107, bx: 22.967, by: 9.107, cx: 1.008, cy: 9.202, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.967, ay: 9.107, bx: 22.977, by: 9.202, cx: 1.008, cy: 9.202, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.008, ay: 9.202, bx: 22.977, by: 9.202, cx: 1.007, cy: 9.212, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.977, ay: 9.202, bx: 22.977, by: 9.212, cx: 1.007, cy: 9.212, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.007, ay: 9.212, bx: 22.977, by: 9.212, cx: 1.008, cy: 9.306, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.977, ay: 9.212, bx: 22.977, by: 9.306, cx: 1.008, cy: 9.306, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.008, ay: 9.306, bx: 22.977, by: 9.306, cx: 1.008, cy: 9.318, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.977, ay: 9.306, bx: 22.976, by: 9.318, cx: 1.008, cy: 9.318, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.008, ay: 9.318, bx: 22.976, by: 9.318, cx: 1.019, cy: 9.41, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.976, ay: 9.318, bx: 22.967, by: 9.41, cx: 1.019, cy: 9.41, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.019, ay: 9.41, bx: 22.967, by: 9.41, cx: 1.02, cy: 9.421, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.967, ay: 9.41, bx: 22.964, by: 9.421, cx: 1.02, cy: 9.421, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.02, ay: 9.421, bx: 22.964, by: 9.421, cx: 1.041, cy: 9.512, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.964, ay: 9.421, bx: 22.945, by: 9.512, cx: 1.041, cy: 9.512, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.041, ay: 9.512, bx: 22.945, by: 9.512, cx: 1.043, cy: 9.523, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.945, ay: 9.512, bx: 22.942, by: 9.523, cx: 1.043, cy: 9.523, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.043, ay: 9.523, bx: 22.942, by: 9.523, cx: 1.073, cy: 9.612, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.942, ay: 9.523, bx: 22.913, by: 9.612, cx: 1.073, cy: 9.612, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.073, ay: 9.612, bx: 22.913, by: 9.612, cx: 1.077, cy: 9.622, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.913, ay: 9.612, bx: 22.909, by: 9.622, cx: 1.077, cy: 9.622, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.077, ay: 9.622, bx: 22.909, by: 9.622, cx: 1.115, cy: 9.708, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.909, ay: 9.622, bx: 22.871, by: 9.708, cx: 1.115, cy: 9.708, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.115, ay: 9.708, bx: 22.871, by: 9.708, cx: 1.12, cy: 9.718, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.871, ay: 9.708, bx: 22.865, by: 9.718, cx: 1.12, cy: 9.718, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.12, ay: 9.718, bx: 22.865, by: 9.718, cx: 1.168, cy: 9.799, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.865, ay: 9.718, bx: 22.818, by: 9.799, cx: 1.168, cy: 9.799, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.168, ay: 9.799, bx: 22.818, by: 9.799, cx: 1.174, cy: 9.808, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.818, ay: 9.799, bx: 22.812, by: 9.808, cx: 1.174, cy: 9.808, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.174, ay: 9.808, bx: 22.812, by: 9.808, cx: 1.232, cy: 9.886, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.812, ay: 9.808, bx: 22.755, by: 9.886, cx: 1.232, cy: 9.886, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.232, ay: 9.886, bx: 22.755, by: 9.886, cx: 1.237, cy: 9.893, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.755, ay: 9.886, bx: 22.748, by: 9.893, cx: 1.237, cy: 9.893, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 1.237, ay: 9.893, bx: 22.748, by: 9.893, cx: 1.309, cy: 9.971, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 22.748, ay: 9.893, bx: 22.677, by: 9.971, cx: 1.309, cy: 9.971, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.858, ay: 8.266, bx: 22.122, by: 8.266, cx: 1.75, cy: 8.288, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.122, ay: 8.266, bx: 22.208, by: 8.288, cx: 1.75, cy: 8.288, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.75, ay: 8.288, bx: 22.208, by: 8.288, cx: 1.669, cy: 8.319, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.208, ay: 8.288, bx: 22.328, by: 8.319, cx: 1.669, cy: 8.319, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.669, ay: 8.319, bx: 22.328, by: 8.319, cx: 1.551, cy: 8.364, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.328, ay: 8.319, bx: 22.419, by: 8.364, cx: 1.551, cy: 8.364, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.551, ay: 8.364, bx: 22.419, by: 8.364, cx: 1.477, cy: 8.412, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.419, ay: 8.364, bx: 22.515, by: 8.412, cx: 1.477, cy: 8.412, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.477, ay: 8.412, bx: 22.515, by: 8.412, cx: 1.376, cy: 8.479, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.515, ay: 8.412, bx: 22.599, by: 8.479, cx: 1.376, cy: 8.479, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.376, ay: 8.479, bx: 22.599, by: 8.479, cx: 1.313, cy: 8.542, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.599, ay: 8.479, bx: 22.679, by: 8.542, cx: 1.313, cy: 8.542, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.313, ay: 8.542, bx: 22.679, by: 8.542, cx: 1.228, cy: 8.626, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.679, ay: 8.542, bx: 22.748, by: 8.626, cx: 1.228, cy: 8.626, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.228, ay: 8.626, bx: 22.748, by: 8.626, cx: 1.179, cy: 8.703, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.748, ay: 8.626, bx: 22.812, by: 8.703, cx: 1.179, cy: 8.703, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.179, ay: 8.703, bx: 22.812, by: 8.703, cx: 1.114, cy: 8.803, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.812, ay: 8.703, bx: 22.864, by: 8.803, cx: 1.114, cy: 8.803, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.114, ay: 8.803, bx: 22.864, by: 8.803, cx: 1.081, cy: 8.892, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.864, ay: 8.803, bx: 22.91, by: 8.892, cx: 1.081, cy: 8.892, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.081, ay: 8.892, bx: 22.91, by: 8.892, cx: 1.039, cy: 9.002, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.91, ay: 8.892, bx: 22.94, by: 9.002, cx: 1.039, cy: 9.002, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.039, ay: 9.002, bx: 22.94, by: 9.002, cx: 1.025, cy: 9.097, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.94, ay: 9.002, bx: 22.966, by: 9.097, cx: 1.025, cy: 9.097, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.025, ay: 9.097, bx: 22.966, by: 9.097, cx: 1.007, cy: 9.212, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.966, ay: 9.097, bx: 22.972, by: 9.212, cx: 1.007, cy: 9.212, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.007, ay: 9.212, bx: 22.972, by: 9.212, cx: 1.013, cy: 9.306, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.972, ay: 9.212, bx: 22.977, by: 9.306, cx: 1.013, cy: 9.306, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.013, ay: 9.306, bx: 22.977, by: 9.306, cx: 1.02, cy: 9.422, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.977, ay: 9.306, bx: 22.959, by: 9.422, cx: 1.02, cy: 9.422, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.02, ay: 9.422, bx: 22.959, by: 9.422, cx: 1.046, cy: 9.512, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.959, ay: 9.422, bx: 22.945, by: 9.512, cx: 1.046, cy: 9.512, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.046, ay: 9.512, bx: 22.945, by: 9.512, cx: 1.077, cy: 9.622, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.945, ay: 9.512, bx: 22.903, by: 9.622, cx: 1.077, cy: 9.622, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.077, ay: 9.622, bx: 22.903, by: 9.622, cx: 1.121, cy: 9.708, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.903, ay: 9.622, bx: 22.871, by: 9.708, cx: 1.121, cy: 9.708, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.121, ay: 9.708, bx: 22.871, by: 9.708, cx: 1.174, cy: 9.808, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.871, ay: 9.708, bx: 22.806, by: 9.808, cx: 1.174, cy: 9.808, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.174, ay: 9.808, bx: 22.806, by: 9.808, cx: 1.238, cy: 9.886, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.806, ay: 9.808, bx: 22.755, by: 9.886, cx: 1.238, cy: 9.886, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 1.238, ay: 9.886, bx: 22.755, by: 9.886, cx: 1.309, cy: 9.971, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 22.755, ay: 9.886, bx: 22.677, by: 9.971, cx: 1.309, cy: 9.971, color: 0u32, sharp: 48u32 }
     IconTri { ax: 1.309, ay: 9.971, bx: 22.677, by: 9.971, cx: 1.31, cy: 9.972, color: 0u32, sharp: 24u32 }
     IconTri { ax: 22.677, ay: 9.971, bx: 22.676, by: 9.972, cx: 1.31, cy: 9.972, color: 0u32, sharp: 48u32 }
     IconTri { ax: 1.31, ay: 9.972, bx: 22.676, by: 9.972, cx: 5.932, cy: 14.471, color: 0u32, sharp: 24u32 }
@@ -921,159 +793,89 @@ const ICON_TRIS: [IconTri; 592] = [
     IconTri { ax: 11.999, ay: 18.88, bx: 8.298, by: 20.826, cx: 4.842, cy: 20.826, color: 0u32, sharp: 48u32 }
     IconTri { ax: 11.999, ay: 18.88, bx: 18.81, by: 18.88, cx: 15.692, cy: 20.826, color: 0u32, sharp: 24u32 }
     IconTri { ax: 18.81, ay: 18.88, bx: 19.144, by: 20.826, cx: 15.692, cy: 20.826, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.842, ay: 20.826, bx: 8.298, by: 20.826, cx: 4.829, cy: 20.933, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.298, ay: 20.826, bx: 8.095, by: 20.933, cx: 4.829, cy: 20.933, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.692, ay: 20.826, bx: 19.144, by: 20.826, cx: 15.895, cy: 20.933, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.144, ay: 20.826, bx: 19.156, by: 20.933, cx: 15.895, cy: 20.933, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.829, ay: 20.933, bx: 8.095, by: 20.933, cx: 4.829, cy: 20.936, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.095, ay: 20.933, bx: 8.088, by: 20.936, cx: 4.829, cy: 20.936, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.895, ay: 20.933, bx: 19.156, by: 20.933, cx: 15.901, cy: 20.936, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.156, ay: 20.933, bx: 19.157, by: 20.936, cx: 15.901, cy: 20.936, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.829, ay: 20.936, bx: 8.088, by: 20.936, cx: 4.829, cy: 21.039, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 8.088, ay: 20.936, bx: 7.892, by: 21.039, cx: 4.829, cy: 21.039, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 15.901, ay: 20.936, bx: 19.157, by: 20.936, cx: 16.096, cy: 21.039, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.157, ay: 20.936, bx: 19.157, by: 21.039, cx: 16.096, cy: 21.039, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.829, ay: 21.039, bx: 7.892, by: 21.039, cx: 4.828, cy: 21.043, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.892, ay: 21.039, bx: 7.884, by: 21.043, cx: 4.828, cy: 21.043, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.096, ay: 21.039, bx: 19.157, by: 21.039, cx: 16.104, cy: 21.043, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.157, ay: 21.039, bx: 19.157, by: 21.043, cx: 16.104, cy: 21.043, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.828, ay: 21.043, bx: 7.884, by: 21.043, cx: 4.839, cy: 21.144, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.884, ay: 21.043, bx: 7.693, by: 21.144, cx: 4.839, cy: 21.144, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.104, ay: 21.043, bx: 19.157, by: 21.043, cx: 16.295, cy: 21.144, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.157, ay: 21.043, bx: 19.147, by: 21.144, cx: 16.295, cy: 21.144, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.839, ay: 21.144, bx: 7.693, by: 21.144, cx: 4.839, cy: 21.149, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.693, ay: 21.144, bx: 7.683, by: 21.149, cx: 4.839, cy: 21.149, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.295, ay: 21.144, bx: 19.147, by: 21.144, cx: 16.305, cy: 21.149, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.147, ay: 21.144, bx: 19.146, by: 21.149, cx: 16.305, cy: 21.149, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.839, ay: 21.149, bx: 7.683, by: 21.149, cx: 4.86, cy: 21.247, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.683, ay: 21.149, bx: 7.497, by: 21.247, cx: 4.86, cy: 21.247, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.305, ay: 21.149, bx: 19.146, by: 21.149, cx: 16.49, cy: 21.247, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.146, ay: 21.149, bx: 19.126, by: 21.247, cx: 16.49, cy: 21.247, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.86, ay: 21.247, bx: 7.497, by: 21.247, cx: 4.861, cy: 21.252, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.497, ay: 21.247, bx: 7.487, by: 21.252, cx: 4.861, cy: 21.252, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.49, ay: 21.247, bx: 19.126, by: 21.247, cx: 16.5, cy: 21.252, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.126, ay: 21.247, bx: 19.125, by: 21.252, cx: 16.5, cy: 21.252, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.861, ay: 21.252, bx: 7.487, by: 21.252, cx: 4.891, cy: 21.346, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.487, ay: 21.252, bx: 7.308, by: 21.346, cx: 4.891, cy: 21.346, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.5, ay: 21.252, bx: 19.125, by: 21.252, cx: 16.68, cy: 21.346, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.125, ay: 21.252, bx: 19.095, by: 21.346, cx: 16.68, cy: 21.346, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.891, ay: 21.346, bx: 7.308, by: 21.346, cx: 4.893, cy: 21.352, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.308, ay: 21.346, bx: 7.297, by: 21.352, cx: 4.893, cy: 21.352, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.68, ay: 21.346, bx: 19.095, by: 21.346, cx: 16.69, cy: 21.352, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.095, ay: 21.346, bx: 19.093, by: 21.352, cx: 16.69, cy: 21.352, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.893, ay: 21.352, bx: 7.297, by: 21.352, cx: 4.933, cy: 21.442, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.297, ay: 21.352, bx: 7.125, by: 21.442, cx: 4.933, cy: 21.442, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.69, ay: 21.352, bx: 19.093, by: 21.352, cx: 16.862, cy: 21.442, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.093, ay: 21.352, bx: 19.053, by: 21.442, cx: 16.862, cy: 21.442, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.933, ay: 21.442, bx: 7.125, by: 21.442, cx: 4.936, cy: 21.448, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.125, ay: 21.442, bx: 7.116, by: 21.448, cx: 4.936, cy: 21.448, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.862, ay: 21.442, bx: 19.053, by: 21.442, cx: 16.871, cy: 21.448, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.053, ay: 21.442, bx: 19.05, by: 21.448, cx: 16.871, cy: 21.448, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.936, ay: 21.448, bx: 7.116, by: 21.448, cx: 4.985, cy: 21.534, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 7.116, ay: 21.448, bx: 6.952, by: 21.534, cx: 4.985, cy: 21.534, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 16.871, ay: 21.448, bx: 19.05, by: 21.448, cx: 17.035, cy: 21.534, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.05, ay: 21.448, bx: 19.001, by: 21.534, cx: 17.035, cy: 21.534, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.985, ay: 21.534, bx: 6.952, by: 21.534, cx: 4.988, cy: 21.538, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.952, ay: 21.534, bx: 6.943, by: 21.538, cx: 4.988, cy: 21.538, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.035, ay: 21.534, bx: 19.001, by: 21.534, cx: 17.043, cy: 21.538, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 19.001, ay: 21.534, bx: 18.998, by: 21.538, cx: 17.043, cy: 21.538, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 4.988, ay: 21.538, bx: 6.943, by: 21.538, cx: 5.046, cy: 21.619, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.943, ay: 21.538, bx: 6.789, by: 21.619, cx: 5.046, cy: 21.619, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.043, ay: 21.538, bx: 18.998, by: 21.538, cx: 17.197, cy: 21.619, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.998, ay: 21.538, bx: 18.94, by: 21.619, cx: 17.197, cy: 21.619, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.046, ay: 21.619, bx: 6.789, by: 21.619, cx: 5.049, cy: 21.623, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.789, ay: 21.619, bx: 6.781, by: 21.623, cx: 5.049, cy: 21.623, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.197, ay: 21.619, bx: 18.94, by: 21.619, cx: 17.205, cy: 21.623, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.94, ay: 21.619, bx: 18.937, by: 21.623, cx: 17.205, cy: 21.623, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.049, ay: 21.623, bx: 6.781, by: 21.623, cx: 5.117, cy: 21.699, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.781, ay: 21.623, bx: 6.638, by: 21.699, cx: 5.117, cy: 21.699, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.205, ay: 21.623, bx: 18.937, by: 21.623, cx: 17.348, cy: 21.699, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.937, ay: 21.623, bx: 18.87, by: 21.699, cx: 17.348, cy: 21.699, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.117, ay: 21.699, bx: 6.638, by: 21.699, cx: 5.119, cy: 21.702, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.638, ay: 21.699, bx: 6.632, by: 21.702, cx: 5.119, cy: 21.702, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.348, ay: 21.699, bx: 18.87, by: 21.699, cx: 17.354, cy: 21.702, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.87, ay: 21.699, bx: 18.866, by: 21.702, cx: 17.354, cy: 21.702, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.119, ay: 21.702, bx: 6.632, by: 21.702, cx: 5.196, cy: 21.771, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.632, ay: 21.702, bx: 6.5, by: 21.771, cx: 5.196, cy: 21.771, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.354, ay: 21.702, bx: 18.866, by: 21.702, cx: 17.485, cy: 21.771, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.866, ay: 21.702, bx: 18.79, by: 21.771, cx: 17.485, cy: 21.771, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.196, ay: 21.771, bx: 6.5, by: 21.771, cx: 5.198, cy: 21.773, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.5, ay: 21.771, bx: 6.497, by: 21.773, cx: 5.198, cy: 21.773, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.485, ay: 21.771, bx: 18.79, by: 21.771, cx: 17.489, cy: 21.773, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.79, ay: 21.771, bx: 18.787, by: 21.773, cx: 17.489, cy: 21.773, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.198, ay: 21.773, bx: 6.497, by: 21.773, cx: 5.283, cy: 21.834, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.497, ay: 21.773, bx: 6.38, by: 21.834, cx: 5.283, cy: 21.834, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.489, ay: 21.773, bx: 18.787, by: 21.773, cx: 17.605, cy: 21.834, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.787, ay: 21.773, bx: 18.703, by: 21.834, cx: 17.605, cy: 21.834, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.283, ay: 21.834, bx: 6.38, by: 21.834, cx: 5.285, cy: 21.836, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.38, ay: 21.834, bx: 6.377, by: 21.836, cx: 5.285, cy: 21.836, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.605, ay: 21.834, bx: 18.703, by: 21.834, cx: 17.609, cy: 21.836, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.703, ay: 21.834, bx: 18.7, by: 21.836, cx: 17.609, cy: 21.836, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.285, ay: 21.836, bx: 6.377, by: 21.836, cx: 5.362, cy: 21.88, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.377, ay: 21.836, bx: 6.293, by: 21.88, cx: 5.362, cy: 21.88, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.609, ay: 21.836, bx: 18.7, by: 21.836, cx: 17.692, cy: 21.88, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.7, ay: 21.836, bx: 18.623, by: 21.88, cx: 17.692, cy: 21.88, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.362, ay: 21.88, bx: 6.293, by: 21.88, cx: 5.375, cy: 21.887, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.293, ay: 21.88, bx: 6.277, by: 21.887, cx: 5.375, cy: 21.887, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.692, ay: 21.88, bx: 18.623, by: 21.88, cx: 17.708, cy: 21.887, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.623, ay: 21.88, bx: 18.611, by: 21.887, cx: 17.708, cy: 21.887, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.375, ay: 21.887, bx: 6.277, by: 21.887, cx: 5.379, cy: 21.889, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.277, ay: 21.887, bx: 6.273, by: 21.889, cx: 5.379, cy: 21.889, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.708, ay: 21.887, bx: 18.611, by: 21.887, cx: 17.712, cy: 21.889, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.611, ay: 21.887, bx: 18.606, by: 21.889, cx: 17.712, cy: 21.889, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.379, ay: 21.889, bx: 6.273, by: 21.889, cx: 5.461, cy: 21.925, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.273, ay: 21.889, bx: 6.195, by: 21.925, cx: 5.461, cy: 21.925, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.712, ay: 21.889, bx: 18.606, by: 21.889, cx: 17.79, cy: 21.925, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.606, ay: 21.889, bx: 18.526, by: 21.925, cx: 17.79, cy: 21.925, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.461, ay: 21.925, bx: 6.195, by: 21.925, cx: 5.463, cy: 21.926, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.195, ay: 21.925, bx: 6.192, by: 21.926, cx: 5.463, cy: 21.926, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.79, ay: 21.925, bx: 18.526, by: 21.925, cx: 17.792, cy: 21.926, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.526, ay: 21.925, bx: 18.523, by: 21.926, cx: 17.792, cy: 21.926, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.463, ay: 21.926, bx: 6.192, by: 21.926, cx: 5.472, cy: 21.93, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.192, ay: 21.926, bx: 6.18, by: 21.93, cx: 5.472, cy: 21.93, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.792, ay: 21.926, bx: 18.523, by: 21.926, cx: 17.804, cy: 21.93, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.523, ay: 21.926, bx: 18.514, by: 21.93, cx: 17.804, cy: 21.93, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.472, ay: 21.93, bx: 6.18, by: 21.93, cx: 5.476, cy: 21.932, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.18, ay: 21.93, bx: 6.175, by: 21.932, cx: 5.476, cy: 21.932, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.804, ay: 21.93, bx: 18.514, by: 21.93, cx: 17.809, cy: 21.932, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.514, ay: 21.93, bx: 18.509, by: 21.932, cx: 17.809, cy: 21.932, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.476, ay: 21.932, bx: 6.175, by: 21.932, cx: 5.562, cy: 21.959, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.175, ay: 21.932, bx: 6.095, by: 21.959, cx: 5.562, cy: 21.959, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.809, ay: 21.932, bx: 18.509, by: 21.932, cx: 17.89, cy: 21.959, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.509, ay: 21.932, bx: 18.425, by: 21.959, cx: 17.89, cy: 21.959, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.562, ay: 21.959, bx: 6.095, by: 21.959, cx: 5.566, cy: 21.96, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.095, ay: 21.959, bx: 6.089, by: 21.96, cx: 5.566, cy: 21.96, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.89, ay: 21.959, bx: 18.425, by: 21.959, cx: 17.894, cy: 21.96, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.425, ay: 21.959, bx: 18.421, by: 21.96, cx: 17.894, cy: 21.96, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.566, ay: 21.96, bx: 6.089, by: 21.96, cx: 5.573, cy: 21.962, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.089, ay: 21.96, bx: 6.079, by: 21.962, cx: 5.573, cy: 21.962, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.894, ay: 21.96, bx: 18.421, by: 21.96, cx: 17.904, cy: 21.962, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.421, ay: 21.96, bx: 18.414, by: 21.962, cx: 17.904, cy: 21.962, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.573, ay: 21.962, bx: 6.079, by: 21.962, cx: 5.577, cy: 21.963, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.079, ay: 21.962, bx: 6.074, by: 21.963, cx: 5.577, cy: 21.963, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.904, ay: 21.962, bx: 18.414, by: 21.962, cx: 17.91, cy: 21.963, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.414, ay: 21.962, bx: 18.408, by: 21.963, cx: 17.91, cy: 21.963, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.577, ay: 21.963, bx: 6.074, by: 21.963, cx: 5.666, cy: 21.981, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 6.074, ay: 21.963, bx: 5.992, by: 21.981, cx: 5.666, cy: 21.981, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.91, ay: 21.963, bx: 18.408, by: 21.963, cx: 17.993, cy: 21.981, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.408, ay: 21.963, bx: 18.322, by: 21.981, cx: 17.993, cy: 21.981, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.666, ay: 21.981, bx: 5.992, by: 21.981, cx: 5.671, cy: 21.983, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 5.992, ay: 21.981, bx: 5.983, by: 21.983, cx: 5.671, cy: 21.983, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 17.993, ay: 21.981, bx: 18.322, by: 21.981, cx: 17.998, cy: 21.983, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.322, ay: 21.981, bx: 18.316, by: 21.983, cx: 17.998, cy: 21.983, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.676, ay: 21.983, bx: 5.974, by: 21.983, cx: 5.679, cy: 21.984, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 5.974, ay: 21.983, bx: 5.969, by: 21.984, cx: 5.679, cy: 21.984, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 18.007, ay: 21.983, bx: 18.312, by: 21.983, cx: 18.013, cy: 21.984, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.312, ay: 21.983, bx: 18.306, by: 21.984, cx: 18.013, cy: 21.984, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.679, ay: 21.984, bx: 5.969, by: 21.984, cx: 5.774, cy: 21.993, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 5.969, ay: 21.984, bx: 5.888, by: 21.993, cx: 5.774, cy: 21.993, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 18.013, ay: 21.984, bx: 18.306, by: 21.984, cx: 18.097, cy: 21.993, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.306, ay: 21.984, bx: 18.217, by: 21.993, cx: 18.097, cy: 21.993, color: 0u32, sharp: 48u32 }
-    IconTri { ax: 5.774, ay: 21.993, bx: 5.888, by: 21.993, cx: 5.78, cy: 21.994, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 5.888, ay: 21.993, bx: 5.822, by: 21.994, cx: 5.78, cy: 21.994, color: 0u32, sharp: 56u32 }
-    IconTri { ax: 5.888, ay: 21.993, bx: 5.894, by: 21.993, cx: 5.822, cy: 21.994, color: 0u32, sharp: 32u32 }
-    IconTri { ax: 18.097, ay: 21.993, bx: 18.217, by: 21.993, cx: 18.102, cy: 21.994, color: 0u32, sharp: 24u32 }
-    IconTri { ax: 18.217, ay: 21.993, bx: 18.211, by: 21.994, cx: 18.102, cy: 21.994, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 4.842, ay: 20.826, bx: 8.298, by: 20.826, cx: 4.829, cy: 20.936, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 8.298, ay: 20.826, bx: 8.088, by: 20.936, cx: 4.829, cy: 20.936, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 15.692, ay: 20.826, bx: 19.144, by: 20.826, cx: 15.901, cy: 20.936, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 19.144, ay: 20.826, bx: 19.151, by: 20.936, cx: 15.901, cy: 20.936, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 4.829, ay: 20.936, bx: 8.088, by: 20.936, cx: 4.834, cy: 21.039, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 8.088, ay: 20.936, bx: 7.892, by: 21.039, cx: 4.834, cy: 21.039, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 15.901, ay: 20.936, bx: 19.151, by: 20.936, cx: 16.096, cy: 21.039, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 19.151, ay: 20.936, bx: 19.157, by: 21.039, cx: 16.096, cy: 21.039, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 4.834, ay: 21.039, bx: 7.892, by: 21.039, cx: 4.839, cy: 21.149, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.892, ay: 21.039, bx: 7.683, by: 21.149, cx: 4.839, cy: 21.149, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 16.096, ay: 21.039, bx: 19.157, by: 21.039, cx: 16.305, cy: 21.149, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 19.157, ay: 21.039, bx: 19.141, by: 21.149, cx: 16.305, cy: 21.149, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 4.839, ay: 21.149, bx: 7.683, by: 21.149, cx: 4.865, cy: 21.247, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.683, ay: 21.149, bx: 7.497, by: 21.247, cx: 4.865, cy: 21.247, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 16.305, ay: 21.149, bx: 19.141, by: 21.149, cx: 16.49, cy: 21.247, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 19.141, ay: 21.149, bx: 19.126, by: 21.247, cx: 16.49, cy: 21.247, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 4.865, ay: 21.247, bx: 7.497, by: 21.247, cx: 4.893, cy: 21.352, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.497, ay: 21.247, bx: 7.297, by: 21.352, cx: 4.893, cy: 21.352, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 16.49, ay: 21.247, bx: 19.126, by: 21.247, cx: 16.69, cy: 21.352, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 19.126, ay: 21.247, bx: 19.087, by: 21.352, cx: 16.69, cy: 21.352, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 4.893, ay: 21.352, bx: 7.297, by: 21.352, cx: 4.939, cy: 21.442, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.297, ay: 21.352, bx: 7.125, by: 21.442, cx: 4.939, cy: 21.442, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 16.69, ay: 21.352, bx: 19.087, by: 21.352, cx: 16.862, cy: 21.442, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 19.087, ay: 21.352, bx: 19.053, by: 21.442, cx: 16.862, cy: 21.442, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 4.939, ay: 21.442, bx: 7.125, by: 21.442, cx: 4.988, cy: 21.538, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 7.125, ay: 21.442, bx: 6.943, by: 21.538, cx: 4.988, cy: 21.538, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 16.862, ay: 21.442, bx: 19.053, by: 21.442, cx: 17.043, cy: 21.538, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 19.053, ay: 21.442, bx: 18.992, by: 21.538, cx: 17.043, cy: 21.538, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 4.988, ay: 21.538, bx: 6.943, by: 21.538, cx: 5.053, cy: 21.619, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.943, ay: 21.538, bx: 6.789, by: 21.619, cx: 5.053, cy: 21.619, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.043, ay: 21.538, bx: 18.992, by: 21.538, cx: 17.197, cy: 21.619, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.992, ay: 21.538, bx: 18.94, by: 21.619, cx: 17.197, cy: 21.619, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.053, ay: 21.619, bx: 6.789, by: 21.619, cx: 5.119, cy: 21.702, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.789, ay: 21.619, bx: 6.632, by: 21.702, cx: 5.119, cy: 21.702, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.197, ay: 21.619, bx: 18.94, by: 21.619, cx: 17.354, cy: 21.702, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.94, ay: 21.619, bx: 18.859, by: 21.702, cx: 17.354, cy: 21.702, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.119, ay: 21.702, bx: 6.632, by: 21.702, cx: 5.205, cy: 21.771, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.632, ay: 21.702, bx: 6.5, by: 21.771, cx: 5.205, cy: 21.771, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.354, ay: 21.702, bx: 18.859, by: 21.702, cx: 17.485, cy: 21.771, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.859, ay: 21.702, bx: 18.79, by: 21.771, cx: 17.485, cy: 21.771, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.205, ay: 21.771, bx: 6.5, by: 21.771, cx: 5.285, cy: 21.836, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.5, ay: 21.771, bx: 6.377, by: 21.836, cx: 5.285, cy: 21.836, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.485, ay: 21.771, bx: 18.79, by: 21.771, cx: 17.609, cy: 21.836, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.79, ay: 21.771, bx: 18.69, by: 21.836, cx: 17.609, cy: 21.836, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.285, ay: 21.836, bx: 6.377, by: 21.836, cx: 5.373, cy: 21.88, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.377, ay: 21.836, bx: 6.293, by: 21.88, cx: 5.373, cy: 21.88, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.609, ay: 21.836, bx: 18.69, by: 21.836, cx: 17.692, cy: 21.88, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.69, ay: 21.836, bx: 18.622, by: 21.88, cx: 17.692, cy: 21.88, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.373, ay: 21.88, bx: 6.293, by: 21.88, cx: 5.387, cy: 21.887, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.293, ay: 21.88, bx: 6.275, by: 21.887, cx: 5.387, cy: 21.887, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.692, ay: 21.88, bx: 18.622, by: 21.88, cx: 17.708, cy: 21.887, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.622, ay: 21.88, bx: 18.611, by: 21.887, cx: 17.708, cy: 21.887, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.387, ay: 21.887, bx: 6.275, by: 21.887, cx: 5.465, cy: 21.926, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.275, ay: 21.887, bx: 6.177, by: 21.926, cx: 5.465, cy: 21.926, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.708, ay: 21.887, bx: 18.611, by: 21.887, cx: 17.792, cy: 21.926, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.611, ay: 21.887, bx: 18.509, by: 21.926, cx: 17.792, cy: 21.926, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.465, ay: 21.926, bx: 6.177, by: 21.926, cx: 5.476, cy: 21.932, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.177, ay: 21.926, bx: 6.163, by: 21.932, cx: 5.476, cy: 21.932, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.792, ay: 21.926, bx: 18.509, by: 21.926, cx: 17.812, cy: 21.932, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.509, ay: 21.926, bx: 18.494, by: 21.932, cx: 17.812, cy: 21.932, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.476, ay: 21.932, bx: 6.163, by: 21.932, cx: 5.581, cy: 21.959, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.163, ay: 21.932, bx: 6.095, by: 21.959, cx: 5.581, cy: 21.959, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.812, ay: 21.932, bx: 18.494, by: 21.932, cx: 17.911, cy: 21.959, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.494, ay: 21.932, bx: 18.423, by: 21.959, cx: 17.911, cy: 21.959, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.581, ay: 21.959, bx: 6.095, by: 21.959, cx: 5.594, cy: 21.962, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.095, ay: 21.959, bx: 6.074, by: 21.962, cx: 5.594, cy: 21.962, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.911, ay: 21.959, bx: 18.423, by: 21.959, cx: 17.924, cy: 21.962, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.423, ay: 21.959, bx: 18.414, by: 21.962, cx: 17.924, cy: 21.962, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.594, ay: 21.962, bx: 6.074, by: 21.962, cx: 5.673, cy: 21.983, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 6.074, ay: 21.962, bx: 5.952, by: 21.983, cx: 5.673, cy: 21.983, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.924, ay: 21.962, bx: 18.414, by: 21.962, cx: 17.998, cy: 21.983, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.414, ay: 21.962, bx: 17.999, by: 21.983, cx: 17.998, cy: 21.983, color: 0u32, sharp: 40u32 }
+    IconTri { ax: 18.414, ay: 21.962, bx: 18.282, by: 21.983, cx: 17.999, cy: 21.983, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.673, ay: 21.983, bx: 5.952, by: 21.983, cx: 5.679, cy: 21.984, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 5.952, ay: 21.983, bx: 5.943, by: 21.984, cx: 5.679, cy: 21.984, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 17.999, ay: 21.983, bx: 18.282, by: 21.983, cx: 18.027, cy: 21.984, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.282, ay: 21.983, bx: 18.272, by: 21.984, cx: 18.027, cy: 21.984, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 5.679, ay: 21.984, bx: 5.943, by: 21.984, cx: 5.887, cy: 21.993, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 5.943, ay: 21.984, bx: 5.888, by: 21.993, cx: 5.887, cy: 21.993, color: 0u32, sharp: 32u32 }
+    IconTri { ax: 18.027, ay: 21.984, bx: 18.272, by: 21.984, cx: 18.191, cy: 21.993, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.272, ay: 21.984, bx: 18.213, by: 21.993, cx: 18.191, cy: 21.993, color: 0u32, sharp: 48u32 }
+    IconTri { ax: 18.191, ay: 21.993, bx: 18.213, by: 21.993, cx: 18.207, cy: 21.994, color: 0u32, sharp: 24u32 }
+    IconTri { ax: 18.213, ay: 21.993, bx: 18.208, by: 21.994, cx: 18.207, cy: 21.994, color: 0u32, sharp: 32u32 }
 ]
 
 pub fn IconName.index(name: IconName) -> u64 {

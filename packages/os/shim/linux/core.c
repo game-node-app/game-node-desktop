@@ -43,6 +43,9 @@ int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait) {
     if (pid == 0) {
         if (!wait) {
             setsid();
+            pid_t grand = fork();
+            if (grand < 0) _exit(127);
+            if (grand > 0) _exit(0);
             int devnull = open("/dev/null", O_RDWR);
             if (devnull >= 0) {
                 dup2(devnull, 0);
@@ -57,6 +60,8 @@ int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait) {
         _exit(127);
     }
     if (!wait) {
+        int ignored = 0;
+        while (waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
         return GNOS_OK;
     }
     int status = 0;

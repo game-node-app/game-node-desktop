@@ -147,7 +147,10 @@ pub fn plain_path(d: str) -> Vec<Op> fails { Stop } {
     ops
 }
 
-fn rounded(x: f64, places: u64) -> f64 { std.num.parse_f64(std.text.fmt_f64_fixed_ties_even(x, places)) ?? x }
+fn rounded(x: f64, places: u64) -> f64 {
+    let scale = match places { 0u64 => 1.0, 1u64 => 10.0, 2u64 => 100.0, 3u64 => 1000.0, 4u64 => 10000.0, _ => return std.num.parse_f64(std.text.fmt_f64_fixed_ties_even(x, places)) ?? x }
+    (x * scale).round() / scale
+}
 
 /// Three places at most, and always one.
 pub fn short(x: f64) -> str {
@@ -172,13 +175,13 @@ fn outlines(ops: Vec<Op>) -> Vec<Vec<Point>> {
         match o.letter {
             'M' => { if !now.is_empty() { all.push(now) }; now = [Point { x: v[0], y: v[1] }] }
             'L' => now.push(Point { x: v[0], y: v[1] })
-            'Q' => for i in 1u64..=8u64 {
-                let t = i.to_f64() / 8.0
+            'Q' => for i in 1u64..=4u64 {
+                let t = i.to_f64() / 4.0
                 let u = 1.0 - t
                 now.push(Point { x: u * u * cur.x + 2.0 * u * t * v[0] + t * t * v[2], y: u * u * cur.y + 2.0 * u * t * v[1] + t * t * v[3] })
             }
-            'C' => for i in 1u64..=10u64 {
-                let t = i.to_f64() / 10.0
+            'C' => for i in 1u64..=5u64 {
+                let t = i.to_f64() / 5.0
                 let u = 1.0 - t
                 now.push(Point { x: u * u * u * cur.x + 3.0 * u * u * t * v[0] + 3.0 * u * t * t * v[2] + t * t * t * v[4], y: u * u * u * cur.y + 3.0 * u * u * t * v[1] + 3.0 * u * t * t * v[3] + t * t * t * v[5] })
             }

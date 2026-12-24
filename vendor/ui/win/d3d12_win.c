@@ -37,7 +37,7 @@
 #include <string.h>
 
 #define RING_COUNT         3u
-#define SWAPCHAIN_BUFFERS  3u
+#define SWAPCHAIN_BUFFERS  2u
 #define MAX_QUADS          4096u
 #define MAX_TRIS           4096u
 #define MAX_GLYPHS         32768u
@@ -854,6 +854,11 @@ static bool upload_rgba_to_tex(
     ID3D12CommandList *lists[1] = { (ID3D12CommandList *)g->cmd };
     ID3D12CommandQueue_ExecuteCommandLists(g->shared->queue, 1u, lists);
     wait_gpu_idle(g);
+    // Do not keep multi-MB staging buffers alive after a large artwork/card upload.
+    if (g->stage_cap > 524288uLL) {
+        COM_RELEASE(g->stage);
+        g->stage_cap = 0u;
+    }
     *out_tex = tex;
     return true;
 }

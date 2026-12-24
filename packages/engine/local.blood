@@ -505,7 +505,7 @@ fn local_tick(mut c: Core) {
     if !c.setup.windows { return }
     let live = c.settings.preferences.discovery_realtime
     if c.now >= c.local.next_look && !c.local.looking && !c.local.watches.is_empty() {
-        c.local.next_look = c.now + LOOK_EVERY
+        c.local.next_look = c.now + if c.watched { LOOK_EVERY } else { 15 }
         c.local.looking = true
         c.jobs.push(.Local(.Look([(w.id.clone(), w.path.clone()) for w in c.local.watches])))
     }

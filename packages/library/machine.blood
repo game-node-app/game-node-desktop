@@ -93,6 +93,7 @@ pub struct Machine {
     pub last_hidden: Option<gn.contract.HiddenNotice> = .None
 
     pub account_ready: bool = false
+    pub watched: bool = true
     pub account_read_at: i64 = 0
     pub account_entries: Map<u64, AccountEntry> = Map.new()
     pub collections: Vec<Collection> = []
@@ -116,6 +117,8 @@ pub struct Machine {
     pub favorites_op: u64 = 0
     pub favorite_pushes: Map<u64, u64> = Map.new()
     pub cover_waiting: Vec<u64> = []
+    pub cover_head: u64 = 0
+    pub cover_queued: Set<u64> = Set.new()
     pub cover_running: Vec<u64> = []
     pub artwork_op: u64 = 0
     pub artwork_game: u64 = 0
@@ -279,16 +282,52 @@ pub fn Machine.effective_scope(m: Machine) -> gn.contract.LibraryScope {
     m.layout.scope.clone()
 }
 
+fn row_of_indexed(m: Machine, e: Entry, provs: Map<str, (str, bool)>) -> gn.contract.Row {
+    let status = m.match_status(e)
+    let detected_name = match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }
+    let matched_name: Option<str> = .None
+    let game_cover_file: Option<str> = .None
+    let release_year: Option<i64> = .None
+    let is_favorite = false
+    let gamenode: Option<gn.contract.RowGameNode> = .None
+    if status.game_id() is .Some(id) {
+        if m.games.get_view(id) is .Some(g) {
+            matched_name = some_text(g.name.clone())
+            game_cover_file = g.cover_file.clone()
+            release_year = g.release_year
+        }
+        if m.favorites.lookup(id) is .Some(f) { is_favorite = f.on }
+        if m.account_ready {
+            if m.account_entries.lookup(id) is .Some(a) { gamenode = .Some(gn.contract.RowGameNode { status: a.status, collection_ids: a.collection_ids.clone(), entry_id: a.id.clone() }) }
+        }
+    }
+    let title = match m.names.lookup(e.key) { .Some(n) => n.clone(), .None => match matched_name { .Some(n) => n.clone(), .None => detected_name.clone() } }
+    let (provider_name, details_available) = match provs.lookup(e.provider) { .Some(x) => x, .None => (e.provider.clone(), false) }
+    let cover_file = match m.covers.lookup(e.key) { .Some(c) => Option.Some(c.clone()), .None => game_cover_file.clone() }
+    gn.contract.Row {
+        key: e.key.clone(), title: move title, detected_name: move detected_name, matched_name: move matched_name
+        provider: e.provider.clone(), provider_name: move provider_name
+        installed: e.installed, owned: e.owned, shared: e.shared && !e.owned
+        status: move status, cover_file: move cover_file, game_cover_file: move game_cover_file, release_year
+        added_at: e.first_seen, is_favorite, hidden: m.hidden.contains(e.key), gamenode: move gamenode
+        execution: execution_of(e), details_available
+        playtime: m.playtime.lookup(e.key).unwrap_or(gn.contract.PlaytimeView { source: .Internal })
+        running: m.running.contains(e.key), session_started_at: m.running.lookup(e.key)
+    }
+}
+
 /// Brings the rows and the query up to date with the facts.
 pub fn Machine.refresh(mut m: Machine) {
     if m.rows_stale {
         // The old rows go first, so that two lists are never in the memory.
         m.rows = []
+        let provs: Map<str, (str, bool)> = Map.new()
+        for p in m.providers { provs.insert(p.id.clone(), (p.name.clone(), p.can_details)) }
         let rows: Vec<gn.contract.Row> = Vec.with_capacity(m.entries.len())
         for e in m.entries.values_view() {
             if !e.visible() || m.excluded.contains(e.key) { continue }
-            if !m.providers.any(|p| p.id == e.provider) { continue }
-            let row = row_of(m, e)
+            if !provs.contains(e.provider) { continue }
+            let row = row_of_indexed(m, e, provs)
             if is_excluded(row, m.shared_excluded) { continue }
             rows.push(move row)
         }
@@ -342,293 +381,7 @@ fn selected_game(mut m: Machine) -> Option<u64> {
     if key.is_empty() { .None } else { status_of_key(m, key).game_id() }
 }
 
-fn index_of(keys: Vec<str>, key: str) -> Option<u64> {
-    for n in 0..keys.len() { if keys[n] == key { return .Some(n) } }
-    .None
-}
-
-// --- selection ---------------------------------------------------------------------------------
-
-fn select_only(mut m: Machine, key: str) {
-    m.selected = Set.new()
-    m.selected.insert(key.clone())
-    m.anchor = key.clone()
-    m.focus = key.clone()
-}
-
-fn select_to(mut m: Machine, key: str, keys: Vec<str>) {
-    let .Some(a) = index_of(keys, m.anchor) else { select_only(mut m, key); return }
-    let .Some(b) = index_of(keys, key) else { return }
-    m.selected = Set.new()
-    for n in std.num.min(a, b)..=std.num.max(a, b) { m.selected.insert(keys[n].clone()) }
-    m.focus = key.clone()
-}
-
-fn select(mut m: Machine, key: str, mode: gn.contract.SelectMode) {
-    let keys = m.visible_keys()
-    if index_of(keys, key) is .None { return }
-    match mode {
-        .Replace => select_only(mut m, key)
-        .Toggle => {
-            if m.selected.contains(key) { let _ = m.selected.remove(key) } else { m.selected.insert(key.clone()) }
-            m.anchor = key.clone()
-            m.focus = key.clone()
-        }
-        .Range => select_to(mut m, key, keys)
-    }
-}
-
-/// Lines of the grid: a group always starts a new line.
-fn lines_of(m: Machine, columns: u64) -> Vec<(u64, u64)> {
-    let out: Vec<(u64, u64)> = []
-    let start: u64 = 0
-    let sizes: Vec<u64> = []
-    for g in m.q.groups { if !g.collapsed { sizes.push(g.count) } }
-    if sizes.is_empty() { sizes.push(m.q.order.len()) }
-    for size in sizes {
-        let left = size
-        while left > 0u64 {
-            let n = std.num.min(left, columns)
-            out.push((start, n))
-            start += n
-            left -= n
-        }
-    }
-    out
-}
-
-fn step(mut m: Machine, to: gn.contract.Direction, extend: bool) {
-    let keys = m.visible_keys()
-    if keys.is_empty() { return }
-    let last = keys.len() - 1u64
-    let columns = if m.layout.view == gn.contract.ViewMode.Grid { std.num.max(m.columns, 1u64) } else { 1u64 }
-    let grouped = m.layout.group != gn.contract.GroupBy.None && columns > 1u64
-    let target: u64 = 0
-    match index_of(keys, m.focus) {
-        .None => { if to == gn.contract.Direction.Up || to == gn.contract.Direction.End { target = last } }
-        .Some(at) => {
-            let lines = lines_of(m, columns)
-            let line: u64 = 0
-            for n in 0..lines.len() { if at >= lines[n].0 && at < lines[n].0 + lines[n].1 { line = n } }
-            let column = at - lines[line].0
-            target = match to {
-                .Home => 0u64
-                .End => last
-                .Left => if grouped && column == 0u64 || at == 0u64 { at } else { at - 1u64 }
-                .Right => if grouped && column + 1u64 >= lines[line].1 { at } else { std.num.min(at + 1u64, last) }
-                .Up => if line == 0u64 { at } else { let l = lines[line - 1u64]; l.0 + std.num.min(column, l.1 - 1u64) }
-                .Down => if line + 1u64 >= lines.len() { at } else { let l = lines[line + 1u64]; l.0 + std.num.min(column, l.1 - 1u64) }
-            }
-        }
-    }
-    let key = keys[target].clone()
-    if extend { select_to(mut m, key, keys) } else { select_only(mut m, key) }
-}
-
-/// Drops the selection of games that `keep` refuses.
-fn unselect(mut m: Machine, gone: Vec<str>) {
-    for key in gone {
-        let _ = m.selected.remove(key)
-        if m.anchor == key { m.anchor = "" }
-        if m.focus == key { m.focus = "" }
-    }
-}
-
-fn prune_selection(mut m: Machine) {
-    let gone: Vec<str> = []
-    for key in m.selected.items_view() {
-        let kept = match m.entries.get_view(key) { .Some(e) => e.visible() && !m.excluded.contains(key), .None => false }
-        if !kept { gone.push(key.clone()) }
-    }
-    unselect(mut m, gone)
-}
-
-fn prune_collapsed(mut m: Machine) {
-    let by = m.layout.group
-    if by == gn.contract.GroupBy.None { return }
-    m.refresh()
-    let gone: Vec<str> = []
-    for r in m.rows {
-        if !m.selected.contains(r.key) { continue }
-        let id = group_id(r, by)
-        if m.layout.collapsed_groups.any(|g| g.by == by && g.id == id) { gone.push(r.key.clone()) }
-    }
-    unselect(mut m, gone)
-}
-
-fn reveal_pending(mut m: Machine) {
-    if m.reveal.is_empty() { return }
-    let key = m.reveal.clone()
-    if index_of(m.visible_keys(), key) is .None { return }
-    m.reveal = ""
-    select_only(mut m, key)
-    m.layout.detail_open = true
-    m.fx.push(.SaveLayout)
-}
-
-pub fn Machine.reveal_entry(mut m: Machine, key: str) {
-    m.search = ""
-    m.layout.scope = .All
-    m.layout.filters = gn.contract.LibraryFilters {}
-    layout_changed(mut m)
-    m.reveal = key.clone()
-    reveal_pending(mut m)
-}
-
-// --- layout and saved views --------------------------------------------------------------------
-
-fn layout_changed(mut m: Machine) {
-    m.query_stale = true
-    reconcile_applied(mut m)
-    m.fx.push(.SaveLayout)
-}
-
-pub fn payload_of(l: gn.contract.LibraryLayout, move scope: gn.contract.LibraryScope) -> gn.contract.SavedViewPayload {
-    gn.contract.SavedViewPayload { scope: if scope is .SavedView(_) { .All } else { move scope }, filters: l.filters.clone(), sort: l.sort, group: l.group, view: l.view }
-}
-
-/// A saved view stays active until the user changes a filter, the order, the groups or the view mode.
-fn reconcile_applied(mut m: Machine) {
-    let .SavedView(id) = m.layout.scope.clone() else { m.applied = .None; return }
-    let .Some(a) = m.applied.clone() else { return }
-    if a.id != id { m.applied = .None; return }
-    if payload_of(m.layout, a.payload.scope.clone()) != a.payload {
-        m.layout.scope = a.payload.scope.clone()
-        m.applied = .None
-    }
-}
-
-fn reconcile_scope(mut m: Machine) {
-    match m.layout.scope.clone() {
-        .Collection(id) => {
-            if m.account_ready && !m.collections.any(|c| c.id == id) {
-                m.layout.scope = .All
-                m.fx.push(.SaveLayout)
-            }
-        }
-        .SavedView(id) => {
-            let found: Option<gn.contract.SavedView> = .None
-            for v in m.saved_views { if v.id == id { found = .Some(v.clone()) } }
-            match found {
-                .None => { m.applied = .None; m.layout.scope = .All; m.fx.push(.SaveLayout) }
-                .Some(v) => {
-                    if payload_of(m.layout, v.payload.scope.clone()) == v.payload { m.applied = .Some(v.clone()) }
-                    else { m.applied = .None; m.layout.scope = v.payload.scope.clone(); m.fx.push(.SaveLayout) }
-                }
-            }
-        }
-        _ => { m.applied = .None }
-    }
-    m.query_stale = true
-}
-
-fn apply_view(mut m: Machine, id: u64) {
-    for n in 0..m.saved_views.len() {
-        if m.saved_views[n].id != id { continue }
-        let v = m.saved_views[n].clone()
-        m.layout.scope = .SavedView(id)
-        m.layout.filters = v.payload.filters.clone()
-        m.layout.sort = v.payload.sort
-        m.layout.group = v.payload.group
-        m.layout.view = v.payload.view
-        m.applied = .Some(move v)
-        layout_changed(mut m)
-        return
-    }
-}
-
-pub fn Machine.can_save_view(m: Machine) -> bool { payload_of(m.layout, m.effective_scope()) != gn.contract.SavedViewPayload {} }
-
-/// The trimmed name, or why it cannot be used.
-pub fn view_name(name: str, views: Vec<gn.contract.SavedView>, except: u64) -> Result<str, gn.contract.ViewError> {
-    let t = name.trim()
-    if t.is_empty() { return .Err(.Empty) }
-    let folded = gn.text.lower(t)
-    for v in views { if v.id != except && gn.text.lower(v.name.trim()) == folded { return .Err(.Duplicate) } }
-    .Ok(t)
-}
-
-fn write_view(mut m: Machine, id: u64, name: str) {
-    if !ready(m) { return }
-    m.view_error = .None
-    let view = gn.contract.SavedView { id: 0u64, name: "", payload: payload_of(m.layout, m.effective_scope()), created_at: m.now }
-    if id == 0u64 {
-        if !m.can_save_view() { return }
-        for v in m.saved_views { view.position = std.num.max(view.position, v.position + 1u64) }
-    } else {
-        let known = false
-        for v in m.saved_views { if v.id == id { view = v.clone(); known = true } }
-        if !known { return }
-    }
-    match view_name(name, m.saved_views, id) {
-        .Err(e) => { m.view_error = .Some(e) }
-        .Ok(n) => {
-            view.name = n.clone()
-            let op = m.next_op()
-            m.view_saves.push((op, view.clone()))
-            m.fx.push(.SaveView { op, view: move view })
-        }
-    }
-}
-
-fn delete_view(mut m: Machine, id: u64) {
-    if !m.saved_views.any(|v| v.id == id) { return }
-    m.saved_views.retain(|v| v.id != id)
-    m.view_saves.retain(|v| v.1.id != id)
-    m.fx.push(.DeleteView(id))
-    if m.layout.scope == gn.contract.LibraryScope.SavedView(id) {
-        m.layout.scope = m.effective_scope()
-        if m.layout.scope is .SavedView(_) { m.layout.scope = .All }
-        layout_changed(mut m)
-    }
-}
-
-fn view_saved(mut m: Machine, op: u64, id: Option<u64>) {
-    let saved: Option<gn.contract.SavedView> = .None
-    for s in m.view_saves { if s.0 == op { saved = .Some(s.1.clone()) } }
-    m.view_saves.retain(|s| s.0 != op)
-    let .Some(v) = saved else { return }
-    let .Some(new_id) = id else { m.view_error = .Some(.Failed); return }
-    if v.id == 0u64 {
-        m.last_saved_view = .Some(gn.contract.SavedViewNotice { id: new_id, name: v.name.clone(), run: op })
-        m.saved_views.push(gn.contract.SavedView { id: new_id, ..v.clone() })
-        return
-    }
-    for n in 0..m.saved_views.len() { if m.saved_views[n].id == v.id { m.saved_views[n] = v.clone() } }
-}
-
-fn set_hidden(mut m: Machine, keys: Vec<str>, hidden: bool) {
-    let changed: Vec<str> = []
-    for k in keys { if m.hidden.contains(k) != hidden && !changed.contains(k) { changed.push(k.clone()) } }
-    if changed.is_empty() { return }
-    for k in changed { if hidden { m.hidden.insert(k.clone()) } else { let _ = m.hidden.remove(k) } }
-    m.rows_stale = true
-    m.fx.push(.SaveHidden { keys: changed.clone(), hidden })
-    if hidden {
-        unselect(mut m, changed)
-        let op = m.next_op()
-        m.last_hidden = .Some(gn.contract.HiddenNotice { keys: move changed, hidden, run: op })
-    }
-}
-
-fn collapse_all(mut m: Machine, collapsed: bool) {
-    let by = m.layout.group
-    if by == gn.contract.GroupBy.None { return }
-    m.refresh()
-    m.layout.collapsed_groups.retain(|g| g.by != by)
-    if collapsed { for g in m.q.groups { m.layout.collapsed_groups.push(gn.contract.CollapsedGroup { by, id: g.id.clone() }) } }
-    layout_changed(mut m)
-    prune_collapsed(mut m)
-}
-
-fn toggle_group(mut m: Machine, id: str) {
-    let by = m.layout.group
-    if by == gn.contract.GroupBy.None { return }
-    let was = m.layout.collapsed_groups.any(|g| g.by == by && g.id == id)
-    if was { m.layout.collapsed_groups.retain(|g| !(g.by == by && g.id == id)) } else { m.layout.collapsed_groups.push(gn.contract.CollapsedGroup { by, id: id.clone() }) }
-    layout_changed(mut m)
-    prune_collapsed(mut m)
-}
+// Selection and saved-view helpers live in `selection.blood` and `saved_views.blood`.
 
 // --- account, cache and scans ------------------------------------------------------------------
 
@@ -639,7 +392,7 @@ pub fn Machine.set_account(mut m: Machine, id: str) {
         providers: std.mem.take(mut m.providers), layout: m.layout.clone(), access: m.access, now: m.now, op: m.op
         playtime: std.mem.take(mut m.playtime), running: std.mem.take(mut m.running), inferred: Map.new()
         covers: Map.new(), shared_excluded: m.shared_excluded.clone(), favorites_active: m.favorites_active
-        generation: m.generation, columns: m.columns, fx: std.mem.take(mut m.fx), account: id.clone()
+        generation: m.generation, columns: m.columns, fx: std.mem.take(mut m.fx), account: id.clone(), watched: m.watched
     }
     m = move kept
     if id.is_empty() { return }
@@ -891,6 +644,7 @@ fn account_synced(mut m: Machine, op: u64, entries: Vec<AccountEntry>, collectio
 
 fn merge_games(mut m: Machine, games: Vec<Game>) {
     let ids: Vec<u64> = []
+    let seen: Set<u64> = Set.new()
     for g in games {
         let next = g.clone()
         next.cover_file = .None
@@ -901,7 +655,7 @@ fn merge_games(mut m: Machine, games: Vec<Game>) {
             if was.cover_url == next.cover_url { next.cover_file = was.cover_file.clone(); next.cover_failed_at = was.cover_failed_at }
         }
         m.games.insert(g.id, move next)
-        if !ids.contains(g.id) { ids.push(g.id) }
+        if seen.insert(g.id) { ids.push(g.id) }
     }
     if ids.is_empty() { return }
     m.rows_stale = true
@@ -985,19 +739,41 @@ fn plan_covers(mut m: Machine, retry: bool) {
 
 fn queue_covers(mut m: Machine, ids: Vec<u64>) {
     if !reachable(m) { return }
-    for id in ids { if wants_cover(m, id, true) && !m.cover_running.contains(id) && !m.cover_waiting.contains(id) { m.cover_waiting.push(id) } }
+    for id in ids {
+        if wants_cover(m, id, true) && !m.cover_running.contains(id) && m.cover_queued.insert(id) {
+            m.cover_waiting.push(id)
+        }
+    }
     start_covers(mut m)
 }
 
+pub fn Machine.set_watched(mut m: Machine, on: bool) {
+    if m.watched == on { return }
+    m.watched = on
+    if on {
+        start_covers(mut m)
+        plan_artwork(mut m)
+    }
+}
+
 fn start_covers(mut m: Machine) {
-    while m.cover_running.len() < MAX_COVERS && !m.cover_waiting.is_empty() {
-        let game_id = m.cover_waiting[0]
-        m.cover_waiting.retain(|x| x != game_id)
+    if !m.watched { return }
+    while m.cover_running.len() < MAX_COVERS && m.cover_head < m.cover_waiting.len() {
+        let game_id = m.cover_waiting[m.cover_head]
+        m.cover_head += 1u64
+        let _ = m.cover_queued.remove(game_id)
         let url: str = ""
         if m.games.get_view(game_id) is .Some(g) { if g.cover_url is .Some(u) { url = cover_address(u).unwrap_or("") } }
         if url.is_empty() { continue }
         m.cover_running.push(game_id)
         m.fx.push(.FetchCover { game_id, url })
+    }
+    if m.cover_head >= m.cover_waiting.len() {
+        m.cover_waiting.clear()
+        m.cover_head = 0u64
+    } else if m.cover_head >= 128u64 && m.cover_head * 2u64 >= m.cover_waiting.len() {
+        m.cover_waiting = m.cover_waiting[m.cover_head..m.cover_waiting.len()].to_vec()
+        m.cover_head = 0u64
     }
 }
 
@@ -1014,7 +790,7 @@ fn cover_done(mut m: Machine, game_id: u64, file: Option<str>) {
 }
 
 fn plan_artwork(mut m: Machine) {
-    if !reachable(m) { return }
+    if !m.watched || !reachable(m) { return }
     let want = match m.catalog.focused { .Some(id) => Option.Some(id), .None => if m.layout.detail_open { selected_game(mut m) } else { Option<u64>.None } }
     // The first page shows the picture of the last game.
     if want is .None || want is .Some(id) && m.artwork_known.contains(id) {
@@ -1081,14 +857,18 @@ fn favorites_synced(mut m: Machine, op: u64, ids: Vec<u64>, error: Option<gn.con
     if op != m.favorites_op { return }
     m.favorites_op = 0u64
     if error is .None {
+        let remote: Set<u64> = Set.new()
         for id in ids {
+            let _ = remote.insert(id)
             let f = m.favorites.lookup(id).unwrap_or(Favorite {})
             if !f.pending && !f.on { put_favorite(mut m, id, true, false) }
         }
-        for id in m.favorites.keys() {
+        let drop_ids: Vec<u64> = []
+        for id in m.favorites.keys_view() {
             let f = m.favorites.lookup(id).unwrap_or(Favorite {})
-            if f.on && !f.pending && !ids.contains(id) { put_favorite(mut m, id, false, false) }
+            if f.on && !f.pending && !remote.contains(id) { drop_ids.push(id) }
         }
+        for id in drop_ids { put_favorite(mut m, id, false, false) }
     }
     plan_favorites(mut m)
 }
@@ -1120,8 +900,16 @@ fn remove_entry(mut m: Machine, key: str, allow_rediscovery: bool) {
 }
 
 /// Drops the entries of a store that the host manages itself, for example removed DRM-free games.
-pub fn Machine.set_running(mut m: Machine, move running: Map<str, i64>) { m.running = move running; m.rows_stale = true }
-pub fn Machine.set_playtime(mut m: Machine, move playtime: Map<str, gn.contract.PlaytimeView>) { m.playtime = move playtime; m.rows_stale = true }
+pub fn Machine.set_running(mut m: Machine, move running: Map<str, i64>) {
+    if m.running == running { return }
+    m.running = move running
+    m.rows_stale = true
+}
+pub fn Machine.set_playtime(mut m: Machine, move playtime: Map<str, gn.contract.PlaytimeView>) {
+    if m.playtime == playtime { return }
+    m.playtime = move playtime
+    m.rows_stale = true
+}
 
 pub fn Machine.set_cover(mut m: Machine, key: str, file: Option<str>) {
     match file { .Some(f) => m.covers.insert(key.clone(), f.clone()), .None => { let _ = m.covers.remove(key) } }
@@ -1201,10 +989,10 @@ fn dispatch(mut m: Machine, input: gn.contract.LibraryInput) {
         .ApplyView(id) => apply_view(mut m, id)
         .SetHidden { keys, hidden } => set_hidden(mut m, keys, hidden)
         .SelectAll => {
-            let keys = m.visible_keys()
+            m.refresh()
             m.selected = Set.new()
-            for k in keys { m.selected.insert(k.clone()) }
-            if index_of(keys, m.focus) is .None { m.focus = if keys.is_empty() { "" } else { keys[0].clone() } }
+            for n in m.q.order { m.selected.insert(m.rows[n].key.clone()) }
+            if visible_index_of(m, m.focus) is .None { m.focus = if m.q.order.is_empty() { "" } else { m.rows[m.q.order[0]].key.clone() } }
             m.anchor = m.focus.clone()
         }
         .ClearSelection => { m.selected = Set.new(); m.anchor = ""; m.focus = "" }

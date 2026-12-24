@@ -19,6 +19,7 @@ pub layer gn.contract.Backend.Engine(board: std.sync.Shared<std.sync.Mutex<Board
 /// Between two pictures that no command asked for, in nanoseconds.
 const CALM: u64 = 120_000_000
 const STEP: u64 = 200_000_000
+const STEP_TRAY: u64 = 500_000_000
 
 fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
@@ -69,7 +70,8 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
     hand_out(mut c, quick, slow, stays, keep, ex)
     while !c.quit {
         let batch: Vec<Msg> = []
-        if std.sync.Channel.recv_timeout(msgs, STEP) is .Ok(m) { batch.push(move m) }
+        let wait_ns = if c.watched || !c.play.runs.is_empty() { STEP } else { STEP_TRAY }
+        if std.sync.Channel.recv_timeout(msgs, wait_ns) is .Ok(m) { batch.push(move m) }
         for _ in 0..400u64 { if std.sync.Channel.try_recv(msgs) is .Ok(m) { batch.push(move m) } else { break } }
         while gn.os.next_event() is .Some(line) { if line == "tray on" { labels = ("", "", "") }; batch.push(.Outside(line)) }
         c.now = seconds()
@@ -151,7 +153,7 @@ fn worker(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, idle: std.sy
             match move next {
                 .Ok(job) => do_job(move job, ex)
                 // A job may have come between the timeout and the count above.
-                .Err(_) => match std.sync.Channel.try_recv(jobs) { .Ok(job) => do_job(move job, ex), .Err(_) => return }
+                .Err(_) => match std.sync.Channel.try_recv(jobs) { .Ok(job) => do_job(move job, ex), .Err(_) => { let _ = std.mem.trim_heap(); return } }
             }
         }
     }
@@ -194,7 +196,15 @@ fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>
         let first: Option<StoreJob> = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => .Some(move job), .Err(_) => return }
         if first is .Some(job) && job is .Log { .. } && std.sync.Channel.len(jobs) == 0u64 { log_job(job); return }
         let saving: Saving = if std.sync.Shared.with(lost, |a| a.load(.SeqCst)) == 0u64 { .Works } else { .Never }
-        let done = saving is .Works && try { provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { keep_loop(mut first, jobs, mut saving, rest) }; true } catch { _ => false }
+        let opts = sql.sqlite.OpenOptions { trusted: true, stmt_cache: .Lru { cap: 128u64 } }
+        let done = saving is .Works && try {
+            provide { sql.sqlite.Open(path, opts) } {
+                gn.store.tune()
+                keep_loop(mut first, jobs, mut saving, rest)
+                gn.store.finish()
+            }
+            true
+        } catch { _ => false }
         // Secrets and the log do not need the file.
         if !done {
             if saving is .Works { saving = .NotNow }

@@ -295,7 +295,7 @@ pub fn statusbar(a: App, mut v: ui.View<Msg>) {
                 })
             }
             gn.uikit.flex(mut v, "f")
-            if a.snap.library is .Some(l) {
+            if a.snap.library is .Some(l) && l.scope_counts.running > 0u64 {
                 for r in l.rows {
                     if !r.running { continue }
                     let time = if r.session_started_at is .Some(at) { clock(a.snap.now - at) } else { a.t("Library::Unknown") }

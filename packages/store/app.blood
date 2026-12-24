@@ -124,6 +124,15 @@ fn save_rights(tx: sql.Tx, r: PluginRights) needs { sql.Db } fails { sql.Error }
     for x in r.names { run(tx, sql"INSERT INTO plugin_game_names (account_id, plugin_id, entry_key, name) VALUES (${a}, ${p}, ${x.key}, ${x.name})")? }
 }
 
+const KEY_SEP: str = "\x1f"
+
+@derive(sql.Row)
+struct PlaceOwnedRow { owner: str, id: str, kind: str, path: str }
+@derive(sql.Row)
+struct LaunchOwnedRow { owner: str, entry_key: str, place_id: str }
+@derive(sql.Row)
+struct NameOwnedRow { owner: str, entry_key: str, name: str }
+
 fn load_plugins(tx: sql.Tx) -> PluginDocs needs { sql.Db } fails { sql.Error } {
     let out = PluginDocs {}
     let versions: Map<str, Kept> = Map.new()
@@ -135,14 +144,37 @@ fn load_plugins(tx: sql.Tx) -> PluginDocs needs { sql.Db } fails { sql.Error } {
         let .Some(now) = versions.lookup("current ${r.id}") else { fail sql.Error.Decode }
         out.installed.push(InstalledPlugin { now, before: versions.lookup("previous ${r.id}"), key: r.publisher_key.clone(), development: r.development, bundle: r.bundle_id.clone() ?? "", bundle_name: r.bundle_name.clone() ?? "", sequence: r.update_sequence })
     }
-    for g in tx.query_as<GrantRow>(sql"SELECT * FROM plugin_grants ORDER BY account_id, plugin_id")? {
-        let (a, p) = (g.account_id.clone(), g.plugin_id.clone())
-        let r = PluginRights { plugin: p.clone(), account: a.clone(), granted: texts_of(tx, sql"SELECT permission AS value FROM plugin_permissions WHERE account_id = ${a} AND plugin_id = ${p} ORDER BY permission")? }
-        for x in tx.query_as<PlaceRow>(sql"SELECT id, kind, path FROM plugin_places WHERE account_id = ${a} AND plugin_id = ${p} ORDER BY id")? { r.places.push(Place { id: x.id.clone(), kind: unword<PlaceKind>(x.kind)?, path: x.path.clone() }) }
-        let arguments = lines_of(tx.query_as<Line>(sql"SELECT entry_key AS owner, value FROM plugin_launch_arguments WHERE account_id = ${a} AND plugin_id = ${p} ORDER BY entry_key, position")?)
-        for x in tx.query_as<LaunchRow>(sql"SELECT entry_key, place_id FROM plugin_launches WHERE account_id = ${a} AND plugin_id = ${p} ORDER BY entry_key")? { r.launches.push(CustomLaunch { key: x.entry_key.clone(), program: x.place_id.clone(), arguments: arguments.lookup(x.entry_key) ?? [] }) }
-        for x in tx.query_as<NameRow>(sql"SELECT entry_key, name FROM plugin_game_names WHERE account_id = ${a} AND plugin_id = ${p} ORDER BY entry_key")? { r.names.push(GivenName { key: x.entry_key.clone(), name: x.name.clone() }) }
-        out.rights.push(r)
+    let grants = tx.query_as<GrantRow>(sql"SELECT * FROM plugin_grants ORDER BY account_id, plugin_id")?
+    if grants.is_empty() { return out }
+    // Bulk-load grant child tables in 5 flat queries instead of 5*N queries.
+    let sep = KEY_SEP.clone()
+    let perms = lines_of(tx.query_as<Line>(sql"SELECT account_id || ${sep} || plugin_id AS owner, permission AS value FROM plugin_permissions ORDER BY account_id, plugin_id, permission")?)
+    let places: Map<str, Vec<Place>> = Map.new()
+    for x in tx.query_as<PlaceOwnedRow>(sql"SELECT account_id || ${sep} || plugin_id AS owner, id, kind, path FROM plugin_places ORDER BY account_id, plugin_id, id")? {
+        let list = places.remove(x.owner) ?? []
+        list.push(Place { id: x.id.clone(), kind: unword<PlaceKind>(x.kind)?, path: x.path.clone() })
+        places.insert(x.owner.clone(), move list)
+    }
+    let launch_args = lines_of(tx.query_as<Line>(sql"SELECT account_id || ${sep} || plugin_id || ${sep} || entry_key AS owner, value FROM plugin_launch_arguments ORDER BY account_id, plugin_id, entry_key, position")?)
+    let launches: Map<str, Vec<CustomLaunch>> = Map.new()
+    for x in tx.query_as<LaunchOwnedRow>(sql"SELECT account_id || ${sep} || plugin_id AS owner, entry_key, place_id FROM plugin_launches ORDER BY account_id, plugin_id, entry_key")? {
+        let list = launches.remove(x.owner) ?? []
+        list.push(CustomLaunch { key: x.entry_key.clone(), program: x.place_id.clone(), arguments: launch_args.lookup("${x.owner}$KEY_SEP${x.entry_key}") ?? [] })
+        launches.insert(x.owner.clone(), move list)
+    }
+    let names: Map<str, Vec<GivenName>> = Map.new()
+    for x in tx.query_as<NameOwnedRow>(sql"SELECT account_id || ${sep} || plugin_id AS owner, entry_key, name FROM plugin_game_names ORDER BY account_id, plugin_id, entry_key")? {
+        let list = names.remove(x.owner) ?? []
+        list.push(GivenName { key: x.entry_key.clone(), name: x.name.clone() })
+        names.insert(x.owner.clone(), move list)
+    }
+    for g in grants {
+        let key = "${g.account_id}$KEY_SEP${g.plugin_id}"
+        out.rights.push(PluginRights {
+            plugin: g.plugin_id.clone(), account: g.account_id.clone()
+            granted: perms.remove(key) ?? [], places: places.remove(key) ?? []
+            launches: launches.remove(key) ?? [], names: names.remove(key) ?? []
+        })
     }
     out
 }

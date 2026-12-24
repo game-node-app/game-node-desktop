@@ -14,7 +14,15 @@ for arg in "$@"; do
         *.ll) ir=1 ;;
     esac
 done
-if [[ $windows == 0 || $ir == 1 ]]; then exec "$clang" "$@"; fi
+if [[ $windows == 0 || $ir == 1 ]]; then
+    if [[ $windows == 0 && $link == 1 && $ir == 0 ]]; then
+        extra=()
+        command -v ld.lld >/dev/null 2>&1 && extra+=("-fuse-ld=lld")
+        [[ ${GNB_RELEASE:-0} == 1 ]] && extra+=("-Wl,--gc-sections")
+        exec "$clang" "${extra[@]}" "$@"
+    fi
+    exec "$clang" "$@"
+fi
 if [[ ! -d "$xwin/sdk" ]]; then
     echo "blood-clang: no Windows SDK in $xwin (run scripts/gnb deps --windows-sdk)" >&2
     exit 1
@@ -34,7 +42,9 @@ if [[ $link == 1 ]]; then
         done
         set -- "${args[@]}" "$GNB_RESOURCE"
     fi
-    exec "$clang" "-L$xwin/crt/lib/x86_64" "-L$xwin/sdk/lib/um/x86_64" "-L$xwin/sdk/lib/ucrt/x86_64" "$@"
+    extra=()
+    [[ ${GNB_RELEASE:-0} == 1 ]] && extra+=("-Wl,/OPT:REF,/OPT:ICF")
+    exec "$clang" "-L$xwin/crt/lib/x86_64" "-L$xwin/sdk/lib/um/x86_64" "-L$xwin/sdk/lib/ucrt/x86_64" "${extra[@]}" "$@"
 fi
 exec "$clang" -isystem "$xwin/crt/include" -isystem "$xwin/sdk/include/ucrt" \
     -isystem "$xwin/sdk/include/um" -isystem "$xwin/sdk/include/shared" \

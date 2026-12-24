@@ -6,22 +6,46 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 export PATH="$HOME/.blood/bin:$PATH" GNB_ROOT="$root" GNB_HERE="$PWD"
 export BLOOD_CC="${BLOOD_CC:-$root/scripts/blood-clang}"
 tools="$HOME/.cache/gamenode-blood/tools"
-tool="$tools/gnb-$(find "$root/packages/devtool" -name '*.blood' ! -name '*_tests.blood' -print0 | sort -z | xargs -0 cat | sha256sum | cut -c1-16)"
+# Include toolchain version and devtool sources in the binary key.
+srcs=()
+for f in "$root"/packages/devtool/*.blood; do
+    [[ $f == *_tests.blood ]] && continue
+    srcs+=("$f")
+done
+ver=$("$HOME/.blood/bin/blood" -V 2>/dev/null || echo 0)
+hash=$( { printf '%s\n' "$ver"; cat "${srcs[@]}"; } | sha256sum | cut -c1-16 )
+tool="$tools/gnb-$hash"
 if [[ ! -x $tool ]]; then
     mkdir -p "$tools"
     exec 9>"$tools/.lock"
     flock 9
     if [[ ! -x $tool ]]; then
-        work=$(mktemp -d "$tools/build.XXXXXX")
-        trap 'rm -rf "$work"' EXIT
-        mkdir "$work/packages"
-        cp -r "$root/packages/devtool" "$work/packages/"
-        printf 'Workspace {\n    members: ["packages/devtool"]\n}\n' >"$work/workspace.blood"
-        (cd "$work" && blood pkg lock >/dev/null && blood build gn.dev.main -o "$work/gnb") >&2
-        find "$tools" -maxdepth 1 -name 'gnb-*' -mtime +7 -delete
-        mv "$work/gnb" "$tool"
-        rm -rf "$work"
-        trap - EXIT
+        work="$tools/build"
+        mkdir -p "$work/packages/devtool"
+        # Sync non-test sources into persistent build dir to keep Blood's incremental cache.
+        for f in "${srcs[@]}"; do
+            base=${f##*/}
+            if [[ ! -f "$work/packages/devtool/$base" ]] || ! cmp -s "$f" "$work/packages/devtool/$base"; then
+                cp "$f" "$work/packages/devtool/$base"
+            fi
+        done
+        for f in "$work"/packages/devtool/*.blood; do
+            [[ -e $f ]] || continue
+            base=${f##*/}
+            [[ -f "$root/packages/devtool/$base" && $base != *_tests.blood ]] || rm -f "$f"
+        done
+        ws='Workspace {\n    members: ["packages/devtool"]\n}\n'
+        if [[ ! -f "$work/workspace.blood" ]] || [[ $(cat "$work/workspace.blood") != $(printf "$ws") ]]; then
+            printf "$ws" >"$work/workspace.blood"
+        fi
+        pkg_stamp=$(sha256sum "$work/packages/devtool/package.blood" "$work/workspace.blood" | sha256sum | cut -c1-16)
+        if [[ ! -f "$work/package.lock" || ! -f "$work/.pkg-stamp" || $(cat "$work/.pkg-stamp") != "$pkg_stamp" ]]; then
+            (cd "$work" && blood pkg lock >/dev/null) >&2
+            printf '%s\n' "$pkg_stamp" >"$work/.pkg-stamp"
+        fi
+        (cd "$work" && blood build gn.dev.main -o "$work/gnb.tmp") >&2
+        find "$tools" -maxdepth 1 -name 'gnb-*' ! -name "gnb-$hash" -delete
+        mv "$work/gnb.tmp" "$tool"
     fi
     exec 9>&-
 fi

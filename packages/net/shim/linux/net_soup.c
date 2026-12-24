@@ -33,7 +33,7 @@ typedef struct NetTransfer {
     int connected;
     int timed_out;
     int connect_timed_out;
-    int user_cancelled;
+    atomic_int user_cancelled;
     int op_done;
     GError *op_error;
     gssize op_result;
@@ -146,12 +146,12 @@ static void on_network_event(SoupMessage *msg, GSocketClientEvent event, GIOStre
 static void on_token_cancelled(GCancellable *cancellable, gpointer data) {
     (void)cancellable;
     NetTransfer *t = (NetTransfer *)data;
-    t->user_cancelled = 1;
+    atomic_store(&t->user_cancelled, 1);
     if (t->cancellable != NULL) g_cancellable_cancel(t->cancellable);
 }
 
 static int32_t classify_error(NetTransfer *t, const GError *error) {
-    if (t->user_cancelled || (t->token != NULL && atomic_load(&t->token->triggered) != 0)) {
+    if (atomic_load(&t->user_cancelled) || (t->token != NULL && atomic_load(&t->token->triggered) != 0)) {
         return BLOOD_NET_ERR_CANCELLED;
     }
     if (t->timed_out || t->connect_timed_out) return BLOOD_NET_ERR_TIMEOUT;
@@ -162,7 +162,7 @@ static int32_t classify_error(NetTransfer *t, const GError *error) {
     if (error->domain == G_IO_ERROR) {
         switch (error->code) {
             case G_IO_ERROR_CANCELLED:
-                return t->user_cancelled ? BLOOD_NET_ERR_CANCELLED : BLOOD_NET_ERR_TIMEOUT;
+                return atomic_load(&t->user_cancelled) ? BLOOD_NET_ERR_CANCELLED : BLOOD_NET_ERR_TIMEOUT;
             case G_IO_ERROR_TIMED_OUT:
                 return BLOOD_NET_ERR_TIMEOUT;
             case G_IO_ERROR_HOST_NOT_FOUND:
@@ -288,7 +288,7 @@ static void free_transfer(NetTransfer *t) {
         g_main_context_pop_thread_default(t->ctx);
         g_main_context_unref(t->ctx);
     }
-    free(t->header_blob);
+    g_free(t->header_blob);
     free(t);
 }
 
@@ -397,7 +397,7 @@ int64_t blood_net_send(
         g_bytes_unref(bytes);
     }
 
-    if (!t->user_cancelled) {
+    if (!atomic_load(&t->user_cancelled)) {
         arm_timer(t);
         t->op_done = 0;
         soup_session_send_async(t->session, t->msg, G_PRIORITY_DEFAULT, t->cancellable, on_send_ready, t);
@@ -406,7 +406,7 @@ int64_t blood_net_send(
         t->op_done = 1;
     }
 
-    if (t->user_cancelled || t->timed_out || t->connect_timed_out) {
+    if (atomic_load(&t->user_cancelled) || t->timed_out || t->connect_timed_out) {
         int32_t code = classify_error(t, t->op_error);
         if (t->op_error != NULL) g_error_free(t->op_error);
         free_transfer(t);
@@ -454,14 +454,14 @@ int64_t blood_net_read(uint64_t handle, uint8_t *out, size_t out_len) {
     if (out_len == 0u) return 0;
     if (out == NULL) return BLOOD_NET_ERR_PROTOCOL;
     if (t->stream == NULL) return 0;
-    if (t->user_cancelled || t->timed_out) return classify_error(t, NULL);
+    if (atomic_load(&t->user_cancelled) || t->timed_out) return classify_error(t, NULL);
     t->op_done = 0;
     t->op_result = 0;
     t->op_error = NULL;
     arm_timer(t);
     g_input_stream_read_async(t->stream, out, out_len, G_PRIORITY_DEFAULT, t->cancellable, on_read_ready, t);
     pump_op(t);
-    if (t->user_cancelled || t->timed_out || t->connect_timed_out) {
+    if (atomic_load(&t->user_cancelled) || t->timed_out || t->connect_timed_out) {
         if (t->op_error != NULL) g_error_free(t->op_error);
         return classify_error(t, NULL);
     }

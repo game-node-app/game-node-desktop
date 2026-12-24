@@ -1,9 +1,7 @@
 Package {
     name: "gn.net"
     src: "."
-    deps: [
-        Dep { name: "brotli", source: .Blood }
-    ]
+    deps: []
     ffi: Ffi {
         symbols: ["blood_net_*"]
         common: Link { include_dirs: [".", "shim"], c_sources: ["shim/transfer.c"] }

@@ -428,22 +428,27 @@ pub fn open_saves(key: str) -> Msg { .All([.Do(.Local(.LoadHistory(registration_
 // ---- Many -------------------------------------------------------------------------------------
 
 fn many(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
-    let rows: Vec<gn.contract.Row> = [r.clone() for r in l.rows if l.selected.contains(r.key)]
-    let n = rows.len()
-    let stores: Vec<str> = []
+    let sel = selected_set(l)
+    let rows: Vec<gn.contract.Row> = []
+    let stores: Set<str> = Set.new()
+    let first_store = ""
     let installed: u64 = 0
     let seconds: Option<i64> = .None
     let known: u64 = 0
     let stars: u64 = 0
     let matched: u64 = 0
-    for r in rows {
-        if !stores.contains(r.provider_name) { stores.push(r.provider_name.clone()) }
+    let n: u64 = 0
+    for r in l.rows {
+        if !sel.contains(r.key) { continue }
+        n += 1u64
+        if rows.len() < 60u64 { rows.push(r.clone()) }
+        if stores.insert(r.provider_name.clone()) && first_store.is_empty() { first_store = r.provider_name.clone() }
         if r.installed { installed += 1u64 }
         if r.playtime.seconds is .Some(s) && s >= 0 { seconds = .Some((seconds ?? 0) + s) }
         if r.gamenode is .Some(_) { known += 1u64 }
         if r.status is .Matched { .. } { matched += 1u64; if r.is_favorite { stars += 1u64 } }
     }
-    let store = if stores.len() == 1u64 { stores[0].clone() } else { a.t1("Detail::{} stores", "${stores.len()}") }
+    let store = if stores.len() == 1u64 { first_store } else { a.t1("Detail::{} stores", "${stores.len()}") }
     let line = if n > 0u64 && installed == n { a.t1("Detail::{} · all installed", store) } else { a.t2("Detail::{} · {} installed", store, "$installed") }
     let room = w - 32.0
     v.scroll("many", ui.Box { h: .Fill }, |mut v| {
@@ -489,139 +494,9 @@ fn many(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
                     gn.uikit.icon_button(mut v, "x", .X, a.t1("Detail::Remove {} from selection", r.title), gn.uikit.IconBtn { icon_size: 14.0 }, .Lib(.Select { key: r.key.clone(), mode: .Toggle }))
                 })
             }
+            if n > rows.len() {
+                gn.uikit.txt_fill(mut v, "more", "+${n - rows.len()}", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, align: .Center })
+            }
         })
     })
-}
-
-// ---- Menus of games ---------------------------------------------------------------------------
-
-/// Where the item `n` of an open menu starts, to line up its submenu.
-fn sub_msg(mut v: ui.View<Msg>, items: [gn.uikit.MenuItem<Msg>], head: f32, at: ui.Rect, width: f32, total: f32, menu: Menu) -> Msg {
-    let (x, y) = gn.uikit.place(mut v, at, width, total, false, 0.0)
-    let dy: f32 = head
-    for n in 0..items.len() { dy += items[n].height() + 1.0 }
-    .OpenSub { menu: menu.clone(), x: if x + width + 230.0 > v.width() { x - 224.0 } else { x + width + 4.0 }, y: y + dy }
-}
-
-pub fn game_menu(a: App, mut v: ui.View<Msg>) {
-    let .Some(l) = a.snap.library else { return }
-    let keys = l.selected.clone()
-    if keys.is_empty() { return }
-    let many = keys.len() > 1u64
-    let rows: Vec<gn.contract.Row> = [r.clone() for r in l.rows if keys.contains(r.key)]
-    if rows.is_empty() { return }
-    let r = rows[0].clone()
-    let act = l.actions
-    let items: Vec<gn.uikit.MenuItem<Msg>> = []
-    let matched: Vec<str> = [x.key.clone() for x in rows if x.status is .Matched { .. }]
-    let known: Vec<str> = [x.key.clone() for x in rows if x.gamenode is .Some(_)]
-    let not_yet = a.t("Library::Add to GameNode first")
-    let dir = if l.detail is .Some(d) && d.row.key == r.key { d.install_dir.clone() } else { "" }
-    if !many {
-        items.push(gn.uikit.MenuItem { label: a.t("Library::Play"), icon: .Some(.PlayerPlay), keys: if act.play.ok() { "Enter" } else { "" }, disabled: !act.play.ok(), note: why_not(a, act.play), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Play })) })
-        if !r.installed && act.install != gn.contract.Availability.Disabled(.NoInstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Install"), icon: .Some(.Download), disabled: !act.install.ok(), note: why_not(a, act.install), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Install })) }) }
-        if r.installed && !dir.is_empty() { items.push(gn.uikit.item(a.t("Library::Open install folder"), .FolderOpen, .Do(.OpenFolder(r.key.clone())))) }
-        items.push(gn.uikit.divider())
-    }
-    let add = gn.uikit.MenuItem<Msg> { label: a.t("Library::Add to GameNode…"), icon: .Some(.Plus), disabled: !act.add_to_gamenode.ok(), note: why_not(a, act.add_to_gamenode), msg: .Some(.Lib(.OpenAdd)) }
-    if !many {
-        if r.gamenode is .Some(_) && r.status.game_id() is .Some(id) { items.push(gn.uikit.item(a.t("Library::Edit on GameNode…"), .Link, .Do(.OpenWeb(.Game(id))))) } else { items.push(move add) }
-        items.push(gn.uikit.MenuItem { label: a.t(if act.change_match { "Library::Change match…" } else { "Library::Match…" }), icon: .Some(.Link), disabled: !act.match_game.ok(), note: why_not(a, act.match_game), msg: .Some(.Lib(.OpenMatch)) })
-        if !matched.is_empty() { items.push(gn.uikit.MenuItem { label: a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), icon: .Some(if r.is_favorite { .StarFilled } else { .Star }), tint: if r.is_favorite { gn.uikit.COLOR_WARNING } else { 0u32 }, keys: "F", msg: .Some(.Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite })) }) }
-    } else {
-        items.push(move add)
-        let can = rows.any(|x| x.gamenode is .Some(g) && g.status is .Some(_))
-        let open = sub_msg(mut v, items, 60.0, a.at, 292.0, 420.0, .Status)
-        items.push(gn.uikit.MenuItem { label: a.t("Library::Change status"), icon: .Some(.Bookmark), more: true, disabled: !can, note: if can { "" } else { not_yet.clone() }, msg: .Some(move open) })
-        let all = !matched.is_empty() && !rows.any(|x| x.status is .Matched { .. } && !x.is_favorite)
-        items.push(gn.uikit.MenuItem { label: a.t(if all { "Library::Remove from favorites" } else { "Library::Add to favorites" }), icon: .Some(if all { .StarFilled } else { .Star }), tint: if all { gn.uikit.COLOR_WARNING } else { 0u32 }, disabled: matched.is_empty(), note: if matched.is_empty() { reason(a, .NotMatched) } else { "" }, msg: .Some(.Lib(.SetFavorites { keys: matched.clone(), favorite: !all })) })
-    }
-    let off = if known.is_empty() { not_yet.clone() } else if l.collections.is_empty() { a.t("Library::No collections") } else { "" }
-    let open = sub_msg(mut v, items, 60.0, a.at, 292.0, 420.0, .Collections)
-    items.push(gn.uikit.MenuItem { label: a.t("Library::Add to collection"), icon: .Some(.Bookmark), more: true, disabled: !off.is_empty(), note: off, msg: .Some(move open) })
-    if !many {
-        items.push(gn.uikit.divider())
-        items.push(gn.uikit.MenuItem { label: a.t("Library::Game tools…"), icon: .Some(.Tool), disabled: r.running, note: if r.running { a.t("Library::Running") } else { "" }, msg: .Some(.Do(.Tool(.Open(r.key.clone())))) })
-        items.push(gn.uikit.item(a.t("Diary::Game diary"), .Notebook, .Diary(r.key.clone())))
-        if has_saves(a, r) { items.push(gn.uikit.item(a.t("Library::Local save protection"), .ShieldCheck, open_saves(r.key))) }
-        if l.detail is .Some(d) && d.achievement_backend { items.push(gn.uikit.item(a.t("Library::View achievements"), .Trophy, .Do(.LoadAchievements(r.key.clone())))) }
-    }
-    items.push(gn.uikit.divider())
-    let hide = rows.any(|x| !x.hidden)
-    items.push(gn.uikit.item(a.t(if hide { "Library::Hide from library" } else { "Library::Show in library" }), if hide { .EyeOff } else { .Eye }, .Lib(.SetHidden { keys: keys.clone(), hidden: hide })))
-    if !many && gn.contract.is_manual_key(r.key) {
-        items.push(gn.uikit.divider())
-        items.push(gn.uikit.item(a.t("Library::Game settings…"), .Settings, .Show(.LocalEditor(r.key.clone()))))
-        items.push(gn.uikit.item(a.t("Library::Locate executable…"), .MapPin, .Do(.Local(.Relocate(registration_id(r.key))))))
-        items.push(gn.uikit.MenuItem { label: a.t("Library::Remove from library…"), icon: .Some(.Trash), danger: true, msg: .Some(.Show(.RemoveLocal(r.key.clone()))) })
-    }
-    let p = gn.uikit.menu_open(mut v, "game-menu", a.at, 292.0, gn.uikit.menu_height(items) + 58.0, false, Msg.CloseMenu)
-    v.row("head", ui.Box { h: .Fixed { pt: 48.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }, |mut v| {
-        cover(a, mut v, "c", if many { .None } else { r.cover_file.clone() }, "", 24.0, 32.0, gn.uikit.RADIUS_XS, false, false)
-        v.col("t", ui.Box { h: .Hug }, |mut v| {
-            gn.uikit.txt_fill(mut v, "n", if many { a.t1("Library::{} games selected", "${keys.len()}") } else { r.title.clone() }, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
-            let names: Vec<str> = []
-            for x in rows { if !names.contains(x.provider_name) { names.push(x.provider_name.clone()) } }
-            gn.uikit.txt_fill(mut v, "s", if many { std.text.join(names, " · ") } else { a.t1(if r.installed { "Library::{} · Installed" } else { "Library::{} · Not installed" }, r.provider_name) }, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
-        })
-    })
-    v.col("dl", ui.Box { h: .Fixed { pt: 9.0 }, justify: .Center }, |mut v| { gn.uikit.hr(mut v, "l", gn.uikit.COLOR_BORDER_OVERLAY) })
-    gn.uikit.menu_rows(mut v, items)
-    gn.uikit.panel_end(mut v, move p)
-}
-
-pub fn more_menu(a: App, mut v: ui.View<Msg>) {
-    let .Some(l) = a.snap.library else { return }
-    let .Some(d) = l.detail else { return }
-    let r = d.row
-    let act = l.actions
-    let running = d.running || r.running
-    let items: Vec<gn.uikit.MenuItem<Msg>> = [gn.uikit.MenuItem { label: a.t("Library::Play"), icon: .Some(.CirclePlay), disabled: !act.play.ok(), note: why_not(a, act.play), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Play })) }]
-    if running && gn.contract.is_manual_key(r.key) { items.push(gn.uikit.item(a.t("Detail::Stop custom launch"), .PlayerStop, .Do(.StopGame(r.key.clone())))) }
-    if act.install != gn.contract.Availability.Disabled(.NoInstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Install"), icon: .Some(.Download), disabled: !act.install.ok(), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Install })) }) }
-    if r.installed && !d.install_dir.is_empty() { items.push(gn.uikit.item(a.t("Library::Open install folder"), .FolderOpen, .Do(.OpenFolder(r.key.clone())))) }
-    items.push(gn.uikit.divider())
-    if r.status.game_id() is .Some(id) {
-        if d.membership is .InLibrary { .. } { items.push(gn.uikit.item(a.t("Library::Edit on GameNode…"), .Link, .Do(.OpenWeb(.Game(id))))) }
-        else { items.push(gn.uikit.MenuItem { label: a.t("Library::Add to GameNode…"), icon: .Some(.Bookmark), disabled: !act.add_to_gamenode.ok(), note: why_not(a, act.add_to_gamenode), msg: .Some(.Lib(.OpenAdd)) }) }
-    }
-    items.push(gn.uikit.MenuItem { label: a.t(if act.change_match { "Library::Change match…" } else { "Library::Match…" }), icon: .Some(.Link), disabled: !act.match_game.ok(), note: why_not(a, act.match_game), msg: .Some(.Lib(.OpenMatch)) })
-    items.push(gn.uikit.divider())
-    items.push(gn.uikit.MenuItem { label: a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), icon: .Some(if r.is_favorite { .StarFilled } else { .Star }), disabled: !(r.status is .Matched { .. }), msg: .Some(.Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite })) })
-    items.push(gn.uikit.item(a.t(if r.hidden { "Library::Show in library" } else { "Library::Hide from library" }), if r.hidden { .Eye } else { .EyeOff }, .Lib(.SetHidden { keys: [r.key.clone()], hidden: !r.hidden })))
-    items.push(gn.uikit.divider())
-    let tools = tool_summary(a, r.key)
-    items.push(gn.uikit.MenuItem { label: if tools.is_empty() { a.t("Library::Game tools…") } else { "${a.t("Library::Game tools…")} · $tools" }, icon: .Some(.Tool), disabled: running, note: if running { a.t("Library::Running") } else { "" }, msg: .Some(.Do(.Tool(.Open(r.key.clone())))) })
-    items.push(gn.uikit.item(a.t("Diary::Game diary"), .Notebook, .Diary(r.key.clone())))
-    if has_saves(a, r) { items.push(gn.uikit.item(a.t("Library::Local save protection"), .ShieldCheck, open_saves(r.key))) }
-    if gn.contract.is_manual_key(r.key) {
-        items.push(gn.uikit.item(a.t("Library::Game settings…"), .Settings, .Show(.LocalEditor(r.key.clone()))))
-        items.push(gn.uikit.item(a.t("Library::Locate executable…"), .FolderOpen, .Do(.Local(.Relocate(registration_id(r.key))))))
-    }
-    if d.achievement_backend { items.push(gn.uikit.item(a.t("Library::View achievements"), .Trophy, .Do(.LoadAchievements(r.key.clone())))) }
-    items.push(gn.uikit.divider())
-    items.push(gn.uikit.MenuItem { label: a.t("Detail::Remove from library…"), icon: .Some(.Trash), danger: true, msg: .Some(.Show(.RemoveLocal(r.key.clone()))) })
-    gn.uikit.menu(mut v, "more-menu", a.at, 220.0, true, items, Msg.CloseMenu)
-}
-
-pub fn status_menu(a: App, mut v: ui.View<Msg>, at: ui.Rect, one: bool) {
-    let .Some(l) = a.snap.library else { return }
-    let now: Option<gn.contract.EntryStatus> = .None
-    if one && l.detail is .Some(d) && d.membership is .InLibrary { status } { now = status }
-    let items: Vec<gn.uikit.MenuItem<Msg>> = []
-    for s in gn.contract.ENTRY_STATUSES { items.push(gn.uikit.MenuItem { label: a.t(status_key(s)), checked: if one { .Some(now is .Some(x) && x == s) } else { .None }, msg: .Some(.Lib(.SetStatus { keys: l.selected.clone(), status: s })) }) }
-    gn.uikit.menu(mut v, "status-menu", at, if one { 180.0 } else { 220.0 }, one, items, Msg.CloseMenu)
-}
-
-pub fn collections_menu(a: App, mut v: ui.View<Msg>, at: ui.Rect, one: bool) {
-    let .Some(l) = a.snap.library else { return }
-    let rows: Vec<gn.contract.Row> = [r.clone() for r in l.rows if l.selected.contains(r.key) && r.gamenode is .Some(_)]
-    let keys: Vec<str> = [r.key.clone() for r in rows]
-    let items: Vec<gn.uikit.MenuItem<Msg>> = []
-    if l.collections.is_empty() { items.push(gn.uikit.MenuItem { label: a.t("Library::No collections"), disabled: true, msg: .Some(.None) }) }
-    for c in l.collections {
-        let all = !rows.is_empty() && !rows.any(|r| !(r.gamenode is .Some(g) && g.collection_ids.contains(c.id)))
-        items.push(gn.uikit.MenuItem { label: c.name.clone(), checked: .Some(all), disabled: all, msg: .Some(.Lib(.AddToCollection { keys: keys.clone(), collection_id: c.id.clone() })) })
-    }
-    gn.uikit.menu(mut v, "coll-menu", at, 220.0, one, items, Msg.CloseMenu)
 }

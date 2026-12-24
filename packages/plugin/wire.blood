@@ -28,7 +28,6 @@ fn raw_text(c: std.json.Cursor, key: str, usual: str) -> str fails { std.json.Ba
 pub fn Message.read(line: [u8]) -> Message fails { Fault } { try { read_message(line)? } catch { std.json.Bad { .. } => fail fault("bad_message", "the line is not a message") } }
 
 fn read_message(line: [u8]) -> Message fails { std.json.Bad } {
-    let _ = std.json.Value.parse_bytes(line)?
     let c = std.json.Cursor.new(line)
     let id = c.opt_u64("id")?
     if c.opt_str("method")? is .Some(method) {
@@ -57,8 +56,8 @@ pub fn Message.line(m: Message) -> str {
     flat
 }
 
-/// Collects bytes into lines.
-pub struct Lines { data: Vec<u8> = [], looked: u64 = 0 }
+/// Collects bytes into lines with an amortized O(1) read cursor.
+pub struct Lines { data: Vec<u8> = [], head: u64 = 0, looked: u64 = 0 }
 
 pub fn Lines.add(mut l: Lines, bytes: [u8]) { l.data.push_bytes(bytes) }
 
@@ -66,16 +65,25 @@ pub fn Lines.add(mut l: Lines, bytes: [u8]) { l.data.push_bytes(bytes) }
 pub fn Lines.next(mut l: Lines) -> Option<Vec<u8>> {
     for n in l.looked..l.data.len() {
         if l.data[n] != '\n' { continue }
-        let line = l.data[0u64..n].to_vec()
-        l.data = l.data[n + 1u64..l.data.len()].to_vec()
-        l.looked = 0u64
+        let line = l.data[l.head..n].to_vec()
+        l.head = n + 1u64
+        l.looked = l.head
+        if l.head == l.data.len() {
+            l.data.clear()
+            l.head = 0u64
+            l.looked = 0u64
+        } else if l.head >= 65536u64 && l.head * 2u64 >= l.data.len() {
+            l.data = l.data[l.head..l.data.len()].to_vec()
+            l.head = 0u64
+            l.looked = 0u64
+        }
         return .Some(line)
     }
     l.looked = l.data.len()
     .None
 }
 
-pub fn Lines.too_long(l: Lines) -> bool { l.data.len() > MAX_LINE }
+pub fn Lines.too_long(l: Lines) -> bool { l.data.len() - l.head > MAX_LINE }
 
 // --- what the app asks a store -------------------------------------------------------------------
 

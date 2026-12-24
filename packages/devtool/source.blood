@@ -100,7 +100,7 @@ fn read_text(s: str, start: u64, mut list: Vec<Token>, mut out: Vec<Vec<Token>>)
     let stop = std.num.min(n, s.len())
     if from < stop { raw.push(s[from..stop]) }
     // A text that JSON cannot read has an escape or a line break that no key has.
-    let text = try { std.json.decode<str>("\"$raw\"")? } catch { std.json.Bad { .. } => raw.clone() }
+    let text = if !raw.contains("\\") { raw.clone() } else { try { std.json.decode<str>("\"$raw\"")? } catch { std.json.Bad { .. } => raw.clone() } }
     let end = std.num.min(stop + quotes, s.len())
     list.push(Token { kind: .Text, text, from: start, end })
     end

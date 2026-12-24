@@ -12,6 +12,8 @@ namespace gn.os
 
 /// File name of the SQLite database inside the data directory.
 pub const DATABASE_FILE: str = "gamenode.sqlite3"
+/// Directory of the copies of the database.
+pub const COPIES_DIR: str = "copies"
 /// Directory of cached game covers, created on first use. Files are named `<game id>.jpg`.
 pub const COVERS_DIR: str = "covers"
 /// Directory (mode `0700`) that holds the Linux fallback credential file.
@@ -133,6 +135,8 @@ pub fn DataPaths.from_env() -> DataPaths needs { std.sys.Env } {
 pub fn DataPaths.data_dir(p: DataPaths) -> str { p.data_dir.clone() }
 
 pub fn DataPaths.database_file(p: DataPaths) -> str { join(p.data_dir, DATABASE_FILE) }
+
+pub fn DataPaths.copies_dir(p: DataPaths) -> str { join(p.data_dir, COPIES_DIR) }
 
 pub fn DataPaths.covers_dir(p: DataPaths) -> str { join(p.data_dir, COVERS_DIR) }
 

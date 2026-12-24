@@ -29,6 +29,8 @@ pub struct Measured {
     pub ask: bool = false
     /// This run knows that the server takes measured time.
     known: bool = false
+    /// The saved data was a copy: see `measured_compare`.
+    pub restored: bool = false
     /// "Sync now" waits until this part is done.
     pub passed: bool = false
     next_look: i64 = 0
@@ -131,7 +133,7 @@ fn measured_plan(c: Core) -> Plan {
 /// The same conditions as for the totals of the stores. Without the saved data, sums would be wrong.
 fn measured_allowed(c: Core) -> bool {
     c.play.prefs.enabled && c.play.prefs.explained && !c.measured.device.is_empty() && c.auth.verified() is .Some(_) && c.m.phase is .Ready && c.m.account != gn.store.GUEST
-    && c.auth.user() is .Some(u) && u.id == c.m.account && !(c.snap.storage_problem is .Some(.Newer | .Unreadable))
+    && c.auth.user() is .Some(u) && u.id == c.m.account && data_lives(c)
 }
 
 fn measured_loaded(mut c: Core, d: gn.store.PlayDocs) {
@@ -141,7 +143,7 @@ fn measured_loaded(mut c: Core, d: gn.store.PlayDocs) {
 }
 
 /// Another account: an answer that is still on its way has an old `gen`.
-fn measured_reset(mut c: Core) { c.measured = Measured { device: c.measured.device.clone() } }
+fn measured_reset(mut c: Core) { c.measured = Measured { device: c.measured.device.clone(), restored: c.measured.restored } }
 
 /// The matches or the entries changed: the time of other computers may belong to another entry now.
 fn measured_moved(mut c: Core) {
@@ -221,6 +223,7 @@ fn measured_read(mut c: Core, gen: u64, list: Vec<gn.account.DeviceCounter>, err
     if error is .Some(why) { measured_failed(mut c, why); return }
     c.measured.known = true
     c.measured.next_read = c.now + MEASURED_DAY
+    if c.measured.restored { measured_compare(mut c, list) }
     let others = [gn.store.Elsewhere { device: x.device.clone(), key: x.counter.key.clone(), game_id: x.counter.game_id, seconds: x.counter.seconds, last_played: x.counter.last_played } for x in list if x.device != c.measured.device && x.counter.seconds > 0]
     others.sort_by(|a, b| if a.device != b.device { a.device.cmp(b.device) } else { a.key.cmp(b.key) })
     if others != c.measured.others {
@@ -229,6 +232,15 @@ fn measured_read(mut c: Core, gen: u64, list: Vec<gn.account.DeviceCounter>, err
         show_play(mut c)
     }
     measured_go(mut c)
+}
+
+/// Totals of this computer that GameNode has and a restored copy does not know. Their sessions are gone, or have
+/// another sum now, so the next plan withdraws or corrects them.
+fn measured_compare(mut c: Core, list: Vec<gn.account.DeviceCounter>) {
+    for x in list {
+        if x.device != c.measured.device || x.counter.seconds == 0 || c.measured.sent.contains(x.counter.key) { continue }
+        c.measured.sent.insert(x.counter.key.clone(), gn.store.MeasuredSent { key: x.counter.key.clone(), game_id: x.counter.game_id, seconds: x.counter.seconds, first_played: x.counter.first_played, last_played: x.counter.last_played, confirmed: true })
+    }
 }
 
 fn measured_sent(mut c: Core, gen: u64, list: Vec<gn.account.PlayCounter>, taken: Vec<bool>, error: Option<gn.account.CounterError>) {

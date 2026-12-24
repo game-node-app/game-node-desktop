@@ -208,6 +208,7 @@ pub enum Command {
     LoadReport { titles: bool }
     OpenLogFolder
     OpenDataFolder
+    Copies(CopiesInput)
 }
 
 /// What the UI needs from the engine. `snapshot` gives the newest snapshot, and an engine may

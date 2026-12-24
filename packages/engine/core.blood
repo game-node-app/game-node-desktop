@@ -52,6 +52,7 @@ pub struct Core {
     pub share: Shares = Shares {}
     pub local: Local = Local {}
     pub tools: Tools = Tools {}
+    copies: Copies = Copies {}
     settings: gn.contract.Settings = gn.contract.Settings {}
     user: Option<gn.contract.User> = .None
     launch_seq: u64 = 0
@@ -162,7 +163,9 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .SchemeClaimed(before) => { c.scheme_before = before.clone(); if !before.is_empty() { c.writes.push(.Write([.Scheme(before.clone())])) } }
         .Storage(kind) => { c.snap.storage = kind; c.dirty = true }
         .Note(_) => {}
-        .Trouble(p) => { if !(c.snap.storage_problem is .Some(.Newer | .Unreadable)) { c.snap.storage_problem = .Some(p) }; c.dirty = true }
+        // The first reason why nothing can be saved is the true one; what follows from it changes nothing.
+        .Trouble(p) => { if data_lives(c) { c.snap.storage_problem = .Some(p) }; c.dirty = true }
+        .Copies(e) => { copies_event(mut c, e); c.dirty = true }
         .Plugin(q) => plugin_call(mut c, q)
         .PluginGone(ticket) => { c.px.questions.retain(|q| q.ticket != ticket); c.dirty = true }
         .PluginDone(e) => { plugin_event(mut c, move e); c.dirty = true }
@@ -186,6 +189,7 @@ pub fn Core.tick(mut c: Core) {
     rating_tick(mut c)
     local_tick(mut c)
     tool_tick(mut c)
+    copies_tick(mut c)
     flow(mut c)
 }
 
@@ -208,6 +212,7 @@ fn boot(mut c: Core, b: Boot) {
     c.play.prefs = b.data.sync
     c.play.source = b.data.source.clone()
     c.measured.device = b.data.device.clone()
+    c.measured.restored = b.data.restored
     c.scheme_before = b.data.scheme.clone()
     start_at_login(mut c, .None)
     c.disabled = b.data.disabled.clone()
@@ -373,6 +378,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .LoadReport { titles } => report_load(mut c, titles)
         .OpenLogFolder => c.jobs.push(.Open(c.setup.paths.logs_dir()))
         .OpenDataFolder => c.jobs.push(.Open(c.setup.paths.data_dir()))
+        .Copies(x) => copies_input(mut c, x)
     }
 }
 

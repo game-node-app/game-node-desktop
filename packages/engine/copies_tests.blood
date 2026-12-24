@@ -1,0 +1,172 @@
+/// Copies of the saved data through the whole engine, with real files.
+namespace gn.engine
+
+/// Runs the engine in `dir`: sends `commands` when it is ready, waits until `done` says so, and ends it.
+fn live(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>, commands: Vec<gn.contract.Command>, done: (gn.contract.Snapshot) -> bool) -> gn.contract.Snapshot needs { gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let snap = gn.contract.Snapshot {}
+    let (board, msgs, ended) = (board(), messages(), ending())
+    let s = Setup { plugins: [], official_dir: "$dir/none", exe: "/app/gamenode", ..setup(dir) }
+    let names: Map<str, str> = Map.new()
+    provide { gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } {
+        scope {
+            let engine = fork { run_engine(s, names, board, msgs, ended) }
+            provide { gn.contract.Backend.Engine(board, msgs) } {
+                let sent = false
+                for _ in 0..500u64 {
+                    if gn.contract.Backend.revision() != snap.revision { snap = gn.contract.Backend.snapshot() }
+                    if snap.ready && !sent { sent = true; for x in commands { gn.contract.Backend.send(x.clone()) } }
+                    if snap.ready && done(snap) { break }
+                    let _ = try { std.tasks.sleep(std.time.millis(20))?; true } catch { _ => false }
+                }
+            }
+            stop_engine(msgs, ended)
+            std.tasks.Task.join_ok(move engine)
+        }
+    }
+    release_engine(move board, move msgs, move ended)
+    snap
+}
+
+fn source_in(dir: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } { provide { sql.sqlite.Open(gn.os.DataPaths.at(dir).database_file(), sql.sqlite.OpenOptions {}) } { sql"SELECT source FROM playtime_preferences".scalar<str>()? } }
+
+fn file_names(dir: str) -> Vec<str> needs { std.sys.Fs } { let out = [e.name.clone() for e in (std.sys.Fs.list(dir) ?? [])]; out.sort(); out }
+
+test "a copy is made, survives damaged data, and comes back" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        let t = std.r#test.TempDir.with_prefix("gn-copies")?
+        defer t.close()?
+        let dir = t.path()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let a = live(dir, lab, [.SetPlaytimeSource(.Internal), .Copies(.Make)], |s| s.copies.made == 1u64 && !s.copies.list.is_empty())
+        assert a.copies.list.len() == 1u64 && a.copies.list[0].reason is .Manual && a.copies.work is .None && a.copies.failures == 0u64
+        // Healthy data gets a copy of its own before an older one takes its place.
+        let b = live(dir, lab, [.SetPlaytimeSource(.Store), .Copies(.Restore(a.copies.list[0].id.clone()))], |s| s.quit)
+        assert b.quit && b.storage_problem is .None
+        assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone()) == [["/app/gamenode", "--restart"]]
+        assert source_in(dir)? == "Internal"
+        let list = gn.store.copies_in(gn.os.DataPaths.at(dir).copies_dir())
+        assert list.len() == 2u64 && list.any(|c| c.reason is .Restore)
+        assert !file_names(dir).any(|n| n.contains(".old-") || n.contains(".new-") || n.contains(".part-"))
+
+        // The file breaks. Nothing is saved, and the copy is still on offer.
+        std.sys.Fs.write(gn.os.DataPaths.at(dir).database_file(), std.bytes.of_str("broken"))?
+        let c = live(dir, lab, [.SetPlaytimeSource(.Store), .Copies(.Make), .Copies(.Load)], |s| s.copies.listed)
+        assert c.storage_problem is .Some(.Unreadable) && c.copies.list.len() == 2u64 && c.copies.made == 0u64
+        assert std.sys.Fs.read_text(gn.os.DataPaths.at(dir).database_file())? == "broken"
+        let d = live(dir, lab, [.Copies(.Restore(a.copies.list[0].id.clone())), .SetPlaytimeSource(.Store)], |s| s.quit)
+        assert d.quit
+        // The change that came after the restore belongs to the data that is gone.
+        assert source_in(dir)? == "Internal"
+        let old = file_names(dir).filter(|n| n.contains(".old-"))
+        assert old.len() == 1u64 && std.sys.Fs.read_text("$dir/${old[0]}")? == "broken"
+        let e = live(dir, lab, [], |s| s.auth is .SignedOut)
+        assert e.storage_problem is .None && e.playtime_source is .Internal
+    }
+}
+
+test "the user can start with empty data only when the old data cannot be read" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        let t = std.r#test.TempDir.with_prefix("gn-copies")?
+        defer t.close()?
+        let dir = t.path()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let a = live(dir, lab, [.SetPlaytimeSource(.Internal), .Copies(.StartEmpty), .Copies(.Load)], |s| s.copies.listed)
+        assert !a.quit && a.copies.work is .None && source_in(dir)? == "Internal"
+        std.sys.Fs.write(gn.os.DataPaths.at(dir).database_file(), std.bytes.of_str("broken"))?
+        let b = live(dir, lab, [.Copies(.StartEmpty)], |s| s.quit)
+        assert b.quit
+        let c = live(dir, lab, [], |s| s.auth is .SignedOut)
+        assert c.storage_problem is .None && !(c.playtime_source is .Internal)
+        assert file_names(dir).any(|n| n.contains(".old-"))
+    }
+}
+
+fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
+        gn.store.prepare()?
+        // As a version before the last migration left it.
+        let _ = sql"ALTER TABLE device DROP COLUMN restored".exec()?
+        let _ = sql"DELETE FROM schema_migrations WHERE version = ${gn.store.shape()}".exec()?
+    }
+}
+
+fn shape_in(file: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } { provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } { sql"SELECT max(version) FROM schema_migrations".scalar<i64>()? } }
+
+test "an update of the data waits for its copy" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        let t = std.r#test.TempDir.with_prefix("gn-copies")?
+        defer t.close()?
+        let dir = t.path()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let p = gn.os.DataPaths.at(dir)
+        first_version(p.database_file())?
+        // A file has the name of the folder, so that no copy can be made.
+        std.sys.Fs.write(p.copies_dir(), std.bytes.of_str("x"))?
+        let a = live(dir, lab, [.SetPlaytimeSource(.Internal), .Copies(.StartEmpty)], |s| s.auth is .SignedOut)
+        assert a.storage_problem is .Some(.NotCopied) && a.copies.work is .None && !a.quit
+        assert shape_in(p.database_file())? == gn.store.shape() - 1
+        std.sys.Fs.remove(p.copies_dir())?
+        let b = live(dir, lab, [], |s| s.auth is .SignedOut)
+        assert b.storage_problem is .None
+        assert shape_in(p.database_file())? == gn.store.shape()
+        let list = gn.store.copies_in(p.copies_dir())
+        assert list.len() == 1u64 && list[0].reason is .Update
+        assert shape_in("${p.copies_dir()}/${list[0].id}")? == gn.store.shape() - 1
+    }
+}
+
+fn made_at(r: gn.contract.CopyReason, at: i64) -> gn.contract.DataCopy { gn.contract.DataCopy { id: "x", at, bytes: 1u64, sessions: 0u64, reason: r } }
+
+test "a daily copy is due once a day, also after a wrong clock" {
+    assert !copied_today([], 1_000_000)
+    assert copied_today([made_at(.Daily, 990_000)], 1_000_000)
+    assert !copied_today([made_at(.Daily, 1_000_000 - COPY_DAY)], 1_000_000)
+    assert !copied_today([made_at(.Daily, 2_000_000), made_at(.Manual, 999_999)], 1_000_000)
+}
+
+test "the core asks for daily copies while the data lives, and tells about damage once" {
+    let c = Core.new(setup("/none"), 1000)
+    c.booted = true
+    c.writes = []
+    copies_tick(mut c)
+    assert c.writes.is_empty()
+    c.now = 1000 + FIRST_COPY
+    copies_tick(mut c)
+    copies_tick(mut c)
+    assert c.writes.len() == 1u64 && c.writes[0] is .DailyCopy
+    // Too little room is tried again without a word; damaged data is told, but not every hour.
+    c.handle(.Copies(.Made { reason: .Daily, problem: .Some(.NoRoom) }))
+    assert c.snap.copies.failures == 0u64 && c.snap.copies.failed == .Some((.Copying, .NoRoom))
+    c.handle(.Copies(.Made { reason: .Daily, problem: .Some(.Damaged) }))
+    c.handle(.Copies(.Made { reason: .Daily, problem: .Some(.Damaged) }))
+    assert c.snap.copies.failures == 1u64
+    c.now += COPY_LOOK
+    c.writes = []
+    c.handle(.Trouble(.Newer))
+    c.handle(.Trouble(.NotSaved))
+    copies_tick(mut c)
+    c.handle(.Command(.Copies(.Restore("a"))))
+    c.handle(.Command(.Copies(.StartEmpty)))
+    c.handle(.Command(.Copies(.Make)))
+    assert c.writes.is_empty() && c.snap.storage_problem is .Some(.Newer)
+}
+
+test "without a restart by itself, the user is asked to do it" {
+    let c = Core.new(setup("/none"), 1000)
+    c.booted = true
+    c.jobs = []
+    c.writes = []
+    c.handle(.Command(.Copies(.Restore("a"))))
+    c.handle(.Command(.Copies(.Restore("b"))))
+    assert c.writes.len() == 1u64 && c.writes[0] is .ReplaceData(.Some("a")) && c.snap.copies.work is .Some(.Restoring)
+    c.handle(.Copies(.Replaced(.None)))
+    assert c.jobs.len() == 1u64 && c.jobs[0] is .Restart(_)
+    c.handle(.Copies(.Restarted(false)))
+    assert c.snap.copies.restart && !c.snap.quit && c.snap.copies.work is .None
+    c.writes = []
+    c.handle(.Command(.Copies(.Make)))
+    assert c.writes.is_empty()
+}

@@ -10,7 +10,7 @@ struct PlaytimeRow { sync_enabled: bool, sync_explained: bool, source: str, meas
 @derive(sql.Row)
 struct BackupRow { automatic: bool, destination: str, retention: u64 }
 @derive(sql.Row)
-struct StateRow { previous_scheme_handler: Option<str>, folders_checked_at: Option<i64>, update_later_version: Option<str>, update_later_until: Option<i64> }
+struct StateRow { previous_scheme_handler: Option<str>, folders_checked_at: Option<i64>, update_later_version: Option<str>, update_later_until: Option<i64>, summary_seen_month: Option<i64> }
 @derive(sql.Row)
 struct UserRow { id: str, name: str, email: Option<str>, image: Option<str> }
 @derive(sql.Row)
@@ -193,7 +193,7 @@ pub fn load_start() -> Start needs { sql.Db } fails { sql.Error } {
             out.source = unword<gn.contract.PlaytimeSource>(p.source)?
         }
         if tx.query_opt<BackupRow>(sql"SELECT * FROM backup_preferences")? is .Some(b) { out.local.settings = .Some(gn.contract.BackupSettings { automatic: b.automatic, destination: b.destination.clone(), retention: b.retention }) }
-        if tx.query_opt<StateRow>(sql"SELECT * FROM app_state")? is .Some(s) { out.scheme = s.previous_scheme_handler.clone() ?? ""; out.local.checked = s.folders_checked_at; out.later = s.update_later_version.clone() ?? ""; out.later_until = s.update_later_until ?? 0 }
+        if tx.query_opt<StateRow>(sql"SELECT * FROM app_state")? is .Some(s) { out.scheme = s.previous_scheme_handler.clone() ?? ""; out.local.checked = s.folders_checked_at; out.later = s.update_later_version.clone() ?? ""; out.later_until = s.update_later_until ?? 0; out.summary_seen = s.summary_seen_month }
         for a in tx.query_as<StoreAccountRow>(sql"SELECT * FROM store_accounts ORDER BY store")? { out.accounts.push((a.store.clone(), SavedAccount { id: a.account_id.clone(), name: a.name.clone(), verified_at: a.verified_at, synced_at: a.synced_at })) }
         out
     })?

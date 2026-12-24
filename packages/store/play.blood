@@ -131,6 +131,19 @@ pub fn load_achievement_list(store: str, account: str, game: str) -> Vec<gn.cont
     [gn.contract.AchievementRecord { id: r.id.clone(), name: r.name.clone(), description: r.description.clone(), hidden: r.hidden, icon_file: join_base(r.icon.clone(), r.icon_base.clone()), icon_gray_file: join_base(r.icon_locked.clone(), r.icon_base.clone()), unlocked: r.unlocked, unlocked_at: r.unlocked_at, global_centi: r.rarity, position: r.position } for r in rows]
 }
 
+/// What a game gave in a time: how many achievements, and the one that the fewest players have.
+pub struct Unlocked { pub key: str, pub count: u64, pub name: str = "", pub icon: Option<str> = .None, pub rarity: Option<u64> = .None }
+
+@derive(sql.Row)
+struct UnlockedRow { store_game_id: str, count: u64, name: str, icon: Option<str>, icon_base: Option<str>, rarity: Option<u64> }
+
+/// The achievements of a store account from `from` up to, but not at, `to`, one row for each game.
+pub fn load_unlocked(store: str, account: str, from: i64, to: i64) -> Vec<Unlocked> needs { sql.Db } fails { sql.Error } {
+    // With one `min`, SQLite takes the other columns from the row that has it.
+    let rows = sql"SELECT g.store_game_id AS store_game_id, count(*) AS count, a.name AS name, a.icon AS icon, g.icon_base AS icon_base, min(a.rarity) AS rarity FROM achievement_games g JOIN achievements a ON a.game = g.id WHERE g.store = ${store} AND g.store_account_id = ${account} AND a.unlocked = 1 AND a.unlocked_at >= ${from} AND a.unlocked_at < ${to} GROUP BY g.id ORDER BY g.store_game_id".query_as<UnlockedRow>()?
+    [Unlocked { key: gn.contract.entry_key(store, r.store_game_id), count: r.count, name: r.name.clone(), icon: join_base(r.icon.clone(), r.icon_base.clone()), rarity: r.rarity } for r in rows]
+}
+
 fn same_ach_row(old: AchievementRow, r: gn.contract.AchievementRecord, icon: Option<str>, icon_locked: Option<str>) -> bool {
     let eff_rarity: Option<u64> = match r.global_centi { .Some(x) => .Some(x), .None => old.rarity }
     old.position == r.position && old.name == r.name && old.description == r.description && old.hidden == r.hidden && old.icon == icon && old.icon_locked == icon_locked && old.unlocked == r.unlocked && old.unlocked_at == r.unlocked_at && old.rarity == eff_rarity

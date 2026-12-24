@@ -125,19 +125,19 @@ test "every word of the model has its place" { provide { std.sys.Clock.Live, sql
 fn program_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
     let empty = load_start()?
-    assert empty.settings == gn.contract.Settings {} && empty.user is .None && empty.sync.enabled && empty.scheme.is_empty() && empty.later.is_empty() && empty.local.settings is .None
+    assert empty.settings == gn.contract.Settings {} && empty.user is .None && empty.sync.enabled && empty.scheme.is_empty() && empty.later.is_empty() && empty.summary_seen is .None && empty.local.settings is .None
     let user = gn.contract.User { id: "u", name: "Ana", email: .Some("a@b") }
     let release = gn.contract.ToolRelease { tool_id: "tool", channel: .Nightly, version: "2", tag_name: "v2", published_at: "2026", download_url: "https://x", asset_name: "a.zip", size_bytes: 5u64, sha256: .Some("ab") }
     let older = gn.contract.ToolRelease { version: "1", ..release.clone() }
     let changes: Vec<Change> = [
-        .User(.Some(user.clone())), .Sync(SyncPrefs { enabled: false, explained: true, measured: true }), .Source(.Internal), .Scheme("old.exe"), .FoldersChecked(50), .UpdateLater { version: "1.2.0", until: 70 }, .Backups(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
+        .User(.Some(user.clone())), .Sync(SyncPrefs { enabled: false, explained: true, measured: true }), .Source(.Internal), .Scheme("old.exe"), .FoldersChecked(50), .SummarySeen(24311), .UpdateLater { version: "1.2.0", until: 70 }, .Backups(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
         .StoreAccount { store: "shop", saved: .Some(SavedAccount { id: "7", name: .Some("ana"), synced_at: .Some(3) }) }, .PluginOn { id: "x", on: false }, .PluginOn { id: "y", on: false }, .PluginOn { id: "y", on: true }
         .Tools(ToolList { tool: "tool", channel: .Nightly, releases: [release.clone(), older.clone()] })
     ]
     write(changes.clone())?
     write(changes)?
     let s = load_start()?
-    assert s.user == .Some(user) && !s.sync.enabled && s.sync.explained && s.sync.measured && s.source is .Internal && s.scheme == "old.exe" && s.local.checked == .Some(50) && s.later == "1.2.0" && s.later_until == 70 && s.disabled == ["x"]
+    assert s.user == .Some(user) && !s.sync.enabled && s.sync.explained && s.sync.measured && s.source is .Internal && s.scheme == "old.exe" && s.local.checked == .Some(50) && s.later == "1.2.0" && s.later_until == 70 && s.summary_seen == .Some(24311) && s.disabled == ["x"]
     assert s.local.settings == .Some(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
     assert s.accounts.len() == 1u64 && s.accounts[0].0 == "shop" && s.accounts[0].1.name == .Some("ana")
     assert s.tools.len() == 1u64 && s.tools[0].releases == [release, older]
@@ -235,6 +235,25 @@ fn older_consent() needs { sql.Db } fails { sql.Error } {
 test "a database from before measured play time gets a device and asks again" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_consent()? } }
 
 test "play time and achievements survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { play_round_trip()? } }
+
+fn won(id: str, at: Option<i64>, rarity: Option<u64>) -> gn.contract.AchievementRecord { gn.contract.AchievementRecord { id: id.clone(), name: "Name $id", icon_file: .Some("https://x.example/i/$id.jpg"), icon_gray_file: .Some("https://x.example/i/g$id.jpg"), unlocked: at is .Some(_), unlocked_at: at, global_centi: rarity } }
+
+fn unlocked_in_a_time() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let list: Vec<gn.contract.AchievementRecord> = [won("before", .Some(99), .Some(1u64)), won("first", .Some(100), .Some(500u64)), won("rare", .Some(150), .Some(20u64)), won("odd", .Some(160), .None), won("after", .Some(200), .Some(2u64)), won("never", .None, .Some(3u64))]
+    let sum = gn.contract.AchievementSummary { state: .Ready }
+    write([
+        .Achievements { store: "shop", account: "7", games: [AchSave { id: "1", game: AchGame { summary: sum.clone(), list: list.clone() } }, AchSave { id: "2", game: AchGame { summary: sum.clone(), list: [won("x", .Some(120), .None)] } }, AchSave { id: "3", game: AchGame { summary: sum.clone(), list: [won("y", .Some(300), .None)] } }] }
+        .Achievements { store: "shop", account: "8", games: [AchSave { id: "1", game: AchGame { summary: sum, list } }] }
+    ])?
+    let got = load_unlocked("shop", "7", 100, 200)?
+    assert got.len() == 2u64 && got[0].key == "shop:1" && got[0].count == 3u64
+    // The other columns are those of the rarest one, and its address is whole.
+    assert got[0].name == "Name rare" && got[0].rarity == .Some(20u64) && got[0].icon == .Some("https://x.example/i/rare.jpg")
+    assert got[1].key == "shop:2" && got[1].count == 1u64 && got[1].rarity is .None && got[1].name == "Name x"
+    assert load_unlocked("shop", "7", 400, 500)?.is_empty() && load_unlocked("other", "7", 100, 200)?.is_empty()
+}
+test "the achievements of a time come with the rarest one" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { unlocked_in_a_time()? } }
 
 fn local_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?

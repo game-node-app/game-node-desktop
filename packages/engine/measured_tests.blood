@@ -163,6 +163,37 @@ test "every change of the sessions and of the match reaches the server, also aft
     }
 }
 
+test "a store that is turned off, and a game that the catalog did not answer for, keep their time at GameNode" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            serve_as(lab, 200u32)
+            let c = Core.new(two_stores(dir.path()), 1000)
+            enter(mut c, lab)
+            allow(mut c)
+            session(mut c, DISK, 2000, 2300)
+            wake(mut c, lab, 3000)
+            assert at_server(c, lab, DISK) == .Some((7u64, 300))
+            let sent = held(lab).bodies.len()
+            c.handle(.Command(.SetPluginEnabled { plugin_id: "org.example.disk", enabled: false }))
+            wake(mut c, lab, 3100)
+            assert c.m.provider("disk") is .None && at_server(c, lab, DISK) == .Some((7u64, 300)) && held(lab).bodies.len() == sent
+            c.handle(.Command(.SetPluginEnabled { plugin_id: "org.example.disk", enabled: true }))
+            wake(mut c, lab, 3200)
+            assert at_server(c, lab, DISK) == .Some((7u64, 300))
+            // A restored copy can be older than the answer of the catalog.
+            let autos = c.m.autos.clone()
+            c.m.autos = Map.new()
+            assert standing(c, DISK) == .Unknown
+            c.m.autos = autos
+            assert standing(c, DISK) == .Goes(7u64)
+        }
+    }
+}
+
 /// What a scan says in the field `local_only` of the first game.
 fn mark_local(mut c: Core, value: str) {
     let .Some(old) = c.m.entries.lookup("disk:a") else { return }

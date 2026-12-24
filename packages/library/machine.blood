@@ -217,6 +217,9 @@ fn lookup_uid(m: Machine, e: Entry) -> Option<(u64, str)> {
 
 pub fn auto_key(category: u64, uid: str) -> str { "$category:$uid" }
 
+/// The catalog has not said yet which game this is, so "no match" is no answer.
+pub fn Machine.match_waits(m: Machine, e: Entry) -> bool { lookup_uid(m, e) is .Some(k) && !m.autos.contains(auto_key(k.0, k.1)) }
+
 pub fn Machine.match_status(m: Machine, e: Entry) -> gn.contract.MatchStatus {
     if m.chosen.get_view(e.key) is .Some(c) {
         return match c.game_id { .Some(game_id) => .Matched { game_id, source: .Chosen }, .None => .NoGame }

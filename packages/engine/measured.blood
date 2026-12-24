@@ -76,10 +76,12 @@ fn standing(c: Core, key: str) -> Standing {
     match goes { .None => { return .Unknown }, .Some(false) => { return .Stays }, .Some(true) => {} }
     // An entry can be away for a while, for example when its game is not installed now. Its time was played.
     let .Some(e) = c.m.entries.get_view(key) else { return .Unknown }
+    // The library does not match the games of a store that the user turned off.
+    if c.m.provider(e.provider) is .None { return .Unknown }
     match c.m.match_status(e) {
         .Matched { game_id, .. } => .Goes(game_id)
-        // The catalog game of a changed DRM-free game is looked for again.
-        .Unmatched => if settled { .Stays } else { .Unknown }
+        // The catalog game of a changed DRM-free game is looked for again, and a new entry waits for its answer.
+        .Unmatched => if settled && !c.m.match_waits(e) { .Stays } else { .Unknown }
         _ => .Stays
     }
 }

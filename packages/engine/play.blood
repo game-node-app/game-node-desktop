@@ -104,6 +104,7 @@ fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
     c.play.sent = Map.new()
     for s in d.sent { c.play.sent.insert(sent_key(s.provider, s.game_id), s.clone()) }
     c.play.summary = d.summary.clone()
+    measured_loaded(mut c, d)
     c.local.inferred = Map.new()
     for n in d.names { c.local.inferred.insert(n.0.clone(), n.1.clone()) }
     for n in 0..c.play.sessions.len() {
@@ -121,6 +122,7 @@ fn play_reset(mut c: Core) {
     close_all(mut c)
     let old = c.play.clone()
     c.play = Play { prefs: old.prefs, source: old.source, available: old.available, fails: old.fails, looked: old.looked, asked_at: old.asked_at, gen: old.gen + 1u64, floor: c.now, next_scan: c.now + SCAN_EVERY, serial: old.serial, listing: old.listing }
+    measured_reset(mut c)
     c.recaps = Recaps { count: c.recaps.count }
     c.ratings = Ratings { count: c.ratings.count }
     diary_input(mut c, .Close)
@@ -384,6 +386,7 @@ fn show_play(mut c: Core) {
         own.insert(s.key.clone(), (sum + std.num.clamp(end - s.started_at, 0, LONGEST_SESSION), std.num.max(last, end)))
     }
     let out: Map<str, gn.contract.PlaytimeView> = Map.new()
+    let elsewhere = elsewhere_by_entry(c)
     for e in c.m.entries.values_view() {
         let v = if uses_counter(c, e.provider) {
             match c.play.totals.get_view(e.key) {
@@ -396,7 +399,7 @@ fn show_play(mut c: Core) {
                 .None => gn.contract.PlaytimeView { seconds: .Some(0), source: .Internal }
             }
         }
-        out.insert(e.key.clone(), v)
+        out.insert(e.key.clone(), if elsewhere.lookup(e.key) is .Some(more) { with_elsewhere(v, more) } else { v })
     }
     c.m.set_playtime(move out)
 }
@@ -547,8 +550,11 @@ fn wanted_now(c: Core, s: Submission, retry: bool) -> bool {
 
 fn submit(mut c: Core) {
     if c.play.sync_now && (c.play.waiting_scan || c.play.waiting_counters) { return }
-    let allowed = c.play.source is .Store && c.play.prefs.enabled && c.play.prefs.explained && c.auth.verified() is .Some(_) && c.m.phase is .Ready
-    if !allowed { c.play.sync_now = false; return }
+    let ready = c.play.prefs.enabled && c.play.prefs.explained && c.auth.verified() is .Some(_) && c.m.phase is .Ready
+    if !ready { c.play.sync_now = false; return }
+    // "Sync now" sends the measured time first, and comes back here after it.
+    if c.play.sync_now && !c.measured.passed { measured_go(mut c); return }
+    if !(c.play.source is .Store) { if c.play.sync_now { pass_done(mut c) }; return }
     if c.play.submitting { c.play.again = true; return }
     let retry = c.play.retry_rejected || (c.play.retry_at > 0 && c.now >= c.play.retry_at)
     let list = [s.clone() for s in candidates(c) if wanted_now(c, s, retry)]
@@ -559,7 +565,6 @@ fn submit(mut c: Core) {
         return
     }
     c.play.submitting = true
-    c.play.accepted_now = 0u64
     c.dirty = true
     c.long.push(.Submit { gen: c.play.gen, api: api_of(c), list })
 }
@@ -574,6 +579,9 @@ fn pass_done(mut c: Core) {
         let ok = match c.play.sent.get_view(sent_key(s.provider, s.game_id)) { .Some(o) => o.accepted == .Some(s.seconds), .None => false }
         if !ok { held += 1u64 }
     }
+    let (waiting, more) = measured_summary(c)
+    held += waiting
+    for s in more { stores.insert(s.clone()) }
     let summary = gn.contract.SyncSummary { completed_at: c.now, accepted_games: c.play.accepted_now, stores: stores.len(), held }
     c.play.summary = .Some(summary.clone())
     c.play.accepted_now = 0u64
@@ -597,8 +605,8 @@ fn submitted(mut c: Core, gen: u64, results: Vec<SubmitResult>, stopped: SubmitS
     c.dirty = true
     match stopped {
         .Finished => { c.play.error = false; pass_done(mut c) }
-        .Unauthorized => { c.play.sync_now = false; c.auth.event(.Rejected) }
-        .Unavailable => { c.play.error = true; c.play.sync_now = false }
+        .Unauthorized => { c.play.sync_now = false; c.play.accepted_now = 0u64; c.auth.event(.Rejected) }
+        .Unavailable => { c.play.error = true; c.play.sync_now = false; c.play.accepted_now = 0u64 }
     }
     if c.play.again { c.play.again = false; if stopped is .Finished { submit(mut c) } }
 }
@@ -609,6 +617,7 @@ fn sync_now(mut c: Core) {
     c.play.retry_rejected = true
     c.play.waiting_scan = true
     c.play.waiting_counters = true
+    measured_again(mut c)
     c.m.request_scan()
 }
 
@@ -620,7 +629,7 @@ fn scan_finished(mut c: Core) {
     tell_extensions(mut c, "library.changed", "{}")
 }
 
-fn sync_view(c: Core) -> gn.contract.SyncView { gn.contract.SyncView { enabled: c.play.prefs.enabled, explained: c.play.prefs.explained, summary: c.play.summary.clone(), running: c.play.submitting || c.play.sync_now } }
+fn sync_view(c: Core) -> gn.contract.SyncView { gn.contract.SyncView { enabled: c.play.prefs.enabled, explained: c.play.prefs.explained, summary: c.play.summary.clone(), running: c.play.submitting || c.play.sync_now || c.measured.sending, measured_notice: c.measured.ask && c.play.prefs.enabled && c.play.prefs.explained && !c.play.prefs.measured } }
 
 fn set_source(mut c: Core, s: gn.contract.PlaytimeSource) {
     if c.play.source == s { return }
@@ -633,6 +642,7 @@ fn set_source(mut c: Core, s: gn.contract.PlaytimeSource) {
 fn set_sync(mut c: Core, next: gn.store.SyncPrefs) {
     c.play.prefs = next
     c.writes.push(.Write([.Sync(next)]))
+    c.measured.next_look = 0
     favorites_gate(mut c)
     submit(mut c)
 }

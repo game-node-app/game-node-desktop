@@ -130,14 +130,14 @@ fn program_round_trip() needs { sql.Db } fails { sql.Error } {
     let release = gn.contract.ToolRelease { tool_id: "tool", channel: .Nightly, version: "2", tag_name: "v2", published_at: "2026", download_url: "https://x", asset_name: "a.zip", size_bytes: 5u64, sha256: .Some("ab") }
     let older = gn.contract.ToolRelease { version: "1", ..release.clone() }
     let changes: Vec<Change> = [
-        .User(.Some(user.clone())), .Sync(SyncPrefs { enabled: false, explained: true }), .Source(.Internal), .Scheme("old.exe"), .FoldersChecked(50), .Backups(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
+        .User(.Some(user.clone())), .Sync(SyncPrefs { enabled: false, explained: true, measured: true }), .Source(.Internal), .Scheme("old.exe"), .FoldersChecked(50), .Backups(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
         .StoreAccount { store: "shop", saved: .Some(SavedAccount { id: "7", name: .Some("ana"), synced_at: .Some(3) }) }, .PluginOn { id: "x", on: false }, .PluginOn { id: "y", on: false }, .PluginOn { id: "y", on: true }
         .Tools(ToolList { tool: "tool", channel: .Nightly, releases: [release.clone(), older.clone()] })
     ]
     write(changes.clone())?
     write(changes)?
     let s = load_start()?
-    assert s.user == .Some(user) && !s.sync.enabled && s.sync.explained && s.source is .Internal && s.scheme == "old.exe" && s.local.checked == .Some(50) && s.disabled == ["x"]
+    assert s.user == .Some(user) && !s.sync.enabled && s.sync.explained && s.sync.measured && s.source is .Internal && s.scheme == "old.exe" && s.local.checked == .Some(50) && s.disabled == ["x"]
     assert s.local.settings == .Some(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
     assert s.accounts.len() == 1u64 && s.accounts[0].0 == "shop" && s.accounts[0].1.name == .Some("ana")
     assert s.tools.len() == 1u64 && s.tools[0].releases == [release, older]
@@ -202,6 +202,38 @@ fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     write([.DropAchievements { store: "shop", account: "7" }])?
     assert count(sql"SELECT count(*) FROM achievements")? == 0
 }
+fn measured_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let device = load_start()?.device
+    assert device.len() == 32u64
+    prepare()?
+    assert load_start()?.device == device
+    let sent = MeasuredSent { key: "a", game_id: 7u64, seconds: 60, first_played: .Some(10), last_played: .Some(70), confirmed: true }
+    let refused = MeasuredSent { key: "b", game_id: 8u64, refused_game: .Some(8u64), refused_at: .Some(5) }
+    let other = Elsewhere { device: "device-two", key: "a", game_id: 7u64, seconds: 90, last_played: .Some(80) }
+    let changes: Vec<Change> = [.Measured { account: "u", list: [sent.clone(), refused.clone()], gone: [] }, .Elsewhere { account: "u", list: [Elsewhere { key: "z", ..other.clone() }] }, .Elsewhere { account: "u", list: [other.clone()] }]
+    write(changes.clone())?
+    write(changes)?
+    let p = load_library("u")?.play
+    assert p.measured == [sent.clone(), refused.clone()] && p.elsewhere == [other]
+    // Another account has its own rows.
+    write([.Measured { account: "v", list: [sent.clone()], gone: [] }, .Measured { account: "u", list: [MeasuredSent { confirmed: false, ..sent.clone() }], gone: ["b"] }])?
+    assert load_library("u")?.play.measured == [MeasuredSent { confirmed: false, ..sent.clone() }] && load_library("v")?.play.measured == [sent]
+    assert load_library("v")?.play.elsewhere.is_empty()
+}
+test "measured play time survives the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { measured_round_trip()? } }
+
+/// Who agreed to the older explanation did not read about measured play time.
+fn older_consent() needs { sql.Db } fails { sql.Error } {
+    let old = migrations()
+    let _ = sql.migrate([old[n].clone() for n in 0..5u64])?
+    sql"INSERT INTO playtime_preferences (id, sync_enabled, sync_explained) VALUES (1, 1, 1)".exec()?
+    prepare()?
+    let s = load_start()?
+    assert s.sync.enabled && s.sync.explained && !s.sync.measured && s.device.len() == 32u64
+}
+test "a database from before measured play time gets a device and asks again" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_consent()? } }
+
 test "play time and achievements survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { play_round_trip()? } }
 
 fn local_round_trip() needs { sql.Db } fails { sql.Error } {
@@ -300,7 +332,7 @@ test "a database from before the diary keeps its saves" { provide { std.sys.Cloc
 /// The layout, a saved view and the games of the version before the sizes.
 fn older_views() needs { sql.Db } fails { sql.Error } {
     let first: Vec<sql.Migration> = []
-    for m in migrations() { if m.version < 6 { first.push(m.clone()) } }
+    for m in migrations() { if m.version < 7 { first.push(m.clone()) } }
     let _ = sql.migrate(first)?
     sql"INSERT INTO accounts (id) VALUES ('u')".exec()?
     let views: [(i64, Option<str>); 2] = [(0, .None), (3, .Some("V"))]

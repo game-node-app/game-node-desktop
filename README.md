@@ -66,7 +66,8 @@ The app has no analytics and no telemetry. This is what leaves your computer:
 
 - **GameNode** (`server.gamenode.app`): your sign-in, the text of your searches, and the store ids of your games, to find them in
   the catalogue. When you are signed in, also the changes that you make to your library, collections and ratings. With sync on,
-  also your favourites, the play time of each game and when you last played it.
+  also your favourites, the play time of each game and when you last played it. For games whose store has no counter, this
+  is the total that the app measured, with a random number for this computer; single sessions stay here.
 - **Screenshots**: only when you send them.
 - **Pictures**: covers come from `images.igdb.com` and achievement icons from the servers of the store.
 - **Stores**: the plugin of a store talks to that store, with the sign-in that you gave it. GameNode does not get

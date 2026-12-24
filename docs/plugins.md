@@ -87,6 +87,9 @@ counts, and the programs that it starts. The path must be the one of the process
 that a start script becomes, not the script. Leave the text empty when that program is not known: then the app does
 not count the play time of the game. `process_rules` come first on Linux.
 
+The app sends the total that it measured to the user's GameNode profile only for a store without the permission
+`playtime.counter`. With the permission, only the counter of the store goes there.
+
 Error codes that the app explains to the user: `unreachable`, `rate_limited`, `server`, `expired`, `privacy`,
 `changed`, `invalid_credential`, `shared_unavailable`. A provider does not stay open: the app starts it for a job
 and closes it after the answer, which must come in five minutes.

@@ -28,6 +28,9 @@ pub enum Msg {
     Processes(Option<Vec<gn.os.Process>>)
     Counters { gen: u64, list: Vec<(str, StoreCounters)> }
     Submitted { gen: u64, results: Vec<SubmitResult>, stopped: SubmitStop }
+    MeasuredRead { gen: u64, list: Vec<gn.account.DeviceCounter>, error: Option<gn.account.CounterError> }
+    /// `taken` answers each counter of `list`.
+    MeasuredSent { gen: u64, list: Vec<gn.account.PlayCounter>, taken: Vec<bool>, error: Option<gn.account.CounterError> }
     Achievements { store: str, gen: u64, results: Vec<AchResult> }
     /// The saved games, without their lists.
     AchievementCache { store: str, account: str, games: Vec<(str, gn.store.AchGame)> }
@@ -109,6 +112,8 @@ pub enum Job {
     Processes(Vec<gn.os.ProcessRule>)
     Counters { gen: u64, stores: Vec<CounterAsk> }
     Submit { gen: u64, api: gn.account.Api, list: Vec<Submission> }
+    ReadMeasured { gen: u64, api: gn.account.Api }
+    SendMeasured { gen: u64, api: gn.account.Api, device: str, list: Vec<gn.account.PlayCounter> }
     Achievements { store: str, start: gn.plugin_host.Start, gen: u64, session: StoreSession, ids: Vec<str>, pt_br: bool }
     /// Gets the achievement pictures of these addresses.
     Icons { covers: str, hosts: Vec<str>, urls: Vec<str> }

@@ -1,0 +1,78 @@
+/// The play time that this app measured itself, one counter for each local game of each computer.
+/// `docs/playtime-wire-contract.md` has the contract.
+namespace gn.account
+
+/// The server takes at most this many counters at once.
+pub const COUNTER_BATCH: u64 = 100
+pub const MOST_COUNTER_SECONDS: i64 = 2147483647
+/// The platform "PC" of GameNode, as for the counters of the stores.
+const PC: u64 = 6
+
+/// `key` names a local game and tells nothing about it. A total of 0 withdraws the counter.
+@derive(Eq)
+pub struct PlayCounter { pub key: str, pub game_id: u64, pub seconds: i64, pub first_played: Option<i64> = .None, pub last_played: Option<i64> = .None }
+
+/// A counter as the server has it, with the computer that sent it.
+@derive(Eq)
+pub struct DeviceCounter { pub device: str, pub counter: PlayCounter }
+
+/// `Missing`: this server does not know measured play time yet.
+@derive(Copy, Eq, Show)
+pub enum CounterError { Unauthorized, Missing, Rejected, Unavailable }
+
+fn counter_answer(api: Api, method: str, body: str) -> Vec<u8> needs { gn.net.Http } fails { CounterError } {
+    let r = try { send(api, method, "playtime/desktop", body)? } catch { gn.net.NetError { .. } => fail CounterError.Unavailable }
+    if r.ok() { return r.body.clone() }
+    match r.status {
+        401u32 => fail CounterError.Unauthorized
+        404u32 | 405u32 => fail CounterError.Missing
+        400u32 | 413u32 | 422u32 => fail CounterError.Rejected
+        _ => fail CounterError.Unavailable
+    }
+}
+
+fn date_text(at: Option<i64>) -> str { match at { .Some(s) => text(iso_date(s)), .None => "null" } }
+
+fn counters_body(device: str, list: Vec<PlayCounter>) -> str {
+    let rows = ["{\"key\":${text(c.key)},\"gameId\":${c.game_id},\"platformId\":$PC,\"totalPlaytimeSeconds\":${c.seconds},\"firstPlayedDate\":${date_text(c.first_played)},\"lastPlayedDate\":${date_text(c.last_played)}}" for c in list]
+    "{\"deviceId\":${text(device)},\"counters\":[${std.text.join(rows, ",")}]}"
+}
+
+/// Whether each counter was taken, in the order of `list`. An answer that does not fit the question is an error.
+fn counter_results(body: [u8], list: Vec<PlayCounter>) -> Vec<bool> fails { std.json.Bad, std.Malformed } {
+    let out: Vec<bool> = []
+    let at = std.json.Cursor.new(body).field("results")?
+    while at.next_elem()? is .Some(x) {
+        if out.len() >= list.len() || x.field("key")?.as_str()? != list[out.len()].key { fail std.Malformed { at: 0 } }
+        out.push(match x.field("status")?.as_str()? { "accepted" => true, "unknown_game" | "unknown_platform" => false, _ => fail std.Malformed { at: 0 } })
+    }
+    if out.len() != list.len() { fail std.Malformed { at: 0 } }
+    out
+}
+
+/// Sends up to `COUNTER_BATCH` counters. False in the answer: the server does not know the game.
+pub fn Api.send_counters(api: Api, device: str, list: Vec<PlayCounter>) -> Vec<bool> needs { gn.net.Http } fails { CounterError } {
+    let body = counter_answer(api, "PUT", counters_body(device, list))?
+    try { counter_results(body, list)? } catch { _ => fail CounterError.Unavailable }
+}
+
+fn date_of(x: std.json.Cursor, key: str) -> Option<i64> fails { std.json.Bad, std.Malformed } {
+    match x.opt_str(key)? { .Some(s) => .Some(std.time.parse_rfc3339(s)?.ns / 1_000_000_000), .None => .None }
+}
+
+fn counter_rows(body: [u8]) -> Vec<DeviceCounter> fails { std.json.Bad, std.Malformed } {
+    let out: Vec<DeviceCounter> = []
+    let at = std.json.Cursor.new(body).field("counters")?
+    while at.next_elem()? is .Some(x) {
+        let counter = PlayCounter { key: x.field("key")?.as_str()?, game_id: id_of(x, "gameId")?, seconds: x.field("totalPlaytimeSeconds")?.as_i64()?, first_played: date_of(x, "firstPlayedDate")?, last_played: date_of(x, "lastPlayedDate")? }
+        if counter.seconds < 0 || counter.seconds > MOST_COUNTER_SECONDS { fail std.Malformed { at: 0 } }
+        out.push(DeviceCounter { device: x.field("deviceId")?.as_str()?, counter })
+    }
+    out
+}
+
+/// The counters of all computers of the user, this one too.
+pub fn Api.counters(api: Api) -> Vec<DeviceCounter> needs { gn.net.Http } fails { CounterError } {
+    let body = counter_answer(api, "GET", "")?
+    try { counter_rows(body)? } catch { _ => fail CounterError.Unavailable }
+}

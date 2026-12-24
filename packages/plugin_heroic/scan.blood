@@ -1,0 +1,165 @@
+/// The games of Heroic. It has a tool for each store, and each tool keeps its own list of installed games. Heroic
+/// also keeps what it shows of each library, with the games that are not installed.
+///
+/// | Store | Installed games | Library |
+/// |---|---|---|
+/// | Epic | `legendaryConfig/legendary/installed.json` | `store_cache/legendary_library.json` |
+/// | GOG | `gog_store/installed.json` | `store_cache/gog_library.json` |
+/// | Amazon | `nile_config/nile/installed.json` | `store_cache/nile_library.json` |
+/// | Added by the user | `sideload_apps/library.json` | |
+///
+/// Other files in these folders have the sign-ins of the stores. The plugin opens only the files of this table.
+namespace gn.heroic
+
+/// The numbers of the stores in GameNode. The first one knows a game by its namespace, the others by its id.
+const EPIC: str = "1001"
+const GOG: str = "5"
+const AMAZON: str = "23"
+
+@derive(std.Json)
+struct EpicPlace { title: Option<str> = .None, install_path: Option<str> = .None, is_dlc: bool = false }
+
+@derive(std.Json)
+struct GogPlace {
+    @std.Json(rename: "appName")
+    id: Option<str> = .None
+    install_path: Option<str> = .None
+    is_dlc: bool = false
+}
+@derive(std.Json)
+struct GogPlaces { installed: Option<Vec<GogPlace>> = .None }
+
+@derive(std.Json)
+struct AmazonPlace { id: Option<str> = .None, path: Option<str> = .None }
+
+@derive(std.Json)
+struct Install { install_path: Option<str> = .None, executable: Option<str> = .None, is_dlc: bool = false }
+
+/// A game as Heroic shows it.
+@derive(std.Json)
+struct Shown {
+    app_name: Option<str> = .None
+    title: Option<str> = .None
+    @std.Json(rename: "namespace")
+    space: Option<str> = .None
+    is_installed: bool = false
+    install: Option<Install> = .None
+    /// Another launcher installs the game, and only this list knows that it is there.
+    @std.Json(rename: "thirdPartyManagedApp")
+    other_launcher: Option<str> = .None
+}
+/// A list of Heroic is in `games` or `library`, with its time next to it.
+@derive(std.Json)
+struct Library { games: Option<Vec<Shown>> = .None, library: Option<Vec<Shown>> = .None }
+
+/// An installed game, as one of the tools says it.
+struct Place { id: str, name: str = "", dir: str }
+
+fn text(s: Option<str>) -> str { match s { .Some(x) => x.trim().clone(), .None => "" } }
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
+
+/// The bytes of a file, or nothing when it is not there. A file that cannot be read is a failure, so that the app
+/// keeps what it knew.
+fn bytes_of(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    try { if !std.sys.Fs.exists(path)? { return .None }; .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => fail gn.plugin.fault("unreadable", std.path.file_name(path) ?? "") }
+}
+
+fn changed(path: str) -> gn.plugin.Fault { gn.plugin.fault("changed", std.path.file_name(path) ?? "") }
+
+fn read<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let bytes = bytes_of(path)? ?? return .None
+    try { .Some(std.json.Cursor.new(bytes).decode<T>()?) } catch { std.json.Bad { .. } => fail changed(path) }
+}
+
+/// Heroic makes `{}` before it knows a list. Another object without the list is a format that the plugin does not know.
+fn is_blank(path: str) -> bool needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let bytes = bytes_of(path)? ?? return true
+    let flat = (std.text.from_utf8(bytes) ?? "").trim().clone()
+    flat.starts_with("{") && flat.ends_with("}") && flat[1u64..flat.len() - 1u64].trim().is_empty()
+}
+
+fn shown(path: str) -> Vec<Shown> needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let l = read<Library>(path)? ?? return []
+    if l.games is .Some(g) { return g.clone() }
+    if l.library is .Some(g) { return g.clone() }
+    if !is_blank(path)? { fail changed(path) }
+    []
+}
+
+fn epic(root: str) -> Vec<Place> needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let all = read<Map<str, EpicPlace>>(std.path.join(root, "legendaryConfig/legendary/installed.json"))? ?? return []
+    let ids = all.keys()
+    ids.sort()
+    let out: Vec<Place> = []
+    for id in ids { if all.lookup(id) is .Some(p) { if !p.is_dlc { out.push(Place { id: id.clone(), name: text(p.title), dir: text(p.install_path) }) } } }
+    out
+}
+
+fn gog(root: str) -> Vec<Place> needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let path = std.path.join(root, "gog_store/installed.json")
+    let file = read<GogPlaces>(path)? ?? return []
+    let .Some(list) = file.installed else { if !is_blank(path)? { fail changed(path) }; return [] }
+    [Place { id: text(p.id), dir: text(p.install_path) } for p in list if !p.is_dlc]
+}
+
+fn amazon(root: str) -> Vec<Place> needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    [Place { id: text(p.id), dir: text(p.path) } for p in (read<Vec<AmazonPlace>>(std.path.join(root, "nile_config/nile/installed.json"))? ?? [])]
+}
+
+struct Found { records: Vec<gn.plugin.Record> = [], seen: Set<str> = Set.new() }
+
+fn add(mut f: Found, runner: str, category: str, uid: str, p: Place, installed: bool, owned: bool) {
+    // The common files that GOG games share are in its library too.
+    if p.id.is_empty() || p.id == "gog-redist" || !f.seen.insert(p.id.clone()) { return }
+    let r = gn.plugin.Record { id: p.id.clone(), name: if p.name.is_empty() { .None } else { .Some(p.name.clone()) }, install_dir: p.dir.clone(), installed, owned }
+    r.fields.insert("runner", runner.clone())
+    if !uid.is_empty() { r.fields.insert("category", category.clone()); r.fields.insert("uid", uid.clone()) }
+    f.records.push(r)
+}
+
+/// The games of one store: the installed ones first, then the rest of its library.
+fn add_store(mut f: Found, runner: str, category: str, places: Vec<Place>, library: Vec<Shown>) {
+    let known: Map<str, Shown> = Map.new()
+    for g in library { known.insert(text(g.app_name), g.clone()) }
+    for p in places {
+        let g = known.lookup(p.id)
+        let name = if p.name.is_empty() { match g { .Some(x) => text(x.title), .None => "" } } else { p.name.clone() }
+        let uid = if category == EPIC { match g { .Some(x) => text(x.space), .None => "" } } else { p.id.clone() }
+        add(mut f, runner, category, uid, Place { id: p.id.clone(), name, dir: p.dir.clone() }, true, g is .Some(_))
+    }
+    for g in library {
+        if match g.install { .Some(i) => i.is_dlc, .None => false } { continue }
+        let p = Place { id: text(g.app_name), name: text(g.title), dir: "" }
+        let there = g.is_installed && !text(g.other_launcher).is_empty()
+        add(mut f, runner, category, if category == EPIC { text(g.space) } else { p.id.clone() }, p, there, true)
+    }
+}
+
+/// The folder of a game that the user added. Some have only a program, and a web page has none.
+fn own_folder(g: Shown) -> str {
+    let .Some(i) = g.install else { return "" }
+    let dir = text(i.install_path)
+    if !dir.is_empty() { return dir }
+    let program = text(i.executable)
+    if program.starts_with("/") { std.path.parent(program) ?? "" } else { "" }
+}
+
+/// Reads every folder of Heroic that exists: the usual package and the Flatpak may both be there. No Heroic gives
+/// no games.
+pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let f = Found {}
+    let first: Option<str> = .None
+    for root in roots {
+        if !is_folder(root) { continue }
+        if first is .None { first = .Some(root.clone()) }
+        let cache = std.path.join(root, "store_cache")
+        add_store(mut f, "legendary", EPIC, epic(root)?, shown(std.path.join(cache, "legendary_library.json"))?)
+        add_store(mut f, "gog", GOG, gog(root)?, shown(std.path.join(cache, "gog_library.json"))?)
+        add_store(mut f, "nile", AMAZON, amazon(root)?, shown(std.path.join(cache, "nile_library.json"))?)
+        for g in shown(std.path.join(root, "sideload_apps/library.json"))? {
+            if g.is_installed { add(mut f, "sideload", "", "", Place { id: text(g.app_name), name: text(g.title), dir: own_folder(g) }, true, false) }
+        }
+    }
+    gn.plugin.ScanAnswer { records: f.records.clone(), root: first }
+}

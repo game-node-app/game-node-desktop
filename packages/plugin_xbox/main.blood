@@ -1,0 +1,11 @@
+/// The program of the Xbox plugin. The app starts it, asks, and closes it.
+namespace gn.xbox
+
+layer gn.plugin_sdk.Store.Xbox: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, std.sys.Fs } {
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { scan(gn.plugin_sdk.Link.context().roots)? }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { provide { gn.plugin_sdk.Link.Pipes } { provide { gn.plugin_sdk.Store.Xbox } { provide { gn.plugin_sdk.Plugin.Provider } { gn.plugin_sdk.serve() } } } }
+    0u8
+}

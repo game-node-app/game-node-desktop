@@ -1,0 +1,98 @@
+/// The small part of XML that the files of a game need: elements, attributes and text. There are no document types,
+/// and only the five standard entities, so a file cannot grow while it is read.
+namespace gn.xbox
+
+const MOST_BYTES: u64 = 1_048_576
+const MOST_ELEMENTS: u64 = 10_000
+const MOST_DEPTH: u64 = 32
+
+/// One element, without the prefix of its name. `text` is only its own text, not that of its children.
+pub struct Element { pub name: str, pub depth: u64 = 0, pub attributes: Map<str, str> = Map.new(), pub text: str = "" }
+
+/// The value of an attribute, or "".
+pub fn Element.get(e: Element, name: str) -> str { match e.attributes.lookup(name) { .Some(v) => v.trim().clone(), .None => "" } }
+
+fn has_at(s: str, at: u64, what: str) -> bool {
+    if at + what.len() > s.len() { return false }
+    for n in 0..what.len() { if s.byte(at + n) != what.byte(n) { return false } }
+    true
+}
+
+fn blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+
+/// Where a name that starts at `at` ends.
+fn name_end(s: str, at: u64) -> u64 {
+    let n = at
+    while n < s.len() { let c = s.byte(n); if blank(c) || c == '=' || c == '/' || c == '>' || c == '<' || c == '"' || c == '\'' { break }; n += 1u64 }
+    n
+}
+
+fn skip_blank(s: str, at: u64) -> u64 { let n = at; while n < s.len() && blank(s.byte(n)) { n += 1u64 }; n }
+
+fn local(name: str) -> str { match (try name.find(":")).ok() { .Some(n) => name[n + 1u64..name.len()].clone(), .None => name.clone() } }
+
+/// `&amp;` is the last one, so that `&amp;lt;` stays the text `&lt;`. Another entity stays as it is.
+fn plain(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    let out = s.clone()
+    for (from, to) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")] { out = std.text.replace(out, from, to) }
+    out
+}
+
+/// Every element in the order of the file; `.None` when it is not well formed or passes a limit.
+pub fn read_xml(bytes: [u8]) -> Option<Vec<Element>> {
+    if bytes.len() > MOST_BYTES { return .None }
+    let from: u64 = if bytes.len() >= 3u64 && bytes[0] == 0xEFu8 && bytes[1] == 0xBBu8 && bytes[2] == 0xBFu8 { 3u64 } else { 0u64 }
+    let s = std.text.from_utf8(bytes[from..bytes.len()].to_vec()) ?? return .None
+    let out: Vec<Element> = []
+    // The open elements: their place in `out`, and the name with its prefix.
+    let open: Vec<(u64, str)> = []
+    let at: u64 = 0
+    while at < s.len() {
+        let lt = s.find_from("<", at) ?? s.len()
+        if lt > at && !open.is_empty() { let top = open[open.len() - 1u64].0; out[top].text.push(plain(s[at..lt].clone())) }
+        if lt == s.len() { break }
+        if has_at(s, lt, "<!--") { at = (s.find_from("-->", lt + 4u64) ?? return .None) + 3u64; continue }
+        if has_at(s, lt, "<?") { at = (s.find_from("?>", lt + 2u64) ?? return .None) + 2u64; continue }
+        if has_at(s, lt, "<![CDATA[") {
+            let end = s.find_from("]]>", lt + 9u64) ?? return .None
+            if open.is_empty() { return .None }
+            let top = open[open.len() - 1u64].0
+            out[top].text.push(s[lt + 9u64..end])
+            at = end + 3u64
+            continue
+        }
+        if has_at(s, lt, "<!") { return .None }
+        if has_at(s, lt, "</") {
+            let end = name_end(s, lt + 2u64)
+            let shut = skip_blank(s, end)
+            if open.is_empty() || open[open.len() - 1u64].1 != s[lt + 2u64..end] || !has_at(s, shut, ">") { return .None }
+            open.truncate(open.len() - 1u64)
+            at = shut + 1u64
+            continue
+        }
+        let end = name_end(s, lt + 1u64)
+        // One element holds all the others.
+        if end == lt + 1u64 || out.len() >= MOST_ELEMENTS || open.len() >= MOST_DEPTH || (open.is_empty() && !out.is_empty()) { return .None }
+        let full = s[lt + 1u64..end].clone()
+        let e = Element { name: local(full), depth: open.len() }
+        at = skip_blank(s, end)
+        while at < s.len() && s.byte(at) != '>' && s.byte(at) != '/' {
+            let stop = name_end(s, at)
+            let eq = skip_blank(s, stop)
+            if stop == at || !has_at(s, eq, "=") { return .None }
+            let q = skip_blank(s, eq + 1u64)
+            if q >= s.len() || (s.byte(q) != '"' && s.byte(q) != '\'') { return .None }
+            let close = s.find_from(if s.byte(q) == '"' { "\"" } else { "'" }, q + 1u64) ?? return .None
+            e.attributes.insert(local(s[at..stop].clone()), plain(s[q + 1u64..close].clone()))
+            at = skip_blank(s, close + 1u64)
+        }
+        let alone = has_at(s, at, "/>")
+        if !alone && !has_at(s, at, ">") { return .None }
+        at += if alone { 2u64 } else { 1u64 }
+        if !alone { open.push((out.len(), full)) }
+        out.push(move e)
+    }
+    if out.is_empty() || !open.is_empty() { return .None }
+    .Some(out)
+}

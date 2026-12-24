@@ -53,8 +53,14 @@ fn measured_goes(c: Core, provider: str) -> Option<bool> {
     .None
 }
 
+/// The field of an entry whose measured time stays on this computer, because GameNode gets the time of this one game
+/// in another way; see docs/plugins.md.
+const LOCAL_FIELD: str = "local_only"
+
+fn stays_local(c: Core, key: str) -> bool { match c.m.entries.get_view(key) { .Some(e) => !e.field(LOCAL_FIELD).is_empty(), .None => false } }
+
 fn standing(c: Core, key: str) -> Standing {
-    if c.m.excluded.contains(key) { return .Stays }
+    if c.m.excluded.contains(key) || stays_local(c, key) { return .Stays }
     let settled = true
     let goes = measured_goes(c, gn.contract.provider_of(key))
     if gn.contract.is_manual_key(key) {
@@ -63,6 +69,7 @@ fn standing(c: Core, key: str) -> Standing {
         if g.r.removed { return .Stays }
         // A game that took over a store entry runs from the folder of the store. Its counter may see the same play.
         // Without a counter, the two entries have sessions of different times, and both go.
+        if stays_local(c, g.transferred) { return .Stays }
         if !g.transferred.is_empty() { goes = measured_goes(c, gn.contract.provider_of(g.transferred)) }
         settled = c.local.inferred.lookup(id) is .Some(i) && i.revision == g.r.revision
     }
@@ -295,7 +302,7 @@ fn elsewhere_by_entry(c: Core) -> Map<str, (i64, Option<i64>)> {
         if !e.visible() || c.m.excluded.contains(e.key) || c.m.provider(e.provider) is .None { continue }
         let .Some(id) = c.m.match_status(e).game_id() else { continue }
         if !games.contains(id) { continue }
-        let rank = (if c.m.hidden.contains(e.key) { 0u64 } else { 4u64 }) + (if measured_goes(c, e.provider) == .Some(true) { 2u64 } else { 0u64 }) + (if e.installed { 1u64 } else { 0u64 })
+        let rank = (if c.m.hidden.contains(e.key) { 0u64 } else { 4u64 }) + (if measured_goes(c, e.provider) == .Some(true) && !stays_local(c, e.key) { 2u64 } else { 0u64 }) + (if e.installed { 1u64 } else { 0u64 })
         let better = match best.lookup(id) { .Some(b) => rank > b.0 || rank == b.0 && e.key < b.1, .None => true }
         if better { best.insert(id, (rank, e.key.clone())) }
     }

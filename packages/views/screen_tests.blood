@@ -1003,3 +1003,87 @@ test "the match dialog searches on Enter, on the Search button, and automaticall
     r.send(.Tick { now_ns: now + 350_000_000u64 })
     assert r.a.out.any(|c| c is .Library(.SearchMatch))
 }
+
+fn match_options_snapshot(selected: Option<u64>, count: u64) -> gn.contract.Snapshot {
+    let snap = signed_snapshot()
+    let results: Vec<gn.contract.MatchOption> = []
+    let picked: Option<gn.contract.MatchOption> = .None
+    for n in 0..count {
+        let id = (n + 1u64) * 100u64
+        let opt = gn.contract.MatchOption { game_id: id, name: "Witcher ${n + 1u64}", release_year: .Some(2015 + n.to_i64()), confidence: 90u64 - n, tone: .Success, platforms: ["PC"] }
+        if selected == Option.Some(id) { picked = .Some(opt.clone()) }
+        results.push(move opt)
+    }
+    snap.library = .Some(gn.contract.LibraryView {
+        match_dialog: .Some(gn.contract.MatchDialogView {
+            entry_key: "steam:99"
+            detected_name: "Unknown Game"
+            provider_name: "Steam"
+            query: "Witcher"
+            results: move results
+            selected: move picked
+        })
+    })
+    snap
+}
+
+fn Rig.click_id(mut r: Rig, id: ui.Id) {
+    let .Some(b) = r.w.rect_of(id) else { assert false; return }
+    let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0)
+    r.send(.Down { x, y })
+    r.send(.Up { x, y })
+}
+
+test "the match dialog lets the user click, double-click, arrow-select, and confirm results" {
+    let a = App {}
+    a.show(match_options_snapshot(.Some(100u64), 4u64))
+    let r = rig(move a)
+    let list = place("match-dialog/at/win/c/body/b/l/r/list")
+    let row0 = list.index(0u64)
+    let row1 = list.index(1u64)
+    let row2 = list.index(2u64)
+    assert r.w.rect_of(row0) is .Some(_) && r.w.rect_of(row1) is .Some(_) && r.w.rect_of(row2) is .Some(_)
+
+    // Single-clicking row 1 selects game 200.
+    r.a.out.clear()
+    r.click_id(row1)
+    assert r.a.out.any(|c| c is .Library(.SelectMatch(id)) && id == 200u64)
+    assert !r.a.out.any(|c| c is .Library(.ConfirmMatch))
+
+    // Backend updates snapshot to reflect game 200 selected; Down arrow selects game 300 and moves focus to row 2.
+    r.a.show(match_options_snapshot(.Some(200u64), 4u64))
+    r.again()
+    r.a.out.clear()
+    r.key(.Down)
+    assert r.a.out.any(|c| c is .Library(.SelectMatch(id)) && id == 300u64)
+    assert r.w.focused() == row2
+
+    // Pressing Enter now confirms row 2 (game 300), not row 1.
+    r.a.show(match_options_snapshot(.Some(300u64), 4u64))
+    r.again()
+    r.a.out.clear()
+    r.key(.Enter)
+    assert r.a.out.any(|c| c is .Library(.SelectMatch(id)) && id == 300u64)
+    assert r.a.out.any(|c| c is .Library(.ConfirmMatch))
+
+    // Up arrow also works while keyboard focus is in the search input, keeping focus in the search input.
+    let field = "match-dialog/at/win/c/body/b/l/f/q/match-field/f/in"
+    r.focus(field)
+    r.a.out.clear()
+    r.key(.Up)
+    assert r.a.out.any(|c| c is .Library(.SelectMatch(id)) && id == 200u64)
+    assert r.on(field)
+
+    // Double-clicking row 2 selects and confirms game 300.
+    r.a.out.clear()
+    let .Some(b2) = r.w.rect_of(row2) else { assert false; return }
+    let (x2, y2) = (b2.x + b2.w / 2.0, b2.y + b2.h / 2.0)
+    r.send(.Tick { now_ns: 2_000_000_000u64 })
+    r.send(.Down { x: x2, y: y2 })
+    r.send(.Up { x: x2, y: y2 })
+    r.send(.Tick { now_ns: 2_100_000_000u64 })
+    r.send(.Down { x: x2, y: y2 })
+    r.send(.Up { x: x2, y: y2 })
+    assert r.a.out.any(|c| c is .Library(.SelectMatch(id)) && id == 300u64)
+    assert r.a.out.any(|c| c is .Library(.ConfirmMatch))
+}

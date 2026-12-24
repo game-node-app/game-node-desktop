@@ -79,7 +79,7 @@ pub fn Compat.read(root: str, apps: Vec<str>) -> Compat needs { std.sys.Fs } {
     let wanted: Set<u64> = Set.new()
     wanted.insert(STEAMPLAY)
     for a in apps { let n = number(a); if n > 0u64 { wanted.insert(n) } }
-    c.info = read_appinfo(join(root, "appcache/appinfo.vdf"), wanted)
+    c.info = appinfo_facts(root, wanted)
     c.degraded = c.info.degraded
     let (config, bad) = tree(join(root, "config/config.vdf"), "InstallConfigStore")
     c.degraded = c.degraded || bad

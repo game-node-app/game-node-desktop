@@ -106,6 +106,25 @@ empty: the AppImage is not registered as the desktop handler, and the shortcut w
 fails unless the user integrates the AppImage (AppImageLauncher or a manual desktop entry). The
 plugin must not spawn the AppImage, Wine/Proton or an arbitrary executable to work around it.
 
+### Repairing the handler (planned)
+
+The provider can declare a Linux AppImage launcher (`scheme`, `process`, `name`, `icon`) so the
+core stays store-agnostic. GameNode will:
+
+- detect the running AppImage from the process table by its executable base name (`EpicGamesLauncher`
+  and `.appimage`), taking the exact path from the process, never from a plugin or a folder scan;
+- treat a missing handler, or a desktop `Exec` that does not name that AppImage, as not correctly
+  installed;
+- show the detected path in a warning when Play/Install would fail, with a confirmation to
+  configure the handler;
+- on confirmation, write `~/.local/share/applications/gamenode-<provider>.desktop` with
+  `Exec="<appimage>" %u` and `MimeType=x-scheme-handler/<scheme>;`, register it with `xdg-mime
+  default`, revalidate and retry the launch;
+- never spawn the AppImage, Wine/Proton or an arbitrary executable, and change nothing on cancel.
+
+This reuses the same `xdg-mime` shape that `gn.os.claim_scheme` uses for GameNode's own sign-in
+scheme. It is not implemented yet.
+
 ## Difference from the Windows adapter
 
 | | Windows | Linux (native launcher) |

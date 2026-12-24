@@ -6,7 +6,7 @@ const LIST_TRAY: i64 = 10
 const LIST_RUNNING: i64 = 2
 const CHECKPOINT_EVERY: i64 = 60
 const SCAN_EVERY: i64 = 1800
-const LONGEST_SESSION: i64 = 86400
+const LONGEST_SESSION: i64 = gn.contract.SESSION_MOST
 /// A DRM-free game closes this long after its last process.
 const MANUAL_SETTLE: i64 = 10
 const REJECTED_RETRY: i64 = 300
@@ -63,6 +63,8 @@ pub struct Play {
     runs: Map<str, Run> = Map.new()
     /// The one that began first is the first.
     pub sessions: Vec<gn.store.PlaySession> = []
+    /// The session that the user deleted last, for as long as it can come back.
+    dropped: Option<gn.store.PlaySession> = .None
     /// The notes of the diaries.
     pub notes: Vec<gn.contract.DiaryNote> = []
     /// Files of the captures that are on GameNode.

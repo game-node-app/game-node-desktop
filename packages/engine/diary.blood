@@ -26,6 +26,9 @@ fn diary_input(mut c: Core, x: gn.contract.DiaryInput) {
             c.play.notes.retain(|n| n.id != id)
             c.writes.push(.Write([.DropNote { account: c.m.account.clone(), id: id.clone() }]))
         }
+        .EndSession { id, ended_at } => move_end(mut c, id, ended_at)
+        .DropSession(id) => drop_session(mut c, id)
+        .RestoreSession(id) => restore_session(mut c, id)
         .OpenCapture(file) => { if c.diary.captures.any(|x| x.file == file) { c.jobs.push(.Open(file.clone())) } }
     }
 }
@@ -97,15 +100,68 @@ fn write_note(mut c: Core, note: gn.contract.DiaryNote) {
     }
 }
 
+// --- corrections -------------------------------------------------------------------------------
+
+/// A session as the user sees and corrects it.
+fn diary_session(c: Core, s: gn.store.PlaySession) -> gn.contract.DiarySession {
+    let next: Option<i64> = .None
+    for x in c.play.sessions { if x.key == s.key && x.id != s.id && x.started_at >= s.started_at { next = .Some(std.num.min(next ?? x.started_at, x.started_at)) } }
+    gn.contract.DiarySession { id: s.id.clone(), started_at: s.started_at, ended_at: s.ended_at, next_at: next }
+}
+
+/// Everything that counts the sessions follows a change at once.
+fn sessions_changed(mut c: Core, key: str) {
+    show_play(mut c)
+    diary_look(mut c, key)
+    c.dirty = true
+}
+
+fn move_end(mut c: Core, id: str, at: i64) {
+    for n in 0..c.play.sessions.len() {
+        let s = c.play.sessions[n].clone()
+        if s.id != id { continue }
+        if s.ended_at == .Some(at) || diary_session(c, s).problem(at, c.now) is .Some(_) { return }
+        s.ended_at = .Some(at)
+        s.checkpoint_at = at
+        c.play.sessions[n] = s.clone()
+        put_session(mut c, s.clone())
+        c.play.floor = std.num.max(c.play.floor, at)
+        sessions_changed(mut c, s.key)
+        return
+    }
+}
+
+fn drop_session(mut c: Core, id: str) {
+    for s in c.play.sessions.clone() {
+        if s.id != id || s.ended_at is .None { continue }
+        c.play.sessions.retain(|x| x.id != id)
+        c.writes.push(.Write([.DropSession { account: c.m.account.clone(), id: id.clone() }]))
+        c.play.dropped = .Some(s.clone())
+        sessions_changed(mut c, s.key)
+        return
+    }
+}
+
+fn restore_session(mut c: Core, id: str) {
+    let .Some(s) = c.play.dropped.clone() else { return }
+    // Another session may have grown into its place since.
+    if s.id != id || c.play.sessions.any(|x| x.key == s.key && x.started_at < (s.ended_at ?? s.started_at) && (x.ended_at ?? c.now) > s.started_at) { return }
+    c.play.dropped = .None
+    c.play.sessions.push(s.clone())
+    c.play.sessions.sort_by(|a, b| a.started_at.cmp(b.started_at))
+    put_session(mut c, s.clone())
+    sessions_changed(mut c, s.key)
+}
+
 fn diary_publish(mut c: Core) {
     c.snap.diary = .None
     if c.diary.key.is_empty() { return }
     let key = c.diary.key.clone()
     let .Some(row) = c.m.row(key) else { return }
-    let v = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: seen_running(c, key), total_seconds: row.playtime.seconds, looking: c.diary.looking != 0u64, captures: c.diary.captures.clone(), share_blocked: share_block(c, key) }
+    let v = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: seen_running(c, key), total_seconds: row.playtime.seconds, total_from_store: row.playtime.source is .Store, looking: c.diary.looking != 0u64, captures: c.diary.captures.clone(), share_blocked: share_block(c, key) }
     for x in mut v.captures { x.sent = c.play.shared.contains(x.file) }
     v.can_protect = c.setup.windows && owner_game(c, gn.contract.save_owner(key)) is .Some(_)
-    for s in c.play.sessions { if s.key == key && (s.ended_at is .None || s.ended_at is .Some(at) && at - s.started_at >= DIARY_FROM) { v.sessions.push(gn.contract.DiarySession { started_at: s.started_at, ended_at: s.ended_at }) } }
+    for s in c.play.sessions { if s.key == key && (s.ended_at is .None || s.ended_at is .Some(at) && at - s.started_at >= DIARY_FROM) { v.sessions.push(diary_session(c, s)) } }
     v.notes = c.play.notes.filter(|n| n.entry_key == key)
     if ach_summary(c, key) is .Some(s) {
         v.unlocked = s.unlocked

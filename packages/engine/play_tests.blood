@@ -284,3 +284,66 @@ test "only an exit that was seen copies the saves, and it does so once" {
         }
     }
 }
+
+test "a session can be corrected and deleted, and everything that counts it follows" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            let played: Vec<(i64, i64)> = [(10000, 10600), (20000, 20400), (30000, 30300)]
+            for x in played {
+                c.now = x.0
+                play_once(mut c, lab, x.0, x.1)
+            }
+            c.handle(.Command(.Diary(.Open(PORTAL.clone()))))
+            settle_all(mut c, lab)
+            assert c.snap.diary is .Some(d) && d.sessions.len() == 3u64 && !d.total_from_store && d.total_seconds == .Some(1300)
+            let ids = [s.id.clone() for s in c.play.sessions]
+            assert c.snap.diary is .Some(d) && d.sessions[1].id == ids[1] && d.sessions[1].next_at == .Some(30000) && d.sessions[2].next_at is .None
+            // Not before its start, not over the next one, not in the future, not too long, and only a session that is there.
+            let bad_ends: Vec<(u64, i64)> = [(1, 20000), (1, 19000), (1, 30001), (2, c.now + 1), (0, 10000 + LONGEST_SESSION + 1)]
+            for bad in bad_ends { c.handle(.Command(.Diary(.EndSession { id: ids[bad.0].clone(), ended_at: bad.1 }))) }
+            c.handle(.Command(.Diary(.EndSession { id: "x", ended_at: 20100 })))
+            assert c.writes.is_empty() && spans(c) == [(10000, .Some(10600)), (20000, .Some(20400)), (30000, .Some(30300))]
+            c.handle(.Command(.Diary(.EndSession { id: ids[2].clone(), ended_at: 30100 })))
+            settle_all(mut c, lab)
+            assert row(c, PORTAL) is .Some(r) && r.playtime.seconds == .Some(1100) && r.playtime.last_played_at == .Some(30100)
+            assert c.snap.library is .Some(l) && l.home.last_session == .Some(100) && l.home.sessions[0].ended_at == .Some(30100) && l.home.days[6] == 1100
+            assert sql"SELECT ended_at FROM play_sessions WHERE started_at = 30000".scalar<i64>()? == 30100
+
+            c.handle(.Command(.Diary(.DropSession(ids[2].clone()))))
+            settle_all(mut c, lab)
+            assert row(c, PORTAL) is .Some(r) && r.playtime.seconds == .Some(1000) && r.playtime.last_played_at == .Some(20400)
+            assert c.snap.library is .Some(l) && l.home.last_session == .Some(400) && l.home.sessions.len() == 2u64 && l.home.days[6] == 1000
+            assert c.snap.diary is .Some(d) && d.sessions.len() == 2u64 && d.total_seconds == .Some(1000)
+            assert sql"SELECT count(*) FROM play_sessions".scalar<i64>()? == 2
+            c.handle(.Command(.Diary(.RestoreSession(ids[2].clone()))))
+            c.handle(.Command(.Diary(.RestoreSession(ids[2].clone()))))
+            settle_all(mut c, lab)
+            assert spans(c).len() == 3u64 && spans(c)[2] == (30000, .Some(30100)) && sql"SELECT count(*) FROM play_sessions".scalar<i64>()? == 3
+
+            // A deleted one does not come back over another that took its time.
+            c.handle(.Command(.Diary(.DropSession(ids[1].clone()))))
+            c.handle(.Command(.Diary(.EndSession { id: ids[0].clone(), ended_at: 20200 })))
+            c.handle(.Command(.Diary(.RestoreSession(ids[1].clone()))))
+            assert spans(c) == [(10000, .Some(20200)), (30000, .Some(30100))]
+
+            // A session that runs belongs to the engine.
+            c.now = 40000
+            go(mut c, lab, 40100, portal(40000))
+            let open = c.play.sessions[2].id.clone()
+            c.handle(.Command(.Diary(.EndSession { id: open.clone(), ended_at: 40050 })))
+            c.handle(.Command(.Diary(.DropSession(open))))
+            assert spans(c).len() == 3u64 && spans(c)[2].1 is .None
+
+            // The store gives its own total, and it stays.
+            c.handle(.Command(.SetPlaytimeSource(.Store)))
+            c.handle(.Command(.Diary(.DropSession(ids[2].clone()))))
+            settle_all(mut c, lab)
+            assert c.snap.diary is .Some(d) && d.total_from_store && d.total_seconds == .Some(7200) && d.sessions.len() == 2u64
+        }
+    }
+}

@@ -158,6 +158,10 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
   first. One card holds everything of one session. "Back" returns to the page that opened it. A note is one
   line that Enter saves; a deleted note can come back from the toast. A session that ended has a menu to change its
   length or to delete it, which the toast takes back too.
+- **Your month, your year** (`views/summary.blood`). One page for both, with the bars of the last 7 days: only the
+  longest bar has its number. It tells that it counts the sessions of this computer, and since when. "More than" and
+  "less than" compare whole periods only. In the first week of a month Home offers the last one in one quiet card
+  below the last game, and only while no message is there.
 - **Without an account.** The whole app works. A reason to sign in is one quiet card on Home and one entry in
   the sidebar, never a window that stops the user.
 - **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large), with a cover of 227, 270 or 329 px
@@ -189,6 +193,8 @@ Use what `gn.uikit` has before you create something new.
   window tells what leaves the computer and who sees it. A send can go on in the background.
 - **The picture of a session** (`views/recap_card.blood`) is 1280×720 px: logo, cover, time and achievements over the
   first capture or the artwork of the game.
+- **The picture of a month or a year** (`views/summary_card.blood`) has the same size: logo, period, time and
+  achievements, and below them up to five covers with their times.
 - When an action is not available, keep the button visible and disabled, and give the reason near it.
 - **Settings** apply at once, except text fields, which show "Unsaved changes" with Discard and Save.
 - **Covers** decode in a worker. A missing cover shows a placeholder with the title, and the layout does not

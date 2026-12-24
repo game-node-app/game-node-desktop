@@ -44,8 +44,11 @@ fn read_library(account: str, saving: Saving) -> gn.store.Library needs { sql.Db
 /// Lines of the log need no database.
 fn log_job(job: StoreJob) needs { std.sys.Fs } { if job is .Log { dir, name, lines } { write_log(dir, name, lines) } }
 
+/// Local time minus UTC at a second.
+fn zone_at(at: i64, usual: i64) -> i64 needs { std.sys.Clock } { try { std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1_000_000_000 })? } catch { std.sys.IoError { .. } => usual } }
+
 /// Does one job. `saving` says whether the database may change.
-pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
+pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs, std.sys.Clock } {
     match job {
         .Boot(stores) => {
             let data = try { read_boot(saving)? } catch { e => { unread(e, mut saving); gn.store.Start {} } }
@@ -82,6 +85,15 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os
         .ReadAchievements { store, account, id } => {
             let list = try { gn.store.load_achievement_list(store, account, id)? } catch { e => { unread(e, mut saving); [] } }
             Inbox.put(.AchievementList { store: store.clone(), account: account.clone(), id: id.clone(), list })
+        }
+        .ReadSummary { period, utc_offset, owners } => {
+            let days = summary_days(period, |at| zone_at(at, utc_offset))
+            let (from, to) = (days.starts[0], days.starts[days.starts.len() - 1u64])
+            let unlocked: Vec<gn.store.Unlocked> = []
+            if saving is .Works {
+                try { for o in owners { for x in gn.store.load_unlocked(o.0, o.1, from, to)? { unlocked.push(x.clone()) } } } catch { e => unread(e, mut saving) }
+            }
+            Inbox.put(.Summary { period, days, unlocked })
         }
         .Log { dir, name, lines } => write_log(dir, name, lines)
         // `closed_job` does these.

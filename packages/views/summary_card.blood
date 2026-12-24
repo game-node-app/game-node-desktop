@@ -1,0 +1,50 @@
+/// The picture of a month or a year; the size is the one of a session.
+namespace gn.views
+
+const SUMMARY_COVER_W: f32 = 90.0
+const SUMMARY_COVER_H: f32 = 120.0
+
+/// The name in `App.covers` of a cover of the picture.
+pub fn card_cover(n: u64) -> str { "$CARD_COVER:$n" }
+
+pub fn draw_card_of(a: App, mut v: ui.View<Msg>, c: gn.contract.Card) { match c { .Session(x) => draw_recap_card(a, mut v, x), .Summary(x) => draw_summary_card(a, mut v, x) } }
+
+fn draw_summary_card(a: App, mut v: ui.View<Msg>, c: gn.contract.SummaryCard) {
+    let w = SESSION_CARD_W - CARD_PAD * 2.0
+    v.stack("card", ui.Box { w: .Fixed { pt: SESSION_CARD_W }, h: .Fixed { pt: SESSION_CARD_H }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND)), clip_children: true }) }, |mut v| {
+        // The most played game, far behind the texts.
+        let _ = cover_fit(a, mut v, "bg", card_cover(0u64), 0.75, SESSION_CARD_W, SESSION_CARD_H)
+        fade(mut v, "side", SESSION_CARD_W, SESSION_CARD_H, gn.uikit.COLOR_BACKGROUND, 0.94, 0.72, false)
+        fade(mut v, "down", SESSION_CARD_W, SESSION_CARD_H, gn.uikit.COLOR_BACKGROUND, 0.0, 0.85, true)
+        v.col("in", ui.Box { w: .Fixed { pt: SESSION_CARD_W }, h: .Fixed { pt: SESSION_CARD_H }, pad: ui.Insets.xy(CARD_PAD, 24.0) }, |mut v| {
+            v.row("top", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center }, |mut v| {
+                gn.uikit.logo_at(mut v, "logo", 24.0)
+                gn.uikit.flex(mut v, "f")
+                gn.uikit.txt(mut v, "l", c.label, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_DEFAULT })
+            })
+            v.spacer("x", .Fixed { pt: 1.0 }, .Fill)
+            gn.uikit.txt_fill(mut v, "n", c.title, gn.uikit.Ink { size: 20.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 26.0 })
+            v.row("d", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 50.0 }, gap: 16.0, align: .Center }, |mut v| {
+                gn.uikit.txt(mut v, "t", c.time, gn.uikit.Ink { size: 44.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 50.0 })
+            })
+            v.row("f", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 22.0 }, gap: 6.0, align: .Center }, |mut v| {
+                gn.uikit.txt(mut v, "t", c.facts, gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                if !c.unlocks.is_empty() {
+                    gn.uikit.gap_h(mut v, "g", 6.0)
+                    gn.uikit.icon(mut v, "i", .Trophy, 16.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                    gn.uikit.txt(mut v, "u", c.unlocks, gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                }
+            })
+            if !c.rarest.is_empty() { gn.uikit.txt_fill(mut v, "r", c.rarest, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT }) }
+            gn.uikit.gap_v(mut v, "y", 14.0)
+            v.row("games", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: (w - SUMMARY_COVER_W * 5.0) / 4.0 }, |mut v| {
+                for n in 0..c.games.len() {
+                    v.col_ix(n, ui.Box { w: .Fixed { pt: SUMMARY_COVER_W }, h: .Hug, gap: 5.0, align: .Center }, |mut v| {
+                        cover(a, mut v, "c", .Some(card_cover(n)), c.games[n].title, SUMMARY_COVER_W, SUMMARY_COVER_H, gn.uikit.RADIUS_MD, true, false)
+                        gn.uikit.txt(mut v, "t", c.games[n].time, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    })
+                }
+            })
+        })
+    })
+}

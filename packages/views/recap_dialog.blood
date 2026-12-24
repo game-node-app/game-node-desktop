@@ -53,6 +53,11 @@ fn recap_notices(mut a: App, s: gn.contract.Snapshot) {
         let title = a.t(if done { "Recap::Image copied. Paste it in a chat." } else { "Recap::Couldn't make the image" })
         a.toast(Toast { id: "recap-image", tone: if done { .Success } else { .Danger }, title })
     }
+    if s.images_saved != a.seen.images_saved {
+        a.seen.images_saved = s.images_saved
+        let title = a.t("Summary::Image saved")
+        a.toast(Toast { id: "recap-image", tone: .Success, title })
+    }
     if s.ratings_sent != a.seen.ratings {
         a.seen.ratings = s.ratings_sent
         let title = a.t(if s.rating_saved { "Recap::Rating saved on GameNode" } else { "Recap::Couldn't save the rating" })

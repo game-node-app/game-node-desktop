@@ -100,6 +100,8 @@ pub fn app_menu(a: App, mut v: ui.View<Msg>) {
     let items: Vec<gn.uikit.MenuItem<Msg>> = [
         gn.uikit.item(a.t("AppMenu::Home"), .Home, .Go(.Home))
         gn.uikit.item(a.t("AppMenu::Library"), .Books, .Go(.Library))
+        gn.uikit.item(a.t("Summary::Your month"), .Calendar, .Summary(.None))
+        gn.uikit.item(a.t("Summary::Your year"), .Calendar, .Summary(.Some(month_now(a).whole_year())))
         gn.uikit.item(a.t("AppMenu::Add a game"), .Plus, .Do(.Local(.PickGame)))
         gn.uikit.item(a.t("AppMenu::Rescan library"), .Refresh, .Lib(.Scan))
         gn.uikit.MenuItem { label: a.t("AppMenu::Settings"), icon: .Some(.Settings), keys: "Ctrl ,", msg: .Some(.Settings(.Account)) }

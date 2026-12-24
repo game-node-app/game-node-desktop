@@ -53,6 +53,7 @@ pub struct Core {
     pub ratings: Ratings = Ratings {}
     pub tray: Tray = Tray {}
     pub diary: Diary = Diary {}
+    pub summary: Summary = Summary {}
     pub share: Shares = Shares {}
     pub local: Local = Local {}
     pub tools: Tools = Tools {}
@@ -156,6 +157,8 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .RatingRead { op, game_id, rating } => rating_answer(mut c, op, game_id, rating)
         .Rated { op, game_id, ok } => rating_sent(mut c, op, game_id, ok)
         .ImageCopied(ok) => { if ok { c.snap.images_copied += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true }
+        .ImageSaved(done) => { c.summary.saving = false; if done is .Some(ok) { if ok { c.snap.images_saved += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true } }
+        .Summary { period, days, unlocked } => summary_read(mut c, period, days, unlocked)
         .Copied(ok) => { if !ok { c.snap.copy_errors += 1u64; c.dirty = true } }
         .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.dirty = true }
         .LogLines(lines) => { match lines { .Some(l) => { c.snap.log = l.clone(); c.snap.log_state = .Ready }, .None => { c.snap.log_state = .Failed } }; c.dirty = true }
@@ -223,6 +226,7 @@ fn boot(mut c: Core, b: Boot) {
     c.measured.device = b.data.device.clone()
     c.measured.restored = b.data.restored
     c.scheme_before = b.data.scheme.clone()
+    c.summary.seen = b.data.summary_seen
     start_at_login(mut c, .None)
     c.disabled = b.data.disabled.clone()
     boot_accounts(mut c, b)
@@ -352,6 +356,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Recap(x) => recap_input(mut c, x)
         .Rating(x) => rating_input(mut c, x)
         .Diary(x) => diary_input(mut c, x)
+        .Summary(x) => summary_input(mut c, x)
         .Share(x) => share_input(mut c, x)
         .SetPlaytimeSource(s) => set_source(mut c, s)
         .SetSyncEnabled(on) => set_sync(mut c, gn.store.SyncPrefs { enabled: on, ..c.play.prefs })
@@ -589,12 +594,14 @@ pub fn Core.publish(mut c: Core) {
             }
             if next.home.last is .Some(g) { next.home.last_session = last_session(c, g.key) }
             home_sessions(c, mut next.home)
+            next.home.ready = summary_ready(c)
             .Some(move next)
         }
         .None => .None
     }
     recap_publish(mut c)
     diary_publish(mut c)
+    summary_publish(mut c)
     c.snap.share = c.share.view.clone()
     c.snap.add_notice = c.m.notice()
     c.snap.sync = sync_view(c)

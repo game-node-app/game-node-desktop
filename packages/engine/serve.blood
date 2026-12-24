@@ -227,7 +227,7 @@ fn use_file(path: str, mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJ
 }
 
 /// Answers `next` and then more jobs, until none came for `rest`, the channel closed, or `next` needs the file closed.
-fn keep_loop(mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut saving: Saving, rest: u64) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
+fn keep_loop(mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut saving: Saving, rest: u64) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs, std.sys.Clock } {
     loop {
         if next is .Some(job) && wants_closed(job) { return }
         if std.mem.take(mut next) is .Some(job) { run_store(job, mut saving) }

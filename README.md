@@ -10,7 +10,7 @@ It is written in [Blood](https://github.com/anomalyco/blood). The version is 0.1
 
 - One library for the stores: views, filters, favourites, collections, search and a command palette.
 - Finds each game in the GameNode catalogue, with its cover and details.
-- Play time and sessions, a recap after each session, and a diary for each game.
+- Play time and sessions, a recap after each session, a diary for each game, and a summary of each month and year.
 - Achievements, and screenshots that you choose to send to your GameNode profile.
 - Sync of your library and play time with GameNode.
 - English and Brazilian Portuguese.
@@ -27,7 +27,7 @@ It is written in [Blood](https://github.com/anomalyco/blood). The version is 0.1
 | Packages of the distribution | No | Yes |
 | DRM-free games and folder checks | Yes | No |
 | Save backups and game tools | Yes | No |
-| Copy the picture of a session | Yes | No |
+| Copy the picture of a session, a month or a year | Yes | No |
 | Stays in the tray when the window closes | Yes | No, closing the window quits |
 
 The Linux edition was built and run only on Ubuntu 26.04.

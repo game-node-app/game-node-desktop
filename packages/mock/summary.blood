@@ -1,0 +1,54 @@
+/// Made-up months and years.
+namespace gn.mock
+
+fn summary_input(mut w: World, x: gn.contract.SummaryInput) {
+    match x {
+        .Open(p) => { if w.ready == .Some(p) { w.ready = .None }; w.snap.summary = .Some(summary(w, p)) }
+        .Close => { w.snap.summary = .None }
+        .CopyImage(_) => { w.snap.images_copied += 1u64 }
+        .SaveImage(_) => { w.snap.images_saved += 1u64 }
+        .DismissReady => { w.ready = .None }
+    }
+}
+
+/// The app saw its first session two years ago, and every fifth month was too busy to play.
+fn summary(w: World, asked: gn.contract.Period) -> gn.contract.SummaryView {
+    let now = gn.contract.Period.month_at(w.snap.now, w.snap.info.utc_offset)
+    let last = if asked.month == 0u64 { now.whole_year() } else { now }
+    let p = if asked.first_day() > last.first_day() { last } else { asked }
+    let since = (gn.contract.Period { year: now.year - 2, month: 3 }.first_day() + 13) * 86400
+    let v = gn.contract.SummaryView { period: p, running: p == last, since: .Some(since), can_back: p.first_day() * 86400 > since, can_next: p != last }
+    let empty = p.month > 0u64 && p.serial() % 5 == 0
+    let count = if p.month == 0u64 { 12u64 } else { p.days() }
+    let today = w.snap.now / 86400
+    for n in 0..count {
+        let day = if p.month == 0u64 { gn.contract.Period { year: p.year, month: n + 1u64 }.first_day() } else { p.first_day() + n.to_i64() }
+        let mix = (n.to_i64() * 37 + p.serial() * 11) % 17
+        let seconds = if empty || day > today || mix % 3 == 1 { 0 } else { mix * (if p.month == 0u64 { 9000 } else { 840 }) }
+        v.bars.push(seconds)
+        v.seconds += seconds
+        if seconds > 0 { v.days += if p.month == 0u64 { (mix / 2 + 3).to_u64() } else { 1u64 } }
+    }
+    if v.seconds == 0 { return v }
+    v.before = .Some(v.seconds * 4 / 5)
+    v.fair = !v.running
+    let left = v.seconds
+    if w.snap.library is .Some(l) {
+        for g in l.home.recent {
+            if v.top.len() == gn.contract.SUMMARY_TOP { break }
+            let part = if v.top.len() + 1u64 == gn.contract.SUMMARY_TOP { left } else { left * 2 / 5 }
+            left -= part
+            v.top.push(gn.contract.SummaryGame { key: g.key.clone(), title: g.title.clone(), cover_file: g.cover_file.clone(), seconds: part })
+        }
+    }
+    v.top.sort_by(|a, b| b.seconds.cmp(a.seconds))
+    v.games = v.top.len() + 2u64
+    v.fresh = 2u64
+    if v.top.len() > 0u64 {
+        let g = v.top[0]
+        v.longest = .Some(gn.contract.SummarySession { key: g.key.clone(), title: g.title.clone(), started_at: std.num.min<i64>((p.first_day() + 8) * 86400 + 68400, w.snap.now - 20000), seconds: 9480 })
+        v.rarest = .Some(gn.contract.SummaryUnlock { game: g.title.clone(), name: "A very long way from home", centi: 140u64 })
+    }
+    v.unlocks = 23u64
+    v
+}

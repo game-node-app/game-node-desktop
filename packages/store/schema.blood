@@ -884,6 +884,11 @@ const SIZES_AND_MOODS: str = """
     ALTER TABLE local_games ADD COLUMN sized_at INTEGER;
     """
 
+const SUMMARY: str = """
+    -- The month (year * 12 + month - 1) in which the user took the card of the summary away from the first page.
+    ALTER TABLE app_state ADD COLUMN summary_seen_month INTEGER;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -891,9 +896,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 5, name: "indexes and icon base", up: INDEXES_AND_ICONS.clone() }, sql.Migration { version: 6, name: "measured play time", up: MEASURED.clone() }
         sql.Migration { version: 7, name: "restored copies", up: RESTORED.clone() }
         sql.Migration { version: 8, name: "updates of the app", up: UPDATES.clone() }, sql.Migration { version: 9, name: "sizes and moods", up: SIZES_AND_MOODS.clone() }
+        sql.Migration { version: 10, name: "summary", up: SUMMARY.clone() }
     ]
 }
-const NEWEST: i64 = 9
+const NEWEST: i64 = 10
 
 /// Applies runtime memory tuning (2 MiB page cache cap instead of 16 MiB default).
 pub fn tune() -> () needs { sql.Db } {

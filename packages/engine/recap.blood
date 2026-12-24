@@ -94,7 +94,7 @@ fn recap_image(mut c: Core, asked: gn.contract.RecapCard) {
     card.picture = ""
     if !r.captures.is_empty() { card.picture = r.captures[0].clone() }
     else if row.status.game_id() is .Some(id) && c.m.artwork_known.lookup(id) == .Some(true) { card.picture = gn.os.join(covers, "art-$id.jpg") }
-    c.jobs.push(.CopyImage { exe: c.setup.exe.clone(), card })
+    c.jobs.push(.CopyImage { exe: c.setup.exe.clone(), card: .Session(card) })
 }
 
 /// The folder of a store, and where it keeps the pictures of the screen below it.

@@ -43,9 +43,11 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .Open(target) => Inbox.put(.Opened(try { gn.os.Desk.open(target)?; true } catch { _ => false }))
         .CopyText(text) => Inbox.put(.Copied(try { gn.os.Desk.copy_text(text)?; true } catch { _ => false }))
         .CopyImage { exe, card } => {
-            let args: Vec<str> = [exe.clone(), gn.contract.RECAP_IMAGE.clone()]
-            for p in card.parts() { args.push(p.clone()) }
-            Inbox.put(.ImageCopied(try { let (code, _) = gn.os.Desk.run("", args)?; code == 0 } catch { _ => false }))
+            Inbox.put(.ImageCopied(draws(exe, card, "")))
+        }
+        .SaveImage { exe, card, title, kind, name } => {
+            let file = try { gn.os.Desk.pick_save(title, kind, "*.png", name)? } catch { gn.os.DeskError.Cancelled => { Inbox.put(.ImageSaved(.None)); return }, _ => { Inbox.put(.ImageSaved(.Some(false))); return } }
+            Inbox.put(.ImageSaved(.Some(draws(exe, card, file))))
         }
         .Notify { title, text } => gn.os.Native.notify(title, text)
         .FindCaptures { recap, root, place, id, from, to } => {
@@ -226,6 +228,14 @@ fn submit_job(gen: u64, api: gn.account.Api, list: Vec<Submission>) needs { Inbo
         }
     }
     Inbox.put(.Submitted { gen, results, stopped })
+}
+
+/// Lets a second process of this program draw a card, into the clipboard or into `file`.
+fn draws(exe: str, card: gn.contract.Card, file: str) -> bool needs { gn.os.Desk } {
+    let args: Vec<str> = [exe.clone()]
+    for p in card.args() { args.push(p.clone()) }
+    if !file.is_empty() { args.push(file.clone()) }
+    try { let (code, _) = gn.os.Desk.run("", args)?; code == 0 } catch { _ => false }
 }
 
 const ICONS: str = "achievement-icons"

@@ -50,6 +50,8 @@ pub shareable service Desk {
     /// `patterns` is a list such as `*.png;*.jpg`; empty shows every file.
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { DeskError }
     fn pick_folder(title: str) -> str fails { DeskError }
+    /// A file to write; `name` is what the window offers. The window asks before it takes a file that is there.
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { DeskError }
     /// Every running program. Only Linux uses `rules`.
     fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError }
     fn inspect(path: str) -> FileFacts fails { DeskError }
@@ -219,6 +221,7 @@ pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.ta
     }
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { DeskError } { work_text(4i32, [title.clone(), kind.clone(), patterns.clone()])? }
     fn pick_folder(title: str) -> str fails { DeskError } { work_text(5i32, [title.clone()])? }
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { DeskError } { work_text(16i32, [title.clone(), kind.clone(), patterns.clone(), name.clone()])? }
     fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError } {
         let parts: Vec<str> = []
         for r in rules { parts.push(rule_text(r)?) }

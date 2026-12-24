@@ -36,6 +36,7 @@ layer gn.os.Desk.Room(desk: std.sync.Shared<std.sync.Mutex<Desk>>): gn.os.Desk n
     fn secret_delete(name: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(desk, |mut l| { let _ = l.secrets.remove(name) }) }
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { std.sync.Shared.with_mutex(desk, |mut l| l.picked.clone()) }
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { std.sync.Shared.with_mutex(desk, |mut l| l.picked.clone()) }
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
     fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes(rules)? }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
     fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }

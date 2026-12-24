@@ -48,6 +48,10 @@ pub enum Msg {
     /// Whether a text reached the clipboard.
     Copied(bool)
     ImageCopied(bool)
+    /// Whether the picture is in the file, or `.None` when the user chose no file.
+    ImageSaved(Option<bool>)
+    /// The days of a period, and what the stores gave in it.
+    Summary { period: gn.contract.Period, days: SummaryDays, unlocked: Vec<gn.store.Unlocked> }
     SchemeClaimed(str)
     SettingFailed(gn.contract.Settings)
     LogLines(Option<Vec<str>>)
@@ -95,7 +99,9 @@ pub enum Job {
     Open(str)
     CopyText(str)
     /// `exe` is this program: a second process draws the picture.
-    CopyImage { exe: str, card: gn.contract.RecapCard }
+    CopyImage { exe: str, card: gn.contract.Card }
+    /// Asks for a file and draws the picture into it. The other texts are for the window that asks.
+    SaveImage { exe: str, card: gn.contract.Card, title: str, kind: str, name: str }
     /// A short message of the computer. A click on it comes back as `RECAP_LINE`.
     Notify { title: str, text: str }
     /// Looks for the pictures of the screen of a session: in the folder of the store, and in those of the system.
@@ -152,6 +158,8 @@ pub enum StoreJob {
     DeleteSecret { store: str, gen: u64, account: str }
     LoadAchievements { store: str, account: str }
     ReadAchievements { store: str, account: str, id: str }
+    /// `owners` are the accounts at the stores; `utc_offset` is for a system that does not know its time zone.
+    ReadSummary { period: gn.contract.Period, utc_offset: i64, owners: Vec<(str, str)> }
     Log { dir: str, name: str, lines: Vec<str> }
     /// Copies of the database. These run while it is closed.
     ListCopies

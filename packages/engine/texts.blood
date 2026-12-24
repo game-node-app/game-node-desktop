@@ -21,6 +21,7 @@ pub struct HostTexts {
     pub kind_game: str
     pub pick_cover: str
     pub kind_cover: str
+    pub pick_image: str
     pub pick_save_folder: str
     pub pick_save_file: str
     pub pick_backups: str
@@ -35,7 +36,7 @@ pub struct HostTexts {
 /// For programs that show no windows, such as the tests.
 pub fn HostTexts.none() -> HostTexts {
     HostTexts {
-        tray_open: "", tray_quit: "", tray_running: "", drm_free: "", recap_title: "", recap_text: "", hours: "", hours_minutes: "", minutes: "", pick_watch: "", pick_game: "", kind_game: "", pick_cover: "", kind_cover: "", pick_save_folder: "", pick_save_file: ""
+        tray_open: "", tray_quit: "", tray_running: "", drm_free: "", recap_title: "", recap_text: "", hours: "", hours_minutes: "", minutes: "", pick_watch: "", pick_game: "", kind_game: "", pick_cover: "", kind_cover: "", pick_image: "", pick_save_folder: "", pick_save_file: ""
         pick_backups: "", pick_target: "", kind_target: "", pick_plugin: "", kind_plugin: "", pick_plugin_folder: "", pick_plugin_program: ""
     }
 }

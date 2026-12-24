@@ -29,6 +29,7 @@ pub fn home_page(a: App, mut v: ui.View<Msg>) {
             home_notice(a, mut v, l, w)
             if p.columns == 1u64 {
                 home_first(a, mut v, l, w)
+                home_ready(a, mut v, l, w)
                 if draw && week && w >= SIDE_BY_SIDE {
                     let half = (w - PAD) / 2.0
                     v.row("mid", ui.Box { h: .Hug, gap: PAD }, |mut v| { draw_card(a, mut v, x, half); week_card(a, mut v, x, 2u64, half) })
@@ -43,6 +44,7 @@ pub fn home_page(a: App, mut v: ui.View<Msg>) {
             v.row("cols", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: PAD }, |mut v| {
                 v.col("main", ui.Box { w: .Fixed { pt: p.main }, h: .Hug, gap: PAD }, |mut v| {
                     home_first(a, mut v, l, p.main)
+                    home_ready(a, mut v, l, p.main)
                     if !x.recent.is_empty() { recent(a, mut v, x.recent, p.main, 2u64) }
                     if l.access is .Guest { guest_card(a, mut v, p.main) }
                 })
@@ -59,6 +61,8 @@ pub fn home_page(a: App, mut v: ui.View<Msg>) {
 }
 
 fn home_first(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) { if l.home.last is .Some(g) { hero(a, mut v, l.home, g, w) } else { welcome(a, mut v, l, w) } }
+
+fn home_ready(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) { if l.home.ready is .Some(p) && notice(a, l) is .None { ready_card(a, mut v, p, w) } }
 
 /// The same message as over the library, for example a store session that ended.
 fn home_notice(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {

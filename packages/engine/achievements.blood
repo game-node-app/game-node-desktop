@@ -21,7 +21,7 @@ fn ach_at(c: Core, store: str) -> Option<u64> { c.ach.stores.find_index(|s| s.st
 
 fn ach_supported(c: Core, store: str) -> bool { c.stores.any(|s| s.info.id == store && s.info.has_achievements && s.enabled) }
 
-fn ach_forget(mut c: Core, store: str) { c.ach.stores.retain(|s| s.store != store); c.m.set_store_achieved(store, []); c.dirty = true }
+fn ach_forget(mut c: Core, store: str) { c.ach.stores.retain(|s| s.store != store); c.m.set_store_achieved(store, []); summary_ask(mut c); c.dirty = true }
 
 /// What the lists show of a game: nothing until its achievements were read once, or when it has none.
 fn ach_count(s: gn.contract.AchievementSummary) -> Option<gn.contract.AchievementCount> {
@@ -50,6 +50,7 @@ fn ach_loaded(mut c: Core, store: str, account: str, games: Vec<(str, gn.store.A
     for (id, g) in c.ach.stores[k].games.entries() { if ach_count(g.summary) is .Some(n) { counts.push((id.clone(), n)) } }
     c.m.set_store_achieved(store, counts)
     ach_import(mut c, store)
+    summary_ask(mut c)
     c.dirty = true
 }
 
@@ -233,7 +234,7 @@ fn ach_answer(mut c: Core, store: str, gen: u64, results: Vec<AchResult>) {
         c.ach.stores[k].games.insert(r.id.clone(), move head)
     }
     if slow { c.ach.stores[k].wait = std.num.clamp(c.ach.stores[k].wait * 2, 60, HOUR); c.ach.stores[k].paused = c.now + c.ach.stores[k].wait } else { c.ach.stores[k].wait = 0 }
-    if !saves.is_empty() { c.writes.push(.Write([.Achievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), games: move saves }])); for r in results { diary_unlocks(mut c, store, r.id) } }
+    if !saves.is_empty() { c.writes.push(.Write([.Achievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), games: move saves }])); for r in results { diary_unlocks(mut c, store, r.id) }; summary_ask(mut c) }
     if c.snap.achievements is .Some(v) { if gn.contract.provider_of(v.entry_key) == store && results.any(|r| r.id == gn.contract.store_id_of(v.entry_key)) { ach_open(mut c, v.entry_key.clone()) } }
     c.dirty = true
 }
@@ -267,7 +268,7 @@ fn ach_ask_icons(mut c: Core, store: str, list: Vec<gn.contract.AchievementRecor
 fn ach_icons(mut c: Core, list: Vec<(str, Option<str>)>) {
     for x in list { if x.1 is .Some(f) { c.ach.icons.insert(x.0.clone(), f.clone()) } }
     if c.snap.achievements is .Some(v) { ach_open(mut c, v.entry_key.clone()) }
-    if c.recaps.now is .Some(_) { c.dirty = true }
+    if c.recaps.now is .Some(_) || c.summary.open is .Some(_) { c.dirty = true }
 }
 
 fn ach_clear_icons(mut c: Core) { c.ach.icons = Map.new(); c.jobs.push(.ClearIcons(c.setup.paths.covers_dir())) }

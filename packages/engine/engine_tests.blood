@@ -36,6 +36,7 @@ layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk {
     fn secret_delete(name: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| { let _ = l.secrets.remove(name) }) }
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { for f in std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()) { if f.path == path { return f.clone() } }; fail gn.os.DeskError.NotFound }
     fn folder(path: str) -> str fails { gn.os.DeskError } { path.clone() }
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { (std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()).filter(|f| f.path.starts_with("$folder/")), false) }
@@ -59,6 +60,7 @@ layer gn.os.Desk.Indoors: gn.os.Desk needs { gn.os.Desk } {
     fn secret_delete(name: str) -> () fails { gn.os.DeskError } { gn.os.Desk.secret_delete(name)? }
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { gn.os.Desk.pick_file(title, kind, patterns)? }
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { gn.os.Desk.pick_folder(title)? }
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { gn.os.Desk.pick_save(title, kind, patterns, name)? }
     fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes(rules)? }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
     fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }

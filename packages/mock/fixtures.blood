@@ -34,6 +34,8 @@ pub struct Scenario {
     pub rating: str = ""
     /// The game whose session just ended.
     pub recap: str = ""
+    /// The first page offers the summary of the last month.
+    pub summary: bool = false
 }
 
 fn cover(n: u64) -> str { "mock-${n % 12u64}.jpg" }

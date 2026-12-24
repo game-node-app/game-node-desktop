@@ -138,7 +138,8 @@ pub struct ProcessRules {
     pub digits: u64 = 0
 }
 
-/// What the app must know about a store. Addresses have `{id}` for the id of the game.
+/// What the app must know about a store. Addresses have `{id}` for the id of the game. `launch`, `install` and
+/// `details` can also name a field of the game, such as `{application}`.
 @derive(Eq, std.Json)
 @std.Json(deny_unknown_fields: true)
 pub struct Provider {

@@ -497,7 +497,7 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
         if s.info.id != e.provider { continue }
         let page = s.info.page(kind)
         if page.is_empty() { launched(mut c, seq, .Some(.Unsupported)); return }
-        let address = fill_id(page, e.store_id)
+        let address = fill_address(page, e.store_id, e.fields)
         if address.is_empty() { launched(mut c, seq, .Some(.Incomplete)); return }
         c.jobs.push(.OpenGame { seq, address })
         return

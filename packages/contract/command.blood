@@ -198,6 +198,8 @@ pub enum Command {
     /// The id of the tool.
     OpenToolSource(str)
     LoadLog
+    /// Makes the text of a problem report. `titles`: the names of games may stay in it.
+    LoadReport { titles: bool }
     OpenLogFolder
     OpenDataFolder
 }

@@ -280,6 +280,38 @@ test "the log window does not say that a failed copy worked" {
     assert r.a.value("log-copied").is_empty()
 }
 
+test "the report window copies exactly what it shows" {
+    let r = rig(signed_app())
+    r.send_msg(.Show(.Report))
+    assert r.a.out.any(|c| c is .LoadReport { titles } && !titles)
+    let s = signed_snapshot()
+    s.report = gn.contract.ReportView { facts: ["facts"], log: ["a line"] }
+    r.a.show(s.clone())
+    r.again()
+    // The log is not here yet.
+    r.click("report/at/win/c/foot/copy")
+    assert !r.a.out.any(|c| c is .CopyText(_))
+    s.report.state = .Ready
+    r.a.show(s.clone())
+    r.again()
+    r.click("report/at/win/c/foot/copy")
+    assert r.a.out.any(|c| c is .CopyText(t) && t == "facts\n\nLog (last lines):\na line")
+    assert r.a.value("log-copied") == "1"
+    r.click("report/at/win/c/body/b/options/log")
+    assert r.a.value("log-copied").is_empty()
+    r.click("report/at/win/c/foot/copy")
+    assert r.a.out.any(|c| c is .CopyText(t) && t == "facts")
+    // Without the log there are no names of games to keep.
+    let before = r.a.out.len()
+    r.click("report/at/win/c/body/b/options/titles")
+    assert r.a.out.len() == before
+    r.click("report/at/win/c/body/b/options/log")
+    r.click("report/at/win/c/body/b/options/titles")
+    assert r.a.out.any(|c| c is .LoadReport { titles } && titles)
+    r.click("report/at/win/c/foot/open")
+    assert r.a.out.any(|c| c is .OpenWeb(.ReportIssue))
+}
+
 // ---- Tools ---------------------------------------------------------------------------------------
 
 fn tool_rig(file: str) -> Rig {

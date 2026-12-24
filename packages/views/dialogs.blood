@@ -23,6 +23,7 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
             .Saves(key) => saves(a, mut v, key)
             .Licenses => licenses(a, mut v)
             .Log => recent_log(a, mut v)
+            .Report => report_dialog(a, mut v)
             .DiscardDraft => discard_draft(a, mut v)
             .RemovePlugin(id) => remove_plugin(a, mut v, id)
         }

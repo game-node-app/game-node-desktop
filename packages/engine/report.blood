@@ -1,0 +1,371 @@
+/// The report of a problem: facts about the app, and the end of the log without personal data.
+///
+/// The user copies the text and gives it to others, so a word too many that goes away is better than one that
+/// stays. `clean_line` is a pure function; a worker reads the log and calls it.
+namespace gn.engine
+
+/// Where the user puts the report. The address has nothing of the report in it: it would be too long, and
+/// the user decides what goes there.
+const REPORT_PAGE: str = "https://github.com/game-node-app/game-node-desktop/issues/new?template=bug_report.yml"
+const REPORT_LINES: u64 = 100
+
+/// The personal words that this computer knows.
+pub struct Personal {
+    pub home: str = ""
+    /// Names and ids of accounts, in GameNode and in the stores.
+    pub accounts: Vec<str> = []
+    /// Names of games. Empty when the user agreed that they stay.
+    pub titles: Vec<str> = []
+    /// The stores, whose games have keys such as `shop:10`.
+    pub stores: Vec<str> = []
+}
+
+// --- reading a line ----------------------------------------------------------------------------
+
+/// One character as the rules see it: small, with `/` for `\`, and without percent-encoding.
+@derive(Copy)
+struct Sign {
+    c: u32
+    /// Its first byte in the line.
+    from: u64
+    /// It was not percent-encoded.
+    plain: bool
+}
+
+const SLASH: u32 = 47
+
+fn hex(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10u8) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10u8) }
+    .None
+}
+
+fn hex_pair(s: str, at: u64) -> Option<u8> {
+    if at + 1u64 >= s.len() { return .None }
+    let high = hex(s.byte(at)) ?? return .None
+    let low = hex(s.byte(at + 1u64)) ?? return .None
+    .Some(high * 16u8 + low)
+}
+
+/// How many bytes a character has, from its first byte; 0 for a byte that cannot be the first.
+fn width_of(b: u8) -> u64 { if b < 0x80u8 { 1u64 } else if b < 0xC2u8 { 0u64 } else if b < 0xE0u8 { 2u64 } else if b < 0xF0u8 { 3u64 } else if b < 0xF5u8 { 4u64 } else { 0u64 } }
+
+fn signs_of(s: str) -> Vec<Sign> {
+    let bytes: Vec<(u8, u64, bool)> = []
+    let n = 0u64
+    while n < s.len() {
+        let from = n
+        let b = s.byte(n)
+        let plain = true
+        n += 1u64
+        // `%255C` is a separator that was encoded twice.
+        while b == '%' { if hex_pair(s, n) is .Some(x) { b = x; plain = false; n += 2u64 } else { break } }
+        bytes.push((b, from, plain))
+    }
+    let out: Vec<Sign> = []
+    n = 0
+    while n < bytes.len() {
+        let (b, from, plain) = bytes[n]
+        let w = width_of(b)
+        let c = if w == 1u64 { b.to_u32() } else if w == 0u64 { 0xFFFDu32 } else { b.to_u32() & (0x7Fu32 >> w.to_u32()) }
+        if w > 1u64 {
+            for k in 1u64..w {
+                if n + k >= bytes.len() || (bytes[n + k].0 & 0xC0u8) != 0x80u8 { c = 0xFFFDu32; w = 1; break }
+                c = c * 64u32 + (bytes[n + k].0 & 0x3Fu8).to_u32()
+            }
+        }
+        out.push(Sign { c: if c == 92u32 { SLASH } else { gn.text.lower_scalar(c) }, from, plain })
+        n += std.num.max(w, 1u64)
+    }
+    out
+}
+
+fn is(s: [Sign], n: u64, b: u8) -> bool { n < s.len() && s[n].c == b.to_u32() }
+fn is_any(s: [Sign], n: u64, set: str) -> bool { if n >= s.len() || s[n].c > 127u32 { return false }; for k in 0..set.len() { if s[n].c == set.byte(k).to_u32() { return true } }; false }
+fn digit(c: u32) -> bool { c >= 48u32 && c <= 57u32 }
+fn ascii_word(c: u32) -> bool { digit(c) || (c >= 97u32 && c <= 122u32) }
+/// A letter or a digit of any script.
+fn word_sign(c: u32) -> bool { ascii_word(c) || (c >= 0xC0u32 && c != 0xD7u32 && c != 0xF7u32 && !(c >= 0x2000u32 && c < 0x2C00u32) && !(c >= 0x3000u32 && c < 0x3040u32) && c != 0xFFFDu32) }
+fn name_sign(c: u32) -> bool { ascii_word(c) || c == 95u32 || c == 45u32 }
+fn mail_sign(c: u32) -> bool { word_sign(c) || c == 46u32 || c == 95u32 || c == 45u32 || c == 43u32 || c == 37u32 }
+
+/// The end of a run of signs without a space or a quote. An encoded space does not end it.
+fn word_end(s: [Sign], from: u64) -> u64 {
+    let n = from
+    while n < s.len() && !(s[n].plain && is_any(s, n, " \t\"'<>|")) { n += 1u64 }
+    n
+}
+
+fn text_of_signs(s: [Sign], from: u64, end: u64) -> str { let out = ""; for n in from..end { out.push_scalar(s[n].c) }; out }
+
+// --- the known words ---------------------------------------------------------------------------
+
+struct Known { signs: Vec<u32>, put: str, home: bool = false }
+
+/// The known words by their first character, the longest first.
+pub struct Cleaner { words: Map<u32, Vec<Known>>, stores: Vec<str> }
+
+fn add_known(mut all: Vec<Known>, text: str, put: str, least: u64, home: bool) {
+    let list: Vec<u32> = []
+    for x in signs_of(text.trim()) { if x.c == SLASH && !list.is_empty() && list[list.len() - 1u64] == x.c { continue }; list.push(x.c) }
+    while !list.is_empty() && list[list.len() - 1u64] == SLASH { list.truncate(list.len() - 1u64) }
+    if list.len() >= least { all.push(Known { signs: list, put: put.clone(), home }) }
+}
+
+fn last_part(path: str) -> str {
+    let parts = [p.clone() for p in std.text.replace(path, "\\", "/").split("/") if !p.is_empty()]
+    if parts.is_empty() { "" } else { parts[parts.len() - 1u64].clone() }
+}
+
+pub fn Cleaner.of(p: Personal) -> Cleaner {
+    let all: Vec<Known> = []
+    add_known(mut all, p.home, "<home>", 2u64, true)
+    // Shorter names are also normal words. In paths they go away in any case.
+    add_known(mut all, last_part(p.home), "<user>", 3u64, false)
+    for x in p.accounts { add_known(mut all, x, "<account>", 2u64, false) }
+    for x in p.titles { add_known(mut all, x, "<game>", 2u64, false) }
+    all.sort_by(|a, b| b.signs.len().cmp(a.signs.len()))
+    let words: Map<u32, Vec<Known>> = Map.new()
+    for k in move all {
+        let list = words.remove(k.signs[0]) ?? []
+        let first = k.signs[0]
+        list.push(k)
+        words.insert(first, list)
+    }
+    Cleaner { words, stores: p.stores.clone() }
+}
+
+/// The end of the known word at `at`. A separator of the word fits any number of them in the line.
+fn Known.end(k: Known, s: [Sign], at: u64) -> Option<u64> {
+    if word_sign(k.signs[0]) && at > 0u64 && word_sign(s[at - 1u64].c) { return .None }
+    let n = at
+    for c in k.signs {
+        if n >= s.len() || s[n].c != c { return .None }
+        n += 1u64
+        if c == SLASH { while is(s, n, '/') { n += 1u64 } }
+    }
+    if n < s.len() && word_sign(k.signs[k.signs.len() - 1u64]) && word_sign(s[n].c) { return .None }
+    // `/home/ana-maria` is the folder of another person; the rule for paths takes its whole name.
+    if k.home && is_any(s, n, "-_.") { return .None }
+    .Some(n)
+}
+
+// --- the rules ---------------------------------------------------------------------------------
+
+/// A part that goes away: `keep` is where it starts, `end` where the line goes on.
+struct Cut { keep: u64, end: u64, put: str }
+
+fn cut(keep: u64, end: u64, put: str) -> Option<Cut> { .Some(Cut { keep, end, put: put.clone() }) }
+
+/// `token=…`, `"password": "…"`, `Authorization: …`, `Bearer …`.
+fn secret_at(s: [Sign], at: u64) -> Option<Cut> {
+    if at > 0u64 && name_sign(s[at - 1u64].c) { return .None }
+    let end = at
+    while end < s.len() && name_sign(s[end].c) { end += 1u64 }
+    if end == at { return .None }
+    let name = text_of_signs(s, at, end)
+    if name == "bearer" && is(s, end, ' ') { return cut(end + 1u64, word_end(s, end + 1u64), "<removed>") }
+    let n = end
+    while n < end + 4u64 && is_any(s, n, " \"'/") { n += 1u64 }
+    if !is_any(s, n, ":=") { return .None }
+    let strong = ["token", "passw", "secret", "cookie", "credential", "authorization", "apikey", "api_key", "api-key", "sessionid", "session_id", "session-id"].to_vec().any(|x| name.contains(x))
+    if !strong && !(is(s, n, '=') && ["code", "session", "key", "sid", "state", "ticket", "auth", "pwd", "sig", "signature"].to_vec().any(|x| name == x)) { return .None }
+    n += 1u64
+    let quote = 0u32
+    while is_any(s, n, " \"'/") { if is_any(s, n, "\"'") { quote = s[n].c }; n += 1u64 }
+    if n >= s.len() { return .None }
+    // These can have spaces, and nothing says where they end.
+    if name.contains("cookie") || name.contains("authorization") || (name.contains("passw") && quote == 0u32) { return cut(n, s.len(), "<removed>") }
+    let stop = n
+    if quote != 0u32 { while stop < s.len() && s[stop].c != quote { stop += 1u64 } } else {
+        for kind in ["bearer ", "basic "] { if text_of_signs(s, n, std.num.min(n + kind.len(), s.len())) == kind { stop = n + kind.len() } }
+        while stop < s.len() && !(s[stop].plain && is_any(s, stop, " \t,;&\"')]}")) { stop += 1u64 }
+    }
+    cut(n, stop, "<removed>")
+}
+
+fn mail_at(s: [Sign], at: u64) -> Option<Cut> {
+    if at > 0u64 && mail_sign(s[at - 1u64].c) { return .None }
+    let n = at
+    while n < s.len() && mail_sign(s[n].c) { n += 1u64 }
+    if n == at || !is(s, n, '@') { return .None }
+    let host = n + 1u64
+    n = host
+    while n < s.len() && (word_sign(s[n].c) || is_any(s, n, ".-")) { n += 1u64 }
+    if n == host { return .None }
+    cut(at, n, "<e-mail>")
+}
+
+/// The name after `/home/`, `C:\Users\` and similar, whoever it is.
+fn person_at(s: [Sign], at: u64, in_address: bool) -> Option<Cut> {
+    if !is(s, at, '/') { return .None }
+    let n = at
+    while is(s, n, '/') { n += 1u64 }
+    for place in ["users", "documents and settings", "home", "media"] {
+        let k = n + place.len()
+        if !is(s, k, '/') || text_of_signs(s, n, k) != place { continue }
+        while is(s, k, '/') { k += 1u64 }
+        // Windows names have spaces, and Linux names do not.
+        let spaces = !in_address && (place == "users" || place == "documents and settings")
+        let end = k
+        while end < s.len() && !is(s, end, '/') && !(s[end].plain && is_any(s, end, if spaces { "\"<>|*?:" } else { " \t\"'<>|:,;)" })) { end += 1u64 }
+        if end > k { return cut(k, end, "<user>") }
+    }
+    .None
+}
+
+/// The id in a key such as `shop:10`.
+fn key_at(s: [Sign], at: u64, stores: [str]) -> Option<Cut> {
+    if at > 0u64 && name_sign(s[at - 1u64].c) { return .None }
+    let n = at
+    while n < s.len() && name_sign(s[n].c) { n += 1u64 }
+    if n == at || !is(s, n, ':') || n + 1u64 >= s.len() || !word_sign(s[n + 1u64].c) { return .None }
+    let name = text_of_signs(s, at, n)
+    if !stores.to_vec().any(|x| x == name) { return .None }
+    let end = n + 1u64
+    while end < s.len() && !(s[end].plain && is_any(s, end, " \t\"',;)]")) { end += 1u64 }
+    cut(n + 1u64, end, "<id>")
+}
+
+/// Long numbers, and long texts that look like a token, a hash or a UUID.
+fn code_at(s: [Sign], at: u64, in_address: bool) -> Option<Cut> {
+    let before = at == 0u64 || !name_sign(s[at - 1u64].c)
+    if before {
+        let n = at
+        let (digits, letters) = (0u64, 0u64)
+        while n < s.len() && name_sign(s[n].c) { if digit(s[n].c) { digits += 1u64 } else if ascii_word(s[n].c) { letters += 1u64 }; n += 1u64 }
+        let len = n - at
+        if len > 9u64 && text_of_signs(s, at, at + 3u64) == "eyj" { while n < s.len() && (name_sign(s[n].c) || is(s, n, '.')) { n += 1u64 }; return cut(at, n, "<token>") }
+        // Base64 also has these signs. Without `+` or `=` a `/` is more likely a folder.
+        let (more, marks) = (n, 0u64)
+        let more_digits = digits
+        while more < s.len() && (name_sign(s[more].c) || is_any(s, more, "+/=")) { if digit(s[more].c) { more_digits += 1u64 }; if is_any(s, more, "+=") { marks += 1u64 }; more += 1u64 }
+        if more - at >= 24u64 && more_digits > 0u64 && marks > 0u64 { return cut(at, more, "<token>") }
+        if (len >= 20u64 && digits > 0u64 && letters > 0u64) || len >= 40u64 { return cut(at, n, "<token>") }
+    }
+    if at > 0u64 && word_sign(s[at - 1u64].c) { return .None }
+    let n = at
+    while n < s.len() && digit(s[n].c) { n += 1u64 }
+    // A short number is a count or an error, but as a part of an address it is an id too.
+    let least = if in_address && is(s, at - 1u64, '/') && !is(s, n, '.') { 1u64 } else { 5u64 }
+    if n - at < least || (n < s.len() && word_sign(s[n].c)) { return .None }
+    cut(at, n, "<id>")
+}
+
+/// The time at the start of a log line, with the space after it.
+fn stamp_of(line: str) -> u64 {
+    let n = line.find(" ") ?? return 0u64
+    if n < 20u64 || n > 35u64 || line.byte(4u64) != '-' || line.byte(10u64) != 'T' { return 0u64 }
+    for k in 0..n { let b = line.byte(k); if !(std.text.is_ascii_digit(b) || b == '-' || b == ':' || b == '.' || b == '+' || b == 'T' || b == 'Z') { return 0u64 } }
+    n + 1u64
+}
+
+/// Where a sign starts in the text.
+fn place_in(s: [Sign], body: str, n: u64) -> u64 { if n < s.len() { s[n].from } else { body.len() } }
+
+/// The line without folders and names of people, accounts, ids, e-mail addresses, tokens, parameters of
+/// addresses, and names of games.
+pub fn Cleaner.line(k: Cleaner, line: str) -> str {
+    let head = stamp_of(line)
+    let body: str = line[head..line.len()].clone()
+    let s = signs_of(body)
+    let out = line[0u64..head].clone()
+    let in_address = false
+    let n = 0u64
+    while n < s.len() {
+        if in_address && s[n].plain && is_any(s, n, " \t\"'<>|") { in_address = false }
+        let found: Option<Cut> = .None
+        if is(s, n, '?') || (in_address && is(s, n, '#')) {
+            let end = word_end(s, n)
+            let value = false
+            for x in n..end { if is(s, x, '=') { value = true } }
+            if in_address || value { found = cut(n, end, "?<removed>") }
+        } else if is(s, n, ':') && is(s, n + 1u64, '/') && is(s, n + 2u64, '/') && n > 1u64 && ascii_word(s[n - 1u64].c) && (ascii_word(s[n - 2u64].c) || is_any(s, n - 2u64, "+-.")) {
+            // One letter before `:` is a drive, not the start of an address.
+            in_address = true
+            let last: Option<u64> = .None
+            let end = n + 3u64
+            while end < s.len() && !(s[end].plain && is_any(s, end, " \t\"'<>|")) && !is_any(s, end, "/?#") { if is(s, end, '@') { last = .Some(end) }; end += 1u64 }
+            found = match last { .Some(at) => cut(n + 3u64, at, "<removed>"), .None => cut(n + 3u64, n + 3u64, "") }
+        }
+        if found is .None { found = secret_at(s, n) }
+        if found is .None { found = mail_at(s, n) }
+        if found is .None && k.words.get_view(s[n].c) is .Some(list) { for x in 0..list.len() { if list[x].end(s, n) is .Some(end) { found = cut(n, end, list[x].put); break } } }
+        if found is .None { found = person_at(s, n, in_address) }
+        if found is .None { found = key_at(s, n, k.stores) }
+        if found is .None { found = code_at(s, n, in_address) }
+        match found {
+            .Some(x) => { out.push(body[place_in(s, body, n)..place_in(s, body, x.keep)]); out.push(x.put); n = x.end }
+            .None => { out.push(body[place_in(s, body, n)..place_in(s, body, n + 1u64)]); n += 1u64 }
+        }
+    }
+    out
+}
+
+// --- the report --------------------------------------------------------------------------------
+
+/// What must not be in a report, from what the app knows now.
+fn personal(c: Core, titles: bool) -> Personal {
+    let p = Personal { home: c.setup.home.clone(), stores: [s.info.id.clone() for s in c.stores] }
+    p.stores.push(MANUAL.clone())
+    for u in [c.user.clone(), c.auth.user()] { if u is .Some(x) { p.accounts.push(x.id.clone()); p.accounts.push(x.name.clone()); if x.email is .Some(m) { p.accounts.push(m.clone()) } } }
+    for s in c.stores {
+        if s.saved is .Some(x) { p.accounts.push(x.id.clone()); if x.name is .Some(n) { p.accounts.push(n.clone()) } }
+        if s.session is .Some(x) { p.accounts.push(x.id.clone()); if x.name is .Some(n) { p.accounts.push(n.clone()) } }
+    }
+    if titles { return p }
+    // The folder of a game has its name too, often written in another way.
+    for e in c.m.entries.values_view() { if e.name is .Some(n) { p.titles.push(n.clone()) }; p.titles.push(last_part(e.install_dir)) }
+    for g in c.m.games.values_view() { p.titles.push(g.name.clone()) }
+    for n in c.m.names.values_view() { p.titles.push(n.clone()) }
+    for g in c.local.games { p.titles.push(g.r.title.clone()); p.titles.push(last_part(g.r.root)) }
+    p
+}
+
+/// `StoreAccountState.Connected` is `Connected`: the type says nothing to a person.
+fn case_name(text: str) -> str {
+    let n = text.find(".") ?? return text.clone()
+    text[n + 1u64..text.len()].clone()
+}
+
+fn report_facts(c: Core) -> Vec<str> {
+    let i = c.setup.info
+    let out: Vec<str> = ["GameNode Desktop ${i.version}, build ${i.build_date}", "System: ${i.os_version}, ${i.arch}"]
+    out.push("Language: ${if pt_br(c) { "pt-BR" } else { "en" }}${if c.settings.preferences.locale is .System { " (of the system)" } else { "" }}")
+    let account = match c.auth.view() { .SignedIn(_) => "signed in", .SignedOut => "signed out", .RestoreFailed => "the session could not be checked", _ => "in progress" }
+    out.push("GameNode account: $account")
+    let problem = match c.snap.storage_problem { .None => "in order", .Some(.Newer) => "made by a newer version, nothing is saved", .Some(.Unreadable) => "cannot be read, nothing is saved", .Some(.NotSaved) => "a change was not saved" }
+    out.push("Database: $problem (this version knows schema ${gn.store.shape()})")
+    // The author of a plugin chose its id, and it can have a name in it.
+    let k = Cleaner.of(personal(c, true))
+    out.push("Stores:")
+    for s in c.stores {
+        let state = if !s.enabled { "off" } else if s.info.login is .None { "on" } else { "on, account ${case_name("${s.state}")}" }
+        for (what, e) in [("games", s.catalog_error), ("shared games", s.shared_error)] { if s.enabled && e is .Some(x) { state = "$state, $what: ${case_name("$x")}" } }
+        out.push("- ${k.line(s.info.id)}: $state")
+    }
+    out.push("Plugins:")
+    for p in plugin_views(c) { out.push("- ${k.line(p.plugin_id)} ${p.version}: ${if p.enabled { "on" } else { "off" }}${if p.problem.is_empty() { "" } else { ", problem: ${k.line(p.problem)}" }}") }
+    out
+}
+
+fn report_load(mut c: Core, titles: bool) {
+    c.snap.report = gn.contract.ReportView { facts: report_facts(c), titles }
+    c.jobs.push(.ReadReport { dir: c.setup.paths.logs_dir(), hide: personal(c, titles), titles })
+}
+
+/// The worker's part.
+fn report_log(dir: str, hide: Personal) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let .Some(all) = log_tail(dir) else { return .None }
+    let k = Cleaner.of(hide)
+    let first = if all.len() > REPORT_LINES { all.len() - REPORT_LINES } else { 0u64 }
+    .Some([k.line(all[n]) for n in first..all.len()])
+}
+
+/// An answer to an older question can have what the user does not want now.
+fn report_read(mut c: Core, titles: bool, lines: Option<Vec<str>>) {
+    if titles != c.snap.report.titles { return }
+    match lines { .Some(l) => { c.snap.report.log = l.clone(); c.snap.report.state = .Ready }, .None => { c.snap.report.state = .Failed } }
+    c.dirty = true
+}

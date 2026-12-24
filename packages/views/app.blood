@@ -19,7 +19,7 @@ pub enum Menu { None, App, Sort, Group, Filters, SavedView(u64), Game, More, Sta
 pub enum Dialog {
     Settings, Palette, Shortcuts, SaveView, RenameView(u64), DeleteView(u64)
     Discovery, LocalEditor(str), RemoveLocal(str), Saves(str), Share(str)
-    Licenses, Log, DiscardDraft, SyncInfo, RemovePlugin(str)
+    Licenses, Log, Report, DiscardDraft, SyncInfo, RemovePlugin(str)
 }
 
 pub struct Toast {
@@ -450,6 +450,7 @@ fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) {
         .RemoveLocal(_) => a.values.insert("remove-again", "")
         .Discovery => a.values.insert("found-again", "")
         .Log => { a.values.insert("log-copied", ""); send(mut a, .LoadLog) }
+        .Report => { a.values.insert("log-copied", ""); a.values.insert("report-log", "1"); a.scrolls.insert("report", 0.0); send(mut a, .LoadReport { titles: false }) }
         .Saves(key) => {
             a.values.insert("save-files", "")
             a.set_text("save-path", "")

@@ -1,0 +1,4 @@
+namespace gn.store
+
+/// The version of the tables that this program knows.
+pub fn shape() -> i64 { NEWEST }

@@ -29,6 +29,7 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "saves" => .Show(.Saves(value.clone()))
         "licenses" => .Show(.Licenses)
         "log" => .Show(.Log)
+        "report" => .Show(.Report)
         "discard" => .Show(.DiscardDraft)
         "remove-plugin" => .Show(.RemovePlugin(value.clone()))
         // Makes a window taller, for a picture of a long page.

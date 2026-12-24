@@ -80,6 +80,11 @@ Run Blood only through `scripts/gnb`, never at the repository root. It is a smal
 starts `gn.dev` (`packages/devtool`), where all the tasks of the repository are. Each package is built in its
 own copy of the sources, so that an error in one package does not stop work on another.
 
+Each copy ("view") also has its own compiled objects, in `~/.cache/gamenode-blood`. `scripts/gnb gc` removes the
+views of packages and worktrees that are gone, the objects with no use for a week, and then the oldest objects
+above 20 GB (`--max-gb N`). `--dry-run` only tells the sizes. A worktree with its own views sets
+`GNB_VIEWS=~/.cache/gamenode-blood/views-NAME`, where `NAME` is the name of the folder of the worktree.
+
 ```sh
 scripts/gnb check gn.engine
 scripts/gnb test gn.engine

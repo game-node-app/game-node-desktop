@@ -115,7 +115,8 @@ fn world(s: Scenario, now: i64) -> Made {
             if n != 7u64 { c.cache.account_entries.push(gn.library.AccountEntry { id: "entry-${n + 1u64}", game_id: n + 1u64, status: statuses[n % 6u64], collection_ids: move ids }) }
         }
         if n == 0u64 && s.library != "variants" { c.running.insert(e.key.clone(), now - 2530) }
-        put(mut c, move e, n, .Some(n.to_i64() * 3720), if n == 0u64 { .None } else { .Some(now - n.to_i64() * DAY) })
+        let last_played: Option<i64> = if n == 0u64 { .None } else if n == 8u64 { .Some(now - 120 * DAY) } else { .Some(now - n.to_i64() * DAY) }
+        put(mut c, move e, n, .Some(n.to_i64() * 3720), last_played)
         // Its store has no counter, and another computer played it too.
         if n == 3u64 { c.playtime.insert("gog:4", gn.contract.PlaytimeView { seconds: .Some(12 * 3600 + 30 * 3600), source: .Internal, last_played_at: .Some(now - DAY), elsewhere: 30 * 3600 }) }
     }

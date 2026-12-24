@@ -42,6 +42,18 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "tall" => .Float { name: value.clone(), d: gn.uikit.FloatDrag { kind: .Start, resize: true, dx: 0.0, dy: 3000.0, base: gn.uikit.Float { w: 960.0, h: 720.0 } } }
         "sync" => .Show(.SyncInfo)
         "page" => .Go(match value { "library" => .Library, "sign-in" => .SignIn, _ => .Home })
+        "free" => .Scope(.FreeSpace)
+        "sort" => {
+            let key: gn.contract.SortKey = match value {
+                "size" => .SizeOnDisk, "finish" => .TimeToFinish, "achievements" => .Achievements
+                "playtime" => .Playtime, "last" => .LastPlayed, "added" => .DateAdded
+                "year" => .ReleaseYear, "status" => .GameNodeStatus, "match" => .MatchStatus, "store" => .Provider
+                _ => .Title
+            }
+            .Lib(.SetSort(gn.contract.Sort { key, direction: key.default_direction() }))
+        }
+        "edit-session" => .Show(.EditSession(if value.is_empty() { "s0" } else { value.clone() }))
+        "delete-session" => .Do(.Diary(.DropSession(if value.is_empty() { "s0" } else { value.clone() })))
         "mood" => .Lib(.SetMood(match value { "relax" => .Relax, "story" => .Story, "challenge" => .Challenge, _ => .Action }))
         "length" => .Lib(.SetGameLength(match value { "short" => .Short, "medium" => .Medium, _ => .Long }))
         "catalog" => if value.is_empty() { .Go(.Catalog) } else { .All([.Go(.Catalog), .Fill { name: "catalog", text: value.clone() }]) }

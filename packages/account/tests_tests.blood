@@ -93,3 +93,70 @@ test "the browser address carries the state cookie" {
 }
 
 test "dates are written as the server reads them" { assert iso_date(1_763_208_000) == "2025-11-15T12:00:00.000Z" }
+
+test "the moods and the length of games are read without an account" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Fake(std.sync.Shared.share(log), [
+        (200u32, "[{\"id\":7,\"genres\":[{\"id\":12}],\"themes\":[]},{\"id\":8,\"genres\":[],\"themes\":[{\"id\":1}]}]")
+        (200u32, "[{\"gameId\":7,\"main\":36000},{\"gameId\":8,\"main\":null}]")
+    ]) } {
+        let list = Api {}.facts([7u64])?
+        assert list.len() == 2u64
+        assert list[0].id == 7u64 && list[0].story && !list[0].relax && list[0].main_seconds == .Some(36000)
+        assert list[1].action && list[1].main_seconds is .None
+    }
+    std.sync.Shared.with_mutex(log, |mut l| {
+        assert l.len() == 2u64 && !l.any(|s| !s.bearer.is_empty())
+        // One value alone is an error at the server.
+        assert l[1].url == "https://server.gamenode.app/v1/playtime/ttb?gameIds=7&gameIds=7"
+    })
+}
+
+test "a rating keeps the text of the review" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Fake(std.sync.Shared.share(log), [
+        (200u32, "{\"id\":\"r\",\"rating\":3.5,\"content\":\"<p>\\\"Good\\\"</p>\"}"), (201u32, "")
+        (200u32, ""), (201u32, "")
+        (200u32, "null"), (201u32, "")
+        (500u32, ""), (200u32, "<html>"), (200u32, "{\"rating\":4,\"content\":null}")
+    ]) } {
+        api().rate(7, 45)?
+        api().rate(7, 40)?
+        api().rate(7, 0)?
+        // The text could not be read, so nothing is sent.
+        for _ in 0..2 { assert (try { api().rate(7, 40)?; false } catch { gn.contract.ApiError.Failed => true, _ => false }) }
+        assert api().review(7)? is .Some(r) && r.rating == 40u64 && r.content.is_empty()
+        assert (try { api().rate(7, 51)?; false } catch { _ => true })
+    }
+    std.sync.Shared.with_mutex(log, |mut l| {
+        assert l.len() == 9u64
+        assert l[0].method == "GET" && l[0].url == "https://server.gamenode.app/v1/reviews?id=u1&gameId=7"
+        assert l[1].method == "POST" && l[1].body == "{\"gameId\":7,\"rating\":4.5,\"content\":\"<p>\\\"Good\\\"</p>\"}"
+        assert l[3].body == "{\"gameId\":7,\"rating\":4.0}"
+        assert l[5].body == "{\"gameId\":7,\"rating\":0.0}"
+        assert !l[6..9].any(|s| s.method == "POST")
+    })
+}
+
+test "a capture goes as a form, and the answers have their meaning" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    // The first bytes say what the picture is. The form is not text, so the record of the request has no body.
+    let x = Capture { name: "a\"b.png", bytes: [0xffu8, 0xd8u8, 0xffu8, 7u8], game_id: 7u64, caption: "Olá", audience: .Followers, spoiler: true, taken_at: 1_700_000_000 }
+    let form = std.text.from_utf8_slice(capture_form(Capture { bytes: std.bytes.of_str("PIC"), ..x.clone() }, picture_kind(x.bytes)))?
+    assert form.starts_with("--$BOUNDARY\r\ncontent-disposition: form-data; name=\"gameId\"\r\n\r\n7\r\n")
+    for part in ["name=\"visibility\"\r\n\r\nfollowers\r\n", "name=\"isSpoiler\"\r\n\r\ntrue\r\n", "name=\"caption\"\r\n\r\nOlá\r\n", "\r\n\r\n2023-11-14T22:13:20.000Z\r\n", "filename=\"a%22b.png\"\r\ncontent-type: image/jpeg\r\n\r\nPIC\r\n--$BOUNDARY--\r\n"] { assert form.contains(part) }
+    let codes: Vec<(u32, str)> = [
+        (202u32, "{\"id\":\"c\"}"), (401u32, ""), (413u32, "{\"code\":\"CAPTURE_QUOTA_EXCEEDED\"}"), (413u32, "<html>"), (429u32, "{\"code\":\"CAPTURE_DAILY_LIMIT_REACHED\"}")
+        (429u32, "{\"code\":\"CAPTURE_PROCESSING_BACKLOG\"}"), (400u32, "{\"code\":\"CAPTURE_INVALID_IMAGE\"}"), (500u32, "")
+    ]
+    provide { Fake(std.sync.Shared.share(log), codes) } {
+        api().send_capture(x)?
+        for want in [gn.contract.ShareTrouble.Rejected, .NoSpace, .TooLarge, .DayLimit, .Busy, .Kind, .Failed, .Failed] { assert (try { api().send_capture(x)?; false } catch { e => e == want }) }
+        assert (try { api().send_capture(Capture { bytes: [1u8, 2u8], ..x.clone() })?; false } catch { e => e is .Kind })
+        assert (try { Api { user: "u1" }.send_capture(x)?; false } catch { e => e is .Rejected })
+    }
+    std.sync.Shared.with_mutex(log, |mut l| { assert l.len() == 9u64 && l[0].method == "POST" && l[0].url == "https://server.gamenode.app/v1/captures/upload" && l[0].bearer == "Bearer t" })
+}

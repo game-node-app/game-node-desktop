@@ -34,8 +34,17 @@ pub enum Msg {
     /// The saved list of the game that the interface opened.
     AchievementList { store: str, account: str, id: str, list: Vec<gn.contract.AchievementRecord> }
     Opened(bool)
+    /// The user's rating of the game of a recap, by the number of the recap.
+    Captures { recap: u64, files: Vec<str> }
+    AllCaptures { search: u64, list: Vec<gn.contract.DiaryCapture> }
+    /// One capture went to GameNode, or not. `account` is the user who sent it.
+    CaptureSent { share: u64, account: str, file: str, trouble: Option<gn.contract.ShareTrouble> }
+    RatingRead { recap: u64, rating: gn.contract.RecapRating }
+    /// Whether GameNode saved a rating.
+    Rated(bool)
     /// Whether a text reached the clipboard.
     Copied(bool)
+    ImageCopied(bool)
     SchemeClaimed(str)
     SettingFailed(gn.contract.Settings)
     LogLines(Option<Vec<str>>)
@@ -79,6 +88,18 @@ pub enum Job {
     StartGame { seq: u64, dir: str, args: Vec<str> }
     Open(str)
     CopyText(str)
+    /// `exe` is this program: a second process draws the picture.
+    CopyImage { exe: str, card: gn.contract.RecapCard }
+    /// A short message of the computer. A click on it comes back as `RECAP_LINE`.
+    Notify { title: str, text: str }
+    /// Looks for the pictures of the screen of a session: in the folder of the store, and in those of the system.
+    FindCaptures { recap: u64, root: str, place: str, id: str, from: i64, to: i64 }
+    /// All pictures of a game: `spans` are its sessions.
+    FindAllCaptures { search: u64, root: str, place: str, id: str, spans: Vec<(i64, i64)> }
+    ReadRating { recap: u64, api: gn.account.Api, game_id: u64 }
+    Rate { api: gn.account.Api, game_id: u64, rating: u64 }
+    /// Reads `file` and sends it; `capture` has the rest.
+    SendCapture { share: u64, account: str, api: gn.account.Api, file: str, capture: gn.account.Capture }
     /// Looks whether the system can keep secrets.
     FindStorage
     StopGame(Vec<u32>)

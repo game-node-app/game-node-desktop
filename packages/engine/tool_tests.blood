@@ -114,7 +114,7 @@ test "a tool goes into a game folder and leaves it as it was" {
 
             // While the game runs nothing changes.
             std.sync.Shared.with_mutex(lab, |mut l| l.sent = [])
-            c.play.runs.insert("shop:77", Run { started: 1, last_seen: 1, first: 1 })
+            c.play.runs.insert("shop:77", Run { started: 1, last_seen: 1, session: "", first: 1 })
             c.handle(.Command(.Tool(.Uninstall)))
             c.publish()
             assert c.snap.tools.modal is .Some(m) && m.operation is .Some(o) && o is .Failed { code, .. } && code is .GameRunning

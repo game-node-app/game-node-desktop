@@ -30,6 +30,7 @@ pub enum LocalEvent {
     Enriched(Vec<Enriched>)
     SavePicked { id: str, path: str, error: str }
     SaveMade { save: Option<gn.store.Save>, error: str }
+    SavesFound { id: str, save: Option<gn.store.Save>, period: str, seconds: i64 }
     DestinationPicked { path: str, error: str }
     SettingsChecked { settings: gn.contract.BackupSettings, error: str }
     BackupDone { work: gn.store.Work, meta: Option<gn.store.Meta> }
@@ -48,6 +49,8 @@ pub struct Local {
     saves: Vec<gn.store.Save> = []
     works: Vec<gn.store.Work> = []
     metas: Vec<gn.store.Meta> = []
+    /// Games of the stores whose saves this run did not find.
+    no_saves: Vec<str> = []
     settings: gn.contract.BackupSettings = gn.contract.BackupSettings {}
     inferred: Map<str, gn.store.Inferred> = Map.new()
     /// Another change of the games is under way.
@@ -552,8 +555,10 @@ fn enriched(mut c: Core, list: Vec<Enriched>) {
         if g.r.revision != x.revision { continue }
         if x.save is .Some(s) { if !c.local.saves.any(|y| y.p.installation == x.id) { put_save(mut c, s) } }
         let .Some(who) = x.who.clone() else { continue }
-        if !(c.auth.verified() is .Some(_)) || c.m.account.is_empty() { let _ = c.local.tried.remove(x.id); continue }
-        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), id: x.id.clone(), revision: x.revision, who, ids: catalog_ids([s.info.clone() for s in c.stores], x.ids) }))
+        // Only an account may ask GameNode about the ids of the stores.
+        let guest = c.m.access is .Guest
+        if !(guest || c.auth.verified() is .Some(_)) || c.m.account.is_empty() { let _ = c.local.tried.remove(x.id); continue }
+        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), id: x.id.clone(), revision: x.revision, who, ids: if guest { [] } else { catalog_ids([s.info.clone() for s in c.stores], x.ids) } }))
     }
 }
 
@@ -567,7 +572,7 @@ fn infer_game(mut c: Core, g: gn.store.LocalGame, game: Option<gn.library.Game>)
 
 /// Asks the catalog for the most likely game of one found title at a time.
 fn ask_suggestion(mut c: Core) {
-    if c.local.asking || c.m.account.is_empty() || !(c.auth.verified() is .Some(_)) { return }
+    if c.local.asking || c.m.account.is_empty() || !(c.m.access is .Guest || c.auth.verified() is .Some(_)) { return }
     for x in c.local.found.clone() {
         if x.ignored || x.likely_non_game || x.suggestion is .Some(_) { continue }
         let title = gn.text.words(x.title)

@@ -3,10 +3,21 @@ namespace gn.views
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND)) }) }, |mut v| {
-        if a.snap.library is .Some(_) || a.signed_in() { shell(a, mut v) } else { signed_out(a, mut v) }
+        if a.page is .SignIn { signed_out(a, mut v) }
+        else if a.snap.library is .Some(_) || a.signed_in() { shell(a, mut v) }
+        // The library of a computer without an account comes in a moment.
+        else if a.snap.auth is .Starting | .SignedOut { quiet(a, mut v) }
+        else { signed_out(a, mut v) }
         overlays(a, mut v)
         toasts(a, mut v)
         if !a.tip.is_empty() { gn.uikit.tooltip(mut v, "tip", a.tip_at, a.tip) }
+    })
+}
+
+fn quiet(a: App, mut v: ui.View<Msg>) {
+    v.row("quiet", ui.Box { h: .Fixed { pt: TOP - 1.0 } }, |mut v| {
+        gn.uikit.flex(mut v, "f")
+        window_controls(a, mut v)
     })
 }
 
@@ -17,6 +28,8 @@ fn shell(a: App, mut v: ui.View<Msg>) {
         v.row("body", ui.Box { h: .Fill }, |mut v| {
             sidebar(a, mut v)
             if a.page is .Catalog { catalog_page(a, mut v) }
+            else if a.page is .Home { home_page(a, mut v) }
+            else if a.page is .Diary { diary_page(a, mut v) }
             else {
                 library_page(a, mut v)
                 if a.detail_shown() { detail_pane(a, mut v) }
@@ -34,6 +47,7 @@ fn shell_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'f' }, ctrl, if a.page is .Catalog { .Focus("catalog") } else { .FocusSearch })
     v.key(.Char { ch: '?' }, ui.Mods {}, .Show(.Shortcuts))
     v.key(.Char { ch: '?' }, ui.Mods { shift: true }, .Show(.Shortcuts))
+    v.key(.Char { ch: 'h' }, ctrl, .Go(.Home))
     v.key(.F { n: 5u8 }, ui.Mods {}, .Lib(.Scan))
     let .Some(l) = a.snap.library else { return }
     v.key(.Char { ch: 'f' }, ui.Mods { ctrl: true, shift: true }, .Open { menu: .Filters, at: ui.Rect { x: a.sidebar_width() + 270.0, y: 130.0, w: 100.0, h: 34.0 } })

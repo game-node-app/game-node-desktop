@@ -5,7 +5,7 @@
 namespace gn.views
 
 @derive(Copy, Eq, Show)
-pub enum Page { Library, Catalog }
+pub enum Page { Home, Library, Catalog, Diary, SignIn }
 
 @derive(Copy, Eq, Show)
 pub enum Topic { Account, Stores, DrmFree, Backups, General, Tools, Plugins, About }
@@ -18,7 +18,7 @@ pub enum Menu { None, App, Sort, Group, Filters, SavedView(u64), Game, More, Sta
 @derive(Eq)
 pub enum Dialog {
     Settings, Palette, Shortcuts, SaveView, RenameView(u64), DeleteView(u64)
-    Discovery, LocalEditor(str), RemoveLocal(str), Saves(str)
+    Discovery, LocalEditor(str), RemoveLocal(str), Saves(str), Share(str)
     Licenses, Log, DiscardDraft, SyncInfo, RemovePlugin(str)
 }
 
@@ -98,6 +98,13 @@ pub enum Msg {
     /// Opens the details of a catalog game; empty closes them.
     CatalogPick(str)
     ShowInLibrary(str)
+    /// Opens the diary of a game.
+    Diary(str)
+    /// Deletes a note; a message offers to take it back.
+    DropNote(gn.contract.DiaryNote)
+    /// Opens the window that sends captures of a game to GameNode; `picks` come first in it.
+    Share { key: str, picks: Vec<str> }
+    SharePick(str)
     SaveEditor(str)
     /// Another program of the same folder, for the game editor.
     EditorTarget(str)
@@ -120,7 +127,15 @@ pub struct App {
     /// The window does not open yet: the saved settings with its place are still being read.
     pub waiting: bool = false
     pub raising: bool = false
-    pub page: Page = .Library
+    pub page: Page = .Home
+    /// The first library came, so the page to start with was chosen.
+    opened: bool = false
+    /// The page behind the diary, and whether the engine still reads for a diary.
+    before_diary: Page = .Home
+    diary_open: bool = false
+    /// The captures that come first in the window that sends them, and the picked ones.
+    share_first: Vec<str> = []
+    share_picks: Vec<str> = []
     pub menu: Menu = .None
     pub at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     pub sub: Menu = .None
@@ -188,6 +203,8 @@ pub fn App.t2(a: App, key: str, x: str, y: str) -> str {
 pub fn App.tn(a: App, one: str, many: str, n: u64) -> str { if n == 1u64 { a.t(one) } else { a.t1(many, "$n") } }
 
 pub fn App.signed_in(a: App) -> bool { a.snap.auth is .SignedIn(_) }
+/// Nobody is signed in, and the app works with what is on this computer.
+pub fn App.guest(a: App) -> bool { a.snap.library is .Some(l) && l.access is .Guest }
 pub fn App.text(a: App, name: str) -> str { if a.fields.get_view(name) is .Some(f) { f.value.clone() } else { "" } }
 pub fn App.value(a: App, name: str) -> str { a.values.lookup(name) ?? "" }
 pub fn App.scroll(a: App, name: str) -> f32 { a.scrolls.lookup(name) ?? 0.0 }
@@ -205,6 +222,7 @@ pub fn App.covered(a: App) -> bool {
     if !a.dialogs.is_empty() || !(a.menu is .None) { return true }
     let x = a.snap.plugin_view
     if x.review is .Some(_) || x.question is .Some(_) || x.form is .Some(_) { return true }
+    if a.snap.recap is .Some(r) && r.open { return true }
     if a.snap.tools.modal is .Some(_) || a.snap.achievements is .Some(_) || a.snap.local.pending_claim is .Some(_) { return true }
     a.snap.library is .Some(l) && (l.match_dialog is .Some(_) || l.add_dialog is .Some(_))
 }
@@ -234,12 +252,26 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     let had_match = a.snap.library is .Some(l) && l.match_dialog is .Some(_)
     notices(mut a, s)
     plugin_changes(mut a, s)
+    recap_changes(mut a, s)
     if s.achievements is .None { let _ = a.values.remove("ach-filter"); let _ = a.values.remove("ach-sort"); a.scrolls.insert("ach", 0.0) }
+    share_notices(mut a, s)
+    pages(mut a, s)
+    leave_diary(mut a)
     a.snap = move s
     for d in a.dialogs.clone() { if d is .LocalEditor(key) { fill_editor(mut a, key, false) } }
     if a.queue_on && had_match && a.snap.library is .Some(l) && l.match_dialog is .None { next_match(mut a) }
-    if !a.signed_in() && a.snap.library is .None { a.page = .Library }
     reveal(mut a)
+}
+
+/// The page changes with the account: after a sign-out or an ended session, and after a sign-in.
+fn pages(mut a: App, s: gn.contract.Snapshot) {
+    if !a.opened && s.library is .Some(_) { a.opened = true; if a.page is .Home && !(s.preferences.start_scope is .Home) { a.page = .Library } }
+    let inside = s.auth is .SignedIn(_)
+    if inside && a.page is .SignIn { a.page = .Home }
+    // The sign-in can also start in the settings; its page says what the browser waits for.
+    if s.auth is .Pending { .. } && !(a.snap.auth is .Pending { .. }) { a.page = .SignIn; a.dialogs = [] }
+    if a.signed_in() && !inside { a.page = .SignIn; a.dialogs = [] }
+    if s.auth is .SignedOut && s.notice is .Some(_) && s.notice != a.snap.notice { a.page = .SignIn }
 }
 
 /// A store account that was checked this many seconds ago is checked again when its page opens.
@@ -257,6 +289,7 @@ pub fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHo
     // Read before the update, because a hidden window has no place.
     let place: Option<gn.contract.WindowGeometry> = if msg is .CloseAsked { a.leaving() } else { .None }
     update(mut a, move msg, mut cmds)
+    leave_diary(mut a)
     for cmd in std.mem.take(mut a.window_out) { let _ = ui.window_command(ui.main_window(), cmd) }
     if resized { a.maximized = ui.window_state(ui.main_window()).maximized }
     // When the program quits instead, its end saves the place.
@@ -374,6 +407,10 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CatalogKey(k) => catalog_key(mut a, k)
         .CatalogPick(id) => { close_menu(mut a); catalog_pick(mut a, id) }
         .ShowInLibrary(key) => { close_menu(mut a); show_in_library(mut a, key) }
+        .Diary(key) => { close_menu(mut a); open_diary(mut a, key) }
+        .DropNote(n) => drop_note(mut a, n)
+        .Share { key, picks } => { close_menu(mut a); open_share(mut a, key, picks) }
+        .SharePick(file) => share_pick(mut a, file)
         .SaveEditor(key) => save_editor(mut a, key)
         .EditorTarget(exe) => {
             close_menu(mut a)

@@ -106,6 +106,15 @@ pub struct Snapshot {
     pub playtime_error: bool = false
     pub tracking_available: bool = true
     pub achievements: Option<AchievementListView> = .None
+    /// The last long session, until the user closes its recap.
+    pub recap: Option<RecapView> = .None
+    /// The diary that is open.
+    pub diary: Option<DiaryView> = .None
+    /// The captures that go to GameNode, until the user has seen the result.
+    pub share: Option<ShareView> = .None
+    /// Grows with every rating that was sent, and whether the last one was saved.
+    pub ratings_sent: u64 = 0
+    pub rating_saved: bool = false
     pub backup_usage: Option<BackupUsage> = .None
     /// The most recent log lines, filled after `Command.LoadLog`.
     pub log: Vec<str> = []
@@ -124,6 +133,9 @@ pub struct Snapshot {
     pub open_errors: u64 = 0
     /// Grows each time a `Command.CopyText` did not reach the clipboard.
     pub copy_errors: u64 = 0
+    /// Each grows with an answer to `RecapInput.CopyImage`.
+    pub images_copied: u64 = 0
+    pub image_errors: u64 = 0
 }
 
 pub fn Snapshot.game_running(s: Snapshot, key: str) -> bool {

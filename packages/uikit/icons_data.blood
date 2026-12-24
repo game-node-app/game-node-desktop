@@ -8,6 +8,7 @@ pub enum IconName {
     AlertTriangle,
     Archive,
     ArrowBackUp,
+    ArrowsShuffle,
     ArrowsSort,
     Bolt,
     Bookmark,
@@ -45,6 +46,7 @@ pub enum IconName {
     FolderSearch,
     GameNodeLogo,
     History,
+    Home,
     Infinity,
     InfoCircle,
     Keyboard,
@@ -58,8 +60,10 @@ pub enum IconName {
     MapPin,
     Minus,
     MoodEmpty,
+    Notebook,
     Package,
     Pencil,
+    Photo,
     PlayerPlay,
     PlayerPlayFilled,
     PlayerStop,
@@ -122,96 +126,100 @@ pub struct IconTri {
     pub sharp: u32
 }
 
-const ICON_METAS: [IconMeta; 86] = [
+const ICON_METAS: [IconMeta; 90] = [
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 0, stroke_count: 9, tri_first: 0, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 9, stroke_count: 3, tri_first: 0, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 12, stroke_count: 3, tri_first: 0, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 15, stroke_count: 2, tri_first: 0, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 17, stroke_count: 2, tri_first: 0, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 19, stroke_count: 1, tri_first: 0, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 20, stroke_count: 1, tri_first: 0, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 21, stroke_count: 3, tri_first: 0, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 24, stroke_count: 7, tri_first: 0, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 31, stroke_count: 1, tri_first: 0, tri_count: 38 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 32, stroke_count: 6, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 38, stroke_count: 4, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 42, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 43, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 44, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 45, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 46, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 48, stroke_count: 2, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 17, stroke_count: 4, tri_first: 0, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 21, stroke_count: 2, tri_first: 0, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 23, stroke_count: 1, tri_first: 0, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 24, stroke_count: 1, tri_first: 0, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 25, stroke_count: 3, tri_first: 0, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 28, stroke_count: 7, tri_first: 0, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 35, stroke_count: 1, tri_first: 0, tri_count: 38 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 36, stroke_count: 6, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 42, stroke_count: 4, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 46, stroke_count: 1, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 47, stroke_count: 1, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 48, stroke_count: 1, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 49, stroke_count: 1, tri_first: 38, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 50, stroke_count: 2, tri_first: 38, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 52, stroke_count: 2, tri_first: 38, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 54, stroke_count: 2, tri_first: 38, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 56, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 58, stroke_count: 6, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 64, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 66, stroke_count: 10, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 76, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 79, stroke_count: 4, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 83, stroke_count: 5, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 88, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 91, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 94, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 97, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 100, stroke_count: 2, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 102, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 105, stroke_count: 5, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 110, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 111, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 112, stroke_count: 1, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 113, stroke_count: 3, tri_first: 38, tri_count: 0 }
-    IconMeta { view_w: 72.8, view_h: 28.0, stroke_first: 116, stroke_count: 0, tri_first: 38, tri_count: 159 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 116, stroke_count: 2, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 118, stroke_count: 1, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 119, stroke_count: 3, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 122, stroke_count: 8, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 130, stroke_count: 4, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 134, stroke_count: 2, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 136, stroke_count: 2, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 138, stroke_count: 3, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 141, stroke_count: 1, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 142, stroke_count: 3, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 58, stroke_count: 2, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 60, stroke_count: 2, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 62, stroke_count: 6, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 68, stroke_count: 2, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 70, stroke_count: 10, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 80, stroke_count: 3, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 83, stroke_count: 4, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 87, stroke_count: 5, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 92, stroke_count: 3, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 95, stroke_count: 3, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 98, stroke_count: 3, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 101, stroke_count: 3, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 104, stroke_count: 2, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 106, stroke_count: 3, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 109, stroke_count: 5, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 114, stroke_count: 1, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 115, stroke_count: 1, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 116, stroke_count: 1, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 117, stroke_count: 3, tri_first: 38, tri_count: 0 }
+    IconMeta { view_w: 72.8, view_h: 28.0, stroke_first: 120, stroke_count: 0, tri_first: 38, tri_count: 159 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 120, stroke_count: 2, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 122, stroke_count: 3, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 125, stroke_count: 1, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 126, stroke_count: 3, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 129, stroke_count: 8, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 137, stroke_count: 4, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 141, stroke_count: 2, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 143, stroke_count: 2, tri_first: 197, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 145, stroke_count: 3, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 148, stroke_count: 2, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 150, stroke_count: 1, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 151, stroke_count: 4, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 155, stroke_count: 5, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 160, stroke_count: 2, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 162, stroke_count: 1, tri_first: 197, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 163, stroke_count: 0, tri_first: 197, tri_count: 124 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 163, stroke_count: 1, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 164, stroke_count: 6, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 170, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 172, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 174, stroke_count: 1, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 175, stroke_count: 3, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 178, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 180, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 182, stroke_count: 2, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 148, stroke_count: 1, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 149, stroke_count: 3, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 152, stroke_count: 3, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 155, stroke_count: 2, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 157, stroke_count: 1, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 158, stroke_count: 4, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 162, stroke_count: 3, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 165, stroke_count: 5, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 170, stroke_count: 2, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 172, stroke_count: 4, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 176, stroke_count: 1, tri_first: 197, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 177, stroke_count: 0, tri_first: 197, tri_count: 124 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 177, stroke_count: 1, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 178, stroke_count: 6, tri_first: 321, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 184, stroke_count: 2, tri_first: 321, tri_count: 0 }
     IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 186, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 188, stroke_count: 2, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 190, stroke_count: 5, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 195, stroke_count: 5, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 200, stroke_count: 1, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 201, stroke_count: 1, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 202, stroke_count: 1, tri_first: 321, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 203, stroke_count: 0, tri_first: 321, tri_count: 271 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 203, stroke_count: 3, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 206, stroke_count: 1, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 207, stroke_count: 5, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 212, stroke_count: 6, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 218, stroke_count: 2, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 220, stroke_count: 6, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 226, stroke_count: 5, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 231, stroke_count: 5, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 236, stroke_count: 7, tri_first: 592, tri_count: 0 }
-    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 243, stroke_count: 2, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 188, stroke_count: 1, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 189, stroke_count: 3, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 192, stroke_count: 2, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 194, stroke_count: 2, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 196, stroke_count: 2, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 198, stroke_count: 2, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 200, stroke_count: 2, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 202, stroke_count: 2, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 204, stroke_count: 5, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 209, stroke_count: 5, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 214, stroke_count: 1, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 215, stroke_count: 1, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 216, stroke_count: 1, tri_first: 321, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 217, stroke_count: 0, tri_first: 321, tri_count: 271 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 217, stroke_count: 3, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 220, stroke_count: 1, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 221, stroke_count: 5, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 226, stroke_count: 6, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 232, stroke_count: 2, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 234, stroke_count: 6, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 240, stroke_count: 5, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 245, stroke_count: 5, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 250, stroke_count: 7, tri_first: 592, tri_count: 0 }
+    IconMeta { view_w: 24.0, view_h: 24.0, stroke_first: 257, stroke_count: 2, tri_first: 592, tri_count: 0 }
 ]
 
-const ICON_STROKES: [IconStrokePart; 245] = [
+const ICON_STROKES: [IconStrokePart; 259] = [
     IconStrokePart { d: "M 12.0 6.0 C 12.0 7.105 12.895 8.0 14.0 8.0 C 15.105 8.0 16.0 7.105 16.0 6.0 C 16.0 4.895 15.105 4.0 14.0 4.0 C 12.895 4.0 12.0 4.895 12.0 6.0", color: 0u32 }
     IconStrokePart { d: "M 4.0 6.0 L 12.0 6.0", color: 0u32 }
     IconStrokePart { d: "M 16.0 6.0 L 20.0 6.0", color: 0u32 }
@@ -229,6 +237,10 @@ const ICON_STROKES: [IconStrokePart; 245] = [
     IconStrokePart { d: "M 10.0 12.0 L 14.0 12.0", color: 0u32 }
     IconStrokePart { d: "M 9.0 14.0 L 5.0 10.0 L 9.0 6.0", color: 0u32 }
     IconStrokePart { d: "M 5.0 10.0 L 16.0 10.0 C 18.209 10.0 20.0 11.791 20.0 14.0 C 20.0 16.209 18.209 18.0 16.0 18.0 L 15.0 18.0", color: 0u32 }
+    IconStrokePart { d: "M 18.0 4.0 L 21.0 7.0 L 18.0 10.0", color: 0u32 }
+    IconStrokePart { d: "M 18.0 20.0 L 21.0 17.0 L 18.0 14.0", color: 0u32 }
+    IconStrokePart { d: "M 3.0 7.0 L 6.0 7.0 C 8.761 7.0 11.0 9.239 11.0 12.0 C 11.0 14.761 13.239 17.0 16.0 17.0 L 21.0 17.0", color: 0u32 }
+    IconStrokePart { d: "M 21.0 7.0 L 16.0 7.0 C 14.918 6.998 13.865 7.349 13.0 8.0 M 9.0 16.0 C 8.135 16.65 7.082 17.001 6.0 17.0 L 3.0 17.0", color: 0u32 }
     IconStrokePart { d: "M 3.0 9.0 L 7.0 5.0 L 11.0 9.0 M 7.0 5.0 L 7.0 19.0", color: 0u32 }
     IconStrokePart { d: "M 21.0 15.0 L 17.0 19.0 L 13.0 15.0 M 17.0 19.0 L 17.0 5.0", color: 0u32 }
     IconStrokePart { d: "M 13.0 3.0 L 13.0 10.0 L 19.0 10.0 L 11.0 21.0 L 11.0 14.0 L 5.0 14.0 L 13.0 3.0", color: 0u32 }
@@ -330,6 +342,9 @@ const ICON_STROKES: [IconStrokePart; 245] = [
     IconStrokePart { d: "M 20.2 20.2 L 22.0 22.0", color: 0u32 }
     IconStrokePart { d: "M 12.0 8.0 L 12.0 12.0 L 14.0 14.0", color: 0u32 }
     IconStrokePart { d: "M 3.05 11.0 C 3.514 6.445 7.323 2.965 11.901 2.913 C 16.479 2.86 20.366 6.253 20.934 10.796 C 21.502 15.338 18.569 19.584 14.119 20.66 C 9.669 21.736 5.121 19.3 3.55 15.0 M 3.05 20.0 L 3.05 15.0 L 8.05 15.0", color: 0u32 }
+    IconStrokePart { d: "M 5.0 12.0 L 3.0 12.0 L 12.0 3.0 L 21.0 12.0 L 19.0 12.0", color: 0u32 }
+    IconStrokePart { d: "M 5.0 12.0 L 5.0 19.0 C 5.0 20.105 5.895 21.0 7.0 21.0 L 17.0 21.0 C 18.105 21.0 19.0 20.105 19.0 19.0 L 19.0 12.0", color: 0u32 }
+    IconStrokePart { d: "M 9.0 21.0 L 9.0 15.0 C 9.0 13.895 9.895 13.0 11.0 13.0 L 13.0 13.0 C 14.105 13.0 15.0 13.895 15.0 15.0 L 15.0 21.0", color: 0u32 }
     IconStrokePart { d: "M 9.828 9.172 C 8.684 8.028 6.964 7.685 5.469 8.304 C 3.974 8.923 2.999 10.382 2.999 12.0 C 2.999 13.618 3.974 15.077 5.469 15.696 C 6.964 16.315 8.684 15.972 9.828 14.828 C 10.716 14.023 11.451 13.065 12.0 12.0 C 12.549 10.935 13.284 9.977 14.172 9.172 C 15.316 8.028 17.036 7.685 18.531 8.304 C 20.026 8.923 21.001 10.382 21.001 12.0 C 21.001 13.618 20.026 15.077 18.531 15.696 C 17.036 16.315 15.316 15.972 14.172 14.828 C 13.284 14.023 12.549 13.065 12.0 12.0 C 11.451 10.935 10.716 9.977 9.828 9.172", color: 0u32 }
     IconStrokePart { d: "M 3.0 12.0 C 3.0 16.971 7.029 21.0 12.0 21.0 C 16.971 21.0 21.0 16.971 21.0 12.0 C 21.0 7.029 16.971 3.0 12.0 3.0 C 7.029 3.0 3.0 7.029 3.0 12.0", color: 0u32 }
     IconStrokePart { d: "M 12.0 9.0 L 12.01 9.0", color: 0u32 }
@@ -367,6 +382,9 @@ const ICON_STROKES: [IconStrokePart; 245] = [
     IconStrokePart { d: "M 9.0 10.0 L 9.01 10.0", color: 0u32 }
     IconStrokePart { d: "M 15.0 10.0 L 15.01 10.0", color: 0u32 }
     IconStrokePart { d: "M 9.0 15.0 L 15.0 15.0", color: 0u32 }
+    IconStrokePart { d: "M 6.0 4.0 L 17.0 4.0 C 18.105 4.0 19.0 4.895 19.0 6.0 L 19.0 18.0 C 19.0 19.105 18.105 20.0 17.0 20.0 L 6.0 20.0 C 5.448 20.0 5.0 19.552 5.0 19.0 L 5.0 5.0 C 5.0 4.448 5.448 4.0 6.0 4.0 M 9.0 4.0 L 9.0 22.0", color: 0u32 }
+    IconStrokePart { d: "M 13.0 8.0 L 15.0 8.0", color: 0u32 }
+    IconStrokePart { d: "M 13.0 12.0 L 15.0 12.0", color: 0u32 }
     IconStrokePart { d: "M 12.0 3.0 L 20.0 7.5 L 20.0 16.5 L 12.0 21.0 L 4.0 16.5 L 4.0 7.5 L 12.0 3.0", color: 0u32 }
     IconStrokePart { d: "M 12.0 12.0 L 20.0 7.5", color: 0u32 }
     IconStrokePart { d: "M 12.0 12.0 L 12.0 21.0", color: 0u32 }
@@ -374,6 +392,10 @@ const ICON_STROKES: [IconStrokePart; 245] = [
     IconStrokePart { d: "M 16.0 5.25 L 8.0 9.75", color: 0u32 }
     IconStrokePart { d: "M 4.0 20.0 L 8.0 20.0 L 18.5 9.5 C 19.605 8.395 19.605 6.605 18.5 5.5 C 17.395 4.395 15.605 4.395 14.5 5.5 L 4.0 16.0 L 4.0 20.0", color: 0u32 }
     IconStrokePart { d: "M 13.5 6.5 L 17.5 10.5", color: 0u32 }
+    IconStrokePart { d: "M 15.0 8.0 L 15.01 8.0", color: 0u32 }
+    IconStrokePart { d: "M 3.0 6.0 C 3.0 4.343 4.343 3.0 6.0 3.0 L 18.0 3.0 C 19.657 3.0 21.0 4.343 21.0 6.0 L 21.0 18.0 C 21.0 19.657 19.657 21.0 18.0 21.0 L 6.0 21.0 C 4.343 21.0 3.0 19.657 3.0 18.0 L 3.0 6.0", color: 0u32 }
+    IconStrokePart { d: "M 3.0 16.0 L 8.0 11.0 C 8.928 10.107 10.072 10.107 11.0 11.0 L 16.0 16.0", color: 0u32 }
+    IconStrokePart { d: "M 14.0 14.0 L 15.0 13.0 C 15.928 12.107 17.072 12.107 18.0 13.0 L 21.0 16.0", color: 0u32 }
     IconStrokePart { d: "M 7.0 4.0 L 7.0 20.0 L 20.0 12.0 L 7.0 4.0", color: 0u32 }
     IconStrokePart { d: "M 5.0 7.0 C 5.0 5.895 5.895 5.0 7.0 5.0 L 17.0 5.0 C 18.105 5.0 19.0 5.895 19.0 7.0 L 19.0 17.0 C 19.0 18.105 18.105 19.0 17.0 19.0 L 7.0 19.0 C 5.895 19.0 5.0 18.105 5.0 17.0 L 5.0 7.0", color: 0u32 }
     IconStrokePart { d: "M 7.0 12.0 L 12.0 17.0 L 10.5 18.5 C 9.612 19.417 8.298 19.785 7.063 19.461 C 5.827 19.137 4.863 18.173 4.539 16.937 C 4.215 15.702 4.583 14.388 5.5 13.5 L 7.0 12.0", color: 0u32 }
@@ -1060,88 +1082,92 @@ pub fn IconName.index(name: IconName) -> u64 {
         IconName.AlertTriangle => 1u64
         IconName.Archive => 2u64
         IconName.ArrowBackUp => 3u64
-        IconName.ArrowsSort => 4u64
-        IconName.Bolt => 5u64
-        IconName.Bookmark => 6u64
-        IconName.BookmarkPlus => 7u64
-        IconName.Books => 8u64
-        IconName.BrandSteam => 9u64
-        IconName.Calendar => 10u64
-        IconName.Category => 11u64
-        IconName.Check => 12u64
-        IconName.ChevronDown => 13u64
-        IconName.ChevronLeft => 14u64
-        IconName.ChevronRight => 15u64
-        IconName.CircleCheck => 16u64
-        IconName.CirclePlay => 17u64
-        IconName.CircleX => 18u64
-        IconName.Clock => 19u64
-        IconName.CloudCheck => 20u64
-        IconName.CloudOff => 21u64
-        IconName.Compass => 22u64
-        IconName.Copy => 23u64
-        IconName.Cpu => 24u64
-        IconName.Database => 25u64
-        IconName.DeviceDesktop => 26u64
-        IconName.DeviceGamepad2 => 27u64
-        IconName.Dots => 28u64
-        IconName.DotsVertical => 29u64
-        IconName.Download => 30u64
-        IconName.ExternalLink => 31u64
-        IconName.Eye => 32u64
-        IconName.EyeOff => 33u64
-        IconName.FileText => 34u64
-        IconName.Filter => 35u64
-        IconName.Folder => 36u64
-        IconName.FolderOpen => 37u64
-        IconName.FolderSearch => 38u64
-        IconName.GameNodeLogo => 39u64
-        IconName.History => 40u64
-        IconName.Infinity => 41u64
-        IconName.InfoCircle => 42u64
-        IconName.Keyboard => 43u64
-        IconName.LayoutGrid => 44u64
-        IconName.LayoutList => 45u64
-        IconName.LayoutSidebarRight => 46u64
-        IconName.Link => 47u64
-        IconName.Loader2 => 48u64
-        IconName.Lock => 49u64
-        IconName.Logout => 50u64
-        IconName.MapPin => 51u64
-        IconName.Minus => 52u64
-        IconName.MoodEmpty => 53u64
-        IconName.Package => 54u64
-        IconName.Pencil => 55u64
-        IconName.PlayerPlay => 56u64
-        IconName.PlayerPlayFilled => 57u64
-        IconName.PlayerStop => 58u64
-        IconName.PlugConnected => 59u64
-        IconName.Plus => 60u64
-        IconName.Power => 61u64
-        IconName.Puzzle => 62u64
-        IconName.Radar => 63u64
-        IconName.Refresh => 64u64
-        IconName.Resize => 65u64
-        IconName.Search => 66u64
-        IconName.Settings => 67u64
-        IconName.ShieldCheck => 68u64
-        IconName.ShieldOff => 69u64
-        IconName.SortAscending => 70u64
-        IconName.SortDescending => 71u64
-        IconName.Sparkles => 72u64
-        IconName.Square => 73u64
-        IconName.Star => 74u64
-        IconName.StarFilled => 75u64
-        IconName.Terminal2 => 76u64
-        IconName.Tool => 77u64
-        IconName.Trash => 78u64
-        IconName.Trophy => 79u64
-        IconName.User => 80u64
-        IconName.UsersGroup => 81u64
-        IconName.WifiOff => 82u64
-        IconName.World => 83u64
-        IconName.WorldSearch => 84u64
-        IconName.X => 85u64
+        IconName.ArrowsShuffle => 4u64
+        IconName.ArrowsSort => 5u64
+        IconName.Bolt => 6u64
+        IconName.Bookmark => 7u64
+        IconName.BookmarkPlus => 8u64
+        IconName.Books => 9u64
+        IconName.BrandSteam => 10u64
+        IconName.Calendar => 11u64
+        IconName.Category => 12u64
+        IconName.Check => 13u64
+        IconName.ChevronDown => 14u64
+        IconName.ChevronLeft => 15u64
+        IconName.ChevronRight => 16u64
+        IconName.CircleCheck => 17u64
+        IconName.CirclePlay => 18u64
+        IconName.CircleX => 19u64
+        IconName.Clock => 20u64
+        IconName.CloudCheck => 21u64
+        IconName.CloudOff => 22u64
+        IconName.Compass => 23u64
+        IconName.Copy => 24u64
+        IconName.Cpu => 25u64
+        IconName.Database => 26u64
+        IconName.DeviceDesktop => 27u64
+        IconName.DeviceGamepad2 => 28u64
+        IconName.Dots => 29u64
+        IconName.DotsVertical => 30u64
+        IconName.Download => 31u64
+        IconName.ExternalLink => 32u64
+        IconName.Eye => 33u64
+        IconName.EyeOff => 34u64
+        IconName.FileText => 35u64
+        IconName.Filter => 36u64
+        IconName.Folder => 37u64
+        IconName.FolderOpen => 38u64
+        IconName.FolderSearch => 39u64
+        IconName.GameNodeLogo => 40u64
+        IconName.History => 41u64
+        IconName.Home => 42u64
+        IconName.Infinity => 43u64
+        IconName.InfoCircle => 44u64
+        IconName.Keyboard => 45u64
+        IconName.LayoutGrid => 46u64
+        IconName.LayoutList => 47u64
+        IconName.LayoutSidebarRight => 48u64
+        IconName.Link => 49u64
+        IconName.Loader2 => 50u64
+        IconName.Lock => 51u64
+        IconName.Logout => 52u64
+        IconName.MapPin => 53u64
+        IconName.Minus => 54u64
+        IconName.MoodEmpty => 55u64
+        IconName.Notebook => 56u64
+        IconName.Package => 57u64
+        IconName.Pencil => 58u64
+        IconName.Photo => 59u64
+        IconName.PlayerPlay => 60u64
+        IconName.PlayerPlayFilled => 61u64
+        IconName.PlayerStop => 62u64
+        IconName.PlugConnected => 63u64
+        IconName.Plus => 64u64
+        IconName.Power => 65u64
+        IconName.Puzzle => 66u64
+        IconName.Radar => 67u64
+        IconName.Refresh => 68u64
+        IconName.Resize => 69u64
+        IconName.Search => 70u64
+        IconName.Settings => 71u64
+        IconName.ShieldCheck => 72u64
+        IconName.ShieldOff => 73u64
+        IconName.SortAscending => 74u64
+        IconName.SortDescending => 75u64
+        IconName.Sparkles => 76u64
+        IconName.Square => 77u64
+        IconName.Star => 78u64
+        IconName.StarFilled => 79u64
+        IconName.Terminal2 => 80u64
+        IconName.Tool => 81u64
+        IconName.Trash => 82u64
+        IconName.Trophy => 83u64
+        IconName.User => 84u64
+        IconName.UsersGroup => 85u64
+        IconName.WifiOff => 86u64
+        IconName.World => 87u64
+        IconName.WorldSearch => 88u64
+        IconName.X => 89u64
     }
 }
 
@@ -1151,6 +1177,7 @@ pub fn IconName.label(name: IconName) -> str {
         IconName.AlertTriangle => "alert-triangle"
         IconName.Archive => "archive"
         IconName.ArrowBackUp => "arrow-back-up"
+        IconName.ArrowsShuffle => "arrows-shuffle"
         IconName.ArrowsSort => "arrows-sort"
         IconName.Bolt => "bolt"
         IconName.Bookmark => "bookmark"
@@ -1188,6 +1215,7 @@ pub fn IconName.label(name: IconName) -> str {
         IconName.FolderSearch => "folder-search"
         IconName.GameNodeLogo => "gamenode-logo"
         IconName.History => "history"
+        IconName.Home => "home"
         IconName.Infinity => "infinity"
         IconName.InfoCircle => "info-circle"
         IconName.Keyboard => "keyboard"
@@ -1201,8 +1229,10 @@ pub fn IconName.label(name: IconName) -> str {
         IconName.MapPin => "map-pin"
         IconName.Minus => "minus"
         IconName.MoodEmpty => "mood-empty"
+        IconName.Notebook => "notebook"
         IconName.Package => "package"
         IconName.Pencil => "pencil"
+        IconName.Photo => "photo"
         IconName.PlayerPlay => "player-play"
         IconName.PlayerPlayFilled => "player-play-filled"
         IconName.PlayerStop => "player-stop"
@@ -1243,6 +1273,7 @@ pub fn IconName.named(label: str) -> Option<IconName> {
         "alert-triangle" => .Some(.AlertTriangle)
         "archive" => .Some(.Archive)
         "arrow-back-up" => .Some(.ArrowBackUp)
+        "arrows-shuffle" => .Some(.ArrowsShuffle)
         "arrows-sort" => .Some(.ArrowsSort)
         "bolt" => .Some(.Bolt)
         "bookmark" => .Some(.Bookmark)
@@ -1280,6 +1311,7 @@ pub fn IconName.named(label: str) -> Option<IconName> {
         "folder-search" => .Some(.FolderSearch)
         "gamenode-logo" => .Some(.GameNodeLogo)
         "history" => .Some(.History)
+        "home" => .Some(.Home)
         "infinity" => .Some(.Infinity)
         "info-circle" => .Some(.InfoCircle)
         "keyboard" => .Some(.Keyboard)
@@ -1293,8 +1325,10 @@ pub fn IconName.named(label: str) -> Option<IconName> {
         "map-pin" => .Some(.MapPin)
         "minus" => .Some(.Minus)
         "mood-empty" => .Some(.MoodEmpty)
+        "notebook" => .Some(.Notebook)
         "package" => .Some(.Package)
         "pencil" => .Some(.Pencil)
+        "photo" => .Some(.Photo)
         "player-play" => .Some(.PlayerPlay)
         "player-play-filled" => .Some(.PlayerPlayFilled)
         "player-stop" => .Some(.PlayerStop)

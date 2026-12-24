@@ -308,32 +308,78 @@ static int32_t spawn_program(char **arg, int count, GnosBuffer *out) {
 
 /* --- clipboard -------------------------------------------------------------------------------- */
 
-/* The clipboard needs a window as its owner while the text goes in. Then the system keeps the text. */
-static int32_t copy_text(const char *text) {
-    wchar_t *from = wide(text);
-    if (from == NULL) return GNOS_ERR_FAILED;
-    size_t bytes = (wcslen(from) + 1) * sizeof(wchar_t);
+typedef struct {
+    UINT format;
+    HGLOBAL block;
+} ClipItem;
+
+/* A block that the clipboard can own, or NULL. */
+static HGLOBAL clip_block(const void *data, size_t bytes) {
     HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    wchar_t *to = block != NULL ? GlobalLock(block) : NULL;
-    if (to != NULL) {
-        memcpy(to, from, bytes);
-        GlobalUnlock(block);
+    void *to = block != NULL ? GlobalLock(block) : NULL;
+    if (to == NULL) {
+        if (block != NULL) GlobalFree(block);
+        return NULL;
     }
-    free(from);
-    HWND owner = to != NULL ? CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, GetModuleHandleW(NULL), NULL) : NULL;
+    memcpy(to, data, bytes);
+    GlobalUnlock(block);
+    return block;
+}
+
+/* The clipboard needs a window as its owner while the data goes in. Then the system keeps the data.
+   This takes the blocks, also when it fails. */
+static int32_t clip_put(ClipItem *item, int count) {
+    int ready = 1;
+    for (int n = 0; n < count; n++) ready = ready && item[n].block != NULL;
+    HWND owner = ready ? CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, GetModuleHandleW(NULL), NULL) : NULL;
     int32_t status = GNOS_ERR_FAILED;
     /* Another program can hold the clipboard for a moment. */
     for (int n = 0; owner != NULL && n < 25; n++) {
         if (OpenClipboard(owner)) {
-            if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, block) != NULL) status = GNOS_OK;
+            if (EmptyClipboard()) {
+                status = GNOS_OK;
+                for (int k = 0; k < count; k++) {
+                    if (SetClipboardData(item[k].format, item[k].block) != NULL) item[k].block = NULL; else status = GNOS_ERR_FAILED;
+                }
+            }
             CloseClipboard();
             break;
         }
         Sleep(20);
     }
     if (owner != NULL) DestroyWindow(owner);
-    if (status != GNOS_OK && block != NULL) GlobalFree(block);
+    for (int n = 0; n < count; n++) if (item[n].block != NULL) GlobalFree(item[n].block);
     return status;
+}
+
+static int32_t copy_text(const char *text) {
+    wchar_t *from = wide(text);
+    if (from == NULL) return GNOS_ERR_FAILED;
+    ClipItem item = {CF_UNICODETEXT, clip_block(from, (wcslen(from) + 1) * sizeof(wchar_t))};
+    free(from);
+    return clip_put(&item, 1);
+}
+
+/* Chat programs read the PNG file; older programs read the bitmap, whose last line comes first. */
+int32_t gnos_copy_image(const uint8_t *png, size_t png_len, const uint8_t *pixels, size_t pixels_len, uint32_t w, uint32_t h) {
+    if (png_len == 0 || w == 0 || h == 0 || w > 8192 || h > 8192 || pixels_len != (size_t)w * h * 4) return GNOS_ERR_FAILED;
+    BITMAPINFOHEADER head = {.biSize = sizeof head, .biWidth = (LONG)w, .biHeight = (LONG)h, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB, .biSizeImage = (DWORD)pixels_len};
+    uint8_t *dib = malloc(sizeof head + pixels_len);
+    if (dib == NULL) return GNOS_ERR_FAILED;
+    memcpy(dib, &head, sizeof head);
+    for (uint32_t y = 0; y < h; y++) {
+        const uint8_t *from = pixels + (size_t)(h - 1 - y) * w * 4;
+        uint8_t *to = dib + sizeof head + (size_t)y * w * 4;
+        for (uint32_t x = 0; x < w; x++, from += 4, to += 4) {
+            to[0] = from[2];
+            to[1] = from[1];
+            to[2] = from[0];
+            to[3] = from[3];
+        }
+    }
+    ClipItem item[2] = {{RegisterClipboardFormatW(L"PNG"), clip_block(png, png_len)}, {CF_DIB, clip_block(dib, sizeof head + pixels_len)}};
+    free(dib);
+    return clip_put(item, 2);
 }
 
 int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait);
@@ -480,8 +526,10 @@ int32_t gnos_instance(const uint8_t *dir, size_t dir_len, const uint8_t *text, s
 
 #define TRAY_MESSAGE (WM_APP + 1)
 #define TRAY_TEXT (WM_APP + 2)
+#define TRAY_NOTE (WM_APP + 3)
 
 struct tray_text { wchar_t title[64], open[128], quit[128]; };
+struct note { wchar_t title[64], text[256]; };
 
 static struct {
     HICON icon;
@@ -498,6 +546,13 @@ static NOTIFYICONDATAW tray_data(void) {
     d.hIcon = tray.icon;
     wcsncpy(d.szTip, tray.title, 63);
     return d;
+}
+
+/* The large icon of the program. The one of the tray has 32 pixels, and Windows would enlarge it. */
+static HICON program_icon(void) {
+    static HICON icon = NULL;
+    if (icon == NULL) icon = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, 256, 256, 0);
+    return icon != NULL ? icon : tray.icon;
 }
 
 static LRESULT CALLBACK tray_window(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -517,6 +572,24 @@ static LRESULT CALLBACK tray_window(HWND window, UINT message, WPARAM w, LPARAM 
         Shell_NotifyIconW(NIM_MODIFY, &d);
         return 0;
     }
+    if (message == TRAY_NOTE) {
+        struct note *next = (struct note *)l;
+        NOTIFYICONDATAW d = tray_data();
+        d.uFlags |= NIF_INFO;
+        wcsncpy(d.szInfoTitle, next->title, 63);
+        wcsncpy(d.szInfo, next->text, 255);
+        free(next);
+        d.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
+        d.hBalloonIcon = program_icon();
+        if (!Shell_NotifyIconW(NIM_MODIFY, &d)) {
+            /* Without the picture, when the system does not take its size. */
+            d.dwInfoFlags = NIIF_NONE | NIIF_RESPECT_QUIET_TIME;
+            d.hBalloonIcon = NULL;
+            Shell_NotifyIconW(NIM_MODIFY, &d);
+        }
+        return 0;
+    }
+    if (message == TRAY_MESSAGE && LOWORD(l) == NIN_BALLOONUSERCLICK) push("recap");
     if (message == TRAY_MESSAGE && (LOWORD(l) == WM_LBUTTONUP || LOWORD(l) == WM_LBUTTONDBLCLK)) push("show");
     if (message == TRAY_MESSAGE && LOWORD(l) == WM_RBUTTONUP) {
         HMENU menu = CreatePopupMenu();
@@ -591,6 +664,14 @@ void gnos_tray_text(const uint8_t *title, size_t title_len, const uint8_t *open,
     put(next->open, 128, open, open_len);
     put(next->quit, 128, quit, quit_len);
     if (!PostMessageW(tray.window, TRAY_TEXT, 0, (LPARAM)next)) free(next);
+}
+
+void gnos_notify(const uint8_t *title, size_t title_len, const uint8_t *text, size_t text_len) {
+    struct note *next = tray.window != NULL ? calloc(1, sizeof *next) : NULL;
+    if (next == NULL) return;
+    put(next->title, 64, title, title_len);
+    put(next->text, 256, text, text_len);
+    if (!PostMessageW(tray.window, TRAY_NOTE, 0, (LPARAM)next)) free(next);
 }
 
 void gnos_tray_end(void) {

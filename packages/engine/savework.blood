@@ -97,13 +97,26 @@ fn has_failure(v: std.json.Value) -> bool {
 
 fn stopped(g: gn.store.LocalGame) -> () needs { gn.os.Desk } fails { LocalError } {
     let list = try { gn.os.Desk.processes([])? } catch { _ => fail bad(.StopUnknown, "cannot confirm game is stopped") }
-    for p in list { for exe in g.r.gameplay { if same_text(exe, p.exe) { fail bad(.GameRunning, "game is running") } } }
+    // A game of a store has no list of programs, so every program in its folder counts.
+    let any = g.r.executable.is_empty() && !g.r.root.is_empty()
+    for p in list { if (any && !p.exe.is_empty() && holds(g.r.root, p.exe)) || g.r.gameplay.any(|exe| same_text(exe, p.exe)) { fail bad(.GameRunning, "game is running") } }
 }
+
+/// The two folders of a game below the place for copies: its store and its id. An id that is no good name for
+/// a folder gets one that is.
+fn copies_name(owner: str) -> (str, str) {
+    if !owner.contains(":") { return (MANUAL.clone(), owner.clone()) }
+    let (a, b) = (gn.contract.provider_of(owner), gn.contract.store_id_of(owner))
+    if plain_id(a) && a != MANUAL && plain_id(b) { return (a, b) }
+    ("stores", std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(owner)))[0u64..32u64].clone())
+}
+
+fn copies_home(dest: str, owner: str) -> str { let (a, b) = copies_name(owner); gn.os.join(gn.os.join(dest, a), b) }
 
 /// The folder of one rule of one game, below the place for copies.
 fn copies_at(dest: str, game: str, profile: str) -> str fails { LocalError } {
-    if !plain_id(game) || !plain_id(profile) || !is_full_path(dest) { fail LocalError { text: bad_target() } }
-    gn.os.join(gn.os.join(gn.os.join(dest, MANUAL), game), profile)
+    if !plain_id(copies_name(game).1) || !plain_id(profile) || !is_full_path(dest) { fail LocalError { text: bad_target() } }
+    gn.os.join(copies_home(dest, game), profile)
 }
 
 /// Finishes or takes back a change that the end of the app cut in the middle.
@@ -122,7 +135,7 @@ fn mend(active: str) -> () needs { std.sys.Fs } fails { LocalError } {
 
 /// Writes the private rules and settings of one run; the folder that holds them.
 fn write_rules(x: Exec) -> str needs { std.sys.Fs } fails { LocalError } {
-    let dir = gn.os.join(gn.os.join(gn.os.join(gn.os.join(gn.os.join(x.tool.data, "private"), "backups"), MANUAL), x.game.r.id), x.save.p.id)
+    let dir = gn.os.join(copies_home(gn.os.join(gn.os.join(x.tool.data, "private"), "backups"), x.game.r.id), x.save.p.id)
     make_folder(dir)?
     let .Some(rules) = execution_rules(x.save.p.title, x.save.definition, x.game.r.root) else { fail bad(.NeedsPlace, "save rule requires an explicit installation context") }
     write_file(gn.os.join(dir, "manifest.yaml"), rules)?
@@ -273,6 +286,23 @@ fn make_one(g: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool) ->
     }
 }
 
+/// A copy that is made without a question may have this many bytes. The user can still turn it on.
+const AUTOMATIC_LIMIT: u64 = 104_857_600
+
+/// The rule of a game of a store, by its id there. None when the list does not have the game.
+fn store_save(g: gn.store.LocalGame, at: StorePlace, dest: str, tool: SaveTool) -> Option<gn.store.Save> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    let .Some(m) = load_manifest(tool) else { fail bad(.GameListMissing, "the list of games is missing") }
+    let known = m.of_store(at.list, at.id)
+    if known is .None { let same = m.exact(g.r.title); if same.len() == 1u64 { known = .Some(same[0].clone()) } }
+    let .Some(x) = known else { return .None }
+    let rules = ManifestGame { definition: store_rules(x.definition, at.root), ..x }
+    let s = preview(tool, g, save_for(g, rules, m.hash), dest)?
+    let size: u64 = 0
+    for f in s.p.files { size += try { std.sys.Fs.stat(f)?.len } catch { _ => 0u64 } }
+    if size > AUTOMATIC_LIMIT { s.p.automatic = .Some(false) }
+    .Some(s)
+}
+
 fn newest(v: std.json.Value, title: str) -> str {
     let best = ("", "")
     if part(part(part(v, "games"), title), "backups") is .List { items } {
@@ -332,7 +362,7 @@ fn history(list: Vec<Exec>, metas: Vec<gn.store.Meta>) -> Vec<gn.contract.Backup
     for x in list {
         read_versions(x, metas, mut out)?
         // The copies made before a restore stand beside the rule they came from.
-        let dir = gn.os.join(gn.os.join(x.dest, MANUAL), x.game.r.id)
+        let dir = copies_home(x.dest, x.game.r.id)
         for e in (std.sys.Fs.list(dir) ?? []) {
             if e.kind is .Dir && e.name.starts_with("${x.save.p.id}_recovery_") && plain_id(e.name) { read_versions(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: e.name.clone(), ..x.save.p.clone() }, ..x.save.clone() }, ..x.clone() }, metas, mut out)? }
         }
@@ -369,6 +399,17 @@ fn measure_usage(dest: str, names: Vec<(str, str)>) -> gn.contract.BackupUsage n
         u.total_versions += versions
         u.games.push(gn.contract.BackupUsageGame { entry_key: gn.contract.manual_key(g.name), title, bytes, versions })
     }
+    for n in names {
+        if !n.0.contains(":") { continue }
+        let dir = copies_home(dest, n.0)
+        let versions: u64 = 0
+        for p in (std.sys.Fs.list(dir) ?? []) { if p.kind is .Dir { versions += copies_in(gn.os.join(dir, p.name)) } }
+        let bytes = folder_bytes(dir)
+        if bytes == 0u64 && versions == 0u64 { continue }
+        u.total_bytes += bytes
+        u.total_versions += versions
+        u.games.push(gn.contract.BackupUsageGame { entry_key: n.0.clone(), title: n.1.clone(), bytes, versions })
+    }
     u.games.sort_by(|a, b| if a.bytes != b.bytes { b.bytes.cmp(a.bytes) } else { a.title.cmp(b.title) })
     u
 }
@@ -399,6 +440,10 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
         }
         .MakeSave { game, wish, dest, tool } => {
             try { tell(.SaveMade { save: .Some(make_one(game, wish, dest, tool)?), error: "" }) } catch { LocalError { text } => tell(.SaveMade { save: .None, error: text }) }
+        }
+        .FindSaves { game, place, dest, tool, period, seconds } => {
+            let save: Option<gn.store.Save> = try { store_save(game, place, dest, tool)? } catch { LocalError { text } => { Inbox.put(.Note("saves not found: $text")); .None } }
+            tell(.SavesFound { id: game.r.id.clone(), save, period: period.clone(), seconds })
         }
         .Backup { work, exec } => { let (w, meta) = back_up_now(work, exec); tell(.BackupDone { work: w, meta }) }
         .ReadHistory { id, list, metas } => {
@@ -432,4 +477,4 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
     }
 }
 
-fn recovery_names(x: Exec) -> Vec<str> needs { std.sys.Fs } { [e.name.clone() for e in (std.sys.Fs.list(gn.os.join(gn.os.join(x.dest, MANUAL), x.game.r.id)) ?? []) if e.kind is .Dir && e.name.contains("_recovery_")] }
+fn recovery_names(x: Exec) -> Vec<str> needs { std.sys.Fs } { [e.name.clone() for e in (std.sys.Fs.list(copies_home(x.dest, x.game.r.id)) ?? []) if e.kind is .Dir && e.name.contains("_recovery_")] }

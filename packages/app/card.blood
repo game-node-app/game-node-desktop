@@ -1,0 +1,54 @@
+/// Draws the picture of a session with no window. A second, short process of the program does this, so
+/// that the window of the user never waits for it.
+namespace gn.app
+
+/// Turns of the loop until the texts and the pictures are surely drawn.
+const CARD_TURNS: u64 = 8
+
+/// `size` is in points of the card; the file is cut to that shape.
+fn card_picture(mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, name: str, path: str, w: u32, h: u32) needs { ui.WindowHost, std.sys.Fs } {
+    if path.is_empty() { return }
+    let made = try { load_picture(path, w, h)? } catch { _ => return }
+    let id = ui.ImageId.none()
+    let _ = r.with_window(ui.app.MAIN, |mut w| { id = w.upload_image(made.pixels, made.w.to_u64(), made.h.to_u64()) })
+    if !id.is_none() { a.covers.insert(name.clone(), id) }
+}
+
+/// The pixels of the picture, or `None` when this computer cannot draw it.
+pub fn draw_card(assets: str, c: gn.contract.RecapCard) -> Option<image.Image> needs { ui.WindowHost, std.sys.Fs } {
+    let a = gn.views.App {}
+    let r = ui.app.Runner.open_headless<ui.app.Main, gn.views.Msg>(.Retina2x)
+    defer r.close()
+    r.set_fonts(gn.uikit.font_set_in(assets))
+    r.set_idle_wait_ms(5u64)
+    let turn: u64 = 0
+    let kind = ui.app.WindowKind.Standard { initial_size: ui.app.Size.new(gn.views.SESSION_CARD_W, gn.views.SESSION_CARD_H), min: .Some(ui.app.Size.new(gn.views.SESSION_CARD_W, gn.views.SESSION_CARD_H)), frameless: true }
+    while turn < CARD_TURNS && r.next(mut a, |_a, mut sh| { sh.window_with(ui.app.MAIN, "GameNode", ui.app.WindowSpec { kind }) }, |_id, a, mut v| gn.views.draw_recap_card(a, mut v, c), gn.views.on) {
+        turn += 1u64
+        if turn == 1u64 {
+            card_picture(mut r, mut a, gn.views.CARD_COVER, c.cover, 264u32, 352u32)
+            card_picture(mut r, mut a, gn.views.CARD_PICTURE, c.picture, 1280u32, 720u32)
+        }
+        r.invalidate(ui.app.MAIN)
+    }
+    let out: Option<image.Image> = .None
+    let _ = r.with_window(ui.app.MAIN, |mut w| {
+        let size = w.pixel_size()
+        let pixels: Vec<u8> = Vec.zeroed_u8(size.w.to_u64() * size.h.to_u64() * 4u64)
+        if pixels.len() > 0u64 && w.read_pixels(mut pixels) == pixels.len() {
+            // From blue-green-red-alpha to the order of picture files.
+            for n in 0u64..pixels.len() / 4u64 { let b = pixels[n * 4u64]; pixels[n * 4u64] = pixels[n * 4u64 + 2u64]; pixels[n * 4u64 + 2u64] = b; pixels[n * 4u64 + 3u64] = 255u8 }
+            out = .Some(image.Image { w: size.w, h: size.h, pixels: move pixels })
+        }
+    })
+    out
+}
+
+/// The picture as a PNG file.
+pub fn card_file(made: image.Image) -> Vec<u8> fails { image.Error } { image.png_encode(made)? }
+
+/// Draws the picture into a PNG file.
+pub fn write_card(assets: str, c: gn.contract.RecapCard, to: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let .Some(made) = draw_card(assets, c) else { return false }
+    try { std.sys.Fs.write(to, image.png_encode(made)?)?; true } catch { _ => false }
+}

@@ -1,0 +1,294 @@
+/// The diary of one game: its sessions with what happened in them, notes, and the way back to an older save.
+namespace gn.views
+
+const DIARY_MAX: f32 = 860.0
+/// What a store tells, and the copy of the saves, come a little after the end of a session.
+const AFTER_SESSION: i64 = 900
+/// This many entries come at a time.
+const DIARY_STEP: u64 = 30
+const DIARY_UNLOCKS: u64 = 3
+const SHOT_W: f32 = 148.0
+const SHOT_H: f32 = 83.0
+
+/// One card of the diary. The numbers are places in the lists of the diary, and in `diary_copies`.
+struct Block {
+    at: i64
+    session: Option<gn.contract.DiarySession> = .None
+    unlocks: Vec<u64> = []
+    captures: Vec<u64> = []
+    copies: Vec<u64> = []
+    note: Option<u64> = .None
+}
+
+/// What belongs to no session shares a card with the others of its day.
+@derive(Copy, Eq)
+enum Loose { Unlock, Capture, Copy }
+
+/// The copies of the saves of this game.
+fn diary_copies(a: App, key: str) -> Vec<gn.contract.BackupVersion> {
+    let owner = gn.contract.save_owner(key)
+    a.snap.local.versions.filter(|x| x.installation == owner && x.created_at is .Some(_))
+}
+
+/// The cards, the newest one first.
+fn diary_blocks(a: App, x: gn.contract.DiaryView, copies: Vec<gn.contract.BackupVersion>) -> Vec<Block> {
+    let out: Vec<Block> = [Block { at: s.started_at, session: .Some(s) } for s in x.sessions]
+    let sessions = out.len()
+    let things: Vec<(i64, Loose, u64)> = []
+    for n in 0..x.earned.len() { if x.earned[n].unlocked_at is .Some(at) { things.push((at, .Unlock, n)) } }
+    for n in 0..x.captures.len() { things.push((x.captures[n].taken_at, .Capture, n)) }
+    for n in 0..copies.len() { if copies[n].created_at is .Some(at) { things.push((at, .Copy, n)) } }
+    things.sort_by(|p, q| p.0.cmp(q.0))
+    let days: Map<str, u64> = Map.new()
+    for (at, kind, n) in things {
+        // The last session that began before.
+        let home: Option<u64> = .None
+        let begun: i64 = 0
+        for k in 0..sessions {
+            let .Some(s) = out[k].session else { continue }
+            if s.started_at <= at && at <= (s.ended_at ?? a.snap.now) + AFTER_SESSION && (home is .None || s.started_at > begun) { home = .Some(k); begun = s.started_at }
+        }
+        if home is .None {
+            let name = "${local_day(a, at)}-${match kind { .Unlock => "u", .Capture => "c", .Copy => "s" }}"
+            home = days.lookup(name)
+            if home is .None { home = .Some(out.len()); days.insert(name, out.len()); out.push(Block { at }) }
+            if home is .Some(k) { out[k].at = at }
+        }
+        if home is .Some(k) { match kind { .Unlock => out[k].unlocks.push(n), .Capture => out[k].captures.push(n), .Copy => out[k].copies.push(n) } }
+    }
+    for n in 0..x.notes.len() { out.push(Block { at: x.notes[n].written_at, note: .Some(n) }) }
+    out.sort_by(|p, q| q.at.cmp(p.at))
+    out
+}
+
+fn diary_shown(a: App) -> u64 { DIARY_STEP + (std.num.parse_u64(a.value("diary-more")) catch { _ => 0u64 }) }
+
+/// Opens the diary of a game over the page of now.
+fn open_diary(mut a: App, key: str) {
+    if !(a.page is .Diary) { a.before_diary = if a.page is .SignIn { .Home } else { a.page } }
+    a.page = .Diary
+    a.diary_open = true
+    for name in ["diary-more", "diary-edit-id", "diary-shots"] { a.values.insert(name.clone(), "") }
+    a.set_text("diary-note", "")
+    send(mut a, .Diary(.Open(key.clone())))
+}
+
+/// The engine reads for the diary only while its page is on the screen.
+fn leave_diary(mut a: App) { if a.diary_open && !(a.page is .Diary) { a.diary_open = false; send(mut a, .Diary(.Close)) } }
+
+/// "Today", "Yesterday" or the date.
+fn day_text(a: App, at: i64) -> str {
+    let days = local_day(a, a.snap.now) - local_day(a, at)
+    if days <= 0 { a.t("Diary::Today") } else if days == 1 { a.t("Library::Yesterday") } else { date_text(a, at) }
+}
+
+pub fn diary_page(a: App, mut v: ui.View<Msg>) {
+    let full = std.num.max<f32>(200.0, a.w - a.sidebar_width())
+    let w = std.num.min<f32>(DIARY_MAX, full - PAD * 2.0)
+    if !a.covered() { v.key(.Escape, ui.Mods {}, .Go(a.before_diary)) }
+    v.col("diary", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
+        v.scroll("s", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, top: 16.0, right: PAD, bottom: 32.0, specified: true } }, |mut v| {
+            gn.uikit.button(mut v, "back", a.t("Diary::Back"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.ChevronLeft) }, .Go(a.before_diary))
+            let .Some(x) = a.snap.diary else { return }
+            diary_head(a, mut v, x, w)
+            composer(a, mut v, x, w)
+            let copies = diary_copies(a, x.entry_key)
+            let all = diary_blocks(a, x, copies)
+            if all.is_empty() {
+                gn.uikit.notice(mut v, "empty", .Notebook, false, a.t("Diary::Nothing here yet"), a.t("Diary::Play the game and your sessions, achievements, captures and saves come here."), 420.0)
+                return
+            }
+            let day: Option<i64> = .None
+            let end = std.num.min<u64>(all.len(), diary_shown(a))
+            for n in 0..end {
+                let b = all[n]
+                let d = local_day(a, b.at)
+                if day != .Some(d) {
+                    day = .Some(d)
+                    v.row_at("d", n, ui.Box { w: .Fixed { pt: w }, h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { gn.uikit.txt(mut v, "t", day_text(a, b.at), gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY }) })
+                }
+                v.col_at("b", n, diary_card(mut v, w), |mut v| { if b.note is .Some(k) { note_card(a, mut v, x.notes[k], w - 34.0) } else { block_card(a, mut v, x, b, copies, w - 34.0) } })
+            }
+            if end < all.len() { gn.uikit.button(mut v, "more", a.t("Diary::Show more"), gn.uikit.Btn { h: 32.0 }, .Set { name: "diary-more", value: "${diary_shown(a)}" }) }
+        })
+    })
+}
+
+fn diary_card(mut v: ui.View<Msg>, w: f32) -> ui.Box {
+    ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 14.0, style: v.style(ui.Style { pad: ui.Insets.xy(17.0, 15.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }
+}
+
+fn diary_head(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, w: f32) {
+    v.row("head", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 20.0, align: .Center }, |mut v| {
+        cover(a, mut v, "c", x.cover_file, x.title, 96.0, 128.0, gn.uikit.RADIUS_MD, false, false)
+        v.col("t", ui.Box { w: .Fixed { pt: w - 116.0 }, h: .Hug, gap: 6.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "k", a.t("Diary::Game diary"), gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_BRAND })
+            gn.uikit.para(mut v, "n", x.title, w - 116.0, gn.uikit.Ink { size: 24.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 30.0 }, 2u64)
+            let facts: Vec<str> = []
+            if x.total_seconds is .Some(s) && s >= 60 { facts.push(a.t1("Recap::{} in total", long_time(a, x.total_seconds))) }
+            if !x.sessions.is_empty() { facts.push(a.tn("Diary::1 session", "Diary::{} sessions", x.sessions.len())) }
+            if x.all > 0u64 { facts.push(a.t2("Diary::{} of {} achievements", "${x.unlocked}", "${x.all}")) }
+            if !x.captures.is_empty() { facts.push(a.tn("Recap::1 capture", "Recap::{} captures", x.captures.len())) }
+            v.row("f", ui.Box { h: .Fixed { pt: 18.0 }, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.txt(mut v, "t", std.text.join(facts, " · "), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                if x.looking { gn.uikit.spin_icon(mut v, "i", .Loader2, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED)) }
+            })
+            gn.uikit.gap_v(mut v, "g", 2.0)
+            v.row("b", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                if x.running { gn.uikit.pill(mut v, "run", a.t("Library::Running"), .Success, .Some(.PlayerPlayFilled)) }
+                else { gn.uikit.button(mut v, "play", a.t("Detail::Play"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.PlayerPlayFilled) }, .Do(.Launch { key: x.entry_key.clone(), kind: .Play })) }
+                if x.can_protect { gn.uikit.button(mut v, "saves", a.t("Diary::Saves"), gn.uikit.Btn { h: 32.0, icon: .Some(.ShieldCheck) }, open_saves(x.entry_key)) }
+                if !x.captures.is_empty() { gn.uikit.button(mut v, "share", a.t("Share::Send captures…"), gn.uikit.Btn { h: 32.0, icon: .Some(.Photo) }, .Share { key: x.entry_key.clone(), picks: [] }) }
+            })
+        })
+    })
+}
+
+/// Saves the text of the field `name`, on Enter and by its button.
+fn save_note(a: App, name: str, note: gn.contract.DiaryNote) -> Msg {
+    let text = a.text(name).trim().clone()
+    if text.is_empty() { return .None }
+    .All([.Do(.Diary(.Write(gn.contract.DiaryNote { text, ..note.clone() }))), .Fill { name: name.clone(), text: "" }, .Set { name: "diary-edit-id", value: "" }])
+}
+
+fn note_field(a: App, mut v: ui.View<Msg>, name: str, hint: str, save: Msg) {
+    v.row("f", ui.Box { h: .Hug }, |mut v| { field_input(a, mut v, "i", name, hint, hint, gn.uikit.Input { h: 36.0, icon: .Some(.Pencil), size: 14.0 }) })
+    v.on_input(|move e| match e.kind { .Key { key, .. } => if key is .Enter { .Send(save.clone()) } else { .Pass }, _ => .Pass })
+}
+
+fn composer(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, w: f32) {
+    let save = save_note(a, "diary-note", gn.contract.DiaryNote { entry_key: x.entry_key.clone(), written_at: 0, text: "" })
+    v.row("note", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+        note_field(a, mut v, "diary-note", a.t("Diary::Write what you want to remember…"), save)
+        gn.uikit.button(mut v, "save", a.t("Diary::Save note"), gn.uikit.Btn { disabled: a.text("diary-note").trim().is_empty() }, save.clone())
+    })
+}
+
+fn note_card(a: App, mut v: ui.View<Msg>, n: gn.contract.DiaryNote, w: f32) {
+    if a.value("diary-edit-id") == n.id {
+        let save = save_note(a, "diary-edit", n)
+        v.row("e", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            note_field(a, mut v, "diary-edit", a.t("Diary::Edit note"), save)
+            gn.uikit.button(mut v, "no", a.t("Cancel"), gn.uikit.Btn { kind: .Ghost }, .Set { name: "diary-edit-id", value: "" })
+            gn.uikit.button(mut v, "ok", a.t("Diary::Save note"), gn.uikit.Btn { disabled: a.text("diary-edit").trim().is_empty() }, save.clone())
+        })
+        return
+    }
+    v.row("r", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
+        gn.uikit.icon(mut v, "i", .Notebook, 18.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+        v.col("t", ui.Box { w: .Fixed { pt: w - 18.0 - 60.0 - 24.0 }, h: .Hug, gap: 4.0 }, |mut v| {
+            gn.uikit.para(mut v, "t", n.text, w - 102.0, gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 21.0 })
+            gn.uikit.txt_fill(mut v, "w", time_text(a, n.written_at), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        })
+        gn.uikit.icon_button(mut v, "e", .Pencil, a.t("Diary::Edit note"), gn.uikit.IconBtn { icon_size: 15.0 }, .All([.Fill { name: "diary-edit", text: n.text.clone() }, .Set { name: "diary-edit-id", value: n.id.clone() }, .Focus("diary-edit")]))
+        gn.uikit.icon_button(mut v, "x", .Trash, a.t("Diary::Delete note"), gn.uikit.IconBtn { icon_size: 15.0 }, .DropNote(n.clone()))
+    })
+}
+
+fn drop_note(mut a: App, n: gn.contract.DiaryNote) {
+    send(mut a, .Diary(.DropNote(n.id.clone())))
+    // The text comes back as a new note at its old place.
+    let again: Msg = .All([.DropToast("note-gone"), .Do(.Diary(.Write(gn.contract.DiaryNote { id: "", ..n.clone() })))])
+    let (title, undo) = (a.t("Diary::Note deleted"), a.t("Notify::Undo"))
+    a.toast(Toast { id: "note-gone", title, actions: [(undo, move again)] })
+}
+
+fn block_card(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, b: Block, copies: Vec<gn.contract.BackupVersion>, w: f32) {
+    if b.session is .Some(s) {
+        v.row("s", ui.Box { h: .Fixed { pt: 20.0 }, gap: 10.0, align: .Center }, |mut v| {
+            gn.uikit.icon(mut v, "i", .Clock, 18.0, gn.uikit.rgb(if s.ended_at is .None { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_BRAND }), 2.0)
+            let end = s.ended_at ?? a.snap.now
+            gn.uikit.txt(mut v, "t", if s.ended_at is .None { a.t("Diary::Playing now") } else { a.t1("Diary::Played {}", long_time(a, .Some(end - s.started_at))) }, gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.flex(mut v, "x")
+            gn.uikit.txt(mut v, "w", if s.ended_at is .None { a.t1("Detail::Started {}", time_text(a, s.started_at)) } else { a.t2("Recap::{} to {}", time_text(a, s.started_at), time_text(a, end)) }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        })
+    }
+    let count = b.unlocks.len()
+    if count > 0u64 {
+        v.col("u", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+            recap_head(mut v, "h", a.tn("Recap::1 achievement", "Recap::{} achievements", count), "")
+            for k in 0..std.num.min<u64>(count, DIARY_UNLOCKS) { recap_unlock(a, mut v, k, x.earned[b.unlocks[k]]) }
+            if count > DIARY_UNLOCKS { link_button(mut v, "all", a.tn("Diary::And 1 more", "Diary::And {} more", count - DIARY_UNLOCKS), 12.0, false, .Do(.LoadAchievements(x.entry_key.clone()))) }
+        })
+    }
+    if !b.captures.is_empty() { diary_shots(a, mut v, x, b, w) }
+    for n in b.copies { save_line(a, mut v, x, copies[n]) }
+}
+
+/// The name of the card whose captures are all shown.
+fn shots_name(b: Block) -> str { "${b.at}" }
+
+/// How many captures of a card are on the screen.
+fn shots_shown(a: App, b: Block, w: f32) -> (u64, u64) {
+    let line = std.num.max<f32>(1.0, std.f32.floor((w + 8.0) / (SHOT_W + 8.0))).to_u64()
+    (line, if a.value("diary-shots") == shots_name(b) { b.captures.len() } else { std.num.min<u64>(line, b.captures.len()) })
+}
+
+fn diary_shots(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, b: Block, w: f32) {
+    let (line, count) = shots_shown(a, b, w)
+    v.col("c", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        v.row("h", ui.Box { h: .Fixed { pt: 17.0 }, gap: 16.0, align: .Center }, |mut v| {
+            caps_label(mut v, "l", a.tn("Recap::1 capture", "Recap::{} captures", b.captures.len()))
+            gn.uikit.flex(mut v, "x")
+            if count < b.captures.len() { link_button(mut v, "all", a.t1("Diary::See all {}", "${b.captures.len()}"), 12.0, false, .Set { name: "diary-shots", value: shots_name(b) }) }
+            link_button(mut v, "send", a.t("Share::Send…"), 12.0, false, .Share { key: x.entry_key.clone(), picks: [x.captures[n].file.clone() for n in b.captures if !x.captures[n].sent] })
+        })
+        let at: u64 = 0
+        while at < count {
+            let from = at
+            at = std.num.min<u64>(at + line, count)
+            v.row_at("r", from, ui.Box { h: .Fixed { pt: SHOT_H }, gap: 8.0 }, |mut v| {
+                for k in from..at {
+                    let c = x.captures[b.captures[k]]
+                    shot(a, mut v, k, Shot { file: c.file.clone(), w: SHOT_W, h: SHOT_H, sent: c.sent, label: a.t1("Recap::Open capture {}", time_text(a, c.taken_at)) }, .Do(.Diary(.OpenCapture(c.file.clone()))))
+                }
+            })
+        }
+    })
+}
+
+/// A small picture of a capture. A picture that is on GameNode already has a mark.
+struct Shot { file: str, w: f32, h: f32, sent: bool = false, picked: Option<bool> = .None, label: str }
+
+fn shot(a: App, mut v: ui.View<Msg>, n: u64, x: Shot, move msg: Msg) {
+    let (w, h) = (x.w, x.h)
+    let on = x.picked is .Some(p) && p
+    let look = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, clip_children: true, cursor: .Some(.Pointer) })
+    v.stack_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: look }, |mut v| {
+        v.on_click(move msg)
+        v.describe(if x.picked is .None { 0u8 } else if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, x.label)
+        if a.covers.lookup("p:${x.file}") is .Some(id) { v.image_styled("p", ui.Size { w, h }, id, v.style(ui.Style { radius: gn.uikit.RADIUS_CONTROL })) }
+        else { v.row("w", ui.Box { h: .Fill, align: .Center, justify: .Center }, |mut v| { gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED)) }) }
+        if on { v.rect("on", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL, border_w: 2.0, border: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)) }) }) }
+        if x.picked is .Some(_) { v.row("m", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(7.0) }, |mut v| { gn.uikit.check_mark(mut v, "c", if on { .On } else { .Off }) }) }
+        if x.sent { v.row("s", ui.Box { h: .Hug, justify: .End, pad: ui.Insets.all(5.0) }, |mut v| { gn.uikit.pill(mut v, "p", a.t("Share::On GameNode"), .Success) }) }
+    })
+}
+
+fn save_line(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, c: gn.contract.BackupVersion) {
+    let rescue = c.reason is .Some(r) && r is .Recovery
+    v.row("k-${c.profile}-${c.id}", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+        gn.uikit.icon(mut v, "i", if rescue { .ShieldCheck } else { .Archive }, 18.0, gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
+        v.col("t", ui.Box { h: .Hug, gap: 1.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "t", a.t(if rescue { "drmFree.recoveryBackup" } else { "Diary::Copy of the saves" }), gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.txt_fill(mut v, "s", "${time_text(a, c.created_at ?? 0)} · ${bytes_text(a, c.bytes)}", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        })
+        gn.uikit.button(mut v, "b", a.t("Diary::Go back to this save"), gn.uikit.Btn { h: 32.0, icon: .Some(.ArrowBackUp), disabled: x.running }, .All([.Show(.Saves(x.entry_key.clone())), .Do(.Local(.PreviewRestore { installation: c.installation.clone(), backup: c.id.clone() }))]))
+    })
+}
+
+/// The pictures of the page.
+fn diary_pictures(a: App, mut out: Vec<Want>) {
+    let .Some(x) = a.snap.diary else { return }
+    big(mut out, x.cover_file)
+    let all = diary_blocks(a, x, [])
+    let w = std.num.min<f32>(DIARY_MAX, std.num.max<f32>(200.0, a.w - a.sidebar_width()) - PAD * 2.0) - 34.0
+    for n in 0..std.num.min<u64>(all.len(), diary_shown(a)) {
+        let b = all[n]
+        for k in 0..std.num.min<u64>(b.unlocks.len(), DIARY_UNLOCKS) { if x.earned[b.unlocks[k]].icon_file is .Some(f) { out.push(Want { file: "i:$f", path: f.clone(), w: 88, h: 88 }) } }
+        let (_, count) = shots_shown(a, b, w)
+        for k in 0..count { shot_want(mut out, x.captures[b.captures[k]].file) }
+    }
+}
+
+fn shot_want(mut out: Vec<Want>, file: str) { out.push(Want { file: "p:$file", path: "=$file", w: 296, h: 166 }) }

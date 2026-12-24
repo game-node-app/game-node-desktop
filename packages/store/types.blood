@@ -19,6 +19,10 @@ pub struct Sent { pub provider: str = "", pub game_id: u64, pub accepted: Option
 
 pub struct PlayDocs {
     pub sessions: Vec<PlaySession> = []
+    /// The oldest one first.
+    pub notes: Vec<gn.contract.DiaryNote> = []
+    /// Files of the captures that the user sent to GameNode.
+    pub shared: Vec<str> = []
     pub totals: Vec<Total> = []
     pub sent: Vec<Sent> = []
     pub summary: Option<gn.contract.SyncSummary> = .None
@@ -175,6 +179,9 @@ pub enum Change {
     /// All entries of a store, and what its last scan said.
     StoreEntries { account: str, store: str, entries: Vec<gn.library.Entry>, scan: Option<gn.library.Scan> }
     Games { account: str, games: Vec<gn.library.Game> }
+    GameFacts(Vec<gn.library.GameFacts>)
+    /// What was kept while nobody was signed in belongs to this account from now on.
+    Adopt(str)
     Matches { account: str, list: Vec<gn.library.AutoMatch> }
     Chosen { account: str, choice: gn.library.Chosen }
     NotChosen { account: str, key: str }
@@ -190,6 +197,10 @@ pub enum Change {
     AccountEntry { account: str, game: u64, entry: Option<gn.library.AccountEntry> }
 
     Session { account: str, session: PlaySession }
+    Note { account: str, note: gn.contract.DiaryNote }
+    DropNote { account: str, id: str }
+    /// A capture that is on GameNode now.
+    Shared { account: str, file: str, at: i64 }
     Totals { account: str, list: Vec<Total> }
     Sent { account: str, list: Vec<Sent> }
     Summary { account: str, summary: gn.contract.SyncSummary }

@@ -19,6 +19,8 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
 
         .StoreEntries { account, store, entries, scan } => save_store(tx, account, store, entries, scan)?
         .Games { account, games } => save_games(tx, account, games)?
+        .GameFacts(list) => save_facts(tx, list)?
+        .Adopt(account) => adopt(tx, account)?
         .Matches { account, list } => save_matches(tx, account, list)?
         .Chosen { account, choice } => {
             need_account(tx, account)?
@@ -41,6 +43,15 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .AccountEntry { account, game, entry } => { need_account(tx, account)?; save_account_entry(tx, account, game, entry)? }
 
         .Session { account, session } => save_session(tx, account, session)?
+        .Note { account, note } => {
+            need_account(tx, account)?
+            run(tx, sql"INSERT INTO diary_notes (id, account_id, entry_key, written_at, text) VALUES (${note.id}, ${account}, ${note.entry_key}, ${note.written_at}, ${note.text}) ON CONFLICT (id) DO UPDATE SET written_at = excluded.written_at, text = excluded.text")?
+        }
+        .DropNote { account, id } => { run(tx, sql"DELETE FROM diary_notes WHERE account_id = ${account} AND id = ${id}")? }
+        .Shared { account, file, at } => {
+            need_account(tx, account)?
+            run(tx, sql"INSERT OR REPLACE INTO sent_captures (account_id, file, sent_at) VALUES (${account}, ${file}, ${at})")?
+        }
         .Totals { account, list } => save_totals(tx, account, list)?
         .Sent { account, list } => save_sent(tx, account, list)?
         .Summary { account, summary } => {
@@ -58,7 +69,7 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .SaveProfile(s) => save_profile(tx, s)?
         .Backup(w) => save_job(tx, w)?
         .DropBackup(id) => { run(tx, sql"DELETE FROM backup_jobs WHERE id = ${id}")? }
-        .BackupVersion(m) => { run(tx, sql"INSERT OR REPLACE INTO backup_versions (local_game_id, profile, backup_id, reason, play_seconds, created_at) VALUES (${m.installation}, ${m.profile}, ${m.backup}, ${word(m.reason)}, ${m.seconds}, ${m.created})")? }
+        .BackupVersion(m) => { run(tx, sql"INSERT OR REPLACE INTO backup_versions (owner, profile, backup_id, reason, play_seconds, created_at) VALUES (${m.installation}, ${m.profile}, ${m.backup}, ${word(m.reason)}, ${m.seconds}, ${m.created})")? }
 
         .Tools(t) => save_tools(tx, t)?
 

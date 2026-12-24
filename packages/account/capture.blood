@@ -1,0 +1,62 @@
+/// Pictures of the screen for the profile of the user.
+namespace gn.account
+
+pub struct Capture {
+    /// The name of the file, without its folder.
+    pub name: str
+    pub bytes: Vec<u8>
+    pub game_id: u64
+    pub caption: str = ""
+    pub audience: gn.contract.Audience = .Everyone
+    pub spoiler: bool = false
+    pub taken_at: i64
+}
+
+const BOUNDARY: str = "GameNodeDesktop-5f1c0b7e94ad4d2e8c36"
+const SEND_MS: u32 = 300_000
+
+/// The kind of a picture, from its first bytes. The name of a file can be wrong.
+fn picture_kind(b: [u8]) -> str {
+    if b.len() > 3u64 && b[0] == 0xFFu8 && b[1] == 0xD8u8 && b[2] == 0xFFu8 { return "image/jpeg" }
+    if b.len() > 8u64 && b[0] == 0x89u8 && b[1] == 0x50u8 && b[2] == 0x4Eu8 && b[3] == 0x47u8 { return "image/png" }
+    if b.len() > 12u64 && b[0] == 0x52u8 && b[1] == 0x49u8 && b[2] == 0x46u8 && b[3] == 0x46u8 && b[8] == 0x57u8 && b[9] == 0x45u8 && b[10] == 0x42u8 && b[11] == 0x50u8 { return "image/webp" }
+    ""
+}
+
+fn audience_name(x: gn.contract.Audience) -> str { match x { .Everyone => "public", .Followers => "followers", .OnlyMe => "private" } }
+
+/// The fields and the picture as one form.
+fn capture_form(x: Capture, kind: str) -> Vec<u8> {
+    let head = ""
+    let fields: Vec<(str, str)> = [("gameId", "${x.game_id}"), ("platformLabel", "PC"), ("visibility", audience_name(x.audience)), ("isSpoiler", if x.spoiler { "true" } else { "false" }), ("capturedAt", iso_date(x.taken_at))]
+    if !x.caption.is_empty() { fields.push(("caption", x.caption.clone())) }
+    for f in fields { head.push("--$BOUNDARY\r\ncontent-disposition: form-data; name=\"${f.0}\"\r\n\r\n${f.1}\r\n") }
+    let name = x.name.replace("\"", "%22").replace("\r", " ").replace("\n", " ")
+    head.push("--$BOUNDARY\r\ncontent-disposition: form-data; name=\"file\"; filename=\"$name\"\r\ncontent-type: $kind\r\n\r\n")
+    let out = std.bytes.Bytes.with_capacity(head.len() + x.bytes.len() + 64u64)
+    out.push_str(head)
+    out.push_bytes(x.bytes)
+    out.push_str("\r\n--$BOUNDARY--\r\n")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn capture_code(body: [u8]) -> str { try { std.json.Cursor.new(body).opt_str("code")? ?? "" } catch { _ => "" } }
+
+/// Sends one picture. The server prepares it later.
+pub fn Api.send_capture(api: Api, x: Capture) -> () needs { gn.net.Http } fails { gn.contract.ShareTrouble } {
+    if x.bytes.len() > gn.contract.SHARE_BYTES { fail gn.contract.ShareTrouble.TooLarge }
+    let kind = picture_kind(x.bytes)
+    if kind.is_empty() { fail gn.contract.ShareTrouble.Kind }
+    if api.token.is_empty() { fail gn.contract.ShareTrouble.Rejected }
+    let headers: Vec<(str, str)> = [("capacitor-origin", NATIVE_ORIGIN.clone()), ("authorization", "Bearer ${api.token}"), ("content-type", "multipart/form-data; boundary=$BOUNDARY")]
+    let r = try { gn.net.Http.send(gn.net.Request { url: "${api.base}/v1/captures/upload", method: "POST", headers, body: capture_form(x, kind), agent: api.agent.clone(), total_ms: SEND_MS })? } catch { gn.net.NetError { .. } => fail gn.contract.ShareTrouble.Failed }
+    if r.ok() { return }
+    let code = capture_code(r.body)
+    fail match r.status {
+        401u32 => gn.contract.ShareTrouble.Rejected
+        413u32 => if code == "CAPTURE_QUOTA_EXCEEDED" { gn.contract.ShareTrouble.NoSpace } else { gn.contract.ShareTrouble.TooLarge }
+        429u32 => if code == "CAPTURE_DAILY_LIMIT_REACHED" { gn.contract.ShareTrouble.DayLimit } else { gn.contract.ShareTrouble.Busy }
+        400u32 => if code == "CAPTURE_INVALID_IMAGE" { gn.contract.ShareTrouble.Kind } else { gn.contract.ShareTrouble.Failed }
+        _ => gn.contract.ShareTrouble.Failed
+    }
+}

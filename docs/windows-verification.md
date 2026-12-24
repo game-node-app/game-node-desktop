@@ -127,3 +127,43 @@ Verified:
 
 Not verified in this run: clipboard copy from a live UI click on Windows, real signed-in library interaction,
 and `gn.fieldlab`.
+
+## Session recap notification — 2026-12-23
+
+Cross-built on WSL2. `scripts/gnb build gamenode --windows` compiled the whole program; that program was not
+started. A small test program with the real `packages/os/shim/windows/desktop.c` ran natively.
+
+Verified:
+
+- A notification before the tray icon exists does nothing.
+- Windows takes the notification with the large icon and reports that it shows it (`NIN_BALLOONSHOW`).
+- The click message (`NIN_BALLOONUSERCLICK`, sent by the test) gives the event `recap`.
+
+The installed release build, with real accounts, then showed the recap after a Steam game of 5 minutes, with the
+time, the status and the rating. The achievements came 32 seconds after the end of the game, which looked like a
+hang; the app now asks the store at once. The user installed that build and confirmed that the achievements answer at
+once, that the captures of the session open, and that "Open folder" works. The notification had a small, unclear
+icon; it now takes the 256×256 icon of the program.
+
+Not verified in this run: Focus Assist, and a rating or status that is saved from the recap.
+
+## Setup program, save search and picture of a session — 2026-12-23
+
+Release build (`scripts/gnb stage --windows --release --archive`), cross-built on WSL2, on Windows 11 Pro 26H2
+(build 26300).
+
+Verified:
+
+- `GameNode-Desktop-Setup-0.1.0.exe --quiet --dir` into a temporary folder: 5.6 s, files equal to the stage, the
+  uninstall key and the start-menu link.
+- The interactive uninstaller in that folder removed the files, the key and the link, and left the start entry of the
+  real copy alone. The dialogs are in Portuguese.
+- Three interactive updates over the real installation with the app open: the setup closed it, replaced the files and
+  opened it again; the session was verified and 5 Steam games were found.
+- The second update moved a real database to schema 4. A copy of it passed `integrity_check`.
+- A search for saves with the bundled Ludusavi and the rule of a real Steam game found its folder (read only).
+- `gamenode.exe --recap-image` wrote the picture to a file in 0.6 s, and to the clipboard in 0.3 s: the PNG was equal to
+  the file, and the bitmap had the same colours at 6 points.
+
+Not verified in this run: the SmartScreen warning for the unsigned setup program, the diary with real games, a restore
+of the saves of a store game, "Copy image" from the window, and a capture sent to the real server.

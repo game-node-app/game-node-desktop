@@ -1,0 +1,61 @@
+/// The pictures of the screen that were made during a session.
+namespace gn.engine
+
+/// The computer finds the end of a game a little late.
+const CAPTURE_GRACE: i64 = 5
+const CAPTURES_AT_MOST: u64 = 200
+
+fn is_picture(name: str) -> bool { let n = std.text.lower(name); n.ends_with(".jpg") || n.ends_with(".jpeg") || n.ends_with(".png") }
+
+/// The folders below `root` that `place` names: `*` is every folder, `{id}` is the game.
+fn capture_places(root: str, place: str, id: str) -> Vec<str> needs { std.sys.Fs } {
+    if root.is_empty() || place.is_empty() || id.is_empty() || id.contains("/") || id.contains("\\") || id.contains("..") { return [] }
+    // Windows opens a picture only by a path with its own separators.
+    let found = [if std.os.windows() { std.text.replace(root, "/", "\\") } else { root.clone() }]
+    for part in place.split("/") {
+        let next: Vec<str> = []
+        for at in found {
+            if part != "*" { next.push(gn.os.join(at, std.text.replace(part, "{id}", id))); continue }
+            for e in (std.sys.Fs.list(at) ?? []) { if e.kind is .Dir { next.push(gn.os.join(at, e.name)) } }
+        }
+        found = move next
+    }
+    found
+}
+
+/// Every picture of `own`, the folders of one game, and those of `shared` from the time of its sessions. The newest
+/// ones when there are too many, the oldest one first.
+fn all_captures(own: Vec<str>, shared: Vec<str>, spans: Vec<(i64, i64)>) -> Vec<gn.contract.DiaryCapture> needs { std.sys.Fs } {
+    let found: Vec<gn.contract.DiaryCapture> = []
+    for (dirs, mine) in [(own.clone(), true), (shared.clone(), false)] {
+        for dir in dirs {
+            if !mine && (spans.is_empty() || own.contains(dir)) { continue }
+            for e in (std.sys.Fs.list(dir) ?? []) {
+                if !is_picture(e.name) { continue }
+                let path = gn.os.join(dir, e.name)
+                let at = try { std.sys.Fs.stat(path)?.modified.ns / 1_000_000_000 } catch { _ => continue }
+                if mine || spans.any(|s| at >= s.0 && at <= s.1 + CAPTURE_GRACE) { found.push(gn.contract.DiaryCapture { file: path, taken_at: at }) }
+            }
+        }
+    }
+    found.sort_by(|a, b| if a.taken_at != b.taken_at { a.taken_at.cmp(b.taken_at) } else { a.file.cmp(b.file) })
+    if found.len() <= CAPTURES_AT_MOST { return found }
+    found[found.len() - CAPTURES_AT_MOST..found.len()].to_vec()
+}
+
+/// The pictures in `folders` that were made from `from` to `to`, the first one first.
+fn captures_in(folders: Vec<str>, from: i64, to: i64) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<(i64, str)> = []
+    for dir in folders {
+        for e in (std.sys.Fs.list(dir) ?? []) {
+            if !is_picture(e.name) { continue }
+            let path = gn.os.join(dir, e.name)
+            let at = try { std.sys.Fs.stat(path)?.modified.ns / 1_000_000_000 } catch { _ => continue }
+            if at >= from && at <= to + CAPTURE_GRACE { found.push((at, move path)) }
+        }
+    }
+    found.sort_by(|a, b| if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) })
+    let out: Vec<str> = []
+    for f in found { if out.len() < CAPTURES_AT_MOST { out.push(f.1.clone()) } }
+    out
+}

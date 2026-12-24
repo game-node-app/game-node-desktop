@@ -1,5 +1,5 @@
-/// The few texts that the computer shows and not the interface: the tray, and the titles of its windows for
-/// files. The program that starts the engine brings them in both languages, because the engine has no texts of
+/// The few texts that the computer shows and not the interface: the tray, its notifications, and the titles of
+/// its windows for files. The program that starts the engine brings them in both languages, because the engine has no texts of
 /// its own. All other messages are codes of `gn.contract`.
 namespace gn.engine
 
@@ -8,6 +8,12 @@ pub struct HostTexts {
     pub tray_quit: str
     /// The name of the provider of the DRM-free games.
     pub drm_free: str
+    /// The notification after a session: the game, then its time.
+    pub recap_title: str
+    pub recap_text: str
+    pub hours: str
+    pub hours_minutes: str
+    pub minutes: str
     pub pick_watch: str
     pub pick_game: str
     pub kind_game: str
@@ -27,7 +33,7 @@ pub struct HostTexts {
 /// For programs that show no windows, such as the tests.
 pub fn HostTexts.none() -> HostTexts {
     HostTexts {
-        tray_open: "", tray_quit: "", drm_free: "", pick_watch: "", pick_game: "", kind_game: "", pick_cover: "", kind_cover: "", pick_save_folder: "", pick_save_file: ""
+        tray_open: "", tray_quit: "", drm_free: "", recap_title: "", recap_text: "", hours: "", hours_minutes: "", minutes: "", pick_watch: "", pick_game: "", kind_game: "", pick_cover: "", kind_cover: "", pick_save_folder: "", pick_save_file: ""
         pick_backups: "", pick_target: "", kind_target: "", pick_plugin: "", kind_plugin: "", pick_plugin_folder: "", pick_plugin_program: ""
     }
 }

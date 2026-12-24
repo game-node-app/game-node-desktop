@@ -12,6 +12,8 @@ struct TargetRow { entry_key: str, address: Option<str>, root: Option<str>, path
 @derive(sql.Row)
 struct GameRow { id: u64, name: str, release_year: Option<i64>, cover_url: Option<str>, cover_file: Option<str>, cover_failed_at: Option<i64> }
 @derive(sql.Row)
+struct FactsRow { game_id: u64, relax: bool, story: bool, challenge: bool, action: bool, main_seconds: Option<i64>, read_at: i64 }
+@derive(sql.Row)
 struct GameText { game_id: u64, value: str }
 @derive(sql.Row)
 struct GameNumber { game_id: u64, value: u64 }
@@ -122,6 +124,37 @@ fn save_games(tx: sql.Tx, account: str, games: Vec<gn.library.Game>) needs { sql
         save_game(tx, g)?
         run(tx, sql"INSERT OR REPLACE INTO account_games (account_id, game_id, cover_file, cover_failed_at) VALUES (${account}, ${g.id}, ${g.cover_file}, ${g.cover_failed_at})")?
     }
+}
+
+/// Facts about a game that is not kept here are of no use.
+fn save_facts(tx: sql.Tx, list: Vec<gn.library.GameFacts>) needs { sql.Db } fails { sql.Error } {
+    for f in list { run(tx, sql"INSERT OR REPLACE INTO game_facts (game_id, relax, story, challenge, action, main_seconds, read_at) SELECT id, ${f.relax}, ${f.story}, ${f.challenge}, ${f.action}, ${f.main_seconds}, ${f.read_at} FROM games WHERE id = ${f.id}")? }
+}
+
+/// The account of a computer where nobody is signed in. The ids of GameNode are never this short.
+pub const GUEST: str = "local"
+
+/// Gives the data of `GUEST` to the account that signs in. What the account already says about a game stays.
+/// The matches by title stay out, because GameNode can now tell the games by their store ids.
+fn adopt(tx: sql.Tx, account: str) needs { sql.Db } fails { sql.Error } {
+    if account == GUEST || tx.scalar_opt<str>(sql"SELECT id FROM accounts WHERE id = ${GUEST}")? is .None { return }
+    need_account(tx, account)?
+    run(tx, sql"UPDATE play_sessions SET account_id = ${account} WHERE account_id = ${GUEST}")?
+    run(tx, sql"UPDATE diary_notes SET account_id = ${account} WHERE account_id = ${GUEST}")?
+    run(tx, sql"INSERT OR IGNORE INTO chosen_matches (account_id, entry_key, game_id, chosen_at, by_plugin) SELECT ${account}, entry_key, game_id, chosen_at, by_plugin FROM chosen_matches WHERE account_id = ${GUEST}")?
+    run(tx, sql"INSERT OR IGNORE INTO favorites (account_id, game_id, is_favorite, pending) SELECT ${account}, game_id, 1, 1 FROM favorites WHERE account_id = ${GUEST} AND is_favorite = 1")?
+    run(tx, sql"INSERT OR IGNORE INTO set_aside_entries (account_id, entry_key, reason) SELECT ${account}, entry_key, reason FROM set_aside_entries WHERE account_id = ${GUEST}")?
+    run(tx, sql"INSERT OR IGNORE INTO account_games (account_id, game_id, cover_file, cover_failed_at) SELECT ${account}, game_id, cover_file, cover_failed_at FROM account_games WHERE account_id = ${GUEST}")?
+    run(tx, sql"INSERT OR IGNORE INTO local_game_matches (account_id, local_game_id, revision, game_id) SELECT ${account}, local_game_id, revision, game_id FROM local_game_matches WHERE account_id = ${GUEST}")?
+    let known = load_entries(tx, account, .None)?
+    for e in load_entries(tx, GUEST, .None)? { if !known.any(|k| k.key == e.key) { save_entry(tx, account, e)? } }
+    // The first account of this computer also gets the layout and the saved views.
+    if tx.scalar_opt<str>(sql"SELECT account_id FROM library_layouts WHERE account_id = ${account}")? is .None {
+        let old = load_library_of(tx, GUEST)?
+        for v in old.cache.saved_views { save_view(tx, account, v)? }
+        if old.layout is .Some(l) { save_layout(tx, account, l)? }
+    }
+    run(tx, sql"DELETE FROM accounts WHERE id = ${GUEST}")?
 }
 
 fn save_matches(tx: sql.Tx, account: str, list: Vec<gn.library.AutoMatch>) needs { sql.Db } fails { sql.Error } {
@@ -240,8 +273,10 @@ fn save_account(tx: sql.Tx, account: str, read_at: i64, entries: Vec<gn.library.
 // --- reading it all ----------------------------------------------------------------------------
 
 /// The library, the layout and the play time of an account, as one state of the database.
-pub fn load_library(account: str) -> Library needs { sql.Db } fails { sql.Error } {
-    sql.tx(|mut tx| {
+pub fn load_library(account: str) -> Library needs { sql.Db } fails { sql.Error } { sql.tx(|mut tx| load_library_of(tx, account)?)? }
+
+fn load_library_of(tx: sql.Tx, account: str) -> Library needs { sql.Db } fails { sql.Error } {
+    {
         let c = gn.library.Cache { entries: load_entries(tx, account, .None)?, account_entries: load_account_entries(tx, account)? }
         for s in tx.query_as<ScanRow>(sql"SELECT * FROM store_scans WHERE account_id = ${account} ORDER BY store")? {
             c.scans.push(gn.library.Scan { provider: s.store.clone(), last_success_at: s.scanned_at, last_error: s.scan_error.clone(), last_catalog_at: s.catalog_at, catalog_error: unword_of<gn.contract.CatalogError>(s.catalog_error.clone())?, last_shared_at: s.shared_at, shared_error: unword_of<gn.contract.CatalogError>(s.shared_error.clone())?, install_root: s.install_root.clone(), library_folders: s.library_folders, detected: s.detected })
@@ -251,6 +286,7 @@ pub fn load_library(account: str) -> Library needs { sql.Db } fails { sql.Error 
         for g in tx.query_as<GameRow>(sql"SELECT g.id AS id, g.name AS name, g.release_year AS release_year, g.cover_url AS cover_url, a.cover_file AS cover_file, a.cover_failed_at AS cover_failed_at FROM games g JOIN account_games a ON a.game_id = g.id WHERE a.account_id = ${account} ORDER BY g.id")? {
             c.games.push(gn.library.Game { id: g.id, name: g.name.clone(), release_year: g.release_year, cover_url: g.cover_url.clone(), platforms: platforms.remove(g.id) ?? [], cover_file: g.cover_file.clone(), cover_failed_at: g.cover_failed_at })
         }
+        for f in tx.query_as<FactsRow>(sql"SELECT f.* FROM game_facts f JOIN account_games a ON a.game_id = f.game_id WHERE a.account_id = ${account} ORDER BY f.game_id")? { c.facts.push(gn.library.GameFacts { id: f.game_id, relax: f.relax, story: f.story, challenge: f.challenge, action: f.action, main_seconds: f.main_seconds, read_at: f.read_at }) }
         let found: Map<str, Vec<u64>> = Map.new()
         for x in tx.query_as<AutoGameRow>(sql"SELECT category, uid, game_id FROM auto_match_games WHERE account_id = ${account} ORDER BY category, uid, position")? { found.push_entry("${x.category} ${x.uid}", x.game_id) }
         for a in tx.query_as<AutoRow>(sql"SELECT category, uid, checked_at FROM auto_matches WHERE account_id = ${account} ORDER BY category, uid")? { c.auto_matches.push(gn.library.AutoMatch { category: a.category, uid: a.uid.clone(), game_ids: found.remove("${a.category} ${a.uid}") ?? [], checked_at: a.checked_at }) }
@@ -270,7 +306,7 @@ pub fn load_library(account: str) -> Library needs { sql.Db } fails { sql.Error 
             layout = .Some(gn.contract.LibraryLayout { view: p.view, cover_size: unword<gn.contract.CoverSize>(l.cover_size)?, scope: p.scope.clone(), sort: p.sort, filters: p.filters.clone(), group: p.group, collapsed_groups: groups, sidebar_width: l.sidebar_width, detail_width: l.detail_width, detail_open: l.detail_open, sidebar_collapsed: l.sidebar_collapsed })
         }
         Library { cache: move c, layout, play: load_play(tx, account)? }
-    })?
+    }
 }
 
 // --- what the library asks to save -------------------------------------------------------------
@@ -287,6 +323,11 @@ pub fn library_change(m: gn.library.Machine, f: gn.library.Effect) -> Option<Cha
             let games: Vec<gn.library.Game> = []
             for id in ids { if m.games.get_view(id) is .Some(g) { games.push(g.to_owned()) } }
             .Some(.Games { account, games })
+        }
+        .SaveFacts(ids) => {
+            let list: Vec<gn.library.GameFacts> = []
+            for id in ids { if m.facts.lookup(id) is .Some(f) { list.push(f) } }
+            .Some(.GameFacts(list))
         }
         .SaveMatches { category, uids } => {
             let list: Vec<gn.library.AutoMatch> = []

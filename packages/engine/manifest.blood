@@ -164,6 +164,51 @@ fn catalog_ids(stores: Vec<StoreInfo>, ids: Vec<(str, str)>) -> Vec<(u64, str)> 
 /// The games with exactly this title or alias.
 pub fn Manifest.exact(m: Manifest, title: str) -> Vec<ManifestGame> { [m.game(id) for id in (m.names.lookup(plain_title(title)) ?? [])] }
 
+/// The game with this id in the list of a store. This reads the whole text, so it is for a worker.
+pub fn Manifest.of_store(m: Manifest, list: str, id: str) -> Option<ManifestGame> {
+    if list.is_empty() || id.is_empty() { return .None }
+    for n in 0..m.games.len() {
+        let part = false
+        let at = m.games[n].from
+        let end = m.games[n].to
+        while at < end {
+            let stop = line_end(m.text, at, end)
+            let room = blanks(m.text, at, stop)
+            if room == 2u64 { let (name, _) = scalar(m.text, at + 2u64, stop); part = name == list }
+            else if part && room == 4u64 {
+                let (name, after) = scalar(m.text, at + 4u64, stop)
+                if name == "id" { let (found, _) = value_after(m.text, after, stop); if found == id { return .Some(m.game(n)) } }
+            }
+            at = stop + 1u64
+        }
+    }
+    .None
+}
+
+/// Puts the folder of the store in the rules of one of its games. Without a folder such rules go away.
+pub fn store_rules(definition: str, root: str) -> str {
+    let out = ""
+    let part = ""
+    let skip = false
+    for line in definition.split("\n") {
+        let room = blanks(line, 0u64, line.len())
+        if room >= line.len() { continue }
+        if room == 0u64 { let (name, _) = scalar(line, 0u64, line.len()); part = name }
+        if room <= 2u64 { skip = false }
+        if part == "files" && room == 2u64 {
+            let (path, after) = scalar(line, 2u64, line.len())
+            let rest = path.replace("<root>/<game>", "")
+            if rest.contains("<root>") {
+                skip = root.is_empty() || !rest.starts_with("<root>/") || rest[6u64..rest.len()].clone().contains("<root>")
+                if !skip { out.push("  ${quoted("${literal_path(root)}${rest[6u64..rest.len()]}")}${line[after..line.len()]}\n") }
+                continue
+            }
+        }
+        if !skip { out.push("$line\n") }
+    }
+    out
+}
+
 fn Manifest.game(m: Manifest, id: u64) -> ManifestGame {
     let c = m.games[id].clone()
     let g = ManifestGame { title: c.title.clone() }

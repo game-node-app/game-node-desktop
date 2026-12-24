@@ -1,0 +1,212 @@
+/// The recap of a session: made when a game that ran for some time closes, kept only in the memory. The
+/// session itself is in the database.
+namespace gn.engine
+
+/// A shorter session has no recap.
+const RECAP_FROM: i64 = 300
+/// A store can say that an achievement came a little after the game closed.
+const UNLOCK_GRACE: i64 = 120
+/// The recap stops waiting for the achievements after this long.
+const UNLOCKS_WAIT: i64 = 300
+/// The line of the notification when the user clicks it.
+const RECAP_LINE: str = "recap"
+
+struct Recap {
+    id: u64
+    key: str
+    started: i64
+    ended: i64
+    open: bool = false
+    /// The store answered after the end of the session.
+    checked: bool = false
+    /// The store gave a list, also one from before the end.
+    listed: bool = false
+    earned: Vec<gn.contract.AchievementRecord> = []
+    rating: gn.contract.RecapRating = .NotRead
+    captures: Vec<str> = []
+}
+
+/// `next` waits while the user reads `now`.
+pub struct Recaps { now: Option<Recap> = .None, next: Option<Recap> = .None, count: u64 = 0 }
+
+/// A game closed by itself.
+fn recap_made(mut c: Core, key: str, started: i64, ended: i64) {
+    if !c.settings.preferences.session_recap || ended - started < RECAP_FROM { return }
+    let .Some(row) = c.m.row(key) else { return }
+    if row.hidden { return }
+    ach_now(mut c, key)
+    c.recaps.count += 1u64
+    let r = Recap { id: c.recaps.count, key: key.clone(), started, ended }
+    if c.recaps.now is .Some(old) && old.open { c.recaps.next = .Some(move r) } else { c.recaps.now = .Some(move r) }
+    let t = host_texts(c)
+    c.jobs.push(.Notify { title: fill_text(t.recap_title, [row.title.clone()]), text: fill_text(t.recap_text, [spoken_time(t, ended - started)]) })
+    c.dirty = true
+}
+
+/// Puts each value in the place of the next `{}`.
+fn fill_text(text: str, values: [str]) -> str {
+    let out = ""
+    let n: u64 = 0
+    for part in text.split("{}") {
+        if n > 0u64 && n <= values.len() { out.push(values[n - 1u64]) }
+        out.push(part)
+        n += 1u64
+    }
+    out
+}
+
+fn spoken_time(t: HostTexts, seconds: i64) -> str {
+    let (h, m) = (seconds / 3600, seconds % 3600 / 60)
+    if h == 0 { fill_text(t.minutes, ["$m"]) } else if m == 0 { fill_text(t.hours, ["$h"]) } else { fill_text(t.hours_minutes, ["$h", "$m"]) }
+}
+
+fn recap_input(mut c: Core, x: gn.contract.RecapInput) {
+    match x {
+        .Open => recap_open(mut c)
+        .OpenCapture(n) => { if c.recaps.now is .Some(r) && n < r.captures.len() { c.jobs.push(.Open(r.captures[n].clone())) } }
+        .OpenCaptures => { if c.recaps.now is .Some(r) && !r.captures.is_empty() { c.jobs.push(.Open(folder_of(r.captures[r.captures.len() - 1u64]))) } }
+        .CopyImage(card) => recap_image(mut c, card)
+        .Close => recap_close(mut c)
+        .Save { status, rating } => {
+            let .Some(r) = c.recaps.now.clone() else { return }
+            let .Some(row) = c.m.row(r.key) else { return }
+            let (membership, blocked) = recap_place(c, row)
+            if blocked is .Some(_) { return }
+            let .InLibrary { status: old } = membership else { return }
+            if status is .Some(s) && status != old { c.m.apply(.SetStatus { keys: [r.key.clone()], status: s }) }
+            if rating is .Some(stars) && row.status.game_id() is .Some(game_id) { if !(r.rating is .Known(.Some(was)) && was == stars) { c.jobs.push(.Rate { api: api_of(c), game_id, rating: stars }) } }
+            recap_close(mut c)
+        }
+    }
+}
+
+/// The interface gives the texts; the files are those of the session.
+fn recap_image(mut c: Core, asked: gn.contract.RecapCard) {
+    let .Some(r) = c.recaps.now.clone() else { return }
+    let .Some(row) = c.m.row(r.key) else { return }
+    let card = asked.clone()
+    let covers = c.setup.paths.covers_dir()
+    card.cover = if row.cover_file is .Some(f) { gn.os.join(covers, f) } else { "" }
+    card.picture = ""
+    if !r.captures.is_empty() { card.picture = r.captures[0].clone() }
+    else if row.status.game_id() is .Some(id) && c.m.artwork_known.lookup(id) == .Some(true) { card.picture = gn.os.join(covers, "art-$id.jpg") }
+    c.jobs.push(.CopyImage { exe: c.setup.exe.clone(), card })
+}
+
+/// The folder of a store, and where it keeps the pictures of the screen below it.
+fn capture_root(c: Core, store: str) -> (str, str) {
+    let place = ""
+    for s in c.stores { if s.info.id == store { place = s.info.captures.clone() } }
+    (if c.m.scans.lookup(store) is .Some(s) { s.install_root ?? "" } else { "" }, place)
+}
+
+fn recap_open(mut c: Core) {
+    let .Some(r) = c.recaps.now.clone() else { return }
+    r.open = true
+    let (root, place) = capture_root(c, gn.contract.provider_of(r.key))
+    c.jobs.push(.FindCaptures { recap: r.id, root, place, id: gn.contract.store_id_of(r.key), from: r.started, to: r.ended })
+    c.recaps.now = .Some(move r)
+    recap_ask(mut c)
+}
+
+fn recap_captures(mut c: Core, id: u64, files: Vec<str>) {
+    let .Some(r) = c.recaps.now.clone() else { return }
+    if r.id != id || r.captures == files { return }
+    r.captures = files.clone()
+    c.recaps.now = .Some(move r)
+    c.dirty = true
+}
+
+fn recap_close(mut c: Core) { c.recaps.now = std.mem.take(mut c.recaps.next) }
+
+/// Reads the rating of the open recap, as soon as GameNode may be asked.
+fn recap_ask(mut c: Core) {
+    let .Some(r) = c.recaps.now.clone() else { return }
+    if !r.open || !(r.rating is .NotRead) { return }
+    let .Some(row) = c.m.row(r.key) else { return }
+    let (membership, blocked) = recap_place(c, row)
+    if blocked is .Some(_) || !(membership is .InLibrary { .. }) { return }
+    let .Some(game_id) = row.status.game_id() else { return }
+    r.rating = .Reading
+    c.jobs.push(.ReadRating { recap: r.id, api: api_of(c), game_id })
+    c.recaps.now = .Some(move r)
+    c.dirty = true
+}
+
+fn recap_rating(mut c: Core, id: u64, rating: gn.contract.RecapRating) {
+    let .Some(r) = c.recaps.now.clone() else { return }
+    if r.id != id { return }
+    r.rating = rating
+    c.recaps.now = .Some(move r)
+    c.dirty = true
+}
+
+fn recap_rated(mut c: Core, ok: bool) { c.snap.ratings_sent += 1u64; c.snap.rating_saved = ok; c.dirty = true }
+
+fn recap_tick(mut c: Core) {
+    if c.recaps.now is .None { return }
+    recap_ask(mut c)
+    recap_change(mut c, "", |mut r, now| { if !r.checked && now - r.ended > UNLOCKS_WAIT { r.checked = true } })
+}
+
+/// Changes both recaps, or only those of the game `key`.
+fn recap_change(mut c: Core, key: str, change: |mut Recap, i64| -> ()) {
+    let now = c.now
+    for r in [c.recaps.now.clone(), c.recaps.next.clone()] {
+        let .Some(old) = r else { continue }
+        if !key.is_empty() && old.key != key { continue }
+        let next = old.clone()
+        change(mut next, now)
+        if next.checked == old.checked && next.listed == old.listed && next.earned == old.earned { continue }
+        if c.recaps.now is .Some(x) && x.id == next.id { c.recaps.now = .Some(move next) } else { c.recaps.next = .Some(move next) }
+        c.dirty = true
+    }
+}
+
+/// The store answered about a game; `list` is none when it could not. `last` is false while a later question
+/// still waits: a list ends the wait at once, and that question adds what the store learned late.
+fn recap_unlocks(mut c: Core, store: str, id: str, list: Option<Vec<gn.contract.AchievementRecord>>, last: bool) {
+    let key = gn.contract.entry_key(store, id)
+    let icons: Vec<gn.contract.AchievementRecord> = []
+    for r in [c.recaps.now.clone(), c.recaps.next.clone()] { if r is .Some(x) && x.key == key && list is .Some(all) { for a in earned_in(all, x.started, x.ended) { icons.push(a.clone()) } } }
+    recap_change(mut c, key, |mut r, now| {
+        if list is .Some(all) { r.listed = true; r.earned = earned_in(all, r.started, r.ended) }
+        if last || list is .Some(_) { r.checked = true }
+    })
+    if !icons.is_empty() { ach_ask_icons(mut c, store, icons) }
+}
+
+fn earned_in(list: Vec<gn.contract.AchievementRecord>, started: i64, ended: i64) -> Vec<gn.contract.AchievementRecord> {
+    let out = [a.clone() for a in list if a.unlocked && a.unlocked_at is .Some(at) && at >= started && at <= ended + UNLOCK_GRACE]
+    out.sort_by(|x, y| (x.unlocked_at ?? 0).cmp(y.unlocked_at ?? 0).then(x.position.cmp(y.position)))
+    out
+}
+
+/// Whether the game is in the GameNode library, and why nothing can be saved there now.
+fn recap_place(c: Core, row: gn.contract.Row) -> (gn.contract.Membership, Option<gn.contract.Reason>) {
+    if c.m.network_block() is .Some(why) { return (.NotChecked, .Some(why)) }
+    let .Some(id) = row.status.game_id() else { return (.NotChecked, .Some(.NotMatched)) }
+    // The whole library is known, so a game that is not in it is not in it.
+    let m = c.m.membership_of(id)
+    if c.m.account_ready && m is .NotChecked { return (.NotInLibrary, .None) }
+    (m, match m { .Checking => .Some(.CheckingMembership), .NotChecked | .Unavailable => .Some(.MembershipUnavailable), _ => .None })
+}
+
+fn recap_publish(mut c: Core) {
+    c.snap.recap = .None
+    let .Some(r) = c.recaps.now.clone() else { return }
+    let .Some(row) = c.m.row(r.key) else { return }
+    let (membership, blocked) = recap_place(c, row)
+    let v = gn.contract.RecapView { id: r.id, entry_key: r.key.clone(), game_id: row.status.game_id(), title: row.title.clone(), cover_file: row.cover_file.clone(), started_at: r.started, ended_at: r.ended, open: r.open, membership, blocked, rating: r.rating, captures: r.captures.clone(), sent: r.captures.filter(|f| c.play.shared.contains(f)), share_blocked: share_block(c, r.key) }
+    // The counter of a store learns of the session only later.
+    if row.playtime.seconds is .Some(all) && all >= r.ended - r.started { v.total_seconds = .Some(all) }
+    let store = gn.contract.provider_of(r.key)
+    let asked = ach_supported(c, store) && ach_at(c, store) is .Some(k) && !c.ach.stores[k].stopped && account_at(c, store) is .Some(n) && c.stores[n].state is .Connected | .Checking
+    if asked && !(r.checked && !r.listed) {
+        v.achievements = if r.checked { .Ready } else { .Checking }
+        v.earned = r.earned.clone()
+        for a in mut v.earned { a.icon_file = icon_file(c, a.icon_file); a.icon_gray_file = .None }
+        if ach_summary(c, r.key) is .Some(s) { v.unlocked = s.unlocked; v.all = s.total }
+    }
+    c.snap.recap = .Some(move v)
+}

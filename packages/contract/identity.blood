@@ -71,10 +71,11 @@ pub enum LocalePreference {
 
 pub fn LocalePreference.default() -> LocalePreference { .System }
 
-/// The sidebar scope the library opens with; `Last` keeps the remembered scope.
+/// What the app opens with: the first page, or the library with a scope; `Last` keeps the remembered scope.
 @derive(Eq, std.Json)
 @std.Json(rename_all: "camelCase")
 pub enum StartScopePreference {
+    Home,
     Last,
     All,
     Installed,
@@ -82,7 +83,7 @@ pub enum StartScopePreference {
     Recent,
 }
 
-pub fn StartScopePreference.default() -> StartScopePreference { .Last }
+pub fn StartScopePreference.default() -> StartScopePreference { .Home }
 
 /// A game-tools release channel.
 @derive(Eq, std.Json)
@@ -140,9 +141,11 @@ pub struct AppPreferences {
     pub start_with_windows: bool = true,
     pub start_minimized: bool = true,
     pub close_to_tray: bool = true,
+    /// Shows what happened in a session after its game closes.
+    pub session_recap: bool = true,
     pub locale: LocalePreference = .System,
     pub show_status_bar: bool = true,
-    pub start_scope: StartScopePreference = .Last,
+    pub start_scope: StartScopePreference = .Home,
     pub discovery_on_start: bool = true,
     pub discovery_realtime: bool = true,
     pub tool_auto_check: bool = true,
@@ -173,6 +176,7 @@ pub enum AppPreferencePatch {
     StartWithWindows(bool),
     StartMinimized(bool),
     CloseToTray(bool),
+    SessionRecap(bool),
     Locale(LocalePreference),
     ShowStatusBar(bool),
     StartScope(StartScopePreference),

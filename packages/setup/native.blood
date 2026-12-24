@@ -1,0 +1,45 @@
+/// The windows and the shell calls of `shim/setup.h`.
+namespace gn.setup
+
+pub shareable extern service Shell {
+    @target(os = "linux", os = "windows")
+    fn ask(texts: [u8], kind: i32) -> i32 = "gnsetup_ask"
+    @target(os = "linux", os = "windows")
+    fn progress_open(texts: [u8]) -> i32 = "gnsetup_progress_open"
+    @target(os = "linux", os = "windows")
+    fn progress(percent: i32) -> () = "gnsetup_progress"
+    @target(os = "linux", os = "windows")
+    fn progress_close() -> () = "gnsetup_progress_close"
+    @target(os = "linux", os = "windows")
+    fn folder(which: i32, mut out: [u8]) -> u64 = "gnsetup_folder"
+    @target(os = "linux", os = "windows")
+    fn shortcut(link: [u8], target: [u8], dir: [u8]) -> i32 = "gnsetup_shortcut"
+    @target(os = "linux", os = "windows")
+    fn shortcut_target(link: [u8], mut out: [u8]) -> u64 = "gnsetup_shortcut_target"
+    @target(os = "linux", os = "windows")
+    fn number(key: [u8], name: [u8], value: u32) -> i32 = "gnsetup_number"
+    @target(os = "linux", os = "windows")
+    fn drop_key(key: [u8]) -> i32 = "gnsetup_drop_key"
+}
+
+/// Texts for one call: with a mark between them and a zero at the end.
+fn texts(move list: Vec<str>) -> str { "${std.text.join(list, "\x1e")}\0" }
+
+/// Yes or no, and whether the box was checked. With an empty `no` this is only a message.
+fn question(title: str, head: str, text: str, yes: str, no: str, check: str) -> (bool, bool) needs { Shell } {
+    let r = Shell.ask(std.bytes.of_str(texts([title.clone(), head.clone(), text.clone(), yes.clone(), no.clone(), check.clone()])), 0)
+    (r != 0, r >= 3)
+}
+
+fn special_folder(which: i32) -> str needs { Shell } {
+    let room: Vec<u8> = Vec.zeroed_u8(32768u64)
+    let n = Shell.folder(which, mut room)
+    std.text.from_utf8(room[0..n].to_vec()) ?? ""
+}
+
+/// Whether the shortcut starts this program. A shortcut of another program is never changed.
+fn starts(link: str, program: str) -> bool needs { Shell } {
+    let room: Vec<u8> = Vec.zeroed_u8(32768u64)
+    let n = Shell.shortcut_target(std.bytes.of_str("$link\0"), mut room)
+    same_path(std.text.from_utf8(room[0..n].to_vec()) ?? "", program)
+}

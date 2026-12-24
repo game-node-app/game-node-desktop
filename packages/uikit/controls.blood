@@ -238,6 +238,25 @@ pub fn segments<Msg>(mut v: ui.View<Msg>, key: str, items: [Segment], active: u6
     })
 }
 
+/// Five stars to pick from. `value` is in tenths of a star, and `labels` names each star. A second click on the
+/// last full star takes half of it away.
+pub fn stars<Msg>(mut v: ui.View<Msg>, key: str, label: str, labels: [str], value: u64, pick: |u64| -> Msg) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 2.0, align: .Center }, |mut v| {
+        for n in 0..labels.len() {
+            let full = (n + 1u64) * 10u64
+            let part = if value >= full { 1.0 } else if value + 10u64 <= full { 0.0 } else { (value + 10u64 - full).to_f32() / 10.0 }
+            v.row_ix(n, box_fixed(32.0, 32.0, v.style(ui.Style { radius: RADIUS_CONTROL, hover_bg: .Some(rgb(COLOR_RAISED)) })), |mut v| {
+                v.on_click(pick(if value == full { full - 5u64 } else { full }))
+                v.describe(if value > full - 10u64 && value <= full { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$label: ${labels[n]}")
+                v.stack("s", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 } }, |mut v| {
+                    icon(mut v, "o", .Star, 24.0, rgb(if part > 0.0 { COLOR_WARNING } else { COLOR_TEXT_MUTED }), 1.6)
+                    if part > 0.0 { v.stack("f", ui.Box { w: .Fixed { pt: 24.0 * part }, h: .Fixed { pt: 24.0 }, style: v.style(ui.Style { clip_children: true }) }, |mut v| { icon(mut v, "i", .StarFilled, 24.0, rgb(COLOR_WARNING), 2.0) }) }
+                })
+            })
+        }
+    })
+}
+
 pub fn choice_chip<Msg>(mut v: ui.View<Msg>, key: str, label: str, count: Option<u64>, on: bool, disabled: bool, move msg: Msg) {
     let style = v.style(ui.Style {
         bg: .Some(if on { subtle(COLOR_PRIMARY) } else { rgb(COLOR_SURFACE) })

@@ -75,6 +75,7 @@ pub struct Machine {
     pub autos: Map<str, AutoMatch> = Map.new()
     pub chosen: Map<str, Chosen> = Map.new()
     pub games: Map<u64, Game> = Map.new()
+    pub facts: Map<u64, GameFacts> = Map.new()
     pub favorites: Map<u64, Favorite> = Map.new()
     pub excluded: Set<str> = Set.new()
     pub hidden: Set<str> = Set.new()
@@ -123,6 +124,21 @@ pub struct Machine {
     pub suggest_op: u64 = 0
     pub suggest_key: str = ""
 
+    mood: gn.contract.Mood = .Any
+    length: gn.contract.GameLength = .Any
+    pick: str = ""
+    drawn: Set<str> = Set.new()
+    draws: u64 = 0
+    draw_again: bool = false
+    facts_op: u64 = 0
+    facts_from: i64 = 0
+    name_op: u64 = 0
+    names_from: i64 = 0
+    /// What the question `name_op` is about.
+    name_category: u64 = 0
+    name_uid: str = ""
+    name_title: str = ""
+
     pub selected: Set<str> = Set.new()
     pub anchor: str = ""
     pub focus: str = ""
@@ -153,6 +169,8 @@ pub fn Machine.next_op(mut m: Machine) -> u64 {
 pub fn Machine.active(m: Machine) -> bool { !(m.phase is .Inactive) }
 fn ready(m: Machine) -> bool { m.phase is .Ready }
 fn online(m: Machine) -> bool { m.access is .Verified && ready(m) }
+/// What GameNode shows to everybody may be read: games, searches and pictures.
+fn reachable(m: Machine) -> bool { m.access is .Verified | .Guest && ready(m) }
 
 pub fn Machine.provider(m: Machine, id: str) -> Option<ProviderRef> {
     for p in m.providers { if p.id == id { return .Some(p.clone()) } }
@@ -160,8 +178,10 @@ pub fn Machine.provider(m: Machine, id: str) -> Option<ProviderRef> {
 }
 
 pub fn Machine.network_block(m: Machine) -> Option<gn.contract.Reason> {
-    match m.access { .Unverified => .Some(.NeedsVerifiedSession), .Offline => .Some(.Offline), .Verified => .None }
+    match m.access { .Unverified => .Some(.NeedsVerifiedSession), .Guest => .Some(.NeedsAccount), .Offline => .Some(.Offline), .Verified => .None }
 }
+/// The same for what needs no account.
+fn search_block(m: Machine) -> Option<gn.contract.Reason> { if m.access is .Guest { .None } else { m.network_block() } }
 
 /// The match category and the id GameNode knows the entry by, as one text key.
 fn lookup_uid(m: Machine, e: Entry) -> Option<(u64, str)> {
@@ -243,6 +263,13 @@ fn row_of(m: Machine, e: Entry) -> gn.contract.Row {
         playtime: m.playtime.lookup(e.key).unwrap_or(gn.contract.PlaytimeView { source: .Internal })
         running: m.running.contains(e.key), session_started_at: m.running.lookup(e.key)
     }
+}
+
+/// One game as the library shows it, also while the rows are not made.
+pub fn Machine.row(m: Machine, key: str) -> Option<gn.contract.Row> {
+    let .Some(e) = m.entries.get_view(key) else { return .None }
+    if !e.visible() || m.excluded.contains(key) { return .None }
+    .Some(row_of(m, e))
 }
 
 pub fn Machine.effective_scope(m: Machine) -> gn.contract.LibraryScope {
@@ -632,6 +659,7 @@ fn cache_loaded(mut m: Machine, op: u64, move cache: Cache) {
     for x in c.chosen { m.chosen.insert(x.entry_key.clone(), x.clone()) }
     let games = std.mem.take(mut c.games)
     for g in move games { m.games.insert(g.id, move g) }
+    for f in c.facts { m.facts.insert(f.id, f) }
     for f in c.favorites { m.favorites.insert(f.0, f.1) }
     for k in c.excluded { m.excluded.insert(k.clone()) }
     for k in c.hidden { m.hidden.insert(k.clone()) }
@@ -729,7 +757,9 @@ fn scanned(mut m: Machine, op: u64, provider: str, records: Vec<Record>, error: 
     if m.scan_waiting.is_empty() {
         if m.scan_again { start_scan(mut m) } else {
             plan_lookups(mut m)
+            plan_names(mut m)
             plan_covers(mut m, true)
+            plan_facts(mut m)
         }
     }
 }
@@ -830,7 +860,9 @@ pub fn Machine.set_access(mut m: Machine, access: gn.contract.Access) {
     let became = access is .Verified && !(m.access is .Verified)
     m.access = access
     plan_lookups(mut m)
+    plan_names(mut m)
     plan_covers(mut m, false)
+    plan_facts(mut m)
     if became { sync_account(mut m) }
     if !(access is .Verified) { stop_adding(mut m) }
     settle(mut m)
@@ -912,6 +944,7 @@ fn looked_up(mut m: Machine, op: u64, category: u64, found: Vec<(str, Game)>, er
     m.fx.push(.SaveMatches { category, uids: asked.1.clone() })
     plan_lookups(mut m)
     plan_covers(mut m, false)
+    plan_facts(mut m)
 }
 
 /// The large cover of an image on the IGDB host; other addresses are never requested.
@@ -941,7 +974,7 @@ fn wants_cover(m: Machine, id: u64, retry: bool) -> bool {
 }
 
 fn plan_covers(mut m: Machine, retry: bool) {
-    if !online(m) { return }
+    if !reachable(m) { return }
     let ids: Vec<u64> = []
     for e in m.entries.values_view() {
         if !e.visible() || m.excluded.contains(e.key) { continue }
@@ -951,7 +984,7 @@ fn plan_covers(mut m: Machine, retry: bool) {
 }
 
 fn queue_covers(mut m: Machine, ids: Vec<u64>) {
-    if !online(m) { return }
+    if !reachable(m) { return }
     for id in ids { if wants_cover(m, id, true) && !m.cover_running.contains(id) && !m.cover_waiting.contains(id) { m.cover_waiting.push(id) } }
     start_covers(mut m)
 }
@@ -981,8 +1014,13 @@ fn cover_done(mut m: Machine, game_id: u64, file: Option<str>) {
 }
 
 fn plan_artwork(mut m: Machine) {
-    if !online(m) { return }
+    if !reachable(m) { return }
     let want = match m.catalog.focused { .Some(id) => Option.Some(id), .None => if m.layout.detail_open { selected_game(mut m) } else { Option<u64>.None } }
+    // The first page shows the picture of the last game.
+    if want is .None || want is .Some(id) && m.artwork_known.contains(id) {
+        m.refresh()
+        if last_played(m, played(m)) is .Some(n) && m.rows[n].status.game_id() is .Some(id) { want = .Some(id) }
+    }
     m.artwork_game = want.unwrap_or(0u64)
     if m.artwork_game == 0u64 || m.artwork_op != 0u64 || m.artwork_known.contains(m.artwork_game) { return }
     let op = m.next_op()
@@ -1097,6 +1135,7 @@ pub fn Machine.set_inferred(mut m: Machine, key: str, game: Option<Game>) {
     }
     m.rows_stale = true
     plan_covers(mut m, false)
+    plan_facts(mut m)
 }
 
 pub fn Machine.approve_target(mut m: Machine, key: str, revision: u64) -> bool {
@@ -1205,6 +1244,9 @@ fn dispatch(mut m: Machine, input: gn.contract.LibraryInput) {
             if id is .Some(g) { if m.catalog.games.any(|x| x.id == g) { m.catalog.focused = .Some(g) } }
         }
         .OpenAddForGame { game_id, title, cover_url } => add_catalog_game(mut m, game_id, title, cover_url)
+        .SetMood(x) => { let l = m.length; draw_input(mut m, x, l) }
+        .SetGameLength(x) => { let mood = m.mood; draw_input(mut m, mood, x) }
+        .DrawGame => { m.draw_again = true }
         .ResetExcluded => { if !m.excluded.is_empty() { m.excluded = Set.new(); m.fx.push(.SaveExcluded); m.rows_stale = true } }
         .RemoveEntry { key, allow_rediscovery } => remove_entry(mut m, key, allow_rediscovery)
     }
@@ -1233,7 +1275,9 @@ pub fn Machine.event(mut m: Machine, move ev: Event) {
             .Match => match_searched(mut m, op, games, error)
             .Suggest => suggestions_found(mut m, op, games, error)
             .Catalog => catalog_searched(mut m, op, games, complete, error)
+            .Name => named(mut m, op, games, error)
         }
+        .FactsRead { op, ids, list, error } => facts_read(mut m, op, ids, list, error)
         .EntryRead { op, game_id, entry, error } => entry_read(mut m, op, game_id, entry, error)
         .EntryWritten { op, game_id, error } => entry_written(mut m, op, game_id, error)
         .CollectionsListed { op, list, error } => collections_listed(mut m, op, list, error)

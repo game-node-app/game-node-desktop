@@ -17,6 +17,19 @@ test "the manifest answers by title, alias, folder and program" {
     assert execution_rules("Store Only", m.exact("Store Only")[0].definition, "/g/x") is .None
 }
 
+test "a game of a store has its rules by its id there" {
+    let m = Manifest.parse(SMALL.clone()) ?? Manifest {}
+    assert m.of_store("gog", "34") is .Some(g) && g.title == "A \"B\": C"
+    assert m.of_store("gog", "12") is .None && m.of_store("", "12") is .None
+    let rules = "files:\n  \"<root>/userdata/<storeUserId>/12/remote\":\n    tags:\n      - save\n  \"<base>/s\": {}\n  \"<root>/<game>/t\": {}\nsteam:\n  id: 12\n"
+    let out = store_rules(rules, "C:\\Shop [x]")
+    assert out.starts_with("files:\n  \"C:/Shop [[]x[]]/userdata/<storeUserId>/12/remote\":\n    tags:\n      - save\n  \"<base>/s\": {}\n") && out.contains("steam:\n  id: 12")
+    assert execution_rules("G", out, "D:\\G") is .Some(r) && r.contains("\"D:/G/t\"")
+    // Without the folder of the store only the other rules stay.
+    let less = store_rules(rules, "")
+    assert !less.contains("userdata") && !less.contains("tags") && less.contains("<base>/s")
+}
+
 test "the plugins say which store list has which number" {
     let ids: Vec<(str, str)> = [("one", "12"), ("two", "34"), ("three", "56"), ("", "78")]
     let stores: Vec<StoreInfo> = [StoreInfo { id: "b", plugin_id: "x.b", name: "B", category: .Some(5u64), save_list: "two" }, StoreInfo { id: "a", plugin_id: "x.a", name: "A", category: .Some(1u64), save_list: "one" }, StoreInfo { id: "c", plugin_id: "x.c", name: "C", category: .Some(9u64) }]

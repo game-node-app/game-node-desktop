@@ -110,7 +110,7 @@ fn platform_filter(mut m: Machine, on: bool) {
 fn search_match(mut m: Machine) {
     if !m.dialog.open { return }
     let query = m.dialog.query.trim()
-    if m.network_block() is .Some(r) { m.dialog.search = .Failed(.Blocked(r)); return }
+    if search_block(m) is .Some(r) { m.dialog.search = .Failed(.Blocked(r)); return }
     if query.is_empty() { m.dialog.search = .Idle; m.dialog.games = []; return }
     let op = m.next_op()
     m.dialog.search = .Running(op)
@@ -150,6 +150,7 @@ fn confirm_match(mut m: Machine) {
     m.dialog = MatchDialog {}
     choose(mut m, key, .Some(id), false)
     plan_covers(mut m, false)
+    plan_facts(mut m)
 }
 
 fn mark_no_game(mut m: Machine) {
@@ -198,7 +199,7 @@ pub fn rank_suggestions(title: str, years: Vec<i64>, games: Vec<Game>) -> Vec<gn
 }
 
 fn plan_suggestions(mut m: Machine) {
-    if !online(m) { return }
+    if !reachable(m) { return }
     let key = only_selected(mut m)
     if key.is_empty() || m.suggestions.contains(key) { return }
     let .Some(e) = m.entries.lookup(key) else { return }
@@ -246,7 +247,7 @@ fn catalog_search(mut m: Machine, query: str) {
     m.catalog = CatalogSession { query: query.clone() }
     let text = query.trim()
     if gn.text.count(text) < 2u64 { return }
-    if !online(m) { m.catalog.status = .Offline; return }
+    if !reachable(m) { m.catalog.status = .Offline; return }
     let op = m.next_op()
     m.catalog.status = .Loading
     m.catalog.op = op

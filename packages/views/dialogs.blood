@@ -2,14 +2,14 @@
 namespace gn.views
 
 fn dialogs(a: App, mut v: ui.View<Msg>) {
-    if a.snap.library is .Some(l) {
-        if l.match_dialog is .Some(m) { match_dialog(a, mut v, m) }
-        if l.add_dialog is .Some(d) { add_dialog(a, mut v, l, d) }
-    }
+    // A notification can open the recap over another window, and the recap opens windows of its own.
+    let recap = a.snap.recap is .Some(r) && r.open
+    if !recap { game_dialogs(a, mut v) }
     if a.snap.tools.modal is .Some(t) { tool_dialog(a, mut v, t) }
-    if a.snap.achievements is .Some(x) { achievement_dialog(a, mut v, x) }
+    if !recap { achievements_over(a, mut v) }
     for d in a.dialogs {
         match d {
+            .Share(key) => { if !recap { share_dialog(a, mut v, key) } }
             .Palette => palette(a, mut v)
             .Shortcuts => shortcuts(a, mut v)
             .SaveView => save_view(a, mut v, 0u64)
@@ -28,10 +28,24 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
         }
     }
     if a.snap.local.pending_claim is .Some(c) { claim(a, mut v, c) }
+    if recap && a.snap.recap is .Some(r) {
+        recap_dialog(a, mut v, r)
+        game_dialogs(a, mut v)
+        achievements_over(a, mut v)
+        for d in a.dialogs { if d is .Share(key) { share_dialog(a, mut v, key) } }
+    }
     plugin_dialogs(a, mut v)
     if a.menu is .Select(name) && (!a.showing(.Settings) || name.starts_with("plugin-choice:")) { pick_menu(a, mut v, name) }
     if a.signed_in() && !a.snap.sync.explained && !a.showing(.SyncInfo) { sync_info(a, mut v) }
 }
+
+fn game_dialogs(a: App, mut v: ui.View<Msg>) {
+    let .Some(l) = a.snap.library else { return }
+    if l.match_dialog is .Some(m) { match_dialog(a, mut v, m) }
+    if l.add_dialog is .Some(d) { add_dialog(a, mut v, l, d) }
+}
+
+fn achievements_over(a: App, mut v: ui.View<Msg>) { if a.snap.achievements is .Some(x) { achievement_dialog(a, mut v, x) } }
 
 /// The parts of the name of a list, such as "keep:<id>"; most names have only the first. It is not the
 /// key of a game.

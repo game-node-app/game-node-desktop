@@ -1,0 +1,121 @@
+/// The side of Home: the play time of the last days, and the last sessions. Each session opens the diary.
+namespace gn.views
+
+const WEEK_BARS_H: f32 = 84.0
+const SESSION_ROW: f32 = 56.0
+const SIDE_MIN: f32 = 412.0
+const SIDE_MAX: f32 = 480.0
+
+/// Where the parts of Home go. A wide window gets more parts side by side, never larger ones.
+struct HomePlan { columns: u64, main: f32, side: f32 = 0.0 }
+
+/// `w` is the room without the edges.
+fn home_plan(w: f32, sessions: u64) -> HomePlan {
+    if w >= 1600.0 && sessions >= 5u64 {
+        let side = std.num.clamp<f32>(w * 0.21, SIDE_MIN, SIDE_MAX)
+        return HomePlan { columns: 3, main: std.num.min<f32>(1400.0, w - side * 2.0 - PAD * 2.0), side }
+    }
+    if w >= 1180.0 {
+        let side = std.num.clamp<f32>(w * 0.28, SIDE_MIN, SIDE_MAX)
+        return HomePlan { columns: 2, main: std.num.min<f32>(1500.0, w - side - PAD), side }
+    }
+    HomePlan { columns: 1, main: w }
+}
+
+fn HomePlan.width(p: HomePlan) -> f32 { p.main + (p.columns - 1u64).to_f32() * (p.side + PAD) }
+
+const DAYS_EN: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const DAYS_PT: [str; 7] = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"]
+const DAYS_SHORT_EN: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const DAYS_SHORT_PT: [str; 7] = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"]
+
+/// The number of the day of the week, `back` days ago; 0 is Sunday. Day 0 of the clock was a Thursday.
+fn weekday(a: App, back: u64) -> u64 {
+    let n = (local_day(a, a.snap.now) - back.to_i64() + 4) % 7
+    // A clock that is wrong can tell a day before day 0.
+    (if n < 0 { n + 7 } else { n }).to_u64()
+}
+
+/// The play time per day, as bars.
+fn week_bars(a: App, mut v: ui.View<Msg>, days: Vec<i64>, w: f32) {
+    let most: i64 = 1
+    for d in days { most = std.num.max<i64>(most, d) }
+    let gap: f32 = 8.0
+    let one = (w - gap * (days.len() - 1u64).to_f32()) / days.len().to_f32()
+    v.row("bars", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: WEEK_BARS_H + 42.0 }, gap }, |mut v| {
+        for n in 0..days.len() {
+            let seconds = days[n]
+            let back = days.len() - 1u64 - n
+            let day = weekday(a, back)
+            let today = back == 0u64
+            let time = if seconds >= 60 { long_time(a, .Some(seconds)) } else { a.t("home.noPlay") }
+            v.col_ix(n, ui.Box { w: .Fixed { pt: one }, h: .Fill, align: .Center, justify: .End, gap: 4.0, style: v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL }) }, |mut v| {
+                v.describe(0u8, "${match a.loc { .En => DAYS_EN[day], .PtBr => DAYS_PT[day] }}: $time")
+                // Only the longest day has its number here; the others tell theirs under the pointer.
+                if seconds == most && seconds >= 60 { gn.uikit.txt(mut v, "m", short_time(a, .Some(seconds)), gn.uikit.Ink { size: 11.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
+                if seconds >= 60 {
+                    let h = std.num.max<f32>(4.0, WEEK_BARS_H * seconds.to_f32() / most.to_f32())
+                    v.rect("b", ui.Box { w: .Fixed { pt: std.num.min<f32>(24.0, one) }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)), radii: .Some(ui.CornerRadii { tl: 4.0, tr: 4.0, br: 0.0, bl: 0.0 }) }) })
+                } else { v.rect("z", ui.Box { w: .Fixed { pt: std.num.min<f32>(24.0, one) }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)) }) }) }
+                gn.uikit.txt(mut v, "d", if today { a.t("Diary::Today") } else { match a.loc { .En => DAYS_SHORT_EN[day].clone(), .PtBr => DAYS_SHORT_PT[day].clone() } }, gn.uikit.Ink { size: 11.0, weight: if today { .SemiBold } else { .Regular }, color: if today { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DIMMED } })
+            })
+            tip(mut v, time)
+        }
+    })
+}
+
+/// "Today", "Yesterday", the day of the week, or the date.
+fn session_day(a: App, at: i64) -> str {
+    let days = local_day(a, a.snap.now) - local_day(a, at)
+    if days < 2 || days >= 7 { return day_text(a, at) }
+    let n = weekday(a, days.to_u64())
+    match a.loc { .En => DAYS_EN[n].clone(), .PtBr => DAYS_PT[n].clone() }
+}
+
+/// "Yesterday, 21:10 · 1 h 42 min"
+fn session_line(a: App, s: gn.contract.HomeSession) -> str {
+    let when = "${session_day(a, s.started_at)}, ${time_text(a, s.started_at)}"
+    if s.ended_at is .Some(at) { "$when · ${long_time(a, .Some(at - s.started_at))}" } else { "$when · ${a.t("Library::Running")}" }
+}
+
+fn session_rows(a: App, mut v: ui.View<Msg>, list: Vec<gn.contract.HomeSession>, rows: u64, w: f32) {
+    v.col("list", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }, |mut v| {
+        for n in 0..std.num.min<u64>(rows, list.len()) {
+            let s = list[n]
+            let look = v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL })
+            v.row_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: SESSION_ROW }, gap: 12.0, align: .Center, style: look }, |mut v| {
+                v.on_click(.Diary(s.entry_key.clone()))
+                v.describe(0u8, a.t1("home.openDiary", s.title))
+                cover(a, mut v, "c", s.cover_file, s.title, 36.0, 48.0, gn.uikit.RADIUS_XS, false, false)
+                v.col("t", ui.Box { w: .Fixed { pt: w - 48.0 }, h: .Hug, gap: 2.0 }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "n", s.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    gn.uikit.txt_fill(mut v, "w", session_line(a, s), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                })
+            })
+        }
+    })
+}
+
+/// The week with some of the last sessions below it; `rows` can be 0.
+fn week_card(a: App, mut v: ui.View<Msg>, x: gn.contract.HomeView, rows: u64, w: f32) {
+    let room = w - 42.0
+    let total: i64 = 0
+    for d in x.days { total += d }
+    v.col("week", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, style: card_style(mut v) }, |mut v| {
+        v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.txt(mut v, "t", a.t("home.week"), gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.flex(mut v, "f")
+            if total >= 60 { gn.uikit.txt(mut v, "s", long_time(a, .Some(total)), gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY }) }
+        })
+        week_bars(a, mut v, x.days, room)
+        if rows > 0u64 { session_rows(a, mut v, x.sessions, rows, room) }
+    })
+}
+
+/// The sessions alone, for the third column.
+fn sessions_card(a: App, mut v: ui.View<Msg>, x: gn.contract.HomeView, w: f32) {
+    v.col("sessions", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, style: card_style(mut v) }, |mut v| {
+        gn.uikit.txt(mut v, "t", a.t("home.sessions"), gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        session_rows(a, mut v, x.sessions, x.sessions.len(), w - 42.0)
+    })
+}

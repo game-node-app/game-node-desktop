@@ -1,0 +1,7 @@
+namespace gn.contract
+
+test "a card for a picture goes through the arguments of a program" {
+    let c = RecapCard { label: "Sessão", title: "A \"B\" C", time: "2 h", total: "", unlocks: "1", names: "x · y", cover: "C:\\a b\\c.jpg", picture: "" }
+    assert c.parts().len() == 8u64 && RecapCard.of(c.parts()) is .Some(back) && back == c
+    assert RecapCard.of(["only", "two"]) is .None
+}

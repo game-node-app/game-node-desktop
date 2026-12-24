@@ -148,6 +148,7 @@ pub fn reason(a: App, r: gn.contract.Reason) -> str {
         .NoInstallRule => a.t("Library::This store cannot install games from GameNode.")
         .MissingField => a.t("Library::Details this action needs are missing. Rescan to refresh them.")
         .NeedsVerifiedSession => a.t("Library::Your GameNode session is not verified yet. Retry the connection.")
+        .NeedsAccount => a.t("Library::Sign in to your GameNode account to use this.")
         .Offline => a.t("Library::GameNode cannot be reached right now.")
         .NotMatched => a.t("Library::Match this game to a GameNode game first.")
         .NoMatchedGames => a.t("Library::None of the selected games is matched to a GameNode game.")

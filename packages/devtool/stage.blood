@@ -1,6 +1,7 @@
 /// Builds GameNode Desktop and puts everything it needs in one folder: dist/linux/GameNode or
-/// dist/windows/GameNode. The folder can be moved: the program looks for its files beside itself, and
-/// the installer in it installs it for one user.
+/// dist/windows/GameNode. The folder can be moved: the program looks for its files beside itself.
+/// `--archive` makes the one file that people download: an archive with an installer for Linux, and a
+/// setup program for Windows.
 namespace gn.dev
 
 const VERSION: str = "0.1.0"
@@ -11,7 +12,7 @@ struct Target { os: str, entrypoint: str }
 struct Manifest { name: str, targets: Vec<Target> = [] }
 
 /// A program of the app: its package, its place in the folder, and its name for a person.
-struct Program { package: str, place: str, title: str, manifest: str = "" }
+struct Program { package: str, place: str, title: str, manifest: str = "", look: str = "packages/gamenode/assets/gamenode.manifest" }
 
 fn stem(file: str) -> str { let n = file.rfind(".") ?? return file.clone(); file[0u64..n].clone() }
 
@@ -52,7 +53,7 @@ fn resource(top: str, p: Program) -> str needs { std.sys.Fs, std.sys.Process } f
     let numbers = "${std.text.replace(VERSION, ".", ",")},0"
     let art = "$top/packages/gamenode/assets/gamenode"
     let lines: Vec<str> = [
-        "1 ICON \"$art.ico\"", "1 24 \"$art.manifest\"", "1 VERSIONINFO", "FILEVERSION $numbers", "PRODUCTVERSION $numbers", "FILEOS 0x40004", "FILETYPE 0x1", "{"
+        "1 ICON \"$art.ico\"", "1 24 \"$top/${p.look}\"", "1 VERSIONINFO", "FILEVERSION $numbers", "PRODUCTVERSION $numbers", "FILEOS 0x40004", "FILETYPE 0x1", "{"
         "  BLOCK \"StringFileInfo\" { BLOCK \"040904B0\" {"
     ]
     for (k, v) in [("CompanyName", "GameNode"), ("FileDescription", p.title.clone()), ("FileVersion", VERSION.clone()), ("InternalName", file.clone()), ("OriginalFilename", file.clone()), ("ProductName", "GameNode Desktop"), ("ProductVersion", VERSION.clone())] { lines.push("    VALUE \"$k\", \"$v\"") }
@@ -93,9 +94,21 @@ fn build_plugins(top: str, system: str, end: str, out: str) -> () needs { std.sy
     place_manifests(list, out)?
 }
 
+/// The last bytes of a setup program, after the package and its length. `gn.setup` looks for them.
+pub const SETUP_TAIL: str = "GNSETUP1"
+
+/// Puts a package at the end of the setup program.
+pub fn with_package(program: Vec<u8>, package: Vec<u8>) -> Vec<u8> {
+    let out = program.clone()
+    out.push_bytes(package)
+    for n in 0..8u64 { out.push(((package.len() >> (n * 8u64).to_u32()) & 0xffu64).to_u8()) }
+    out.push_bytes(std.bytes.of_str(SETUP_TAIL))
+    out
+}
+
 /// Puts the folder in one file. The .pdb files stay out: they are only for a debugger.
-fn archive(top: str, out: str, windows: bool) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
-    let target = "$top/dist/GameNode-Desktop-Blood-$VERSION-${if windows { "windows-x64.zip" } else { "linux-x64.tar.gz" }}"
+fn archive(top: str, out: str, windows: bool, release: bool) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let target = "$top/dist/GameNode-Desktop-${if windows { "Setup-$VERSION.exe" } else { "Blood-$VERSION-linux-x64.tar.gz" }}"
     if windows {
         let a = zip.Archive.new()
         for f in files_in(out)? {
@@ -103,7 +116,9 @@ fn archive(top: str, out: str, windows: bool) -> () needs { std.sys.Fs, std.sys.
             let data = load("$out/$f")?
             try { a.put("GameNode/$f", data, .Deflated)? } catch { e => fail stop("cannot pack $f: $e") }
         }
-        save(target, a.to_bytes())?
+        let setup = Program { package: "gn.setup", place: "GameNode-Desktop-Setup.exe", title: "GameNode Desktop Setup", look: "packages/setup/setup.manifest" }
+        build_all(top, [setup.clone()], "$top/dist/setup", true, release)?
+        save(target, with_package(load("$top/dist/setup/${setup.place}")?, a.to_bytes()))?
     } else { let _ = run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--exclude=*.pdb", "-czf", target.clone(), "-C", folder_of(out), "GameNode"], top)? }
     let size = try { std.sys.Fs.stat(target)?.len } catch { _ => 0u64 }
     say("$target (${std.text.fmt_f64_fixed(size.to_f64() / 1000000.0, 1u64)} MB)")
@@ -136,7 +151,7 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     copy("$top/LICENSE", "$out/LICENSE.txt")?
     let now = try { std.time.Timestamp { ns: std.num.parse_i64(std.os.env("SOURCE_DATE_EPOCH") ?? "")? * 1_000_000_000 } } catch { _ => std.sys.Clock.wall() }
     save("$out/assets/version.txt", std.bytes.of_str("$VERSION\n${std.time.format_rfc3339(now)[0u64..10u64]}\n"))?
-    for name in ["install", "uninstall"] { let f = if windows { "$name.ps1" } else { "$name.sh" }; copy("$top/packaging/$system/$f", "$out/$f")? }
+    if !windows { for name in ["install.sh", "uninstall.sh"] { copy("$top/packaging/linux/$name", "$out/$name")? } }
     say(out)
-    if has(options, "--archive") { archive(top, out, windows)? }
+    if has(options, "--archive") { archive(top, out, windows, release)? }
 }

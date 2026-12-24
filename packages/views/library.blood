@@ -654,7 +654,7 @@ fn nothing(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, e: gn.contra
             let body = if n == 0u64 { "" } else { a.tn("Library::1 active filter may be hiding results.", "Library::{} active filters may be hiding results.", n) }
             gn.uikit.empty_state(mut v, "nores", .Search, title, body, w, |mut v| {
                 gn.uikit.button(mut v, "r", a.t("Library::Clear filters"), gn.uikit.Btn { h: 32.0, icon: .Some(.ArrowBackUp) }, .All([.Fill { name: "search", text: "" }, .Lib(.SetFilters(gn.contract.LibraryFilters {})), .Lib(.SetScope(.All))]))
-                if !l.search.trim().is_empty() && a.signed_in() { gn.uikit.button(mut v, "g", a.t("Library::Search GameNode"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Compass) }, .All([.Go(.Catalog), .Fill { name: "catalog", text: l.search.clone() }])) }
+                if !l.search.trim().is_empty() && (a.signed_in() || a.guest()) { gn.uikit.button(mut v, "g", a.t("Library::Search GameNode"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Compass) }, .All([.Go(.Catalog), .Fill { name: "catalog", text: l.search.clone() }])) }
             })
         }
     }
@@ -682,7 +682,7 @@ fn first_run(a: App, mut v: ui.View<Msg>) {
         })
         v.col("steps", ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 2.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY)), radius: gn.uikit.RADIUS_MD, pad: ui.Insets.all(6.0) }) }, |mut v| {
             let who = user_name(a)
-            step_row(mut v, 0u64, a.signed_in(), a.t("Library::Sign in to GameNode"), if who.is_empty() { "" } else { a.t1("Library::Account {} connected", who) }, "", false, .None)
+            step_row(mut v, 0u64, a.signed_in(), a.t("Library::Sign in to GameNode"), if who.is_empty() { a.t("Library::Sign in to keep your history") } else { a.t1("Library::Account {} connected", who) }, a.t("Shell::Sign in"), false, .Go(.SignIn))
             step_row(mut v, 1u64, false, a.t("Library::Connect a store"), first_store(a), a.t("Library::Connect"), true, .Settings(.Stores))
             step_row(mut v, 2u64, false, a.t("Library::Add a DRM-free folder"), a.t("Library::GameNode finds the executables"), a.t("Library::Choose folder…"), false, .Do(.Local(.AddWatch)))
         })
@@ -703,7 +703,7 @@ fn batch_bar(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
     let review = reviewable(l)
     let known = !picked(l, |r| r.gamenode is .Some(g) && g.status is .Some(_)).is_empty()
     let all_fav = !matched.is_empty() && stars.len() >= matched.len()
-    let why_match = if l.access is .Offline { reason(a, .Offline) } else if !(l.access is .Verified) { reason(a, .NeedsVerifiedSession) } else if review.is_empty() { a.t("Library::Not matched") } else { "" }
+    let why_match = if l.access is .Offline { reason(a, .Offline) } else if l.access is .Unverified { reason(a, .NeedsVerifiedSession) } else if review.is_empty() { a.t("Library::Not matched") } else { "" }
     let words = gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY }
     let count = gn.uikit.Ink { size: 12.0, weight: .Bold, color: gn.uikit.COLOR_ON_PRIMARY }
     let label = gn.uikit.Ink { size: 14.0, weight: .Medium }

@@ -43,6 +43,9 @@ pub struct Core {
     pub stores: Vec<StoreAccount> = []
     pub play: Play = Play {}
     pub ach: Ach = Ach {}
+    pub recaps: Recaps = Recaps {}
+    pub diary: Diary = Diary {}
+    pub share: Shares = Shares {}
     pub local: Local = Local {}
     pub tools: Tools = Tools {}
     settings: gn.contract.Settings = gn.contract.Settings {}
@@ -132,8 +135,14 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Submitted { gen, results, stopped } => submitted(mut c, gen, results, stopped)
         .Achievements { store, gen, results } => ach_answer(mut c, store, gen, results)
         .AchievementCache { store, account, games } => ach_loaded(mut c, store, account, games)
-        .AchievementList { store, account, id, list } => ach_read(mut c, store, account, id, list)
+        .AchievementList { store, account, id, list } => { diary_listed(mut c, store, id, list); ach_read(mut c, store, account, id, list) }
         .Opened(ok) => { if !ok { c.snap.open_errors += 1u64; c.dirty = true } }
+        .Captures { recap, files } => recap_captures(mut c, recap, files)
+        .AllCaptures { search, list } => diary_captures(mut c, search, list)
+        .CaptureSent { share, account, file, trouble } => share_done(mut c, share, account, file, trouble)
+        .RatingRead { recap, rating } => recap_rating(mut c, recap, rating)
+        .Rated(ok) => recap_rated(mut c, ok)
+        .ImageCopied(ok) => { if ok { c.snap.images_copied += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true }
         .Copied(ok) => { if !ok { c.snap.copy_errors += 1u64; c.dirty = true } }
         .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.dirty = true }
         .LogLines(lines) => { match lines { .Some(l) => { c.snap.log = l.clone(); c.snap.log_state = .Ready }, .None => { c.snap.log_state = .Failed } }; c.dirty = true }
@@ -164,13 +173,14 @@ pub fn Core.tick(mut c: Core) {
     if notice != (c.auth.notice is .Some(_)) { c.dirty = true }
     play_tick(mut c)
     ach_tick(mut c)
+    recap_tick(mut c)
     local_tick(mut c)
     tool_tick(mut c)
     flow(mut c)
 }
 
 fn start_scope(mut c: Core) {
-    c.m.layout.scope = match c.settings.preferences.start_scope { .Last => c.m.layout.scope.clone(), .All => .All, .Installed => .Installed, .Favorites => .Favorites, .Recent => .Recent }
+    c.m.layout.scope = match c.settings.preferences.start_scope { .Home | .Last => c.m.layout.scope.clone(), .All => .All, .Installed => .Installed, .Favorites => .Favorites, .Recent => .Recent }
 }
 
 fn start_at_login(mut c: Core, before: Option<gn.contract.Settings>) {
@@ -224,20 +234,23 @@ fn follow_session(mut c: Core) {
     if !c.booted { return }
     let access: gn.contract.Access = .Unverified
     let user: Option<gn.contract.User> = .None
+    let guest = false
     match c.auth.view() {
         .SignedIn(u) => { user = .Some(u.clone()); access = .Verified }
         .Verifying => { if !c.auth.restoring() { return }; user = c.user.clone() }
         .RestoreFailed => { user = c.user.clone() }
-        .SignedOut | .SigningOut => {}
+        .SignedOut | .SigningOut => { guest = true; access = .Guest }
         .Starting | .Pending { .. } => { return }
     }
-    let id = match user { .Some(u) => u.id.clone(), .None => "" }
+    let id = match user { .Some(u) => u.id.clone(), .None => if guest { gn.store.GUEST.clone() } else { "" } }
     if user != c.user && !(c.auth.view() is .Verifying | .RestoreFailed) {
         c.user = user.clone()
         c.writes.push(.Write([.User(user.clone())]))
     }
     if id != c.m.account {
+        // The open sessions close for the old account, before its data can move to the new one.
         play_reset(mut c)
+        if user is .Some(_) { c.writes.push(.Write([.Adopt(id.clone())])) }
         c.m.set_account(id)
         c.snap.achievements = .None
         plugins_account(mut c)
@@ -284,7 +297,7 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
             c.writes.push(.View { op, id, change: .View { account: c.m.account.clone(), view: v } })
         }
         .SyncAccount(_) | .SyncFavorites(_) | .PushFavorite { .. } | .Lookup { .. } | .Search { .. } | .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. }
-        | .ListCollections(_) | .CreateCollection { .. } | .FetchCover { .. } | .FetchArtwork { .. } => c.jobs.push(.Lib { api: api_of(c), covers: c.setup.paths.covers_dir(), effect: move e })
+        | .ListCollections(_) | .CreateCollection { .. } | .FetchCover { .. } | .FetchArtwork { .. } | .ReadFacts { .. } => c.jobs.push(.Lib { api: api_of(c), covers: c.setup.paths.covers_dir(), effect: move e })
         _ => {
             if gn.store.library_change(c.m, e) is .Some(x) { c.writes.push(.Write([x])) }
             if e is .SaveChoice(_) | .ForgetChoice(_) { read_counters(mut c) }
@@ -306,6 +319,9 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Tool(input) => tool_input(mut c, input)
         .Account(input) => account_input(mut c, input)
         .Preference(p) => preference(mut c, p)
+        .Recap(x) => recap_input(mut c, x)
+        .Diary(x) => diary_input(mut c, x)
+        .Share(x) => share_input(mut c, x)
         .SetPlaytimeSource(s) => set_source(mut c, s)
         .SetSyncEnabled(on) => set_sync(mut c, gn.store.SyncPrefs { enabled: on, ..c.play.prefs })
         .MarkSyncExplained => set_sync(mut c, gn.store.SyncPrefs { explained: true, ..c.play.prefs })
@@ -355,6 +371,7 @@ fn web_url(c: Core, page: gn.contract.WebPage) -> str {
         .Game(id) => "$web/game/$id"
         .Library => if user.is_empty() { "" } else { "$web/library/$user" }
         .Profile => if user.is_empty() { "" } else { "$web/profile/$user" }
+        .Captures => if user.is_empty() { "" } else { "$web/profile/$user/captures" }
     }
 }
 
@@ -365,6 +382,7 @@ fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
         .StartWithWindows(on) => { next.start_with_windows = on }
         .StartMinimized(on) => { next.start_minimized = on }
         .CloseToTray(on) => { next.close_to_tray = on }
+        .SessionRecap(on) => { next.session_recap = on }
         .Locale(l) => { next.locale = l.clone() }
         .ShowStatusBar(on) => { next.show_status_bar = on }
         .StartScope(s) => { next.start_scope = s.clone() }
@@ -396,6 +414,7 @@ fn outside(mut c: Core, line: str) {
             c.snap.raise += 1u64
             // The snapshot that opens the window must have the library.
             c.watched = true
+            if line == RECAP_LINE { recap_open(mut c) }
             if line.starts_with(gn.account.NATIVE_ORIGIN) { c.auth.event(.Callback(line.clone())) }
         }
     }
@@ -466,6 +485,35 @@ fn watched_view(mut m: gn.library.Machine, watched: bool) -> Option<gn.contract.
     .None
 }
 
+/// The length of the newest session of a game that this computer saw.
+fn last_session(c: Core, key: str) -> Option<i64> {
+    let newest: i64 = 0
+    let out: Option<i64> = .None
+    for s in c.play.sessions { if s.key == key && s.started_at >= newest && s.ended_at is .Some(at) { newest = s.started_at; out = .Some(at - s.started_at) } }
+    out
+}
+
+/// How many sessions the first page can show.
+const HOME_SESSIONS: u64 = 11
+
+/// The week and the last sessions. A game that is hidden or gone is in neither.
+fn home_sessions(c: Core, mut h: gn.contract.HomeView) {
+    let week = c.now - (gn.contract.HOME_DAYS + 1u64).to_i64() * 86400
+    let spans: Vec<(i64, i64)> = []
+    for n in 0..c.play.sessions.len() {
+        // The newest session is the last one of the list.
+        let s = c.play.sessions[c.play.sessions.len() - 1u64 - n]
+        let end = s.ended_at ?? c.now
+        let shown = h.sessions.len() < HOME_SESSIONS
+        if (end < week && !shown) || end - s.started_at < DIARY_FROM && s.ended_at is .Some(_) { continue }
+        let .Some(row) = c.m.row(s.key) else { continue }
+        if row.hidden { continue }
+        spans.push((s.started_at, end))
+        if shown { h.sessions.push(gn.contract.HomeSession { entry_key: s.key.clone(), title: row.title.clone(), cover_file: row.cover_file.clone(), started_at: s.started_at, ended_at: s.ended_at }) }
+    }
+    h.days = if h.sessions.is_empty() { [] } else { gn.contract.days_of(spans, c.now, c.setup.info.utc_offset, gn.contract.HOME_DAYS) }
+}
+
 pub fn Core.publish(mut c: Core) {
     c.dirty = false
     c.snap.revision += 1u64
@@ -486,10 +534,15 @@ pub fn Core.publish(mut c: Core) {
                 .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), ..d })
                 .None => .None
             }
+            if next.home.last is .Some(g) { next.home.last_session = last_session(c, g.key) }
+            home_sessions(c, mut next.home)
             .Some(move next)
         }
         .None => .None
     }
+    recap_publish(mut c)
+    diary_publish(mut c)
+    c.snap.share = c.share.view.clone()
     c.snap.add_notice = c.m.notice()
     c.snap.sync = sync_view(c)
     c.snap.playtime_source = c.play.source.clone()

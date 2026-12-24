@@ -86,11 +86,14 @@ fn windows_build(text: str) -> u64 {
     if best > 5000u64 { best } else { 0 }
 }
 
+/// Permissions belong to an account of GameNode, so a guest cannot give them.
+fn no_account(c: Core) -> bool { c.m.account.is_empty() || c.m.account == gn.store.GUEST }
+
 /// The plugin may run now: it is on, it fits, and the account allows what it needs.
 fn active(c: Core, p: Plugin) -> bool {
     if !p.enabled { return false }
     if p.official { return true }
-    if c.m.account.is_empty() || !p.problem.is_empty() { return false }
+    if no_account(c) || !p.problem.is_empty() { return false }
     // The files change now.
     if c.px.busy.contains(p.manifest.id) && c.px.view.review is .Some(v) { if v.busy { return false } }
     let r = rights_of(c, p.manifest.id)
@@ -245,7 +248,7 @@ fn plugin_input(mut c: Core, i: gn.contract.PluginInput) {
     match i {
         .Import => {
             if c.px.view.reading || c.px.view.review is .Some(_) { return }
-            if c.m.account.is_empty() { plugin_trouble(mut c, "account"); return }
+            if no_account(c) { plugin_trouble(mut c, "account"); return }
             c.px.view.reading = true
             c.jobs.push(.Plugin(.Pick { title: host_texts(c).pick_plugin, kind: host_texts(c).kind_plugin }))
         }
@@ -299,7 +302,7 @@ fn plugin_input(mut c: Core, i: gn.contract.PluginInput) {
         }
         .SetPermission { plugin_id, permission, on } => {
             let .Some(x) = installed_of(c, plugin_id) else { return }
-            if c.m.account.is_empty() || !x.now.manifest.has(permission) { return }
+            if no_account(c) || !x.now.manifest.has(permission) { return }
             let r = rights_of(c, plugin_id)
             r.granted.retain(|g| g != permission)
             if on { r.granted.push(permission.clone()) }
@@ -737,7 +740,7 @@ fn plugin_views(c: Core) -> Vec<gn.contract.PluginInfo> {
         let on = active(c, p) && !c.px.problems.contains(m.id)
         let v = gn.contract.PluginInfo {
             plugin_id: m.id.clone(), provider_id: m.provider_id.clone(), name: m.name.clone(), icon: m.provider.icon.clone(), version: m.version.clone(), description: m.description.clone(), official: p.official, publisher: m.publisher.name.clone(), license: m.license.expression.clone(), source_url: m.source_url.clone()
-            running: on, enabled: p.enabled, needs_account: !p.official && c.m.account.is_empty(), native_access: m.native_access.clone(), permissions: [permission_view(x, p.official || r.granted.contains(x.id)) for x in m.permissions], grants: grants_view(c, r)
+            running: on, enabled: p.enabled, needs_account: !p.official && no_account(c), native_access: m.native_access.clone(), permissions: [permission_view(x, p.official || r.granted.contains(x.id)) for x in m.permissions], grants: grants_view(c, r)
             problem: if !p.problem.is_empty() { p.problem.clone() } else { c.px.problems.lookup(m.id) ?? "" }, has_form: m.configuration.declarative, has_window: m.configuration.external, can_update: !m.update_url.is_empty(), busy: c.px.busy.contains(m.id)
         }
         if p.problem == "api" || p.problem == "platform" { v.status = .Incompatible } else if !v.problem.is_empty() { v.status = .Failed }

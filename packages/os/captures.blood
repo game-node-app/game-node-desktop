@@ -1,0 +1,18 @@
+/// The folders where the system keeps pictures of the screen.
+namespace gn.os
+
+const USER_FOLDERS: str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders"
+
+/// Print Screen and the Game Bar of Windows. Linux has no common place.
+pub fn capture_folders() -> Vec<str> needs { Desk } {
+    if !std.os.windows() { return [] }
+    let out: Vec<str> = []
+    // The folder itself when the user moved it, else its usual place below the pictures or the videos.
+    for f in [("{B7BEDE81-DF94-4682-A7D8-57A52620B86F}", "My Pictures", "Screenshots"), ("{EDC0FE71-98D8-4F4A-B920-C8DC133CB165}", "My Video", "Captures")] {
+        let own = Desk.reg_get(USER_FOLDERS, f.0) ?? ""
+        let base = Desk.reg_get(USER_FOLDERS, f.1) ?? ""
+        let at = if !own.is_empty() { own } else if !base.is_empty() { join(base, f.2) } else { "" }
+        if !at.is_empty() && !out.contains(at) { out.push(at) }
+    }
+    out
+}

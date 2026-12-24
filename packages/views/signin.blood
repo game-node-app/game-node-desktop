@@ -121,6 +121,14 @@ pub fn signed_out(a: App, mut v: ui.View<Msg>) {
                     if auth is .SignedOut | .Pending { .. } {
                         v.col("p", ui.Box { h: .Hug, gap: 10.0 }, |mut v| { for p in PROVIDERS { provider_button(a, mut v, p, room) } })
                     }
+                    if auth is .SignedOut && a.snap.library is .Some(_) {
+                        v.col("guest", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+                            gn.uikit.para(mut v, "new", a.t("auth.createNote"), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                            gn.uikit.hr(mut v, "h")
+                            gn.uikit.button(mut v, "b", a.t("auth.guest"), gn.uikit.Btn { kind: .Ghost, fill: true }, .Go(.Home))
+                            gn.uikit.para(mut v, "t", a.t("auth.guestNote"), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                        })
+                    }
                     v.row("safe", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
                         gn.uikit.icon(mut v, "i", .Lock, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
                         gn.uikit.para(mut v, "t", a.t("auth.securityNote"), room - 22.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })

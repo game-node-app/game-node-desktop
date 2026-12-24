@@ -110,10 +110,10 @@ fn words() needs { sql.Db } fails { sql.Error } {
     for s in statuses { write([.AccountEntry { account: "u", game: 1u64, entry: .Some(gn.library.AccountEntry { id: "e", game_id: 1u64, status: .Some(s) }) }])?; assert load_library("u")?.cache.account_entries[0].status == .Some(s) }
 
     let locales: Vec<gn.contract.LocalePreference> = [.System, .En, .PtBr]
-    let starts: Vec<gn.contract.StartScopePreference> = [.Last, .All, .Installed, .Favorites, .Recent]
+    let starts: Vec<gn.contract.StartScopePreference> = [.Last, .All, .Installed, .Favorites, .Recent, .Home]
     let channels: Vec<gn.contract.ToolChannel> = [.Stable, .Nightly]
-    for n in 0..5u64 {
-        let s = gn.contract.Settings { preferences: gn.contract.AppPreferences { locale: locales[n % 3u64], start_scope: starts[n], tool_default_channel: channels[n % 2u64], shared_excluded: ["a", "b"], start_with_windows: n % 2u64 == 0u64, show_status_bar: n % 2u64 == 1u64 }, window: if n == 4u64 { .None } else { .Some(gn.contract.WindowGeometry { x: .Some(-5), y: .None, width: 900u32, height: 600u32, maximized: true }) } }
+    for n in 0..6u64 {
+        let s = gn.contract.Settings { preferences: gn.contract.AppPreferences { locale: locales[n % 3u64], start_scope: starts[n], tool_default_channel: channels[n % 2u64], shared_excluded: ["a", "b"], start_with_windows: n % 2u64 == 0u64, show_status_bar: n % 2u64 == 1u64, session_recap: n % 2u64 == 1u64 }, window: if n == 4u64 { .None } else { .Some(gn.contract.WindowGeometry { x: .Some(-5), y: .None, width: 900u32, height: 600u32, maximized: true }) } }
         write([.Settings(s.clone())])?
         assert load_start()?.settings == s
     }
@@ -155,9 +155,11 @@ fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
     let a = "u"
     let running = PlaySession { id: "s2", key: "shop:1", started_at: 20, checkpoint_at: 25, game_id: .Some(7u64) }
+    let note = gn.contract.DiaryNote { id: "n1", entry_key: "shop:1", written_at: 12, text: "First" }
     let summary = gn.contract.SyncSummary { completed_at: 9, accepted_games: 2u64, stores: 1u64, held: 0u64 }
     let changes: Vec<Change> = [
         .Session { account: a.clone(), session: PlaySession { id: "s1", key: "shop:1", started_at: 10, ended_at: .Some(15), checkpoint_at: 15 } }, .Session { account: a.clone(), session: running.clone() }
+        .Note { account: a.clone(), note: note.clone() }, .Note { account: a.clone(), note: gn.contract.DiaryNote { id: "n2", written_at: 11, ..note.clone() } }
         .Totals { account: a.clone(), list: [Total { key: "shop:1", provider: "shop", seconds: 60, last_played: .Some(15) }] }
         .Sent { account: a.clone(), list: [Sent { provider: "shop", game_id: 7u64, accepted: .Some(60) }, Sent { provider: "shop", game_id: 8u64, rejected: .Some(6) }] }, .Summary { account: a.clone(), summary: summary.clone() }
     ]
@@ -168,6 +170,11 @@ fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     assert p.totals.len() == 1u64 && p.totals[0].provider == "shop" && p.totals[0].last_played == .Some(15)
     assert p.sent.len() == 2u64 && p.sent[0].accepted == .Some(60) && p.sent[1].rejected == .Some(6)
     assert p.summary == .Some(summary)
+    assert p.notes.len() == 2u64 && p.notes[0].id == "n2" && p.notes[1] == note
+    write([.Note { account: a.clone(), note: gn.contract.DiaryNote { text: "Second", ..note } }, .DropNote { account: a.clone(), id: "n2" }, .Shared { account: a.clone(), file: "/shots/1.jpg", at: 20 }, .Shared { account: a.clone(), file: "/shots/1.jpg", at: 21 }])?
+    assert load_library(a)?.play.shared == ["/shots/1.jpg"]
+    let notes = load_library(a)?.play.notes
+    assert notes.len() == 1u64 && notes[0].text == "Second"
 
     let first = gn.contract.AchievementRecord { id: "a", name: "First", unlocked: true, unlocked_at: .Some(4), global_centi: .Some(120u64), position: 0u64 }
     let second = gn.contract.AchievementRecord { id: "b", name: "Second", hidden: true, icon_file: .Some("i"), global_centi: .Some(5u64), position: 1u64 }
@@ -196,6 +203,7 @@ fn local_round_trip() needs { sql.Db } fails { sql.Error } {
     let found = gn.contract.Candidate { fingerprint: "f", watch: "w", root: "/g", title: "F", targets: ["b", "a"], selected_target: .Some("a"), evidence: [gn.contract.Evidence { kind: .Product, value: "P", strong: true }, gn.contract.Evidence { kind: .ExternalId, value: "1", strong: false }], suggestion: .Some(gn.contract.SuggestionView { game_id: 7u64, title: "S", year: .Some(1999), confidence: 80u64, tone: .Warning }) }
     let save = Save { p: gn.contract.SaveProfile { id: "p", installation: "g", revision: 1u64, title: "P", files: ["/s/2", "/s/1"], registry: ["HKCU"], support: .Supported, automatic: .Some(false), retention: .Some(3u64) }, hash: "h", definition: "d" }
     let job = Work { j: gn.contract.BackupJob { id: "j", installation: "g", profile: "p", destination: "/b", state: .Queued, attempts: 1u64, ready_at: 5 }, revision: 1u64, period: "s", seconds: 60 }
+    let shop = Save { p: gn.contract.SaveProfile { id: "s", installation: "shop:1", title: "S" } }
     let meta = Meta { installation: "g", profile: "p_recovery", backup: "1", reason: .Recovery, created: 4 }
     let inferred = Inferred { revision: 2u64, game: .Some(gn.library.Game { id: 7u64, name: "Seven", platforms: ["PC"] }) }
     let changes: Vec<Change> = [.LocalGame(game.clone()), .Watch(watch.clone()), .Found(found.clone()), .Found(gn.contract.Candidate { fingerprint: "z", watch: "", suggestion: .None, ..found.clone() }), .DropFound("z"), .SaveProfile(save.clone()), .SaveProfile(Save { p: gn.contract.SaveProfile { id: "newer", ..save.p.clone() }, ..save.clone() }), .Backup(job.clone()), .BackupVersion(meta.clone()), .LocalMatch { account: "u", id: "g", inferred: inferred.clone() }]
@@ -219,6 +227,8 @@ fn local_round_trip() needs { sql.Db } fails { sql.Error } {
     for s in support { write([.SaveProfile(Save { p: gn.contract.SaveProfile { support: s, ..save.p.clone() }, ..save.clone() })])? }
     let reasons: Vec<gn.contract.BackupReason> = [.AfterSession, .Manual]
     for r in reasons { write([.BackupVersion(Meta { reason: r, ..meta.clone() })])? }
+    write([.SaveProfile(shop), .Backup(Work { j: gn.contract.BackupJob { id: "k", installation: "shop:1", profile: "s", state: .Queued } }), .DropBackup("k")])?
+    assert load_start()?.local.saves.any(|x| x.p.installation == "shop:1")
     write([.DropBackup("j")])?
     assert load_start()?.local.works.is_empty()
 }
@@ -261,6 +271,65 @@ fn newer() needs { sql.Db } fails { sql.Error } {
     sql"INSERT INTO schema_migrations (version, name, checksum) VALUES (999, 'later', '')".exec()?
     assert (try prepare()) is .Err(_)
 }
+/// Saves of the versions before the diary keep their rows and their order.
+fn older_saves() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([migrations()[0].clone(), migrations()[1].clone(), migrations()[2].clone()])?
+    sql"INSERT INTO local_games (id, title, executable, root, working_directory, file_identity, revision, available, removed, may_be_found_again) VALUES ('g', 'G', '/g/a', '/g', '', '', 1, 1, 0, 0)".exec()?
+    for id in ["z", "a"] { sql"INSERT INTO save_profiles (id, local_game_id, revision, title, support, definition, definition_hash) VALUES (${id}, 'g', 1, 'G', 'Supported', 'd', 'h')".exec()? }
+    sql"INSERT INTO save_profile_places (profile_id, kind, position, place) VALUES ('z', 'file', 0, '/s')".exec()?
+    sql"INSERT INTO backup_jobs (id, local_game_id, profile_id, profile_revision, destination, state, attempts, ready_at, play_seconds) VALUES ('j', 'g', 'z', 1, '/b', 'Successful', 0, 5, 0)".exec()?
+    sql"INSERT INTO backup_versions (local_game_id, profile, backup_id, reason, created_at) VALUES ('g', 'z', '1', 'Manual', 4)".exec()?
+    prepare()?
+    let l = load_start()?.local
+    assert l.saves.len() == 2u64 && l.saves[0].p.id == "z" && l.saves[0].p.installation == "g" && l.saves[0].p.files == ["/s"]
+    assert l.works.len() == 1u64 && l.works[0].j.profile == "z" && l.metas.len() == 1u64 && l.metas[0].backup == "1"
+    // The tables with new names still belong together.
+    sql"DELETE FROM save_profiles WHERE id = 'z'".exec()?
+    assert count(sql"SELECT count(*) FROM backup_jobs")? == 0 && count(sql"SELECT count(*) FROM save_profile_places")? == 0
+}
+test "a database from before the diary keeps its saves" { provide { sql.sqlite.Memory } { older_saves()? } }
+
+/// A database of the first version with this start scope, as the present version reads it.
+fn older(scope: str) -> gn.contract.AppPreferences needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([migrations()[0].clone()])?
+    sql"INSERT INTO preferences (id, start_with_windows, start_minimized, close_to_tray, locale, show_status_bar, start_scope, discovery_on_start, discovery_realtime, tool_auto_check, tool_default_channel) VALUES (1, 0, 1, 0, 'ptBr', 1, ${scope}, 1, 0, 1, 'stable')".exec()?
+    prepare()?
+    load_start()?.settings.preferences
+}
+fn older_settings() needs { sql.Db } fails { sql.Error } {
+    let p = older("all")?
+    assert p.session_recap && !p.start_with_windows && !p.close_to_tray && p.locale is .PtBr && p.start_scope is .All
+}
+/// Who did not choose a scope sees the first page.
+fn older_start() needs { sql.Db } fails { sql.Error } { assert older("last")?.start_scope is .Home }
+
+/// What was kept without an account, and what the account that signs in then has.
+fn adoption() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let fact = gn.library.GameFacts { id: 7u64, story: true, main_seconds: .Some(3600), read_at: 5 }
+    let game = gn.library.Game { id: 7u64, name: "Game" }
+    let mine = entry("1")
+    let theirs = gn.library.Entry { install_dir: "/theirs", ..entry("2") }
+    let session = PlaySession { id: "s1", key: "shop:1", started_at: 10, ended_at: .Some(400), checkpoint_at: 400 }
+    let layout = gn.contract.LibraryLayout { view: .List }
+    write([
+        .Games { account: GUEST, games: [game] }, .GameFacts([fact, gn.library.GameFacts { id: 99u64 }]), .StoreEntries { account: GUEST, store: "shop", entries: [mine, entry("2")], scan: .None }
+        .Session { account: GUEST, session }, .Note { account: GUEST, note: gn.contract.DiaryNote { id: "n", entry_key: "shop:1", written_at: 9, text: "Hi" } }, .Favorite { account: GUEST, game: 7u64, favorite: gn.library.Favorite { on: true, pending: true } }, .Layout { account: GUEST, layout: layout.clone() }
+        .StoreEntries { account: "u", store: "shop", entries: [theirs], scan: .None }
+    ])?
+    let guest = load_library(GUEST)?
+    assert guest.cache.facts == [fact]
+    for _ in 0..2 { write([.Adopt("u")])? }
+    let l = load_library("u")?
+    assert l.play.sessions.len() == 1u64 && l.play.sessions[0].ended_at == .Some(400) && l.play.notes.len() == 1u64
+    assert l.cache.entries.len() == 2u64 && l.cache.entries.any(|e| e.key == "shop:2" && e.install_dir == "/theirs")
+    assert l.cache.favorites.len() == 1u64 && l.cache.favorites[0].1.pending && l.cache.facts == [fact]
+    assert l.layout == .Some(layout)
+    assert load_library(GUEST)?.cache.entries.is_empty() && count(sql"SELECT count(*) FROM accounts")? == 1
+}
+test "the account that signs in gets what was kept without one" { provide { sql.sqlite.Memory } { adoption()? } }
+test "a database of the first version keeps its settings" { provide { sql.sqlite.Memory } { older_settings()? }; provide { sql.sqlite.Memory } { older_start()? } }
+
 test "a database of a newer version is refused" { provide { sql.sqlite.Memory } { newer()? } }
 
 test "a file keeps its data for the next start" {

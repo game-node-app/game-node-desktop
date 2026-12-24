@@ -7,7 +7,7 @@ pub enum SelectMode { Replace, Toggle, Range }
 @derive(Copy, Eq, Show)
 pub enum Direction { Up, Down, Left, Right, Home, End }
 @derive(Copy, Eq, Show)
-pub enum WebPage { Library, Website, Terms, Privacy, ReportIssue, Profile, Game(u64) }
+pub enum WebPage { Library, Website, Terms, Privacy, ReportIssue, Profile, Captures, Game(u64) }
 
 pub enum AuthInput { StartSignIn(Provider), CancelSignIn, ReopenBrowser, RetryRestore, SignOut, DismissNotice }
 
@@ -70,6 +70,10 @@ pub enum LibraryInput {
     CatalogFocus(Option<u64>)
     OpenAddForGame { game_id: u64, title: str, cover_url: Option<str> }
     RemoveEntry { key: str, allow_rediscovery: bool }
+    SetMood(Mood)
+    SetGameLength(GameLength)
+    /// Draws another game for the first page.
+    DrawGame
     /// Shows again every game that was hidden or taken out of the library.
     ResetExcluded
 }
@@ -131,6 +135,31 @@ pub enum ToolInput {
     ClearAchievementIcons
 }
 
+/// What the user does with the recap of a session.
+pub enum RecapInput {
+    Open
+    Close
+    /// Saves on GameNode what changed, and closes the recap. The rating is in tenths of a star.
+    Save { status: Option<EntryStatus>, rating: Option<u64> }
+    /// Shows one picture of the session in the program that the user has for pictures.
+    OpenCapture(u64)
+    /// Shows the folder of the pictures.
+    OpenCaptures
+    /// Puts a picture with these texts in the clipboard.
+    CopyImage(RecapCard)
+}
+
+/// What the user does in the diary of a game.
+pub enum DiaryInput {
+    Open(str)
+    Close
+    /// Saves a new note (without an id) or a changed one. A changed note without text goes away.
+    Write(DiaryNote)
+    DropNote(str)
+    /// Shows a picture of the diary in the program that the user has for pictures.
+    OpenCapture(str)
+}
+
 pub enum AccountInput { Connect(str), Focus(str), Cancel(str), Check(str), SignOut(str), RemoveCredential(str) }
 
 pub enum Command {
@@ -140,6 +169,9 @@ pub enum Command {
     Tool(ToolInput)
     Account(AccountInput)
     Preference(AppPreferencePatch)
+    Recap(RecapInput)
+    Diary(DiaryInput)
+    Share(ShareInput)
     SetPlaytimeSource(PlaytimeSource)
     SetSyncEnabled(bool)
     MarkSyncExplained

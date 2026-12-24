@@ -1,0 +1,205 @@
+/// The recap of a session: how long it was, what it gave, and what the user wants to say about the game.
+namespace gn.views
+
+const RECAP_W: f32 = 560.0
+const RECAP_ROW: f32 = 40.0
+const RECAP_SHOTS: u64 = 4
+const RECAP_SHOT_H: f32 = 70.0
+/// The notice in the window goes away after this long.
+const RECAP_STAYS: i64 = 43200
+const RECAP_STATUSES: [gn.contract.EntryStatus; 5] = [.Playing, .Finished, .Ongoing, .Dropped, .Planned]
+
+fn in_library(r: gn.contract.RecapView) -> bool { r.membership is .InLibrary { status: .Some(_) } }
+
+/// The status that is saved, and the one that the user picked in the recap.
+fn recap_status(a: App, r: gn.contract.RecapView) -> (Option<gn.contract.EntryStatus>, Option<gn.contract.EntryStatus>) {
+    let saved: Option<gn.contract.EntryStatus> = if r.membership is .InLibrary { status } { status } else { .None }
+    for s in RECAP_STATUSES { if status_key(s) == a.value("recap-status") && saved != .Some(s) { return (saved, .Some(s)) } }
+    (saved, .None)
+}
+
+/// The same for the rating, in tenths of a star.
+fn recap_stars(a: App, r: gn.contract.RecapView) -> (Option<u64>, Option<u64>) {
+    let saved: Option<u64> = if r.rating is .Known(x) { x } else { .None }
+    let picked: Option<u64> = try { .Some(std.num.parse_u64(a.value("recap-rating"))?) } catch { _ => .None }
+    (saved, if picked == saved { .None } else { picked })
+}
+
+/// The picks belong to one session.
+fn recap_changes(mut a: App, s: gn.contract.Snapshot) {
+    let id = if s.recap is .Some(r) { "${r.id}" } else { "" }
+    if a.value("recap-for") == id { return }
+    a.values.insert("recap-for", id)
+    a.values.insert("recap-status", "")
+    a.values.insert("recap-rating", "")
+}
+
+/// Offers a new recap in the window, for a computer that shows no notifications.
+fn recap_notices(mut a: App, s: gn.contract.Snapshot) {
+    let id = if s.recap is .Some(r) { r.id } else { 0u64 }
+    if s.recap is .Some(r) && !r.open {
+        if id != a.seen.recap {
+            let title = a.t2("Recap::You played {} for {}", r.title, long_time(a, .Some(r.seconds())))
+            let label = a.t("Recap::See recap")
+            a.toast(Toast { id: "recap", title, actions: [(label, .Do(.Recap(.Open)))], until: r.ended_at + RECAP_STAYS })
+        }
+    } else { a.toasts.retain(|t| t.id != "recap") }
+    a.seen.recap = id
+    if s.images_copied != a.seen.images || s.image_errors != a.seen.bad_images {
+        let done = s.images_copied != a.seen.images
+        a.seen.images = s.images_copied
+        a.seen.bad_images = s.image_errors
+        a.values.insert("recap-image", "")
+        let title = a.t(if done { "Recap::Image copied. Paste it in a chat." } else { "Recap::Couldn't make the image" })
+        a.toast(Toast { id: "recap-image", tone: if done { .Success } else { .Danger }, title })
+    }
+    if s.ratings_sent != a.seen.ratings {
+        a.seen.ratings = s.ratings_sent
+        let title = a.t(if s.rating_saved { "Recap::Rating saved on GameNode" } else { "Recap::Couldn't save the rating" })
+        a.toast(Toast { id: "rating", tone: if s.rating_saved { .Success } else { .Danger }, title })
+    }
+}
+
+/// A heading with something at the right end.
+fn recap_head(mut v: ui.View<Msg>, key: str, label: str, end: str) {
+    v.row(key, ui.Box { h: .Fixed { pt: 17.0 }, gap: 8.0, align: .Center }, |mut v| {
+        caps_label(mut v, "l", label)
+        gn.uikit.flex(mut v, "x")
+        if !end.is_empty() { gn.uikit.txt(mut v, "e", end, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+    })
+}
+
+fn recap_unlock(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.AchievementRecord) {
+    v.row_ix(n, ui.Box { h: .Fixed { pt: RECAP_ROW }, gap: 10.0, align: .Center }, |mut v| {
+        v.row("i", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, clip_children: true }) }, |mut v| {
+            let image: Option<ui.ImageId> = if x.icon_file is .Some(f) { a.covers.lookup("i:$f") } else { .None }
+            if image is .Some(id) { v.image_styled("p", ui.Size { w: 32.0, h: 32.0 }, id, v.style(ui.Style { radius: gn.uikit.RADIUS_CONTROL })) }
+            else { gn.uikit.icon(mut v, "t", .Trophy, 18.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0) }
+        })
+        v.col("t", ui.Box { h: .Hug, gap: 1.0 }, |mut v| {
+            gn.uikit.txt_fill(mut v, "n", x.name, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            if !x.description.is_empty() { gn.uikit.txt_fill(mut v, "d", x.description, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        })
+    })
+}
+
+fn recap_unlocks(a: App, mut v: ui.View<Msg>, r: gn.contract.RecapView, rows: u64) {
+    v.col("ach", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        let n = r.earned.len()
+        recap_head(mut v, "h", if n == 0u64 { a.t("Library::Achievements") } else { a.tn("Recap::1 achievement", "Recap::{} achievements", n) }, if r.all > 0u64 { a.t2("Library::{} of {} unlocked", "${r.unlocked}", "${r.all}") } else { "" })
+        if n == 0u64 {
+            v.row("s", ui.Box { h: .Fixed { pt: 20.0 }, gap: 8.0, align: .Center }, |mut v| {
+                let checking = r.achievements is .Checking
+                if checking { gn.uikit.spin_icon(mut v, "i", .Loader2, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED)) }
+                gn.uikit.txt_fill(mut v, "t", a.t(if checking { "Recap::Looking for the achievements of this session…" } else { "Recap::No achievements in this session." }), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            })
+            return
+        }
+        for k in 0..std.num.min<u64>(rows, n) { recap_unlock(a, mut v, k, r.earned[k]) }
+        if n > rows { link_button(mut v, "all", a.t("Recap::See all"), 12.0, false, .Do(.LoadAchievements(r.entry_key.clone()))) }
+    })
+}
+
+/// The pictures of the screen from the session: a click opens one.
+fn recap_shots(a: App, mut v: ui.View<Msg>, r: gn.contract.RecapView, w: f32) {
+    v.col("shots", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        v.row("h", ui.Box { h: .Fixed { pt: 17.0 }, gap: 16.0, align: .Center }, |mut v| {
+            caps_label(mut v, "l", a.tn("Recap::1 capture", "Recap::{} captures", r.captures.len()))
+            gn.uikit.flex(mut v, "x")
+            link_button(mut v, "all", a.t("Recap::Open folder"), 12.0, false, .Do(.Recap(.OpenCaptures)))
+            link_button(mut v, "send", a.t("Share::Send…"), 12.0, false, .Share { key: r.entry_key.clone(), picks: [] })
+        })
+        let one = (w - 8.0 * (RECAP_SHOTS - 1u64).to_f32()) / RECAP_SHOTS.to_f32()
+        v.row("s", ui.Box { h: .Fixed { pt: RECAP_SHOT_H }, gap: 8.0 }, |mut v| {
+            for n in 0..std.num.min<u64>(r.captures.len(), RECAP_SHOTS) {
+                let look = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, clip_children: true })
+                v.row_ix(n, ui.Box { w: .Fixed { pt: one }, h: .Fixed { pt: RECAP_SHOT_H }, align: .Center, justify: .Center, style: look }, |mut v| {
+                    v.on_click(.Do(.Recap(.OpenCapture(n))))
+                    v.describe(0u8, a.t1("Recap::Open capture {}", "${n + 1u64}"))
+                    if a.covers.lookup("p:${r.captures[n]}") is .Some(id) { v.image_styled("p", ui.Size { w: one, h: RECAP_SHOT_H }, id, v.style(ui.Style { radius: gn.uikit.RADIUS_CONTROL })) }
+                    else { gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED)) }
+                })
+            }
+        })
+    })
+}
+
+fn recap_opinion(a: App, mut v: ui.View<Msg>, r: gn.contract.RecapView, w: f32) {
+    if r.blocked is .Some(why) { strip(mut v, "why", .Neutral, why is .CheckingMembership, reason(a, why), w, 12.0); return }
+    if !in_library(r) {
+        let label = a.t("Library::Add to GameNode…")
+        inset(mut v, "add", w, Inset { icon: .Bookmark, title: a.t("Recap::Not in your GameNode library"), text: a.t("Recap::Add the game to set its status and your rating."), side: btn_w(mut v, label, false) }, |mut v| {
+            gn.uikit.button(mut v, "b", label, gn.uikit.Btn { h: 32.0, disabled: r.game_id is .None }, if r.game_id is .Some(id) { .Lib(.OpenAddForGame { game_id: id, title: "", cover_url: .None }) } else { .None })
+        })
+        return
+    }
+    let (saved, picked) = recap_status(a, r)
+    let now = if picked is .Some(_) { picked } else { saved }
+    v.col("st", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        recap_head(mut v, "h", a.t("Recap::Status"), "")
+        // A game that was just played goes on the list of wishes only when it is there already.
+        let count: u64 = if saved is .Some(.Planned) { 5 } else { 4 }
+        let items: Vec<gn.uikit.Segment> = [gn.uikit.Segment { label: a.t(status_key(RECAP_STATUSES[n])) } for n in 0..count]
+        let at: u64 = 99
+        for n in 0..count { if now is .Some(s) && s == RECAP_STATUSES[n] { at = n } }
+        gn.uikit.segments(mut v, "s", items, at, 6.0, true, |n| .Set { name: "recap-status", value: status_key(RECAP_STATUSES[n]) })
+    })
+    v.col("ra", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        let (was, next) = recap_stars(a, r)
+        let stars = if next is .Some(_) { next } else { was }
+        recap_head(mut v, "h", a.t("Recap::Your rating"), "")
+        v.row("r", ui.Box { h: .Fixed { pt: 32.0 }, gap: 12.0, align: .Center }, |mut v| {
+            if r.rating is .NotRead | .Reading { gn.uikit.spin_icon(mut v, "w", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED)) }
+            else {
+                let names = [a.tn("Recap::1 star", "Recap::{} stars", n) for n in 1u64..6u64]
+                gn.uikit.stars(mut v, "s", a.t("Recap::Your rating"), names, stars ?? 0u64, |x| .Set { name: "recap-rating", value: "$x" })
+                gn.uikit.txt(mut v, "n", if stars is .Some(x) { stars_text(a, x) } else { a.t("Recap::No rating") }, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+            }
+        })
+        gn.uikit.txt_fill(mut v, "p", a.t(if r.rating is .Failed { "Recap::Your present rating could not be read." } else { "Recap::Click a star again for half. Your rating is public on GameNode." }), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+    })
+}
+
+/// `45` as "4.5 / 5".
+fn stars_text(a: App, tenths: u64) -> str {
+    let part = tenths % 10u64
+    "${tenths / 10u64}${if part == 0u64 { "" } else { "${if a.loc is .PtBr { "," } else { "." }}$part" }} / 5"
+}
+
+fn recap_dialog(a: App, mut v: ui.View<Msg>, r: gn.contract.RecapView) {
+    let close: Msg = .Do(.Recap(.Close))
+    let shown = r.achievements is .Checking || r.achievements is .Ready
+    let n = r.earned.len()
+    let rows: u64 = std.num.min<u64>(n, if v.height() < 700.0 { 1 } else if !r.captures.is_empty() && v.height() < 860.0 { 2 } else { 3 })
+    let unlocks: f32 = if !shown { 0.0 } else if n == 0u64 { 45.0 + 18.0 } else { 17.0 + rows.to_f32() * (RECAP_ROW + 8.0) + 18.0 + if n > rows { 26.0 } else { 0.0 } }
+    let shots: f32 = if r.captures.is_empty() { 0.0 } else { 17.0 + 8.0 + RECAP_SHOT_H + 18.0 }
+    let opinion: f32 = if r.blocked is .Some(_) { 36.0 } else if !in_library(r) { 66.0 } else { 59.0 + 18.0 + 82.0 }
+    let spec = gn.uikit.ModalSpec { title: a.t("Recap::Session recap"), w: RECAP_W, h: 60.0 + 62.0 + 2.0 + 40.0 + 112.0 + 18.0 + unlocks + shots + opinion + 4.0, at: a.float("recap"), footer: true, close_label: a.t("Close") }
+    let m = gn.uikit.modal(mut v, "recap", spec, close, |e| drag("recap", e))
+    let w = m.w - 40.0
+    v.scroll("b", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        v.row("top", ui.Box { h: .Fixed { pt: 112.0 }, gap: 16.0, align: .Center }, |mut v| {
+            cover(a, mut v, "c", r.cover_file, r.title, 84.0, 112.0, gn.uikit.RADIUS_MD, false, false)
+            v.col("t", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
+                gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 16.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                gn.uikit.txt_fill(mut v, "d", long_time(a, .Some(r.seconds())), gn.uikit.Ink { size: 34.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 40.0 })
+                let when = a.t2("Recap::{} to {}", time_text(a, r.started_at), time_text(a, r.ended_at))
+                gn.uikit.txt_fill(mut v, "w", if r.total_seconds is .Some(all) { "$when · ${a.t1("Recap::{} in total", long_time(a, .Some(all)))}" } else { when }, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            })
+        })
+        if shown { recap_unlocks(a, mut v, r, rows) }
+        if !r.captures.is_empty() { recap_shots(a, mut v, r, w) }
+        recap_opinion(a, mut v, r, w)
+    })
+    let (_, status) = recap_status(a, r)
+    let (_, rating) = recap_stars(a, r)
+    let save = r.blocked is .None && in_library(r) && (status is .Some(_) || rating is .Some(_))
+    let done: Msg = if save { .Do(.Recap(.Save { status, rating })) } else { close.clone() }
+    gn.uikit.modal_end(mut v, move m, |e| drag("recap", e), |mut v| {
+        gn.uikit.button(mut v, "diary", a.t("Diary::Open the diary"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Notebook) }, .All([done.clone(), .Diary(r.entry_key.clone())]))
+        // Only Windows keeps a picture after the program that drew it has ended.
+        if a.snap.info.windows { gn.uikit.button(mut v, "image", a.t("Recap::Copy image"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Copy), busy: a.value("recap-image") == "1" }, .All([.Set { name: "recap-image", value: "1" }, .Do(.Recap(.CopyImage(recap_card(a, r))))])) }
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "ok", a.t(if save { "Recap::Save" } else { "Recap::Done" }), gn.uikit.Btn { kind: .Primary, h: 32.0 }, done.clone())
+    })
+}

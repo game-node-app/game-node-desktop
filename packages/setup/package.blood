@@ -1,0 +1,25 @@
+/// `gamenode-setup`: installs GameNode Desktop for one user of Windows, and removes it again.
+///
+/// `scripts/gnb stage --windows --release --archive` puts the files of the app at the end of this program.
+/// Without them the program is the uninstaller. On Linux only its tests run.
+Package {
+    name: "gn.setup"
+    entry: "gn.setup.main"
+    deps: [
+        Dep { name: "gn.i18n" }
+        Dep { name: "gn.os", allow_ffi: true }
+        Dep { name: "gn.text" }
+        Dep { name: "zip", source: .Blood }
+    ]
+    test_caps: [.Env, .Fs, .Random, .Clock]
+    ffi: Ffi {
+        symbols: ["gnsetup_*"]
+        common: Link { include_dirs: [".", "shim"] }
+        linux: Link { c_sources: ["shim/linux/setup.c"], c_flags: ["-std=c11", "-Wall", "-Wextra", "-Wno-unused-parameter"] }
+        windows: Link {
+            c_sources: ["shim/windows/setup.c"]
+            c_flags: ["-std=c11", "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-Wall", "-Wextra"]
+            libs: ["advapi32", "comctl32", "kernel32", "ole32", "shell32", "user32", "uuid"]
+        }
+    }
+}

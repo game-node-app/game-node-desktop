@@ -120,7 +120,7 @@ body:
     attributes:
       label: Forma de Instalação / Execução
       options:
-        - Pacote Windows (ZIP com install.ps1)
+        - Instalador do Windows (Setup.exe)
         - Pacote Linux (tar.gz com install.sh)
         - Compilação local — scripts/gnb stage
         - Outra (especifique no ambiente)

@@ -30,7 +30,7 @@ test "only an official provider describes a sign-in window and addresses" {
 }
 
 test "only an official provider describes the ids of a store and its shared games" {
-    for field in ["\"category\":1", "\"uid_field\":\"namespace\"", "\"uid_field\":\"\"", "\"shared_label\":\"Shop Family\"", "\"playtime\":{\"source\":\"shop\"}", "\"process_rules\":{\"programs\":[\"run\"],\"variables\":[\"SHOP_ID\"]}", "\"icon_hosts\":[\"shop.example\"]"] {
+    for field in ["\"category\":1", "\"uid_field\":\"namespace\"", "\"uid_field\":\"\"", "\"shared_label\":\"Shop Family\"", "\"playtime\":{\"source\":\"shop\"}", "\"process_rules\":{\"programs\":[\"run\"],\"variables\":[\"SHOP_ID\"]}", "\"icon_hosts\":[\"shop.example\"]", "\"captures\":\"shots/{id}\""] {
         let store = with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\",\"provider\":{$field}")
         store = std.text.replace(store, "library.read", "library.discovery")
         assert why(store, false) == "provider_official"
@@ -42,6 +42,11 @@ test "only an official provider describes the ids of a store and its shared game
 }
 
 fn provider_with(fields: str) -> str { std.text.replace(with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\",\"provider\":{$fields}"), "library.read", "library.discovery") }
+
+test "a manifest says where the store keeps pictures of the screen" {
+    for place in ["shots/{id}", "users/*/{id}/shots"] { assert why(provider_with("\"captures\":\"$place\""), true) == "" }
+    for place in ["shots", "../{id}", "/shots/{id}", "a*/{id}", "shots//{id}", "c:/{id}", "a\\\\b/{id}"] { assert why(provider_with("\"captures\":\"$place\""), true) == "captures" }
+}
 
 test "a manifest says how the processes of a game are known" {
     let m = Manifest.read(std.bytes.of_str(provider_with("\"process_rules\":{\"programs\":[\"shop-run\"],\"paths\":[\"/shop/games/\"],\"variables\":[\"SHOP_ID\",\"ShopGame\"],\"path_variables\":[\"SHOP_DATA\"],\"argument_marker\":\"Launch\",\"argument\":\"Id=\",\"digits\":10}")), true)?

@@ -79,6 +79,9 @@ pub shareable extern service Native {
     /// New texts for the icon and its menu.
     @target(os = "linux", os = "windows")
     fn tray_text(title: [u8], open: [u8], quit: [u8]) -> () = "gnos_tray_text"
+    /// Shows a message of the computer, when there is a tray. A click on it gives the event `recap`.
+    @target(os = "linux", os = "windows")
+    fn notify(title: [u8], text: [u8]) -> () = "gnos_notify"
     /// Tells `folders changed` when something below these folders changes (Windows). NUL-ended list.
     @target(os = "linux", os = "windows")
     fn folders(list: [u8]) -> () = "gnos_folders"
@@ -99,6 +102,9 @@ pub shareable extern service Native {
     fn reg_set(key: [u8], name: [u8], value: [u8]) -> i32 = "gnos_reg_set"
     @target(os = "linux", os = "windows")
     fn reg_delete(key: [u8], name: [u8]) -> i32 = "gnos_reg_delete"
+    /// Puts a picture in the clipboard: as a PNG file, and as `w` * `h` pixels of red, green, blue and alpha.
+    @target(os = "linux", os = "windows")
+    fn copy_image(png: [u8], pixels: [u8], w: u32, h: u32) -> i32 = "gnos_copy_image"
     @target(os = "linux", os = "windows")
     fn portuguese() -> i32 = "gnos_portuguese"
 }

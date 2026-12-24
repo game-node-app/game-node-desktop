@@ -1,17 +1,7 @@
-/// The local copies of a DRM-free game's saves.
+/// The local copies of the saves of a game.
 namespace gn.views
 
 const KEEP: [u64; 4] = [5, 10, 20, 50]
-
-fn size_text(n: u64) -> str {
-    if n == 0u64 { return "0 B" }
-    let units: [str; 5] = ["B", "KB", "MB", "GB", "TB"]
-    let x = n.to_f64()
-    let u: u64 = 0
-    while x >= 1024.0 && u < 4u64 { x /= 1024.0; u += 1u64 }
-    let tenths = std.f64.round(x * 10.0).to_u64()
-    "${tenths / 10u64}.${tenths % 10u64} ${units[u]}"
-}
 
 fn profile_of(a: App, id: str) -> Option<gn.contract.SaveProfile> {
     let out: Option<gn.contract.SaveProfile> = .None
@@ -112,7 +102,7 @@ fn copy_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.BackupVersion, l
                 let why = copy_reason(a, x)
                 if !why.is_empty() { gn.uikit.txt_fill(mut v, "r", why, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
             })
-            gn.uikit.txt(mut v, "s", size_text(x.bytes), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            gn.uikit.txt(mut v, "s", bytes_text(a, x.bytes), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
             gn.uikit.button(mut v, "b", a.t("drmFree.restore"), gn.uikit.Btn { h: 32.0, icon: .Some(.ArrowBackUp) }, .Do(.Local(.PreviewRestore { installation: x.installation.clone(), backup: x.id.clone() })))
         })
         if !last { gn.uikit.hr(mut v, "h") }
@@ -161,6 +151,13 @@ fn save_places(a: App, mut v: ui.View<Msg>, id: str, p: Option<gn.contract.SaveP
     with_button(a, mut v, "title", "drmFree.saveProfile", "save-title", "drmFree.saveProfileTitlePlaceholder", "drmFree.changeSaveProfile", room, off, .Do(.Local(.ChooseSaveProfile { installation: id.clone(), title: a.text("save-title").trim().clone() })))
 }
 
+/// The title of a game of the library, also when it is not on the page now.
+fn game_title(a: App, key: str) -> str {
+    if a.snap.diary is .Some(x) && x.entry_key == key { return x.title.clone() }
+    if a.snap.library is .Some(l) { for p in l.palette { if p.key == key { return p.title.clone() } } }
+    key.clone()
+}
+
 fn retention_of(a: App, p: Option<gn.contract.SaveProfile>) -> u64 {
     if p is .Some(x) && x.retention is .Some(n) && KEEP.any(|k| k == n) { return n }
     if KEEP.any(|k| k == a.snap.local.settings.retention) { a.snap.local.settings.retention } else { 10u64 }
@@ -169,7 +166,8 @@ fn retention_of(a: App, p: Option<gn.contract.SaveProfile>) -> u64 {
 fn saves(a: App, mut v: ui.View<Msg>, key: str) {
     let id = registration_id(key)
     let p = profile_of(a, id)
-    let title = if a.snap.local.registration(id) is .Some(r) { r.title.clone() } else if p is .Some(x) { x.title.clone() } else { id.clone() }
+    let store = id.contains(":")
+    let title = if a.snap.local.registration(id) is .Some(r) { r.title.clone() } else if store { game_title(a, key) } else if p is .Some(x) { x.title.clone() } else { id.clone() }
     let close: Msg = if a.snap.local.restore is .Some(_) { .Do(.Local(.CancelRestore)) } else { .Hide }
     let copies = a.snap.local.versions.filter(|x| x.installation == id)
     copies.sort_by(|x, y| (y.created_at ?? 0).cmp(x.created_at ?? 0))
@@ -178,26 +176,33 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
     let on = if p is .Some(x) && x.automatic is .Some(b) { b } else { a.snap.local.settings.automatic }
     let job: Option<gn.contract.BackupJob> = if p is .Some(x) { job_of(a, id, x.id) } else { .None }
     let busy = job is .Some(j) && j.state is .Running | .Queued
-    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.localSaveProtection"), subtitle: "$title · ${a.t("Detail::DRM-free")}", w: 580.0, h: 700.0, at: a.float("saves"), footer: true, close_label: a.t("drmFree.close") }
+    // The app looks for the saves of a store game after the first session, or with the first copy.
+    let first = store && p is .None
+    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.localSaveProtection"), subtitle: "$title · ${if store { provider_name(a, gn.contract.provider_of(key)) } else { a.t("Detail::DRM-free") }}", w: 580.0, h: 700.0, at: a.float("saves"), footer: true, close_label: a.t("drmFree.close") }
     let m = gn.uikit.modal(mut v, "saves", spec, close, |e| drag("saves", e))
     let w = m.w - 40.0
     v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
-        if a.snap.local.restore is .Some(r) { restore_card(a, mut v, r, w); return }
+        if a.snap.local.restore is .Some(r) {
+            restore_card(a, mut v, r, w)
+            if store { strip(mut v, "cloud", .Neutral, false, a.t1("Diary::{} may ask which save to use when the game starts. Keep the one of this computer.", provider_name(a, gn.contract.provider_of(key))), w, 12.0) }
+            return
+        }
         if p is .Some(x) && shares_saves(a, x) { strip(mut v, "same", .Warning, false, a.t("drmFree.anotherInstallationSharesTheseSavesBackupAnd"), w, 12.0) }
-        let (support, tone) = support_text(a, if p is .Some(x) { .Some(x.support) } else { .None })
-        let pw = gn.uikit.measure(mut v, support, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 16.0
+        if first { strip(mut v, "first", .Neutral, false, a.t("Diary::The app looks for the saves after your next session. To look now, make a copy."), w, 12.0) }
+        let (support, tone) = if first { (a.t("Diary::Not looked for yet"), gn.uikit.Tone.Neutral) } else { support_text(a, if p is .Some(x) { .Some(x.support) } else { .None }) }
+        let pw = gn.uikit.measure(mut v, support, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 24.0
         inset(mut v, "on", w, Inset { icon: if on { .ShieldCheck } else { .ShieldOff }, color: if on { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_MUTED }, title: a.t(if on { "drmFree.protectionOn" } else { "drmFree.protectionOff" }), text: a.t(if on { "drmFree.protectionOnDescription" } else { "drmFree.protectionOffDescription" }), side: pw + 46.0 }, |mut v| {
             gn.uikit.pill(mut v, "p", support, tone)
             gn.uikit.gap_h(mut v, "g", 0.1)
             gn.uikit.switch_box(mut v, "s", a.t("drmFree.backUpThisGameAutomatically"), on, p is .None, if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .Some(!on), retention: .None })) } else { .None })
         })
         gn.uikit.field(mut v, "folder", a.t("drmFree.saveFolder"), "", false, w, |mut v| {
-            box_and_button(mut v, .Folder, if p is .Some(x) && !x.files.is_empty() { x.files[0].clone() } else { a.t("drmFree.noSaveLocationsResolvedYet") }, .Fixed { pt: 219.0 }, false, a.t("drmFree.change"), p is .None, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
+            box_and_button(mut v, .Folder, if p is .Some(x) && !x.files.is_empty() { x.files[0].clone() } else { a.t("drmFree.noSaveLocationsResolvedYet") }, .Fixed { pt: 219.0 }, false, a.t("drmFree.change"), p is .None && !first, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
         })
         let half = (w - 16.0) / 2.0
         v.row("two", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
             gn.uikit.field(mut v, "k", a.t("drmFree.keep"), "", false, half, |mut v| { picker(a, mut v, "s", "keep:$id", a.tp("drmFree.mostRecentCopies", [("n", "${retention_of(a, p)}")]), p is .None, false, half) })
-            gn.uikit.field(mut v, "u", a.t("drmFree.spaceUsed"), "", false, half, |mut v| { shown_text(mut v, "t", .Database, a.tp("drmFree.spaceUsedValue", [("size", size_text(total)), ("n", "${copies.len()}")]), .Fill, false) })
+            gn.uikit.field(mut v, "u", a.t("drmFree.spaceUsed"), "", false, half, |mut v| { shown_text(mut v, "t", .Database, a.tp("drmFree.spaceUsedValue", [("size", bytes_text(a, total)), ("n", "${copies.len()}")]), .Fill, false) })
         })
         v.col("hist", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
             caps_label(mut v, "l", a.t("drmFree.backupHistory"))
@@ -222,7 +227,7 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
     })
     let folder = if copies.is_empty() { a.snap.local.settings.destination.clone() } else { copies[0].destination.clone() }
     gn.uikit.modal_end(mut v, move m, |e| drag("saves", e), |mut v| {
-        gn.uikit.button(mut v, "now", a.t("drmFree.backUpNow"), gn.uikit.Btn { h: 32.0, icon: .Some(.Archive), disabled: p is .None || busy || a.snap.local.restore is .Some(_) }, .Do(.Local(.BackUp(id.clone()))))
+        gn.uikit.button(mut v, "now", a.t("drmFree.backUpNow"), gn.uikit.Btn { h: 32.0, icon: .Some(.Archive), disabled: (p is .None && !first) || busy || a.snap.local.restore is .Some(_) }, .Do(.Local(.BackUp(id.clone()))))
         gn.uikit.button(mut v, "open", a.t("drmFree.openFolder"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.FolderOpen), disabled: folder.is_empty() }, .Do(.OpenFolder(folder.clone())))
         gn.uikit.flex(mut v, "x")
         gn.uikit.button(mut v, "ok", a.t("drmFree.close"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, close.clone())

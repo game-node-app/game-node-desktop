@@ -2,6 +2,8 @@
 namespace gn.engine
 
 pub enum SaveWish { Path(str), Title(str) }
+/// Where a game is at its store: the name of the store in the list of saves, its folder, and the id of the game.
+pub struct StorePlace { pub list: str, pub root: str, pub id: str }
 
 pub enum LocalJob {
     Records { op: u64, games: Vec<gn.store.LocalGame> }
@@ -27,13 +29,15 @@ pub enum LocalJob {
     // These own the backup program, one after the other.
     Enrich { games: Vec<gn.store.LocalGame>, blank: Vec<str>, dest: str, tool: SaveTool }
     MakeSave { game: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool }
+    /// Looks up the saves of a game of a store. `period` is the session that asked.
+    FindSaves { game: gn.store.LocalGame, place: StorePlace, dest: str, tool: SaveTool, period: str, seconds: i64 }
     Backup { work: gn.store.Work, exec: Exec }
     ReadHistory { id: str, list: Vec<Exec>, metas: Vec<gn.store.Meta> }
     PlanRestore { version: gn.contract.BackupVersion, exec: Exec }
     Restore { version: gn.contract.BackupVersion, exec: Exec, now: i64 }
 }
 
-fn in_lane(j: LocalJob) -> bool { j is .Enrich { .. } | .MakeSave { .. } | .Backup { .. } | .ReadHistory { .. } | .PlanRestore { .. } | .Restore { .. } }
+fn in_lane(j: LocalJob) -> bool { j is .Enrich { .. } | .MakeSave { .. } | .FindSaves { .. } | .Backup { .. } | .ReadHistory { .. } | .PlanRestore { .. } | .Restore { .. } }
 
 fn tell(move e: LocalEvent) needs { Inbox } { Inbox.put(.Local(move e)) }
 

@@ -26,6 +26,8 @@ pub struct Scenario {
     pub sign_in_pending: bool = false
     pub storage: Option<gn.contract.StorageProblem> = .None
     pub steam: gn.contract.StoreAccountState = .Connected
+    /// The game whose session just ended.
+    pub recap: str = ""
 }
 
 fn cover(n: u64) -> str { "mock-${n % 12u64}.jpg" }
@@ -118,6 +120,8 @@ fn world(s: Scenario, now: i64) -> Made {
         payload: gn.contract.SavedViewPayload { filters: gn.contract.LibraryFilters { stores: ["steam"], playtime: .AtLeast10h }, sort: gn.contract.Sort { key: .Playtime, direction: .Descending }, group: .Store }
     }]
     if s.library == "variants" { variants(mut c, now) }
+    // Games that nobody played here yet.
+    if s.library == "fresh" { c.playtime = Map.new(); c.running = Map.new() }
     c
 }
 

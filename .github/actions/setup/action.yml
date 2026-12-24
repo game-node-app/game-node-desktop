@@ -1,0 +1,85 @@
+name: Prepare a runner
+description: Installs Blood, the system packages of docs/development.md and the native libraries.
+inputs:
+  windows:
+    description: "'true' also downloads the Windows SDK, for a cross-build"
+    default: "false"
+  cache:
+    description: "'true' keeps the build cache of `scripts/gnb` between runs. Releases do not use it"
+    default: "true"
+  name:
+    description: The name of the build cache, one for each kind of job
+    default: common
+runs:
+  using: composite
+  steps:
+    # These names are for Ubuntu 26.04.
+    - name: Install the system packages
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -q -y --no-install-recommends \
+          clang lld llvm pkg-config curl ca-certificates \
+          libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+          libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+          libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+    # The installer of Blood at the commit of the release, with the archive that this file names. Another
+    # version of Blood needs all four values.
+    - name: Install Blood
+      shell: bash
+      env:
+        BLOOD_VERSION: 0.0.22
+        BLOOD_COMMIT: 0d07ddcf89721ce27cff19f8a346029fc0f28937
+        INSTALLER_SHA256: 1ea6e84a721766502bac2cdcb22c96eb5157e161f321ef13d95f656d68ffc6cd
+        ARCHIVE_SHA256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+      run: |
+        dir=$(mktemp -d)
+        archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+        curl -fsSL --proto '=https' --retry 3 -o "$dir/install.sh" \
+          "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_COMMIT/tools/install/install.sh"
+        curl -fsSL --proto '=https' --retry 3 -o "$dir/$archive" \
+          "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
+        echo "$ARCHIVE_SHA256  $archive" > "$dir/SHA256SUMS.txt"
+        echo "$INSTALLER_SHA256  $dir/install.sh" | sha256sum --check --strict
+        (cd "$dir" && sha256sum --check --strict SHA256SUMS.txt)
+        sh "$dir/install.sh" --version "$BLOOD_VERSION" --archive "$dir/$archive" --checksums "$dir/SHA256SUMS.txt"
+        rm -r "$dir"
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+        "$HOME/.blood/bin/blood" -V
+
+    # Blood and `scripts/gnb` compare the contents of the sources, so an old cache only costs time.
+    - name: Restore the build cache
+      if: inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/gamenode-blood
+        key: gnb-0.0.22-${{ inputs.name }}-${{ github.sha }}
+        restore-keys: gnb-0.0.22-${{ inputs.name }}-
+
+    # The SDK comes from Microsoft each time: a cache of a public repository would give it to others.
+    - name: Install xwin
+      if: inputs.windows == 'true'
+      shell: bash
+      env:
+        XWIN_VERSION: 0.10.0
+        XWIN_SHA256: d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88
+      run: |
+        dir=$(mktemp -d)
+        name="xwin-$XWIN_VERSION-x86_64-unknown-linux-musl"
+        curl -fsSL --proto '=https' --retry 3 -o "$dir/xwin.tar.gz" \
+          "https://github.com/Jake-Shadle/xwin/releases/download/$XWIN_VERSION/$name.tar.gz"
+        echo "$XWIN_SHA256  $dir/xwin.tar.gz" | sha256sum --check --strict
+        tar -xzf "$dir/xwin.tar.gz" -C "$dir" "$name/xwin"
+        mkdir -p "$HOME/.local/bin"
+        install -m 755 "$dir/$name/xwin" "$HOME/.local/bin/xwin"
+        rm -r "$dir"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Download the native libraries
+      shell: bash
+      env:
+        SDK: ${{ inputs.windows == 'true' && '--windows-sdk' || '' }}
+      run: |
+        scripts/gnb deps ${SDK:+"$SDK"}
+        echo "LD_LIBRARY_PATH=$PWD/vendor/ui/linux/third_party/wgpu/lib" >> "$GITHUB_ENV"

@@ -36,8 +36,9 @@ above at run time too, except that WebKitGTK is only for the store sign-in.
 
 For Windows, `--archive` makes `dist/GameNode-Desktop-Setup-0.1.0.exe`: the program of `packages/setup` with the
 folder of the app at its end. It installs for one user, closes an open copy, and puts its uninstaller in the
-list of installed apps. `--quiet` asks nothing and `--dir FOLDER` takes another folder. It is not signed, so
-Windows SmartScreen shows a warning for a downloaded copy. The archive for Linux has scripts:
+list of installed apps. `--quiet` asks nothing and `--dir FOLDER` takes another folder. `--update` is how the app updates
+itself: no question, and the app opens again at the end. It is not signed without `GNB_SIGN`, so Windows SmartScreen
+shows a warning for a downloaded copy. [releasing.md](releasing.md) tells how to make a release and its signatures. The archive for Linux has scripts:
 
 ```sh
 ./install.sh                                               # uninstall.sh removes it
@@ -69,6 +70,7 @@ the setup program replaces only the files of the program.
 | Variable | Use |
 |---|---|
 | `GAMENODE_SERVER_URL`, `GAMENODE_WEB_URL` | Another server. A bad address stops the program with a message |
+| `GAMENODE_UPDATE_URL` | Another place of `update.json`, to test an update of the app |
 | `GAMENODE_DATA_DIR` | Another data folder, with separate saved sign-ins |
 
 Data is in `~/.local/share/gamenode-blood` or `%LOCALAPPDATA%\GameNode\Desktop Blood`: one SQLite file,
@@ -169,7 +171,8 @@ a real GPU.
 - The UI thread never waits: no file, network, database or image work in `draw` or `on`.
 - The engine state changes only in `Core.handle`. Workers answer with a message.
 - Never log tokens, cookies, credentials or request headers.
-- Secrets never use Blood's own TLS or crypto packages, which are not audited.
+- Secrets of the user never use Blood's own TLS or crypto packages, which are not audited. The signatures of plugins and of
+  updates use its Ed25519: the app has only the public side of it.
 - Tests use temporary folders and local servers, never real accounts, and open nothing on the computer.
 
 ## Known defects

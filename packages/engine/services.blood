@@ -20,6 +20,8 @@ pub linear struct Exchange {
     events: Map<str, Vec<(str, str)>> = Map.new()
     /// Extensions that must end now.
     stops: Set<str> = Set.new()
+    /// The last download of an update that the user cancelled.
+    update_stop: u64 = 0
     closed: bool = false
 }
 

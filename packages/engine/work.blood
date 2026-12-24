@@ -94,6 +94,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ReadReport { dir, hide, titles } => Inbox.put(.ReportLines { titles, lines: report_log(dir, hide) })
         .Local(j) => local_job(j)
         .Tool(j) => tool_job(j)
+        .Update(j) => update_job(j)
         .Plugin(j) => plugin_job(move j)
     }
 }

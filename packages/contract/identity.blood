@@ -153,6 +153,8 @@ pub struct AppPreferences {
     pub discovery_on_start: bool = true,
     pub discovery_realtime: bool = true,
     pub tool_auto_check: bool = true,
+    /// Looks for a new version of the app once a day.
+    pub update_auto_check: bool = true,
     pub tool_default_channel: ToolChannel = .Stable,
     /// Provider ids whose shared-only entries are left out; empty includes every store.
     pub shared_excluded: Vec<str> = [],
@@ -187,6 +189,7 @@ pub enum AppPreferencePatch {
     DiscoveryOnStart(bool),
     DiscoveryRealtime(bool),
     ToolAutoCheck(bool),
+    UpdateAutoCheck(bool),
     ToolDefaultChannel(ToolChannel),
     SharedExcluded(Vec<str>),
 }

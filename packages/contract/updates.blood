@@ -1,0 +1,69 @@
+/// The update of the app itself.
+namespace gn.contract
+
+/// How far the update is.
+@derive(Copy, Eq, Show)
+pub enum UpdatePhase {
+    /// Nobody looked yet.
+    Unknown
+    /// This is the newest version.
+    Current
+    Available
+    Downloading
+    /// Downloaded and checked. A game ran at that time, so the user starts the installation.
+    Ready
+    /// The new version goes into the place of this one. On Windows the app closes in this phase.
+    Installing
+    /// The new version is in its place, and the app must start again.
+    Restart
+}
+
+/// Why a check or an update did not work.
+@derive(Copy, Eq, Show)
+pub enum UpdateTrouble {
+    Offline
+    /// The server answered, but not with an update.
+    Server
+    Signature
+    /// The description of the update cannot be read.
+    Unreadable
+    TooLarge
+    Incomplete
+    /// The file is not the one that the description names.
+    Changed
+    NoSpace
+    Disk
+    Installer
+    GameRunning
+}
+
+@derive(Eq)
+pub struct UpdateView {
+    /// The app has a key for updates. Without one it never looks for them.
+    pub enabled: bool = false
+    pub phase: UpdatePhase = .Unknown
+    pub checking: bool = false
+    /// This copy was installed, so the app can put the new version in its place. For another copy it opens
+    /// the page with the downloads.
+    pub installed: bool = false
+    pub version: str = ""
+    pub date: str = ""
+    /// Plain text, in the language of the interface.
+    pub notes: str = ""
+    pub size: u64 = 0
+    pub received: u64 = 0
+    pub checked_at: Option<i64> = .None
+    pub trouble: Option<UpdateTrouble> = .None
+    /// The message over the pages may show: no game runs, and the user did not put this version off.
+    pub notice: bool = false
+}
+
+pub enum UpdateInput {
+    Check
+    /// Downloads and installs the new version, or opens the page with the downloads.
+    Start
+    Cancel
+    /// Hides the message about this version for some days.
+    Later
+    Restart
+}

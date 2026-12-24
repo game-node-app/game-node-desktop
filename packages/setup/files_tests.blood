@@ -10,14 +10,77 @@ fn text(path: str) -> str needs { std.sys.Fs } { try { std.sys.Fs.read_text(path
 
 fn refuses(files: [(str, str)], dir: str) -> bool needs { Shell, std.sys.Fs, std.tasks.Tasks } { try { place(package(files), dir)?; false } catch { _ => true } }
 
-test "the package is at the end of the installer" {
-    let all: Vec<u8> = [1u8, 2u8, 3u8, 9u8, 9u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
-    for b in std.bytes.of_str(TAIL) { all.push(b) }
-    assert package_at(all) == .Some((3u64, 5u64))
-    // The uninstaller has nothing there, and a length that cannot be is nothing too.
-    assert package_at(all[0..5].to_vec()) is .None
-    all[12] = 1u8
-    assert package_at(all) is .None
+fn put(path: str, bytes: Vec<u8>) needs { std.sys.Fs } { try { std.sys.Fs.write(path, bytes)? } catch { _ => assert false } }
+
+fn little(n: u64, count: u64) -> Vec<u8> { [((n >> (i * 8u64).to_u32()) & 0xffu64).to_u8() for i in 0..count] }
+
+/// A program of Windows as far as `package_range` reads it, with a package of 2 bytes at its end.
+fn fake_setup(magic: u64) -> Vec<u8> {
+    let all: Vec<u8> = Vec.zeroed_u8(0x100u64)
+    all[0] = 'M'
+    all[1] = 'Z'
+    all[0x3cu64] = 0x40u8
+    all[0x40u64] = 'P'
+    all[0x41u64] = 'E'
+    let m = little(magic, 2u64)
+    all[0x58u64] = m[0]
+    all[0x59u64] = m[1]
+    for b in [9u8, 9u8] { all.push(b) }
+    all.push_bytes(little(2u64, 8u64))
+    all.push_bytes(std.bytes.of_str(TAIL))
+    all
+}
+
+/// Signs as Authenticode does: zero bytes up to a multiple of 8, the signatures, and their place in the head.
+fn fake_sign(move all: Vec<u8>, place: u64) -> Vec<u8> {
+    let out = move all
+    while out.len() % 8u64 != 0u64 { out.push(0u8) }
+    let at = out.len()
+    let mark = little(at, 4u64)
+    mark.push_bytes(little(24u64, 4u64))
+    for n in 0..8u64 { out[0x40u64 + place + n] = mark[n] }
+    for n in 0..24u64 { out.push(200u8) }
+    out
+}
+
+test "the package is found at the end of the installer, also behind a signature" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-setup-tail")?
+        defer temp.close()?
+        let file = "${temp.path()}/setup.exe"
+        let all: Vec<u8> = [1u8, 2u8, 3u8, 9u8, 9u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+        all.push_bytes(std.bytes.of_str(TAIL))
+        put(file, all)
+        assert package_range(file)? == .Some((3u64, 5u64))
+        // The uninstaller has nothing there, and a length that cannot be is nothing too.
+        put(file, all[0..5].to_vec())
+        assert package_range(file)? is .None
+        all[12] = 1u8
+        put(file, all)
+        assert package_range(file)? is .None
+        for (magic, place) in [(0x20bu64, 0xa8u64), (0x10bu64, 0x98u64)] {
+            put(file, fake_setup(magic))
+            assert package_range(file)? == .Some((0x100u64, 0x102u64))
+            put(file, fake_sign(fake_setup(magic), place))
+            assert package_range(file)? == .Some((0x100u64, 0x102u64))
+            // The uninstaller can have a signature of its own.
+            put(file, fake_sign(fake_setup(magic)[0..0x100u64].to_vec(), place))
+            assert package_range(file)? is .None
+        }
+    }
+}
+
+test "a move that fails brings the old files back" {
+    provide { Shell, std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-setup-swap")?
+        defer temp.close()?
+        let (dir, next, old) = ("${temp.path()}/app", "${temp.path()}/app.new", "${temp.path()}/app.old")
+        for d in ["$dir/plugins/a", "$next/plugins/b", old.clone()] { std.sys.Fs.make_dir_all(d)? }
+        for x in [("$dir/gamenode.exe", "one"), ("$dir/plugins/a/a.exe", "a"), ("$dir/LICENSE.txt", "l"), ("$next/gamenode.exe", "two"), ("$next/plugins/b/b.exe", "b")] { put(x.0, std.bytes.of_str(x.1)) }
+        // The new `assets` is not there, so its move fails after two that worked.
+        assert !swap(dir, next, old, ["gamenode.exe", "plugins", "assets"])
+        assert text("$dir/gamenode.exe") == "one" && text("$dir/plugins/a/a.exe") == "a" && !there("$dir/plugins/b") && text("$dir/LICENSE.txt") == "l"
+    }
 }
 
 test "the app is installed, renewed and removed, and other files stay" {
@@ -27,7 +90,7 @@ test "the app is installed, renewed and removed, and other files stay" {
         let dir = "${temp.path()}/app"
         assert free_for_app(dir) && !installed(dir)
         place(package([("GameNode/gamenode.exe", "one"), ("GameNode/plugins/a/a.exe", "a"), ("GameNode/assets/version.txt", "1.0")]), dir)?
-        assert installed(dir) && text("$dir/gamenode.exe") == "one" && text("$dir/plugins/a/a.exe") == "a" && !there("$dir.new")
+        assert installed(dir) && text("$dir/gamenode.exe") == "one" && text("$dir/plugins/a/a.exe") == "a" && !there("$dir.new") && !there("$dir.old")
         std.sys.Fs.write("$dir/mine.txt", std.bytes.of_str("mine"))?
         std.sys.Fs.write("$dir/install.ps1", std.bytes.of_str("old"))?
         // A plugin that is gone from the package is gone from the folder.

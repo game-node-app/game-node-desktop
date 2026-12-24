@@ -57,6 +57,7 @@ pub enum Msg {
     Icons(Vec<(str, Option<str>)>)
     Local(LocalEvent)
     Tool(ToolEvent)
+    Update(UpdateEvent)
     /// A line of the tray or of a second process.
     Outside(str)
     Storage(gn.contract.StorageMethod)
@@ -128,6 +129,7 @@ pub enum Job {
     ReadReport { dir: str, hide: Personal, titles: bool }
     Local(LocalJob)
     Tool(ToolJob)
+    Update(UpdateJob)
     Plugin(PluginJob)
 }
 

@@ -169,7 +169,6 @@ fn update_halted(ex: std.sync.Shared<std.sync.Mutex<Exchange>>, seq: u64) -> boo
 fn fetch_update(seq: u64, ask: UpdateAsk, offered: str, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     clean_updates(ask.paths)
     let result: Result<(UpdateOffer, UpdateFile), gn.contract.UpdateTrouble> = try { .Ok(download_update(seq, ask, offered, ex)?) } catch { why => .Err(why) }
-    if result is .Err(_) { clean_updates(ask.paths) }
     // Nobody waits for the answer of a download that was cancelled.
     if !update_halted(ex, seq) { told(.Fetched { seq, result: move result }) }
 }
@@ -180,6 +179,12 @@ fn download_update(seq: u64, ask: UpdateAsk, offered: str, ex: std.sync.Shared<s
     if gn.plugin.compare(offer.version, offered) < 0 { fail gn.contract.UpdateTrouble.Changed }
     let name = random_text(12u64)
     let dir = try { ask.paths.ensure_update_dir(name)? } catch { _ => fail gn.contract.UpdateTrouble.Disk }
+    // Only this folder goes away after a failure: a new download can have begun since this one was cancelled.
+    try { fetch_file(seq, ask, f, dir, ex)?; } catch { w => { let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }; fail w } }
+    (offer.clone(), UpdateFile { path: gn.os.join(dir, f.path), ..f.clone() })
+}
+
+fn fetch_file(seq: u64, ask: UpdateAsk, f: UpdateFile, dir: str, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> () needs { Inbox, gn.net.Http, gn.os.Native, std.sys.Fs, std.tasks.Tasks } fails { gn.contract.UpdateTrouble } {
     if !has_room(gn.os.Native.free_space(dir), f.size) { fail gn.contract.UpdateTrouble.NoSpace }
     let file = UpdateFile { path: gn.os.join(dir, f.path), ..f.clone() }
     let ready = std.sync.Atomic.new(false)
@@ -204,7 +209,6 @@ fn download_update(seq: u64, ask: UpdateAsk, offered: str, ex: std.sync.Shared<s
     }
     if why is .Some(w) { fail w }
     check_file(file)?
-    (offer.clone(), file)
 }
 
 // --- the installation ---------------------------------------------------------------------------

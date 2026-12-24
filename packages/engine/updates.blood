@@ -37,6 +37,8 @@ pub struct Updates {
     /// The download that must stop; the exchange tells its worker.
     stop: u64 = 0
     began: i64 = 0
+    /// The installation waits for the end of other work, although the phase is `.Installing` already.
+    waits: bool = false
 }
 
 fn update_ask(c: Core) -> UpdateAsk {
@@ -74,7 +76,12 @@ fn update_notice(c: Core) -> bool {
 fn update_tick(mut c: Core) {
     if !updates_on(c) { return }
     if c.settings.preferences.update_auto_check && c.now >= c.updates.next_check && c.play.runs.is_empty() && update_idle(c) { check_updates(mut c); c.dirty = true }
-    if c.updates.phase is .Installing && c.setup.windows && c.now - c.updates.began > UPDATE_PATIENCE { update_stopped(mut c, .Installer); c.dirty = true }
+    if c.updates.waits && !files_move(c) {
+        // A game that started meanwhile goes on, and the user decides again.
+        if c.play.runs.is_empty() { install_update(mut c) } else { c.updates.waits = false; c.updates.phase = .Ready }
+        c.dirty = true
+    }
+    if c.updates.phase is .Installing && !c.updates.waits && c.setup.windows && c.now - c.updates.began > UPDATE_PATIENCE { update_stopped(mut c, .Installer); c.dirty = true }
     if update_notice(c) != c.snap.updates.notice { c.dirty = true }
 }
 
@@ -83,16 +90,22 @@ fn update_stopped(mut c: Core, why: gn.contract.UpdateTrouble) {
     warn(mut c, "update: $why")
     c.updates.seq += 1u64
     c.updates.phase = .Available
+    c.updates.waits = false
     c.updates.trouble = .Some(why)
     c.updates.file = .None
     c.updates.received = 0u64
 }
 
+/// The installation closes the app. A tool that is half copied, or saves that come back, must be done first.
+fn files_move(c: Core) -> bool { working(c) || c.local.lane_busy || !c.local.lane.is_empty() || c.local.backing_up }
+
 fn install_update(mut c: Core) {
     let .Some(file) = c.updates.file.clone() else { return }
-    c.updates.seq += 1u64
     c.updates.phase = .Installing
     c.updates.began = c.now
+    c.updates.waits = files_move(c)
+    if c.updates.waits { return }
+    c.updates.seq += 1u64
     c.long.push(.Update(.Install { seq: c.updates.seq, ask: update_ask(c), file }))
 }
 

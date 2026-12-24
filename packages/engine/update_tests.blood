@@ -93,7 +93,7 @@ fn turn(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Sha
 fn ask(mut c: Core, i: gn.contract.UpdateInput, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks } { c.handle(.Command(.Update(i.clone()))); turn(mut c, lab, ex) }
 
 fn content(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
-fn empty_updates(dir: str) -> bool needs { std.sys.Fs } { !there("$dir/data/private/updates") }
+fn empty_updates(dir: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.list("$dir/data/private/updates") ?? []).is_empty() }
 fn game(mut c: Core, on: bool) { if on { c.play.runs.insert("shop:1", Run { started: 0, last_seen: 0, session: "", first: 0, since: 0 }) } else { let _ = c.play.runs.remove("shop:1") } }
 
 enum Case { GoodUpdate, Daily, NoKey, WrongFiles, Offline, ChangedLater, GameAndLater, Portable, Cancelled, OnWindows }
@@ -290,8 +290,23 @@ fn changed_later_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex
     game(mut c, false)
     c.publish()
     assert c.snap.updates.notice && c.snap.updates.trouble is .None
-    let _ = try { std.sys.Fs.write(f.path, update_archive(dir, "bad", 0u64))?; true } catch { _ => false }
+    // Saves come back at this moment. The installation, which closes the app, waits for them.
+    c.local.lane_busy = true
     ask(mut c, .Start, lab, ex)
+    update_tick(mut c)
+    assert c.updates.phase is .Installing && c.updates.waits && c.long.is_empty()
+    // A game that starts in this time goes first.
+    game(mut c, true)
+    c.local.lane_busy = false
+    update_tick(mut c)
+    assert c.updates.phase is .Ready && !c.updates.waits && c.long.is_empty()
+    game(mut c, false)
+    c.local.lane_busy = true
+    ask(mut c, .Start, lab, ex)
+    c.local.lane_busy = false
+    let _ = try { std.sys.Fs.write(f.path, update_archive(dir, "bad", 0u64))?; true } catch { _ => false }
+    update_tick(mut c)
+    turn(mut c, lab, ex)
     assert c.snap.updates.trouble is .Some(.Changed | .Incomplete) && content("$dir/app/gamenode") == "old" && empty_updates(dir)
 }
 test "a file that changes after the check does not run" {

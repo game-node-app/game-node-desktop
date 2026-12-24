@@ -1,0 +1,35 @@
+/// Reads of the registry, for a program that needs nothing else of `Desk`, such as a plugin.
+namespace gn.os
+
+pub shareable service Registry {
+    /// The names of the keys directly below `key`, such as `HKLM\\SOFTWARE\\Name`. `NotFound` when the key is
+    /// not there, as on every other system.
+    fn keys(key: str) -> Vec<str> fails { DeskError }
+    /// A text value; `.None` when it is not there. `name` "" is the default value of the key.
+    fn text(key: str, name: str) -> Option<str>
+}
+
+pub layer Registry.Live: Registry needs { Native } {
+    fn keys(key: str) -> Vec<str> fails { DeskError } {
+        let room: Vec<u8> = Vec.zeroed_u8(16_384u64)
+        // A program can add a key between two reads.
+        for _ in 0..8 {
+            let n = Native.reg_keys(key, mut room)
+            if n == -1 { fail DeskError.NotFound }
+            if n < 0 { fail DeskError.Failed }
+            let size = n.to_u64()
+            if size > room.len() { room = Vec.zeroed_u8(size + 4096u64); continue }
+            let text = std.text.from_utf8(room[0..size].to_vec()) ?? fail DeskError.Failed
+            return [x.clone() for x in text.split("\n") if !x.is_empty()]
+        }
+        fail DeskError.Failed
+    }
+    fn text(key: str, name: str) -> Option<str> { registry_text(key, name) }
+}
+
+fn registry_text(key: str, name: str) -> Option<str> needs { Native } {
+    let room: Vec<u8> = Vec.zeroed_u8(8192u64)
+    let n = Native.reg_get(key, name, mut room)
+    if n < 0 { return .None }
+    .Some(std.text.from_utf8(room[0..n.to_u64()].to_vec()) ?? "")
+}

@@ -98,6 +98,9 @@ pub shareable extern service Native {
 
     @target(os = "linux", os = "windows")
     fn reg_get(key: [u8], name: [u8], mut out: [u8]) -> i64 = "gnos_reg_get"
+    /// The names of the keys below `key`, one in each line; see `registry_keys`.
+    @target(os = "linux", os = "windows")
+    fn reg_keys(key: [u8], mut out: [u8]) -> i64 = "gnos_reg_keys"
     @target(os = "linux", os = "windows")
     fn reg_set(key: [u8], name: [u8], value: [u8]) -> i32 = "gnos_reg_set"
     @target(os = "linux", os = "windows")

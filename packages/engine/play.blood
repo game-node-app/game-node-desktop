@@ -18,8 +18,8 @@ pub enum SubmitStop { Finished, Unauthorized, Unavailable }
 
 struct Run { started: i64, last_seen: i64, session: str, pids: Vec<u32> = [], first: i64 }
 
-/// How processes of an entry count. A DRM-free game lists its executables.
-struct Watched { key: str, dir: str, provider: str, store_id: str, by_app: bool, manual: bool, gameplay: Vec<str> = [], launchers: Vec<str> = [], game_id: Option<u64>, depth: u64 = 0 }
+/// How processes of an entry count. A DRM-free game lists its executables. `named` is how a rule says its name.
+struct Watched { key: str, dir: str, provider: str, store_id: str, by_app: bool, named: str = "", manual: bool, gameplay: Vec<str> = [], launchers: Vec<str> = [], game_id: Option<u64>, depth: u64 = 0 }
 
 pub struct Play {
     pub prefs: gn.store.SyncPrefs = gn.store.SyncPrefs {}
@@ -100,16 +100,22 @@ fn uses_counter(c: Core, provider: str) -> bool {
 /// A path as the process list is compared with it. Windows ignores the case.
 fn folder_text(p: str) -> str { let t = gn.contract.plain_path(p); if std.os.windows() { gn.text.lower(t) } else { t } }
 
-/// What the stores say about the processes of their games. With the id of the store as its name, a rule finds the key
-/// of an entry.
+/// What the stores with installed games say about the processes of these games, the highest priority first. With the
+/// id of the store as its name, a rule finds the key of an entry.
 fn process_rules(c: Core) -> Vec<gn.os.ProcessRule> {
     let out: Vec<gn.os.ProcessRule> = []
     if c.setup.windows { return out }
-    for s in c.stores {
-        if s.info.process_rules is .Some(r) { out.push(gn.os.ProcessRule { name: s.info.id.clone(), programs: r.programs.clone(), paths: r.paths.clone(), variables: r.variables.clone(), path_variables: r.path_variables.clone(), argument_marker: r.argument_marker.clone(), argument: r.argument.clone(), digits: r.digits }) }
+    let used: Set<str> = Set.new()
+    for e in c.m.entries.values_view() { if e.installed { let _ = used.insert(e.provider.clone()) } }
+    let list = [s.info.clone() for s in c.stores if s.info.process_rules is .Some(_) && used.contains(s.info.id)]
+    list.sort_by(|a, b| priority_of(b).cmp(priority_of(a)))
+    for s in list {
+        if s.process_rules is .Some(r) { out.push(gn.os.ProcessRule { name: s.id.clone(), programs: r.programs.clone(), paths: r.paths.clone(), variables: r.variables.clone(), path_variables: r.path_variables.clone(), argument_marker: r.argument_marker.clone(), argument: r.argument.clone(), digits: r.digits, name_variables: r.name_variables.clone() }) }
     }
     out
 }
+
+fn priority_of(s: StoreInfo) -> u64 { match s.process_rules { .Some(r) => r.priority, .None => 0u64 } }
 
 fn has_watched(c: Core) -> bool {
     for e in c.m.entries.values_view() {
@@ -128,7 +134,7 @@ fn watched(c: Core) -> Vec<Watched> {
         let by_app = false
         for s in c.stores { if s.info.id == e.provider { by_app = linux && s.info.process_rules is .Some(_) } }
         let dir = folder_text(e.install_dir)
-        let w = Watched { key: e.key.clone(), depth: dir.len(), dir, provider: e.provider.clone(), store_id: e.store_id.clone(), by_app, manual, game_id: c.m.match_status(e).game_id() }
+        let w = Watched { key: e.key.clone(), depth: dir.len(), dir, provider: e.provider.clone(), store_id: e.store_id.clone(), by_app, named: match e.name { .Some(n) => if n.is_empty() { "" } else { "${e.provider}:=$n" }, .None => "" }, manual, game_id: c.m.match_status(e).game_id() }
         if manual {
             for g in c.local.games { let r = g.r.clone(); if r.id == e.store_id { for g in r.gameplay { w.gameplay.push(folder_text(g)) }; for l in r.launchers { w.launchers.push(folder_text(l)) }; if w.gameplay.is_empty() { w.gameplay.push(folder_text(r.executable)) } } }
         }
@@ -141,11 +147,12 @@ fn owner_of(p: gn.os.Process, list: Vec<Watched>) -> str { owner_of_exe(p, folde
 
 fn owner_of_exe(p: gn.os.Process, exe: str, list: Vec<Watched>) -> str {
     for w in list { if w.gameplay.contains(exe) { return w.key.clone() } }
+    // The rules are in the order of their stores; an answer for a game that is not here leaves the next one its turn.
+    for app in p.apps { for w in list { if w.by_app && (app == w.key || app == w.named) { return w.key.clone() } } }
     let best = ""
     let depth: u64 = 0
     for w in list {
-        if w.manual { continue }
-        if w.by_app { if p.app == w.key { return w.key.clone() }; continue }
+        if w.manual || w.by_app { continue }
         if exe != w.dir && gn.contract.path_holds(w.dir, exe) && w.depth > depth { best = w.key.clone(); depth = w.depth }
     }
     best

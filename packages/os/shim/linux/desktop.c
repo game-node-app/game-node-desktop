@@ -314,12 +314,14 @@ static const char *base_name(const char *path) {
 }
 
 /* A rule is a list of fields that start with a letter and end with a NUL (`rule_text` in desk.blood):
- * n name, d digits, m marker argument, a argument, p program, f part of a path, v variable, l variable with a folder. */
+ * n name, d digits, m marker argument, a argument, p program, f part of a path, v variable, l variable with a folder,
+ * g variable with the name of the game. */
 typedef struct {
     const char *at, *end;
 } Rule;
 
 #define ID_ROOM 65
+#define NAME_ROOM 258
 
 static Rule read_rule(char *text) {
     Rule r = {text, text + strlen(text)};
@@ -360,7 +362,27 @@ static const char *value_of(const char *entry, const char *name) {
     return strncmp(entry, name, len) == 0 && entry[len] == '=' ? entry + len + 1 : NULL;
 }
 
-static int rule_id(const Rule *r, int pid, char out[ID_ROOM]) {
+/* The name of a game after a `=`, which no id has. */
+static int game_name(const char *text, char out[NAME_ROOM]) {
+    size_t len = strlen(text);
+    if (len == 0 || len + 2 > NAME_ROOM) return 0;
+    for (size_t n = 0; n < len; n++)
+        if ((unsigned char)text[n] < 32) return 0;
+    out[0] = '=';
+    memcpy(out + 1, text, len + 1);
+    return 1;
+}
+
+static int rule_name(const Rule *r, const char *text, size_t len, char out[NAME_ROOM]) {
+    for (const char *g = NULL; (g = rule_next(r, 'g', g)) != NULL;)
+        for (size_t at = 0; at < len; at += strlen(text + at) + 1) {
+            const char *value = value_of(text + at, g);
+            if (value != NULL && game_name(value, out)) return 1;
+        }
+    return 0;
+}
+
+static int rule_answer(const Rule *r, int pid, char out[NAME_ROOM]) {
     static _Thread_local char text[65536];
     size_t len = read_proc(pid, "environ", text, sizeof text);
     for (const char *v = NULL; (v = rule_next(r, 'v', v)) != NULL;)
@@ -379,14 +401,15 @@ static int rule_id(const Rule *r, int pid, char out[ID_ROOM]) {
             if (game_id(r, value + from, end - from, out)) return 1;
         }
     const char *marker = rule_next(r, 'm', NULL), *argument = rule_next(r, 'a', NULL);
-    if (marker == NULL || argument == NULL) return 0;
-    len = read_proc(pid, "cmdline", text, sizeof text);
+    if (marker == NULL || argument == NULL) return rule_name(r, text, len, out);
+    static _Thread_local char line[65536];
+    size_t size = read_proc(pid, "cmdline", line, sizeof line);
     int marked = 0;
-    for (size_t at = 0; at < len; at += strlen(text + at) + 1) marked |= strcmp(text + at, marker) == 0;
+    for (size_t at = 0; at < size; at += strlen(line + at) + 1) marked |= strcmp(line + at, marker) == 0;
     size_t skip = strlen(argument);
-    for (size_t at = 0; marked && at < len; at += strlen(text + at) + 1)
-        if (strncmp(text + at, argument, skip) == 0 && game_id(r, text + at + skip, strlen(text + at + skip), out)) return 1;
-    return 0;
+    for (size_t at = 0; marked && at < size; at += strlen(line + at) + 1)
+        if (strncmp(line + at, argument, skip) == 0 && game_id(r, line + at + skip, strlen(line + at + skip), out)) return 1;
+    return rule_name(r, text, len, out);
 }
 
 static long long cached_boot_time(void) {
@@ -403,8 +426,8 @@ static long long cached_boot_time(void) {
     return v;
 }
 
-/* One line per process: pid, parent, start time in milliseconds, `name:id` of the first rule that found an id, and
- * the executable. */
+/* One line per process: pid, parent, start time in milliseconds, `name:id` of each rule that found an id (or
+ * `name:=` and the name of the game) with \x1f between them, and the executable. */
 static int32_t processes(char **arg, int count, GnosBuffer *out) {
     Rule rules[256];
     for (int n = 0; n < count; n++) rules[n] = read_rule(arg[n]);
@@ -440,14 +463,15 @@ static int32_t processes(char **arg, int count, GnosBuffer *out) {
         snprintf(head, sizeof head, "%d\t%d\t%lld\t", pid, parent,
                  boot * 1000 + (long long)(started * 1000 / (unsigned long long)ticks));
         gnos_buffer_text(out, head);
+        int found = 0;
         for (int n = 0; n < count; n++) {
-            char id[ID_ROOM];
+            char id[NAME_ROOM];
             const char *name = rule_next(&rules[n], 'n', NULL);
-            if (name == NULL || !rule_wants(&rules[n], exe) || !rule_id(&rules[n], pid, id)) continue;
+            if (name == NULL || !rule_wants(&rules[n], exe) || !rule_answer(&rules[n], pid, id)) continue;
+            if (found++ > 0) gnos_buffer_text(out, "\x1f");
             gnos_buffer_text(out, name);
             gnos_buffer_text(out, ":");
             gnos_buffer_text(out, id);
-            break;
         }
         gnos_buffer_text(out, "\t");
         gnos_buffer_text(out, exe);

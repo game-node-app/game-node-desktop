@@ -2,7 +2,7 @@ namespace gn.engine
 
 const PORTAL: str = "shop:10"
 
-fn plays(on: bool) -> Vec<gn.os.Process> { if on { [gn.os.Process { pid: 5u32, parent: 1u32, started: 1_000_000, app: "shop:10", exe: "/usr/bin/shop-run" }] } else { [] } }
+fn plays(on: bool) -> Vec<gn.os.Process> { if on { [gn.os.Process { pid: 5u32, parent: 1u32, started: 1_000_000, apps: ["shop:10"], exe: "/usr/bin/shop-run" }] } else { [] } }
 
 /// What the core hears about the programs at `at`.
 fn see(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, at: i64, on: bool) {

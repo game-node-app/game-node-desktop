@@ -35,6 +35,11 @@ test "a rule finds the id of a game in its processes" {
                 (one.clone(), [], ["Launch", "Id=78"], "shop:78")
                 (one.clone(), [], ["Id=79"], "")
                 (play.clone(), ["GN_ID=80"], [], "shop:80")
+                (play.clone(), ["GN_ID=82", "GN_NAME=Oak"], [], "shop:82 mall:Oak")
+                (play.clone(), ["GN_TITLE=Olá: the Quest"], [], "mall:=Olá: the Quest")
+                (play.clone(), ["GN_TITLE=Quest", "GN_NAME=Oak"], [], "mall:Oak")
+                (play.clone(), ["GN_TITLE=two\nlines"], [], "")
+                (one.clone(), ["GN_TITLE=Quest"], [], "")
                 (play.clone(), ["GN_NAME=Tiny.Quest-1_a"], [], "mall:Tiny.Quest-1_a")
                 (play.clone(), ["GN_NAME=a:b"], [], "")
                 ("$root/wraps/wrap-one-more", ["GN_ID=81"], [], "")
@@ -49,7 +54,7 @@ test "a rule finds the id of a game in its processes" {
             }
             let rules: Vec<ProcessRule> = [
                 ProcessRule { name: "shop", programs: ["wrap-one"], paths: ["/shop/games/"], variables: ["GN_ID", "GN_SECOND"], path_variables: ["GN_DATA"], argument_marker: "Launch", argument: "Id=", digits: 10u64 }
-                ProcessRule { name: "mall", paths: ["/shop/games/"], variables: ["GN_NAME"] }
+                ProcessRule { name: "mall", paths: ["/shop/games/"], variables: ["GN_NAME"], name_variables: ["GN_TITLE"] }
             ]
             let list: Vec<Process> = []
             // `env` needs a moment to become the program.
@@ -64,9 +69,9 @@ test "a rule finds the id of a game in its processes" {
             for n in 0..cases.len() {
                 let got = list.filter(|p| p.pid == pids[n])
                 assert got.len() == 1u64 && got[0].exe == cases[n].0
-                assert got[0].app == cases[n].3
+                assert std.text.join(got[0].apps, " ") == cases[n].3
             }
-            assert plain.len() == cases.len() && plain.all(|p| p.app.is_empty())
+            assert plain.len() == cases.len() && plain.all(|p| p.apps.is_empty())
             assert (try { let _ = Desk.processes([ProcessRule { name: "a\x1fb" }])?; false } catch { DeskError.Failed => true, _ => false })
         }
     }

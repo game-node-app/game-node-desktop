@@ -12,6 +12,7 @@ fn desk_error(status: i32) -> DeskError {
 /// `paths` (parts of its path) names is looked at, and the first valid id wins: the value of one of `variables`,
 /// the last part of the folder in one of `path_variables`, or what comes after `argument` in the command line
 /// when `argument_marker` is one of its arguments. With `digits`, an id is a number of at most that length.
+/// Without an id, the value of one of `name_variables` is the name of the game.
 @derive(Eq)
 pub struct ProcessRule {
     pub name: str
@@ -22,12 +23,13 @@ pub struct ProcessRule {
     pub argument_marker: str = ""
     pub argument: str = ""
     pub digits: u64 = 0
+    pub name_variables: Vec<str> = []
 }
 
-/// One running program. `started` is in milliseconds since 1970. `app` is `name:id` of the first rule that
-/// found an id, or empty.
+/// One running program. `started` is in milliseconds since 1970. `apps` has an answer of each rule
+/// that found one, in the order of the rules: `name:id`, or `name:=` and the name of the game.
 @derive(Eq)
-pub struct Process { pub pid: u32, pub parent: u32, pub started: i64, pub app: str = "", pub exe: str }
+pub struct Process { pub pid: u32, pub parent: u32, pub started: i64, pub apps: Vec<str> = [], pub exe: str }
 
 /// What the system knows about one file, without running it. `identity` stays the same when the file moves
 /// inside its disk.
@@ -108,6 +110,7 @@ fn rule_text(r: ProcessRule) -> str fails { DeskError } {
     for x in r.paths { fields.push("f$x") }
     for x in r.variables { fields.push("v$x") }
     for x in r.path_variables { fields.push("l$x") }
+    for x in r.name_variables { fields.push("g$x") }
     let out = ""
     for f in fields { if f.contains("\x1f") { fail DeskError.Failed }; if !out.is_empty() { out.push("\x1f") }; out.push(f) }
     out
@@ -116,7 +119,7 @@ fn rule_text(r: ProcessRule) -> str fails { DeskError } {
 fn one_process(line: str) -> Option<Process> {
     let p = line.split("\t")
     if p.len() != 5u64 { return .None }
-    let made = try { Option.Some(Process { pid: std.num.parse_u64(p[0])?.to_u32(), parent: std.num.parse_u64(p[1])?.to_u32(), started: std.num.parse_i64(p[2])?, app: p[3].clone(), exe: p[4].clone() }) } catch { _ => Option<Process>.None }
+    let made = try { Option.Some(Process { pid: std.num.parse_u64(p[0])?.to_u32(), parent: std.num.parse_u64(p[1])?.to_u32(), started: std.num.parse_i64(p[2])?, apps: if p[3].is_empty() { [] } else { [a.clone() for a in p[3].split("\x1f")] }, exe: p[4].clone() }) } catch { _ => Option<Process>.None }
     made
 }
 

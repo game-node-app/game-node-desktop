@@ -58,7 +58,10 @@ test "a manifest says how the processes of a game are known" {
         "", "\"programs\":[\"run\"]", "\"variables\":[\"ID\"]", "\"programs\":[\"bin/run\"],\"variables\":[\"ID\"]", "\"programs\":[\"\"],\"variables\":[\"ID\"]"
         "\"paths\":[\"\"],\"variables\":[\"ID\"]", "\"paths\":[\"/a\\u001fb\"],\"variables\":[\"ID\"]", "\"paths\":[\"/a/\"],\"variables\":[\"ID=\"]", "\"paths\":[\"/a/\"],\"variables\":[\"1D\"]"
         "\"paths\":[\"/a/\"],\"path_variables\":[\"A B\"]", "\"paths\":[\"/a/\"],\"argument\":\"Id=\"", "\"paths\":[\"/a/\"],\"argument_marker\":\"Launch\"", "\"paths\":[\"/a/\"],\"variables\":[\"ID\"],\"digits\":21"
+        "\"paths\":[\"/\"],\"name_variables\":[\"A B\"]", "\"name_variables\":[\"TITLE\"]", "\"paths\":[\"/\"],\"variables\":[\"ID\"],\"priority\":101"
     ] { assert why(provider_with("\"process_rules\":{$rules}"), true) == "process_rules" }
+    let named = Manifest.read(std.bytes.of_str(provider_with("\"process_rules\":{\"paths\":[\"/\"],\"name_variables\":[\"TITLE\"],\"priority\":10}")), true)?
+    assert named.provider.process_rules is .Some(n) && n.name_variables == ["TITLE"] && n.priority == 10u64
     assert why(provider_with("\"process_rules\":{\"other\":1}"), true) == "json"
 }
 

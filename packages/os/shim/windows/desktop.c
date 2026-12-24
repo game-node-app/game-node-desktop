@@ -533,7 +533,8 @@ int32_t gnos_instance(const uint8_t *dir, size_t dir_len, const uint8_t *text, s
     swprintf(pipe_name, 128, L"\\\\.\\pipe\\gamenode-desktop-%016llx", hash);
     HANDLE pipe = CreateNamedPipeW(pipe_name, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                    PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 8400, 0, NULL);
-    if (pipe != INVALID_HANDLE_VALUE) return gnos_thread(serve, pipe) ? 1 : -1;
+    /* The pipe itself says who is first, also when nobody can read from it. */
+    if (pipe != INVALID_HANDLE_VALUE) { gnos_thread(serve, pipe); return 1; }
     for (int attempt = 0; attempt < 40; attempt++) {
         HANDLE to = CreateFileW(pipe_name, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
         if (to != INVALID_HANDLE_VALUE) {

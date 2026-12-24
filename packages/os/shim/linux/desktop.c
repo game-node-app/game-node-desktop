@@ -365,7 +365,7 @@ static const char *value_of(const char *entry, const char *name) {
 /* The name of a game after a `=`, which no id has. */
 static int game_name(const char *text, char out[NAME_ROOM]) {
     size_t len = strlen(text);
-    if (len == 0 || len + 2 > NAME_ROOM) return 0;
+    if (len == 0 || len + 2 > NAME_ROOM || !g_utf8_validate(text, -1, NULL)) return 0;
     for (size_t n = 0; n < len; n++)
         if ((unsigned char)text[n] < 32) return 0;
     out[0] = '=';
@@ -450,7 +450,8 @@ static int32_t processes(char **arg, int count, GnosBuffer *out) {
         exe[len] = 0;
         char *gone = strstr(exe, " (deleted)");
         if (gone != NULL && gone[10] == 0) *gone = 0;
-        if (strchr(exe, '\n') != NULL || strchr(exe, '\t') != NULL) continue;
+        /* One bad name must not make the whole answer unreadable. */
+        if (strchr(exe, '\n') != NULL || strchr(exe, '\t') != NULL || !g_utf8_validate(exe, -1, NULL)) continue;
         if (read_proc(pid, "stat", text, sizeof text) == 0) continue;
         char *rest = strrchr(text, ')');
         int parent = 0;
@@ -658,19 +659,26 @@ static void serve(void *data) {
 int32_t gnos_instance(const uint8_t *dir, size_t dir_len, const uint8_t *text, size_t text_len) {
     char lock[GNOS_PATH_MAX];
     struct sockaddr_un at = {.sun_family = AF_UNIX};
-    if (dir_len == 0 || dir_len + 16 > sizeof at.sun_path) return -1;
+    if (dir_len == 0 || dir_len + 16 > sizeof lock) return -1;
+    /* The lock alone decides who is first. Without the socket, which a long path makes impossible, the first one
+     * runs all the same: it only cannot be told to show its window. */
+    int room = dir_len + 16 <= sizeof at.sun_path;
     snprintf(lock, sizeof lock, "%.*s/instance.lock", (int)dir_len, (const char *)dir);
-    snprintf(at.sun_path, sizeof at.sun_path, "%.*s/instance.sock", (int)dir_len, (const char *)dir);
+    if (room) snprintf(at.sun_path, sizeof at.sun_path, "%.*s/instance.sock", (int)dir_len, (const char *)dir);
     int held = open(lock, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (held < 0) return -1;
-    if (flock(held, LOCK_EX | LOCK_NB) == 0) {
+    /* A file system without locks answers with another error. Then nobody can tell, and the app must still start. */
+    if (flock(held, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK) {
+        if (!room) return 1;
         unlink(at.sun_path);
         listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        if (listener < 0 || bind(listener, (struct sockaddr *)&at, sizeof at) != 0 || listen(listener, 8) != 0) return -1;
+        if (listener < 0 || bind(listener, (struct sockaddr *)&at, sizeof at) != 0 || listen(listener, 8) != 0) return 1;
         chmod(at.sun_path, 0600);
-        return gnos_thread(serve, NULL) ? 1 : -1;
+        gnos_thread(serve, NULL);
+        return 1;
     }
     close(held);
+    if (!room) return -1;
     for (int attempt = 0; attempt < 40; attempt++) {
         int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
         if (fd < 0) return -1;

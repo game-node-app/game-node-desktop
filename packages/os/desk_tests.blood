@@ -77,6 +77,24 @@ test "a rule finds the id of a game in its processes" {
     }
 }
 
+test "a process with a name that is not text does not hide the others" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        provide { Desk.Live("/nowhere", "gn-test") } {
+            // The shell writes the byte 0xFF, which no text has.
+            let pid = Desk.spawn("/", ["sh", "-c", "GN_TITLE=$(printf 'a\\377b') exec sleep 20"])?
+            let list: Vec<Process> = []
+            for _ in 0..200u64 {
+                list = Desk.processes([ProcessRule { name: "mall", name_variables: ["GN_TITLE"] }])?
+                if list.any(|p| p.pid == pid && p.exe.contains("sleep")) { break }
+                std.tasks.sleep(std.time.millis(10))?
+            }
+            let _ = try { Desk.stop(pid)?; true } catch { _ => false }
+            assert list.any(|p| p.pid == pid && p.apps.is_empty())
+        }
+    }
+}
+
 test "the bits of the system give the letters of the drives" {
     assert drive_names(0u32).is_empty()
     assert drive_names(0x0200000Cu32) == ["C:", "D:", "Z:"]
@@ -118,6 +136,18 @@ test "a second process gives its text to the first" {
         let seen = ""
         for _ in 0..100u64 { if next_event() is .Some(e) { seen = e; break }; std.tasks.sleep(std.time.millis(10))? }
         assert seen == "link app.gamenode://home"
+    }
+}
+
+test "in a folder with a long path only one process is the first" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-one")?
+        defer dir.close()?
+        // A Linux socket cannot have a name of this length. The second process must not take the data all the same.
+        let long = "${dir.path()}/${"long-name-".repeat(12u64)}"
+        std.sys.Fs.make_dir_all(long)?
+        assert claim_instance(long, "x") == .First
+        assert !(claim_instance(long, "x") == .First)
     }
 }
 

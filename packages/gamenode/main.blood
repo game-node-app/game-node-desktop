@@ -139,8 +139,16 @@ pub fn main() -> u8 {
         let paths = gn.os.DataPaths.resolve() ?? gn.os.DataPaths.at(".")
         let made = try { paths.ensure_data_dir()?; true } catch { _ => false }
         if !made { return 1u8 }
+        // The data has the name, the e-mail address and the library of the user. Other users of a Linux computer cannot
+        // look into the folder. A folder that the user chose keeps its rights.
+        if std.sys.Env.var_non_empty("GAMENODE_DATA_DIR") is .None { let _ = gn.os.Native.chmod(paths.data_dir(), 448u32) }
         let asked = if !start.address.is_empty() { start.address.clone() } else if start.background { "background" } else { "show" }
-        if claimed(paths.data_dir(), asked, start.again) is .Forwarded { return 0u8 }
+        match claimed(paths.data_dir(), asked, start.again) {
+            .First => {}
+            .Forwarded => return 0u8
+            // Two processes on one database could lose data: a restore changes the file under the other one.
+            .Failed => { std.sys.Stdio.eprintln("GameNode runs already for this data folder and does not answer"); return 1u8 }
+        }
         let exe = gn.os.own_path()
         let assets = assets_folder()
         // The plugins of the app: one folder each.

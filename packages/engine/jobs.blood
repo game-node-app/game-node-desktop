@@ -48,6 +48,7 @@ pub enum Msg {
     SchemeClaimed(str)
     SettingFailed(gn.contract.Settings)
     LogLines(Option<Vec<str>>)
+    ReportLines { titles: bool, lines: Option<Vec<str>> }
     IconBytes(u64)
     /// Addresses of pictures and their files, `.None` for one that did not come.
     Icons(Vec<(str, Option<str>)>)
@@ -116,6 +117,7 @@ pub enum Job {
     /// `before` comes back when a change by the user fails. The check at start has none.
     Autostart { exe: str, on: bool, background: bool, before: Option<gn.contract.Settings> }
     ReadLog(str)
+    ReadReport { dir: str, hide: Personal, titles: bool }
     Local(LocalJob)
     Tool(ToolJob)
     Plugin(PluginJob)

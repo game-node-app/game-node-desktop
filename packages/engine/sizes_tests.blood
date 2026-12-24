@@ -66,7 +66,7 @@ test "one game is measured at a time, only when it has to be, and not while a ga
             size_tick(mut c)
             let half = t_measures(c)[0].clone()
             c.long = []
-            c.play.runs.insert("shop:10", Run { started: c.now, last_seen: c.now, session: "s", first: c.now })
+            c.play.runs.insert("shop:10", Run { started: c.now, last_seen: c.now, session: "s", first: c.now, since: c.now })
             measured(mut c, half)
             assert !c.local.sizing && t_measures(c).is_empty() && t_game(c, "b").sized_at is .None
             c.now += SIZE_PAUSE

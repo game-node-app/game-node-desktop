@@ -4,8 +4,10 @@ const PORTAL: str = "shop:10"
 
 fn plays(on: bool) -> Vec<gn.os.Process> { if on { [gn.os.Process { pid: 5u32, parent: 1u32, started: 1_000_000, app: "shop:10", exe: "/usr/bin/shop-run" }] } else { [] } }
 
-/// What the core hears about the programs at `at`.
+/// What the core hears about the programs at `at`. Until then it hears every minute what it heard last.
 fn see(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, at: i64, on: bool) {
+    let before = std.sync.Shared.with_mutex(lab, |mut l| l.procs.clone())
+    while c.now + 60 < at { c.now += 60; c.handle(.Processes(.Some(before.clone()))) }
     std.sync.Shared.with_mutex(lab, |mut l| { l.procs = plays(on) })
     c.now = at
     c.handle(.Processes(.Some(plays(on))))

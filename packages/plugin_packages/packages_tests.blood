@@ -11,8 +11,10 @@ test "a desktop entry is a game only when it is one" {
         std.sys.Fs.write("${dir.path()}/b.desktop", std.bytes.of_str("[Desktop Entry]\nType=Application\nName=Editor\nExec=quest\nCategories=Utility;\n"))?
         std.sys.Fs.write("${dir.path()}/c.desktop", std.bytes.of_str("[Desktop Entry]\nType=Application\nName=Hidden\nExec=quest\nCategories=Game;\nNoDisplay=true\n"))?
         std.sys.Fs.write("${dir.path()}/d.desktop", std.bytes.of_str("[Desktop Entry]\nType=Application\nName=Gone\nExec=nothere\nCategories=Game;\n"))?
+        std.sys.Fs.symlink("$bin/quest", "$bin/linked")?
+        std.sys.Fs.write("${dir.path()}/e.desktop", std.bytes.of_str("[Desktop Entry]\nType=Application\nName=Linked\nExec=linked\nCategories=Game;\n"))?
         let all = entries([dir.path()], bin)
-        assert all.len() == 1u64 && all[0].name == "Quest" && all[0].program == "$bin/quest"
+        assert all.len() == 2u64 && all[1].name == "Linked" && all[0].name == "Quest" && all[0].program == "$bin/quest"
     }
 }
 
@@ -21,6 +23,29 @@ test "the program of an Exec line" {
     assert exec_program("\"/opt/My Game/run\" -x") == "/opt/My Game/run"
     assert exec_program("/opt/My\\ Game/run") == "/opt/My Game/run"
     assert exec_program("\"open").is_empty() && exec_program("%U").is_empty()
+}
+
+test "the program of a game is the file that its process runs" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("programs")?
+        defer temp.close()?
+        let dir = std.sys.Fs.resolve(temp.path())?
+        for d in ["bin", "lib"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+        std.sys.Fs.write("$dir/lib/quest", std.bytes.of_str("\x7fELF"))?
+        std.sys.Fs.write("$dir/lib/python3.12", std.bytes.of_str("\x7fELF"))?
+        std.sys.Fs.write("$dir/bin/script", std.bytes.of_str("#!/bin/sh\ncd /tmp\nexec \"$dir/bin/link\" --full \"$$@\"\n"))?
+        std.sys.Fs.write("$dir/bin/variable", std.bytes.of_str("#!/bin/sh\nexec \"$$HOME/quest\"\n"))?
+        std.sys.Fs.write("$dir/bin/plain", std.bytes.of_str("#!/usr/bin/python3\nprint(1)\n"))?
+        std.sys.Fs.write("$dir/bin/runs", std.bytes.of_str("#!/bin/sh\nexec $dir/lib/python3.12 /usr/share/quest.py\n"))?
+        std.sys.Fs.write("$dir/bin/round", std.bytes.of_str("#!/bin/sh\nexec $dir/bin/round\n"))?
+        std.sys.Fs.symlink("$dir/lib/quest", "$dir/bin/link")?
+        assert real_program("$dir/lib/quest") == "$dir/lib/quest"
+        assert real_program("$dir/bin/link") == "$dir/lib/quest" && real_program("$dir/bin/script") == "$dir/lib/quest"
+        // What is not known matches nothing, and a language is no game.
+        for name in ["bin/variable", "bin/plain", "bin/runs", "bin/round", "lib/python3.12", "bin/gone"] { assert real_program("$dir/$name").is_empty() }
+    }
+    assert script_program("exec /a/x\nexec /a/y\n").is_empty() && script_program("if x; then\n  exec /a/x -1\nfi\nexec '/a/x'\n").is_empty()
+    assert is_runner("/usr/bin/python3") && is_runner("/usr/bin/bash") && !is_runner("/usr/games/lovely") && !is_runner("/usr/games/pythonic")
 }
 
 test "each package manager answers in its own way" {

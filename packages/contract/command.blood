@@ -156,6 +156,11 @@ pub enum DiaryInput {
     /// Saves a new note (without an id) or a changed one. A changed note without text goes away.
     Write(DiaryNote)
     DropNote(str)
+    /// Another end for a session that ended already. See `DiarySession.problem`.
+    EndSession { id: str, ended_at: i64 }
+    DropSession(str)
+    /// Brings back the session that was deleted last.
+    RestoreSession(str)
     /// Shows a picture of the diary in the program that the user has for pictures.
     OpenCapture(str)
 }
@@ -198,6 +203,8 @@ pub enum Command {
     /// The id of the tool.
     OpenToolSource(str)
     LoadLog
+    /// Makes the text of a problem report. `titles`: the names of games may stay in it.
+    LoadReport { titles: bool }
     OpenLogFolder
     OpenDataFolder
 }

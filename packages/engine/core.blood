@@ -148,6 +148,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Copied(ok) => { if !ok { c.snap.copy_errors += 1u64; c.dirty = true } }
         .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.dirty = true }
         .LogLines(lines) => { match lines { .Some(l) => { c.snap.log = l.clone(); c.snap.log_state = .Ready }, .None => { c.snap.log_state = .Failed } }; c.dirty = true }
+        .ReportLines { titles, lines } => report_read(mut c, titles, lines)
         .Icons(list) => ach_icons(mut c, list)
         .IconBytes(n) => { if c.tools.icon_bytes != n { c.tools.icon_bytes = n; c.dirty = true } }
         .Local(e) => { local_event(mut c, e); c.dirty = true }
@@ -360,6 +361,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .CopyText(text) => c.jobs.push(.CopyText(text))
         .OpenToolSource(id) => tool_source(mut c, id)
         .LoadLog => { c.snap.log_state = .Loading; c.jobs.push(.ReadLog(c.setup.paths.logs_dir())) }
+        .LoadReport { titles } => report_load(mut c, titles)
         .OpenLogFolder => c.jobs.push(.Open(c.setup.paths.logs_dir()))
         .OpenDataFolder => c.jobs.push(.Open(c.setup.paths.data_dir()))
     }
@@ -383,7 +385,7 @@ fn web_url(c: Core, page: gn.contract.WebPage) -> str {
         .Website => web
         .Terms => "$web/terms"
         .Privacy => "$web/privacy"
-        .ReportIssue => "$web/report"
+        .ReportIssue => REPORT_PAGE.clone()
         .Game(id) => "$web/game/$id"
         .Library => if user.is_empty() { "" } else { "$web/library/$user" }
         .Profile => if user.is_empty() { "" } else { "$web/profile/$user" }
@@ -440,7 +442,7 @@ fn outside(mut c: Core, line: str) {
 
 fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
     if c.snap.launch is .Some(l) { if l.entry_key == key && l.kind == kind && l.failed is .None { return } }
-    if kind is .Play && c.play.runs.contains(key) { return }
+    if kind is .Play && seen_running(c, key) { return }
     let .Some(found) = c.m.entries.get_view(key) else { return }
     let e = found.clone()
     if kind is .Uninstall && (!e.installed || c.play.runs.contains(key)) { return }

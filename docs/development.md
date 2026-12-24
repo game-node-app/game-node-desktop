@@ -91,6 +91,9 @@ Packages that link the UI need `LD_LIBRARY_PATH=$PWD/dist/dev/lib` for their tes
 run on Windows; `gn.fieldlab` is a program that checks the Windows services there, and
 `scripts/gnb plugin-test --windows` makes the plugin check for a run there.
 
+`.github/workflows/ci.yml` runs all of this for each pull request, without a display, and makes the Windows cross-build. A
+new package with tests is found by itself; a new version of Blood is set in `.github/actions/setup/action.yml`.
+
 ## Packages
 
 | Package | Contents |

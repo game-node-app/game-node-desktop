@@ -12,6 +12,10 @@ packages of Linux distributions are plugins too, in `packages/plugin_*`.
 Everything in this repository is in Blood, with `gn.plugin_sdk`. A plugin can be in any language that reads
 and writes lines of text.
 
+Plugins of the earlier editions of GameNode Desktop (messages 1.x) do not work, and there is no layer that
+translates them: the messages and `plugin.json` changed. The app refuses such a package or bundle and says that
+it was made for an older GameNode. Build the plugin again for messages 2.0.0.
+
 ## Start from an example
 
 - `examples/plugins/shelf`: a provider that finds the games in a folder.
@@ -71,6 +75,17 @@ have a `target`: a program inside the game folder (`root`, `path`, `arguments`, 
 asks the user before it starts such a program for the first time.
 A record may also have `size_bytes`: the room that the game takes on the disk, as the files of the store say it.
 Leave it out when the store does not know; a plugin does not add up the files of a folder.
+
+The `fields` of a record are texts of the plugin, and the app keeps them. One name has a meaning for all stores:
+
+| Field | Meaning |
+|---|---|
+| `executable` | The full path of the one program of the game. Use it when `install_dir` also has programs of others, such as `/usr/bin` |
+
+Without `executable`, the app counts play time while any program below `install_dir` runs. With it, only that program
+counts, and the programs that it starts. The path must be the one of the process: follow links, and name the program
+that a start script becomes, not the script. Leave the text empty when that program is not known: then the app does
+not count the play time of the game. `process_rules` come first on Linux.
 
 Error codes that the app explains to the user: `unreachable`, `rate_limited`, `server`, `expired`, `privacy`,
 `changed`, `invalid_credential`, `shared_unavailable`. A provider does not stay open: the app starts it for a job

@@ -119,6 +119,8 @@ pub struct Snapshot {
     /// The most recent log lines, filled after `Command.LoadLog`.
     pub log: Vec<str> = []
     pub log_state: LogState = .Loading
+    /// Filled after `Command.LoadReport`.
+    pub report: ReportView = ReportView {}
     /// A cover-wall image list for the sign-in screen, as files in the covers directory.
     pub mural: Vec<str> = []
     /// Grows each time the window must come to the front.

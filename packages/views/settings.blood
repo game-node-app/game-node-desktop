@@ -476,6 +476,11 @@ fn about_page(a: App, mut v: ui.View<Msg>, w: f32) {
         line(a, mut v, "sys", w, SettingLine { icon: .Some(.Cpu), label: a.t("settings.about.systemInfo"), help: a.t("settings.about.systemInfoHelp"), side: side_sys }, |mut v| {
             act(mut v, "c", copy, gn.uikit.Btn { icon: .Some(.Copy) }, .All([.Do(.CopyText(system_info(a))), .Say(INFO_COPIED.clone())]))
         })
+        let prepare = a.t("report.prepare")
+        let side_rep = btn_w(mut v, prepare, true)
+        line(a, mut v, "rep", w, SettingLine { icon: .Some(.AlertTriangle), label: a.t("report.title"), help: a.t("report.help"), side: side_rep }, |mut v| {
+            act(mut v, "r", prepare, gn.uikit.Btn { icon: .Some(.FileText) }, .Show(.Report))
+        })
     })
     group(mut v, "lic", a.t("settings.about.licenses"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
         let show = a.t("settings.about.showLicenseNotices")
@@ -485,7 +490,7 @@ fn about_page(a: App, mut v: ui.View<Msg>, w: f32) {
         })
     })
     v.row("links", ui.Box { h: .Hug, gap: 20.0, pad: ui.Insets.xy(4.0, 0.0) }, |mut v| {
-        let links: [(str, gn.contract.WebPage); 4] = [("settings.about.links.website", .Website), ("settings.about.links.terms", .Terms), ("settings.about.links.privacy", .Privacy), ("settings.about.links.report", .ReportIssue)]
+        let links: [(str, gn.contract.WebPage); 3] = [("settings.about.links.website", .Website), ("settings.about.links.terms", .Terms), ("settings.about.links.privacy", .Privacy)]
         for l in links {
             v.row(l.0, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
                 v.on_click(.Do(.OpenWeb(l.1)))

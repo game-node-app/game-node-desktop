@@ -167,3 +167,27 @@ Verified:
 
 Not verified in this run: the SmartScreen warning for the unsigned setup program, the diary with real games, a restore
 of the saves of a store game, "Copy image" from the window, and a capture sent to the real server.
+
+## Pre-launch improvements — 2026-12-24
+
+Release build (`scripts/gnb stage --windows --release --archive`, 26.7 MB setup program) and `gn.demo`
+(`scripts/gnb build gn.demo --windows --dev`), cross-built on WSL2, on Windows 11 Pro 26H2 (build 26300) at
+150 % scale.
+
+Verified:
+
+- `gn.demo --pt` rendered natively on Windows across 15 screens and dialogs (Home with update-ready banner,
+  Free up space with a game and with zero installed games, library sorted by time to finish, game detail panel
+  with rating section and unsaved-rating state without a duplicate error toast, diary with edit-session modal,
+  month and year summaries, Settings > Backups, restore confirmation dialog, unreadable-data toast with stacked
+  actions, Settings > About with update available, and problem report dialog) plus `--card` and `--card-summary`
+  PNG exports.
+- `scripts/gnb install --no-build` closed the running copy, replaced `C:\Users\cassi\AppData\Local\Programs\GameNode Desktop Blood`,
+  verified `assets/version.txt`, and started `gamenode.exe` cleanly.
+- The installed release created a pre-migration database backup copy (`gamenode-20261224-170805-update-14.sqlite3`,
+  31.1 MB) before upgrading the schema, opened with the existing session verified, and ran all five Windows store
+  plugins (`steam` found 5 installed games; `epic`, `manual`, `gog`, and `xbox` answered with 0 installed games).
+
+Not verified in this run: a real GOG sign-in or installed GOG/Xbox game, interactive mouse/keyboard checks in
+the installed window, a real self-update with a signed key, live playtime upload against the deployed server,
+sleep/hibernate timing, and restoring a real database copy.

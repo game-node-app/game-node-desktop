@@ -3,7 +3,8 @@
 The desktop app measures the play time of games whose store has no play time counter: DRM-free games, packages
 of a Linux distribution, and games of community plugins. This document records how the app sends these totals to
 GameNode, and how it reads those of the other computers of the account. The totals of stores with a counter use
-`POST /v1/playtime` and are not part of this contract.
+`POST /v1/playtime` and are not part of this contract. A game with the field `local_only`
+([plugins.md](plugins.md)) is not part of it either.
 
 `packages/account/playtime.blood` has the requests, `packages/engine/measured.blood` has the rules.
 

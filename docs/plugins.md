@@ -77,11 +77,12 @@ asks the user before it starts such a program for the first time.
 A record is an installed game. A store without the permission `library.catalog` may also give the games that the
 user has and did not install: `"installed": false, "owned": true`. The app ignores `owned` for other stores.
 
-The `fields` of a record are texts of the plugin, and the app keeps them. One name has a meaning for all stores:
+The `fields` of a record are texts of the plugin, and the app keeps them. Two names have a meaning for all stores:
 
 | Field | Meaning |
 |---|---|
 | `executable` | The full path of the one program of the game. Use it when `install_dir` also has programs of others, such as `/usr/bin` |
+| `local_only` | `true`: the play time that the app measures for this game stays on this computer, because GameNode gets it in another way |
 
 Without `executable`, the app counts play time while any program below `install_dir` runs. With it, only that program
 counts, and the programs that it starts. The path must be the one of the process: follow links, and name the program
@@ -89,7 +90,8 @@ that a start script becomes, not the script. Leave the text empty when that prog
 not count the play time of the game. `process_rules` come first on Linux.
 
 The app sends the total that it measured to the user's GameNode profile only for a store without the permission
-`playtime.counter`. With the permission, only the counter of the store goes there.
+`playtime.counter`. With the permission, only the counter of the store goes there. A launcher with the games of many
+stores marks the games of which GameNode reads the play time itself with `local_only`, so that no time counts twice.
 
 Error codes that the app explains to the user: `unreachable`, `rate_limited`, `server`, `expired`, `privacy`,
 `changed`, `invalid_credential`, `shared_unavailable`. A provider does not stay open: the app starts it for a job
@@ -225,7 +227,11 @@ the ones of Steam, and `"paths": ["/"]`: a native game can be in any folder. The
 each process of the user, and keeps only the value of the named variable.
 
 The launch address of Heroic needs version 2.16 or newer. The two plugins send no play time of the launcher: the app
-measures the sessions itself. A game that is in Heroic and in Lutris is one game in GameNode with two entries.
+measures the sessions itself. These totals go to the GameNode profile only when nothing else brings the time there:
+Heroic sends the time of Epic and GOG games to these stores, where GameNode reads it, so only Amazon and added games
+go. From Lutris go native, Wine, Flatpak, DOSBox and ScummVM games, but not the ones of Steam, GOG, Epic,
+Battle.net or a store that the plugin does not know, and not a game with the same name as one of those. A game that
+is in Heroic and in Lutris is one game in GameNode with two entries.
 
 ## What the permissions do and do not do
 

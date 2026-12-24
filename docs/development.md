@@ -11,8 +11,8 @@ captures that the user sends to the GameNode profile, achievements, sync, DRM-fr
 backups (also for games of the stores), game tools, settings, notices, tray, and plugins.
 
 Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games (Windows), and
-for Linux Heroic, Lutris and the packages of distributions come with the app. [plugins.md](plugins.md) tells how they work and how to
-write one.
+for Linux Heroic, Lutris and the packages of distributions come with the app. [plugins.md](plugins.md) tells how
+they work and how to write one.
 
 These parts work only on Windows: DRM-free games, folder checks, save backups, game tools, the
 picture of a session in the clipboard, and the Epic Games store (its `plugin.json` names one target, `windows`). On Linux, closing the window quits.

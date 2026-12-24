@@ -16,6 +16,8 @@ struct Recap {
     key: str
     started: i64
     ended: i64
+    /// The seconds between them that nobody saw, such as while the computer slept.
+    away: i64 = 0
     open: bool = false
     /// The store answered after the end of the session.
     checked: bool = false
@@ -31,16 +33,17 @@ struct Recap {
 pub struct Recaps { now: Option<Recap> = .None, next: Option<Recap> = .None, count: u64 = 0 }
 
 /// A game closed by itself.
-fn recap_made(mut c: Core, key: str, started: i64, ended: i64) {
-    if !c.settings.preferences.session_recap || ended - started < RECAP_FROM { return }
+fn recap_made(mut c: Core, key: str, started: i64, ended: i64, away: i64) {
+    let seconds = ended - started - away
+    if !c.settings.preferences.session_recap || seconds < RECAP_FROM { return }
     let .Some(row) = c.m.row(key) else { return }
     if row.hidden { return }
     ach_now(mut c, key)
     c.recaps.count += 1u64
-    let r = Recap { id: c.recaps.count, key: key.clone(), started, ended }
+    let r = Recap { id: c.recaps.count, key: key.clone(), started, ended, away }
     if c.recaps.now is .Some(old) && old.open { c.recaps.next = .Some(move r) } else { c.recaps.now = .Some(move r) }
     let t = host_texts(c)
-    c.jobs.push(.Notify { title: fill_text(t.recap_title, [row.title.clone()]), text: fill_text(t.recap_text, [spoken_time(t, ended - started)]) })
+    c.jobs.push(.Notify { title: fill_text(t.recap_title, [row.title.clone()]), text: fill_text(t.recap_text, [spoken_time(t, seconds)]) })
     c.dirty = true
 }
 
@@ -187,9 +190,9 @@ fn recap_publish(mut c: Core) {
     let .Some(r) = c.recaps.now.clone() else { return }
     let .Some(row) = c.m.row(r.key) else { return }
     let (membership, blocked) = recap_place(c, row)
-    let v = gn.contract.RecapView { id: r.id, entry_key: r.key.clone(), game_id: row.status.game_id(), title: row.title.clone(), cover_file: row.cover_file.clone(), started_at: r.started, ended_at: r.ended, open: r.open, membership, blocked, rating: rating_view(c, row).value, captures: r.captures.clone(), sent: r.captures.filter(|f| c.play.shared.contains(f)), share_blocked: share_block(c, r.key) }
+    let v = gn.contract.RecapView { id: r.id, entry_key: r.key.clone(), game_id: row.status.game_id(), title: row.title.clone(), cover_file: row.cover_file.clone(), started_at: r.started, ended_at: r.ended, away: r.away, open: r.open, membership, blocked, rating: rating_view(c, row).value, captures: r.captures.clone(), sent: r.captures.filter(|f| c.play.shared.contains(f)), share_blocked: share_block(c, r.key) }
     // The counter of a store learns of the session only later.
-    if row.playtime.seconds is .Some(all) && all >= r.ended - r.started { v.total_seconds = .Some(all) }
+    if row.playtime.seconds is .Some(all) && all >= v.seconds() { v.total_seconds = .Some(all) }
     let store = gn.contract.provider_of(r.key)
     let asked = ach_supported(c, store) && ach_at(c, store) is .Some(k) && !c.ach.stores[k].stopped && account_at(c, store) is .Some(n) && c.stores[n].state is .Connected | .Checking
     if asked && !(r.checked && !r.listed) {

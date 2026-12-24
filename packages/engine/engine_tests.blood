@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5 }
+struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5 }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -39,7 +39,7 @@ layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk {
     fn folder(path: str) -> str fails { gn.os.DeskError } { path.clone() }
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { (std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()).filter(|f| f.path.starts_with("$folder/")), false) }
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { fail gn.os.DeskError.NotFound }
-    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| { l.rules = rules.clone(); l.procs.clone() }) }
+    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { let (list, blind) = std.sync.Shared.with_mutex(lab, |mut l| { l.rules = rules.clone(); (l.procs.clone(), l.blind) }); if blind { fail gn.os.DeskError.Failed }; list }
     fn run(dir: str, args: Vec<str>) -> (i64, str) fails { gn.os.DeskError } { let made = std.sync.Shared.with_mutex(lab, |mut l| l.login.clone()); (if made.is_empty() { 1 } else { 0 }, made) }
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { 1u32 }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } {}
@@ -289,7 +289,11 @@ test "captures of a game come from its own folder, and from the shared ones at t
 /// Starts and ends a session of the only game of the shop.
 fn play_once(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, from: i64, to: i64) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 5u32, parent: 1u32, started: from * 1000, app: "shop:10", exe: "/usr/bin/shop-run" }] })
-    for at in [from, to, to + 5] {
+    let looks: Vec<i64> = [from]
+    while looks[looks.len() - 1u64] + 60 < to { looks.push(looks[looks.len() - 1u64] + 60) }
+    looks.push(to)
+    looks.push(to + 5)
+    for at in looks {
         // The session ends when the process was seen last.
         if at > to { std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [] }) }
         c.now = at
@@ -351,6 +355,15 @@ test "a store with process rules knows its games by id, others by folder" {
     assert owner_of(seen_process("shop:11", "/usr/bin/run"), all) == ""
     assert owner_of(seen_process("", "/games/a/x"), all) == ""
     assert owner_of(seen_process("", "/games/c/x"), all) == "disk:1"
+}
+
+test "an entry with an exact program matches only that program" {
+    let all: Vec<Watched> = [Watched { program: .Some("/usr/games/quest"), ..game_at("disk:quest", "/usr/games", false) }, Watched { program: .Some("/usr/games/tux"), ..game_at("disk:tux", "/usr/games", false) }, Watched { program: .Some(""), ..game_at("disk:script", "/usr/games", false) }, game_at("disk:own", "/usr/games/own", false)]
+    assert owner_of(seen_process("", "/usr/games/tux"), all) == "disk:tux"
+    assert owner_of(seen_process("", "/usr/games/quest"), all) == "disk:quest"
+    // Another program of the shared folder is no game, and an entry without a program still has its folder.
+    assert owner_of(seen_process("", "/usr/games/editor"), all) == "" && owner_of(seen_process("", "/usr/games/tux2"), all) == ""
+    assert owner_of(seen_process("", "/usr/games/own/bin/run"), all) == "disk:own"
 }
 
 test "the log keeps ten days, hides the user's folder and shows its end" {

@@ -24,6 +24,8 @@ pub struct RecapView {
     pub cover_file: Option<str> = .None
     pub started_at: i64
     pub ended_at: i64
+    /// The seconds between them that do not count, such as while the computer slept.
+    pub away: i64 = 0
     /// The play time of the game with this session, when it is known.
     pub total_seconds: Option<i64> = .None
     pub open: bool = false
@@ -70,4 +72,4 @@ pub fn RecapCard.of(p: [str]) -> Option<RecapCard> {
 /// The argument in front of these texts.
 pub const RECAP_IMAGE: str = "--recap-image"
 
-pub fn RecapView.seconds(r: RecapView) -> i64 { std.num.max<i64>(0, r.ended_at - r.started_at) }
+pub fn RecapView.seconds(r: RecapView) -> i64 { std.num.max<i64>(0, r.ended_at - r.started_at - r.away) }

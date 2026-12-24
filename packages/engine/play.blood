@@ -6,29 +6,65 @@ const LIST_TRAY: i64 = 10
 const LIST_RUNNING: i64 = 2
 const CHECKPOINT_EVERY: i64 = 60
 const SCAN_EVERY: i64 = 1800
-const LONGEST_SESSION: i64 = 86400
+const LONGEST_SESSION: i64 = gn.contract.SESSION_MOST
 /// A DRM-free game closes this long after its last process.
 const MANUAL_SETTLE: i64 = 10
 const REJECTED_RETRY: i64 = 300
+/// Time without a look at the processes that still counts as play. A longer one is sleep, a clock that was set, or
+/// a listing that does not work: nobody saw the game then.
+const UNSEEN_MOST: i64 = 120
+/// The longest wait after listings that failed; it stays far below `UNSEEN_MOST`.
+const RETRY_MOST: i64 = 30
+/// The interface tells about listings that fail from this one in a row.
+const FAILS_SHOWN: u64 = 2
 
 pub struct Submission { pub provider: str, pub source: str, pub game_id: u64, pub seconds: i64, pub last_played: Option<i64> = .None }
 pub struct SubmitResult { pub provider: str, pub game_id: u64, pub seconds: i64, pub ok: bool }
 @derive(Copy, Eq)
 pub enum SubmitStop { Finished, Unauthorized, Unavailable }
 
-struct Run { started: i64, last_seen: i64, session: str, pids: Vec<u32> = [], first: i64 }
+/// One period of play, from the first look that saw the game to its exit. It has several sessions when it is long or
+/// when nobody saw it for some time.
+struct Run {
+    /// The start of `session`.
+    started: i64
+    last_seen: i64
+    /// Empty from the end of a session that nobody saw go on until the game is seen again.
+    session: str
+    pids: Vec<u32> = []
+    first: i64
+    /// Since when it was seen without a gap.
+    since: i64
+    /// The seconds since `first` that do not count.
+    away: i64 = 0
+}
 
-/// How processes of an entry count. A DRM-free game lists its executables.
-struct Watched { key: str, dir: str, provider: str, store_id: str, by_app: bool, manual: bool, gameplay: Vec<str> = [], launchers: Vec<str> = [], game_id: Option<u64>, depth: u64 = 0 }
+fn Run.seconds(r: Run) -> i64 { std.num.max<i64>(0, r.last_seen - r.first - r.away) }
+
+/// The field of an entry with the one program of its game; see docs/plugins.md.
+const PROGRAM_FIELD: str = "executable"
+
+/// How processes of an entry count. A DRM-free game lists its executables. With `program`, only a process of exactly
+/// that program counts, and none when it is empty.
+struct Watched { key: str, dir: str, program: Option<str> = .None, provider: str, store_id: str, by_app: bool, manual: bool, gameplay: Vec<str> = [], launchers: Vec<str> = [], game_id: Option<u64>, depth: u64 = 0 }
 
 pub struct Play {
     pub prefs: gn.store.SyncPrefs = gn.store.SyncPrefs {}
     pub source: gn.contract.PlaytimeSource = .Store
+    /// False while the listings fail.
     pub available: bool = true
+    /// The listings that failed since the last good one.
+    fails: u64 = 0
+    /// The last good listing, and the question that is open.
+    looked: i64 = 0
+    asked_at: i64 = 0
     pub error: bool = false
     pub summary: Option<gn.contract.SyncSummary> = .None
     runs: Map<str, Run> = Map.new()
+    /// The one that began first is the first.
     pub sessions: Vec<gn.store.PlaySession> = []
+    /// The session that the user deleted last, for as long as it can come back.
+    dropped: Option<gn.store.PlaySession> = .None
     /// The notes of the diaries.
     pub notes: Vec<gn.contract.DiaryNote> = []
     /// Files of the captures that are on GameNode.
@@ -81,9 +117,10 @@ fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
 }
 
 fn play_reset(mut c: Core) {
-    let old = c.play.clone()
+    rest_unseen(mut c)
     close_all(mut c)
-    c.play = Play { prefs: old.prefs, source: old.source, available: old.available, gen: old.gen + 1u64, floor: c.now, next_scan: c.now + SCAN_EVERY, serial: old.serial, listing: old.listing }
+    let old = c.play.clone()
+    c.play = Play { prefs: old.prefs, source: old.source, available: old.available, fails: old.fails, looked: old.looked, asked_at: old.asked_at, gen: old.gen + 1u64, floor: c.now, next_scan: c.now + SCAN_EVERY, serial: old.serial, listing: old.listing }
     c.recaps = Recaps { count: c.recaps.count }
     c.ratings = Ratings { count: c.ratings.count }
     diary_input(mut c, .Close)
@@ -130,6 +167,7 @@ fn watched(c: Core) -> Vec<Watched> {
         for s in c.stores { if s.info.id == e.provider { by_app = linux && s.info.process_rules is .Some(_) } }
         let dir = folder_text(e.install_dir)
         let w = Watched { key: e.key.clone(), depth: dir.len(), dir, provider: e.provider.clone(), store_id: e.store_id.clone(), by_app, manual, game_id: c.m.match_status(e).game_id() }
+        if !manual && e.fields.get_view(PROGRAM_FIELD) is .Some(p) { w.program = .Some(folder_text(p.trim())) }
         if manual {
             for g in c.local.games { let r = g.r.clone(); if r.id == e.store_id { for g in r.gameplay { w.gameplay.push(folder_text(g)) }; for l in r.launchers { w.launchers.push(folder_text(l)) }; if w.gameplay.is_empty() { w.gameplay.push(folder_text(r.executable)) } } }
         }
@@ -147,6 +185,7 @@ fn owner_of_exe(p: gn.os.Process, exe: str, list: Vec<Watched>) -> str {
     for w in list {
         if w.manual { continue }
         if w.by_app { if p.app == w.key { return w.key.clone() }; continue }
+        if w.program is .Some(only) { if !only.is_empty() && exe == only { return w.key.clone() }; continue }
         if exe != w.dir && gn.contract.path_holds(w.dir, exe) && w.depth > depth { best = w.key.clone(); depth = w.depth }
     }
     best
@@ -214,10 +253,63 @@ fn close_run(mut c: Core, key: str, at: i64) {
     if uses_counter(c, gn.contract.provider_of(key)) { c.play.retries.push(c.now + 60); c.play.retries.push(c.now + 300) }
     ach_exited(mut c, key)
     diary_look(mut c, key)
-    local_stopped(mut c, key, "${r.first}-$key", at, std.num.max(0, at - r.first))
+}
+
+/// Whether the game runs, as far as the app can know it now.
+fn seen_running(c: Core, key: str) -> bool { c.play.available && c.play.runs.contains(key) }
+
+/// Follows a clock that was set back, and ends the sessions of games that nobody saw for too long.
+fn rest_unseen(mut c: Core) {
+    follow_clock(mut c)
+    let changed = false
+    for key in c.play.runs.keys() {
+        let .Some(old) = c.play.runs.lookup(key) else { continue }
+        if old.session.is_empty() || c.now - old.last_seen <= UNSEEN_MOST { continue }
+        let r = old.clone()
+        end_session(mut c, r.session, r.last_seen)
+        r.session = ""
+        c.play.floor = std.num.max(c.play.floor, r.last_seen)
+        c.play.runs.insert(key.clone(), move r)
+        changed = true
+    }
+    if changed { show_play(mut c); c.dirty = true }
+}
+
+/// After the clock was set back, the open sessions move with it and keep their length, and no timer waits for the
+/// old time.
+fn follow_clock(mut c: Core) {
+    let now = c.now
+    if c.play.next_list > now + RETRY_MOST { c.play.next_list = now }
+    c.play.next_checkpoint = std.num.min(c.play.next_checkpoint, now + CHECKPOINT_EVERY)
+    c.play.next_scan = std.num.min(c.play.next_scan, now + SCAN_EVERY)
+    c.play.retry_at = std.num.min(c.play.retry_at, now + REJECTED_RETRY)
+    for at in mut c.play.retries { at = std.num.min(at, now + 300) }
+    c.play.floor = std.num.min(c.play.floor, now)
+    c.play.looked = std.num.min(c.play.looked, now)
+    for key in c.play.runs.keys() {
+        let .Some(old) = c.play.runs.lookup(key) else { continue }
+        let back = old.last_seen - now
+        if back <= 0 { continue }
+        let r = old.clone()
+        r.started -= back
+        r.first -= back
+        r.since -= back
+        r.last_seen = now
+        for n in 0..c.play.sessions.len() {
+            if c.play.sessions[n].id != r.session { continue }
+            c.play.sessions[n].started_at = r.started
+            c.play.sessions[n].checkpoint_at = now
+            put_session(mut c, c.play.sessions[n].clone())
+        }
+        c.play.runs.insert(key.clone(), move r)
+        c.dirty = true
+    }
 }
 
 fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
+    rest_unseen(mut c)
+    let blind = c.now - c.play.looked > UNSEEN_MOST
+    c.play.looked = c.now
     let all = watched(c)
     c.play.owners = attribute(list, all, c.play.owners)
     let now = c.now
@@ -235,14 +327,25 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
         match c.play.runs.lookup(w.key) {
             .None => {
                 let start = std.num.max(first, std.num.min(c.play.floor, now))
+                // It can have started before a time that nobody saw.
+                if blind { start = std.num.max(start, now - UNSEEN_MOST) }
                 // A session is kept also when the counter of the store gives the play time.
                 let session = open_session(mut c, w, start)
-                c.play.runs.insert(w.key.clone(), Run { started: start, first: start, last_seen: now, session, pids: pids.clone() })
+                c.play.runs.insert(w.key.clone(), Run { started: start, first: start, since: start, last_seen: now, session, pids: pids.clone() })
                 game_event(mut c, "game.started", w.key)
                 changed = true
             }
             .Some(old) => {
                 let r = old.clone()
+                if r.session.is_empty() {
+                    // A program from before the gap counts from now, and a new one from its start.
+                    let start = if first > r.last_seen { std.num.max(first, now - UNSEEN_MOST) } else { now }
+                    r.away += start - r.last_seen
+                    r.started = start
+                    r.since = start
+                    r.session = open_session(mut c, w, start)
+                    changed = true
+                }
                 r.last_seen = now
                 r.pids = pids.clone()
                 if now - r.started >= LONGEST_SESSION {
@@ -259,9 +362,11 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
         if live.contains(key) { continue }
         let .Some(r) = c.play.runs.lookup(key) else { continue }
         if gn.contract.is_manual_key(key) && now - r.last_seen < MANUAL_SETTLE { continue }
-        let (first, last) = (r.first, r.last_seen)
-        close_run(mut c, key, last)
-        recap_made(mut c, key, first, last)
+        let r = r.clone()
+        close_run(mut c, key, r.last_seen)
+        // Only here did someone see the game end: no other end of a session copies the saves.
+        local_stopped(mut c, key, "${r.first}-$key", r.last_seen, r.seconds())
+        recap_made(mut c, key, r.first, r.last_seen, r.away)
         changed = true
     }
     if changed { show_play(mut c) }
@@ -270,7 +375,7 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
 /// Gives the library what runs and how long every game was played.
 fn show_play(mut c: Core) {
     let running: Map<str, i64> = Map.new()
-    if c.play.available { for (key, r) in c.play.runs.entries() { running.insert(key.clone(), r.first) } }
+    if c.play.available { for (key, r) in c.play.runs.entries() { running.insert(key.clone(), r.since) } }
     c.m.set_running(move running)
     let own: Map<str, (i64, i64)> = Map.new()
     for s in c.play.sessions {
@@ -298,39 +403,73 @@ fn show_play(mut c: Core) {
 
 fn play_tick(mut c: Core) {
     if c.m.account.is_empty() || !(c.m.phase is .Ready) { return }
+    rest_unseen(mut c)
     if c.now >= c.play.next_checkpoint {
         c.play.next_checkpoint = c.now + CHECKPOINT_EVERY
         let changed = false
-        for n in 0..c.play.sessions.len() {
-            if c.play.sessions[n].ended_at is .None { c.play.sessions[n].checkpoint_at = c.now; put_session(mut c, c.play.sessions[n].clone()); changed = true }
+        for r in c.play.runs.values() {
+            for n in 0..c.play.sessions.len() {
+                // The checkpoint is the last time that someone saw the game, not the time of the clock.
+                if c.play.sessions[n].id != r.session || c.play.sessions[n].checkpoint_at == r.last_seen { continue }
+                c.play.sessions[n].checkpoint_at = r.last_seen
+                put_session(mut c, c.play.sessions[n].clone())
+                changed = true
+            }
         }
         if changed { show_play(mut c); c.dirty = true }
     }
     if c.play.next_scan == 0 { c.play.next_scan = c.now + SCAN_EVERY }
     if c.now >= c.play.next_scan { c.play.next_scan = c.now + SCAN_EVERY; c.m.request_scan(); c.dirty = true }
     if c.play.retries.any(|at| at <= c.now) { c.play.retries.retain(|at| at > c.now); read_counters(mut c) }
-    if c.play.available && !c.play.listing && c.now >= c.play.next_list {
+    if !c.play.listing && c.now >= c.play.next_list {
         let wait = if !c.play.runs.is_empty() { LIST_RUNNING } else if c.watched { LIST_EVERY } else { LIST_TRAY }
         c.play.next_list = c.now + wait
         if !c.play.runs.is_empty() || has_watched(c) {
             c.play.listing = true
+            c.play.asked_at = c.now
             c.jobs.push(.Processes(process_rules(c)))
-        }
+        } else { listing_works(mut c) }
     }
 }
 
+fn listing_works(mut c: Core) {
+    c.play.fails = 0u64
+    if c.play.available { return }
+    c.play.available = true
+    info(mut c, "The running programs can be listed again")
+    show_play(mut c)
+    c.dirty = true
+}
+
+/// A listing that fails ends no game. The next one comes soon, and later when more fail.
+fn listing_failed(mut c: Core) {
+    rest_unseen(mut c)
+    c.play.fails += 1u64
+    let wait = LIST_RUNNING
+    for _ in 0..std.num.min<u64>(c.play.fails, 5u64) { wait *= 2 }
+    c.play.next_list = c.now + std.num.min(wait, RETRY_MOST)
+    if !c.play.available || c.play.fails < FAILS_SHOWN { return }
+    c.play.available = false
+    warn(mut c, "The running programs cannot be listed")
+    show_play(mut c)
+    c.dirty = true
+}
+
 fn processes_answer(mut c: Core, list: Option<Vec<gn.os.Process>>) {
+    // An answer from before the computer slept tells nothing about now.
+    let late = c.play.listing && c.now - c.play.asked_at > UNSEEN_MOST
     c.play.listing = false
     if c.m.account.is_empty() { return }
-    match list {
+    match if late { Option<Vec<gn.os.Process>>.None } else { list } {
         .Some(all) => {
+            listing_works(mut c)
             local_learn(mut c, all)
             let was = [k.clone() for k in c.play.runs.keys()]
             processes_seen(mut c, all)
             let changed = was.len() != c.play.runs.len() || was.any(|k| !c.play.runs.contains(k))
             if changed { c.dirty = true }
         }
-        .None => { c.play.available = false; c.play.runs = Map.new(); show_play(mut c); c.dirty = true }
+        .None => listing_failed(mut c)
     }
 }
 

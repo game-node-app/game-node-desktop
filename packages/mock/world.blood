@@ -13,6 +13,8 @@ pub struct World {
     /// The rating that the server of the scenario did not take.
     unsaved: Map<u64, u64> = Map.new()
     ach: str = ""
+    /// The session of a diary that was deleted last.
+    dropped: Option<gn.contract.DiarySession> = .None
 }
 
 pub fn World.new(move s: Scenario, now: i64) -> World {

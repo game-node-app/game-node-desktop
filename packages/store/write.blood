@@ -43,6 +43,7 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .AccountEntry { account, game, entry } => { need_account(tx, account)?; save_account_entry(tx, account, game, entry)? }
 
         .Session { account, session } => save_session(tx, account, session)?
+        .DropSession { account, id } => { run(tx, sql"DELETE FROM play_sessions WHERE account_id = ${account} AND id = ${id}")? }
         .Note { account, note } => {
             need_account(tx, account)?
             run(tx, sql"INSERT INTO diary_notes (id, account_id, entry_key, written_at, text) VALUES (${note.id}, ${account}, ${note.entry_key}, ${note.written_at}, ${note.text}) ON CONFLICT (id) DO UPDATE SET written_at = excluded.written_at, text = excluded.text")?

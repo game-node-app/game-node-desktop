@@ -22,6 +22,7 @@ It is written in [Blood](https://github.com/anomalyco/blood). The version is 0.1
 | Steam | Yes | Yes |
 | Epic Games | Yes | No |
 | GOG | Yes | No |
+| Xbox app, installed games | Yes | No |
 | Packages of the distribution | No | Yes |
 | DRM-free games and folder checks | Yes | No |
 | Save backups and game tools | Yes | No |

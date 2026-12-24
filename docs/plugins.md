@@ -74,11 +74,12 @@ Only `scan` is open to all; the others need permissions that only plugins of the
 have a `target`: a program inside the game folder (`root`, `path`, `arguments`, `working_directory`). The app
 asks the user before it starts such a program for the first time.
 
-The `fields` of a record are texts of the plugin, and the app keeps them. One name has a meaning for all stores:
+The `fields` of a record are texts of the plugin, and the app keeps them. Two names have a meaning for all stores:
 
 | Field | Meaning |
 |---|---|
 | `executable` | The full path of the one program of the game. Use it when `install_dir` also has programs of others, such as `/usr/bin` |
+| `local_only` | `true`: the play time that the app measures for this game stays on this computer, because GameNode gets it in another way |
 
 Without `executable`, the app counts play time while any program below `install_dir` runs. With it, only that program
 counts, and the programs that it starts. The path must be the one of the process: follow links, and name the program
@@ -86,7 +87,8 @@ that a start script becomes, not the script. Leave the text empty when that prog
 not count the play time of the game. `process_rules` come first on Linux.
 
 The app sends the total that it measured to the user's GameNode profile only for a store without the permission
-`playtime.counter`. With the permission, only the counter of the store goes there.
+`playtime.counter`. With the permission, only the counter of the store goes there. A store whose play time GameNode
+reads itself, without a counter in the plugin, marks each of its games with `local_only`, so that no time counts twice.
 
 Error codes that the app explains to the user: `unreachable`, `rate_limited`, `server`, `expired`, `privacy`,
 `changed`, `invalid_credential`, `shared_unavailable`. A provider does not stay open: the app starts it for a job
@@ -146,6 +148,12 @@ them on another system receives `unsupported`.
 The Epic Games and GOG plugins name a Windows target only, so they are not loaded on Linux. A window for their
 sign-in exists only there. GOG has no program for Linux that could install or start a game.
 
+The Xbox plugin also names a Windows target only. It finds the installed games of the Xbox app and has no sign-in. It
+looks in the folder that `.GamingRoot` names on each fixed disk, and in `XboxGames`. A Store app that is only in
+`WindowsApps` is not found. The name is that of `MicrosoftGame.config`, then that of `appxmanifest.xml`. When both are
+only references (`ms-resource:`), the plugin uses the name of the folder of the game. All its games have `local_only`,
+because the Xbox connection of GameNode reads their play time.
+
 ## `plugin.json`
 
 See the examples for complete files. An unknown field is an error.
@@ -163,13 +171,22 @@ See the examples for complete files. An unknown field is an error.
 | `license` | `expression` and `files`; at least one file |
 | `permissions` | `id`, `reason`, `required`, `impact_if_disabled`, `scope` (`origins`, `kinds`) |
 | `native_access` | What the program uses without the app: `files`, `network`, `process`, `registry`, `dbus` |
-| `provider` | `icon`, `roots`, `exclude_ids`, `protected_ids` |
+| `provider` | `icon`, `roots` (see below), `exclude_ids`, `protected_ids` |
 | `resident`, `events`, `configuration` | Only an extension |
 | `source_url`, `update_url` | https addresses |
 
+A place in `roots` has a `path`, or a `registry` key with a `value`. A path can start with `~` or have `%NAME%`, such as
+`%ProgramData%`. On Windows, `%FixedDrives%` gives one place for each disk that is fixed in the computer:
+`%FixedDrives%\` becomes `C:\`, `D:\` and so on. Removable, network and CD drives are left out, because they can hold a
+scan.
+
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
 `install`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
-are optional:
+are optional.
+
+`launch`, `install` and `details` are addresses with `{id}` for the id of the game. They can also name a field of the
+record, such as `{application}`. Each value has only letters, digits, `-`, `_` and `.`, and at most 200 characters.
+With another value, or without the field, the address does not open.
 
 | Field | Type | Contents |
 |---|---|---|

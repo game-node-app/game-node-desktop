@@ -1,0 +1,109 @@
+/// The installed games of Lutris: the table `games` of `pga.db`.
+///
+/// Lutris may run and write at the same time. Even a reader locks a SQLite database for a moment, and a database
+/// with a write-ahead log gets files next to it. So the plugin copies the files and opens only the copy.
+namespace gn.lutris
+
+/// The database, its write-ahead log and its rollback journal. The last two are there only at some moments.
+const FILES: [str; 3] = ["pga.db", "pga.db-wal", "pga.db-journal"]
+const TRIES: u64 = 5
+
+@derive(sql.Row)
+struct GameRow { id: i64, name: Option<str>, directory: Option<str>, runner: Option<str>, service: Option<str>, service_id: Option<str> }
+@derive(sql.Row)
+struct DetailRow { appid: str, details: Option<str> }
+@derive(std.Json)
+struct Details {
+    @std.Json(rename: "namespace")
+    space: Option<str> = .None
+}
+
+fn text(s: Option<str>) -> str { match s { .Some(x) => x.trim().clone(), .None => "" } }
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false } }
+
+/// The size and the time of the files; it changes with every write.
+fn stamp(root: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    for f in FILES { out.push(try { let s = std.sys.Fs.stat(std.path.join(root, f))?; "${s.inode}:${s.len}:${s.modified.ns};" } catch { _ => "-;" }) }
+    out
+}
+
+/// Copies the files of the database as they were at one moment.
+fn copy_database(root: str, to: str) -> () needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    for _ in 0..TRIES {
+        let before = stamp(root)
+        let whole = true
+        for f in FILES {
+            let (from, own) = (std.path.join(root, f), std.path.join(to, f))
+            if is_file(own) { let _ = try { std.sys.Fs.remove(own)?; true } catch { _ => false } }
+            if !is_file(from) { continue }
+            // A log may go away between the look and the copy; then the stamp is another one.
+            try { std.sys.Fs.write(own, std.sys.Fs.read(from)?)? } catch { std.sys.IoError { .. } => { whole = false } }
+        }
+        if stamp(root) != before { continue }
+        if whole { return }
+        fail gn.plugin.fault("unreadable", "the database could not be copied")
+    }
+    fail gn.plugin.fault("busy", "the database changes all the time")
+}
+
+/// The store of a game in GameNode's list, and its id there. Empty for a game that only its title can match.
+fn match_of(service: str, id: str, spaces: Map<str, str>) -> (str, str) {
+    match service {
+        "gog" => ("5", id.clone())
+        "amazon" => ("23", id.clone())
+        "egs" => ("1001", spaces.lookup(id) ?? "")
+        // The Steam for Windows inside Wine, which the Steam of this computer does not know.
+        "steamwindows" => ("1", id.clone())
+        _ => ("", "")
+    }
+}
+
+/// Epic's namespaces are only in the details that Lutris keeps of the store. Without them, the title is enough.
+fn namespaces() -> Map<str, str> needs { sql.Db } {
+    let out: Map<str, str> = Map.new()
+    let rows = try { sql"SELECT s.appid AS appid, s.details AS details FROM service_games s JOIN games g ON g.service = s.service AND g.service_id = s.appid WHERE s.service = 'egs' AND g.installed = 1 AND s.appid IS NOT NULL".query_as<DetailRow>()? } catch { _ => return out }
+    for r in rows {
+        let d = try { std.json.Cursor.new(std.bytes.of_str(text(r.details))).decode<Details>()? } catch { _ => continue }
+        out.insert(r.appid.clone(), text(d.space))
+    }
+    out
+}
+
+fn games() -> Vec<gn.plugin.Record> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<gn.plugin.Record> = []
+    let rows = sql"SELECT id, name, directory, runner, service, service_id FROM games WHERE installed = 1 ORDER BY id".query_as<GameRow>()?
+    let spaces = namespaces()
+    for g in rows {
+        let name = text(g.name)
+        // Lutris only gives these to Steam, and the plugin of Steam has them.
+        if name.is_empty() || text(g.runner) == "steam" { continue }
+        let r = gn.plugin.Record { id: "${g.id}", name: .Some(name), install_dir: text(g.directory) }
+        let (category, uid) = match_of(text(g.service), text(g.service_id), spaces)
+        if !uid.is_empty() { r.fields.insert("category", category); r.fields.insert("uid", uid) }
+        out.push(r)
+    }
+    out
+}
+
+fn read_copy(path: str) -> Vec<gn.plugin.Record> needs { std.sys.Fs, std.sys.Clock } fails { gn.plugin.Fault } {
+    try { provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { games()? } } catch { _ => fail gn.plugin.fault("changed", "the database is not the one that this plugin knows") }
+}
+
+/// Reads the first database that exists: the numbers of the games belong to one database. No Lutris gives no games.
+/// The copy lives in `temp` for a moment, in a folder that only the user can open.
+pub fn scan(roots: Vec<str>, temp: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { gn.plugin.Fault } {
+    for root in roots {
+        if !is_file(std.path.join(root, FILES[0])) { continue }
+        let mark = try { std.enc.hex_str(std.sys.Random.bytes(12u64)?) } catch { _ => fail gn.plugin.fault("unreadable", "no random name") }
+        let dir = std.path.join(temp, "gamenode-lutris-$mark")
+        try { std.sys.Fs.create_dir_mode(dir, 448u32)? } catch { std.sys.IoError { .. } => fail gn.plugin.fault("unreadable", "no place for the copy") }
+        defer drop_copy(dir)
+        copy_database(root, dir)?
+        return gn.plugin.ScanAnswer { records: read_copy(std.path.join(dir, FILES[0]))?, root: .Some(root.clone()) }
+    }
+    gn.plugin.ScanAnswer {}
+}
+
+fn drop_copy(dir: str) needs { std.sys.Fs } { let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false } }

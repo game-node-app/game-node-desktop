@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "id": "org.gamenode.plugin.lutris",
+  "kind": "provider",
+  "provider_id": "lutris",
+  "name": "Lutris",
+  "version": "1.0.0",
+  "description": "The installed games of Lutris, without the ones that Steam starts.",
+  "api": {
+    "min": "2.0.0",
+    "max": "2.0.0"
+  },
+  "targets": [
+    {
+      "os": "linux",
+      "arch": "x86_64",
+      "abi": "gnu",
+      "entrypoint": "gamenode-plugin-lutris"
+    }
+  ],
+  "publisher": {
+    "name": "GameNode"
+  },
+  "license": {
+    "expression": "GPL-3.0-only"
+  },
+  "permissions": [
+    {
+      "id": "library.discovery",
+      "required": true,
+      "reason": "Finds the installed games in a copy of the database of Lutris."
+    }
+  ],
+  "native_access": [
+    "files"
+  ],
+  "provider": {
+    "category_field": "category",
+    "uid_field": "uid",
+    "icon": "device-gamepad",
+    "launch": "lutris:rungameid/{id}",
+    "process_rules": {
+      "paths": [
+        "/"
+      ],
+      "name_variables": [
+        "GAME_NAME"
+      ],
+      "priority": 10
+    },
+    "roots": {
+      "linux": [
+        {
+          "path": "%XDG_DATA_HOME%/lutris"
+        },
+        {
+          "path": "~/.local/share/lutris"
+        },
+        {
+          "path": "~/.var/app/net.lutris.Lutris/data/lutris"
+        }
+      ]
+    }
+  }
+}

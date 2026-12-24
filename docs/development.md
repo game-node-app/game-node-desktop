@@ -72,7 +72,14 @@ the setup program replaces only the files of the program.
 | `GAMENODE_DATA_DIR` | Another data folder, with separate saved sign-ins |
 
 Data is in `~/.local/share/gamenode-blood` or `%LOCALAPPDATA%\GameNode\Desktop Blood`: one SQLite file,
-covers, and a daily log.
+covers, a daily log, and `copies` with copies of the SQLite file.
+
+The app copies the database once a day, before a migration, before a restore, and when the user asks
+(`packages/store/copies.blood`, `packages/engine/copies.blood`). The keeper does it while the file is closed, and a
+copy gets its name only after `integrity_check`. Without a copy there is no migration. The user goes back to a copy
+in Settings > Backups or from the message about data that cannot be read; the app then starts itself again with
+`--restart`. A file that could not be read stays beside the new one as `gamenode.sqlite3.old-<time>`; the app never
+deletes it. The copies have no sign-ins, but they have the name and the e-mail address of the account.
 
 ## Check and test
 
@@ -111,7 +118,7 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `gn.steam`, `gn.epic`, `gn.packages` | The plugins that come with the app, in `packages/plugin_*`. No other package uses them |
 | `example.shelf`, `example.diary` | Example plugins, in `examples/plugins` |
 | `gn.account` | The GameNode API |
-| `gn.store` | The database: the tables (`schema.blood`), the changes that write them, and the reads |
+| `gn.store` | The database: the tables (`schema.blood`), the changes that write them, the reads, and the copies of the file |
 | `gn.net` | HTTPS through the operating system: WinHTTP or libsoup 3 |
 | `gn.os` | Saved sign-ins, tray, single instance, processes, files, pickers (small C parts) |
 | `gn.login` | `gamenode-login`: the store sign-in window, WebView2 or WebKitGTK, in its own process |

@@ -53,7 +53,8 @@ pub fn exec_program(line: str) -> str {
     if quoted { "" } else { std.text.from_utf8(out) ?? "" }
 }
 
-fn is_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false } }
+/// `stat` tells about a link itself, and many programs in `/usr/bin` are links.
+fn is_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind is .File } catch { _ => false } }
 
 fn find_program(name: str, path: str) -> str needs { std.sys.Fs } {
     if name.is_empty() { return "" }
@@ -132,6 +133,122 @@ fn owner(m: Manager, path: str) -> str needs { std.sys.Process } fails { gn.plug
     owner_in(m, r.stdout)
 }
 
+/// The sizes in an answer with one `name size` per line; `unit` is what the manager counts in.
+pub fn sizes_in(answer: str, unit: u64) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for line in answer.split("\n") {
+        let words = std.text.split_whitespace(line)
+        if words.len() != 2u64 { continue }
+        let n = std.num.parse_u64(words[1]) ?? 0u64
+        if n > 0u64 && n < 1u64 << 40u32 && !out.contains(words[0]) { out.insert(words[0].clone(), n * unit) }
+    }
+    out
+}
+
+/// The package of a folder name of pacman, `name-version-release`.
+fn package_of(name: str) -> str {
+    let cut = name.len()
+    for _ in 0..2u64 {
+        while cut > 0u64 && name.byte(cut - 1u64) != '-' { cut -= 1u64 }
+        if cut == 0u64 { return "" }
+        cut -= 1u64
+    }
+    name[0u64..cut].clone()
+}
+
+/// pacman keeps the size in its own files. Its command answers in the language of the user, so it is not asked.
+pub fn pacman_sizes(base: str, wanted: Set<str>) -> Map<str, u64> needs { std.sys.Fs } {
+    let out: Map<str, u64> = Map.new()
+    for e in std.sys.Fs.list(base) ?? [] {
+        let name = package_of(e.name)
+        if !wanted.contains(name) { continue }
+        let lines = (std.sys.Fs.read_text("$base/${e.name}/desc") ?? "").split("\n")
+        for n in 1..lines.len() {
+            if lines[n - 1u64] != "%SIZE%" { continue }
+            let b = std.num.parse_u64(lines[n].trim()) ?? 0u64
+            if b > 0u64 { out.insert(name.clone(), b) }
+        }
+    }
+    out
+}
+
+/// One question for all packages. Without an answer the sizes stay unknown, which is no failure of the scan.
+fn sizes_of(m: Manager, wanted: Set<str>) -> Map<str, u64> needs { std.sys.Fs, std.sys.Process } {
+    if wanted.is_empty() { return Map.new() }
+    let (words, unit): (Vec<str>, u64) = match m {
+        .Pacman => return pacman_sizes("/var/lib/pacman/local", wanted)
+        .Dpkg => (["dpkg-query", "-W", "-f", "$${Package} $${Installed-Size}\\n", "--"], 1024u64)
+        .Rpm => (["rpm", "-q", "--qf", "%{NAME} %{LONGSIZE}\\n", "--"], 1u64)
+    }
+    let cmd = std.sys.command(words[0])
+    for n in 1u64..words.len() { std.sys.arg(mut cmd, words[n]) }
+    for id in wanted.items_view() { std.sys.arg(mut cmd, id) }
+    cmd.timeout_ns = PATIENCE
+    try { sizes_in(std.sys.Process.run(cmd)?.stdout, unit) } catch { _ => Map.new() }
+}
+
+/// Programs that run other programs or many kinds of files. Such a process does not tell which game it is.
+const RUNNERS: [str; 24] = ["sh", "bash", "dash", "zsh", "ksh", "fish", "busybox", "env", "sudo", "pkexec", "xdg-open", "perl", "ruby", "node", "java", "javaw", "mono", "dotnet", "wine", "wine64", "love", "electron", "flatpak", "snap"]
+
+/// Some have a version in their names, such as `python3.12`.
+const VERSIONED: [str; 9] = ["python", "pypy", "perl", "ruby", "lua", "luajit", "java", "electron", "wine"]
+
+fn is_runner(path: str) -> bool {
+    let name = leaf(path)
+    for r in RUNNERS { if r == name { return true } }
+    for v in VERSIONED {
+        if !name.starts_with(v) { continue }
+        let same = true
+        for n in v.len()..name.len() { let b = name.byte(n); if (b < '0' || b > '9') && b != '.' && b != '-' { same = false } }
+        if same { return true }
+    }
+    false
+}
+
+fn leaf(path: str) -> str { let cut: u64 = 0; for n in 0..path.len() { if path.byte(n) == '/' { cut = n + 1u64 } }; path[cut..path.len()].clone() }
+
+/// Reads only the first two bytes, because a game can be large.
+fn is_script(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close(move fd)?
+        std.sys.Fs.read_exact_at(fd, 0u64, 2u64)? == [0x23u8, 0x21u8]
+    } catch { _ => false }
+}
+
+const SCRIPT_MOST: u64 = 65536
+const LINKS_MOST: u64 = 4
+
+/// The program that a script becomes: the one full path after `exec`. "" when there is none, or more than one.
+pub fn script_program(text: str) -> str {
+    let found = ""
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if !line.starts_with("exec ") && !line.starts_with("exec\t") { continue }
+        let program = exec_program(line[5u64..line.len()])
+        // A variable, a name without its folder or a redirection.
+        if !program.starts_with("/") || program.contains("$") || program.contains("`") { return "" }
+        if !found.is_empty() && found != program { return "" }
+        found = program
+    }
+    found
+}
+
+/// The file that the process of a game runs: links are followed, and scripts to the program that they become.
+/// "" when that is not known, so that no other program counts as the game.
+pub fn real_program(path: str) -> str needs { std.sys.Fs } {
+    let at = path.clone()
+    for _ in 0..LINKS_MOST {
+        at = try { std.sys.Fs.resolve(at)? } catch { _ => return "" }
+        if !is_file(at) || is_runner(at) { return "" }
+        if !is_script(at) { return at }
+        if (try { std.sys.Fs.stat(at)?.len } catch { _ => return "" }) > SCRIPT_MOST { return "" }
+        at = script_program(try { std.sys.Fs.read_text(at)? } catch { _ => return "" })
+        if at.is_empty() { return "" }
+    }
+    ""
+}
+
 fn folder(path: str) -> str { let cut: u64 = 0; for n in 0..path.len() { if path.byte(n) == '/' { cut = n } }; if cut == 0u64 { "/" } else { path[0u64..cut].clone() } }
 
 pub fn scan(search: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Process } fails { gn.plugin.Fault } {
@@ -146,8 +263,11 @@ pub fn scan(search: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Pro
         r.fields.insert("package_id", id)
         r.fields.insert("package_manager", label.clone())
         r.fields.insert("desktop_file", e.path.clone())
-        r.fields.insert("executable", e.program.clone())
+        // The folder has the programs of the whole system, so only this one is the game.
+        r.fields.insert("executable", real_program(e.program))
         out.records.push(r)
     }
+    let sizes = sizes_of(m, seen)
+    for r in mut out.records { r.size_bytes = sizes.lookup(r.id) }
     out
 }

@@ -1,0 +1,115 @@
+namespace gn.xbox
+
+const CONFIG: str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<Game configVersion=\"1\">\r\n  <!-- a > note -->\r\n  <Identity Name=\"41336Example.FirTale\" Publisher=\"CN=Before\" Version=\"1.0.0.0\"/>\r\n  <TitleId>FFFFFFFF</TitleId>\r\n  <StoreId>9nztkmp36l8j</StoreId>\r\n  <ExecutableList>\r\n    <Executable Name=\"Console.exe\" TargetDeviceFamily=\"Scarlett\" Id=\"Other\"/>\r\n    <Executable Name='Fir.exe'\r\n      TargetDeviceFamily=\"PC\" Id=\"Game\" />\r\n    <Executable Name=\"Debug.exe\" IsDevOnly=\"true\"/>\r\n  </ExecutableList>\r\n  <ShellVisuals DefaultDisplayName=\"Fir &amp; Tale\" Description=\"a > b\"/>\r\n</Game>"
+const MANIFEST: str = "<Package xmlns=\"x\" xmlns:uap=\"y\"><Identity Name=\"41336Example.FirTale\" Publisher=\"Publisher Software\" Version=\"1.0.0.0\" ProcessorArchitecture=\"x64\"/><Properties><DisplayName>Fir</DisplayName></Properties><Applications><Application Id=\"Tool\" Executable=\"t.exe\"><uap:VisualElements DisplayName=\"Tool\" AppListEntry=\"none\"/></Application><Application Id=\"Game\" Executable=\"GameLaunchHelper.exe\"><uap:VisualElements DisplayName=\"Fir\"/></Application></Applications></Package>"
+
+fn t_xml(s: str) -> Option<Vec<Element>> { read_xml(std.bytes.of_str(s)) }
+fn t_game(config: str, manifest: str) -> Option<gn.plugin.Record> { game(t_xml(config) ?? [], t_xml(manifest) ?? [], "Fir Folder", "/c") }
+fn t_name(config: str, manifest: str) -> str { match t_game(config, manifest) { .Some(r) => r.name ?? "", .None => "no game" } }
+fn t_field(config: str, manifest: str, field: str) -> str { match t_game(config, manifest) { .Some(r) => r.fields.lookup(field) ?? "", .None => "no game" } }
+
+/// A `.GamingRoot` file with these folders.
+fn t_root(folders: Vec<str>) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RGBX")
+    b.push_u32_le(folders.len().to_u32())
+    for f in folders { for c in f.chars() { b.push_u16_le(c.to_u16()) }; b.push_u16_le(0u16) }
+    b.into_vec()
+}
+
+fn t_put(root: str, folder: str, game: str, config: str, manifest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$root/$folder/$game/Content"
+    std.sys.Fs.make_dir_all(dir)?
+    if !config.is_empty() { std.sys.Fs.write("$dir/MicrosoftGame.config", std.bytes.of_str(config))? }
+    if !manifest.is_empty() { std.sys.Fs.write("$dir/appxmanifest.xml", std.bytes.of_str(manifest))? }
+}
+
+test "the hash of a publisher is the one that Windows uses" {
+    assert publisher_id("CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US") == "8wekyb3d8bbwe"
+    assert family_name("AppName", "Publisher Software") == "AppName_zj75k085cmj1a"
+    for bad in ["", "a b", "a!b", "a\\b", "a_b"] { assert family_name(bad, "CN=x") == "" }
+    assert family_name("a", "") == ""
+}
+
+test "the reader of XML takes the small part and refuses the rest" {
+    let .Some(l) = t_xml("\u{feff}<a:b x:k='1 &lt; 2' m=\"&amp;lt;\"><c/>one<!-- < --><d>two &unknown; <![CDATA[<raw>]]></d >&gt;</a:b>\n") else { assert false; return }
+    assert [(e.name.clone(), e.depth) for e in l] == [("b", 0u64), ("c", 1u64), ("d", 1u64)]
+    assert l[0].get("k") == "1 < 2" && l[0].get("m") == "&lt;" && l[0].get("none") == "" && l[0].text == "one>"
+    assert l[2].text == "two &unknown; <raw>"
+    for bad in ["", "text", "<a>", "<a></b>", "</a>", "<a", "<a b>", "<a b=1/>", "<a b=\"1/>", "<a/><b/>", "<!DOCTYPE a [<!ENTITY x \"y\">]><a>&x;</a>", "<a><!-- </a>", "<a / >", "< a/>"] { assert t_xml(bad) is .None }
+    let deep = ""
+    for _ in 0..33u64 { deep.push("<a>") }
+    let shut = ""
+    for _ in 0..33u64 { shut.push("</a>") }
+    assert t_xml("$deep$shut") is .None
+    assert t_xml("${deep[3u64..deep.len()]}${shut[4u64..shut.len()]}") is .Some(_)
+    let long: Vec<u8> = Vec.zeroed_u8(MOST_BYTES + 1u64)
+    assert read_xml(long) is .None
+    assert read_xml([0xFFu8, 0xFEu8, 0x3Cu8, 0u8]) is .None
+}
+
+test "the file at the root of a drive names the folders" {
+    assert gaming_folders(t_root(["XboxGames"])) == ["XboxGames"]
+    assert gaming_folders(t_root(["\\Jogos\\Ação", "Other\\"])) == ["Jogos/Ação", "Other"]
+    // A name must stay on the drive.
+    assert gaming_folders(t_root(["..\\x", "C:\\x", "", "Good"])) == ["Good"]
+    let cut = t_root(["XboxGames"])
+    cut.truncate(cut.len() - 4u64)
+    assert gaming_folders(cut).is_empty()
+    assert gaming_folders(std.bytes.of_str("RGBX")).is_empty() && gaming_folders(std.bytes.of_str("RGBY\u{1}\0\0\0a\0\0\0")).is_empty()
+    // One character outside the first plane: two units.
+    assert gaming_folders([0x52u8, 0x47u8, 0x42u8, 0x58u8, 1u8, 0u8, 0u8, 0u8, 0x3Du8, 0xD8u8, 0u8, 0xDEu8, 0u8, 0u8]) == ["😀"]
+}
+
+test "the files of a game give its package, its application, its name and its store number" {
+    let .Some(r) = t_game(CONFIG, MANIFEST) else { assert false; return }
+    assert r.id == "41336Example.FirTale_zj75k085cmj1a" && r.name == Option.Some("Fir & Tale") && r.install_dir == "/c"
+    assert r.fields.lookup("local_only") == Option.Some("true")
+    assert r.fields.lookup("application") == Option.Some("Game") && r.fields.lookup("store_id") == Option.Some("9NZTKMP36L8J")
+    // Without the manifest the configuration must do.
+    let .Some(c) = t_game(CONFIG, "") else { assert false; return }
+    assert c.id.starts_with("41336Example.FirTale_") && c.id != r.id && c.fields.lookup("application") == Option.Some("Game")
+    // The application that the Start menu shows, when the configuration names none.
+    assert t_field(std.text.replace(CONFIG, "Id=\"Game\"", ""), MANIFEST, "application") == "Game"
+    assert t_field(std.text.replace(CONFIG, "Id=\"Game\"", ""), "", "application") == ""
+    assert t_field(std.text.replace(CONFIG, "9nztkmp36l8j", "soon"), MANIFEST, "store_id") == ""
+}
+
+test "a name that cannot be read gives way to the next one, and at last to the folder" {
+    let hidden = std.text.replace(CONFIG, "Fir &amp; Tale", "ms-resource:AppName")
+    assert t_name(hidden, MANIFEST) == "Fir"
+    let both = std.text.replace(std.text.replace(MANIFEST, ">Fir<", ">ms-resource:AppName<"), "\"Fir\"", "\"MS-RESOURCE:x\"")
+    assert t_name(hidden, std.text.replace(both, "\"Tool\" App", "\"ms-resource:t\" App")) == "Fir Folder"
+}
+
+test "additional content and packages without a program for a computer are not games" {
+    assert t_game(std.text.replace(CONFIG, "</Game>", "<AllowedProducts><AllowedProduct>9NZTKMP36L8J</AllowedProduct></AllowedProducts></Game>"), MANIFEST) is .None
+    assert t_game(CONFIG, std.text.replace(MANIFEST, "</Package>", "<Dependencies><uap4:MainPackageDependency Name=\"x\"/></Dependencies></Package>")) is .None
+    assert t_game(CONFIG, "<Package><Identity Name=\"a\" Publisher=\"b\"/></Package>") is .None
+    assert t_game(std.text.replace(CONFIG, "\"PC\"", "\"XboxOne\""), MANIFEST) is .None
+    assert t_game(std.text.replace(CONFIG, "Fir.exe", ""), MANIFEST) is .None
+}
+
+test "every drive is looked at, in the folder it names and in the usual one" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("xbox")?
+        defer dir.close()?
+        let (c, d, e) = ("${dir.path()}/c", "${dir.path()}/d", "${dir.path()}/e")
+        t_put(c, "XboxGames", "Fir Tale", CONFIG, MANIFEST)?
+        t_put(c, "XboxGames", "GameSave", "", "")?
+        t_put(c, "XboxGames", "Broken", "<Game>", MANIFEST)?
+        t_put(d, "Jogos", "Oak", std.text.replace(CONFIG, "FirTale", "Oak"), std.text.replace(MANIFEST, "FirTale", "Oak"))?
+        t_put(d, "Jogos", "Fir Copy", CONFIG, MANIFEST)?
+        std.sys.Fs.write("$d/.GamingRoot", t_root(["Jogos"]))?
+        std.sys.Fs.make_dir_all(e)?
+        let a = scan(["${dir.path()}/missing", e.clone(), c.clone(), d.clone()])?
+        assert [r.id.clone() for r in a.records] == ["41336Example.FirTale_zj75k085cmj1a", "41336Example.Oak_zj75k085cmj1a"]
+        assert a.records[0].install_dir == "$c/XboxGames/Fir Tale/Content" && a.records[1].install_dir == "$d/Jogos/Oak/Content"
+        assert a.root == Option.Some("$c/XboxGames")
+        let none = scan([e])?
+        assert none.records.is_empty() && none.root is .None
+        // A folder in the place of a file can be found but not read.
+        std.sys.Fs.make_dir_all("$c/XboxGames/Locked/Content/MicrosoftGame.config")?
+        assert (try { let _ = scan([c])?; false } catch { _ => true })
+    }
+}

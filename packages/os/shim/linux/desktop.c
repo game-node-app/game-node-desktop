@@ -221,14 +221,16 @@ static void on_choice(GDBusConnection *bus, const char *sender, const char *path
     c->done = 1;
 }
 
-static int32_t pick_with_program(const char *title, int folder, GnosBuffer *out) {
+static int32_t pick_with_program(const char *title, int folder, const char *save, GnosBuffer *out) {
     char *zenity = g_find_program_in_path("zenity");
     char *kdialog = zenity == NULL ? g_find_program_in_path("kdialog") : NULL;
     if (zenity == NULL && kdialog == NULL) return GNOS_ERR_UNSUPPORTED;
     char *text = NULL;
     int status = 0;
-    char *zenity_args[] = {zenity, "--file-selection", "--title", (char *)title, folder ? "--directory" : NULL, NULL};
-    char *kdialog_args[] = {kdialog, folder ? "--getexistingdirectory" : "--getopenfilename", NULL};
+    char *zenity_args[] = {zenity, "--file-selection", "--title", (char *)title, folder ? "--directory" : save != NULL ? "--save" : NULL,
+                           "--confirm-overwrite", "--filename", (char *)save, NULL};
+    char *kdialog_args[] = {kdialog, folder ? "--getexistingdirectory" : save != NULL ? "--getsavefilename" : "--getopenfilename", (char *)save, NULL};
+    if (save == NULL) zenity_args[5] = NULL;
     gboolean ran = g_spawn_sync(NULL, zenity != NULL ? zenity_args : kdialog_args, NULL, G_SPAWN_STDERR_TO_DEV_NULL,
                                 NULL, NULL, &text, NULL, &status, NULL);
     g_free(zenity);
@@ -241,9 +243,10 @@ static int32_t pick_with_program(const char *title, int folder, GnosBuffer *out)
     return result;
 }
 
-/* `patterns` is a `;` list such as `*.png;*.jpg`; empty allows every file. */
+/* `patterns` is a `;` list such as `*.png;*.jpg`; empty allows every file. `save` is the name to offer for a new
+ * file, or NULL to choose one that is there. */
 static int32_t pick(GDBusConnection *bus, const char *title, const char *kind, const char *patterns, int folder,
-                    GnosBuffer *out) {
+                    const char *save, GnosBuffer *out) {
     static gint serial = 0;
     char *token = g_strdup_printf("gamenode%d_%d", (int)getpid(), g_atomic_int_add(&serial, 1));
     char *name = g_strdup(g_dbus_connection_get_unique_name(bus) + 1);
@@ -256,6 +259,7 @@ static int32_t pick(GDBusConnection *bus, const char *title, const char *kind, c
     g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&opts, "{sv}", "handle_token", g_variant_new_string(token));
     if (folder) g_variant_builder_add(&opts, "{sv}", "directory", g_variant_new_boolean(TRUE));
+    if (save != NULL) g_variant_builder_add(&opts, "{sv}", "current_name", g_variant_new_string(save));
     if (patterns[0] != 0) {
         GVariantBuilder globs;
         g_variant_builder_init(&globs, G_VARIANT_TYPE("a(us)"));
@@ -268,12 +272,12 @@ static int32_t pick(GDBusConnection *bus, const char *title, const char *kind, c
         g_variant_builder_add(&opts, "{sv}", "filters", g_variant_builder_end(&filters));
     }
     GVariant *r = g_dbus_connection_call_sync(bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-                                              "org.freedesktop.portal.FileChooser", "OpenFile",
+                                              "org.freedesktop.portal.FileChooser", save != NULL ? "SaveFile" : "OpenFile",
                                               g_variant_new("(ssa{sv})", "", title, &opts), G_VARIANT_TYPE("(o)"),
                                               G_DBUS_CALL_FLAGS_NONE, CALL_MS, NULL, NULL);
     int32_t status;
     if (r == NULL) {
-        status = pick_with_program(title, folder, out);
+        status = pick_with_program(title, folder, save, out);
     } else {
         g_variant_unref(r);
         while (!c.done) {
@@ -314,12 +318,14 @@ static const char *base_name(const char *path) {
 }
 
 /* A rule is a list of fields that start with a letter and end with a NUL (`rule_text` in desk.blood):
- * n name, d digits, m marker argument, a argument, p program, f part of a path, v variable, l variable with a folder. */
+ * n name, d digits, m marker argument, a argument, p program, f part of a path, v variable, l variable with a folder,
+ * g variable with the name of the game. */
 typedef struct {
     const char *at, *end;
 } Rule;
 
 #define ID_ROOM 65
+#define NAME_ROOM 258
 
 static Rule read_rule(char *text) {
     Rule r = {text, text + strlen(text)};
@@ -360,7 +366,27 @@ static const char *value_of(const char *entry, const char *name) {
     return strncmp(entry, name, len) == 0 && entry[len] == '=' ? entry + len + 1 : NULL;
 }
 
-static int rule_id(const Rule *r, int pid, char out[ID_ROOM]) {
+/* The name of a game after a `=`, which no id has. */
+static int game_name(const char *text, char out[NAME_ROOM]) {
+    size_t len = strlen(text);
+    if (len == 0 || len + 2 > NAME_ROOM || !g_utf8_validate(text, -1, NULL)) return 0;
+    for (size_t n = 0; n < len; n++)
+        if ((unsigned char)text[n] < 32) return 0;
+    out[0] = '=';
+    memcpy(out + 1, text, len + 1);
+    return 1;
+}
+
+static int rule_name(const Rule *r, const char *text, size_t len, char out[NAME_ROOM]) {
+    for (const char *g = NULL; (g = rule_next(r, 'g', g)) != NULL;)
+        for (size_t at = 0; at < len; at += strlen(text + at) + 1) {
+            const char *value = value_of(text + at, g);
+            if (value != NULL && game_name(value, out)) return 1;
+        }
+    return 0;
+}
+
+static int rule_answer(const Rule *r, int pid, char out[NAME_ROOM]) {
     static _Thread_local char text[65536];
     size_t len = read_proc(pid, "environ", text, sizeof text);
     for (const char *v = NULL; (v = rule_next(r, 'v', v)) != NULL;)
@@ -379,14 +405,15 @@ static int rule_id(const Rule *r, int pid, char out[ID_ROOM]) {
             if (game_id(r, value + from, end - from, out)) return 1;
         }
     const char *marker = rule_next(r, 'm', NULL), *argument = rule_next(r, 'a', NULL);
-    if (marker == NULL || argument == NULL) return 0;
-    len = read_proc(pid, "cmdline", text, sizeof text);
+    if (marker == NULL || argument == NULL) return rule_name(r, text, len, out);
+    static _Thread_local char line[65536];
+    size_t size = read_proc(pid, "cmdline", line, sizeof line);
     int marked = 0;
-    for (size_t at = 0; at < len; at += strlen(text + at) + 1) marked |= strcmp(text + at, marker) == 0;
+    for (size_t at = 0; at < size; at += strlen(line + at) + 1) marked |= strcmp(line + at, marker) == 0;
     size_t skip = strlen(argument);
-    for (size_t at = 0; marked && at < len; at += strlen(text + at) + 1)
-        if (strncmp(text + at, argument, skip) == 0 && game_id(r, text + at + skip, strlen(text + at + skip), out)) return 1;
-    return 0;
+    for (size_t at = 0; marked && at < size; at += strlen(line + at) + 1)
+        if (strncmp(line + at, argument, skip) == 0 && game_id(r, line + at + skip, strlen(line + at + skip), out)) return 1;
+    return rule_name(r, text, len, out);
 }
 
 static long long cached_boot_time(void) {
@@ -403,8 +430,8 @@ static long long cached_boot_time(void) {
     return v;
 }
 
-/* One line per process: pid, parent, start time in milliseconds, `name:id` of the first rule that found an id, and
- * the executable. */
+/* One line per process: pid, parent, start time in milliseconds, `name:id` of each rule that found an id (or
+ * `name:=` and the name of the game) with \x1f between them, and the executable. */
 static int32_t processes(char **arg, int count, GnosBuffer *out) {
     Rule rules[256];
     for (int n = 0; n < count; n++) rules[n] = read_rule(arg[n]);
@@ -427,7 +454,8 @@ static int32_t processes(char **arg, int count, GnosBuffer *out) {
         exe[len] = 0;
         char *gone = strstr(exe, " (deleted)");
         if (gone != NULL && gone[10] == 0) *gone = 0;
-        if (strchr(exe, '\n') != NULL || strchr(exe, '\t') != NULL) continue;
+        /* One bad name must not make the whole answer unreadable. */
+        if (strchr(exe, '\n') != NULL || strchr(exe, '\t') != NULL || !g_utf8_validate(exe, -1, NULL)) continue;
         if (read_proc(pid, "stat", text, sizeof text) == 0) continue;
         char *rest = strrchr(text, ')');
         int parent = 0;
@@ -440,14 +468,15 @@ static int32_t processes(char **arg, int count, GnosBuffer *out) {
         snprintf(head, sizeof head, "%d\t%d\t%lld\t", pid, parent,
                  boot * 1000 + (long long)(started * 1000 / (unsigned long long)ticks));
         gnos_buffer_text(out, head);
+        int found = 0;
         for (int n = 0; n < count; n++) {
-            char id[ID_ROOM];
+            char id[NAME_ROOM];
             const char *name = rule_next(&rules[n], 'n', NULL);
-            if (name == NULL || !rule_wants(&rules[n], exe) || !rule_id(&rules[n], pid, id)) continue;
+            if (name == NULL || !rule_wants(&rules[n], exe) || !rule_answer(&rules[n], pid, id)) continue;
+            if (found++ > 0) gnos_buffer_text(out, "\x1f");
             gnos_buffer_text(out, name);
             gnos_buffer_text(out, ":");
             gnos_buffer_text(out, id);
-            break;
         }
         gnos_buffer_text(out, "\t");
         gnos_buffer_text(out, exe);
@@ -566,14 +595,16 @@ static int32_t with_bus(int32_t op, char **arg, int count, GnosBuffer *out) {
                                                      G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
                                                  NULL, NULL, NULL);
     g_free(address);
-    int picker = op == GNOS_OP_PICK_FILE || op == GNOS_OP_PICK_FOLDER;
-    if (bus == NULL) return picker ? pick_with_program(arg[0], op == GNOS_OP_PICK_FOLDER, out) : GNOS_ERR_UNSUPPORTED;
+    const char *save = op == GNOS_OP_PICK_SAVE && count == 4 ? arg[3] : NULL;
+    int picker = op == GNOS_OP_PICK_FILE || op == GNOS_OP_PICK_FOLDER || save != NULL;
+    if (bus == NULL) return picker ? pick_with_program(arg[0], op == GNOS_OP_PICK_FOLDER, save, out) : GNOS_ERR_UNSUPPORTED;
     int32_t status = GNOS_ERR_FAILED;
     if (op == GNOS_OP_SECRET_GET && count == 2) status = secret_get(bus, arg[0], arg[1], out);
     if (op == GNOS_OP_SECRET_SET && count == 3) status = secret_set(bus, arg[0], arg[1], arg[2]);
     if (op == GNOS_OP_SECRET_DELETE && count == 2) status = secret_delete(bus, arg[0], arg[1]);
-    if (op == GNOS_OP_PICK_FILE && count == 3) status = pick(bus, arg[0], arg[1], arg[2], 0, out);
-    if (op == GNOS_OP_PICK_FOLDER && count >= 1) status = pick(bus, arg[0], "", "", 1, out);
+    if (op == GNOS_OP_PICK_FILE && count == 3) status = pick(bus, arg[0], arg[1], arg[2], 0, NULL, out);
+    if (op == GNOS_OP_PICK_FOLDER && count >= 1) status = pick(bus, arg[0], "", "", 1, NULL, out);
+    if (save != NULL) status = pick(bus, arg[0], arg[1], arg[2], 0, save, out);
     if (op == GNOS_OP_COPY && count == 1) status = copy_text(bus, arg[0]);
     g_dbus_connection_close_sync(bus, NULL, NULL);
     g_object_unref(bus);
@@ -634,19 +665,26 @@ static void serve(void *data) {
 int32_t gnos_instance(const uint8_t *dir, size_t dir_len, const uint8_t *text, size_t text_len) {
     char lock[GNOS_PATH_MAX];
     struct sockaddr_un at = {.sun_family = AF_UNIX};
-    if (dir_len == 0 || dir_len + 16 > sizeof at.sun_path) return -1;
+    if (dir_len == 0 || dir_len + 16 > sizeof lock) return -1;
+    /* The lock alone decides who is first. Without the socket, which a long path makes impossible, the first one
+     * runs all the same: it only cannot be told to show its window. */
+    int room = dir_len + 16 <= sizeof at.sun_path;
     snprintf(lock, sizeof lock, "%.*s/instance.lock", (int)dir_len, (const char *)dir);
-    snprintf(at.sun_path, sizeof at.sun_path, "%.*s/instance.sock", (int)dir_len, (const char *)dir);
+    if (room) snprintf(at.sun_path, sizeof at.sun_path, "%.*s/instance.sock", (int)dir_len, (const char *)dir);
     int held = open(lock, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (held < 0) return -1;
-    if (flock(held, LOCK_EX | LOCK_NB) == 0) {
+    /* A file system without locks answers with another error. Then nobody can tell, and the app must still start. */
+    if (flock(held, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK) {
+        if (!room) return 1;
         unlink(at.sun_path);
         listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        if (listener < 0 || bind(listener, (struct sockaddr *)&at, sizeof at) != 0 || listen(listener, 8) != 0) return -1;
+        if (listener < 0 || bind(listener, (struct sockaddr *)&at, sizeof at) != 0 || listen(listener, 8) != 0) return 1;
         chmod(at.sun_path, 0600);
-        return gnos_thread(serve, NULL) ? 1 : -1;
+        gnos_thread(serve, NULL);
+        return 1;
     }
     close(held);
+    if (!room) return -1;
     for (int attempt = 0; attempt < 40; attempt++) {
         int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
         if (fd < 0) return -1;
@@ -665,6 +703,10 @@ int32_t gnos_instance(const uint8_t *dir, size_t dir_len, const uint8_t *text, s
 
 int64_t gnos_reg_get(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len, uint8_t *out, size_t room) {
     (void)key, (void)key_len, (void)name, (void)name_len, (void)out, (void)room;
+    return -1;
+}
+int64_t gnos_reg_keys(const uint8_t *key, size_t key_len, uint8_t *out, size_t room) {
+    (void)key, (void)key_len, (void)out, (void)room;
     return -1;
 }
 int32_t gnos_reg_set(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len, const uint8_t *value,

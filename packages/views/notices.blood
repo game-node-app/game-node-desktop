@@ -22,10 +22,12 @@ pub struct Seen {
     pub plugin_note: u64 = 0
     pub copies: u64 = 0
     pub images: u64 = 0
+    pub images_saved: u64 = 0
     pub bad_images: u64 = 0
     pub recap: u64 = 0
     pub ratings: u64 = 0
     pub shared: u64 = 0
+    pub measured: bool = false
 }
 
 const STAY: i64 = 6
@@ -67,9 +69,11 @@ fn store_notices(mut a: App, s: gn.contract.Snapshot) {
             let (title, body) = match p {
                 .Newer => (a.t("storage.newerTitle"), a.t("storage.newerBody"))
                 .Unreadable => (a.t("storage.unreadableTitle"), a.t("storage.unreadableBody"))
+                .NotCopied => (a.t("storage.notCopiedTitle"), a.t("storage.notCopiedBody"))
                 .NotSaved => (a.t("storage.notSavedTitle"), a.t("storage.notSavedBody"))
             }
-            a.toast(Toast { id: "storage", tone: .Danger, title, body, actions: [(a.t("storage.openFolder"), .Do(.OpenDataFolder))] })
+            let actions: Vec<(str, Msg)> = if p is .Unreadable { [(a.t("copies.restore"), .Show(.DataCopies)), (a.t("copies.empty"), .Show(.DataEmpty))] } else { [(a.t("storage.openFolder"), .Do(.OpenDataFolder))] }
+            a.toast(Toast { id: "storage", tone: .Danger, title, body, actions })
         }
     }
     if s.preference_errors != a.seen.preferences {
@@ -94,15 +98,32 @@ fn copy_notice(mut a: App, s: gn.contract.Snapshot) {
     a.toast(Toast { id: COPY_FAILED.clone(), tone: .Danger, title })
 }
 
+const MEASURED: str = "measured"
+
+/// Measured play time goes to GameNode only after an answer to this note, so it stays until there is one. Closed
+/// without an answer, it comes again at the next start.
+fn measured_notice(mut a: App, s: gn.contract.Snapshot) {
+    if s.sync.measured_notice == a.seen.measured { return }
+    a.seen.measured = s.sync.measured_notice
+    if !a.seen.measured { a.toasts.retain(|t| t.id != MEASURED); return }
+    let (title, body) = (a.t("Notify::Play time of more games"), a.t("Notify::Measured play time goes to the profile"))
+    let keep: Msg = .All([.DropToast(MEASURED.clone()), .Do(.MarkSyncExplained)])
+    let off: Msg = .All([.DropToast(MEASURED.clone()), .Do(.SetSyncEnabled(false)), .Do(.MarkSyncExplained)])
+    let (yes, no) = (a.t("app.keepSyncOn"), a.t("app.turnSyncOff"))
+    a.toast(Toast { id: MEASURED.clone(), until: std.i64.MAX, title, body, actions: [(yes, move keep), (no, move off)] })
+}
+
 pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     store_notices(mut a, s)
+    measured_notice(mut a, s)
     copy_notice(mut a, s)
+    copies_notice(mut a, s)
     plugin_notices(mut a, s)
     recap_notices(mut a, s)
     let account = if s.auth is .SignedIn(u) { u.id.clone() } else { "" }
     let mark = launch_mark(s)
     let .Some(l) = s.library else {
-        if !a.seen.ready || a.seen.account != account { a.seen = Seen { plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, account, launch: mark, preferences: s.preference_errors, storage: a.seen.storage, copies: s.copy_errors, recap: a.seen.recap, ratings: a.seen.ratings, shared: a.seen.shared, images: a.seen.images, bad_images: a.seen.bad_images } }
+        if !a.seen.ready || a.seen.account != account { a.seen = Seen { measured: a.seen.measured, plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, account, launch: mark, preferences: s.preference_errors, storage: a.seen.storage, copies: s.copy_errors, recap: a.seen.recap, ratings: a.seen.ratings, shared: a.seen.shared, images: a.seen.images, images_saved: a.seen.images_saved, bad_images: a.seen.bad_images } }
         return
     }
     let add = if s.add_notice is .Some(n) { n.summary.run_id } else { 0u64 }
@@ -112,7 +133,7 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     let hidden = if l.last_hidden is .Some(x) { x.run } else { 0u64 }
     let error = s.local.error.clone() ?? ""
     if !a.seen.ready || !a.seen.library || a.seen.account != account {
-        a.seen = Seen { plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, library: true, account, add, undo, bulk, view, hidden, launch: mark, local: error, preferences: s.preference_errors, storage: a.seen.storage, copies: s.copy_errors, recap: a.seen.recap, ratings: a.seen.ratings, shared: a.seen.shared, images: a.seen.images, bad_images: a.seen.bad_images, connecting: std.mem.take(mut a.seen.connecting) }
+        a.seen = Seen { measured: a.seen.measured, plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, library: true, account, add, undo, bulk, view, hidden, launch: mark, local: error, preferences: s.preference_errors, storage: a.seen.storage, copies: s.copy_errors, recap: a.seen.recap, ratings: a.seen.ratings, shared: a.seen.shared, images: a.seen.images, images_saved: a.seen.images_saved, bad_images: a.seen.bad_images, connecting: std.mem.take(mut a.seen.connecting) }
         return
     }
     if add != a.seen.add && s.add_notice is .Some(n) {
@@ -210,12 +231,25 @@ pub fn toasts(a: App, mut v: ui.View<Msg>) {
                     gn.uikit.para(mut v, "t", t.title, room, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 16.0 })
                     if !t.body.is_empty() { gn.uikit.para(mut v, "b", t.body, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
                     if !t.actions.is_empty() {
-                        v.row("a", ui.Box { h: .Hug, gap: 12.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
-                            for n in 0..std.num.min<u64>(2u64, t.actions.len()) {
-                                let action = t.actions[n].clone()
-                                link_button(mut v, "a$n", action.0, 12.0, false, action.1.clone())
-                            }
-                        })
+                        let shown = std.num.min<u64>(2u64, t.actions.len())
+                        let ink = gn.uikit.Ink { size: 12.0, weight: .Medium }
+                        let stack = shown == 2u64 && gn.uikit.measure(mut v, t.actions[0].0, ink) + gn.uikit.measure(mut v, t.actions[1].0, ink) + 12.0 > room
+                        let pad = ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0, specified: true }
+                        if stack {
+                            v.col("a", ui.Box { h: .Hug, gap: 6.0, pad }, |mut v| {
+                                for n in 0..shown {
+                                    let action = t.actions[n].clone()
+                                    link_button(mut v, "a$n", action.0, 12.0, false, action.1.clone())
+                                }
+                            })
+                        } else {
+                            v.row("a", ui.Box { h: .Hug, gap: 12.0, pad }, |mut v| {
+                                for n in 0..shown {
+                                    let action = t.actions[n].clone()
+                                    link_button(mut v, "a$n", action.0, 12.0, false, action.1.clone())
+                                }
+                            })
+                        }
                     }
                     if t.percent is .Some(p) { v.row("p", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { gn.uikit.progress_bar(mut v, "p", p.to_f32() / 100.0, room, 4.0) }) }
                 })

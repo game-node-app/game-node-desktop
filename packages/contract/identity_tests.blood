@@ -38,6 +38,7 @@ test "app preferences defaults are right" {
     assert preferences.discovery_on_start
     assert preferences.discovery_realtime
     assert preferences.tool_auto_check
+    assert preferences.update_auto_check
     assert preferences.tool_default_channel == ToolChannel.Stable
     assert preferences.shared_excluded == []
 }
@@ -45,7 +46,7 @@ test "app preferences defaults are right" {
 test "app preferences store every camelCase field" {
     let preferences = AppPreferences.default()
     let json = std.json.encode(preferences)
-    let expected = "{\"startWithWindows\":true,\"startMinimized\":true,\"closeToTray\":true,\"sessionRecap\":true,\"locale\":\"system\",\"showStatusBar\":true,\"startScope\":\"home\",\"discoveryOnStart\":true,\"discoveryRealtime\":true,\"toolAutoCheck\":true,\"toolDefaultChannel\":\"stable\",\"sharedExcluded\":[]}"
+    let expected = "{\"startWithWindows\":true,\"startMinimized\":true,\"closeToTray\":true,\"sessionRecap\":true,\"locale\":\"system\",\"showStatusBar\":true,\"startScope\":\"home\",\"discoveryOnStart\":true,\"discoveryRealtime\":true,\"toolAutoCheck\":true,\"updateAutoCheck\":true,\"toolDefaultChannel\":\"stable\",\"sharedExcluded\":[]}"
     assert json == expected
 }
 

@@ -4,6 +4,7 @@
 /// setup program for Windows.
 namespace gn.dev
 
+/// The version of the app. No other place has it: the app reads it from assets/version.txt.
 const VERSION: str = "0.1.0"
 
 @derive(std.Json)
@@ -217,8 +218,10 @@ fn cached_deflate(cache_dir: str, entry_path: str, file_path: str) -> zip.Entry 
 
 /// Puts the folder in one file. The .pdb files stay out: they are only for a debugger.
 fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
-    let target = "$top/dist/GameNode-Desktop-${if windows { "Setup-$VERSION.exe" } else { "Blood-$VERSION-linux-x64.tar.gz" }}"
+    let target = "$top/dist/${archive_name(windows)}"
     if windows {
+        let setup = Program { package: "gn.setup", place: "GameNode-Desktop-Setup.exe", title: "GameNode Desktop Setup", look: "packages/setup/setup.manifest" }
+        if !setup_built { build_all(top, [setup.clone()], "$top/dist/setup", true, release)? }
         let a = zip.Archive.new()
         let zip_cache = "$top/dist/backup-assets/.zip-cache"
         for f in files_in(out)? {
@@ -233,9 +236,14 @@ fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) 
             let data = load(full)?
             try { a.put("GameNode/$f", data, method)? } catch { e => fail stop("cannot pack $f: $e") }
         }
-        let setup = Program { package: "gn.setup", place: "GameNode-Desktop-Setup.exe", title: "GameNode Desktop Setup", look: "packages/setup/setup.manifest" }
-        if !setup_built { build_all(top, [setup.clone()], "$top/dist/setup", true, release)? }
-        write_setup(target, load("$top/dist/setup/${setup.place}")?, a.to_bytes())?
+        let program = load("$top/dist/setup/${setup.place}")?
+        // A signature covers the package too, so the setup program is signed last. The uninstaller is the
+        // setup program without its package: it needs a signature of its own.
+        let gone = "$top/dist/setup/uninstall.exe"
+        copy("$top/dist/setup/${setup.place}", gone)?
+        if sign_programs([gone.clone()], top)? { let data = load(gone)?; try { a.put("GameNode/uninstall.exe", data, .Deflated)? } catch { e => fail stop("cannot pack uninstall.exe: $e") } }
+        write_setup(target, program, a.to_bytes())?
+        let _ = sign_programs([target.clone()], top)?
     } else if there("/usr/bin/pigz") {
         let _ = run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--exclude=*.pdb", "-I", "pigz -n", "-cf", target.clone(), "-C", folder_of(out), "GameNode"], top)?
     } else {
@@ -243,6 +251,12 @@ fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) 
     }
     let size = try { std.sys.Fs.stat(target)?.len } catch { _ => 0u64 }
     say("$target (${std.text.fmt_f64_fixed(size.to_f64() / 1000000.0, 1u64)} MB)")
+}
+
+/// The date of the release: SOURCE_DATE_EPOCH, or now.
+fn today() -> str needs { std.sys.Env, std.sys.Clock } {
+    let now = try { std.time.Timestamp { ns: std.num.parse_i64(std.os.env("SOURCE_DATE_EPOCH") ?? "")? * 1_000_000_000 } } catch { _ => std.sys.Clock.wall() }
+    std.time.format_rfc3339(now)[0u64..10u64].clone()
 }
 
 fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
@@ -264,6 +278,7 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     }
     place_manifests(list, out)?
     if windows {
+        let _ = sign_programs(["$out/${p.place}" for p in list], top)?
         copy_if_changed("$top/vendor/webview2/x64/WebView2Loader.dll", "$out/WebView2Loader.dll")?
         let cache = "$top/dist/backup-assets"
         backup_assets(cache)?
@@ -286,8 +301,7 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     notices.push_bytes(load("$top/licenses/THIRD-PARTY-NOTICES.txt")?)
     save("$out/assets/licenses.txt", notices)?
     copy_if_changed("$top/LICENSE", "$out/LICENSE.txt")?
-    let now = try { std.time.Timestamp { ns: std.num.parse_i64(std.os.env("SOURCE_DATE_EPOCH") ?? "")? * 1_000_000_000 } } catch { _ => std.sys.Clock.wall() }
-    save("$out/assets/version.txt", std.bytes.of_str("$VERSION\n${std.time.format_rfc3339(now)[0u64..10u64]}\n"))?
+    save("$out/assets/version.txt", std.bytes.of_str("$VERSION\n${today()}\n"))?
     if !windows { for name in ["install.sh", "uninstall.sh"] { copy("$top/packaging/linux/$name", "$out/$name")? } }
     say(out)
     if want_archive { archive(top, out, windows, release, setup_built)? }

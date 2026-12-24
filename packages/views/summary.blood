@@ -1,0 +1,220 @@
+/// The summary of a month or a year: what this computer saw in it.
+namespace gn.views
+
+const SUMMARY_ROW: f32 = 56.0
+const SUMMARY_BARS_H: f32 = 96.0
+const FULL_MONTHS_EN: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const FULL_MONTHS_PT: [str; 12] = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+
+/// "November", "novembro" or "2026".
+fn period_name(a: App, p: gn.contract.Period) -> str {
+    if p.month == 0u64 { return "${p.year}" }
+    let n = std.num.min<u64>(p.month, 12u64) - 1u64
+    match a.loc { .En => FULL_MONTHS_EN[n].clone(), .PtBr => FULL_MONTHS_PT[n].clone() }
+}
+
+/// "November 2026", "Novembro de 2026" or "2026".
+fn period_title(a: App, p: gn.contract.Period) -> str {
+    if p.month == 0u64 { return "${p.year}" }
+    match a.loc { .En => "${period_name(a, p)} ${p.year}", .PtBr => "${capital(period_name(a, p))} de ${p.year}" }
+}
+
+fn month_now(a: App) -> gn.contract.Period { gn.contract.Period.month_at(a.snap.now, a.snap.info.utc_offset) }
+
+/// Opens a period over the page of now. A diary that was opened from here goes back to here.
+fn open_summary(mut a: App, p: Option<gn.contract.Period>) {
+    let from = if a.page is .Diary { a.before_diary } else { a.page }
+    if !(from is .Summary) { a.before_summary = if from is .SignIn { .Home } else { from } }
+    let next = p ?? month_now(a)
+    a.page = .Summary
+    a.summary_open = true
+    a.summary_at = .Some(next)
+    send(mut a, .Summary(.Open(next)))
+}
+
+/// The engine counts only while the page is on the screen.
+fn leave_summary(mut a: App) { if a.summary_open && !(a.page is .Summary) { a.summary_open = false; send(mut a, .Summary(.Close)) } }
+
+/// "3 h more than in October". When a period is not whole, only the time of the one before.
+fn compared(a: App, x: gn.contract.SummaryView) -> str {
+    let .Some(before) = x.before else { return "" }
+    let p = x.period.previous()
+    let name = if p.month > 0u64 && p.year != x.period.year { match a.loc { .En => "${period_name(a, p)} ${p.year}", .PtBr => "${period_name(a, p)} de ${p.year}" } } else { period_name(a, p) }
+    if !x.fair { return "${capital(name)}: ${long_time(a, .Some(before))}" }
+    let more = x.seconds - before
+    let apart = std.num.max<i64>(more, -more)
+    if apart < 60 { return a.t1("Summary::As much as in {}", name) }
+    a.t2(if more > 0 { "Summary::{} more than in {}" } else { "Summary::{} less than in {}" }, long_time(a, .Some(apart)), name)
+}
+
+fn percent_text(a: App, centi: u64) -> str { a.t("Library::{percent}% of players").replace("{percent}", hundredths(a, centi)) }
+
+/// The texts of the picture. The engine adds the covers.
+fn summary_card(a: App, x: gn.contract.SummaryView) -> gn.contract.SummaryCard {
+    let facts: Vec<str> = [a.tn("Summary::1 day", "Summary::{} days", x.days), a.tn("Summary::1 game", "Summary::{} games", x.games)]
+    if x.fresh > 0u64 && x.can_back { facts.push(a.tn("Summary::1 new game", "Summary::{} new games", x.fresh)) }
+    let games: Vec<gn.contract.SummaryCardGame> = []
+    for g in x.top { if games.len() < gn.contract.SUMMARY_COVERS { games.push(gn.contract.SummaryCardGame { key: g.key.clone(), title: g.title.clone(), time: long_time(a, .Some(g.seconds)) }) } }
+    gn.contract.SummaryCard {
+        label: a.t(if x.period.month == 0u64 { "Summary::My year in games" } else { "Summary::My month in games" })
+        title: period_title(a, x.period)
+        time: long_time(a, .Some(x.seconds))
+        facts: std.text.join(facts, " · ")
+        unlocks: if x.unlocks == 0u64 { "" } else { a.tn("Recap::1 achievement", "Recap::{} achievements", x.unlocks) }
+        rarest: if x.rarest is .Some(r) { "${r.name} · ${percent_text(a, r.centi)}" } else { "" }
+        games
+    }
+}
+
+pub fn summary_page(a: App, mut v: ui.View<Msg>) {
+    let full = std.num.max<f32>(200.0, a.w - a.sidebar_width())
+    let w = std.num.min<f32>(DIARY_MAX, full - PAD * 2.0)
+    let p = if a.snap.summary is .Some(x) { x.period } else { a.summary_at ?? month_now(a) }
+    let (back, next) = if a.snap.summary is .Some(x) { (x.can_back, x.can_next) } else { (false, false) }
+    if !a.covered() {
+        v.key(.Escape, ui.Mods {}, .Go(a.before_summary))
+        if back { v.key(.Left, ui.Mods {}, .Summary(.Some(p.previous()))) }
+        if next { v.key(.Right, ui.Mods {}, .Summary(.Some(p.next()))) }
+    }
+    v.col("summary", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
+        v.scroll("s", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, top: 16.0, right: PAD, bottom: 32.0, specified: true } }, |mut v| {
+            let ready = a.snap.summary is .Some(x) && !x.loading && x.seconds >= 60
+            v.row("top", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                gn.uikit.button(mut v, "back", a.t("Diary::Back"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.ChevronLeft) }, .Go(a.before_summary))
+                gn.uikit.flex(mut v, "f")
+                if ready && a.snap.summary is .Some(x) {
+                    // Only Windows keeps a picture after the program that drew it has ended.
+                    if a.snap.info.windows { act(mut v, "copy", a.t("Recap::Copy image"), gn.uikit.Btn { icon: .Some(.Copy), busy: a.value("recap-image") == "1" }, .All([.Set { name: "recap-image", value: "1" }, .Do(.Summary(.CopyImage(summary_card(a, x))))])) }
+                    act(mut v, "save", a.t("Summary::Save image…"), gn.uikit.Btn { icon: .Some(.Download) }, .Do(.Summary(.SaveImage(summary_card(a, x)))))
+                }
+            })
+            v.row("head", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, align: .End }, |mut v| {
+                v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
+                    let label = a.t(if p.month == 0u64 { "Summary::Your year" } else { "Summary::Your month" })
+                    gn.uikit.txt_fill(mut v, "k", if a.snap.summary is .Some(x) && x.running { "$label · ${a.t("Summary::so far")}" } else { label }, gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_BRAND })
+                    gn.uikit.txt_fill(mut v, "n", period_title(a, p), gn.uikit.Ink { size: 24.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 30.0 })
+                })
+                gn.uikit.icon_button(mut v, "prev", .ChevronLeft, a.t("Summary::Earlier"), gn.uikit.IconBtn { size: 34.0, disabled: !back }, .Summary(.Some(p.previous())))
+                gn.uikit.icon_button(mut v, "next", .ChevronRight, a.t("Summary::Later"), gn.uikit.IconBtn { size: 34.0, disabled: !next }, .Summary(.Some(p.next())))
+                let kinds = [gn.uikit.Segment { label: a.t("Summary::Month") }, gn.uikit.Segment { label: a.t("Summary::Year") }]
+                // The engine takes the last month there is when December is still to come.
+                gn.uikit.segments(mut v, "kind", kinds, if p.month == 0u64 { 1u64 } else { 0u64 }, 12.0, false, |n| .Summary(.Some(if n == 1u64 { p.whole_year() } else if p.month == 0u64 { gn.contract.Period { year: p.year, month: 12 } } else { p })))
+            })
+            let .Some(x) = a.snap.summary else { return }
+            if x.loading { return }
+            if !ready {
+                gn.uikit.notice(mut v, "empty", .Clock, false, a.t1("Summary::No sessions in {}", period_name(a, p)), a.t("Summary::This page counts the sessions that GameNode sees on this computer."), 420.0)
+                return
+            }
+            summary_time(a, mut v, x, w)
+            summary_games(a, mut v, x, w)
+            summary_best(a, mut v, x, w)
+            summary_notes(a, mut v, x, w)
+        })
+    })
+}
+
+fn summary_time(a: App, mut v: ui.View<Msg>, x: gn.contract.SummaryView, w: f32) {
+    let room = w - 34.0
+    v.col("time", diary_card(mut v, w), |mut v| {
+        v.row("h", ui.Box { h: .Hug, gap: 28.0, align: .End }, |mut v| {
+            v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                gn.uikit.txt_fill(mut v, "d", long_time(a, .Some(x.seconds)), gn.uikit.Ink { size: 34.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 40.0 })
+                let c = compared(a, x)
+                gn.uikit.txt_fill(mut v, "c", if c.is_empty() { a.t("Summary::played") } else { c }, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+            })
+            let facts = [(x.days, a.t("Summary::Days played")), (x.games, a.t("Summary::Games")), (x.fresh, a.t("Summary::New games")), (x.unlocks, a.t("Library::Achievements"))]
+            for n in 0..facts.len() {
+                v.col_ix(n, ui.Box { w: .Hug, h: .Hug, gap: 2.0 }, |mut v| {
+                    gn.uikit.txt(mut v, "n", "${facts[n].0}", gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    gn.uikit.txt(mut v, "l", facts[n].1, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                })
+            }
+        })
+        let names: Vec<BarName> = []
+        for n in 0..x.bars.len() {
+            if x.period.month > 0u64 {
+                let day = n + 1u64
+                names.push(BarName { long: match a.loc { .En => "${period_name(a, x.period)} $day", .PtBr => "$day de ${period_name(a, x.period)}" }, short: "$day" })
+            } else { names.push(BarName { long: capital(period_name(a, gn.contract.Period { year: x.period.year, month: n + 1u64 })), short: month_name(a, n + 1u64) }) }
+        }
+        play_bars(a, mut v, x.bars, names, room, SUMMARY_BARS_H, if x.period.month > 0u64 { 3.0 } else { 8.0 })
+    })
+}
+
+fn summary_games(a: App, mut v: ui.View<Msg>, x: gn.contract.SummaryView, w: f32) {
+    let room = w - 34.0
+    v.col("games", diary_card(mut v, w), |mut v| {
+        gn.uikit.txt(mut v, "t", a.t("Summary::Most played"), gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        v.col("list", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 4.0 }, |mut v| {
+            let most = if x.top.is_empty() { 1 } else { std.num.max<i64>(1, x.top[0].seconds) }
+            for n in 0..x.top.len() {
+                let g = x.top[n]
+                let look = v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL })
+                v.row_ix(n, ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: SUMMARY_ROW }, gap: 12.0, align: .Center, style: look }, |mut v| {
+                    v.on_click(.Diary(g.key.clone()))
+                    v.describe(0u8, a.t1("home.openDiary", g.title))
+                    cover(a, mut v, "c", g.cover_file, g.title, 36.0, 48.0, gn.uikit.RADIUS_XS, false, false)
+                    v.col("t", ui.Box { w: .Fixed { pt: room - 48.0 }, h: .Hug, gap: 8.0 }, |mut v| {
+                        v.row("n", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+                            gn.uikit.txt_fill(mut v, "n", g.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                            gn.uikit.txt(mut v, "s", long_time(a, .Some(g.seconds)), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                        })
+                        v.rect("b", ui.Box { w: .Fixed { pt: std.num.max<f32>(4.0, (room - 48.0) * g.seconds.to_f32() / most.to_f32()) }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)), radius: 2.0 }) })
+                    })
+                })
+            }
+        })
+    })
+}
+
+/// The longest session and the rarest achievement.
+fn summary_best(a: App, mut v: ui.View<Msg>, x: gn.contract.SummaryView, w: f32) {
+    if x.longest is .None && x.rarest is .None { return }
+    v.col("best", diary_card(mut v, w), |mut v| {
+        if x.longest is .Some(s) {
+            v.row("long", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+                icon_box(mut v, "i", .Clock, false)
+                v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "k", a.t1("Summary::Longest session: {}", long_time(a, .Some(s.seconds))), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    let when = if s.day is .Some(day) { day_date_text(a, day) } else { date_text(a, s.started_at) }
+                    gn.uikit.txt_fill(mut v, "n", "${s.title} · $when", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                })
+            })
+        }
+        if x.rarest is .Some(r) {
+            v.row("rare", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+                let image: Option<ui.ImageId> = if r.icon_file is .Some(f) { a.covers.lookup("i:$f") } else { .None }
+                if image is .Some(id) { v.image_styled("p", ui.Size { w: 40.0, h: 40.0 }, id, v.style(ui.Style { radius: gn.uikit.RADIUS_MD })) } else { icon_box(mut v, "i", .Trophy, false) }
+                v.col("t", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "k", a.t1("Summary::Rarest achievement: {}", r.name), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                    gn.uikit.txt_fill(mut v, "n", "${r.game} · ${percent_text(a, r.centi)}", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                })
+            })
+        }
+    })
+}
+
+/// What the numbers are, and what they are not.
+fn summary_notes(a: App, mut v: ui.View<Msg>, x: gn.contract.SummaryView, w: f32) {
+    let since_text: Option<str> = if x.since_day is .Some(day) { .Some(day_date_text(a, day)) } else if x.since is .Some(at) { .Some(date_text(a, at)) } else { .None }
+    let lines: Vec<str> = [if since_text is .Some(when) { a.t1("Summary::The play time is from the sessions that GameNode saw on this computer, since {}.", when) } else { a.t("Summary::This page counts the sessions that GameNode sees on this computer.") }]
+    if x.fresh > 0u64 { lines.push(a.t("Summary::A game is new when its first session here is in this period and no store counts older play.")) }
+    if x.unlocks > 0u64 { lines.push(a.t("Summary::Achievements have the date of their store, and can come from another computer.")) }
+    v.row("notes", ui.Box { w: .Fixed { pt: w }, h: .Hug }, |mut v| { gn.uikit.para(mut v, "t", std.text.join(lines, " "), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
+}
+
+/// A quiet card on Home in the first days of a month. It waits while the app has something to say there.
+fn ready_card(a: App, mut v: ui.View<Msg>, p: gn.contract.Period, w: f32) {
+    let label = a.t("Summary::See it")
+    inset(mut v, "ready", w, Inset { icon: .Calendar, title: a.t1("Summary::Your {} is ready", period_name(a, p)), text: a.t("Summary::What you played, with a picture to share."), side: btn_w(mut v, label, false) + 36.0 }, |mut v| {
+        act(mut v, "open", label, gn.uikit.Btn {}, .Summary(.Some(p)))
+        gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Dismiss"), gn.uikit.IconBtn { size: 28.0 }, .Do(.Summary(.DismissReady)))
+    })
+}
+
+fn summary_pictures(a: App, mut out: Vec<Want>) {
+    let .Some(x) = a.snap.summary else { return }
+    for g in x.top { small(mut out, g.cover_file) }
+    if x.rarest is .Some(r) && r.icon_file is .Some(f) { out.push(Want { file: "i:$f", path: f.clone(), w: 88, h: 88 }) }
+}

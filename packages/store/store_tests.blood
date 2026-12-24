@@ -7,14 +7,14 @@ fn json<T: std.Json>(x: T) -> str { std.json.encode(x) }
 fn entry(id: str) -> gn.library.Entry {
     let fields: Map<str, str> = Map.new()
     fields.insert("execution", "proton")
-    gn.library.Entry { key: "shop:$id", provider: "shop", store_id: id.clone(), name: .Some("Ação \"$id\""), install_dir: "/g/$id", fields: move fields, installed: true, owned: true, first_seen: 7, target: .Some(gn.library.Target { spec: .Uri("shop://run/$id"), approved: true, reported_at: 9 }) }
+    gn.library.Entry { key: "shop:$id", provider: "shop", store_id: id.clone(), name: .Some("Ação \"$id\""), install_dir: "/g/$id", fields: move fields, installed: true, owned: true, first_seen: 7, target: .Some(gn.library.Target { spec: .Uri("shop://run/$id"), approved: true, reported_at: 9 }), size_bytes: .Some(5_000_000_000u64) }
 }
 
 fn all_filters() -> gn.contract.LibraryFilters {
     gn.contract.LibraryFilters {
         availability: gn.contract.AvailabilityFilter { installed: true, owned: true, shared: true }, stores: ["shop", "other"], match_states: [.Matched, .Ambiguous, .Unmatched, .NoGame]
         gamenode_status: [.Playing, .Finished, .Planned, .Ongoing, .Dropped, .InLibrary, .NotInLibrary], playtime: .AtLeast100h, played: .Unplayed, last_played: .OlderThanYear, release: .Decade(1990), added: .Last7Days
-        execution: [.Native, .Proton, .Unknown], favorites_only: true, running_only: true, show_hidden: true
+        execution: [.Native, .Proton, .Unknown], moods: [.Relax, .Story, .Challenge, .Action, .Unknown], lengths: [.Short, .Medium, .Long, .Unknown], progress: [.NotStarted, .Started, .Complete], sizes: [.Under1GB, .From1To10GB, .From10To50GB, .Over50GB, .Unknown], favorites_only: true, running_only: true, show_hidden: true
     }
 }
 
@@ -92,17 +92,17 @@ test "a scan writes only the games that changed" { provide { std.sys.Clock.Live,
 /// Every word of every enum that has a CHECK or that comes back from a text.
 fn words() needs { sql.Db } fails { sql.Error } {
     ready()?
-    let scopes: Vec<gn.contract.LibraryScope> = [.All, .Installed, .Favorites, .Recent, .Running, .Collection("c"), .SavedView(4u64)]
-    let keys: Vec<gn.contract.SortKey> = [.Title, .Provider, .MatchStatus, .GameNodeStatus, .ReleaseYear, .Playtime, .LastPlayed, .DateAdded]
+    let scopes: Vec<gn.contract.LibraryScope> = [.All, .Installed, .Favorites, .Recent, .Running, .Collection("c"), .SavedView(4u64), .FreeSpace]
+    let keys: Vec<gn.contract.SortKey> = [.Title, .Provider, .MatchStatus, .GameNodeStatus, .ReleaseYear, .Playtime, .LastPlayed, .DateAdded, .Achievements, .TimeToFinish, .SizeOnDisk]
     let groups: Vec<gn.contract.GroupBy> = [.None, .Store, .GameNodeStatus, .MatchState, .Installation, .ReleaseDecade]
     let ages: Vec<gn.contract.AgeFilter> = [.Any, .Last7Days, .Last30Days, .Last90Days, .LastYear, .OlderThanYear]
     let releases: Vec<gn.contract.ReleaseFilter> = [.Any, .Earlier, .Unknown, .Decade(2010)]
     let times: Vec<gn.contract.PlaytimeThreshold> = [.Any, .AtLeast10h, .AtLeast100h]
     let played: Vec<gn.contract.PlayedFilter> = [.Any, .Played, .Unplayed]
     let sizes: Vec<gn.contract.CoverSize> = [.Small, .Medium, .Large]
-    for n in 0..8u64 {
+    for n in 0..11u64 {
         let filters = gn.contract.LibraryFilters { last_played: ages[n % 6u64], added: ages[(n + 1u64) % 6u64], release: releases[n % 4u64], playtime: times[n % 3u64], played: played[n % 3u64] }
-        let l = gn.contract.LibraryLayout { scope: scopes[n % 7u64].clone(), sort: gn.contract.Sort { key: keys[n] }, group: groups[n % 6u64], cover_size: sizes[n % 3u64], filters, collapsed_groups: [gn.contract.CollapsedGroup { by: groups[n % 6u64], id: "g" }] }
+        let l = gn.contract.LibraryLayout { scope: scopes[n % 8u64].clone(), sort: gn.contract.Sort { key: keys[n] }, group: groups[n % 6u64], cover_size: sizes[n % 3u64], filters, collapsed_groups: [gn.contract.CollapsedGroup { by: groups[n % 6u64], id: "g" }] }
         write([.Layout { account: "u", layout: l.clone() }])?
         assert load_library("u")?.layout == .Some(l)
     }
@@ -113,7 +113,7 @@ fn words() needs { sql.Db } fails { sql.Error } {
     let starts: Vec<gn.contract.StartScopePreference> = [.Last, .All, .Installed, .Favorites, .Recent, .Home]
     let channels: Vec<gn.contract.ToolChannel> = [.Stable, .Nightly]
     for n in 0..6u64 {
-        let s = gn.contract.Settings { preferences: gn.contract.AppPreferences { locale: locales[n % 3u64], start_scope: starts[n], tool_default_channel: channels[n % 2u64], shared_excluded: ["a", "b"], start_with_windows: n % 2u64 == 0u64, show_status_bar: n % 2u64 == 1u64, session_recap: n % 2u64 == 1u64 }, window: if n == 4u64 { .None } else { .Some(gn.contract.WindowGeometry { x: .Some(-5), y: .None, width: 900u32, height: 600u32, maximized: true }) } }
+        let s = gn.contract.Settings { preferences: gn.contract.AppPreferences { locale: locales[n % 3u64], start_scope: starts[n], tool_default_channel: channels[n % 2u64], shared_excluded: ["a", "b"], start_with_windows: n % 2u64 == 0u64, show_status_bar: n % 2u64 == 1u64, session_recap: n % 2u64 == 1u64, update_auto_check: n % 2u64 == 0u64 }, window: if n == 4u64 { .None } else { .Some(gn.contract.WindowGeometry { x: .Some(-5), y: .None, width: 900u32, height: 600u32, maximized: true }) } }
         write([.Settings(s.clone())])?
         assert load_start()?.settings == s
     }
@@ -125,19 +125,19 @@ test "every word of the model has its place" { provide { std.sys.Clock.Live, sql
 fn program_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
     let empty = load_start()?
-    assert empty.settings == gn.contract.Settings {} && empty.user is .None && empty.sync.enabled && empty.scheme.is_empty() && empty.local.settings is .None
+    assert empty.settings == gn.contract.Settings {} && empty.user is .None && empty.sync.enabled && empty.scheme.is_empty() && empty.later.is_empty() && empty.summary_seen is .None && empty.local.settings is .None
     let user = gn.contract.User { id: "u", name: "Ana", email: .Some("a@b") }
     let release = gn.contract.ToolRelease { tool_id: "tool", channel: .Nightly, version: "2", tag_name: "v2", published_at: "2026", download_url: "https://x", asset_name: "a.zip", size_bytes: 5u64, sha256: .Some("ab") }
     let older = gn.contract.ToolRelease { version: "1", ..release.clone() }
     let changes: Vec<Change> = [
-        .User(.Some(user.clone())), .Sync(SyncPrefs { enabled: false, explained: true }), .Source(.Internal), .Scheme("old.exe"), .FoldersChecked(50), .Backups(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
+        .User(.Some(user.clone())), .Sync(SyncPrefs { enabled: false, explained: true, measured: true }), .Source(.Internal), .Scheme("old.exe"), .FoldersChecked(50), .SummarySeen(24311), .UpdateLater { version: "1.2.0", until: 70 }, .Backups(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
         .StoreAccount { store: "shop", saved: .Some(SavedAccount { id: "7", name: .Some("ana"), synced_at: .Some(3) }) }, .PluginOn { id: "x", on: false }, .PluginOn { id: "y", on: false }, .PluginOn { id: "y", on: true }
         .Tools(ToolList { tool: "tool", channel: .Nightly, releases: [release.clone(), older.clone()] })
     ]
     write(changes.clone())?
     write(changes)?
     let s = load_start()?
-    assert s.user == .Some(user) && !s.sync.enabled && s.sync.explained && s.source is .Internal && s.scheme == "old.exe" && s.local.checked == .Some(50) && s.disabled == ["x"]
+    assert s.user == .Some(user) && !s.sync.enabled && s.sync.explained && s.sync.measured && s.source is .Internal && s.scheme == "old.exe" && s.local.checked == .Some(50) && s.later == "1.2.0" && s.later_until == 70 && s.summary_seen == .Some(24311) && s.disabled == ["x"]
     assert s.local.settings == .Some(gn.contract.BackupSettings { automatic: true, destination: "/b", retention: 4u64 })
     assert s.accounts.len() == 1u64 && s.accounts[0].0 == "shop" && s.accounts[0].1.name == .Some("ana")
     assert s.tools.len() == 1u64 && s.tools[0].releases == [release, older]
@@ -176,6 +176,14 @@ fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     let notes = load_library(a)?.play.notes
     assert notes.len() == 1u64 && notes[0].text == "Second"
 
+    // A corrected session, a deleted one, and the same one back again.
+    let long = PlaySession { id: "s1", key: "shop:1", started_at: 10, ended_at: .Some(13), checkpoint_at: 13 }
+    write([.Session { account: a.clone(), session: long.clone() }, .DropSession { account: a.clone(), id: "s2" }, .DropSession { account: "other", id: "s1" }])?
+    let kept = load_library(a)?.play.sessions
+    assert kept.len() == 1u64 && json(kept[0]) == json(long)
+    write([.Session { account: a.clone(), session: running.clone() }])?
+    assert load_library(a)?.play.sessions.len() == 2u64
+
     let first = gn.contract.AchievementRecord { id: "a", name: "First", unlocked: true, unlocked_at: .Some(4), global_centi: .Some(120u64), position: 0u64 }
     let second = gn.contract.AchievementRecord { id: "b", name: "Second", hidden: true, icon_file: .Some("i"), global_centi: .Some(5u64), position: 1u64 }
     let sum = gn.contract.AchievementSummary { state: .Ready, unlocked: 1u64, total: 2u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "a", name: "First", unlocked_at: .Some(4) }), last_success_at: .Some(8) }
@@ -194,11 +202,62 @@ fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     write([.DropAchievements { store: "shop", account: "7" }])?
     assert count(sql"SELECT count(*) FROM achievements")? == 0
 }
+fn measured_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let device = load_start()?.device
+    assert device.len() == 32u64
+    prepare()?
+    assert load_start()?.device == device
+    let sent = MeasuredSent { key: "a", game_id: 7u64, seconds: 60, first_played: .Some(10), last_played: .Some(70), confirmed: true }
+    let refused = MeasuredSent { key: "b", game_id: 8u64, refused_game: .Some(8u64), refused_at: .Some(5) }
+    let other = Elsewhere { device: "device-two", key: "a", game_id: 7u64, seconds: 90, last_played: .Some(80) }
+    let changes: Vec<Change> = [.Measured { account: "u", list: [sent.clone(), refused.clone()], gone: [] }, .Elsewhere { account: "u", list: [Elsewhere { key: "z", ..other.clone() }] }, .Elsewhere { account: "u", list: [other.clone()] }]
+    write(changes.clone())?
+    write(changes)?
+    let p = load_library("u")?.play
+    assert p.measured == [sent.clone(), refused.clone()] && p.elsewhere == [other]
+    // Another account has its own rows.
+    write([.Measured { account: "v", list: [sent.clone()], gone: [] }, .Measured { account: "u", list: [MeasuredSent { confirmed: false, ..sent.clone() }], gone: ["b"] }])?
+    assert load_library("u")?.play.measured == [MeasuredSent { confirmed: false, ..sent.clone() }] && load_library("v")?.play.measured == [sent]
+    assert load_library("v")?.play.elsewhere.is_empty()
+}
+test "measured play time survives the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { measured_round_trip()? } }
+
+/// Who agreed to the older explanation did not read about measured play time.
+fn older_consent() needs { sql.Db } fails { sql.Error } {
+    let old = migrations()
+    let _ = sql.migrate([old[n].clone() for n in 0..5u64])?
+    sql"INSERT INTO playtime_preferences (id, sync_enabled, sync_explained) VALUES (1, 1, 1)".exec()?
+    prepare()?
+    let s = load_start()?
+    assert s.sync.enabled && s.sync.explained && !s.sync.measured && s.device.len() == 32u64
+}
+test "a database from before measured play time gets a device and asks again" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_consent()? } }
+
 test "play time and achievements survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { play_round_trip()? } }
+
+fn won(id: str, at: Option<i64>, rarity: Option<u64>) -> gn.contract.AchievementRecord { gn.contract.AchievementRecord { id: id.clone(), name: "Name $id", icon_file: .Some("https://x.example/i/$id.jpg"), icon_gray_file: .Some("https://x.example/i/g$id.jpg"), unlocked: at is .Some(_), unlocked_at: at, global_centi: rarity } }
+
+fn unlocked_in_a_time() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let list: Vec<gn.contract.AchievementRecord> = [won("before", .Some(99), .Some(1u64)), won("first", .Some(100), .Some(500u64)), won("rare", .Some(150), .Some(20u64)), won("odd", .Some(160), .None), won("after", .Some(200), .Some(2u64)), won("never", .None, .Some(3u64))]
+    let sum = gn.contract.AchievementSummary { state: .Ready }
+    write([
+        .Achievements { store: "shop", account: "7", games: [AchSave { id: "1", game: AchGame { summary: sum.clone(), list: list.clone() } }, AchSave { id: "2", game: AchGame { summary: sum.clone(), list: [won("x", .Some(120), .None)] } }, AchSave { id: "3", game: AchGame { summary: sum.clone(), list: [won("y", .Some(300), .None)] } }] }
+        .Achievements { store: "shop", account: "8", games: [AchSave { id: "1", game: AchGame { summary: sum, list } }] }
+    ])?
+    let got = load_unlocked("shop", "7", 100, 200)?
+    assert got.len() == 2u64 && got[0].key == "shop:1" && got[0].count == 3u64
+    // The other columns are those of the rarest one, and its address is whole.
+    assert got[0].name == "Name rare" && got[0].rarity == .Some(20u64) && got[0].icon == .Some("https://x.example/i/rare.jpg")
+    assert got[1].key == "shop:2" && got[1].count == 1u64 && got[1].rarity is .None && got[1].name == "Name x"
+    assert load_unlocked("shop", "7", 400, 500)?.is_empty() && load_unlocked("other", "7", 100, 200)?.is_empty()
+}
+test "the achievements of a time come with the rarest one" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { unlocked_in_a_time()? } }
 
 fn local_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
-    let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a", root: "/g", working_directory: "/g", arguments: ["-x"], gameplay: ["a", "b"], launchers: ["l"], revision: 2u64, removed: true, custom_cover: .Some("c"), available: true }, identity: "1:2", rediscovery: true, transferred: "shop:1" }
+    let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a", root: "/g", working_directory: "/g", arguments: ["-x"], gameplay: ["a", "b"], launchers: ["l"], revision: 2u64, removed: true, custom_cover: .Some("c"), available: true }, identity: "1:2", rediscovery: true, transferred: "shop:1", size_bytes: .Some(6u64), sized_at: .Some(7) }
     let watch = Watch { id: "w", path: "/g", checked: .Some(5) }
     let found = gn.contract.Candidate { fingerprint: "f", watch: "w", root: "/g", title: "F", targets: ["b", "a"], selected_target: .Some("a"), evidence: [gn.contract.Evidence { kind: .Product, value: "P", strong: true }, gn.contract.Evidence { kind: .ExternalId, value: "1", strong: false }], suggestion: .Some(gn.contract.SuggestionView { game_id: 7u64, title: "S", year: .Some(1999), confidence: 80u64, tone: .Warning }) }
     let save = Save { p: gn.contract.SaveProfile { id: "p", installation: "g", revision: 1u64, title: "P", files: ["/s/2", "/s/1"], registry: ["HKCU"], support: .Supported, automatic: .Some(false), retention: .Some(3u64) }, hash: "h", definition: "d" }
@@ -288,6 +347,34 @@ fn older_saves() needs { sql.Db } fails { sql.Error } {
     assert count(sql"SELECT count(*) FROM backup_jobs")? == 0 && count(sql"SELECT count(*) FROM save_profile_places")? == 0
 }
 test "a database from before the diary keeps its saves" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_saves()? } }
+
+/// The layout, a saved view and the games of the version before the sizes.
+fn older_views() needs { sql.Db } fails { sql.Error } {
+    let first: Vec<sql.Migration> = []
+    for m in migrations() { if m.version < 9 { first.push(m.clone()) } }
+    let _ = sql.migrate(first)?
+    sql"INSERT INTO accounts (id) VALUES ('u')".exec()?
+    let views: [(i64, Option<str>); 2] = [(0, .None), (3, .Some("V"))]
+    for (id, name) in views {
+        sql"INSERT INTO library_views (account_id, id, name, position, created_at, scope, scope_collection_id, sort_key, sort_direction, grouping, display, only_installed, only_owned, only_shared, playtime, played, last_played, added, release, release_decade, favorites_only, running_only, show_hidden) VALUES ('u', ${id}, ${name}, 0, 8, 'Collection', 'c', 'Playtime', 'Descending', 'Store', 'List', 1, 0, 0, 'Any', 'Played', 'Any', 'Any', 'Decade', 1990, 1, 0, 0)".exec()?
+        sql"INSERT INTO library_view_filters (account_id, view_id, filter, position, value) VALUES ('u', ${id}, 'store', 0, 'shop'), ('u', ${id}, 'match', 0, 'NoGame'), ('u', ${id}, 'match', 1, 'Matched')".exec()?
+    }
+    sql"INSERT INTO library_layouts (account_id, cover_size, sidebar_width, detail_width, detail_open, sidebar_collapsed) VALUES ('u', 'Large', 200, 300, 1, 0)".exec()?
+    sql"INSERT INTO library_entries (account_id, entry_key, store, store_game_id, install_dir, installed, owned, shared, first_seen_at) VALUES ('u', 'shop:1', 'shop', '1', '/g', 1, 0, 0, 7)".exec()?
+    prepare()?
+    let l = load_library("u")?
+    let payload = gn.contract.SavedViewPayload {
+        scope: .Collection("c"), sort: gn.contract.Sort { key: .Playtime, direction: .Descending }, group: .Store, view: .List
+        filters: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { installed: true }, stores: ["shop"], match_states: [.NoGame, .Matched], played: .Played, release: .Decade(1990), favorites_only: true }
+    }
+    assert l.cache.saved_views == [gn.contract.SavedView { id: 3u64, name: "V", payload: payload.clone(), created_at: 8 }]
+    assert l.layout is .Some(x) && x.filters == payload.filters && x.sort == payload.sort && x.scope == payload.scope && x.cover_size == gn.contract.CoverSize.Large
+    assert l.cache.entries.len() == 1u64 && l.cache.entries[0].size_bytes is .None
+    // The filters still go with their view.
+    write([.DropView { account: "u", id: 3u64 }])?
+    assert count(sql"SELECT count(*) FROM library_view_filters")? == 3
+}
+test "a database from before the sizes keeps its views" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_views()? } }
 
 /// A database of the first version with this start scope, as the present version reads it.
 fn older(scope: str) -> gn.contract.AppPreferences needs { sql.Db } fails { sql.Error } {

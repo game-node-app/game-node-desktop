@@ -18,7 +18,11 @@ const F_ADDED: u32 = 256
 const F_FAVORITES: u32 = 512
 const F_RUNNING: u32 = 1024
 const F_EXECUTION: u32 = 2048
-const F_ALL: u32 = 4095
+const F_MOOD: u32 = 4096
+const F_LENGTH: u32 = 8192
+const F_PROGRESS: u32 = 16384
+const F_SIZE: u32 = 32768
+const F_ALL: u32 = 65535
 
 /// A store the host knows, with what its last local scan reported.
 @derive(Eq)
@@ -34,16 +38,19 @@ pub struct ProviderRef {
     pub can_launch: bool = true
     pub can_install: bool = true
     pub can_details: bool = false
+    pub can_uninstall: bool = false
     /// The store has an account whose owned games the host can list.
     pub has_catalog: bool = false
     /// The external game category GameNode matches this store's ids by.
     pub category: Option<u64> = .None
     pub uid_field: Option<str> = .None
+    /// The field of an entry with its own category, for a store that shows the games of others.
+    pub category_field: Option<str> = .None
     pub exclude_ids: Vec<str> = []
 }
 
 @derive(Copy)
-struct Facts { pass: u32, search: bool, hidden: bool, matched: u64, status: u64, last: u64, added: u64, execution: u64 }
+struct Facts { pass: u32, search: bool, hidden: bool, matched: u64, status: u64, last: u64, added: u64, execution: u64, length: u64, progress: u64, size: u64 }
 
 @budget(max_heap_allocs: 0)
 fn match_index(s: gn.contract.MatchStatus) -> u64 {
@@ -129,8 +136,15 @@ fn facts(row: gn.contract.Row, f: gn.contract.LibraryFilters, needle: str, now: 
     if !f.running_only || row.running { pass |= F_RUNNING }
     let execution = execution_index(row, reports)
     if f.execution.is_empty() || f.execution.any(|e| (match e { .Native => 0u64, .Proton => 1u64, .Unknown => 2u64 }) == execution) { pass |= F_EXECUTION }
+    if f.moods.is_empty() || f.moods.any(|x| row.traits.feels(x)) { pass |= F_MOOD }
+    let length = row.traits.length_index()
+    if f.lengths.is_empty() || f.lengths.any(|x| gn.contract.LENGTH_FILTERS[length] == x) { pass |= F_LENGTH }
+    let progress = gn.contract.progress_index(row.achievements)
+    if f.progress.is_empty() || progress < 3u64 && f.progress.any(|x| gn.contract.PROGRESS_FILTERS[progress] == x) { pass |= F_PROGRESS }
+    let size = gn.contract.size_index(row.installed, row.size_bytes)
+    if f.sizes.is_empty() || size < 5u64 && f.sizes.any(|x| gn.contract.SIZE_FILTERS[size] == x) { pass |= F_SIZE }
     let search = needle.is_empty() || gn.text.lower(row.detected_name).contains(needle) || gn.text.lower(row.title).contains(needle) || (match row.matched_name { .Some(n) => gn.text.lower(n).contains(needle), .None => false })
-    Facts { pass, search, hidden: row.hidden, matched, status, last, added, execution }
+    Facts { pass, search, hidden: row.hidden, matched, status, last, added, execution, length, progress, size }
 }
 
 pub fn in_scope(scope: gn.contract.LibraryScope, row: gn.contract.Row, now: i64) -> bool {
@@ -140,6 +154,7 @@ pub fn in_scope(scope: gn.contract.LibraryScope, row: gn.contract.Row, now: i64)
         .Favorites => row.is_favorite
         .Recent => match row.playtime.last_played_at { .Some(t) => t >= now - RECENT, .None => false }
         .Running => row.running
+        .FreeSpace => row.installed && !row.running && (match row.playtime.last_played_at { .Some(t) => t < now - gn.contract.UNUSED_AFTER, .None => row.playtime.seconds.unwrap_or(0) <= 0 })
         .Collection(id) => match row.gamenode { .Some(g) => g.collection_ids.contains(id), .None => false }
     }
 }
@@ -159,6 +174,11 @@ fn optional_order(a: Option<i64>, b: Option<i64>, down: bool) -> Ordering {
         (.Some(x), .Some(y)) => if down { y.cmp(x) } else { x.cmp(y) }
     }
 }
+
+@budget(max_heap_allocs: 0)
+fn share_of(row: gn.contract.Row) -> Option<i64> { match row.achievements { .Some(x) => .Some(x.share()), .None => .None } }
+@budget(max_heap_allocs: 0)
+fn size_of(row: gn.contract.Row) -> Option<i64> { match row.size_bytes { .Some(b) => .Some(b.to_i64()), .None => .None } }
 
 @budget(max_heap_allocs: 0)
 fn flip(o: Ordering, down: bool) -> Ordering {
@@ -183,6 +203,9 @@ pub fn row_order(a: gn.contract.Row, b: gn.contract.Row, sort: gn.contract.Sort)
         .Playtime => optional_order(a.playtime.seconds, b.playtime.seconds, down)
         .LastPlayed => optional_order(a.playtime.last_played_at, b.playtime.last_played_at, down)
         .DateAdded => optional_order(.Some(a.added_at), .Some(b.added_at), down)
+        .Achievements => optional_order(share_of(a), share_of(b), down)
+        .TimeToFinish => optional_order(a.traits.main_seconds, b.traits.main_seconds, down)
+        .SizeOnDisk => optional_order(size_of(a), size_of(b), down)
     }
     if first != Ordering.Equal { return first }
     if sort.key != gn.contract.SortKey.Title {
@@ -250,6 +273,7 @@ pub struct Query {
     pub groups: Vec<gn.contract.RowGroup> = []
     pub counts: gn.contract.FilterCounts = gn.contract.FilterCounts {}
     pub scopes: gn.contract.ScopeCounts = gn.contract.ScopeCounts {}
+    pub size: gn.contract.SizeTotal = gn.contract.SizeTotal {}
 }
 
 /// Shared-only games of an excluded store are out of every list and count.
@@ -286,6 +310,9 @@ fn row_order_pre(a: gn.contract.Row, b: gn.contract.Row, fa: str, fb: str, pa: s
         .Playtime => optional_order(a.playtime.seconds, b.playtime.seconds, down)
         .LastPlayed => optional_order(a.playtime.last_played_at, b.playtime.last_played_at, down)
         .DateAdded => optional_order(.Some(a.added_at), .Some(b.added_at), down)
+        .Achievements => optional_order(share_of(a), share_of(b), down)
+        .TimeToFinish => optional_order(a.traits.main_seconds, b.traits.main_seconds, down)
+        .SizeOnDisk => optional_order(size_of(a), size_of(b), down)
     }
     if first != Ordering.Equal { return first }
     if sort.key != gn.contract.SortKey.Title {
@@ -318,6 +345,7 @@ pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search
         if x.hidden && x.search && scoped && x.pass == F_ALL { c.show_hidden += 1u64 }
         if x.hidden && !f.show_hidden { continue }
         q.total += 1u64
+        if row.achievements is .Some(_) { c.progress_offered = true }
         if row.installed {
             q.installed_total += 1u64
             if scoped && (x.pass & F_STORES) != 0u32 { q.installed_in_scope += 1u64 }
@@ -330,9 +358,10 @@ pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search
             if row.is_favorite { q.scopes.favorites += 1u64 }
             if in_scope(.Recent, row, now) { q.scopes.recent += 1u64 }
             if row.running { q.scopes.running += 1u64 }
+            if in_scope(.FreeSpace, row, now) { q.scopes.free_space += 1u64 }
         }
         if !scoped { continue }
-        if x.pass == F_ALL { kept.push(n) }
+        if x.pass == F_ALL { kept.push(n); q.size.add(row) }
         if others(x, F_AVAILABILITY) {
             if row.installed { c.installed += 1u64 }
             if row.owned { c.owned += 1u64 }
@@ -356,6 +385,11 @@ pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search
         if row.is_favorite && others(x, F_FAVORITES) { c.favorites_only += 1u64 }
         if row.running && others(x, F_RUNNING) { c.running_only += 1u64 }
         if x.execution < 3u64 && others(x, F_EXECUTION) { c.execution[x.execution] += 1u64 }
+        if others(x, F_MOOD) { for i in 0..5u64 { if row.traits.feels(gn.contract.MOOD_FILTERS[i]) { c.moods[i] += 1u64 } } }
+        if others(x, F_LENGTH) { c.lengths[x.length] += 1u64 }
+        if x.progress < 3u64 && others(x, F_PROGRESS) { c.progress[x.progress] += 1u64 }
+        if x.size < 5u64 && others(x, F_SIZE) { c.sizes[x.size] += 1u64 }
+        if !row.traits.known && x.matched == 0u64 { c.traits_pending += 1u64 }
         if others(x, F_RELEASE) {
             match row.release_year {
                 .None => { unknown += 1u64 }

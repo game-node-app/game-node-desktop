@@ -769,14 +769,137 @@ const INDEXES_AND_ICONS: str = """
     CREATE INDEX IF NOT EXISTS local_game_matches_by_game ON local_game_matches (game_id);
     """
 
+const MEASURED: str = """
+    -- The random name that this data folder has at GameNode for its measured play time. It says nothing about the
+    -- computer. A copy of the folder on a second computer has the same name; then the last one that sends wins.
+    CREATE TABLE device (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL CHECK (length(name) >= 8)) STRICT;
+    INSERT INTO device (id, name) VALUES (1, lower(hex(randomblob(16))));
+
+    -- 1: the user read that measured play time goes to GameNode too. Before that nothing of it is sent.
+    ALTER TABLE playtime_preferences ADD COLUMN measured_explained INTEGER NOT NULL DEFAULT 0 CHECK (measured_explained IN (0, 1));
+
+    -- The measured play time that GameNode has of this computer. `counter_key` is the hash of a library entry. The
+    -- row exists before the first request leaves, and `confirmed` is 0 until an answer says what the server has.
+    CREATE TABLE measured_submissions (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        counter_key TEXT NOT NULL,
+        game_id INTEGER NOT NULL,
+        seconds INTEGER NOT NULL CHECK (seconds >= 0),
+        first_played_at INTEGER,
+        last_played_at INTEGER,
+        confirmed INTEGER NOT NULL CHECK (confirmed IN (0, 1)),
+        -- The game that the server did not know, and when it said so.
+        refused_game_id INTEGER,
+        refused_at INTEGER,
+        PRIMARY KEY (account_id, counter_key),
+        CHECK ((refused_game_id IS NULL) = (refused_at IS NULL))
+    ) STRICT;
+
+    -- What the other computers of the account measured, as it was last read. It is only shown, never sent.
+    CREATE TABLE play_elsewhere (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        device TEXT NOT NULL,
+        counter_key TEXT NOT NULL,
+        game_id INTEGER NOT NULL,
+        seconds INTEGER NOT NULL CHECK (seconds >= 0),
+        last_played_at INTEGER,
+        PRIMARY KEY (account_id, device, counter_key)
+    ) STRICT;
+    """
+
+const RESTORED: str = """
+    -- 1: this file was once a copy that took the place of newer data. GameNode can then have measured play time of
+    -- this computer that the file does not know, so the app compares.
+    ALTER TABLE device ADD COLUMN restored INTEGER NOT NULL DEFAULT 0 CHECK (restored IN (0, 1));
+    """
+
+/// The check for new versions of the app, and the version that the user put off.
+const UPDATES: str = """
+    ALTER TABLE preferences ADD COLUMN update_auto_check INTEGER NOT NULL DEFAULT 1 CHECK (update_auto_check IN (0, 1));
+    ALTER TABLE app_state ADD COLUMN update_later_version TEXT;
+    ALTER TABLE app_state ADD COLUMN update_later_until INTEGER;
+    """
+
+/// The filters and orders by mood, length, achievements and size, and the size of a game on this computer.
+const SIZES_AND_MOODS: str = """
+    CREATE TABLE new_views (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        id INTEGER NOT NULL CHECK (id >= 0),
+        name TEXT,
+        position INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        scope TEXT NOT NULL CHECK (scope IN ('All', 'Installed', 'Favorites', 'Recent', 'Running', 'FreeSpace', 'Collection', 'SavedView')),
+        scope_collection_id TEXT,
+        scope_view_id INTEGER,
+        sort_key TEXT NOT NULL CHECK (sort_key IN ('Title', 'Provider', 'MatchStatus', 'GameNodeStatus', 'ReleaseYear', 'Playtime', 'LastPlayed', 'DateAdded', 'Achievements', 'TimeToFinish', 'SizeOnDisk')),
+        sort_direction TEXT NOT NULL CHECK (sort_direction IN ('Ascending', 'Descending')),
+        grouping TEXT NOT NULL CHECK (grouping IN ('None', 'Store', 'GameNodeStatus', 'MatchState', 'Installation', 'ReleaseDecade')),
+        display TEXT NOT NULL CHECK (display IN ('Grid', 'List')),
+        only_installed INTEGER NOT NULL CHECK (only_installed IN (0, 1)),
+        only_owned INTEGER NOT NULL CHECK (only_owned IN (0, 1)),
+        only_shared INTEGER NOT NULL CHECK (only_shared IN (0, 1)),
+        playtime TEXT NOT NULL CHECK (playtime IN ('Any', 'AtLeast10h', 'AtLeast100h')),
+        played TEXT NOT NULL CHECK (played IN ('Any', 'Played', 'Unplayed')),
+        last_played TEXT NOT NULL CHECK (last_played IN ('Any', 'Last7Days', 'Last30Days', 'Last90Days', 'LastYear', 'OlderThanYear')),
+        added TEXT NOT NULL CHECK (added IN ('Any', 'Last7Days', 'Last30Days', 'Last90Days', 'LastYear', 'OlderThanYear')),
+        release TEXT NOT NULL CHECK (release IN ('Any', 'Earlier', 'Unknown', 'Decade')),
+        release_decade INTEGER,
+        favorites_only INTEGER NOT NULL CHECK (favorites_only IN (0, 1)),
+        running_only INTEGER NOT NULL CHECK (running_only IN (0, 1)),
+        show_hidden INTEGER NOT NULL CHECK (show_hidden IN (0, 1)),
+        PRIMARY KEY (account_id, id),
+        CHECK ((id = 0) = (name IS NULL)),
+        CHECK ((scope = 'Collection') = (scope_collection_id IS NOT NULL)),
+        CHECK ((scope = 'SavedView') = (scope_view_id IS NOT NULL)),
+        CHECK ((release = 'Decade') = (release_decade IS NOT NULL))
+    ) STRICT;
+
+    -- The filters of a view that take more than one value.
+    CREATE TABLE new_filters (
+        account_id TEXT NOT NULL,
+        view_id INTEGER NOT NULL,
+        filter TEXT NOT NULL CHECK (filter IN ('store', 'match', 'status', 'execution', 'mood', 'length', 'progress', 'size')),
+        position INTEGER NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (account_id, view_id, filter, position),
+        FOREIGN KEY (account_id, view_id) REFERENCES new_views (account_id, id) ON DELETE CASCADE,
+        CHECK (filter <> 'match' OR value IN ('Matched', 'Ambiguous', 'Unmatched', 'NoGame')),
+        CHECK (filter <> 'status' OR value IN ('Playing', 'Finished', 'Planned', 'Ongoing', 'Dropped', 'InLibrary', 'NotInLibrary')),
+        CHECK (filter <> 'execution' OR value IN ('Native', 'Proton', 'Unknown')),
+        CHECK (filter <> 'mood' OR value IN ('Relax', 'Story', 'Challenge', 'Action', 'Unknown')),
+        CHECK (filter <> 'length' OR value IN ('Short', 'Medium', 'Long', 'Unknown')),
+        CHECK (filter <> 'progress' OR value IN ('NotStarted', 'Started', 'Complete')),
+        CHECK (filter <> 'size' OR value IN ('Under1GB', 'From1To10GB', 'From10To50GB', 'Over50GB', 'Unknown'))
+    ) STRICT;
+    INSERT INTO new_views SELECT * FROM library_views;
+    INSERT INTO new_filters SELECT * FROM library_view_filters;
+    DROP TABLE library_view_filters;
+    DROP TABLE library_views;
+    ALTER TABLE new_views RENAME TO library_views;
+    ALTER TABLE new_filters RENAME TO library_view_filters;
+    -- Without a value nobody told the size.
+    ALTER TABLE library_entries ADD COLUMN size_bytes INTEGER CHECK (size_bytes >= 0);
+    -- The app measures the folder of a DRM-free game. `sized_at` without a size: the folder was too large to measure.
+    ALTER TABLE local_games ADD COLUMN size_bytes INTEGER CHECK (size_bytes >= 0);
+    ALTER TABLE local_games ADD COLUMN sized_at INTEGER;
+    """
+
+const SUMMARY: str = """
+    -- The month (year * 12 + month - 1) in which the user took the card of the summary away from the first page.
+    ALTER TABLE app_state ADD COLUMN summary_seen_month INTEGER;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
         sql.Migration { version: 3, name: "first page", up: HOME.clone() }, sql.Migration { version: 4, name: "diary", up: DIARY.clone() }
-        sql.Migration { version: 5, name: "indexes and icon base", up: INDEXES_AND_ICONS.clone() }
+        sql.Migration { version: 5, name: "indexes and icon base", up: INDEXES_AND_ICONS.clone() }, sql.Migration { version: 6, name: "measured play time", up: MEASURED.clone() }
+        sql.Migration { version: 7, name: "restored copies", up: RESTORED.clone() }
+        sql.Migration { version: 8, name: "updates of the app", up: UPDATES.clone() }, sql.Migration { version: 9, name: "sizes and moods", up: SIZES_AND_MOODS.clone() }
+        sql.Migration { version: 10, name: "summary", up: SUMMARY.clone() }
     ]
 }
-const NEWEST: i64 = 5
+const NEWEST: i64 = 10
 
 /// Applies runtime memory tuning (2 MiB page cache cap instead of 16 MiB default).
 pub fn tune() -> () needs { sql.Db } {
@@ -793,11 +916,16 @@ pub fn finish() -> () needs { sql.Db } {
     let _ = try { let _ = sql"PRAGMA wal_checkpoint(TRUNCATE)".exec()?; true } catch { _ => false }
 }
 
+/// The version of the shape that the file has; 0 for a new file.
+fn saved_shape() -> i64 needs { sql.Db } fails { sql.Error } {
+    if sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'".scalar<i64>()? == 0 { return 0 }
+    sql"SELECT coalesce(max(version), 0) FROM schema_migrations".scalar<i64>()?
+}
+
 /// Brings a new or older database to the present shape. A file of a newer version of the app stays as it is.
 pub fn prepare() -> () needs { sql.Db } fails { sql.Error } {
     tune()
     // `sql.migrate` accepts versions that it does not know.
-    let known = sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'".scalar<i64>()? == 1
-    if known { if sql"SELECT coalesce(max(version), 0) FROM schema_migrations".scalar<i64>()? > NEWEST { fail sql.Error.MigrationMismatch { version: NEWEST } } }
+    if saved_shape()? > NEWEST { fail sql.Error.MigrationMismatch { version: NEWEST } }
     let _ = sql.migrate(migrations())?
 }

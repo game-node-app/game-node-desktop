@@ -19,6 +19,7 @@
 #define GNOS_OP_UNPACK 13
 #define GNOS_OP_COPY 14
 #define GNOS_OP_GIVE 15
+#define GNOS_OP_PICK_SAVE 16
 
 typedef struct {
     uint8_t *data;

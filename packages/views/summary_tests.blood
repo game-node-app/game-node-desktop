@@ -1,0 +1,158 @@
+/// The page of a month or a year, its picture, and the ways to it.
+namespace gn.views
+
+const SUM: str = "shell/body/summary/s"
+const NOV: gn.contract.Period = gn.contract.Period { year: 2026, month: 11 }
+
+fn november() -> gn.contract.SummaryView {
+    let v = gn.contract.SummaryView { period: NOV, since: .Some(1_760_000_000), seconds: 7260, days: 1u64, games: 2u64, fresh: 1u64, unlocks: 3u64, before: .Some(3660), fair: true, can_back: true, can_next: true }
+    v.bars = [if n == 4u64 { 7260 } else { 0 } for n in 0..30u64]
+    v.top = [gn.contract.SummaryGame { key: "shop:1", title: "One", cover_file: .Some("1.jpg"), seconds: 7200 }, gn.contract.SummaryGame { key: "shop:2", title: "Two", seconds: 60 }]
+    v.longest = .Some(gn.contract.SummarySession { key: "shop:1", title: "One", started_at: 1_794_000_000, seconds: 7200 })
+    v.rarest = .Some(gn.contract.SummaryUnlock { game: "One", name: "Far away", centi: 40u64 })
+    v
+}
+
+/// The snapshot of the diary tests, with a library, a week and this summary.
+fn summary_snapshot(x: Option<gn.contract.SummaryView>) -> gn.contract.Snapshot {
+    let s = diary_snapshot()
+    s.diary = .None
+    // 2026-12-15
+    s.now = 1_797_336_000
+    s.info.system_pt_br = false
+    s.summary = x.clone()
+    s
+}
+
+fn opened(a: App) -> Vec<gn.contract.Period> {
+    let out: Vec<gn.contract.Period> = []
+    for c in a.out { if c is .Summary(x) && x is .Open(p) { out.push(p) } }
+    out
+}
+
+test "the summary compares only whole periods" {
+    let a = App {}
+    a.show(summary_snapshot(.None))
+    let x = november()
+    assert compared(a, x) == "1 h more than in October"
+    x.seconds = 1800
+    assert compared(a, x) == "31 min less than in October"
+    x.seconds = 3630
+    assert compared(a, x) == "As much as in October"
+    x.fair = false
+    assert compared(a, x) == "October: 1 h 1 min"
+    x.before = .None
+    assert compared(a, x).is_empty()
+    let january = gn.contract.SummaryView { period: gn.contract.Period { year: 2026, month: 1 }, before: .Some(3600) }
+    assert compared(a, january) == "December 2025: 1 h"
+    a.loc = .PtBr
+    assert period_title(a, NOV) == "Novembro de 2026" && period_title(a, NOV.whole_year()) == "2026"
+    assert compared(a, january) == "Dezembro de 2025: 1 h"
+}
+
+test "the picture has the texts of the page" {
+    let a = App {}
+    a.show(summary_snapshot(.None))
+    let c = summary_card(a, november())
+    assert c.title == "November 2026" && c.time == "2 h 1 min" && c.facts == "1 day · 2 games · 1 new game"
+    assert c.unlocks == "3 achievements" && c.rarest == "Far away · 0.4% of players"
+    assert c.games.len() == 2u64 && c.games[0].key == "shop:1" && c.games[0].time == "2 h" && c.games[0].cover.is_empty()
+    let few = summary_card(a, gn.contract.SummaryView { period: NOV.whole_year(), seconds: 60, days: 2u64, games: 1u64 })
+    assert few.title == "2026" && few.unlocks.is_empty() && few.rarest.is_empty() && few.facts == "2 days · 1 game" && few.label != c.label
+    // In the first period (`!can_back`), the picture does not claim "new games".
+    let first = summary_card(a, gn.contract.SummaryView { period: NOV, seconds: 3600, days: 1u64, games: 2u64, fresh: 2u64, can_back: false })
+    assert first.facts == "1 day · 2 games"
+    // `day_date_text` formats a local civil day independently of `utc_offset`.
+    a.snap.info.utc_offset = -5 * 3600
+    assert day_date_text(a, std.time.days_from_civil(std.time.Date { year: 2026i32, month: std.time.Month(7u8), day: 1u8 })) == "Jul 1, 2026"
+}
+
+test "the summary opens, moves through the months and closes with its page" {
+    let a = App {}
+    a.show(summary_snapshot(.None))
+    let r = rig(move a)
+    r.send_msg(.Summary(.None))
+    assert r.a.page is .Summary && opened(r.a) == [gn.contract.Period { year: 2026, month: 12 }]
+    // Until the engine answers there is no way on.
+    assert r.has("$SUM/head") && !r.has("$SUM/time")
+    r.a.show(summary_snapshot(.Some(november())))
+    r.again()
+    assert r.has("$SUM/time") && r.has("$SUM/games/list") && r.has("$SUM/best/long") && r.has("$SUM/best/rare") && r.has("$SUM/notes")
+    r.a.out = []
+    r.key(.Left)
+    assert opened(r.a) == [NOV.previous()]
+    r.key(.Right)
+    assert opened(r.a) == [NOV.previous(), NOV.next()]
+    r.click("$SUM/head/prev")
+    assert opened(r.a) == [NOV.previous(), NOV.next(), NOV.previous()]
+
+    // The diary of a game goes back to the period that was on the screen.
+    r.a.out = []
+    r.a.show(summary_snapshot(.Some(november())))
+    r.again()
+    r.send_msg(.Diary("shop:1"))
+    assert r.a.page is .Diary && r.a.before_diary is .Summary
+    r.a.show(diary_snapshot())
+    assert !r.a.summary_open && r.a.out.any(|c| c is .Summary(x) && x is .Close)
+    r.send_msg(.Go(r.a.before_diary))
+    assert r.a.page is .Summary && opened(r.a) == [NOV] && r.a.before_summary is .Home
+    r.a.show(summary_snapshot(.Some(november())))
+    r.again()
+    r.key(.Escape)
+    assert r.a.page is .Home
+}
+
+test "leaving the page lets the engine forget the summary" {
+    let a = App {}
+    a.show(summary_snapshot(.Some(november())))
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut a, .Summary(.Some(NOV)), mut cmds)
+    leave_summary(mut a)
+    assert !a.out.any(|c| c is .Summary(x) && x is .Close)
+    update(mut a, .Go(.Home), mut cmds)
+    leave_summary(mut a)
+    leave_summary(mut a)
+    let closed: u64 = 0
+    for c in a.out { if c is .Summary(x) && x is .Close { closed += 1u64 } }
+    assert closed == 1u64
+}
+
+test "a period without play has no picture, and Linux cannot copy one" {
+    let a = App {}
+    a.show(summary_snapshot(.Some(november())))
+    let r = rig(move a)
+    r.send_msg(.Summary(.Some(NOV)))
+    assert r.has("$SUM/top/copy") && r.has("$SUM/top/save")
+    r.a.out = []
+    r.click("$SUM/top/save")
+    assert r.a.out.any(|c| c is .Summary(x) && x is .SaveImage(card) && card.title == "November 2026")
+    let s = summary_snapshot(.Some(november()))
+    s.info.windows = false
+    r.a.show(s)
+    r.again()
+    assert !r.has("$SUM/top/copy") && r.has("$SUM/top/save")
+    r.a.show(summary_snapshot(.Some(gn.contract.SummaryView { period: NOV, seconds: 30 })))
+    r.again()
+    assert r.has("$SUM/empty") && !r.has("$SUM/top/save") && !r.has("$SUM/time")
+}
+
+test "the first page offers a summary only when it has nothing else to say" {
+    let a = App {}
+    let s = summary_snapshot(.None)
+    if s.library.clone() is .Some(l) { l.home.ready = .Some(NOV); s.library = .Some(move l) }
+    a.show(s)
+    let r = rig(move a)
+    let .Some(l) = r.a.snap.library.clone() else { assert false; return }
+    assert notice(r.a, l) is .None && r.has("shell/body/home/s/ready/e/open")
+    r.click("shell/body/home/s/ready/e/x")
+    assert r.a.out.any(|c| c is .Summary(x) && x is .DismissReady) && r.a.page is .Home
+    r.click("shell/body/home/s/ready/e/open")
+    assert r.a.page is .Summary && opened(r.a) == [NOV]
+}
+
+test "the command palette finds the summaries" {
+    let a = App {}
+    a.show(summary_snapshot(.None))
+    a.set_text("palette", "your year")
+    assert hits(a).any(|h| h.found is .Act { msg, .. } && msg is .Summary(p) && p == .Some(gn.contract.Period { year: 2026 }))
+}

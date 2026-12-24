@@ -1,8 +1,8 @@
 # Plugins
 
 A plugin is a separate program with a `plugin.json`. GameNode Desktop starts it, talks to it over standard
-input and output, and closes it. The app has no code for a particular store: Steam, Epic Games and the
-packages of Linux distributions are plugins too, in `packages/plugin_*`.
+input and output, and closes it. The app has no code for a particular store: Steam, Epic Games, GOG, Heroic,
+Lutris and the packages of Linux distributions are plugins too, in `packages/plugin_*`.
 
 | Kind | Use |
 |---|---|
@@ -11,6 +11,10 @@ packages of Linux distributions are plugins too, in `packages/plugin_*`.
 
 Everything in this repository is in Blood, with `gn.plugin_sdk`. A plugin can be in any language that reads
 and writes lines of text.
+
+Plugins of the earlier editions of GameNode Desktop (messages 1.x) do not work, and there is no layer that
+translates them: the messages and `plugin.json` changed. The app refuses such a package or bundle and says that
+it was made for an older GameNode. Build the plugin again for messages 2.0.0.
 
 ## Start from an example
 
@@ -69,6 +73,28 @@ The first message is the event `start`. Its `params`:
 Only `scan` is open to all; the others need permissions that only plugins of the app can have. A record may
 have a `target`: a program inside the game folder (`root`, `path`, `arguments`, `working_directory`). The app
 asks the user before it starts such a program for the first time.
+A record may also have `size_bytes`: the room that the game takes on the disk, as the files of the store say it.
+Leave it out when the store does not know; a plugin does not add up the files of a folder.
+
+A record is an installed game. A store without the permission `library.catalog` may also give the games that the
+user has and did not install: `"installed": false, "owned": true`. The app ignores `owned` for other stores.
+
+The `fields` of a record are texts of the plugin, and the app keeps them. Two names have a meaning for all stores:
+
+| Field | Meaning |
+|---|---|
+| `executable` | The full path of the one program of the game. Use it when `install_dir` also has programs of others, such as `/usr/bin` |
+| `local_only` | `true`: the play time that the app measures for this game stays on this computer, because GameNode gets it in another way |
+
+Without `executable`, the app counts play time while any program below `install_dir` runs. With it, only that program
+counts, and the programs that it starts. The path must be the one of the process: follow links, and name the program
+that a start script becomes, not the script. Leave the text empty when that program is not known: then the app does
+not count the play time of the game. `process_rules` come first on Linux.
+
+The app sends the total that it measured to the user's GameNode profile only for a store without the permission
+`playtime.counter`. With the permission, only the counter of the store goes there. A store whose play time GameNode
+reads itself, without a counter in the plugin, marks each of its games with `local_only`, so that no time counts
+twice. A launcher with the games of many stores marks only the games of such stores.
 
 Error codes that the app explains to the user: `unreachable`, `rate_limited`, `server`, `expired`, `privacy`,
 `changed`, `invalid_credential`, `shared_unavailable`. A provider does not stay open: the app starts it for a job
@@ -125,8 +151,14 @@ Error codes of the app: `permission_denied`, `bad_params`, `not_found`, `unsuppo
 Saves, backups and tools work only on Windows, and backups only for DRM-free games. A plugin that asks for
 them on another system receives `unsupported`.
 
-The Epic Games plugin names a Windows target only, so it is not loaded on Linux. A window for its sign-in
-exists only there.
+The Epic Games and GOG plugins name a Windows target only, so they are not loaded on Linux. A window for their
+sign-in exists only there. GOG has no program for Linux that could install or start a game.
+
+The Xbox plugin also names a Windows target only. It finds the installed games of the Xbox app and has no sign-in. It
+looks in the folder that `.GamingRoot` names on each fixed disk, and in `XboxGames`. A Store app that is only in
+`WindowsApps` is not found. The name is that of `MicrosoftGame.config`, then that of `appxmanifest.xml`. When both are
+only references (`ms-resource:`), the plugin uses the name of the folder of the game. All its games have `local_only`,
+because the Xbox connection of GameNode reads their play time.
 
 ## `plugin.json`
 
@@ -145,18 +177,28 @@ See the examples for complete files. An unknown field is an error.
 | `license` | `expression` and `files`; at least one file |
 | `permissions` | `id`, `reason`, `required`, `impact_if_disabled`, `scope` (`origins`, `kinds`) |
 | `native_access` | What the program uses without the app: `files`, `network`, `process`, `registry`, `dbus` |
-| `provider` | `icon`, `roots`, `exclude_ids`, `protected_ids` |
+| `provider` | `icon`, `roots` (see below), `exclude_ids`, `protected_ids` |
 | `resident`, `events`, `configuration` | Only an extension |
 | `source_url`, `update_url` | https addresses |
 
+A place in `roots` has a `path`, or a `registry` key with a `value`. A path can start with `~` or have `%NAME%`, such as
+`%ProgramData%`. On Windows, `%FixedDrives%` gives one place for each disk that is fixed in the computer:
+`%FixedDrives%\` becomes `C:\`, `D:\` and so on. Removable, network and CD drives are left out, because they can hold a
+scan.
+
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
-`install`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
-are optional:
+`install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
+are optional.
+
+`launch`, `install`, `uninstall` and `details` are addresses with `{id}` for the id of the game. They can also name a
+field of the record, such as `{application}`. Each value has only letters, digits, `-`, `_` and `.`, and at most 200
+characters. With another value, or without the field, the address does not open.
 
 | Field | Type | Contents |
 |---|---|---|
 | `category` | number | The number of the store in GameNode's list of external games |
 | `uid_field` | text | The name in a record's `fields` that has the id for `category`. Without it, the app uses the `id` of the game |
+| `category_field` | text | For a launcher with the games of more than one store, instead of `category`: the name in a record's `fields` that has the number, with at most 6 digits. Needs `uid_field`. A game without the two values is found by its title. The counters, the achievements and `save_list` do not use it |
 | `shared_label` | text | The name of the games that others share with the account, such as `Steam Family`. With it, the app asks for `shared` |
 | `save_list` | text, empty by default | The part of the public list of save folders that has the ids of this store, such as `steam`. Needs `category`; at most 48 small letters, digits, `-` and `_` |
 | `captures` | text, empty by default | Where the store keeps pictures of the screen, below its own folder, such as `shots/*/{id}`. `*` is any folder and `{id}` is the game. The session recap and the diary of the game show them |
@@ -164,9 +206,10 @@ are optional:
 
 ### `process_rules`
 
-With these rules, the app knows a running game on Linux only by the id that its processes carry. Windows
-ignores them. The app looks at a process when `programs` or `paths` names it. The first valid id wins, in the
-order `variables`, `path_variables`, `argument`.
+With these rules, the app knows a running game on Linux only by the id or the name that its processes carry.
+Windows ignores them. The app looks at a process when `programs` or `paths` names it. The first valid value wins,
+in the order `variables`, `path_variables`, `argument`, `name_variables`. The app uses the rules of a store only
+while a game of that store is installed.
 
 | Field | Default | Contents |
 |---|---|---|
@@ -176,9 +219,33 @@ order `variables`, `path_variables`, `argument`.
 | `path_variables` | `[]` | Environment variables with a folder whose last part is the id |
 | `argument_marker`, `argument` | empty | Both or none. When `argument_marker` is an argument of the process, the id is the rest of the argument that starts with `argument` |
 | `digits` | `0` | An id is a number with at most this many digits, up to 20. `0` also allows letters, `-`, `_` and `.` |
+| `name_variables` | `[]` | Environment variables whose value is the `name` of the game in its record, for a launcher that does not give an id. When two games have the same name, the app takes one of them |
+| `priority` | `0` | Up to 100. When the rules of two stores find a game in one process, the higher number wins |
 
-The rules need at least one of `programs` and `paths`, and at least one of `variables`, `path_variables` and
-`argument`. Each list has at most 16 values. `packages/plugin_steam/plugin.json` is a complete example.
+The rules need at least one of `programs` and `paths`, and at least one of `variables`, `path_variables`,
+`argument` and `name_variables`. Each list has at most 16 values. `packages/plugin_steam/plugin.json` is a complete
+example.
+
+### Heroic and Lutris
+
+| | Heroic | Lutris |
+|---|---|---|
+| Files | The lists of installed games and of each library, never the files with sign-ins | A private copy of `pga.db`, which the plugin deletes after the scan |
+| Places | The usual package and the Flatpak, together | The first place that has a database |
+| Games | Epic, GOG, Amazon and added games; also the ones that are not installed | Installed games, without the ones that Steam starts |
+| Process | `HEROIC_APP_NAME` | `GAME_NAME`, from Lutris 0.5.17. `LUTRIS_GAME_UUID` is another number at each start |
+
+Both start Windows games with the tools of Proton, which put a Steam number in the same processes. For a game
+that is also on Steam, it can be the real number of the Steam copy. So their rules have a higher `priority` than
+the ones of Steam, and `"paths": ["/"]`: a native game can be in any folder. The app then reads the environment of
+each process of the user, and keeps only the value of the named variable.
+
+The launch address of Heroic needs version 2.16 or newer. The two plugins send no play time of the launcher: the app
+measures the sessions itself. These totals go to the GameNode profile only when nothing else brings the time there:
+Heroic sends the time of Epic and GOG games to these stores, where GameNode reads it, so only Amazon and added games
+go. From Lutris go native, Wine, Flatpak, DOSBox and ScummVM games, but not the ones of Steam, GOG, Epic,
+Battle.net or a store that the plugin does not know, and not a game with the same name as one of those. A game that
+is in Heroic and in Lutris is one game in GameNode with two entries.
 
 ## What the permissions do and do not do
 

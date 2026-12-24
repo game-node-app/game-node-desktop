@@ -1,0 +1,11 @@
+/// The Xbox app: the games that it installed on this computer. It reads files only, so there is no sign-in and no
+/// play time of the account. A program of its own; the app only knows its manifest.
+Package {
+    name: "gn.xbox"
+    entry: "gn.xbox.main"
+    deps: [
+        Dep { name: "gn.plugin" }
+        Dep { name: "gn.plugin_sdk" }
+    ]
+    test_caps: [.Fs, .Random, .Clock, .Process, .Env, .Scheduler]
+}

@@ -1,0 +1,117 @@
+/// The update of the app: the message over the pages, the part in Settings > About, and "What is new".
+namespace gn.views
+
+fn update_trouble(a: App, t: gn.contract.UpdateTrouble) -> str {
+    a.t(match t {
+        .Offline => "updates.trouble.offline", .Server => "updates.trouble.server", .Signature => "updates.trouble.signature", .Unreadable => "updates.trouble.unreadable"
+        .TooLarge => "updates.trouble.tooLarge", .Incomplete => "updates.trouble.incomplete", .Changed => "updates.trouble.changed", .NoSpace => "updates.trouble.noSpace"
+        .Disk => "updates.trouble.disk", .Installer => "updates.trouble.installer", .GameRunning => "updates.trouble.gameRunning"
+    })
+}
+
+fn update_title(a: App) -> str {
+    let u = a.snap.updates
+    let key = match u.phase {
+        .Unknown => "updates.unknown", .Current => "updates.current", .Available => "updates.available", .Downloading => "updates.downloading"
+        .Ready => "updates.ready", .Installing => "updates.installing", .Restart => "updates.restart"
+    }
+    a.tp(key, [("version", u.version.clone())])
+}
+
+fn update_part(a: App) -> str { let u = a.snap.updates; a.tp("updates.received", [("part", bytes_text(a, u.received)), ("all", bytes_text(a, u.size))]) }
+
+fn update_body(a: App) -> str {
+    let u = a.snap.updates
+    if u.trouble is .Some(t) { return update_trouble(a, t) }
+    match u.phase {
+        .Available => if u.installed { a.tp(if a.snap.info.windows { "updates.availableHelp" } else { "updates.availableHelpLinux" }, [("size", bytes_text(a, u.size))]) } else { a.t("updates.portableHelp") }
+        .Ready => if u.installed { a.t(if a.snap.info.windows { "updates.readyHelp" } else { "updates.readyHelpLinux" }) } else { a.t("updates.portableHelp") }
+        .Downloading => update_part(a)
+        .Installing => a.t(if a.snap.info.windows { "updates.installingHelp" } else { "updates.installingHelpLinux" })
+        .Restart => a.t("updates.restartHelp")
+        _ => if u.checked_at is .Some(at) { a.tp("updates.lastCheck", [("when", ago(a, at))]) } else { "" }
+    }
+}
+
+/// The main action of this phase, or an empty label.
+fn update_action(a: App) -> (str, Msg) {
+    let u = a.snap.updates
+    match u.phase {
+        .Available => (a.t(if u.installed { "updates.update" } else { "updates.openPage" }), .Do(.Update(.Start)))
+        .Downloading => (a.t("updates.cancel"), .Do(.Update(.Cancel)))
+        .Ready => (a.t("updates.install"), .Do(.Update(.Start)))
+        .Restart => (a.t("updates.restartNow"), .Do(.Update(.Restart)))
+        _ => ("", .None)
+    }
+}
+
+fn update_notice(a: App) -> Option<Notice> {
+    let u = a.snap.updates
+    if !u.notice { return .None }
+    let (action, msg) = update_action(a)
+    let more: Vec<(str, Msg)> = []
+    if u.phase is .Available | .Ready {
+        if !u.notes.is_empty() { more.push((a.t("updates.whatIsNew"), .Show(.UpdateNotes))) }
+        more.push((a.t("updates.later"), .Do(.Update(.Later))))
+    }
+    let bad = u.trouble is .Some(_)
+    .Some(Notice { kind: "update", key: "update", tone: if bad { .Warning } else { .Neutral }, icon: if bad { .AlertTriangle } else { .Download }, title: update_title(a), body: update_body(a), action, msg, more, stays: true })
+}
+
+fn update_buttons(mut v: ui.View<Msg>, u: gn.contract.UpdateView, check: str, can_check: bool, action: str, msg: Msg) {
+    v.row("b", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+        if can_check { act(mut v, "check", check, gn.uikit.Btn { kind: if action.is_empty() { .Secondary } else { .Ghost }, icon: .Some(.Refresh), loading: u.checking, disabled: u.checking }, .Do(.Update(.Check))) }
+        if !action.is_empty() { act(mut v, "go", action, gn.uikit.Btn { kind: if u.phase is .Downloading { .Secondary } else { .Primary }, disabled: u.checking }, msg.clone()) }
+    })
+}
+
+/// The state, with its buttons at the right side.
+fn update_state(a: App, mut v: ui.View<Msg>, u: gn.contract.UpdateView, w: f32) {
+    let check = a.t(if u.checking { "updates.checking" } else { "updates.check" })
+    let (action, msg) = update_action(a)
+    let can_check = u.phase is .Unknown | .Current | .Available
+    let first = if can_check { btn_w(mut v, check, true) } else { 0.0 }
+    let second = if action.is_empty() { 0.0 } else { btn_w(mut v, action, false) }
+    let side = first + second + (if first > 0.0 && second > 0.0 { 8.0 } else { 0.0 })
+    let warn = u.trouble is .Some(_)
+    line(a, mut v, "state", w, SettingLine { icon: .Some(if warn { .AlertTriangle } else { .Download }), warn, label: update_title(a), help: update_body(a), side }, |mut v| { update_buttons(mut v, u, check, can_check, action, msg) })
+}
+
+fn updates_group(a: App, mut v: ui.View<Msg>, w: f32) {
+    let u = a.snap.updates.clone()
+    let on = a.snap.preferences.update_auto_check
+    group(mut v, "upd", a.t("updates.title"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        if !u.enabled { note_line(mut v, "off", a.t("updates.off"), w) } else {
+            update_state(a, mut v, u, w)
+            if u.phase is .Downloading { update_bar(mut v, u, w) }
+            if !u.version.is_empty() && !u.notes.is_empty() { update_news(a, mut v, u, w) }
+            switch_line(a, mut v, "auto", w, "updates.auto", a.t("updates.autoHelp"), on, .Do(.Preference(.UpdateAutoCheck(!on))))
+        }
+    })
+}
+
+fn update_bar(mut v: ui.View<Msg>, u: gn.contract.UpdateView, w: f32) {
+    let part: f32 = if u.size == 0u64 { 0.0 } else { (u.received.to_f64() / u.size.to_f64()).to_f32() }
+    v.col("bar", ui.Box { h: .Hug, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 14.0, specified: true } }, |mut v| { gn.uikit.progress_bar(mut v, "p", part, w - 32.0) })
+}
+
+fn update_news(a: App, mut v: ui.View<Msg>, u: gn.contract.UpdateView, w: f32) {
+    let show = a.t("updates.show")
+    let side = btn_w(mut v, show, false)
+    line(a, mut v, "news", w, SettingLine { icon: .Some(.FileText), label: a.t("updates.whatIsNew"), help: u.date.clone(), side }, |mut v| { act(mut v, "n", show, gn.uikit.Btn {}, .Show(.UpdateNotes)) })
+}
+
+fn update_notes(a: App, mut v: ui.View<Msg>) {
+    let u = a.snap.updates
+    let spec = gn.uikit.ModalSpec { title: a.tp("updates.newIn", [("version", u.version.clone())]), subtitle: u.date.clone(), w: 520.0, h: 420.0, at: a.float("update-notes"), footer: true, close_label: a.t("Close") }
+    let m = gn.uikit.modal(mut v, "update-notes", spec, Msg.Hide, |e| drag("update-notes", e))
+    let room = m.w - 48.0
+    v.scroll("s", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(24.0) }, |mut v| {
+        let lines = u.notes.split("\n")
+        for n in 0..lines.len() { v.col_ix(n, ui.Box { h: .Hug }, |mut v| { gn.uikit.para(mut v, "t", if lines[n].is_empty() { " " } else { lines[n].clone() }, room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT, lh: 20.0 }) }) }
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("update-notes", e), |mut v| {
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "ok", a.t("Close"), gn.uikit.Btn { h: 32.0 }, .Hide)
+    })
+}

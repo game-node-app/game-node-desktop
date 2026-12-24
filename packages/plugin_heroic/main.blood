@@ -1,0 +1,17 @@
+/// The program of the plugin for Heroic. The app starts it, asks, and closes it.
+namespace gn.heroic
+
+layer gn.plugin_sdk.Store.Heroic: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, std.sys.Fs } {
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { scan(gn.plugin_sdk.Link.context().roots)? }
+    fn session(credential: str) -> gn.plugin.Session fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "session") }
+    fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [] }
+    fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [] }
+    fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } { [] }
+    fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { gn.plugin.AchievementsAnswer { known: false } }
+    fn sign_out(session: gn.plugin.Session) -> () { }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { provide { gn.plugin_sdk.Link.Pipes } { provide { gn.plugin_sdk.Store.Heroic } { provide { gn.plugin_sdk.Plugin.Provider } { gn.plugin_sdk.serve() } } } }
+    0u8
+}

@@ -69,6 +69,11 @@ pub struct Row {
     pub playtime: PlaytimeView = PlaytimeView { source: .Internal }
     pub running: bool = false
     pub session_started_at: Option<i64> = .None
+    /// The room on this computer; `.None` while nobody told it.
+    pub size_bytes: Option<u64> = .None
+    pub traits: GameTraits = GameTraits {}
+    /// `.None` when the game has no achievements, or when they were not read yet.
+    pub achievements: Option<AchievementCount> = .None
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -206,6 +211,7 @@ pub struct DetailView {
     pub achievements: Option<AchievementSummary> = .None
     pub detected_target: Option<DetectedTargetView> = .None
     pub suggestions: Vec<SuggestionView> = []
+    pub rating: RatingView = RatingView {}
 }
 
 @derive(Eq)
@@ -220,14 +226,14 @@ pub enum ViewMode { Grid, List }
 @derive(Copy, Eq, Show, std.Json)
 pub enum CoverSize { Small, Medium, Large }
 @derive(Copy, Eq, Show, std.Json)
-pub enum SortKey { Title, Provider, MatchStatus, GameNodeStatus, ReleaseYear, Playtime, LastPlayed, DateAdded }
+pub enum SortKey { Title, Provider, MatchStatus, GameNodeStatus, ReleaseYear, Playtime, LastPlayed, DateAdded, Achievements, TimeToFinish, SizeOnDisk }
 @derive(Copy, Eq, Show, std.Json)
 pub enum SortDirection { Ascending, Descending }
 
 pub fn SortKey.default_direction(k: SortKey) -> SortDirection {
     match k {
-        .Title | .Provider | .MatchStatus | .GameNodeStatus => .Ascending
-        .ReleaseYear | .Playtime | .LastPlayed | .DateAdded => .Descending
+        .Title | .Provider | .MatchStatus | .GameNodeStatus | .TimeToFinish => .Ascending
+        .ReleaseYear | .Playtime | .LastPlayed | .DateAdded | .Achievements | .SizeOnDisk => .Descending
     }
 }
 
@@ -237,8 +243,9 @@ pub struct Sort {
     pub direction: SortDirection = .Ascending
 }
 
+/// `FreeSpace`: the installed games that nobody played for a long time.
 @derive(Eq, std.Json)
-pub enum LibraryScope { All, Installed, Favorites, Recent, Running, Collection(str), SavedView(u64) }
+pub enum LibraryScope { All, Installed, Favorites, Recent, Running, FreeSpace, Collection(str), SavedView(u64) }
 
 @derive(Copy, Eq, Show, Hash, std.Json)
 pub enum GroupBy { None, Store, GameNodeStatus, MatchState, Installation, ReleaseDecade }
@@ -278,6 +285,10 @@ pub struct LibraryFilters {
     pub release: ReleaseFilter = .Any
     pub added: AgeFilter = .Any
     pub execution: Vec<ExecutionFilter> = []
+    pub moods: Vec<MoodFilter> = []
+    pub lengths: Vec<LengthFilter> = []
+    pub progress: Vec<ProgressFilter> = []
+    pub sizes: Vec<SizeFilter> = []
     pub favorites_only: bool = false
     pub running_only: bool = false
     pub show_hidden: bool = false
@@ -323,6 +334,8 @@ pub struct ProviderCount {
     pub detected: bool = false
     /// It can install a game that is not on this computer. The DRM-free games cannot, nor can a store without that.
     pub can_install: bool = false
+    /// It can open its own page or question to take a game off this computer.
+    pub can_uninstall: bool = false
 }
 
 /// Facet counts, in the order of the matching filter enum; index 0 of the `Any` families is "any".
@@ -345,6 +358,14 @@ pub struct FilterCounts {
     pub favorites_only: u64 = 0
     pub running_only: u64 = 0
     pub show_hidden: u64 = 0
+    pub moods: [u64; 5] = [0, 0, 0, 0, 0]
+    pub lengths: [u64; 4] = [0, 0, 0, 0]
+    pub progress: [u64; 3] = [0, 0, 0]
+    pub sizes: [u64; 5] = [0, 0, 0, 0, 0]
+    /// Games of the scope that GameNode knows, and about which it was not asked yet.
+    pub traits_pending: u64 = 0
+    /// Some game of the library has achievements that were read.
+    pub progress_offered: bool = false
 }
 
 @derive(Copy, Eq, Show)
@@ -354,6 +375,7 @@ pub struct ScopeCounts {
     pub favorites: u64 = 0
     pub recent: u64 = 0
     pub running: u64 = 0
+    pub free_space: u64 = 0
 }
 
 @derive(Eq)
@@ -407,7 +429,7 @@ pub struct HiddenNotice { pub keys: Vec<str>, pub hidden: bool, pub run: u64 }
 
 @derive(Copy, Eq, Show)
 pub enum Reason {
-    Running, NothingSelected, MultipleSelected, NoLaunchRule, NoInstallRule, MissingField
+    Running, NothingSelected, MultipleSelected, NoLaunchRule, NoInstallRule, NoUninstallRule, NotInstalled, MissingField
     NeedsVerifiedSession, NeedsAccount, Offline, NotMatched, NoMatchedGames, CheckingMembership
     MembershipUnavailable, TargetNeedsApproval, TargetUnavailable
     AlreadyInLibrary { status: Option<EntryStatus> }
@@ -423,6 +445,7 @@ pub struct Actions {
     pub selected: u64 = 0
     pub play: Availability = .Disabled(.NothingSelected)
     pub install: Availability = .Disabled(.NothingSelected)
+    pub uninstall: Availability = .Disabled(.NothingSelected)
     pub match_game: Availability = .Disabled(.NothingSelected)
     pub add_to_gamenode: Availability = .Disabled(.NothingSelected)
     pub change_match: bool = false
@@ -588,6 +611,9 @@ pub struct LibraryView {
     pub rows: Vec<Row> = []
     pub filter_counts: FilterCounts = FilterCounts {}
     pub scope_counts: ScopeCounts = ScopeCounts {}
+    /// The room of every game that fits the scope and the filters, also of those in a collapsed group.
+    pub shown_size: SizeTotal = SizeTotal {}
+    pub selected_size: SizeTotal = SizeTotal {}
     pub groups: Vec<RowGroup> = []
     pub saved_views: Vec<SavedViewCount> = []
     pub collections: Vec<CollectionCount> = []
@@ -623,7 +649,7 @@ pub struct PaletteEntry {
 }
 
 @derive(Copy, Eq, Show)
-pub enum LaunchKind { Play, Install, Details }
+pub enum LaunchKind { Play, Install, Details, Uninstall }
 @derive(Copy, Eq, Show)
 pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed }
 

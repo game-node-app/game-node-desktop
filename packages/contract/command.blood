@@ -156,8 +156,25 @@ pub enum DiaryInput {
     /// Saves a new note (without an id) or a changed one. A changed note without text goes away.
     Write(DiaryNote)
     DropNote(str)
+    /// Another end for a session that ended already. See `DiarySession.problem`.
+    EndSession { id: str, ended_at: i64 }
+    DropSession(str)
+    /// Brings back the session that was deleted last.
+    RestoreSession(str)
     /// Shows a picture of the diary in the program that the user has for pictures.
     OpenCapture(str)
+}
+
+/// What the user does with the summary of a month or a year.
+pub enum SummaryInput {
+    /// A period before the first session, or after now, opens the nearest one that is good.
+    Open(Period)
+    Close
+    CopyImage(SummaryCard)
+    /// Asks for a file, and writes the picture there.
+    SaveImage(SummaryCard)
+    /// Takes the card of Home away until the next month.
+    DismissReady
 }
 
 pub enum AccountInput { Connect(str), Focus(str), Cancel(str), Check(str), SignOut(str), RemoveCredential(str) }
@@ -167,10 +184,13 @@ pub enum Command {
     Library(LibraryInput)
     Local(LocalInput)
     Tool(ToolInput)
+    Update(UpdateInput)
     Account(AccountInput)
     Preference(AppPreferencePatch)
     Recap(RecapInput)
+    Rating(RatingInput)
     Diary(DiaryInput)
+    Summary(SummaryInput)
     Share(ShareInput)
     SetPlaytimeSource(PlaytimeSource)
     SetSyncEnabled(bool)
@@ -198,8 +218,11 @@ pub enum Command {
     /// The id of the tool.
     OpenToolSource(str)
     LoadLog
+    /// Makes the text of a problem report. `titles`: the names of games may stay in it.
+    LoadReport { titles: bool }
     OpenLogFolder
     OpenDataFolder
+    Copies(CopiesInput)
 }
 
 /// What the UI needs from the engine. `snapshot` gives the newest snapshot, and an engine may

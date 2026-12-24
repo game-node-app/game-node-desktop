@@ -1,0 +1,205 @@
+namespace gn.library
+
+const GB: u64 = 1073741824
+
+/// Four matched games: 0 is short and calm, 1 long with a story, 2 without a length, 3 not asked about yet.
+fn t_traits() -> Machine {
+    let m = t_library(4u64)
+    t_match_all(mut m, 4u64)
+    let (op, _) = t_facts_op(m)
+    m.event(.FactsRead { op, ids: [100u64, 101u64, 102u64], list: [GameFacts { id: 100u64, relax: true, main_seconds: .Some(9000) }, GameFacts { id: 101u64, story: true, action: true, main_seconds: .Some(200000) }], error: .None })
+    m
+}
+fn t_scan(mut m: Machine, sizes: Vec<Option<u64>>) {
+    m.request_scan()
+    let records: Vec<Record> = []
+    for i in 0..sizes.len() { records.push(Record { id: "$i", name: .Some("Game ${i + 10u64}"), size_bytes: sizes[i] }) }
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records, error: .None })
+}
+fn t_keys(mut m: Machine) -> Vec<str> { [r.key.clone() for r in t_view(mut m).rows] }
+fn t_sorted(mut m: Machine, key: gn.contract.SortKey, direction: gn.contract.SortDirection) -> Vec<str> {
+    m.apply(.SetSort(gn.contract.Sort { key, direction }))
+    t_keys(mut m)
+}
+
+test "moods and lengths filter the whole library, and the counts tell what is not known" {
+    let m = t_traits()
+    let c = t_view(mut m).filter_counts.clone()
+    assert c.moods == [1u64, 1u64, 0u64, 1u64, 2u64] && c.lengths == [1u64, 0u64, 1u64, 2u64] && c.traits_pending == 1u64
+    m.apply(.SetFilters(gn.contract.LibraryFilters { moods: [.Relax, .Action] }))
+    assert t_keys(mut m) == ["steam:0", "steam:1"]
+    // Its own facet counts what one more choice gives, the other facets count what is left.
+    let narrow = t_view(mut m).filter_counts.clone()
+    assert narrow.moods[1] == 1u64 && narrow.lengths == [1u64, 0u64, 1u64, 0u64]
+    m.apply(.SetFilters(gn.contract.LibraryFilters { moods: [.Relax, .Action], lengths: [.Long] }))
+    assert t_keys(mut m) == ["steam:1"]
+    m.apply(.SetFilters(gn.contract.LibraryFilters { lengths: [.Unknown] }))
+    assert t_keys(mut m) == ["steam:2", "steam:3"]
+    assert t_sorted(mut m, .TimeToFinish, .Ascending) == ["steam:2", "steam:3"]
+    m.apply(.SetFilters(gn.contract.LibraryFilters {}))
+    // A game without a length is the last one in both directions.
+    assert t_sorted(mut m, .TimeToFinish, .Ascending) == ["steam:0", "steam:1", "steam:2", "steam:3"]
+    assert t_sorted(mut m, .TimeToFinish, .Descending) == ["steam:1", "steam:0", "steam:2", "steam:3"]
+}
+
+test "achievements filter and sort only the games that have some" {
+    let m = t_library(5u64)
+    assert !t_view(mut m).filter_counts.progress_offered
+    m.set_store_achieved("steam", [("0", gn.contract.AchievementCount { unlocked: 0u32, total: 5u32 }), ("1", gn.contract.AchievementCount { unlocked: 9u32, total: 10u32 }), ("2", gn.contract.AchievementCount { unlocked: 3u32, total: 3u32 })])
+    m.set_achieved("steam:3", .Some(gn.contract.AchievementCount { unlocked: 30u32, total: 100u32 }))
+    let c = t_view(mut m).filter_counts.clone()
+    assert c.progress_offered && c.progress == [1u64, 2u64, 1u64]
+    assert t_sorted(mut m, .Achievements, .Descending) == ["steam:2", "steam:1", "steam:3", "steam:0", "steam:4"]
+    assert t_sorted(mut m, .Achievements, .Ascending) == ["steam:0", "steam:3", "steam:1", "steam:2", "steam:4"]
+    m.apply(.SetFilters(gn.contract.LibraryFilters { progress: [.Started, .Complete] }))
+    assert t_keys(mut m) == ["steam:3", "steam:1", "steam:2"]
+    // The numbers stay when the rows are made again and when the account changes, and go with their store.
+    m.drop_rows()
+    assert t_keys(mut m).len() == 3u64
+    m.set_account("bia")
+    assert m.achieved.len() == 4u64
+    m.set_store_achieved("steam", [])
+    assert m.achieved.is_empty()
+}
+
+test "sizes filter, sort and add up" {
+    let m = t_library(5u64)
+    t_scan(mut m, [.Some(GB / 2u64), .Some(80u64 * GB), .None, .Some(10u64 * GB)])
+    let v = t_view(mut m)
+    // Game 14 left the computer, so it has no size and is not one of the unknown ones.
+    assert v.filter_counts.sizes == [1u64, 0u64, 1u64, 1u64, 1u64]
+    assert v.shown_size == gn.contract.SizeTotal { bytes: GB / 2u64 + 90u64 * GB, unknown: 1u64 }
+    assert t_sorted(mut m, .SizeOnDisk, .Descending) == ["steam:1", "steam:3", "steam:0", "steam:2"]
+    assert t_sorted(mut m, .SizeOnDisk, .Ascending) == ["steam:0", "steam:3", "steam:1", "steam:2"]
+    m.apply(.SetFilters(gn.contract.LibraryFilters { sizes: [.Over50GB, .Unknown] }))
+    m.apply(.SelectAll)
+    let w = t_view(mut m)
+    assert w.rows.len() == 2u64 && w.selected_size == gn.contract.SizeTotal { bytes: 80u64 * GB, unknown: 1u64 }
+    m.set_size("steam:2", .Some(60u64 * GB))
+    assert t_view(mut m).selected_size == gn.contract.SizeTotal { bytes: 140u64 * GB }
+    assert m.fx.any(|f| f is .SaveTarget(k) && k == "steam:2")
+    // The groups count the same games, and a closed group still takes its room.
+    m.apply(.SetGroup(.Store))
+    m.apply(.SetAllGroupsCollapsed(true))
+    let g = t_view(mut m)
+    assert g.rows.is_empty() && g.shown_size.bytes == 140u64 * GB && g.groups[0].count == 2u64
+}
+
+test "the list to free up space has the large games that nobody played" {
+    let m = t_library(5u64)
+    t_scan(mut m, [.Some(GB), .Some(9u64 * GB), .Some(3u64 * GB), .Some(20u64 * GB), .Some(2u64 * GB)])
+    let day: i64 = 86400
+    t_played(mut m, [("steam:0", m.now - 91 * day), ("steam:3", m.now - 89 * day)])
+    let running: Map<str, i64> = Map.new()
+    running.insert("steam:4", m.now)
+    m.set_running(move running)
+    m.apply(.SetSort(gn.contract.Sort { key: .Playtime, direction: .Descending }))
+    assert t_view(mut m).scope_counts.free_space == 3u64
+    m.apply(.SetScope(.FreeSpace))
+    let v = t_view(mut m)
+    assert [r.key.clone() for r in v.rows] == ["steam:1", "steam:2", "steam:0"] && v.shown_size.bytes == 13u64 * GB
+    m.apply(.SetScope(.FreeSpace))
+    m.apply(.SetScope(.All))
+    assert t_view(mut m).layout.sort.key == gn.contract.SortKey.Playtime
+    // An order that the user chose in the list stays.
+    m.apply(.SetScope(.FreeSpace))
+    m.apply(.SetSort(gn.contract.Sort { key: .LastPlayed }))
+    m.apply(.SetStore("steam"))
+    assert t_view(mut m).layout.sort.key == gn.contract.SortKey.LastPlayed && t_view(mut m).layout.scope is .All
+    // A saved view keeps the list with its order.
+    m.apply(.SetScope(.FreeSpace))
+    m.apply(.SaveView("Old ones"))
+    m.event(.ViewSaved { op: m.view_saves[0].0, id: .Some(4u64) })
+    m.apply(.SetScope(.All))
+    m.apply(.ApplyView(4u64))
+    let saved = t_view(mut m)
+    assert saved.saved_views[0].active && saved.saved_views[0].count == 3u64 && saved.rows[0].key == "steam:1"
+    // A game with play time but no date is not suggested to uninstall.
+    let pt: Map<str, gn.contract.PlaytimeView> = Map.new()
+    pt.insert("steam:1", gn.contract.PlaytimeView { seconds: .Some(3600), source: .Store, last_played_at: .None })
+    m.set_playtime(move pt)
+    m.apply(.SetScope(.FreeSpace))
+    assert !t_view(mut m).rows.any(|r| r.key == "steam:1")
+    // When nothing is installed, FreeSpace shows NoInstalled instead of NothingMatches.
+    let empty_inst = t_owned(1u64)
+    empty_inst.apply(.SetScope(.FreeSpace))
+    assert t_view(mut empty_inst).empty is .Some(.NoInstalled { .. })
+}
+
+test "a store that can take a game away offers it for an installed game that does not run" {
+    let m = t_library(2u64)
+    m.apply(.Select { key: "steam:0", mode: .Replace })
+    assert t_view(mut m).actions.uninstall is .Disabled(.NoUninstallRule)
+    m.set_providers([ProviderRef { id: "steam", name: "Steam", can_uninstall: true, has_catalog: true }])
+    assert t_view(mut m).actions.uninstall.ok()
+    let running: Map<str, i64> = Map.new()
+    running.insert("steam:0", m.now)
+    m.set_running(move running)
+    assert t_view(mut m).actions.uninstall is .Disabled(.Running)
+    m.set_running(Map.new())
+    m.request_scan()
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [], error: .None })
+    for f in std.mem.take(mut m.fx) { if f is .SyncCatalog { op, provider } { m.event(.CatalogSynced { op, provider: provider.clone(), owned: .Loaded([CatalogRecord { id: "0", name: "Game 10" }]), shared: .Skipped }) } }
+    m.apply(.Select { key: "steam:0", mode: .Replace })
+    assert t_view(mut m).actions.uninstall is .Disabled(.NotInstalled)
+}
+
+/// `n` games of the account that are not installed, all matched.
+fn t_owned(n: u64) -> Machine {
+    let m = t_library(0u64)
+    let list: Vec<CatalogRecord> = []
+    for i in 0..n { list.push(CatalogRecord { id: "$i", name: "Game ${i + 10u64}" }) }
+    for f in std.mem.take(mut m.fx) { if f is .SyncCatalog { op, provider } { m.event(.CatalogSynced { op, provider: provider.clone(), owned: .Loaded(list.clone()), shared: .Skipped }) } }
+    t_match_all(mut m, n)
+    m
+}
+
+test "games that are not installed are asked about slowly, and only while somebody looks" {
+    let m = t_owned(120u64)
+    m.learn_more()
+    assert t_facts_op(m).0 == 0u64
+    m.now += WIDE_START
+    m.set_watched(false)
+    m.learn_more()
+    assert t_facts_op(m).0 == 0u64
+    m.set_watched(true)
+    let asked: u64 = 0
+    for _ in 0..3u64 {
+        m.learn_more()
+        let (op, ids) = t_facts_op(m)
+        assert op != 0u64 && ids.len() <= FACTS_BATCH && !t_view(mut m).home.learning
+        asked += ids.len()
+        // Nothing is known about any of them, and that is an answer too.
+        m.event(.FactsRead { op, ids: ids.clone(), list: [], error: .None })
+        m.learn_more()
+        assert t_facts_op(m).0 == 0u64
+        m.now += WIDE_PAUSE
+    }
+    assert asked == 120u64 && t_view(mut m).filter_counts.traits_pending == 0u64
+    // A week later a game without a length is still not asked about again.
+    m.now += LENGTH_RETRY + 1
+    m.learn_more()
+    assert t_facts_op(m).0 == 0u64
+    m.now += FACTS_MAX_AGE
+    m.learn_more()
+    assert t_facts_op(m).0 != 0u64
+}
+
+test "an installed game does not wait for the slow questions" {
+    let m = t_owned(60u64)
+    m.now += WIDE_START
+    m.learn_more()
+    let (op, ids) = t_facts_op(m)
+    m.request_scan()
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "59", name: .Some("Game 69") }], error: .None })
+    m.event(.FactsRead { op, ids: ids.clone(), list: [], error: .Some(.Failed) })
+    // The slow questions stop for a while, and the installed game gets its own.
+    let next = t_facts_op(m)
+    assert next.0 != op && next.1 == [159u64] && t_view(mut m).home.learning
+    m.event(.FactsRead { op: next.0, ids: [159u64], list: [], error: .None })
+    m.learn_more()
+    assert t_facts_op(m).0 == 0u64
+    m.now += COVER_RETRY
+    m.learn_more()
+    assert t_facts_op(m).1.len() == 50u64
+}

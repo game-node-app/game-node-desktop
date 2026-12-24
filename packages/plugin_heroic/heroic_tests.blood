@@ -1,0 +1,92 @@
+namespace gn.heroic
+
+/// Writes the files of a Heroic that is not real. The names of the values are the ones of Heroic 2.22 and 3.0 beta.
+fn t_put(root: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in files {
+        let path = std.path.join(root, f.0)
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? root)?
+        std.sys.Fs.write(path, std.bytes.of_str(f.1))?
+    }
+}
+
+fn t_whole() -> Vec<(str, str)> {
+    [
+        ("legendaryConfig/legendary/installed.json", "{\"Oak\":{\"app_name\":\"Oak\",\"title\":\"Oak Tale\",\"install_path\":\"/games/Oak\",\"install_size\":5,\"is_dlc\":false},\"OakMap\":{\"title\":\"Oak Map\",\"install_path\":\"/games/Oak\",\"is_dlc\":true},\"Old\":{\"title\":\"Old\",\"install_path\":\"/games/Old\",\"is_dlc\":false}}")
+        ("store_cache/legendary_library.json", "{\"library\":[{\"runner\":\"legendary\",\"app_name\":\"Oak\",\"title\":\"Oak Tale\",\"namespace\":\"oak-space\",\"is_installed\":true,\"install\":{\"install_path\":\"/games/Oak\",\"is_dlc\":false}},{\"app_name\":\"Fir\",\"title\":\"Fir\",\"namespace\":\"fir-space\",\"is_installed\":false,\"install\":{}},{\"app_name\":\"Far\",\"title\":\"Far\",\"namespace\":\"far-space\",\"is_installed\":true,\"install\":{\"platform\":\"Windows\"},\"thirdPartyManagedApp\":\"The EA App\"}],\"__timestamp\":{\"library\":\"Tue\"}}")
+        ("gog_store/installed.json", "{\"installed\":[{\"appName\":\"1207\",\"platform\":\"linux\",\"install_path\":\"/games/Elm\",\"is_dlc\":false},{\"appName\":\"1208\",\"install_path\":\"/games/Elm\",\"is_dlc\":true}]}")
+        ("store_cache/gog_library.json", "{\"games\":[{\"app_name\":\"1207\",\"title\":\"Elm\",\"is_installed\":true,\"install\":{\"is_dlc\":false}},{\"app_name\":\"1300\",\"title\":\"Ash\",\"is_installed\":false,\"install\":{\"is_dlc\":false}},{\"app_name\":\"gog-redist\",\"title\":\"Galaxy Common Redistributables\",\"is_installed\":true,\"install\":{}}]}")
+        ("nile_config/nile/installed.json", "[{\"id\":\"amzn1.adg.product.a-1\",\"version\":\"v\",\"path\":\"/games/Yew\",\"size\":9}]")
+        ("store_cache/nile_library.json", "{\"library\":[{\"app_name\":\"amzn1.adg.product.a-1\",\"title\":\"Yew\",\"is_installed\":true,\"install\":{\"install_path\":\"/games/Yew\"}}]}")
+        ("sideload_apps/library.json", "{\"games\":[{\"runner\":\"sideload\",\"app_name\":\"m1\",\"title\":\"Mine\",\"is_installed\":true,\"install\":{\"executable\":\"/games/Mine/run.sh\",\"platform\":\"linux\",\"is_dlc\":false}},{\"app_name\":\"m2\",\"title\":\"Page\",\"is_installed\":true,\"install\":{\"executable\":\"\"},\"browserUrl\":\"https://example.com\"}]}")
+        // Files with sign-ins: a plugin that opened them would find no JSON.
+        ("legendaryConfig/legendary/user.json", "secret")
+        ("gog_store/auth.json", "secret")
+        ("gog_store/config.json", "secret")
+        ("nile_config/nile/user.json", "secret")
+    ]
+}
+
+fn t_line(r: gn.plugin.Record) -> str { "${r.id}|${r.name ?? "-"}|${r.install_dir}|${r.installed}|${r.owned}|${r.fields.lookup("runner") ?? "-"}|${r.fields.lookup("category") ?? "-"}|${r.fields.lookup("uid") ?? "-"}|${r.fields.lookup("local_only") ?? "-"}" }
+
+test "each library of Heroic gives its games" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let root = std.path.join(dir.path(), "heroic")
+        t_put(root, t_whole())?
+        let a = scan([std.path.join(dir.path(), "missing"), root.clone()])?
+        assert a.root == Option.Some(root)
+        assert [t_line(r) for r in a.records] == [
+            "Oak|Oak Tale|/games/Oak|true|true|legendary|1001|oak-space|true"
+            // Without the library there is no namespace, and the title has to do.
+            "Old|Old|/games/Old|true|false|legendary|-|-|true"
+            "Fir|Fir||false|true|legendary|1001|fir-space|true"
+            "Far|Far||true|true|legendary|1001|far-space|true"
+            "1207|Elm|/games/Elm|true|true|gog|5|1207|true"
+            "1300|Ash||false|true|gog|5|1300|true"
+            "amzn1.adg.product.a-1|Yew|/games/Yew|true|true|nile|23|amzn1.adg.product.a-1|-"
+            "m1|Mine|/games/Mine|true|false|sideload|-|-|-"
+            "m2|Page||true|false|sideload|-|-|-"
+        ]
+    }
+}
+
+test "the package and the Flatpak are both read, and no game comes twice" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let (one, two) = (std.path.join(dir.path(), "one"), std.path.join(dir.path(), "two"))
+        t_put(one, [("nile_config/nile/installed.json", "[{\"id\":\"a\",\"path\":\"/one/a\"}]")])?
+        t_put(two, [("nile_config/nile/installed.json", "[{\"id\":\"a\",\"path\":\"/two/a\"},{\"id\":\"b\",\"path\":\"/two/b\"}]")])?
+        assert [r.install_dir.clone() for r in scan([one.clone(), two, one.clone()])?.records] == ["/one/a", "/two/b"]
+    }
+}
+
+fn t_code(root: str) -> str needs { std.sys.Fs } { try { let _ = scan([root.clone()])?; "" } catch { gn.plugin.Fault { code, .. } => code } }
+
+test "no Heroic is no failure, and a file of another format is one" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let none = scan([std.path.join(dir.path(), "missing")])?
+        assert none.records.is_empty() && none.root is .None
+        // A Heroic that was only opened once.
+        let fresh = std.path.join(dir.path(), "fresh")
+        t_put(fresh, [("gog_store/installed.json", "{}"), ("store_cache/gog_library.json", "{\n}\n"), ("sideload_apps/library.json", "{}")])?
+        assert scan([fresh])?.records.is_empty()
+        let n: u64 = 0
+        for f in [
+            ("legendaryConfig/legendary/installed.json", "{\"Oak\":")
+            ("legendaryConfig/legendary/installed.json", "[1]")
+            ("store_cache/legendary_library.json", "{\"entries\":[]}")
+            ("gog_store/installed.json", "{\"games\":[]}")
+            ("nile_config/nile/installed.json", "{\"id\":\"a\"}")
+            ("sideload_apps/library.json", "{\"games\":{\"m1\":{}}}")
+        ] {
+            n += 1u64
+            let root = std.path.join(dir.path(), "bad$n")
+            t_put(root, [f.clone()])?
+            assert t_code(root) == "changed"
+        }
+    }
+}

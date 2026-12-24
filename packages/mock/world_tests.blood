@@ -44,5 +44,43 @@ test "a session of the mock ends with a recap that saves" {
     w.send(.Recap(.Save { status: .Some(.Finished), rating: .Some(40u64) }))
     assert w.snap.recap is .None && w.snap.rating_saved && w.snap.ratings_sent == 1u64
     let .Some(v) = w.snap.library.clone() else { assert false; return }
+    w.send(.Library(.Select { key: "steam:5", mode: .Replace }))
+    assert w.snap.library is .Some(l) && l.detail is .Some(d) && d.rating.value == .Known(.Some(40u64))
     assert v.rows.any(|r| r.key == "steam:5" && r.gamenode is .Some(g) && g.status == .Some(.Finished))
+}
+
+test "the mock shows sizes, achievements and the games that only take room" {
+    let w = World.new(Scenario { library: "large" }, 1_763_000_000)
+    let .Some(v) = w.snap.library.clone() else { assert false; return }
+    assert v.rows.any(|r| r.installed && r.size_bytes is .Some(_)) && v.rows.any(|r| r.achievements is .Some(_))
+    assert v.filter_counts.progress_offered
+    assert v.providers.any(|p| p.id == "steam" && p.can_uninstall) && !v.providers.any(|p| p.id != "steam" && p.can_uninstall)
+    let n = v.scope_counts.free_space
+    assert n > 0u64
+    w.send(.Library(.SetScope(.FreeSpace)))
+    assert w.snap.library is .Some(l) && l.rows.len() == n && l.shown_size.bytes > 0u64 && l.layout.sort.key is .SizeOnDisk
+}
+
+test "the mock has copies of its data, and makes more" {
+    let w = World.new(Scenario {}, 1_763_000_000)
+    w.send(.Copies(.Load))
+    assert w.snap.copies.listed && w.snap.copies.list[0].id == COPY_ID
+    let before = w.snap.copies.list.len()
+    w.send(.Copies(.Make))
+    assert w.snap.copies.made == 1u64 && w.snap.copies.list.len() == before + 1u64
+}
+
+test "the mock has months and years, and offers the last month once" {
+    let w = World.new(Scenario { summary: true }, 1_797_336_000)
+    let november = gn.contract.Period { year: 2026, month: 11 }
+    assert w.snap.library is .Some(l) && l.home.ready == .Some(november) && w.snap.summary is .None
+    w.send(.Summary(.Open(november)))
+    assert w.snap.summary is .Some(x) && x.period == november && x.bars.len() == 30u64 && x.seconds > 0 && x.can_next && !x.running
+    let sum: i64 = 0
+    if w.snap.summary is .Some(x) { for g in x.top { sum += g.seconds }; assert sum == x.seconds }
+    assert w.snap.library is .Some(l) && l.home.ready is .None
+    w.send(.Summary(.Open(gn.contract.Period { year: 2030 })))
+    assert w.snap.summary is .Some(x) && x.period == gn.contract.Period { year: 2026 } && x.bars.len() == 12u64 && x.running && !x.can_next
+    w.send(.Summary(.Close))
+    assert w.snap.summary is .None
 }

@@ -12,6 +12,7 @@ fn desk_error(status: i32) -> DeskError {
 /// `paths` (parts of its path) names is looked at, and the first valid id wins: the value of one of `variables`,
 /// the last part of the folder in one of `path_variables`, or what comes after `argument` in the command line
 /// when `argument_marker` is one of its arguments. With `digits`, an id is a number of at most that length.
+/// Without an id, the value of one of `name_variables` is the name of the game.
 @derive(Eq)
 pub struct ProcessRule {
     pub name: str
@@ -22,12 +23,13 @@ pub struct ProcessRule {
     pub argument_marker: str = ""
     pub argument: str = ""
     pub digits: u64 = 0
+    pub name_variables: Vec<str> = []
 }
 
-/// One running program. `started` is in milliseconds since 1970. `app` is `name:id` of the first rule that
-/// found an id, or empty.
+/// One running program. `started` is in milliseconds since 1970. `apps` has an answer of each rule
+/// that found one, in the order of the rules: `name:id`, or `name:=` and the name of the game.
 @derive(Eq)
-pub struct Process { pub pid: u32, pub parent: u32, pub started: i64, pub app: str = "", pub exe: str }
+pub struct Process { pub pid: u32, pub parent: u32, pub started: i64, pub apps: Vec<str> = [], pub exe: str }
 
 /// What the system knows about one file, without running it. `identity` stays the same when the file moves
 /// inside its disk.
@@ -48,6 +50,8 @@ pub shareable service Desk {
     /// `patterns` is a list such as `*.png;*.jpg`; empty shows every file.
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { DeskError }
     fn pick_folder(title: str) -> str fails { DeskError }
+    /// A file to write; `name` is what the window offers. The window asks before it takes a file that is there.
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { DeskError }
     /// Every running program. Only Linux uses `rules`.
     fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError }
     fn inspect(path: str) -> FileFacts fails { DeskError }
@@ -66,6 +70,8 @@ pub shareable service Desk {
     fn open(target: str) -> () fails { DeskError }
     /// Puts a text in the clipboard. `Unsupported` when this session has nothing that can keep it.
     fn copy_text(text: str) -> () fails { DeskError }
+    /// The disks that are fixed in this computer, such as `C:`. No removable, network or CD drive; none on Linux.
+    fn fixed_drives() -> Vec<str> { [] }
     fn reg_get(key: str, name: str) -> Option<str>
     fn reg_set(key: str, name: str, value: str) -> () fails { DeskError }
     fn reg_delete(key: str, name: str) -> () fails { DeskError }
@@ -108,6 +114,7 @@ fn rule_text(r: ProcessRule) -> str fails { DeskError } {
     for x in r.paths { fields.push("f$x") }
     for x in r.variables { fields.push("v$x") }
     for x in r.path_variables { fields.push("l$x") }
+    for x in r.name_variables { fields.push("g$x") }
     let out = ""
     for f in fields { if f.contains("\x1f") { fail DeskError.Failed }; if !out.is_empty() { out.push("\x1f") }; out.push(f) }
     out
@@ -116,8 +123,14 @@ fn rule_text(r: ProcessRule) -> str fails { DeskError } {
 fn one_process(line: str) -> Option<Process> {
     let p = line.split("\t")
     if p.len() != 5u64 { return .None }
-    let made = try { Option.Some(Process { pid: std.num.parse_u64(p[0])?.to_u32(), parent: std.num.parse_u64(p[1])?.to_u32(), started: std.num.parse_i64(p[2])?, app: p[3].clone(), exe: p[4].clone() }) } catch { _ => Option<Process>.None }
+    let made = try { Option.Some(Process { pid: std.num.parse_u64(p[0])?.to_u32(), parent: std.num.parse_u64(p[1])?.to_u32(), started: std.num.parse_i64(p[2])?, apps: if p[3].is_empty() { [] } else { [a.clone() for a in p[3].split("\x1f")] }, exe: p[4].clone() }) } catch { _ => Option<Process>.None }
     made
+}
+
+/// `A:` for bit 0, `B:` for bit 1, and so on.
+fn drive_names(bits: u32) -> Vec<str> {
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    [ "${letters[n..n + 1u64]}:" for n in 0..26u64 if ((bits.to_u64() >> n) & 1u64) == 1u64 ]
 }
 
 pub fn read_facts(row: str) -> Option<FileFacts> {
@@ -208,10 +221,12 @@ pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.ta
     }
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { DeskError } { work_text(4i32, [title.clone(), kind.clone(), patterns.clone()])? }
     fn pick_folder(title: str) -> str fails { DeskError } { work_text(5i32, [title.clone()])? }
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { DeskError } { work_text(16i32, [title.clone(), kind.clone(), patterns.clone(), name.clone()])? }
     fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError } {
         let parts: Vec<str> = []
         for r in rules { parts.push(rule_text(r)?) }
-        read_processes(work_text(6i32, parts)?)
+        // An empty list would say that every game ended.
+        read_processes(std.text.from_utf8(work(6i32, parts)?) ?? fail DeskError.Failed)
     }
     fn inspect(path: str) -> FileFacts fails { DeskError } { read_facts(work_text(10i32, [path.clone()])?) ?? fail DeskError.Failed }
     fn folder(path: str) -> str fails { DeskError } { work_text(11i32, [path.clone()])? }
@@ -251,18 +266,15 @@ pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.ta
         // On Linux the text needs an owner that stays: the clipboard service of the desktop, or a program.
         try { let _ = work(14i32, [text.clone()])? } catch { DeskError.Unsupported => give_text(text, clipboard_programs())?, e => fail e }
     }
-    fn reg_get(key: str, name: str) -> Option<str> {
-        let out: Vec<u8> = Vec.zeroed_u8(8192u64)
-        let n = Native.reg_get(key, name, mut out)
-        if n < 0 { return .None }
-        .Some(std.text.from_utf8(out[0..n.to_u64()].to_vec()) ?? "")
-    }
+    fn fixed_drives() -> Vec<str> { drive_names(Native.fixed_drives()) }
+    fn reg_get(key: str, name: str) -> Option<str> { registry_text(key, name) }
     fn reg_set(key: str, name: str, value: str) -> () fails { DeskError } { let s = Native.reg_set(key, name, value); if s != 0i32 { fail desk_error(s) } }
     fn reg_delete(key: str, name: str) -> () fails { DeskError } { let s = Native.reg_delete(key, name); if s != 0i32 { fail desk_error(s) } }
 }
 
 // --- one process, tray and outside events ------------------------------------------------------
 
+/// `Failed`: another process has the data folder and does not answer, or the folder cannot be used.
 @derive(Copy, Eq, Show)
 pub enum Instance { First, Forwarded, Failed }
 
@@ -272,7 +284,7 @@ pub fn claim_instance(dir: str, text: str) -> Instance needs { Native } {
     if r == 1i32 { .First } else if r == 0i32 { .Forwarded } else { .Failed }
 }
 
-/// The next outside event: `show`, `quit`, `tray on`, `tray off`, or what a second process sent.
+/// The next outside event: `show`, `quit`, `play` with a number, `tray on`, `tray off`, or what a second process sent.
 pub fn next_event() -> Option<str> needs { Native } {
     let empty: Vec<u8> = []
     let needed = Native.event_take(mut empty)

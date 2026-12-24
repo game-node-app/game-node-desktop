@@ -52,9 +52,8 @@ fn pick_collections(a: App, mut v: ui.View<Msg>, d: gn.contract.AddDialogView, w
         if d.new_collection is .Some(n) {
             v.col("new", ui.Box { h: .Hug, gap: 4.0 }, |mut v| {
                 v.row("r", ui.Box { h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center }, |mut v| {
-                    field_input(a, mut v, "f", "new-collection", a.t("Library::Collection name"), a.t("Library::Collection name"), gn.uikit.Input { focused: true })
                     let ready = n.can_create
-                    v.on_input(|move e| match e.kind { .Key { key, .. } => if key is .Enter && ready { .Send(.Lib(.CreateCollection)) } else { .Pass }, _ => .Pass })
+                    field_input_key(a, mut v, "f", "new-collection", a.t("Library::Collection name"), a.t("Library::Collection name"), gn.uikit.Input { focused: true }, |key| if key is .Enter && ready { .Send(.Lib(.CreateCollection)) } else { .Pass })
                     gn.uikit.button(mut v, "c", a.t("Library::Create"), gn.uikit.Btn { disabled: !n.can_create || n.creating, loading: n.creating }, .Lib(.CreateCollection))
                     gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Cancel"), gn.uikit.IconBtn { disabled: n.creating }, .Lib(.CancelNewCollection))
                 })

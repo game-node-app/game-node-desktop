@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "org.gamenode.plugin.xbox",
+  "kind": "provider",
+  "provider_id": "xbox",
+  "name": "Xbox",
+  "version": "1.0.0",
+  "description": "Games that the Xbox app installed on this computer.",
+  "api": {
+    "min": "2.0.0",
+    "max": "2.0.0"
+  },
+  "targets": [
+    {
+      "os": "windows",
+      "arch": "x86_64",
+      "abi": "msvc",
+      "entrypoint": "gamenode-plugin-xbox.exe"
+    }
+  ],
+  "publisher": {
+    "name": "GameNode"
+  },
+  "license": {
+    "expression": "GPL-3.0-only"
+  },
+  "permissions": [
+    {
+      "id": "library.discovery",
+      "required": true,
+      "reason": "Finds the installed games in the folders of the Xbox app."
+    }
+  ],
+  "native_access": [
+    "files"
+  ],
+  "provider": {
+    "category": 11,
+    "uid_field": "store_id",
+    "icon": "brand-xbox",
+    "launch": "shell:AppsFolder\\{id}!{application}",
+    "roots": {
+      "windows": [
+        {
+          "path": "%FixedDrives%\\"
+        }
+      ]
+    }
+  }
+}

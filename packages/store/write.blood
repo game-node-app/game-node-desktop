@@ -10,10 +10,12 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
     match c {
         .User(user) => save_user(tx, user)?
         .Settings(s) => save_settings(tx, s)?
-        .Sync(p) => { run(tx, sql"INSERT INTO playtime_preferences (id, sync_enabled, sync_explained) VALUES (1, ${p.enabled}, ${p.explained}) ON CONFLICT (id) DO UPDATE SET sync_enabled = excluded.sync_enabled, sync_explained = excluded.sync_explained")? }
+        .Sync(p) => { run(tx, sql"INSERT INTO playtime_preferences (id, sync_enabled, sync_explained, measured_explained) VALUES (1, ${p.enabled}, ${p.explained}, ${p.measured}) ON CONFLICT (id) DO UPDATE SET sync_enabled = excluded.sync_enabled, sync_explained = excluded.sync_explained, measured_explained = excluded.measured_explained")? }
         .Source(s) => { run(tx, sql"INSERT INTO playtime_preferences (id, source) VALUES (1, ${word(s)}) ON CONFLICT (id) DO UPDATE SET source = excluded.source")? }
         .Scheme(s) => { run(tx, sql"INSERT INTO app_state (id, previous_scheme_handler) VALUES (1, ${filled(s)}) ON CONFLICT (id) DO UPDATE SET previous_scheme_handler = excluded.previous_scheme_handler")? }
         .FoldersChecked(at) => { run(tx, sql"INSERT INTO app_state (id, folders_checked_at) VALUES (1, ${at}) ON CONFLICT (id) DO UPDATE SET folders_checked_at = excluded.folders_checked_at")? }
+        .SummarySeen(month) => { run(tx, sql"INSERT INTO app_state (id, summary_seen_month) VALUES (1, ${month}) ON CONFLICT (id) DO UPDATE SET summary_seen_month = excluded.summary_seen_month")? }
+        .UpdateLater { version, until } => { run(tx, sql"INSERT INTO app_state (id, update_later_version, update_later_until) VALUES (1, ${version}, ${until}) ON CONFLICT (id) DO UPDATE SET update_later_version = excluded.update_later_version, update_later_until = excluded.update_later_until")? }
         .Backups(b) => { run(tx, sql"INSERT OR REPLACE INTO backup_preferences (id, automatic, destination, retention) VALUES (1, ${b.automatic}, ${b.destination}, ${b.retention})")? }
         .StoreAccount { store, saved } => save_store_account(tx, store, saved)?
 
@@ -43,6 +45,7 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .AccountEntry { account, game, entry } => { need_account(tx, account)?; save_account_entry(tx, account, game, entry)? }
 
         .Session { account, session } => save_session(tx, account, session)?
+        .DropSession { account, id } => { run(tx, sql"DELETE FROM play_sessions WHERE account_id = ${account} AND id = ${id}")? }
         .Note { account, note } => {
             need_account(tx, account)?
             run(tx, sql"INSERT INTO diary_notes (id, account_id, entry_key, written_at, text) VALUES (${note.id}, ${account}, ${note.entry_key}, ${note.written_at}, ${note.text}) ON CONFLICT (id) DO UPDATE SET written_at = excluded.written_at, text = excluded.text")?
@@ -58,6 +61,8 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
             need_account(tx, account)?
             run(tx, sql"INSERT OR REPLACE INTO sync_summaries (account_id, completed_at, accepted_games, stores, held) VALUES (${account}, ${summary.completed_at}, ${summary.accepted_games}, ${summary.stores}, ${summary.held})")?
         }
+        .Measured { account, list, gone } => save_measured(tx, account, list, gone)?
+        .Elsewhere { account, list } => save_elsewhere(tx, account, list)?
         .Achievements { store, account, games } => save_achievements(tx, store, account, games)?
         .DropAchievements { store, account } => { run(tx, sql"DELETE FROM achievement_games WHERE store = ${store} AND store_account_id = ${account}")? }
 

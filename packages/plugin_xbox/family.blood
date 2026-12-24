@@ -1,0 +1,34 @@
+/// The name of a package as Windows makes it from the identity: `Name_publisherhash`.
+namespace gn.xbox
+
+const LETTERS: str = "0123456789abcdefghjkmnpqrstvwxyz"
+
+/// The first 64 bits of the SHA-256 of the publisher in UTF-16LE, in groups of five bits; the last group gets one zero.
+pub fn publisher_id(publisher: str) -> str {
+    let wide = std.bytes.Bytes.new()
+    for c in publisher.chars() {
+        if c < 0x10000u32 { wide.push_u16_le(c.to_u16()) } else {
+            let rest = c - 0x10000u32
+            wide.push_u16_le((0xD800u32 + (rest >> 10u32)).to_u16())
+            wide.push_u16_le((0xDC00u32 + (rest & 0x3FFu32)).to_u16())
+        }
+    }
+    let sum = std.crypto.sha256(wide.view_of())
+    let bits: u64 = 0
+    for n in 0..8u64 { bits = (bits << 8u64) | sum[n].to_u64() }
+    let out = ""
+    for n in 0..13u64 {
+        let k = if n < 12u64 { (bits >> (59u64 - n * 5u64)) & 31u64 } else { (bits & 15u64) << 1u64 }
+        out.push(LETTERS[k..k + 1u64])
+    }
+    out
+}
+
+/// The family name, or "" for an identity that Windows does not allow.
+pub fn family_name(name: str, publisher: str) -> str {
+    if name.is_empty() || name.len() > 50u64 || publisher.is_empty() || !simple(name) { return "" }
+    "${name}_${publisher_id(publisher)}"
+}
+
+/// Only letters, digits, `.` and `-`.
+fn simple(s: str) -> bool { for n in 0..s.len() { let c = s.byte(n); if !(std.text.is_ascii_alnum(c) || c == '.' || c == '-') { return false } }; !s.is_empty() }

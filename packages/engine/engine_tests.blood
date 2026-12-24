@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5 }
+struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {} }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -12,6 +12,7 @@ layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
         let body = std.text.from_utf8(request.body.clone()) ?? ""
         let (path, refuse) = std.sync.Shared.with_mutex(lab, |mut l| { l.sent.push("${request.method} ${request.url} $body"); (request.url.clone(), l.refuse) })
         if refuse { return gn.net.Response { status: 401u32 } }
+        if path.contains("playtime/desktop") { return std.sync.Shared.with_mutex(lab, |mut l| l.desktop.answer(request.method, body)) }
         let out = "{}"
         if path.contains("auth/sign-in/social") { out = "{\"url\":\"https://accounts.example/x\"}" }
         else if path.contains("auth/get-session") { out = "{\"user\":{\"id\":\"u1\",\"name\":\"Ana\"}}" }
@@ -35,13 +36,14 @@ layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk {
     fn secret_delete(name: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| { let _ = l.secrets.remove(name) }) }
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { for f in std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()) { if f.path == path { return f.clone() } }; fail gn.os.DeskError.NotFound }
     fn folder(path: str) -> str fails { gn.os.DeskError } { path.clone() }
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { (std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()).filter(|f| f.path.starts_with("$folder/")), false) }
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { fail gn.os.DeskError.NotFound }
-    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| { l.rules = rules.clone(); l.procs.clone() }) }
+    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { let (list, blind) = std.sync.Shared.with_mutex(lab, |mut l| { l.rules = rules.clone(); (l.procs.clone(), l.blind) }); if blind { fail gn.os.DeskError.Failed }; list }
     fn run(dir: str, args: Vec<str>) -> (i64, str) fails { gn.os.DeskError } { let made = std.sync.Shared.with_mutex(lab, |mut l| l.login.clone()); (if made.is_empty() { 1 } else { 0 }, made) }
-    fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { 1u32 }
+    fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.spawned.push(args.clone())); 1u32 }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } {}
     fn open(target: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.opened.push(target.clone())) }
     fn copy_text(text: str) -> () fails { gn.os.DeskError } { if std.sync.Shared.with_mutex(lab, |mut l| { if !l.no_clipboard { l.copied.push(text.clone()) }; l.no_clipboard }) { fail gn.os.DeskError.Unsupported } }
@@ -58,6 +60,7 @@ layer gn.os.Desk.Indoors: gn.os.Desk needs { gn.os.Desk } {
     fn secret_delete(name: str) -> () fails { gn.os.DeskError } { gn.os.Desk.secret_delete(name)? }
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { gn.os.Desk.pick_file(title, kind, patterns)? }
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { gn.os.Desk.pick_folder(title)? }
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { gn.os.Desk.pick_save(title, kind, patterns, name)? }
     fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes(rules)? }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
     fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
@@ -91,7 +94,7 @@ layer Stores.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Stores {
     fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.sent.push("sign out ${session.id}")) }
 }
 
-const SHOP: str = "{\"schema\":1,\"id\":\"org.example.shop\",\"kind\":\"provider\",\"provider_id\":\"shop\",\"name\":\"Shop\",\"version\":\"1.0.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.0.0\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"entrypoint\":\"shop\"}],\"license\":{\"expression\":\"MIT\"},\"permissions\":[{\"id\":\"library.discovery\",\"reason\":\"x\"},{\"id\":\"library.catalog\",\"reason\":\"x\"},{\"id\":\"account.session\",\"reason\":\"x\"},{\"id\":\"playtime.counter\",\"reason\":\"x\"},{\"id\":\"achievements.read\",\"reason\":\"x\"}],\"provider\":{\"category\":1,\"save_list\":\"shop\",\"process_rules\":{\"programs\":[\"shop-run\"],\"variables\":[\"SHOP_ID\"],\"digits\":10},\"shared_label\":\"Shop Family\",\"launch\":\"shop://run/{id}\",\"install\":\"shop://page/{id}\",\"details\":\"shop://page/{id}\",\"icon_hosts\":[\"media.shop.example\"],\"playtime\":{\"source\":\"shop\"},\"login\":{\"start\":\"https://shop.example/\",\"title\":\"Shop\",\"hosts\":[\"shop.example\"],\"cookie_urls\":[\"https://shop.example/\"],\"cookies\":[\"who\"],\"origin\":\"https://shop.example\",\"sign_out\":true}}}"
+const SHOP: str = "{\"schema\":1,\"id\":\"org.example.shop\",\"kind\":\"provider\",\"provider_id\":\"shop\",\"name\":\"Shop\",\"version\":\"1.0.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.0.0\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"entrypoint\":\"shop\"}],\"license\":{\"expression\":\"MIT\"},\"permissions\":[{\"id\":\"library.discovery\",\"reason\":\"x\"},{\"id\":\"library.catalog\",\"reason\":\"x\"},{\"id\":\"account.session\",\"reason\":\"x\"},{\"id\":\"playtime.counter\",\"reason\":\"x\"},{\"id\":\"achievements.read\",\"reason\":\"x\"}],\"provider\":{\"category\":1,\"save_list\":\"shop\",\"process_rules\":{\"programs\":[\"shop-run\"],\"variables\":[\"SHOP_ID\"],\"digits\":10},\"shared_label\":\"Shop Family\",\"launch\":\"shop://run/{id}\",\"install\":\"shop://page/{id}\",\"uninstall\":\"shop://remove/{id}\",\"details\":\"shop://page/{id}\",\"icon_hosts\":[\"media.shop.example\"],\"playtime\":{\"source\":\"shop\"},\"login\":{\"start\":\"https://shop.example/\",\"title\":\"Shop\",\"hosts\":[\"shop.example\"],\"cookie_urls\":[\"https://shop.example/\"],\"cookies\":[\"who\"],\"origin\":\"https://shop.example\",\"sign_out\":true}}}"
 
 fn shop() -> Vec<Plugin> { try { [Plugin { manifest: gn.plugin.Manifest.read(std.bytes.of_str(SHOP), true)?, exe: "/none", official: true }] } catch { _ => [] } }
 
@@ -168,10 +171,11 @@ test "sign-in, scan, matching, the store account and play time work together" {
             settle_all(mut c, lab)
             assert c.snap.achievements is .Some(b) && b.achievements[0].icon_file is .Some(f) && f.starts_with("achievement-icons/") && b.achievements[1].icon_gray_file is .None
             assert c.snap.achievements is .Some(a) && a.all == 2u64 && a.unlocked == 1u64 && a.achievements[1].name.is_empty()
+            assert row(c, "shop:10") is .Some(p) && p.achievements is .Some(n) && n.unlocked == 1u32 && n.total == 2u32
 
             // A running game, then its end.
             c.handle(.Command(.SetPlaytimeSource(.Internal)))
-            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 5u32, parent: 1u32, started: 1_000_000, app: "shop:10", exe: "/usr/bin/shop-run" }, gn.os.Process { pid: 6u32, parent: 5u32, started: 1_000_000, exe: "/usr/bin/helper" }] })
+            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 5u32, parent: 1u32, started: 1_000_000, apps: ["shop:10"], exe: "/usr/bin/shop-run" }, gn.os.Process { pid: 6u32, parent: 5u32, started: 1_000_000, exe: "/usr/bin/helper" }] })
             c.now = 1100
             c.tick()
             settle_all(mut c, lab)
@@ -180,6 +184,10 @@ test "sign-in, scan, matching, the store account and play time work together" {
             let rules = std.sync.Shared.with_mutex(lab, |mut l| l.rules.clone())
             assert rules == [gn.os.ProcessRule { name: "shop", programs: ["shop-run"], variables: ["SHOP_ID"], digits: 10u64 }]
             c.handle(.Command(.Launch { key: "shop:10", kind: .Play }))
+            assert c.snap.launch is .None
+            // A running game is not taken away, and one that is not here cannot be.
+            c.handle(.Command(.Launch { key: "shop:10", kind: .Uninstall }))
+            c.handle(.Command(.Launch { key: "shop:20", kind: .Uninstall }))
             assert c.snap.launch is .None
             std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [] })
             c.now = 1200
@@ -190,6 +198,11 @@ test "sign-in, scan, matching, the store account and play time work together" {
             c.handle(.Command(.Launch { key: "shop:20", kind: .Install }))
             settle_all(mut c, lab)
             assert std.sync.Shared.with_mutex(lab, |mut l| l.opened[1].clone()) == "shop://page/20"
+            c.handle(.Command(.Launch { key: "shop:10", kind: .Uninstall }))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened[2].clone()) == "shop://remove/10"
+            // The app itself takes nothing away: the next scan of the store tells what is left.
+            assert row(c, "shop:10") is .Some(p) && p.installed
 
             // The store session ends: the identity stays, the games stay.
             std.sync.Shared.with_mutex(lab, |mut l| { l.expired = true })
@@ -288,8 +301,12 @@ test "captures of a game come from its own folder, and from the shared ones at t
 
 /// Starts and ends a session of the only game of the shop.
 fn play_once(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, from: i64, to: i64) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
-    std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 5u32, parent: 1u32, started: from * 1000, app: "shop:10", exe: "/usr/bin/shop-run" }] })
-    for at in [from, to, to + 5] {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 5u32, parent: 1u32, started: from * 1000, apps: ["shop:10"], exe: "/usr/bin/shop-run" }] })
+    let looks: Vec<i64> = [from]
+    while looks[looks.len() - 1u64] + 60 < to { looks.push(looks[looks.len() - 1u64] + 60) }
+    looks.push(to)
+    looks.push(to + 5)
+    for at in looks {
         // The session ends when the process was seen last.
         if at > to { std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [] }) }
         c.now = at
@@ -342,7 +359,7 @@ test "the app works without an account, and the account that signs in gets the p
 }
 
 fn game_at(key: str, dir: str, by_app: bool) -> Watched { Watched { key: key.clone(), dir: dir.clone(), provider: gn.contract.provider_of(key), store_id: gn.contract.store_id_of(key), by_app, manual: false, game_id: .None, depth: dir.len() } }
-fn seen_process(app: str, exe: str) -> gn.os.Process { gn.os.Process { pid: 5u32, parent: 1u32, started: 1, app: app.clone(), exe: exe.clone() } }
+fn seen_process(app: str, exe: str) -> gn.os.Process { gn.os.Process { pid: 5u32, parent: 1u32, started: 1, apps: if app.is_empty() { [] } else { app.split("|").clone() }, exe: exe.clone() } }
 
 test "a store with process rules knows its games by id, others by folder" {
     let all: Vec<Watched> = [game_at("shop:10", "/games/a", true), game_at("mall:10", "/games/b", true), game_at("disk:1", "/games/c", false)]
@@ -351,6 +368,62 @@ test "a store with process rules knows its games by id, others by folder" {
     assert owner_of(seen_process("shop:11", "/usr/bin/run"), all) == ""
     assert owner_of(seen_process("", "/games/a/x"), all) == ""
     assert owner_of(seen_process("", "/games/c/x"), all) == "disk:1"
+}
+
+test "a process with the answers of two stores goes to the first one that has the game" {
+    let named = game_at("rack:3", "", true)
+    named.named = "rack:=Oak: the Tale"
+    let all: Vec<Watched> = [game_at("shop:10", "/games/a", true), game_at("mall:10", "/games/b", true), named, game_at("disk:1", "/games/c", false)]
+    assert owner_of(seen_process("mall:10|shop:10", "/x"), all) == "mall:10"
+    assert owner_of(seen_process("shop:10|mall:10", "/x"), all) == "shop:10"
+    // The compatibility tool gives a zero, or the game of the shop itself is started by another launcher.
+    assert owner_of(seen_process("shop:0|mall:10", "/x"), all) == "mall:10"
+    assert owner_of(seen_process("mall:11|shop:10", "/x"), all) == "shop:10"
+    assert owner_of(seen_process("rack:=Oak: the Tale|shop:10", "/games/c/x"), all) == "rack:3"
+    assert owner_of(seen_process("rack:=Oak", "/x"), all) == ""
+    // A game without a name is not known by one.
+    assert owner_of(seen_process("rack:=", "/x"), [game_at("rack:4", "", true)]) == ""
+}
+
+fn rule_shop(id: str, priority: u64) -> Plugin fails { gn.plugin.Bad } {
+    let text = std.text.replace(std.text.replace(SHOP, "org.example.shop", "org.example.$id"), "\"provider_id\":\"shop\"", "\"provider_id\":\"$id\"")
+    Plugin { manifest: gn.plugin.Manifest.read(std.bytes.of_str(std.text.replace(text, "\"digits\":10", "\"name_variables\":[\"TITLE\"],\"priority\":$priority")), true)?, exe: "/none", official: true }
+}
+
+test "the rules of stores with installed games are in the order of their priority" {
+    let c = Core.new(Setup { paths: gn.os.DataPaths.at("/nowhere"), storage: .PrivateFile, plugins: [rule_shop("ash", 0u64)?, rule_shop("elm", 10u64)?, rule_shop("fir", 90u64)?, rule_shop("oak", 20u64)?] }, 1000)
+    for id in ["ash", "elm", "oak"] { c.m.entries.insert("$id:1", gn.library.Entry { key: "$id:1", provider: id.clone(), store_id: "1", installed: true }) }
+    c.m.entries.insert("fir:1", gn.library.Entry { key: "fir:1", provider: "fir", store_id: "1", owned: true })
+    let rules = process_rules(c)
+    assert [r.name.clone() for r in rules] == ["oak", "elm", "ash"]
+    assert rules[0].name_variables == ["TITLE"]
+}
+
+test "a place can name every fixed drive" {
+    let names: Map<str, str> = Map.new()
+    names.insert("ProgramData", "C:\\ProgramData")
+    assert places_of("%FixedDrives%\\", "", names, ["C:", "E:"]) == ["C:\\", "E:\\"]
+    assert places_of("%FixedDrives%\\Games", "", names, []).is_empty()
+    assert places_of("%ProgramData%\\Shop", "", names, ["C:", "E:"]) == ["C:\\ProgramData\\Shop"]
+}
+
+test "an entry with an exact program matches only that program" {
+    let all: Vec<Watched> = [Watched { program: .Some("/usr/games/quest"), ..game_at("disk:quest", "/usr/games", false) }, Watched { program: .Some("/usr/games/tux"), ..game_at("disk:tux", "/usr/games", false) }, Watched { program: .Some(""), ..game_at("disk:script", "/usr/games", false) }, game_at("disk:own", "/usr/games/own", false)]
+    assert owner_of(seen_process("", "/usr/games/tux"), all) == "disk:tux"
+    assert owner_of(seen_process("", "/usr/games/quest"), all) == "disk:quest"
+    // Another program of the shared folder is no game, and an entry without a program still has its folder.
+    assert owner_of(seen_process("", "/usr/games/editor"), all) == "" && owner_of(seen_process("", "/usr/games/tux2"), all) == ""
+    assert owner_of(seen_process("", "/usr/games/own/bin/run"), all) == "disk:own"
+}
+
+test "an address takes the id and the fields of a game" {
+    let fields: Map<str, str> = Map.new()
+    fields.insert("runner", "gog")
+    fields.insert("bad", "a&b=c")
+    assert fill_address("x://run?id={id}&runner={runner}", "1.a-B_", fields) == "x://run?id=1.a-B_&runner=gog"
+    assert fill_address("x://run/{id}", "10", fields) == "x://run/10"
+    for a in ["x://{id}/{bad}", "x://{id}/{none}", "x://{id}/{runner", ""] { assert fill_address(a, "1", fields) == "" }
+    assert fill_address("x://{id}/{runner}", "a b", fields) == ""
 }
 
 test "the log keeps ten days, hides the user's folder and shows its end" {

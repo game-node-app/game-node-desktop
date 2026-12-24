@@ -1,0 +1,290 @@
+/// The summary of a month or a year: counted from the sessions of this computer while its page is open, and
+/// gone after it. The database tells when the days began, and the achievements of that time.
+namespace gn.engine
+
+/// A counter of a store that is this much above our sessions saw play from before them.
+const OLDER_PLAY: i64 = 1800
+/// How many days of a new month offer the summary of the last one, and the play that is worth it.
+const READY_DAYS: i64 = 7
+const READY_MONTH: i64 = 18000
+const READY_YEAR: i64 = 72000
+
+/// Unix seconds at which the days of a period begin, with the end of the last one, and at which the period
+/// before it begins.
+@derive(Eq)
+pub struct SummaryDays { pub before: i64, pub starts: Vec<i64>, pub since_offset: Option<i64> = .None }
+
+pub struct Summary {
+    open: Option<gn.contract.Period> = .None
+    days: Option<SummaryDays> = .None
+    unlocked: Vec<gn.store.Unlocked> = []
+    /// A window for a file is open.
+    saving: bool = false
+    /// The month in which the card of Home went away.
+    seen: Option<i64> = .None
+}
+
+/// A visible session, or what there is of one that still runs.
+struct Span { key: str, from: i64, to: i64 }
+
+/// What the sessions say about a period.
+struct Tally {
+    since: Option<i64> = .None
+    seconds: i64 = 0
+    days: u64 = 0
+    /// The games with their seconds, the most played first.
+    games: Vec<(str, i64)> = []
+    /// Games without a session before the period.
+    fresh: Vec<str> = []
+    longest: Option<Span> = .None
+    bars: Vec<i64> = []
+    before: i64 = 0
+}
+
+// --- days --------------------------------------------------------------------------------------
+
+/// The second at which a day of the calendar begins. `offset` gives local time minus UTC at a second, because
+/// daylight saving time changes it in the year.
+fn day_start(day: i64, offset: |i64| -> i64) -> i64 {
+    let wall = day * 86400
+    let one = wall - offset(wall)
+    let two = wall - offset(one)
+    if two + offset(two) == wall { return two }
+    if one + offset(one) == wall { return one }
+    // The clock jumped over midnight, so the day begins at the jump.
+    std.num.max<i64>(one, two)
+}
+
+fn summary_days(p: gn.contract.Period, offset: |i64| -> i64) -> SummaryDays {
+    let first = p.first_day()
+    let starts: Vec<i64> = []
+    for n in 0..p.days() + 1u64 { starts.push(day_start(first + n.to_i64(), |at| offset(at))) }
+    SummaryDays { before: day_start(p.previous().first_day(), |at| offset(at)), starts }
+}
+
+fn shared_part(s: Span, from: i64, to: i64) -> i64 { std.num.max<i64>(0, std.num.min<i64>(s.to, to) - std.num.max<i64>(s.from, from)) }
+
+/// The day of a second that is in the period.
+fn day_at(starts: Vec<i64>, at: i64) -> u64 {
+    let last = starts.len() - 2u64
+    let n = std.num.min<u64>(last, ((at - starts[0]) / 86400).to_u64())
+    while n > 0u64 && starts[n] > at { n -= 1u64 }
+    while n < last && starts[n + 1u64] <= at { n += 1u64 }
+    n
+}
+
+fn tally(p: gn.contract.Period, d: SummaryDays, spans: Vec<Span>) -> Tally {
+    let out = Tally {}
+    let count = p.days()
+    let (from, to) = (d.starts[0], d.starts[count])
+    let days: Vec<i64> = [0i64 for _ in 0..count]
+    let first: Map<str, i64> = Map.new()
+    let sums: Map<str, i64> = Map.new()
+    for s in spans {
+        out.since = .Some(std.num.min<i64>(out.since ?? s.from, s.from))
+        first.insert(s.key.clone(), std.num.min<i64>(first.lookup(s.key) ?? s.from, s.from))
+        out.before += shared_part(s, d.before, from)
+        let part = shared_part(s, from, to)
+        if part == 0 { continue }
+        out.seconds += part
+        sums.insert(s.key.clone(), (sums.lookup(s.key) ?? 0) + part)
+        let begin = std.num.max<i64>(s.from, from)
+        if out.longest is .None || out.longest is .Some(x) && part > x.to - x.from { out.longest = .Some(Span { key: s.key.clone(), from: begin, to: begin + part }) }
+        let n = day_at(d.starts, begin)
+        while n < count && d.starts[n] < s.to { days[n] += shared_part(s, d.starts[n], d.starts[n + 1u64]); n += 1u64 }
+    }
+    for x in days { if x >= DIARY_FROM { out.days += 1u64 } }
+    for key in sums.keys_view() {
+        let sum = sums.lookup(key) ?? 0
+        if sum < DIARY_FROM { continue }
+        out.games.push((key.clone(), sum))
+        if (first.lookup(key) ?? 0) >= from { out.fresh.push(key.clone()) }
+    }
+    out.games.sort_by(|x, y| y.1.cmp(x.1).then(x.0.cmp(y.0)))
+    if p.month > 0u64 { out.bars = move days; return out }
+    let at: u64 = 0
+    for month in 1u64..13u64 {
+        let end = at + gn.contract.Period { year: p.year, month }.days()
+        let sum: i64 = 0
+        for n in at..end { sum += days[n] }
+        out.bars.push(sum)
+        at = end
+    }
+    out
+}
+
+/// The sessions of games that are in the library and not hidden.
+fn summary_spans(c: Core) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let shown: Map<str, bool> = Map.new()
+    for s in c.play.sessions {
+        let to = s.ended_at ?? c.now
+        if to - s.started_at < DIARY_FROM && s.ended_at is .Some(_) { continue }
+        if !shown.contains(s.key) { shown.insert(s.key.clone(), c.m.row(s.key) is .Some(r) && !r.hidden) }
+        if shown.lookup(s.key) == .Some(true) { out.push(Span { key: s.key.clone(), from: s.started_at, to }) }
+    }
+    out
+}
+
+// --- the page ----------------------------------------------------------------------------------
+
+fn summary_input(mut c: Core, x: gn.contract.SummaryInput) {
+    match x {
+        .Open(p) => summary_open(mut c, p)
+        .Close => { c.summary = Summary { saving: c.summary.saving, seen: c.summary.seen } }
+        .CopyImage(card) => { if summary_card(c, card) is .Some(made) { c.jobs.push(.CopyImage { exe: c.setup.exe.clone(), card: made }) } }
+        .SaveImage(card) => {
+            let (.Some(made), .Some(p)) = (summary_card(c, card), c.summary.open) else { return }
+            if c.summary.saving { return }
+            c.summary.saving = true
+            let t = host_texts(c)
+            let month = if p.month == 0u64 { "" } else if p.month < 10u64 { "-0${p.month}" } else { "-${p.month}" }
+            c.jobs.push(.SaveImage { exe: c.setup.exe.clone(), card: made, title: t.pick_image, kind: t.kind_cover, name: "GameNode ${p.year}$month.png" })
+        }
+        .DismissReady => summary_seen(mut c)
+    }
+}
+
+fn this_month(c: Core) -> gn.contract.Period { gn.contract.Period.month_at(c.now, c.setup.info.utc_offset) }
+
+/// The month or the year of a second with a given offset, as `like` is one or the other.
+fn period_of_at(at: i64, utc_offset: i64, like: gn.contract.Period) -> gn.contract.Period {
+    let month = gn.contract.Period.month_at(at, utc_offset)
+    if like.month == 0u64 { month.whole_year() } else { month }
+}
+
+/// The month or the year of a second, as `like` is one or the other.
+fn period_of(c: Core, at: i64, like: gn.contract.Period) -> gn.contract.Period { period_of_at(at, c.setup.info.utc_offset, like) }
+
+fn earliest_span(spans: Vec<Span>) -> Option<i64> {
+    let out: Option<i64> = .None
+    for s in spans { out = .Some(std.num.min<i64>(out ?? s.from, s.from)) }
+    out
+}
+
+fn whole_day_of(at: i64) -> i64 { let d = at / 86400; if at % 86400 < 0 { d - 1 } else { d } }
+
+fn summary_open(mut c: Core, asked: gn.contract.Period) {
+    let p = asked
+    let since = c.now
+    for s in summary_spans(c) { since = std.num.min<i64>(since, s.from) }
+    let (first, last) = (period_of(c, since, p), period_of(c, c.now, p))
+    if p.first_day() < first.first_day() { p = first }
+    if p.first_day() > last.first_day() { p = last }
+    if summary_ready(c) == .Some(p) { summary_seen(mut c) }
+    c.summary = Summary { open: .Some(p), saving: c.summary.saving, seen: c.summary.seen }
+    summary_ask(mut c)
+}
+
+/// Asks the database again, for example after a store told new achievements.
+fn summary_ask(mut c: Core) {
+    let .Some(period) = c.summary.open else { return }
+    let since = earliest_span(summary_spans(c))
+    c.writes.push(.ReadSummary { period, utc_offset: c.setup.info.utc_offset, since, owners: [(s.store.clone(), s.owner.clone()) for s in c.ach.stores if !s.owner.is_empty()] })
+}
+
+fn summary_read(mut c: Core, period: gn.contract.Period, days: SummaryDays, unlocked: Vec<gn.store.Unlocked>) {
+    if c.summary.open != .Some(period) { return }
+    c.summary.days = .Some(days.clone())
+    c.summary.unlocked = unlocked.clone()
+    if rarest(c) is .Some(x) && x.icon is .Some(_) { ach_ask_icons(mut c, gn.contract.provider_of(x.key), [gn.contract.AchievementRecord { id: "", name: x.name.clone(), icon_file: x.icon.clone(), unlocked: true }]) }
+    c.dirty = true
+}
+
+/// Another account opens: its sessions come later.
+fn summary_reset(mut c: Core) { c.summary.days = .None; c.summary.unlocked = [] }
+
+fn visible(c: Core, key: str) -> bool { c.m.row(key) is .Some(r) && !r.hidden }
+
+fn rarest(c: Core) -> Option<gn.store.Unlocked> {
+    let out: Option<gn.store.Unlocked> = .None
+    let least: u64 = 0
+    for x in c.summary.unlocked {
+        let .Some(n) = x.rarity else { continue }
+        if (out is .None || n < least) && visible(c, x.key) { least = n; out = .Some(x.clone()) }
+    }
+    out
+}
+
+fn summary_publish(mut c: Core) {
+    c.snap.summary = .None
+    let .Some(p) = c.summary.open else { return }
+    if !c.watched { return }
+    let spans = summary_spans(c)
+    let v = gn.contract.SummaryView { period: p, loading: true, can_next: p.first_day() < period_of(c, c.now, p).first_day() }
+    for s in spans { v.since = .Some(std.num.min<i64>(v.since ?? s.from, s.from)) }
+    v.can_back = v.since is .Some(at) && period_of(c, at, p).first_day() < p.first_day()
+    let .Some(d) = c.summary.days.clone() else { c.snap.summary = .Some(move v); return }
+    let since_offset = d.since_offset ?? c.setup.info.utc_offset
+    if v.since is .Some(at) {
+        v.can_back = period_of_at(at, since_offset, p).first_day() < p.first_day()
+        v.since_day = .Some(whole_day_of(at + since_offset))
+    }
+    let t = tally(p, d, spans)
+    v.loading = false
+    v.running = c.now < d.starts[d.starts.len() - 1u64]
+    v.seconds = t.seconds
+    v.days = t.days
+    v.games = t.games.len()
+    v.bars = t.bars.clone()
+    v.before = if t.before >= DIARY_FROM { .Some(t.before) } else { .None }
+    v.fair = !v.running && v.since is .Some(at) && at <= d.before
+    for key in t.fresh {
+        let ours: i64 = 0
+        for s in spans { if s.key == key { ours += s.to - s.from } }
+        if !(c.play.totals.lookup(key) is .Some(x) && x.seconds - ours > OLDER_PLAY) { v.fresh += 1u64 }
+    }
+    for n in 0..std.num.min<u64>(t.games.len(), gn.contract.SUMMARY_TOP) {
+        let (key, seconds) = t.games[n]
+        if c.m.row(key) is .Some(row) { v.top.push(gn.contract.SummaryGame { key: key.clone(), title: row.title.clone(), cover_file: row.cover_file.clone(), seconds }) }
+    }
+    if t.longest is .Some(s) {
+        if c.m.row(s.key) is .Some(row) {
+            let day = p.first_day() + day_at(d.starts, s.from).to_i64()
+            v.longest = .Some(gn.contract.SummarySession { key: s.key.clone(), title: row.title.clone(), started_at: s.from, seconds: s.to - s.from, day: .Some(day) })
+        }
+    }
+    for x in c.summary.unlocked { if visible(c, x.key) { v.unlocks += x.count } }
+    if rarest(c) is .Some(x) { if c.m.row(x.key) is .Some(row) { v.rarest = .Some(gn.contract.SummaryUnlock { game: row.title.clone(), name: x.name.clone(), centi: x.rarity ?? 0u64, icon_file: icon_file(c, x.icon) }) } }
+    c.snap.summary = .Some(move v)
+}
+
+/// The interface gives the texts; the covers are those of the games on the page.
+fn summary_card(c: Core, asked: gn.contract.SummaryCard) -> Option<gn.contract.Card> {
+    let .Some(v) = c.snap.summary else { return .None }
+    let covers = c.setup.paths.covers_dir()
+    let games: Vec<gn.contract.SummaryCardGame> = []
+    for g in asked.games {
+        if games.len() == gn.contract.SUMMARY_COVERS { break }
+        for t in v.top { if t.key == g.key { games.push(gn.contract.SummaryCardGame { cover: if t.cover_file is .Some(f) { gn.os.join(covers, f) } else { "" }, ..g.clone() }) } }
+    }
+    .Some(.Summary(gn.contract.SummaryCard { games, ..asked.clone() }))
+}
+
+// --- the card of Home --------------------------------------------------------------------------
+
+/// The user took the card away, or opened what it offers.
+fn summary_seen(mut c: Core) {
+    let month = this_month(c).serial()
+    if c.summary.seen == .Some(month) { return }
+    c.summary.seen = .Some(month)
+    c.writes.push(.Write([.SummarySeen(month)]))
+}
+
+/// The last month, or in January the last year, for some days and only after enough play.
+fn summary_ready(c: Core) -> Option<gn.contract.Period> {
+    let now = this_month(c)
+    let zone = c.setup.info.utc_offset
+    if c.now + zone >= (now.first_day() + READY_DAYS) * 86400 || c.summary.seen == .Some(now.serial()) { return .None }
+    let spans = summary_spans(c)
+    let last = now.previous()
+    if now.month == 1u64 && played_in(spans, last.whole_year(), zone) >= READY_YEAR { return .Some(last.whole_year()) }
+    if played_in(spans, last, zone) >= READY_MONTH { .Some(last) } else { .None }
+}
+
+/// About how long; an hour of daylight saving time does not matter for the card.
+fn played_in(spans: Vec<Span>, p: gn.contract.Period, zone: i64) -> i64 {
+    let out: i64 = 0
+    for s in spans { out += shared_part(s, p.first_day() * 86400 - zone, p.next().first_day() * 86400 - zone) }
+    out
+}

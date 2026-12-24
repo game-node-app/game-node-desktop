@@ -28,6 +28,7 @@ pub fn game_menu(a: App, mut v: ui.View<Msg>) {
         items.push(gn.uikit.MenuItem { label: a.t("Library::Play"), icon: .Some(.PlayerPlay), keys: if act.play.ok() { "Enter" } else { "" }, disabled: !act.play.ok(), note: why_not(a, act.play), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Play })) })
         if !r.installed && act.install != gn.contract.Availability.Disabled(.NoInstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Install"), icon: .Some(.Download), disabled: !act.install.ok(), note: why_not(a, act.install), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Install })) }) }
         if r.installed && !dir.is_empty() { items.push(gn.uikit.item(a.t("Library::Open install folder"), .FolderOpen, .Do(.OpenFolder(r.key.clone())))) }
+        if r.installed && act.uninstall != gn.contract.Availability.Disabled(.NoUninstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Uninstall in the store…"), icon: .Some(.Trash), disabled: !act.uninstall.ok(), note: why_not(a, act.uninstall), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Uninstall })) }) }
         items.push(gn.uikit.divider())
     }
     let add = gn.uikit.MenuItem<Msg> { label: a.t("Library::Add to GameNode…"), icon: .Some(.Plus), disabled: !act.add_to_gamenode.ok(), note: why_not(a, act.add_to_gamenode), msg: .Some(.Lib(.OpenAdd)) }
@@ -87,6 +88,7 @@ pub fn more_menu(a: App, mut v: ui.View<Msg>) {
     if running && gn.contract.is_manual_key(r.key) { items.push(gn.uikit.item(a.t("Detail::Stop custom launch"), .PlayerStop, .Do(.StopGame(r.key.clone())))) }
     if act.install != gn.contract.Availability.Disabled(.NoInstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Install"), icon: .Some(.Download), disabled: !act.install.ok(), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Install })) }) }
     if r.installed && !d.install_dir.is_empty() { items.push(gn.uikit.item(a.t("Library::Open install folder"), .FolderOpen, .Do(.OpenFolder(r.key.clone())))) }
+    if r.installed && act.uninstall != gn.contract.Availability.Disabled(.NoUninstallRule) { items.push(gn.uikit.MenuItem { label: a.t("Library::Uninstall in the store…"), icon: .Some(.Trash), disabled: !act.uninstall.ok(), note: why_not(a, act.uninstall), msg: .Some(.Do(.Launch { key: r.key.clone(), kind: .Uninstall })) }) }
     items.push(gn.uikit.divider())
     if r.status.game_id() is .Some(id) {
         if d.membership is .InLibrary { .. } { items.push(gn.uikit.item(a.t("Library::Edit on GameNode…"), .Link, .Do(.OpenWeb(.Game(id))))) }

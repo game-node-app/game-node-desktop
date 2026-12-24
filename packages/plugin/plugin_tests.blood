@@ -30,7 +30,7 @@ test "only an official provider describes a sign-in window and addresses" {
 }
 
 test "only an official provider describes the ids of a store and its shared games" {
-    for field in ["\"category\":1", "\"uid_field\":\"namespace\"", "\"uid_field\":\"\"", "\"shared_label\":\"Shop Family\"", "\"playtime\":{\"source\":\"shop\"}", "\"process_rules\":{\"programs\":[\"run\"],\"variables\":[\"SHOP_ID\"]}", "\"icon_hosts\":[\"shop.example\"]", "\"captures\":\"shots/{id}\""] {
+    for field in ["\"category\":1", "\"uid_field\":\"namespace\"", "\"uid_field\":\"\"", "\"uid_field\":\"uid\",\"category_field\":\"category\"", "\"shared_label\":\"Shop Family\"", "\"playtime\":{\"source\":\"shop\"}", "\"process_rules\":{\"programs\":[\"run\"],\"variables\":[\"SHOP_ID\"]}", "\"icon_hosts\":[\"shop.example\"]", "\"captures\":\"shots/{id}\"", "\"uninstall\":\"shop://remove/{id}\""] {
         let store = with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\",\"provider\":{$field}")
         store = std.text.replace(store, "library.read", "library.discovery")
         assert why(store, false) == "provider_official"
@@ -58,7 +58,10 @@ test "a manifest says how the processes of a game are known" {
         "", "\"programs\":[\"run\"]", "\"variables\":[\"ID\"]", "\"programs\":[\"bin/run\"],\"variables\":[\"ID\"]", "\"programs\":[\"\"],\"variables\":[\"ID\"]"
         "\"paths\":[\"\"],\"variables\":[\"ID\"]", "\"paths\":[\"/a\\u001fb\"],\"variables\":[\"ID\"]", "\"paths\":[\"/a/\"],\"variables\":[\"ID=\"]", "\"paths\":[\"/a/\"],\"variables\":[\"1D\"]"
         "\"paths\":[\"/a/\"],\"path_variables\":[\"A B\"]", "\"paths\":[\"/a/\"],\"argument\":\"Id=\"", "\"paths\":[\"/a/\"],\"argument_marker\":\"Launch\"", "\"paths\":[\"/a/\"],\"variables\":[\"ID\"],\"digits\":21"
+        "\"paths\":[\"/\"],\"name_variables\":[\"A B\"]", "\"name_variables\":[\"TITLE\"]", "\"paths\":[\"/\"],\"variables\":[\"ID\"],\"priority\":101"
     ] { assert why(provider_with("\"process_rules\":{$rules}"), true) == "process_rules" }
+    let named = Manifest.read(std.bytes.of_str(provider_with("\"process_rules\":{\"paths\":[\"/\"],\"name_variables\":[\"TITLE\"],\"priority\":10}")), true)?
+    assert named.provider.process_rules is .Some(n) && n.name_variables == ["TITLE"] && n.priority == 10u64
     assert why(provider_with("\"process_rules\":{\"other\":1}"), true) == "json"
 }
 
@@ -68,6 +71,13 @@ test "a store names its part of the list of save folders" {
     assert why(provider_with("\"save_list\":\"shop\""), true) == "save_list"
     assert why(provider_with("\"category\":7,\"save_list\":\"Shop List\""), true) == "save_list"
     assert why(provider_with("\"category\":7,\"save_list\":\"shop\""), false) == "provider_official"
+}
+
+test "a program with the games of many stores has the category in each record" {
+    assert why(provider_with("\"uid_field\":\"uid\",\"category_field\":\"category\""), true) == ""
+    for bad in ["\"category_field\":\"category\"", "\"category\":1,\"uid_field\":\"uid\",\"category_field\":\"category\"", "\"uid_field\":\"uid\",\"category_field\":\"The Category\"", "\"uid_field\":\"uid\",\"category_field\":\"\""] { assert why(provider_with(bad), true) == "category_field" }
+    let r = decode<Record>("{\"id\":\"1\"}")?
+    assert r.installed && !r.owned
 }
 
 test "a path stays inside the package" {

@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "id": "org.gamenode.plugin.gog",
+  "kind": "provider",
+  "provider_id": "gog",
+  "name": "GOG",
+  "version": "1.0.0",
+  "description": "Installed games, and the games, the play time and the achievements of the account.",
+  "api": {
+    "min": "2.0.0",
+    "max": "2.0.0"
+  },
+  "targets": [
+    {
+      "os": "windows",
+      "arch": "x86_64",
+      "abi": "msvc",
+      "entrypoint": "gamenode-plugin-gog.exe"
+    }
+  ],
+  "publisher": {
+    "name": "GameNode"
+  },
+  "license": {
+    "expression": "GPL-3.0-only"
+  },
+  "permissions": [
+    {
+      "id": "library.discovery",
+      "required": true,
+      "reason": "Finds the installed games in the registry and in the files of the games."
+    },
+    {
+      "id": "library.catalog",
+      "reason": "Lists the games of the account."
+    },
+    {
+      "id": "account.session",
+      "reason": "Keeps the sign-in of the GOG account."
+    },
+    {
+      "id": "playtime.counter",
+      "reason": "Reads the play time that GOG counts."
+    },
+    {
+      "id": "achievements.read",
+      "reason": "Reads the achievements of your games."
+    },
+    {
+      "id": "storage.private",
+      "reason": "Keeps the numbers of the games of the account, for the play time."
+    }
+  ],
+  "native_access": [
+    "files",
+    "network",
+    "registry"
+  ],
+  "provider": {
+    "category": 5,
+    "icon": "galaxy",
+    "install": "goggalaxy://openGameView/{id}",
+    "details": "goggalaxy://openGameView/{id}",
+    "save_list": "gog",
+    "icon_hosts": [
+      "images.gog.com"
+    ],
+    "playtime": {
+      "source": "gog",
+      "needs_account": true
+    },
+    "roots": {
+      "windows": [
+        {
+          "registry": "HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\GalaxyClient\\paths",
+          "value": "client"
+        },
+        {
+          "registry": "HKLM\\SOFTWARE\\GOG.com\\GalaxyClient\\paths",
+          "value": "client"
+        }
+      ]
+    },
+    "login": {
+      "start": "https://auth.gog.com/auth?client_id=46899977096215655&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient&response_type=code&layout=galaxy",
+      "title": "GOG",
+      "hosts": [
+        "gog.com"
+      ],
+      "origin": "https://embed.gog.com",
+      "script": "(() => {\n  if (window.location.origin !== 'https://embed.gog.com') return null;\n  if (window.location.pathname !== '/on_login_success') return null;\n  const code = new URLSearchParams(window.location.search).get('code');\n  return code ? { authorization_code: code } : null;\n})()"
+    }
+  }
+}

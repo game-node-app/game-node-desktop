@@ -2,15 +2,15 @@
 namespace gn.store
 
 @derive(sql.Row)
-struct PreferenceRow { start_with_windows: bool, start_minimized: bool, close_to_tray: bool, locale: str, show_status_bar: bool, start_scope: str, discovery_on_start: bool, discovery_realtime: bool, tool_auto_check: bool, tool_default_channel: str, session_recap: bool, start_home: bool }
+struct PreferenceRow { start_with_windows: bool, start_minimized: bool, close_to_tray: bool, locale: str, show_status_bar: bool, start_scope: str, discovery_on_start: bool, discovery_realtime: bool, tool_auto_check: bool, tool_default_channel: str, session_recap: bool, start_home: bool, update_auto_check: bool }
 @derive(sql.Row)
 struct WindowRow { x: Option<i32>, y: Option<i32>, width: u32, height: u32, maximized: bool }
 @derive(sql.Row)
-struct PlaytimeRow { sync_enabled: bool, sync_explained: bool, source: str }
+struct PlaytimeRow { sync_enabled: bool, sync_explained: bool, source: str, measured_explained: bool }
 @derive(sql.Row)
 struct BackupRow { automatic: bool, destination: str, retention: u64 }
 @derive(sql.Row)
-struct StateRow { previous_scheme_handler: Option<str>, folders_checked_at: Option<i64> }
+struct StateRow { previous_scheme_handler: Option<str>, folders_checked_at: Option<i64>, update_later_version: Option<str>, update_later_until: Option<i64>, summary_seen_month: Option<i64> }
 @derive(sql.Row)
 struct UserRow { id: str, name: str, email: Option<str>, image: Option<str> }
 @derive(sql.Row)
@@ -22,7 +22,7 @@ fn save_settings(tx: sql.Tx, s: gn.contract.Settings) needs { sql.Db } fails { s
     let p = s.preferences.clone()
     let home = p.start_scope is .Home
     let scope = if home { "last" } else { word(p.start_scope) }
-    run(tx, sql"INSERT INTO preferences (id, start_with_windows, start_minimized, close_to_tray, locale, show_status_bar, start_scope, discovery_on_start, discovery_realtime, tool_auto_check, tool_default_channel, session_recap, start_home) VALUES (1, ${p.start_with_windows}, ${p.start_minimized}, ${p.close_to_tray}, ${word(p.locale)}, ${p.show_status_bar}, ${scope}, ${p.discovery_on_start}, ${p.discovery_realtime}, ${p.tool_auto_check}, ${word(p.tool_default_channel)}, ${p.session_recap}, ${home}) ON CONFLICT (id) DO UPDATE SET start_with_windows = excluded.start_with_windows, start_minimized = excluded.start_minimized, close_to_tray = excluded.close_to_tray, locale = excluded.locale, show_status_bar = excluded.show_status_bar, start_scope = excluded.start_scope, discovery_on_start = excluded.discovery_on_start, discovery_realtime = excluded.discovery_realtime, tool_auto_check = excluded.tool_auto_check, tool_default_channel = excluded.tool_default_channel, session_recap = excluded.session_recap, start_home = excluded.start_home")?
+    run(tx, sql"INSERT INTO preferences (id, start_with_windows, start_minimized, close_to_tray, locale, show_status_bar, start_scope, discovery_on_start, discovery_realtime, tool_auto_check, tool_default_channel, session_recap, start_home, update_auto_check) VALUES (1, ${p.start_with_windows}, ${p.start_minimized}, ${p.close_to_tray}, ${word(p.locale)}, ${p.show_status_bar}, ${scope}, ${p.discovery_on_start}, ${p.discovery_realtime}, ${p.tool_auto_check}, ${word(p.tool_default_channel)}, ${p.session_recap}, ${home}, ${p.update_auto_check}) ON CONFLICT (id) DO UPDATE SET start_with_windows = excluded.start_with_windows, start_minimized = excluded.start_minimized, close_to_tray = excluded.close_to_tray, locale = excluded.locale, show_status_bar = excluded.show_status_bar, start_scope = excluded.start_scope, discovery_on_start = excluded.discovery_on_start, discovery_realtime = excluded.discovery_realtime, tool_auto_check = excluded.tool_auto_check, tool_default_channel = excluded.tool_default_channel, session_recap = excluded.session_recap, start_home = excluded.start_home, update_auto_check = excluded.update_auto_check")?
     run(tx, sql"DELETE FROM shared_excluded_stores")?
     for x in p.shared_excluded { run(tx, sql"INSERT OR IGNORE INTO shared_excluded_stores (store) VALUES (${x})")? }
     match s.window {
@@ -37,7 +37,7 @@ fn load_settings(tx: sql.Tx) -> gn.contract.Settings needs { sql.Db } fails { sq
         out.preferences = gn.contract.AppPreferences {
             start_with_windows: p.start_with_windows, start_minimized: p.start_minimized, close_to_tray: p.close_to_tray, session_recap: p.session_recap, locale: unword<gn.contract.LocalePreference>(p.locale)?
             show_status_bar: p.show_status_bar, start_scope: if p.start_home { .Home } else { unword<gn.contract.StartScopePreference>(p.start_scope)? }, discovery_on_start: p.discovery_on_start, discovery_realtime: p.discovery_realtime
-            tool_auto_check: p.tool_auto_check, tool_default_channel: unword<gn.contract.ToolChannel>(p.tool_default_channel)?, shared_excluded: texts_of(tx, sql"SELECT store AS value FROM shared_excluded_stores ORDER BY store")?
+            update_auto_check: p.update_auto_check, tool_auto_check: p.tool_auto_check, tool_default_channel: unword<gn.contract.ToolChannel>(p.tool_default_channel)?, shared_excluded: texts_of(tx, sql"SELECT store AS value FROM shared_excluded_stores ORDER BY store")?
         }
     }
     if tx.query_opt<WindowRow>(sql"SELECT * FROM window_state")? is .Some(w) { out.window = .Some(gn.contract.WindowGeometry { x: w.x, y: w.y, width: w.width, height: w.height, maximized: w.maximized }) }
@@ -186,12 +186,14 @@ pub fn load_start() -> Start needs { sql.Db } fails { sql.Error } {
     sql.tx(|mut tx| {
         let out = Start { settings: load_settings(tx)?, tools: load_tools(tx)?, plugins: load_plugins(tx)?, local: load_local(tx)?, disabled: texts_of(tx, sql"SELECT plugin_id AS value FROM disabled_plugins ORDER BY plugin_id")? }
         if tx.query_opt<UserRow>(sql"SELECT id, name, email, image FROM accounts WHERE is_current = 1")? is .Some(u) { out.user = .Some(gn.contract.User { id: u.id.clone(), name: u.name.clone(), email: u.email.clone(), image: u.image.clone() }) }
+        out.device = tx.scalar_opt<str>(sql"SELECT name FROM device")? ?? ""
+        out.restored = tx.scalar_opt<bool>(sql"SELECT restored FROM device")? ?? false
         if tx.query_opt<PlaytimeRow>(sql"SELECT * FROM playtime_preferences")? is .Some(p) {
-            out.sync = SyncPrefs { enabled: p.sync_enabled, explained: p.sync_explained }
+            out.sync = SyncPrefs { enabled: p.sync_enabled, explained: p.sync_explained, measured: p.measured_explained }
             out.source = unword<gn.contract.PlaytimeSource>(p.source)?
         }
         if tx.query_opt<BackupRow>(sql"SELECT * FROM backup_preferences")? is .Some(b) { out.local.settings = .Some(gn.contract.BackupSettings { automatic: b.automatic, destination: b.destination.clone(), retention: b.retention }) }
-        if tx.query_opt<StateRow>(sql"SELECT * FROM app_state")? is .Some(s) { out.scheme = s.previous_scheme_handler.clone() ?? ""; out.local.checked = s.folders_checked_at }
+        if tx.query_opt<StateRow>(sql"SELECT * FROM app_state")? is .Some(s) { out.scheme = s.previous_scheme_handler.clone() ?? ""; out.local.checked = s.folders_checked_at; out.later = s.update_later_version.clone() ?? ""; out.later_until = s.update_later_until ?? 0; out.summary_seen = s.summary_seen_month }
         for a in tx.query_as<StoreAccountRow>(sql"SELECT * FROM store_accounts ORDER BY store")? { out.accounts.push((a.store.clone(), SavedAccount { id: a.account_id.clone(), name: a.name.clone(), verified_at: a.verified_at, synced_at: a.synced_at })) }
         out
     })?

@@ -1,0 +1,10 @@
+/// The games of the Heroic Games Launcher on Linux, from its own files. A program of its own.
+Package {
+    name: "gn.heroic"
+    entry: "gn.heroic.main"
+    deps: [
+        Dep { name: "gn.plugin" }
+        Dep { name: "gn.plugin_sdk", caps: [.Scheduler] }
+    ]
+    test_caps: [.Fs, .Random, .Clock, .Process, .Env, .Scheduler]
+}

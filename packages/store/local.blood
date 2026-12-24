@@ -2,7 +2,7 @@
 namespace gn.store
 
 @derive(sql.Row)
-struct LocalGameRow { id: str, title: str, executable: str, root: str, working_directory: str, file_identity: str, revision: u64, available: bool, removed: bool, may_be_found_again: bool, custom_cover: Option<str>, took_over_entry_key: Option<str> }
+struct LocalGameRow { id: str, title: str, executable: str, root: str, working_directory: str, file_identity: str, revision: u64, available: bool, removed: bool, may_be_found_again: bool, custom_cover: Option<str>, took_over_entry_key: Option<str>, size_bytes: Option<u64>, sized_at: Option<i64> }
 @derive(sql.Row)
 struct FolderRow { id: str, path: str, enabled: bool, checked_at: Option<i64>, missing_since: Option<i64> }
 @derive(sql.Row)
@@ -20,7 +20,7 @@ fn save_game_values(tx: sql.Tx, id: str, kind: str, list: Vec<str>) needs { sql.
 
 fn save_local_game(tx: sql.Tx, g: LocalGame) needs { sql.Db } fails { sql.Error } {
     let r = g.r.clone()
-    run(tx, sql"INSERT INTO local_games (id, title, executable, root, working_directory, file_identity, revision, available, removed, may_be_found_again, custom_cover, took_over_entry_key) VALUES (${r.id}, ${r.title}, ${r.executable}, ${r.root}, ${r.working_directory}, ${g.identity}, ${r.revision}, ${r.available}, ${r.removed}, ${g.rediscovery}, ${r.custom_cover}, ${filled(g.transferred)}) ON CONFLICT (id) DO UPDATE SET title = excluded.title, executable = excluded.executable, root = excluded.root, working_directory = excluded.working_directory, file_identity = excluded.file_identity, revision = excluded.revision, available = excluded.available, removed = excluded.removed, may_be_found_again = excluded.may_be_found_again, custom_cover = excluded.custom_cover, took_over_entry_key = excluded.took_over_entry_key")?
+    run(tx, sql"INSERT INTO local_games (id, title, executable, root, working_directory, file_identity, revision, available, removed, may_be_found_again, custom_cover, took_over_entry_key, size_bytes, sized_at) VALUES (${r.id}, ${r.title}, ${r.executable}, ${r.root}, ${r.working_directory}, ${g.identity}, ${r.revision}, ${r.available}, ${r.removed}, ${g.rediscovery}, ${r.custom_cover}, ${filled(g.transferred)}, ${g.size_bytes}, ${g.sized_at}) ON CONFLICT (id) DO UPDATE SET title = excluded.title, executable = excluded.executable, root = excluded.root, working_directory = excluded.working_directory, file_identity = excluded.file_identity, revision = excluded.revision, available = excluded.available, removed = excluded.removed, may_be_found_again = excluded.may_be_found_again, custom_cover = excluded.custom_cover, took_over_entry_key = excluded.took_over_entry_key, size_bytes = excluded.size_bytes, sized_at = excluded.sized_at")?
     run(tx, sql"DELETE FROM local_game_values WHERE game_id = ${r.id}")?
     save_game_values(tx, r.id, "argument", r.arguments)?
     save_game_values(tx, r.id, "gameplay", r.gameplay)?
@@ -65,7 +65,7 @@ fn load_local(tx: sql.Tx) -> LocalDocs needs { sql.Db } fails { sql.Error } {
     let values = lines_of(tx.query_as<Line>(sql"SELECT kind || ' ' || game_id AS owner, value FROM local_game_values ORDER BY game_id, kind, position")?)
     for g in tx.query_as<LocalGameRow>(sql"SELECT * FROM local_games ORDER BY id")? {
         let r = gn.contract.Registration { id: g.id.clone(), title: g.title.clone(), executable: g.executable.clone(), root: g.root.clone(), working_directory: g.working_directory.clone(), arguments: values.lookup("argument ${g.id}") ?? [], gameplay: values.lookup("gameplay ${g.id}") ?? [], launchers: values.lookup("launcher ${g.id}") ?? [], revision: g.revision, removed: g.removed, custom_cover: g.custom_cover.clone(), available: g.available }
-        out.games.push(LocalGame { r, identity: g.file_identity.clone(), rediscovery: g.may_be_found_again, transferred: g.took_over_entry_key.clone() ?? "" })
+        out.games.push(LocalGame { r, identity: g.file_identity.clone(), rediscovery: g.may_be_found_again, transferred: g.took_over_entry_key.clone() ?? "", size_bytes: g.size_bytes, sized_at: g.sized_at })
     }
     for w in tx.query_as<FolderRow>(sql"SELECT * FROM watched_folders ORDER BY id")? { out.watches.push(Watch { id: w.id.clone(), path: w.path.clone(), enabled: w.enabled, checked: w.checked_at, missing: w.missing_since }) }
     let targets = lines_of(tx.query_as<Line>(sql"SELECT fingerprint AS owner, path AS value FROM found_game_targets ORDER BY fingerprint, position")?)

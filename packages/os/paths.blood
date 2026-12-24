@@ -12,6 +12,8 @@ namespace gn.os
 
 /// File name of the SQLite database inside the data directory.
 pub const DATABASE_FILE: str = "gamenode.sqlite3"
+/// Directory of the copies of the database.
+pub const COPIES_DIR: str = "copies"
 /// Directory of cached game covers, created on first use. Files are named `<game id>.jpg`.
 pub const COVERS_DIR: str = "covers"
 /// Directory (mode `0700`) that holds the Linux fallback credential file.
@@ -134,6 +136,8 @@ pub fn DataPaths.data_dir(p: DataPaths) -> str { p.data_dir.clone() }
 
 pub fn DataPaths.database_file(p: DataPaths) -> str { join(p.data_dir, DATABASE_FILE) }
 
+pub fn DataPaths.copies_dir(p: DataPaths) -> str { join(p.data_dir, COPIES_DIR) }
+
 pub fn DataPaths.covers_dir(p: DataPaths) -> str { join(p.data_dir, COVERS_DIR) }
 
 pub fn DataPaths.private_dir(p: DataPaths) -> str { join(p.data_dir, PRIVATE_DIR) }
@@ -180,6 +184,19 @@ pub fn DataPaths.ensure_login_profile_dir(p: DataPaths, provider: str) -> str ne
     owner_only_dir(p.private_dir())?
     owner_only_dir(p.login_dir())?
     let path: str = p.login_profile_dir(provider)
+    owner_only_dir(path.clone())?
+    path
+}
+
+/// The directory of the downloaded updates of the app, which only this user can open.
+pub fn DataPaths.updates_dir(p: DataPaths) -> str { join(p.private_dir(), "updates") }
+
+/// Makes a new directory in [`DataPaths.updates_dir`] with owner-only permissions.
+pub fn DataPaths.ensure_update_dir(p: DataPaths, name: str) -> str needs { std.sys.Fs, Native } fails { PathError } {
+    validate_provider(name)?
+    owner_only_dir(p.private_dir())?
+    owner_only_dir(p.updates_dir())?
+    let path: str = join(p.updates_dir(), name)
     owner_only_dir(path.clone())?
     path
 }

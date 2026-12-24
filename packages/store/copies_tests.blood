@@ -1,0 +1,307 @@
+/// Copies and the way back, with real files.
+namespace gn.store
+
+const NOON: i64 = 1_770_000_000
+
+struct Places { dir: str, file: str, copies: str }
+
+fn places(dir: str) -> Places { Places { dir: dir.clone(), file: "$dir/gamenode.sqlite3", copies: "$dir/copies" } }
+
+fn add_session(id: str) needs { sql.Db } fails { sql.Error } {
+    write([.Session { account: "u1", session: PlaySession { id: id.clone(), key: "shop:1", started_at: 100, ended_at: .Some(200), checkpoint_at: 200 } }])?
+}
+
+/// A database with this many sessions, closed.
+fn made_with(file: str, sessions: u64) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    provide { sql.sqlite.Open(file, open_options()) } { prepare()?; for n in 0..sessions { add_session("s$n")? }; finish() }
+}
+
+fn count_in(file: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } { provide { sql.sqlite.Open(file, open_options()) } { sql"SELECT count(*) FROM play_sessions".scalar<u64>()? } }
+
+fn names(dir: str) -> Vec<str> needs { std.sys.Fs } { let out = [e.name.clone() for e in (std.sys.Fs.list(dir) ?? [])]; out.sort(); out }
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+fn cut_file(path: str, bytes: u64) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.sys.Fs.read(path)?[0u64..bytes].to_vec())? }
+
+fn trouble_of(file: str, dir: str, id: Option<str>, at: i64, free: Option<u64>) -> Option<gn.contract.CopyProblem> needs { std.sys.Fs, std.sys.Clock } {
+    try { replace_data(file, dir, id, at, free, false)?; Option<gn.contract.CopyProblem>.None } catch { p => .Some(p) }
+}
+
+fn copy_trouble(p: Places, r: gn.contract.CopyReason, at: i64, free: Option<u64>) -> Option<gn.contract.CopyProblem> needs { std.sys.Fs, std.sys.Clock } {
+    try { make_copy(p.file, p.copies, r, at, free, "")?; Option<gn.contract.CopyProblem>.None } catch { x => .Some(x) }
+}
+
+test "a copy has the changes that were only in the write-ahead log" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer t.close()?
+        let p = places(t.path())
+        made_with(p.file, 1u64)?
+        // The files as a program leaves them that stopped suddenly: the last session is only in the log.
+        let q = places("${p.dir}/stopped")
+        std.sys.Fs.make_dir_all(q.dir)?
+        provide { sql.sqlite.Open(p.file, open_options()) } {
+            add_session("late")?
+            assert std.sys.Fs.stat("${p.file}-wal")?.len > 0u64
+            for s in ["", "-wal"] { let _ = std.sys.Fs.copy_file("${p.file}$s", "${q.file}$s")? }
+        }
+        make_copy(q.file, q.copies, .Manual, NOON, .None, "")?
+        let list = copies_in(q.copies)
+        assert list.len() == 1u64 && list[0].sessions == 2u64 && list[0].at == NOON && list[0].reason is .Manual && list[0].bytes > 0u64
+        assert count_in("${q.copies}/${list[0].id}")? == 2u64
+        assert count_in(q.file)? == 2u64
+        assert names(q.copies).len() == 1u64
+    }
+}
+
+test "copies rotate, and files of others stay" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer t.close()?
+        let p = places(t.path())
+        made_with(p.file, 3u64)?
+        std.sys.Fs.make_dir_all(p.copies)?
+        let foreign = ["gamenode-20200101-000000-daily-3.sqlite3.bak", "gamenode-20200101-000000-daily-03.sqlite3", "gamenode-20201301-000000-daily-3.sqlite3", "my-gamenode-20200101-000000-daily-3.sqlite3", "gamenode-20200101-000000-weekly-3.sqlite3", "notes.txt"]
+        for n in foreign { put("${p.copies}/$n", "mine")? }
+        make_copy(p.file, p.copies, .Daily, NOON, .None, "")?
+        // The data is small after a new start. The copy with the most sessions must live on.
+        drop_all(p.file)
+        made_with(p.file, 0u64)?
+        for n in 1i64..8i64 { make_copy(p.file, p.copies, .Daily, NOON + n * 86400, .None, "")? }
+        for n in 1i64..5i64 { make_copy(p.file, p.copies, .Update, NOON + n * 86400, .None, "")? }
+        let list = copies_in(p.copies)
+        assert list.filter(|c| c.reason is .Daily).len() == 6u64
+        assert list.filter(|c| c.reason is .Update).len() == 2u64
+        assert list.any(|c| c.sessions == 3u64 && c.at == NOON)
+        assert list[0].at == NOON + 7 * 86400
+        for n in foreign { assert std.sys.Fs.read_text("${p.copies}/$n")? == "mine" }
+        // The copy that the user goes back to must not make room for the one that is made before.
+        for n in 1i64..3i64 { make_copy(p.file, p.copies, .Restore, NOON + n, .None, "")? }
+        let oldest = copy_name(NOON + 1, .Restore, 0u64)
+        let late = NOON + 40 * 86400
+        make_copy(p.file, p.copies, .Restore, late, .None, oldest)?
+        assert std.sys.Fs.exists("${p.copies}/$oldest")?
+        // One restore after the other: the data from before the first one must stay.
+        for n in 1i64..6i64 { make_copy(p.file, p.copies, .Restore, late + n * 60, .None, "")? }
+        assert copies_in(p.copies).filter(|c| c.reason is .Restore && c.at >= late).len() == 6u64
+        assert !std.sys.Fs.exists("${p.copies}/$oldest")?
+    }
+}
+
+test "damaged data and a full disk leave no copy" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer t.close()?
+        let p = places(t.path())
+        made_with(p.file, 2u64)?
+        assert copy_trouble(p, .Daily, NOON, .Some(1000u64)) is .Some(.NoRoom)
+        let whole_bytes = std.sys.Fs.stat(p.file)?.len
+        cut_file(p.file, whole_bytes / 2u64)?
+        assert copy_trouble(p, .Daily, NOON, .None) is .Some(.Damaged)
+        std.sys.Fs.remove(p.file)?
+        put(p.file, "This is no database, and it is long enough to look like one. It has more than a hundred bytes of text in it.")?
+        assert copy_trouble(p, .Daily, NOON, .None) is .Some(.Damaged)
+        assert names(p.copies).is_empty()
+        assert std.sys.Fs.read_text(p.file)?.starts_with("This is no database")
+    }
+}
+
+test "a copy takes the place of data that cannot be read, which stays" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer t.close()?
+        let p = places(t.path())
+        made_with(p.file, 2u64)?
+        make_copy(p.file, p.copies, .Daily, NOON, .None, "")?
+        let id = copies_in(p.copies)[0].id.clone()
+        std.sys.Fs.remove(p.file)?
+        put(p.file, "broken")?
+        put("${p.file}-wal", "broken log")?
+        assert trouble_of(p.file, p.copies, .Some(id), NOON + 5, .None) is .None
+        assert count_in(p.file)? == 2u64
+        let old = "${p.file}.old-${stamp_of(NOON + 5)}"
+        assert std.sys.Fs.read_text(old)? == "broken"
+        assert std.sys.Fs.read_text("$old-wal")? == "broken log"
+        assert copies_in(p.copies).len() == 1u64
+        // And then an empty start, in the same second: nothing of before goes away.
+        assert trouble_of(p.file, p.copies, .None, NOON + 5, .None) is .None
+        assert count_in(p.file)? == 0u64
+        assert count_in("${p.file}.old-${stamp_of(NOON + 6)}")? == 2u64
+        assert std.sys.Fs.read_text(old)? == "broken"
+    }
+}
+
+test "a copy that does not fit changes nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer t.close()?
+        let p = places(t.path())
+        made_with(p.file, 1u64)?
+        std.sys.Fs.make_dir_all(p.copies)?
+        let (bad, newer) = (copy_name(NOON, .Daily, 4u64), copy_name(NOON + 1, .Daily, 4u64))
+        put("${p.copies}/$bad", "broken")?
+        made_with("${p.copies}/$newer", 4u64)?
+        provide { sql.sqlite.Open("${p.copies}/$newer", open_options()) } { let _ = sql"INSERT INTO schema_migrations (version, name, checksum) VALUES (${NEWEST + 1}, 'later', 'x')".exec()?; finish() }
+        let before = names(p.dir)
+        assert trouble_of(p.file, p.copies, .Some(bad.clone()), NOON, .None) is .Some(.Damaged)
+        assert trouble_of(p.file, p.copies, .Some(newer.clone()), NOON, .None) is .Some(.Newer)
+        assert trouble_of(p.file, p.copies, .Some(bad), NOON, .Some(5u64)) is .Some(.NoRoom)
+        assert trouble_of(p.file, p.copies, .Some("../gamenode.sqlite3"), NOON, .None) is .Some(.Failed)
+        assert trouble_of(p.file, p.copies, .Some(copy_name(NOON + 7, .Daily, 1u64)), NOON, .None) is .Some(.Failed)
+        assert names(p.dir) == before
+        assert count_in(p.file)? == 1u64
+    }
+}
+
+/// The files of a change that stopped after `steps` renames.
+fn stopped_after(p: Places, steps: u64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, sql.Error } {
+    let stamp = stamp_of(NOON)
+    put(p.file, "old")?
+    put("${p.file}-wal", "old log")?
+    made_with("${p.file}.new-$stamp", 5u64)?
+    if steps > 0u64 { std.sys.Fs.rename(p.file, "${p.file}.old-$stamp")? }
+    if steps > 1u64 { std.sys.Fs.rename("${p.file}-wal", "${p.file}.old-$stamp-wal")? }
+    if steps > 2u64 { std.sys.Fs.rename("${p.file}.new-$stamp", p.file)? }
+}
+
+test "the next start finishes a change that stopped at any place" {
+    provide { std.sys.Host } {
+        for steps in 0u64..4u64 {
+            let t = std.r#test.TempDir.with_prefix("gn-copy")?
+            defer t.close()?
+            let p = places(t.path())
+            stopped_after(p, steps)?
+            assert settle(p.file, p.copies)
+            assert count_in(p.file)? == 5u64
+            let old = "${p.file}.old-${stamp_of(NOON)}"
+            assert std.sys.Fs.read_text(old)? == "old"
+            assert std.sys.Fs.read_text("$old-wal")? == "old log"
+            assert settle(p.file, p.copies)
+            assert names(p.dir) == ["gamenode.sqlite3", "gamenode.sqlite3.old-${stamp_of(NOON)}", "gamenode.sqlite3.old-${stamp_of(NOON)}-wal"]
+        }
+    }
+}
+
+test "what was only half made goes away, and the old data counts" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer t.close()?
+        let p = places(t.path())
+        made_with(p.file, 2u64)?
+        std.sys.Fs.make_dir_all(p.copies)?
+        put("${p.file}.part-${stamp_of(NOON)}", "half")?
+        put("${p.file}.part-mine", "foreign")?
+        put("${p.copies}/${copy_name(NOON, .Daily, 2u64)}.part", "half")?
+        put("${p.copies}/other.part", "foreign")?
+        assert settle(p.file, p.copies)
+        assert names(p.dir) == ["copies", "gamenode.sqlite3", "gamenode.sqlite3.part-mine"]
+        assert names(p.copies) == ["other.part"]
+        assert count_in(p.file)? == 2u64
+    }
+}
+
+test "a change that cannot end goes back" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer t.close()?
+        let p = places(t.path())
+        let stamp = stamp_of(NOON)
+        put(p.file, "old")?
+        put("${p.file}-wal", "old log")?
+        // Without the new file the last rename fails, after both old ones moved.
+        assert !swap(p.file, stamp)
+        assert !std.sys.Fs.exists(p.file)?
+        put("${p.file}.new-$stamp", "new")?
+        assert step_back(p.file, stamp)
+        assert std.sys.Fs.read_text(p.file)? == "old"
+        assert std.sys.Fs.read_text("${p.file}-wal")? == "old log"
+        assert names(p.dir).len() == 2u64
+    }
+}
+
+test "data that is gone is not taken for a first start" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer t.close()?
+        let p = places(t.path())
+        assert !is_lost(p.file, p.copies)
+        made_with(p.file, 1u64)?
+        make_copy(p.file, p.copies, .Daily, NOON, .None, "")?
+        assert !is_lost(p.file, p.copies)
+        std.sys.Fs.remove(p.file)?
+        assert is_lost(p.file, p.copies)
+        put(p.file, "")?
+        assert is_lost(p.file, p.copies)
+        // An empty log of a stopped first start says nothing.
+        let q = places("${p.dir}/new")
+        std.sys.Fs.make_dir_all(q.dir)?
+        put("${q.file}-wal", "")?
+        assert !is_lost(q.file, q.copies)
+    }
+}
+
+fn first_shape(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    provide { sql.sqlite.Open(file, open_options()) } {
+        let _ = sql.migrate([migrations()[0].clone()])?
+        sql"INSERT INTO accounts (id) VALUES ('u1')".exec()?
+        sql"INSERT INTO play_sessions (id, account_id, entry_key, started_at, ended_at, checkpoint_at) VALUES ('old', 'u1', 'shop:1', 1, 2, 2)".exec()?
+        finish()
+    }
+}
+
+test "a copy of an old shape gets the present one, and the copy itself stays old" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer t.close()?
+        let p = places(t.path())
+        assert !needs_update(p.file)?
+        first_shape(p.file)?
+        assert needs_update(p.file)?
+        make_copy(p.file, p.copies, .Update, NOON, .None, "")?
+        let id = copies_in(p.copies)[0].id.clone()
+        // A migration that fails leaves the file as it was, and the copy can go back.
+        provide { sql.sqlite.Open(p.file, open_options()) } {
+            sql"CREATE TABLE game_facts (x INTEGER)".exec()?
+            assert !(try { prepare()?; true } catch { _ => false })
+            assert saved_shape()? < 3
+            assert sql"SELECT count(*) FROM play_sessions".scalar<i64>()? == 1
+        }
+        assert trouble_of(p.file, p.copies, .Some(id.clone()), NOON, .None) is .None
+        assert !needs_update(p.file)?
+        assert needs_update("${p.copies}/$id")?
+        assert count_in(p.file)? == 1u64
+        provide { sql.sqlite.Open(p.file, open_options()) } { assert load_start()?.restored }
+        // The copy is older than the name of this folder at GameNode, which must not change.
+        let device = provide { sql.sqlite.Open(p.file, open_options()) } { load_start()?.device }
+        assert trouble_of(p.file, p.copies, .Some(id.clone()), NOON + 9, .None) is .None
+        provide { sql.sqlite.Open(p.file, open_options()) } { let s = load_start()?; assert s.restored && s.device == device && device.len() == 32u64 }
+    }
+}
+
+test "after a restore GameNode is asked again for every measured total" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gn-copy")?
+        defer t.close()?
+        let p = places(t.path())
+        let device = ""
+        provide { sql.sqlite.Open(p.file, open_options()) } {
+            prepare()?
+            write([.Measured { account: "u1", list: [MeasuredSent { key: "k1", game_id: 7u64, seconds: 60, confirmed: true }], gone: [] }])?
+            let s = load_start()?
+            assert !s.restored
+            device = s.device.clone()
+            finish()
+        }
+        make_copy(p.file, p.copies, .Manual, NOON, .None, "")?
+        assert trouble_of(p.file, p.copies, .Some(copies_in(p.copies)[0].id.clone()), NOON, .None) is .None
+        provide { sql.sqlite.Open(p.file, open_options()) } {
+            let s = load_start()?
+            assert s.restored && s.device == device
+            let sent = load_library("u1")?.play.measured
+            assert sent.len() == 1u64 && sent[0].seconds == 60 && !sent[0].confirmed
+        }
+        // Empty data is another computer for GameNode.
+        assert trouble_of(p.file, p.copies, .None, NOON + 9, .None) is .None
+        provide { sql.sqlite.Open(p.file, open_options()) } { let s = load_start()?; assert !s.restored && s.device != device }
+    }
+}

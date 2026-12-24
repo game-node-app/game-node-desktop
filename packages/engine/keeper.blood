@@ -11,17 +11,20 @@ fn set_secret(name: str, value: str) -> bool needs { gn.os.Desk } { try { gn.os.
 fn drop_secret(name: str) -> bool needs { gn.os.Desk } { try { gn.os.Desk.secret_delete(name)?; true } catch { gn.os.DeskError.NotFound => true, _ => false } }
 
 /// Whether the core may save. After a read that failed it may not to the end of the run: it then has less
-/// than the file, and its next change would replace what could not be read.
+/// than the file, and its next change would replace what could not be read. `Replaced`: other data took the
+/// place of the file, and the program starts again. What this run still wants to save is old and goes away.
 @derive(Copy, Eq)
-pub enum Saving { Works, NotNow, Never }
+pub enum Saving { Works, NotNow, Never, Replaced }
 
 fn unread(e: sql.Error, mut saving: Saving) needs { Inbox } {
+    if saving is .Replaced { return }
     saving = .Never
     Inbox.put(.Trouble(if e is .MigrationMismatch { .. } { .Newer } else { .Unreadable }))
 }
 
 /// Saves all changes or none.
 fn saved(changes: Vec<gn.store.Change>, saving: Saving) -> bool needs { Inbox, sql.Db } {
+    if saving is .Replaced { return true }
     let ok = saving is .Works && try { gn.store.write(changes)?; true } catch { _ => false }
     if !ok { Inbox.put(.Trouble(.NotSaved)) }
     ok
@@ -41,8 +44,11 @@ fn read_library(account: str, saving: Saving) -> gn.store.Library needs { sql.Db
 /// Lines of the log need no database.
 fn log_job(job: StoreJob) needs { std.sys.Fs } { if job is .Log { dir, name, lines } { write_log(dir, name, lines) } }
 
+/// Local time minus UTC at a second.
+fn zone_at(at: i64, usual: i64) -> i64 needs { std.sys.Clock } { try { std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1_000_000_000 })? } catch { std.sys.IoError { .. } => usual } }
+
 /// Does one job. `saving` says whether the database may change.
-pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
+pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs, std.sys.Clock } {
     match job {
         .Boot(stores) => {
             let data = try { read_boot(saving)? } catch { e => { unread(e, mut saving); gn.store.Start {} } }
@@ -80,6 +86,18 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os
             let list = try { gn.store.load_achievement_list(store, account, id)? } catch { e => { unread(e, mut saving); [] } }
             Inbox.put(.AchievementList { store: store.clone(), account: account.clone(), id: id.clone(), list })
         }
+        .ReadSummary { period, utc_offset, since, owners } => {
+            let days = summary_days(period, |at| zone_at(at, utc_offset))
+            if since is .Some(at) { days.since_offset = .Some(zone_at(at, utc_offset)) }
+            let (from, to) = (days.starts[0], days.starts[days.starts.len() - 1u64])
+            let unlocked: Vec<gn.store.Unlocked> = []
+            if saving is .Works {
+                try { for o in owners { for x in gn.store.load_unlocked(o.0, o.1, from, to)? { unlocked.push(x.clone()) } } } catch { e => unread(e, mut saving) }
+            }
+            Inbox.put(.Summary { period, days, unlocked })
+        }
         .Log { dir, name, lines } => write_log(dir, name, lines)
+        // `closed_job` does these.
+        .ListCopies | .DailyCopy | .MakeCopy | .ReplaceData(_) => {}
     }
 }

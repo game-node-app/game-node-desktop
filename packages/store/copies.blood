@@ -1,0 +1,323 @@
+/// Copies of the database file, and the way back to one.
+///
+/// Everything here works on a closed database: the caller owns the file, and nobody else has it open. With
+/// the write-ahead log folded in and the file closed, its bytes are the whole database.
+///
+/// Files beside the database `F`, where `S` is a time such as `20261224-093000`:
+///
+/// - `F.part-S`: the next database while it is being made. It is worth nothing after a stop.
+/// - `F.new-S`: the next database, complete and checked. Its rename to this name is the one moment that
+///   decides: before it the old data counts, after it the new data does. `settle` finishes the rest, also
+///   in the next start.
+/// - `F.old-S`, `F.old-S-wal`, `F.old-S-shm`: the database that made room. The app never deletes one that
+///   it could not copy.
+namespace gn.store
+
+const COPY_START: str = "gamenode-"
+const COPY_END: str = ".sqlite3"
+const PART: str = ".part"
+/// How many copies of each reason stay.
+const KEEP_DAILY: u64 = 5
+const KEEP_MANUAL: u64 = 5
+const KEEP_OTHER: u64 = 2
+/// A copy from before a restore can be the only one with the newest data, so it stays this long in any case. A user
+/// who tries one copy after the other must be able to come back.
+const RESTORE_STAYS: i64 = 30 * 86400
+/// What a copy leaves free on the disk.
+const SPARE: u64 = 67_108_864
+const SIDES: [str; 3] = ["", "-wal", "-shm"]
+
+pub fn open_options() -> sql.sqlite.OpenOptions { sql.sqlite.OpenOptions { trusted: true, stmt_cache: .Lru { cap: 128u64 } } }
+
+// --- names ---------------------------------------------------------------------------------------
+
+fn reason_word(r: gn.contract.CopyReason) -> str { match r { .Daily => "daily", .Update => "update", .Manual => "manual", .Restore => "restore" } }
+
+/// `20261224-093000`, in UTC.
+fn stamp_of(at: i64) -> str {
+    let t = std.time.format_rfc3339(std.time.Timestamp { ns: std.num.clamp<i64>(at, 0, 9_000_000_000) * 1_000_000_000 })
+    let out = ""
+    for part in [t[0u64..4u64].clone(), t[5u64..7u64].clone(), t[8u64..10u64].clone(), "-", t[11u64..13u64].clone(), t[14u64..16u64].clone(), t[17u64..19u64].clone()] { out.push(part) }
+    out
+}
+
+fn all_digits(s: str) -> bool {
+    let bytes: [u8] = s
+    for b in bytes { if b < '0' || b > '9' { return false } }
+    !s.is_empty()
+}
+
+fn time_of(stamp: str) -> Option<i64> {
+    if stamp.len() != 15u64 { return .None }
+    let parts = stamp.split("-")
+    if parts.len() != 2u64 || parts[0].len() != 8u64 || !all_digits(parts[0]) || !all_digits(parts[1]) { return .None }
+    let (d, t) = (parts[0].clone(), parts[1].clone())
+    let text = "${d[0u64..4u64]}-${d[4u64..6u64]}-${d[6u64..8u64]}T${t[0u64..2u64]}:${t[2u64..4u64]}:${t[4u64..6u64]}Z"
+    let at = try { std.time.parse_rfc3339(text)?.ns / 1_000_000_000 } catch { _ => return .None }
+    if stamp_of(at) == stamp { .Some(at) } else { .None }
+}
+
+fn copy_name(at: i64, r: gn.contract.CopyReason, sessions: u64) -> str { "$COPY_START${stamp_of(at)}-${reason_word(r)}-$sessions$COPY_END" }
+
+/// The copy that a file name tells, or nothing for a file that the app did not make.
+fn copy_of(name: str) -> Option<gn.contract.DataCopy> {
+    if name.len() > 100u64 || !name.starts_with(COPY_START) || !name.ends_with(COPY_END) || name.len() < COPY_START.len() + COPY_END.len() { return .None }
+    let parts = name[COPY_START.len()..name.len() - COPY_END.len()].clone().split("-")
+    if parts.len() != 4u64 || !all_digits(parts[3]) { return .None }
+    let .Some(at) = time_of("${parts[0]}-${parts[1]}") else { return .None }
+    let sessions = try { std.num.parse_u64(parts[3])? } catch { _ => return .None }
+    let reasons: [gn.contract.CopyReason; 4] = [.Daily, .Update, .Manual, .Restore]
+    for r in reasons { if copy_name(at, r, sessions) == name { return .Some(gn.contract.DataCopy { id: name.clone(), at, bytes: 0u64, sessions, reason: r }) } }
+    .None
+}
+
+// --- files ---------------------------------------------------------------------------------------
+
+fn there(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.exists(path)? }
+fn length(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { if there(path)? { std.sys.Fs.stat(path)?.len } else { 0u64 } }
+fn drop_file(path: str) needs { std.sys.Fs } { let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false } }
+fn drop_all(path: str) needs { std.sys.Fs } { for s in SIDES { drop_file("$path$s") } }
+
+/// The bytes are on the disk, not only in the memory of the system.
+fn flush(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.Fs.open(path, .ReadWrite)?
+    let done = try std.sys.Fs.sync(f, .Stable)
+    std.sys.Fs.close_quiet(move f)
+    if done is .Err(e) { fail e }
+}
+
+/// The names of a folder are on the disk. Not every system can do it, and the names are right without it.
+fn flush_names(path: str) needs { std.sys.Fs } { let _ = try { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(gn.contract.folder_of(path)))?; true } catch { _ => false } }
+
+fn problem_of(e: std.sys.IoError) -> gn.contract.CopyProblem {
+    // "No space left" of Linux and of Windows.
+    if e.kind is .Other { code } && (code == 28i32 || code == 112i32) { .NoRoom } else { .Failed }
+}
+
+/// `free` is what the disk has; nothing when the system does not tell.
+fn need_room(bytes: u64, free: Option<u64>) fails { gn.contract.CopyProblem } { if free is .Some(n) && n < bytes + SPARE { fail gn.contract.CopyProblem.NoRoom } }
+
+/// The copies in `dir`, the newest one first. Other files are not in the list.
+pub fn copies_in(dir: str) -> Vec<gn.contract.DataCopy> needs { std.sys.Fs } {
+    let out: Vec<gn.contract.DataCopy> = []
+    for e in (std.sys.Fs.list(dir) ?? []) {
+        if !(e.kind is .File) { continue }
+        if copy_of(e.name) is .Some(c) { out.push(gn.contract.DataCopy { bytes: length("$dir/${e.name}") ?? 0u64, ..c }) }
+    }
+    out.sort_by(|a, b| if a.at != b.at { b.at.cmp(a.at) } else { a.id.cmp(b.id) })
+    out
+}
+
+/// Deletes the oldest copies of this reason that are too many. `made` stays, and so does the daily copy with
+/// the most sessions: after a new start with empty data, five days must not take the last good copy away.
+fn prune(dir: str, r: gn.contract.CopyReason, made: str, spare: str) needs { std.sys.Fs } {
+    let most = match r { .Daily => KEEP_DAILY, .Manual => KEEP_MANUAL, _ => KEEP_OTHER }
+    let same = copies_in(dir).filter(|c| c.reason == r)
+    let rich = made.clone()
+    if r is .Daily {
+        let best = if copy_of(made) is .Some(c) { c.sessions } else { 0u64 }
+        for c in same { if c.sessions > best { best = c.sessions; rich = c.id.clone() } }
+    }
+    let kept: u64 = 1
+    let now = if copy_of(made) is .Some(c) { c.at } else { 0 }
+    for c in same {
+        if c.id == made || c.id == rich || c.id == spare || r is .Restore && now - c.at < RESTORE_STAYS { continue }
+        if kept < most { kept += 1u64 } else { drop_file("$dir/${c.id}") }
+    }
+}
+
+// --- the database in a file ----------------------------------------------------------------------
+
+/// Moves the write-ahead log into the file.
+fn fold() needs { sql.Db } fails { sql.Error } { let _ = sql"PRAGMA wal_checkpoint(TRUNCATE)".exec()? }
+
+fn sessions_in(path: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    provide { sql.sqlite.Open(path, open_options()) } {
+        tune()
+        fold()?
+        sql"SELECT count(*) FROM play_sessions".scalar<u64>()?
+    }
+}
+
+/// A slow disk is no damage: a check that did not end says nothing about the data.
+fn trouble_with(e: sql.Error) -> gn.contract.CopyProblem { if e is .Busy | .Timeout { .Failed } else { .Damaged } }
+
+/// Reads the whole file and looks for damage.
+fn check_whole(path: str) needs { std.sys.Fs, std.sys.Clock } fails { gn.contract.CopyProblem } {
+    let ok = try { provide { sql.sqlite.Open(path, open_options()) } { tune(); sql"PRAGMA integrity_check".scalar<str>()? == "ok" } } catch { e => fail trouble_with(e) }
+    if !ok { fail gn.contract.CopyProblem.Damaged }
+}
+
+fn is_older() -> bool needs { sql.Db } fails { sql.Error } {
+    tune()
+    let version = saved_shape()?
+    if version > NEWEST { fail sql.Error.MigrationMismatch { version: NEWEST } }
+    version > 0 && version < NEWEST
+}
+
+/// Whether the next `prepare` changes the shape of the data in this file. Without a file there is nothing to
+/// change, and the answer is no.
+pub fn needs_update(file: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    if (length(file) ?? 0u64) == 0u64 { return false }
+    provide { sql.sqlite.Open(file, open_options()) } { is_older()? }
+}
+
+/// The app had data here, and the file is gone or empty. To begin without a word would hide the loss.
+pub fn is_lost(file: str, dir: str) -> bool needs { std.sys.Fs } {
+    if (length(file) ?? 1u64) > 0u64 { return false }
+    (length("$file-wal") ?? 1u64) > 0u64 || !copies_in(dir).is_empty()
+}
+
+// --- copies --------------------------------------------------------------------------------------
+
+/// Copies the database `file` to the folder `dir`. A copy gets its name only after it was read back. Old
+/// copies then go, but never the one with the id `spare`.
+pub fn make_copy(file: str, dir: str, r: gn.contract.CopyReason, at: i64, free: Option<u64>, spare: str) needs { std.sys.Fs, std.sys.Clock } fails { gn.contract.CopyProblem } {
+    let bytes = try { std.sys.Fs.make_dir_all(dir)?; length(file)? + length("$file-wal")? } catch { e => fail problem_of(e) }
+    need_room(bytes, free)?
+    let sessions = try { sessions_in(file)? } catch { e => fail trouble_with(e) }
+    let when = at
+    while (there("$dir/${copy_name(when, r, sessions)}") ?? false) && when < at + 60 { when += 1 }
+    let name = copy_name(when, r, sessions)
+    let part = "$dir/$name$PART"
+    drop_all(part)
+    let made = try {
+        // The log must be in the file now, or the copy would miss the newest changes.
+        if length("$file-wal")? > 0u64 { fail gn.contract.CopyProblem.Failed }
+        let _ = std.sys.Fs.copy_file(file, part)?
+        check_whole(part)?
+        flush(part)?
+        std.sys.Fs.rename(part, "$dir/$name")?
+        flush_names("$dir/$name")
+        Option<gn.contract.CopyProblem>.None
+    } catch { std.sys.IoError { kind, path } => .Some(problem_of(std.sys.IoError { kind, path })), gn.contract.CopyProblem.Damaged => .Some(.Damaged), _ => .Some(.Failed) }
+    drop_all(part)
+    if made is .Some(p) { fail p }
+    prune(dir, r, name, spare)
+}
+
+// --- the way back --------------------------------------------------------------------------------
+
+/// Puts the copy `id` of the folder `dir` in the place of the database, or an empty database without an id.
+/// It gets the present shape first, and is read once. The database that was there stays under another name,
+/// except when `drop_old` says that a copy of it exists. After a failure all is as before.
+pub fn replace_data(file: str, dir: str, id: Option<str>, at: i64, free: Option<u64>, drop_old: bool) needs { std.sys.Fs, std.sys.Clock } fails { gn.contract.CopyProblem } {
+    // An older change that waits for its end would come after this one.
+    if !settle(file, dir) { fail gn.contract.CopyProblem.Failed }
+    let when = at
+    while used(file, stamp_of(when)) { when += 1 }
+    let stamp = stamp_of(when)
+    let part = "$file.part-$stamp"
+    drop_all(part)
+    let problem = try { prepare_next(part, dir, id, free, device_in(file))?; Option<gn.contract.CopyProblem>.None } catch { p => .Some(p) }
+    if problem is .Some(p) { drop_all(part); fail p }
+    let fresh = "$file.new-$stamp"
+    let named = try { std.sys.Fs.rename(part, fresh)?; true } catch { _ => false }
+    if !named { drop_all(part); fail gn.contract.CopyProblem.Failed }
+    flush_names(file)
+    if !swap(file, stamp) {
+        if step_back(file, stamp) { fail gn.contract.CopyProblem.Failed }
+        // Neither way worked to its end. The new data counts, and the next start finishes the change.
+        return
+    }
+    if drop_old { drop_all("$file.old-$stamp") }
+}
+
+fn used(file: str, stamp: str) -> bool needs { std.sys.Fs } {
+    for kind in ["part", "new", "old"] { for s in SIDES { if there("$file.$kind-$stamp$s") ?? false { return true } } }
+    false
+}
+
+/// GameNode can have newer totals of measured play time than the copy, and totals that the copy does not know. The
+/// app then sends its own again and compares; see `gn.engine`, measured.blood.
+fn mark_restored() needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE device SET restored = 1".exec()?
+    let _ = sql"UPDATE measured_submissions SET confirmed = 0".exec()?
+}
+
+/// The name of this data folder at GameNode, if the file can be read and has one.
+fn device_in(file: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    if (length(file) ?? 0u64) == 0u64 { return .None }
+    try { provide { sql.sqlite.Open(file, open_options()) } { tune(); if saved_shape()? < DEVICE_SHAPE { Option<str>.None } else { sql"SELECT name FROM device".scalar_opt<str>()? } } } catch { _ => .None }
+}
+
+/// The first shape of the database with the table `device`.
+const DEVICE_SHAPE: i64 = 6
+
+/// Makes the next database in `part`. A copy from before the first measured play time at GameNode has no name for
+/// this data folder. It gets `device`: with a new name GameNode would count the same time twice.
+fn prepare_next(part: str, dir: str, id: Option<str>, free: Option<u64>, device: Option<str>) needs { std.sys.Fs, std.sys.Clock } fails { gn.contract.CopyProblem } {
+    if id is .Some(name) {
+        // Only a name that the app gives to its copies, so that no path can come in.
+        if copy_of(name) is .None { fail gn.contract.CopyProblem.Failed }
+        let from = "$dir/$name"
+        try { need_room(length(from)?, free)?; let _ = std.sys.Fs.copy_file(from, part)? } catch { std.sys.IoError { kind, path } => fail problem_of(std.sys.IoError { kind, path }), gn.contract.CopyProblem.NoRoom => fail gn.contract.CopyProblem.NoRoom, _ => fail gn.contract.CopyProblem.Failed }
+        check_whole(part)?
+    } else { need_room(0u64, free)? }
+    try {
+        provide { sql.sqlite.Open(part, open_options()) } {
+            let nameless = saved_shape()? < DEVICE_SHAPE
+            prepare()?
+            if id is .Some(_) {
+                if nameless && device is .Some(name) { let _ = sql"UPDATE device SET name = ${name}".exec()? }
+                mark_restored()?
+            }
+            let _ = load_start()?
+            fold()?
+        }
+    } catch { sql.Error.MigrationMismatch { .. } => fail gn.contract.CopyProblem.Newer, e => fail trouble_with(e) }
+    let done = try { let folded = length("$part-wal")? == 0u64; flush(part)?; folded } catch { e => fail problem_of(e) }
+    if !done { fail gn.contract.CopyProblem.Failed }
+    drop_file("$part-wal")
+    drop_file("$part-shm")
+}
+
+/// Moves the old files aside and the new one in. Each step looks at what is there, so that it can run again
+/// after a stop at any place. The name `new` goes last.
+fn swap(file: str, stamp: str) -> bool needs { std.sys.Fs } {
+    try {
+        for s in SIDES { if there("$file$s")? && !there("$file.old-$stamp$s")? { std.sys.Fs.rename("$file$s", "$file.old-$stamp$s")? } }
+        // Something is still in the place. A rename would destroy it.
+        for s in SIDES { if there("$file$s")? { return false } }
+        flush_names(file)
+        std.sys.Fs.rename("$file.new-$stamp", file)?
+        flush_names(file)
+        true
+    } catch { _ => false }
+}
+
+/// Takes a `swap` back that could not end, for example because another program holds the file. True when the
+/// old data is in its place and the new one is gone.
+fn step_back(file: str, stamp: str) -> bool needs { std.sys.Fs } {
+    try {
+        for s in SIDES { if there("$file.old-$stamp$s")? { if there("$file$s")? { return false }; std.sys.Fs.rename("$file.old-$stamp$s", "$file$s")? } }
+        std.sys.Fs.remove("$file.new-$stamp")?
+        flush_names(file)
+        true
+    } catch { _ => false }
+}
+
+/// Finishes a change that a stop interrupted, and removes what is only half made. Call it before the first
+/// use of `file`. False when a change could not be finished: then `file` must stay closed.
+pub fn settle(file: str, dir: str) -> bool needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list(dir) ?? []) {
+        for s in SIDES { let end = "$PART$s"; if e.name.ends_with(end) && copy_of(e.name[0u64..e.name.len() - end.len()].clone()) is .Some(_) { drop_file("$dir/${e.name}") } }
+    }
+    let folder = gn.contract.folder_of(file)
+    let base = gn.contract.leaf_of(file)
+    let entries = try { std.sys.Fs.list(folder)? } catch { e => return e.kind is .NotFound }
+    let waiting: Vec<str> = []
+    for e in entries {
+        for s in SIDES { if stamp_in(e.name, "$base.part-", s) is .Some(_) { drop_file("$folder/${e.name}") } }
+        if stamp_in(e.name, "$base.new-", "") is .Some(stamp) { waiting.push(stamp) }
+    }
+    waiting.sort()
+    for stamp in waiting { if !swap(file, stamp) { return false } }
+    true
+}
+
+fn stamp_in(name: str, start: str, end: str) -> Option<str> {
+    if name.len() != start.len() + 15u64 + end.len() || !name.starts_with(start) || !name.ends_with(end) { return .None }
+    let stamp = name[start.len()..start.len() + 15u64].clone()
+    if time_of(stamp) is .Some(_) { .Some(stamp) } else { .None }
+}

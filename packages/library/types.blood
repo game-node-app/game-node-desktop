@@ -40,14 +40,20 @@ pub struct Entry {
     pub shared: bool = false
     pub first_seen: i64 = 0
     pub target: Option<Target> = .None
+    /// The size on this computer, as the last scan told it.
+    pub size_bytes: Option<u64> = .None
 }
 
 pub struct Record {
     pub id: str
     pub name: Option<str> = .None
     pub install_dir: str = ""
+    pub installed: bool = true
+    /// Only for a store without a catalog: its own files say that the user has the game.
+    pub owned: bool = false
     pub fields: Map<str, str> = Map.new()
     pub target: Option<TargetSpec> = .None
+    pub size_bytes: Option<u64> = .None
 }
 
 pub struct CatalogRecord {

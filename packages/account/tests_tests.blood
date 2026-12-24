@@ -120,23 +120,23 @@ test "a rating keeps the text of the review" {
         (200u32, "{\"id\":\"r\",\"rating\":3.5,\"content\":\"<p>\\\"Good\\\"</p>\"}"), (201u32, "")
         (200u32, ""), (201u32, "")
         (200u32, "null"), (201u32, "")
-        (500u32, ""), (200u32, "<html>"), (200u32, "{\"rating\":4,\"content\":null}")
+        (500u32, ""), (200u32, "<html>"), (404u32, ""), (200u32, "{\"rating\":4}"), (200u32, "{\"rating\":4,\"content\":null}")
     ]) } {
         api().rate(7, 45)?
         api().rate(7, 40)?
         api().rate(7, 0)?
         // The text could not be read, so nothing is sent.
-        for _ in 0..2 { assert (try { api().rate(7, 40)?; false } catch { gn.contract.ApiError.Failed => true, _ => false }) }
+        for _ in 0..4 { assert (try { api().rate(7, 40)?; false } catch { gn.contract.ApiError.Failed => true, _ => false }) }
         assert api().review(7)? is .Some(r) && r.rating == 40u64 && r.content.is_empty()
         assert (try { api().rate(7, 51)?; false } catch { _ => true })
     }
     std.sync.Shared.with_mutex(log, |mut l| {
-        assert l.len() == 9u64
+        assert l.len() == 11u64
         assert l[0].method == "GET" && l[0].url == "https://server.gamenode.app/v1/reviews?id=u1&gameId=7"
         assert l[1].method == "POST" && l[1].body == "{\"gameId\":7,\"rating\":4.5,\"content\":\"<p>\\\"Good\\\"</p>\"}"
         assert l[3].body == "{\"gameId\":7,\"rating\":4.0}"
         assert l[5].body == "{\"gameId\":7,\"rating\":0.0}"
-        assert !l[6..9].any(|s| s.method == "POST")
+        assert !l[6..11].any(|s| s.method == "POST")
     })
 }
 

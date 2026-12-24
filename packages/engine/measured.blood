@@ -1,0 +1,334 @@
+/// The play time that this app measured itself, at GameNode: what goes there for the games whose store has no
+/// counter, and what the other computers of the account sent.
+///
+/// The sessions stay here. GameNode gets one total for each library entry, under a hash of its key. A look at
+/// all sums finds what differs from the last answer, so every change of a session, a match or an entry counts.
+/// Every request takes one batch and its answer starts the next look, so a switch stops the rest.
+namespace gn.engine
+
+/// A changed sum is found after this many seconds, also when nothing else happens.
+const MEASURED_LOOK: i64 = 20
+/// After a failure of the network or the server.
+const MEASURED_RETRY: i64 = 300
+/// The other computers are asked this often. A server that cannot take measured time, and a game that it does
+/// not know, wait as long.
+const MEASURED_DAY: i64 = 86400
+
+pub struct Measured {
+    /// The name of this data folder; empty when it is not known, and then nothing is sent.
+    pub device: str = ""
+    /// What GameNode has, by the key of the counter.
+    pub sent: Map<str, gn.store.MeasuredSent> = Map.new()
+    /// What the other computers of the account measured.
+    pub others: Vec<gn.store.Elsewhere> = []
+    /// A question or a batch is on its way.
+    busy: bool = false
+    pub sending: bool = false
+    pub error: bool = false
+    /// The user must read that measured time goes to GameNode, before the first of it does.
+    pub ask: bool = false
+    /// This run knows that the server takes measured time.
+    known: bool = false
+    /// The saved data was a copy: see `measured_compare`.
+    pub restored: bool = false
+    /// "Sync now" waits until this part is done.
+    pub passed: bool = false
+    next_look: i64 = 0
+    next_read: i64 = 0
+    next_try: i64 = 0
+    /// Games that were refused before this moment may be sent again.
+    retry_mark: i64 = 0
+}
+
+/// What must happen with the measured time of an entry. `Unknown`: nothing now, because the app cannot tell.
+@derive(Copy, Eq)
+enum Standing { Goes(u64), Stays, Unknown }
+
+/// Whether the time that this app measured for the games of a store may go to GameNode; `.None` while the store is
+/// not known. The time of a store with a counter never goes, also without an account at the store and with the
+/// source "Internal": the counter, or the own connection of GameNode to the store, would count it twice.
+fn measured_goes(c: Core, provider: str) -> Option<bool> {
+    if provider == MANUAL { return .Some(true) }
+    for s in c.stores { if s.info.id == provider { return .Some(!s.info.has_counter) } }
+    .None
+}
+
+/// The field of an entry whose measured time stays on this computer, because GameNode gets the time of this one game
+/// in another way; see docs/plugins.md.
+const LOCAL_FIELD: str = "local_only"
+
+fn stays_local(c: Core, key: str) -> bool { match c.m.entries.get_view(key) { .Some(e) => !e.field(LOCAL_FIELD).is_empty(), .None => false } }
+
+fn standing(c: Core, key: str) -> Standing {
+    if c.m.excluded.contains(key) || stays_local(c, key) { return .Stays }
+    let settled = true
+    let goes = measured_goes(c, gn.contract.provider_of(key))
+    if gn.contract.is_manual_key(key) {
+        let id = gn.contract.store_id_of(key)
+        let .Some(g) = game_of(c, id) else { return .Unknown }
+        if g.r.removed { return .Stays }
+        // A game that took over a store entry runs from the folder of the store. Its counter may see the same play.
+        // Without a counter, the two entries have sessions of different times, and both go.
+        if stays_local(c, g.transferred) { return .Stays }
+        if !g.transferred.is_empty() { goes = measured_goes(c, gn.contract.provider_of(g.transferred)) }
+        settled = c.local.inferred.lookup(id) is .Some(i) && i.revision == g.r.revision
+    }
+    match goes { .None => { return .Unknown }, .Some(false) => { return .Stays }, .Some(true) => {} }
+    // An entry can be away for a while, for example when its game is not installed now. Its time was played.
+    let .Some(e) = c.m.entries.get_view(key) else { return .Unknown }
+    // The library does not match the games of a store that the user turned off.
+    if c.m.provider(e.provider) is .None { return .Unknown }
+    match c.m.match_status(e) {
+        .Matched { game_id, .. } => .Goes(game_id)
+        // The catalog game of a changed DRM-free game is looked for again, and a new entry waits for its answer.
+        .Unmatched => if settled && !c.m.match_waits(e) { .Stays } else { .Unknown }
+        _ => .Stays
+    }
+}
+
+/// The name of an entry at GameNode. It is always the same and tells neither the store nor the game.
+fn counter_key(device: str, key: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$device\n$key"))) }
+
+/// The ended sessions of every entry: seconds, first start, last end. A session that runs goes when it ends.
+fn ended_sums(c: Core) -> Map<str, (i64, i64, i64)> {
+    let out: Map<str, (i64, i64, i64)> = Map.new()
+    for s in c.play.sessions {
+        let .Some(end) = s.ended_at else { continue }
+        let (sum, first, last) = out.lookup(s.key) ?? (0, s.started_at, end)
+        out.insert(s.key.clone(), (sum + std.num.clamp(end - s.started_at, 0, LONGEST_SESSION), std.num.min(first, s.started_at), std.num.max(last, end)))
+    }
+    out
+}
+
+struct Plan {
+    /// What differs from GameNode, and may go now.
+    due: Vec<gn.account.PlayCounter> = []
+    /// Totals that GameNode does not have, also the ones that wait.
+    held: u64 = 0
+    stores: Vec<str> = []
+}
+
+fn measured_plan(c: Core) -> Plan {
+    let out = Plan {}
+    let kept: Set<str> = Set.new()
+    for (key, x) in ended_sums(c).entries() {
+        if x.0 <= 0 { continue }
+        let state = standing(c, key)
+        if state is .Stays { continue }
+        let id = counter_key(c.measured.device, key)
+        let .Goes(game_id) = state else { kept.insert(id); continue }
+        let want = gn.account.PlayCounter { key: id.clone(), game_id, seconds: std.num.min(x.0, gn.account.MOST_COUNTER_SECONDS), first_played: .Some(x.1), last_played: .Some(x.2) }
+        let provider = gn.contract.provider_of(key)
+        if provider != MANUAL && !out.stores.contains(provider) { out.stores.push(provider) }
+        let old = c.measured.sent.lookup(id)
+        if old is .Some(o) {
+            if o.confirmed && o.game_id == want.game_id && o.seconds == want.seconds && o.first_played == want.first_played && o.last_played == want.last_played { kept.insert(id); continue }
+        }
+        out.held += 1u64
+        if old is .Some(o) && o.refused_game == .Some(game_id) && o.refused_at is .Some(at) && at >= c.measured.retry_mark && c.now - at < MEASURED_DAY {
+            // GameNode still has the time for the game before; for that game it is wrong. For the same game it is only old.
+            if o.game_id == game_id { kept.insert(id) }
+            continue
+        }
+        kept.insert(id)
+        out.due.push(want)
+    }
+    for o in c.measured.sent.values_view() {
+        if !kept.contains(o.key) && (o.seconds > 0 || !o.confirmed) { out.due.push(gn.account.PlayCounter { key: o.key.clone(), game_id: o.game_id, seconds: 0 }) }
+    }
+    out
+}
+
+/// The same conditions as for the totals of the stores. Without the saved data, sums would be wrong.
+fn measured_allowed(c: Core) -> bool {
+    c.play.prefs.enabled && c.play.prefs.explained && !c.measured.device.is_empty() && c.auth.verified() is .Some(_) && c.m.phase is .Ready && c.m.account != gn.store.GUEST
+    && c.auth.user() is .Some(u) && u.id == c.m.account && data_lives(c)
+}
+
+fn measured_loaded(mut c: Core, d: gn.store.PlayDocs) {
+    c.measured.sent = Map.new()
+    for s in d.measured { c.measured.sent.insert(s.key.clone(), s.clone()) }
+    c.measured.others = d.elsewhere.clone()
+}
+
+/// Another account: an answer that is still on its way has an old `gen`.
+fn measured_reset(mut c: Core) { c.measured = Measured { device: c.measured.device.clone(), restored: c.measured.restored } }
+
+/// The matches or the entries changed: the time of other computers may belong to another entry now.
+fn measured_moved(mut c: Core) {
+    c.measured.next_look = 0
+    if !c.measured.others.is_empty() { show_play(mut c) }
+}
+
+fn measured_tick(mut c: Core) {
+    // After the clock was set back, nothing waits for the old time.
+    c.measured.next_look = std.num.min(c.measured.next_look, c.now + MEASURED_LOOK)
+    c.measured.next_read = std.num.min(c.measured.next_read, c.now + MEASURED_DAY)
+    c.measured.next_try = std.num.min(c.measured.next_try, c.now + MEASURED_DAY)
+    if c.now < c.measured.next_look { return }
+    c.measured.next_look = c.now + MEASURED_LOOK
+    measured_go(mut c)
+}
+
+/// "Sync now": asks the other computers, and sends again what was refused.
+fn measured_again(mut c: Core) {
+    c.measured.passed = false
+    c.measured.next_read = 0
+    c.measured.next_try = 0
+    c.measured.retry_mark = c.now
+}
+
+/// Does the next step, if there is one: the read, or one batch.
+fn measured_go(mut c: Core) {
+    if c.measured.busy { return }
+    if !measured_allowed(c) { c.measured.error = false; measured_end(mut c); return }
+    if c.now < c.measured.next_try { measured_end(mut c); return }
+    if c.now >= c.measured.next_read {
+        c.measured.busy = true
+        c.long.push(.ReadMeasured { gen: c.play.gen, api: api_of(c) })
+        return
+    }
+    let due = std.mem.take(mut measured_plan(c).due)
+    let ask = !due.is_empty() && !c.play.prefs.measured
+    if ask != c.measured.ask { c.measured.ask = ask; c.dirty = true }
+    if due.is_empty() || ask { measured_end(mut c); return }
+    if due.len() > gn.account.COUNTER_BATCH { due = due[0u64..gn.account.COUNTER_BATCH].to_vec() }
+    // The rows come first. If the answer is lost, the app still knows what to correct or to withdraw.
+    let rows: Vec<gn.store.MeasuredSent> = []
+    for x in due {
+        let row = c.measured.sent.lookup(x.key) ?? gn.store.MeasuredSent { key: x.key.clone(), game_id: x.game_id }
+        row.confirmed = false
+        rows.push(row.clone())
+        c.measured.sent.insert(x.key.clone(), move row)
+    }
+    c.writes.push(.Write([.Measured { account: c.m.account.clone(), list: move rows, gone: [] }]))
+    c.measured.busy = true
+    c.measured.sending = true
+    c.dirty = true
+    c.long.push(.SendMeasured { gen: c.play.gen, api: api_of(c), device: c.measured.device.clone(), list: move due })
+}
+
+/// Nothing more to do now. "Sync now" goes on with the totals of the stores.
+fn measured_end(mut c: Core) {
+    if c.play.sync_now && !c.measured.passed { c.measured.passed = true; submit(mut c); return }
+    if c.play.accepted_now > 0u64 && !c.play.sync_now && !c.play.submitting { pass_done(mut c) }
+}
+
+fn measured_failed(mut c: Core, why: gn.account.CounterError) {
+    match why {
+        .Unauthorized => { c.measured.next_try = c.now + MEASURED_RETRY; c.auth.event(.Rejected) }
+        // An older server. The time waits here, and nobody needs to hear of it.
+        .Missing => { c.measured.next_try = c.now + MEASURED_DAY; c.measured.error = false; c.measured.known = false }
+        .Rejected => { c.measured.next_try = c.now + MEASURED_DAY; c.measured.error = true }
+        .Unavailable => { c.measured.next_try = c.now + MEASURED_RETRY; c.measured.error = c.play.prefs.measured && !measured_plan(c).due.is_empty() }
+    }
+    measured_end(mut c)
+}
+
+fn measured_read(mut c: Core, gen: u64, list: Vec<gn.account.DeviceCounter>, error: Option<gn.account.CounterError>) {
+    if gen != c.play.gen { return }
+    c.measured.busy = false
+    c.dirty = true
+    if error is .Some(why) { measured_failed(mut c, why); return }
+    c.measured.known = true
+    c.measured.next_read = c.now + MEASURED_DAY
+    if c.measured.restored { measured_compare(mut c, list) }
+    let others = [gn.store.Elsewhere { device: x.device.clone(), key: x.counter.key.clone(), game_id: x.counter.game_id, seconds: x.counter.seconds, last_played: x.counter.last_played } for x in list if x.device != c.measured.device && x.counter.seconds > 0]
+    others.sort_by(|a, b| if a.device != b.device { a.device.cmp(b.device) } else { a.key.cmp(b.key) })
+    if others != c.measured.others {
+        c.measured.others = others.clone()
+        c.writes.push(.Write([.Elsewhere { account: c.m.account.clone(), list: move others }]))
+        show_play(mut c)
+    }
+    measured_go(mut c)
+}
+
+/// Totals of this computer that GameNode has and a restored copy does not know. Their sessions are gone, or have
+/// another sum now, so the next plan withdraws or corrects them.
+fn measured_compare(mut c: Core, list: Vec<gn.account.DeviceCounter>) {
+    for x in list {
+        if x.device != c.measured.device || x.counter.seconds == 0 || c.measured.sent.contains(x.counter.key) { continue }
+        c.measured.sent.insert(x.counter.key.clone(), gn.store.MeasuredSent { key: x.counter.key.clone(), game_id: x.counter.game_id, seconds: x.counter.seconds, first_played: x.counter.first_played, last_played: x.counter.last_played, confirmed: true })
+    }
+}
+
+fn measured_sent(mut c: Core, gen: u64, list: Vec<gn.account.PlayCounter>, taken: Vec<bool>, error: Option<gn.account.CounterError>) {
+    if gen != c.play.gen { return }
+    c.measured.busy = false
+    c.measured.sending = false
+    c.dirty = true
+    if error is .Some(why) { measured_failed(mut c, why); return }
+    c.measured.error = false
+    let rows: Vec<gn.store.MeasuredSent> = []
+    let gone: Vec<str> = []
+    for n in 0..std.num.min(list.len(), taken.len()) {
+        let x = list[n]
+        let old = c.measured.sent.lookup(x.key) ?? gn.store.MeasuredSent { key: x.key.clone(), game_id: x.game_id }
+        let row = if taken[n] {
+            if x.seconds > 0 { c.play.accepted_now += 1u64 }
+            // A withdrawal keeps only what it still has to know: the game that GameNode did not know.
+            gn.store.MeasuredSent { key: x.key.clone(), game_id: x.game_id, seconds: x.seconds, first_played: x.first_played, last_played: x.last_played, confirmed: true, refused_game: if x.seconds == 0 { old.refused_game } else { .None }, refused_at: if x.seconds == 0 { old.refused_at } else { .None } }
+        // The server kept what it had before.
+        } else { gn.store.MeasuredSent { confirmed: true, refused_game: .Some(x.game_id), refused_at: .Some(c.now), ..old } }
+        if row.seconds == 0 && row.refused_game is .None { gone.push(x.key.clone()); let _ = c.measured.sent.remove(x.key); continue }
+        rows.push(row.clone())
+        c.measured.sent.insert(x.key.clone(), move row)
+    }
+    c.writes.push(.Write([.Measured { account: c.m.account.clone(), list: move rows, gone: move gone }]))
+    measured_go(mut c)
+}
+
+/// For the summary of a pass: totals that GameNode still misses, and the stores that have some.
+fn measured_summary(c: Core) -> (u64, Vec<str>) {
+    if !c.measured.known || !c.play.prefs.measured || !measured_allowed(c) { return (0u64, []) }
+    let p = measured_plan(c)
+    (p.held, p.stores.clone())
+}
+
+// --- the time of the other computers ------------------------------------------------------------
+
+/// The entry of each game that shows the time of the other computers, with that time and its end. Only one entry
+/// gets it, so that a sum over the library counts it once: one that the library shows, before one whose time is
+/// measured here, before one that is installed, before the first key.
+fn elsewhere_by_entry(c: Core) -> Map<str, (i64, Option<i64>)> {
+    let out: Map<str, (i64, Option<i64>)> = Map.new()
+    if c.measured.others.is_empty() { return out }
+    let games: Map<u64, (i64, Option<i64>)> = Map.new()
+    for x in c.measured.others {
+        let (sum, last) = games.lookup(x.game_id) ?? (0, .None)
+        if x.last_played is .Some(at) { last = .Some(std.num.max(last ?? at, at)) }
+        games.insert(x.game_id, (sum + x.seconds, last))
+    }
+    let best: Map<u64, (u64, str)> = Map.new()
+    for e in c.m.entries.values_view() {
+        if !e.visible() || c.m.excluded.contains(e.key) || c.m.provider(e.provider) is .None { continue }
+        let .Some(id) = c.m.match_status(e).game_id() else { continue }
+        if !games.contains(id) { continue }
+        let rank = (if c.m.hidden.contains(e.key) { 0u64 } else { 4u64 }) + (if measured_goes(c, e.provider) == .Some(true) && !stays_local(c, e.key) { 2u64 } else { 0u64 }) + (if e.installed { 1u64 } else { 0u64 })
+        let better = match best.lookup(id) { .Some(b) => rank > b.0 || rank == b.0 && e.key < b.1, .None => true }
+        if better { best.insert(id, (rank, e.key.clone())) }
+    }
+    for (id, b) in best.entries() { if games.lookup(id) is .Some(t) { out.insert(b.1.clone(), t) } }
+    out
+}
+
+/// Adds the time of other computers to what this one knows. The later end counts as the last play.
+fn with_elsewhere(v: gn.contract.PlaytimeView, more: (i64, Option<i64>)) -> gn.contract.PlaytimeView {
+    let last = v.last_played_at
+    if more.1 is .Some(at) { last = .Some(std.num.max(last ?? at, at)) }
+    gn.contract.PlaytimeView { seconds: .Some((v.seconds ?? 0) + more.0), elsewhere: more.0, last_played_at: last, ..v.clone() }
+}
+
+// --- the worker ---------------------------------------------------------------------------------
+
+fn read_measured_job(gen: u64, api: gn.account.Api) needs { Inbox, gn.net.Http } {
+    let list: Vec<gn.account.DeviceCounter> = []
+    let error: Option<gn.account.CounterError> = try { list = api.counters()?; .None } catch { e => .Some(e) }
+    Inbox.put(.MeasuredRead { gen, list, error })
+}
+
+fn send_measured_job(gen: u64, api: gn.account.Api, device: str, list: Vec<gn.account.PlayCounter>) needs { Inbox, gn.net.Http } {
+    let taken: Vec<bool> = []
+    let error: Option<gn.account.CounterError> = try { taken = api.send_counters(device, list)?; .None } catch { e => .Some(e) }
+    Inbox.put(.MeasuredSent { gen, list: list.clone(), taken, error })
+}

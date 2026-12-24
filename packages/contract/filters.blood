@@ -1,0 +1,80 @@
+namespace gn.contract
+
+// What the library can filter by beyond the plain facts of a game: how it feels, how long it takes, how
+// far its achievements are, and how much room it takes on the disk.
+
+/// The moods of a game. `Unknown`: GameNode did not tell a genre that says one.
+@derive(Copy, Eq, Show, std.Json)
+pub enum MoodFilter { Relax, Story, Challenge, Action, Unknown }
+/// The time to the end of the story, with the steps of `GameLength`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum LengthFilter { Short, Medium, Long, Unknown }
+/// Only a game whose achievements were read can fit one of these.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ProgressFilter { NotStarted, Started, Complete }
+/// The size on this computer. `Unknown`: installed, but nobody told the size.
+@derive(Copy, Eq, Show, std.Json)
+pub enum SizeFilter { Under1GB, From1To10GB, From10To50GB, Over50GB, Unknown }
+
+pub const MOOD_FILTERS: [MoodFilter; 5] = [.Relax, .Story, .Challenge, .Action, .Unknown]
+pub const LENGTH_FILTERS: [LengthFilter; 4] = [.Short, .Medium, .Long, .Unknown]
+pub const PROGRESS_FILTERS: [ProgressFilter; 3] = [.NotStarted, .Started, .Complete]
+pub const SIZE_FILTERS: [SizeFilter; 5] = [.Under1GB, .From1To10GB, .From10To50GB, .Over50GB, .Unknown]
+
+const GIGA: u64 = 1073741824
+
+/// What GameNode says about a game, as far as the lists need it.
+@derive(Copy, Eq, Show)
+pub struct GameTraits {
+    /// GameNode was asked about this game.
+    pub known: bool = false
+    pub relax: bool = false
+    pub story: bool = false
+    pub challenge: bool = false
+    pub action: bool = false
+    pub main_seconds: Option<i64> = .None
+}
+
+@budget(max_heap_allocs: 0)
+pub fn GameTraits.feels(t: GameTraits, mood: MoodFilter) -> bool {
+    match mood { .Relax => t.relax, .Story => t.story, .Challenge => t.challenge, .Action => t.action, .Unknown => !(t.relax || t.story || t.challenge || t.action) }
+}
+
+/// The place of the length in `LENGTH_FILTERS`.
+@budget(max_heap_allocs: 0)
+pub fn GameTraits.length_index(t: GameTraits) -> u64 {
+    match t.main_seconds { .None => 3u64, .Some(s) => if s <= SHORT_GAME { 0u64 } else if s <= MEDIUM_GAME { 1u64 } else { 2u64 } }
+}
+
+/// How many achievements of a game are unlocked. `total` is never 0.
+@derive(Copy, Eq, Show)
+pub struct AchievementCount { pub unlocked: u32, pub total: u32 }
+
+/// The place in `PROGRESS_FILTERS`, and 3 without achievements.
+@budget(max_heap_allocs: 0)
+pub fn progress_index(c: Option<AchievementCount>) -> u64 {
+    match c { .None => 3u64, .Some(x) => if x.unlocked == 0u32 { 0u64 } else if x.unlocked < x.total { 1u64 } else { 2u64 } }
+}
+
+/// The unlocked part in hundredths of a percent.
+@budget(max_heap_allocs: 0)
+pub fn AchievementCount.share(c: AchievementCount) -> i64 { if c.total == 0u32 { 0 } else { (c.unlocked.to_u64() * 10000u64 / c.total.to_u64()).to_i64() } }
+
+/// The place in `SIZE_FILTERS`, and 5 for a game that is not on this computer.
+@budget(max_heap_allocs: 0)
+pub fn size_index(installed: bool, bytes: Option<u64>) -> u64 {
+    if !installed { return 5u64 }
+    match bytes { .None => 4u64, .Some(b) => if b < GIGA { 0u64 } else if b < 10u64 * GIGA { 1u64 } else if b < 50u64 * GIGA { 2u64 } else { 3u64 } }
+}
+
+/// The room that some games take. `unknown` counts the installed ones without a size.
+@derive(Copy, Eq, Show)
+pub struct SizeTotal { pub bytes: u64 = 0, pub unknown: u64 = 0 }
+
+pub fn SizeTotal.add(mut t: SizeTotal, r: Row) {
+    if !r.installed { return }
+    match r.size_bytes { .Some(b) => { t.bytes += b }, .None => { t.unknown += 1u64 } }
+}
+
+/// How long a game was not played, in seconds, before it is offered to free up space.
+pub const UNUSED_AFTER: i64 = 7776000

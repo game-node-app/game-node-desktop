@@ -1,0 +1,31 @@
+/// The report of a problem: the user sees the exact text, copies it and puts it in the report page.
+namespace gn.views
+
+fn report_dialog(a: App, mut v: ui.View<Msg>) {
+    let r = a.snap.report
+    let with_log = a.value("report-log") != "0"
+    let lines = r.lines(with_log)
+    let ready = r.ready(with_log)
+    let spec = gn.uikit.ModalSpec { title: a.t("report.title"), subtitle: "", w: 840.0, h: 640.0, at: a.float("report"), footer: true, close_label: a.t("Close"), plain: true }
+    let m = gn.uikit.modal(mut v, "report", spec, Msg.Hide, |e| drag("report", e))
+    let (w, h) = (m.w - 48.0, m.h - 40.0)
+    v.col("b", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.xy(24.0, 20.0) }, |mut v| {
+        v.col("p", ui.Box { h: .Fixed { pt: 34.0 }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+            gn.uikit.para(mut v, "t", a.t("report.intro"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 }, 2u64)
+        })
+        v.row("options", ui.Box { h: .Fixed { pt: 20.0 }, gap: 24.0, align: .Center }, |mut v| {
+            gn.uikit.checkbox(mut v, "log", a.t("report.withLog"), if with_log { .On } else { .Off }, false, .All([.Set { name: "report-log", value: if with_log { "0" } else { "1" } }, .Set { name: "log-copied", value: "" }]))
+            gn.uikit.checkbox(mut v, "titles", a.t("report.withTitles"), if r.titles { .On } else { .Off }, !with_log, .All([.Do(.LoadReport { titles: !r.titles }), .Set { name: "log-copied", value: "" }]))
+        })
+        let room = h - 111.0
+        v.stack("box", ui.Box { h: .Fixed { pt: room }, style: v.style(ui.Style { pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_CANVAS), gn.uikit.RADIUS_SM, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+            mono_text(a, mut v, "t", "report", wrapped(lines, mono_room(w - 2.0, 8.0)), w - 2.0, room - 2.0, 8.0, 18.0)
+        })
+        gn.uikit.txt_fill(mut v, "s", if a.value("log-copied") == "1" { a.t("report.copied") } else { a.t("report.hint") }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_MUTED })
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("report", e), |mut v| {
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "open", a.t("report.open"), gn.uikit.Btn { h: 32.0, icon: .Some(.ExternalLink) }, .Do(.OpenWeb(.ReportIssue)))
+        gn.uikit.button(mut v, "copy", a.t("report.copy"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Copy), disabled: !ready }, .All([.Do(.CopyText(std.text.join(lines, "\n"))), .Set { name: "log-copied", value: "1" }]))
+    })
+}

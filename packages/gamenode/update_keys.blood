@@ -1,0 +1,6 @@
+/// The public keys (Ed25519, in base64) of the updates that this app accepts: the key of today, and the next one.
+/// While both are empty the app does not look for updates, and About says so. Only `scripts/gnb release-key`
+/// makes a key; docs/releasing.md says how, and how to change it. A private key never goes in the repository.
+namespace gamenode
+
+pub const UPDATE_KEYS: [str; 2] = ["", ""]

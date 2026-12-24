@@ -78,6 +78,15 @@ int32_t gnos_chmod(const uint8_t *path, size_t len, uint32_t mode) {
 
 uint64_t gnos_uid(void) { return 0; }
 
+uint32_t gnos_fixed_drives(void) {
+    DWORD all = GetLogicalDrives(), fixed = 0;
+    for (int n = 0; n < 26; n++) {
+        wchar_t root[4] = {(wchar_t)(L'A' + n), L':', L'\\', 0};
+        if ((all >> n & 1) && GetDriveTypeW(root) == DRIVE_FIXED) fixed |= 1u << n;
+    }
+    return fixed;
+}
+
 uint64_t gnos_free_space(const uint8_t *path, size_t len) {
     wchar_t *wide = wide_from_utf8(path, len);
     if (wide == NULL) {

@@ -80,7 +80,7 @@ pub struct Configuration {
     pub external: bool = false
 }
 
-/// A place to look for the store: a path with `~` or `%NAME%`, or a value of the Windows registry.
+/// A place to look for the store: a path with `~` or `%NAME%` (`%FixedDrives%` gives one place for each disk), or a value of the Windows registry.
 @derive(Eq, std.Json)
 @std.Json(deny_unknown_fields: true)
 pub struct Root { pub path: str = "", pub registry: str = "", pub value: str = "" }
@@ -119,7 +119,7 @@ pub struct Playtime {
 }
 
 /// How the processes of a game tell which game they belong to, on Linux. A process that `programs` or `paths`
-/// names is looked at; the first valid id wins, in the order variables, path variables, argument.
+/// names is looked at; the first valid answer wins, in the order variables, path variables, argument, name variables.
 @derive(Eq, std.Json)
 @std.Json(deny_unknown_fields: true)
 pub struct ProcessRules {
@@ -136,9 +136,14 @@ pub struct ProcessRules {
     pub argument: str = ""
     /// An id is a number with at most this many digits; 0 allows every id.
     pub digits: u64 = 0
+    /// Environment variables whose value is the name of the game, as in its record.
+    pub name_variables: Vec<str> = []
+    /// When the rules of two stores find a game in one process, the higher number wins.
+    pub priority: u64 = 0
 }
 
-/// What the app must know about a store. Addresses have `{id}` for the id of the game.
+/// What the app must know about a store. Addresses have `{id}` for the id of the game. `launch`, `install` and
+/// `details` can also name a field of the game, such as `{application}`.
 @derive(Eq, std.Json)
 @std.Json(deny_unknown_fields: true)
 pub struct Provider {
@@ -146,12 +151,16 @@ pub struct Provider {
     /// The number of the store in GameNode's list of external games, and the field with its id there.
     pub category: Option<u64> = .None
     pub uid_field: Option<str> = .None
+    /// The field of a record with its own category, for a program that shows the games of more than one store.
+    pub category_field: Option<str> = .None
     /// The part of the public list of save folders that has the ids of this store. They are the ids of `category`.
     pub save_list: str = ""
     /// The name of a picture of the app's icon set.
     pub icon: str = ""
     pub launch: str = ""
     pub install: str = ""
+    /// Where the store itself asks the user about taking the game off this computer. The app removes nothing.
+    pub uninstall: str = ""
     pub details: str = ""
     pub achievements_page: str = ""
     /// Where the store keeps pictures of the screen, below its own folder. `*` is any folder, `{id}` the game.
@@ -199,6 +208,8 @@ pub struct Bad { pub code: str, pub part: str = "" }
 
 /// The names that a place of a store may use as `%NAME%`.
 pub const PLACES: [str; 10] = ["APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "PUBLIC", "USERPROFILE", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_DATA_DIRS"]
+/// One more name, for Windows: every disk that is fixed in the computer, such as `C:`.
+pub const FIXED_DRIVES: str = "%FixedDrives%"
 const NATIVE: [str; 5] = ["files", "network", "process", "registry", "dbus"]
 pub const EVENTS: [str; 5] = ["app.started", "game.started", "game.stopped", "library.changed", "settings.changed"]
 
@@ -277,12 +288,12 @@ fn variable(name: str) -> bool {
 
 /// Whether the rules can find a process and an id.
 fn ProcessRules.valid(r: ProcessRules) -> bool {
-    for count in [r.programs.len(), r.paths.len(), r.variables.len(), r.path_variables.len()] { if count > 16u64 { return false } }
+    for count in [r.programs.len(), r.paths.len(), r.variables.len(), r.path_variables.len(), r.name_variables.len()] { if count > 16u64 { return false } }
     if !r.programs.all(|p| clean_text(p, 128u64) && !p.contains("/")) || !r.paths.all(|p| clean_text(p, 128u64)) { return false }
-    if !r.variables.all(|v| variable(v)) || !r.path_variables.all(|v| variable(v)) { return false }
-    if r.argument.is_empty() != r.argument_marker.is_empty() || r.digits > 20u64 { return false }
+    if !r.variables.all(|v| variable(v)) || !r.path_variables.all(|v| variable(v)) || !r.name_variables.all(|v| variable(v)) { return false }
+    if r.argument.is_empty() != r.argument_marker.is_empty() || r.digits > 20u64 || r.priority > 100u64 { return false }
     if !r.argument.is_empty() && !(clean_text(r.argument, 128u64) && clean_text(r.argument_marker, 128u64)) { return false }
-    !(r.programs.is_empty() && r.paths.is_empty()) && !(r.variables.is_empty() && r.path_variables.is_empty() && r.argument.is_empty())
+    !(r.programs.is_empty() && r.paths.is_empty()) && !(r.variables.is_empty() && r.path_variables.is_empty() && r.name_variables.is_empty() && r.argument.is_empty())
 }
 
 /// Reads and checks a manifest. `official` is for the plugins that come with the app: only they may
@@ -333,9 +344,10 @@ pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
     if m.kind is .Extension && p != (Provider {}) { fail no("provider", "") }
     if !official {
         if p.login is .Some(_) { fail no("provider_official", "login") }
-        if !p.launch.is_empty() || !p.install.is_empty() || !p.details.is_empty() || !p.achievements_page.is_empty() { fail no("provider_official", "addresses") }
-        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
+        if !p.launch.is_empty() || !p.install.is_empty() || !p.uninstall.is_empty() || !p.details.is_empty() || !p.achievements_page.is_empty() { fail no("provider_official", "addresses") }
+        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.category_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
     }
+    if p.category_field is .Some(f) { if p.category is .Some(_) || p.uid_field is .None || !all_in(f, "_") || f.len() > 48u64 { fail no("category_field", f) } }
     if p.process_rules is .Some(r) { if !r.valid() { fail no("process_rules", "") } }
     if !p.captures.is_empty() && !valid_captures(p.captures) { fail no("captures", p.captures) }
     if !p.save_list.is_empty() && (p.category is .None || !all_in(p.save_list, "-_") || p.save_list.len() > 48u64) { fail no("save_list", p.save_list) }

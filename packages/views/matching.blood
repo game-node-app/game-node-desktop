@@ -26,14 +26,9 @@ fn search_error(a: App, e: gn.contract.SearchFailure) -> str {
 }
 
 fn option_row(a: App, mut v: ui.View<Msg>, n: u64, o: gn.contract.MatchOption, on: bool, w: f32) {
-    let style = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.12, gn.uikit.COLOR_SECONDARY)) } else { ui.Color.clear() }), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: gn.uikit.RADIUS_MD, pad: ui.Insets.xy(8.0, 8.0) })
+    let style = v.style(ui.Style { bg: .Some(if on { gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, 0.12, gn.uikit.COLOR_SECONDARY)) } else { ui.Color.clear() }), hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: gn.uikit.RADIUS_MD, pad: ui.Insets.xy(8.0, 8.0), cursor: .Some(.Pointer) })
+    let id = o.game_id
     v.row_ix(n, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 66.0 }, gap: 10.0, align: .Center, style }, |mut v| {
-        let id = o.game_id
-        v.on_input(|move e| match e.kind {
-            .Down { button, clicks, .. } => if !(button is .Left) { .Pass } else if clicks == 2u32 { .Send(.All([.Lib(.SelectMatch(id)), .Lib(.ConfirmMatch)])) } else { .Send(.Lib(.SelectMatch(id))) }
-            .Key { key, .. } => if key is .Enter { .Send(.All([.Lib(.SelectMatch(id)), .Lib(.ConfirmMatch)])) } else if key is .Space { .Send(.Lib(.SelectMatch(id))) } else { .Pass }
-            _ => .Pass
-        })
         let has = o.cover_file is .Some(f) && a.covers.lookup(thumb(f)) is .Some(_)
         if has { cover(a, mut v, "c", o.cover_file, o.name, 31.5, 42.0, gn.uikit.RADIUS_SM, false, false) }
         else {
@@ -48,6 +43,11 @@ fn option_row(a: App, mut v: ui.View<Msg>, n: u64, o: gn.contract.MatchOption, o
         })
         if o.current { gn.uikit.pill(mut v, "cur", a.t("Library::Current match"), .Brand) }
         gn.uikit.pill(mut v, "p", "${o.confidence}%", suggestion_tone(o.tone))
+    })
+    v.on_input(|move e| match e.kind {
+        .Down { button, clicks, .. } => if !(button is .Left) { .Pass } else if clicks == 2u32 { .Send(.All([.Lib(.SelectMatch(id)), .Lib(.ConfirmMatch)])) } else { .Send(.Lib(.SelectMatch(id))) }
+        .Key { key, .. } => if key is .Enter { .Send(.All([.Lib(.SelectMatch(id)), .Lib(.ConfirmMatch)])) } else if key is .Space { .Send(.Lib(.SelectMatch(id))) } else { .Pass }
+        _ => .Pass
     })
 }
 
@@ -74,8 +74,11 @@ pub fn match_dialog(a: App, mut v: ui.View<Msg>, d: gn.contract.MatchDialogView)
         v.col("l", ui.Box { w: .Fixed { pt: left }, h: .Fixed { pt: inner }, gap: 12.0 }, |mut v| {
             v.col("f", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
                 gn.uikit.txt(mut v, "l", a.t("Library::Search GameNode"), gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY })
-                field_input(a, mut v, "match-field", "match", a.t("Library::Search GameNode"), "", gn.uikit.Input { icon: .Some(.Search), focused: true })
-                v.on_input(|move e| match e.kind { .Key { key, .. } => if key is .Enter { .Send(.Lib(.SearchMatch)) } else { .Pass }, _ => .Pass })
+                let can_search = !d.searching && !a.text("match").trim().is_empty() && d.search_blocked is .None
+                v.row("q", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    field_input_key(a, mut v, "match-field", "match", a.t("Library::Search GameNode"), "", gn.uikit.Input { icon: .Some(.Search), focused: true }, |key| if key is .Enter { .Send(.Lib(.SearchMatch)) } else { .Pass })
+                    gn.uikit.button(mut v, "go", a.t("Library::Search"), gn.uikit.Btn { disabled: !can_search, loading: d.searching }, .Lib(.SearchMatch))
+                })
             })
             if d.platform_filter is .Some(p) {
                 v.row("pf", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
@@ -104,12 +107,29 @@ pub fn match_dialog(a: App, mut v: ui.View<Msg>, d: gn.contract.MatchDialogView)
                         gn.uikit.flex(mut v, "f")
                         gn.uikit.txt(mut v, "n", a.tn("Library::1 result", "Library::{} results", total), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
                     })
+                    let list_id = ui.Id.none()
+                    let ids: Vec<u64> = []
                     v.scroll("list", ui.Box { h: .Fill, gap: 3.5 }, |mut v| {
+                        list_id = v.scope_id()
                         for n in 0..total {
                             let o = if n < d.candidates.len() { d.candidates[n].clone() } else { d.results[n - d.candidates.len()].clone() }
+                            ids.push(o.game_id)
                             option_row(a, mut v, n, o, d.selected is .Some(s) && s.game_id == o.game_id, left)
                         }
                     })
+                    if !ids.is_empty() {
+                        let cur: Option<u64> = if d.selected is .Some(s) {
+                            let found: Option<u64> = .None
+                            for n in 0..ids.len() { if ids[n] == s.game_id { found = .Some(n); break } }
+                            found
+                        } else { .None }
+                        let up_ix = match cur { .Some(i) => if i > 0u64 { i - 1u64 } else { 0u64 }, .None => ids.len() - 1u64 }
+                        let down_ix = match cur { .Some(i) => if i + 1u64 < ids.len() { i + 1u64 } else { i }, .None => 0u64 }
+                        let up_msg: Msg = if a.focused == "match" || list_id.is_none() { .Lib(.SelectMatch(ids[up_ix])) } else { .All([.Lib(.SelectMatch(ids[up_ix])), .FocusNode(list_id.index(up_ix))]) }
+                        let down_msg: Msg = if a.focused == "match" || list_id.is_none() { .Lib(.SelectMatch(ids[down_ix])) } else { .All([.Lib(.SelectMatch(ids[down_ix])), .FocusNode(list_id.index(down_ix))]) }
+                        v.key(.Up, ui.Mods {}, move up_msg)
+                        v.key(.Down, ui.Mods {}, move down_msg)
+                    }
                 })
             }
         })

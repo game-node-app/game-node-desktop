@@ -328,3 +328,110 @@ test "the header of a window can have an icon, and a round box has half its heig
     modal_end(mut v, move m, |d| Do.Moved { d }, |mut v| { gap_v(mut v, "g", 1.0) })
     assert radius_round(18.0) == 9.0
 }
+
+enum FieldDo { Edit(ui.FieldChange), Focus(bool), Submit }
+
+struct FieldPage {
+    field: ui.TextField = ui.TextField {}
+    focused: bool = false
+    submits: u64 = 0
+}
+
+fn draw_field_page(s: FieldPage, mut v: ui.View<FieldDo>) {
+    v.col("app", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0) }, |mut v| {
+        let _ = text_input_on(mut v, "box", "Query", "Search", s.field, Input { w: .Fixed { pt: 360.0 }, focused: s.focused }, |move c| FieldDo.Edit(move c), |on| FieldDo.Focus(on), |key| if key is .Enter { .Send(.Submit) } else { .Pass })
+    })
+}
+
+fn on_field_page(mut s: FieldPage, move msg: FieldDo, move cmds: ui.Cmds<FieldDo>) -> ui.Cmds<FieldDo> {
+    match move msg {
+        .Edit(c) => { let _ = s.field.apply_change(c) }
+        .Focus(on) => s.focused = on
+        .Submit => s.submits += 1u64
+    }
+    cmds
+}
+
+struct FieldRig { s: FieldPage, w: ui.Scene<FieldDo>, shell: ui.FakeShell, now: u64 = 1_000_000_000u64 }
+
+fn field_rig(initial: str) -> FieldRig {
+    let f = ui.TextField {}
+    f.set(initial)
+    let r = FieldRig { s: FieldPage { field: move f }, w: ui.Scene.open<FieldDo>(512u64, 500.0, 200.0), shell: ui.FakeShell {} }
+    r.show()
+    r
+}
+
+fn FieldRig.show(mut r: FieldRig) { let _ = r.w.step_with(r.s, mut r.shell, ui.OutlineText {}, draw_field_page) }
+fn FieldRig.send(mut r: FieldRig, ev: ui.Input) { r.w.input_with(mut r.s, ev, draw_field_page, on_field_page); r.show() }
+fn FieldRig.tick(mut r: FieldRig, dt_ms: u64) { r.now += dt_ms * 1_000_000u64; r.send(.Tick { now_ns: r.now }) }
+fn FieldRig.field_rect(r: FieldRig) -> ui.Rect { r.w.rect_of(at("box/f/in")) ?? ui.Rect.zero() }
+
+test "text_input_on forwards Enter when the text field has focus" {
+    let r = field_rig("Witcher")
+    r.send(.Key { key: .Enter, mods: ui.Mods {} })
+    assert r.s.submits == 0u64
+    r.send(.Focus { id: at("box/f/in") })
+    r.send(.Key { key: .Enter, mods: ui.Mods {} })
+    assert r.s.submits == 1u64
+}
+
+test "text fields support click-drag, double-click, double-click drag, and triple-click selection" {
+    let r = field_rig("The Witcher 3")
+    let b = r.field_rect()
+    let y = b.y + b.h / 2.0
+    // OutlineText lays out ASCII glyphs around ~8pt each starting at b.x.
+    // Click-drag from the left edge across the whole field selects the text; Backspace clears it.
+    r.tick(500u64)
+    r.send(.Down { x: b.x + 1.0, y })
+    r.send(.Move { x: b.x + b.w - 4.0, y })
+    r.send(.Up { x: b.x + b.w - 4.0, y })
+    r.send(.Key { key: .Backspace, mods: ui.Mods {} })
+    assert r.s.field.value.is_empty()
+
+    // Double-click on the second word ("Witcher") selects just that word; typing replaces it.
+    let r2 = field_rig("The Witcher 3")
+    let b2 = r2.field_rect()
+    let y2 = b2.y + b2.h / 2.0
+    let word_x = b2.x + 50.0
+    r2.tick(500u64)
+    r2.send(.Down { x: word_x, y: y2 })
+    r2.send(.Up { x: word_x, y: y2 })
+    r2.tick(100u64)
+    r2.send(.Down { x: word_x, y: y2 })
+    r2.send(.Up { x: word_x, y: y2 })
+    r2.send(.Commit { text: "Portal", composed: false })
+    assert r2.s.field.value == "The Portal 3"
+
+    // Double-click on "Witcher" then drag right to the end extends selection by whole words ("Witcher 3").
+    let r3 = field_rig("The Witcher 3")
+    let b3 = r3.field_rect()
+    let y3 = b3.y + b3.h / 2.0
+    let w3_x = b3.x + 50.0
+    r3.tick(500u64)
+    r3.send(.Down { x: w3_x, y: y3 })
+    r3.send(.Up { x: w3_x, y: y3 })
+    r3.tick(100u64)
+    r3.send(.Down { x: w3_x, y: y3 })
+    r3.send(.Move { x: b3.x + b3.w - 4.0, y: y3 })
+    r3.send(.Up { x: b3.x + b3.w - 4.0, y: y3 })
+    r3.send(.Commit { text: "Portal", composed: false })
+    assert r3.s.field.value == "The Portal"
+
+    // Triple-click selects the entire line regardless of where in the line the clicks land.
+    let r4 = field_rig("The Witcher 3")
+    let b4 = r4.field_rect()
+    let y4 = b4.y + b4.h / 2.0
+    let mid_x = b4.x + 50.0
+    r4.tick(500u64)
+    r4.send(.Down { x: mid_x, y: y4 })
+    r4.send(.Up { x: mid_x, y: y4 })
+    r4.tick(100u64)
+    r4.send(.Down { x: mid_x, y: y4 })
+    r4.send(.Up { x: mid_x, y: y4 })
+    r4.tick(100u64)
+    r4.send(.Down { x: mid_x, y: y4 })
+    r4.send(.Up { x: mid_x, y: y4 })
+    r4.send(.Commit { text: "Hades", composed: false })
+    assert r4.s.field.value == "Hades"
+}

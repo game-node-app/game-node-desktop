@@ -9,7 +9,14 @@ pub struct World {
     made: Map<str, gn.library.Collection> = Map.new()
     next: u64 = 1000
     held: Vec<gn.library.Event> = []
+    ratings: Map<u64, u64> = Map.new()
+    /// The rating that the server of the scenario did not take.
+    unsaved: Map<u64, u64> = Map.new()
     ach: str = ""
+    /// The session of a diary that was deleted last.
+    dropped: Option<gn.contract.DiarySession> = .None
+    /// The period that the first page offers.
+    ready: Option<gn.contract.Period> = .None
 }
 
 pub fn World.new(move s: Scenario, now: i64) -> World {
@@ -27,10 +34,12 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     }
     if w.s.claim { w.snap.local.pending_claim = .Some(gn.contract.PendingClaim { store_key: "steam:9", store_title: "Infinite Coast", store_provider: "steam", store_cover: .Some(cover(8u64)), store_seconds: .Some(8 * 3600 + 960), local_title: "Infinite Coast", local_root: "D:\\Jogos\\Infinite Coast", local_cover: .Some(cover(2u64)) }) }
     if w.s.sync_first { w.snap.sync.explained = false }
+    w.snap.sync.measured_notice = w.s.measured
     for n in 0..12u64 { w.snap.mural.push(cover(n)) }
     w.snap.plugins = plugins()
     w.snap.plugin_view = plugin_view(w.s.plugin)
     w.snap.storage_problem = w.s.storage
+    w.snap.updates = updates(w.s, now)
     w.snap.tools = gn.contract.ToolsView {
         installed: if w.s.first_run || w.s.library != "" { [] } else { [("epic:6", installed_tool()), ("epic:8", installed_tool())] }
         catalog: [gn.contract.ToolCatalogItem { id: "optiscaler", name: "OptiScaler", kind: .Upscaler, license: "GPL-3.0", source_url: "https://github.com/optiscaler/OptiScaler", config_file: "OptiScaler.ini" }]
@@ -39,6 +48,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     count_cache(mut w)
     w.snap.recap = .None
     if w.s.signed_out { w.snap.auth = if w.s.sign_in_pending { .Pending { provider: .Google, awaiting_browser: true, can_reopen: true, reopen_failed: false } } else { .SignedOut }; open_library(mut w, true) } else { sign_in(mut w) }
+    if w.s.summary { w.ready = .Some(gn.contract.Period.month_at(now, 0).previous()) }
     if !w.s.recap.is_empty() { let key = w.s.recap.clone(); recap(mut w, key) }
     publish(mut w)
     w
@@ -73,6 +83,7 @@ fn open_library(mut w: World, guest: bool) {
     for x in made.covers { w.m.set_cover(x.0, .Some(x.1.clone())) }
     w.m.set_playtime(made.playtime.clone())
     w.m.set_running(made.running.clone())
+    mock_achievements(mut w)
     w.snap.store_accounts = accounts(w)
     drain(mut w)
 }
@@ -129,7 +140,7 @@ fn answer(mut w: World, f: gn.library.Effect) {
         .Scan { op, provider } => {
             w.m.event(.ScanStarted { op, provider: provider.clone() })
             let records: Vec<gn.library.Record> = []
-            for e in w.m.entries.values_view() { if e.provider == provider && e.installed { records.push(gn.library.Record { id: e.store_id.clone(), name: e.name.clone(), install_dir: e.install_dir.clone(), fields: e.fields.clone() }) } }
+            for e in w.m.entries.values_view() { if e.provider == provider && e.installed { records.push(gn.library.Record { id: e.store_id.clone(), name: e.name.clone(), install_dir: e.install_dir.clone(), fields: e.fields.clone(), size_bytes: mock_size(e) }) } }
             let ev = gn.library.Event.Scanned { op, provider: provider.clone(), records, error: .None }
             if w.s.scanning { w.held.push(move ev) } else { w.m.event(move ev) }
         }
@@ -218,14 +229,33 @@ fn publish(mut w: World) {
     if w.snap.library is .Some(v) {
         let next = v.clone()
         if next.home.last is .Some(_) { next.home.last_session = .Some(6120); home_sessions(w, mut next.home) }
-        for p in mut next.providers { p.can_install = w.m.provider(p.id) is .Some(x) && x.can_install }
+        next.home.ready = w.ready
+        for p in mut next.providers { p.can_install = w.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = w.m.provider(p.id) is .Some(y) && y.can_uninstall }
         if next.detail is .Some(d) {
             let steam = d.row.provider == "steam"
             let counts = gn.contract.AchievementSummary { state: .Ready, unlocked: 31u64, total: 58u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "ACH_0", name: "Achievement 1", unlocked_at: .Some(w.snap.now - 300) }), last_success_at: .Some(w.snap.now - 60) }
-            next.detail = .Some(gn.contract.DetailView { achievement_backend: steam, achievements: if steam { .Some(move counts) } else { .None }, ..d.clone() })
+            next.detail = .Some(gn.contract.DetailView { achievement_backend: steam, achievements: if steam { .Some(move counts) } else { .None }, rating: rating(w, d.row), ..d.clone() })
         }
         w.snap.library = .Some(move next)
     }
+}
+
+/// From some hundred megabytes to about 130 GB; one game in seven has no known size.
+fn mock_size(e: gn.library.Entry) -> Option<u64> {
+    let n: u64 = 7
+    for i in 0..e.store_id.len() { n = n * 31u64 % 100_003u64 + e.store_id.byte(i).to_u64() }
+    if n % 7u64 == 3u64 { .None } else { .Some((n % 260u64 + 1u64) * 524_288_000u64) }
+}
+
+/// The games of Steam have achievements, and some of them are complete or not begun.
+fn mock_achievements(mut w: World) {
+    let list: Vec<(str, gn.contract.AchievementCount)> = []
+    for e in w.m.entries.values_view() {
+        if e.provider != "steam" || e.store_id.len() % 5u64 == 0u64 { continue }
+        let n = (mock_size(e) ?? 0u64) / 524_288_000u64
+        list.push((e.store_id.clone(), gn.contract.AchievementCount { unlocked: (if n % 3u64 == 0u64 { 0u64 } else if n % 3u64 == 1u64 { 58u64 } else { n % 57u64 + 1u64 }).to_u32(), total: 58u32 }))
+    }
+    w.m.set_store_achieved("steam", list)
 }
 
 pub fn World.set_now(mut w: World, now: i64) { w.snap.now = now; w.m.now = now }
@@ -246,11 +276,12 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Auth(a) => auth(mut w, a)
         .Local(i) => local(mut w, i)
         .Tool(i) => tool(mut w, i)
+        .Update(i) => update(mut w, i)
         .Account(a) => store(mut w, a)
         .Preference(p) => preference(mut w, p)
         .SetPlaytimeSource(p) => { w.snap.playtime_source = p }
         .SetSyncEnabled(on) => { w.snap.sync.enabled = on }
-        .MarkSyncExplained => { w.snap.sync.explained = true }
+        .MarkSyncExplained => { w.snap.sync.explained = true; w.snap.sync.measured_notice = false }
         .SyncNow => { w.snap.sync.summary = .Some(gn.contract.SyncSummary { completed_at: w.snap.now, accepted_games: 6u64, stores: 2u64, held: 0u64 }) }
         .Launch { key, kind } => {
             if kind is .Play { let run = w.m.running.clone(); run.insert(key.clone(), w.snap.now); w.m.set_running(move run) }
@@ -259,7 +290,9 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .DismissLaunch => { w.snap.launch = .None }
         .StopGame(key) => { let run = w.m.running.clone(); let _ = run.remove(key); w.m.set_running(move run); recap(mut w, key) }
         .Recap(x) => recap_input(mut w, x)
+        .Rating(x) => rating_input(mut w, x)
         .Diary(x) => diary_input(mut w, x)
+        .Summary(x) => summary_input(mut w, x)
         .Share(x) => share_input(mut w, x)
         .ApproveTarget { key, revision } => { let _ = w.m.approve_target(key, revision) }
         .LoadAchievements(key) | .RefreshAchievements(key) => {
@@ -272,6 +305,15 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .RestartPlugin(id) => { for p in mut w.snap.plugins { if p.plugin_id == id { p.running = true } } }
         .Plugin(i) => plugin(mut w, i)
         .LoadLog => { w.snap.log_state = .Ready; w.snap.log = ["2026-11-15T12:00:00Z INFO gamenode: started", "2026-11-15T12:00:01Z INFO gamenode: library loaded entries=13"] }
+        .Copies(x) => copies(mut w, x)
+        .LoadReport { titles } => {
+            let game = if titles { "Aster Vale" } else { "<game>" }
+            w.snap.report = gn.contract.ReportView {
+                state: .Ready, titles
+                facts: ["GameNode Desktop 0.1.0, build 2026-11-15", "System: Windows 11 (26100), x86_64", "Language: en", "GameNode account: signed in", "Database: in order (this version knows schema 5)", "Copies of the database: 4, the last one of 2026-11-15", "Stores:", "- steam: on, account Connected", "- epic: on, account Expired, games: Expired", "Plugins:", "- org.gamenode.steam 0.1.0: on", "- org.gamenode.epic 0.1.0: on"]
+                log: ["2026-11-15T12:00:00Z INFO GameNode Desktop 0.1.0 starts on Windows 11 (<id>) (x86_64)", "2026-11-15T12:00:01Z INFO steam scan found 6 games", "2026-11-15T12:00:04Z WARN epic library not read: Expired", "2026-11-15T12:03:10Z WARN saves not found: $game in <home>\\Saved Games"]
+            }
+        }
         _ => {}
     }
     publish(mut w)
@@ -286,7 +328,7 @@ fn recap(mut w: World, key: str) {
     let r = gn.contract.RecapView { id, entry_key: key.clone(), game_id: row.status.game_id(), title: row.title.clone(), cover_file: row.cover_file.clone(), started_at: w.snap.now - 6120, ended_at: w.snap.now, total_seconds: .Some(6120 + (row.playtime.seconds ?? 0)) }
     if steam { r.achievements = .Ready; r.earned = [achievements(w.snap.now)[1].clone(), achievements(w.snap.now)[0].clone()]; r.unlocked = 31u64; r.all = 58u64 }
     r.blocked = if w.m.network_block() is .Some(why) { .Some(why) } else if r.game_id is .None { .Some(.NotMatched) } else { .None }
-    r.rating = .Known(.None)
+    r.rating = rating(w, row).value
     w.snap.recap = .Some(move r)
 }
 
@@ -305,9 +347,31 @@ fn recap_input(mut w: World, x: gn.contract.RecapInput) {
         .CopyImage(_) => { w.snap.images_copied += 1u64 }
         .Save { status, rating } => {
             if status is .Some(s) { w.m.apply(.SetStatus { keys: [r.entry_key.clone()], status: s }); drain(mut w) }
-            if rating is .Some(_) { w.snap.ratings_sent += 1u64; w.snap.rating_saved = true }
+            if rating is .Some(n) && r.game_id is .Some(id) { rate(mut w, id, n) }
             w.snap.recap = .None
         }
+    }
+}
+
+fn rating(w: World, row: gn.contract.Row) -> gn.contract.RatingView {
+    let blocked = w.m.network_block()
+    let .Some(id) = row.status.game_id() else { return gn.contract.RatingView { blocked } }
+    let value: gn.contract.RecapRating = if blocked is .Some(_) { .NotRead } else if w.s.rating == "loading" { .Reading } else if w.s.rating == "unread" { .Failed } else { .Known(w.ratings.lookup(id)) }
+    gn.contract.RatingView { value, unsaved: w.unsaved.lookup(id), blocked }
+}
+
+fn rate(mut w: World, id: u64, stars: u64) {
+    let ok = w.s.rating != "unsaved"
+    if ok { w.ratings.insert(id, stars); let _ = w.unsaved.remove(id) } else { w.unsaved.insert(id, stars) }
+    w.snap.ratings_sent += 1u64
+    w.snap.rating_saved = ok
+}
+
+fn rating_input(mut w: World, x: gn.contract.RatingInput) {
+    match x {
+        .Set { game_id, rating } => rate(mut w, game_id, rating)
+        .Retry(id) => { w.s.rating = ""; if w.unsaved.lookup(id) is .Some(n) { rate(mut w, id, n) } }
+        .Drop(id) => { let _ = w.unsaved.remove(id) }
     }
 }
 
@@ -358,6 +422,7 @@ fn preference(mut w: World, p: gn.contract.AppPreferencePatch) {
         .DiscoveryOnStart(v) => { w.snap.preferences.discovery_on_start = v }
         .DiscoveryRealtime(v) => { w.snap.preferences.discovery_realtime = v }
         .ToolAutoCheck(v) => { w.snap.preferences.tool_auto_check = v }
+        .UpdateAutoCheck(v) => { w.snap.preferences.update_auto_check = v }
         .ToolDefaultChannel(v) => { w.snap.preferences.tool_default_channel = v.clone() }
         .SharedExcluded(ids) => { w.snap.preferences.shared_excluded = ids.clone(); w.m.shared_excluded = ids.clone(); w.m.rows_stale = true }
     }

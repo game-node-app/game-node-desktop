@@ -15,8 +15,31 @@ pub struct DiaryNote {
 }
 
 /// A session without an end still runs.
-@derive(Copy, Eq)
-pub struct DiarySession { pub started_at: i64, pub ended_at: Option<i64> = .None }
+@derive(Eq)
+pub struct DiarySession {
+    pub id: str = ""
+    pub started_at: i64
+    pub ended_at: Option<i64> = .None
+    /// The start of the next session of the game, also of one that is too short for the diary.
+    pub next_at: Option<i64> = .None
+}
+
+/// No session is longer.
+pub const SESSION_MOST: i64 = 86400
+
+/// Why a session cannot end at some time.
+@derive(Copy, Eq, Show)
+pub enum SessionProblem { Running, Empty, TooLong, Future, Overlap }
+
+/// What is wrong with the end `at` for a session; `.None` when it can be saved.
+pub fn DiarySession.problem(s: DiarySession, at: i64, now: i64) -> Option<SessionProblem> {
+    if s.ended_at is .None { .Some(.Running) }
+    else if at <= s.started_at { .Some(.Empty) }
+    else if at - s.started_at > SESSION_MOST { .Some(.TooLong) }
+    else if at > now { .Some(.Future) }
+    else if s.next_at is .Some(next) && at > next { .Some(.Overlap) }
+    else { .None }
+}
 
 @derive(Eq)
 pub struct DiaryCapture {
@@ -35,6 +58,8 @@ pub struct DiaryView {
     pub cover_file: Option<str> = .None
     pub running: bool = false
     pub total_seconds: Option<i64> = .None
+    /// `total_seconds` is the counter of the store, so the sessions do not change it.
+    pub total_from_store: bool = false
     /// The app can copy the saves of this game on this computer.
     pub can_protect: bool = false
     pub sessions: Vec<DiarySession> = []

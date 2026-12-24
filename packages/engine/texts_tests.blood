@@ -6,15 +6,15 @@ fn worded() -> Core {
 
 test "the tray and the windows for files follow the language" {
     let c = worded()
-    assert tray_text(c) == ("GameNode", "Open", "Quit")
+    assert tray_menu(mut c) == gn.os.TrayMenu { title: "GameNode", open: "Open", quit: "Quit" }
     c.handle(.Command(.Preference(.Locale(.PtBr))))
-    assert tray_text(c) == ("GameNode", "Abrir", "Sair")
+    assert tray_menu(mut c) == gn.os.TrayMenu { title: "GameNode", open: "Abrir", quit: "Sair" }
     assert c.m.provider(MANUAL) is .Some(p) && p.name == "Sem DRM"
     c.jobs = []
     c.handle(.Command(.Local(.PickGame)))
     assert c.jobs.any(|j| j is .Local(.PickGame { title, .. }) && title == "Escolha")
     c.handle(.Command(.Preference(.Locale(.En))))
-    assert tray_text(c) == ("GameNode", "Open", "Quit") && c.m.provider(MANUAL) is .Some(p) && p.name == "DRM-free"
+    assert tray_menu(mut c) == gn.os.TrayMenu { title: "GameNode", open: "Open", quit: "Quit" } && c.m.provider(MANUAL) is .Some(p) && p.name == "DRM-free"
 }
 
 test "the errors of local work name their problem" {

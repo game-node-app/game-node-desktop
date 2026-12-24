@@ -4,7 +4,12 @@ namespace gn.store
 // --- play --------------------------------------------------------------------------------------
 
 @derive(Copy, std.Json)
-pub struct SyncPrefs { pub enabled: bool = true, pub explained: bool = false }
+pub struct SyncPrefs {
+    pub enabled: bool = true
+    pub explained: bool = false
+    /// The user also read that the measured play time goes to GameNode.
+    pub measured: bool = false
+}
 
 @derive(std.Json)
 pub struct PlaySession { pub id: str, pub key: str, pub started_at: i64, pub ended_at: Option<i64> = .None, pub checkpoint_at: i64 = 0, pub game_id: Option<u64> = .None }
@@ -17,6 +22,25 @@ pub struct Total { pub key: str, pub provider: str, pub seconds: i64, pub last_p
 @derive(std.Json)
 pub struct Sent { pub provider: str = "", pub game_id: u64, pub accepted: Option<i64> = .None, pub rejected: Option<i64> = .None }
 
+/// What GameNode has of the measured play time of one library entry, and the game it did not know last.
+@derive(Eq, std.Json)
+pub struct MeasuredSent {
+    pub key: str
+    pub game_id: u64
+    /// 0 while the server took nothing yet.
+    pub seconds: i64 = 0
+    pub first_played: Option<i64> = .None
+    pub last_played: Option<i64> = .None
+    /// False from the request to its answer: then nobody knows what the server has.
+    pub confirmed: bool = false
+    pub refused_game: Option<u64> = .None
+    pub refused_at: Option<i64> = .None
+}
+
+/// The play time of a game that another computer of the account measured.
+@derive(Eq, std.Json)
+pub struct Elsewhere { pub device: str, pub key: str, pub game_id: u64, pub seconds: i64, pub last_played: Option<i64> = .None }
+
 pub struct PlayDocs {
     pub sessions: Vec<PlaySession> = []
     /// The oldest one first.
@@ -27,6 +51,8 @@ pub struct PlayDocs {
     pub sent: Vec<Sent> = []
     pub summary: Option<gn.contract.SyncSummary> = .None
     pub names: Vec<(str, Inferred)> = []
+    pub measured: Vec<MeasuredSent> = []
+    pub elsewhere: Vec<Elsewhere> = []
 }
 
 // --- achievements ------------------------------------------------------------------------------
@@ -55,6 +81,9 @@ pub struct LocalGame {
     pub rediscovery: bool = false
     /// The store entry whose play this game took over.
     pub transferred: str = ""
+    /// The size of its folder, and when it was measured. A time without a size: the folder was too large.
+    pub size_bytes: Option<u64> = .None
+    pub sized_at: Option<i64> = .None
 }
 pub fn LocalGame.key(g: LocalGame) -> str { gn.contract.manual_key(g.r.id) }
 
@@ -149,10 +178,19 @@ pub struct Start {
     pub settings: gn.contract.Settings = gn.contract.Settings {}
     pub user: Option<gn.contract.User> = .None
     pub sync: SyncPrefs = SyncPrefs {}
+    /// The name of this data folder for its measured play time; empty when it could not be read.
+    pub device: str = ""
+    /// This data was a copy that took the place of newer data.
+    pub restored: bool = false
     pub source: gn.contract.PlaytimeSource = .Store
     pub accounts: Vec<(str, SavedAccount)> = []
     pub disabled: Vec<str> = []
     pub scheme: str = ""
+    /// The month in which the card of the summary went away; see `gn.contract.Period.serial`.
+    pub summary_seen: Option<i64> = .None
+    /// The new version of the app that the user put off, and until when.
+    pub later: str = ""
+    pub later_until: i64 = 0
     pub local: LocalDocs = LocalDocs {}
     pub tools: Vec<ToolList> = []
     pub plugins: PluginDocs = PluginDocs {}
@@ -173,6 +211,9 @@ pub enum Change {
     /// The program that opened our addresses before; "" for none.
     Scheme(str)
     FoldersChecked(i64)
+    SummarySeen(i64)
+    /// The user does not want to see the message about this version of the app until then.
+    UpdateLater { version: str, until: i64 }
     Backups(gn.contract.BackupSettings)
     StoreAccount { store: str, saved: Option<SavedAccount> }
 
@@ -197,6 +238,7 @@ pub enum Change {
     AccountEntry { account: str, game: u64, entry: Option<gn.library.AccountEntry> }
 
     Session { account: str, session: PlaySession }
+    DropSession { account: str, id: str }
     Note { account: str, note: gn.contract.DiaryNote }
     DropNote { account: str, id: str }
     /// A capture that is on GameNode now.
@@ -204,6 +246,10 @@ pub enum Change {
     Totals { account: str, list: Vec<Total> }
     Sent { account: str, list: Vec<Sent> }
     Summary { account: str, summary: gn.contract.SyncSummary }
+    /// Rows to write, and the keys of counters that GameNode does not have any more.
+    Measured { account: str, list: Vec<MeasuredSent>, gone: Vec<str> }
+    /// All that the other computers measured.
+    Elsewhere { account: str, list: Vec<Elsewhere> }
     /// `account` is the one at the store.
     Achievements { store: str, account: str, games: Vec<AchSave> }
     DropAchievements { store: str, account: str }

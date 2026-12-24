@@ -49,6 +49,11 @@ pub shareable extern service Native {
     fn capacity_and_free(path: [u8], mut total: u64, mut free_bytes: u64) -> i32 =
         "gnos_capacity_and_free"
 
+    /// One bit for each drive letter of a fixed disk; 0 on Linux. It asks only for the kind of a drive, so a drive that
+    /// does not answer cannot hold it.
+    @target(os = "linux", os = "windows")
+    fn fixed_drives() -> u32 = "gnos_fixed_drives"
+
     /// The machine architecture into `out`; its length, or 0 when unknown.
     @target(os = "linux", os = "windows")
     fn arch(mut out: [u8]) -> u64 = "gnos_arch"
@@ -76,9 +81,10 @@ pub shareable extern service Native {
     fn instance(dir: [u8], text: [u8]) -> i32 = "gnos_instance"
     @target(os = "linux", os = "windows")
     fn tray(pixels: [u8], side: u32, title: [u8], open: [u8], quit: [u8]) -> i32 = "gnos_tray"
-    /// New texts for the icon and its menu.
+    /// New texts for the icon and its menu. `running` is a line that nobody can click, or empty. `games` has a
+    /// number, a tab and a label in each line; a click gives the event `play` with that number.
     @target(os = "linux", os = "windows")
-    fn tray_text(title: [u8], open: [u8], quit: [u8]) -> () = "gnos_tray_text"
+    fn tray_text(title: [u8], running: [u8], games: [u8], open: [u8], quit: [u8]) -> () = "gnos_tray_text"
     /// Shows a message of the computer, when there is a tray. A click on it gives the event `recap`.
     @target(os = "linux", os = "windows")
     fn notify(title: [u8], text: [u8]) -> () = "gnos_notify"
@@ -98,6 +104,9 @@ pub shareable extern service Native {
 
     @target(os = "linux", os = "windows")
     fn reg_get(key: [u8], name: [u8], mut out: [u8]) -> i64 = "gnos_reg_get"
+    /// The names of the keys below `key`, one in each line; see `Registry`.
+    @target(os = "linux", os = "windows")
+    fn reg_keys(key: [u8], mut out: [u8]) -> i64 = "gnos_reg_keys"
     @target(os = "linux", os = "windows")
     fn reg_set(key: [u8], name: [u8], value: [u8]) -> i32 = "gnos_reg_set"
     @target(os = "linux", os = "windows")

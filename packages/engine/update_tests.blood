@@ -1,0 +1,504 @@
+/// The update of the app with a small HTTP server on this computer and keys that are only for these tests.
+namespace gn.engine
+
+/// What the server gives, and how it behaves.
+struct Shelf { files: Map<str, Vec<u8>> = Map.new(), cut: str = "", hang: str = "", asked: Vec<str> = [] }
+
+fn shelf_task(l: std.os.Fd, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>) needs { std.sys.Net } {
+    loop {
+        let c = try { std.sys.Net.accept(l)? } catch { _ => return }
+        let more = try { shelf_answer(c, shelf)? } catch { _ => true }
+        std.sys.Net.close_quiet(move c)
+        if !more { return }
+    }
+}
+
+fn shelf_answer(c: std.os.Fd, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    while !std.text.from_utf8_lossy(got.view_of()).contains("\r\n\r\n") { if std.sys.Net.recv_upto(c, mut got, 65536u64)? == 0u64 { return false } }
+    let head = std.text.from_utf8_lossy(got.view_of())
+    let name = std.text.replace(head.lines()[0].split(" ")[1], "/", "")
+    let (body, cut, hang) = std.sync.Shared.with_mutex(shelf, |mut s| { s.asked.push(head.clone()); (s.files.lookup(name), s.cut == name, s.hang == name) })
+    let .Some(b) = body else { std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))?; return true }
+    std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: ${b.len()}\r\nConnection: close\r\n\r\n"))?
+    std.sys.Net.send(c, if cut || hang { b[0u64..b.len() / 2u64].to_vec() } else { b.clone() })?
+    // The rest never comes. This returns when the client goes away.
+    if hang { let rest = std.bytes.Bytes.new(); let _ = std.sys.Net.recv_upto(c, mut rest, 1u64)? }
+    true
+}
+
+fn shelf_stop(l: std.os.Fd) needs { std.sys.Net } {
+    let _ = try {
+        let c = std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(l)?), .None)?
+        std.sys.Net.close_quiet(move c)
+        true
+    } catch { _ => false }
+}
+
+fn test_key(n: u8) -> str { gn.plugin_pack.public_key([n; 32]) }
+fn sha(b: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(b)) }
+fn describe(version: str, size: u64, sha256: str) -> str {
+    "{\"schema\":1,\"version\":\"$version\",\"date\":\"2026-12-24\",\"notes\":{\"en\":\"New things\",\"pt\":\"Coisas novas\"},\"files\":{\"linux-x64\":{\"name\":\"app.tar.gz\",\"size\":$size,\"sha256\":\"$sha256\"},\"windows-x64\":{\"name\":\"Setup.exe\",\"size\":$size,\"sha256\":\"$sha256\"}}}"
+}
+fn signed_line(text: str, key: u8) -> Vec<u8> { std.bytes.of_str("${std.enc.base64_str(gn.plugin_pack.sign(UPDATE_DOMAIN, std.bytes.of_str(text), [key; 32]), .Standard)}\n") }
+
+fn offer_on(shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, version: str, file: Vec<u8>, key: u8) {
+    let text = describe(version, file.len(), sha(file))
+    std.sync.Shared.with_mutex(shelf, |mut s| {
+        s.cut = ""
+        s.hang = ""
+        s.files.insert("update.json", std.bytes.of_str(text))
+        s.files.insert("update.json.sig", signed_line(text, key))
+        s.files.insert("app.tar.gz", file.clone())
+        s.files.insert("Setup.exe", file.clone())
+    })
+}
+
+/// An archive with an installer that only copies one file, so that nothing outside the test changes.
+fn update_archive(dir: str, text: str, code: u64) -> Vec<u8> needs { std.sys.Fs, gn.os.Desk } {
+    try {
+        std.sys.Fs.make_dir_all("$dir/made/GameNode")?
+        std.sys.Fs.write("$dir/made/GameNode/gamenode", std.bytes.of_str(text))?
+        std.sys.Fs.write("$dir/made/GameNode/install.sh", std.bytes.of_str(if code == 0u64 { "cp gamenode \"$$GAMENODE_INSTALL_DIR/gamenode\"\n" } else { "exit $code\n" }))?
+        let _ = gn.os.Desk.run("", ["tar", "-czf", "$dir/made.tar.gz", "-C", "$dir/made", "GameNode"])?
+        std.sys.Fs.read("$dir/made.tar.gz")?
+    } catch { _ => [] }
+}
+
+fn copy_in(dir: str, base: str, keys: Vec<str>) -> Core needs { std.sys.Fs } {
+    let _ = try {
+        std.sys.Fs.make_dir_all("$dir/app")?
+        std.sys.Fs.write("$dir/app/gamenode", std.bytes.of_str("old"))?
+        std.sys.Fs.write("$dir/app/.gamenode-desktop-install", std.bytes.of_str("product=app.gamenode.desktop.blood\nentry=x\n"))?
+        std.sys.Fs.write("$dir/app/.gamenode-desktop-install.json", std.bytes.of_str("{\"product\":\"app.gamenode.desktop.blood\"}"))?
+        true
+    } catch { _ => false }
+    let c = Core.new(Setup { paths: gn.os.DataPaths.at("$dir/data"), info: gn.contract.AppInfo { version: "0.9.0" }, exe: "$dir/app/gamenode", updates: base.clone(), update_keys: keys.clone() }, 1000)
+    c.handle(.Boot(Boot {}))
+    c
+}
+
+/// Does the work of the update and gives the answers to the core. Other jobs do not run here.
+fn turn(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    for _ in 0..20u64 {
+        let jobs = std.mem.take(mut c.long)
+        for j in jobs { if j is .Update(u) { if u is .Fetch { seq, ask, offered } { fetch_update(seq, ask, offered, ex) } else { update_job(u) } } }
+        let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+        if got.is_empty() && c.long.is_empty() { break }
+        for m in got { c.handle(m.clone()) }
+    }
+    c.publish()
+}
+
+fn ask(mut c: Core, i: gn.contract.UpdateInput, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks } { c.handle(.Command(.Update(i.clone()))); turn(mut c, lab, ex) }
+
+fn content(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+fn empty_updates(dir: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.list("$dir/data/private/updates") ?? []).is_empty() }
+fn game(mut c: Core, on: bool) { if on { c.play.runs.insert("shop:1", Run { started: 0, last_seen: 0, session: "", first: 0, since: 0 }) } else { let _ = c.play.runs.remove("shop:1") } }
+
+enum Case { GoodUpdate, Daily, NoKey, WrongFiles, Offline, ChangedLater, GameAndLater, Portable, Cancelled, OnWindows }
+
+/// Runs a case with a folder, a server and the real network and desktop, but nothing opens.
+fn with_shelf(dir: str, case: Case) needs { gn.os.Desk, std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Native, gn.net.Http } fails { std.sys.IoError } {
+    let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move l)
+    let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+    let shelf = std.sync.Shared.new_mutex(Shelf {})
+    let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+    let ex = exchange()
+    scope {
+        let server = fork { shelf_task(l, shelf) }
+        defer { shelf_stop(l); std.tasks.Task.join_ok(move server) }
+        provide { gn.os.Desk.Indoors, Inbox.Lab(lab) } {
+            match case {
+                .GoodUpdate => good_update_case(dir, base, shelf, lab, ex)
+                .Daily => daily_case(dir, base, shelf, lab, ex)
+                .NoKey => no_key_case(dir, base, shelf, lab, ex)
+                .WrongFiles => wrong_files_case(dir, base, shelf, lab, ex)
+                .Offline => offline_case(dir, base, shelf, lab, ex)
+                .ChangedLater => changed_later_case(dir, base, shelf, lab, ex)
+                .GameAndLater => game_and_later_case(dir, base, shelf, lab, ex)
+                .Portable => portable_case(dir, base, shelf, lab, ex)
+                .Cancelled => cancelled_case(dir, base, shelf, lab, ex)
+                .OnWindows => on_windows_case(dir, base, shelf, lab, ex)
+            }
+        }
+    }
+    release_exchange(move ex)
+    std.sync.Shared.release_mutex(move lab)
+    std.sync.Shared.release_mutex(move shelf)
+}
+
+/// A good update is offered, downloaded, checked and installed.
+fn good_update_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    offer_on(shelf, "0.10.0", update_archive(dir, "new", 0u64), 7u8)
+    // The second key is accepted too.
+    let c = copy_in(dir, base, [test_key(8u8), test_key(7u8)])
+    c.publish()
+    assert c.snap.updates.enabled && c.snap.updates.phase is .Unknown && !c.snap.updates.notice
+    // Not at the start, but some minutes after it.
+    c.now += 60
+    c.tick()
+    assert !c.snap.updates.checking && !c.updates.checking
+    c.now += UPDATE_FIRST
+    c.tick()
+    assert c.updates.checking
+    turn(mut c, lab, ex)
+    let u = c.snap.updates.clone()
+    assert u.phase is .Available && u.version == "0.10.0" && u.notes == "New things" && u.installed && u.notice && u.checked_at == .Some(c.now)
+    c.handle(.Command(.Preference(.Locale(.PtBr))))
+    c.publish()
+    assert c.snap.updates.notes == "Coisas novas"
+    // The request says only which program asks.
+    for a in std.sync.Shared.with_mutex(shelf, |mut s| s.asked.clone()) { assert a.contains("User-Agent: GameNode-Desktop/0.9.0\r\n") && !std.text.lower(a).contains("cookie") && !std.text.lower(a).contains("authorization") }
+    ask(mut c, .Start, lab, ex)
+    assert c.snap.updates.phase is .Restart && c.snap.updates.trouble is .None
+    assert content("$dir/app/gamenode") == "new" && empty_updates(dir)
+}
+test "a good update is offered, downloaded, checked and installed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-update-test") } { with_shelf(temp.path(), .GoodUpdate)? }
+    }
+}
+
+/// Once a day the app looks again, and only when the user wants it.
+fn daily_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    offer_on(shelf, "0.9.0", [1u8], 7u8)
+    let c = copy_in(dir, base, [test_key(7u8)])
+    ask(mut c, .Check, lab, ex)
+    // The same version is no update.
+    assert c.snap.updates.phase is .Current && !c.snap.updates.notice
+    c.now += UPDATE_AGAIN - 1
+    c.tick()
+    assert !c.updates.checking
+    c.now += 1
+    c.handle(.Command(.Preference(.UpdateAutoCheck(false))))
+    c.tick()
+    assert !c.updates.checking
+    c.handle(.Command(.Preference(.UpdateAutoCheck(true))))
+    // An older version with a good signature is no update either.
+    offer_on(shelf, "0.8.9", [1u8], 7u8)
+    c.tick()
+    assert c.updates.checking
+    turn(mut c, lab, ex)
+    assert c.snap.updates.phase is .Current && c.snap.updates.version.is_empty()
+}
+test "once a day the app looks again, and only when the user wants it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-update-test") } { with_shelf(temp.path(), .Daily)? }
+    }
+}
+
+/// Without a key nothing is asked.
+fn no_key_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    offer_on(shelf, "0.10.0", [1u8], 7u8)
+    let c = copy_in(dir, base, ["", ""])
+    c.now += UPDATE_AGAIN * 2
+    c.tick()
+    ask(mut c, .Check, lab, ex)
+    assert !c.snap.updates.enabled && c.snap.updates.phase is .Unknown
+    assert std.sync.Shared.with_mutex(shelf, |mut s| s.asked.is_empty())
+}
+test "without a key nothing is asked" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-update-test") } { with_shelf(temp.path(), .NoKey)? }
+    }
+}
+
+/// A wrong description or file is never installed.
+fn wrong_files_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    let good = update_archive(dir, "new", 0u64)
+    let c = copy_in(dir, base, [test_key(7u8), ""])
+    // Another key, and a text that changed after the signature.
+    offer_on(shelf, "0.10.0", good, 9u8)
+    ask(mut c, .Check, lab, ex)
+    assert c.snap.updates.trouble == .Some(.Signature) && c.snap.updates.phase is .Unknown && !c.snap.updates.notice
+    offer_on(shelf, "0.10.0", good, 7u8)
+    std.sync.Shared.with_mutex(shelf, |mut s| s.files.insert("update.json", std.bytes.of_str(describe("0.11.0", good.len(), sha(good)))))
+    ask(mut c, .Check, lab, ex)
+    assert c.snap.updates.trouble == .Some(.Signature)
+    // No file there.
+    std.sync.Shared.with_mutex(shelf, |mut s| { s.files = Map.new() })
+    ask(mut c, .Check, lab, ex)
+    assert c.snap.updates.trouble == .Some(.Server)
+
+    let other = good.clone()
+    other[other.len() / 2u64] = other[other.len() / 2u64] ^ 1u8
+    let long = good.clone()
+    long.push(1u8)
+    for (bytes, cut, why) in [(other, false, gn.contract.UpdateTrouble.Changed), (long, false, .TooLarge), (good[0..good.len() - 3u64].to_vec(), false, .Incomplete), (good.clone(), true, .Incomplete)] {
+        offer_on(shelf, "0.10.0", good, 7u8)
+        std.sync.Shared.with_mutex(shelf, |mut s| { s.files.insert("app.tar.gz", bytes.clone()); if cut { s.cut = "app.tar.gz" } })
+        ask(mut c, .Check, lab, ex)
+        assert c.snap.updates.phase is .Available && c.snap.updates.trouble is .None
+        ask(mut c, .Start, lab, ex)
+        assert c.snap.updates.trouble == .Some(why)
+        assert c.snap.updates.phase is .Available && content("$dir/app/gamenode") == "old" && empty_updates(dir)
+    }
+    // The installer itself says no.
+    offer_on(shelf, "0.10.0", update_archive(dir, "new", 3u64), 7u8)
+    ask(mut c, .Start, lab, ex)
+    assert c.snap.updates.trouble == .Some(.Installer) && content("$dir/app/gamenode") == "old" && empty_updates(dir)
+    // The same offer still works after all that.
+    offer_on(shelf, "0.10.0", good, 7u8)
+    ask(mut c, .Start, lab, ex)
+    assert c.snap.updates.phase is .Restart && content("$dir/app/gamenode") == "new"
+}
+test "a wrong description or file is never installed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-update-test") } { with_shelf(temp.path(), .WrongFiles)? }
+    }
+}
+
+/// Without a network the check says so, and comes again sooner.
+fn offline_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    let c = copy_in(dir, "http://127.0.0.1:9", [test_key(7u8)])
+    ask(mut c, .Check, lab, ex)
+    assert c.snap.updates.trouble == .Some(.Offline) && !c.snap.updates.notice && c.snap.updates.checked_at is .None
+    assert c.updates.next_check == c.now + UPDATE_RETRY
+    // An automatic check without a network does not turn an available update into a warning.
+    offer_on(shelf, "0.10.0", [1u8], 7u8)
+    let c2 = copy_in(dir, base, [test_key(7u8)])
+    ask(mut c2, .Check, lab, ex)
+    assert c2.snap.updates.phase is .Available && c2.snap.updates.trouble is .None && c2.snap.updates.notice
+    c2.setup.updates = "http://127.0.0.1:9"
+    c2.now += UPDATE_AGAIN
+    c2.tick()
+    assert c2.updates.checking
+    turn(mut c2, lab, ex)
+    assert c2.snap.updates.phase is .Available && c2.snap.updates.trouble is .None && c2.snap.updates.notice
+}
+test "without a network the check says so, and comes again sooner" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-update-test") } { with_shelf(temp.path(), .Offline)? }
+    }
+}
+
+/// A file that changes after the check does not run.
+fn changed_later_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    offer_on(shelf, "0.10.0", update_archive(dir, "new", 0u64), 7u8)
+    let c = copy_in(dir, base, [test_key(7u8)])
+    ask(mut c, .Check, lab, ex)
+    c.handle(.Command(.Update(.Start)))
+    // A game starts during the download, so the file waits.
+    game(mut c, true)
+    turn(mut c, lab, ex)
+    assert c.snap.updates.phase is .Ready && !c.snap.updates.notice && content("$dir/app/gamenode") == "old"
+    let .Some(f) = c.updates.file.clone() else { assert false; return }
+    assert (try { std.sys.Fs.stat(gn.contract.folder_of(f.path))?.mode & 0o777u16 } catch { _ => 0u16 }) == 0o700u16
+    ask(mut c, .Start, lab, ex)
+    assert c.snap.updates.phase is .Ready && c.snap.updates.trouble == .Some(.GameRunning)
+    game(mut c, false)
+    c.publish()
+    assert c.snap.updates.notice && c.snap.updates.trouble is .None
+    // Saves come back at this moment. The installation, which closes the app, waits for them.
+    c.local.lane_busy = true
+    ask(mut c, .Start, lab, ex)
+    update_tick(mut c)
+    assert c.updates.phase is .Installing && c.updates.waits && c.long.is_empty()
+    // A game that starts in this time goes first.
+    game(mut c, true)
+    c.local.lane_busy = false
+    update_tick(mut c)
+    assert c.updates.phase is .Ready && !c.updates.waits && c.long.is_empty()
+    game(mut c, false)
+    c.local.lane_busy = true
+    ask(mut c, .Start, lab, ex)
+    c.local.lane_busy = false
+    let _ = try { std.sys.Fs.write(f.path, update_archive(dir, "bad", 0u64))?; true } catch { _ => false }
+    update_tick(mut c)
+    turn(mut c, lab, ex)
+    assert c.snap.updates.trouble is .Some(.Changed | .Incomplete) && content("$dir/app/gamenode") == "old" && empty_updates(dir)
+}
+test "a file that changes after the check does not run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-update-test") } { with_shelf(temp.path(), .ChangedLater)? }
+    }
+}
+
+/// While a game runs nothing starts and nothing shows, and later hides one version for some days.
+fn game_and_later_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    offer_on(shelf, "0.10.0", [1u8], 7u8)
+    let c = copy_in(dir, base, [test_key(7u8)])
+    game(mut c, true)
+    c.now += UPDATE_AGAIN
+    c.tick()
+    ask(mut c, .Check, lab, ex)
+    assert !c.updates.checking && c.snap.updates.trouble == .Some(.GameRunning)
+    assert std.sync.Shared.with_mutex(shelf, |mut s| s.asked.is_empty())
+    game(mut c, false)
+    ask(mut c, .Check, lab, ex)
+    assert c.snap.updates.notice
+    game(mut c, true)
+    c.publish()
+    assert !c.snap.updates.notice && c.snap.updates.phase is .Available
+    game(mut c, false)
+    c.writes = []
+    ask(mut c, .Later, lab, ex)
+    assert !c.snap.updates.notice && c.snap.updates.phase is .Available && c.snap.updates.version == "0.10.0"
+    assert c.writes.any(|w| w is .Write(list) && list.any(|x| x is .UpdateLater { version, until } && version == "0.10.0" && until == c.now + UPDATE_LATER))
+    c.now += UPDATE_LATER
+    c.dirty = false
+    c.updates.next_check = c.now + 1000
+    c.tick()
+    assert c.dirty
+    c.publish()
+    assert c.snap.updates.notice
+    // Another version shows at once.
+    ask(mut c, .Later, lab, ex)
+    offer_on(shelf, "0.10.1", [1u8], 7u8)
+    ask(mut c, .Check, lab, ex)
+    assert c.snap.updates.notice && c.snap.updates.version == "0.10.1"
+    // The next start remembers it.
+    let d = copy_in(dir, base, [test_key(7u8)])
+    d.updates.later = "0.10.1"
+    d.updates.later_until = d.now + 100_000
+    ask(mut d, .Check, lab, ex)
+    assert d.snap.updates.phase is .Available && !d.snap.updates.notice
+}
+test "while a game runs nothing starts and nothing shows, and later hides one version for some days" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-update-test") } { with_shelf(temp.path(), .GameAndLater)? }
+    }
+}
+
+/// A copy that no installer made only opens the page.
+fn portable_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    offer_on(shelf, "0.10.0", [1u8], 7u8)
+    let c = copy_in(dir, base, [test_key(7u8)])
+    let _ = try { std.sys.Fs.write("$dir/app/.gamenode-desktop-install", std.bytes.of_str("product=other\n"))?; true } catch { _ => false }
+    ask(mut c, .Check, lab, ex)
+    assert c.snap.updates.phase is .Available && !c.snap.updates.installed
+    c.jobs = []
+    ask(mut c, .Start, lab, ex)
+    assert c.jobs.any(|j| j is .Open(url) && url == UPDATE_PAGE) && c.snap.updates.phase is .Available && empty_updates(dir)
+}
+test "a copy that no installer made only opens the page" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-update-test") } { with_shelf(temp.path(), .Portable)? }
+    }
+}
+
+/// A download shows its progress and stops when the user cancels it.
+fn cancelled_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    offer_on(shelf, "0.10.0", [5u8 for _ in 0u64..400_000u64], 7u8)
+    std.sync.Shared.with_mutex(shelf, |mut s| { s.hang = "app.tar.gz" })
+    let c = copy_in(dir, base, [test_key(7u8)])
+    ask(mut c, .Check, lab, ex)
+    c.handle(.Command(.Update(.Start)))
+    let from = std.sys.Clock.now()
+    let jobs = std.mem.take(mut c.long)
+    scope {
+        let work = fork { for j in jobs { if j is .Update(.Fetch { seq, ask, offered }) { fetch_update(seq, ask, offered, ex) } } }
+        // Half of the file comes, and then nothing more.
+        while c.updates.received < 200_000u64 && std.sys.Clock.now() - from < 20_000_000_000u64 {
+            for m in std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox)) { c.handle(m.clone()) }
+            let _ = try { std.tasks.sleep(std.time.millis(20))?; true } catch { _ => false }
+        }
+        assert c.updates.received == 200_000u64
+        c.handle(.Command(.Update(.Cancel)))
+        assert c.updates.stop != 0u64
+        std.sync.Shared.with_mutex(ex, |mut x| { x.update_stop = c.updates.stop })
+        std.tasks.Task.join_ok(move work)
+    }
+    assert std.sys.Clock.now() - from < 20_000_000_000u64
+    turn(mut c, lab, ex)
+    assert c.snap.updates.phase is .Available && c.snap.updates.trouble is .None && c.snap.updates.received == 0u64 && empty_updates(dir)
+    // The next download is not the one that stopped.
+    offer_on(shelf, "0.10.0", update_archive(dir, "new", 0u64), 7u8)
+    ask(mut c, .Start, lab, ex)
+    assert c.snap.updates.phase is .Restart
+}
+test "a download shows its progress and stops when the user cancels it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-update-test") } { with_shelf(temp.path(), .Cancelled)? }
+    }
+}
+
+/// On Windows the setup program gets the folder of this copy.
+fn on_windows_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    offer_on(shelf, "0.10.0", [1u8, 2u8], 7u8)
+    let c = copy_in(dir, base, [test_key(7u8)])
+    c.setup.windows = true
+    provide { gn.os.Desk.Lab(lab) } {
+        ask(mut c, .Check, lab, ex)
+        ask(mut c, .Start, lab, ex)
+        assert c.snap.updates.phase is .Installing
+        let started = std.sync.Shared.with_mutex(lab, |mut l| l.spawned.map(|x| std.text.join(x, " ")))
+        assert started.len() == 1u64 && started[0].ends_with("Setup.exe --update --dir $dir/app")
+        // The restart on Linux: the new process waits for this one.
+        update_job(.Restart("$dir/app/gamenode"))
+        assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned[1].clone()) == ["$dir/app/gamenode", gn.contract.RESTART.clone()]
+    }
+    // The setup program did not close the app: it never started, or somebody ended it.
+    c.now += UPDATE_PATIENCE + 1
+    c.tick()
+    c.publish()
+    assert c.snap.updates.phase is .Available && c.snap.updates.trouble == .Some(.Installer)
+}
+test "on Windows the setup program gets the folder of this copy" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-update-test") } { with_shelf(temp.path(), .OnWindows)? }
+    }
+}
+
+fn update_no(text: str, windows: bool) -> Option<gn.contract.UpdateTrouble> { try { let _ = read_update(std.bytes.of_str(text), signed_line(text, 7u8), [test_key(7u8)], "0.9.0", windows)?; .None } catch { why => .Some(why) } }
+
+test "a description is read only when all of it makes sense" {
+    let h = sha([1u8])
+    let good = describe("1.0.0", 5u64, h)
+    assert update_no(good, false) is .None
+    assert update_no(good, true) is .None
+    assert update_no("{}", false) == .Some(.Unreadable)
+    assert update_no(std.text.replace(good, "\"schema\":1", "\"schema\":2"), false) == .Some(.Unreadable)
+    assert update_no(describe("1.0", 5u64, h), false) == .Some(.Unreadable)
+    assert update_no(describe("1.0.0", 0u64, h), false) == .Some(.Unreadable)
+    assert update_no(describe("1.0.0", 5u64, "abc"), false) == .Some(.Unreadable)
+    assert update_no(describe("1.0.0", UPDATE_MOST + 1u64, h), false) == .Some(.TooLarge)
+    for name in ["../app.tar.gz", "a/app.tar.gz", ".tar.gz", "http://x/app.tar.gz", "app.zip"] { assert update_no(std.text.replace(good, "app.tar.gz", name), false) == .Some(.Unreadable) }
+    // A system without a file has no update.
+    assert try { read_update(std.bytes.of_str(std.text.replace(good, "linux-x64", "other")), signed_line(std.text.replace(good, "linux-x64", "other"), 7u8), [test_key(7u8)], "0.9.0", false)? is .None } catch { _ => false }
+    // `packages/devtool/release_tests.blood` has the same key, so the two sides agree.
+    assert test_key(7u8) == "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+    assert has_room(0u64, 9u64) && has_room(45u64, 9u64) && !has_room(44u64, 9u64)
+}
+
+test "an archive with links or strange paths is not unpacked" {
+    let file = "-rw-r--r-- 0/0 3 2026-12-24 10:00 x"
+    assert good_archive("drwxr-xr-x 0/0 0 2026-12-24 10:00 GameNode/\n$file\n", "GameNode/\nGameNode/gamenode\n")
+    for name in ["../x", "/etc/x", "GameNode/../x", "Other/x", "GameNode/a\\nb"] { assert !good_archive("$file\n", "$name\n") }
+    assert !good_archive("lrwxrwxrwx 0/0 0 2026-12-24 10:00 GameNode/x -> /etc\n", "GameNode/x\n")
+    assert !good_archive("hrw-r--r-- 0/0 0 2026-12-24 10:00 GameNode/x link to GameNode/y\n", "GameNode/x\n")
+    assert !good_archive("", "")
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-update-tar")?
+        defer temp.close()?
+        let dir = temp.path()
+        provide { gn.os.Desk.Live("$dir/private", "gn-update-test") } {
+            std.sys.Fs.make_dir_all("$dir/GameNode")?
+            let _ = gn.os.Desk.run("", ["ln", "-s", "/etc", "$dir/GameNode/out"])?
+            let _ = gn.os.Desk.run("", ["tar", "-czf", "$dir/link.tar.gz", "-C", dir.clone(), "GameNode"])?
+            assert (try { unpack_update("$dir/link.tar.gz", "$dir/to")?; false } catch { _ => true }) && !there("$dir/to")
+        }
+    }
+}

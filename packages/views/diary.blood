@@ -32,7 +32,7 @@ fn diary_copies(a: App, key: str) -> Vec<gn.contract.BackupVersion> {
 
 /// The cards, the newest one first.
 fn diary_blocks(a: App, x: gn.contract.DiaryView, copies: Vec<gn.contract.BackupVersion>) -> Vec<Block> {
-    let out: Vec<Block> = [Block { at: s.started_at, session: .Some(s) } for s in x.sessions]
+    let out: Vec<Block> = [Block { at: s.started_at, session: .Some(s.clone()) } for s in x.sessions]
     let sessions = out.len()
     let things: Vec<(i64, Loose, u64)> = []
     for n in 0..x.earned.len() { if x.earned[n].unlocked_at is .Some(at) { things.push((at, .Unlock, n)) } }
@@ -152,8 +152,9 @@ fn save_note(a: App, name: str, note: gn.contract.DiaryNote) -> Msg {
 }
 
 fn note_field(a: App, mut v: ui.View<Msg>, name: str, hint: str, save: Msg) {
-    v.row("f", ui.Box { h: .Hug }, |mut v| { field_input(a, mut v, "i", name, hint, hint, gn.uikit.Input { h: 36.0, icon: .Some(.Pencil), size: 14.0 }) })
-    v.on_input(|move e| match e.kind { .Key { key, .. } => if key is .Enter { .Send(save.clone()) } else { .Pass }, _ => .Pass })
+    v.row("f", ui.Box { h: .Hug }, |mut v| {
+        field_input_key(a, mut v, "i", name, hint, hint, gn.uikit.Input { h: 36.0, icon: .Some(.Pencil), size: 14.0 }, |key| if key is .Enter { .Send(save.clone()) } else { .Pass })
+    })
 }
 
 fn composer(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, w: f32) {
@@ -201,6 +202,11 @@ fn block_card(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, b: Block, c
             gn.uikit.txt(mut v, "t", if s.ended_at is .None { a.t("Diary::Playing now") } else { a.t1("Diary::Played {}", long_time(a, .Some(end - s.started_at))) }, gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
             gn.uikit.flex(mut v, "x")
             gn.uikit.txt(mut v, "w", if s.ended_at is .None { a.t1("Detail::Started {}", time_text(a, s.started_at)) } else { a.t2("Recap::{} to {}", time_text(a, s.started_at), time_text(a, end)) }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            // The engine writes a session that still runs.
+            if s.ended_at is .Some(_) {
+                gn.uikit.icon_button(mut v, "more", .Dots, a.t("Diary::Correct this session"), gn.uikit.IconBtn { size: 24.0 }, .None)
+                opens(mut v, .Select("session:${s.id}"))
+            }
         })
     }
     let count = b.unlocks.len()

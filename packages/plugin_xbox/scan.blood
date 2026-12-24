@@ -1,0 +1,152 @@
+/// The installed games. The Xbox app writes a `.GamingRoot` file at the root of each drive that has a folder for games,
+/// and every game is in `<folder>/<game>/Content`, with `MicrosoftGame.config` and `appxmanifest.xml`.
+namespace gn.xbox
+
+/// The folder that the Xbox app uses when the user does not choose one.
+const USUAL: str = "XboxGames"
+const MOST_FOLDERS: u64 = 64
+const MOST_GAMES: u64 = 5_000
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
+
+/// A file that is not too large; nothing when there is none. A file that cannot be read now is an error, because an
+/// answer without its games would say that they are not installed.
+fn small_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    try { if !std.sys.Fs.exists(path)? || std.sys.Fs.stat(path)?.len > MOST_BYTES { return .None }; .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => fail gn.plugin.fault("unreadable", std.path.file_name(path) ?? "") }
+}
+
+/// The folders in a `.GamingRoot` file: `RGBX`, a count of 32 bits, then texts in UTF-16LE that each end with a zero.
+/// They start at the root of the drive. A name that leaves the drive does not count.
+pub fn gaming_folders(b: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    if b.len() < 8u64 || b[0] != 'R' || b[1] != 'G' || b[2] != 'B' || b[3] != 'X' || b[5] != 0u8 || b[6] != 0u8 || b[7] != 0u8 { return out }
+    let count = std.num.min(b[4].to_u64(), MOST_FOLDERS)
+    let at: u64 = 8
+    for _ in 0..count {
+        let name = std.bytes.Bytes.new()
+        let ended = false
+        let good = true
+        while at + 1u64 < b.len() {
+            let unit = b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32)
+            at += 2u64
+            if unit == 0u32 { ended = true; break }
+            if unit >= 0xD800u32 && unit < 0xDC00u32 && at + 1u64 < b.len() {
+                let low = b[at].to_u32() | (b[at + 1u64].to_u32() << 8u32)
+                if low >= 0xDC00u32 && low < 0xE000u32 { at += 2u64; put_char(mut name, 0x10000u32 + ((unit - 0xD800u32) << 10u32) + (low - 0xDC00u32)); continue }
+            }
+            if unit >= 0xD800u32 && unit < 0xE000u32 { good = false; continue }
+            put_char(mut name, unit)
+        }
+        if !ended { return out }
+        let path = std.text.replace(name.to_str() ?? "", "\\", "/")
+        while path.starts_with("/") { path = path[1u64..path.len()].clone() }
+        while path.ends_with("/") { path = path[0u64..path.len() - 1u64].clone() }
+        if good && gn.plugin.safe_path(path) && !out.contains(path) { out.push(path) }
+    }
+    out
+}
+
+fn put_char(mut to: std.bytes.Bytes, c: u32) {
+    if c < 0x80u32 { to.push_byte(c.to_u8()); return }
+    if c < 0x800u32 { to.push_byte((0xC0u32 | (c >> 6u32)).to_u8()) } else {
+        if c < 0x10000u32 { to.push_byte((0xE0u32 | (c >> 12u32)).to_u8()) } else {
+            to.push_byte((0xF0u32 | (c >> 18u32)).to_u8())
+            to.push_byte((0x80u32 | ((c >> 12u32) & 63u32)).to_u8())
+        }
+        to.push_byte((0x80u32 | ((c >> 6u32) & 63u32)).to_u8())
+    }
+    to.push_byte((0x80u32 | (c & 63u32)).to_u8())
+}
+
+fn named(list: Vec<Element>, name: str) -> Vec<Element> { [e.clone() for e in list if e.name == name] }
+fn has(list: Vec<Element>, name: str) -> bool { list.any(|e| e.name == name) }
+
+/// Whether a program of the configuration runs on a computer. The others are for a console or for the developer.
+fn for_computer(e: Element) -> bool {
+    let family = std.text.lower(e.get("TargetDeviceFamily"))
+    let dev = std.text.lower(e.get("IsDevOnly"))
+    !e.get("Name").is_empty() && (family.is_empty() || family == "pc") && dev != "true" && dev != "1"
+}
+
+/// The application of the package that starts the game: the one that a program of the configuration names, else the
+/// first one that the Start menu shows.
+fn application(manifest: Vec<Element>, programs: Vec<Element>) -> str {
+    let shown: Vec<str> = []
+    let all: Vec<str> = []
+    for e in manifest {
+        if e.name == "Application" { let id = e.get("Id"); if !id.is_empty() { all.push(id.clone()); shown.push(id) } }
+        // The look of an application comes after it. `none` keeps it out of the Start menu.
+        if e.name == "VisualElements" && std.text.lower(e.get("AppListEntry")) == "none" && !all.is_empty() { let last = all[all.len() - 1u64].clone(); shown.retain(|s| s != last) }
+    }
+    for p in programs { let id = p.get("Id"); if all.contains(id) { return id } }
+    if !shown.is_empty() { return shown[0].clone() }
+    if !all.is_empty() { return all[0].clone() }
+    ""
+}
+
+/// A name that a person can read. `ms-resource:` names a text in a binary file of the package, which is not read here.
+fn readable(name: str) -> bool { !name.is_empty() && !std.text.lower(name).starts_with("ms-resource:") && !name.contains("&#") }
+
+/// The number of the product in the Microsoft Store, such as `9NBLGGH4R02V`.
+fn store_id(config: Vec<Element>) -> str {
+    for e in named(config, "StoreId") {
+        let id = std.text.upper(e.text.trim())
+        let good = id.len() == 12u64
+        for n in 0..id.len() { if !std.text.is_ascii_alnum(id.byte(n)) { good = false } }
+        if good { return id }
+    }
+    ""
+}
+
+/// The game of one folder; `.None` for additional content and for a package without a program for this computer.
+/// `manifest` is empty when the file is missing; then the configuration must name the application.
+fn game(config: Vec<Element>, manifest: Vec<Element>, folder: str, dir: str) -> Option<gn.plugin.Record> {
+    if has(config, "AllowedProducts") || has(config, "TargetDeviceFamilyForDLC") || has(manifest, "MainPackageDependency") { return .None }
+    let programs = [e.clone() for e in named(config, "Executable") if for_computer(e)]
+    if programs.is_empty() || (!manifest.is_empty() && !has(manifest, "Application")) { return .None }
+    // The manifest is what Windows installed, so its identity comes first.
+    let id = ""
+    for e in [named(manifest, "Identity"), named(config, "Identity")] { if id.is_empty() && !e.is_empty() { id = family_name(e[0].get("Name"), e[0].get("Publisher")) } }
+    if id.is_empty() { return .None }
+    let names: Vec<str> = []
+    for e in named(config, "ShellVisuals") { names.push(e.get("DefaultDisplayName")) }
+    for e in named(manifest, "DisplayName") { names.push(e.text.trim().clone()) }
+    for e in named(manifest, "VisualElements") { names.push(e.get("DisplayName")) }
+    names.push(folder.clone())
+    names.retain(|n| readable(n))
+    let r = gn.plugin.Record { id, install_dir: dir.clone(), name: if names.is_empty() { .None } else { .Some(names[0].clone()) } }
+    // GameNode reads the play time of this store itself, from the connection of the user.
+    r.fields.insert("local_only", "true")
+    let start = if manifest.is_empty() { programs[0].get("Id") } else { application(manifest, programs) }
+    if !start.is_empty() { r.fields.insert("application", start) }
+    let product = store_id(config)
+    if !product.is_empty() { r.fields.insert("store_id", product) }
+    .Some(r)
+}
+
+/// Looks at the root of each drive. No folder for games gives no games; one that cannot be read is a failure, so that
+/// the app keeps what it knew.
+pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let out = gn.plugin.ScanAnswer {}
+    let seen: Set<str> = Set.new()
+    for root in roots {
+        let folders = match small_file(std.path.join(root, ".GamingRoot"))? { .Some(b) => gaming_folders(b), .None => [] }
+        if !folders.any(|f| std.text.lower(f) == std.text.lower(USUAL)) { folders.push(USUAL.clone()) }
+        for f in folders {
+            let at = std.path.join(root, f)
+            if !is_folder(at) { continue }
+            if out.root is .None { out.root = .Some(at.clone()) }
+            let names = try { [e.name.clone() for e in std.sys.Fs.list(at)?] } catch { _ => fail gn.plugin.fault("unreadable", "a folder of the Xbox app could not be read") }
+            names.sort()
+            for n in names {
+                if out.records.len() >= MOST_GAMES { return out }
+                let dir = std.path.join(std.path.join(at, n), "Content")
+                let .Some(raw) = small_file(std.path.join(dir, "MicrosoftGame.config"))? else { continue }
+                let .Some(config) = read_xml(raw) else { continue }
+                let manifest: Vec<Element> = match small_file(std.path.join(dir, "appxmanifest.xml"))? { .Some(b) => read_xml(b) ?? [], .None => [] }
+                if game(config, manifest, n, dir) is .Some(r) { if seen.insert(r.id.clone()) { out.records.push(r.clone()) } }
+            }
+        }
+    }
+    out
+}

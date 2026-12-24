@@ -100,6 +100,8 @@ pub fn app_menu(a: App, mut v: ui.View<Msg>) {
     let items: Vec<gn.uikit.MenuItem<Msg>> = [
         gn.uikit.item(a.t("AppMenu::Home"), .Home, .Go(.Home))
         gn.uikit.item(a.t("AppMenu::Library"), .Books, .Go(.Library))
+        gn.uikit.item(a.t("Summary::Your month"), .Calendar, .Summary(.None))
+        gn.uikit.item(a.t("Summary::Your year"), .Calendar, .Summary(.Some(month_now(a).whole_year())))
         gn.uikit.item(a.t("AppMenu::Add a game"), .Plus, .Do(.Local(.PickGame)))
         gn.uikit.item(a.t("AppMenu::Rescan library"), .Refresh, .Lib(.Scan))
         gn.uikit.MenuItem { label: a.t("AppMenu::Settings"), icon: .Some(.Settings), keys: "Ctrl ,", msg: .Some(.Settings(.Account)) }
@@ -225,6 +227,7 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
         nav(mut v, "fav", a.t("Sidebar::Favorites"), Item { icon: .Star, count: .Some(n.favorites), active: here && scope is .Favorites }, small, .Scope(.Favorites))
         nav(mut v, "rec", a.t("Sidebar::Recently played"), Item { icon: .History, count: .Some(n.recent), active: here && scope is .Recent }, small, .Scope(.Recent))
         nav(mut v, "run", a.t("Sidebar::Running"), Item { icon: .PlayerPlay, count: .Some(n.running), active: here && scope is .Running }, small, .Scope(.Running))
+        nav(mut v, "free", a.t("Sidebar::Free up space"), Item { icon: .Database, count: .Some(n.free_space), active: here && scope is .FreeSpace }, small, .Scope(.FreeSpace))
     })
     v.col("stores", col, |mut v| {
         section(a, mut v, "l", a.t("Sidebar::Stores"), small, false)
@@ -295,6 +298,12 @@ pub fn statusbar(a: App, mut v: ui.View<Msg>) {
                 })
             }
             gn.uikit.flex(mut v, "f")
+            if !a.snap.tracking_available {
+                v.row("track", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                    gn.uikit.icon(mut v, "i", .AlertTriangle, 12.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                    gn.uikit.txt(mut v, "t", a.t("StatusBar::Play time is not counted now"), i)
+                })
+            }
             if a.snap.library is .Some(l) && l.scope_counts.running > 0u64 {
                 for r in l.rows {
                     if !r.running { continue }

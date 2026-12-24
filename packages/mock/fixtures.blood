@@ -19,15 +19,23 @@ pub struct Scenario {
     pub discoveries: bool = false
     pub claim: bool = false
     pub sync_first: bool = false
+    /// The note about measured play time waits for an answer.
+    pub measured: bool = false
     pub offline: bool = false
     pub linux: bool = false
     /// What is open for the plugins; see `plugin_view`.
     pub plugin: str = ""
     pub sign_in_pending: bool = false
     pub storage: Option<gn.contract.StorageProblem> = .None
+    /// How far the update of the app is; see `updates`.
+    pub update: str = ""
     pub steam: gn.contract.StoreAccountState = .Connected
+    /// What goes wrong with the ratings: loading, unread or unsaved.
+    pub rating: str = ""
     /// The game whose session just ended.
     pub recap: str = ""
+    /// The first page offers the summary of the last month.
+    pub summary: bool = false
 }
 
 fn cover(n: u64) -> str { "mock-${n % 12u64}.jpg" }
@@ -44,7 +52,7 @@ fn execution(mode: str, tool: str, short: str) -> Map<str, str> {
 
 fn providers(s: Scenario) -> Vec<gn.library.ProviderRef> {
     let out: Vec<gn.library.ProviderRef> = [
-        gn.library.ProviderRef { id: "steam", name: "Steam", icon: "brand-steam", shared_label: .Some("Steam Family"), can_details: true, has_catalog: true }
+        gn.library.ProviderRef { id: "steam", name: "Steam", icon: "brand-steam", shared_label: .Some("Steam Family"), can_details: true, can_uninstall: true, has_catalog: true }
         gn.library.ProviderRef { id: "gog", name: "GOG" }
         gn.library.ProviderRef { id: "epic", name: "Epic Games Store", has_catalog: true }
     ]
@@ -107,7 +115,10 @@ fn world(s: Scenario, now: i64) -> Made {
             if n != 7u64 { c.cache.account_entries.push(gn.library.AccountEntry { id: "entry-${n + 1u64}", game_id: n + 1u64, status: statuses[n % 6u64], collection_ids: move ids }) }
         }
         if n == 0u64 && s.library != "variants" { c.running.insert(e.key.clone(), now - 2530) }
-        put(mut c, move e, n, .Some(n.to_i64() * 3720), if n == 0u64 { .None } else { .Some(now - n.to_i64() * DAY) })
+        let last_played: Option<i64> = if n == 0u64 { .None } else if n == 8u64 { .Some(now - 120 * DAY) } else { .Some(now - n.to_i64() * DAY) }
+        put(mut c, move e, n, .Some(n.to_i64() * 3720), last_played)
+        // Its store has no counter, and another computer played it too.
+        if n == 3u64 { c.playtime.insert("gog:4", gn.contract.PlaytimeView { seconds: .Some(12 * 3600 + 30 * 3600), source: .Internal, last_played_at: .Some(now - DAY), elsewhere: 30 * 3600 }) }
     }
     c.cache.games.push(gn.library.Game { id: 900u64, name: "Hidden Harbor", release_year: .Some(2015), cover_file: .Some(cover(4u64)) })
     c.cache.account_entries.push(gn.library.AccountEntry { id: "entry-900", game_id: 900u64, status: .Some(.Planned), collection_ids: ["coop-no-sofa"] })
@@ -135,7 +146,7 @@ fn large(mut c: Made, now: i64) {
         }
         c.cache.games.push(gn.library.Game { id: 10_000u64 + n, name: "Steam Saga ${n + 1u64}", release_year: .Some(2000 + i % 25), cover_file: .Some(cover(n)) })
         if n % 5u64 != 0u64 { choose(mut c, e.key, .Some(10_000u64 + n), true) }
-        put(mut c, move e, n, if installed { .Some(i * 600) } else { .None }, if installed { .Some(now - i * 3600) } else { .None })
+        put(mut c, move e, n, if installed { .Some(i * 600) } else { .None }, if installed { .Some(now - (if n < 12u64 { i * 3600 } else { i * 10 * DAY })) } else { .None })
     }
     for n in 0..8u64 {
         put(mut c, gn.library.Entry { key: "steam:${5000u64 + n}", provider: "steam", store_id: "${5000u64 + n}", name: .Some("Shared Shelf ${n + 1u64}"), shared: true, first_seen: now - n.to_i64() * DAY }, n, .None, .None)

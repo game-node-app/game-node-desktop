@@ -7,15 +7,15 @@ Linux from the same source, in `packages/`.
 
 The app has account sign-in, the library with all its views, collections, search and command palette,
 game details and artwork, catalog matching, playtime and sessions, a recap after a session, a diary for each game,
-captures that the user sends to the GameNode profile, achievements, sync, DRM-free games and folder checks, save
-backups (also for games of the stores), game tools, settings, notices, tray, and plugins.
+a summary of each month and year, captures that the user sends to the GameNode profile, achievements, sync,
+DRM-free games and folder checks, save backups (also for games of the stores), game tools, settings, notices, tray, and plugins.
 
-Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games (Windows) and the
-packages of Linux distributions come with the app. [plugins.md](plugins.md) tells how they work and how to
-write one.
+Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games (Windows), GOG (Windows),
+the installed games of the Xbox app (Windows), and for Linux Heroic, Lutris and the packages of distributions come
+with the app. [plugins.md](plugins.md) tells how they work and how to write one.
 
 These parts work only on Windows: DRM-free games, folder checks, save backups, game tools, the
-picture of a session in the clipboard, and the Epic Games store (its `plugin.json` names one target, `windows`). On Linux, closing the window quits.
+pictures of a session, a month or a year in the clipboard, and the Epic Games, GOG and Xbox plugins (their `plugin.json` names one target, `windows`). On Linux, closing the window quits.
 
 ## Build and run
 
@@ -36,8 +36,9 @@ above at run time too, except that WebKitGTK is only for the store sign-in.
 
 For Windows, `--archive` makes `dist/GameNode-Desktop-Setup-0.1.0.exe`: the program of `packages/setup` with the
 folder of the app at its end. It installs for one user, closes an open copy, and puts its uninstaller in the
-list of installed apps. `--quiet` asks nothing and `--dir FOLDER` takes another folder. It is not signed, so
-Windows SmartScreen shows a warning for a downloaded copy. The archive for Linux has scripts:
+list of installed apps. `--quiet` asks nothing and `--dir FOLDER` takes another folder. `--update` is how the app updates
+itself: no question, and the app opens again at the end. It is not signed without `GNB_SIGN`, so Windows SmartScreen
+shows a warning for a downloaded copy. [releasing.md](releasing.md) tells how to make a release and its signatures. The archive for Linux has scripts:
 
 ```sh
 ./install.sh                                               # uninstall.sh removes it
@@ -69,10 +70,19 @@ the setup program replaces only the files of the program.
 | Variable | Use |
 |---|---|
 | `GAMENODE_SERVER_URL`, `GAMENODE_WEB_URL` | Another server. A bad address stops the program with a message |
+| `GAMENODE_UPDATE_URL` | Another place of `update.json`, to test an update of the app |
 | `GAMENODE_DATA_DIR` | Another data folder, with separate saved sign-ins |
 
 Data is in `~/.local/share/gamenode-blood` or `%LOCALAPPDATA%\GameNode\Desktop Blood`: one SQLite file,
-covers, and a daily log.
+covers, a daily log, and `copies` with copies of the SQLite file.
+
+The app copies the database once a day, before a migration, before a restore, and when the user asks
+(`packages/store/copies.blood`, `packages/engine/copies.blood`). The keeper does it while the file is closed, and a
+copy gets its name only after `integrity_check`. Without a copy there is no migration. The user goes back to a copy
+in Settings > Backups or from the message about data that cannot be read; the app then starts itself again with
+`--restart`. A file that could not be read stays beside the new one as `gamenode.sqlite3.old-<time>`; the app never
+deletes it. A copy from before a restore stays for at least 30 days, so that the user can try several copies and
+come back. The copies have no sign-ins, but they have the name and the e-mail address of the account.
 
 ## Check and test
 
@@ -96,6 +106,9 @@ Packages that link the UI need `LD_LIBRARY_PATH=$PWD/dist/dev/lib` for their tes
 run on Windows; `gn.fieldlab` is a program that checks the Windows services there, and
 `scripts/gnb plugin-test --windows` makes the plugin check for a run there.
 
+`.github/workflows/ci.yml` runs all of this for each pull request, without a display, and makes the Windows cross-build. A
+new package with tests is found by itself; a new version of Blood is set in `.github/actions/setup/action.yml`.
+
 ## Packages
 
 | Package | Contents |
@@ -110,10 +123,10 @@ run on Windows; `gn.fieldlab` is a program that checks the Windows services ther
 | `gn.plugin_pack` | Packages: read, check, make and sign |
 | `gn.plugin_sdk` | The plugin's side, to write one in Blood |
 | `gn.plugin_tool` | `gnplugin`: makes keys, packages and update lists |
-| `gn.steam`, `gn.epic`, `gn.packages` | The plugins that come with the app, in `packages/plugin_*`. No other package uses them |
+| `gn.steam`, `gn.epic`, `gn.gog`, `gn.xbox`, `gn.heroic`, `gn.lutris`, `gn.packages` | The plugins that come with the app, in `packages/plugin_*`. No other package uses them |
 | `example.shelf`, `example.diary` | Example plugins, in `examples/plugins` |
 | `gn.account` | The GameNode API |
-| `gn.store` | The database: the tables (`schema.blood`), the changes that write them, and the reads |
+| `gn.store` | The database: the tables (`schema.blood`), the changes that write them, the reads, and the copies of the file |
 | `gn.net` | HTTPS through the operating system: WinHTTP or libsoup 3 |
 | `gn.os` | Saved sign-ins, tray, single instance, processes, files, pickers (small C parts) |
 | `gn.login` | `gamenode-login`: the store sign-in window, WebView2 or WebKitGTK, in its own process |
@@ -123,11 +136,18 @@ run on Windows; `gn.fieldlab` is a program that checks the Windows services ther
 | `gamenode` | The program |
 | `gn.windowlab`, `gn.fieldlab`, `gn.pluginlab`, `gn.uikit_gallery` | Programs for checks |
 
-## The picture of a session
+## The pictures of a session, a month and a year
 
 "Copy image" in the recap starts the program a second time with `--recap-image` and the texts. That process draws
 the card in a window with no screen, puts it in the clipboard and ends, so the window of the user does not wait
-and keeps no memory for it. `gn.demo --card FILE` writes the same card to a file.
+and keeps no memory for it. The summary of a month or a year does the same with `--summary-image`, and its "Save
+image…" gives the process the file that the user chose. `gn.contract.CardOrder` reads the arguments of both.
+`gn.demo --card FILE` writes the card of a session to a file, and with `--card-summary` the one of a month.
+
+The summary (`packages/engine/summary.blood`) is counted from the sessions of this computer when its page is open, and
+nothing of it stays after. The storage worker tells when the days of the period begin, because daylight saving time
+changes that, and reads the achievements of that time. The hour on the page and the days of Home still use the
+present difference to UTC.
 
 ## Memory
 
@@ -164,7 +184,8 @@ a real GPU.
 - The UI thread never waits: no file, network, database or image work in `draw` or `on`.
 - The engine state changes only in `Core.handle`. Workers answer with a message.
 - Never log tokens, cookies, credentials or request headers.
-- Secrets never use Blood's own TLS or crypto packages, which are not audited.
+- Secrets of the user never use Blood's own TLS or crypto packages, which are not audited. The signatures of plugins and of
+  updates use its Ed25519: the app has only the public side of it.
 - Tests use temporary folders and local servers, never real accounts, and open nothing on the computer.
 
 ## Known defects
@@ -173,6 +194,8 @@ a real GPU.
 
 ## Not verified
 
-Adding games to GameNode and sync with a real account, sending a capture to the real server, starting and installing Steam games, a real Secret
+Adding games to GameNode and sync with a real account, measured play time with the real server
+([playtime-wire-contract.md](playtime-wire-contract.md)), sending a capture to the real server, starting and installing Steam games,
+a real Heroic or Lutris, any part of the Xbox plugin with a real game, a real Secret
 Service, tray clicks on a real Linux panel, the pointer on native Wayland, and installing OptiScaler.
 `docs/windows-verification.md` and `docs/linux-verification.md` list what was run on each system.

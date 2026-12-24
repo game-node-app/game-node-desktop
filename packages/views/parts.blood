@@ -14,16 +14,24 @@ pub fn opens(mut v: ui.View<Msg>, menu: Menu) {
 fn field_seen(a: App, name: str, id: ui.Id) { if name == a.want_focus { a.field_id.store(id.raw(), .Relaxed) } }
 
 pub fn field_input(a: App, mut v: ui.View<Msg>, key: str, name: str, label: str, placeholder: str, i: gn.uikit.Input) {
+    field_input_key(a, mut v, key, name, label, placeholder, i, |_| ui.Reply.Pass)
+}
+
+pub fn field_input_key(a: App, mut v: ui.View<Msg>, key: str, name: str, label: str, placeholder: str, i: gn.uikit.Input, on_key: |ui.KeyIn| -> ui.Reply<Msg>) {
     let look = gn.uikit.Input { focused: a.focused == name, ..i }
     let f = a.fields.lookup(name) ?? ui.TextField {}
-    let id = gn.uikit.text_input(mut v, key, label, placeholder, f, look, |move change| Msg.Edit { name: name.clone(), change: move change }, |on| Msg.Focused { name: name.clone(), on })
+    let id = gn.uikit.text_input_on(mut v, key, label, placeholder, f, look, |move change| Msg.Edit { name: name.clone(), change: move change }, |on| Msg.Focused { name: name.clone(), on }, on_key)
     field_seen(a, name, id)
 }
 
 /// A text field with no frame of its own; see `ring` for the frame.
 pub fn field_bare(a: App, mut v: ui.View<Msg>, name: str, label: str, placeholder: str, size: f32) {
+    field_bare_key(a, mut v, name, label, placeholder, size, |_| ui.Reply.Pass)
+}
+
+pub fn field_bare_key(a: App, mut v: ui.View<Msg>, name: str, label: str, placeholder: str, size: f32, on_key: |ui.KeyIn| -> ui.Reply<Msg>) {
     let f = a.fields.lookup(name) ?? ui.TextField {}
-    let id = gn.uikit.bare_input(mut v, name, label, placeholder, f, size, |move change| Msg.Edit { name: name.clone(), change: move change }, |on| Msg.Focused { name: name.clone(), on })
+    let id = gn.uikit.bare_input_on(mut v, name, label, placeholder, f, size, |move change| Msg.Edit { name: name.clone(), change: move change }, |on| Msg.Focused { name: name.clone(), on }, on_key)
     field_seen(a, name, id)
 }
 

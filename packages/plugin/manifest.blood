@@ -80,7 +80,7 @@ pub struct Configuration {
     pub external: bool = false
 }
 
-/// A place to look for the store: a path with `~` or `%NAME%`, or a value of the Windows registry.
+/// A place to look for the store: a path with `~` or `%NAME%` (`%FixedDrives%` gives one place for each disk), or a value of the Windows registry.
 @derive(Eq, std.Json)
 @std.Json(deny_unknown_fields: true)
 pub struct Root { pub path: str = "", pub registry: str = "", pub value: str = "" }
@@ -199,6 +199,8 @@ pub struct Bad { pub code: str, pub part: str = "" }
 
 /// The names that a place of a store may use as `%NAME%`.
 pub const PLACES: [str; 10] = ["APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "PUBLIC", "USERPROFILE", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_DATA_DIRS"]
+/// One more name, for Windows: every disk that is fixed in the computer, such as `C:`.
+pub const FIXED_DRIVES: str = "%FixedDrives%"
 const NATIVE: [str; 5] = ["files", "network", "process", "registry", "dbus"]
 pub const EVENTS: [str; 5] = ["app.started", "game.started", "game.stopped", "library.changed", "settings.changed"]
 

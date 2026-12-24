@@ -36,13 +36,19 @@ pub fn system_places() -> Map<str, str> needs { std.sys.Env } {
     out
 }
 
+/// The places that one path means: one for each drive when it names them.
+fn places_of(path: str, home: str, names: Map<str, str>, drives: Vec<str>) -> Vec<str> {
+    if !path.contains(gn.plugin.FIXED_DRIVES) { return [expand(path, home, names)] }
+    [expand(std.text.replace(path, gn.plugin.FIXED_DRIVES, d), home, names) for d in drives]
+}
+
 /// The places of a store on this computer.
 fn found_roots(roots: gn.plugin.Roots, home: str, names: Map<str, str>) -> Vec<str> needs { gn.os.Desk } {
     let out: Vec<str> = []
     for r in (if std.os.windows() { roots.windows.clone() } else { roots.linux.clone() }) {
         let path = if r.registry.is_empty() { r.path.clone() } else { gn.os.Desk.reg_get(r.registry, r.value) ?? "" }
-        let full = expand(path.trim(), home, names)
-        if !full.is_empty() && !out.contains(full) { out.push(full) }
+        let drives: Vec<str> = if path.contains(gn.plugin.FIXED_DRIVES) { gn.os.Desk.fixed_drives() } else { [] }
+        for full in places_of(path.trim(), home, names, drives) { if !full.is_empty() && !out.contains(full) { out.push(full.clone()) } }
     }
     out
 }

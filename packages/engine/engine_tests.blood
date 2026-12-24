@@ -353,6 +353,14 @@ test "a store with process rules knows its games by id, others by folder" {
     assert owner_of(seen_process("", "/games/c/x"), all) == "disk:1"
 }
 
+test "a place can name every fixed drive" {
+    let names: Map<str, str> = Map.new()
+    names.insert("ProgramData", "C:\\ProgramData")
+    assert places_of("%FixedDrives%\\", "", names, ["C:", "E:"]) == ["C:\\", "E:\\"]
+    assert places_of("%FixedDrives%\\Games", "", names, []).is_empty()
+    assert places_of("%ProgramData%\\Shop", "", names, ["C:", "E:"]) == ["C:\\ProgramData\\Shop"]
+}
+
 test "the log keeps ten days, hides the user's folder and shows its end" {
     assert hide_home("no file /home/ana/games", "/home/ana", false) == "no file ~/games"
     assert hide_home("no C:\\Users\\Ana\\x or C:/Users/Ana/y", "C:\\Users\\Ana", true) == "no %USERPROFILE%\\x or %USERPROFILE%/y"

@@ -1,7 +1,7 @@
 # Plugins
 
 A plugin is a separate program with a `plugin.json`. GameNode Desktop starts it, talks to it over standard
-input and output, and closes it. The app has no code for a particular store: Steam, Epic Games and the
+input and output, and closes it. The app has no code for a particular store: Steam, Epic Games, GOG and the
 packages of Linux distributions are plugins too, in `packages/plugin_*`.
 
 | Kind | Use |
@@ -11,6 +11,10 @@ packages of Linux distributions are plugins too, in `packages/plugin_*`.
 
 Everything in this repository is in Blood, with `gn.plugin_sdk`. A plugin can be in any language that reads
 and writes lines of text.
+
+Plugins of the earlier editions of GameNode Desktop (messages 1.x) do not work, and there is no layer that
+translates them: the messages and `plugin.json` changed. The app refuses such a package or bundle and says that
+it was made for an older GameNode. Build the plugin again for messages 2.0.0.
 
 ## Start from an example
 
@@ -70,6 +74,20 @@ Only `scan` is open to all; the others need permissions that only plugins of the
 have a `target`: a program inside the game folder (`root`, `path`, `arguments`, `working_directory`). The app
 asks the user before it starts such a program for the first time.
 
+The `fields` of a record are texts of the plugin, and the app keeps them. One name has a meaning for all stores:
+
+| Field | Meaning |
+|---|---|
+| `executable` | The full path of the one program of the game. Use it when `install_dir` also has programs of others, such as `/usr/bin` |
+
+Without `executable`, the app counts play time while any program below `install_dir` runs. With it, only that program
+counts, and the programs that it starts. The path must be the one of the process: follow links, and name the program
+that a start script becomes, not the script. Leave the text empty when that program is not known: then the app does
+not count the play time of the game. `process_rules` come first on Linux.
+
+The app sends the total that it measured to the user's GameNode profile only for a store without the permission
+`playtime.counter`. With the permission, only the counter of the store goes there.
+
 Error codes that the app explains to the user: `unreachable`, `rate_limited`, `server`, `expired`, `privacy`,
 `changed`, `invalid_credential`, `shared_unavailable`. A provider does not stay open: the app starts it for a job
 and closes it after the answer, which must come in five minutes.
@@ -125,8 +143,8 @@ Error codes of the app: `permission_denied`, `bad_params`, `not_found`, `unsuppo
 Saves, backups and tools work only on Windows, and backups only for DRM-free games. A plugin that asks for
 them on another system receives `unsupported`.
 
-The Epic Games plugin names a Windows target only, so it is not loaded on Linux. A window for its sign-in
-exists only there.
+The Epic Games and GOG plugins name a Windows target only, so they are not loaded on Linux. A window for their
+sign-in exists only there. GOG has no program for Linux that could install or start a game.
 
 ## `plugin.json`
 

@@ -303,6 +303,7 @@ fn folder_side(a: App, mut v: ui.View<Msg>, pick: str, moved: bool) {
 }
 
 fn backups_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    copies_group(a, mut v, w)
     if !a.snap.info.windows { unavailable(a, mut v, "settings.backups.unsupportedHelp", w); return }
     let d = a.draft()
     let changed = a.unsaved()

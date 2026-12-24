@@ -1,0 +1,15 @@
+namespace gn.contract
+
+test "a session ends after its start, today, within a day and before the next one" {
+    let s = DiarySession { id: "a", started_at: 1000, ended_at: .Some(2000), next_at: .Some(5000) }
+    assert s.problem(1001, 9000) is .None && s.problem(5000, 9000) is .None
+    assert s.problem(1000, 9000) == .Some(.Empty) && s.problem(5, 9000) == .Some(.Empty)
+    assert s.problem(5001, 9000) == .Some(.Overlap) && s.problem(3000, 2999) == .Some(.Future)
+    let last = DiarySession { id: "b", started_at: 1000, ended_at: .Some(2000) }
+    assert last.problem(1000 + SESSION_MOST, 900_000) is .None && last.problem(1001 + SESSION_MOST, 900_000) == .Some(.TooLong)
+    assert DiarySession { id: "c", started_at: 1000 }.problem(2000, 9000) == .Some(.Running)
+}
+
+test "the time that the computer slept is not in the time of a session" {
+    assert RecapView { id: 1u64, entry_key: "a:1", title: "A", started_at: 100, ended_at: 30100, away: 28800 }.seconds() == 1200
+}

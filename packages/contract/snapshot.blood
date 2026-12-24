@@ -2,10 +2,10 @@ namespace gn.contract
 
 // Store accounts, plugins, the snapshot the UI draws, and the backend service that publishes it.
 
-/// The saved data is of a newer version or cannot be read, so this run saves nothing; or one change was
-/// not saved.
+/// The saved data is of a newer version, cannot be read, or could not be copied before an update of its
+/// shape, so this run saves nothing; or one change was not saved.
 @derive(Copy, Eq, Show)
-pub enum StorageProblem { Newer, Unreadable, NotSaved }
+pub enum StorageProblem { Newer, Unreadable, NotCopied, NotSaved }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum CatalogError {
@@ -98,6 +98,7 @@ pub struct Snapshot {
     pub add_notice: Option<AddNotice> = .None
     pub local: LocalView = LocalView {}
     pub tools: ToolsView = ToolsView {}
+    pub updates: UpdateView = UpdateView {}
     pub store_accounts: Vec<StoreAccountView> = []
     pub plugins: Vec<PluginInfo> = []
     pub plugin_view: PluginsView = PluginsView {}
@@ -119,14 +120,20 @@ pub struct Snapshot {
     /// The most recent log lines, filled after `Command.LoadLog`.
     pub log: Vec<str> = []
     pub log_state: LogState = .Loading
+    /// Filled after `Command.LoadReport`.
+    pub report: ReportView = ReportView {}
     /// A cover-wall image list for the sign-in screen, as files in the covers directory.
     pub mural: Vec<str> = []
     /// Grows each time the window must come to the front.
     pub raise: u64 = 0
+    /// The game that the window must then show; empty for none.
+    pub raise_game: str = ""
     /// The app must end, for example from the tray menu.
     pub quit: bool = false
     /// What is wrong with the saved data. It stays to the end of the run.
     pub storage_problem: Option<StorageProblem> = .None
+    /// The copies of the saved data.
+    pub copies: CopiesView = CopiesView {}
     /// Grows each time a setting could not be saved or applied.
     pub preference_errors: u64 = 0
     /// The program that could not open an address: it grows with every failure.

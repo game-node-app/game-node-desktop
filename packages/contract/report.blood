@@ -1,0 +1,30 @@
+namespace gn.contract
+
+/// The text of a problem report. The interface shows it and the user copies it; the app sends it nowhere.
+@derive(Eq)
+pub struct ReportView {
+    /// The state of the log part.
+    pub state: LogState = .Loading
+    /// The app, the system, the stores and the plugins, in lines.
+    pub facts: Vec<str> = []
+    /// The last lines of the log, without personal data.
+    pub log: Vec<str> = []
+    /// The user agreed that the names of games stay in the log lines.
+    pub titles: bool = false
+}
+
+/// The lines of the report, exactly as they are shown and copied.
+pub fn ReportView.lines(r: ReportView, with_log: bool) -> Vec<str> {
+    let out = r.facts.clone()
+    if !with_log { return out }
+    out.push("")
+    match r.state {
+        .Loading => out.push("Log: …")
+        .Failed => out.push("Log: could not be read")
+        .Ready => { out.push("Log (last lines):"); for l in r.log { out.push(l.clone()) } }
+    }
+    out
+}
+
+/// Whether the text is complete.
+pub fn ReportView.ready(r: ReportView, with_log: bool) -> bool { !r.facts.is_empty() && !(with_log && r.state is .Loading) }

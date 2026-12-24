@@ -3,6 +3,15 @@ namespace gn.library
 
 fn rule(allowed: bool, missing: gn.contract.Reason) -> gn.contract.Availability { if allowed { .Available } else { .Disabled(missing) } }
 
+/// Whether the app can start `e` now.
+pub fn Machine.play_of(m: Machine, e: Entry) -> gn.contract.Availability {
+    if m.running.contains(e.key) { return .Disabled(.Running) }
+    match e.target {
+        .Some(t) => if !t.available { .Disabled(.TargetUnavailable) } else if !t.approved { .Disabled(.TargetNeedsApproval) } else { .Available }
+        .None => rule(match m.provider(e.provider) { .Some(x) => x.can_launch, .None => false }, .NoLaunchRule)
+    }
+}
+
 pub fn Machine.actions(mut m: Machine) -> gn.contract.Actions {
     let keys = m.selected_keys()
     if keys.is_empty() { return gn.contract.Actions {} }
@@ -16,12 +25,7 @@ pub fn Machine.actions(mut m: Machine) -> gn.contract.Actions {
     }
     let .Some(e) = m.entries.lookup(keys[0]) else { return gn.contract.Actions {} }
     let p = m.provider(e.provider)
-    let play: gn.contract.Availability = if m.running.contains(e.key) { .Disabled(.Running) } else {
-        match e.target {
-            .Some(t) => if !t.available { .Disabled(.TargetUnavailable) } else if !t.approved { .Disabled(.TargetNeedsApproval) } else { .Available }
-            .None => rule(match p { .Some(x) => x.can_launch, .None => false }, .NoLaunchRule)
-        }
-    }
+    let play = m.play_of(e)
     let status = m.match_status(e)
     let add: gn.contract.Availability = match block {
         .Some(r) => .Disabled(r)

@@ -1,0 +1,251 @@
+/// GOG's servers. GOG has no public description of them; these are the calls of GOG Galaxy that other open
+/// launchers use too. Tokens, codes and account ids never go into errors or logs.
+namespace gn.gog
+
+/// Where the servers are; a test gives its own.
+pub struct Hosts {
+    pub auth: str = "https://auth.gog.com"
+    pub users: str = "https://users.gog.com"
+    pub library: str = "https://galaxy-library.gog.com"
+    pub products: str = "https://api.gog.com"
+    pub gameplay: str = "https://gameplay.gog.com"
+}
+
+/// The public name of GOG Galaxy, the same in every installation. It is no secret of a person.
+const CLIENT: str = "client_id=46899977096215655&client_secret=9d85c43b1482497dbbce61f6e4aa173a433796eeae2ca8c5f6129f2dc4de46d9"
+/// The page that ends the sign-in; the manifest has the same address.
+const BACK: str = "https://embed.gog.com/on_login_success?origin=client"
+const SMALL: u64 = 65_536
+const LARGE: u64 = 16_777_216
+const MOST_PAGES: u64 = 1000
+/// GOG refuses more products in one question.
+const IDS_AT_ONCE: u64 = 50
+/// Play time comes one game at a time.
+const TOGETHER: u64 = 4
+/// The games that are not on this computer are counted again after this time.
+const FULL_EVERY: i64 = 21_600
+/// Most of these games in one call: the app does not wait longer than five minutes.
+const AT_ONCE: u64 = 400
+
+fn no<T>(code: str) -> T fails { gn.plugin.Fault } { fail gn.plugin.fault(code, "") }
+
+/// Sends a request and gives the body of a good answer. Nothing follows a redirect: it could carry the
+/// token to another host.
+fn ask(r: gn.net.Request) -> Vec<u8> needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let got = try { gn.net.Http.send(gn.net.Request { total_ms: 20_000u32, redirects: 0u64, ..r.clone() })? } catch { gn.net.NetError { why } => return no(if why is .TooLarge { "changed" } else { "unreachable" })? }
+    if got.ok() { return got.body }
+    no(if got.status == 401u32 { "expired" } else if got.status == 429u32 { "rate_limited" } else if got.status >= 500u32 { "server" } else { "changed" })?
+}
+
+fn parsed<T: std.Json>(body: Vec<u8>) -> T fails { gn.plugin.Fault } { try { std.json.Cursor.new(body).decode<T>()? } catch { std.json.Bad { .. } => fail gn.plugin.fault("changed", "") } }
+
+fn get(url: str, token: str, most: u64) -> Vec<u8> needs { gn.net.Http } fails { gn.plugin.Fault } { ask(gn.net.Request { url: url.clone(), headers: [("authorization", "Bearer $token"), ("accept", "application/json")], max_bytes: most })? }
+
+/// As `get`, where the app must not take a refused token as the end of the sign-in. Only the answer to the
+/// kept text can say that; another try opens a new session with it.
+fn get_kept(url: str, token: str, headers: Vec<(str, str)>) -> Vec<u8> needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let all: Vec<(str, str)> = [("authorization", "Bearer $token"), ("accept", "application/json")]
+    for h in headers { all.push(h.clone()) }
+    try { ask(gn.net.Request { url: url.clone(), headers: all, max_bytes: LARGE })? } catch { gn.plugin.Fault { code, .. } => return no(if code == "expired" { "server" } else { code })? }
+}
+
+// --- the session -------------------------------------------------------------------------------
+
+/// What the sign-in window gives, or what the last session kept.
+@derive(std.Json)
+struct Kept { authorization_code: str = "", user: str = "", refresh: str = "" }
+
+@derive(std.Json)
+struct Token { access_token: str = "", refresh_token: Option<str> = .None, user_id: Option<str> = .None }
+@derive(std.Json)
+struct Refused { error: Option<str> = .None }
+@derive(std.Json)
+struct Profile { id: Option<str> = .None, username: Option<str> = .None }
+
+/// GOG takes the code and the kept text only in the address, so the address must never go anywhere else.
+fn token(h: Hosts, fields: str) -> Token needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let r = gn.net.Request { url: "${h.auth}/token?$CLIENT&$fields", headers: [("accept", "application/json")], max_bytes: SMALL, total_ms: 20_000u32, redirects: 0u64 }
+    let got = try { gn.net.Http.send(r)? } catch { gn.net.NetError { .. } => return no("unreachable")? }
+    if got.ok() { return parsed<Token>(got.body)? }
+    let why = if got.status == 400u32 { try { text(parsed<Refused>(got.body)?.error) } catch { _ => "" } } else { "" }
+    no(if why == "invalid_grant" { "expired" } else if got.status == 429u32 { "rate_limited" } else if got.status >= 500u32 { "server" } else { "changed" })?
+}
+
+/// The name of the account. A session without it is good, and a new text to keep must not get lost for it.
+fn account_name(h: Hosts, user: str, token: str) -> Option<str> needs { gn.net.Http } {
+    let p = try { parsed<Profile>(get("${h.users}/users/$user", token, SMALL)?)? } catch { _ => return .None }
+    let name = text(p.username)
+    if text(p.id) != user || name.is_empty() { .None } else { .Some(name) }
+}
+
+/// Opens a session with the code of the sign-in window, or with the text that the last session kept. An
+/// answer without a new text or without the account keeps the old ones.
+pub fn open_session(h: Hosts, credential: str) -> gn.plugin.Session needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let k = try { parsed<Kept>(std.bytes.of_str(credential))? } catch { _ => return no("invalid_credential")? }
+    let first = !k.authorization_code.is_empty()
+    if !first && k.refresh.is_empty() { return no("invalid_credential")? }
+    let t = token(h, if first { "grant_type=authorization_code&code=${gn.net.percent_encode(k.authorization_code)}&redirect_uri=${gn.net.percent_encode(BACK)}" } else { "grant_type=refresh_token&refresh_token=${gn.net.percent_encode(k.refresh)}" })?
+    let user = text(t.user_id)
+    if user.is_empty() { user = k.user.clone() }
+    let refresh = text(t.refresh_token)
+    if refresh.is_empty() { refresh = k.refresh.clone() }
+    if t.access_token.is_empty() || refresh.is_empty() || !good_number(user) { return no("changed")? }
+    gn.plugin.Session { id: user.clone(), name: account_name(h, user, t.access_token), token: t.access_token.clone(), credential: gn.plugin.encode(Kept { user, refresh }) }
+}
+
+// --- the games ---------------------------------------------------------------------------------
+
+@derive(std.Json)
+struct Release { platform_id: str = "", external_id: str = "", owned: bool = false }
+@derive(std.Json)
+struct Page { total_count: Option<u64> = .None, next_page_token: Option<str> = .None, items: Option<Vec<Release>> = .None }
+
+/// The numbers of GOG's own products. The list also has the games of other stores that the person connected
+/// to GOG Galaxy.
+fn library(h: Hosts, s: gn.plugin.Session) -> Vec<str> needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let out: Vec<str> = []
+    let known: Set<str> = Set.new()
+    let cursors: Set<str> = Set.new()
+    let cursor = ""
+    let read: u64 = 0
+    for _ in 0..MOST_PAGES {
+        let url = "${h.library}/users/${s.id}/releases"
+        if !cursor.is_empty() { url = "$url?page_token=${gn.net.percent_encode(cursor)}" }
+        let p = parsed<Page>(get_kept(url, s.token, [])?)?
+        let .Some(list) = p.items else { return no("changed")? }
+        read += list.len()
+        for x in list { if x.platform_id == "gog" && x.owned && good_number(x.external_id) && known.insert(x.external_id.clone()) { out.push(x.external_id.clone()) } }
+        cursor = text(p.next_page_token)
+        if cursor.is_empty() {
+            // A list that was cut would take games away from the library.
+            if read < (p.total_count ?? 0u64) { return no("changed")? }
+            return out
+        }
+        // The same page again would never end.
+        if !cursors.insert(cursor.clone()) { return no("changed")? }
+    }
+    no("changed")?
+}
+
+@derive(std.Json)
+struct Product { id: u64, title: Option<str> = .None, game_type: Option<str> = .None }
+
+/// The games of the account with their names. Add-ons, films and packs have another type; the games of a pack
+/// are in the list on their own.
+pub fn owned_games(h: Hosts, s: gn.plugin.Session) -> Vec<gn.plugin.Owned> needs { gn.net.Http } fails { gn.plugin.Fault } {
+    let ids = library(h, s)?
+    let names: Map<str, str> = Map.new()
+    let at: u64 = 0
+    while at < ids.len() {
+        let some = ids[at..std.num.min(at + IDS_AT_ONCE, ids.len())].to_vec()
+        at += IDS_AT_ONCE
+        // Everybody may ask this, so the token stays here.
+        let body = ask(gn.net.Request { url: "${h.products}/products?ids=${std.text.join(some, ",")}", headers: [("accept", "application/json")], max_bytes: LARGE })?
+        for p in parsed<Vec<Product>>(body)? { let name = text(p.title); if p.game_type == .Some("game") && !name.is_empty() { names.insert("${p.id}", name) } }
+    }
+    let out: Vec<gn.plugin.Owned> = []
+    for id in ids { if names.lookup(id) is .Some(name) { out.push(gn.plugin.Owned { id: id.clone(), name: name.clone() }) } }
+    out
+}
+
+// --- play time ---------------------------------------------------------------------------------
+
+/// What the plugin keeps between two starts: the games of an account, when all of them were counted, and how
+/// many of them the next count of all has behind it.
+@derive(std.Json)
+pub struct Counted { pub user: str = "", pub ids: Vec<str> = [], pub full_at: i64 = 0, pub done: u64 = 0 }
+
+/// The games to ask about now, and how many of them are at the front because they are on this computer. GOG has
+/// no question for the whole account, so the others are asked only now and then, and in parts.
+pub fn to_count(c: Counted, installed: Vec<str>, now: i64) -> (Vec<str>, u64) {
+    let out = c.ids.filter(|id| installed.contains(id))
+    let front = out.len()
+    if c.done > 0u64 || now < c.full_at || now - c.full_at >= FULL_EVERY {
+        for n in std.num.min(c.done, c.ids.len())..std.num.min(c.done + AT_ONCE, c.ids.len()) { out.push(c.ids[n].clone()) }
+    }
+    (out, front)
+}
+
+/// What to keep after a count of `to_count` that came to `asked` games.
+pub fn after_count(c: Counted, front: u64, asked: u64, now: i64) -> Counted {
+    if asked <= front { return c.clone() }
+    let done = c.done + (asked - front)
+    if done >= c.ids.len() { Counted { full_at: now, done: 0, ..c.clone() } } else { Counted { done, ..c.clone() } }
+}
+
+@derive(std.Json)
+struct Played { time_sum: i64 }
+
+struct OneCount { id: str, minutes: i64 = 0, problem: str = "" }
+
+fn count_one(h: Hosts, s: gn.plugin.Session, id: str) -> OneCount needs { gn.net.Http } {
+    try {
+        let p = parsed<Played>(get("${h.gameplay}/games/$id/users/${s.id}/sessions", s.token, SMALL)?)?
+        if p.time_sum < 0 || p.time_sum > 100_000_000 { OneCount { id: id.clone(), problem: "changed" } } else { OneCount { id: id.clone(), minutes: p.time_sum } }
+    } catch { gn.plugin.Fault { code, .. } => OneCount { id: id.clone(), problem: code } }
+}
+
+/// The play time of each game, and how many games were asked. GOG counts minutes and does not say when a
+/// game was played last. What was read before a server stopped is still good: the app keeps the other games.
+pub fn play_time(h: Hosts, s: gn.plugin.Session, ids: Vec<str>) -> (Vec<gn.plugin.Count>, u64) needs { gn.net.Http, std.tasks.Tasks } fails { gn.plugin.Fault } {
+    let out: Vec<gn.plugin.Count> = []
+    let at: u64 = 0
+    while at < ids.len() {
+        let some = ids[at..std.num.min(at + TOGETHER, ids.len())].to_vec()
+        let stop = ""
+        for x in std.tasks.par_map(some, |id| count_one(h, s, id)) {
+            if x.problem.is_empty() { out.push(gn.plugin.Count { id: x.id.clone(), seconds: x.minutes * 60 }) }
+            // One strange game does not stop the others.
+            else if x.problem != "changed" && stop != "expired" { stop = x.problem.clone() }
+        }
+        if stop.is_empty() { at += TOGETHER; continue }
+        if stop == "expired" || out.is_empty() { return no(stop)? }
+        return (out, at)
+    }
+    // Nobody knows what GOG says of a game that was never played, so a few odd answers mean nothing.
+    if out.is_empty() && ids.len() > TOGETHER { return no("changed")? }
+    (out, ids.len())
+}
+
+// --- achievements ------------------------------------------------------------------------------
+
+@derive(std.Json)
+struct Medal {
+    achievement_id: str
+    visible: bool = true
+    name: Option<str> = .None
+    description: Option<str> = .None
+    image_url_unlocked: Option<str> = .None
+    image_url_locked: Option<str> = .None
+    date_unlocked: Option<str> = .None
+    rarity: Option<f64> = .None
+}
+@derive(std.Json)
+struct Medals { total_count: Option<u64> = .None, items: Option<Vec<Medal>> = .None }
+
+fn picture(url: Option<str>) -> Option<str> { let u = text(url); if u.starts_with("https://") { .Some(u) } else { .None } }
+
+/// Seconds since 1970. GOG writes the zone as `+0000`, without the colon of RFC 3339.
+fn when(date: str) -> Option<i64> {
+    let d = date.clone()
+    if d.len() > 5u64 { let sign = d.byte(d.len() - 5u64); if sign == '+' || sign == '-' { d = "${d[0u64..d.len() - 2u64]}:${d[d.len() - 2u64..d.len()]}" } }
+    try { .Some(std.time.parse_rfc3339(d)?.ns / 1_000_000_000) } catch { _ => .None }
+}
+
+/// The achievements of a game. An empty list is a game without them.
+pub fn achievements(h: Hosts, s: gn.plugin.Session, id: str, locale: str) -> gn.plugin.AchievementsAnswer needs { gn.net.Http } fails { gn.plugin.Fault } {
+    if !good_number(id) { return no("changed")? }
+    let m = parsed<Medals>(get_kept("${h.gameplay}/clients/$id/users/${s.id}/achievements", s.token, [("x-gog-lc", if locale == "pt-BR" { "pt-BR" } else { "en-US" })])?)?
+    let .Some(list) = m.items else { return no("changed")? }
+    // Nobody knows how GOG would continue a long list, and a part of it would be wrong.
+    if list.len() < (m.total_count ?? 0u64) { return no("changed")? }
+    let out = gn.plugin.AchievementsAnswer { known: !list.is_empty() }
+    for x in list {
+        let at = text(x.date_unlocked)
+        out.achievements.push(gn.plugin.Achievement {
+            id: x.achievement_id.clone(), name: text(x.name), description: text(x.description), hidden: !x.visible, icon: picture(x.image_url_unlocked), icon_gray: picture(x.image_url_locked)
+            unlocked: !at.is_empty(), unlocked_at: when(at), global_centi: match x.rarity { .Some(r) => if r >= 0.0 && r <= 100.0 { .Some((r * 100.0 + 0.5).to_u64()) } else { .None }, .None => .None }
+        })
+    }
+    out
+}

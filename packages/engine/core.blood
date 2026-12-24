@@ -19,6 +19,10 @@ pub struct Setup {
     pub save_tool: SaveTool = SaveTool {}
     pub api: str = gn.account.SERVER_URL
     pub web: str = gn.account.WEB_URL
+    /// The folder on the server with the files of the newest version.
+    pub updates: str = UPDATE_URL
+    /// The public keys that may sign an update. Without one the app does not look for updates.
+    pub update_keys: Vec<str> = []
     pub plugins: Vec<Plugin> = []
     /// The folder of the plugins that came with the app.
     pub official_dir: str = ""
@@ -43,12 +47,17 @@ pub struct Core {
     disabled: Vec<str> = []
     pub stores: Vec<StoreAccount> = []
     pub play: Play = Play {}
+    pub measured: Measured = Measured {}
     pub ach: Ach = Ach {}
     pub recaps: Recaps = Recaps {}
+    pub ratings: Ratings = Ratings {}
+    pub tray: Tray = Tray {}
     pub diary: Diary = Diary {}
     pub share: Shares = Shares {}
     pub local: Local = Local {}
     pub tools: Tools = Tools {}
+    copies: Copies = Copies {}
+    pub updates: Updates = Updates {}
     settings: gn.contract.Settings = gn.contract.Settings {}
     user: Option<gn.contract.User> = .None
     launch_seq: u64 = 0
@@ -135,6 +144,8 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Processes(list) => processes_answer(mut c, list)
         .Counters { gen, list } => counters_read(mut c, gen, list)
         .Submitted { gen, results, stopped } => submitted(mut c, gen, results, stopped)
+        .MeasuredRead { gen, list, error } => measured_read(mut c, gen, list, error)
+        .MeasuredSent { gen, list, taken, error } => measured_sent(mut c, gen, list, taken, error)
         .Achievements { store, gen, results } => ach_answer(mut c, store, gen, results)
         .AchievementCache { store, account, games } => ach_loaded(mut c, store, account, games)
         .AchievementList { store, account, id, list } => { diary_listed(mut c, store, id, list); ach_read(mut c, store, account, id, list) }
@@ -142,21 +153,25 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Captures { recap, files } => recap_captures(mut c, recap, files)
         .AllCaptures { search, list } => diary_captures(mut c, search, list)
         .CaptureSent { share, account, file, trouble } => share_done(mut c, share, account, file, trouble)
-        .RatingRead { recap, rating } => recap_rating(mut c, recap, rating)
-        .Rated(ok) => recap_rated(mut c, ok)
+        .RatingRead { op, game_id, rating } => rating_answer(mut c, op, game_id, rating)
+        .Rated { op, game_id, ok } => rating_sent(mut c, op, game_id, ok)
         .ImageCopied(ok) => { if ok { c.snap.images_copied += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true }
         .Copied(ok) => { if !ok { c.snap.copy_errors += 1u64; c.dirty = true } }
         .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.dirty = true }
         .LogLines(lines) => { match lines { .Some(l) => { c.snap.log = l.clone(); c.snap.log_state = .Ready }, .None => { c.snap.log_state = .Failed } }; c.dirty = true }
+        .ReportLines { titles, lines } => report_read(mut c, titles, lines)
         .Icons(list) => ach_icons(mut c, list)
         .IconBytes(n) => { if c.tools.icon_bytes != n { c.tools.icon_bytes = n; c.dirty = true } }
         .Local(e) => { local_event(mut c, e); c.dirty = true }
         .Tool(e) => { tool_event(mut c, e); c.dirty = true }
+        .Update(e) => { update_event(mut c, e); c.dirty = true }
         .Outside(line) => { outside(mut c, line); c.dirty = true }
         .SchemeClaimed(before) => { c.scheme_before = before.clone(); if !before.is_empty() { c.writes.push(.Write([.Scheme(before.clone())])) } }
         .Storage(kind) => { c.snap.storage = kind; c.dirty = true }
         .Note(_) => {}
-        .Trouble(p) => { if !(c.snap.storage_problem is .Some(.Newer | .Unreadable)) { c.snap.storage_problem = .Some(p) }; c.dirty = true }
+        // The first reason why nothing can be saved is the true one; what follows from it changes nothing.
+        .Trouble(p) => { if data_lives(c) { c.snap.storage_problem = .Some(p) }; c.dirty = true }
+        .Copies(e) => { copies_event(mut c, e); c.dirty = true }
         .Plugin(q) => plugin_call(mut c, q)
         .PluginGone(ticket) => { c.px.questions.retain(|q| q.ticket != ticket); c.dirty = true }
         .PluginDone(e) => { plugin_event(mut c, move e); c.dirty = true }
@@ -174,10 +189,14 @@ pub fn Core.tick(mut c: Core) {
     c.auth.tick()
     if notice != (c.auth.notice is .Some(_)) { c.dirty = true }
     play_tick(mut c)
+    measured_tick(mut c)
     ach_tick(mut c)
     recap_tick(mut c)
+    rating_tick(mut c)
     local_tick(mut c)
     tool_tick(mut c)
+    copies_tick(mut c)
+    update_tick(mut c)
     flow(mut c)
 }
 
@@ -199,6 +218,8 @@ fn boot(mut c: Core, b: Boot) {
     if c.user is .None && c.watched { c.jobs.push(.Mural(c.setup.paths.covers_dir())) }
     c.play.prefs = b.data.sync
     c.play.source = b.data.source.clone()
+    c.measured.device = b.data.device.clone()
+    c.measured.restored = b.data.restored
     c.scheme_before = b.data.scheme.clone()
     start_at_login(mut c, .None)
     c.disabled = b.data.disabled.clone()
@@ -207,6 +228,7 @@ fn boot(mut c: Core, b: Boot) {
     plugins_boot(mut c, b.data.plugins)
     local_boot(mut c, b.data.local)
     tool_boot(mut c, b.data.tools)
+    update_boot(mut c, b.data.later, b.data.later_until)
     c.auth.start()
 }
 
@@ -223,6 +245,7 @@ fn flow(mut c: Core) {
         if c.scanning && !scanning { c.scanning = false; scan_finished(mut c); local_scanned(mut c) }
         if scanning { c.scanning = true }
         ach_selected(mut c)
+        rating_follow(mut c)
         let mine = std.mem.take(mut c.auth.fx)
         let fx = std.mem.take(mut c.m.fx)
         if mine.is_empty() && fx.is_empty() { break }
@@ -304,6 +327,7 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
         _ => {
             if gn.store.library_change(c.m, e) is .Some(x) { c.writes.push(.Write([x])) }
             if e is .SaveChoice(_) | .ForgetChoice(_) { read_counters(mut c) }
+            if e is .SaveChoice(_) | .ForgetChoice(_) | .SaveMatches { .. } | .SaveHidden { .. } | .SaveExcluded | .SaveProvider(_) { measured_moved(mut c) }
         }
     }
 }
@@ -320,14 +344,16 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Auth(input) => { c.auth.apply(input, c.nonce); c.nonce = "" }
         .Local(input) => local_input(mut c, input)
         .Tool(input) => tool_input(mut c, input)
+        .Update(input) => update_input(mut c, input)
         .Account(input) => account_input(mut c, input)
         .Preference(p) => preference(mut c, p)
         .Recap(x) => recap_input(mut c, x)
+        .Rating(x) => rating_input(mut c, x)
         .Diary(x) => diary_input(mut c, x)
         .Share(x) => share_input(mut c, x)
         .SetPlaytimeSource(s) => set_source(mut c, s)
         .SetSyncEnabled(on) => set_sync(mut c, gn.store.SyncPrefs { enabled: on, ..c.play.prefs })
-        .MarkSyncExplained => set_sync(mut c, gn.store.SyncPrefs { explained: true, ..c.play.prefs })
+        .MarkSyncExplained => set_sync(mut c, gn.store.SyncPrefs { explained: true, measured: true, ..c.play.prefs })
         .SyncNow => sync_now(mut c)
         .Launch { key, kind } => launch(mut c, key, kind)
         .DismissLaunch => { c.launch_seq += 1u64; c.snap.launch = .None }
@@ -358,8 +384,10 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .CopyText(text) => c.jobs.push(.CopyText(text))
         .OpenToolSource(id) => tool_source(mut c, id)
         .LoadLog => { c.snap.log_state = .Loading; c.jobs.push(.ReadLog(c.setup.paths.logs_dir())) }
+        .LoadReport { titles } => report_load(mut c, titles)
         .OpenLogFolder => c.jobs.push(.Open(c.setup.paths.logs_dir()))
         .OpenDataFolder => c.jobs.push(.Open(c.setup.paths.data_dir()))
+        .Copies(x) => copies_input(mut c, x)
     }
 }
 
@@ -381,7 +409,7 @@ fn web_url(c: Core, page: gn.contract.WebPage) -> str {
         .Website => web
         .Terms => "$web/terms"
         .Privacy => "$web/privacy"
-        .ReportIssue => "$web/report"
+        .ReportIssue => REPORT_PAGE.clone()
         .Game(id) => "$web/game/$id"
         .Library => if user.is_empty() { "" } else { "$web/library/$user" }
         .Profile => if user.is_empty() { "" } else { "$web/profile/$user" }
@@ -403,6 +431,7 @@ fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
         .DiscoveryOnStart(on) => { next.discovery_on_start = on }
         .DiscoveryRealtime(on) => { next.discovery_realtime = on }
         .ToolAutoCheck(on) => { next.tool_auto_check = on }
+        .UpdateAutoCheck(on) => { next.update_auto_check = on }
         .ToolDefaultChannel(ch) => { next.tool_default_channel = ch.clone() }
         .SharedExcluded(ids) => { next = move next.with_shared_excluded(ids.clone()) }
     }
@@ -416,6 +445,9 @@ fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
     if p is .ToolAutoCheck(true) { c.tools.next_check = 0 }
 }
 
+/// Brings the window to the front, at the game `key` when it is not empty.
+fn raise(mut c: Core, key: str) { c.snap.raise += 1u64; c.snap.raise_game = key.clone() }
+
 /// A second start, the tray menu or the browser.
 fn outside(mut c: Core, line: str) {
     match line {
@@ -425,7 +457,8 @@ fn outside(mut c: Core, line: str) {
         "background" => {}
         "folders changed" => { c.local.changed_at = c.now }
         _ => {
-            c.snap.raise += 1u64
+            if line.starts_with(gn.os.TRAY_PLAY) { tray_play(mut c, line); return }
+            raise(mut c, "")
             // The snapshot that opens the window must have the library.
             set_watched(mut c, true)
             if line == RECAP_LINE { recap_open(mut c) }
@@ -438,7 +471,7 @@ fn outside(mut c: Core, line: str) {
 
 fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
     if c.snap.launch is .Some(l) { if l.entry_key == key && l.kind == kind && l.failed is .None { return } }
-    if kind is .Play && c.play.runs.contains(key) { return }
+    if kind is .Play && seen_running(c, key) { return }
     let .Some(found) = c.m.entries.get_view(key) else { return }
     let e = found.clone()
     c.launch_seq += 1u64
@@ -488,6 +521,7 @@ fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>) {
         .None => { c.snap.launch = .None }
         .Some(why) => { if c.snap.launch.clone() is .Some(l) { c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), ..l.clone() }) } }
     }
+    if error is .Some(_) { tray_failed(mut c, seq) }
 }
 
 // --- the picture for the interface -------------------------------------------------------------
@@ -499,11 +533,13 @@ fn watched_view(mut m: gn.library.Machine, watched: bool) -> Option<gn.contract.
     .None
 }
 
-/// The length of the newest session of a game that this computer saw.
+/// The length of the newest session of a game that this computer saw. `.None` when another computer played it later.
 fn last_session(c: Core, key: str) -> Option<i64> {
     let newest: i64 = 0
+    let end: i64 = 0
     let out: Option<i64> = .None
-    for s in c.play.sessions { if s.key == key && s.started_at >= newest && s.ended_at is .Some(at) { newest = s.started_at; out = .Some(at - s.started_at) } }
+    for s in c.play.sessions { if s.key == key && s.started_at >= newest && s.ended_at is .Some(at) { newest = s.started_at; end = at; out = .Some(at - s.started_at) } }
+    if c.m.playtime.get_view(key) is .Some(p) && p.elsewhere > 0 && p.last_played_at is .Some(at) && at > end { return .None }
     out
 }
 
@@ -545,7 +581,7 @@ pub fn Core.publish(mut c: Core) {
             let next = move v
             for p in mut next.providers { p.can_install = c.m.provider(p.id) is .Some(x) && x.can_install }
             next.detail = match move std.mem.take(mut next.detail) {
-                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), ..d })
+                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), ..d })
                 .None => .None
             }
             if next.home.last is .Some(g) { next.home.last_session = last_session(c, g.key) }
@@ -560,9 +596,10 @@ pub fn Core.publish(mut c: Core) {
     c.snap.add_notice = c.m.notice()
     c.snap.sync = sync_view(c)
     c.snap.playtime_source = c.play.source.clone()
-    c.snap.playtime_error = c.play.error
+    c.snap.playtime_error = c.play.error || c.measured.error
     c.snap.tracking_available = c.play.available
     c.snap.store_accounts = account_views(c)
     plugins_publish(mut c)
     tool_publish(mut c)
+    update_publish(mut c)
 }

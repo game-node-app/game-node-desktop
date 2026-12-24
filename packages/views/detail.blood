@@ -213,6 +213,15 @@ fn stats(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
         else if d.achievements is .Some(s) && s.state is .Ready { gn.uikit.stat_card(mut v, "c", a.t("Detail::Achievements"), a.t2("Detail::{} of {}", "${s.unlocked}", "${s.total}"), if s.total > 0u64 { .Some(s.unlocked.to_f32() / s.total.to_f32()) } else { .None }, each, "", .Fixed { pt: STAT_H }) }
         else { gn.uikit.stat_card(mut v, "c", a.t("Detail::Achievements"), "—", .None, each, "", .Fixed { pt: STAT_H }) }
     })
+    if elsewhere_line(a, r) is .Some(split) { gn.uikit.para(mut v, "elsewhere", split, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+}
+
+/// Which part of the play time comes from other computers.
+fn elsewhere_line(a: App, r: gn.contract.Row) -> Option<str> {
+    let p = r.playtime
+    if p.elsewhere <= 0 { return .None }
+    let (here, there) = (long_time(a, .Some((p.seconds ?? p.elsewhere) - p.elsewhere)), long_time(a, .Some(p.elsewhere)))
+    .Some(if p.source is .Store { a.tp("Detail::Time of the store and elsewhere", [("time", here), ("store", r.provider_name.clone()), ("more", there)]) } else { a.t2("Detail::{} here · {} on other computers", here, there) })
 }
 
 fn on_gamenode(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.DetailView, room: f32) {
@@ -235,6 +244,10 @@ fn on_gamenode(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.co
                 } else { gn.uikit.pill(mut v, "p", a.t("Detail::In your GameNode library"), .Neutral) }
             })
             gn.uikit.hr(mut v, "h1")
+            if r.status.game_id() is .Some(id) {
+                rating_part(a, mut v, id, d.rating, room)
+                gn.uikit.hr(mut v, "h3")
+            }
             gn.uikit.gap_v(mut v, "h2", 4.0)
             let names: Vec<PillText> = []
             if r.gamenode is .Some(g) { for c in l.collections { if g.collection_ids.contains(c.id) { names.push(PillText { text: c.name.clone(), tone: .Neutral }) } } }

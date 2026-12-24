@@ -1,0 +1,148 @@
+# Releases and updates
+
+The app looks for a new version, downloads it and installs it. This page has the steps for the person who makes a
+release.
+
+A release on GitHub has these files:
+
+| File | Made by |
+|---|---|
+| `GameNode-Desktop-Setup-VERSION.exe` | `scripts/gnb stage --windows --release --archive` |
+| `GameNode-Desktop-Blood-VERSION-linux-x64.tar.gz` | `scripts/gnb stage --release --archive` |
+| `update.json`: the version, the date, the notes, and the name, size and SHA-256 of the two files | `scripts/gnb release-info` |
+| `update.json.sig`: its Ed25519 signature | `scripts/gnb release-info` |
+| `SHA256SUMS.txt`, for people | `.github/workflows/release.yml` |
+
+The app reads `https://github.com/game-node-app/game-node-desktop/releases/latest/download/update.json`. GitHub
+gives the files of the release that has the mark *Latest*. A draft and a pre-release are never the latest one.
+
+## Once: make the key
+
+The app accepts an update only with a signature from your key. **Until a public key is in the source, the update is
+off**: the app asks nothing, and *Settings > About* says that this copy does not update itself. A copy that went out
+without a key can never update itself, so do this before the first public release.
+
+1. Make the key pair in a folder outside the repository:
+
+   ```sh
+   scripts/gnb release-key ~/gamenode-keys/update-key.json
+   ```
+
+   The file has the private key, and only your user can read it. The task prints only the public key. It never
+   writes over a file.
+2. Put the public key in `packages/gamenode/update_keys.blood`, as the first of the two texts, and commit that file:
+
+   ```blood
+   pub const UPDATE_KEYS: [str; 2] = ["THE PUBLIC KEY", ""]
+   ```
+3. Keep a copy of the private key in a safe place that is not this computer, for example a password manager.
+   **Never commit it, and never put it in a chat or a log.** Who has it can give every user a program.
+4. On GitHub, open *Settings > Environments*, make the environment `release` with yourself as required reviewer, and
+   add the secret `GAMENODE_UPDATE_KEY` with the whole text of the key file. For example:
+
+   ```sh
+   gh secret set GAMENODE_UPDATE_KEY --env release < ~/gamenode-keys/update-key.json
+   ```
+
+### Another key
+
+The app accepts two public keys. To change the key while the old one is still good:
+
+1. Make the new key, and put its public key in the second place of `UPDATE_KEYS`.
+2. Make a release that is signed with the **old** key. Copies that install it accept both keys.
+3. Wait until most users have that release. Then sign with the new key, and put the new public key in the first
+   place and `""` in the second one.
+
+A user who still has a version from before step 2 reads that the update is not signed by GameNode, and must install the new
+version by hand.
+
+### When the key is lost or stolen
+
+- **Lost, with a second key in the app**: sign with the second key.
+- **Lost, with no other key**: installed copies cannot update themselves any more. Make a new key, make a release
+  with its public key, and ask the users to install it by hand from the release page.
+- **Stolen**: a signature is not enough to reach the users, because the files must also be on the release page.
+  Look at the releases and at who can change them. Then replace the key in the way above, as soon as possible.
+
+## Optional: a certificate for Windows
+
+Without a code signature, Windows SmartScreen shows a warning. This signature and the one of the update are
+different things, and the update works without a certificate.
+
+`GNB_SIGN` is a shell command that signs one file. `scripts/gnb stage --windows` runs it for each program of the app,
+for the uninstaller and at the end for the setup program, with the path as the last word, and prints
+`signed PATH`. An error stops the build. Without the variable nothing changes.
+
+The command must change the file in its place. `osslsigncode` writes another file, so it needs a small script, whose
+path is then the value of `GNB_SIGN`:
+
+```sh
+#!/bin/sh
+set -e
+osslsigncode sign -pkcs12 "$CERTIFICATE" -readpass "$PASSWORD_FILE" -h sha256 \
+    -ts http://timestamp.digicert.com -in "$1" -out "$1.signed"
+mv "$1.signed" "$1"
+```
+
+Do not write a password in the command. On GitHub, the secret is `GAMENODE_SIGN_COMMAND` in the environment
+`release`. The computer there must also have the signing program.
+
+The setup program has its package at its end, and a signature comes after that. The setup program finds the package
+in front of the signature. No real certificate was used yet to check this.
+
+## Each release
+
+1. Change `VERSION` in `packages/devtool/stage.blood`. It is the only place, and it has three numbers. The app
+   compares them as numbers and never installs an equal or older version. `scripts/gnb version` prints it.
+2. Write the notes: `release-notes/VERSION.en.txt` and `release-notes/VERSION.pt.txt`. Short plain text, at most 4000 bytes
+   each. The app shows them under "What is new".
+3. Commit both, and put a tag such as `v0.2.0` on that commit.
+4. The workflow `Release` tests and builds, and makes a **draft** on GitHub with all files. Read it, try the
+   setup program, and choose *Publish release* with *Set as the latest release*. The installed copies find it in a
+   day.
+
+Do not change a file of a release after that: the app refuses a file that is not the one in `update.json`. When a
+release is bad, make a new one with a higher version. Without a new one, remove the bad release: then the one
+before it is the latest, and the app offers nothing.
+
+### The same on your computer
+
+```sh
+export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)      # the date of the commit in the files
+scripts/gnb stage --release --archive
+scripts/gnb stage --windows --release --archive          # GNB_SIGN signs, when it is there
+scripts/gnb release-info --key ~/gamenode-keys/update-key.json
+```
+
+`release-info` needs both files in `dist/`. It stops when a file or a note is missing, or when the public key of
+this private key is not in `update_keys.blood`. The key never goes on the command line. It comes from one of these:
+
+| Source | Contents |
+|---|---|
+| `--key FILE` | The path of the key file |
+| `GNB_UPDATE_KEY_FILE` | The path of the key file |
+| `GNB_UPDATE_KEY` | The text of the key file |
+
+Then put the two files of `dist/`, `dist/update.json` and `dist/update.json.sig` in the release.
+
+## What the app does
+
+- It looks five minutes after its start and then once a day, when *Check for updates automatically* is on, and with
+  the button in *Settings > About*. The request has only the name and the version of the app.
+- It checks the signature first, and then reads the description. The file must have the size and the SHA-256 of the
+  description. The app checks them again right before the file runs, in a folder that only this user can open.
+- While a game runs, it shows nothing and starts nothing.
+- **Windows**: it starts the setup program with `--update --dir FOLDER`. That closes the app, replaces the files and opens
+  the app again. When something fails, the old files come back, and a window says why.
+- **Linux**: it unpacks the archive, runs its `install.sh` for the same folder, and asks for a restart.
+- A copy that no installer made (an unpacked folder, or a build) gets only a button for the release page.
+
+To try it without a release, serve a folder with the four files and start an installed copy with `GAMENODE_UPDATE_URL`:
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory FOLDER
+GAMENODE_UPDATE_URL=http://127.0.0.1:8000 gamenode
+```
+
+The signature code is Blood's own Ed25519, the same as for the packages of plugins. It had no independent audit. The
+app has only public values in it; the private key is used only by `release-info`.

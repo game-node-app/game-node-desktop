@@ -156,7 +156,8 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
   last 7 days, then the last sessions. Columns have a maximum width, and past it the page stays in the middle.
 - **Diary.** Each game has one: its sessions, achievements, captures, notes and save copies, the newest day
   first. One card holds everything of one session. "Back" returns to the page that opened it. A note is one
-  line that Enter saves; a deleted note can come back from the toast.
+  line that Enter saves; a deleted note can come back from the toast. A session that ended has a menu to change its
+  length or to delete it, which the toast takes back too.
 - **Without an account.** The whole app works. A reason to sign in is one quiet card on Home and one entry in
   the sidebar, never a window that stops the user.
 - **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large), with a cover of 227, 270 or 329 px

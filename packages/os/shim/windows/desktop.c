@@ -461,6 +461,31 @@ int64_t gnos_reg_get(const uint8_t *key, size_t key_len, const uint8_t *name, si
     return len;
 }
 
+/* The names of the keys below `key`, each with a line end after it. Gives the size of the list, and copies it only
+   when it fits in `room`. -1 when the key is not there, -2 when it cannot be read. */
+int64_t gnos_reg_keys(const uint8_t *key, size_t key_len, uint8_t *out, size_t room) {
+    HKEY hive = hive_of(&key, &key_len), open = NULL;
+    wchar_t *path = wide_n((const char *)key, key_len);
+    LSTATUS status = RegOpenKeyExW(hive, path, 0, KEY_ENUMERATE_SUB_KEYS, &open);
+    free(path);
+    if (status != 0) return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND ? -1 : -2;
+    GnosBuffer b = {0};
+    int kept = 1;
+    for (DWORD at = 0; kept; at++) {
+        wchar_t name[256]; /* Windows allows 255 letters. */
+        DWORD len = 256;
+        status = RegEnumKeyExW(open, at, name, &len, NULL, NULL, NULL, NULL);
+        if (status != 0) break;
+        add_wide(&b, name);
+        kept = gnos_buffer_add(&b, "\n", 1);
+    }
+    RegCloseKey(open);
+    int64_t size = kept && status == ERROR_NO_MORE_ITEMS ? (int64_t)b.len : -2;
+    if (size > 0 && b.len <= room) memcpy(out, b.data, b.len);
+    free(b.data);
+    return size;
+}
+
 int32_t gnos_reg_set(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len, const uint8_t *value, size_t value_len) {
     if (hive_of(&key, &key_len) != HKEY_CURRENT_USER) return GNOS_ERR_DENIED;
     wchar_t *path = wide_n((const char *)key, key_len), *label = wide_n((const char *)name, name_len), *text = wide_n((const char *)value, value_len);
@@ -531,13 +556,18 @@ int32_t gnos_instance(const uint8_t *dir, size_t dir_len, const uint8_t *text, s
 #define TRAY_TEXT (WM_APP + 2)
 #define TRAY_NOTE (WM_APP + 3)
 
-struct tray_text { wchar_t title[64], open[128], quit[128]; };
+/* The menu lines. A game has GAME plus its own number, which the app never gives to another one. */
+enum { OPEN = 1, QUIT = 2, GAME = 100, GAMES = 5, LABEL = 256 };
+
+struct game { int number; wchar_t label[LABEL]; };
+struct tray_text { wchar_t title[64], open[128], quit[128], running[LABEL]; struct game games[GAMES]; };
 struct note { wchar_t title[64], text[256]; };
 
 static struct {
     HICON icon;
     HWND window;
-    wchar_t title[64], open[128], quit[128];
+    wchar_t title[64], open[128], quit[128], running[LABEL];
+    struct game games[GAMES];
 } tray;
 
 static void push(const char *name) { gnos_event_push(name, strlen(name)); }
@@ -570,6 +600,8 @@ static LRESULT CALLBACK tray_window(HWND window, UINT message, WPARAM w, LPARAM 
         memcpy(tray.title, next->title, sizeof tray.title);
         memcpy(tray.open, next->open, sizeof tray.open);
         memcpy(tray.quit, next->quit, sizeof tray.quit);
+        memcpy(tray.running, next->running, sizeof tray.running);
+        memcpy(tray.games, next->games, sizeof tray.games);
         free(next);
         NOTIFYICONDATAW d = tray_data();
         Shell_NotifyIconW(NIM_MODIFY, &d);
@@ -596,15 +628,24 @@ static LRESULT CALLBACK tray_window(HWND window, UINT message, WPARAM w, LPARAM 
     if (message == TRAY_MESSAGE && (LOWORD(l) == WM_LBUTTONUP || LOWORD(l) == WM_LBUTTONDBLCLK)) push("show");
     if (message == TRAY_MESSAGE && LOWORD(l) == WM_RBUTTONUP) {
         HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, 1, tray.open);
-        AppendMenuW(menu, MF_STRING, 2, tray.quit);
+        if (tray.running[0] != 0) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tray.running);
+        for (int n = 0; n < GAMES; n++)
+            if (tray.games[n].number > 0) AppendMenuW(menu, MF_STRING, (UINT_PTR)(GAME + tray.games[n].number), tray.games[n].label);
+        if (GetMenuItemCount(menu) > 0) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(menu, MF_STRING, OPEN, tray.open);
+        AppendMenuW(menu, MF_STRING, QUIT, tray.quit);
         POINT at;
         GetCursorPos(&at);
         SetForegroundWindow(window);
         int id = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, NULL);
         DestroyMenu(menu);
-        if (id == 1) push("show");
-        if (id == 2) push("quit");
+        if (id == OPEN) push("show");
+        if (id == QUIT) push("quit");
+        if (id > GAME) {
+            char line[32];
+            snprintf(line, sizeof line, "play %d", id - GAME);
+            push(line);
+        }
     }
     return DefWindowProcW(window, message, w, l);
 }
@@ -624,6 +665,20 @@ static void put(wchar_t *to, size_t room, const uint8_t *text, size_t len) {
     wchar_t *from = wide_n((const char *)text, len);
     if (from != NULL) wcsncpy(to, from, room - 1);
     free(from);
+}
+
+/* `games` has a number, a tab and a label in each line. */
+static void put_games(struct game *to, const uint8_t *text, size_t len) {
+    size_t at = 0;
+    for (int n = 0; n < GAMES && at < len; n++) {
+        int number = 0;
+        while (at < len && text[at] >= '0' && text[at] <= '9' && number < 100000000) number = number * 10 + (text[at++] - '0');
+        size_t from = at < len && text[at] == '\t' ? at + 1 : at;
+        while (at < len && text[at] != '\n') at++;
+        to[n].number = number;
+        put(to[n].label, LABEL, text + from, at - from);
+        at++;
+    }
 }
 
 static HICON icon_from(const uint8_t *rgba, int side) {
@@ -660,12 +715,15 @@ int32_t gnos_tray(const uint8_t *pixels, size_t pixels_len, uint32_t side, const
     return gnos_thread(run_tray, NULL) ? GNOS_OK : GNOS_ERR_FAILED;
 }
 
-void gnos_tray_text(const uint8_t *title, size_t title_len, const uint8_t *open, size_t open_len, const uint8_t *quit, size_t quit_len) {
+void gnos_tray_text(const uint8_t *title, size_t title_len, const uint8_t *running, size_t running_len, const uint8_t *games,
+                    size_t games_len, const uint8_t *open, size_t open_len, const uint8_t *quit, size_t quit_len) {
     struct tray_text *next = tray.window != NULL ? calloc(1, sizeof *next) : NULL;
     if (next == NULL) return;
     put(next->title, 64, title, title_len);
     put(next->open, 128, open, open_len);
     put(next->quit, 128, quit, quit_len);
+    put(next->running, LABEL, running, running_len);
+    put_games(next->games, games, games_len);
     if (!PostMessageW(tray.window, TRAY_TEXT, 0, (LPARAM)next)) free(next);
 }
 

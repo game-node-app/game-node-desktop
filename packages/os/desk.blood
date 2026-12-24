@@ -260,12 +260,7 @@ pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.ta
         try { let _ = work(14i32, [text.clone()])? } catch { DeskError.Unsupported => give_text(text, clipboard_programs())?, e => fail e }
     }
     fn fixed_drives() -> Vec<str> { drive_names(Native.fixed_drives()) }
-    fn reg_get(key: str, name: str) -> Option<str> {
-        let out: Vec<u8> = Vec.zeroed_u8(8192u64)
-        let n = Native.reg_get(key, name, mut out)
-        if n < 0 { return .None }
-        .Some(std.text.from_utf8(out[0..n.to_u64()].to_vec()) ?? "")
-    }
+    fn reg_get(key: str, name: str) -> Option<str> { registry_text(key, name) }
     fn reg_set(key: str, name: str, value: str) -> () fails { DeskError } { let s = Native.reg_set(key, name, value); if s != 0i32 { fail desk_error(s) } }
     fn reg_delete(key: str, name: str) -> () fails { DeskError } { let s = Native.reg_delete(key, name); if s != 0i32 { fail desk_error(s) } }
 }
@@ -281,7 +276,7 @@ pub fn claim_instance(dir: str, text: str) -> Instance needs { Native } {
     if r == 1i32 { .First } else if r == 0i32 { .Forwarded } else { .Failed }
 }
 
-/// The next outside event: `show`, `quit`, `tray on`, `tray off`, or what a second process sent.
+/// The next outside event: `show`, `quit`, `play` with a number, `tray on`, `tray off`, or what a second process sent.
 pub fn next_event() -> Option<str> needs { Native } {
     let empty: Vec<u8> = []
     let needed = Native.event_take(mut empty)

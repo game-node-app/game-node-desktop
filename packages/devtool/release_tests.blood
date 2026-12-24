@@ -1,0 +1,64 @@
+namespace gn.dev
+
+/// The key of the tests: 32 times the byte 7. `packages/engine/update_tests.blood` reads what this one writes.
+fn test_seed() -> [u8; 32] { [7u8; 32] }
+fn why_not(text: str) -> str { try { let _ = seed_of(text)?; "" } catch { Stop { why, .. } => why } }
+
+test "the description of a release has the size and the hash of both files" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-release")?
+        defer dir.close()?
+        let (dist, notes) = (dir.join("dist")?, dir.join("notes")?)
+        save("$notes/$VERSION.en.txt", std.bytes.of_str("One \"new\" thing.\r\nTwo.\n"))?
+        save("$notes/$VERSION.pt.txt", std.bytes.of_str("Uma coisa.\n"))?
+        save("$dist/${archive_name(true)}", ['a', 'b', 'c'])?
+        let bad = try { let _ = release_text(dist, notes, "2026-12-24")?; "" } catch { Stop { why, .. } => why }
+        assert bad.contains("linux-x64.tar.gz is not there")
+        save("$dist/${archive_name(false)}", ['a'])?
+        let info = std.json.decode<ReleaseInfo>(release_text(dist, notes, "2026-12-24")?)?
+        assert info.schema == 1u64 && info.version == VERSION && info.date == "2026-12-24"
+        assert info.notes.en == "One \"new\" thing.\nTwo." && info.notes.pt == "Uma coisa."
+        let w = info.files.lookup("windows-x64") ?? ReleaseFile { name: "", size: 0u64, sha256: "" }
+        assert w.name == "GameNode-Desktop-Setup-$VERSION.exe" && w.size == 3u64
+        assert w.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        assert info.files.len() == 2u64
+    }
+}
+
+test "the signature is one of the key, over the domain and the text" {
+    let line = signature_of("text", test_seed())
+    assert line.ends_with("\n")
+    let mark = std.enc.base64_decode_vec(std.bytes.of_str(line.trim()), .Standard) ?? []
+    let key = std.crypto.ed25519_public(test_seed())
+    assert std.crypto.ed25519_verify_bytes(key, std.bytes.of_str("${UPDATE_DOMAIN}text"), mark) is .Valid
+    assert !(std.crypto.ed25519_verify_bytes(key, std.bytes.of_str("${UPDATE_DOMAIN}texT"), mark) is .Valid)
+    // The app tests this same pair, so both sides stay equal.
+    assert public_of(test_seed()) == "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+}
+
+test "a key file is read, and a bad one is not shown" {
+    let good = "{\"schema\":1,\"seed\":\"${std.enc.base64_str(test_seed(), .Standard)}\",\"development\":false}"
+    assert seed_of(good)? == test_seed()
+    let bad = why_not("{\"schema\":1,\"seed\":\"c2VjcmV0\"}")
+    assert bad == "the update key is not a key file"
+    assert why_not("secret") == bad
+}
+
+test "notes are short plain text" {
+    assert notes_text(" a\r\nb \n", "n")? == "a\nb"
+    for t in ["", " \n", "a\tb", "a\u{1b}[1m"] { assert (try { let _ = notes_text(t, "n")?; false } catch { _ => true }) }
+}
+
+test "a file is signed only with a command, and its name is no part of the command" {
+    assert sign_words(" ", "a.exe").is_empty()
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-sign")?
+        defer dir.close()?
+        let file = dir.join("a program; exit 3.exe")?
+        save(file, ['x'])?
+        // This one only adds a word at the end.
+        assert run_here(sign_words("f() { printf signed >>\"$$1\"; }; f", file), dir.path())? == 0u8
+        assert text_of(file)? == "xsigned"
+        assert run_here(sign_words("false", file), dir.path())? != 0u8
+    }
+}

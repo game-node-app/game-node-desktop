@@ -1,0 +1,248 @@
+/// The work behind the update of the app: the description of the newest version, the download, and the
+/// start of the installer.
+///
+/// `update.json` says what is new, and `update.json.sig` is its signature. Nothing of the description is
+/// used before one of the keys in the app accepts the signature, and nothing of a file before its size and
+/// its hash are those of the description. The hash is read again right before the file runs, from a folder
+/// that only this user can open. `scripts/gnb release-info` makes both files; docs/releasing.md has the steps.
+///
+/// The signature uses the Ed25519 code of Blood, as the packages of plugins do. It has only public values here.
+namespace gn.engine
+
+/// `packages/devtool/release.blood` has the same text.
+const UPDATE_DOMAIN: str = "GameNode/app-update/v1\0"
+const UPDATE_INFO: str = "update.json"
+const INFO_MOST: u64 = 65_536
+const SIGNATURE_MOST: u64 = 512
+/// The largest file that an update may have.
+const UPDATE_MOST: u64 = 1_073_741_824
+const NOTES_MOST: u64 = 4000
+/// The longest time of a download, for slow connections.
+const UPDATE_TIME: u32 = 7_200_000
+/// The number of this transfer for `Http.progress`.
+const UPDATE_SLOT: u64 = 1
+const UPDATE_LOOK: i64 = 200
+
+/// What a worker must know about this copy of the app.
+pub struct UpdateAsk { pub base: str, pub keys: Vec<str>, pub version: str, pub windows: bool, pub exe: str, pub paths: gn.os.DataPaths }
+
+pub enum UpdateJob {
+    /// Removes what older downloads left.
+    Clean(gn.os.DataPaths)
+    Check(UpdateAsk)
+    /// `offered` is the version that the user saw.
+    Fetch { seq: u64, ask: UpdateAsk, offered: str }
+    Install { seq: u64, ask: UpdateAsk, file: UpdateFile }
+    /// Starts this program again when it has ended.
+    Restart(str)
+}
+
+pub enum UpdateEvent {
+    /// `.Ok(.None)` when this is the newest version.
+    Checked { installed: bool, result: Result<Option<UpdateOffer>, gn.contract.UpdateTrouble> }
+    Progress { seq: u64, received: u64 }
+    Fetched { seq: u64, result: Result<(UpdateOffer, UpdateFile), gn.contract.UpdateTrouble> }
+    Installed { seq: u64, trouble: Option<gn.contract.UpdateTrouble> }
+    Restarts(bool)
+}
+
+@derive(std.Json)
+struct RawUpdateFile { name: str, size: u64, sha256: str }
+@derive(std.Json)
+struct RawNotes { en: str = "", pt: str = "" }
+@derive(std.Json)
+struct RawUpdate { schema: u64, version: str, date: str = "", notes: RawNotes = RawNotes {}, files: Map<str, RawUpdateFile> }
+
+fn told(move e: UpdateEvent) needs { Inbox } { Inbox.put(.Update(move e)) }
+
+pub fn update_job(j: UpdateJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs } {
+    match j {
+        .Clean(paths) => clean_updates(paths)
+        .Check(ask) => {
+            let installed = !installed_in(ask).is_empty()
+            let result: Result<Option<UpdateOffer>, gn.contract.UpdateTrouble> = try { .Ok(match newest_update(ask)? { .Some(x) => .Some(x.0.clone()), .None => .None }) } catch { why => .Err(why) }
+            told(.Checked { installed, result })
+        }
+        .Install { seq, ask, file } => {
+            let trouble: Option<gn.contract.UpdateTrouble> = try { run_installer(ask, file)?; .None } catch { why => .Some(why) }
+            if trouble is .Some(_) || !ask.windows { clean_updates(ask.paths) }
+            told(.Installed { seq, trouble })
+        }
+        .Restart(exe) => told(.Restarts(try { start_again(exe)?; true } catch { _ => false }))
+        // A worker with the exchange does this one; see `do_job`.
+        .Fetch { .. } => {}
+    }
+}
+
+/// A setup program that still runs keeps its file; the next start removes it.
+fn clean_updates(p: gn.os.DataPaths) needs { std.sys.Fs } { let _ = try { if there(p.updates_dir()) { std.sys.Fs.remove_tree(p.updates_dir())? }; true } catch { _ => false } }
+
+/// The folder of this copy when an installer made it, or "". Only such a copy may be replaced: for another
+/// one an installer would make a second copy.
+fn installed_in(ask: UpdateAsk) -> str needs { std.sys.Fs } {
+    let dir = gn.contract.folder_of(ask.exe)
+    if dir.is_empty() { return "" }
+    let mark = try { std.sys.Fs.read_text(gn.os.join(dir, if ask.windows { ".gamenode-desktop-install.json" } else { ".gamenode-desktop-install" }))? } catch { _ => return "" }
+    let ours = if ask.windows { mark.contains("\"app.gamenode.desktop.blood\"") } else { mark.lines().any(|l| l == "product=app.gamenode.desktop.blood") }
+    if ours { dir } else { "" }
+}
+
+// --- the description ----------------------------------------------------------------------------
+
+fn trouble_of_net(why: gn.net.Failure) -> gn.contract.UpdateTrouble { match why { .TooLarge => .TooLarge, .Io => .Disk, .Protocol => .Incomplete, .Redirect | .Denied | .Encoding => .Server, _ => .Offline } }
+
+fn small_file(ask: UpdateAsk, name: str, most: u64) -> Vec<u8> needs { gn.net.Http } fails { gn.contract.UpdateTrouble } {
+    // The request has nothing about the user: no account, no id, only the name and the version of the app.
+    let r = try { gn.net.Http.send(gn.net.Request { url: "${ask.base}/$name", agent: "GameNode-Desktop/${ask.version}", max_bytes: most, redirects: 5u64 })? } catch { gn.net.NetError { why } => fail trouble_of_net(why) }
+    if !r.ok() { fail gn.contract.UpdateTrouble.Server }
+    r.body.clone()
+}
+
+/// The newest version when it is newer than this one, and its file for this system.
+fn newest_update(ask: UpdateAsk) -> Option<(UpdateOffer, UpdateFile)> needs { gn.net.Http } fails { gn.contract.UpdateTrouble } {
+    let text = small_file(ask, UPDATE_INFO, INFO_MOST)?
+    read_update(text, small_file(ask, "$UPDATE_INFO.sig", SIGNATURE_MOST)?, ask.keys, ask.version, ask.windows)?
+}
+
+fn plain_file(name: str, end: str) -> bool {
+    for n in 0..name.len() { let b = name.byte(n); if !std.text.is_ascii_alnum(b) && b != '.' && b != '-' && b != '_' { return false } }
+    name.len() <= 128u64 && name.len() > end.len() && name.ends_with(end) && !name.starts_with(".")
+}
+
+fn is_sha(s: str) -> bool {
+    for n in 0..s.len() { let b = s.byte(n); if !std.text.is_ascii_digit(b) && !(b >= 'a' && b <= 'f') { return false } }
+    s.len() == 64u64
+}
+
+/// Lines and plain characters only.
+fn clean_notes(text: str) -> str {
+    let raw: Vec<u8> = []
+    for n in 0..text.len() { let b = text.byte(n); if (b >= ' ' && b != 127u8) || b == '\n' { raw.push(b) } }
+    std.text.from_utf8(raw) ?? ""
+}
+
+/// Checks the signature first, and then reads the description. `.path` of the file is only its name.
+pub fn read_update(text: Vec<u8>, signature: Vec<u8>, keys: Vec<str>, version: str, windows: bool) -> Option<(UpdateOffer, UpdateFile)> fails { gn.contract.UpdateTrouble } {
+    let line = std.text.from_utf8(signature.clone()) ?? ""
+    let mark = std.enc.base64_decode_vec(std.bytes.of_str(line.trim()), .Standard) ?? []
+    if !keys.any(|k| gn.plugin_pack.signed(UPDATE_DOMAIN, text, mark, k)) { fail gn.contract.UpdateTrouble.Signature }
+    let u = try { std.json.Cursor.new(text).decode<RawUpdate>()? } catch { std.json.Bad { .. } => fail gn.contract.UpdateTrouble.Unreadable }
+    if u.schema != 1u64 || !gn.plugin.valid_version(u.version) || u.date.len() > 10u64 || u.notes.en.len() > NOTES_MOST || u.notes.pt.len() > NOTES_MOST { fail gn.contract.UpdateTrouble.Unreadable }
+    // An old description with a good signature must not bring an old version back.
+    if gn.plugin.compare(u.version, version) <= 0 { return .None }
+    let .Some(f) = u.files.lookup(if windows { "windows-x64" } else { "linux-x64" }) else { return .None }
+    if !plain_file(f.name, if windows { ".exe" } else { ".tar.gz" }) || !is_sha(f.sha256) || f.size == 0u64 { fail gn.contract.UpdateTrouble.Unreadable }
+    if f.size > UPDATE_MOST { fail gn.contract.UpdateTrouble.TooLarge }
+    .Some((UpdateOffer { version: u.version.clone(), date: clean_notes(u.date), notes_en: clean_notes(u.notes.en), notes_pt: clean_notes(u.notes.pt), size: f.size }, UpdateFile { path: f.name.clone(), size: f.size, sha256: f.sha256.clone() }))
+}
+
+// --- the download -------------------------------------------------------------------------------
+
+/// The size and the hash of a file, read in small parts.
+fn measure(path: str) -> (u64, str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer { let _ = try { std.sys.Fs.close(move fd)?; true } catch { _ => false } }
+    let h = std.crypto.Sha256.new()
+    let part = std.bytes.Bytes.new()
+    let at: u64 = 0
+    loop {
+        part.clear()
+        let n = std.sys.Fs.read_at(fd, at, 1_048_576u64, mut part)?
+        if n == 0u64 { break }
+        h.update(part.view_of())
+        at += n
+    }
+    (at, std.enc.hex_str(h.finish()))
+}
+
+fn check_file(f: UpdateFile) -> () needs { std.sys.Fs } fails { gn.contract.UpdateTrouble } {
+    let (size, sha) = try { measure(f.path)? } catch { _ => fail gn.contract.UpdateTrouble.Disk }
+    if size < f.size { fail gn.contract.UpdateTrouble.Incomplete }
+    if size != f.size || sha != f.sha256 { fail gn.contract.UpdateTrouble.Changed }
+}
+
+/// The file, its content, and the copy of the old version need room. 0 means that the system does not tell.
+pub fn has_room(free: u64, size: u64) -> bool { free == 0u64 || free / 5u64 >= size }
+
+fn update_halted(ex: std.sync.Shared<std.sync.Mutex<Exchange>>, seq: u64) -> bool { std.sync.Shared.with_mutex(ex, |mut x| x.closed || x.update_stop >= seq) }
+
+fn fetch_update(seq: u64, ask: UpdateAsk, offered: str, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    clean_updates(ask.paths)
+    let result: Result<(UpdateOffer, UpdateFile), gn.contract.UpdateTrouble> = try { .Ok(download_update(seq, ask, offered, ex)?) } catch { why => .Err(why) }
+    if result is .Err(_) { clean_updates(ask.paths) }
+    // Nobody waits for the answer of a download that was cancelled.
+    if !update_halted(ex, seq) { told(.Fetched { seq, result: move result }) }
+}
+
+fn download_update(seq: u64, ask: UpdateAsk, offered: str, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> (UpdateOffer, UpdateFile) needs { Inbox, gn.net.Http, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { gn.contract.UpdateTrouble } {
+    // The description again: the release may have changed since the user saw it.
+    let .Some((offer, f)) = newest_update(ask)? else { fail gn.contract.UpdateTrouble.Changed }
+    if gn.plugin.compare(offer.version, offered) < 0 { fail gn.contract.UpdateTrouble.Changed }
+    let name = random_text(12u64)
+    let dir = try { ask.paths.ensure_update_dir(name)? } catch { _ => fail gn.contract.UpdateTrouble.Disk }
+    if !has_room(gn.os.Native.free_space(dir), f.size) { fail gn.contract.UpdateTrouble.NoSpace }
+    let file = UpdateFile { path: gn.os.join(dir, f.path), ..f.clone() }
+    let ready = std.sync.Atomic.new(false)
+    let why: Option<gn.contract.UpdateTrouble> = scope {
+        let t = fork {
+            let r: Option<gn.contract.UpdateTrouble> = try {
+                let a = gn.net.Http.send(gn.net.Request { url: "${ask.base}/${f.path}", agent: "GameNode-Desktop/${ask.version}", file: file.path.clone(), max_bytes: file.size, total_ms: UPDATE_TIME, redirects: 5u64, slot: UPDATE_SLOT })?
+                if a.ok() { .None } else { .Some(.Server) }
+            } catch { gn.net.NetError { why } => .Some(trouble_of_net(why)) }
+            ready.store(true, .SeqCst)
+            r
+        }
+        let shown: u64 = 0
+        let ends = false
+        while !ready.load(.SeqCst) {
+            if update_halted(ex, seq) { ends = true; break }
+            let now = gn.net.Http.progress(UPDATE_SLOT)
+            if now != shown { shown = now; told(.Progress { seq, received: now }) }
+            try { std.tasks.sleep(std.time.millis(UPDATE_LOOK))? } catch { _ => { ends = true; break } }
+        }
+        if ends { std.tasks.Task.cancel(move t); .Some(.Incomplete) } else { std.tasks.Task.join_ok(move t) }
+    }
+    if why is .Some(w) { fail w }
+    check_file(file)?
+    (offer.clone(), file)
+}
+
+// --- the installation ---------------------------------------------------------------------------
+
+fn run_installer(ask: UpdateAsk, f: UpdateFile) -> () needs { gn.os.Desk, std.sys.Fs } fails { gn.contract.UpdateTrouble } {
+    let dir = installed_in(ask)
+    if dir.is_empty() { fail gn.contract.UpdateTrouble.Installer }
+    check_file(f)?
+    if ask.windows {
+        // The setup program closes this app, puts the new version in its folder and opens it again.
+        try { let _ = gn.os.Desk.spawn(gn.contract.folder_of(f.path), [f.path.clone(), "--update", "--dir", dir])? } catch { _ => fail gn.contract.UpdateTrouble.Installer }
+        return
+    }
+    let out = gn.os.join(gn.contract.folder_of(f.path), "package")
+    unpack_update(f.path, out)?
+    let (code, _) = try { gn.os.Desk.run(gn.os.join(out, "GameNode"), ["env", "GAMENODE_INSTALL_DIR=$dir", "bash", "./install.sh"])? } catch { _ => fail gn.contract.UpdateTrouble.Installer }
+    if code != 0 { fail gn.contract.UpdateTrouble.Installer }
+}
+
+/// The names in an archive are all files and folders below `GameNode`. `long` is `tar -tv`: the first letter
+/// of a line is the kind. `short` is `tar -t`, where a strange name has a `\`.
+pub fn good_archive(long: str, short: str) -> bool {
+    let kinds = long.lines().filter(|l| !l.is_empty())
+    let names = short.lines().filter(|l| !l.is_empty())
+    if names.is_empty() || kinds.len() != names.len() || kinds.any(|l| !l.starts_with("-") && !l.starts_with("d")) { return false }
+    names.all(|n| { let p = if n.ends_with("/") { n[0u64..n.len() - 1u64].clone() } else { n.clone() }; gn.plugin.safe_path(p) && (p == "GameNode" || p.starts_with("GameNode/")) })
+}
+
+/// Unpacks an archive of Linux. A link, a device or a path that leaves the folder stops it before the first file.
+fn unpack_update(archive: str, out: str) -> () needs { gn.os.Desk, std.sys.Fs } fails { gn.contract.UpdateTrouble } {
+    try {
+        let long = gn.os.Desk.run("", ["env", "LC_ALL=C", "tar", "-tvzf", archive.clone()])?
+        let short = gn.os.Desk.run("", ["env", "LC_ALL=C", "tar", "-tzf", archive.clone()])?
+        if long.0 != 0 || short.0 != 0 || !good_archive(long.1, short.1) { fail gn.contract.UpdateTrouble.Installer }
+        std.sys.Fs.make_dir_all(out)?
+        if gn.os.Desk.run("", ["tar", "-xzf", archive.clone(), "-C", out.clone(), "--no-same-owner"])?.0 != 0 { fail gn.contract.UpdateTrouble.Disk }
+    } catch { gn.os.DeskError.NotFound => fail gn.contract.UpdateTrouble.Installer, std.sys.IoError { .. } => fail gn.contract.UpdateTrouble.Disk, _ => fail gn.contract.UpdateTrouble.Installer }
+}
+
+/// The new process waits for the end of this one, as after a change of the saved data.
+fn start_again(exe: str) -> () needs { gn.os.Desk } fails { gn.os.DeskError } { let _ = gn.os.Desk.spawn("", [exe.clone(), gn.contract.RESTART.clone()])? }

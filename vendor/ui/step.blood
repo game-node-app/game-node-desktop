@@ -2541,7 +2541,7 @@ fn route_input_after_prefix<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<
                 w.eph.input_clicks.reset()
                 leave_if_outside_hover(mut d, mut w)
                 let had_drag = w.eph.drag is .Some(_)
-                let plan = ui.input_begin(mut w, ev, d.input_serial)
+                let plan = ui.input_begin_with_meta(mut w, ev, d.input_serial, d.input_meta)
                 arm_leave_if_drag_cleared(mut d, mut w, had_drag)
                 return apply_input_plan(mut d, mut w, move plan)
             }
@@ -2560,7 +2560,7 @@ fn route_input_after_prefix<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<
             .Done
         }
         ui.Input.Move { x, y } => {
-            if w.eph.drag is .None {
+            if w.eph.drag is .None && !w.eph.field_drag.active {
                 for i in 0..w.routing.hover_path.len() {
                     let target = w.routing.hover_path[i]
                     if !input_owner_live(w.authority, w.members, target) { continue }
@@ -2738,7 +2738,7 @@ fn InputDriver.begin_input_with_meta<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: u
             ui.input_finish(mut w, .Idle)
             return (InputDriver {}, .Done)
         }
-        let plan = ui.input_begin(mut w, ev, serial)
+        let plan = ui.input_begin_with_meta(mut w, ev, serial, meta)
         let p = apply_input_plan(mut d, mut w, move plan)
         return (move d, move p)
     }
@@ -2790,11 +2790,11 @@ fn InputDriver.begin_input_with_meta<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: u
                 }
                 w.eph.input_grip = .None
             }
-            if w.eph.drag is .None {
+            if w.eph.drag is .None && !w.eph.field_drag.active {
                 w.capture_hover_path(x, y)
                 d.check_ancestors = .Some((x, y))
             }
-            if w.eph.drag is .None && w.eph.input_hover is .Some(prev) {
+            if w.eph.drag is .None && !w.eph.field_drag.active && w.eph.input_hover is .Some(prev) {
                 if !w.routing.hover_path.contains(prev) {
                     w.eph.input_hover = .None
                     clear_pending_leave_for(mut w, prev)
@@ -3183,7 +3183,7 @@ fn InputDriver.after_draw<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<Ms
                         if st is .Some(ev) {
                             leave_if_outside_hover(mut d, mut w)
                             let had_drag = w.eph.drag is .Some(_)
-                            let plan = ui.input_begin(mut w, ev, d.input_serial)
+                            let plan = ui.input_begin_with_meta(mut w, ev, d.input_serial, d.input_meta)
                             arm_leave_if_drag_cleared(mut d, mut w, had_drag)
                             return apply_input_plan(mut d, mut w, move plan)
                         }
@@ -4067,6 +4067,10 @@ fn input_tick_need<Msg>(w: ui.Scene<Msg>) -> ui.engine.FrameKind {
 }
 
 fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> InputPlan<Msg> {
+    input_begin_with_meta(mut w, ev, serial, ui.engine.default_input_meta(ev, w.now_ns))
+}
+
+fn input_begin_with_meta<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64, meta: ui.engine.InputMeta) -> InputPlan<Msg> {
     let prev_hover_only = w.hover_only_paint
     let was_idle = w.pending is ui.engine.FrameKind.Idle
     w.hover_only_paint = false
@@ -4114,7 +4118,7 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
             return .Ready { need: ui.engine.FrameKind.Idle, action: move act }
         }
         ui.Input.Move { x, y } => {
-            if w.eph.drag is .Some(_) && (!std.f32.is_finite(x) || !std.f32.is_finite(y)) {
+            if (w.eph.drag is .Some(_) || w.eph.field_drag.active) && (!std.f32.is_finite(x) || !std.f32.is_finite(y)) {
                 return .Ready { need: .Idle, action: .Done }
             }
             w.eph.pointer_x = x
@@ -4128,6 +4132,11 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
                     w.hover_only_paint = true
                 }
                 paint_if(moved)
+            }
+            if w.eph.field_drag.active {
+                let dragged = ui.engine.drag_field_hit(mut w, x)
+                if dragged { w.hover_only_paint = false }
+                return .Ready { need: hover_need.join(paint_if(dragged)), action: .Done }
             }
             if w.eph.drag is .Some(dg) {
                 if ui.engine.drag_grip_live(w.authority, w.members, dg) {
@@ -4160,12 +4169,13 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
             w.eph.grip = picked
             w.eph.grip_serial = serial
             let pressed = w.eph.press_to(id)
+            let was_focused = !id.is_none() && w.eph.focus == id
             let was_ptr = w.eph.pointer_focus
             let focused = focus_button(mut w.eph, id)
             w.eph.pointer_focus = !id.is_none()
             w.eph.by_pointer = true
             let modality = w.eph.pointer_focus != was_ptr
-            let placed = if id.is_none() { false } else { ui.engine.place_field_hit(mut w, id, x, keep) }
+            let placed = if id.is_none() { w.eph.field_drag = ui.engine.FieldDrag {}; false } else { ui.engine.place_field_hit(mut w, id, x, y, meta.mods.shift, was_focused, meta.time_ns, serial, keep) }
             let down_need = paint_if(pressed || focused || modality || placed)
             let next_grip: Option<ui.engine.DragGrip> = if picked is .Some(p)
                 && std.f32.is_finite(x) && std.f32.is_finite(y)
@@ -4200,6 +4210,7 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
         ui.Input.Cancel => {
             let active_drag = w.eph.drag
             w.eph.drag = .None
+            w.eph.field_drag = ui.engine.FieldDrag {}
             let released = w.eph.press_to(ui.Id.none())
             let left = w.eph.hover_to(ui.Id.none())
             let flushed = ui.engine.flush_deferred_selection(mut w)
@@ -4223,6 +4234,7 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
         ui.Input.Wheel { x, y, dy } => (on_wheel(mut w, x, y, dy), .Done)
         ui.Input.Pan { x, y, dy } => (on_pan(mut w, x, y, dy), .Done)
         ui.Input.Key { key, mods } => {
+            w.eph.field_drag = ui.engine.FieldDrag {}
             let reveal = w.eph.pointer_focus
             w.eph.pointer_focus = false
             w.eph.by_pointer = false
@@ -4238,6 +4250,7 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
             (paint_if(ui.engine.field_preedit(mut w, text, cursor_start, cursor_end)), .Done)
         }
         ui.Input.Commit { text, composed } => {
+            w.eph.field_drag = ui.engine.FieldDrag {}
             let prep = ui.engine.field_commit(mut w, text, composed)
             match move prep.pending {
                 .Some(p) => (ui.engine.FrameKind.Idle, .Commit { pending: move p, had: prep.had })

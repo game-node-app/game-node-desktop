@@ -914,14 +914,36 @@ fn prior_field_sel<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.FieldSelection
     .Some(ui.FieldSelection { anchor, caret })
 }
 
+@budget(max_heap_allocs: 0)
+priv fn field_hit_pos<Msg>(w: ui.Scene<Msg>, id: ui.Id, x: f32, route: ui.authority.FieldRoute, df: ui.engine.DisplayedField) -> Option<(u32, bool)> {
+    let tr = df.text_rect
+    let base_x = (x - tr.x) - df.slide_dx
+    let rstops: [ui.authority.GlyphStop] = if w.routing.pointer_frozen { w.routing.pointer_routes.stops.view_of() } else { w.latch.routes().stops.view_of() }
+    if field_stops_valid(rstops, route.first_stop, route.stop_count) {
+        let line_w = if df.value_len == 0u32 { 0.0 } else { field_stops_width(rstops, route.first_stop, route.stop_count) }
+        let local = base_x - field_align_offset(df.align, tr.w, line_w, df.wide_field)
+        let off = if df.value_len == 0u32 { 0u32 } else { field_hit_stops(rstops, route.first_stop, route.stop_count, local) }
+        let right_half = off > 0u32 && field_stop_x(rstops, route.first_stop, route.stop_count, off, 0.0) > local
+        return .Some((off, right_half))
+    }
+    let .Some(span) = current_span(w, id) else { return .None }
+    if span.1 != df.value_len { return .None }
+    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+    let total = if span.1 == 0u32 { 0.0 } else { df.line_w }
+    let local = base_x - field_align_offset(df.align, tr.w, total, df.wide_field)
+    let off = field_hit_clusters(bytes, span, local, total)
+    let right_half = off > 0u32 && field_cluster_x(bytes, span.0, span.1, off, total, 0.0) > local
+    .Some((off, right_half))
+}
+
 /// Hit-tests a pointer press against the confirmed `FieldRoute` and `DisplayedField`
 /// only when the displayed text revision matches the live field revision. When the
 /// displayed text revision is stale, rejects the stale coordinate hit and preserves
 /// the live selection rather than mixing confirmed geometry with unconfirmed glyphs.
 @budget(max_heap_allocs: 0)
-fn place_field_hit<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, x: f32, keep: Option<ui.FieldSelection>) -> bool {
-    let .Some(f) = current_field(w, id) else { return false }
-    if !(f.kind is .SingleLine) || f.read_only { return false }
+fn place_field_hit<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, x: f32, y: f32, shift: bool, was_focused: bool, now_ns: u64, serial: u64, keep: Option<ui.FieldSelection>) -> bool {
+    let .Some(f) = current_field(w, id) else { w.eph.field_drag = FieldDrag {}; return false }
+    if !(f.kind is .SingleLine) || f.read_only { w.eph.field_drag = FieldDrag {}; return false }
     let owner = field_owner(w, id)
     let acquiring = match w.eph.declared_selection {
         .Some(d) => d.owner != owner
@@ -932,28 +954,109 @@ fn place_field_hit<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, x: f32, keep: Option<ui
     w.eph.deferred_selection = .None
     let canceled = if w.eph.preedit is .Some(p) && p.field == id { w.eph.cancel_preedit() } else { false }
     let fallback = keep ?? f.selection
-    let .Some(route) = w.pointer_field_route(id) else { return sync_field_eph(mut w, id, fallback) || canceled }
-    if !(route.kind is .SingleLine) { return canceled }
-    let .Some(df) = w.pointer_displayed_field(route.target) else { return sync_field_eph(mut w, id, fallback) || canceled }
+    let .Some(route) = w.pointer_field_route(id) else { w.eph.field_drag = FieldDrag {}; return sync_field_eph(mut w, id, fallback) || canceled }
+    if !(route.kind is .SingleLine) { w.eph.field_drag = FieldDrag {}; return canceled }
+    let .Some(df) = w.pointer_displayed_field(route.target) else { w.eph.field_drag = FieldDrag {}; return sync_field_eph(mut w, id, fallback) || canceled }
     if route.text_rev != f.text_rev {
+        w.eph.field_drag = FieldDrag {}
         return sync_field_eph(mut w, id, fallback) || canceled
     }
-    let tr = df.text_rect
-    let base_x = (x - tr.x) - df.slide_dx
-    let rstops: [ui.authority.GlyphStop] = if w.routing.pointer_frozen { w.routing.pointer_routes.stops.view_of() } else { w.latch.routes().stops.view_of() }
-    if field_stops_valid(rstops, route.first_stop, route.stop_count) {
-        let line_w = if df.value_len == 0u32 { 0.0 } else { field_stops_width(rstops, route.first_stop, route.stop_count) }
-        let local = base_x - field_align_offset(df.align, tr.w, line_w, df.wide_field)
-        let off = if df.value_len == 0u32 { 0u32 } else { field_hit_stops(rstops, route.first_stop, route.stop_count, local) }
-        return sync_field_eph(mut w, id, ui.FieldSelection { anchor: off.to_u64(), caret: off.to_u64() }) || canceled
+    let .Some((off, right_half)) = field_hit_pos(w, id, x, route, df) else {
+        w.eph.field_drag = FieldDrag {}
+        return sync_field_eph(mut w, id, fallback) || canceled
     }
-    let .Some(span) = current_span(w, id) else { return sync_field_eph(mut w, id, fallback) || canceled }
-    if span.1 != df.value_len { return sync_field_eph(mut w, id, fallback) || canceled }
-    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
-    let total = if span.1 == 0u32 { 0.0 } else { df.line_w }
-    let local = base_x - field_align_offset(df.align, tr.w, total, df.wide_field)
-    let off = field_hit_clusters(bytes, span, local, total)
-    sync_field_eph(mut w, id, ui.FieldSelection { anchor: off.to_u64(), caret: off.to_u64() }) || canceled
+    let prev = w.eph.field_drag
+    let finite = std.f32.is_finite(x) && std.f32.is_finite(y)
+    let same_field = prev.clicks > 0u32 && prev.field == id && prev.owner == owner
+    let in_time = now_ns >= prev.last_ns && (now_ns - prev.last_ns) <= INPUT_CLICK_WINDOW_NS
+    let in_radius = if same_field && finite && std.f32.is_finite(prev.last_x) && std.f32.is_finite(prev.last_y) {
+        let dx = x - prev.last_x
+        let dy = y - prev.last_y
+        dx * dx + dy * dy <= INPUT_CLICK_RADIUS_SQ
+    } else { false }
+    let clicks: u32 = if !shift && same_field && in_time && in_radius { (prev.clicks % 3u32) + 1u32 } else { 1u32 }
+    let anchor = off
+    let caret = off
+    if clicks == 3u32 {
+        let avail = match current_span(w, id) {
+            .Some(span) => {
+                let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+                field_span_avail(bytes, span.0, span.1)
+            }
+            .None => df.value_len
+        }
+        anchor = 0u32
+        caret = avail
+    } else if clicks == 2u32 {
+        if current_span(w, id) is .Some(span) {
+            let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+            let base = span.0.to_u64()
+            let avail = field_span_avail(bytes, span.0, span.1).to_u64()
+            let at: u64 = if right_half && off > 0u32 && off.to_u64() <= avail {
+                ui.prev_utf8_cluster(bytes, base, base + off.to_u64()) - base
+            } else {
+                off.to_u64()
+            }
+            let (lo, hi) = ui.edit_run(bytes, base, avail, at)
+            anchor = lo.to_u32()
+            caret = hi.to_u32()
+        }
+    } else if shift && was_focused {
+        if keep is .Some(k) {
+            anchor = field_u64_to_u32(k.anchor)
+            caret = off
+        }
+    }
+    w.eph.field_drag = FieldDrag {
+        field: id, owner, serial, clicks,
+        origin_anchor: anchor, origin_caret: caret,
+        active: finite, last_x: x, last_y: y, last_ns: now_ns,
+    }
+    sync_field_eph(mut w, id, ui.FieldSelection { anchor: anchor.to_u64(), caret: caret.to_u64() }) || canceled
+}
+
+/// GameNode: updates selection while dragging across a single-line text field.
+@budget(max_heap_allocs: 0)
+fn drag_field_hit<Msg>(mut w: ui.Scene<Msg>, x: f32) -> bool {
+    let d = w.eph.field_drag
+    if !d.active || !std.f32.is_finite(x) { return false }
+    let id = d.field
+    if id.is_none() || w.eph.focus != id { w.eph.field_drag.active = false; return false }
+    let .Some(f) = current_field(w, id) else { w.eph.field_drag.active = false; return false }
+    if !(f.kind is .SingleLine) || f.read_only || field_owner(w, id) != d.owner {
+        w.eph.field_drag.active = false
+        return false
+    }
+    if d.clicks == 3u32 { return false }
+    let .Some(route) = w.pointer_field_route(id) else { return false }
+    if !(route.kind is .SingleLine) || route.text_rev != f.text_rev { return false }
+    let .Some(df) = w.pointer_displayed_field(route.target) else { return false }
+    let .Some((off, _)) = field_hit_pos(w, id, x, route, df) else { return false }
+    let anchor = d.origin_anchor
+    let caret = off
+    if d.clicks == 2u32 {
+        let o_start = if d.origin_anchor <= d.origin_caret { d.origin_anchor } else { d.origin_caret }
+        let o_end = if d.origin_anchor <= d.origin_caret { d.origin_caret } else { d.origin_anchor }
+        if current_span(w, id) is .Some(span) {
+            let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+            let base = span.0.to_u64()
+            let avail = field_span_avail(bytes, span.0, span.1).to_u64()
+            if off < o_start {
+                let (lo, _) = ui.edit_run(bytes, base, avail, off.to_u64())
+                anchor = o_end
+                caret = lo.to_u32()
+            } else if off > o_end {
+                let prev = ui.prev_utf8_cluster(bytes, base, base + off.to_u64()) - base
+                let (_, hi) = ui.edit_run(bytes, base, avail, prev)
+                anchor = o_start
+                caret = hi.to_u32()
+            } else {
+                anchor = d.origin_anchor
+                caret = d.origin_caret
+            }
+        }
+    }
+    sync_field_eph(mut w, id, ui.FieldSelection { anchor: anchor.to_u64(), caret: caret.to_u64() })
 }
 
 @budget(max_heap_allocs: 0)

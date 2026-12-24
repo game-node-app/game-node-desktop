@@ -45,6 +45,21 @@ pub struct DragGrip {
     start_y: f32
 }
 
+/// GameNode: single-line text field pointer selection drag and multi-click state.
+@derive(Copy, Eq)
+pub struct FieldDrag {
+    field: ui.Id = ui.Id.none()
+    owner: ui.authority.Owner = ui.authority.Owner { key: 0u64, gen: 0u64 }
+    serial: u64 = 0u64
+    clicks: u32 = 0u32
+    origin_anchor: u32 = 0u32
+    origin_caret: u32 = 0u32
+    active: bool = false
+    last_x: f32 = 0.0
+    last_y: f32 = 0.0
+    last_ns: u64 = 0u64
+}
+
 /// Whether something sliding under the pointer's last place would be under a pointer at all.
 @derive(Copy, Eq)
 enum Pointer {
@@ -134,6 +149,7 @@ pub struct Ephemera {
     /// Deferred touch-down target on a plain text field held until tap release.
     held_field_tap: Option<ui.authority.Pick> = .None
     drag: Option<ui.engine.DragGrip> = .None
+    field_drag: ui.engine.FieldDrag = ui.engine.FieldDrag {}
     input_grip: Option<ui.engine.InputGrip> = .None
     input_hover: Option<ui.engine.InputTarget> = .None
     input_ancestors: Vec<ui.engine.InputTarget> = []
@@ -242,6 +258,7 @@ pub fn Ephemera.press_to(mut e: ui.engine.Ephemera, id: ui.Id) -> bool {
             if e.pointer is .Touches { .. } { e.pointer = .Away }
         }
         e.drag = .None
+        e.field_drag.active = false
     }
     moved
 }
@@ -277,6 +294,7 @@ pub fn Ephemera.clear_input_state(mut e: ui.engine.Ephemera) {
     e.input_focused = .None
     e.input_focused_rect = ui.Rect.zero()
     e.input_clicks.reset()
+    e.field_drag = ui.engine.FieldDrag {}
     if e.held_field_tap is .Some(_) {
         e.held_field_tap = .None
         if e.pointer is .Touches { .. } { e.pointer = .Away }
@@ -290,6 +308,7 @@ pub fn Ephemera.focus_to(mut e: ui.engine.Ephemera, id: ui.Id) -> bool {
         e.focus_owner = .None
         e.declared_selection = .None
         e.deferred_selection = .None
+        e.field_drag = ui.engine.FieldDrag {}
     }
     e.pointer_focus = false
     e.focus = id

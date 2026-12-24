@@ -235,6 +235,10 @@ fn on_gamenode(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.co
                 } else { gn.uikit.pill(mut v, "p", a.t("Detail::In your GameNode library"), .Neutral) }
             })
             gn.uikit.hr(mut v, "h1")
+            if r.status.game_id() is .Some(id) {
+                rating_part(a, mut v, id, d.rating, room)
+                gn.uikit.hr(mut v, "h3")
+            }
             gn.uikit.gap_v(mut v, "h2", 4.0)
             let names: Vec<PillText> = []
             if r.gamenode is .Some(g) { for c in l.collections { if g.collection_ids.contains(c.id) { names.push(PillText { text: c.name.clone(), tone: .Neutral }) } } }

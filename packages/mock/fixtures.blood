@@ -26,6 +26,8 @@ pub struct Scenario {
     pub sign_in_pending: bool = false
     pub storage: Option<gn.contract.StorageProblem> = .None
     pub steam: gn.contract.StoreAccountState = .Connected
+    /// What goes wrong with the ratings: loading, unread or unsaved.
+    pub rating: str = ""
     /// The game whose session just ended.
     pub recap: str = ""
 }

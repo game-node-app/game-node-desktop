@@ -45,6 +45,8 @@ pub struct Core {
     pub play: Play = Play {}
     pub ach: Ach = Ach {}
     pub recaps: Recaps = Recaps {}
+    pub ratings: Ratings = Ratings {}
+    pub tray: Tray = Tray {}
     pub diary: Diary = Diary {}
     pub share: Shares = Shares {}
     pub local: Local = Local {}
@@ -142,8 +144,8 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Captures { recap, files } => recap_captures(mut c, recap, files)
         .AllCaptures { search, list } => diary_captures(mut c, search, list)
         .CaptureSent { share, account, file, trouble } => share_done(mut c, share, account, file, trouble)
-        .RatingRead { recap, rating } => recap_rating(mut c, recap, rating)
-        .Rated(ok) => recap_rated(mut c, ok)
+        .RatingRead { op, game_id, rating } => rating_answer(mut c, op, game_id, rating)
+        .Rated { op, game_id, ok } => rating_sent(mut c, op, game_id, ok)
         .ImageCopied(ok) => { if ok { c.snap.images_copied += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true }
         .Copied(ok) => { if !ok { c.snap.copy_errors += 1u64; c.dirty = true } }
         .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.dirty = true }
@@ -177,6 +179,7 @@ pub fn Core.tick(mut c: Core) {
     play_tick(mut c)
     ach_tick(mut c)
     recap_tick(mut c)
+    rating_tick(mut c)
     local_tick(mut c)
     tool_tick(mut c)
     c.m.learn_more()
@@ -226,6 +229,7 @@ fn flow(mut c: Core) {
         if c.scanning && !scanning { c.scanning = false; scan_finished(mut c); local_scanned(mut c) }
         if scanning { c.scanning = true }
         ach_selected(mut c)
+        rating_follow(mut c)
         let mine = std.mem.take(mut c.auth.fx)
         let fx = std.mem.take(mut c.m.fx)
         if mine.is_empty() && fx.is_empty() { break }
@@ -326,6 +330,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Account(input) => account_input(mut c, input)
         .Preference(p) => preference(mut c, p)
         .Recap(x) => recap_input(mut c, x)
+        .Rating(x) => rating_input(mut c, x)
         .Diary(x) => diary_input(mut c, x)
         .Share(x) => share_input(mut c, x)
         .SetPlaytimeSource(s) => set_source(mut c, s)
@@ -420,6 +425,9 @@ fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
     if p is .ToolAutoCheck(true) { c.tools.next_check = 0 }
 }
 
+/// Brings the window to the front, at the game `key` when it is not empty.
+fn raise(mut c: Core, key: str) { c.snap.raise += 1u64; c.snap.raise_game = key.clone() }
+
 /// A second start, the tray menu or the browser.
 fn outside(mut c: Core, line: str) {
     match line {
@@ -429,7 +437,8 @@ fn outside(mut c: Core, line: str) {
         "background" => {}
         "folders changed" => { c.local.changed_at = c.now }
         _ => {
-            c.snap.raise += 1u64
+            if line.starts_with(gn.os.TRAY_PLAY) { tray_play(mut c, line); return }
+            raise(mut c, "")
             // The snapshot that opens the window must have the library.
             set_watched(mut c, true)
             if line == RECAP_LINE { recap_open(mut c) }
@@ -493,6 +502,7 @@ fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>) {
         .None => { c.snap.launch = .None }
         .Some(why) => { if c.snap.launch.clone() is .Some(l) { c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), ..l.clone() }) } }
     }
+    if error is .Some(_) { tray_failed(mut c, seq) }
 }
 
 // --- the picture for the interface -------------------------------------------------------------
@@ -550,7 +560,7 @@ pub fn Core.publish(mut c: Core) {
             let next = move v
             for p in mut next.providers { p.can_install = c.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = c.m.provider(p.id) is .Some(y) && y.can_uninstall }
             next.detail = match move std.mem.take(mut next.detail) {
-                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), ..d })
+                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), ..d })
                 .None => .None
             }
             if next.home.last is .Some(g) { next.home.last_session = last_session(c, g.key) }

@@ -745,3 +745,73 @@ test "a menu offers to uninstall only where the store can, and only a game that 
         assert asks == r.a.out.any(|c| c is .Launch { key, kind } && key == "shop:1" && kind is .Uninstall)
     }
 }
+
+// ---- The rating in the details ---------------------------------------------------------------------
+
+fn rated_snapshot(x: gn.contract.RatingView) -> gn.contract.Snapshot {
+    let s = home_snapshot(someone())
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true, status: .Matched { game_id: 7u64, source: .Automatic } }
+    if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { rows: [row.clone()], selected: ["shop:1"], detail: .Some(gn.contract.DetailView { row, membership: .InLibrary { status: .Some(.Playing) }, rating: x }), ..l }) }
+    s
+}
+
+fn rated_rig(x: gn.contract.RatingView) -> Rig {
+    let a = App {}
+    a.show(rated_snapshot(x))
+    a.page = .Library
+    let r = rig(move a)
+    // Tall enough for the whole pane.
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    r.again()
+    r
+}
+
+const RATING: str = "shell/body/detail/in/one/body/gn/rows/ra"
+
+test "a click on a star in the details sends the rating of that game" {
+    let r = rated_rig(gn.contract.RatingView { value: .Known(.Some(35u64)) })
+    assert r.has("$RATING/s") && r.has("$RATING/h/n") && !r.has("$RATING/bad") && !r.has("$RATING/h/w")
+    let .Some(b) = r.w.rect_of(place("$RATING/s").index(4u64)) else { assert false; return }
+    r.send(.Down { x: b.x + 9.0, y: b.y + 9.0 })
+    r.send(.Up { x: b.x + 9.0, y: b.y + 9.0 })
+    assert r.a.out.any(|c| c is .Rating(.Set { game_id, rating }) && game_id == 7u64 && rating == 50u64)
+}
+
+test "the rating in the details shows its states" {
+    let wait = rated_rig(gn.contract.RatingView { value: .Reading })
+    assert wait.has("$RATING/h/w") && !wait.has("$RATING/s") && !wait.has("$RATING/bad")
+    let none = rated_rig(gn.contract.RatingView { value: .Known(.None) })
+    assert none.has("$RATING/s") && none.has("$RATING/h/n") && !none.has("$RATING/h/w")
+    let unread = rated_rig(gn.contract.RatingView { value: .Failed })
+    assert !unread.has("$RATING/s") && !unread.has("$RATING/bad/b/drop")
+    unread.click("$RATING/bad/b/again")
+    assert unread.a.out.any(|c| c is .Rating(.Retry(id)) && id == 7u64)
+    // The old value stays, with the lost one below it.
+    let lost = rated_rig(gn.contract.RatingView { value: .Known(.Some(35u64)), unsaved: .Some(50u64) })
+    assert lost.has("$RATING/s") && lost.has("$RATING/bad/t")
+    lost.click("$RATING/bad/b/drop")
+    assert lost.a.out.any(|c| c is .Rating(.Drop(id)) && id == 7u64)
+    let off = rated_rig(gn.contract.RatingView { value: .NotRead, blocked: .Some(.Offline), unsaved: .Some(50u64) })
+    assert off.has("$RATING/why") && !off.has("$RATING/s") && !off.has("$RATING/h/w") && off.has("$RATING/bad/t")
+    off.click("$RATING/bad/b/again")
+    assert !off.a.out.any(|c| c is .Rating(_))
+}
+
+test "a start from the tray that needs the user shows its game" {
+    let a = App {}
+    a.show(rated_snapshot(gn.contract.RatingView {}))
+    a.page = .Home
+    a.out = []
+    // The window comes to the front, but nothing asks for a game.
+    a.show(gn.contract.Snapshot { raise: 1u64, ..rated_snapshot(gn.contract.RatingView {}) })
+    assert a.page is .Home && a.raising && a.out.is_empty()
+    let next = gn.contract.Snapshot { raise: 2u64, raise_game: "shop:1", ..rated_snapshot(gn.contract.RatingView {}) }
+    a.show(next.clone())
+    assert a.page is .Library && a.out.any(|c| c is .Library(.Select { key, .. }) && key == "shop:1") && a.out.any(|c| c is .Library(.SetDetailOpen(true)))
+    // The same picture again does not take the user back.
+    a.page = .Home
+    a.out = []
+    a.show(next)
+    assert a.page is .Home && a.out.is_empty()
+}

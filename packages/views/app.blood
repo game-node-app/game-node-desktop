@@ -259,7 +259,9 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     share_notices(mut a, s)
     pages(mut a, s)
     leave_diary(mut a)
+    let called = if s.raise != a.snap.raise { s.raise_game.clone() } else { "" }
     a.snap = move s
+    if !called.is_empty() { show_in_library(mut a, called) }
     // A session can go away while its window is open.
     let gone = a.dialogs.filter(|d| d is .EditSession(id) && session_of(a, id) is .None)
     if !gone.is_empty() { a.dialogs.retain(|d| !gone.contains(d)) }

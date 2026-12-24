@@ -85,7 +85,7 @@ fn journal(mut c: Core, msg: Msg) {
         }
         .Opened(ok) => { if !ok { warn(mut c, "could not open an address or a folder") } }
         .RatingRead { rating, .. } => { if rating is .Failed { warn(mut c, "rating not read from GameNode") } }
-        .Rated(ok) => { if !ok { warn(mut c, "rating not saved on GameNode") } }
+        .Rated { ok, .. } => { if !ok { warn(mut c, "rating not saved on GameNode") } }
         .CaptureSent { trouble, .. } => { if trouble is .Some(why) { warn(mut c, "capture not sent to GameNode: $why") } }
         .ImageCopied(ok) => { if !ok { warn(mut c, "could not make the picture of a session") } }
         .Copied(ok) => { if !ok { warn(mut c, "could not copy a text to the clipboard") } }

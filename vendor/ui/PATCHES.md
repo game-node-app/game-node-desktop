@@ -1,6 +1,6 @@
-# Changes to Blood's `ui` 0.0.19
+# Changes to Blood's `ui` 0.0.22
 
-This folder is a copy of `ui` from the Blood 0.0.19 toolchain (MIT, see `LICENSE`). Its tests and the
+This folder is a copy of `ui` from the Blood 0.0.22 toolchain (MIT, see `LICENSE`). Its tests and the
 sources for other platforms are left out. To update it, copy
 the new version and apply these changes again. The native libraries in `linux/third_party/wgpu/lib`
 are downloaded by `scripts/gnb deps`.
@@ -9,8 +9,8 @@ are downloaded by `scripts/gnb deps`.
 |---|---|---|
 | Frameless window | `WindowKind.Standard { frameless, caption_h, maximized }`: the app draws the title bar; resize borders, shadow, snapping and double-press-to-maximize stay native | `app/spec`, `app/runner`, `host/abi`, `win/shell_win.c`, `linux/{shell,wayland,x11}_linux.c` |
 | Window control | `ui.window_command`, `window_state`, `window_frame`, `set_window_icon`, `main_window` (5 new host functions, 64 in total) | `window/shell`, `host/abi`, `ui_host_abi*.h`, the hosts |
-| Saved place | A window with a saved place opens hidden, moves there, then shows | `app/runner` |
-| Pointer | `Style.cursor` / `with_cursor`, `Scene.cursor_at`, two diagonal shapes and "not allowed"; the user's cursor theme on Linux; pointer-left event | `slab/slab`, `routing/routes`, `interaction`, the hosts |
+| Saved place | A window with a saved place opens hidden, moves there, then shows, on each platform; upstream does this only on Linux | `app/runner` |
+| Pointer | `Style.cursor` / `with_cursor`, `Scene.cursor_at`, two diagonal shapes and "not allowed"; the user's cursor theme on Linux, also when the Wayland compositor has no `cursor-shape-v1`; pointer-left event | `slab/slab`, `routing/routes`, `interaction`, the hosts |
 | Wheel | One notch scrolls as far as in a browser of the same system; on Windows the wheel uses the place in its own message | the hosts |
 | Wheel over items | A wheel turn that an `on_input` handler passes goes to the next handler below, so a list scrolls with the pointer over its items | `step` |
 | Buttons and keys | The hosts report the right and middle buttons (`UI_MOD_BUTTON_*`); on Linux every pointer event also carries the modifier keys, for Ctrl and Shift clicks | `ui_host_abi.h`, the hosts |
@@ -21,13 +21,12 @@ are downloaded by `scripts/gnb deps`.
 | Focus of containers | A container with `on_click` can get the focus from the program (`Cmds.focus` before it is drawn, a closed modal) and can show a ring, as a `Button` can | `routing/projection` (`is_focusable_node`) |
 | Identity | `Id.raw()` / `Id.from_raw()` | `ui` |
 | Program icon | The window class uses icon resource 1 of the program | `win/shell_win.c` |
-| Linux icons | Named icons fall back to text glyphs (the app itself draws its icons as shapes) | `linux/shell_linux.c`, `linux/wgpu_linux.c` |
 | Pictures for tests | `UI_HEADLESS_STILL=1` with `--headless-render`: no made-up input, 10 ms for each frame | `linux/shell_linux.c` |
 | Memory: glyph atlas | Only the used rows of the atlas are cleared, marked and uploaded; on Windows the upload buffer starts at 128 rows and grows, and the shape cache holds 24576 glyphs and 131072 text bytes | `win/{text_win,d3d12_win}.c`, `linux/text_linux.c` |
 | Memory: frame buffers | The Direct3D upload rings start small and grow to the old maximum on demand (`ring_room`) | `win/d3d12_win.c` |
 | Memory: pictures | One upload buffer serves every picture, instead of a new one for each; buffers over 512 KiB are released after the upload finishes so artwork/card peaks do not stay pinned | `win/d3d12_win.c` |
 | Memory: swap chain | `SWAPCHAIN_BUFFERS` reduced from 3 to 2 for desktop VSync (`Present(1, 0)`), saving one full HiDPI backbuffer | `win/d3d12_win.c` |
-| Build | The `batches:` entries are removed: their paths only exist in Blood's own repository | every `package.blood` |
+| Build | The `batches:` entries are removed: their paths only exist in Blood's own repository. The Linux library path `$ORIGIN/lib` comes from `scripts/blood-clang`, because Blood 0.0.22 refuses it in `ld_flags` | every `package.blood` |
 
 Known defect: on Windows, at 150 % scale, a placeholder cover can show three almost black pixels at
 the left of its title. The cause is probably in the Direct3D shader; a fix needs `dxc` to build

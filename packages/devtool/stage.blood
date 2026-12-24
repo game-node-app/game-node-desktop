@@ -12,7 +12,7 @@ struct Target { os: str, entrypoint: str }
 struct Manifest { name: str, targets: Vec<Target> = [] }
 
 /// A program of the app: its package, its place in the folder, and its name for a person.
-struct Program { package: str, place: str, title: str, manifest: str = "", look: str = "packages/gamenode/assets/gamenode.manifest" }
+struct Program { package: str, place: str, title: str, manifest: str = "", look: str = "packages/gamenode/assets/gamenode.manifest", icon: bool = true, out_dir: str = "" }
 
 fn stem(file: str) -> str { let n = file.rfind(".") ?? return file.clone(); file[0u64..n].clone() }
 
@@ -30,7 +30,7 @@ fn programs(top: str, system: str, end: str) -> Vec<Program> needs { std.sys.Fs 
         let text = text_of("$dir/plugin.json")?
         let m = try { std.json.decode<Manifest>(text)? } catch { std.json.Bad { .. } => fail stop("$dir/plugin.json is not valid") }
         let .Some(p) = read_member(dir, text_of("$dir/package.blood")?) else { fail stop("$dir/package.blood has no name") }
-        for t in m.targets { if t.os == system { out.push(Program { package: p.name.clone(), place: "plugins/${stem(t.entrypoint)}/${t.entrypoint}", title: "GameNode plugin: ${m.name}", manifest: "$dir/plugin.json" }) } }
+        for t in m.targets { if t.os == system { out.push(Program { package: p.name.clone(), place: "plugins/${stem(t.entrypoint)}/${t.entrypoint}", title: "GameNode plugin: ${m.name}", manifest: "$dir/plugin.json", icon: false }) } }
     }
     out
 }
@@ -45,53 +45,102 @@ pub fn windowed(mut data: Vec<u8>) -> bool {
     true
 }
 
-/// Compiles the icon and the version of a Windows program.
-fn resource(top: str, p: Program) -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+/// Patches the PE subsystem bytes in place without reading or rewriting the whole binary.
+fn patch_windowed(path: str) -> () needs { std.sys.Fs } fails { Stop } {
+    let fd = try { std.sys.Fs.open(path, .ReadWrite)? } catch { _ => fail stop("cannot open $path") }
+    defer { let _ = try { std.sys.Fs.close(move fd)?; true } catch { _ => false } }
+    let buf = std.bytes.Bytes.new()
+    let got = try { std.sys.Fs.read_at(fd, 0u64, 512u64, mut buf)? } catch { _ => fail stop("cannot read header of $path") }
+    if got < 0x40u64 { fail stop("$path is not a Windows program") }
+    let d = buf.view_of()
+    let head = d[0x3cu64].to_u64() | (d[0x3du64].to_u64() << 8u64) | (d[0x3eu64].to_u64() << 16u64) | (d[0x3fu64].to_u64() << 24u64)
+    if head + 0x5eu64 <= got {
+        if d[head] != 'P' || d[head + 1u64] != 'E' || d[head + 2u64] != 0u8 || d[head + 3u64] != 0u8 { fail stop("$path is not a Windows program") }
+    } else {
+        let pe = std.bytes.Bytes.new()
+        let n = try { std.sys.Fs.read_at(fd, head, 4u64, mut pe)? } catch { _ => fail stop("$path is not a Windows program") }
+        let pd = pe.view_of()
+        if n < 4u64 || pd[0] != 'P' || pd[1] != 'E' || pd[2] != 0u8 || pd[3] != 0u8 { fail stop("$path is not a Windows program") }
+    }
+    let sub: Vec<u8> = [2u8, 0u8]
+    try { let _ = std.sys.Fs.write_at(fd, head + 0x5cu64, sub)? } catch { _ => fail stop("cannot patch subsystem of $path") }
+}
+
+/// Prepares the `.rc` script for a Windows program and returns `(made_res, rc_job_if_needed)`.
+fn prepare_resource(top: str, p: Program) -> (str, Option<Vec<str>>) needs { std.sys.Fs } fails { Stop } {
     let file = name_of(p.place)
     let script = "$top/dist/resources/$file.rc"
     let made = "$top/dist/resources/${stem(file)}.res"
     let numbers = "${std.text.replace(VERSION, ".", ",")},0"
     let art = "$top/packages/gamenode/assets/gamenode"
-    let lines: Vec<str> = [
-        "1 ICON \"$art.ico\"", "1 24 \"$top/${p.look}\"", "1 VERSIONINFO", "FILEVERSION $numbers", "PRODUCTVERSION $numbers", "FILEOS 0x40004", "FILETYPE 0x1", "{"
-        "  BLOCK \"StringFileInfo\" { BLOCK \"040904B0\" {"
-    ]
+    let lines: Vec<str> = []
+    if p.icon { lines.push("1 ICON \"$art.ico\"") }
+    for w in ["1 24 \"$top/${p.look}\"", "1 VERSIONINFO", "FILEVERSION $numbers", "PRODUCTVERSION $numbers", "FILEOS 0x40004", "FILETYPE 0x1", "{", "  BLOCK \"StringFileInfo\" { BLOCK \"040904B0\" {"] { lines.push(w.clone()) }
     for (k, v) in [("CompanyName", "GameNode"), ("FileDescription", p.title.clone()), ("FileVersion", VERSION.clone()), ("InternalName", file.clone()), ("OriginalFilename", file.clone()), ("ProductName", "GameNode Desktop"), ("ProductVersion", VERSION.clone())] { lines.push("    VALUE \"$k\", \"$v\"") }
     lines.push("  } }\n  BLOCK \"VarFileInfo\" { VALUE \"Translation\", 0x409, 1200 }\n}\n")
-    save(script, std.bytes.of_str(std.text.join(lines, "\n")))?
-    let _ = run(["llvm-rc", "/no-preprocess", "/fo", made.clone(), script], top)?
-    made
+    let content = std.text.join(lines, "\n")
+    let unchanged = (std.sys.Fs.read_text(script) ?? "") == content
+    if !unchanged { save(script, std.bytes.of_str(content))? }
+    let fresh = unchanged && try {
+        let r = std.sys.Fs.stat(made)?
+        let m = std.sys.Fs.stat("$top/${p.look}")?
+        let ok_icon = if p.icon { std.sys.Fs.stat("$art.ico")?.modified.ns <= r.modified.ns } else { true }
+        r.len > 0u64 && m.modified.ns <= r.modified.ns && ok_icon
+    } catch { _ => false }
+    if fresh { return (made, .None) }
+    (made, .Some(["llvm-rc", "/no-preprocess", "/fo", made.clone(), script]))
 }
 
-/// Builds packages at the same time.
-fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: bool) -> () needs { std.sys.Fs, std.sys.Process } fails { Stop } {
-    let jobs: Vec<Vec<str>> = []
-    for p in list {
-        let words: Vec<str> = if windows { ["env", "GNB_RESOURCE=${resource(top, p)?}"] } else { [] }
-        for w in ["$top/scripts/gnb", "build", p.package.clone(), "-o", "$out/${p.place}"] { words.push(w.clone()) }
-        if windows { words.push("--windows") }
-        if !release { words.push("--dev") }
-        jobs.push(words)
+/// Builds packages at the same time, syncing views in-process without re-entering `scripts/gnb`.
+fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: bool) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let res_paths: Vec<str> = []
+    let rc_jobs: Vec<Vec<str>> = []
+    if windows {
+        for p in list {
+            let (made, job) = prepare_resource(top, p)?
+            res_paths.push(made)
+            if job is .Some(w) { rc_jobs.push(w) }
+        }
+        if !rc_jobs.is_empty() { let _ = run_all(rc_jobs, top)? }
     }
-    let _ = run_all(jobs, top)?
-    if !windows { return }
-    for p in list {
-        let data = load("$out/${p.place}")?
-        if !windowed(mut data) { fail stop("${p.place} is not a Windows program") }
-        save("$out/${p.place}", data)?
+    let all = discover_all(top)
+    let now_ns = std.sys.Clock.wall().ns
+    let jobs: Vec<(Vec<str>, str)> = []
+    let outs: Vec<str> = []
+    for n in 0..list.len() {
+        let p = list[n].clone()
+        let base_out = if p.out_dir.is_empty() { out.clone() } else { p.out_dir.clone() }
+        let target = "$base_out/${p.place}"
+        make_folder(folder_of(target))?
+        outs.push(target.clone())
+        let (view, _) = prepare_view(top, all, p.package, now_ns)?
+        let words: Vec<str> = []
+        if windows || release {
+            words.push("env")
+            if windows { words.push("GNB_RESOURCE=${res_paths[n]}") }
+            if release { words.push("GNB_RELEASE=1") }
+        }
+        words.push("blood")
+        words.push("build")
+        words.push("${p.package}.main")
+        if windows { words.push("--target"); words.push("x86_64-pc-windows-msvc") }
+        if release { words.push("--opt"); words.push("z"); words.push("--lto"); words.push("thin") } else { words.push("--dev") }
+        words.push("-o")
+        words.push(target)
+        jobs.push((words, view))
+    }
+    let _ = run_all_in(jobs)?
+    if windows {
+        for target in outs { patch_windowed(target)? }
+    } else if release && there("/usr/bin/llvm-strip") {
+        let strip_jobs: Vec<Vec<str>> = [["llvm-strip", "--strip-unneeded", target.clone()] for target in outs]
+        let _ = run_all(strip_jobs, top)?
     }
 }
 
 /// Puts the `plugin.json` of each plugin beside its program.
 fn place_manifests(list: Vec<Program>, out: str) -> () needs { std.sys.Fs } fails { Stop } {
     for p in list { if !p.manifest.is_empty() { copy(p.manifest, "$out/${folder_of(p.place)}/plugin.json")? } }
-}
-
-/// Builds the plugins of the app as they are in the sources now, in `out`/plugins.
-fn build_plugins(top: str, system: str, end: str, out: str) -> () needs { std.sys.Fs, std.sys.Process } fails { Stop } {
-    let list: Vec<Program> = [p.clone() for p in programs(top, system, end)? if !p.manifest.is_empty()]
-    build_all(top, list, out, system == "windows", false)?
-    place_manifests(list, out)?
 }
 
 /// The last bytes of a setup program, after the package and its length. `gn.setup` looks for them.
@@ -106,52 +155,140 @@ pub fn with_package(program: Vec<u8>, package: Vec<u8>) -> Vec<u8> {
     out
 }
 
+/// Streams setup executable + ZIP payload + 16-byte trailer directly to disk without doubling RAM.
+fn write_setup(target: str, setup_exe: Vec<u8>, package: Vec<u8>) -> () needs { std.sys.Fs } fails { Stop } {
+    make_folder(folder_of(target))?
+    let tail: Vec<u8> = []
+    for n in 0..8u64 { tail.push(((package.len() >> (n * 8u64).to_u32()) & 0xffu64).to_u8()) }
+    tail.push_bytes(std.bytes.of_str(SETUP_TAIL))
+    try {
+        let f = std.sys.AtomicFile.create(target, 0o644u32)?
+        try {
+            f.write_all(setup_exe)?
+            f.write_all(package)?
+            f.write_all(tail)?
+        } catch { _ => { (move f).abort(); fail stop("cannot write $target") } }
+        (move f).commit()?
+    } catch { _ => fail stop("cannot write $target") }
+}
+
+fn read_u32_le(d: [u8], at: u64) -> u32 {
+    d[at].to_u32() | (d[at + 1u64].to_u32() << 8u32) | (d[at + 2u64].to_u32() << 16u32) | (d[at + 3u64].to_u32() << 24u32)
+}
+
+fn read_u64_le(d: [u8], at: u64) -> u64 {
+    read_u32_le(d, at).to_u64() | (read_u32_le(d, at + 4u64).to_u64() << 32u64)
+}
+
+fn push_u32_le(mut out: Vec<u8>, v: u32) {
+    for n in 0..4u32 { out.push(((v >> (n * 8u32)) & 0xffu32).to_u8()) }
+}
+
+fn push_u64_le(mut out: Vec<u8>, v: u64) {
+    for n in 0..8u64 { out.push(((v >> (n * 8u64).to_u32()) & 0xffu64).to_u8()) }
+}
+
+/// Loads or creates a cached deflated `zip.Entry` for large immutable files (e.g., backup-assets).
+fn cached_deflate(cache_dir: str, entry_path: str, file_path: str) -> zip.Entry needs { std.sys.Fs } fails { Stop } {
+    let st = try { std.sys.Fs.stat(file_path)? } catch { _ => fail stop("cannot stat $file_path") }
+    let key = sum(std.bytes.of_str("$file_path:${st.len}:${st.modified.ns}"))[0u64..16u64].clone()
+    let cached = "$cache_dir/$key.zentry"
+    if there(cached) {
+        let blob = load(cached)?
+        if blob.len() >= 12u64 {
+            let crc = read_u32_le(blob, 0u64)
+            let orig = read_u64_le(blob, 4u64)
+            if orig == st.len {
+                return zip.Entry { path: entry_path.clone(), method: .Deflated, crc32: crc, uncompressed_size: orig, raw_compressed: blob[12u64..blob.len()].to_vec() }
+            }
+        }
+    }
+    let data = load(file_path)?
+    let tmp = zip.Archive.new()
+    try { tmp.put(entry_path.clone(), data, .Deflated)? } catch { e => fail stop("cannot pack $file_path: $e") }
+    let e = tmp.entries()[0].clone()
+    let blob: Vec<u8> = Vec.with_capacity<u8>(12u64 + e.raw_compressed.len())
+    push_u32_le(mut blob, e.crc32)
+    push_u64_le(mut blob, e.uncompressed_size)
+    blob.push_bytes(e.raw_compressed)
+    save(cached, blob)?
+    e
+}
+
 /// Puts the folder in one file. The .pdb files stay out: they are only for a debugger.
-fn archive(top: str, out: str, windows: bool, release: bool) -> () needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
     let target = "$top/dist/GameNode-Desktop-${if windows { "Setup-$VERSION.exe" } else { "Blood-$VERSION-linux-x64.tar.gz" }}"
     if windows {
         let a = zip.Archive.new()
+        let zip_cache = "$top/dist/backup-assets/.zip-cache"
         for f in files_in(out)? {
             if f.ends_with(".pdb") { continue }
-            let data = load("$out/$f")?
-            try { a.put("GameNode/$f", data, .Deflated)? } catch { e => fail stop("cannot pack $f: $e") }
+            let full = "$out/$f"
+            if f.starts_with("backup-assets/") && (f.ends_with(".exe") || f.ends_with(".yaml")) {
+                let entry = cached_deflate(zip_cache, "GameNode/$f", full)?
+                try { a.put_entry(move entry)? } catch { e => fail stop("cannot pack $f: $e") }
+                continue
+            }
+            let method: zip.Method = if f.ends_with(".jpg") || f.ends_with(".png") { .Stored } else { .Deflated }
+            let data = load(full)?
+            try { a.put("GameNode/$f", data, method)? } catch { e => fail stop("cannot pack $f: $e") }
         }
         let setup = Program { package: "gn.setup", place: "GameNode-Desktop-Setup.exe", title: "GameNode Desktop Setup", look: "packages/setup/setup.manifest" }
-        build_all(top, [setup.clone()], "$top/dist/setup", true, release)?
-        save(target, with_package(load("$top/dist/setup/${setup.place}")?, a.to_bytes()))?
-    } else { let _ = run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--exclude=*.pdb", "-czf", target.clone(), "-C", folder_of(out), "GameNode"], top)? }
+        if !setup_built { build_all(top, [setup.clone()], "$top/dist/setup", true, release)? }
+        write_setup(target, load("$top/dist/setup/${setup.place}")?, a.to_bytes())?
+    } else if there("/usr/bin/pigz") {
+        let _ = run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--exclude=*.pdb", "-I", "pigz -n", "-cf", target.clone(), "-C", folder_of(out), "GameNode"], top)?
+    } else {
+        let _ = run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--exclude=*.pdb", "-czf", target.clone(), "-C", folder_of(out), "GameNode"], top)?
+    }
     let size = try { std.sys.Fs.stat(target)?.len } catch { _ => 0u64 }
     say("$target (${std.text.fmt_f64_fixed(size.to_f64() / 1000000.0, 1u64)} MB)")
 }
 
 fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
-    let (windows, release) = (has(options, "--windows"), has(options, "--release"))
+    let (windows, release, want_archive) = (has(options, "--windows"), has(options, "--release"), has(options, "--archive"))
     let top = root()
     let system = if windows { "windows" } else { "linux" }
     let out = "$top/dist/$system/GameNode"
     let list = programs(top, system, if windows { ".exe" } else { "" })?
+    let setup_built = false
     // A plugin that is gone from the repository must not stay in the package.
-    if !has(options, "--no-build") { remove_folder("$out/plugins")?; build_all(top, list, out, windows, release)? }
+    if !has(options, "--no-build") {
+        remove_folder("$out/plugins")?
+        let to_build = list.clone()
+        if windows && want_archive {
+            to_build.push(Program { package: "gn.setup", place: "GameNode-Desktop-Setup.exe", title: "GameNode Desktop Setup", look: "packages/setup/setup.manifest", out_dir: "$top/dist/setup" })
+            setup_built = true
+        }
+        build_all(top, to_build, out, windows, release)?
+    }
     place_manifests(list, out)?
     if windows {
-        copy("$top/vendor/webview2/x64/WebView2Loader.dll", "$out/WebView2Loader.dll")?
+        copy_if_changed("$top/vendor/webview2/x64/WebView2Loader.dll", "$out/WebView2Loader.dll")?
         let cache = "$top/dist/backup-assets"
         backup_assets(cache)?
-        for f in files_in(cache)? { if f != "build-inputs.json" { copy("$cache/$f", "$out/backup-assets/$f")? } }
+        for f in files_in(cache)? {
+            if f != "build-inputs.json" && !f.starts_with(".zip-cache/") { copy_if_changed("$cache/$f", "$out/backup-assets/$f")? }
+        }
     } else {
-        copy("$top/vendor/ui/linux/third_party/wgpu/lib/libwgpu_native.so", "$out/lib/libwgpu_native.so")?
-        copy("$top/packages/gamenode/assets/gamenode.png", "$out/gamenode.png")?
+        copy_if_changed("$top/vendor/ui/linux/third_party/wgpu/lib/libwgpu_native.so", "$out/lib/libwgpu_native.so")?
+        copy_if_changed("$top/packages/gamenode/assets/gamenode.png", "$out/gamenode.png")?
     }
     let art = "$top/packages/uikit/assets"
-    for f in files_in(art)? { if f.ends_with(".ttf") || f.ends_with(".jpg") { copy("$art/$f", "$out/assets/$f")? } }
-    copy("$top/packages/gamenode/assets/tray.rgba", "$out/assets/tray.rgba")?
+    for f in files_in(art)? {
+        if f == "Roboto-Variable.ttf" { continue }
+        if f.ends_with(".ttf") || f.ends_with(".jpg") { copy_if_changed("$art/$f", "$out/assets/$f")? }
+    }
+    // Remove stale Roboto-Variable.ttf if an older stage copied it.
+    if there("$out/assets/Roboto-Variable.ttf") { let _ = try { std.sys.Fs.remove("$out/assets/Roboto-Variable.ttf")?; true } catch { _ => false } }
+    copy_if_changed("$top/packages/gamenode/assets/tray.rgba", "$out/assets/tray.rgba")?
     let notices = load("$top/packages/gamenode/assets/notices.txt")?
     notices.push_bytes(load("$top/licenses/THIRD-PARTY-NOTICES.txt")?)
     save("$out/assets/licenses.txt", notices)?
-    copy("$top/LICENSE", "$out/LICENSE.txt")?
+    copy_if_changed("$top/LICENSE", "$out/LICENSE.txt")?
     let now = try { std.time.Timestamp { ns: std.num.parse_i64(std.os.env("SOURCE_DATE_EPOCH") ?? "")? * 1_000_000_000 } } catch { _ => std.sys.Clock.wall() }
     save("$out/assets/version.txt", std.bytes.of_str("$VERSION\n${std.time.format_rfc3339(now)[0u64..10u64]}\n"))?
     if !windows { for name in ["install.sh", "uninstall.sh"] { copy("$top/packaging/linux/$name", "$out/$name")? } }
     say(out)
-    if has(options, "--archive") { archive(top, out, windows, release)? }
+    if want_archive { archive(top, out, windows, release, setup_built)? }
 }

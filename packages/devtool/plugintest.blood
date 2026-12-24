@@ -27,7 +27,7 @@ fn test_manifest(text: str, public: str, system: str) -> (str, str) fails { Stop
     fail stop("an example does not work on $system")
 }
 
-fn plugin_test(windows: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn plugin_test(windows: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
     let top = root()
     let (system, end) = if windows { ("windows", ".exe") } else { ("linux", "") }
     let base = "$top/dist/plugin-test"
@@ -37,25 +37,49 @@ fn plugin_test(windows: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     remove_folder(work)?
     make_folder(target)?
     make_folder(work)?
-    let gnb = "$top/scripts/gnb"
-    let jobs: Vec<Vec<str>> = [[gnb.clone(), "build", "gn.plugin_tool", "-o", "$base/gnplugin", "--dev"]]
+    let all = discover_all(top)
+    let now_ns = std.sys.Clock.wall().ns
+    let plugins: Vec<Program> = [p.clone() for p in programs(top, system, end)? if !p.manifest.is_empty()]
+    let jobs: Vec<(Vec<str>, str)> = []
+    let win_outs: Vec<str> = []
+    // Host tool runs on Linux even when building Windows test artifacts.
+    let (tool_view, _) = prepare_view(top, all, "gn.plugin_tool", now_ns)?
+    jobs.push((["blood", "build", "gn.plugin_tool.main", "--dev", "-o", "$base/gnplugin"], tool_view))
+    // Single parallel wave: pluginlab, example plugins, and all bundled store plugins.
     for (package, file) in [("gn.pluginlab", "pluginlab"), ("example.shelf", "shelf"), ("example.diary", "diary")] {
-        let words: Vec<str> = [gnb.clone(), "build", package.clone(), "-o", "$target/$file$end", "--dev"]
-        if windows { words.push("--windows") }
-        jobs.push(words)
+        let (v, _) = prepare_view(top, all, package, now_ns)?
+        let out_file = "$target/$file$end"
+        let words: Vec<str> = ["blood", "build", "$package.main", "--dev"]
+        if windows { words.push("--target"); words.push("x86_64-pc-windows-msvc") }
+        words.push("-o")
+        words.push(out_file)
+        jobs.push((words, v))
     }
-    let _ = run_all(jobs, top)?
-    build_plugins(top, system, end, target)?
+    for p in plugins {
+        let (v, _) = prepare_view(top, all, p.package, now_ns)?
+        let out_file = "$target/${p.place}"
+        make_folder(folder_of(out_file))?
+        let words: Vec<str> = ["blood", "build", "${p.package}.main", "--dev"]
+        if windows { words.push("--target"); words.push("x86_64-pc-windows-msvc"); win_outs.push(out_file.clone()) }
+        words.push("-o")
+        words.push(out_file)
+        jobs.push((words, v))
+    }
+    let _ = run_all_in(jobs)?
+    if windows { for f in win_outs { patch_windowed(f)? } }
+    place_manifests(plugins, target)?
     let public = run(["$base/gnplugin", "keygen", "$work/key.json", "--development"], top)?.lines()[0].clone()
     public = std.text.replace(public, "public_key: ", "").trim().clone()
+    let pack_jobs: Vec<Vec<str>> = []
     for name in ["shelf", "diary"] {
         let source = "$top/examples/plugins/$name"
         let (manifest, program) = test_manifest(text_of("$source/plugin.json")?, public, system)?
         save("$work/$name/plugin.json", std.bytes.of_str(manifest))?
         copy("$source/LICENSE", "$work/$name/LICENSE")?
         copy("$target/$name$end", "$work/$name/$program")?
-        say(run(["$base/gnplugin", "pack", "$work/$name", "$target/$name.gnplugin", "--key", "$work/key.json"], top)?.trim().clone())
+        pack_jobs.push(["$base/gnplugin", "pack", "$work/$name", "$target/$name.gnplugin", "--key", "$work/key.json"])
     }
+    for out in run_all(pack_jobs, top)? { say(out.trim().clone()) }
     if windows { remove_folder(work)?; say(target); return 0u8 }
     make_folder("$work/room")?
     let code = run_here(["$target/pluginlab", "$work/room", "$target/plugins", "$target/shelf.gnplugin", "$target/diary.gnplugin"], top)?

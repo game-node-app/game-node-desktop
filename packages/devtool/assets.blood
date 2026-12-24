@@ -60,10 +60,15 @@ struct Input { url: str, sha256: str }
 @derive(std.Json)
 struct Contract { inputs: Map<str, Input> }
 @derive(std.Json)
-struct Prepared { assets: Map<str, str> = Map.new() }
+struct Prepared { assets: Map<str, str> = Map.new(), stats: Map<str, str> = Map.new() }
 
 const HELPER: str = "helper_archive"
 const PROGRAM: str = "ludusavi.exe"
+
+fn stat_key(path: str) -> str needs { std.sys.Fs } {
+    let st = try { std.sys.Fs.stat(path)? } catch { _ => return "" }
+    "${st.len}:${st.modified.ns}"
+}
 
 /// Whether the folder has what `packaging/windows/backup-inputs.json` asks for, unchanged.
 fn is_prepared(dir: str, contract: str) -> bool needs { std.sys.Fs } {
@@ -71,7 +76,12 @@ fn is_prepared(dir: str, contract: str) -> bool needs { std.sys.Fs } {
     let good = try { std.json.Value.parse(text)?.get("contract")?.encode() == std.json.Value.parse(contract)?.encode() } catch { _ => false }
     if !good { return false }
     let kept = try { std.json.decode<Prepared>(text)? } catch { std.json.Bad { .. } => return false }
-    !kept.assets.is_empty() && kept.assets.keys().all(|n| sum(std.sys.Fs.read("$dir/$n") ?? []) == (kept.assets.lookup(n) ?? ""))
+    if kept.assets.is_empty() { return false }
+    if !kept.stats.is_empty() && kept.assets.keys().all(|n| {
+        let s = stat_key("$dir/$n")
+        !s.is_empty() && s == (kept.stats.lookup(n) ?? "")
+    }) { return true }
+    kept.assets.keys().all(|n| sum(std.sys.Fs.read("$dir/$n") ?? []) == (kept.assets.lookup(n) ?? ""))
 }
 
 /// Ludusavi copies the saves of DRM-free games on Windows, and its list names their places.
@@ -88,6 +98,11 @@ fn backup_assets(dir: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         if name == HELPER { ready.push((PROGRAM.clone(), from_zip(data, PROGRAM)?)) } else { ready.push((name.clone(), data)) }
     }
     let sums: Map<str, str> = Map.new()
-    for f in ready { save("$dir/${f.0}", f.1)?; sums.insert(f.0.clone(), sum(f.1)) }
-    save("$dir/build-inputs.json", std.bytes.of_str("{\"contract\":$contract,\"assets\":${std.json.encode(sums)}}\n"))?
+    let stats: Map<str, str> = Map.new()
+    for f in ready {
+        save("$dir/${f.0}", f.1)?
+        sums.insert(f.0.clone(), sum(f.1))
+        stats.insert(f.0.clone(), stat_key("$dir/${f.0}"))
+    }
+    save("$dir/build-inputs.json", std.bytes.of_str("{\"contract\":$contract,\"assets\":${std.json.encode(sums)},\"stats\":${std.json.encode(stats)}}\n"))?
 }

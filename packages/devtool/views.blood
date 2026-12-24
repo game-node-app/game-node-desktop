@@ -5,7 +5,7 @@
 /// with only itself, its dependencies in the workspace, and the lock.
 namespace gn.dev
 
-pub struct Member { pub name: str, pub path: str, pub deps: Vec<str> = [] }
+pub struct Member { pub name: str, pub path: str, pub deps: Vec<str> = [], pub uses_sqlite: bool = false }
 
 /// The text between the quotes after `mark`, from `at`.
 pub fn quoted_after(text: str, mark: str, at: u64) -> Option<(str, u64)> {
@@ -25,8 +25,14 @@ pub fn read_member(path: str, text: str) -> Option<Member> {
     for n in open..list.len() {
         if !is_word(list, n, "Dep") || !is_sign(list, n + 1u64, "{") { continue }
         // The packages of Blood itself are not in the workspace.
-        if field_of(list, n + 1u64, "source") is .Some(s) { if is_sign(list, s + 2u64, ".") && is_word(list, s + 3u64, "Blood") { continue } }
-        if text_field(list, n + 1u64, "name") is .Some(d) { m.deps.push(d.clone()) }
+        let is_blood = if field_of(list, n + 1u64, "source") is .Some(s) { is_sign(list, s + 2u64, ".") && is_word(list, s + 3u64, "Blood") } else { false }
+        if text_field(list, n + 1u64, "name") is .Some(d) {
+            if is_blood {
+                if d == "sql.sqlite" { m.uses_sqlite = true }
+            } else {
+                m.deps.push(d.clone())
+            }
+        }
     }
     .Some(m)
 }
@@ -37,6 +43,13 @@ fn find_members(top: str, inside: str, mut out: Vec<Member>) needs { std.sys.Fs 
         let path = "$inside/${e.name}"
         if e.kind is .Dir { find_members(top, path, mut out) } else if e.name == "package.blood" { if read_member(inside, std.sys.Fs.read_text("$top/$path") ?? "") is .Some(m) { out.push(m) } }
     }
+}
+
+/// Discovers all workspace members without walking deep asset/third-party trees where possible.
+fn discover_all(top: str) -> Vec<Member> needs { std.sys.Fs } {
+    let all: Vec<Member> = []
+    for base in ["packages", "vendor", "examples"] { find_members(top, base, mut all) }
+    all
 }
 
 fn member(all: Vec<Member>, name: str) -> Member fails { Stop } { for m in all { if m.name == name { return m.clone() } }; fail stop("no package has the name $name") }
@@ -58,29 +71,58 @@ pub fn closure(all: Vec<Member>, name: str) -> Vec<Member> fails { Stop } {
 }
 
 const SMALL: u64 = 1_048_576
+const RACY_NS: i64 = 100_000_000
 
-fn same(from: str, to: str) -> bool needs { std.sys.Fs } {
+fn load_sync_map(path: str) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    let text = std.sys.Fs.read_text(path) ?? return out
+    for line in text.split("\n") {
+        let tab = line.find("\t") ?? continue
+        out.insert(line[0u64..tab].clone(), line[tab + 1u64..line.len()].clone())
+    }
+    out
+}
+
+fn save_sync_map(path: str, m: Map<str, str>) needs { std.sys.Fs } {
+    let keys = m.keys()
+    keys.sort()
+    let lines: Vec<str> = []
+    for k in keys {
+        if m.lookup(k) is .Some(v) { lines.push("$k\t$v") }
+    }
+    let _ = try { save(path, std.bytes.of_str(std.text.join(lines, "\n")))?; true } catch { _ => false }
+}
+
+fn same_fast(from: str, to: str, rel: str, old_stamp: Map<str, str>, mut new_stamp: Map<str, str>, now_ns: i64) -> bool needs { std.sys.Fs } {
     let a = try { std.sys.Fs.stat(from)? } catch { _ => return false }
+    let key = "${a.len}:${a.modified.ns}"
+    new_stamp.insert(rel.clone(), key.clone())
     let b = try { std.sys.Fs.stat(to)? } catch { _ => return false }
     if a.len != b.len { return false }
-    if a.len > SMALL { return b.modified.ns >= a.modified.ns }
+    let racy = now_ns > 0 && a.modified.ns > now_ns - RACY_NS
+    if !racy {
+        if old_stamp.lookup(rel) is .Some(prev) {
+            if prev == key { return true }
+        }
+    }
+    if a.len > SMALL { return old_stamp.lookup(rel) is .Some(prev) && prev == key }
     (std.sys.Fs.read(from) ?? []) == (std.sys.Fs.read(to) ?? [])
 }
 
 /// Makes `to` equal to `from`. The folders in `skip` are other packages, and stay as they are.
-fn mirror(from: str, to: str, inside: str, skip: Vec<str>) -> () needs { std.sys.Fs } fails { Stop } {
+fn mirror_fast(from: str, to: str, inside: str, skip: [str], old_stamp: Map<str, str>, mut new_stamp: Map<str, str>, now_ns: i64) -> () needs { std.sys.Fs } fails { Stop } {
     make_folder("$to/$inside")?
     let names: Set<str> = Set.new()
     for e in (try { std.sys.Fs.list("$from/$inside")? } catch { _ => fail stop("cannot read $from/$inside") }) {
         let path = "$inside/${e.name}"
-        if skip.contains(path) { continue }
+        if !skip.is_empty() && has(skip, path) { continue }
         let _ = names.insert(e.name.clone())
-        if e.kind is .Dir { mirror(from, to, path, skip)?; continue }
-        if !same("$from/$path", "$to/$path") { copy("$from/$path", "$to/$path")? }
+        if e.kind is .Dir { mirror_fast(from, to, path, skip, old_stamp, mut new_stamp, now_ns)?; continue }
+        if !same_fast("$from/$path", "$to/$path", path, old_stamp, mut new_stamp, now_ns) { copy("$from/$path", "$to/$path")? }
     }
     for e in (std.sys.Fs.list("$to/$inside") ?? []) {
         let path = "$inside/${e.name}"
-        if names.contains(e.name) || skip.contains(path) { continue }
+        if names.contains(e.name) || (!skip.is_empty() && has(skip, path)) { continue }
         if e.kind is .Dir { remove_folder("$to/$path")? } else { try { std.sys.Fs.remove("$to/$path")? } catch { _ => fail stop("cannot remove $to/$path") } }
     }
 }
@@ -98,23 +140,66 @@ pub fn grants_of(text: str) -> str {
 /// Whether a `package.blood` names this text outside its comments.
 fn names(text: str, what: str) -> bool { code_of(text).any(|t| t.kind == Kind.Text && t.text == what) }
 
-/// Brings the view of a package up to date and answers with the package.
-fn sync(top: str, view: str, name: str) -> Member needs { std.sys.Fs } fails { Stop } {
-    let all: Vec<Member> = []
-    for base in ["packages", "vendor", "examples"] { find_members(top, base, mut all) }
-    let used = closure(all, name)?
+/// Syncs `used` members into `view` using a sidecar stat manifest next to `view`.
+fn sync_members(top: str, view: str, all: Vec<Member>, used: Vec<Member>, now_ns: i64) -> () needs { std.sys.Fs } fails { Stop } {
+    let stamp_path = "${folder_of(view)}/.${name_of(view)}.sync"
+    let old_stamp = load_sync_map(stamp_path)
+    let new_stamp: Map<str, str> = Map.new()
     let paths: Vec<str> = [m.path.clone() for m in all]
-    for m in used { mirror(top, view, m.path, [p.clone() for p in paths if p != m.path])? }
+    for m in used {
+        let prefix = "${m.path}/"
+        let nested: Vec<str> = [p.clone() for p in paths if p.starts_with(prefix)]
+        mirror_fast(top, view, m.path, nested, old_stamp, mut new_stamp, now_ns)?
+    }
     // Packages that are no longer necessary.
     let old: Vec<Member> = []
     for base in ["packages", "vendor", "examples"] { find_members(view, base, mut old) }
     for o in old { if !used.any(|m| m.path == o.path) && !used.any(|m| m.path.starts_with("${o.path}/")) { remove_folder("$view/${o.path}")? } }
-    let sql = false
-    for m in used { if names(text_of("$top/${m.path}/package.blood")?, "sql.sqlite") { sql = true } }
+    let sql = used.any(|m| m.uses_sqlite)
     let list = std.text.join([("\"${m.path}\"") for m in used], ", ")
     let text = "Workspace {\n    members: [$list]\n${if sql { grants_of(text_of("$top/workspace.blood")?) } else { "" }}}\n"
     if (std.sys.Fs.read_text("$view/workspace.blood") ?? "") != text { save("$view/workspace.blood", std.bytes.of_str(text))? }
+    save_sync_map(stamp_path, new_stamp)
+}
+
+/// Brings the view of a package up to date and answers with the package.
+fn sync(top: str, view: str, name: str) -> Member needs { std.sys.Fs } fails { Stop } {
+    let all = discover_all(top)
+    let used = closure(all, name)?
+    sync_members(top, view, all, used, 0i64)?
     member(used, name)?
+}
+
+fn lock_fingerprint(view: str, used: Vec<Member>) -> str needs { std.sys.Fs } {
+    let parts: Vec<str> = [std.sys.Fs.read_text("$view/workspace.blood") ?? ""]
+    for m in used {
+        parts.push(m.path.clone())
+        parts.push(std.sys.Fs.read_text("$view/${m.path}/package.blood") ?? "")
+    }
+    sum(std.bytes.of_str(std.text.join(parts, "\n---\n")))
+}
+
+fn ensure_locked(view: str, used: Vec<Member>) -> () needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let stamp_path = "${folder_of(view)}/.${name_of(view)}.lock-stamp"
+    let fp = lock_fingerprint(view, used)
+    if there("$view/package.lock") && (std.sys.Fs.read_text(stamp_path) ?? "") == fp { return }
+    let _ = run(["blood", "pkg", "lock"], view)?
+    save(stamp_path, std.bytes.of_str(fp))?
+}
+
+fn views_dir() -> str needs { std.sys.Env } {
+    std.os.env("GNB_VIEWS") ?? "${std.os.env("HOME") ?? "."}/.cache/gamenode-blood/views"
+}
+
+/// Prepares a package view (sync + cached lock) using pre-discovered `all` members.
+fn prepare_view(top: str, all: Vec<Member>, name: str, now_ns: i64) -> (str, Member) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let views = views_dir()
+    make_folder(views)?
+    let view = "$views/$name"
+    let used = closure(all, name)?
+    sync_members(top, view, all, used, now_ns)?
+    ensure_locked(view, used)?
+    (view, member(used, name)?)
 }
 
 pub fn build_words(name: str, rest: Vec<str>, here: str, usual: str) -> (Vec<str>, str) fails { Stop } {
@@ -135,18 +220,21 @@ pub fn build_words(name: str, rest: Vec<str>, here: str, usual: str) -> (Vec<str
     (words, out)
 }
 
-fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
     let top = root()
-    let views = std.os.env("GNB_VIEWS") ?? "${std.os.env("HOME") ?? "."}/.cache/gamenode-blood/views"
+    let views = views_dir()
     make_folder(views)?
     // One command at a time for each view; the lock ends with this program.
     let lock = try { std.sys.Fs.open("$views/.$name.lock", .ReadWriteCreate)? } catch { _ => fail stop("cannot open the lock of $name") }
     defer { let _ = try { std.sys.Fs.close(move lock)?; true } catch { _ => false } }
     try { std.sys.Fs.lock(lock, .Exclusive)? } catch { _ => fail stop("cannot lock the view of $name") }
     let view = "$views/$name"
-    let m = sync(top, view, name)?
+    let all = discover_all(top)
+    let used = closure(all, name)?
+    sync_members(top, view, all, used, std.sys.Clock.wall().ns)?
+    let m = member(used, name)?
     if verb == "view" { say(view); return 0u8 }
-    let _ = run(["blood", "pkg", "lock"], view)?
+    ensure_locked(view, used)?
     let words: Vec<str> = ["blood", verb.clone()]
     if verb == "build" {
         let (w, out) = build_words(name, rest, std.os.env("GNB_HERE") ?? top, "$top/dist/dev/$name")?
@@ -157,4 +245,83 @@ fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sy
         for x in rest { words.push(x.clone()) }
     }
     run_here(words, view)?
+}
+
+/// Returns true if the package folder contains at least one `*_tests.blood` file.
+fn has_tests(top: str, rel_dir: str) -> bool needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list("$top/$rel_dir") ?? []) {
+        if !(e.kind is .Dir) && e.name.ends_with("_tests.blood") { return true }
+    }
+    false
+}
+
+/// Runs `test`, `check`, or `lint` across every package in `packages/` in parallel using isolated views.
+fn blood_all(verb: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let top = root()
+    let all = discover_all(top)
+    all.sort_by(|a, b| a.path.cmp(b.path))
+    let targets: Vec<Member> = [m.clone() for m in all if m.path.starts_with("packages/") && (verb != "test" || has_tests(top, m.path))]
+    // Longest-processing-time-first ordering keeps slow packages off the tail of the batch.
+    targets.sort_by(|a, b| b.deps.len().cmp(a.deps.len()))
+    let now_ns = std.sys.Clock.wall().ns
+    let wgpu = "$top/vendor/ui/linux/third_party/wgpu/lib"
+    let has_wgpu = verb == "test" && !std.os.windows() && there("$wgpu/libwgpu_native.so")
+    let ld = if has_wgpu {
+        let cur = std.os.env("LD_LIBRARY_PATH") ?? ""
+        if cur.is_empty() { wgpu } else { "$wgpu:$cur" }
+    } else { "" }
+    let has_jobs_env = (std.os.env("BLOOD_JOBS") ?? "") != ""
+    let jobs: Vec<(Vec<str>, str)> = []
+    for m in targets {
+        let (view, _) = prepare_view(top, all, m.name, now_ns)?
+        let words: Vec<str> = []
+        if has_wgpu || !has_jobs_env {
+            words.push("env")
+            if has_wgpu { words.push("LD_LIBRARY_PATH=$ld") }
+            if !has_jobs_env { words.push("BLOOD_JOBS=2") }
+        }
+        words.push("blood")
+        words.push(verb.clone())
+        words.push(m.path.clone())
+        for x in rest { words.push(x.clone()) }
+        jobs.push((words, view))
+    }
+    let done = try { std.sys.run_batch([command_of(j.0, j.1) for j in jobs], 8u64)? } catch { _ => fail stop("cannot start batch $verb") }
+    let failed: u64 = 0
+    for n in 0..done.len() {
+        let ok = match done[n].status { .Code { code } => code == 0u8, _ => false }
+        let name = targets[n].name.clone()
+        let summary = done[n].stdout.trim().lines()
+        let last = if summary.is_empty() { "" } else { summary[summary.len() - 1u64].clone() }
+        if ok {
+            say("ok   $name  $last")
+        } else {
+            failed += 1u64
+            say("FAIL $name\n${done[n].stdout}${done[n].stderr}")
+        }
+    }
+    say("$verb-all: ${targets.len() - failed} ok, $failed failed")
+    if failed > 0u64 { 1u8 } else { 0u8 }
+}
+
+/// Removes cached views for packages that no longer exist in the repository.
+fn gc_views() -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let top = root()
+    let views = views_dir()
+    if !there(views) { return }
+    let valid: Set<str> = Set.new()
+    for m in discover_all(top) { let _ = valid.insert(m.name.clone()) }
+    let removed: u64 = 0
+    for e in (std.sys.Fs.list(views) ?? []) {
+        if e.name.starts_with(".") { continue }
+        if e.kind is .Dir && !valid.contains(e.name) {
+            remove_folder("$views/${e.name}")?
+            for suffix in [".lock", ".sync", ".lock-stamp"] {
+                let f = "$views/.${e.name}$suffix"
+                if there(f) { let _ = try { std.sys.Fs.remove(f)?; true } catch { _ => false } }
+            }
+            removed += 1u64
+        }
+    }
+    say("gc: removed $removed stale view(s)")
 }

@@ -163,6 +163,46 @@ test "every change of the sessions and of the match reaches the server, also aft
     }
 }
 
+/// What a scan says in the field `local_only` of the first game.
+fn mark_local(mut c: Core, value: str) {
+    let .Some(old) = c.m.entries.lookup("disk:a") else { return }
+    let e = old.clone()
+    e.fields.insert("local_only", value.clone())
+    c.m.entries.insert("disk:a", move e)
+}
+
+test "the time of a game that says so stays here, and what was sent before is taken back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            serve_as(lab, 200u32)
+            let c = Core.new(two_stores(dir.path()), 1000)
+            enter(mut c, lab)
+            allow(mut c)
+            // Two games of one store: only one has its time at GameNode in another way.
+            for (n, id) in [("a", 21u64), ("b", 22u64)] {
+                let key = "disk:$n"
+                c.m.entries.insert(key.clone(), gn.library.Entry { key: key.clone(), provider: "disk", store_id: n.clone(), name: .Some("Game $n"), owned: true })
+                gn.library.choose(mut c.m, key, .Some(id), false)
+                session(mut c, key, 2000, 2060)
+            }
+            mark_local(mut c, "true")
+            wake(mut c, lab, 3000)
+            assert at_server(c, lab, "disk:a") is .None && at_server(c, lab, "disk:b") == .Some((22u64, 60))
+            assert !c.play.sessions.filter(|s| s.key == "disk:a").is_empty()
+            mark_local(mut c, "")
+            wake(mut c, lab, 3100)
+            assert at_server(c, lab, "disk:a") == .Some((21u64, 60))
+            mark_local(mut c, "true")
+            wake(mut c, lab, 3200)
+            assert at_server(c, lab, "disk:a") is .None && at_server(c, lab, "disk:b") == .Some((22u64, 60))
+        }
+    }
+}
+
 test "counters go in batches, and an unknown game waits without stopping the others" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("gn-measured")?

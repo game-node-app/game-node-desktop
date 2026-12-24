@@ -12,6 +12,10 @@ packages of Linux distributions are plugins too, in `packages/plugin_*`.
 Everything in this repository is in Blood, with `gn.plugin_sdk`. A plugin can be in any language that reads
 and writes lines of text.
 
+Plugins of the earlier editions of GameNode Desktop (messages 1.x) do not work, and there is no layer that
+translates them: the messages and `plugin.json` changed. The app refuses such a package or bundle and says that
+it was made for an older GameNode. Build the plugin again for messages 2.0.0.
+
 ## Start from an example
 
 - `examples/plugins/shelf`: a provider that finds the games in a folder.

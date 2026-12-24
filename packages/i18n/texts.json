@@ -895,6 +895,7 @@
   "plugins.problem.other": ["The plugin had a problem.","O plugin teve um problema."],
   "plugins.problem.account": ["Sign in to GameNode first.","Entre no GameNode primeiro."],
   "plugins.problem.api": ["This plugin was made for another version of GameNode.","Este plugin foi feito para outra versão do GameNode."],
+  "plugins.problem.older_api": ["This plugin was made for an older GameNode. Ask its author for a new version.","Este plugin foi feito para um GameNode mais antigo. Peça uma versão nova a quem o criou."],
   "plugins.problem.platform": ["This plugin does not work on this system.","Este plugin não funciona neste sistema."],
   "plugins.problem.reserved": ["This plugin uses the name of a plugin that comes with GameNode.","Este plugin usa o nome de um plugin que já vem com o GameNode."],
   "plugins.problem.provider_taken": ["Another plugin already takes care of this store.","Outro plugin já cuida desta loja."],

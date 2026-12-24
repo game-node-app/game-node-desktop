@@ -49,6 +49,43 @@ test "a bundle holds packages of one publisher" {
     assert (try { let _ = make_bundle("com.example.both", "Both", "1.0.0", [one, stranger], t_seed(7u8))?; "" } catch { gn.plugin.Bad { code, .. } => code }) != ""
 }
 
+/// A package as the edition before this one made it: other fields in `plugin.json`, and a correct signature.
+fn t_older(api: str) -> Vec<u8> fails { gn.plugin.Bad } {
+    let all: Vec<(str, Vec<u8>)> = []
+    let key = public_key(t_seed(7u8))
+    all.push(("plugin.json", std.bytes.of_str("{\"schema\":1,\"id\":\"com.example.old\",\"kind\":\"provider\",\"provider_id\":\"old\",\"name\":\"Old\",\"version\":\"0.3.1\",\"api\":$api,\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"abi\":\"gnu\",\"entrypoint\":\"bin/old\"}],\"publisher\":{\"key_id\":\"main\",\"public_key\":\"$key\"},\"license\":{\"expression\":\"MIT\",\"files\":[\"LICENSE\"]},\"schemas\":[],\"permissions\":[{\"id\":\"library.discovery\",\"required\":true,\"scope\":\"own-provider\",\"reason\":\"Finds games\"}]}")))
+    all.push(("LICENSE", std.bytes.of_str("MIT")))
+    all.push(("bin/old", std.bytes.of_str("program")))
+    all.push((DEVELOPMENT.clone(), std.bytes.of_str("DEVELOPMENT KEY ONLY\n")))
+    let sums: Map<str, str> = Map.new()
+    for f in all { sums.insert(f.0.clone(), sum(f.1)) }
+    let raw = std.bytes.of_str(std.json.encode(Integrity { schema: 1u64, files: sums }))
+    all.push((SIGNATURE.clone(), sign(PACKAGE_DOMAIN, raw, t_seed(7u8))))
+    all.push((INTEGRITY.clone(), raw))
+    archive_of(all)?
+}
+
+/// A bundle of that edition, which also has the note of a test key.
+fn t_older_bundle(part: Vec<u8>) -> Vec<u8> fails { gn.plugin.Bad } {
+    let key = public_key(t_seed(7u8))
+    let raw = std.bytes.of_str("{\"schema\":1,\"id\":\"com.example.both\",\"name\":\"Both\",\"version\":\"0.3.1\",\"publisher\":{\"key_id\":\"main\",\"public_key\":\"$key\"},\"components\":[{\"path\":\"components/old.gnplugin\",\"sha256\":\"${sum(part)}\",\"plugin_id\":\"com.example.old\",\"kind\":\"provider\"}]}")
+    let mark = sign(BUNDLE_DOMAIN, raw, t_seed(7u8))
+    archive_of([(BUNDLE_FILE.clone(), raw), (SIGNATURE.clone(), mark), (DEVELOPMENT.clone(), std.bytes.of_str("DEVELOPMENT KEY ONLY\n")), ("components/old.gnplugin", part.clone())])?
+}
+
+test "a package of an earlier edition is old, and not a changed file" {
+    let old = "{\"min\":\"1.6.0\",\"max\":\"1.6.0\"}"
+    assert t_code(t_older(old)?) == "older_api"
+    assert t_code(t_older_bundle(t_older(old)?)?) == "older_api"
+    // The same shape that says it is for this version gets the full checks, alone and in a bundle.
+    let now = "{\"min\":\"2.0.0\",\"max\":\"2.9.9\"}"
+    assert t_code(t_older(now)?) == "json"
+    assert t_code(t_older_bundle(t_older(now)?)?) == "integrity"
+    // A range that is not a version says nothing about the age.
+    assert t_code(t_older("{\"min\":\"1\",\"max\":\"old\"}")?) == "json"
+    assert t_code(t_older("\"1.6.0\"")?) == "json"
+}
+
 test "an update list must be new and signed" {
     let r = Release { version: "1.2.0", targets: ["linux-x86_64-gnu"], api_range: "2.0.0-2.9.9", package_url: "https://example.com/a", package_size: 10u64, package_sha256: "${sum(std.bytes.of_str("a"))}" }
     let x = Index { schema: 1u64, plugin_id: "com.example.test", sequence: 5u64, expires_at: 100, releases: [r.clone(), Release { version: "1.10.0", ..r.clone() }, Release { version: "3.0.0", targets: ["windows-x86_64-msvc"], ..r }] }

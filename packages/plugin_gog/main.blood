@@ -1,0 +1,44 @@
+/// The program of the GOG plugin. The app starts it, asks, and closes it.
+namespace gn.gog
+
+const COUNTED: str = "counted"
+
+@derive(std.Json)
+struct Put { key: str, value: Counted }
+@derive(std.Json)
+struct Got { value: Option<Counted> = .None }
+
+fn load() -> Counted needs { gn.plugin_sdk.Link } { try { gn.plugin.decode<Got>(gn.plugin_sdk.Link.call("storage.get", "{\"key\":\"$COUNTED\"}")?)?.value ?? Counted {} } catch { _ => Counted {} } }
+fn save(c: Counted) needs { gn.plugin_sdk.Link } { let _ = try { let _ = gn.plugin_sdk.Link.call("storage.put", gn.plugin.encode(Put { key: COUNTED, value: c.clone() }))?; true } catch { _ => false } }
+
+layer gn.plugin_sdk.Store.Gog(h: Hosts): gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, gn.net.Http, gn.os.Registry, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { scan(gn.plugin_sdk.Link.context().roots)? }
+    fn session(credential: str) -> gn.plugin.Session fails { gn.plugin.Fault } { open_session(h, credential)? }
+    fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } {
+        let list = owned_games(h, session)?
+        // The play time comes later, in another start of this program.
+        let was = load()
+        let ids = [g.id.clone() for g in list]
+        // A new game was never counted, so all are asked again.
+        let same = was.user == session.id && ids.all(|id| was.ids.contains(id))
+        save(Counted { user: session.id.clone(), ids, full_at: if same { was.full_at } else { 0 }, done: if same { was.done } else { 0u64 } })
+        list
+    }
+    fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } {
+        let .Some(s) = session else { return [] }
+        let c = load()
+        if c.user != s.id { return [] }
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        let here = try { [r.id.clone() for r in scan([])?.records] } catch { _ => [] }
+        let (ids, front) = to_count(c, here, now)
+        let (list, asked) = play_time(h, s, ids)?
+        if asked > front { save(after_count(c, front, asked, now)) }
+        list
+    }
+    fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { achievements(h, ask.session, ask.id, ask.locale)? }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } { provide { gn.net.Http.Live, gn.plugin_sdk.Link.Pipes, gn.os.Registry.Live } { provide { gn.plugin_sdk.Store.Gog(Hosts {}) } { provide { gn.plugin_sdk.Plugin.Provider } { gn.plugin_sdk.serve() } } } }
+    0u8
+}

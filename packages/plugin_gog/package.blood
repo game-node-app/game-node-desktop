@@ -1,0 +1,14 @@
+/// GOG: installed games from the registry and from the files that GOG puts beside each game, and the games,
+/// the play time and the achievements of the account from GOG's servers. A program of its own; the app only
+/// knows its manifest.
+Package {
+    name: "gn.gog"
+    entry: "gn.gog.main"
+    deps: [
+        Dep { name: "gn.net", allow_ffi: true }
+        Dep { name: "gn.os", allow_ffi: true }
+        Dep { name: "gn.plugin" }
+        Dep { name: "gn.plugin_sdk", caps: [.Scheduler] }
+    ]
+    test_caps: [.Fs, .Random, .Clock, .Process, .Env, .Scheduler, .Net]
+}

@@ -461,6 +461,31 @@ int64_t gnos_reg_get(const uint8_t *key, size_t key_len, const uint8_t *name, si
     return len;
 }
 
+/* The names of the keys below `key`, each with a line end after it. Gives the size of the list, and copies it only
+   when it fits in `room`. -1 when the key is not there, -2 when it cannot be read. */
+int64_t gnos_reg_keys(const uint8_t *key, size_t key_len, uint8_t *out, size_t room) {
+    HKEY hive = hive_of(&key, &key_len), open = NULL;
+    wchar_t *path = wide_n((const char *)key, key_len);
+    LSTATUS status = RegOpenKeyExW(hive, path, 0, KEY_ENUMERATE_SUB_KEYS, &open);
+    free(path);
+    if (status != 0) return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND ? -1 : -2;
+    GnosBuffer b = {0};
+    int kept = 1;
+    for (DWORD at = 0; kept; at++) {
+        wchar_t name[256]; /* Windows allows 255 letters. */
+        DWORD len = 256;
+        status = RegEnumKeyExW(open, at, name, &len, NULL, NULL, NULL, NULL);
+        if (status != 0) break;
+        add_wide(&b, name);
+        kept = gnos_buffer_add(&b, "\n", 1);
+    }
+    RegCloseKey(open);
+    int64_t size = kept && status == ERROR_NO_MORE_ITEMS ? (int64_t)b.len : -2;
+    if (size > 0 && b.len <= room) memcpy(out, b.data, b.len);
+    free(b.data);
+    return size;
+}
+
 int32_t gnos_reg_set(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len, const uint8_t *value, size_t value_len) {
     if (hive_of(&key, &key_len) != HKEY_CURRENT_USER) return GNOS_ERR_DENIED;
     wchar_t *path = wide_n((const char *)key, key_len), *label = wide_n((const char *)name, name_len), *text = wide_n((const char *)value, value_len);

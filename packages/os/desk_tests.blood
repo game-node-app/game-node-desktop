@@ -195,3 +195,13 @@ test "a text reaches the first clipboard program that takes it" {
         assert (try { give_text("a\0b", [keeper.clone()])?; false } catch { DeskError.Failed => true, _ => false })
     }
 }
+
+test "the keys of the registry are listed, and a missing key is not an empty one" {
+    provide { Native } {
+        provide { Registry.Live } {
+            assert (try { let _ = Registry.keys("HKLM\\SOFTWARE\\GameNode\\No such key")?; false } catch { DeskError.NotFound => true, _ => false })
+            assert Registry.text("HKLM\\SOFTWARE\\GameNode\\No such key", "x") is .None
+            if std.os.windows() { assert Registry.keys("HKLM\\SOFTWARE")?.contains("Microsoft") }
+        }
+    }
+}

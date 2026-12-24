@@ -691,6 +691,10 @@ int64_t gnos_reg_get(const uint8_t *key, size_t key_len, const uint8_t *name, si
     (void)key, (void)key_len, (void)name, (void)name_len, (void)out, (void)room;
     return -1;
 }
+int64_t gnos_reg_keys(const uint8_t *key, size_t key_len, uint8_t *out, size_t room) {
+    (void)key, (void)key_len, (void)out, (void)room;
+    return -1;
+}
 int32_t gnos_reg_set(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len, const uint8_t *value,
                      size_t value_len) {
     (void)key, (void)key_len, (void)name, (void)name_len, (void)value, (void)value_len;

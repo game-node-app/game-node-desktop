@@ -1,0 +1,144 @@
+/// The installed games: one registry key for each, and a `goggame-ID.info` file in the folder of the game.
+/// The setup program of a single game writes both too, so a game is found without GOG Galaxy.
+namespace gn.gog
+
+/// Windows puts the keys of 32-bit setup programs below `WOW6432Node`.
+const GAMES: [str; 2] = ["HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games", "HKLM\\SOFTWARE\\GOG.com\\Games"]
+const CLIENT_FILE: str = "GalaxyClient.exe"
+
+/// The names of the keys below `key`; none when it is not there.
+fn keys(key: str) -> Vec<str> needs { gn.os.Registry } fails { gn.plugin.Fault } {
+    try { gn.os.Registry.keys(key)? } catch { gn.os.DeskError.NotFound => [], _ => fail gn.plugin.fault("unreadable", "the list of games in the registry could not be read") }
+}
+
+/// A value of a key; "" when it is not there.
+fn value(key: str, name: str) -> str needs { gn.os.Registry } { text(gn.os.Registry.text(key, name)) }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Task {
+    is_primary: bool = false
+    @std.Json(rename: "type")
+    kind: Option<str> = .None
+    path: Option<str> = .None
+    arguments: Option<str> = .None
+    working_dir: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Info { root_game_id: Option<str> = .None, name: Option<str> = .None, play_tasks: Option<Vec<Task>> = .None }
+
+fn text(s: Option<str>) -> str { match s { .Some(x) => x.trim().clone(), .None => "" } }
+
+/// GOG's number of a product or an account.
+fn good_number(id: str) -> bool {
+    if id.is_empty() || id.len() > 20u64 || id.byte(0u64) == '0' { return false }
+    for n in 0..id.len() { if !std.text.is_ascii_digit(id.byte(n)) { return false } }
+    true
+}
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
+fn is_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false } }
+
+/// A path without the separators at its end. `C:\` keeps its own.
+fn trimmed(path: str) -> str {
+    let end = path.len()
+    while end > 1u64 && (path.byte(end - 1u64) == '\\' || path.byte(end - 1u64) == '/') && path.byte(end - 2u64) != ':' { end -= 1u64 }
+    path[0u64..end].clone()
+}
+
+/// A path of a GOG file as the messages want it: parts with `/`, inside the folder of the game. "" when it is not.
+fn inside(path: str) -> str { let p = std.text.replace(path.trim(), "\\", "/"); if gn.plugin.safe_path(p) { p } else { "" } }
+
+/// The part of the full path `path` below `folder`; "" when it is somewhere else.
+fn below(folder: str, path: str) -> str {
+    let base = "${std.text.replace(folder, "\\", "/")}/"
+    let full = std.text.replace(path, "\\", "/")
+    if full.len() <= base.len() || std.text.lower(full[0u64..base.len()].clone()) != std.text.lower(base) { return "" }
+    inside(full[base.len()..full.len()].clone())
+}
+
+fn native(path: str) -> str { if std.os.windows() { std.text.replace(path, "/", "\\") } else { path.clone() } }
+
+/// Divides a command line as Windows programs do: spaces, quotes, and `\"` for a quote.
+fn arguments(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let one = ""
+    let (open, quoted) = (false, false)
+    let slashes: u64 = 0
+    for c in line.chars() {
+        if c == '\\' { slashes += 1u64; open = true; continue }
+        if c == '"' {
+            for _ in 0..slashes / 2u64 { one.push("\\") }
+            if slashes % 2u64 == 1u64 { one.push("\"") } else { quoted = !quoted }
+            slashes = 0u64
+            open = true
+            continue
+        }
+        for _ in 0..slashes { one.push("\\") }
+        slashes = 0u64
+        if (c == ' ' || c == '\t') && !quoted {
+            if open { out.push(std.mem.take(mut one)); open = false }
+            continue
+        }
+        one.push_char(c)
+        open = true
+    }
+    for _ in 0..slashes { one.push("\\") }
+    if open { out.push(one) }
+    out
+}
+
+/// A program of the game, when it is there and inside the folder.
+fn program(folder: str, path: str, line: str, work: str) -> Option<gn.plugin.LaunchTarget> needs { std.sys.Fs } {
+    if path.is_empty() || !is_file(gn.os.join(folder, native(path))) { return .None }
+    let start = if work.is_empty() { folder.clone() } else { gn.os.join(folder, native(work)) }
+    .Some(gn.plugin.LaunchTarget { root: folder.clone(), path: path.clone(), arguments: arguments(line), working_directory: if is_folder(start) { start } else { folder.clone() } })
+}
+
+/// How the game starts without GOG Galaxy: the main task of its file, or what the registry says.
+fn own_program(key: str, folder: str, info: Info) -> Option<gn.plugin.LaunchTarget> needs { gn.os.Registry, std.sys.Fs } {
+    for t in info.play_tasks ?? [] {
+        if !t.is_primary || std.text.lower(text(t.kind)) == "urltask" { continue }
+        let found = program(folder, inside(text(t.path)), text(t.arguments), inside(text(t.working_dir)))
+        if found is .Some(_) { return found }
+    }
+    program(folder, below(folder, value(key, "exe")), value(key, "launchParam"), below(folder, value(key, "workingDir")))
+}
+
+/// The command in the shortcuts that GOG Galaxy itself makes, with the folder of the game.
+fn by_client(client: str, id: str, folder: str) -> gn.plugin.LaunchTarget {
+    gn.plugin.LaunchTarget { root: client.clone(), path: CLIENT_FILE, arguments: ["/command=runGame", "/gameId=$id", "/path=$folder"], working_directory: client.clone() }
+}
+
+/// The game of one key; `.None` for add-ons and for a game whose folder is gone.
+fn game(key: str, last: str, client: str) -> Option<gn.plugin.Record> needs { gn.os.Registry, std.sys.Fs } {
+    let id = value(key, "gameID")
+    if id.is_empty() { id = last.clone() }
+    let folder = trimmed(value(key, "path"))
+    if !good_number(id) || !value(key, "dependsOn").is_empty() || folder.is_empty() || !is_folder(folder) { return .None }
+    let info = try { std.json.Cursor.new(std.sys.Fs.read(gn.os.join(folder, "goggame-$id.info"))?).decode<Info>()? } catch { _ => Info {} }
+    let main = text(info.root_game_id)
+    if !main.is_empty() && main != id { return .None }
+    let name = value(key, "gameName")
+    if name.is_empty() { name = text(info.name) }
+    .Some(gn.plugin.Record {
+        id: id.clone(), name: if name.is_empty() { .None } else { .Some(name) }, install_dir: folder.clone()
+        target: if client.is_empty() { own_program(key, folder, info) } else { .Some(by_client(client, id, folder)) }
+    })
+}
+
+/// Reads the games. `places` are the folders where GOG Galaxy may be; the first one that has it counts.
+pub fn scan(places: Vec<str>) -> gn.plugin.ScanAnswer needs { gn.os.Registry, std.sys.Fs } fails { gn.plugin.Fault } {
+    let client = ""
+    for p in places { if client.is_empty() && is_file(gn.os.join(trimmed(p), CLIENT_FILE)) { client = trimmed(p) } }
+    let out = gn.plugin.ScanAnswer { root: if client.is_empty() { .None } else { .Some(client.clone()) } }
+    let seen: Set<str> = Set.new()
+    for list in GAMES {
+        let names = keys(list)?
+        names.sort()
+        for n in names { if game("$list\\$n", n, client) is .Some(r) { if seen.insert(r.id.clone()) { out.records.push(r.clone()) } } }
+    }
+    out
+}

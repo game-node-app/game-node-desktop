@@ -197,6 +197,7 @@ pub enum Change {
     AccountEntry { account: str, game: u64, entry: Option<gn.library.AccountEntry> }
 
     Session { account: str, session: PlaySession }
+    DropSession { account: str, id: str }
     Note { account: str, note: gn.contract.DiaryNote }
     DropNote { account: str, id: str }
     /// A capture that is on GameNode now.

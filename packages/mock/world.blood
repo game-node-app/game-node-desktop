@@ -10,6 +10,8 @@ pub struct World {
     next: u64 = 1000
     held: Vec<gn.library.Event> = []
     ach: str = ""
+    /// The session of a diary that was deleted last.
+    dropped: Option<gn.contract.DiarySession> = .None
 }
 
 pub fn World.new(move s: Scenario, now: i64) -> World {

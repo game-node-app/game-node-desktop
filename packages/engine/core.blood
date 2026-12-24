@@ -440,7 +440,7 @@ fn outside(mut c: Core, line: str) {
 
 fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
     if c.snap.launch is .Some(l) { if l.entry_key == key && l.kind == kind && l.failed is .None { return } }
-    if kind is .Play && c.play.runs.contains(key) { return }
+    if kind is .Play && seen_running(c, key) { return }
     let .Some(found) = c.m.entries.get_view(key) else { return }
     let e = found.clone()
     c.launch_seq += 1u64

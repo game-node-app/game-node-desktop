@@ -176,6 +176,14 @@ fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     let notes = load_library(a)?.play.notes
     assert notes.len() == 1u64 && notes[0].text == "Second"
 
+    // A corrected session, a deleted one, and the same one back again.
+    let long = PlaySession { id: "s1", key: "shop:1", started_at: 10, ended_at: .Some(13), checkpoint_at: 13 }
+    write([.Session { account: a.clone(), session: long.clone() }, .DropSession { account: a.clone(), id: "s2" }, .DropSession { account: "other", id: "s1" }])?
+    let kept = load_library(a)?.play.sessions
+    assert kept.len() == 1u64 && json(kept[0]) == json(long)
+    write([.Session { account: a.clone(), session: running.clone() }])?
+    assert load_library(a)?.play.sessions.len() == 2u64
+
     let first = gn.contract.AchievementRecord { id: "a", name: "First", unlocked: true, unlocked_at: .Some(4), global_centi: .Some(120u64), position: 0u64 }
     let second = gn.contract.AchievementRecord { id: "b", name: "Second", hidden: true, icon_file: .Some("i"), global_centi: .Some(5u64), position: 1u64 }
     let sum = gn.contract.AchievementSummary { state: .Ready, unlocked: 1u64, total: 2u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "a", name: "First", unlocked_at: .Some(4) }), last_success_at: .Some(8) }

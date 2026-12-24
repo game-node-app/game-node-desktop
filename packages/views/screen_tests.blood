@@ -553,7 +553,7 @@ fn diary_snapshot() -> gn.contract.Snapshot {
     s.now = 200_000
     s.diary = .Some(gn.contract.DiaryView {
         entry_key: "shop:1", title: "First", can_protect: true, all: 2u64, unlocked: 1u64
-        sessions: [gn.contract.DiarySession { started_at: 100_000, ended_at: .Some(103_600) }, gn.contract.DiarySession { started_at: 199_000 }]
+        sessions: [gn.contract.DiarySession { id: "s1", started_at: 100_000, ended_at: .Some(103_600), next_at: .Some(110_000) }, gn.contract.DiarySession { id: "s2", started_at: 199_000 }]
         earned: [gn.contract.AchievementRecord { id: "A", name: "Won", description: "", unlocked: true, unlocked_at: .Some(103_700), position: 0u64 }]
         captures: [gn.contract.DiaryCapture { file: "/1.jpg", taken_at: 50 }, gn.contract.DiaryCapture { file: "/2.jpg", taken_at: 101_000 }, gn.contract.DiaryCapture { file: "/3.jpg", taken_at: 101_001, sent: true }]
         notes: [gn.contract.DiaryNote { id: "n", entry_key: "shop:1", written_at: 104_000, text: "A door" }]
@@ -597,6 +597,72 @@ test "a diary opens from the first page, takes notes and closes with its page" {
     leave_diary(mut r.a)
     leave_diary(mut r.a)
     assert r.a.out.filter(|c| c is .Diary(x) && x is .Close).len() == 1u64
+}
+
+/// The menu button of the card `n` of the diary.
+fn session_button(n: u64) -> ui.Id { place(DIARY).child("b").index(n).child("s").child("more") }
+
+test "a finished session has a menu, and a running one has none" {
+    let a = App {}
+    a.show(diary_snapshot())
+    a.page = .Diary
+    let r = rig(move a)
+    assert session_menu(r.a, "s1").len() == 2u64 && session_menu(r.a, "s2").is_empty() && session_menu(r.a, "x").is_empty()
+    // The cards: the session that runs, the note, and the full session.
+    assert r.w.rect_of(session_button(0u64)) is .None && r.w.rect_of(session_button(2u64)) is .Some(_)
+    r.send(.Focus { id: session_button(2u64) })
+    r.key(.Enter)
+    assert r.a.menu == .Select("session:s1")
+    r.key(.Escape)
+    assert r.a.menu is .None && r.a.page is .Diary && r.w.focused() == session_button(2u64)
+    r.send_msg(.Show(.EditSession("s1")))
+    assert r.a.text("session-h") == "1" && r.a.text("session-m") == "0"
+    // Nothing changed yet, so Enter saves nothing.
+    r.key(.Enter)
+    assert r.a.showing(.EditSession("s1")) && !r.a.out.any(|c| c is .Diary(x) && x is .EndSession { .. })
+    r.send_msg(.Fill { name: "session-h", text: "" })
+    r.send_msg(.Fill { name: "session-m", text: "30" })
+    r.key(.Enter)
+    assert !r.a.showing(.EditSession("s1")) && r.a.out.any(|c| c is .Diary(x) && x is .EndSession { id, ended_at } && id == "s1" && ended_at == 101_800)
+}
+
+test "a wrong length is refused with a reason, and Escape changes nothing" {
+    let a = App {}
+    a.show(diary_snapshot())
+    a.page = .Diary
+    let r = rig(move a)
+    r.send_msg(.Show(.EditSession("s1")))
+    for bad in [("0", "0"), ("2", "50"), ("25", "0"), ("1h", "0"), ("-1", "0"), ("99999", "0")] {
+        r.send_msg(.Fill { name: "session-h", text: bad.0.clone() })
+        r.send_msg(.Fill { name: "session-m", text: bad.1.clone() })
+        r.key(.Enter)
+        assert r.a.showing(.EditSession("s1"))
+    }
+    r.key(.Escape)
+    assert r.a.dialogs.is_empty() && r.a.page is .Diary && !r.a.out.any(|c| c is .Diary(x) && x is .EndSession { .. })
+    // The window goes away with its session.
+    r.send_msg(.Show(.EditSession("s1")))
+    let s = diary_snapshot()
+    if s.diary.clone() is .Some(d) { d.sessions.retain(|x| x.id != "s1"); s.diary = .Some(move d) }
+    r.a.show(s)
+    assert r.a.dialogs.is_empty()
+}
+
+test "a deleted session can come back, and the store keeps its total" {
+    let a = App {}
+    let s = diary_snapshot()
+    if s.diary.clone() is .Some(d) { s.diary = .Some(gn.contract.DiaryView { total_from_store: true, provider_name: "Shop", ..d.clone() }) }
+    a.show(s)
+    a.page = .Diary
+    let r = rig(move a)
+    r.send_msg(.DropSession("s2"))
+    assert r.a.out.filter(|c| c is .Diary(_)).is_empty()
+    r.send_msg(.DropSession("s1"))
+    assert r.a.out.any(|c| c is .Diary(x) && x is .DropSession(id) && id == "s1")
+    assert r.a.toasts.len() == 1u64 && r.a.toasts[0].body.contains("Shop")
+    let undo = r.a.toasts[0].actions[0].1.clone()
+    r.send_msg(move undo)
+    assert r.a.toasts.is_empty() && r.a.out.any(|c| c is .Diary(x) && x is .RestoreSession(id) && id == "s1")
 }
 
 test "only picked captures go to GameNode" {

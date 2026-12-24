@@ -143,4 +143,4 @@ a real GPU.
 
 Adding games to GameNode and sync with a real account, starting and installing Steam games, a real Secret
 Service, tray clicks on a real Linux panel, the pointer on native Wayland, and installing OptiScaler.
-`docs/windows-verification.md` lists what was run on Windows.
+`docs/windows-verification.md` and `docs/linux-verification.md` list what was run on each system.

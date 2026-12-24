@@ -170,8 +170,9 @@ fn sync(top: str, view: str, name: str) -> Member needs { std.sys.Fs } fails { S
     member(used, name)?
 }
 
-fn lock_fingerprint(view: str, used: Vec<Member>) -> str needs { std.sys.Fs } {
-    let parts: Vec<str> = [std.sys.Fs.read_text("$view/workspace.blood") ?? ""]
+/// What `package.lock` depends on. It names the release of Blood, so the version is a part of it.
+fn lock_fingerprint(view: str, used: Vec<Member>) -> str needs { std.sys.Env, std.sys.Fs } {
+    let parts: Vec<str> = [std.os.env("GNB_BLOOD") ?? "", std.sys.Fs.read_text("$view/workspace.blood") ?? ""]
     for m in used {
         parts.push(m.path.clone())
         parts.push(std.sys.Fs.read_text("$view/${m.path}/package.blood") ?? "")
@@ -179,7 +180,7 @@ fn lock_fingerprint(view: str, used: Vec<Member>) -> str needs { std.sys.Fs } {
     sum(std.bytes.of_str(std.text.join(parts, "\n---\n")))
 }
 
-fn ensure_locked(view: str, used: Vec<Member>) -> () needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+fn ensure_locked(view: str, used: Vec<Member>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let stamp_path = "${folder_of(view)}/.${name_of(view)}.lock-stamp"
     let fp = lock_fingerprint(view, used)
     if there("$view/package.lock") && (std.sys.Fs.read_text(stamp_path) ?? "") == fp { return }

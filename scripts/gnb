@@ -13,6 +13,7 @@ for f in "$root"/packages/devtool/*.blood; do
     srcs+=("$f")
 done
 ver=$("$HOME/.blood/bin/blood" -V 2>/dev/null || echo 0)
+export GNB_BLOOD="$ver"
 hash=$( { printf '%s\n' "$ver"; cat "${srcs[@]}"; } | sha256sum | cut -c1-16 )
 tool="$tools/gnb-$hash"
 if [[ ! -x $tool ]]; then
@@ -38,7 +39,8 @@ if [[ ! -x $tool ]]; then
         if [[ ! -f "$work/workspace.blood" ]] || [[ $(cat "$work/workspace.blood") != $(printf "$ws") ]]; then
             printf "$ws" >"$work/workspace.blood"
         fi
-        pkg_stamp=$(sha256sum "$work/packages/devtool/package.blood" "$work/workspace.blood" | sha256sum | cut -c1-16)
+        # package.lock names the release of Blood, so another version needs a new one.
+        pkg_stamp=$( { printf '%s\n' "$ver"; sha256sum "$work/packages/devtool/package.blood" "$work/workspace.blood"; } | sha256sum | cut -c1-16)
         if [[ ! -f "$work/package.lock" || ! -f "$work/.pkg-stamp" || $(cat "$work/.pkg-stamp") != "$pkg_stamp" ]]; then
             (cd "$work" && blood pkg lock >/dev/null) >&2
             printf '%s\n' "$pkg_stamp" >"$work/.pkg-stamp"

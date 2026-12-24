@@ -7,15 +7,15 @@ Linux from the same source, in `packages/`.
 
 The app has account sign-in, the library with all its views, collections, search and command palette,
 game details and artwork, catalog matching, playtime and sessions, a recap after a session, a diary for each game,
-captures that the user sends to the GameNode profile, achievements, sync, DRM-free games and folder checks, save
-backups (also for games of the stores), game tools, settings, notices, tray, and plugins.
+a summary of each month and year, captures that the user sends to the GameNode profile, achievements, sync,
+DRM-free games and folder checks, save backups (also for games of the stores), game tools, settings, notices, tray, and plugins.
 
 Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games (Windows), GOG (Windows),
 the installed games of the Xbox app (Windows), and for Linux Heroic, Lutris and the packages of distributions come
 with the app. [plugins.md](plugins.md) tells how they work and how to write one.
 
 These parts work only on Windows: DRM-free games, folder checks, save backups, game tools, the
-picture of a session in the clipboard, and the Epic Games, GOG and Xbox plugins (their `plugin.json` names one target, `windows`). On Linux, closing the window quits.
+pictures of a session, a month or a year in the clipboard, and the Epic Games, GOG and Xbox plugins (their `plugin.json` names one target, `windows`). On Linux, closing the window quits.
 
 ## Build and run
 
@@ -130,11 +130,18 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `gamenode` | The program |
 | `gn.windowlab`, `gn.fieldlab`, `gn.pluginlab`, `gn.uikit_gallery` | Programs for checks |
 
-## The picture of a session
+## The pictures of a session, a month and a year
 
 "Copy image" in the recap starts the program a second time with `--recap-image` and the texts. That process draws
 the card in a window with no screen, puts it in the clipboard and ends, so the window of the user does not wait
-and keeps no memory for it. `gn.demo --card FILE` writes the same card to a file.
+and keeps no memory for it. The summary of a month or a year does the same with `--summary-image`, and its "Save
+image…" gives the process the file that the user chose. `gn.contract.CardOrder` reads the arguments of both.
+`gn.demo --card FILE` writes the card of a session to a file, and with `--card-summary` the one of a month.
+
+The summary (`packages/engine/summary.blood`) is counted from the sessions of this computer when its page is open, and
+nothing of it stays after. The storage worker tells when the days of the period begin, because daylight saving time
+changes that, and reads the achievements of that time. The hour on the page and the days of Home still use the
+present difference to UTC.
 
 ## Memory
 

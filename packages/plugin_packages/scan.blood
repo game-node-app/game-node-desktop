@@ -132,6 +132,60 @@ fn owner(m: Manager, path: str) -> str needs { std.sys.Process } fails { gn.plug
     owner_in(m, r.stdout)
 }
 
+/// The sizes in an answer with one `name size` per line; `unit` is what the manager counts in.
+pub fn sizes_in(answer: str, unit: u64) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for line in answer.split("\n") {
+        let words = std.text.split_whitespace(line)
+        if words.len() != 2u64 { continue }
+        let n = std.num.parse_u64(words[1]) ?? 0u64
+        if n > 0u64 && n < 1u64 << 40u32 && !out.contains(words[0]) { out.insert(words[0].clone(), n * unit) }
+    }
+    out
+}
+
+/// The package of a folder name of pacman, `name-version-release`.
+fn package_of(name: str) -> str {
+    let cut = name.len()
+    for _ in 0..2u64 {
+        while cut > 0u64 && name.byte(cut - 1u64) != '-' { cut -= 1u64 }
+        if cut == 0u64 { return "" }
+        cut -= 1u64
+    }
+    name[0u64..cut].clone()
+}
+
+/// pacman keeps the size in its own files. Its command answers in the language of the user, so it is not asked.
+pub fn pacman_sizes(base: str, wanted: Set<str>) -> Map<str, u64> needs { std.sys.Fs } {
+    let out: Map<str, u64> = Map.new()
+    for e in std.sys.Fs.list(base) ?? [] {
+        let name = package_of(e.name)
+        if !wanted.contains(name) { continue }
+        let lines = (std.sys.Fs.read_text("$base/${e.name}/desc") ?? "").split("\n")
+        for n in 1..lines.len() {
+            if lines[n - 1u64] != "%SIZE%" { continue }
+            let b = std.num.parse_u64(lines[n].trim()) ?? 0u64
+            if b > 0u64 { out.insert(name.clone(), b) }
+        }
+    }
+    out
+}
+
+/// One question for all packages. Without an answer the sizes stay unknown, which is no failure of the scan.
+fn sizes_of(m: Manager, wanted: Set<str>) -> Map<str, u64> needs { std.sys.Fs, std.sys.Process } {
+    if wanted.is_empty() { return Map.new() }
+    let (words, unit): (Vec<str>, u64) = match m {
+        .Pacman => return pacman_sizes("/var/lib/pacman/local", wanted)
+        .Dpkg => (["dpkg-query", "-W", "-f", "$${Package} $${Installed-Size}\\n", "--"], 1024u64)
+        .Rpm => (["rpm", "-q", "--qf", "%{NAME} %{LONGSIZE}\\n", "--"], 1u64)
+    }
+    let cmd = std.sys.command(words[0])
+    for n in 1u64..words.len() { std.sys.arg(mut cmd, words[n]) }
+    for id in wanted.items_view() { std.sys.arg(mut cmd, id) }
+    cmd.timeout_ns = PATIENCE
+    try { sizes_in(std.sys.Process.run(cmd)?.stdout, unit) } catch { _ => Map.new() }
+}
+
 fn folder(path: str) -> str { let cut: u64 = 0; for n in 0..path.len() { if path.byte(n) == '/' { cut = n } }; if cut == 0u64 { "/" } else { path[0u64..cut].clone() } }
 
 pub fn scan(search: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Process } fails { gn.plugin.Fault } {
@@ -149,5 +203,7 @@ pub fn scan(search: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Pro
         r.fields.insert("executable", e.program.clone())
         out.records.push(r)
     }
+    let sizes = sizes_of(m, seen)
+    for r in mut out.records { r.size_bytes = sizes.lookup(r.id) }
     out
 }

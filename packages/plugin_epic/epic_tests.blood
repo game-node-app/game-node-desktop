@@ -22,19 +22,22 @@ test "the files of the launcher give the installed games" {
         let at = std.path.join(dir.path(), "Manifests")
         std.sys.Fs.make_dir_all(at)?
         let files = [
-            ("1.item", "{\"FormatVersion\":0,\"AppName\":\"Fir\",\"DisplayName\":\"Fir Tale\",\"InstallLocation\":\"C:\\\\Games\\\\Fir\",\"bIsIncompleteInstall\":false,\"MainGameAppName\":\"Fir\",\"AppCategories\":[\"public\",\"games\"],\"CatalogNamespace\":\"fir-space\",\"CatalogItemId\":\"77\"}")
+            ("1.item", "{\"FormatVersion\":0,\"AppName\":\"Fir\",\"DisplayName\":\"Fir Tale\",\"InstallLocation\":\"C:\\\\Games\\\\Fir\",\"InstallSize\":32769331200,\"bIsIncompleteInstall\":false,\"MainGameAppName\":\"Fir\",\"AppCategories\":[\"public\",\"games\"],\"CatalogNamespace\":\"fir-space\",\"CatalogItemId\":\"77\"}")
             ("2.item", "{\"AppName\":\"FirMap\",\"InstallLocation\":\"C:\\\\Games\\\\Fir\",\"MainGameAppName\":\"Fir\",\"AppCategories\":[\"games\"]}")
             ("3.item", "{\"AppName\":\"UE_5\",\"InstallLocation\":\"C:\\\\UE\",\"AppCategories\":[\"games\"],\"CatalogNamespace\":\"ue\"}")
             ("4.item", "{\"AppName\":\"Half\",\"InstallLocation\":\"C:\\\\Half\",\"bIsIncompleteInstall\":true,\"AppCategories\":[\"games\"]}")
             ("5.item", "{\"AppName\":\"Tool\",\"InstallLocation\":\"C:\\\\Tool\",\"AppCategories\":[\"applications\"]}")
             ("6.item", "not json")
+            ("8.item", "{\"AppName\":\"Odd\",\"InstallLocation\":\"C:\\\\Odd\",\"InstallSize\":\"big\",\"AppCategories\":[\"games\"]}")
             ("7.txt", "{\"AppName\":\"Other\",\"InstallLocation\":\"C:\\\\O\",\"AppCategories\":[\"games\"]}")
         ]
         for f in files { std.sys.Fs.write(std.path.join(at, f.0), std.bytes.of_str(f.1))? }
         let a = scan([std.path.join(dir.path(), "missing"), dir.path()])?
-        assert a.records.len() == 1u64 && a.root == Option.Some(dir.path())
+        assert a.records.len() == 2u64 && a.root == Option.Some(dir.path())
         let g = a.records[0].clone()
         assert g.id == "Fir" && g.name == Option.Some("Fir Tale") && g.install_dir == "C:\\Games\\Fir"
+        // A size that cannot be read does not hide the game.
+        assert g.size_bytes == .Some(32769331200u64) && a.records[1].id == "Odd" && a.records[1].size_bytes is .None
         assert g.fields.lookup("namespace") == Option.Some("fir-space") && g.fields.lookup("catalog_item_id") == Option.Some("77")
         assert scan([std.path.join(dir.path(), "missing")])?.records.is_empty()
     }

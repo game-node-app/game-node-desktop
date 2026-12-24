@@ -44,14 +44,6 @@ fn hand_out(mut c: Core, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Jo
 /// Events that an extension may leave unread.
 const EVENTS_WAIT: u64 = 100
 
-/// The tray icon's title, and its two menu lines.
-fn tray_text(c: Core) -> (str, str, str) {
-    let title = "GameNode"
-    if c.m.running_title() is .Some(t) { title = "GameNode — $t" }
-    let t = host_texts(c)
-    (title, t.tray_open.clone(), t.tray_quit.clone())
-}
-
 /// The snapshot for the interface. The library goes with it: a copy of all rows stays in no other place.
 fn hand_over(mut c: Core) -> gn.contract.Snapshot {
     let library = std.mem.take(mut c.snap.library)
@@ -66,14 +58,14 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
     let c = Core.new(setup.clone(), seconds())
     let ticked: i64 = 0
     let shown: u64 = 0
-    let labels = ("", "", "")
+    let menu = gn.os.TrayMenu {}
     hand_out(mut c, quick, slow, stays, keep, ex)
     while !c.quit {
         let batch: Vec<Msg> = []
         let wait_ns = if c.watched || !c.play.runs.is_empty() { STEP } else { STEP_TRAY }
         if std.sync.Channel.recv_timeout(msgs, wait_ns) is .Ok(m) { batch.push(move m) }
         for _ in 0..400u64 { if std.sync.Channel.try_recv(msgs) is .Ok(m) { batch.push(move m) } else { break } }
-        while gn.os.next_event() is .Some(line) { if line == "tray on" { labels = ("", "", "") }; batch.push(.Outside(line)) }
+        while gn.os.next_event() is .Some(line) { if line == "tray on" { menu = gn.os.TrayMenu {} }; batch.push(.Outside(line)) }
         c.now = seconds()
         let asked = false
         for m in move batch {
@@ -87,8 +79,8 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
         if c.dirty && (asked || at - shown >= CALM) {
             shown = at
             c.publish()
-            let text = tray_text(c)
-            if text != labels { labels = text; gn.os.Native.tray_text(labels.0, labels.1, labels.2) }
+            let next = tray_menu(mut c)
+            if next != menu { menu = move next; gn.os.show_tray(menu) }
             std.sync.Shared.with_mutex(board, |mut b| { b.snap = hand_over(mut c) })
         }
     }
@@ -162,10 +154,10 @@ fn worker(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, idle: std.sy
 /// Owns the database file `path`. The work happens in a task that ends when there is no more of it:
 /// the file is open, and its memory is in use, only until then. When the file cannot be read, the app
 /// works without it to the end, and the file stays as it is.
-pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>) needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let ready = std.sync.Channel.unbounded<StoreJob>()
     let here = std.sync.Shared.new_atomic<u64>(0u64)
-    let lost = std.sync.Shared.new_atomic<u64>(0u64)
+    let known = std.sync.Shared.new_atomic<u64>(FRESH)
     scope {
         let hands: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         loop {
@@ -178,47 +170,64 @@ pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Cha
             if std.sync.Channel.len(ready) == 0u64 || std.sync.Shared.with(here, |a| a.load(.SeqCst)) != 0u64 { continue }
             while hands.len() > 0u64 { try { std.tasks.Task.join_ok(hands.pop()?) } catch { std.NotFound { .. } => break } }
             let _ = std.sync.Shared.with(here, |a| a.fetch_add(1u64, .SeqCst))
-            hands.push(fork { keep(path, ready, msgs, lost, REST); let _ = std.sync.Shared.with(here, |a| a.fetch_sub(1u64, .SeqCst)) })
+            hands.push(fork { keep(path, ready, msgs, known, REST); let _ = std.sync.Shared.with(here, |a| a.fetch_sub(1u64, .SeqCst)) })
         }
         std.sync.Channel.close(ready)
         for h in move hands { std.tasks.Task.join_ok(move h) }
         // What the last task did not see any more.
-        if std.sync.Channel.len(ready) > 0u64 { keep(path, ready, msgs, lost, 0u64) }
+        if std.sync.Channel.len(ready) > 0u64 { keep(path, ready, msgs, known, 0u64) }
     }
     std.sync.Channel.release(move ready)
     std.sync.Shared.release_atomic(move here)
-    std.sync.Shared.release_atomic(move lost)
+    std.sync.Shared.release_atomic(move known)
 }
 
-/// `lost` is not zero when the file could not be read in this run.
-fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, lost: std.sync.Shared<std.sync.Atomic<u64>>, rest: u64) needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Clock } {
+/// `known` is what this run knows about the file: `FRESH` and the values after it. The jobs of `closed_job` run
+/// between two uses of the database, so that they have the file for themselves.
+fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, known: std.sync.Shared<std.sync.Atomic<u64>>, rest: u64) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock } {
     provide { Inbox.Live(msgs) } {
-        let first: Option<StoreJob> = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => .Some(move job), .Err(_) => return }
-        if first is .Some(job) && job is .Log { .. } && std.sync.Channel.len(jobs) == 0u64 { log_job(job); return }
-        let saving: Saving = if std.sync.Shared.with(lost, |a| a.load(.SeqCst)) == 0u64 { .Works } else { .Never }
-        let opts = sql.sqlite.OpenOptions { trusted: true, stmt_cache: .Lru { cap: 128u64 } }
-        let done = saving is .Works && try {
-            provide { sql.sqlite.Open(path, opts) } {
-                gn.store.tune()
-                keep_loop(mut first, jobs, mut saving, rest)
-                gn.store.finish()
-            }
-            true
-        } catch { _ => false }
-        // Secrets and the log do not need the file.
-        if !done {
-            if saving is .Works { saving = .NotNow }
-            try { provide { sql.sqlite.Memory } { keep_loop(mut first, jobs, mut saving, rest) } } catch { _ => {} }
+        let next: Option<StoreJob> = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => .Some(move job), .Err(_) => return }
+        if next is .Some(job) && job is .Log { .. } && std.sync.Channel.len(jobs) == 0u64 { log_job(job); return }
+        let state = std.sync.Shared.with(known, |a| a.load(.SeqCst))
+        while next is .Some(_) {
+            if next is .Some(job) && wants_closed(job) {
+                state = closed_job(job, path, state)
+                next = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => .Some(move job), .Err(_) => .None }
+            } else { use_file(path, mut next, jobs, mut state, rest) }
         }
-        if saving is .Never { std.sync.Shared.with(lost, |a| a.store(1u64, .SeqCst)) }
+        std.sync.Shared.with(known, |a| a.store(state, .SeqCst))
         let _ = std.mem.trim_heap()
     }
 }
 
-/// Answers `first` and then more jobs, until none came for `rest` or the channel closed.
-fn keep_loop(mut first: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut saving: Saving, rest: u64) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
-    if std.mem.take(mut first) is .Some(job) { run_store(job, mut saving) }
+/// Opens the file and works in it. A job that needs it closed comes back in `next`.
+fn use_file(path: str, mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut state: u64, rest: u64) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock } {
+    if state == FRESH {
+        state = GOOD
+        if ready_file(path) is .Some(p) { state = LOST; Inbox.put(.Trouble(p)) }
+    }
+    let saving: Saving = if state == GOOD { .Works } else if state == LOST { .Never } else { .Replaced }
+    let done = saving is .Works && try {
+        provide { sql.sqlite.Open(path, gn.store.open_options()) } {
+            gn.store.tune()
+            keep_loop(mut next, jobs, mut saving, rest)
+            gn.store.finish()
+        }
+        true
+    } catch { _ => false }
+    // Secrets and the log do not need the file.
+    if !done {
+        if saving is .Works { saving = .NotNow }
+        try { provide { sql.sqlite.Memory } { keep_loop(mut next, jobs, mut saving, rest) } } catch { _ => { next = .None } }
+    }
+    if saving is .Never { state = LOST }
+}
+
+/// Answers `next` and then more jobs, until none came for `rest`, the channel closed, or `next` needs the file closed.
+fn keep_loop(mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut saving: Saving, rest: u64) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs } {
     loop {
-        match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => run_store(job, mut saving), .Err(_) => return }
+        if next is .Some(job) && wants_closed(job) { return }
+        if std.mem.take(mut next) is .Some(job) { run_store(job, mut saving) }
+        match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => { next = .Some(move job) }, .Err(_) => return }
     }
 }

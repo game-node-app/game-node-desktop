@@ -110,6 +110,8 @@ pub struct PlaytimeView {
     pub seconds: Option<i64> = .None,
     pub source: PlaytimeSource,
     pub last_played_at: Option<i64> = .None,
+    /// The part of `seconds` that other computers of the account measured.
+    pub elsewhere: i64 = 0,
 }
 
 /// The counts one completed playtime submission pass leaves for its account.
@@ -129,6 +131,8 @@ pub struct SyncView {
     pub explained: bool,
     pub summary: Option<SyncSummary> = .None,
     pub running: bool,
+    /// Measured play time waits until the user answers the note about it.
+    pub measured_notice: bool = false,
 }
 
 /// Every preference is stored per PC, independently of the signed-in account.

@@ -1,17 +1,22 @@
 /// GameNode Desktop.
 ///
 ///     gamenode [--background] [ADDRESS]
+///     gamenode --restart                      (the program starts this itself; see `Start.again`)
 ///     gamenode --recap-image TEXT... [FILE]    (the program starts this itself; see `session_image`)
 ///
 /// `ADDRESS` is what the browser sends back after a sign-in. A second start gives its request to the
 /// first one and ends.
 namespace gamenode
 
-struct Start { background: bool = false, address: str = "" }
+/// `again` when the old process of this program started it, after a change of the saved data.
+struct Start { background: bool = false, again: bool = false, address: str = "" }
+
+/// How often a program that starts again looks whether the old one ended, every 100 ms.
+const OLD_ONE_ENDS: u64 = 300
 
 fn arguments() -> Start needs { std.sys.Env } {
     let s = Start {}
-    for a in std.os.args() { if a == "--background" { s.background = true } else if s.address.is_empty() && a.contains("://") { s.address = a.clone() } }
+    for a in std.os.args() { if a == "--background" { s.background = true } else if a == gn.contract.RESTART { s.again = true } else if s.address.is_empty() && a.contains("://") { s.address = a.clone() } }
     s
 }
 
@@ -115,6 +120,18 @@ fn session_image() -> Option<u8> needs { ui.WindowHost, gn.os.Native, std.sys.En
     .Some(if gn.os.Native.copy_image(file, made.pixels, made.w, made.h) == 0i32 { 0u8 } else { 1u8 })
 }
 
+/// Whether this process is the one that runs. After a change of the saved data the old process still saves and
+/// ends, so a new one waits for it: the word "background" changes nothing there.
+fn claimed(dir: str, asked: str, again: bool) -> gn.os.Instance needs { gn.os.Native, std.tasks.Tasks } {
+    if again {
+        for _ in 0..OLD_ONE_ENDS {
+            if gn.os.claim_instance(dir, "background") is .First { return .First }
+            try { std.tasks.sleep(std.time.millis(100))? } catch { _ => break }
+        }
+    }
+    gn.os.claim_instance(dir, asked)
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
         if session_image() is .Some(code) { return code }
@@ -123,7 +140,7 @@ pub fn main() -> u8 {
         let made = try { paths.ensure_data_dir()?; true } catch { _ => false }
         if !made { return 1u8 }
         let asked = if !start.address.is_empty() { start.address.clone() } else if start.background { "background" } else { "show" }
-        if gn.os.claim_instance(paths.data_dir(), asked) is .Forwarded { return 0u8 }
+        if claimed(paths.data_dir(), asked, start.again) is .Forwarded { return 0u8 }
         let exe = gn.os.own_path()
         let assets = assets_folder()
         // The plugins of the app: one folder each.

@@ -1,0 +1,125 @@
+namespace gn.engine
+
+fn t_personal() -> Personal {
+    Personal { home: "/home/ana.souza", accounts: ["user-81f2", "Ana S.", "ana_plays", "76561198000000001"], titles: ["Hollow Knight", "Portal™", "Pokémon", "Go", "HollowKnightGame"], stores: ["shop", "manual"] }
+}
+fn t_clean(line: str) -> str { Cleaner.of(t_personal()).line(line) }
+fn t_windows(line: str) -> str { Cleaner.of(Personal { home: "C:\\Users\\João Silva" }).line(line) }
+
+test "a normal line stays as it is" {
+    for line in [
+        "2026-12-24T09:23:11Z INFO GameNode Desktop 0.1.0 starts on Ubuntu 26.04 (x86_64)"
+        "2026-12-24T09:23:12Z WARN shop scan failed: could not read (os error 13)"
+        "2026-12-24T09:23:12Z INFO shop scan found 1385 games"
+        "2026-12-24T09:23:12Z WARN playtime not sent: GameNode refused the session"
+        "2026-12-24T09:23:12Z WARN plugin com.example.shelf: 0x80070005 at C:\\Program Files\\GameNode\\gamenode.exe"
+        "2026-12-24T09:23:12Z WARN shared library: 100% of ação, 5%, %"
+        "… (earlier lines omitted)"
+        ""
+    ] { assert t_clean(line) == line }
+}
+
+test "the folder of the user goes away in every writing" {
+    for line in ["no /home/ana.souza/games", "no /HOME/Ana.Souza/games", "no //home//ana.souza/games", "no %2Fhome%2Fana.souza/games", "no %252Fhome%252Fana%252Esouza/games", "no \\home\\ana.souza/games"] { assert t_clean(line) == "no <home>/games" }
+    assert t_clean("cannot open /home/ana.souza") == "cannot open <home>"
+    assert t_clean("cannot open file:///home/ana.souza/x") == "cannot open file://<home>/x"
+    assert t_clean("owner ANA.SOUZA, not root") == "owner <user>, not root"
+}
+
+test "a Windows folder goes away in every writing" {
+    for line in [
+        "no C:\\Users\\João Silva\\AppData", "no c:\\users\\joão silva\\AppData", "no C:\\USERS\\JOÃO SILVA\\AppData", "no C:/Users/João Silva\\AppData", "no C:\\\\Users\\\\João Silva\\AppData"
+        "no C%3A%5CUsers%5CJo%C3%A3o%20Silva\\AppData", "no c%3a%2fusers%2fjo%c3%a3o%20silva\\AppData", "no C%253A%255CUsers%255CJo%25C3%25A3o%2520Silva\\AppData"
+    ] { assert t_windows(line) == "no <home>\\AppData" }
+    assert t_windows("at file:///C:/Users/Jo%C3%A3o%20Silva/x.txt") == "at file:///<home>/x.txt"
+    assert t_windows("the user joão silva has no rights") == "the user <user> has no rights"
+    assert t_windows("D:\\Saves\\João Silva\\slot1") == "D:\\Saves\\<user>\\slot1"
+}
+
+test "the folders of other people lose their names" {
+    assert t_clean("no /home/bob/x") == "no /home/<user>/x"
+    assert t_clean("no /home/ana.souza-old/x") == "no /home/<user>/x"
+    assert t_clean("no /home/bob: not found") == "no /home/<user>: not found"
+    assert t_clean("no /mnt/c/Users/Bob Lee/x") == "no /mnt/c/Users/<user>/x"
+    assert t_clean("no C:\\Users\\BOBLEE~1\\x") == "no C:\\Users\\<user>\\x"
+    assert t_clean("no D:\\USERS\\Bob O'Lee\\x") == "no D:\\USERS\\<user>\\x"
+    assert t_clean("no C:\\\\Users\\\\Bob\\\\x") == "no C:\\\\Users\\\\<user>\\\\x"
+    assert t_clean("no C%3A%5Cusers%5CBob%20Lee%5Cx") == "no C%3A%5Cusers%5C<user>%5Cx"
+    assert t_clean("no C:\\Documents and Settings\\Bob\\x") == "no C:\\Documents and Settings\\<user>\\x"
+    assert t_clean("no /run/media/bob/Disk") == "no /run/media/<user>/Disk"
+}
+
+test "accounts, ids and e-mail addresses go away" {
+    assert t_clean("hello Ana S., ANA_PLAYS and user-81f2") == "hello <account>, <account> and <account>"
+    assert t_clean("bananas stay") == "bananas stay"
+    assert t_clean("id 76561198000000001, 76561198999999999 and 12345") == "id <account>, <id> and <id>"
+    assert t_clean("mail bob.lee+games@example.com.") == "mail <e-mail>"
+    assert t_clean("mail bob%40example.com") == "mail <e-mail>"
+    assert t_clean("game shop:10 and manual:a-b, not other:10") == "game shop:<id> and manual:<id>, not other:10"
+    assert t_clean("entry 3f2b8c1e-0d4a-4b7e-9a51-6c2d8e7f0a13") == "entry <token>"
+}
+
+test "tokens and passwords go away" {
+    assert t_clean("Authorization: Bearer abc.def ghi") == "Authorization: <removed>"
+    assert t_clean("used bearer abc.def now") == "used bearer <removed> now"
+    assert t_clean("Cookie: a=b; c=d") == "Cookie: <removed>"
+    assert t_clean("{\"access_token\":\"abc def\",\"n\":1}") == "{\"access_token\":\"<removed>\",\"n\":1}"
+    assert t_clean("refresh-token = abc, code=x1 done") == "refresh-token = <removed>, code=<removed> done"
+    assert t_clean("password: my long phrase") == "password: <removed>"
+    assert t_clean("got eyJhbGciOi.eyJzdWIi.c2ln here") == "got <token> here"
+    assert t_clean("got 9f86d081884c7d659a2feaa0c55ad015 here") == "got <token> here"
+    assert t_clean("got q83vEjRWeJCrze8SNFZ4kKvN7w+/a9== here") == "got <token> here"
+}
+
+test "addresses lose their parameters and sign-ins" {
+    assert t_clean("GET https://api.example.com/v1/list?user=1&t=abc failed") == "GET https://api.example.com/v1/list?<removed> failed"
+    assert t_clean("GET https://api.example.com/v1#abc failed") == "GET https://api.example.com/v1?<removed> failed"
+    assert t_clean("GET https://bob:pw@example.com/x") == "GET https://<removed>@example.com/x"
+    assert t_clean("GET https://example.com/users/bob/games/123456 failed") == "GET https://example.com/users/<user>/games/<id> failed"
+    assert t_clean("open app.gamenode:/callback?code=abc%20def end") == "open app.gamenode:/callback?<removed> end"
+    assert t_clean("at https%3A%2F%2Fexample.com%2Fx%3Ft%3Dabc end") == "at https%3A%2F%2Fexample.com%2Fx?<removed> end"
+    assert t_clean("open shop://run/730 at http://127.0.0.1:8080/v1") == "open shop://run/<id> at http://127.0.0.1:8080/v1"
+    assert t_clean("really? yes") == "really? yes"
+}
+
+test "names of games go away when the user did not agree" {
+    assert t_clean("saves not found: hollow knight in D:\\Games\\HollowKnightGame\\x") == "saves not found: <game> in D:\\Games\\<game>\\x"
+    assert t_clean("POKÉMON, Portal™ and GO; Google stays") == "<game>, <game> and <game>; Google stays"
+    let agreed = Cleaner.of(Personal { home: "/home/ana" })
+    assert agreed.line("saves not found: Hollow Knight in /home/ana/x") == "saves not found: Hollow Knight in <home>/x"
+}
+
+test "the report has the state of the app and the cleaned log, and only the newest answer counts" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-report")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("store/shop", "cookie"))
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let start = setup(dir.path())
+            start.home = "/home/maria"
+            let c = Core.new(move start, 1000)
+            settle_all(mut c, lab)
+            write_log(c.setup.paths.logs_dir(), "gamenode.2999-01-01.log", ["line $n" for n in 0..150])
+            write_log(c.setup.paths.logs_dir(), "gamenode.2999-01-01.log", ["saves not found: Portal, account ana (s1) in /HOME/Maria/x"])
+            c.handle(.Command(.LoadReport { titles: false }))
+            assert c.snap.report.state is .Loading && !c.snap.report.ready(true) && c.snap.report.ready(false)
+            settle_all(mut c, lab)
+            let r = c.snap.report.clone()
+            assert r.ready(true) && r.log.len() == 100u64
+            assert r.log[99] == "saves not found: <game>, account <account> (<account>) in <home>/x"
+            let facts = std.text.join(r.lines(false), "\n")
+            assert facts.contains("- shop: on, account Connected") && facts.contains("Database: in order") && facts.contains("- org.example.shop 1.0.0: on")
+            assert !facts.contains("ana") && !facts.contains("s1") && !facts.contains("Portal")
+            assert r.lines(true).len() == r.facts.len() + 102u64
+            c.handle(.Command(.LoadReport { titles: true }))
+            settle_all(mut c, lab)
+            assert c.snap.report.log[99] == "saves not found: Portal, account <account> (<account>) in <home>/x"
+            // The user takes it back before the first answer comes.
+            c.handle(.Command(.LoadReport { titles: false }))
+            c.handle(.ReportLines { titles: true, lines: .Some(["Portal"]) })
+            assert c.snap.report.state is .Loading && c.snap.report.log.is_empty()
+        }
+    }
+}

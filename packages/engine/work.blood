@@ -54,16 +54,16 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
             Inbox.put(.Captures { recap, files: captures_in(folders, from, to) })
         }
         .FindAllCaptures { search, root, place, id, spans } => Inbox.put(.AllCaptures { search, list: all_captures(capture_places(root, place, id), gn.os.capture_folders(), spans) })
-        .ReadRating { recap, api, game_id } => {
+        .ReadRating { op, api, game_id } => {
             let error: Option<gn.contract.ApiError> = .None
             let rating: gn.contract.RecapRating = .Failed
             try { rating = .Known(match api.review(game_id)? { .Some(r) => .Some(r.rating), .None => .None }) } catch { e => { error = .Some(e) } }
-            Inbox.put(.RatingRead { recap, rating })
+            Inbox.put(.RatingRead { op, game_id, rating })
             rejected(error)
         }
-        .Rate { api, game_id, rating } => {
+        .Rate { op, api, game_id, rating } => {
             let error: Option<gn.contract.ApiError> = try { api.rate(game_id, rating)?; .None } catch { e => .Some(e) }
-            Inbox.put(.Rated(error is .None))
+            Inbox.put(.Rated { op, game_id, ok: error is .None })
             rejected(error)
         }
         .SendCapture { share, account, api, file, capture } => {
@@ -71,12 +71,15 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
             Inbox.put(.CaptureSent { share, account: account.clone(), file: file.clone(), trouble })
             if trouble is .Some(.Rejected) { rejected(.Some(.Rejected)) }
         }
+        .Restart(exe) => Inbox.put(.Copies(.Restarted(try { let _ = gn.os.Desk.spawn("", [exe.clone(), gn.contract.RESTART.clone()])?; true } catch { _ => false })))
         .FindStorage => { if !gn.os.has_secret_storage() { Inbox.put(.Storage(.PrivateFile)) } }
         .StopGame(pids) => { for p in pids { let _ = try { gn.os.Desk.stop(p)?; true } catch { _ => false } } }
         .Mural(dir) => Inbox.put(.Mural(mural(dir)))
         .Processes(rules) => Inbox.put(.Processes(try { .Some(gn.os.Desk.processes(rules)?) } catch { _ => Option<Vec<gn.os.Process>>.None }))
         .Counters { gen, stores } => Inbox.put(.Counters { gen, list: [(s.store.clone(), Stores.counters(s.start, s.session)) for s in stores] })
         .Submit { gen, api, list } => submit_job(gen, api, list)
+        .ReadMeasured { gen, api } => read_measured_job(gen, api)
+        .SendMeasured { gen, api, device, list } => send_measured_job(gen, api, device, list)
         .Achievements { store, start, gen, session, ids, pt_br } => Inbox.put(.Achievements { store: store.clone(), gen, results: Stores.achievements(start, session, ids, pt_br) })
         .Icons { covers, hosts, urls } => {
             let results: Vec<(str, Option<str>)> = [(u.clone(), icon(u, covers, hosts)) for u in urls]
@@ -88,6 +91,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ClearIcons(covers) => { let _ = try { std.sys.Fs.remove_tree("$covers/$ICONS")?; true } catch { _ => false }; Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS"))) }
         .Autostart { exe, on, background, before } => { if !(try { gn.os.set_autostart(exe, on, background)?; true } catch { _ => false }) { if before is .Some(b) { Inbox.put(.SettingFailed(b)) } } }
         .ReadLog(dir) => Inbox.put(.LogLines(log_tail(dir)))
+        .ReadReport { dir, hide, titles } => Inbox.put(.ReportLines { titles, lines: report_log(dir, hide) })
         .Local(j) => local_job(j)
         .Tool(j) => tool_job(j)
         .Plugin(j) => plugin_job(move j)

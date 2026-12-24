@@ -28,26 +28,30 @@ pub enum Msg {
     Processes(Option<Vec<gn.os.Process>>)
     Counters { gen: u64, list: Vec<(str, StoreCounters)> }
     Submitted { gen: u64, results: Vec<SubmitResult>, stopped: SubmitStop }
+    MeasuredRead { gen: u64, list: Vec<gn.account.DeviceCounter>, error: Option<gn.account.CounterError> }
+    /// `taken` answers each counter of `list`.
+    MeasuredSent { gen: u64, list: Vec<gn.account.PlayCounter>, taken: Vec<bool>, error: Option<gn.account.CounterError> }
     Achievements { store: str, gen: u64, results: Vec<AchResult> }
     /// The saved games, without their lists.
     AchievementCache { store: str, account: str, games: Vec<(str, gn.store.AchGame)> }
     /// The saved list of the game that the interface opened.
     AchievementList { store: str, account: str, id: str, list: Vec<gn.contract.AchievementRecord> }
     Opened(bool)
-    /// The user's rating of the game of a recap, by the number of the recap.
     Captures { recap: u64, files: Vec<str> }
     AllCaptures { search: u64, list: Vec<gn.contract.DiaryCapture> }
     /// One capture went to GameNode, or not. `account` is the user who sent it.
     CaptureSent { share: u64, account: str, file: str, trouble: Option<gn.contract.ShareTrouble> }
-    RatingRead { recap: u64, rating: gn.contract.RecapRating }
+    /// The user's rating of a game. `op` is the number of the question.
+    RatingRead { op: u64, game_id: u64, rating: gn.contract.RecapRating }
     /// Whether GameNode saved a rating.
-    Rated(bool)
+    Rated { op: u64, game_id: u64, ok: bool }
     /// Whether a text reached the clipboard.
     Copied(bool)
     ImageCopied(bool)
     SchemeClaimed(str)
     SettingFailed(gn.contract.Settings)
     LogLines(Option<Vec<str>>)
+    ReportLines { titles: bool, lines: Option<Vec<str>> }
     IconBytes(u64)
     /// Addresses of pictures and their files, `.None` for one that did not come.
     Icons(Vec<(str, Option<str>)>)
@@ -58,6 +62,7 @@ pub enum Msg {
     Storage(gn.contract.StorageMethod)
     /// The saved data has a problem that the user must know about.
     Trouble(gn.contract.StorageProblem)
+    Copies(CopyEvent)
     /// A failure that only the log tells.
     Note(str)
     /// A question of a plugin, and one that nobody waits for any more.
@@ -96,10 +101,12 @@ pub enum Job {
     FindCaptures { recap: u64, root: str, place: str, id: str, from: i64, to: i64 }
     /// All pictures of a game: `spans` are its sessions.
     FindAllCaptures { search: u64, root: str, place: str, id: str, spans: Vec<(i64, i64)> }
-    ReadRating { recap: u64, api: gn.account.Api, game_id: u64 }
-    Rate { api: gn.account.Api, game_id: u64, rating: u64 }
+    ReadRating { op: u64, api: gn.account.Api, game_id: u64 }
+    Rate { op: u64, api: gn.account.Api, game_id: u64, rating: u64 }
     /// Reads `file` and sends it; `capture` has the rest.
     SendCapture { share: u64, account: str, api: gn.account.Api, file: str, capture: gn.account.Capture }
+    /// Starts this program a second time. That process waits until this one ended.
+    Restart(str)
     /// Looks whether the system can keep secrets.
     FindStorage
     StopGame(Vec<u32>)
@@ -108,6 +115,8 @@ pub enum Job {
     Processes(Vec<gn.os.ProcessRule>)
     Counters { gen: u64, stores: Vec<CounterAsk> }
     Submit { gen: u64, api: gn.account.Api, list: Vec<Submission> }
+    ReadMeasured { gen: u64, api: gn.account.Api }
+    SendMeasured { gen: u64, api: gn.account.Api, device: str, list: Vec<gn.account.PlayCounter> }
     Achievements { store: str, start: gn.plugin_host.Start, gen: u64, session: StoreSession, ids: Vec<str>, pt_br: bool }
     /// Gets the achievement pictures of these addresses.
     Icons { covers: str, hosts: Vec<str>, urls: Vec<str> }
@@ -116,6 +125,7 @@ pub enum Job {
     /// `before` comes back when a change by the user fails. The check at start has none.
     Autostart { exe: str, on: bool, background: bool, before: Option<gn.contract.Settings> }
     ReadLog(str)
+    ReadReport { dir: str, hide: Personal, titles: bool }
     Local(LocalJob)
     Tool(ToolJob)
     Plugin(PluginJob)
@@ -141,4 +151,11 @@ pub enum StoreJob {
     LoadAchievements { store: str, account: str }
     ReadAchievements { store: str, account: str, id: str }
     Log { dir: str, name: str, lines: Vec<str> }
+    /// Copies of the database. These run while it is closed.
+    ListCopies
+    /// Makes a copy when the last daily one is a day old.
+    DailyCopy
+    MakeCopy
+    /// Puts the copy with this id in the place of the database, or an empty database without an id.
+    ReplaceData(Option<str>)
 }

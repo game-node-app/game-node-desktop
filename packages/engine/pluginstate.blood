@@ -520,7 +520,7 @@ fn game_line(c: Core, e: gn.library.Entry) -> GameLine {
         if c.m.favorites.get_view(n) is .Some(f) { favorite = f.on }
     }
     if c.m.names.lookup(e.key) is .Some(n) { title = n.clone() }
-    GameLine { key: e.key.clone(), title, store_title: found, provider: e.provider.clone(), store_id: e.store_id.clone(), installed: e.installed, hidden: c.m.hidden.contains(e.key), favorite, running: c.play.runs.contains(e.key), game_id: id, played_seconds: match c.m.playtime.lookup(e.key) { .Some(p) => p.seconds, .None => .None } }
+    GameLine { key: e.key.clone(), title, store_title: found, provider: e.provider.clone(), store_id: e.store_id.clone(), installed: e.installed, hidden: c.m.hidden.contains(e.key), favorite, running: seen_running(c, e.key), game_id: id, played_seconds: match c.m.playtime.lookup(e.key) { .Some(p) => p.seconds, .None => .None } }
 }
 
 fn keys_of(c: Core, at: std.json.Cursor) -> Vec<str> {
@@ -537,7 +537,7 @@ fn done_reply() -> Option<Reply> { .Some(Reply {}) }
 fn question(mut c: Core, q: Question) -> Option<Reply> {
     if c.px.questions.len() >= QUESTIONS || c.px.questions.any(|x| x.plugin == q.plugin && !x.asked) { return no_reply("busy") }
     c.px.questions.push(q.clone())
-    c.snap.raise += 1u64
+    raise(mut c, "")
     .None
 }
 
@@ -640,7 +640,7 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
             c.jobs.push(.Plugin(.Cover { ticket: q.ticket, key: key.clone(), dir: c.setup.paths.covers_dir(), name: "${cover_prefix(gn.contract.store_id_of(key))}${c.now}${c.px.serial}.$end", bytes: data }))
             .None
         }
-        "games.running" => { let keys = c.play.runs.keys(); .Some(Reply { value: "{\"keys\":${std.json.encode(keys)}}" }) }
+        "games.running" => { let keys = c.play.runs.keys().filter(|k| seen_running(c, k)); .Some(Reply { value: "{\"keys\":${std.json.encode(keys)}}" }) }
         "games.launch" | "games.install" => {
             if !known { return no_reply("not_found") }
             launch(mut c, key, if q.method == "games.launch" { .Play } else { .Install })

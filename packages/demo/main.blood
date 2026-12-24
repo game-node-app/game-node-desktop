@@ -1,9 +1,10 @@
 /// `gn.demo`: the whole interface over made-up games, with no account, network or files.
 ///
 ///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|empty|no-installed|fresh]
-///             [--scanning] [--discoveries] [--claim] [--sync-first] [--offline] [--linux] [--pending]
+///             [--scanning] [--discoveries] [--claim] [--sync-first] [--measured] [--offline] [--linux] [--pending]
 ///             [--plugin review|refused|bundle|folder|launch|form|note]
 ///             [--storage newer|unreadable|not-saved] [--recap KEY]
+///             [--rating loading|unread|unsaved]
 ///             [--go STEP]...
 ///
 /// `--go` opens a part of the interface at the start, for pictures; see `step`.
@@ -29,6 +30,11 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "saves" => .Show(.Saves(value.clone()))
         "licenses" => .Show(.Licenses)
         "log" => .Show(.Log)
+        "report" => .Show(.Report)
+        "copies" => .Show(.DataCopies)
+        "copies-ask" => .All([.Show(.DataCopies), .Show(.DataRestore(gn.mock.COPY_ID.clone()))])
+        "copies-empty" => .Show(.DataEmpty)
+        "copies-make" => .Do(.Copies(.Make))
         "discard" => .Show(.DiscardDraft)
         "remove-plugin" => .Show(.RemovePlugin(value.clone()))
         // Makes a window taller, for a picture of a long page.
@@ -51,6 +57,7 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "details" => .Lib(.SetDetailOpen(value != "off"))
         "achievements" => .Do(.LoadAchievements(value.clone()))
         "recap" => .Do(.Recap(.Open))
+        "rate" => { let at = value.find("=") ?? 0u64; .Do(.Rating(.Set { game_id: std.num.parse_u64(value[0..at]) ?? 0u64, rating: std.num.parse_u64(value[at + 1u64..value.len()]) ?? 0u64 })) }
         "diary" => .Diary(value.clone())
         "share" => .Share { key: value.clone(), picks: [] }
         "share-pick" => .SharePick(value.clone())
@@ -87,14 +94,16 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--discoveries" => { f.scenario.discoveries = true }
             "--claim" => { f.scenario.claim = true }
             "--sync-first" => { f.scenario.sync_first = true }
+            "--measured" => { f.scenario.measured = true }
             "--offline" => { f.scenario.offline = true }
             "--linux" => { f.scenario.linux = true }
             "--pending" => { f.scenario.signed_out = true; f.scenario.sign_in_pending = true }
             "--library" => { f.scenario.library = move next }
+            "--rating" => { f.scenario.rating = move next }
             "--recap" => { f.scenario.recap = move next }
             "--steam" => { f.scenario.steam = match next { "expired" => .Expired, "unreachable" => .Unreachable, "none" => .NotConnected, "signing" => .SigningIn, "error" => .CredentialError, _ => .Connected } }
             "--size" => { let at = next.find("x") ?? 0u64; f.w = (std.num.parse_u64(next[0..at]) ?? 1280u64).to_u32(); f.h = (std.num.parse_u64(next[at + 1u64..next.len()]) ?? 800u64).to_u32() }
-            "--storage" => { f.scenario.storage = .Some(match next { "newer" => .Newer, "not-saved" => .NotSaved, _ => .Unreadable }) }
+            "--storage" => { f.scenario.storage = .Some(match next { "newer" => .Newer, "not-copied" => .NotCopied, "not-saved" => .NotSaved, _ => .Unreadable }) }
             "--plugin" => { f.scenario.plugin = move next }
             "--root" => { f.root = move next }
             "--card" => { f.card = move next }

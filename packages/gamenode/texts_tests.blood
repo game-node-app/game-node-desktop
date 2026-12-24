@@ -8,6 +8,7 @@ test "the tray has its texts in both languages" {
         let (en, pt) = (host_texts(.En), host_texts(.PtBr))
         assert en.tray_open == "Open GameNode" && en.tray_quit == "Quit"
         assert pt.tray_open == "Abrir o GameNode" && pt.tray_quit == "Sair"
+        assert en.tray_running == "Playing {} · since {}" && pt.tray_running == "Jogando {} · desde {}"
         assert en.drm_free == "DRM-free" && pt.pick_watch == "Escolha uma pasta para acompanhar"
     }
 }

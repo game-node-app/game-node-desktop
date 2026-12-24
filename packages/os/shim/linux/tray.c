@@ -1,4 +1,4 @@
-/* A StatusNotifierItem with a two-line menu, drawn by the desktop's own panel, and its notifications. */
+/* A StatusNotifierItem with a menu, drawn by the desktop's own panel, and its notifications. */
 #include "../work.h"
 
 #include <gio/gio.h>
@@ -32,10 +32,17 @@ static const char xml[] =
     "<method name='AboutToShow'><arg type='i' direction='in'/><arg type='b' direction='out'/></method>"
     "<signal name='LayoutUpdated'><arg type='u'/><arg type='i'/></signal></interface></node>";
 
+/* The numbers of the menu lines. A game has GAME plus its own number, which the app never gives to another one. */
+enum { OPEN = 1, QUIT = 2, RUNNING = 3, LINE = 4, GAME = 100 };
+enum { GAMES = 5, LABEL = 512, MENU_ROWS = GAMES + 5 };
+
+struct game { int number; char label[LABEL]; };
+
 static struct {
     uint8_t pixels[64 * 64 * 4];
     int side;
-    char title[64], open[128], quit[128];
+    char title[64], open[128], quit[128], running[LABEL];
+    struct game games[GAMES];
 } tray;
 
 static GMainContext *tray_context;
@@ -55,15 +62,41 @@ static GVariant *icon(void) {
 static GVariant *item_props(int id) {
     GVariantBuilder b;
     g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
-    if (id == 1) g_variant_builder_add(&b, "{sv}", "label", g_variant_new_string(tray.open));
-    if (id == 2) g_variant_builder_add(&b, "{sv}", "label", g_variant_new_string(tray.quit));
+    if (id == OPEN) g_variant_builder_add(&b, "{sv}", "label", g_variant_new_string(tray.open));
+    if (id == QUIT) g_variant_builder_add(&b, "{sv}", "label", g_variant_new_string(tray.quit));
+    if (id == RUNNING) {
+        g_variant_builder_add(&b, "{sv}", "label", g_variant_new_string(tray.running));
+        g_variant_builder_add(&b, "{sv}", "enabled", g_variant_new_boolean(FALSE));
+    }
+    if (id == LINE) g_variant_builder_add(&b, "{sv}", "type", g_variant_new_string("separator"));
+    for (int n = 0; n < GAMES; n++)
+        if (tray.games[n].number > 0 && id == GAME + tray.games[n].number)
+            g_variant_builder_add(&b, "{sv}", "label", g_variant_new_string(tray.games[n].label));
     if (id == 0) g_variant_builder_add(&b, "{sv}", "children-display", g_variant_new_string("submenu"));
     return g_variant_builder_end(&b);
 }
 
+/* The lines of the menu from top to bottom. */
+static int menu_rows(int rows[MENU_ROWS]) {
+    int count = 0;
+    if (tray.running[0] != 0) rows[count++] = RUNNING;
+    for (int n = 0; n < GAMES; n++)
+        if (tray.games[n].number > 0) rows[count++] = GAME + tray.games[n].number;
+    if (count > 0) rows[count++] = LINE;
+    rows[count++] = OPEN;
+    rows[count++] = QUIT;
+    return count;
+}
+
+/* The panel can still show an older menu, so a game does not have to be in the list any more. */
 static void clicked(int id) {
-    if (id == 1) event_name("show");
-    if (id == 2) event_name("quit");
+    if (id == OPEN) event_name("show");
+    if (id == QUIT) event_name("quit");
+    if (id > GAME) {
+        char line[32];
+        snprintf(line, sizeof line, "play %d", id - GAME);
+        event_name(line);
+    }
 }
 
 static void on_call(GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *method,
@@ -74,14 +107,19 @@ static void on_call(GDBusConnection *bus, const char *sender, const char *path, 
     } else if (strcmp(method, "GetLayout") == 0) {
         GVariantBuilder rows;
         g_variant_builder_init(&rows, G_VARIANT_TYPE("av"));
-        for (int id = 1; id <= 2; id++)
-            g_variant_builder_add(&rows, "v", g_variant_new("(i@a{sv}av)", id, item_props(id), NULL));
+        int ids[MENU_ROWS];
+        int count = menu_rows(ids);
+        for (int n = 0; n < count; n++)
+            g_variant_builder_add(&rows, "v", g_variant_new("(i@a{sv}av)", ids[n], item_props(ids[n]), NULL));
         g_dbus_method_invocation_return_value(call, g_variant_new("(u(i@a{sv}av))", tray_revision, 0, item_props(0), &rows));
         return;
     } else if (strcmp(method, "GetGroupProperties") == 0) {
         GVariantBuilder rows;
         g_variant_builder_init(&rows, G_VARIANT_TYPE("a(ia{sv})"));
-        for (int id = 0; id <= 2; id++) g_variant_builder_add(&rows, "(i@a{sv})", id, item_props(id));
+        int ids[MENU_ROWS];
+        int count = menu_rows(ids);
+        g_variant_builder_add(&rows, "(i@a{sv})", 0, item_props(0));
+        for (int n = 0; n < count; n++) g_variant_builder_add(&rows, "(i@a{sv})", ids[n], item_props(ids[n]));
         g_dbus_method_invocation_return_value(call, g_variant_new("(a(ia{sv}))", &rows));
         return;
     } else if (strcmp(method, "GetProperty") == 0) {
@@ -221,7 +259,7 @@ static void put(char *to, size_t room, const uint8_t *text, size_t len) {
     to[len] = 0;
 }
 
-/* `pixels` are square RGBA rows. Menu clicks arrive as the events "show" and "quit". */
+/* `pixels` are square RGBA rows. Menu clicks arrive as the events "show", "quit" and "play" with a number. */
 int32_t gnos_tray(const uint8_t *pixels, size_t pixels_len, uint32_t side, const uint8_t *title, size_t title_len,
                   const uint8_t *open, size_t open_len, const uint8_t *quit, size_t quit_len) {
     if (side == 0 || side > 64 || pixels_len != (size_t)side * side * 4 || tray.side != 0) return GNOS_ERR_FAILED;
@@ -236,13 +274,29 @@ int32_t gnos_tray(const uint8_t *pixels, size_t pixels_len, uint32_t side, const
     return gnos_thread(run_tray, NULL) ? GNOS_OK : GNOS_ERR_FAILED;
 }
 
-struct tray_text { char title[64], open[128], quit[128]; };
+struct tray_text { char title[64], open[128], quit[128], running[LABEL]; struct game games[GAMES]; };
+
+/* `games` has a number, a tab and a label in each line. */
+static void put_games(struct game *to, const uint8_t *text, size_t len) {
+    size_t at = 0;
+    for (int n = 0; n < GAMES && at < len; n++) {
+        int number = 0;
+        while (at < len && text[at] >= '0' && text[at] <= '9' && number < 100000000) number = number * 10 + (text[at++] - '0');
+        size_t from = at < len && text[at] == '\t' ? at + 1 : at;
+        while (at < len && text[at] != '\n') at++;
+        to[n].number = number;
+        put(to[n].label, sizeof to[n].label, text + from, at - from);
+        at++;
+    }
+}
 
 static gboolean set_text(gpointer data) {
     struct tray_text *next = data;
     memcpy(tray.title, next->title, sizeof tray.title);
     memcpy(tray.open, next->open, sizeof tray.open);
     memcpy(tray.quit, next->quit, sizeof tray.quit);
+    memcpy(tray.running, next->running, sizeof tray.running);
+    memcpy(tray.games, next->games, sizeof tray.games);
     tray_revision++;
     if (tray_bus != NULL) {
         g_dbus_connection_emit_signal(tray_bus, NULL, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewTitle", NULL, NULL);
@@ -253,13 +307,16 @@ static gboolean set_text(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-void gnos_tray_text(const uint8_t *title, size_t title_len, const uint8_t *open, size_t open_len, const uint8_t *quit, size_t quit_len) {
+void gnos_tray_text(const uint8_t *title, size_t title_len, const uint8_t *running, size_t running_len, const uint8_t *games,
+                    size_t games_len, const uint8_t *open, size_t open_len, const uint8_t *quit, size_t quit_len) {
     GMainContext *context = g_atomic_pointer_get(&tray_context);
     if (context == NULL) return;
     struct tray_text *next = g_new0(struct tray_text, 1);
     put(next->title, sizeof next->title, title, title_len);
     put(next->open, sizeof next->open, open, open_len);
     put(next->quit, sizeof next->quit, quit, quit_len);
+    put(next->running, sizeof next->running, running, running_len);
+    put_games(next->games, games, games_len);
     GSource *source = g_idle_source_new();
     g_source_set_callback(source, set_text, next, g_free);
     g_source_attach(source, context);

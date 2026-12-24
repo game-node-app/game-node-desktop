@@ -23,8 +23,13 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
             .Saves(key) => saves(a, mut v, key)
             .Licenses => licenses(a, mut v)
             .Log => recent_log(a, mut v)
+            .Report => report_dialog(a, mut v)
             .DiscardDraft => discard_draft(a, mut v)
             .RemovePlugin(id) => remove_plugin(a, mut v, id)
+            .EditSession(id) => edit_session(a, mut v, id)
+            .DataCopies => data_copies(a, mut v)
+            .DataRestore(id) => data_restore(a, mut v, id)
+            .DataEmpty => data_empty(a, mut v)
         }
     }
     if a.snap.local.pending_claim is .Some(c) { claim(a, mut v, c) }
@@ -65,6 +70,11 @@ fn pick_menu(a: App, mut v: ui.View<Msg>, name: str) {
                 let (now, _) = ach_sort(a, x)
                 for s in ACH_SORTS { if x.has_rarity || s.0 is .MostRecent | .Name { items.push(choice_item(a.t(s.2), s.0 == now, .All([.Set { name: "ach-sort", value: s.1.clone() }, .Wheel { list: "ach", dy: -1000000.0, view: 0.0, total: 0.0 }]))) } }
             }
+        }
+        "session" => {
+            right = true
+            w = 180.0
+            items = session_menu(a, rest)
         }
         "target" => { for c in a.snap.local.candidates { if c.fingerprint == rest { for t in c.targets { items.push(choice_item(gn.contract.leaf_of(t), t == found_target(a, c), .Set { name: name.clone(), value: t.clone() })) } } } }
         "editor-target" => {

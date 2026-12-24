@@ -19,7 +19,9 @@ pub enum Menu { None, App, Sort, Group, Filters, SavedView(u64), Game, More, Sta
 pub enum Dialog {
     Settings, Palette, Shortcuts, SaveView, RenameView(u64), DeleteView(u64)
     Discovery, LocalEditor(str), RemoveLocal(str), Saves(str), Share(str)
-    Licenses, Log, DiscardDraft, SyncInfo, RemovePlugin(str)
+    Licenses, Log, Report, DiscardDraft, SyncInfo, RemovePlugin(str), EditSession(str)
+    /// The copies of the data of the app, the question before one of them is used, and the one before an empty start.
+    DataCopies, DataRestore(str), DataEmpty
 }
 
 pub struct Toast {
@@ -102,6 +104,8 @@ pub enum Msg {
     Diary(str)
     /// Deletes a note; a message offers to take it back.
     DropNote(gn.contract.DiaryNote)
+    /// Deletes a session; a message offers to take it back.
+    DropSession(str)
     /// Opens the window that sends captures of a game to GameNode; `picks` come first in it.
     Share { key: str, picks: Vec<str> }
     SharePick(str)
@@ -257,7 +261,12 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     share_notices(mut a, s)
     pages(mut a, s)
     leave_diary(mut a)
+    let called = if s.raise != a.snap.raise { s.raise_game.clone() } else { "" }
     a.snap = move s
+    if !called.is_empty() { show_in_library(mut a, called) }
+    // A session can go away while its window is open.
+    let gone = a.dialogs.filter(|d| d is .EditSession(id) && session_of(a, id) is .None)
+    if !gone.is_empty() { a.dialogs.retain(|d| !gone.contains(d)) }
     for d in a.dialogs.clone() { if d is .LocalEditor(key) { fill_editor(mut a, key, false) } }
     if a.queue_on && had_match && a.snap.library is .Some(l) && l.match_dialog is .None { next_match(mut a) }
     reveal(mut a)
@@ -337,7 +346,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     if x.state is .Connected && a.snap.now - (x.last_checked_at ?? 0) > FRESH { send(mut a, .Account(.Check(x.provider.clone()))) }
                 }
             }
-            if t is .Backups { send(mut a, .Local(.LoadUsage)) }
+            if t is .Backups { open_backups(mut a) }
             if !shown { a.set_text("settings-search", ""); open(mut a, .Settings, mut cmds) }
         }
         .Edit { name, change } => edit(mut a, name, change)
@@ -409,6 +418,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ShowInLibrary(key) => { close_menu(mut a); show_in_library(mut a, key) }
         .Diary(key) => { close_menu(mut a); open_diary(mut a, key) }
         .DropNote(n) => drop_note(mut a, n)
+        .DropSession(id) => { close_menu(mut a); drop_session(mut a, id) }
         .Share { key, picks } => { close_menu(mut a); open_share(mut a, key, picks) }
         .SharePick(file) => share_pick(mut a, file)
         .SaveEditor(key) => save_editor(mut a, key)
@@ -427,6 +437,8 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
     }
 }
+
+fn open_backups(mut a: App) { send(mut a, .Local(.LoadUsage)); send(mut a, .Copies(.Load)) }
 
 fn want(mut a: App, name: str) { a.want_focus = name.clone(); a.field_id.store(0u64, .Relaxed) }
 
@@ -447,9 +459,12 @@ fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) {
             a.set_text("view-name", name)
         }
         .LocalEditor(key) => fill_editor(mut a, key, true)
+        .EditSession(id) => fill_session(mut a, id)
         .RemoveLocal(_) => a.values.insert("remove-again", "")
         .Discovery => a.values.insert("found-again", "")
+        .DataCopies => send(mut a, .Copies(.Load))
         .Log => { a.values.insert("log-copied", ""); send(mut a, .LoadLog) }
+        .Report => { a.values.insert("log-copied", ""); a.values.insert("report-log", "1"); a.scrolls.insert("report", 0.0); send(mut a, .LoadReport { titles: false }) }
         .Saves(key) => {
             a.values.insert("save-files", "")
             a.set_text("save-path", "")
@@ -480,7 +495,7 @@ fn typed(mut a: App, name: str) {
     else if name == "palette" { a.palette_at = 0u64 }
     else if name == "backup-destination" { a.values.insert("draft-destination", "1") }
     else if name == "settings-search" {
-        if first_topic(a) is .Some(t) && t != a.topic && text != a.seen_topic && a.unsaved().is_empty() { a.topic = t; a.visit += 1u64; if t is .Backups { send(mut a, .Local(.LoadUsage)) } }
+        if first_topic(a) is .Some(t) && t != a.topic && text != a.seen_topic && a.unsaved().is_empty() { a.topic = t; a.visit += 1u64; if t is .Backups { open_backups(mut a) } }
         a.seen_topic = move text
     }
     else if name == "catalog" { a.scrolls.insert("catalog", 0.0); let _ = a.values.remove("catalog-pick"); send(mut a, .Library(if text.trim().is_empty() { .CatalogClear } else { .CatalogSearch(move text) })) }

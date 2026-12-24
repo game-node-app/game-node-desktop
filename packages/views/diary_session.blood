@@ -1,0 +1,102 @@
+/// Corrects one session of a diary: another length, or away with it.
+namespace gn.views
+
+const SESSION_W: f32 = 380.0
+
+fn session_of(a: App, id: str) -> Option<gn.contract.DiarySession> {
+    if a.snap.diary is .Some(x) { for s in x.sessions { if s.id == id && s.ended_at is .Some(_) { return .Some(s.clone()) } } }
+    .None
+}
+
+fn session_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    if session_of(a, id) is .None { return [] }
+    [
+        gn.uikit.item(a.t("Diary::Edit…"), .Pencil, .Show(.EditSession(id.clone())))
+        gn.uikit.MenuItem { label: a.t("Diary::Delete"), icon: .Some(.Trash), danger: true, msg: .Some(.DropSession(id.clone())) }
+    ]
+}
+
+/// The hours and minutes of a session, as its window shows them first.
+fn session_length(s: gn.contract.DiarySession) -> (str, str) {
+    let minutes = ((s.ended_at ?? s.started_at) - s.started_at) / 60
+    ("${minutes / 60}", "${minutes % 60}")
+}
+
+fn fill_session(mut a: App, id: str) {
+    let .Some(s) = session_of(a, id) else { return }
+    let (h, m) = session_length(s)
+    a.set_text("session-h", h)
+    a.set_text("session-m", m)
+    want(mut a, "session-h")
+}
+
+/// A field with a whole number; an empty one is 0.
+fn part_of(text: str) -> Option<i64> {
+    let t = text.trim()
+    if t.is_empty() { return .Some(0) }
+    if t.len() > 4u64 { return .None }
+    for n in 0..t.len() { let b = t.byte(n); if b < '0' || b > '9' { return .None } }
+    try { .Some(std.num.parse_i64(t)?) } catch { _ => .None }
+}
+
+/// The length that the fields tell, in seconds.
+fn typed_length(a: App) -> Option<i64> {
+    let .Some(h) = part_of(a.text("session-h")) else { return .None }
+    let .Some(m) = part_of(a.text("session-m")) else { return .None }
+    .Some(h * 3600 + m * 60)
+}
+
+fn problem_text(a: App, s: gn.contract.DiarySession, p: gn.contract.SessionProblem) -> str {
+    match p {
+        .Empty => a.t("Diary::A session has at least one minute. To remove it, delete it.")
+        .TooLong => a.t("Diary::A session has at most 24 hours.")
+        .Future => a.t("Diary::The session would end in the future.")
+        .Overlap => a.t1("Diary::The next session of this game starts at {}.", time_text(a, s.next_at ?? 0))
+        .Running => a.t("Diary::This session still runs.")
+    }
+}
+
+/// Tells that the total does not follow, when the store counts it.
+fn store_total_note(a: App) -> str {
+    if a.snap.diary is .Some(x) && x.total_from_store { a.t1("Diary::The total play time comes from {} and does not change.", x.provider_name) } else { "" }
+}
+
+fn edit_session(a: App, mut v: ui.View<Msg>, id: str) {
+    let .Some(s) = session_of(a, id) else { return }
+    let inner = SESSION_W - 34.0
+    let same = (a.text("session-h").trim().clone(), a.text("session-m").trim().clone()) == session_length(s)
+    let length = typed_length(a)
+    let end = s.started_at + (length ?? 0)
+    // The seconds that the fields do not show stay as long as nobody changes the length.
+    let wrong = if same { "" } else if length is .None { a.t("Diary::Write the hours and the minutes as numbers.") } else if s.problem(end, a.snap.now) is .Some(p) { problem_text(a, s, p) } else { "" }
+    let ready = wrong.is_empty() && !same
+    // An old "Undo" could not put its session back over a longer one.
+    let done: Msg = .All([.Do(.Diary(.EndSession { id: id.clone(), ended_at: end })), .DropToast("session-gone"), .Hide])
+    let p = gn.uikit.sheet(mut v, "edit-session", SESSION_W, 16.0, 14.0, Msg.Hide)
+    if ready { v.key(.Enter, ui.Mods {}, done.clone()) }
+    title(mut v, a.t("Diary::Edit session"))
+    gn.uikit.txt_fill(mut v, "from", "${day_text(a, s.started_at)} · ${a.t1("Detail::Started {}", time_text(a, s.started_at))}", gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+    v.row("n", ui.Box { h: .Hug, gap: 12.0 }, |mut v| {
+        for (key, name, label) in [("h", "session-h", a.t("Diary::Hours")), ("m", "session-m", a.t("Diary::Minutes"))] {
+            gn.uikit.field(mut v, key, label, "", false, (inner - 12.0) / 2.0, |mut v| { field_input(a, mut v, "i", name, label, "0", gn.uikit.Input {}) })
+        }
+    })
+    let to = if same { s.ended_at ?? end } else { end }
+    let line = if wrong.is_empty() { a.t2("Recap::{} to {}", time_text(a, s.started_at), time_text(a, to)) } else { wrong }
+    gn.uikit.para(mut v, "line", line, inner, gn.uikit.Ink { size: 12.0, color: if wrong.is_empty() { gn.uikit.COLOR_TEXT_DIMMED } else { gn.uikit.COLOR_DANGER } })
+    let note = store_total_note(a)
+    if !note.is_empty() { gn.uikit.callout(mut v, "store", .Neutral, .InfoCircle, "", note, inner) }
+    v.row("a", ui.Box { h: .Hug, gap: 8.0, justify: .End }, |mut v| {
+        gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "s", a.t("Diary::Save session"), gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: !ready }, move done)
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+fn drop_session(mut a: App, id: str) {
+    if session_of(a, id) is .None { return }
+    send(mut a, .Diary(.DropSession(id.clone())))
+    let again: Msg = .All([.DropToast("session-gone"), .Do(.Diary(.RestoreSession(id.clone())))])
+    let (title, body, undo) = (a.t("Diary::Session deleted"), store_total_note(a), a.t("Notify::Undo"))
+    a.toast(Toast { id: "session-gone", title, body, actions: [(undo, move again)] })
+}

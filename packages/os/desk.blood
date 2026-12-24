@@ -275,7 +275,7 @@ pub fn claim_instance(dir: str, text: str) -> Instance needs { Native } {
     if r == 1i32 { .First } else if r == 0i32 { .Forwarded } else { .Failed }
 }
 
-/// The next outside event: `show`, `quit`, `tray on`, `tray off`, or what a second process sent.
+/// The next outside event: `show`, `quit`, `play` with a number, `tray on`, `tray off`, or what a second process sent.
 pub fn next_event() -> Option<str> needs { Native } {
     let empty: Vec<u8> = []
     let needed = Native.event_take(mut empty)

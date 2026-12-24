@@ -125,9 +125,29 @@ fn plain_id(s: str) -> bool {
     !s.is_empty() && s.len() <= 128u64
 }
 
-/// Opens and checks one package.
+/// Whether a `plugin.json` says that the plugin knows only messages before the ones of this app. The earlier
+/// editions of GameNode had another shape of this file, so only `api` is read, and nothing here is trusted.
+fn made_for_older(manifest: [u8]) -> bool {
+    if manifest.len() > MAX_TEXT { return false }
+    try {
+        let text = std.text.from_utf8(manifest.to_vec()) ?? return false
+        let last = std.json.Value.parse(text)?.get("api")?.get("max")?.as_str() ?? return false
+        gn.plugin.valid_version(last) && gn.plugin.compare(last, gn.plugin.API) < 0
+    } catch { _ => false }
+}
+
+/// The same for a package inside a bundle: only its `plugin.json` is unpacked.
+fn older_pack(bytes: [u8]) -> bool {
+    if !is_zip(bytes) { return false }
+    let options = zip.Options { max_entries: MAX_FILES, max_archive_bytes: MAX_PACKED, max_entry_bytes: MAX_TEXT, max_inflated_bytes: MAX_TEXT, max_inflate_bytes: MAX_TEXT }
+    try { made_for_older(zip.Archive.from_bytes(bytes)?.bytes(gn.plugin.MANIFEST_FILE, options)?) } catch { _ => false }
+}
+
+/// Opens and checks one package. A package for an older GameNode is refused with the code `older_api` before
+/// the checks of its content, which it cannot pass.
 pub fn read_pack(bytes: [u8]) -> Pack fails { gn.plugin.Bad } {
     let files = unzip(bytes, MAX_PACKED)?
+    if files.lookup(gn.plugin.MANIFEST_FILE) is .Some(old) && made_for_older(old) { fail no("older_api", gn.plugin.MANIFEST_FILE) }
     let m = gn.plugin.Manifest.read(take(files, gn.plugin.MANIFEST_FILE)?, false)?
     let raw = take(files, INTEGRITY)?
     let mark = take(files, SIGNATURE)?
@@ -163,6 +183,12 @@ fn check_bundle(b: BundleFile) -> () fails { gn.plugin.Bad } {
 pub fn read(bytes: [u8]) -> Delivery fails { gn.plugin.Bad } {
     let a = unzip(bytes, MAX_PACKED)?
     if !a.contains(BUNDLE_FILE) { return Delivery { packs: [read_pack(bytes)?], sha256: sum(bytes) } }
+    let looked = 0u64
+    for name in a.keys() {
+        if !name.ends_with(".gnplugin") || looked == MAX_PARTS { continue }
+        looked += 1u64
+        if older_pack(a.lookup(name) ?? []) { fail no("older_api", name) }
+    }
     let raw = take(a, BUNDLE_FILE)?
     let b = try { std.json.Cursor.new(raw).decode<BundleFile>()? } catch { std.json.Bad { .. } => fail no("json", BUNDLE_FILE) }
     check_bundle(b)?

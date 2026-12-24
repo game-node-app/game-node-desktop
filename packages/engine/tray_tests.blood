@@ -1,0 +1,117 @@
+namespace gn.engine
+
+/// A library with these games, `(number, title, last played)`; all are installed and can start.
+fn tray_core(games: Vec<(u64, str, i64)>) -> Core {
+    let words = HostTexts { tray_open: "Open", tray_quit: "Quit", tray_running: "Playing {} · since {}", ..HostTexts.none() }
+    let c = Core.new(Setup { texts_en: words.clone(), texts_pt: HostTexts { tray_running: "Jogando {} · desde {}", ..words }, ..setup("/nowhere") }, 100000)
+    c.booted = true
+    c.m.phase = .Ready
+    c.m.providers = [gn.library.ProviderRef { id: "shop", name: "Shop", can_launch: true }, gn.library.ProviderRef { id: "other", name: "Other", can_launch: true }, gn.library.ProviderRef { id: "closed", name: "Closed", can_launch: false }]
+    for g in games { tray_game(mut c, "shop:${g.0}", g.1, g.2) }
+    c
+}
+
+fn tray_game(mut c: Core, key: str, title: str, at: i64) {
+    c.m.entries.insert(key.clone(), gn.library.Entry { key: key.clone(), provider: gn.contract.provider_of(key), store_id: gn.contract.store_id_of(key), name: .Some(title.clone()), installed: true })
+    c.m.playtime.insert(key.clone(), gn.contract.PlaytimeView { source: .Store, last_played_at: if at == 0 { .None } else { .Some(at) } })
+}
+
+fn tray_change(mut c: Core, key: str, change: |gn.library.Entry| -> gn.library.Entry) { if c.m.entries.lookup(key) is .Some(e) { c.m.entries.insert(key.clone(), change(e.clone())) } }
+fn labels(mut c: Core) -> Vec<str> { [i.label.clone() for i in tray_menu(mut c).items] }
+fn tray_click(mut c: Core, label: str) -> str { for i in tray_menu(mut c).items { if i.label == label { return "play ${i.number}" } }; "play 0" }
+fn started(c: Core) -> Vec<(u64, str)> { let out: Vec<(u64, str)> = []; for j in c.jobs { if j is .OpenGame { seq, address } { out.push((seq, address.clone())) } }; out }
+
+test "the tray has the five newest games that can start" {
+    let c = tray_core([(1u64, "One", 10), (2u64, "Two", 20), (3u64, "Three", 30), (4u64, "Four", 40), (5u64, "Five", 50), (6u64, "Six", 60), (7u64, "Never", 0), (8u64, "Hidden", 95), (9u64, "Gone", 96), (10u64, "Runs", 97), (11u64, "Excluded", 98)])
+    tray_game(mut c, "closed:1", "Cannot start", 99)
+    c.m.hidden.insert("shop:8")
+    c.m.excluded.insert("shop:11")
+    tray_change(mut c, "shop:9", |e| gn.library.Entry { installed: false, owned: true, ..e.clone() })
+    c.m.running.insert("shop:10", 90000)
+    assert labels(mut c) == ["Six", "Five", "Four", "Three", "Two"]
+    // The end of a session counts at once, before the store tells it.
+    c.play.sessions.push(gn.store.PlaySession { id: "s", key: "shop:1", started_at: 60, checkpoint_at: 70, ended_at: .Some(80), game_id: .None })
+    assert labels(mut c) == ["One", "Six", "Five", "Four", "Three"]
+    // Another account loads its library first.
+    c.m.phase = .Loading
+    assert tray_menu(mut c).items.is_empty()
+}
+
+test "the menu changes only when its list changes, and names the game that runs" {
+    let c = tray_core([(1u64, "One", 10), (2u64, "Portal\n2", 20)])
+    let quiet = tray_menu(mut c)
+    c.now += 5000
+    assert tray_menu(mut c) == quiet && quiet.running.is_empty() && quiet.title == "GameNode"
+    c.m.running.insert("shop:2", 86400 + 13 * 3600 + 5 * 60)
+    let m = tray_menu(mut c)
+    assert m.running == "Playing Portal 2 · since 1:05 PM" && m.title.starts_with("GameNode — Portal") && m.items.len() == 1u64
+    c.now += 5000
+    assert tray_menu(mut c) == m
+    c.handle(.Command(.Preference(.Locale(.PtBr))))
+    assert tray_menu(mut c).running == "Jogando Portal 2 · desde 13:05"
+    // A hidden game is in no line.
+    c.m.hidden.insert("shop:2")
+    assert tray_menu(mut c).running.is_empty() && tray_menu(mut c).title == "GameNode"
+}
+
+test "the same game from two stores has the name of its store" {
+    let c = tray_core([(1u64, "Portal", 10), (2u64, "Hades", 20)])
+    tray_game(mut c, "other:1", "Portal", 30)
+    assert labels(mut c) == ["Portal (Other)", "Hades", "Portal (Shop)"]
+}
+
+test "a click on an old menu starts the game that it showed" {
+    let c = tray_core([(1u64, "One", 10), (2u64, "Two", 20)])
+    c.watched = false
+    let one = tray_click(mut c, "One")
+    // While the menu is open, games come and go.
+    for n in 3u64..9u64 { tray_game(mut c, "shop:$n", "New $n", 100 + n.to_i64()) }
+    assert !labels(mut c).contains("One")
+    c.handle(.Outside(one.clone()))
+    assert started(c) == [(c.launch_seq, "shop://run/1")]
+    // It works without the window.
+    assert c.snap.raise == 0u64 && !c.watched
+    c.handle(.Launched { seq: c.launch_seq, error: .None })
+    assert c.snap.raise == 0u64 && c.snap.launch is .None
+    // A game that is gone starts nothing, and nothing takes its number.
+    c.jobs = []
+    let two = tray_click(mut c, "New 8")
+    let _ = c.m.entries.remove("shop:8")
+    tray_game(mut c, "shop:20", "Later", 900)
+    assert tray_click(mut c, "Later") != two
+    c.handle(.Outside(two))
+    assert started(c).is_empty() && c.snap.raise == 1u64 && c.snap.raise_game.is_empty()
+    for bad in ["play 0", "play 99", "play x", "play -1", "play "] { c.handle(.Outside(bad.clone())) }
+    assert started(c).is_empty() && c.snap.raise_game.is_empty()
+}
+
+test "the window opens at the game when its start needs the user" {
+    let c = tray_core([(1u64, "One", 10), (2u64, "Two", 20)])
+    let (one, two) = (tray_click(mut c, "One"), tray_click(mut c, "Two"))
+    c.handle(.Command(.Watch(false)))
+    let target = gn.library.Target { spec: .Executable { root: "/g", path: "two", arguments: [], working_directory: "" }, revision: 1u64, approved: false, available: true }
+    tray_change(mut c, "shop:2", |e| gn.library.Entry { target: .Some(target.clone()), ..e.clone() })
+    assert labels(mut c) == ["Two", "One"]
+    c.handle(.Outside(two))
+    assert c.snap.raise == 1u64 && c.snap.raise_game == "shop:2" && c.watched && c.snap.launch is .None
+    c.publish()
+    assert c.snap.library is .Some(_)
+    // A start that fails later.
+    c.handle(.Command(.Watch(false)))
+    c.handle(.Outside(one.clone()))
+    assert c.snap.raise == 1u64 && !c.watched
+    c.handle(.Launched { seq: c.launch_seq, error: .Some(.NoHandler) })
+    assert c.snap.raise == 2u64 && c.snap.raise_game == "shop:1" && c.watched
+    assert c.snap.launch is .Some(l) && l.failed is .Some(.NoHandler)
+    // The next one has nothing to do with the menu, and the next raise with no game.
+    c.handle(.Command(.Launch { key: "shop:1", kind: .Play }))
+    c.handle(.Launched { seq: c.launch_seq, error: .Some(.NoHandler) })
+    assert c.snap.raise == 2u64
+    c.handle(.Outside("show"))
+    assert c.snap.raise == 3u64 && c.snap.raise_game.is_empty()
+    // A game that runs already does not start again.
+    c.jobs = []
+    c.m.running.insert("shop:1", 90000)
+    c.handle(.Outside(one.clone()))
+    assert started(c).is_empty() && c.snap.raise == 3u64
+}

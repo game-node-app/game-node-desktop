@@ -1,0 +1,139 @@
+/// The user's ratings on GameNode, for the details of a game and for the recap of a session. Both show what is
+/// here, so they always agree. Only the memory keeps it, and only for the account that is open.
+namespace gn.engine
+
+/// The details ask for the rating when the game stayed selected this long, so that a walk through the library
+/// with the arrow keys asks for nothing.
+const RATING_WAIT: i64 = 2
+/// An answer counts for this long.
+const RATING_FRESH: i64 = 600
+
+struct Rated {
+    known: gn.contract.RecapRating = .NotRead
+    read_at: i64 = 0
+    /// The number of the question whose answer counts; 0 for none.
+    reading: u64 = 0
+    /// The rating that goes to GameNode now, with the number of that job, and the one that goes after it. Two
+    /// at the same time could arrive in the wrong order.
+    sending: Option<u64> = .None
+    send: u64 = 0
+    next: Option<u64> = .None
+    unsaved: Option<u64> = .None
+}
+
+/// `shown` is the game of the details, and `due` the time to ask for its rating; 0 when that is done.
+pub struct Ratings { games: Map<u64, Rated> = Map.new(), shown: u64 = 0, due: i64 = 0, count: u64 = 0 }
+
+fn rated_of(c: Core, id: u64) -> Rated { match c.ratings.games.lookup(id) { .Some(r) => r.clone(), .None => Rated {} } }
+
+fn rating_known(r: Rated) -> gn.contract.RecapRating {
+    if r.next is .Some(x) { return .Known(.Some(x)) }
+    if r.sending is .Some(x) { return .Known(.Some(x)) }
+    if r.known is .NotRead && r.reading != 0u64 { .Reading } else { r.known }
+}
+
+fn rating_view(c: Core, row: gn.contract.Row) -> gn.contract.RatingView {
+    let (_, blocked) = recap_place(c, row)
+    let .Some(id) = row.status.game_id() else { return gn.contract.RatingView { blocked } }
+    let r = rated_of(c, id)
+    gn.contract.RatingView { value: rating_known(r), sending: r.sending is .Some(_), unsaved: r.unsaved, blocked }
+}
+
+fn rating_read(mut c: Core, id: u64) {
+    let r = rated_of(c, id)
+    if r.reading != 0u64 || r.sending is .Some(_) { return }
+    c.ratings.count += 1u64
+    r.reading = c.ratings.count
+    if r.known is .Failed { r.known = .NotRead }
+    c.jobs.push(.ReadRating { op: r.reading, api: api_of(c), game_id: id })
+    c.ratings.games.insert(id, move r)
+    c.dirty = true
+}
+
+/// Reads the rating, but not again when the last answer is still good.
+fn rating_want(mut c: Core, id: u64) {
+    let r = rated_of(c, id)
+    if r.known is .Known(_) && c.now - r.read_at < RATING_FRESH { return }
+    rating_read(mut c, id)
+}
+
+fn rating_answer(mut c: Core, op: u64, id: u64, rating: gn.contract.RecapRating) {
+    let r = rated_of(c, id)
+    // A rating that was sent after the question makes its answer an old one.
+    if op == 0u64 || r.reading != op { return }
+    r.reading = 0u64
+    // What the app knows already is better than nothing.
+    if !(rating is .Failed && r.known is .Known(_)) { r.known = rating; r.read_at = c.now }
+    c.ratings.games.insert(id, move r)
+    c.dirty = true
+}
+
+fn rating_input(mut c: Core, x: gn.contract.RatingInput) {
+    match x {
+        .Set { game_id, rating } => rating_set(mut c, game_id, rating)
+        .Retry(id) => { if rated_of(c, id).unsaved is .Some(x) { rating_set(mut c, id, x) } else if c.m.network_block() is .None { rating_read(mut c, id) } }
+        .Drop(id) => { let r = rated_of(c, id); r.unsaved = .None; c.ratings.games.insert(id, move r) }
+    }
+}
+
+/// GameNode has no safe way to take a rating away: only the whole review can go, with its text. So 0 is no rating.
+fn rating_set(mut c: Core, id: u64, stars: u64) {
+    if stars == 0u64 || stars > gn.contract.TOP_RATING { return }
+    let r = rated_of(c, id)
+    r.unsaved = .None
+    if r.sending is .Some(now) { r.next = if now == stars { .None } else { .Some(stars) } }
+    else if r.known == gn.contract.RecapRating.Known(.Some(stars)) {}
+    else if c.m.network_block() is .Some(_) { r.unsaved = .Some(stars); if r.known is .NotRead { r.known = .Failed } }
+    else {
+        c.ratings.count += 1u64
+        r.send = c.ratings.count
+        r.sending = .Some(stars)
+        r.reading = 0u64
+        c.jobs.push(.Rate { op: r.send, api: api_of(c), game_id: id, rating: stars })
+    }
+    c.ratings.games.insert(id, move r)
+    c.dirty = true
+}
+
+fn rating_sent(mut c: Core, op: u64, id: u64, ok: bool) {
+    let r = rated_of(c, id)
+    let .Some(stars) = r.sending else { return }
+    if r.send != op { return }
+    let next = r.next
+    r.sending = .None
+    r.next = .None
+    if ok { r.known = .Known(.Some(stars)); r.read_at = c.now } else if r.known is .NotRead { r.known = .Failed }
+    if !ok && next is .None { r.unsaved = .Some(stars) }
+    c.ratings.games.insert(id, move r)
+    c.dirty = true
+    // Only the last wish of the user counts.
+    if next is .Some(x) { rating_set(mut c, id, x); return }
+    c.snap.ratings_sent += 1u64
+    c.snap.rating_saved = ok
+}
+
+/// The game whose rating the details show now; 0 for none.
+fn rating_shown(c: Core) -> u64 {
+    if !c.watched || !c.m.layout.detail_open || c.m.selected.len() != 1u64 { return 0u64 }
+    for key in c.m.selected.items_view() {
+        let .Some(e) = c.m.entries.get_view(key) else { return 0u64 }
+        let .Some(id) = c.m.match_status(e).game_id() else { return 0u64 }
+        return if c.m.membership_of(id) is .InLibrary { .. } { id } else { 0u64 }
+    }
+    0u64
+}
+
+fn rating_follow(mut c: Core) {
+    let id = rating_shown(c)
+    if id == c.ratings.shown { return }
+    c.ratings.shown = id
+    c.ratings.due = if id == 0u64 { 0 } else { c.now + RATING_WAIT }
+}
+
+/// Without GameNode the question waits until the app may ask it.
+fn rating_tick(mut c: Core) {
+    if c.ratings.due == 0 || c.now < c.ratings.due || c.m.network_block() is .Some(_) { return }
+    c.ratings.due = 0
+    let id = c.ratings.shown
+    rating_want(mut c, id)
+}

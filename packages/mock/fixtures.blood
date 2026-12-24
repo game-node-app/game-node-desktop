@@ -19,6 +19,8 @@ pub struct Scenario {
     pub discoveries: bool = false
     pub claim: bool = false
     pub sync_first: bool = false
+    /// The note about measured play time waits for an answer.
+    pub measured: bool = false
     pub offline: bool = false
     pub linux: bool = false
     /// What is open for the plugins; see `plugin_view`.
@@ -26,6 +28,8 @@ pub struct Scenario {
     pub sign_in_pending: bool = false
     pub storage: Option<gn.contract.StorageProblem> = .None
     pub steam: gn.contract.StoreAccountState = .Connected
+    /// What goes wrong with the ratings: loading, unread or unsaved.
+    pub rating: str = ""
     /// The game whose session just ended.
     pub recap: str = ""
 }
@@ -108,6 +112,8 @@ fn world(s: Scenario, now: i64) -> Made {
         }
         if n == 0u64 && s.library != "variants" { c.running.insert(e.key.clone(), now - 2530) }
         put(mut c, move e, n, .Some(n.to_i64() * 3720), if n == 0u64 { .None } else { .Some(now - n.to_i64() * DAY) })
+        // Its store has no counter, and another computer played it too.
+        if n == 3u64 { c.playtime.insert("gog:4", gn.contract.PlaytimeView { seconds: .Some(12 * 3600 + 30 * 3600), source: .Internal, last_played_at: .Some(now - DAY), elsewhere: 30 * 3600 }) }
     }
     c.cache.games.push(gn.library.Game { id: 900u64, name: "Hidden Harbor", release_year: .Some(2015), cover_file: .Some(cover(4u64)) })
     c.cache.account_entries.push(gn.library.AccountEntry { id: "entry-900", game_id: 900u64, status: .Some(.Planned), collection_ids: ["coop-no-sofa"] })

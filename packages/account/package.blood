@@ -1,5 +1,6 @@
 Package {
     name: "gn.account"
+    test_caps: [.Net, .Scheduler, .Clock]
     deps: [
         Dep { name: "gn.contract" }
         Dep { name: "gn.library" }

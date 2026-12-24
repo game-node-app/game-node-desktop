@@ -36,30 +36,43 @@ fn weekday(a: App, back: u64) -> u64 {
     (if n < 0 { n + 7 } else { n }).to_u64()
 }
 
+/// The names of a bar: for the pointer and a screen reader, and below it.
+struct BarName { long: str, short: str, strong: bool = false }
+
 /// The play time per day, as bars.
 fn week_bars(a: App, mut v: ui.View<Msg>, days: Vec<i64>, w: f32) {
+    let names: Vec<BarName> = []
+    for n in 0..days.len() {
+        let back = days.len() - 1u64 - n
+        let day = weekday(a, back)
+        let today = back == 0u64
+        names.push(BarName { long: match a.loc { .En => DAYS_EN[day].clone(), .PtBr => DAYS_PT[day].clone() }, short: if today { a.t("Diary::Today") } else { match a.loc { .En => DAYS_SHORT_EN[day].clone(), .PtBr => DAYS_SHORT_PT[day].clone() } }, strong: today })
+    }
+    play_bars(a, mut v, days, names, w, WEEK_BARS_H, 8.0)
+}
+
+/// Play times side by side, each with its name; `tall` is the height of the longest one.
+fn play_bars(a: App, mut v: ui.View<Msg>, times: Vec<i64>, names: Vec<BarName>, w: f32, tall: f32, gap: f32) {
     let most: i64 = 1
-    for d in days { most = std.num.max<i64>(most, d) }
-    let gap: f32 = 8.0
-    let one = (w - gap * (days.len() - 1u64).to_f32()) / days.len().to_f32()
-    v.row("bars", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: WEEK_BARS_H + 42.0 }, gap }, |mut v| {
-        for n in 0..days.len() {
-            let seconds = days[n]
-            let back = days.len() - 1u64 - n
-            let day = weekday(a, back)
-            let today = back == 0u64
+    for d in times { most = std.num.max<i64>(most, d) }
+    let one = (w - gap * (times.len() - 1u64).to_f32()) / times.len().to_f32()
+    // Thin bars tell only every fifth name.
+    let step: u64 = if one < 18.0 { 5 } else { 1 }
+    v.row("bars", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: tall + 42.0 }, gap }, |mut v| {
+        for n in 0..times.len() {
+            let seconds = times[n]
             let time = if seconds >= 60 { long_time(a, .Some(seconds)) } else { a.t("home.noPlay") }
             v.col_ix(n, ui.Box { w: .Fixed { pt: one }, h: .Fill, align: .Center, justify: .End, gap: 4.0, style: v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL }) }, |mut v| {
-                v.describe(0u8, "${match a.loc { .En => DAYS_EN[day], .PtBr => DAYS_PT[day] }}: $time")
-                // Only the longest day has its number here; the others tell theirs under the pointer.
+                v.describe(0u8, "${names[n].long}: $time")
+                // Only the longest one has its number here; the others tell theirs under the pointer.
                 if seconds == most && seconds >= 60 { gn.uikit.txt(mut v, "m", short_time(a, .Some(seconds)), gn.uikit.Ink { size: 11.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
                 if seconds >= 60 {
-                    let h = std.num.max<f32>(4.0, WEEK_BARS_H * seconds.to_f32() / most.to_f32())
+                    let h = std.num.max<f32>(4.0, tall * seconds.to_f32() / most.to_f32())
                     v.rect("b", ui.Box { w: .Fixed { pt: std.num.min<f32>(24.0, one) }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BRAND)), radii: .Some(ui.CornerRadii { tl: 4.0, tr: 4.0, br: 0.0, bl: 0.0 }) }) })
                 } else { v.rect("z", ui.Box { w: .Fixed { pt: std.num.min<f32>(24.0, one) }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE)) }) }) }
-                gn.uikit.txt(mut v, "d", if today { a.t("Diary::Today") } else { match a.loc { .En => DAYS_SHORT_EN[day].clone(), .PtBr => DAYS_SHORT_PT[day].clone() } }, gn.uikit.Ink { size: 11.0, weight: if today { .SemiBold } else { .Regular }, color: if today { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DIMMED } })
+                gn.uikit.txt(mut v, "d", if n % step == 0u64 { names[n].short.clone() } else { " " }, gn.uikit.Ink { size: 11.0, weight: if names[n].strong { .SemiBold } else { .Regular }, color: if names[n].strong { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DIMMED } })
             })
-            tip(mut v, time)
+            tip(mut v, if step == 1u64 && times.len() <= 7u64 { time } else { "${names[n].long}: $time" })
         }
     })
 }
@@ -108,6 +121,7 @@ fn week_card(a: App, mut v: ui.View<Msg>, x: gn.contract.HomeView, rows: u64, w:
             if total >= 60 { gn.uikit.txt(mut v, "s", long_time(a, .Some(total)), gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY }) }
         })
         week_bars(a, mut v, x.days, room)
+        link_button(mut v, "month", a.t("Summary::Your month"), 12.0, false, .Summary(.None))
         if rows > 0u64 { session_rows(a, mut v, x.sessions, rows, room) }
     })
 }

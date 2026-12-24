@@ -37,6 +37,7 @@ pub fn App.wanted(a: App) -> Vec<Want> {
     }
     if a.page is .Home { home_pictures(a, l, mut out) }
     else if a.page is .Diary { diary_pictures(a, mut out) }
+    else if a.page is .Summary { summary_pictures(a, mut out) }
     else if a.page is .Library {
         let (all, _) = lines(a, l)
         let h = std.num.max<f32>(400.0, a.list_h.load(.Relaxed).to_f32())

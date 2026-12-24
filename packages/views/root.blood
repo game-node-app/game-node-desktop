@@ -30,6 +30,7 @@ fn shell(a: App, mut v: ui.View<Msg>) {
             if a.page is .Catalog { catalog_page(a, mut v) }
             else if a.page is .Home { home_page(a, mut v) }
             else if a.page is .Diary { diary_page(a, mut v) }
+            else if a.page is .Summary { summary_page(a, mut v) }
             else {
                 library_page(a, mut v)
                 if a.detail_shown() { detail_pane(a, mut v) }

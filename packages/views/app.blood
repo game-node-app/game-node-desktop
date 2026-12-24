@@ -5,7 +5,7 @@
 namespace gn.views
 
 @derive(Copy, Eq, Show)
-pub enum Page { Home, Library, Catalog, Diary, SignIn }
+pub enum Page { Home, Library, Catalog, Diary, Summary, SignIn }
 
 @derive(Copy, Eq, Show)
 pub enum Topic { Account, Stores, DrmFree, Backups, General, Tools, Plugins, About }
@@ -102,6 +102,8 @@ pub enum Msg {
     ShowInLibrary(str)
     /// Opens the diary of a game.
     Diary(str)
+    /// Opens the summary of a period, or of the present month.
+    Summary(Option<gn.contract.Period>)
     /// Deletes a note; a message offers to take it back.
     DropNote(gn.contract.DiaryNote)
     /// Deletes a session; a message offers to take it back.
@@ -137,6 +139,10 @@ pub struct App {
     /// The page behind the diary, and whether the engine still reads for a diary.
     before_diary: Page = .Home
     diary_open: bool = false
+    /// The same for the summary, and its period.
+    before_summary: Page = .Home
+    summary_open: bool = false
+    summary_at: Option<gn.contract.Period> = .None
     /// The captures that come first in the window that sends them, and the picked ones.
     share_first: Vec<str> = []
     share_picks: Vec<str> = []
@@ -261,6 +267,8 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     share_notices(mut a, s)
     pages(mut a, s)
     leave_diary(mut a)
+    leave_summary(mut a)
+    if a.page is .Summary && s.summary is .Some(x) { a.summary_at = .Some(x.period) }
     let called = if s.raise != a.snap.raise { s.raise_game.clone() } else { "" }
     a.snap = move s
     if !called.is_empty() { show_in_library(mut a, called) }
@@ -299,6 +307,7 @@ pub fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHo
     let place: Option<gn.contract.WindowGeometry> = if msg is .CloseAsked { a.leaving() } else { .None }
     update(mut a, move msg, mut cmds)
     leave_diary(mut a)
+    leave_summary(mut a)
     for cmd in std.mem.take(mut a.window_out) { let _ = ui.window_command(ui.main_window(), cmd) }
     if resized { a.maximized = ui.window_state(ui.main_window()).maximized }
     // When the program quits instead, its end saves the place.
@@ -313,7 +322,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Do(c) => { close_menu(mut a); send(mut a, move c) }
         .Lib(i) => { close_menu(mut a); send(mut a, .Library(move i)) }
         .All(list) => { for m in move list { update(mut a, move m, mut cmds) } }
-        .Go(p) => { close_menu(mut a); if p is .Catalog && !(a.page is .Catalog) { want(mut a, "catalog") }; a.page = p }
+        .Go(p) => { close_menu(mut a); if p is .Summary { let at = a.summary_at; open_summary(mut a, at); return }; if p is .Catalog && !(a.page is .Catalog) { want(mut a, "catalog") }; a.page = p }
         .Scope(s) => {
             close_menu(mut a)
             a.page = .Library
@@ -417,6 +426,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CatalogPick(id) => { close_menu(mut a); catalog_pick(mut a, id) }
         .ShowInLibrary(key) => { close_menu(mut a); show_in_library(mut a, key) }
         .Diary(key) => { close_menu(mut a); open_diary(mut a, key) }
+        .Summary(p) => { close_menu(mut a); open_summary(mut a, p) }
         .DropNote(n) => drop_note(mut a, n)
         .DropSession(id) => { close_menu(mut a); drop_session(mut a, id) }
         .Share { key, picks } => { close_menu(mut a); open_share(mut a, key, picks) }

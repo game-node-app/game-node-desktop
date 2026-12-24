@@ -28,7 +28,7 @@ fn recap_card(a: App, r: gn.contract.RecapView) -> gn.contract.RecapCard {
     }
 }
 
-pub fn draw_recap_card(a: App, mut v: ui.View<Msg>, c: gn.contract.RecapCard) {
+fn draw_recap_card(a: App, mut v: ui.View<Msg>, c: gn.contract.RecapCard) {
     v.stack("card", ui.Box { w: .Fixed { pt: SESSION_CARD_W }, h: .Fixed { pt: SESSION_CARD_H }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND)), clip_children: true }) }, |mut v| {
         // The cover is too small for the whole width, so more shade goes over it.
         let picture = cover_fit(a, mut v, "bg", CARD_PICTURE, SESSION_CARD_W / SESSION_CARD_H, SESSION_CARD_W, SESSION_CARD_H)

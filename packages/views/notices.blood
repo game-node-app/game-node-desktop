@@ -22,6 +22,7 @@ pub struct Seen {
     pub plugin_note: u64 = 0
     pub copies: u64 = 0
     pub images: u64 = 0
+    pub images_saved: u64 = 0
     pub bad_images: u64 = 0
     pub recap: u64 = 0
     pub ratings: u64 = 0
@@ -122,7 +123,7 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     let account = if s.auth is .SignedIn(u) { u.id.clone() } else { "" }
     let mark = launch_mark(s)
     let .Some(l) = s.library else {
-        if !a.seen.ready || a.seen.account != account { a.seen = Seen { measured: a.seen.measured, plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, account, launch: mark, preferences: s.preference_errors, storage: a.seen.storage, copies: s.copy_errors, recap: a.seen.recap, ratings: a.seen.ratings, shared: a.seen.shared, images: a.seen.images, bad_images: a.seen.bad_images } }
+        if !a.seen.ready || a.seen.account != account { a.seen = Seen { measured: a.seen.measured, plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, account, launch: mark, preferences: s.preference_errors, storage: a.seen.storage, copies: s.copy_errors, recap: a.seen.recap, ratings: a.seen.ratings, shared: a.seen.shared, images: a.seen.images, images_saved: a.seen.images_saved, bad_images: a.seen.bad_images } }
         return
     }
     let add = if s.add_notice is .Some(n) { n.summary.run_id } else { 0u64 }
@@ -132,7 +133,7 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     let hidden = if l.last_hidden is .Some(x) { x.run } else { 0u64 }
     let error = s.local.error.clone() ?? ""
     if !a.seen.ready || !a.seen.library || a.seen.account != account {
-        a.seen = Seen { measured: a.seen.measured, plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, library: true, account, add, undo, bulk, view, hidden, launch: mark, local: error, preferences: s.preference_errors, storage: a.seen.storage, copies: s.copy_errors, recap: a.seen.recap, ratings: a.seen.ratings, shared: a.seen.shared, images: a.seen.images, bad_images: a.seen.bad_images, connecting: std.mem.take(mut a.seen.connecting) }
+        a.seen = Seen { measured: a.seen.measured, plugin_problems: a.seen.plugin_problems, plugin_note: a.seen.plugin_note, ready: true, library: true, account, add, undo, bulk, view, hidden, launch: mark, local: error, preferences: s.preference_errors, storage: a.seen.storage, copies: s.copy_errors, recap: a.seen.recap, ratings: a.seen.ratings, shared: a.seen.shared, images: a.seen.images, images_saved: a.seen.images_saved, bad_images: a.seen.bad_images, connecting: std.mem.take(mut a.seen.connecting) }
         return
     }
     if add != a.seen.add && s.add_notice is .Some(n) {

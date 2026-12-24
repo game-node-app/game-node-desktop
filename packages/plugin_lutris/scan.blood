@@ -60,6 +60,14 @@ fn match_of(service: str, id: str, spaces: Map<str, str>) -> (str, str) {
     }
 }
 
+/// Whether GameNode learns the play time of a game only from the time that the app measures. It reads Steam, GOG and
+/// Epic itself, and an emulator can report to RetroAchievements. A store or a runner that is not in these lists may do
+/// the same, so its time stays on this computer.
+fn only_measured(runner: str, service: str) -> bool {
+    let plain = match runner { "linux" | "wine" | "flatpak" | "dosbox" | "scummvm" => true, _ => false }
+    plain && match service { "" | "amazon" | "ea_app" | "ubisoft" | "humblebundle" | "itchio" | "zoomplatform" | "flathub" | "lutris" | "scummvm" => true, _ => false }
+}
+
 /// Epic's namespaces are only in the details that Lutris keeps of the store. Without them, the title is enough.
 fn namespaces() -> Map<str, str> needs { sql.Db } {
     let out: Map<str, str> = Map.new()
@@ -75,6 +83,9 @@ fn games() -> Vec<gn.plugin.Record> needs { sql.Db } fails { sql.Error } {
     let out: Vec<gn.plugin.Record> = []
     let rows = sql"SELECT id, name, directory, runner, service, service_id FROM games WHERE installed = 1 ORDER BY id".query_as<GameRow>()?
     let spaces = namespaces()
+    // Lutris tells only the name of a running game. When two games share it, the rule of one must be good for both.
+    let local: Set<str> = Set.new()
+    for g in rows { if !only_measured(text(g.runner), text(g.service)) { local.insert(text(g.name)) } }
     for g in rows {
         let name = text(g.name)
         // Lutris only gives these to Steam, and the plugin of Steam has them.
@@ -82,6 +93,7 @@ fn games() -> Vec<gn.plugin.Record> needs { sql.Db } fails { sql.Error } {
         let r = gn.plugin.Record { id: "${g.id}", name: .Some(name), install_dir: text(g.directory) }
         let (category, uid) = match_of(text(g.service), text(g.service_id), spaces)
         if !uid.is_empty() { r.fields.insert("category", category); r.fields.insert("uid", uid) }
+        if local.contains(text(g.name)) { r.fields.insert("local_only", "true") }
         out.push(r)
     }
     out

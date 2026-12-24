@@ -26,7 +26,7 @@ fn t_whole() -> Vec<(str, str)> {
     ]
 }
 
-fn t_line(r: gn.plugin.Record) -> str { "${r.id}|${r.name ?? "-"}|${r.install_dir}|${r.installed}|${r.owned}|${r.fields.lookup("runner") ?? "-"}|${r.fields.lookup("category") ?? "-"}|${r.fields.lookup("uid") ?? "-"}" }
+fn t_line(r: gn.plugin.Record) -> str { "${r.id}|${r.name ?? "-"}|${r.install_dir}|${r.installed}|${r.owned}|${r.fields.lookup("runner") ?? "-"}|${r.fields.lookup("category") ?? "-"}|${r.fields.lookup("uid") ?? "-"}|${r.fields.lookup("local_only") ?? "-"}" }
 
 test "each library of Heroic gives its games" {
     provide { std.sys.Host } {
@@ -37,16 +37,16 @@ test "each library of Heroic gives its games" {
         let a = scan([std.path.join(dir.path(), "missing"), root.clone()])?
         assert a.root == Option.Some(root)
         assert [t_line(r) for r in a.records] == [
-            "Oak|Oak Tale|/games/Oak|true|true|legendary|1001|oak-space"
+            "Oak|Oak Tale|/games/Oak|true|true|legendary|1001|oak-space|true"
             // Without the library there is no namespace, and the title has to do.
-            "Old|Old|/games/Old|true|false|legendary|-|-"
-            "Fir|Fir||false|true|legendary|1001|fir-space"
-            "Far|Far||true|true|legendary|1001|far-space"
-            "1207|Elm|/games/Elm|true|true|gog|5|1207"
-            "1300|Ash||false|true|gog|5|1300"
-            "amzn1.adg.product.a-1|Yew|/games/Yew|true|true|nile|23|amzn1.adg.product.a-1"
-            "m1|Mine|/games/Mine|true|false|sideload|-|-"
-            "m2|Page||true|false|sideload|-|-"
+            "Old|Old|/games/Old|true|false|legendary|-|-|true"
+            "Fir|Fir||false|true|legendary|1001|fir-space|true"
+            "Far|Far||true|true|legendary|1001|far-space|true"
+            "1207|Elm|/games/Elm|true|true|gog|5|1207|true"
+            "1300|Ash||false|true|gog|5|1300|true"
+            "amzn1.adg.product.a-1|Yew|/games/Yew|true|true|nile|23|amzn1.adg.product.a-1|-"
+            "m1|Mine|/games/Mine|true|false|sideload|-|-|-"
+            "m2|Page||true|false|sideload|-|-|-"
         ]
     }
 }

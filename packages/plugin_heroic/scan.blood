@@ -107,6 +107,10 @@ fn amazon(root: str) -> Vec<Place> needs { std.sys.Fs } fails { gn.plugin.Fault 
     [Place { id: text(p.id), dir: text(p.path) } for p in (read<Vec<AmazonPlace>>(std.path.join(root, "nile_config/nile/installed.json"))? ?? [])]
 }
 
+/// Heroic sends the play time of these games to their stores, and GameNode reads it there. So the time that the app
+/// measures must not go to GameNode too.
+fn reported(category: str) -> bool { category == EPIC || category == GOG }
+
 struct Found { records: Vec<gn.plugin.Record> = [], seen: Set<str> = Set.new() }
 
 fn add(mut f: Found, runner: str, category: str, uid: str, p: Place, installed: bool, owned: bool) {
@@ -114,6 +118,7 @@ fn add(mut f: Found, runner: str, category: str, uid: str, p: Place, installed: 
     if p.id.is_empty() || p.id == "gog-redist" || !f.seen.insert(p.id.clone()) { return }
     let r = gn.plugin.Record { id: p.id.clone(), name: if p.name.is_empty() { .None } else { .Some(p.name.clone()) }, install_dir: p.dir.clone(), installed, owned }
     r.fields.insert("runner", runner.clone())
+    if reported(category) { r.fields.insert("local_only", "true") }
     if !uid.is_empty() { r.fields.insert("category", category.clone()); r.fields.insert("uid", uid.clone()) }
     f.records.push(r)
 }

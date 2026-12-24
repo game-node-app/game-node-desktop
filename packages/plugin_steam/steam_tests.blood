@@ -337,7 +337,7 @@ test "the answers have the shape of the protocol" {
             place(root, "steamapps/appmanifest_${g.0}.acf", "\"AppState\" { \"appid\" \"${g.0}\" ${g.1} \"installdir\" \"G${g.0}\" }")?
             std.sys.Fs.make_dir_all("$root/steamapps/common/G${g.0}")?
         }
-        assert std.text.replace(said(answers, [root.clone()], "scan", "{}"), root, "ROOT") == "{\"records\":[{\"id\":\"10\",\"name\":\"Native\",\"install_dir\":\"ROOT/steamapps/common/G10\",\"fields\":{\"state_flags\":\"4\"},\"target\":null,\"size_bytes\":5},{\"id\":\"20\",\"name\":null,\"install_dir\":\"ROOT/steamapps/common/G20\",\"fields\":{},\"target\":null,\"size_bytes\":null}],\"root\":\"ROOT\",\"folders\":1}"
+        assert std.text.replace(said(answers, [root.clone()], "scan", "{}"), root, "ROOT") == "{\"records\":[{\"id\":\"10\",\"name\":\"Native\",\"install_dir\":\"ROOT/steamapps/common/G10\",\"installed\":true,\"owned\":false,\"fields\":{\"state_flags\":\"4\"},\"target\":null,\"size_bytes\":5},{\"id\":\"20\",\"name\":null,\"install_dir\":\"ROOT/steamapps/common/G20\",\"installed\":true,\"owned\":false,\"fields\":{},\"target\":null,\"size_bytes\":null}],\"root\":\"ROOT\",\"folders\":1}"
         assert said(answers, ["$root/none"], "scan", "{}") == "{\"records\":[],\"root\":null,\"folders\":null}"
     }
 }

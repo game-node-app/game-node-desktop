@@ -416,6 +416,8 @@ pub fn modal_end<Msg: std.Clone>(mut v: ui.View<Msg>, move m: Modal, moved: |Flo
     let corner = v.open_col("sz", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End })
     v.col("h", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { cursor: .Some(.ResizeNWSE) }) }, |mut v| { icon(mut v, "i", .Resize, 10.0, rgba(COLOR_TEXT_DIMMED, 0.7), 1.5) })
     v.on_drag(|e| .Some(moved(FloatDrag { kind: e.kind, resize: true, dx: e.dx, dy: e.dy, base })))
+    // The corner has no action for the keyboard, thus Tab does not stop at it.
+    v.decorative()
     v.end(move corner)
     v.end(move win)
     layer_end(mut v, move layer)

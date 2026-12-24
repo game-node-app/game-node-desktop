@@ -128,7 +128,7 @@ fn launch_note(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32
                 .RecipeNeedsAttention => "Library::The selected launch recipe needs attention. Review it, choose another recipe, or use the detected default."
                 _ => "Library::The link could not be opened."
             })
-        } else { a.t(match x.kind { .Play => "Library::Opening the game in its store…", .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…" }) }
+        } else { a.t(match x.kind { .Play => "Library::Opening the game in its store…", .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…", .Uninstall => "Library::Opening the store to uninstall…" }) }
         let failed = x.failed is .Some(_)
         v.col("launch", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.subtle(if failed { gn.uikit.COLOR_DANGER } else { gn.uikit.COLOR_BRAND })), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
             gn.uikit.para(mut v, "t", text, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
@@ -365,6 +365,7 @@ fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32)
             v.row("no", ui.Box { h: .Fixed { pt: 30.2 }, align: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("Library::Not installed on this PC"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
             gn.uikit.hr(mut v, "h")
         }
+        if r.installed { fact(mut v, "size", a.t("Library::Size on disk"), if r.size_bytes is .Some(b) { bytes_text(a, b) } else { "" }, a.t("Library::Unknown"), false, .None, .None, room * 0.5) }
         if gn.contract.is_manual_key(r.key) { return }
         fact(mut v, "count", a.t("Detail::Playtime counter"), if r.playtime.source is .Store { r.provider_name.clone() } else { a.t("Detail::Internal") }, "", false, .None, .None, room * 0.5)
         fact(mut v, "tools", a.t("Detail::Game tools"), tools, a.t("Detail::None"), false, .Some(.Success), if d.running || r.running { .None } else { .Some(.Do(.Tool(.Open(r.key.clone())))) }, room * 0.6)
@@ -450,6 +451,7 @@ fn many(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
     }
     let store = if stores.len() == 1u64 { first_store } else { a.t1("Detail::{} stores", "${stores.len()}") }
     let line = if n > 0u64 && installed == n { a.t1("Detail::{} · all installed", store) } else { a.t2("Detail::{} · {} installed", store, "$installed") }
+    if l.selected_size.bytes > 0u64 { line = "$line · ${size_total(a, l.selected_size)}" }
     let room = w - 32.0
     v.scroll("many", ui.Box { h: .Fill }, |mut v| {
         v.col("top", ui.Box { h: .Hug, gap: 12.0, pad: ui.Insets.all(16.0) }, |mut v| {

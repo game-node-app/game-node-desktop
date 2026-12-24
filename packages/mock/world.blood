@@ -73,6 +73,7 @@ fn open_library(mut w: World, guest: bool) {
     for x in made.covers { w.m.set_cover(x.0, .Some(x.1.clone())) }
     w.m.set_playtime(made.playtime.clone())
     w.m.set_running(made.running.clone())
+    mock_achievements(mut w)
     w.snap.store_accounts = accounts(w)
     drain(mut w)
 }
@@ -129,7 +130,7 @@ fn answer(mut w: World, f: gn.library.Effect) {
         .Scan { op, provider } => {
             w.m.event(.ScanStarted { op, provider: provider.clone() })
             let records: Vec<gn.library.Record> = []
-            for e in w.m.entries.values_view() { if e.provider == provider && e.installed { records.push(gn.library.Record { id: e.store_id.clone(), name: e.name.clone(), install_dir: e.install_dir.clone(), fields: e.fields.clone() }) } }
+            for e in w.m.entries.values_view() { if e.provider == provider && e.installed { records.push(gn.library.Record { id: e.store_id.clone(), name: e.name.clone(), install_dir: e.install_dir.clone(), fields: e.fields.clone(), size_bytes: mock_size(e) }) } }
             let ev = gn.library.Event.Scanned { op, provider: provider.clone(), records, error: .None }
             if w.s.scanning { w.held.push(move ev) } else { w.m.event(move ev) }
         }
@@ -218,7 +219,7 @@ fn publish(mut w: World) {
     if w.snap.library is .Some(v) {
         let next = v.clone()
         if next.home.last is .Some(_) { next.home.last_session = .Some(6120); home_sessions(w, mut next.home) }
-        for p in mut next.providers { p.can_install = w.m.provider(p.id) is .Some(x) && x.can_install }
+        for p in mut next.providers { p.can_install = w.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = w.m.provider(p.id) is .Some(y) && y.can_uninstall }
         if next.detail is .Some(d) {
             let steam = d.row.provider == "steam"
             let counts = gn.contract.AchievementSummary { state: .Ready, unlocked: 31u64, total: 58u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "ACH_0", name: "Achievement 1", unlocked_at: .Some(w.snap.now - 300) }), last_success_at: .Some(w.snap.now - 60) }
@@ -226,6 +227,24 @@ fn publish(mut w: World) {
         }
         w.snap.library = .Some(move next)
     }
+}
+
+/// From some hundred megabytes to about 130 GB; one game in seven has no known size.
+fn mock_size(e: gn.library.Entry) -> Option<u64> {
+    let n: u64 = 7
+    for i in 0..e.store_id.len() { n = n * 31u64 % 100_003u64 + e.store_id.byte(i).to_u64() }
+    if n % 7u64 == 3u64 { .None } else { .Some((n % 260u64 + 1u64) * 524_288_000u64) }
+}
+
+/// The games of Steam have achievements, and some of them are complete or not begun.
+fn mock_achievements(mut w: World) {
+    let list: Vec<(str, gn.contract.AchievementCount)> = []
+    for e in w.m.entries.values_view() {
+        if e.provider != "steam" || e.store_id.len() % 5u64 == 0u64 { continue }
+        let n = (mock_size(e) ?? 0u64) / 524_288_000u64
+        list.push((e.store_id.clone(), gn.contract.AchievementCount { unlocked: (if n % 3u64 == 0u64 { 0u64 } else if n % 3u64 == 1u64 { 58u64 } else { n % 57u64 + 1u64 }).to_u32(), total: 58u32 }))
+    }
+    w.m.set_store_achieved("steam", list)
 }
 
 pub fn World.set_now(mut w: World, now: i64) { w.snap.now = now; w.m.now = now }

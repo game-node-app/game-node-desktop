@@ -1,0 +1,75 @@
+/// What the lists know about a game beyond the scan: the genres and the length for the whole library, the
+/// achievements and the size. Each answer changes the rows in place, so that a slow stream of answers
+/// does not make every row again.
+namespace gn.library
+
+/// The games that are not installed wait, so that the start of the app stays as light as before.
+const WIDE_START: i64 = 60
+/// Between two questions about games that are not installed.
+const WIDE_PAUSE: i64 = 30
+/// After a look that found nothing to ask.
+const WIDE_IDLE: i64 = 600
+
+fn traits_of(m: Machine, game: Option<u64>) -> gn.contract.GameTraits {
+    let .Some(id) = game else { return gn.contract.GameTraits {} }
+    let .Some(f) = m.facts.lookup(id) else { return gn.contract.GameTraits {} }
+    gn.contract.GameTraits { known: true, relax: f.relax, story: f.story, challenge: f.challenge, action: f.action, main_seconds: f.main_seconds }
+}
+
+fn show_traits(mut m: Machine, ids: Vec<u64>) {
+    if m.rows_stale { return }
+    for n in 0..m.rows.len() {
+        let .Some(id) = m.rows[n].status.game_id() else { continue }
+        if ids.contains(id) { m.rows[n].traits = traits_of(m, .Some(id)) }
+    }
+    m.query_stale = true
+}
+
+/// The host calls this again and again. It asks for the genres and lengths of the games that are not
+/// installed: one question at a time, with a pause, and only while somebody can see the lists.
+pub fn Machine.learn_more(mut m: Machine) {
+    if m.now < m.facts_wide_from || !m.watched || m.facts_op != 0u64 || !reachable(m) || !m.scan_waiting.is_empty() { return }
+    let ids: Vec<u64> = []
+    let seen: Set<u64> = Set.new()
+    for e in m.entries.values_view() {
+        if ids.len() >= FACTS_BATCH { break }
+        if e.installed || !e.visible() || m.excluded.contains(e.key) { continue }
+        let .Some(id) = m.match_status(e).game_id() else { continue }
+        // A game without a length is not asked for sooner than the others: there can be a thousand of them.
+        let old = match m.facts.lookup(id) { .Some(f) => m.now - f.read_at > FACTS_MAX_AGE, .None => true }
+        if old && m.games.contains(id) && seen.insert(id) { ids.push(id) }
+    }
+    if ids.is_empty() { m.facts_wide_from = m.now + WIDE_IDLE; return }
+    let op = m.next_op()
+    m.facts_op = op
+    m.facts_wide = true
+    m.fx.push(.ReadFacts { op, ids })
+}
+
+/// The achievements of one game, or `.None` when it has none.
+pub fn Machine.set_achieved(mut m: Machine, key: str, count: Option<gn.contract.AchievementCount>) {
+    if m.achieved.lookup(key) == count { return }
+    match count { .Some(c) => { m.achieved.insert(key.clone(), c) }, .None => { let _ = m.achieved.remove(key) } }
+    for n in 0..m.rows.len() { if m.rows[n].key == key { m.rows[n].achievements = count; m.query_stale = true } }
+}
+
+/// Takes the counts of a store in one step: at the start they come for hundreds of games at once.
+pub fn Machine.set_store_achieved(mut m: Machine, provider: str, list: Vec<(str, gn.contract.AchievementCount)>) {
+    let head = "$provider:"
+    for key in m.achieved.keys() { if key.starts_with(head) { let _ = m.achieved.remove(key) } }
+    for x in list { m.achieved.insert(entry_key(provider, x.0), x.1) }
+    for n in 0..m.rows.len() { if m.rows[n].provider == provider { m.rows[n].achievements = m.achieved.lookup(m.rows[n].key) } }
+    m.query_stale = true
+}
+
+/// The size that a measurement found.
+pub fn Machine.set_size(mut m: Machine, key: str, bytes: Option<u64>) {
+    let .Some(found) = m.entries.lookup(key) else { return }
+    if found.size_bytes == bytes { return }
+    let e = found.clone()
+    e.size_bytes = bytes
+    let installed = e.installed
+    m.entries.insert(key.clone(), move e)
+    if installed { for n in 0..m.rows.len() { if m.rows[n].key == key { m.rows[n].size_bytes = bytes; m.query_stale = true } } }
+    m.fx.push(.SaveTarget(key.clone()))
+}

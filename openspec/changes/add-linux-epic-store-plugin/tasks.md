@@ -65,10 +65,29 @@
   the session ends when the tree exits, and an unrelated `/usr/bin` program starts no Epic
   session. Record whether the Epic counter total agrees after the session.
 
-## 7. Acceptance
+## 7. AppImage handler repair
 
-- [ ] 7.1 Run the focused Linux plugin, engine and package checks, `scripts/gnb plugin-test` and
+- [ ] 7.1 Add the generic `provider.linux_appimage` manifest field (`scheme`, `process`, `name`,
+  `icon`) with validation, and set the Epic values (`com.epicgames.launcher`, `EpicGamesLauncher`,
+  `Epic Games Launcher`, `EpicGamesLauncher`). Keep the field optional and Linux-only in behaviour.
+- [ ] 7.2 Detect the running AppImage from the process table: executable base name contains
+  `process` and ends in `.appimage`, exact path from the process, existing and executable. Verify a
+  non-matching `.appimage` and an unrelated process produce no offer.
+- [ ] 7.3 Treat a missing handler, or a desktop `Exec` that does not name the detected AppImage, as
+  not correctly installed. On Play/Install, return a generic fix offer carrying the scheme, path,
+  name and icon; do not register anything automatically.
+- [ ] 7.4 Show the warning with the detected path and a confirmation. On confirm, write
+  `~/.local/share/applications/gamenode-<provider>.desktop` with the quoted AppImage `Exec`, the
+  scheme `MimeType`, register it with `xdg-mime default`, revalidate, and retry the launch. Cancel
+  changes nothing; never spawn the AppImage or Proton.
+- [ ] 7.5 Cover handler missing, handler pointing elsewhere, successful registration, cancel, a path
+  with spaces and a vanished AppImage with host and view tests.
+
+## 8. Acceptance
+
+- [ ] 8.1 Run the focused Linux plugin, engine and package checks, `scripts/gnb plugin-test` and
   `openspec validate --strict`. Do not run or require Windows acceptance for this change.
-- [ ] 7.2 On a packaged Linux host with the launcher AppImage integrated and one installed Epic
-  game, record sign-in, library, install/play through the launcher, the running title, elapsed
-  time, play time and the missing-handler failure in `docs/linux-verification.md`.
+- [ ] 8.2 On a packaged Linux host with the launcher AppImage running and one installed Epic game,
+  record sign-in, library, install/play through the launcher, the handler warning and repair, the
+  running title, elapsed time, play time and the missing-handler failure in
+  `docs/linux-verification.md`.

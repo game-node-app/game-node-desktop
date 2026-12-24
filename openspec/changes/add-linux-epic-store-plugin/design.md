@@ -109,6 +109,30 @@ engine starts the session at the earliest process start and computes elapsed tim
 clock; Epic's counter API supplies the stored total, not a live session. A process with no matching
 id and no `cwd` inside an installed folder is not guessed.
 
+### D8. Detect and repair the handler from the running AppImage
+
+A provider that is distributed as an AppImage MAY declare a Linux launcher in its manifest:
+`linux_appimage { scheme, process, name, icon }`. This keeps the store name out of the core.
+For Epic the values are `com.epicgames.launcher`, `EpicGamesLauncher`, `Epic Games Launcher` and
+`EpicGamesLauncher`.
+
+The host detects the running AppImage only from the process table: a process whose executable base
+name contains `process` and ends in `.appimage`, with the exact path taken from `/proc/<pid>/exe`.
+It does not accept a path from the plugin, a folder scan or a user guess.
+
+`xdg-mime query default x-scheme-handler/<scheme>` answers whether a handler exists. A handler
+whose desktop `Exec` does not name the detected AppImage is treated as not correctly installed.
+When a Play or Install request finds this, the app shows the detected path and offers to configure
+the handler. Only after confirmation does it write
+`~/.local/share/applications/gamenode-<provider>.desktop` with
+`Exec="<appimage>" %u` and `MimeType=x-scheme-handler/<scheme>;`, register it with
+`xdg-mime default`, and retry the launch. It never spawns the AppImage or Proton itself. A cancel
+changes nothing.
+
+The existing `claim_scheme` in `packages/os/setup.blood` already performs the equivalent
+`xdg-mime` registration for GameNode's own sign-in scheme; the new handler reuses that shape with a
+different desktop file and display name.
+
 ## Risks / Trade-offs
 
 - **Preview layout is undocumented and may move** → spike first, version-tolerant roots, fail

@@ -21,6 +21,9 @@ and Install to the launcher.
 - Keep the `com.epicgames.launcher://` handoff for Play and Install. The launcher, not GameNode,
   runs the game through Proton. A missing desktop handler is an actionable error; GameNode does
   not spawn the AppImage, Wine/Proton or an arbitrary executable.
+- Detect the running AppImage for a provider whose manifest declares it, check the URI handler,
+  and, after the user confirms, register the handler to that exact AppImage. The warning names the
+  detected path; GameNode never registers a handler on its own.
 - Build and stage the Epic plugin on Linux through its new target, and cover the adapter, the
   account/catalogue/play-time flow and the handler-present/handler-missing actions with tests.
 - Update `desktop-providers`: Epic names Windows and Linux.

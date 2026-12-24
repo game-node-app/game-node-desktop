@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5 }
+struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {} }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -12,6 +12,7 @@ layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
         let body = std.text.from_utf8(request.body.clone()) ?? ""
         let (path, refuse) = std.sync.Shared.with_mutex(lab, |mut l| { l.sent.push("${request.method} ${request.url} $body"); (request.url.clone(), l.refuse) })
         if refuse { return gn.net.Response { status: 401u32 } }
+        if path.contains("playtime/desktop") { return std.sync.Shared.with_mutex(lab, |mut l| l.desktop.answer(request.method, body)) }
         let out = "{}"
         if path.contains("auth/sign-in/social") { out = "{\"url\":\"https://accounts.example/x\"}" }
         else if path.contains("auth/get-session") { out = "{\"user\":{\"id\":\"u1\",\"name\":\"Ana\"}}" }

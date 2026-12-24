@@ -158,7 +158,7 @@ fn diary_publish(mut c: Core) {
     if c.diary.key.is_empty() { return }
     let key = c.diary.key.clone()
     let .Some(row) = c.m.row(key) else { return }
-    let v = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: seen_running(c, key), total_seconds: row.playtime.seconds, total_from_store: row.playtime.source is .Store, looking: c.diary.looking != 0u64, captures: c.diary.captures.clone(), share_blocked: share_block(c, key) }
+    let v = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: seen_running(c, key), total_seconds: match row.playtime.seconds { .Some(s) => .Some(s - row.playtime.elsewhere), .None => .None }, total_from_store: row.playtime.source is .Store, looking: c.diary.looking != 0u64, captures: c.diary.captures.clone(), share_blocked: share_block(c, key) }
     for x in mut v.captures { x.sent = c.play.shared.contains(x.file) }
     v.can_protect = c.setup.windows && owner_game(c, gn.contract.save_owner(key)) is .Some(_)
     for s in c.play.sessions { if s.key == key && (s.ended_at is .None || s.ended_at is .Some(at) && at - s.started_at >= DIARY_FROM) { v.sessions.push(diary_session(c, s)) } }

@@ -77,6 +77,8 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .Processes(rules) => Inbox.put(.Processes(try { .Some(gn.os.Desk.processes(rules)?) } catch { _ => Option<Vec<gn.os.Process>>.None }))
         .Counters { gen, stores } => Inbox.put(.Counters { gen, list: [(s.store.clone(), Stores.counters(s.start, s.session)) for s in stores] })
         .Submit { gen, api, list } => submit_job(gen, api, list)
+        .ReadMeasured { gen, api } => read_measured_job(gen, api)
+        .SendMeasured { gen, api, device, list } => send_measured_job(gen, api, device, list)
         .Achievements { store, start, gen, session, ids, pt_br } => Inbox.put(.Achievements { store: store.clone(), gen, results: Stores.achievements(start, session, ids, pt_br) })
         .Icons { covers, hosts, urls } => {
             let results: Vec<(str, Option<str>)> = [(u.clone(), icon(u, covers, hosts)) for u in urls]

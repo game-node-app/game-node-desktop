@@ -244,6 +244,54 @@ test "the explanation of the sync closes for good with its main button" {
     assert r.a.out.any(|c| c is .MarkSyncExplained)
 }
 
+test "measured play time waits for an answer to its note" {
+    let s = signed_snapshot()
+    s.sync = gn.contract.SyncView { enabled: true, explained: true, running: false, measured_notice: true }
+    let r = rig(App {})
+    r.a.show(s.clone())
+    r.again()
+    assert r.has("toasts/measured")
+    r.a.snap.now += 86400
+    r.send_msg(.Tick)
+    assert r.has("toasts/measured")
+    // Closed is not an answer: nothing is said to the engine, and the same run does not ask again.
+    r.click("toasts/measured/x")
+    r.a.show(s.clone())
+    r.again()
+    assert !r.has("toasts/measured") && !r.a.out.any(|c| c is .MarkSyncExplained | .SetSyncEnabled(_))
+    let yes = rig(App {})
+    yes.a.show(s.clone())
+    yes.again()
+    yes.click("toasts/measured/c/a/a0")
+    assert yes.a.toasts.is_empty() && yes.a.out.any(|c| c is .MarkSyncExplained) && !yes.a.out.any(|c| c is .SetSyncEnabled(_))
+    let no = rig(App {})
+    no.a.show(s.clone())
+    no.again()
+    no.click("toasts/measured/c/a/a1")
+    assert no.a.out.any(|c| c is .SetSyncEnabled(false)) && no.a.out.any(|c| c is .MarkSyncExplained)
+    // It goes away with its reason.
+    let gone = rig(App {})
+    gone.a.show(s.clone())
+    s.sync.measured_notice = false
+    gone.a.show(s)
+    assert gone.a.toasts.is_empty()
+}
+
+test "the details tell the time of this computer from that of the others" {
+    let a = App {}
+    let s = home_snapshot(someone())
+    s.preferences.start_scope = .All
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", provider_name: "Shop", playtime: gn.contract.PlaytimeView { seconds: .Some(42 * 3600), source: .Internal, elsewhere: 30 * 3600 } }
+    if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { rows: [row.clone()], detail: .Some(gn.contract.DetailView { row: row.clone() }), ..l.clone() }) }
+    a.show(s)
+    assert elsewhere_line(a, row) == .Some("12 h here · 30 h on other computers")
+    let counted = gn.contract.Row { playtime: gn.contract.PlaytimeView { source: .Store, ..row.playtime.clone() }, ..row.clone() }
+    assert elsewhere_line(a, counted) == .Some("12 h from Shop · 30 h on other computers")
+    assert elsewhere_line(a, gn.contract.Row { playtime: gn.contract.PlaytimeView { seconds: .Some(5), source: .Internal }, ..row.clone() }) is .None
+    let r = rig(move a)
+    assert r.has("shell/body/detail/in/one/body/elsewhere")
+}
+
 // ---- Copies --------------------------------------------------------------------------------------
 
 fn failed_copies(n: u64) -> gn.contract.Snapshot { let s = signed_snapshot(); s.copy_errors = n; s }

@@ -43,6 +43,7 @@ pub struct Core {
     disabled: Vec<str> = []
     pub stores: Vec<StoreAccount> = []
     pub play: Play = Play {}
+    pub measured: Measured = Measured {}
     pub ach: Ach = Ach {}
     pub recaps: Recaps = Recaps {}
     pub ratings: Ratings = Ratings {}
@@ -137,6 +138,8 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Processes(list) => processes_answer(mut c, list)
         .Counters { gen, list } => counters_read(mut c, gen, list)
         .Submitted { gen, results, stopped } => submitted(mut c, gen, results, stopped)
+        .MeasuredRead { gen, list, error } => measured_read(mut c, gen, list, error)
+        .MeasuredSent { gen, list, taken, error } => measured_sent(mut c, gen, list, taken, error)
         .Achievements { store, gen, results } => ach_answer(mut c, store, gen, results)
         .AchievementCache { store, account, games } => ach_loaded(mut c, store, account, games)
         .AchievementList { store, account, id, list } => { diary_listed(mut c, store, id, list); ach_read(mut c, store, account, id, list) }
@@ -177,6 +180,7 @@ pub fn Core.tick(mut c: Core) {
     c.auth.tick()
     if notice != (c.auth.notice is .Some(_)) { c.dirty = true }
     play_tick(mut c)
+    measured_tick(mut c)
     ach_tick(mut c)
     recap_tick(mut c)
     rating_tick(mut c)
@@ -203,6 +207,7 @@ fn boot(mut c: Core, b: Boot) {
     if c.user is .None && c.watched { c.jobs.push(.Mural(c.setup.paths.covers_dir())) }
     c.play.prefs = b.data.sync
     c.play.source = b.data.source.clone()
+    c.measured.device = b.data.device.clone()
     c.scheme_before = b.data.scheme.clone()
     start_at_login(mut c, .None)
     c.disabled = b.data.disabled.clone()
@@ -309,6 +314,7 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
         _ => {
             if gn.store.library_change(c.m, e) is .Some(x) { c.writes.push(.Write([x])) }
             if e is .SaveChoice(_) | .ForgetChoice(_) { read_counters(mut c) }
+            if e is .SaveChoice(_) | .ForgetChoice(_) | .SaveMatches { .. } | .SaveHidden { .. } | .SaveExcluded | .SaveProvider(_) { measured_moved(mut c) }
         }
     }
 }
@@ -333,7 +339,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Share(x) => share_input(mut c, x)
         .SetPlaytimeSource(s) => set_source(mut c, s)
         .SetSyncEnabled(on) => set_sync(mut c, gn.store.SyncPrefs { enabled: on, ..c.play.prefs })
-        .MarkSyncExplained => set_sync(mut c, gn.store.SyncPrefs { explained: true, ..c.play.prefs })
+        .MarkSyncExplained => set_sync(mut c, gn.store.SyncPrefs { explained: true, measured: true, ..c.play.prefs })
         .SyncNow => sync_now(mut c)
         .Launch { key, kind } => launch(mut c, key, kind)
         .DismissLaunch => { c.launch_seq += 1u64; c.snap.launch = .None }
@@ -511,11 +517,13 @@ fn watched_view(mut m: gn.library.Machine, watched: bool) -> Option<gn.contract.
     .None
 }
 
-/// The length of the newest session of a game that this computer saw.
+/// The length of the newest session of a game that this computer saw. `.None` when another computer played it later.
 fn last_session(c: Core, key: str) -> Option<i64> {
     let newest: i64 = 0
+    let end: i64 = 0
     let out: Option<i64> = .None
-    for s in c.play.sessions { if s.key == key && s.started_at >= newest && s.ended_at is .Some(at) { newest = s.started_at; out = .Some(at - s.started_at) } }
+    for s in c.play.sessions { if s.key == key && s.started_at >= newest && s.ended_at is .Some(at) { newest = s.started_at; end = at; out = .Some(at - s.started_at) } }
+    if c.m.playtime.get_view(key) is .Some(p) && p.elsewhere > 0 && p.last_played_at is .Some(at) && at > end { return .None }
     out
 }
 
@@ -572,7 +580,7 @@ pub fn Core.publish(mut c: Core) {
     c.snap.add_notice = c.m.notice()
     c.snap.sync = sync_view(c)
     c.snap.playtime_source = c.play.source.clone()
-    c.snap.playtime_error = c.play.error
+    c.snap.playtime_error = c.play.error || c.measured.error
     c.snap.tracking_available = c.play.available
     c.snap.store_accounts = account_views(c)
     plugins_publish(mut c)

@@ -32,6 +32,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     }
     if w.s.claim { w.snap.local.pending_claim = .Some(gn.contract.PendingClaim { store_key: "steam:9", store_title: "Infinite Coast", store_provider: "steam", store_cover: .Some(cover(8u64)), store_seconds: .Some(8 * 3600 + 960), local_title: "Infinite Coast", local_root: "D:\\Jogos\\Infinite Coast", local_cover: .Some(cover(2u64)) }) }
     if w.s.sync_first { w.snap.sync.explained = false }
+    w.snap.sync.measured_notice = w.s.measured
     for n in 0..12u64 { w.snap.mural.push(cover(n)) }
     w.snap.plugins = plugins()
     w.snap.plugin_view = plugin_view(w.s.plugin)
@@ -255,7 +256,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Preference(p) => preference(mut w, p)
         .SetPlaytimeSource(p) => { w.snap.playtime_source = p }
         .SetSyncEnabled(on) => { w.snap.sync.enabled = on }
-        .MarkSyncExplained => { w.snap.sync.explained = true }
+        .MarkSyncExplained => { w.snap.sync.explained = true; w.snap.sync.measured_notice = false }
         .SyncNow => { w.snap.sync.summary = .Some(gn.contract.SyncSummary { completed_at: w.snap.now, accepted_games: 6u64, stores: 2u64, held: 0u64 }) }
         .Launch { key, kind } => {
             if kind is .Play { let run = w.m.running.clone(); run.insert(key.clone(), w.snap.now); w.m.set_running(move run) }

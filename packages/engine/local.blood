@@ -238,7 +238,7 @@ fn claim_of(c: Core, g: gn.store.LocalGame) -> Option<gn.contract.PendingClaim> 
     for e in c.m.entries.values_view() {
         if !e.installed || e.provider == MANUAL || e.install_dir.trim().is_empty() || !holds(e.install_dir, g.r.executable) { continue }
         let seconds: Option<i64> = .None
-        if c.m.playtime.get_view(e.key) is .Some(p) { seconds = p.seconds }
+        if c.m.playtime.get_view(e.key) is .Some(p) && p.seconds is .Some(s) { seconds = .Some(s - p.elsewhere) }
         return .Some(gn.contract.PendingClaim {
             store_key: e.key.clone(), store_title: match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }, store_provider: e.provider.clone(), store_cover: cover_of(c, e.key), store_seconds: seconds
             local_title: g.r.title.clone(), local_root: g.r.root.clone(), local_cover: g.r.custom_cover.clone()
@@ -568,6 +568,7 @@ fn infer_game(mut c: Core, g: gn.store.LocalGame, game: Option<gn.library.Game>)
     c.local.inferred.insert(g.r.id.clone(), i.clone())
     c.writes.push(.Write([.LocalMatch { account: c.m.account.clone(), id: g.r.id.clone(), inferred: i }]))
     c.m.set_inferred(g.key(), game)
+    measured_moved(mut c)
 }
 
 /// Asks the catalog for the most likely game of one found title at a time.

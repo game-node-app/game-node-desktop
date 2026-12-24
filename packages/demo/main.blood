@@ -1,7 +1,7 @@
 /// `gn.demo`: the whole interface over made-up games, with no account, network or files.
 ///
 ///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|empty|no-installed|fresh]
-///             [--scanning] [--discoveries] [--claim] [--sync-first] [--offline] [--linux] [--pending]
+///             [--scanning] [--discoveries] [--claim] [--sync-first] [--measured] [--offline] [--linux] [--pending]
 ///             [--plugin review|refused|bundle|folder|launch|form|note]
 ///             [--storage newer|unreadable|not-saved] [--recap KEY]
 ///             [--rating loading|unread|unsaved]
@@ -90,6 +90,7 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--discoveries" => { f.scenario.discoveries = true }
             "--claim" => { f.scenario.claim = true }
             "--sync-first" => { f.scenario.sync_first = true }
+            "--measured" => { f.scenario.measured = true }
             "--offline" => { f.scenario.offline = true }
             "--linux" => { f.scenario.linux = true }
             "--pending" => { f.scenario.signed_out = true; f.scenario.sign_in_pending = true }

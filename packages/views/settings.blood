@@ -344,7 +344,7 @@ fn synced(a: App, mut v: ui.View<Msg>, w: f32) {
         for side in 0..2u64 {
             let good = side == 0u64
             v.col_ix(side, ui.Box { w: .Fixed { pt: (w - 48.0) / 2.0 }, h: .Hug, gap: 8.0 }, |mut v| {
-                let keys = if good { ["settings.account.sent.playtime", "settings.account.sent.collections"] } else { ["settings.account.notSent.saves", "settings.account.notSent.paths"] }
+                let keys = if good { ["settings.account.sent.playtime", "settings.account.sent.measured", "settings.account.sent.collections"] } else { ["settings.account.notSent.sessions", "settings.account.notSent.saves", "settings.account.notSent.paths"] }
                 for k in keys {
                     v.row(k, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
                         gn.uikit.icon(mut v, "i", if good { .CircleCheck } else { .CircleX }, 14.0, gn.uikit.rgb(if good { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_MUTED }), 2.0)

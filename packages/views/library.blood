@@ -419,11 +419,15 @@ fn row_input(mut v: ui.View<Msg>, key: str) {
     })
 }
 
-/// The lines that show, two more on each side, and the top of the first against the viewport.
+/// The lines that show, one more on each side, and the top of the first against the viewport.
 fn shown(all: Vec<Line>, at: f32, h: f32) -> (u64, u64, f32) {
-    let first: u64 = 0
-    while first < all.len() && all[first].y + all[first].h < at { first += 1u64 }
-    first = if first > 1u64 { first - 1u64 } else { 0u64 }
+    let lo: u64 = 0
+    let hi: u64 = all.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        if all[mid].y + all[mid].h < at { lo = mid + 1u64 } else { hi = mid }
+    }
+    let first = if lo > 1u64 { lo - 1u64 } else { 0u64 }
     let end = first
     while end < all.len() && all[end].y < at + h { end += 1u64 }
     end = std.num.min<u64>(end + 1u64, all.len())
@@ -692,18 +696,33 @@ fn first_run(a: App, mut v: ui.View<Msg>) {
 
 // ---- Many games -------------------------------------------------------------------------------
 
-/// The selected rows that a status, match or favourite change can touch.
-fn picked(l: gn.contract.LibraryView, keep: |gn.contract.Row| -> bool) -> Vec<str> { [r.key.clone() for r in l.rows if l.selected.contains(r.key) && keep(r)] }
+/// The selected rows that a status, match or favourite change can touch (O(N) via Set).
+fn selected_set(l: gn.contract.LibraryView) -> Set<str> {
+    let sel: Set<str> = Set.new()
+    for k in l.selected { let _ = sel.insert(k.clone()) }
+    sel
+}
 
-pub fn reviewable(l: gn.contract.LibraryView) -> Vec<str> { picked(l, |r| r.status is .Unmatched | .Ambiguous { .. }) }
+pub fn reviewable(l: gn.contract.LibraryView) -> Vec<str> {
+    let sel = selected_set(l)
+    [r.key.clone() for r in l.rows if sel.contains(r.key) && r.status is .Unmatched | .Ambiguous { .. }]
+}
 
 fn batch_bar(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
-    let matched = picked(l, |r| r.status is .Matched { .. })
-    let stars = picked(l, |r| r.is_favorite)
-    let review = reviewable(l)
-    let known = !picked(l, |r| r.gamenode is .Some(g) && g.status is .Some(_)).is_empty()
-    let all_fav = !matched.is_empty() && stars.len() >= matched.len()
-    let why_match = if l.access is .Offline { reason(a, .Offline) } else if l.access is .Unverified { reason(a, .NeedsVerifiedSession) } else if review.is_empty() { a.t("Library::Not matched") } else { "" }
+    let sel = selected_set(l)
+    let matched: Vec<str> = []
+    let stars: u64 = 0
+    let has_review = false
+    let known = false
+    for r in l.rows {
+        if !sel.contains(r.key) { continue }
+        if r.status is .Matched { .. } { matched.push(r.key.clone()) }
+        else if r.status is .Unmatched | .Ambiguous { .. } { has_review = true }
+        if r.is_favorite { stars += 1u64 }
+        if r.gamenode is .Some(g) && g.status is .Some(_) { known = true }
+    }
+    let all_fav = !matched.is_empty() && stars >= matched.len()
+    let why_match = if l.access is .Offline { reason(a, .Offline) } else if l.access is .Unverified { reason(a, .NeedsVerifiedSession) } else if !has_review { a.t("Library::Not matched") } else { "" }
     let words = gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY }
     let count = gn.uikit.Ink { size: 12.0, weight: .Bold, color: gn.uikit.COLOR_ON_PRIMARY }
     let label = gn.uikit.Ink { size: 14.0, weight: .Medium }

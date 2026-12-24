@@ -64,21 +64,27 @@ fn show(o: Options, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Picture>
     let r = ui.app.Runner.open<ui.app.Main, gn.views.Msg>()
     defer r.close()
     r.set_fonts(gn.uikit.font_set_in(o.assets))
-    r.set_idle_wait_ms(40u64)
+    let idle_ms: u64 = if o.hidden { 400u64 } else { 80u64 }
+    r.set_idle_wait_ms(idle_ms)
     // The app may live in the tray with no window.
     r.set_quit_policy(.Explicit)
     let turn: u64 = 0
+    let last_want: u64 = 0
     let clock = second()
     let opened = clock
     let started = false
     let asked_notices = false
     let watching = true
     let place: Option<gn.contract.WindowGeometry> = .None
+    let last_w: f32 = 0.0
+    let last_h: f32 = 0.0
     scope {
         // The readers exist only while there are pictures to read: an app in the tray has none.
         let hands: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while r.next(mut a, shell, |_id, a, mut v| gn.views.draw(a, mut v), gn.views.on) {
             turn += 1u64
+            let want_idle: u64 = if a.hidden { 400u64 } else { 80u64 }
+            if want_idle != idle_ms { idle_ms = want_idle; r.set_idle_wait_ms(idle_ms) }
             if !started && r.is_open(ui.app.MAIN) {
                 started = true
                 for m in o.start { let _ = r.send(mut a, ui.app.MAIN, m.clone(), gn.views.on) }
@@ -94,10 +100,14 @@ fn show(o: Options, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Picture>
             if now != clock {
                 clock = now
                 a.snap.now = now
-                // A window that rested for a second has a new place to keep, also when the program ends suddenly.
-                let next = a.leaving()
-                if next is .Some(g) && next == place && a.snap.window != next { gn.contract.Backend.send(.SaveWindow(g)) }
-                place = next
+                // Check saved window geometry only when open and either resized or settling.
+                if !a.hidden && r.is_open(ui.app.MAIN) && (a.w != last_w || a.h != last_h || place != a.snap.window) {
+                    last_w = a.w
+                    last_h = a.h
+                    let next = a.leaving()
+                    if next is .Some(g) && next == place && a.snap.window != next { gn.contract.Backend.send(.SaveWindow(g)) }
+                    place = next
+                }
                 if a.ticking() { let _ = r.send(mut a, ui.app.MAIN, .Tick, gn.views.on); r.invalidate(ui.app.MAIN) }
             }
             // Settings that cannot be read in time do not keep the window away.
@@ -116,7 +126,7 @@ fn show(o: Options, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Picture>
             if !r.is_open(ui.app.MAIN) { continue }
             if a.raising { a.raising = false; let _ = r.send(mut a, ui.app.MAIN, .Raise, gn.views.on) }
             notices(o.notices, mut a, mut asked_notices, jobs)
-            pictures("${o.assets}/signin", mut r, mut a, mut slots, jobs, done, turn, now)
+            pictures("${o.assets}/signin", mut r, mut a, mut slots, jobs, done, turn, mut last_want, now)
             let count = std.sync.Shared.with(here, |x| x.load(.SeqCst))
             if std.sync.Channel.len(jobs) > 0u64 && count < READERS {
                 if count == 0u64 { while hands.len() > 0u64 { try { std.tasks.Task.join_ok(hands.pop()?) } catch { std.NotFound { .. } => break } } }
@@ -139,13 +149,14 @@ fn notices(path: str, mut a: gn.views.App, mut asked: bool, jobs: std.sync.Chann
     if !asked && !path.is_empty() { asked = jobs.try_send(Job { file: "", path: path.clone(), w: 0u32, h: 0u32, text: true }) is .Ok(_) }
 }
 
-fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut slots: Map<str, Slot>, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Picture>, turn: u64, now: i64) needs { ui.WindowHost } {
+fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a: gn.views.App, mut slots: Map<str, Slot>, jobs: std.sync.Channel<Job>, done: std.sync.Channel<Picture>, turn: u64, mut last_want: u64, now: i64) needs { ui.WindowHost } {
     if a.take_changed() {
+        last_want = turn
         let dir = a.snap.info.covers_directory.clone()
         for want in a.wanted() {
             let s = slots.lookup(want.file) ?? Slot {}
             s.used = turn
-            if s.id.is_none() && !s.asked && (s.failed_at == 0 || now - s.failed_at > 4) {
+            if s.id.is_none() && !s.asked && (s.failed_at == 0 || now - s.failed_at > 60) {
                 s.asked = jobs.try_send(Job { file: want.file.clone(), path: if want.path.starts_with("@") { let name: str = want.path[1..want.path.len()].clone(); join(signin, name) } else if want.path.starts_with("=") { want.path[1..want.path.len()].clone() } else { join(dir, want.path) }, w: want.w, h: want.h }) is .Ok(_)
             }
             slots.insert(want.file.clone(), s)
@@ -158,7 +169,10 @@ fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a:
         if !p.lines.is_empty() { if a.dialogs.any(|d| d is .Licenses) { a.notices_text = p.lines.clone(); r.invalidate(ui.app.MAIN) }; continue }
         let s = slots.lookup(p.file) ?? Slot {}
         s.asked = false
-        if p.w == 0u32 { s.failed_at = now } else {
+        if p.w == 0u32 { s.failed_at = now }
+        else if last_want > 0u64 && s.used < last_want {
+            // Scrolled past before decode finished: skip GPU upload to avoid stalling & immediate eviction.
+        } else {
             let id = ui.ImageId.none()
             let _ = r.with_window(ui.app.MAIN, |mut w| { id = w.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64()) })
             if id.is_none() { s.failed_at = now } else {

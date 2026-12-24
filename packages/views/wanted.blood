@@ -23,7 +23,18 @@ pub fn App.wanted(a: App) -> Vec<Want> {
         if d.has_artwork && d.row.status.game_id() is .Some(id) { art(mut out, id) }
         for s in d.suggestions { small(mut out, s.cover_file) }
     }
-    if l.selected.len() > 1u64 { let n: u64 = 0; for r in l.rows { if n < 40u64 && l.selected.contains(r.key) { if n < 3u64 { big(mut out, r.cover_file) }; small(mut out, r.cover_file); n += 1u64 } } }
+    if l.selected.len() > 1u64 {
+        let sel: Set<str> = Set.new()
+        for k in l.selected { let _ = sel.insert(k.clone()) }
+        let n: u64 = 0
+        for r in l.rows {
+            if n < 40u64 && sel.contains(r.key) {
+                if n < 3u64 { big(mut out, r.cover_file) }
+                small(mut out, r.cover_file)
+                n += 1u64
+            }
+        }
+    }
     if a.page is .Home { home_pictures(a, l, mut out) }
     else if a.page is .Diary { diary_pictures(a, mut out) }
     else if a.page is .Library {
@@ -62,7 +73,7 @@ pub fn App.take_changed(mut a: App) -> bool { let was = a.touched; a.touched = f
 /// Something on the screen changes with the time.
 pub fn App.ticking(a: App) -> bool {
     if !a.toasts.is_empty() { return true }
-    a.snap.library is .Some(l) && l.rows.any(|r| r.running)
+    a.snap.library is .Some(l) && l.scope_counts.running > 0u64
 }
 
 /// The place of the window to remember; none while it is hidden, minimized or full screen.

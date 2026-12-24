@@ -76,7 +76,7 @@ fn discard_draft(a: App, mut v: ui.View<Msg>) {
         for n in 0..names.len() {
             v.row_ix(n, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
                 dot(mut v, "d", 6.0, gn.uikit.COLOR_BRAND)
-                gn.uikit.txt_fill(mut v, "t", names[n], gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                gn.uikit.txt_fill(mut v, "t", a.t(names[n]), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
             })
         }
     })

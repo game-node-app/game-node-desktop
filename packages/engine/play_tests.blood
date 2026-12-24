@@ -1,0 +1,286 @@
+/// Play time when the listings fail, the computer sleeps or the clock changes.
+namespace gn.engine
+
+/// The game of the shop, or a DRM-free kind of process below its folder.
+fn portal(started: i64) -> Vec<gn.os.Process> { [gn.os.Process { pid: 5u32, parent: 1u32, started: started * 1000, app: PORTAL.clone(), exe: "/games/Portal/run" }] }
+
+/// Lets the time go on to `to`, with a tick every ten seconds. `procs` run, and `blind` makes every listing fail.
+fn go(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, to: i64, procs: Vec<gn.os.Process>, blind: bool = false) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.procs = procs.clone(); l.blind = blind })
+    while c.now < to { wake(mut c, lab, std.num.min(c.now + 10, to)) }
+}
+
+/// The clock jumps to `at`, as after a sleep or a change by the user.
+fn wake(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, at: i64) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    c.now = at
+    c.tick()
+    settle_all(mut c, lab)
+}
+
+fn spans(c: Core) -> Vec<(i64, Option<i64>)> { [(s.started_at, s.ended_at) for s in c.play.sessions if s.key == PORTAL] }
+
+/// The copies of the saves that wait.
+fn copies(c: Core) -> u64 { c.local.works.len() }
+
+/// At home, with the play time from the sessions.
+fn counting(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = at_home(dir, lab)
+    c.handle(.Command(.SetPlaytimeSource(.Internal)))
+    settle_all(mut c, lab)
+    c
+}
+
+test "a listing that fails ends no session, and the next good one goes on" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            go(mut c, lab, 1100, [])
+            go(mut c, lab, 1400, portal(1101))
+            assert spans(c) == [(1101, .None)] && c.snap.tracking_available
+            // One failure is nothing to tell.
+            go(mut c, lab, 1402, portal(1101), true)
+            assert c.play.fails == 1u64 && c.snap.tracking_available && row(c, PORTAL) is .Some(r) && r.running
+            go(mut c, lab, 1460, portal(1101), true)
+            assert !c.snap.tracking_available && row(c, PORTAL) is .Some(r) && !r.running
+            assert spans(c) == [(1101, .None)]
+            // The app stopped here would keep only what someone saw.
+            assert sql"SELECT max(checkpoint_at) FROM play_sessions".scalar<i64>()? <= 1400
+            go(mut c, lab, 1800, portal(1101))
+            assert c.snap.tracking_available && row(c, PORTAL) is .Some(r) && r.running && r.session_started_at == .Some(1101)
+            go(mut c, lab, 1810, [])
+            assert spans(c) == [(1101, .Some(1800))]
+            assert notes(c).is_empty() && c.recaps.count == 1u64 && c.snap.recap is .Some(r) && r.seconds() == 699
+        }
+    }
+}
+
+test "the time of failures that last long does not count" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            go(mut c, lab, 1100, [])
+            go(mut c, lab, 1500, portal(1101))
+            go(mut c, lab, 2500, portal(1101), true)
+            // The session ended when the game was seen last; nobody knows whether it still runs.
+            assert spans(c) == [(1101, .Some(1500))] && c.recaps.count == 0u64
+            assert row(c, PORTAL) is .Some(r) && !r.running && r.playtime.seconds == .Some(399)
+            // The game can be started, because the app does not know that it runs.
+            c.handle(.Command(.Launch { key: PORTAL.clone(), kind: .Play }))
+            assert c.snap.launch is .Some(_)
+            go(mut c, lab, 2900, portal(1101))
+            let all = spans(c)
+            assert all.len() == 2u64 && all[1].0 > 2500 && all[1].0 <= 2502 + RETRY_MOST && all[1].1 is .None
+            let again = all[1].0
+            go(mut c, lab, 2910, [])
+            assert spans(c)[1] == (again, .Some(2900)) && c.recaps.count == 1u64
+            assert c.snap.recap is .Some(r) && r.started_at == 1101 && r.ended_at == 2900 && r.seconds() == 399 + 2900 - again
+            assert row(c, PORTAL) is .Some(r) && r.playtime.seconds == .Some(399 + 2900 - again)
+        }
+    }
+}
+
+test "a game that ends while the listings fail ends when it was seen last" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            go(mut c, lab, 1100, [])
+            go(mut c, lab, 1500, portal(1101))
+            go(mut c, lab, 2500, [], true)
+            assert c.recaps.count == 0u64
+            go(mut c, lab, 2600, [])
+            assert spans(c) == [(1101, .Some(1500))] && c.recaps.count == 1u64 && c.snap.recap is .Some(r) && r.seconds() == 399 && r.ended_at == 1500
+            // One that started in that time counts only for the last part of it.
+            go(mut c, lab, 3600, portal(2700), true)
+            go(mut c, lab, 3640, portal(2700))
+            let all = spans(c)
+            assert all.len() == 2u64 && all[1].0 > 3600 - UNSEEN_MOST && all[1].0 <= 3640 - UNSEEN_MOST + RETRY_MOST
+        }
+    }
+}
+
+test "the time that the computer sleeps does not count, and the evening has one recap" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            go(mut c, lab, 1100, [])
+            go(mut c, lab, 1700, portal(1101))
+            let eight = 1700 + 8 * 3600
+            // The first tick comes before the first listing.
+            c.now = eight
+            c.tick()
+            c.publish()
+            assert spans(c) == [(1101, .Some(1700))] && row(c, PORTAL) is .Some(r) && r.playtime.seconds == .Some(599) && r.playtime.last_played_at == .Some(1700)
+            settle_all(mut c, lab)
+            go(mut c, lab, eight + 400, portal(1101))
+            assert spans(c) == [(1101, .Some(1700)), (eight, .None)]
+            assert c.recaps.count == 0u64
+            // The clock of the status bar tells the time since the computer woke.
+            assert row(c, PORTAL) is .Some(r) && r.running && r.session_started_at == .Some(eight) && r.playtime.seconds is .Some(s) && s > 599 + 300 && s <= 999
+            go(mut c, lab, eight + 410, [])
+            assert spans(c) == [(1101, .Some(1700)), (eight, .Some(eight + 400))] && c.recaps.count == 1u64
+            assert c.snap.recap is .Some(r) && r.started_at == 1101 && r.ended_at == eight + 400 && r.seconds() == 999 && r.total_seconds == .Some(999)
+            assert sql"SELECT sum(ended_at - started_at) FROM play_sessions".scalar<i64>()? == 999
+        }
+    }
+}
+
+test "a game that is closed before the computer wakes ends when it slept" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            go(mut c, lab, 1100, [])
+            go(mut c, lab, 1700, portal(1101))
+            std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [] })
+            wake(mut c, lab, 30000)
+            go(mut c, lab, 30010, [])
+            assert spans(c) == [(1101, .Some(1700))] && c.recaps.count == 1u64
+            assert c.snap.recap is .Some(r) && r.ended_at == 1700 && r.seconds() == 599
+        }
+    }
+}
+
+test "an answer from before the sleep tells nothing about now" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            go(mut c, lab, 1100, [])
+            go(mut c, lab, 1700, portal(1101))
+            // The question goes out, and the computer sleeps before the answer.
+            c.now = 1702
+            c.tick()
+            c.jobs = []
+            c.now = 30000
+            c.handle(.Processes(.Some(portal(1101))))
+            go(mut c, lab, 30010, [])
+            assert spans(c) == [(1101, .Some(1700))] && c.recaps.count == 1u64 && c.snap.tracking_available
+        }
+    }
+}
+
+test "a clock that is set back moves the open session and keeps its length" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            go(mut c, lab, 1100, [])
+            go(mut c, lab, 1700, portal(1101))
+            wake(mut c, lab, 1400)
+            assert spans(c) == [(801, .None)]
+            assert sql"SELECT started_at FROM play_sessions".scalar<i64>()? == 801
+            // The app looks again at once, and not only when the old time comes.
+            assert c.play.next_list <= 1402 && c.play.next_checkpoint <= 1460
+            go(mut c, lab, 1500, portal(801))
+            assert row(c, PORTAL) is .Some(r) && r.running && r.session_started_at == .Some(801)
+            assert row(c, PORTAL) is .Some(r) && r.playtime.seconds is .Some(s) && s >= 599 && s <= 699
+            go(mut c, lab, 1510, [])
+            assert spans(c) == [(801, .Some(1500))] && c.recaps.count == 1u64 && c.snap.recap is .Some(r) && r.seconds() == 699
+        }
+    }
+}
+
+test "a clock that is set forward counts no time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            go(mut c, lab, 1100, [])
+            go(mut c, lab, 1500, portal(1101))
+            wake(mut c, lab, 5100)
+            go(mut c, lab, 5200, portal(4701))
+            go(mut c, lab, 5210, [])
+            assert spans(c) == [(1101, .Some(1500)), (5100, .Some(5200))] && c.recaps.count == 1u64
+        }
+    }
+}
+
+test "a day of play is cut in two sessions, and a sleep starts the count again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            see(mut c, lab, 1100, false)
+            see(mut c, lab, 1160, true)
+            let first = c.play.sessions[0].started_at
+            see(mut c, lab, first + 80000, true)
+            // Two hours of sleep: no session is longer than what was seen.
+            c.now = first + 87200
+            c.handle(.Processes(.Some(plays(true))))
+            assert spans(c) == [(first, .Some(first + 80000)), (first + 87200, .None)]
+            see(mut c, lab, first + 87200 + LONGEST_SESSION + 60, true)
+            assert spans(c).len() == 3u64 && spans(c)[1].1 == .Some(first + 87200 + LONGEST_SESSION) && spans(c)[2].0 == first + 87200 + LONGEST_SESSION
+            assert c.recaps.count == 0u64
+        }
+    }
+}
+
+test "only an exit that was seen copies the saves, and it does so once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            c.setup.windows = true
+            c.local.saves = [gn.store.Save { p: gn.contract.SaveProfile { id: "p", installation: PORTAL.clone(), title: "Portal", files: [], support: .Supported } }]
+            let run: Vec<gn.os.Process> = [gn.os.Process { app: "", ..portal(1101)[0].clone() }]
+            see(mut c, lab, 1100, false)
+            c.handle(.Processes(.Some(run.clone())))
+            c.now = 1160
+            c.handle(.Processes(.Some(run.clone())))
+            assert spans(c).len() == 1u64
+            // Neither a failure nor a sleep is an exit.
+            c.handle(.Processes(.None))
+            c.now = 20000
+            c.handle(.Processes(.None))
+            assert spans(c)[0].1 == .Some(1160) && copies(c) == 0u64
+            c.handle(.Processes(.Some(run.clone())))
+            c.now = 20060
+            c.handle(.Processes(.Some(run.clone())))
+            assert spans(c).len() == 2u64 && copies(c) == 0u64
+            c.now = 20062
+            c.handle(.Processes(.Some([])))
+            assert copies(c) == 1u64 && c.local.works[0].seconds == 120 - 60 + 60
+            c.handle(.Processes(.Some([])))
+            assert copies(c) == 1u64
+            // The user signs out while the game runs.
+            c.handle(.Processes(.Some(run.clone())))
+            assert spans(c).len() == 3u64
+            play_reset(mut c)
+            assert c.play.runs.is_empty() && copies(c) == 1u64
+        }
+    }
+}

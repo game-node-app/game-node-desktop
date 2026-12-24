@@ -77,6 +77,12 @@ test "a rule finds the id of a game in its processes" {
     }
 }
 
+test "the bits of the system give the letters of the drives" {
+    assert drive_names(0u32).is_empty()
+    assert drive_names(0x0200000Cu32) == ["C:", "D:", "Z:"]
+    provide { Native } { assert std.os.windows() || Native.fixed_drives() == 0u32 }
+}
+
 test "a program runs with its arguments as they are" {
     provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
         if std.os.windows() { return }

@@ -397,14 +397,12 @@ test "the rules of stores with installed games are in the order of their priorit
     assert rules[0].name_variables == ["TITLE"]
 }
 
-test "an address takes the id and the fields of a game" {
-    let fields: Map<str, str> = Map.new()
-    fields.insert("runner", "gog")
-    fields.insert("bad", "a&b=c")
-    assert fill_address("x://run?id={id}&runner={runner}", "1.a-B_", fields) == "x://run?id=1.a-B_&runner=gog"
-    assert fill_address("x://run/{id}", "10", fields) == "x://run/10"
-    for a in ["x://{id}/{bad}", "x://{id}/{none}", "x://{id}/{runner", ""] { assert fill_address(a, "1", fields) == "" }
-    assert fill_address("x://{id}/{runner}", "a b", fields) == ""
+test "a place can name every fixed drive" {
+    let names: Map<str, str> = Map.new()
+    names.insert("ProgramData", "C:\\ProgramData")
+    assert places_of("%FixedDrives%\\", "", names, ["C:", "E:"]) == ["C:\\", "E:\\"]
+    assert places_of("%FixedDrives%\\Games", "", names, []).is_empty()
+    assert places_of("%ProgramData%\\Shop", "", names, ["C:", "E:"]) == ["C:\\ProgramData\\Shop"]
 }
 
 test "an entry with an exact program matches only that program" {
@@ -414,6 +412,16 @@ test "an entry with an exact program matches only that program" {
     // Another program of the shared folder is no game, and an entry without a program still has its folder.
     assert owner_of(seen_process("", "/usr/games/editor"), all) == "" && owner_of(seen_process("", "/usr/games/tux2"), all) == ""
     assert owner_of(seen_process("", "/usr/games/own/bin/run"), all) == "disk:own"
+}
+
+test "an address takes the id and the fields of a game" {
+    let fields: Map<str, str> = Map.new()
+    fields.insert("runner", "gog")
+    fields.insert("bad", "a&b=c")
+    assert fill_address("x://run?id={id}&runner={runner}", "1.a-B_", fields) == "x://run?id=1.a-B_&runner=gog"
+    assert fill_address("x://run/{id}", "10", fields) == "x://run/10"
+    for a in ["x://{id}/{bad}", "x://{id}/{none}", "x://{id}/{runner", ""] { assert fill_address(a, "1", fields) == "" }
+    assert fill_address("x://{id}/{runner}", "a b", fields) == ""
 }
 
 test "the log keeps ten days, hides the user's folder and shows its end" {

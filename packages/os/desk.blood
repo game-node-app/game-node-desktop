@@ -68,6 +68,8 @@ pub shareable service Desk {
     fn open(target: str) -> () fails { DeskError }
     /// Puts a text in the clipboard. `Unsupported` when this session has nothing that can keep it.
     fn copy_text(text: str) -> () fails { DeskError }
+    /// The disks that are fixed in this computer, such as `C:`. No removable, network or CD drive; none on Linux.
+    fn fixed_drives() -> Vec<str> { [] }
     fn reg_get(key: str, name: str) -> Option<str>
     fn reg_set(key: str, name: str, value: str) -> () fails { DeskError }
     fn reg_delete(key: str, name: str) -> () fails { DeskError }
@@ -121,6 +123,12 @@ fn one_process(line: str) -> Option<Process> {
     if p.len() != 5u64 { return .None }
     let made = try { Option.Some(Process { pid: std.num.parse_u64(p[0])?.to_u32(), parent: std.num.parse_u64(p[1])?.to_u32(), started: std.num.parse_i64(p[2])?, apps: if p[3].is_empty() { [] } else { [a.clone() for a in p[3].split("\x1f")] }, exe: p[4].clone() }) } catch { _ => Option<Process>.None }
     made
+}
+
+/// `A:` for bit 0, `B:` for bit 1, and so on.
+fn drive_names(bits: u32) -> Vec<str> {
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    [ "${letters[n..n + 1u64]}:" for n in 0..26u64 if ((bits.to_u64() >> n) & 1u64) == 1u64 ]
 }
 
 pub fn read_facts(row: str) -> Option<FileFacts> {
@@ -254,6 +262,7 @@ pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.ta
         // On Linux the text needs an owner that stays: the clipboard service of the desktop, or a program.
         try { let _ = work(14i32, [text.clone()])? } catch { DeskError.Unsupported => give_text(text, clipboard_programs())?, e => fail e }
     }
+    fn fixed_drives() -> Vec<str> { drive_names(Native.fixed_drives()) }
     fn reg_get(key: str, name: str) -> Option<str> { registry_text(key, name) }
     fn reg_set(key: str, name: str, value: str) -> () fails { DeskError } { let s = Native.reg_set(key, name, value); if s != 0i32 { fail desk_error(s) } }
     fn reg_delete(key: str, name: str) -> () fails { DeskError } { let s = Native.reg_delete(key, name); if s != 0i32 { fail desk_error(s) } }

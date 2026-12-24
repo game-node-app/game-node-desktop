@@ -93,6 +93,8 @@ int32_t gnos_chmod(const uint8_t *path, size_t len, uint32_t mode) {
 
 uint64_t gnos_uid(void) { return (uint64_t)getuid(); }
 
+uint32_t gnos_fixed_drives(void) { return 0; }
+
 /* Free bytes available to the current user on the volume that holds `path`. */
 uint64_t gnos_free_space(const uint8_t *path, size_t len) {
     char text[GNOS_PATH_MAX];

@@ -11,11 +11,11 @@ captures that the user sends to the GameNode profile, achievements, sync, DRM-fr
 backups (also for games of the stores), game tools, settings, notices, tray, and plugins.
 
 Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games (Windows), GOG (Windows),
-and for Linux Heroic, Lutris and the packages of distributions come with the app. [plugins.md](plugins.md) tells how
-they work and how to write one.
+the installed games of the Xbox app (Windows), and for Linux Heroic, Lutris and the packages of distributions come
+with the app. [plugins.md](plugins.md) tells how they work and how to write one.
 
 These parts work only on Windows: DRM-free games, folder checks, save backups, game tools, the
-picture of a session in the clipboard, and the Epic Games and GOG stores (their `plugin.json` names one target, `windows`). On Linux, closing the window quits.
+picture of a session in the clipboard, and the Epic Games, GOG and Xbox plugins (their `plugin.json` names one target, `windows`). On Linux, closing the window quits.
 
 ## Build and run
 
@@ -117,7 +117,7 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `gn.plugin_pack` | Packages: read, check, make and sign |
 | `gn.plugin_sdk` | The plugin's side, to write one in Blood |
 | `gn.plugin_tool` | `gnplugin`: makes keys, packages and update lists |
-| `gn.steam`, `gn.epic`, `gn.gog`, `gn.heroic`, `gn.lutris`, `gn.packages` | The plugins that come with the app, in `packages/plugin_*`. No other package uses them |
+| `gn.steam`, `gn.epic`, `gn.gog`, `gn.xbox`, `gn.heroic`, `gn.lutris`, `gn.packages` | The plugins that come with the app, in `packages/plugin_*`. No other package uses them |
 | `example.shelf`, `example.diary` | Example plugins, in `examples/plugins` |
 | `gn.account` | The GameNode API |
 | `gn.store` | The database: the tables (`schema.blood`), the changes that write them, the reads, and the copies of the file |
@@ -183,6 +183,6 @@ a real GPU.
 
 Adding games to GameNode and sync with a real account, measured play time with the real server
 ([playtime-wire-contract.md](playtime-wire-contract.md)), sending a capture to the real server, starting and installing Steam games,
-a real Heroic or Lutris, a real Secret
+a real Heroic or Lutris, any part of the Xbox plugin with a real game, a real Secret
 Service, tray clicks on a real Linux panel, the pointer on native Wayland, and installing OptiScaler.
 `docs/windows-verification.md` and `docs/linux-verification.md` list what was run on each system.

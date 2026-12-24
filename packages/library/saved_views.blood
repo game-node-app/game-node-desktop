@@ -1,0 +1,156 @@
+/// Layout reconciliation, saved views, hidden games, and group collapse state for `Machine`.
+namespace gn.library
+
+fn layout_changed(mut m: Machine) {
+    m.query_stale = true
+    reconcile_applied(mut m)
+    m.fx.push(.SaveLayout)
+}
+
+pub fn payload_of(l: gn.contract.LibraryLayout, move scope: gn.contract.LibraryScope) -> gn.contract.SavedViewPayload {
+    gn.contract.SavedViewPayload { scope: if scope is .SavedView(_) { .All } else { move scope }, filters: l.filters.clone(), sort: l.sort, group: l.group, view: l.view }
+}
+
+/// A saved view stays active until the user changes a filter, the order, the groups or the view mode.
+fn reconcile_applied(mut m: Machine) {
+    let .SavedView(id) = m.layout.scope.clone() else { m.applied = .None; return }
+    let .Some(a) = m.applied.clone() else { return }
+    if a.id != id { m.applied = .None; return }
+    if payload_of(m.layout, a.payload.scope.clone()) != a.payload {
+        m.layout.scope = a.payload.scope.clone()
+        m.applied = .None
+    }
+}
+
+fn reconcile_scope(mut m: Machine) {
+    match m.layout.scope.clone() {
+        .Collection(id) => {
+            if m.account_ready && !m.collections.any(|c| c.id == id) {
+                m.layout.scope = .All
+                m.fx.push(.SaveLayout)
+            }
+        }
+        .SavedView(id) => {
+            let found: Option<gn.contract.SavedView> = .None
+            for v in m.saved_views { if v.id == id { found = .Some(v.clone()) } }
+            match found {
+                .None => { m.applied = .None; m.layout.scope = .All; m.fx.push(.SaveLayout) }
+                .Some(v) => {
+                    if payload_of(m.layout, v.payload.scope.clone()) == v.payload { m.applied = .Some(v.clone()) }
+                    else { m.applied = .None; m.layout.scope = v.payload.scope.clone(); m.fx.push(.SaveLayout) }
+                }
+            }
+        }
+        _ => { m.applied = .None }
+    }
+    m.query_stale = true
+}
+
+fn apply_view(mut m: Machine, id: u64) {
+    for n in 0..m.saved_views.len() {
+        if m.saved_views[n].id != id { continue }
+        let v = m.saved_views[n].clone()
+        m.layout.scope = .SavedView(id)
+        m.layout.filters = v.payload.filters.clone()
+        m.layout.sort = v.payload.sort
+        m.layout.group = v.payload.group
+        m.layout.view = v.payload.view
+        m.applied = .Some(move v)
+        layout_changed(mut m)
+        return
+    }
+}
+
+pub fn Machine.can_save_view(m: Machine) -> bool { payload_of(m.layout, m.effective_scope()) != gn.contract.SavedViewPayload {} }
+
+/// The trimmed name, or why it cannot be used.
+pub fn view_name(name: str, views: Vec<gn.contract.SavedView>, except: u64) -> Result<str, gn.contract.ViewError> {
+    let t = name.trim()
+    if t.is_empty() { return .Err(.Empty) }
+    let folded = gn.text.lower(t)
+    for v in views { if v.id != except && gn.text.lower(v.name.trim()) == folded { return .Err(.Duplicate) } }
+    .Ok(t)
+}
+
+fn write_view(mut m: Machine, id: u64, name: str) {
+    if !ready(m) { return }
+    m.view_error = .None
+    let view = gn.contract.SavedView { id: 0u64, name: "", payload: payload_of(m.layout, m.effective_scope()), created_at: m.now }
+    if id == 0u64 {
+        if !m.can_save_view() { return }
+        for v in m.saved_views { view.position = std.num.max(view.position, v.position + 1u64) }
+    } else {
+        let known = false
+        for v in m.saved_views { if v.id == id { view = v.clone(); known = true } }
+        if !known { return }
+    }
+    match view_name(name, m.saved_views, id) {
+        .Err(e) => { m.view_error = .Some(e) }
+        .Ok(n) => {
+            view.name = n.clone()
+            let op = m.next_op()
+            m.view_saves.push((op, view.clone()))
+            m.fx.push(.SaveView { op, view: move view })
+        }
+    }
+}
+
+fn delete_view(mut m: Machine, id: u64) {
+    if !m.saved_views.any(|v| v.id == id) { return }
+    m.saved_views.retain(|v| v.id != id)
+    m.view_saves.retain(|v| v.1.id != id)
+    m.fx.push(.DeleteView(id))
+    if m.layout.scope == gn.contract.LibraryScope.SavedView(id) {
+        m.layout.scope = m.effective_scope()
+        if m.layout.scope is .SavedView(_) { m.layout.scope = .All }
+        layout_changed(mut m)
+    }
+}
+
+fn view_saved(mut m: Machine, op: u64, id: Option<u64>) {
+    let saved: Option<gn.contract.SavedView> = .None
+    for s in m.view_saves { if s.0 == op { saved = .Some(s.1.clone()) } }
+    m.view_saves.retain(|s| s.0 != op)
+    let .Some(v) = saved else { return }
+    let .Some(new_id) = id else { m.view_error = .Some(.Failed); return }
+    if v.id == 0u64 {
+        m.last_saved_view = .Some(gn.contract.SavedViewNotice { id: new_id, name: v.name.clone(), run: op })
+        m.saved_views.push(gn.contract.SavedView { id: new_id, ..v.clone() })
+        return
+    }
+    for n in 0..m.saved_views.len() { if m.saved_views[n].id == v.id { m.saved_views[n] = v.clone() } }
+}
+
+fn set_hidden(mut m: Machine, keys: Vec<str>, hidden: bool) {
+    let changed: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for k in keys { if m.hidden.contains(k) != hidden && seen.insert(k.clone()) { changed.push(k.clone()) } }
+    if changed.is_empty() { return }
+    for k in changed { if hidden { m.hidden.insert(k.clone()) } else { let _ = m.hidden.remove(k) } }
+    m.rows_stale = true
+    m.fx.push(.SaveHidden { keys: changed.clone(), hidden })
+    if hidden {
+        unselect(mut m, changed)
+        let op = m.next_op()
+        m.last_hidden = .Some(gn.contract.HiddenNotice { keys: move changed, hidden, run: op })
+    }
+}
+
+fn collapse_all(mut m: Machine, collapsed: bool) {
+    let by = m.layout.group
+    if by == gn.contract.GroupBy.None { return }
+    m.refresh()
+    m.layout.collapsed_groups.retain(|g| g.by != by)
+    if collapsed { for g in m.q.groups { m.layout.collapsed_groups.push(gn.contract.CollapsedGroup { by, id: g.id.clone() }) } }
+    layout_changed(mut m)
+    prune_collapsed(mut m)
+}
+
+fn toggle_group(mut m: Machine, id: str) {
+    let by = m.layout.group
+    if by == gn.contract.GroupBy.None { return }
+    let was = m.layout.collapsed_groups.any(|g| g.by == by && g.id == id)
+    if was { m.layout.collapsed_groups.retain(|g| !(g.by == by && g.id == id)) } else { m.layout.collapsed_groups.push(gn.contract.CollapsedGroup { by, id: id.clone() }) }
+    layout_changed(mut m)
+    prune_collapsed(mut m)
+}

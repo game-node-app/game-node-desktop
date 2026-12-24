@@ -260,21 +260,59 @@ pub fn is_excluded(row: gn.contract.Row, excluded: Vec<str>) -> bool {
 @budget(max_heap_allocs: 0)
 fn others(f: Facts, facet: u32) -> bool { (f.pass | facet) == F_ALL }
 
+pub fn count_matching(rows: [gn.contract.Row], scope: gn.contract.LibraryScope, f: gn.contract.LibraryFilters, now: i64) -> u64 {
+    let reports: Set<str> = Set.new()
+    if !f.execution.is_empty() {
+        for r in rows { if r.execution is .Some(_) { let _ = reports.insert(r.provider.clone()) } }
+    }
+    let count: u64 = 0
+    for row in rows {
+        if row.hidden && !f.show_hidden { continue }
+        if !in_scope(scope, row, now) { continue }
+        let x = facts(row, f, "", now, !f.execution.is_empty() && reports.contains(row.provider))
+        if x.pass == F_ALL { count += 1u64 }
+    }
+    count
+}
+
+fn row_order_pre(a: gn.contract.Row, b: gn.contract.Row, fa: str, fb: str, pa: str, pb: str, sort: gn.contract.Sort) -> Ordering {
+    let down = sort.direction == gn.contract.SortDirection.Descending
+    let first = match sort.key {
+        .Title => { let o = fa.cmp(fb); flip(if o != Ordering.Equal { o } else { a.title.cmp(b.title) }, down) }
+        .Provider => flip(pa.cmp(pb), down)
+        .MatchStatus => flip(match_index(a.status).cmp(match_index(b.status)), down)
+        .GameNodeStatus => flip(status_rank(a).cmp(status_rank(b)), down)
+        .ReleaseYear => optional_order(a.release_year, b.release_year, down)
+        .Playtime => optional_order(a.playtime.seconds, b.playtime.seconds, down)
+        .LastPlayed => optional_order(a.playtime.last_played_at, b.playtime.last_played_at, down)
+        .DateAdded => optional_order(.Some(a.added_at), .Some(b.added_at), down)
+    }
+    if first != Ordering.Equal { return first }
+    if sort.key != gn.contract.SortKey.Title {
+        let o = fa.cmp(fb)
+        let t = if o != Ordering.Equal { o } else { a.title.cmp(b.title) }
+        if t != Ordering.Equal { return t }
+    }
+    let p = a.provider.cmp(b.provider)
+    if p != Ordering.Equal { p } else { a.key.cmp(b.key) }
+}
+
 pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search: str, now: i64, providers: Vec<ProviderRef>, gamenode_available: bool, excluded: Vec<str>) -> Query {
     let needle = gn.text.lower(search.trim())
     let f = layout.filters
     let q = Query {}
-    let reports: Vec<str> = []
-    for r in rows { if r.execution is .Some(_) && !reports.contains(r.provider) { reports.push(r.provider.clone()) } }
+    let reports: Set<str> = Set.new()
+    for r in rows { if r.execution is .Some(_) { let _ = reports.insert(r.provider.clone()) } }
     let c = gn.contract.FilterCounts { gamenode_available, execution_offered: !reports.is_empty() }
     let stores: Map<str, u64> = Map.new()
     let decades: Map<i64, u64> = Map.new()
     let early: u64 = 0
     let unknown: u64 = 0
     let kept: Vec<u64> = []
+    let has_excluded = !excluded.is_empty()
     for n in 0..rows.len() {
         let row = rows[n]
-        if is_excluded(row, excluded) { continue }
+        if has_excluded && is_excluded(row, excluded) { continue }
         let x = facts(row, f, needle, now, reports.contains(row.provider))
         let scoped = in_scope(layout.scope, row, now)
         if x.hidden && x.search && scoped && x.pass == F_ALL { c.show_hidden += 1u64 }
@@ -327,11 +365,11 @@ pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search
     }
     for p in providers { c.stores.push((p.id.clone(), p.name.clone(), stores.lookup(p.id).unwrap_or(0u64))) }
     let more: Vec<str> = []
-    for id in stores.keys() { if !providers.any(|p| p.id == id) { more.push(id.clone()) } }
+    for id in stores.keys_view() { if !providers.any(|p| p.id == id) { more.push(id.clone()) } }
     more.sort()
     for id in more { c.stores.push((id.clone(), id.clone(), stores.lookup(id).unwrap_or(0u64))) }
     let ds: Vec<i64> = []
-    for d in decades.keys() { ds.push(d) }
+    for d in decades.keys_view() { ds.push(d) }
     ds.sort_by(|a, b| b.cmp(a))
     for d in ds { c.release.push((gn.contract.ReleaseFilter.Decade(d), decades.lookup(d).unwrap_or(0u64))) }
     if early > 0u64 { c.release.push((gn.contract.ReleaseFilter.Earlier, early)) }
@@ -339,7 +377,11 @@ pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search
     q.counts = move c
     q.visible_count = kept.len()
     let sort = layout.sort
-    kept.sort_by(|a, b| row_order(rows[a], rows[b], sort))
+    // Pre-fold sort keys once (O(N)) instead of calling gn.text.fold inside O(N log N) comparisons.
+    let folded_titles: Vec<str> = [gn.text.fold(r.title) for r in rows]
+    let by_provider = sort.key == gn.contract.SortKey.Provider
+    let folded_provs: Vec<str> = if by_provider { [gn.text.fold(r.provider_name) for r in rows] } else { [] }
+    kept.sort_by(|a, b| row_order_pre(rows[a], rows[b], folded_titles[a], folded_titles[b], if by_provider { folded_provs[a] } else { "" }, if by_provider { folded_provs[b] } else { "" }, sort))
     group(mut q, rows, move kept, layout, providers)
     q
 }
@@ -353,17 +395,20 @@ fn count_age(mut into: [u64; 6], value: u64) {
 fn group(mut q: Query, rows: Vec<gn.contract.Row>, move kept: Vec<u64>, layout: gn.contract.LibraryLayout, providers: Vec<ProviderRef>) {
     let by = layout.group
     if by == gn.contract.GroupBy.None { q.order = move kept; return }
-    let ids: Vec<str> = []
-    for n in kept { ids.push(group_id(rows[n], by)) }
+    let buckets: Map<str, Vec<u64>> = Map.new()
+    for n in kept {
+        let gid = group_id(rows[n], by)
+        let list = buckets.remove(gid) ?? []
+        list.push(n)
+        buckets.insert(move gid, move list)
+    }
     for id in group_ids(rows, kept, by, providers) {
-        let count: u64 = 0
+        let .Some(items) = buckets.remove(id) else { continue }
+        let count = items.len()
+        if count == 0u64 { continue }
         let first_index = q.order.len()
         let collapsed = layout.collapsed_groups.any(|g| g.by == by && g.id == id)
-        for n in 0..kept.len() {
-            if ids[n] != id { continue }
-            count += 1u64
-            if !collapsed { q.order.push(kept[n]) }
-        }
-        if count > 0u64 { q.groups.push(gn.contract.RowGroup { id: id.clone(), count, collapsed, first_index }) }
+        if !collapsed { for n in items { q.order.push(n) } }
+        q.groups.push(gn.contract.RowGroup { id: id.clone(), count, collapsed, first_index })
     }
 }

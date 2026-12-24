@@ -72,14 +72,17 @@ fn detail_of(m: Machine, row: gn.contract.Row) -> gn.contract.DetailView {
 }
 
 fn providers_view(m: Machine) -> Vec<gn.contract.ProviderCount> {
+    let show_hidden = m.layout.filters.show_hidden
+    let tallies: Map<str, (u64, u64, u64)> = Map.new()
+    for r in m.rows {
+        if r.hidden && !show_hidden { continue }
+        let (inst, own, sh) = tallies.lookup(r.provider) ?? (0u64, 0u64, 0u64)
+        tallies.insert(r.provider.clone(), (inst + if r.installed { 1u64 } else { 0u64 }, own + if r.owned { 1u64 } else { 0u64 }, sh + if !r.owned && r.shared { 1u64 } else { 0u64 }))
+    }
     let out: Vec<gn.contract.ProviderCount> = []
     for s in m.q.counts.stores {
-        let p = gn.contract.ProviderCount { id: s.0.clone(), name: s.1.clone(), count: s.2 }
-        for r in m.rows {
-            if r.provider != s.0 || r.hidden && !m.layout.filters.show_hidden { continue }
-            if r.installed { p.installed_count += 1u64 }
-            if r.owned { p.owned_count += 1u64 } else if r.shared { p.shared_count += 1u64 }
-        }
+        let (inst, own, sh) = tallies.lookup(s.0) ?? (0u64, 0u64, 0u64)
+        let p = gn.contract.ProviderCount { id: s.0.clone(), name: s.1.clone(), count: s.2, installed_count: inst, owned_count: own, shared_count: sh }
         if m.provider(s.0) is .Some(info) { p.shared_label = info.shared_label.clone(); p.icon = info.icon.clone() }
         if m.scans.get_view(s.0) is .Some(scan) {
             p.install_root = scan.install_root.clone()
@@ -200,20 +203,26 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
         selected: move selected
     }
     for s in m.saved_views {
-        let layout = gn.contract.LibraryLayout { scope: s.payload.scope.clone(), filters: s.payload.filters.clone() }
-        v.saved_views.push(gn.contract.SavedViewCount { id: s.id, name: s.name.clone(), count: run(m.rows, layout, "", m.now, [], false, []).visible_count, active: m.layout.scope == gn.contract.LibraryScope.SavedView(s.id) })
+        let count = count_matching(m.rows, s.payload.scope, s.payload.filters, m.now)
+        v.saved_views.push(gn.contract.SavedViewCount { id: s.id, name: s.name.clone(), count, active: m.layout.scope == gn.contract.LibraryScope.SavedView(s.id) })
     }
-    if m.account_ready {
+    if m.account_ready && !m.collections.is_empty() {
+        let show_hidden = m.layout.filters.show_hidden
+        let col_counts: Map<str, u64> = Map.new()
+        for r in m.rows {
+            if r.hidden && !show_hidden { continue }
+            if r.gamenode is .Some(g) {
+                for cid in g.collection_ids { col_counts.insert(cid.clone(), (col_counts.lookup(cid) ?? 0u64) + 1u64) }
+            }
+        }
         for c in m.collections {
-            let n: u64 = 0
-            for r in m.rows { if !r.hidden || m.layout.filters.show_hidden { if in_scope(.Collection(c.id.clone()), r, m.now) { n += 1u64 } } }
-            v.collections.push(gn.contract.CollectionCount { id: c.id.clone(), name: c.name.clone(), count: n })
+            v.collections.push(gn.contract.CollectionCount { id: c.id.clone(), name: c.name.clone(), count: col_counts.lookup(c.id) ?? 0u64 })
         }
     }
-    for p in m.scan_progress { if p.provider != "manual" { v.scan_progress.push(p.clone()) } }
+    for p in m.scan_progress { if p.provider != gn.contract.MANUAL_PROVIDER { v.scan_progress.push(p.clone()) } }
     let found: Option<u64> = .None
-    for p in m.scan_progress { if p.provider == "manual" { found = p.found } }
-    v.scan_progress.push(gn.contract.ScanProgress { provider: "drm-free", name: "DRM-free folders", state: if m.discovery_scanning { .Scanning } else { .Done }, found })
+    for p in m.scan_progress { if p.provider == gn.contract.MANUAL_PROVIDER { found = p.found } }
+    v.scan_progress.push(gn.contract.ScanProgress { provider: gn.contract.FOLDER_SCAN.clone(), name: "DRM-free folders", state: if m.discovery_scanning { .Scanning } else { .Done }, found })
     for r in m.rows { if !r.hidden { v.palette.push(gn.contract.PaletteEntry { key: r.key.clone(), title: r.title.clone(), provider_name: r.provider_name.clone(), installed: r.installed, seconds: r.playtime.seconds }) } }
     for p in m.providers { if m.scans.get_view(p.id) is .Some(s) { if s.last_error is .Some(_) { v.failed_providers.push(p.name.clone()) } } }
     if !m.focus.is_empty() && v.rows.any(|r| r.key == m.focus) { v.focused = .Some(m.focus.clone()) }

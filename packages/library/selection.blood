@@ -1,0 +1,134 @@
+/// Selection, keyboard grid navigation, and reveal logic for `Machine`.
+namespace gn.library
+
+fn visible_index_of(m: Machine, key: str) -> Option<u64> {
+    for n in 0..m.q.order.len() { if m.rows[m.q.order[n]].key == key { return .Some(n) } }
+    .None
+}
+
+fn select_only(mut m: Machine, key: str) {
+    m.selected = Set.new()
+    m.selected.insert(key.clone())
+    m.anchor = key.clone()
+    m.focus = key.clone()
+}
+
+fn select_to_visible(mut m: Machine, key: str) {
+    let .Some(a) = visible_index_of(m, m.anchor) else { select_only(mut m, key); return }
+    let .Some(b) = visible_index_of(m, key) else { return }
+    m.selected = Set.new()
+    for n in std.num.min(a, b)..=std.num.max(a, b) { m.selected.insert(m.rows[m.q.order[n]].key.clone()) }
+    m.focus = key.clone()
+}
+
+fn select(mut m: Machine, key: str, mode: gn.contract.SelectMode) {
+    m.refresh()
+    if visible_index_of(m, key) is .None { return }
+    match mode {
+        .Replace => select_only(mut m, key)
+        .Toggle => {
+            if m.selected.contains(key) { let _ = m.selected.remove(key) } else { m.selected.insert(key.clone()) }
+            m.anchor = key.clone()
+            m.focus = key.clone()
+        }
+        .Range => select_to_visible(mut m, key)
+    }
+}
+
+/// Lines of the grid: a group always starts a new line.
+fn lines_of(m: Machine, columns: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    let sizes: Vec<u64> = []
+    for g in m.q.groups { if !g.collapsed { sizes.push(g.count) } }
+    if sizes.is_empty() { sizes.push(m.q.order.len()) }
+    for size in sizes {
+        let left = size
+        while left > 0u64 {
+            let n = std.num.min(left, columns)
+            out.push((start, n))
+            start += n
+            left -= n
+        }
+    }
+    out
+}
+
+fn step(mut m: Machine, to: gn.contract.Direction, extend: bool) {
+    m.refresh()
+    if m.q.order.is_empty() { return }
+    let last = m.q.order.len() - 1u64
+    let columns = if m.layout.view == gn.contract.ViewMode.Grid { std.num.max(m.columns, 1u64) } else { 1u64 }
+    let grouped = m.layout.group != gn.contract.GroupBy.None && columns > 1u64
+    let target: u64 = 0
+    match visible_index_of(m, m.focus) {
+        .None => { if to == gn.contract.Direction.Up || to == gn.contract.Direction.End { target = last } }
+        .Some(at) => {
+            let lines = lines_of(m, columns)
+            let line: u64 = 0
+            for n in 0..lines.len() { if at >= lines[n].0 && at < lines[n].0 + lines[n].1 { line = n } }
+            let column = at - lines[line].0
+            target = match to {
+                .Home => 0u64
+                .End => last
+                .Left => if grouped && column == 0u64 || at == 0u64 { at } else { at - 1u64 }
+                .Right => if grouped && column + 1u64 >= lines[line].1 { at } else { std.num.min(at + 1u64, last) }
+                .Up => if line == 0u64 { at } else { let l = lines[line - 1u64]; l.0 + std.num.min(column, l.1 - 1u64) }
+                .Down => if line + 1u64 >= lines.len() { at } else { let l = lines[line + 1u64]; l.0 + std.num.min(column, l.1 - 1u64) }
+            }
+        }
+    }
+    let key = m.rows[m.q.order[target]].key.clone()
+    if extend { select_to_visible(mut m, key) } else { select_only(mut m, key) }
+}
+
+/// Drops the selection of games that `keep` refuses.
+fn unselect(mut m: Machine, gone: Vec<str>) {
+    for key in gone {
+        let _ = m.selected.remove(key)
+        if m.anchor == key { m.anchor = "" }
+        if m.focus == key { m.focus = "" }
+    }
+}
+
+fn prune_selection(mut m: Machine) {
+    let gone: Vec<str> = []
+    for key in m.selected.items_view() {
+        let kept = match m.entries.get_view(key) { .Some(e) => e.visible() && !m.excluded.contains(key), .None => false }
+        if !kept { gone.push(key.clone()) }
+    }
+    unselect(mut m, gone)
+}
+
+fn prune_collapsed(mut m: Machine) {
+    let by = m.layout.group
+    if by == gn.contract.GroupBy.None { return }
+    m.refresh()
+    let gone: Vec<str> = []
+    for r in m.rows {
+        if !m.selected.contains(r.key) { continue }
+        let id = group_id(r, by)
+        if m.layout.collapsed_groups.any(|g| g.by == by && g.id == id) { gone.push(r.key.clone()) }
+    }
+    unselect(mut m, gone)
+}
+
+fn reveal_pending(mut m: Machine) {
+    if m.reveal.is_empty() { return }
+    m.refresh()
+    let key = m.reveal.clone()
+    if visible_index_of(m, key) is .None { return }
+    m.reveal = ""
+    select_only(mut m, key)
+    m.layout.detail_open = true
+    m.fx.push(.SaveLayout)
+}
+
+pub fn Machine.reveal_entry(mut m: Machine, key: str) {
+    m.search = ""
+    m.layout.scope = .All
+    m.layout.filters = gn.contract.LibraryFilters {}
+    layout_changed(mut m)
+    m.reveal = key.clone()
+    reveal_pending(mut m)
+}

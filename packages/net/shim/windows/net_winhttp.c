@@ -30,6 +30,7 @@ typedef struct NetTransfer {
     HANDLE op_event;
     HANDLE closing_event;
     HINTERNET hSession;
+    int owns_session;
     HINTERNET hConnect;
     HINTERNET hRequest;
     NetCancel *token;
@@ -374,12 +375,35 @@ static void CALLBACK on_status(
     }
 }
 
+static SRWLOCK g_session_lock = SRWLOCK_INIT;
+static HINTERNET g_session_proxy = NULL;
+static HINTERNET g_session_noproxy = NULL;
+
+static HINTERNET acquire_shared_session(int use_proxy) {
+    AcquireSRWLockExclusive(&g_session_lock);
+    HINTERNET *slot = use_proxy ? &g_session_proxy : &g_session_noproxy;
+    if (*slot == NULL) {
+        DWORD access = use_proxy ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY;
+        HINTERNET s = WinHttpOpen(L"GameNode-Desktop", access, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+        if (s == NULL && use_proxy) {
+            s = WinHttpOpen(L"GameNode-Desktop", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+        }
+        if (s != NULL) {
+            WinHttpSetTimeouts(s, 0, 0, 0, 0);
+            *slot = s;
+        }
+    }
+    HINTERNET out = *slot;
+    ReleaseSRWLockExclusive(&g_session_lock);
+    return out;
+}
+
 static void close_request_sync(NetTransfer *t) {
     if (t->hRequest == NULL) return;
     ResetEvent(t->closing_event);
     HINTERNET request = t->hRequest;
     WinHttpCloseHandle(request);
-    WaitForSingleObject(t->closing_event, 5000u);
+    WaitForSingleObject(t->closing_event, INFINITE);
     EnterCriticalSection(&t->lock);
     t->hRequest = NULL;
     LeaveCriticalSection(&t->lock);
@@ -392,10 +416,10 @@ static void free_transfer(NetTransfer *t) {
         WinHttpCloseHandle(t->hConnect);
         t->hConnect = NULL;
     }
-    if (t->hSession != NULL) {
+    if (t->hSession != NULL && t->owns_session) {
         WinHttpCloseHandle(t->hSession);
-        t->hSession = NULL;
     }
+    t->hSession = NULL;
     if (t->token != NULL) {
         blood_net_cancel_release((uint64_t)(uintptr_t)t->token);
         t->token = NULL;
@@ -553,22 +577,20 @@ int64_t blood_net_send(
         }
     }
 
-    /* Crack the URL into components without userinfo. */
-    size_t wide_cap = (url_len + 2u) * sizeof(wchar_t);
-    (void)wide_cap;
+    /* Crack the URL into components without userinfo using one contiguous scratch block. */
     DWORD cap = (DWORD)wcslen(w_url) + 2u;
-    wchar_t *scheme = (wchar_t *)calloc(cap, sizeof(wchar_t));
-    wchar_t *host = (wchar_t *)calloc(cap, sizeof(wchar_t));
-    wchar_t *path = (wchar_t *)calloc(cap, sizeof(wchar_t));
-    wchar_t *extra = (wchar_t *)calloc(cap, sizeof(wchar_t));
-    wchar_t *user = (wchar_t *)calloc(cap, sizeof(wchar_t));
-    wchar_t *pass = (wchar_t *)calloc(cap, sizeof(wchar_t));
-    if (scheme == NULL || host == NULL || path == NULL || extra == NULL || user == NULL || pass == NULL) {
-        free(scheme); free(host); free(path); free(extra); free(user); free(pass);
+    wchar_t *scratch = (wchar_t *)calloc((size_t)cap * 6u, sizeof(wchar_t));
+    if (scratch == NULL) {
         free(w_url); free(w_method); free(w_agent); free(w_headers);
         free_transfer(t);
         return BLOOD_NET_ERR_IO;
     }
+    wchar_t *scheme = scratch;
+    wchar_t *host = scratch + cap;
+    wchar_t *path = scratch + (size_t)cap * 2u;
+    wchar_t *extra = scratch + (size_t)cap * 3u;
+    wchar_t *user = scratch + (size_t)cap * 4u;
+    wchar_t *pass = scratch + (size_t)cap * 5u;
     URL_COMPONENTS uc;
     memset(&uc, 0, sizeof(uc));
     uc.dwStructSize = sizeof(uc);
@@ -587,7 +609,7 @@ int64_t blood_net_send(
     if (!WinHttpCrackUrl(w_url, 0u, ICU_REJECT_USERPWD, &uc) ||
         (uc.nScheme != INTERNET_SCHEME_HTTP && uc.nScheme != INTERNET_SCHEME_HTTPS) ||
         uc.dwHostNameLength == 0u) {
-        free(scheme); free(host); free(path); free(extra); free(user); free(pass);
+        free(scratch);
         free(w_url); free(w_method); free(w_agent); free(w_headers);
         free_transfer(t);
         return BLOOD_NET_ERR_BAD_URL;
@@ -597,7 +619,7 @@ int64_t blood_net_send(
     size_t target_cap = (size_t)uc.dwUrlPathLength + (size_t)uc.dwExtraInfoLength + 2u;
     wchar_t *w_target = (wchar_t *)calloc(target_cap, sizeof(wchar_t));
     if (w_target == NULL) {
-        free(scheme); free(host); free(path); free(extra); free(user); free(pass);
+        free(scratch);
         free(w_url); free(w_method); free(w_agent); free(w_headers);
         free_transfer(t);
         return BLOOD_NET_ERR_IO;
@@ -619,33 +641,30 @@ int64_t blood_net_send(
         server_name = host + 1;
     }
 
-    DWORD access_type = use_proxy != 0 ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY;
-    t->hSession = WinHttpOpen(w_agent, access_type, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
-    if (t->hSession == NULL && use_proxy != 0) {
-        t->hSession = WinHttpOpen(w_agent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                                  WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+    if (wcscmp(w_agent, L"GameNode-Desktop") == 0) {
+        t->hSession = acquire_shared_session(use_proxy != 0);
+        t->owns_session = 0;
+    } else {
+        DWORD access_type = use_proxy != 0 ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY;
+        t->hSession = WinHttpOpen(w_agent, access_type, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+        if (t->hSession == NULL && use_proxy != 0) {
+            t->hSession = WinHttpOpen(w_agent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+                                      WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+        }
+        t->owns_session = 1;
+        if (t->hSession != NULL) WinHttpSetTimeouts(t->hSession, 0, 0, 0, 0);
     }
     if (t->hSession == NULL) {
         DWORD error = GetLastError();
-        free(scheme); free(host); free(path); free(extra); free(user); free(pass);
+        free(scratch);
         free(w_url); free(w_method); free(w_agent); free(w_headers); free(w_target);
         free_transfer(t);
         return map_winhttp_error(error);
     }
-    DWORD disable = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_AUTHENTICATION;
-    WinHttpSetOption(t->hSession, WINHTTP_OPTION_DISABLE_FEATURE, &disable, (DWORD)sizeof(disable));
-    WinHttpSetTimeouts(t->hSession, 0, 0, 0, 0);
-    if (WinHttpSetStatusCallback(t->hSession, on_status, WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS, 0) ==
-        WINHTTP_INVALID_STATUS_CALLBACK) {
-        free(scheme); free(host); free(path); free(extra); free(user); free(pass);
-        free(w_url); free(w_method); free(w_agent); free(w_headers); free(w_target);
-        free_transfer(t);
-        return BLOOD_NET_ERR_IO;
-    }
     t->hConnect = WinHttpConnect(t->hSession, server_name, uc.nPort, 0);
     if (t->hConnect == NULL) {
         DWORD error = GetLastError();
-        free(scheme); free(host); free(path); free(extra); free(user); free(pass);
+        free(scratch);
         free(w_url); free(w_method); free(w_agent); free(w_headers); free(w_target);
         free_transfer(t);
         return map_winhttp_error(error);
@@ -661,11 +680,20 @@ int64_t blood_net_send(
     );
     if (t->hRequest == NULL) {
         DWORD error = GetLastError();
-        free(scheme); free(host); free(path); free(extra); free(user); free(pass);
+        free(scratch);
         free(w_url); free(w_method); free(w_agent); free(w_headers); free(w_target);
         free_transfer(t);
         return map_winhttp_error(error);
     }
+    if (WinHttpSetStatusCallback(t->hRequest, on_status, WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS, 0) ==
+        WINHTTP_INVALID_STATUS_CALLBACK) {
+        free(scratch);
+        free(w_url); free(w_method); free(w_agent); free(w_headers); free(w_target);
+        free_transfer(t);
+        return BLOOD_NET_ERR_IO;
+    }
+    DWORD disable = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_AUTHENTICATION;
+    WinHttpSetOption(t->hRequest, WINHTTP_OPTION_DISABLE_FEATURE, &disable, (DWORD)sizeof(disable));
     DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     WinHttpSetOption(t->hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirect_policy, (DWORD)sizeof(redirect_policy));
     DWORD protocols = WINHTTP_PROTOCOL_FLAG_HTTP2;
@@ -673,7 +701,7 @@ int64_t blood_net_send(
     NetTransfer *self = t;
     WinHttpSetOption(t->hRequest, WINHTTP_OPTION_CONTEXT_VALUE, &self, (DWORD)sizeof(self));
 
-    free(scheme); free(host); free(path); free(extra); free(user); free(pass);
+    free(scratch);
     free(w_url); free(w_method); free(w_agent); free(w_target);
 
     LPVOID body_ptr = (body_len > 0u && body != NULL) ? (LPVOID)(uintptr_t)body : WINHTTP_NO_REQUEST_DATA;

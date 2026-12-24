@@ -389,18 +389,27 @@ static int rule_id(const Rule *r, int pid, char out[ID_ROOM]) {
     return 0;
 }
 
+static long long cached_boot_time(void) {
+    static _Atomic long long cached = 0;
+    long long v = cached;
+    if (v > 0) return v;
+    char line[512];
+    FILE *file = fopen("/proc/stat", "re");
+    if (file == NULL) return 0;
+    while (fgets(line, sizeof line, file) != NULL)
+        if (sscanf(line, "btime %lld", &v) == 1) break;
+    fclose(file);
+    if (v > 0) cached = v;
+    return v;
+}
+
 /* One line per process: pid, parent, start time in milliseconds, `name:id` of the first rule that found an id, and
  * the executable. */
 static int32_t processes(char **arg, int count, GnosBuffer *out) {
     Rule rules[256];
     for (int n = 0; n < count; n++) rules[n] = read_rule(arg[n]);
     static _Thread_local char text[8192];
-    long long boot = 0;
-    FILE *file = fopen("/proc/stat", "re");
-    if (file == NULL) return GNOS_ERR_FAILED;
-    while (fgets(text, sizeof text, file) != NULL)
-        if (sscanf(text, "btime %lld", &boot) == 1) break;
-    fclose(file);
+    long long boot = cached_boot_time();
     long ticks = sysconf(_SC_CLK_TCK);
     DIR *dir = opendir("/proc");
     if (dir == NULL || boot == 0) {

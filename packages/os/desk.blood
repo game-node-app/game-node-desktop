@@ -274,7 +274,10 @@ pub fn claim_instance(dir: str, text: str) -> Instance needs { Native } {
 
 /// The next outside event: `show`, `quit`, `tray on`, `tray off`, or what a second process sent.
 pub fn next_event() -> Option<str> needs { Native } {
-    let room: Vec<u8> = Vec.zeroed_u8(8400u64)
+    let empty: Vec<u8> = []
+    let needed = Native.event_take(mut empty)
+    if needed == 0u64 { return .None }
+    let room: Vec<u8> = Vec.zeroed_u8(needed)
     let n = Native.event_take(mut room)
     if n == 0u64 { return .None }
     .Some(std.text.from_utf8(room[0..n].to_vec()) ?? "")

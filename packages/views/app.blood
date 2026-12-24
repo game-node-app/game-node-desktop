@@ -20,6 +20,8 @@ pub enum Dialog {
     Settings, Palette, Shortcuts, SaveView, RenameView(u64), DeleteView(u64)
     Discovery, LocalEditor(str), RemoveLocal(str), Saves(str), Share(str)
     Licenses, Log, Report, DiscardDraft, SyncInfo, RemovePlugin(str), EditSession(str)
+    /// The copies of the data of the app, the question before one of them is used, and the one before an empty start.
+    DataCopies, DataRestore(str), DataEmpty
 }
 
 pub struct Toast {
@@ -344,7 +346,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     if x.state is .Connected && a.snap.now - (x.last_checked_at ?? 0) > FRESH { send(mut a, .Account(.Check(x.provider.clone()))) }
                 }
             }
-            if t is .Backups { send(mut a, .Local(.LoadUsage)) }
+            if t is .Backups { open_backups(mut a) }
             if !shown { a.set_text("settings-search", ""); open(mut a, .Settings, mut cmds) }
         }
         .Edit { name, change } => edit(mut a, name, change)
@@ -436,6 +438,8 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+fn open_backups(mut a: App) { send(mut a, .Local(.LoadUsage)); send(mut a, .Copies(.Load)) }
+
 fn want(mut a: App, name: str) { a.want_focus = name.clone(); a.field_id.store(0u64, .Relaxed) }
 
 /// The field that must get the keyboard was drawn; `Msg.FocusNow` does the rest.
@@ -458,6 +462,7 @@ fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) {
         .EditSession(id) => fill_session(mut a, id)
         .RemoveLocal(_) => a.values.insert("remove-again", "")
         .Discovery => a.values.insert("found-again", "")
+        .DataCopies => send(mut a, .Copies(.Load))
         .Log => { a.values.insert("log-copied", ""); send(mut a, .LoadLog) }
         .Report => { a.values.insert("log-copied", ""); a.values.insert("report-log", "1"); a.scrolls.insert("report", 0.0); send(mut a, .LoadReport { titles: false }) }
         .Saves(key) => {
@@ -490,7 +495,7 @@ fn typed(mut a: App, name: str) {
     else if name == "palette" { a.palette_at = 0u64 }
     else if name == "backup-destination" { a.values.insert("draft-destination", "1") }
     else if name == "settings-search" {
-        if first_topic(a) is .Some(t) && t != a.topic && text != a.seen_topic && a.unsaved().is_empty() { a.topic = t; a.visit += 1u64; if t is .Backups { send(mut a, .Local(.LoadUsage)) } }
+        if first_topic(a) is .Some(t) && t != a.topic && text != a.seen_topic && a.unsaved().is_empty() { a.topic = t; a.visit += 1u64; if t is .Backups { open_backups(mut a) } }
         a.seen_topic = move text
     }
     else if name == "catalog" { a.scrolls.insert("catalog", 0.0); let _ = a.values.remove("catalog-pick"); send(mut a, .Library(if text.trim().is_empty() { .CatalogClear } else { .CatalogSearch(move text) })) }

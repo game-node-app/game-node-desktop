@@ -1,0 +1,29 @@
+/// Copies of data that does not exist.
+namespace gn.mock
+
+pub const COPY_ID: str = "copy-1"
+
+fn copy(id: str, at: i64, bytes: u64, sessions: u64, reason: gn.contract.CopyReason) -> gn.contract.DataCopy { gn.contract.DataCopy { id: id.clone(), at, bytes, sessions, reason } }
+
+fn data_copies(now: i64) -> Vec<gn.contract.DataCopy> {
+    [
+        copy(COPY_ID, now - 4 * 3600, 29_360_128u64, 412u64, .Daily), copy("copy-2", now - 28 * 3600, 29_097_984u64, 409u64, .Daily)
+        copy("copy-3", now - 3 * 86400, 28_311_552u64, 398u64, .Manual), copy("copy-4", now - 9 * 86400, 27_262_976u64, 371u64, .Update)
+    ]
+}
+
+/// A restore stays at work: the demo has no other process that takes over.
+fn copies(mut w: World, x: gn.contract.CopiesInput) {
+    match x {
+        .Load => { if !w.snap.copies.listed { w.snap.copies.listed = true; if !w.s.first_run { w.snap.copies.list = data_copies(w.snap.now) } } }
+        .Make => {
+            w.snap.copies.made += 1u64
+            w.snap.copies.listed = true
+            let list: Vec<gn.contract.DataCopy> = [copy("made-${w.snap.copies.made}", w.snap.now, 29_360_128u64, 412u64, .Manual)]
+            for c in w.snap.copies.list { list.push(c.clone()) }
+            w.snap.copies.list = move list
+        }
+        .Restore(_) | .StartEmpty => { w.snap.copies.work = .Some(.Restoring) }
+        .OpenFolder => {}
+    }
+}

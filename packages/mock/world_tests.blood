@@ -48,3 +48,12 @@ test "a session of the mock ends with a recap that saves" {
     assert w.snap.library is .Some(l) && l.detail is .Some(d) && d.rating.value == .Known(.Some(40u64))
     assert v.rows.any(|r| r.key == "steam:5" && r.gamenode is .Some(g) && g.status == .Some(.Finished))
 }
+
+test "the mock has copies of its data, and makes more" {
+    let w = World.new(Scenario {}, 1_763_000_000)
+    w.send(.Copies(.Load))
+    assert w.snap.copies.listed && w.snap.copies.list[0].id == COPY_ID
+    let before = w.snap.copies.list.len()
+    w.send(.Copies(.Make))
+    assert w.snap.copies.made == 1u64 && w.snap.copies.list.len() == before + 1u64
+}

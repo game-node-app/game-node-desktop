@@ -68,9 +68,11 @@ fn store_notices(mut a: App, s: gn.contract.Snapshot) {
             let (title, body) = match p {
                 .Newer => (a.t("storage.newerTitle"), a.t("storage.newerBody"))
                 .Unreadable => (a.t("storage.unreadableTitle"), a.t("storage.unreadableBody"))
+                .NotCopied => (a.t("storage.notCopiedTitle"), a.t("storage.notCopiedBody"))
                 .NotSaved => (a.t("storage.notSavedTitle"), a.t("storage.notSavedBody"))
             }
-            a.toast(Toast { id: "storage", tone: .Danger, title, body, actions: [(a.t("storage.openFolder"), .Do(.OpenDataFolder))] })
+            let actions: Vec<(str, Msg)> = if p is .Unreadable { [(a.t("copies.restore"), .Show(.DataCopies)), (a.t("copies.empty"), .Show(.DataEmpty))] } else { [(a.t("storage.openFolder"), .Do(.OpenDataFolder))] }
+            a.toast(Toast { id: "storage", tone: .Danger, title, body, actions })
         }
     }
     if s.preference_errors != a.seen.preferences {
@@ -114,6 +116,7 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     store_notices(mut a, s)
     measured_notice(mut a, s)
     copy_notice(mut a, s)
+    copies_notice(mut a, s)
     plugin_notices(mut a, s)
     recap_notices(mut a, s)
     let account = if s.auth is .SignedIn(u) { u.id.clone() } else { "" }

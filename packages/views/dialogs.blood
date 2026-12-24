@@ -27,6 +27,9 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
             .DiscardDraft => discard_draft(a, mut v)
             .RemovePlugin(id) => remove_plugin(a, mut v, id)
             .EditSession(id) => edit_session(a, mut v, id)
+            .DataCopies => data_copies(a, mut v)
+            .DataRestore(id) => data_restore(a, mut v, id)
+            .DataEmpty => data_empty(a, mut v)
         }
     }
     if a.snap.local.pending_claim is .Some(c) { claim(a, mut v, c) }

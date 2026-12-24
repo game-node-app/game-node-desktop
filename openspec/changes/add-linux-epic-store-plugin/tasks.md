@@ -28,12 +28,16 @@
   unchanged.
 - [ ] 2.2 Verify `scripts/gnb stage` puts `gamenode-plugin-epic` in the Linux layout beside the
   host; keep the Windows layout unchanged.
+- [ ] 2.3 Add the Linux `provider.process_rules` for the Proton wrapper: the wrapper programs,
+  `/compat/runtime/` path, `waitforexitandrun` marker and `-epicapp=` argument, with `digits: 0`
+  for the 32-character id (or a reviewed hexadecimal field if one is added). Do not change the
+  Windows rules.
 
 ## 3. Linux discovery adapter
 
 - [ ] 3.1 Extend `packages/plugin_epic/scan.blood` with the Linux source from the spike, keeping
-  the add-on, incomplete-install and engine-build filters, stable `epic:<appName>` ids and install
-  locations.
+  the add-on, incomplete-record and engine-build filters, stable `epic:<artifactId>` ids and
+  install locations.
 - [ ] 3.2 Cover a valid installed game, missing launcher (empty success) and an unknown layout
   (explicit failure that keeps previous records) with fixtures in `epic_tests.blood`.
 
@@ -42,19 +46,29 @@
 - [ ] 4.1 Verify the generic WebView sign-in on Linux, the provider secret slot, cancel/close,
   restart restore and sign-out without reading launcher cookies.
 - [ ] 4.2 Verify owned-catalogue sync, namespace matching and the `epicgames` play-time totals on
-  Linux, including the unknown-last-played case; verify the Windows flow still passes.
+  Linux, including the unknown-last-played case. Windows is not exercised by this change.
 
 ## 5. Launcher actions
 
 - [ ] 5.1 Verify Play and Install open the registered `com.epicgames.launcher://` handler; the
   launcher owns Proton execution.
 - [ ] 5.2 Verify the missing-handler path shows actionable integration guidance and starts no
-  process. Document the AppImage/desktop-entry integration requirement in `docs/plugins.md`.
+  process. Document the AppImage/desktop-entry integration requirement in
+  `docs/epic-games-store.md`.
 
-## 6. Acceptance
+## 6. Running game and elapsed time
 
-- [ ] 6.1 Run the focused plugin, engine and package checks, `scripts/gnb plugin-test` and
-  `openspec validate --strict`.
-- [ ] 6.2 On a packaged Linux host with the launcher AppImage integrated and one installed Epic
-  game, record sign-in, library, install/play through the launcher, play time and the
-  missing-handler failure in `docs/linux-verification.md`.
+- [ ] 6.1 With the Linux `process_rules`, verify a running Torchlight II is recognised from the
+  `proton waitforexitandrun ... -epicapp=<artifactId>` wrapper and that the window/game processes
+  inherit the attribution through the parent chain despite `wine-preloader` being their `exe`.
+- [ ] 6.2 Verify the session starts at the earliest process start, the live elapsed timer advances,
+  the session ends when the tree exits, and an unrelated `/usr/bin` program starts no Epic
+  session. Record whether the Epic counter total agrees after the session.
+
+## 7. Acceptance
+
+- [ ] 7.1 Run the focused Linux plugin, engine and package checks, `scripts/gnb plugin-test` and
+  `openspec validate --strict`. Do not run or require Windows acceptance for this change.
+- [ ] 7.2 On a packaged Linux host with the launcher AppImage integrated and one installed Epic
+  game, record sign-in, library, install/play through the launcher, the running title, elapsed
+  time, play time and the missing-handler failure in `docs/linux-verification.md`.

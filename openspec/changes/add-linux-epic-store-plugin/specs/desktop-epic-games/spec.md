@@ -71,12 +71,38 @@ the game through Proton.
 - **THEN** the action is refused with guidance to integrate the AppImage/desktop entry and no
   process is started
 
+### Requirement: Linux running game and elapsed time
+
+On Linux the Epic provider SHALL identify a running game from the Proton wrapper's
+`-epicapp=<artifactId>` argument and the `/compat/runtime/` path, and SHALL attribute the wine and
+game processes through the parent chain. The engine SHALL start the session at the earliest process
+start and show elapsed time until the tree exits. A process without that evidence SHALL start no
+Epic session.
+
+#### Scenario: A running Torchlight II
+
+- **WHEN** the launcher runs Torchlight II through `proton waitforexitandrun` with
+  `-epicapp=<artifactId>`
+- **THEN** the game is shown as running, the title names Torchlight II and the elapsed timer starts
+  at the earliest process start
+
+#### Scenario: The game tree ends
+
+- **WHEN** the Proton wrapper, wineserver and game processes exit
+- **THEN** the session ends and its elapsed time is kept for play time
+
+#### Scenario: An unrelated program
+
+- **WHEN** a program with no Epic id and no game `cwd` runs
+- **THEN** no Epic session starts
+
 ### Requirement: Windows Epic behaviour is unchanged
 
 The Linux target and adapter SHALL NOT change the Windows target, roots, discovery, actions or
-package layout. Windows acceptance remains the existing one.
+package layout. Windows tests and acceptance are not required by this change.
 
 #### Scenario: Windows build
 
 - **WHEN** the Epic provider runs on Windows
-- **THEN** its registry/ProgramData discovery, URI actions and package layout are unchanged
+- **THEN** its registry/ProgramData discovery, URI actions and package layout are unchanged; this
+  change does not exercise or accept them

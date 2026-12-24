@@ -28,6 +28,7 @@ install manifest.
 - Managing Proton/Wine or running games from GameNode.
 - Installing or integrating the AppImage, or registering the URI handler automatically.
 - Reading the launcher's cookies, tokens or private WebView storage.
+- Changing or testing the Windows adapter, its package layout or Windows acceptance.
 - macOS or a new provider identity.
 
 ## Decisions
@@ -78,16 +79,35 @@ per-provider secret slot, refresh rotation, owned-library sync, namespace matchi
 `native_access` list stays `files`, `network`, `registry`: the Windows registry entry is a Windows
 disclosure and is inert on Linux, and adding a per-platform list is not needed for this feature.
 
-### D5. Windows stays byte-compatible
+### D5. Windows stays untouched and out of scope
 
-The Windows target, roots, discovery adapter and tests remain as they are. Platform-specific code
-is split by branch inside the plugin, not by a second provider identity.
+The Windows target, roots, discovery adapter, actions, tests and acceptance remain as they are and
+are **not** part of this change. The Linux work must not edit Windows code or tests. Windows
+acceptance is not required to finish this change; only the Linux paths are built, tested and
+accepted here. Platform-specific code is split by branch inside the plugin, not by a second
+provider identity.
 
 ### D6. Packaging follows the target
 
 `packages/devtool/stage.blood` already builds every `packages/plugin_*` whose manifest names a
 target for the system. Adding the Linux target and entrypoint is enough to ship the plugin on
 Linux; a packaging test asserts the executable and manifest are present.
+
+### D7. Recognise a running game through the Proton wrapper
+
+The observed tree has `proton waitforexitandrun <game>.exe -epicapp=<artifactId>` at the top, and
+`wineserver`, `winedevice.exe`, `xalia.exe` and the game under it. The game process `exe` is
+`wine-preloader`, not the game executable, and its `cwd` is the install folder. The manifest's
+existing `process_rules` can express this: `programs` names the wrappers, `paths` contains
+`/compat/runtime/`, `argument_marker` is `waitforexitandrun`, and `argument` is `-epicapp=`.
+`digits: 0` accepts the 32-character hexadecimal id because the reader then allows ASCII letters;
+the marker and prefix keep the match narrow. A future explicit hexadecimal id field is optional and
+not required here.
+
+The parent chain attributes the wine and game processes to the wrapper that carries the id. The
+engine starts the session at the earliest process start and computes elapsed time from the process
+clock; Epic's counter API supplies the stored total, not a live session. A process with no matching
+id and no `cwd` inside an installed folder is not guessed.
 
 ## Risks / Trade-offs
 

@@ -27,10 +27,11 @@ and Install to the launcher.
 
 ## Out of scope
 
+- Windows Epic behaviour, tests and acceptance: they are not changed and are not required by this
+  change.
 - Installing, updating or registering the Epic launcher AppImage on the desktop.
 - Managing, configuring or invoking Proton/Wine; the launcher owns that.
 - macOS, a second Epic provider identity, changes to the Epic API and PC ports.
-- Windows behaviour and Windows acceptance.
 
 ## Impact
 

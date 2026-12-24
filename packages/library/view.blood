@@ -19,13 +19,14 @@ pub fn Machine.actions(mut m: Machine) -> gn.contract.Actions {
     if keys.len() > 1u64 {
         let matched = keys.any(|k| status_of_key(m, k).game_id() is .Some(_))
         return gn.contract.Actions {
-            selected: keys.len(), play: .Disabled(.MultipleSelected), install: .Disabled(.MultipleSelected), match_game: .Disabled(.MultipleSelected)
+            selected: keys.len(), play: .Disabled(.MultipleSelected), install: .Disabled(.MultipleSelected), uninstall: .Disabled(.MultipleSelected), match_game: .Disabled(.MultipleSelected)
             add_to_gamenode: match block { .Some(r) => .Disabled(r), .None => rule(matched, .NoMatchedGames) }
         }
     }
     let .Some(e) = m.entries.lookup(keys[0]) else { return gn.contract.Actions {} }
     let p = m.provider(e.provider)
     let play = m.play_of(e)
+    let uninstall: gn.contract.Availability = if !e.installed { .Disabled(.NotInstalled) } else if m.running.contains(e.key) { .Disabled(.Running) } else { rule(match p { .Some(x) => x.can_uninstall, .None => false }, .NoUninstallRule) }
     let status = m.match_status(e)
     let add: gn.contract.Availability = match block {
         .Some(r) => .Disabled(r)
@@ -39,7 +40,7 @@ pub fn Machine.actions(mut m: Machine) -> gn.contract.Actions {
         }
     }
     gn.contract.Actions {
-        selected: 1u64, play, install: rule(match p { .Some(x) => x.can_install, .None => false }, .NoInstallRule)
+        selected: 1u64, play, install: rule(match p { .Some(x) => x.can_install, .None => false }, .NoInstallRule), uninstall
         match_game: match search_block(m) { .Some(r) => .Disabled(r), .None => .Available }
         add_to_gamenode: add, change_match: status is .Matched { .. } || status is .NoGame
     }
@@ -196,11 +197,13 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
     let actions = m.actions()
     let selected = m.selected_keys()
     let home = m.home()
+    let selected_size = gn.contract.SizeTotal {}
+    if selected.len() > 0u64 { for r in m.rows { if m.selected.contains(r.key) && selected.contains(r.key) { selected_size.add(r) } } }
     let v = gn.contract.LibraryView {
         home: move home
         generation: m.generation, layout: m.layout.clone(), search: m.search.clone(), access: m.access
         total: m.q.total, installed_total: m.q.installed_total, providers: providers_view(m), rows: [m.rows[n].clone() for n in m.q.order]
-        filter_counts: m.q.counts.clone(), scope_counts: m.q.scopes, groups: m.q.groups.clone()
+        filter_counts: m.q.counts.clone(), scope_counts: m.q.scopes, shown_size: m.q.size, selected_size, groups: m.q.groups.clone()
         view_error: m.view_error, last_saved_view: m.last_saved_view.clone(), last_hidden: m.last_hidden.clone(), can_save_view: m.can_save_view()
         catalog: catalog_view(m), scanning: !m.scan_waiting.is_empty(), actions, empty: empty_of(m)
         match_dialog: match_view(m), add_dialog: add_view(m), undo: m.undo, bulk_run: m.bulk_run.clone()

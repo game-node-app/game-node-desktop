@@ -15,7 +15,7 @@ pub struct Scan {
     pub folders: u64 = 0
 }
 
-struct Found { id: str, name: str, dir: str, root: str, library: str, flags: str = "", depots: Vec<str> = [] }
+struct Found { id: str, name: str, dir: str, root: str, library: str, flags: str = "", depots: Vec<str> = [], size: Option<u64> = .None }
 
 fn real(path: str) -> str needs { std.sys.Fs } { if !is_folder(path) { return "" }; normalize(std.sys.Fs.resolve(path) ?? path) }
 
@@ -34,6 +34,9 @@ fn listed_folders(root: str) -> Vec<str> needs { std.sys.Fs } {
     []
 }
 
+/// Steam writes 0 until a download is complete.
+fn size_of(text: str) -> Option<u64> { let n = number(text); if n == 0u64 { .None } else { .Some(n) } }
+
 fn read_game(root: str, library: str, file: str) -> Option<Found> needs { std.sys.Fs } {
     let (state, _) = tree(join(library, "steamapps/$file"), "AppState")
     let id = plain(state, "appid")
@@ -42,7 +45,7 @@ fn read_game(root: str, library: str, file: str) -> Option<Found> needs { std.sy
     let dir = join(library, "steamapps/common/$folder")
     if !is_folder(dir) { return .None }
     let depots: Vec<str> = [d.0.clone() for d in list(inner(state, "InstalledDepots")) if is_number(d.0)]
-    .Some(Found { id, name: plain(state, "name"), dir, root: root.clone(), library: library.clone(), flags: plain(state, "StateFlags"), depots })
+    .Some(Found { id, name: plain(state, "name"), dir, root: root.clone(), library: library.clone(), flags: plain(state, "StateFlags"), depots, size: size_of(plain(state, "SizeOnDisk")) })
 }
 
 /// `last` keeps the execution facts of the previous scan for a moment when Steam rewrites its files.
@@ -87,7 +90,7 @@ pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>) -> 
                 if !fields.is_empty() { facts.insert(g.id.clone(), fields.clone()) }
             }
             if !g.flags.is_empty() { fields.insert("state_flags", g.flags.clone()) }
-            out.records.push(gn.plugin.Record { id: g.id.clone(), name: if g.name.is_empty() { .None } else { .Some(g.name.clone()) }, install_dir: g.dir.clone(), fields: move fields })
+            out.records.push(gn.plugin.Record { id: g.id.clone(), name: if g.name.is_empty() { .None } else { .Some(g.name.clone()) }, install_dir: g.dir.clone(), fields: move fields, size_bytes: g.size })
         }
     }
     last = move facts

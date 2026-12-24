@@ -172,3 +172,50 @@ test "the kind of a tool gives its picture and description" {
     assert tool_icon(.Upscaler) == .Bolt && tool_icon(.Other) == .Tool
     assert tool_about(a, .Upscaler).starts_with("Upscaler") && tool_about(a, .Other).is_empty()
 }
+
+fn section_of(a: App, l: gn.contract.LibraryView, id: str) -> Option<Section> { for s in move sections(a, l) { if s.id == id { return .Some(move s) } }; .None }
+
+test "the filters offer mood, time, achievements and size, and say what is not known yet" {
+    let a = app()
+    let l = gn.contract.LibraryView {}
+    l.filter_counts.moods = [3u64, 1u64, 0u64, 2u64, 0u64]
+    l.filter_counts.traits_pending = 7u64
+    let mood = section_of(a, l, "mood")
+    // Nobody is without an answer, so "Unknown" is not offered.
+    assert mood is .Some(s) && s.options.len() == 4u64 && s.options[0].count == 3u64 && s.info == "7 games are not known yet"
+    assert mood is .Some(s) && s.options[1].set.moods == [gn.contract.MoodFilter.Story] && !s.options[1].on
+    assert section_of(a, l, "length") is .Some(s) && s.options.len() == 3u64
+    assert section_of(a, l, "progress") is .Some(s) && !s.note.is_empty()
+    l.filter_counts.progress_offered = true
+    l.filter_counts.traits_pending = 0u64
+    l.filter_counts.sizes[4] = 2u64
+    assert section_of(a, l, "progress") is .Some(s) && s.note.is_empty()
+    assert section_of(a, l, "mood") is .Some(s) && s.info.is_empty()
+    assert section_of(a, l, "size") is .Some(s) && s.options.len() == 5u64
+    // Each active filter has a chip that takes away only itself.
+    l.layout.filters = gn.contract.LibraryFilters { moods: [.Relax], lengths: [.Short, .Long], progress: [.Complete], sizes: [.Over50GB] }
+    let all = filter_chips(a, l)
+    assert all.len() == 4u64
+    assert all[0].value == "Relaxing" && all[0].without.moods.is_empty() && all[0].without.lengths.len() == 2u64
+    assert all[3].value == "Over 50 GB" && all[3].without.sizes.is_empty() && all[3].without.moods.len() == 1u64
+}
+
+test "sizes and the present order are told in words" {
+    let a = app()
+    let gb: u64 = 1_073_741_824
+    assert size_total(a, gn.contract.SizeTotal { bytes: 34u64 * gb }) == bytes_text(a, 34u64 * gb)
+    assert size_total(a, gn.contract.SizeTotal { bytes: gb, unknown: 2u64 }) == "${bytes_text(a, gb)} + 2 games without a known size"
+    assert size_total(a, gn.contract.SizeTotal { unknown: 1u64 }) == "1 game without a known size"
+    let r = gn.contract.Row { key: "steam:1", title: "A", provider: "steam", size_bytes: .Some(gb), achievements: .Some(gn.contract.AchievementCount { unlocked: 3u32, total: 10u32 }) }
+    assert sort_fact(a, r, .SizeOnDisk) == .Some(bytes_text(a, gb))
+    assert sort_fact(a, r, .Achievements) == .Some("3 of 10 achievements")
+    assert sort_fact(a, r, .TimeToFinish) is .None && sort_fact(a, r, .Title) is .None
+}
+
+test "the list gives the size a column when it has room or is sorted by it" {
+    let a = stores()
+    let .Some(l) = a.snap.library.clone() else { assert false; return }
+    assert !has_sizes(l, TABLE_MIN) && has_sizes(l, TABLE_MIN + SIZE_W + 12.0)
+    l.layout.sort.key = .SizeOnDisk
+    assert has_sizes(l, 300.0)
+}

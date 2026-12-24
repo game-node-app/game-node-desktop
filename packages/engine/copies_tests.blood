@@ -87,7 +87,9 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
     provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
         gn.store.prepare()?
         // As a version before the last migration left it.
-        for column in [sql"ALTER TABLE preferences DROP COLUMN update_auto_check", sql"ALTER TABLE app_state DROP COLUMN update_later_version", sql"ALTER TABLE app_state DROP COLUMN update_later_until"] { let _ = column.exec()? }
+        let _ = sql"ALTER TABLE library_entries DROP COLUMN size_bytes".exec()?
+        let _ = sql"ALTER TABLE local_games DROP COLUMN size_bytes".exec()?
+        let _ = sql"ALTER TABLE local_games DROP COLUMN sized_at".exec()?
         let _ = sql"DELETE FROM schema_migrations WHERE version = ${gn.store.shape()}".exec()?
     }
 }

@@ -153,6 +153,8 @@ pub struct Provider {
     pub icon: str = ""
     pub launch: str = ""
     pub install: str = ""
+    /// Where the store itself asks the user about taking the game off this computer. The app removes nothing.
+    pub uninstall: str = ""
     pub details: str = ""
     pub achievements_page: str = ""
     /// Where the store keeps pictures of the screen, below its own folder. `*` is any folder, `{id}` the game.
@@ -336,7 +338,7 @@ pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
     if m.kind is .Extension && p != (Provider {}) { fail no("provider", "") }
     if !official {
         if p.login is .Some(_) { fail no("provider_official", "login") }
-        if !p.launch.is_empty() || !p.install.is_empty() || !p.details.is_empty() || !p.achievements_page.is_empty() { fail no("provider_official", "addresses") }
+        if !p.launch.is_empty() || !p.install.is_empty() || !p.uninstall.is_empty() || !p.details.is_empty() || !p.achievements_page.is_empty() { fail no("provider_official", "addresses") }
         if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
     }
     if p.process_rules is .Some(r) { if !r.valid() { fail no("process_rules", "") } }

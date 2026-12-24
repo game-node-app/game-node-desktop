@@ -1,0 +1,86 @@
+/// The room that DRM-free games take. No store tells it, so a worker adds up the files of the folder: one
+/// game at a time, in short parts, so that it stops soon when nobody needs the answer any more.
+namespace gn.engine
+
+/// After the start of the app, which has better things to read from the disk.
+const SIZE_START: i64 = 90
+const SIZE_PAUSE: i64 = 5
+/// While a game runs, the disk belongs to it.
+const SIZE_BUSY: i64 = 60
+const SIZE_MAX_AGE: i64 = 604800
+/// A folder that could not be read is tried again sooner.
+const SIZE_RETRY: i64 = 86400
+/// The files and folders of one part of the work, and of a whole game. Above it the size stays unknown.
+const SIZE_PART: u64 = 4000
+const SIZE_MOST: u64 = 400_000
+
+/// What is left to measure of a folder.
+pub struct Measure { pub id: str, pub root: str, pub left: Vec<str> = [], pub bytes: u64 = 0, pub seen: u64 = 0, pub unread: bool = false }
+
+/// `C:\` or `/` is not the folder of a game.
+fn is_drive(path: str) -> bool {
+    let p = std.text.replace(path.trim(), "\\", "/")
+    let parts: u64 = 0
+    for x in p.split("/") { if !x.is_empty() { parts += 1u64 } }
+    parts == 0u64 || parts == 1u64 && p.contains(":")
+}
+
+/// Adds up the files until the part is full. Links are not followed, so nothing outside of the folder counts.
+pub fn measure_part(m: Measure, most: u64) -> Measure needs { std.sys.Fs } {
+    let next = m.clone()
+    let done: u64 = 0
+    while done < most && next.seen <= SIZE_MOST && !next.unread {
+        if next.left.is_empty() { break }
+        let dir = next.left.pop() ?? ""
+        let list = try { std.sys.Fs.list(dir)? } catch { _ => { next.unread = true; [] } }
+        for e in list {
+            done += 1u64
+            next.seen += 1u64
+            let path = gn.os.join(dir, e.name)
+            match e.kind {
+                .Dir => next.left.push(path)
+                // A file that is gone by now takes no room.
+                .File => { next.bytes += try { std.sys.Fs.lstat(path)?.len } catch { _ => 0u64 } }
+                _ => {}
+            }
+        }
+    }
+    next
+}
+
+fn size_wanted(c: Core, m: Measure) -> bool { c.play.runs.is_empty() && !c.snap.quit && active_game(c, m.id) is .Some(g) && g.r.root == m.root }
+
+fn size_tick(mut c: Core) {
+    if c.local.sizing || c.now < c.local.next_size || c.local.games.is_empty() { return }
+    if c.local.next_size == 0 { c.local.next_size = c.now + SIZE_START; return }
+    if !c.play.runs.is_empty() { c.local.next_size = c.now + SIZE_BUSY; return }
+    for g in c.local.games {
+        let fresh = match g.sized_at { .Some(at) => c.now - at < SIZE_MAX_AGE, .None => false }
+        if g.r.removed || fresh || g.r.root.is_empty() || is_drive(g.r.root) { continue }
+        c.local.sizing = true
+        c.long.push(.Local(.Measure(Measure { id: g.r.id.clone(), root: g.r.root.clone(), left: [g.r.root.clone()] })))
+        return
+    }
+}
+
+/// One part came back. The next part starts only while the game is still there and nothing runs.
+fn measured(mut c: Core, m: Measure) {
+    c.local.sizing = false
+    c.local.next_size = c.now + SIZE_PAUSE
+    if !size_wanted(c, m) { return }
+    let whole = m.left.is_empty() && !m.unread
+    if !whole && !m.unread && m.seen <= SIZE_MOST {
+        c.local.sizing = true
+        c.long.push(.Local(.Measure(m.clone())))
+        return
+    }
+    let .Some(g) = active_game(c, m.id) else { return }
+    let bytes: Option<u64> = if whole { .Some(m.bytes) } else { .None }
+    let at = if m.unread { c.now - SIZE_MAX_AGE + SIZE_RETRY } else { c.now }
+    put_game(mut c, gn.store.LocalGame { size_bytes: bytes, sized_at: .Some(at), ..g.clone() })
+    c.m.set_size(g.key(), bytes)
+    c.dirty = true
+}
+
+/// A scan that began before a measurement ended brings the old size back.
+fn show_sizes(mut c: Core) { for g in c.local.games.clone() { if !g.r.removed { c.m.set_size(g.key(), g.size_bytes) } } }

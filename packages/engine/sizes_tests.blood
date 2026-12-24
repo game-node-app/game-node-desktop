@@ -1,0 +1,102 @@
+namespace gn.engine
+
+test "a folder is added up in parts, and links are not followed" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-size")?
+        defer temp.close()?
+        let root = "${temp.path()}/game"
+        for n in 0..5u64 { std.sys.Fs.make_dir_all("$root/d$n")?; std.sys.Fs.write("$root/d$n/f", [1u8 for _ in 0..100])? }
+        std.sys.Fs.make_dir_all("${temp.path()}/outside")?
+        std.sys.Fs.write("${temp.path()}/outside/large", [1u8 for _ in 0..5000])?
+        if !std.os.windows() { std.sys.Fs.symlink("${temp.path()}/outside", "$root/link")?; std.sys.Fs.symlink("${temp.path()}/outside/large", "$root/d0/link")? }
+        let m = measure_part(Measure { id: "a", root: root.clone(), left: [root.clone()] }, 2)
+        assert !m.left.is_empty() && m.bytes < 500u64
+        let parts: u64 = 1
+        while !m.left.is_empty() && parts < 50u64 { m = measure_part(m, 2); parts += 1u64 }
+        assert parts > 2u64 && m.bytes == 500u64 && !m.unread
+        // A folder that is not there is not an empty folder.
+        assert measure_part(Measure { id: "a", root: "$root/none", left: ["$root/none"] }, 2).unread
+        // Above the limit the work ends with folders left, so the size stays unknown.
+        let most = measure_part(Measure { id: "a", root: root.clone(), left: [root.clone()], seen: SIZE_MOST + 1u64 }, 2)
+        assert most.left.len() == 1u64 && most.bytes == 0u64
+    }
+    assert is_drive("C:\\") && is_drive("D:") && is_drive("/") && is_drive("") && !is_drive("C:\\Games") && !is_drive("/games")
+}
+
+test "a size of a plugin must be possible" {
+    assert good_size(.Some(5u64)) == .Some(5u64) && good_size(.Some(MOST_BYTES)) == .Some(MOST_BYTES)
+    assert good_size(.Some(0u64)) is .None && good_size(.Some(MOST_BYTES + 1u64)) is .None && good_size(.None) is .None
+}
+
+fn t_local(id: str, root: str) -> gn.store.LocalGame { gn.store.LocalGame { r: gn.contract.Registration { id: id.clone(), title: id.clone(), executable: "$root/x.exe", root: root.clone(), working_directory: root.clone() }, identity: id.clone() } }
+
+/// The measurements that wait for a worker.
+fn t_measures(c: Core) -> Vec<Measure> {
+    let out: Vec<Measure> = []
+    for j in c.long { if j is .Local(x) { if x is .Measure(m) { out.push(m.clone()) } } }
+    out
+}
+
+fn t_game(c: Core, id: str) -> gn.store.LocalGame { game_of(c, id) ?? t_local("none", "") }
+
+test "one game is measured at a time, only when it has to be, and not while a game runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-sizes")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            for id in ["a", "b"] { std.sys.Fs.make_dir_all("${dir.path()}/$id")?; std.sys.Fs.write("${dir.path()}/$id/x.exe", [1u8 for _ in 0..70])? }
+            let c = Core.new(setup("${dir.path()}/data"), 1000)
+            settle_all(mut c, lab)
+            for id in ["a", "b"] { put_game(mut c, t_local(id, "${dir.path()}/$id")) }
+            // Not at the start of the app.
+            size_tick(mut c)
+            assert t_measures(c).is_empty()
+            c.now += SIZE_START
+            size_tick(mut c)
+            size_tick(mut c)
+            assert t_measures(c).len() == 1u64 && t_measures(c)[0].id == "a"
+            settle_all(mut c, lab)
+            assert t_game(c, "a").size_bytes == .Some(70u64) && t_game(c, "a").sized_at == .Some(c.now) && t_game(c, "b").sized_at is .None
+            assert sql"SELECT size_bytes FROM local_games WHERE id = 'a'".scalar<i64>()? == 70
+
+            // A game that starts ends the work on the next one.
+            c.now += SIZE_PAUSE
+            size_tick(mut c)
+            let half = t_measures(c)[0].clone()
+            c.long = []
+            c.play.runs.insert("shop:10", Run { started: c.now, last_seen: c.now, session: "s", first: c.now, since: c.now })
+            measured(mut c, half)
+            assert !c.local.sizing && t_measures(c).is_empty() && t_game(c, "b").sized_at is .None
+            c.now += SIZE_PAUSE
+            size_tick(mut c)
+            assert t_measures(c).is_empty()
+            c.play.runs = Map.new()
+            c.now += SIZE_BUSY
+            size_tick(mut c)
+            assert t_measures(c).len() == 1u64 && t_measures(c)[0].id == "b"
+            settle_all(mut c, lab)
+            assert t_game(c, "b").size_bytes == .Some(70u64)
+
+            // Known sizes are not measured again before their time.
+            c.now += HOUR
+            size_tick(mut c)
+            assert t_measures(c).is_empty()
+            // A new folder has a new size, and an answer for the old one is dropped.
+            put_game(mut c, gn.store.LocalGame { r: gn.contract.Registration { root: "${dir.path()}/b", ..t_game(c, "a").r }, ..t_game(c, "a") })
+            assert t_game(c, "a").size_bytes is .None && t_game(c, "a").sized_at is .None
+            measured(mut c, Measure { id: "a", root: "${dir.path()}/a", bytes: 9u64 })
+            assert t_game(c, "a").size_bytes is .None
+            // A folder that cannot be read stays unknown and is tried again after a day.
+            measured(mut c, Measure { id: "a", root: "${dir.path()}/b", unread: true })
+            assert t_game(c, "a").size_bytes is .None
+            c.now += SIZE_RETRY - 10
+            size_tick(mut c)
+            assert t_measures(c).is_empty()
+            c.now += 20
+            size_tick(mut c)
+            assert t_measures(c).len() == 1u64 && t_measures(c)[0].id == "a"
+        }
+    }
+}

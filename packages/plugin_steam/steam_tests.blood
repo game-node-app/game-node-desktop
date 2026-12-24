@@ -100,7 +100,7 @@ test "installed games, second libraries and execution facts come from Steam's fi
         let root = "${dir.path()}/steam"
         let more = "${dir.path()}/disk2"
         for g in [("10", "Native", "$root"), ("20", "Windows Only", "$more"), ("228980", "Redist", "$root"), ("30", "Runtime", "$root"), ("50", "Chosen", "$root")] {
-            place(g.2, "steamapps/appmanifest_${g.0}.acf", "\"AppState\" { \"appid\" \"${g.0}\" \"name\" \"${g.1}\" \"installdir\" \"G${g.0}\" \"StateFlags\" \"4\" \"InstalledDepots\" { \"${g.0}1\" { } } }")?
+            place(g.2, "steamapps/appmanifest_${g.0}.acf", "\"AppState\" { \"appid\" \"${g.0}\" \"name\" \"${g.1}\" \"installdir\" \"G${g.0}\" \"StateFlags\" \"4\" \"SizeOnDisk\" \"${if g.0 == "10" { "70000000000" } else if g.0 == "20" { "0" } else { "x" }}\" \"InstalledDepots\" { \"${g.0}1\" { } } }")?
             std.sys.Fs.make_dir_all("${g.2}/steamapps/common/G${g.0}")?
         }
         place(root, "steamapps/appmanifest_40.acf", "\"AppState\" { \"appid\" \"40\" \"installdir\" \"missing\" }")?
@@ -119,6 +119,7 @@ test "installed games, second libraries and execution facts come from Steam's fi
         assert s.folders == 2u64
         assert [r.id.clone() for r in s.records] == ["10", "50", "20"]
         assert s.records[0].name == .Some("Native")
+        assert [r.size_bytes for r in s.records] == [Option.Some(70000000000u64), .None, .None]
         assert field(s, "10", "execution") == "native"
         assert field(s, "10", "execution_short") == "sniper 3.0"
         assert field(s, "10", "native_build") == "available"
@@ -332,11 +333,11 @@ test "the answers have the shape of the protocol" {
         let dir = std.r#test.TempDir.with_prefix("gn-steam")?
         defer dir.close()?
         let root = normalize(std.sys.Fs.resolve(dir.path())?)
-        for g in [("10", "\"name\" \"Native\" \"StateFlags\" \"4\""), ("20", "")] {
+        for g in [("10", "\"name\" \"Native\" \"StateFlags\" \"4\" \"SizeOnDisk\" \"5\""), ("20", "")] {
             place(root, "steamapps/appmanifest_${g.0}.acf", "\"AppState\" { \"appid\" \"${g.0}\" ${g.1} \"installdir\" \"G${g.0}\" }")?
             std.sys.Fs.make_dir_all("$root/steamapps/common/G${g.0}")?
         }
-        assert std.text.replace(said(answers, [root.clone()], "scan", "{}"), root, "ROOT") == "{\"records\":[{\"id\":\"10\",\"name\":\"Native\",\"install_dir\":\"ROOT/steamapps/common/G10\",\"fields\":{\"state_flags\":\"4\"},\"target\":null},{\"id\":\"20\",\"name\":null,\"install_dir\":\"ROOT/steamapps/common/G20\",\"fields\":{},\"target\":null}],\"root\":\"ROOT\",\"folders\":1}"
+        assert std.text.replace(said(answers, [root.clone()], "scan", "{}"), root, "ROOT") == "{\"records\":[{\"id\":\"10\",\"name\":\"Native\",\"install_dir\":\"ROOT/steamapps/common/G10\",\"fields\":{\"state_flags\":\"4\"},\"target\":null,\"size_bytes\":5},{\"id\":\"20\",\"name\":null,\"install_dir\":\"ROOT/steamapps/common/G20\",\"fields\":{},\"target\":null,\"size_bytes\":null}],\"root\":\"ROOT\",\"folders\":1}"
         assert said(answers, ["$root/none"], "scan", "{}") == "{\"records\":[],\"root\":null,\"folders\":null}"
     }
 }

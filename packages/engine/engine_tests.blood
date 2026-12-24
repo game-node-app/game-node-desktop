@@ -92,7 +92,7 @@ layer Stores.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Stores {
     fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.sent.push("sign out ${session.id}")) }
 }
 
-const SHOP: str = "{\"schema\":1,\"id\":\"org.example.shop\",\"kind\":\"provider\",\"provider_id\":\"shop\",\"name\":\"Shop\",\"version\":\"1.0.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.0.0\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"entrypoint\":\"shop\"}],\"license\":{\"expression\":\"MIT\"},\"permissions\":[{\"id\":\"library.discovery\",\"reason\":\"x\"},{\"id\":\"library.catalog\",\"reason\":\"x\"},{\"id\":\"account.session\",\"reason\":\"x\"},{\"id\":\"playtime.counter\",\"reason\":\"x\"},{\"id\":\"achievements.read\",\"reason\":\"x\"}],\"provider\":{\"category\":1,\"save_list\":\"shop\",\"process_rules\":{\"programs\":[\"shop-run\"],\"variables\":[\"SHOP_ID\"],\"digits\":10},\"shared_label\":\"Shop Family\",\"launch\":\"shop://run/{id}\",\"install\":\"shop://page/{id}\",\"details\":\"shop://page/{id}\",\"icon_hosts\":[\"media.shop.example\"],\"playtime\":{\"source\":\"shop\"},\"login\":{\"start\":\"https://shop.example/\",\"title\":\"Shop\",\"hosts\":[\"shop.example\"],\"cookie_urls\":[\"https://shop.example/\"],\"cookies\":[\"who\"],\"origin\":\"https://shop.example\",\"sign_out\":true}}}"
+const SHOP: str = "{\"schema\":1,\"id\":\"org.example.shop\",\"kind\":\"provider\",\"provider_id\":\"shop\",\"name\":\"Shop\",\"version\":\"1.0.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.0.0\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"entrypoint\":\"shop\"}],\"license\":{\"expression\":\"MIT\"},\"permissions\":[{\"id\":\"library.discovery\",\"reason\":\"x\"},{\"id\":\"library.catalog\",\"reason\":\"x\"},{\"id\":\"account.session\",\"reason\":\"x\"},{\"id\":\"playtime.counter\",\"reason\":\"x\"},{\"id\":\"achievements.read\",\"reason\":\"x\"}],\"provider\":{\"category\":1,\"save_list\":\"shop\",\"process_rules\":{\"programs\":[\"shop-run\"],\"variables\":[\"SHOP_ID\"],\"digits\":10},\"shared_label\":\"Shop Family\",\"launch\":\"shop://run/{id}\",\"install\":\"shop://page/{id}\",\"uninstall\":\"shop://remove/{id}\",\"details\":\"shop://page/{id}\",\"icon_hosts\":[\"media.shop.example\"],\"playtime\":{\"source\":\"shop\"},\"login\":{\"start\":\"https://shop.example/\",\"title\":\"Shop\",\"hosts\":[\"shop.example\"],\"cookie_urls\":[\"https://shop.example/\"],\"cookies\":[\"who\"],\"origin\":\"https://shop.example\",\"sign_out\":true}}}"
 
 fn shop() -> Vec<Plugin> { try { [Plugin { manifest: gn.plugin.Manifest.read(std.bytes.of_str(SHOP), true)?, exe: "/none", official: true }] } catch { _ => [] } }
 
@@ -169,6 +169,7 @@ test "sign-in, scan, matching, the store account and play time work together" {
             settle_all(mut c, lab)
             assert c.snap.achievements is .Some(b) && b.achievements[0].icon_file is .Some(f) && f.starts_with("achievement-icons/") && b.achievements[1].icon_gray_file is .None
             assert c.snap.achievements is .Some(a) && a.all == 2u64 && a.unlocked == 1u64 && a.achievements[1].name.is_empty()
+            assert row(c, "shop:10") is .Some(p) && p.achievements is .Some(n) && n.unlocked == 1u32 && n.total == 2u32
 
             // A running game, then its end.
             c.handle(.Command(.SetPlaytimeSource(.Internal)))
@@ -182,6 +183,10 @@ test "sign-in, scan, matching, the store account and play time work together" {
             assert rules == [gn.os.ProcessRule { name: "shop", programs: ["shop-run"], variables: ["SHOP_ID"], digits: 10u64 }]
             c.handle(.Command(.Launch { key: "shop:10", kind: .Play }))
             assert c.snap.launch is .None
+            // A running game is not taken away, and one that is not here cannot be.
+            c.handle(.Command(.Launch { key: "shop:10", kind: .Uninstall }))
+            c.handle(.Command(.Launch { key: "shop:20", kind: .Uninstall }))
+            assert c.snap.launch is .None
             std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [] })
             c.now = 1200
             c.tick()
@@ -191,6 +196,11 @@ test "sign-in, scan, matching, the store account and play time work together" {
             c.handle(.Command(.Launch { key: "shop:20", kind: .Install }))
             settle_all(mut c, lab)
             assert std.sync.Shared.with_mutex(lab, |mut l| l.opened[1].clone()) == "shop://page/20"
+            c.handle(.Command(.Launch { key: "shop:10", kind: .Uninstall }))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened[2].clone()) == "shop://remove/10"
+            // The app itself takes nothing away: the next scan of the store tells what is left.
+            assert row(c, "shop:10") is .Some(p) && p.installed
 
             // The store session ends: the identity stays, the games stay.
             std.sync.Shared.with_mutex(lab, |mut l| { l.expired = true })

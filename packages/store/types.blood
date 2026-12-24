@@ -81,6 +81,9 @@ pub struct LocalGame {
     pub rediscovery: bool = false
     /// The store entry whose play this game took over.
     pub transferred: str = ""
+    /// The size of its folder, and when it was measured. A time without a size: the folder was too large.
+    pub size_bytes: Option<u64> = .None
+    pub sized_at: Option<i64> = .None
 }
 pub fn LocalGame.key(g: LocalGame) -> str { gn.contract.manual_key(g.r.id) }
 

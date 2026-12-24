@@ -49,6 +49,18 @@ test "a session of the mock ends with a recap that saves" {
     assert v.rows.any(|r| r.key == "steam:5" && r.gamenode is .Some(g) && g.status == .Some(.Finished))
 }
 
+test "the mock shows sizes, achievements and the games that only take room" {
+    let w = World.new(Scenario { library: "large" }, 1_763_000_000)
+    let .Some(v) = w.snap.library.clone() else { assert false; return }
+    assert v.rows.any(|r| r.installed && r.size_bytes is .Some(_)) && v.rows.any(|r| r.achievements is .Some(_))
+    assert v.filter_counts.progress_offered
+    assert v.providers.any(|p| p.id == "steam" && p.can_uninstall) && !v.providers.any(|p| p.id != "steam" && p.can_uninstall)
+    let n = v.scope_counts.free_space
+    assert n > 0u64
+    w.send(.Library(.SetScope(.FreeSpace)))
+    assert w.snap.library is .Some(l) && l.rows.len() == n && l.shown_size.bytes > 0u64 && l.layout.sort.key is .SizeOnDisk
+}
+
 test "the mock has copies of its data, and makes more" {
     let w = World.new(Scenario {}, 1_763_000_000)
     w.send(.Copies(.Load))

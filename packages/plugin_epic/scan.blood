@@ -17,6 +17,16 @@ struct Item {
     catalog_item_id: Option<str> = .None
 }
 
+/// Read on its own, so that a size in a shape we do not know never hides the game.
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+struct ItemSize { install_size: Option<u64> = .None }
+
+fn size_of(bytes: Vec<u8>) -> Option<u64> {
+    let n = try { std.json.Cursor.new(bytes).decode<ItemSize>()?.install_size ?? 0u64 } catch { _ => 0u64 }
+    if n == 0u64 { .None } else { .Some(n) }
+}
+
 fn text(s: Option<str>) -> str { match s { .Some(x) => x.trim().clone(), .None => "" } }
 
 /// The game of one file; `.None` for add-ons, the engine, other programs and unfinished downloads.
@@ -29,7 +39,7 @@ fn game(bytes: Vec<u8>) -> Option<gn.plugin.Record> {
     let space = text(i.catalog_namespace)
     if std.text.lower(space) == "ue" || std.text.lower(text(i.space)) == "ue" { return .None }
     let name = text(i.display_name)
-    let r = gn.plugin.Record { id, install_dir: dir, name: if name.is_empty() { .None } else { .Some(name) } }
+    let r = gn.plugin.Record { id, install_dir: dir, name: if name.is_empty() { .None } else { .Some(name) }, size_bytes: size_of(bytes) }
     if !space.is_empty() { r.fields.insert("namespace", space) }
     let item = text(i.catalog_item_id)
     if !item.is_empty() { r.fields.insert("catalog_item_id", item) }

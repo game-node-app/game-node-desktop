@@ -85,6 +85,8 @@ pub struct Machine {
     pub inferred: Map<str, u64> = Map.new()
     pub playtime: Map<str, gn.contract.PlaytimeView> = Map.new()
     pub running: Map<str, i64> = Map.new()
+    /// The achievements of the games that have some, by entry.
+    pub achieved: Map<str, gn.contract.AchievementCount> = Map.new()
     pub saved_views: Vec<gn.contract.SavedView> = []
     pub applied: Option<gn.contract.SavedView> = .None
     pub view_saves: Vec<(u64, gn.contract.SavedView)> = []
@@ -135,6 +137,11 @@ pub struct Machine {
     draw_again: bool = false
     facts_op: u64 = 0
     facts_from: i64 = 0
+    /// The question `facts_op` is about games that are not installed.
+    facts_wide: bool = false
+    facts_wide_from: i64 = 0
+    /// The order before the "free up space" list set its own.
+    sort_before: Option<gn.contract.Sort> = .None
     name_op: u64 = 0
     names_from: i64 = 0
     /// What the question `name_op` is about.
@@ -251,6 +258,7 @@ fn row_of(m: Machine, e: Entry) -> gn.contract.Row {
             if m.account_entries.lookup(id) is .Some(a) { gamenode = .Some(gn.contract.RowGameNode { status: a.status, collection_ids: a.collection_ids.clone(), entry_id: a.id.clone() }) }
         }
     }
+    let traits = traits_of(m, status.game_id())
     let title = match m.names.lookup(e.key) { .Some(n) => n.clone(), .None => match matched_name { .Some(n) => n.clone(), .None => detected_name.clone() } }
     let provider_name = e.provider.clone()
     let details_available = false
@@ -265,6 +273,7 @@ fn row_of(m: Machine, e: Entry) -> gn.contract.Row {
         execution: execution_of(e), details_available
         playtime: m.playtime.lookup(e.key).unwrap_or(gn.contract.PlaytimeView { source: .Internal })
         running: m.running.contains(e.key), session_started_at: m.running.lookup(e.key)
+        size_bytes: if e.installed { e.size_bytes } else { .None }, traits, achievements: m.achieved.lookup(e.key)
     }
 }
 
@@ -301,6 +310,7 @@ fn row_of_indexed(m: Machine, e: Entry, provs: Map<str, (str, bool)>) -> gn.cont
             if m.account_entries.lookup(id) is .Some(a) { gamenode = .Some(gn.contract.RowGameNode { status: a.status, collection_ids: a.collection_ids.clone(), entry_id: a.id.clone() }) }
         }
     }
+    let traits = traits_of(m, status.game_id())
     let title = match m.names.lookup(e.key) { .Some(n) => n.clone(), .None => match matched_name { .Some(n) => n.clone(), .None => detected_name.clone() } }
     let (provider_name, details_available) = match provs.lookup(e.provider) { .Some(x) => x, .None => (e.provider.clone(), false) }
     let cover_file = match m.covers.lookup(e.key) { .Some(c) => Option.Some(c.clone()), .None => game_cover_file.clone() }
@@ -313,6 +323,7 @@ fn row_of_indexed(m: Machine, e: Entry, provs: Map<str, (str, bool)>) -> gn.cont
         execution: execution_of(e), details_available
         playtime: m.playtime.lookup(e.key).unwrap_or(gn.contract.PlaytimeView { source: .Internal })
         running: m.running.contains(e.key), session_started_at: m.running.lookup(e.key)
+        size_bytes: if e.installed { e.size_bytes } else { .None }, traits, achievements: m.achieved.lookup(e.key)
     }
 }
 
@@ -383,7 +394,7 @@ pub fn Machine.set_account(mut m: Machine, id: str) {
     if m.account == id && m.active() != id.is_empty() { return }
     let kept = Machine {
         providers: std.mem.take(mut m.providers), layout: m.layout.clone(), access: m.access, now: m.now, op: m.op
-        playtime: std.mem.take(mut m.playtime), running: std.mem.take(mut m.running), inferred: Map.new()
+        playtime: std.mem.take(mut m.playtime), running: std.mem.take(mut m.running), achieved: std.mem.take(mut m.achieved), inferred: Map.new()
         covers: Map.new(), shared_excluded: m.shared_excluded.clone(), favorites_active: m.favorites_active
         generation: m.generation, columns: m.columns, fx: std.mem.take(mut m.fx), account: id.clone(), watched: m.watched
     }
@@ -419,6 +430,7 @@ fn cache_loaded(mut m: Machine, op: u64, move cache: Cache) {
     }
     m.rows_stale = true
     m.phase = .Ready
+    m.facts_wide_from = m.now + WIDE_START
     reconcile_scope(mut m)
     start_scan(mut m)
     m.favorites_wanted = m.favorites_active
@@ -520,7 +532,7 @@ fn merge_scan(mut m: Machine, provider: str, records: Vec<Record>) {
     })
     for r in records {
         let key = entry_key(provider, r.id)
-        let e = Entry { key: key.clone(), provider: provider.clone(), store_id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), fields: r.fields.clone(), installed: true, first_seen: now }
+        let e = Entry { key: key.clone(), provider: provider.clone(), store_id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), fields: r.fields.clone(), installed: true, first_seen: now, size_bytes: r.size_bytes }
         if m.entries.get_view(key) is .Some(was) {
             e.owned = was.owned
             e.shared = was.shared
@@ -963,12 +975,17 @@ fn dispatch(mut m: Machine, input: gn.contract.LibraryInput) {
         .SetView(v) => { m.layout.view = v; layout_changed(mut m) }
         .SetCoverSize(s) => { m.layout.cover_size = s; layout_changed(mut m) }
         .SetStore(id) => {
+            m.leave_free_space()
             m.layout.scope = .All
             m.layout.filters.stores = if id.is_empty() { [] } else { [id.clone()] }
             layout_changed(mut m)
         }
         .SetScope(s) => {
-            if s is .SavedView(id) { apply_view(mut m, id) } else { m.layout.scope = s.clone(); layout_changed(mut m) }
+            if s is .SavedView(id) { apply_view(mut m, id) } else {
+                if s is .FreeSpace { enter_free_space(mut m) } else { m.leave_free_space() }
+                m.layout.scope = s.clone()
+                layout_changed(mut m)
+            }
         }
         .SetGroup(g) => { m.layout.group = g; layout_changed(mut m); prune_collapsed(mut m) }
         .ToggleGroup(id) => toggle_group(mut m, id)

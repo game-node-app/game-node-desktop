@@ -67,6 +67,7 @@
     "install": "steam://nav/games/details/{id}",
     "details": "steam://nav/games/details/{id}",
     "achievements_page": "https://steamcommunity.com/stats/{id}/achievements",
+    "captures": "userdata/*/760/remote/{id}/screenshots",
     "playtime": {
       "source": "steam"
     },

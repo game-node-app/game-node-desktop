@@ -162,3 +162,59 @@ test "saves are copied, listed and brought back" {
         } }
     }
 }
+
+/// Needs the same program as the test above.
+test "the saves of a game of a store are found and copied after a session" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let helper_path = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if helper_path.is_empty() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-store-saves")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| { l.game_dir = "$dir/games/Portal"; l.shop_dir = "$dir/shop" })
+            // The title is not the one of the list: only the id tells the game.
+            put("$dir/tool/manifest.yaml", "Portal (2007):\n  files:\n    \"<root>/userdata/<storeUserId>/10/remote\":\n      tags:\n        - save\n      when:\n        - store: steam\n  shops:\n    id: 10\n", false)
+            put("$dir/games/Portal/portal.exe", "a", true)
+            put("$dir/shop/userdata/77/10/remote/one.sav", "first", false)
+            let c = Core.new(Setup { windows: true, save_tool: SaveTool { helper: helper_path, manifest: "$dir/tool/manifest.yaml", data: "$dir/data" }, ..setup("$dir/data") }, 1000)
+            settle_all(mut c, lab)
+            for s in mut c.stores { s.info.save_list = "shops" }
+            // A very short session is no reason to look.
+            local_stopped(mut c, "shop:10", "p0", c.now, 20)
+            settle_all(mut c, lab)
+            assert c.snap.local.profiles.is_empty()
+            local_stopped(mut c, "shop:10", "p1", c.now, 600)
+            settle_all(mut c, lab)
+            assert c.snap.local.profiles.len() == 1u64 && c.snap.local.profiles[0].installation == "shop:10" && c.snap.local.profiles[0].files.len() == 1u64
+            assert c.snap.local.jobs.len() == 1u64 && c.snap.local.jobs[0].state is .Queued
+            c.handle(.Command(.Diary(.Open("shop:10"))))
+            c.now += 14
+            c.tick()
+            settle_all(mut c, lab)
+            assert c.snap.local.jobs[0].error is .None && c.snap.local.jobs[0].state is .Successful
+            assert c.snap.diary is .Some(d) && d.can_protect
+            assert c.snap.local.versions.len() == 1u64 && c.snap.local.versions[0].bytes == 5u64 && c.snap.local.versions[0].reason is .Some(.AfterSession)
+            put("$dir/shop/userdata/77/10/remote/one.sav", "worse", false)
+            c.handle(.Command(.Local(.PreviewRestore { installation: "shop:10", backup: c.snap.local.versions[0].id.clone() })))
+            settle_all(mut c, lab)
+            assert c.snap.local.restore is .Some(p) && p.targets.len() == 1u64
+            std.tasks.sleep(std.time.millis(1100))?
+            c.handle(.Command(.Local(.ConfirmRestore)))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .None && read("$dir/shop/userdata/77/10/remote/one.sav") == "first"
+            c.handle(.Command(.Local(.LoadUsage)))
+            settle_all(mut c, lab)
+            assert c.snap.backup_usage is .Some(u) && u.games.len() == 1u64 && u.games[0].entry_key == "shop:10" && u.total_versions == 2u64
+            // A game that the list does not have says so when the user asks.
+            c.local.saves = []
+            for s in mut c.stores { s.info.save_list = "" }
+            c.local.no_saves = []
+            c.handle(.Command(.Local(.BackUp("shop:10"))))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .Some(e) && gn.contract.LocalProblem.of(e) == .Some(.ChooseProfile)
+        } }
+    }
+}

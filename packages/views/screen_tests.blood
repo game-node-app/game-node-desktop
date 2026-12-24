@@ -27,6 +27,7 @@ fn Rig.again(mut r: Rig) { r.w.invalidate(); r.draws() }
 fn Rig.send(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw, take); r.draws() }
 fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { r.send(.Key { key, mods }) }
 fn Rig.focus(mut r: Rig, path: str) { r.send(.Focus { id: place(path) }) }
+fn Rig.send_msg(mut r: Rig, move msg: Msg) { let cmds: ui.Cmds<Msg> = ui.Cmds.new(); update(mut r.a, move msg, mut cmds); r.again() }
 fn Rig.on(r: Rig, path: str) -> bool { r.w.focused() == place(path) }
 fn Rig.has(r: Rig, path: str) -> bool { r.w.rect_of(place(path)) is .Some(_) }
 fn Rig.click(mut r: Rig, path: str) {
@@ -178,6 +179,17 @@ test "unsaved settings ask before the window closes" {
     assert r.a.unsaved().is_empty()
 }
 
+test "the first copy of a store game can start before its saves are known" {
+    let a = App {}
+    a.show(signed_snapshot())
+    let r = rig(move a)
+    r.send_msg(open_saves("shop:1"))
+    r.again()
+    r.a.out = []
+    r.click("saves/at/win/c/foot/now")
+    assert r.a.out.len() == 1u64 && r.a.out[0] is .Local(.BackUp(id)) && id == "shop:1"
+}
+
 test "Ctrl+S saves the settings only when something changed" {
     let r = open_settings()
     r.a.out.clear()
@@ -296,4 +308,288 @@ test "the settings open the source of a tool by its id" {
     let r = rig(move a)
     r.click("$WIN/body/b/pane/p0/all/any/r/t/l")
     assert r.a.out.any(|c| c is .OpenToolSource(id) && id == "any")
+}
+
+// ---- The recap of a session -----------------------------------------------------------------------
+
+fn recapped(open: bool) -> gn.contract.Snapshot {
+    let s = signed_snapshot()
+    s.now = 10_000
+    s.recap = .Some(gn.contract.RecapView {
+        id: 3u64, entry_key: "shop:1", game_id: .Some(7u64), title: "Portal", started_at: 3880, ended_at: 10_000, open, achievements: .Ready
+        membership: .InLibrary { status: .Some(.Playing) }, rating: .Known(.Some(35u64))
+    })
+    s
+}
+
+const RECAP: str = "recap/at/win/c"
+
+test "a new recap is offered once, and its button opens it" {
+    let a = App {}
+    a.show(recapped(false))
+    assert a.toasts.len() == 1u64 && a.toasts[0].title == "You played Portal for 1 h 42 min"
+    assert !a.covered()
+    let r = rig(move a)
+    r.click("toasts/recap/c/a/a0")
+    assert r.a.out.any(|c| c is .Recap(.Open))
+    r.a.toasts = []
+    r.a.show(recapped(false))
+    assert r.a.toasts.is_empty()
+    r.a.seen.recap = 0u64
+    r.a.show(recapped(false))
+    r.a.show(recapped(true))
+    assert r.a.toasts.is_empty() && r.a.covered()
+}
+
+test "the recap sends only what changed, and only with its button" {
+    let a = App {}
+    a.show(recapped(true))
+    let r = rig(move a)
+    assert r.has("$RECAP/body/b/st/s") && r.has("$RECAP/body/b/ra/r/s")
+    r.click("$RECAP/foot/ok")
+    assert r.a.out.len() == 1u64 && r.a.out[0] is .Recap(.Close)
+    r.a.out = []
+    r.send_msg(.Set { name: "recap-status", value: status_key(.Finished) })
+    r.send_msg(.Set { name: "recap-rating", value: "45" })
+    assert r.a.out.is_empty()
+    r.click("$RECAP/foot/ok")
+    assert r.a.out.len() == 1u64 && r.a.out[0] is .Recap(.Save { status: .Some(.Finished), rating: .Some(45u64) })
+    // Back to what is saved: nothing to send.
+    r.a.out = []
+    r.send_msg(.Set { name: "recap-status", value: status_key(.Playing) })
+    r.send_msg(.Set { name: "recap-rating", value: "35" })
+    r.click("$RECAP/foot/ok")
+    assert r.a.out[0] is .Recap(.Close)
+    // Another session starts without the picks of this one.
+    r.send_msg(.Set { name: "recap-rating", value: "50" })
+    let s = recapped(true)
+    if s.recap.clone() is .Some(x) { s.recap = .Some(gn.contract.RecapView { id: 4u64, ..x }) }
+    r.a.show(move s)
+    assert r.a.value("recap-rating").is_empty()
+}
+
+test "the recap gives its texts for a picture, and tells when the picture is ready" {
+    let a = App {}
+    let s = recapped(true)
+    s.info.windows = true
+    if s.recap.clone() is .Some(x) { s.recap = .Some(gn.contract.RecapView { total_seconds: .Some(7200), earned: [gn.contract.AchievementRecord { id: "$n", name: "Name $n" } for n in 1u64..6u64], ..x }) }
+    a.show(s.clone())
+    let r = rig(move a)
+    r.click("$RECAP/foot/image")
+    assert r.a.out.len() == 1u64 && r.a.out[0] is .Recap(.CopyImage(c)) && c.title == "Portal" && c.time == "1 h 42 min" && c.total == "2 h in total" && c.unlocks == "5 achievements" && c.names == "Name 1 · Name 2 · Name 3 · 2 more" && c.picture.is_empty()
+    assert r.a.value("recap-image") == "1"
+    s.images_copied = 1u64
+    r.a.show(s.clone())
+    assert r.a.value("recap-image").is_empty() && r.a.toasts.any(|t| t.id == "recap-image" && t.tone is .Success)
+    s.image_errors = 1u64
+    r.a.show(s.clone())
+    assert r.a.toasts.any(|t| t.id == "recap-image" && t.tone is .Danger)
+    // Where the picture would be lost there is no button.
+    s.info.windows = false
+    r.a.show(s.clone())
+    r.again()
+    assert !r.has("$RECAP/foot/image") && r.has("$RECAP/foot/ok")
+}
+
+test "the recap shows the pictures of the session" {
+    let a = App {}
+    a.show(recapped(true))
+    let r = rig(move a)
+    assert !r.has("$RECAP/body/b/shots")
+    let s = recapped(true)
+    if s.recap.clone() is .Some(x) { s.recap = .Some(gn.contract.RecapView { captures: ["/s/1.jpg", "/s/2.jpg", "/s/3.jpg", "/s/4.jpg", "/s/5.jpg"], ..x }) }
+    s.library = .Some(gn.contract.LibraryView {})
+    r.a.show(move s)
+    r.again()
+    assert r.has("$RECAP/body/b/shots/s")
+    r.click("$RECAP/body/b/shots/h/all")
+    assert r.a.out.any(|c| c is .Recap(.OpenCaptures))
+    // Only those that show are read, by their full path.
+    let wants = r.a.wanted().filter(|w| w.file.starts_with("p:"))
+    assert wants.len() == 4u64 && wants[0].path == "=/s/1.jpg"
+}
+
+test "Escape closes the recap without saving" {
+    let a = App {}
+    a.show(recapped(true))
+    let r = rig(move a)
+    r.send_msg(.Set { name: "recap-rating", value: "50" })
+    r.key(.Escape)
+    assert r.a.out.len() == 1u64 && r.a.out[0] is .Recap(.Close)
+}
+
+test "a recap that cannot save says why" {
+    let s = recapped(true)
+    if s.recap.clone() is .Some(x) { s.recap = .Some(gn.contract.RecapView { blocked: .Some(.Offline), membership: .NotChecked, ..x }) }
+    let a = App {}
+    a.show(move s)
+    let r = rig(move a)
+    assert r.has("$RECAP/body/b/why") && !r.has("$RECAP/body/b/st") && !r.has("$RECAP/body/b/ra")
+    let s = recapped(true)
+    if s.recap.clone() is .Some(x) { s.recap = .Some(gn.contract.RecapView { membership: .NotInLibrary, ..x }) }
+    r.a.show(move s)
+    r.again()
+    r.click("$RECAP/body/b/add/e/b")
+    assert r.a.out.any(|c| c is .Library(.OpenAddForGame { game_id, .. }) && game_id == 7u64)
+}
+
+// ---- The first page and the account ----------------------------------------------------------------
+
+fn home_snapshot(auth: gn.contract.AuthView) -> gn.contract.Snapshot {
+    let game = gn.contract.HomeGame { key: "shop:1", title: "First", provider: "shop", installed: true, last_played_at: .Some(100), seconds: .Some(7200) }
+    let guest = auth is .SignedOut
+    let home = gn.contract.HomeView { last: .Some(game.clone()), pick: .Some(gn.contract.HomeGame { key: "shop:2", title: "Second", ..game }), choices: 2u64, fitting: 2u64 }
+    gn.contract.Snapshot { auth: auth.clone(), now: 1000, library: .Some(gn.contract.LibraryView { access: if guest { .Guest } else { .Verified }, total: 3u64, installed_total: 3u64, home }), info: gn.contract.AppInfo { version: "1.0", windows: true } }
+}
+fn someone() -> gn.contract.AuthView { .SignedIn(gn.contract.User { id: "u", name: "Someone" }) }
+
+test "the first page starts the last game and draws another one" {
+    let a = App {}
+    a.show(home_snapshot(someone()))
+    let r = rig(move a)
+    assert r.a.page is .Home
+    r.click("shell/body/home/s/hero/t/b/play")
+    assert r.a.out.any(|c| c is .Launch { key, .. } && key == "shop:1")
+    r.click("shell/body/home/s/pick/r/t/b/again")
+    assert r.a.out.any(|c| c is .Library(x) && x is .DrawGame)
+    assert !r.has("shell/body/home/s/guest")
+}
+
+test "a wide window puts the parts of the first page side by side" {
+    // Never larger parts: each column has its own limit.
+    for (w, sessions, columns) in [(992.0f32, 9u64, 1u64), (1300.0f32, 9u64, 2u64), (2005.0f32, 9u64, 3u64), (2005.0f32, 1u64, 2u64), (4800.0f32, 9u64, 3u64)] {
+        let p = home_plan(w, sessions)
+        assert p.columns == columns && p.width() <= w && p.side <= 480.0 && p.main <= 1500.0
+        let (places, one) = recent_places(p.main)
+        assert one >= 112.0 && one <= 152.0 && places.to_f32() * (one + 16.0) - 16.0 <= p.main + 0.5
+    }
+    let a = App {}
+    let s = home_snapshot(someone())
+    if s.library.clone() is .Some(l) {
+        let next = l.clone()
+        next.home.sessions = [gn.contract.HomeSession { entry_key: "shop:$n", title: "Game $n", started_at: 100, ended_at: .Some(700) } for n in 1u64..7u64]
+        next.home.days = [0, 0, 0, 0, 0, 0, 3600]
+        s.library = .Some(move next)
+    }
+    a.show(s)
+    let r = rig(move a)
+    assert r.has("shell/body/home/s/mid/pick") && r.has("shell/body/home/s/mid/week/bars")
+    r.w = ui.Scene.open<Msg>(4096u64, 2293.0, 920.0)
+    r.a.w = 2293.0
+    r.draws()
+    r.again()
+    assert r.has("shell/body/home/s/cols/main/hero") && r.has("shell/body/home/s/cols/side/pick") && r.has("shell/body/home/s/cols/last/sessions")
+    r.click("shell/body/home/s/cols/main/hero/t/b/diary")
+    assert r.a.page is .Diary
+}
+
+test "the app opens with the library for a user who chose that" {
+    let a = App {}
+    let s = home_snapshot(someone())
+    s.preferences.start_scope = .Installed
+    a.show(s.clone())
+    assert a.page is .Library
+    // Later snapshots leave the page alone.
+    a.page = .Home
+    a.show(s)
+    assert a.page is .Home
+}
+
+test "a guest uses the app, signs in and signs out" {
+    let a = App {}
+    a.show(home_snapshot(.SignedOut))
+    let r = rig(move a)
+    assert r.a.page is .Home && r.a.guest() && r.has("shell/body/home/s/guest")
+    r.click("shell/top/r/in")
+    assert r.a.page is .SignIn && !r.has("shell")
+    r.click("page/right/c/b/guest/b")
+    assert r.a.page is .Home
+    r.a.page = .SignIn
+    r.a.show(home_snapshot(someone()))
+    r.again()
+    assert r.a.page is .Home && !r.a.guest()
+    r.a.show(home_snapshot(.SignedOut))
+    assert r.a.page is .SignIn
+}
+
+// ---- The diary and the captures --------------------------------------------------------------------
+
+const DIARY: str = "shell/body/diary/s"
+
+fn diary_snapshot() -> gn.contract.Snapshot {
+    let s = home_snapshot(someone())
+    s.now = 200_000
+    s.diary = .Some(gn.contract.DiaryView {
+        entry_key: "shop:1", title: "First", can_protect: true, all: 2u64, unlocked: 1u64
+        sessions: [gn.contract.DiarySession { started_at: 100_000, ended_at: .Some(103_600) }, gn.contract.DiarySession { started_at: 199_000 }]
+        earned: [gn.contract.AchievementRecord { id: "A", name: "Won", description: "", unlocked: true, unlocked_at: .Some(103_700), position: 0u64 }]
+        captures: [gn.contract.DiaryCapture { file: "/1.jpg", taken_at: 50 }, gn.contract.DiaryCapture { file: "/2.jpg", taken_at: 101_000 }, gn.contract.DiaryCapture { file: "/3.jpg", taken_at: 101_001, sent: true }]
+        notes: [gn.contract.DiaryNote { id: "n", entry_key: "shop:1", written_at: 104_000, text: "A door" }]
+    })
+    s.local.versions = [gn.contract.BackupVersion { installation: "shop:1", profile: "p", id: "b", label: "b", created_at: .Some(103_660), reason: .Some(.AfterSession) }, gn.contract.BackupVersion { installation: "shop:2", profile: "p", id: "c", label: "c", created_at: .Some(103_660) }]
+    s
+}
+
+test "the diary puts what happened into its sessions" {
+    let a = App {}
+    a.show(diary_snapshot())
+    let .Some(x) = a.snap.diary else { assert false; return }
+    let copies = diary_copies(a, "shop:1")
+    assert copies.len() == 1u64
+    let all = diary_blocks(a, x, copies)
+    // The session that runs, the note, the full session, and an old capture alone.
+    assert all.len() == 4u64
+    assert all[0].session is .Some(s) && s.ended_at is .None && all[0].unlocks.is_empty()
+    assert all[1].note == .Some(0u64)
+    assert all[2].unlocks == [0u64] && all[2].captures == [1u64, 2u64] && all[2].copies == [0u64]
+    assert all[3].session is .None && all[3].captures == [0u64]
+}
+
+test "a diary opens from the first page, takes notes and closes with its page" {
+    let a = App {}
+    a.show(home_snapshot(someone()))
+    let r = rig(move a)
+    r.click("shell/body/home/s/hero/t/b/diary")
+    assert r.a.page is .Diary && r.a.out.any(|c| c is .Diary(x) && x is .Open(key) && key == "shop:1")
+    r.a.show(diary_snapshot())
+    r.again()
+    assert r.has("$DIARY/head") && r.has("$DIARY/note/save")
+    r.send_msg(.Fill { name: "diary-note", text: " Two keys " })
+    r.click("$DIARY/note/save")
+    assert r.a.out.any(|c| c is .Diary(x) && x is .Write(n) && n.id.is_empty() && n.entry_key == "shop:1" && n.text == "Two keys")
+    assert r.a.text("diary-note").is_empty()
+    r.send_msg(.DropNote(gn.contract.DiaryNote { id: "n", entry_key: "shop:1", written_at: 104_000, text: "A door" }))
+    assert r.a.out.any(|c| c is .Diary(x) && x is .DropNote(id) && id == "n") && r.a.toasts.any(|t| t.id == "note-gone")
+    r.click("$DIARY/back")
+    assert r.a.page is .Home
+    leave_diary(mut r.a)
+    leave_diary(mut r.a)
+    assert r.a.out.filter(|c| c is .Diary(x) && x is .Close).len() == 1u64
+}
+
+test "only picked captures go to GameNode" {
+    let a = App {}
+    a.show(diary_snapshot())
+    a.page = .Diary
+    let r = rig(move a)
+    r.send_msg(.Share { key: "shop:1", picks: ["/2.jpg", "/1.jpg"] })
+    let foot = "share/at/win/c/foot"
+    assert r.has("$foot/go") && r.a.share_picks.is_empty()
+    r.click("$foot/go")
+    assert !r.a.out.any(|c| c is .Share(_))
+    r.send_msg(.SharePick("/1.jpg"))
+    r.send_msg(.SharePick("/3.jpg"))
+    r.send_msg(.SharePick("/3.jpg"))
+    r.send_msg(.Set { name: "share-audience", value: "onlyMe" })
+    r.click("$foot/go")
+    assert r.a.out.any(|c| c is .Share(x) && x is .Send { key, files, audience, .. } && key == "shop:1" && files == ["/1.jpg"] && audience is .OnlyMe)
+    // The window tells the end; when it is closed, a message does.
+    let s = diary_snapshot()
+    s.share = .Some(gn.contract.ShareView { id: 1u64, entry_key: "shop:1", total: 1u64, sent: 1u64, running: false })
+    r.a.show(s.clone())
+    assert r.a.toasts.is_empty()
+    s.share = .Some(gn.contract.ShareView { id: 2u64, entry_key: "shop:1", total: 1u64, failed: 1u64, running: false, trouble: .Some(.NoSpace) })
+    r.a.dialogs = []
+    r.a.show(s)
+    assert r.a.toasts.len() == 1u64 && r.a.toasts[0].tone is .Danger
 }

@@ -1,0 +1,86 @@
+namespace gn.contract
+
+// The first page: the game to go on with, and a game for now.
+
+/// What the user wants to feel. The genres of GameNode say which games fit.
+@derive(Copy, Eq, Show)
+pub enum Mood { Any, Relax, Story, Challenge, Action }
+
+/// How long a game takes: up to 10 hours, up to 30, or more.
+@derive(Copy, Eq, Show)
+pub enum GameLength { Any, Short, Medium, Long }
+
+pub const SHORT_GAME: i64 = 36000
+pub const MEDIUM_GAME: i64 = 108000
+
+/// A game without a known length fits no length.
+pub fn GameLength.fits(x: GameLength, seconds: Option<i64>) -> bool {
+    if x is .Any { return true }
+    let .Some(s) = seconds else { return false }
+    match x { .Any => true, .Short => s <= SHORT_GAME, .Medium => s > SHORT_GAME && s <= MEDIUM_GAME, .Long => s > MEDIUM_GAME }
+}
+
+@derive(Eq)
+pub struct HomeGame {
+    pub key: str
+    pub title: str
+    pub provider: str = ""
+    pub game_id: Option<u64> = .None
+    pub cover_file: Option<str> = .None
+    pub has_artwork: bool = false
+    pub seconds: Option<i64> = .None
+    pub last_played_at: Option<i64> = .None
+    pub installed: bool = false
+    pub running: bool = false
+    pub status: Option<EntryStatus> = .None
+}
+
+/// A session on this computer. One without an end still runs.
+@derive(Eq)
+pub struct HomeSession {
+    pub entry_key: str
+    pub title: str
+    pub cover_file: Option<str> = .None
+    pub started_at: i64
+    pub ended_at: Option<i64> = .None
+}
+
+/// Seconds per day of the clock on the wall for the last `count` days; today is the last one. `spans` have a
+/// start and an end, and a span over midnight counts for both days.
+pub fn days_of(spans: Vec<(i64, i64)>, now: i64, utc_offset: i64, count: u64) -> Vec<i64> {
+    let today = (now + utc_offset) / 86400 * 86400 - utc_offset
+    let out: Vec<i64> = []
+    for n in 0..count {
+        let from = today - (count - 1u64 - n).to_i64() * 86400
+        let sum: i64 = 0
+        for (a, b) in spans { sum += std.num.max<i64>(0, std.num.min<i64>(b, from + 86400) - std.num.max<i64>(a, from)) }
+        out.push(sum)
+    }
+    out
+}
+
+pub const HOME_DAYS: u64 = 7
+
+@derive(Eq)
+pub struct HomeView {
+    /// The game that was played last and can still start.
+    pub last: Option<HomeGame> = .None
+    /// The length of its last session, when this computer saw it.
+    pub last_session: Option<i64> = .None
+    /// The games that were played before it, the newest first.
+    pub recent: Vec<HomeGame> = []
+    /// The last sessions on this computer, the newest first.
+    pub sessions: Vec<HomeSession> = []
+    /// Seconds of play for each of the last `HOME_DAYS` days, the oldest first. Empty without a session.
+    pub days: Vec<i64> = []
+    pub mood: Mood = .Any
+    pub length: GameLength = .Any
+    pub pick: Option<HomeGame> = .None
+    /// The time to the end of the story of `pick`.
+    pub pick_length: Option<i64> = .None
+    /// How many installed games fit the choices, and how many could be picked without them.
+    pub fitting: u64 = 0
+    pub choices: u64 = 0
+    /// GameNode did not tell the genres and lengths of all games yet.
+    pub learning: bool = false
+}

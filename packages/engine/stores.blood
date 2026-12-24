@@ -18,6 +18,8 @@ pub struct StoreInfo {
     pub install: str = ""
     pub details: str = ""
     pub achievements_page: str = ""
+    /// The place of its pictures of the screen, as in the manifest.
+    pub captures: str = ""
     /// The name GameNode knows this store by for play time.
     pub playtime_source: str = ""
     /// The counter needs the session of the account.
@@ -39,7 +41,7 @@ pub fn StoreInfo.of(m: gn.plugin.Manifest) -> Option<StoreInfo> {
     let p = m.provider
     .Some(StoreInfo {
         id: id.clone(), plugin_id: m.id.clone(), name: m.name.clone(), icon: p.icon.clone(), shared_label: p.shared_label.clone(), category: p.category, uid_field: p.uid_field.clone(), exclude_ids: p.exclude_ids.clone(), protected_ids: p.protected_ids.clone()
-        launch: p.launch.clone(), install: p.install.clone(), details: p.details.clone(), achievements_page: p.achievements_page.clone()
+        launch: p.launch.clone(), install: p.install.clone(), details: p.details.clone(), achievements_page: p.achievements_page.clone(), captures: p.captures.clone()
         playtime_source: match p.playtime { .Some(t) => t.source.clone(), .None => "" }, counter_account: match p.playtime { .Some(t) => t.needs_account, .None => false }
         has_counter: m.has("playtime.counter"), has_catalog: m.has("library.catalog"), has_shared: p.shared_label is .Some(_), has_achievements: m.has("achievements.read")
         save_list: p.save_list.clone(), process_rules: p.process_rules.clone(), icon_hosts: p.icon_hosts.clone(), login: p.login.clone()

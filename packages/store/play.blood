@@ -4,6 +4,8 @@ namespace gn.store
 @derive(sql.Row)
 struct SessionRow { id: str, entry_key: str, game_id: Option<u64>, started_at: i64, checkpoint_at: i64, ended_at: Option<i64> }
 @derive(sql.Row)
+struct NoteRow { id: str, entry_key: str, written_at: i64, text: str }
+@derive(sql.Row)
 struct TotalRow { entry_key: str, seconds: i64, last_played_at: Option<i64>, game_id: Option<u64> }
 @derive(sql.Row)
 struct SentRow { store: str, game_id: u64, accepted_seconds: Option<i64>, rejected_seconds: Option<i64> }
@@ -15,6 +17,8 @@ struct LocalMatchRow { local_game_id: str, revision: u64, game_id: Option<u64>, 
 fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.Error } {
     let out = PlayDocs {}
     for s in tx.query_as<SessionRow>(sql"SELECT * FROM play_sessions WHERE account_id = ${account} ORDER BY started_at, id")? { out.sessions.push(PlaySession { id: s.id.clone(), key: s.entry_key.clone(), started_at: s.started_at, ended_at: s.ended_at, checkpoint_at: s.checkpoint_at, game_id: s.game_id }) }
+    for n in tx.query_as<NoteRow>(sql"SELECT * FROM diary_notes WHERE account_id = ${account} ORDER BY written_at, id")? { out.notes.push(gn.contract.DiaryNote { id: n.id.clone(), entry_key: n.entry_key.clone(), written_at: n.written_at, text: n.text.clone() }) }
+    out.shared = texts_of(tx, sql"SELECT file AS value FROM sent_captures WHERE account_id = ${account} ORDER BY sent_at, file")?
     for t in tx.query_as<TotalRow>(sql"SELECT * FROM play_totals WHERE account_id = ${account} ORDER BY entry_key")? { out.totals.push(Total { key: t.entry_key.clone(), provider: gn.contract.provider_of(t.entry_key), seconds: t.seconds, last_played: t.last_played_at, game_id: t.game_id }) }
     for s in tx.query_as<SentRow>(sql"SELECT * FROM play_submissions WHERE account_id = ${account} ORDER BY store, game_id")? { out.sent.push(Sent { provider: s.store.clone(), game_id: s.game_id, accepted: s.accepted_seconds, rejected: s.rejected_seconds }) }
     if tx.query_opt<SummaryRow>(sql"SELECT * FROM sync_summaries WHERE account_id = ${account}")? is .Some(s) { out.summary = .Some(gn.contract.SyncSummary { completed_at: s.completed_at, accepted_games: s.accepted_games, stores: s.stores, held: s.held }) }

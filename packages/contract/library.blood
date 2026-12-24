@@ -303,8 +303,9 @@ pub struct LibraryLayout {
     pub sidebar_collapsed: bool = false
 }
 
+/// Whether GameNode may be asked. `Guest`: nobody is signed in, so only for what it shows to everybody.
 @derive(Copy, Eq, Show)
-pub enum Access { Unverified, Offline, Verified }
+pub enum Access { Unverified, Offline, Guest, Verified }
 
 @derive(Eq)
 pub struct ProviderCount {
@@ -407,7 +408,7 @@ pub struct HiddenNotice { pub keys: Vec<str>, pub hidden: bool, pub run: u64 }
 @derive(Copy, Eq, Show)
 pub enum Reason {
     Running, NothingSelected, MultipleSelected, NoLaunchRule, NoInstallRule, MissingField
-    NeedsVerifiedSession, Offline, NotMatched, NoMatchedGames, CheckingMembership
+    NeedsVerifiedSession, NeedsAccount, Offline, NotMatched, NoMatchedGames, CheckingMembership
     MembershipUnavailable, TargetNeedsApproval, TargetUnavailable
     AlreadyInLibrary { status: Option<EntryStatus> }
 }
@@ -598,6 +599,7 @@ pub struct LibraryView {
     pub scan_progress: Vec<ScanProgress> = []
     /// Every game, for the command palette: key, title, store, installed, playtime seconds.
     pub palette: Vec<PaletteEntry> = []
+    pub home: HomeView = HomeView {}
     pub scanning: bool = false
     pub failed_providers: Vec<str> = []
     pub selected: Vec<str> = []

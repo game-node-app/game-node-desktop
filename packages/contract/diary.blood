@@ -1,0 +1,57 @@
+namespace gn.contract
+
+// The diary of one game: its sessions, unlocks, captures, notes and saves on one line of time.
+
+/// The longest note, in bytes.
+pub const NOTE_LIMIT: u64 = 4000
+
+@derive(Eq)
+pub struct DiaryNote {
+    /// Empty for a new note.
+    pub id: str = ""
+    pub entry_key: str
+    pub written_at: i64
+    pub text: str
+}
+
+/// A session without an end still runs.
+@derive(Copy, Eq)
+pub struct DiarySession { pub started_at: i64, pub ended_at: Option<i64> = .None }
+
+@derive(Eq)
+pub struct DiaryCapture {
+    pub file: str
+    pub taken_at: i64
+    /// It is on the GameNode profile of the user already.
+    pub sent: bool = false
+}
+
+/// The copies of the saves are in `LocalView.versions`, for the owner `save_owner(entry_key)`.
+@derive(Eq)
+pub struct DiaryView {
+    pub entry_key: str
+    pub title: str
+    pub provider_name: str = ""
+    pub cover_file: Option<str> = .None
+    pub running: bool = false
+    pub total_seconds: Option<i64> = .None
+    /// The app can copy the saves of this game on this computer.
+    pub can_protect: bool = false
+    pub sessions: Vec<DiarySession> = []
+    /// Unlocked achievements with a known time.
+    pub earned: Vec<AchievementRecord> = []
+    pub unlocked: u64 = 0
+    pub all: u64 = 0
+    pub captures: Vec<DiaryCapture> = []
+    /// The app still looks for captures.
+    pub looking: bool = false
+    /// Why no capture can go to GameNode now.
+    pub share_blocked: Option<Reason> = .None
+    pub notes: Vec<DiaryNote> = []
+}
+
+/// Who owns a set of saves: the id of a DRM-free game, or the key of a game of a store.
+pub fn save_owner(key: str) -> str { if is_manual_key(key) { store_id_of(key) } else { key.clone() } }
+
+/// The library entry of an owner of saves.
+pub fn owner_key(owner: str) -> str { if owner.contains(":") { owner.clone() } else { manual_key(owner) } }

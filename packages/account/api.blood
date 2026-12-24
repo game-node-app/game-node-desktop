@@ -171,6 +171,60 @@ pub fn Api.artwork(api: Api, game_id: u64) -> Vec<u8> needs { gn.net.Http } fail
     picture(url)
 }
 
+// The moods of the game picker of the site, as numbers of genres and themes. An app and a site that disagree
+// about "relax" would look broken, so keep them the same as `PICKER_MOOD_IDS` of the server.
+const RELAX: [u64; 5] = [9u64, 13u64, 2u64, 7u64, 35u64]
+const STORY: [u64; 3] = [12u64, 31u64, 34u64]
+const STORY_THEMES: [u64; 2] = [31u64, 43u64]
+const CHALLENGE: [u64; 5] = [11u64, 15u64, 16u64, 24u64, 4u64]
+const ACTION: [u64; 4] = [5u64, 25u64, 10u64, 33u64]
+const ACTION_THEMES: [u64; 1] = [1u64]
+
+fn numbers_in(c: std.json.Cursor, key: str) -> Vec<u64> fails { std.json.Bad, std.Malformed } {
+    let out: Vec<u64> = []
+    let .Some(list) = c.opt_field(key)? else { return out }
+    let at = list
+    while at.next_elem()? is .Some(x) { out.push(id_of(x, "id")?) }
+    out
+}
+
+fn fact_rows(body: [u8]) -> Vec<gn.library.GameFacts> fails { std.json.Bad, std.Malformed } {
+    let out: Vec<gn.library.GameFacts> = []
+    let at = std.json.Cursor.new(body)
+    while at.next_elem()? is .Some(x) {
+        let genres = numbers_in(x, "genres")?
+        let themes = numbers_in(x, "themes")?
+        out.push(gn.library.GameFacts {
+            id: id_of(x, "id")?, relax: genres.any(|g| RELAX.any(|x| x == g)), challenge: genres.any(|g| CHALLENGE.any(|x| x == g))
+            story: genres.any(|g| STORY.any(|x| x == g)) || themes.any(|t| STORY_THEMES.any(|x| x == t)), action: genres.any(|g| ACTION.any(|x| x == g)) || themes.any(|t| ACTION_THEMES.any(|x| x == t))
+        })
+    }
+    out
+}
+
+fn put_lengths(body: [u8], mut list: Vec<gn.library.GameFacts>) fails { std.json.Bad, std.Malformed } {
+    let at = std.json.Cursor.new(body)
+    while at.next_elem()? is .Some(x) {
+        let id = id_of(x, "gameId")?
+        let .Some(main) = x.opt_u64("main")? else { continue }
+        if main == 0u64 { continue }
+        for f in mut list { if f.id == id { f.main_seconds = .Some(main.to_i64()) } }
+    }
+}
+
+/// The moods and lengths of games. GameNode tells them to everybody.
+pub fn Api.facts(api: Api, ids: Vec<u64>) -> Vec<gn.library.GameFacts> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    if ids.is_empty() { return [] }
+    let body = ask(api, "POST", "game/repository", "{\"gameIds\":${std.json.encode(ids.clone())},\"relations\":{\"genres\":true,\"themes\":true}}", false)?
+    let list = try { fact_rows(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+    // The server takes a list only when the name comes twice or more, so the first game is asked for twice.
+    let pairs: Vec<(str, str)> = [("gameIds", "${ids[0]}")]
+    for id in ids { pairs.push(("gameIds", "$id")) }
+    let lengths = ask(api, "GET", "playtime/ttb?${gn.net.encode_query_pairs(pairs)}", "", true)?
+    if !lengths.is_empty() { try { put_lengths(lengths, mut list)? } catch { _ => fail gn.contract.ApiError.Failed } }
+    list
+}
+
 /// Downloads a JPEG without any credential; empty when that fails.
 pub fn picture(url: str) -> Vec<u8> needs { gn.net.Http } {
     let r = try { gn.net.Http.send(gn.net.Request { url: url.clone(), max_bytes: MAX_COVER_BYTES })? } catch { gn.net.NetError { .. } => return [] }
@@ -290,6 +344,38 @@ pub fn Api.set_favorite(api: Api, game_id: u64, on: bool) -> () needs { gn.net.H
     if r.status == 401u32 { fail gn.library.FavoriteError.Rejected }
     if r.status == 404u32 { fail gn.library.FavoriteError.NotInLibrary }
     fail gn.library.FavoriteError.Failed
+}
+
+// --- rating ------------------------------------------------------------------------------------
+
+/// The user's review of a game. The rating is in tenths of a star.
+pub struct Review { pub rating: u64, pub content: str = "" }
+
+fn review_row(body: [u8]) -> Option<Review> fails { std.json.Bad } {
+    let x = std.json.Cursor.new(body)
+    if x.kind()? is .Null { return .None }
+    let stars = std.num.clamp<f64>(x.field("rating")?.as_f64()?, 0.0, 5.0)
+    .Some(Review { rating: std.f64.round(stars * 10.0).to_u64(), content: x.opt_str("content")? ?? "" })
+}
+
+/// The server answers with an empty body when the user has no review of the game.
+pub fn Api.review(api: Api, game_id: u64) -> Option<Review> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    if !safe_id(api.user) { fail gn.contract.ApiError.Failed }
+    let pairs: Vec<(str, str)> = [("id", api.user.clone()), ("gameId", "$game_id")]
+    let body = ask(api, "GET", "reviews?${gn.net.encode_query_pairs(pairs)}", "", true)?
+    if body.is_empty() { return .None }
+    try { review_row(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+}
+
+/// Changes only the rating. The server replaces the whole review, so its text is read first and goes back
+/// as it is; when it cannot be read, nothing is written.
+pub fn Api.rate(api: Api, game_id: u64, rating: u64) -> () needs { gn.net.Http } fails { gn.contract.ApiError } {
+    if rating > gn.contract.TOP_RATING { fail gn.contract.ApiError.Failed }
+    let was = api.review(game_id)?
+    let body = "{\"gameId\":$game_id,\"rating\":${rating / 10u64}.${rating % 10u64}"
+    if was is .Some(r) && !r.content.is_empty() { body.push(",\"content\":${text(r.content)}") }
+    body.push("}")
+    let _ = ask(api, "POST", "reviews", body, false)?
 }
 
 // --- playtime ----------------------------------------------------------------------------------

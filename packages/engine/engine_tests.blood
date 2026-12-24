@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "" }
+struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5 }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -17,8 +17,12 @@ layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
         else if path.contains("auth/get-session") { out = "{\"user\":{\"id\":\"u1\",\"name\":\"Ana\"}}" }
         else if path.contains("game/external") { out = "{\"data\":[{\"uid\":\"10\",\"gameId\":7,\"game\":{\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\",\"cover\":{\"url\":\"//images.igdb.com/igdb/image/upload/t_thumb/co1.jpg\"}}}]}" }
         else if path.contains("search/games") { out = "{\"data\":{\"items\":[{\"id\":7,\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\"}],\"hasNextPage\":false}}" }
+        else if path.contains("game/repository") { out = "[{\"id\":7,\"name\":\"Portal\",\"genres\":[{\"id\":31}],\"themes\":[{\"id\":1}]}]" }
+        else if path.contains("playtime/ttb") { out = "[{\"gameId\":7,\"main\":10800}]" }
         else if path.contains("collections/library") { out = "[]" }
-        else if path.contains("collections-entries") { out = "{\"data\":[]}" }
+        else if path.contains("collections-entries/game/") { out = "{\"id\":\"e7\",\"status\":\"playing\",\"collections\":[{\"id\":\"c1\"}],\"ownedPlatforms\":[{\"id\":6}],\"finishedAt\":null}" }
+        else if path.contains("collections-entries") { out = "{\"data\":${std.sync.Shared.with_mutex(lab, |mut l| l.entries.clone())}}" }
+        else if path.contains("/reviews") { out = std.sync.Shared.with_mutex(lab, |mut l| l.review.clone()) }
         else if path.contains("media.shop.example") { return gn.net.Response { status: 200u32, headers: [("content-type", "image/jpeg")], body: [0xffu8, 0xd8u8, 0xffu8, 0u8] } }
         else if path.contains("igdb") { return gn.net.Response { status: 200u32, body: [0xffu8, 0xd8u8, 0xffu8, 0u8] } }
         gn.net.Response { status: 200u32, body: std.bytes.of_str(out) }
@@ -70,7 +74,7 @@ layer gn.os.Desk.Indoors: gn.os.Desk needs { gn.os.Desk } {
 }
 
 layer Stores.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Stores {
-    fn scan(start: gn.plugin_host.Start, last: Map<str, Map<str, str>>) -> StoreScan { StoreScan { records: [gn.library.Record { id: "10", name: .Some("Portal"), install_dir: "/games/Portal" }], root: .Some("/shop"), folders: .Some(1u64) } }
+    fn scan(start: gn.plugin_host.Start, last: Map<str, Map<str, str>>) -> StoreScan { let (dir, root) = std.sync.Shared.with_mutex(lab, |mut l| (l.game_dir.clone(), l.shop_dir.clone())); StoreScan { records: [gn.library.Record { id: "10", name: .Some("Portal"), install_dir: dir }], root: .Some(root), folders: .Some(1u64) } }
     fn session(start: gn.plugin_host.Start, credential: str) -> StoreSession fails { gn.contract.CatalogError } {
         if std.sync.Shared.with_mutex(lab, |mut l| l.expired) { fail gn.contract.CatalogError.Expired }
         if std.sync.Shared.with_mutex(lab, |mut l| l.offline) { fail gn.contract.CatalogError.Unreachable }
@@ -82,7 +86,7 @@ layer Stores.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Stores {
         let s = known ?? StoreSession { id: "s1", name: .Some("ana"), token: "t", credential: "$credential+" }
         StoreSync { session: .Ok(s.clone()), owned: .Loaded([gn.library.CatalogRecord { id: "10", name: "Portal" }, gn.library.CatalogRecord { id: "20", name: "Hades" }]), shared: .Loaded([gn.library.CatalogRecord { id: "30", name: "Family Game" }]) }
     }
-    fn achievements(start: gn.plugin_host.Start, session: StoreSession, ids: Vec<str>, pt_br: bool) -> Vec<AchResult> { [AchResult { id: id.clone(), answer: .Ready([gn.contract.AchievementRecord { id: "A", name: "First", icon_file: .Some("https://media.shop.example/a.jpg"), unlocked: true, unlocked_at: .Some(5) }, gn.contract.AchievementRecord { id: "B", name: "Secret", hidden: true, position: 1u64 }]) } for id in ids] }
+    fn achievements(start: gn.plugin_host.Start, session: StoreSession, ids: Vec<str>, pt_br: bool) -> Vec<AchResult> { [AchResult { id: id.clone(), answer: .Ready([gn.contract.AchievementRecord { id: "A", name: "First", icon_file: .Some("https://media.shop.example/a.jpg"), unlocked: true, unlocked_at: .Some(std.sync.Shared.with_mutex(lab, |mut l| l.unlocked_at)) }, gn.contract.AchievementRecord { id: "B", name: "Secret", hidden: true, position: 1u64 }]) } for id in ids] }
     fn counters(start: gn.plugin_host.Start, session: Option<StoreSession>) -> StoreCounters { StoreCounters { list: [("10", Counter { seconds: 7200, last_played: .Some(900) })] } }
     fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.sent.push("sign out ${session.id}")) }
 }
@@ -144,15 +148,15 @@ test "sign-in, scan, matching, the store account and play time work together" {
             assert c.snap.store_accounts[0].owned_count == 2u64 && c.snap.store_accounts[0].shared_count == 1u64
 
             // Nothing is sent before the user read the explanation.
-            assert !std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|s| s.contains("/playtime")))
+            assert !std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|s| s.contains("/playtime {")))
             c.handle(.Command(.MarkSyncExplained))
             settle_all(mut c, lab)
-            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|s| s.contains("/playtime") && s.contains("\"totalPlaytimeSeconds\":7200")).len()) == 1u64
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|s| s.contains("/playtime {") && s.contains("\"totalPlaytimeSeconds\":7200")).len()) == 1u64
             assert c.snap.sync.summary is .Some(s) && s.accepted_games == 1u64 && s.held == 0u64
             c.handle(.Command(.SyncNow))
             settle_all(mut c, lab)
             assert !c.snap.sync.running
-            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|s| s.contains("/playtime")).len()) == 1u64
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.filter(|s| s.contains("/playtime {")).len()) == 1u64
 
             // Achievements of the selected game.
             c.handle(.Command(.Library(.Select { key: "shop:10", mode: .Replace })))
@@ -219,12 +223,125 @@ test "sign-in, scan, matching, the store account and play time work together" {
             settle_all(mut e, lab)
             assert e.snap.auth is .SignedOut
             assert e.snap.notice == .Some(.SessionRejected)
-            assert e.snap.library is .None
+            // The library of the account is closed; the one without an account is open.
+            assert e.m.account == gn.store.GUEST && row(e, "shop:20") is .None && row(e, "shop:10") is .Some(p) && p.playtime.seconds == .Some(0)
         }
     }
 }
 
-fn game_at(key: str, dir: str, by_app: bool) -> Watched { Watched { key: key.clone(), dir: dir.clone(), provider: gn.contract.provider_of(key), store_id: gn.contract.store_id_of(key), by_app, manual: false, counter: false, game_id: .None, depth: dir.len() } }
+test "the diary of a game shows its sessions, unlocks, captures and notes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-diary")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { shop_dir: dir.path().clone() })
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            play_once(mut c, lab, 1100, 1700)
+            // Too short for a line.
+            play_once(mut c, lab, 1800, 1830)
+            c.handle(.Command(.Diary(.Open("shop:none"))))
+            settle_all(mut c, lab)
+            assert c.snap.diary is .None
+            c.handle(.Command(.Diary(.Open("shop:10"))))
+            settle_all(mut c, lab)
+            assert c.snap.diary is .Some(d) && d.title == "Portal" && d.sessions.len() == 1u64 && d.sessions[0].started_at == 1100 && d.sessions[0].ended_at == .Some(1700)
+            assert c.snap.diary is .Some(d) && !d.looking && d.notes.is_empty() && !d.can_protect
+            let note = gn.contract.DiaryNote { entry_key: "shop:10", written_at: 0, text: "  A secret door  " }
+            c.handle(.Command(.Diary(.Write(note.clone()))))
+            c.handle(.Command(.Diary(.Write(gn.contract.DiaryNote { text: "   ", ..note.clone() }))))
+            settle_all(mut c, lab)
+            assert c.snap.diary is .Some(d) && d.notes.len() == 1u64 && d.notes[0].text == "A secret door" && d.notes[0].written_at == c.now
+            let kept = if c.snap.diary is .Some(d) { d.notes[0].clone() } else { note }
+            c.handle(.Command(.Diary(.Write(gn.contract.DiaryNote { text: "Two doors", ..kept.clone() }))))
+            settle_all(mut c, lab)
+            assert sql"SELECT text FROM diary_notes".scalar<str>()? == "Two doors"
+            c.handle(.Command(.Diary(.DropNote(kept.id.clone()))))
+            settle_all(mut c, lab)
+            assert c.snap.diary is .Some(d) && d.notes.is_empty() && sql"SELECT count(*) FROM diary_notes".scalar<i64>()? == 0
+            // Only a picture of this diary may be opened.
+            c.handle(.Command(.Diary(.OpenCapture("/etc/passwd"))))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.is_empty())
+            c.handle(.Command(.Diary(.Close)))
+            settle_all(mut c, lab)
+            assert c.snap.diary is .None
+        }
+    }
+}
+
+test "captures of a game come from its own folder, and from the shared ones at the time of its sessions" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-shots")?
+        defer dir.close()?
+        for f in ["own/a.jpg", "own/notes.txt", "all/b.png"] { std.sys.Fs.make_dir_all(gn.contract.folder_of("${dir.path()}/$f"))?; std.sys.Fs.write("${dir.path()}/$f", [1u8])? }
+        let own: Vec<str> = ["${dir.path()}/own"]
+        let shared: Vec<str> = ["${dir.path()}/all", "${dir.path()}/own"]
+        let now = std.sys.Fs.stat("${dir.path()}/all/b.png")?.modified.ns / 1_000_000_000
+        assert all_captures(own, shared, []).len() == 1u64
+        assert all_captures(own, shared, [(now - 100, now - 50)]).len() == 1u64
+        let both = all_captures(own, shared, [(now - 100, now)])
+        assert both.len() == 2u64 && both.any(|x| x.file.ends_with("b.png") && x.taken_at == now)
+    }
+}
+
+/// Starts and ends a session of the only game of the shop.
+fn play_once(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, from: i64, to: i64) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [gn.os.Process { pid: 5u32, parent: 1u32, started: from * 1000, app: "shop:10", exe: "/usr/bin/shop-run" }] })
+    for at in [from, to, to + 5] {
+        // The session ends when the process was seen last.
+        if at > to { std.sync.Shared.with_mutex(lab, |mut l| { l.procs = [] }) }
+        c.now = at
+        c.tick()
+        settle_all(mut c, lab)
+    }
+}
+
+test "the app works without an account, and the account that signs in gets the play time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-guest")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedOut && c.snap.library is .Some(l) && l.access is .Guest
+            // The title tells the game, because the store id may not be asked about.
+            assert row(c, "shop:10") is .Some(p) && p.installed && p.matched_name == .Some("Portal")
+            c.handle(.Command(.SetPlaytimeSource(.Internal)))
+            play_once(mut c, lab, 1100, 1700)
+            assert row(c, "shop:10") is .Some(p) && p.playtime.seconds == .Some(600)
+            assert c.snap.library is .Some(l) && l.home.last is .Some(g) && g.key == "shop:10" && l.home.last_session == .Some(600)
+            assert c.snap.library is .Some(l) && l.home.sessions.len() == 1u64 && l.home.sessions[0].entry_key == "shop:10" && l.home.sessions[0].ended_at == .Some(1700)
+            assert c.snap.library is .Some(l) && l.home.days.len() == 7u64 && l.home.days[6] == 600
+            // The only game is also the draw.
+            assert c.snap.library is .Some(l) && l.home.pick is .Some(g) && g.key == "shop:10" && l.home.pick_length == .Some(10800)
+            c.handle(.Command(.Library(.SetMood(.Relax))))
+            settle_all(mut c, lab)
+            assert c.snap.library is .Some(l) && l.home.pick is .None && l.home.fitting == 0u64 && l.home.choices == 1u64
+            assert c.snap.recap is .Some(r) && r.blocked == .Some(.NeedsAccount)
+            // Nothing asked for an answer that only an account gets.
+            let asked = std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone())
+            assert !asked.any(|s| s.contains("game/external") || s.contains("collections") || s.contains("/playtime {"))
+
+            c.nonce = "n1"
+            c.handle(.Command(.Auth(.StartSignIn(.Google))))
+            settle_all(mut c, lab)
+            // The games stay in sight while the browser is open.
+            assert c.snap.auth is .Pending { .. } && row(c, "shop:10") is .Some(_)
+            c.handle(.Outside("app.gamenode://home?desktop_attempt=n1&cookie=better-auth.session_token%3Dtok.sig%3B%20Path%3D%2F"))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedIn(_) && c.m.account == "u1"
+            assert row(c, "shop:10") is .Some(p) && p.playtime.seconds == .Some(600)
+            assert sql"SELECT count(*) FROM play_sessions WHERE account_id = 'u1'".scalar<i64>()? == 1
+            assert sql"SELECT count(*) FROM accounts WHERE id = 'local'".scalar<i64>()? == 0
+        }
+    }
+}
+
+fn game_at(key: str, dir: str, by_app: bool) -> Watched { Watched { key: key.clone(), dir: dir.clone(), provider: gn.contract.provider_of(key), store_id: gn.contract.store_id_of(key), by_app, manual: false, game_id: .None, depth: dir.len() } }
 fn seen_process(app: str, exe: str) -> gn.os.Process { gn.os.Process { pid: 5u32, parent: 1u32, started: 1, app: app.clone(), exe: exe.clone() } }
 
 test "a store with process rules knows its games by id, others by folder" {

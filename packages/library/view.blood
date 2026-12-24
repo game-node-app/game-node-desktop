@@ -36,7 +36,7 @@ pub fn Machine.actions(mut m: Machine) -> gn.contract.Actions {
     }
     gn.contract.Actions {
         selected: 1u64, play, install: rule(match p { .Some(x) => x.can_install, .None => false }, .NoInstallRule)
-        match_game: match block { .Some(r) => .Disabled(r), .None => .Available }
+        match_game: match search_block(m) { .Some(r) => .Disabled(r), .None => .Available }
         add_to_gamenode: add, change_match: status is .Matched { .. } || status is .NoGame
     }
 }
@@ -62,7 +62,7 @@ fn detail_of(m: Machine, row: gn.contract.Row) -> gn.contract.DetailView {
     if row.status.game_id() is .Some(id) {
         d.membership = m.membership_of(id)
         d.has_artwork = m.artwork_known.lookup(id).unwrap_or(false)
-    } else if m.access is .Verified && !(row.status is .NoGame) {
+    } else if m.access is .Verified | .Guest && !(row.status is .NoGame) {
         for s in m.suggestions.lookup(row.key).unwrap_or([]) {
             let cover: Option<str> = match m.games.get_view(s.game_id) { .Some(g) => g.cover_file.clone(), .None => .None }
             d.suggestions.push(gn.contract.SuggestionView { cover_file: move cover, ..s.clone() })
@@ -112,7 +112,7 @@ fn match_view(m: Machine) -> Option<gn.contract.MatchDialogView> {
         entry_key: e.key.clone(), detected_name: match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }
         provider_name: match m.provider(e.provider) { .Some(p) => p.name.clone(), .None => "" }
         query: m.dialog.query.clone(), searching: m.dialog.search is .Running(_)
-        platform_filter: m.dialog.platform.clone(), search_blocked: m.network_block()
+        platform_filter: m.dialog.platform.clone(), search_blocked: search_block(m)
         no_results: m.dialog.search is .Done && all.0.is_empty() && all.1.is_empty()
         current: m.match_status(e), can_clear: m.chosen.contains(e.key)
     }
@@ -169,7 +169,7 @@ fn collection_size(m: Machine, id: str) -> u64 {
 }
 
 fn catalog_view(m: Machine) -> gn.contract.CatalogView {
-    let v = gn.contract.CatalogView { query: m.catalog.query.clone(), status: if m.catalog.status is .Idle || m.access is .Verified { m.catalog.status } else { .Offline }, incomplete: m.catalog.incomplete, focused: m.catalog.focused }
+    let v = gn.contract.CatalogView { query: m.catalog.query.clone(), status: if m.catalog.status is .Idle || m.access is .Verified | .Guest { m.catalog.status } else { .Offline }, incomplete: m.catalog.incomplete, focused: m.catalog.focused }
     if m.catalog.games.is_empty() { return v }
     let local: Map<u64, str> = Map.new()
     for r in m.rows { if r.status.game_id() is .Some(id) { if !local.contains(id) { local.insert(id, r.key.clone()) } } }
@@ -188,7 +188,9 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
     if !m.active() { return .None }
     let actions = m.actions()
     let selected = m.selected_keys()
+    let home = m.home()
     let v = gn.contract.LibraryView {
+        home: move home
         generation: m.generation, layout: m.layout.clone(), search: m.search.clone(), access: m.access
         total: m.q.total, installed_total: m.q.installed_total, providers: providers_view(m), rows: [m.rows[n].clone() for n in m.q.order]
         filter_counts: m.q.counts.clone(), scope_counts: m.q.scopes, groups: m.q.groups.clone()

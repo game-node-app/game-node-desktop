@@ -1,0 +1,61 @@
+/// The picture of a session that the user can paste into a chat.
+namespace gn.views
+
+/// In points; the picture has two pixels for each.
+pub const SESSION_CARD_W: f32 = 640.0
+pub const SESSION_CARD_H: f32 = 360.0
+const CARD_PAD: f32 = 32.0
+const SESSION_COVER_W: f32 = 132.0
+const SESSION_COVER_H: f32 = 176.0
+/// The names in `App.covers` of the two pictures of the card.
+pub const CARD_COVER: str = "card:cover"
+pub const CARD_PICTURE: str = "card:picture"
+/// More names than this do not fit in the line of the achievements.
+const CARD_UNLOCKS: u64 = 3
+
+/// The texts of the picture. The engine adds the files.
+fn recap_card(a: App, r: gn.contract.RecapView) -> gn.contract.RecapCard {
+    let n = r.earned.len()
+    let names: Vec<str> = [r.earned[k].name.clone() for k in 0u64..std.num.min<u64>(n, CARD_UNLOCKS)]
+    if n > CARD_UNLOCKS { names.push(a.t1("Recap::{} more", "${n - CARD_UNLOCKS}")) }
+    gn.contract.RecapCard {
+        label: a.t1("Recap::Game session · {}", date_text(a, r.started_at))
+        title: r.title.clone()
+        time: long_time(a, .Some(r.seconds()))
+        total: if r.total_seconds is .Some(all) { a.t1("Recap::{} in total", long_time(a, .Some(all))) } else { "" }
+        unlocks: if n == 0u64 { "" } else { a.tn("Recap::1 achievement", "Recap::{} achievements", n) }
+        names: std.text.join(names, " · ")
+    }
+}
+
+pub fn draw_recap_card(a: App, mut v: ui.View<Msg>, c: gn.contract.RecapCard) {
+    v.stack("card", ui.Box { w: .Fixed { pt: SESSION_CARD_W }, h: .Fixed { pt: SESSION_CARD_H }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND)), clip_children: true }) }, |mut v| {
+        // The cover is too small for the whole width, so more shade goes over it.
+        let picture = cover_fit(a, mut v, "bg", CARD_PICTURE, SESSION_CARD_W / SESSION_CARD_H, SESSION_CARD_W, SESSION_CARD_H)
+        if !picture { let _ = cover_fit(a, mut v, "bc", CARD_COVER, 0.75, SESSION_CARD_W, SESSION_CARD_H) }
+        fade(mut v, "side", SESSION_CARD_W, SESSION_CARD_H, gn.uikit.COLOR_BACKGROUND, 0.92, if picture { 0.15 } else { 0.7 }, false)
+        fade(mut v, "down", SESSION_CARD_W, SESSION_CARD_H, gn.uikit.COLOR_BACKGROUND, 0.0, 0.8, true)
+        v.col("in", ui.Box { w: .Fixed { pt: SESSION_CARD_W }, h: .Fixed { pt: SESSION_CARD_H }, pad: ui.Insets.all(CARD_PAD) }, |mut v| {
+            v.row("top", ui.Box { h: .Fixed { pt: 26.0 }, align: .Center }, |mut v| { gn.uikit.logo_at(mut v, "logo", 26.0) })
+            gn.uikit.gap_v(mut v, "x", SESSION_CARD_H - CARD_PAD * 2.0 - 26.0 - SESSION_COVER_H)
+            let covered = a.covers.lookup(CARD_COVER) is .Some(_)
+            v.row("b", ui.Box { h: .Fixed { pt: SESSION_COVER_H }, gap: 20.0, align: .End }, |mut v| {
+                if covered { cover(a, mut v, "c", .Some(CARD_COVER.clone()), c.title, SESSION_COVER_W, SESSION_COVER_H, gn.uikit.RADIUS_MD, false, false) }
+                let w = SESSION_CARD_W - CARD_PAD * 2.0 - if covered { SESSION_COVER_W + 20.0 } else { 0.0 }
+                v.col("t", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 4.0 }, |mut v| {
+                    gn.uikit.txt_fill(mut v, "l", c.label, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                    gn.uikit.para(mut v, "n", c.title, w, gn.uikit.Ink { size: 22.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 27.0 }, 2u64)
+                    gn.uikit.txt_fill(mut v, "d", c.time, gn.uikit.Ink { size: 44.0, weight: .Bold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 50.0 })
+                    if !c.total.is_empty() { gn.uikit.txt_fill(mut v, "a", c.total, gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_DEFAULT }) }
+                    if !c.unlocks.is_empty() {
+                        v.row("u", ui.Box { h: .Fixed { pt: 20.0 }, gap: 6.0, align: .Center }, |mut v| {
+                            gn.uikit.icon(mut v, "i", .Trophy, 16.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                            gn.uikit.txt(mut v, "k", c.unlocks, gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                            gn.uikit.txt_fill(mut v, "w", c.names, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                        })
+                    }
+                })
+            })
+        })
+    })
+}

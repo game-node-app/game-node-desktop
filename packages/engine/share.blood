@@ -1,0 +1,85 @@
+/// The captures that the user sends to GameNode, one after the other.
+namespace gn.engine
+
+pub struct Shares {
+    view: Option<gn.contract.ShareView> = .None
+    left: Vec<str> = []
+    caption: str = ""
+    audience: gn.contract.Audience = .Everyone
+    spoiler: bool = false
+    game_id: u64 = 0
+    count: u64 = 0
+}
+
+/// Why no capture of this game can go to GameNode now.
+fn share_block(c: Core, key: str) -> Option<gn.contract.Reason> {
+    if c.m.network_block() is .Some(why) { return .Some(why) }
+    if c.m.row(key) is .Some(row) && row.status.game_id() is .Some(_) { .None } else { .Some(.NotMatched) }
+}
+
+fn share_input(mut c: Core, x: gn.contract.ShareInput) {
+    match x {
+        .Send { key, files, caption, audience, spoiler } => {
+            if c.share.view is .Some(v) && v.running { return }
+            if share_block(c, key) is .Some(_) || gn.contract.caption_size(caption) > gn.contract.CAPTION_LIMIT { return }
+            let .Some(row) = c.m.row(key) else { return }
+            let .Some(game_id) = row.status.game_id() else { return }
+            // Only pictures that the user saw in the diary or in the recap of this game.
+            let known: Vec<str> = []
+            if c.diary.key == key { for f in c.diary.captures { known.push(f.file.clone()) } }
+            if c.recaps.now is .Some(r) && r.key == key { for f in r.captures { known.push(f.clone()) } }
+            let left: Vec<str> = []
+            for f in files { if known.contains(f) && !left.contains(f) { left.push(f.clone()) } }
+            if left.is_empty() { return }
+            let count = c.share.count + 1u64
+            c.share = Shares { view: .Some(gn.contract.ShareView { id: count, entry_key: key.clone(), total: left.len() }), left: move left, caption: caption.clone(), audience, spoiler, game_id, count }
+            share_next(mut c)
+        }
+        .Stop => { c.share.left = [] }
+        .Close => { if c.share.view is .Some(v) && !v.running { c.share.view = .None } }
+    }
+}
+
+fn share_next(mut c: Core) {
+    let .Some(v) = c.share.view.clone() else { return }
+    if c.share.left.is_empty() {
+        v.running = false
+        // What did not go because of a problem counts as failed; what the user stopped does not.
+        if v.trouble is .None { v.total = v.sent }
+        c.share.view = .Some(move v)
+        c.dirty = true
+        return
+    }
+    let file = c.share.left.remove(0u64) ?? ""
+    c.long.push(.SendCapture { share: v.id, account: c.m.account.clone(), api: api_of(c), file, capture: gn.account.Capture { name: "", bytes: [], game_id: c.share.game_id, caption: c.share.caption.clone(), audience: c.share.audience, spoiler: c.share.spoiler, taken_at: 0 } })
+}
+
+fn share_done(mut c: Core, id: u64, account: str, file: str, trouble: Option<gn.contract.ShareTrouble>) {
+    if trouble is .None {
+        if account == c.m.account && !c.play.shared.contains(file) { c.play.shared.push(file.clone()) }
+        c.writes.push(.Write([.Shared { account: account.clone(), file: file.clone(), at: c.now }]))
+    }
+    c.dirty = true
+    let .Some(v) = c.share.view.clone() else { return }
+    if v.id != id { return }
+    if trouble is .Some(t) {
+        v.failed += 1u64
+        if v.trouble is .None { v.trouble = .Some(t) }
+        // The next one would have the same problem.
+        if t is .Failed | .Rejected | .NoSpace | .DayLimit | .Busy { v.failed += c.share.left.len(); c.share.left = [] }
+    } else { v.sent += 1u64 }
+    c.share.view = .Some(move v)
+    share_next(mut c)
+}
+
+fn send_capture_job(api: gn.account.Api, file: str, move x: gn.account.Capture) -> Option<gn.contract.ShareTrouble> needs { gn.net.Http, std.sys.Fs } {
+    let capture = move x
+    try {
+        let about = std.sys.Fs.stat(file)?
+        if about.len > gn.contract.SHARE_BYTES { return .Some(.TooLarge) }
+        capture.taken_at = about.modified.ns / 1_000_000_000
+        capture.bytes = std.sys.Fs.read(file)?
+    } catch { _ => return .Some(.Missing) }
+    capture.name = gn.contract.leaf_of(file)
+    try { api.send_capture(capture)?; .None } catch { t => .Some(t) }
+}

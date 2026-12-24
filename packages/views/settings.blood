@@ -17,7 +17,7 @@ fn topics() -> Vec<(str, Vec<TopicInfo>)> {
             TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"] }
         ])
         ("settings.shell.navGroup.app", [
-            TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", note: "settings.general.description", rows: ["settings.general.startWithWindows", "settings.general.startMinimized", "settings.general.closeToTray", "settings.general.defaultView", "settings.general.coverSize", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"] }
+            TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", note: "settings.general.description", rows: ["settings.general.startWithWindows", "settings.general.startMinimized", "settings.general.closeToTray", "settings.general.sessionRecap", "settings.general.defaultView", "settings.general.coverSize", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"] }
             TopicInfo { topic: .Tools, icon: .Tool, title: "settings.nav.tools", note: "settings.tools.description", rows: ["settings.tools.supportedTools", "settings.tools.autoCheck", "settings.tools.defaultChannel", "settings.tools.downloadCache", "settings.tools.clearCache"] }
             TopicInfo { topic: .Plugins, icon: .Puzzle, title: "settings.nav.plugins", note: "settings.plugins.description", rows: ["settings.plugins.filter.all", "settings.plugins.permissions", "settings.plugins.details", "settings.plugins.communityNote"] }
             TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", note: "settings.about.description", rows: ["settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
@@ -365,7 +365,7 @@ fn segment_w(mut v: ui.View<Msg>, labels: Vec<str>) -> f32 {
 
 // ---- General ------------------------------------------------------------------------------------
 
-const SCOPES: [(gn.contract.StartScopePreference, str); 5] = [(.Last, "last"), (.All, "all"), (.Installed, "installed"), (.Favorites, "favorites"), (.Recent, "recent")]
+const SCOPES: [(gn.contract.StartScopePreference, str); 6] = [(.Home, "home"), (.Last, "last"), (.All, "all"), (.Installed, "installed"), (.Favorites, "favorites"), (.Recent, "recent")]
 const LOCALES: [(gn.contract.LocalePreference, str); 3] = [(.System, "system"), (.En, "en"), (.PtBr, "ptBr")]
 const COPIES: [u64; 4] = [5, 10, 20, 50]
 
@@ -378,6 +378,9 @@ fn general_page(a: App, mut v: ui.View<Msg>, w: f32) {
             switch_line(a, mut v, "c", w, "settings.general.closeToTray", a.t(if p.close_to_tray { "settings.general.closeToTrayHelp" } else { "settings.general.closeToTrayHelpOff" }), p.close_to_tray, .Do(.Preference(.CloseToTray(!p.close_to_tray))))
         })
     }
+    group(mut v, "play", a.t("settings.general.sessions"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        switch_line(a, mut v, "r", w, "settings.general.sessionRecap", a.t("settings.general.sessionRecapHelp"), p.session_recap, .Do(.Preference(.SessionRecap(!p.session_recap))))
+    })
     let layout = gn.contract.LibraryLayout {}
     if a.snap.library is .Some(l) { layout = l.layout.clone() }
     group(mut v, "lib", a.t("settings.general.library"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {

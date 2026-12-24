@@ -1,4 +1,4 @@
-/* A StatusNotifierItem with a two-line menu, drawn by the desktop's own panel. */
+/* A StatusNotifierItem with a two-line menu, drawn by the desktop's own panel, and its notifications. */
 #include "../work.h"
 
 #include <gio/gio.h>
@@ -145,6 +145,49 @@ static void on_no_watcher(GDBusConnection *bus, const char *name, gpointer data)
     event_name("tray off");
 }
 
+/* --- notifications ---------------------------------------------------------------------------- */
+
+#define NOTES "org.freedesktop.Notifications"
+#define NOTES_PATH "/org/freedesktop/Notifications"
+
+/* The last message; the next one takes its place. Only the thread of the tray uses it. */
+static guint32 note_id;
+
+static void on_noted(GObject *bus, GAsyncResult *result, gpointer data) {
+    (void)data;
+    GVariant *out = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), result, NULL);
+    if (out == NULL) return;
+    if (g_variant_is_of_type(out, G_VARIANT_TYPE("(u)"))) g_variant_get(out, "(u)", &note_id);
+    g_variant_unref(out);
+}
+
+static void on_note_action(GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *name,
+                           GVariant *args, gpointer data) {
+    (void)bus, (void)sender, (void)path, (void)iface, (void)name, (void)data;
+    guint32 id = 0;
+    const char *action = "";
+    if (!g_variant_is_of_type(args, G_VARIANT_TYPE("(us)"))) return;
+    g_variant_get(args, "(u&s)", &id, &action);
+    if (id != 0 && id == note_id && strcmp(action, "default") == 0) event_name("recap");
+}
+
+struct note { char title[256], text[512]; };
+
+static gboolean show_note(gpointer data) {
+    struct note *next = data;
+    if (tray_bus == NULL) return G_SOURCE_REMOVE;
+    GVariantBuilder actions, hints;
+    g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
+    g_variant_builder_add(&actions, "s", "default");
+    g_variant_builder_add(&actions, "s", tray.open);
+    g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string("gamenode"));
+    g_dbus_connection_call(tray_bus, NOTES, NOTES_PATH, NOTES, "Notify",
+                           g_variant_new("(susssasa{sv}i)", "GameNode", note_id, "", next->title, next->text, &actions, &hints, -1),
+                           G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_noted, NULL);
+    return G_SOURCE_REMOVE;
+}
+
 static void run_tray(void *data) {
     (void)data;
     GMainContext *context = g_main_context_new();
@@ -162,6 +205,8 @@ static void run_tray(void *data) {
     g_dbus_connection_register_object(bus, "/MenuBar", info->interfaces[1], &table, NULL, NULL, NULL);
     snprintf(bus_name, sizeof bus_name, "org.kde.StatusNotifierItem-%d-1", (int)getpid());
     g_bus_own_name_on_connection(bus, bus_name, G_BUS_NAME_OWNER_FLAGS_NONE, NULL, NULL, NULL, NULL);
+    g_dbus_connection_signal_subscribe(bus, NOTES, NOTES, "ActionInvoked", NOTES_PATH, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+                                       on_note_action, NULL, NULL);
     g_bus_watch_name_on_connection(bus, "org.kde.StatusNotifierWatcher", G_BUS_NAME_WATCHER_FLAGS_NONE, on_watcher,
                                    on_no_watcher, NULL, NULL);
     for (;;) g_main_context_iteration(context, TRUE);
@@ -217,6 +262,18 @@ void gnos_tray_text(const uint8_t *title, size_t title_len, const uint8_t *open,
     put(next->quit, sizeof next->quit, quit, quit_len);
     GSource *source = g_idle_source_new();
     g_source_set_callback(source, set_text, next, g_free);
+    g_source_attach(source, context);
+    g_source_unref(source);
+}
+
+void gnos_notify(const uint8_t *title, size_t title_len, const uint8_t *text, size_t text_len) {
+    GMainContext *context = g_atomic_pointer_get(&tray_context);
+    if (context == NULL) return;
+    struct note *next = g_new0(struct note, 1);
+    put(next->title, sizeof next->title, title, title_len);
+    put(next->text, sizeof next->text, text, text_len);
+    GSource *source = g_idle_source_new();
+    g_source_set_callback(source, show_note, next, g_free);
     g_source_attach(source, context);
     g_source_unref(source);
 }

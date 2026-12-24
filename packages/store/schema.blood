@@ -9,6 +9,7 @@
 /// - What belongs to a GameNode account refers to `accounts`, and parts refer to their whole.
 /// - `game_id` is a number of the GameNode catalog, and `entry_key` is `<store>:<id in the store>`. They
 ///   have no foreign key: a choice of the user must outlive a game that a store does not list today.
+/// - While nobody is signed in, the account is `GUEST`. `adopt` gives its data to the account that signs in.
 /// - Times are Unix seconds, in UTC.
 ///
 /// A released migration never changes. A new shape is a new migration at the end.
@@ -657,8 +658,115 @@ const TABLES: str = """
     ) STRICT;
     """
 
-fn migrations() -> Vec<sql.Migration> { [sql.Migration { version: 1, name: "tables", up: TABLES.clone() }] }
-const NEWEST: i64 = 1
+const RECAP: str = "ALTER TABLE preferences ADD COLUMN session_recap INTEGER NOT NULL DEFAULT 1 CHECK (session_recap IN (0, 1))"
+
+const HOME: str = """
+    -- 1: the app opens with the first page, and `start_scope` counts only for the library.
+    ALTER TABLE preferences ADD COLUMN start_home INTEGER NOT NULL DEFAULT 1 CHECK (start_home IN (0, 1));
+    UPDATE preferences SET start_home = 0 WHERE start_scope <> 'last';
+
+    -- What GameNode says about a game that helps to choose one. A game without a row was not asked for yet.
+    CREATE TABLE game_facts (
+        game_id INTEGER PRIMARY KEY REFERENCES games (id) ON DELETE CASCADE,
+        relax INTEGER NOT NULL CHECK (relax IN (0, 1)),
+        story INTEGER NOT NULL CHECK (story IN (0, 1)),
+        challenge INTEGER NOT NULL CHECK (challenge IN (0, 1)),
+        action INTEGER NOT NULL CHECK (action IN (0, 1)),
+        -- The time to the end of the story.
+        main_seconds INTEGER CHECK (main_seconds > 0),
+        read_at INTEGER NOT NULL
+    ) STRICT;
+    """
+
+const DIARY: str = """
+    -- What the user wrote in the diary of a game.
+    CREATE TABLE diary_notes (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        entry_key TEXT NOT NULL,
+        written_at INTEGER NOT NULL,
+        text TEXT NOT NULL CHECK (text <> '')
+    ) STRICT;
+    CREATE INDEX diary_notes_by_account ON diary_notes (account_id, written_at);
+    -- The captures that the user sent to GameNode.
+    CREATE TABLE sent_captures (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        file TEXT NOT NULL,
+        sent_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, file)
+    ) STRICT;
+
+    -- Games of the stores have saves too. `owner` is the id of a DRM-free game, or the key of a library entry, which
+    -- always has a colon. So it has no foreign key. The rows of DRM-free games are never deleted.
+    CREATE TABLE new_profiles (
+        sequence INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        title TEXT NOT NULL,
+        support TEXT NOT NULL CHECK (support IN ('Supported', 'NeedsSelection', 'Unsupported', 'NoSaves')),
+        -- Without a value the general preference counts.
+        automatic INTEGER CHECK (automatic IN (0, 1)),
+        retention INTEGER CHECK (retention > 0),
+        definition TEXT NOT NULL,
+        definition_hash TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE new_places (
+        profile_id TEXT NOT NULL REFERENCES new_profiles (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('file', 'registry')),
+        position INTEGER NOT NULL,
+        place TEXT NOT NULL,
+        PRIMARY KEY (profile_id, kind, position)
+    ) STRICT;
+    CREATE TABLE new_jobs (
+        sequence INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL,
+        profile_id TEXT NOT NULL REFERENCES new_profiles (id) ON DELETE CASCADE,
+        profile_revision INTEGER NOT NULL,
+        destination TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('Queued', 'Running', 'Unchanged', 'Successful', 'Partial', 'Failed', 'Cancelled')),
+        attempts INTEGER NOT NULL,
+        ready_at INTEGER NOT NULL,
+        backup_id TEXT,
+        error TEXT,
+        -- The play session that asked for the copy, and its length. Without one the user asked.
+        play_session_id TEXT,
+        play_seconds INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE new_versions (
+        owner TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        backup_id TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK (reason IN ('AfterSession', 'Manual', 'Recovery')),
+        play_seconds INTEGER,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (owner, profile, backup_id)
+    ) STRICT;
+    INSERT INTO new_profiles SELECT sequence, id, local_game_id, revision, title, support, automatic, retention, definition, definition_hash FROM save_profiles;
+    INSERT INTO new_places SELECT profile_id, kind, position, place FROM save_profile_places;
+    INSERT INTO new_jobs SELECT sequence, id, local_game_id, profile_id, profile_revision, destination, state, attempts, ready_at, backup_id, error, play_session_id, play_seconds FROM backup_jobs;
+    INSERT INTO new_versions SELECT local_game_id, profile, backup_id, reason, play_seconds, created_at FROM backup_versions;
+    DROP TABLE backup_versions;
+    DROP TABLE backup_jobs;
+    DROP TABLE save_profile_places;
+    DROP TABLE save_profiles;
+    ALTER TABLE new_profiles RENAME TO save_profiles;
+    ALTER TABLE new_places RENAME TO save_profile_places;
+    ALTER TABLE new_jobs RENAME TO backup_jobs;
+    ALTER TABLE new_versions RENAME TO backup_versions;
+    CREATE INDEX save_profiles_by_owner ON save_profiles (owner);
+    CREATE INDEX backup_jobs_by_owner ON backup_jobs (owner);
+    CREATE INDEX backup_jobs_by_profile ON backup_jobs (profile_id);
+    """
+
+fn migrations() -> Vec<sql.Migration> {
+    [
+        sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
+        sql.Migration { version: 3, name: "first page", up: HOME.clone() }, sql.Migration { version: 4, name: "diary", up: DIARY.clone() }
+    ]
+}
+const NEWEST: i64 = 4
 
 /// Brings a new or older database to the present shape. A file of a newer version of the app stays as it is.
 pub fn prepare() -> () needs { sql.Db } fails { sql.Error } {

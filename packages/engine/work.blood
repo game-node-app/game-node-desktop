@@ -42,6 +42,35 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ReleaseScheme(before) => gn.os.release_scheme(gn.account.SCHEME, before)
         .Open(target) => Inbox.put(.Opened(try { gn.os.Desk.open(target)?; true } catch { _ => false }))
         .CopyText(text) => Inbox.put(.Copied(try { gn.os.Desk.copy_text(text)?; true } catch { _ => false }))
+        .CopyImage { exe, card } => {
+            let args: Vec<str> = [exe.clone(), gn.contract.RECAP_IMAGE.clone()]
+            for p in card.parts() { args.push(p.clone()) }
+            Inbox.put(.ImageCopied(try { let (code, _) = gn.os.Desk.run("", args)?; code == 0 } catch { _ => false }))
+        }
+        .Notify { title, text } => gn.os.Native.notify(title, text)
+        .FindCaptures { recap, root, place, id, from, to } => {
+            let folders = capture_places(root, place, id)
+            for f in gn.os.capture_folders() { if !folders.contains(f) { folders.push(f.clone()) } }
+            Inbox.put(.Captures { recap, files: captures_in(folders, from, to) })
+        }
+        .FindAllCaptures { search, root, place, id, spans } => Inbox.put(.AllCaptures { search, list: all_captures(capture_places(root, place, id), gn.os.capture_folders(), spans) })
+        .ReadRating { recap, api, game_id } => {
+            let error: Option<gn.contract.ApiError> = .None
+            let rating: gn.contract.RecapRating = .Failed
+            try { rating = .Known(match api.review(game_id)? { .Some(r) => .Some(r.rating), .None => .None }) } catch { e => { error = .Some(e) } }
+            Inbox.put(.RatingRead { recap, rating })
+            rejected(error)
+        }
+        .Rate { api, game_id, rating } => {
+            let error: Option<gn.contract.ApiError> = try { api.rate(game_id, rating)?; .None } catch { e => .Some(e) }
+            Inbox.put(.Rated(error is .None))
+            rejected(error)
+        }
+        .SendCapture { share, account, api, file, capture } => {
+            let trouble = send_capture_job(api, file, move capture)
+            Inbox.put(.CaptureSent { share, account: account.clone(), file: file.clone(), trouble })
+            if trouble is .Some(.Rejected) { rejected(.Some(.Rejected)) }
+        }
         .FindStorage => { if !gn.os.has_secret_storage() { Inbox.put(.Storage(.PrivateFile)) } }
         .StopGame(pids) => { for p in pids { let _ = try { gn.os.Desk.stop(p)?; true } catch { _ => false } } }
         .Mural(dir) => Inbox.put(.Mural(mural(dir)))
@@ -126,6 +155,11 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
             let complete = true
             try { let (g, all) = api.search(query)?; games = g; complete = all } catch { e => { error = .Some(e) } }
             event(.Searched { op, purpose, games, complete, error })
+        }
+        .ReadFacts { op, ids } => {
+            let list: Vec<gn.library.GameFacts> = []
+            try { list = api.facts(ids)? } catch { e => { error = .Some(e) } }
+            event(.FactsRead { op, ids: ids.clone(), list, error })
         }
         .ReadEntry { op, game_id } => {
             let entry: Option<gn.library.AccountEntry> = .None

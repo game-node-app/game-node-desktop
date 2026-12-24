@@ -1,9 +1,9 @@
 /// `gn.demo`: the whole interface over made-up games, with no account, network or files.
 ///
-///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|empty|no-installed]
+///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|empty|no-installed|fresh]
 ///             [--scanning] [--discoveries] [--claim] [--sync-first] [--offline] [--linux] [--pending]
 ///             [--plugin review|refused|bundle|folder|launch|form|note]
-///             [--storage newer|unreadable|not-saved]
+///             [--storage newer|unreadable|not-saved] [--recap KEY]
 ///             [--go STEP]...
 ///
 /// `--go` opens a part of the interface at the start, for pictures; see `step`.
@@ -34,6 +34,9 @@ fn step(name: str, value: str) -> gn.views.Msg {
         // Makes a window taller, for a picture of a long page.
         "tall" => .Float { name: value.clone(), d: gn.uikit.FloatDrag { kind: .Start, resize: true, dx: 0.0, dy: 3000.0, base: gn.uikit.Float { w: 960.0, h: 720.0 } } }
         "sync" => .Show(.SyncInfo)
+        "page" => .Go(match value { "library" => .Library, "sign-in" => .SignIn, _ => .Home })
+        "mood" => .Lib(.SetMood(match value { "relax" => .Relax, "story" => .Story, "challenge" => .Challenge, _ => .Action }))
+        "length" => .Lib(.SetGameLength(match value { "short" => .Short, "medium" => .Medium, _ => .Long }))
         "catalog" => if value.is_empty() { .Go(.Catalog) } else { .All([.Go(.Catalog), .Fill { name: "catalog", text: value.clone() }]) }
         "search" => .Fill { name: "search", text: value.clone() }
         "fill" => { let at = value.find("=") ?? 0u64; .Fill { name: value[0..at].clone(), text: value[at + 1u64..value.len()].clone() } }
@@ -47,6 +50,11 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "store" => .Store(value.clone())
         "details" => .Lib(.SetDetailOpen(value != "off"))
         "achievements" => .Do(.LoadAchievements(value.clone()))
+        "recap" => .Do(.Recap(.Open))
+        "diary" => .Diary(value.clone())
+        "share" => .Share { key: value.clone(), picks: [] }
+        "share-pick" => .SharePick(value.clone())
+        "send" => .Do(.Share(.Send { key: value.clone(), files: ["1", "2", "3"], caption: "", audience: .Everyone, spoiler: false }))
         "tool" => .Do(.Tool(.Open(value.clone())))
         "play" => .Do(.Launch { key: value.clone(), kind: .Play })
         "history" => .Do(.Local(.LoadHistory(value.clone())))
@@ -58,7 +66,13 @@ fn step(name: str, value: str) -> gn.views.Msg {
     }
 }
 
-struct Flags { scenario: gn.mock.Scenario, start: Vec<gn.views.Msg> = [], root: str = "packages", w: u32 = 1280u32, h: u32 = 800u32 }
+/// `--card FILE` writes the picture of a session to a PNG file and ends; `--card-plain` leaves out the capture.
+fn card(f: Flags) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    let c = gn.contract.RecapCard { label: "Sessão de jogo · 23 de dez. de 2026", title: "Infinite Coast", time: "2 h 14 min", total: "38 h 5 min no total", unlocks: "2 conquistas", names: "First light · A very long way from home", cover: "${f.root}/mock/covers/mock-9.jpg", picture: if f.plain { "" } else { "${f.root}/mock/covers/mock-2.jpg" } }
+    if gn.app.write_card("${f.root}/uikit/assets", c, f.card) { 0u8 } else { 1u8 }
+}
+
+struct Flags { card: str = "", plain: bool = false, scenario: gn.mock.Scenario, start: Vec<gn.views.Msg> = [], root: str = "packages", w: u32 = 1280u32, h: u32 = 800u32 }
 
 fn flags() -> Flags needs { std.sys.Env } {
     let args = std.os.args()
@@ -77,11 +91,14 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--linux" => { f.scenario.linux = true }
             "--pending" => { f.scenario.signed_out = true; f.scenario.sign_in_pending = true }
             "--library" => { f.scenario.library = move next }
+            "--recap" => { f.scenario.recap = move next }
             "--steam" => { f.scenario.steam = match next { "expired" => .Expired, "unreachable" => .Unreachable, "none" => .NotConnected, "signing" => .SigningIn, "error" => .CredentialError, _ => .Connected } }
             "--size" => { let at = next.find("x") ?? 0u64; f.w = (std.num.parse_u64(next[0..at]) ?? 1280u64).to_u32(); f.h = (std.num.parse_u64(next[at + 1u64..next.len()]) ?? 800u64).to_u32() }
             "--storage" => { f.scenario.storage = .Some(match next { "newer" => .Newer, "not-saved" => .NotSaved, _ => .Unreadable }) }
             "--plugin" => { f.scenario.plugin = move next }
             "--root" => { f.root = move next }
+            "--card" => { f.card = move next }
+            "--card-plain" => { f.plain = true }
             "--go" => {
                 let at = next.find(":") ?? next.len()
                 let value: str = if at < next.len() { next[at + 1u64..next.len()].clone() } else { "" }
@@ -96,6 +113,7 @@ fn flags() -> Flags needs { std.sys.Env } {
 pub fn main() -> u8 {
     provide { ui.WindowHost, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let f = flags()
+        if !f.card.is_empty() { return card(f) }
         let Flags { scenario, start, root, w: wide, h: tall } = move f
         let world = gn.mock.shared(move scenario, std.sys.Clock.wall().ns / 1_000_000_000)
         std.sync.Shared.with_mutex(world, |mut w| { w.snap.window = .Some(gn.contract.WindowGeometry { width: wide, height: tall, maximized: false }); w.snap.info.covers_directory = "$root/mock/covers"; w.snap.info.utc_offset = try { std.sys.Clock.zone_offset(std.sys.Clock.wall())? } catch { std.sys.IoError { .. } => 0i64 } })

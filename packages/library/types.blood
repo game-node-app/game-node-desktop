@@ -88,6 +88,11 @@ pub struct Game {
     pub cover_failed_at: Option<i64> = .None
 }
 
+/// What GameNode says about a game that helps to choose one: the moods that its genres fit, and the time to
+/// the end of its story.
+@derive(Copy, Eq, std.Json)
+pub struct GameFacts { pub id: u64, pub relax: bool = false, pub story: bool = false, pub challenge: bool = false, pub action: bool = false, pub main_seconds: Option<i64> = .None, pub read_at: i64 = 0 }
+
 @derive(Copy, std.Json)
 pub struct Favorite { pub on: bool = false, pub pending: bool = false }
 
@@ -110,6 +115,7 @@ pub struct Cache {
     pub auto_matches: Vec<AutoMatch> = []
     pub chosen: Vec<Chosen> = []
     pub games: Vec<Game> = []
+    pub facts: Vec<GameFacts> = []
     pub favorites: Vec<(u64, Favorite)> = []
     pub excluded: Vec<str> = []
     pub hidden: Vec<str> = []
@@ -120,7 +126,7 @@ pub struct Cache {
 }
 
 @derive(Copy, Eq)
-pub enum SearchUse { Match, Suggest, Catalog }
+pub enum SearchUse { Match, Suggest, Catalog, Name }
 
 pub enum Effect {
     LoadCache { op: u64, account_id: str }
@@ -139,12 +145,14 @@ pub enum Effect {
     CreateCollection { op: u64, name: str }
     FetchCover { game_id: u64, url: str }
     FetchArtwork { op: u64, game_id: u64 }
+    ReadFacts { op: u64, ids: Vec<u64> }
     // Storage. The host writes these in order, away from the UI thread.
     SaveLayout
     /// Every entry and the scan facts of one store.
     SaveProvider(str)
     SaveTarget(str)
     SaveGames(Vec<u64>)
+    SaveFacts(Vec<u64>)
     SaveMatches { category: u64, uids: Vec<str> }
     SaveChoice(str)
     ForgetChoice(str)
@@ -175,6 +183,7 @@ pub enum Event {
     FavoritePushed { op: u64, game_id: u64, favorite: bool, error: Option<FavoriteError> }
     LookedUp { op: u64, category: u64, found: Vec<(str, Game)>, error: Option<gn.contract.ApiError> }
     Searched { op: u64, purpose: SearchUse, games: Vec<Game>, complete: bool, error: Option<gn.contract.ApiError> }
+    FactsRead { op: u64, ids: Vec<u64>, list: Vec<GameFacts>, error: Option<gn.contract.ApiError> }
     EntryRead { op: u64, game_id: u64, entry: Option<AccountEntry>, error: Option<gn.contract.ApiError> }
     EntryWritten { op: u64, game_id: u64, error: Option<gn.contract.ApiError> }
     CollectionsListed { op: u64, list: Vec<Collection>, error: Option<gn.contract.ApiError> }

@@ -1,0 +1,87 @@
+namespace gn.library
+
+fn t_played(mut m: Machine, times: Vec<(str, i64)>) {
+    let all: Map<str, gn.contract.PlaytimeView> = Map.new()
+    for t in times { all.insert(t.0.clone(), gn.contract.PlaytimeView { seconds: .Some(3600), source: .Internal, last_played_at: .Some(t.1) }) }
+    m.set_playtime(move all)
+}
+
+fn t_facts_op(m: Machine) -> (u64, Vec<u64>) {
+    for f in m.fx { if f is .ReadFacts { op, ids } && op == m.facts_op { return (op, ids.clone()) } }
+    (0u64, [])
+}
+
+test "the first page has the last game and the ones before it" {
+    let m = t_library(4u64)
+    assert t_view(mut m).home.last is .None
+    t_played(mut m, [("steam:1", 500), ("steam:2", 900), ("steam:3", 700)])
+    let h = t_view(mut m).home
+    assert h.last is .Some(l) && l.key == "steam:2"
+    assert [r.key.clone() for r in h.recent] == ["steam:3", "steam:1"]
+    // The last game is not drawn, and a game that is not installed any more is not the one to go on with.
+    assert h.choices == 3u64 && h.pick is .Some(p) && p.key != "steam:2"
+    m.request_scan()
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "1", name: .Some("Game 11") }], error: .None })
+    let owned: Vec<CatalogRecord> = [CatalogRecord { id: "2", name: "Game 12" }]
+    for f in std.mem.take(mut m.fx) { if f is .SyncCatalog { op, provider } { m.event(.CatalogSynced { op, provider: provider.clone(), owned: .Loaded(owned.clone()), shared: .Skipped }) } }
+    let after = t_view(mut m).home
+    assert after.last is .Some(l) && l.key == "steam:1"
+    assert after.recent.len() == 1u64 && !after.recent[0].installed
+}
+
+test "moods and lengths choose the games of the draw" {
+    let m = t_library(4u64)
+    t_match_all(mut m, 4u64)
+    let (op, ids) = t_facts_op(m)
+    assert ids.len() == 4u64 && t_view(mut m).home.learning
+    m.event(.FactsRead { op, ids: ids.clone(), list: [GameFacts { id: 100u64, relax: true, main_seconds: .Some(9000) }, GameFacts { id: 101u64, relax: true, story: true, main_seconds: .Some(200000) }, GameFacts { id: 102u64, action: true }], error: .None })
+    assert !t_view(mut m).home.learning && t_facts_op(m).0 == 0u64
+    m.apply(.SetMood(.Relax))
+    assert t_view(mut m).home.fitting == 2u64
+    m.apply(.SetGameLength(.Long))
+    let h = t_view(mut m).home
+    assert h.fitting == 1u64 && h.pick is .Some(p) && p.key == "steam:1" && h.pick_length == .Some(200000)
+    // The length of Game 12 is not known, so no length fits it.
+    m.apply(.SetMood(.Action))
+    assert t_view(mut m).home.pick is .None
+    m.apply(.SetGameLength(.Any))
+    assert t_view(mut m).home.pick is .Some(p) && p.key == "steam:2"
+}
+
+test "the draw shows every game before it repeats one" {
+    let m = t_library(5u64)
+    let seen: Set<str> = Set.new()
+    for _ in 0..5u64 {
+        if t_view(mut m).home.pick is .Some(p) { seen.insert(p.key.clone()) }
+        m.apply(.DrawGame)
+    }
+    assert seen.len() == 5u64
+    let before = t_view(mut m).home.pick
+    // It stays the same until the user asks for another one.
+    assert t_view(mut m).home.pick == before
+}
+
+test "without an account the titles find the games" {
+    let m = Machine { now: 1_700_000_000, access: .Guest }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam", category: .Some(1u64) }])
+    m.set_account("local")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "1", name: .Some("Portal® 2") }, Record { id: "2", name: .Some("A tool") }], error: .None })
+    assert t_lookup_op(m) == 0u64
+    let asked: Vec<u64> = []
+    for _ in 0..3u64 {
+        for f in std.mem.take(mut m.fx) {
+            if f is .ReadFacts { ids, .. } { asked = ids.clone() }
+            if f is .Search { op, query, purpose } && purpose is .Name { m.event(.Searched { op, purpose: .Name, games: if query.starts_with("Portal") { [Game { id: 6u64, name: "Portal" }, Game { id: 7u64, name: "Portal 2" }] } else { [Game { id: 8u64, name: "Another" }] }, complete: true, error: .None }) }
+        }
+    }
+    let v = t_view(mut m)
+    assert v.rows.len() == 2u64
+    assert m.autos.len() == 2u64
+    assert v.rows.any(|r| r.key == "steam:1" && r.status.game_id() == .Some(7u64))
+    assert v.rows.any(|r| r.key == "steam:2" && r.status is .Unmatched)
+    // The program that no game fits is not drawn, and is not asked for again.
+    assert v.home.choices == 1u64 && m.name_op == 0u64
+    assert asked == [7u64]
+    assert v.actions.add_to_gamenode is .Disabled(_)
+}

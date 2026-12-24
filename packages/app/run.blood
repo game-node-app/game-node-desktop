@@ -146,7 +146,7 @@ fn pictures(signin: str, mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>, mut a:
             let s = slots.lookup(want.file) ?? Slot {}
             s.used = turn
             if s.id.is_none() && !s.asked && (s.failed_at == 0 || now - s.failed_at > 4) {
-                s.asked = jobs.try_send(Job { file: want.file.clone(), path: if want.path.starts_with("@") { let name: str = want.path[1..want.path.len()].clone(); join(signin, name) } else { join(dir, want.path) }, w: want.w, h: want.h }) is .Ok(_)
+                s.asked = jobs.try_send(Job { file: want.file.clone(), path: if want.path.starts_with("@") { let name: str = want.path[1..want.path.len()].clone(); join(signin, name) } else if want.path.starts_with("=") { want.path[1..want.path.len()].clone() } else { join(dir, want.path) }, w: want.w, h: want.h }) is .Ok(_)
             }
             slots.insert(want.file.clone(), s)
         }

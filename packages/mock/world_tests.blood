@@ -32,5 +32,17 @@ test "every scenario starts" {
         assert w.snap.library is .Some(_)
     }
     let out = World.new(Scenario { signed_out: true }, 1_763_000_000)
-    assert out.snap.library is .None
+    assert out.snap.library is .Some(l) && l.access is .Guest && l.rows.len() == 12u64 && !l.rows.any(|r| r.gamenode is .Some(_))
+    out.send(.Auth(.StartSignIn(.Google)))
+    assert out.snap.library is .Some(l) && l.access is .Verified && l.home.last is .Some(_) && l.home.pick is .Some(_)
+}
+
+test "a session of the mock ends with a recap that saves" {
+    let w = World.new(Scenario { recap: "steam:5" }, 1_763_000_000)
+    assert w.snap.recap is .Some(r) && !r.open && r.seconds() == 6120 && r.earned.len() == 2u64 && r.membership is .InLibrary { .. }
+    w.send(.Recap(.Open))
+    w.send(.Recap(.Save { status: .Some(.Finished), rating: .Some(40u64) }))
+    assert w.snap.recap is .None && w.snap.rating_saved && w.snap.ratings_sent == 1u64
+    let .Some(v) = w.snap.library.clone() else { assert false; return }
+    assert v.rows.any(|r| r.key == "steam:5" && r.gamenode is .Some(g) && g.status == .Some(.Finished))
 }

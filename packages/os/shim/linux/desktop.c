@@ -671,6 +671,9 @@ int32_t gnos_portuguese(void) { return -1; }
 
 /* --- this program --- */
 
+/* The clipboard of Linux needs a program that stays and gives the picture; this one ends at once. */
+int32_t gnos_copy_image(const uint8_t *png, size_t png_len, const uint8_t *pixels, size_t pixels_len, uint32_t w, uint32_t h) { return GNOS_ERR_UNSUPPORTED; }
+
 uint64_t gnos_exe(uint8_t *out, size_t cap) {
     ssize_t n = readlink("/proc/self/exe", (char *)out, cap);
     return n > 0 && (size_t)n < cap ? (uint64_t)n : 0;

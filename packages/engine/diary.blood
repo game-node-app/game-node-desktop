@@ -1,0 +1,117 @@
+/// The diary of one game. The sessions and the notes are here already; the unlocks come from the database, and
+/// the captures from the disk.
+namespace gn.engine
+
+/// A shorter session is not worth a line.
+const DIARY_FROM: i64 = 60
+
+pub struct Diary {
+    /// The open diary; empty for none.
+    key: str = ""
+    list: Vec<gn.contract.AchievementRecord> = []
+    captures: Vec<gn.contract.DiaryCapture> = []
+    /// The number of the search for captures that still runs; 0 for none.
+    looking: u64 = 0
+    searches: u64 = 0
+    serial: u64 = 0
+}
+
+fn diary_input(mut c: Core, x: gn.contract.DiaryInput) {
+    match x {
+        .Open(key) => diary_open(mut c, key)
+        .Close => { c.diary = Diary { searches: c.diary.searches, serial: c.diary.serial } }
+        .Write(note) => write_note(mut c, note)
+        .DropNote(id) => {
+            if !c.play.notes.any(|n| n.id == id) { return }
+            c.play.notes.retain(|n| n.id != id)
+            c.writes.push(.Write([.DropNote { account: c.m.account.clone(), id: id.clone() }]))
+        }
+        .OpenCapture(file) => { if c.diary.captures.any(|x| x.file == file) { c.jobs.push(.Open(file.clone())) } }
+    }
+}
+
+fn diary_open(mut c: Core, key: str) {
+    if c.m.entries.get_view(key) is .None { return }
+    c.diary = Diary { key: key.clone(), searches: c.diary.searches, serial: c.diary.serial }
+    let store = gn.contract.provider_of(key)
+    diary_unlocks(mut c, store, gn.contract.store_id_of(key))
+    ach_want(mut c, store, [gn.contract.store_id_of(key)], .Selected)
+    diary_look(mut c, key)
+    if c.setup.windows { load_history(mut c, gn.contract.save_owner(key)) }
+}
+
+/// Reads the saved unlocks of a game, when its diary is open.
+fn diary_unlocks(mut c: Core, store: str, id: str) {
+    if c.diary.key.is_empty() || c.diary.key != gn.contract.entry_key(store, id) { return }
+    if ach_at(c, store) is .Some(k) && !c.ach.stores[k].owner.is_empty() { c.writes.push(.ReadAchievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), id: id.clone() }) }
+}
+
+fn diary_listed(mut c: Core, store: str, id: str, list: Vec<gn.contract.AchievementRecord>) {
+    if c.diary.key != gn.contract.entry_key(store, id) { return }
+    c.diary.list = [a.clone() for a in list if a.unlocked && a.unlocked_at is .Some(_)]
+    if !c.diary.list.is_empty() { ach_ask_icons(mut c, store, c.diary.list.clone()) }
+    c.dirty = true
+}
+
+/// Looks for the captures again, for example after a session.
+fn diary_look(mut c: Core, key: str) {
+    if c.diary.key.is_empty() || c.diary.key != key { return }
+    c.diary.searches += 1u64
+    c.diary.looking = c.diary.searches
+    let (root, place) = capture_root(c, gn.contract.provider_of(key))
+    c.jobs.push(.FindAllCaptures { search: c.diary.searches, root, place, id: gn.contract.store_id_of(key), spans: [(s.started_at, s.ended_at ?? c.now) for s in c.play.sessions if s.key == key] })
+}
+
+fn diary_captures(mut c: Core, search: u64, list: Vec<gn.contract.DiaryCapture>) {
+    if c.diary.looking != search { return }
+    c.diary.looking = 0u64
+    c.diary.captures = list.clone()
+    c.dirty = true
+}
+
+/// Cuts a text at a character, so that it has at most `most` bytes.
+fn cut_note(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let n = most
+    while n > 0u64 && (text.byte(n) & 0xC0u8) == 0x80u8 { n -= 1u64 }
+    text[0u64..n].clone()
+}
+
+fn write_note(mut c: Core, note: gn.contract.DiaryNote) {
+    let text = cut_note(note.text.trim(), gn.contract.NOTE_LIMIT)
+    if c.m.account.is_empty() || !(c.m.phase is .Ready) { return }
+    if note.id.is_empty() {
+        if text.is_empty() || c.m.entries.get_view(note.entry_key) is .None { return }
+        c.diary.serial += 1u64
+        let at = if note.written_at > 0 && note.written_at < c.now { note.written_at } else { c.now }
+        let new = gn.contract.DiaryNote { id: "n${c.now}-${c.diary.serial}", entry_key: note.entry_key.clone(), written_at: at, text }
+        c.play.notes.push(new.clone())
+        c.writes.push(.Write([.Note { account: c.m.account.clone(), note: new }]))
+        return
+    }
+    if text.is_empty() { diary_input(mut c, .DropNote(note.id.clone())); return }
+    for n in 0..c.play.notes.len() {
+        if c.play.notes[n].id != note.id || c.play.notes[n].text == text { continue }
+        c.play.notes[n].text = text.clone()
+        c.writes.push(.Write([.Note { account: c.m.account.clone(), note: c.play.notes[n].clone() }]))
+    }
+}
+
+fn diary_publish(mut c: Core) {
+    c.snap.diary = .None
+    if c.diary.key.is_empty() { return }
+    let key = c.diary.key.clone()
+    let .Some(row) = c.m.row(key) else { return }
+    let v = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: c.play.runs.contains(key), total_seconds: row.playtime.seconds, looking: c.diary.looking != 0u64, captures: c.diary.captures.clone(), share_blocked: share_block(c, key) }
+    for x in mut v.captures { x.sent = c.play.shared.contains(x.file) }
+    v.can_protect = c.setup.windows && owner_game(c, gn.contract.save_owner(key)) is .Some(_)
+    for s in c.play.sessions { if s.key == key && (s.ended_at is .None || s.ended_at is .Some(at) && at - s.started_at >= DIARY_FROM) { v.sessions.push(gn.contract.DiarySession { started_at: s.started_at, ended_at: s.ended_at }) } }
+    v.notes = c.play.notes.filter(|n| n.entry_key == key)
+    if ach_summary(c, key) is .Some(s) {
+        v.unlocked = s.unlocked
+        v.all = s.total
+        v.earned = c.diary.list.clone()
+        for a in mut v.earned { a.icon_file = icon_file(c, a.icon_file); a.icon_gray_file = .None }
+    }
+    c.snap.diary = .Some(move v)
+}

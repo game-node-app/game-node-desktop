@@ -31,9 +31,10 @@ test "app preferences defaults are right" {
     assert preferences.start_with_windows
     assert preferences.start_minimized
     assert preferences.close_to_tray
+    assert preferences.session_recap
     assert preferences.locale == LocalePreference.System
     assert preferences.show_status_bar
-    assert preferences.start_scope == .Last
+    assert preferences.start_scope == .Home
     assert preferences.discovery_on_start
     assert preferences.discovery_realtime
     assert preferences.tool_auto_check
@@ -44,7 +45,7 @@ test "app preferences defaults are right" {
 test "app preferences store every camelCase field" {
     let preferences = AppPreferences.default()
     let json = std.json.encode(preferences)
-    let expected = "{\"startWithWindows\":true,\"startMinimized\":true,\"closeToTray\":true,\"locale\":\"system\",\"showStatusBar\":true,\"startScope\":\"last\",\"discoveryOnStart\":true,\"discoveryRealtime\":true,\"toolAutoCheck\":true,\"toolDefaultChannel\":\"stable\",\"sharedExcluded\":[]}"
+    let expected = "{\"startWithWindows\":true,\"startMinimized\":true,\"closeToTray\":true,\"sessionRecap\":true,\"locale\":\"system\",\"showStatusBar\":true,\"startScope\":\"home\",\"discoveryOnStart\":true,\"discoveryRealtime\":true,\"toolAutoCheck\":true,\"toolDefaultChannel\":\"stable\",\"sharedExcluded\":[]}"
     assert json == expected
 }
 

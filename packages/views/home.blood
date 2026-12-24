@@ -1,0 +1,247 @@
+/// The first page: the game to go on with, a game for now and what was played last.
+namespace gn.views
+
+const HERO_H: f32 = 252.0
+/// From this width on, the draw and the week stand next to each other.
+const SIDE_BY_SIDE: f32 = 760.0
+const MOODS: [(gn.contract.Mood, str); 5] = [(.Any, "any"), (.Relax, "relax"), (.Story, "story"), (.Challenge, "challenge"), (.Action, "action")]
+const LENGTHS: [(gn.contract.GameLength, str); 4] = [(.Any, "any"), (.Short, "short"), (.Medium, "medium"), (.Long, "long")]
+/// Not played for this long, a game is one to come back to.
+const LONG_AGO: i64 = 5184000
+
+pub fn home_page(a: App, mut v: ui.View<Msg>) {
+    let .Some(l) = a.snap.library else { return }
+    let full = std.num.max<f32>(200.0, a.w - a.sidebar_width())
+    let room = full - PAD * 2.0
+    v.col("home", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
+        if l.total == 0u64 {
+            if l.scanning { let _ = scanning(a, mut v, l, full, true) } else { first_run(a, mut v) }
+            return
+        }
+        let x = l.home
+        let p = home_plan(room, x.sessions.len())
+        let w = p.width()
+        // On a very wide window the page stays in the middle.
+        let left = PAD + std.num.max<f32>(0.0, (room - w) / 2.0)
+        let draw = x.choices > 0u64
+        let week = !x.days.is_empty()
+        v.scroll("s", ui.Box { h: .Fill, gap: PAD, pad: ui.Insets { left, top: PAD, right: PAD, bottom: 32.0, specified: true } }, |mut v| {
+            home_notice(a, mut v, l, w)
+            if p.columns == 1u64 {
+                home_first(a, mut v, l, w)
+                if draw && week && w >= SIDE_BY_SIDE {
+                    let half = (w - PAD) / 2.0
+                    v.row("mid", ui.Box { h: .Hug, gap: PAD }, |mut v| { draw_card(a, mut v, x, half); week_card(a, mut v, x, 2u64, half) })
+                } else {
+                    if draw { draw_card(a, mut v, x, w) }
+                    if week { week_card(a, mut v, x, 2u64, w) }
+                }
+                if !x.recent.is_empty() { recent(a, mut v, x.recent, w, 1u64) }
+                if l.access is .Guest { guest_card(a, mut v, w) }
+                return
+            }
+            v.row("cols", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: PAD }, |mut v| {
+                v.col("main", ui.Box { w: .Fixed { pt: p.main }, h: .Hug, gap: PAD }, |mut v| {
+                    home_first(a, mut v, l, p.main)
+                    if !x.recent.is_empty() { recent(a, mut v, x.recent, p.main, 2u64) }
+                    if l.access is .Guest { guest_card(a, mut v, p.main) }
+                })
+                if draw || week {
+                    v.col("side", ui.Box { w: .Fixed { pt: p.side }, h: .Hug, gap: PAD }, |mut v| {
+                        if draw { draw_card(a, mut v, x, p.side) }
+                        if week { week_card(a, mut v, x, if p.columns == 3u64 { 0u64 } else { 4u64 }, p.side) }
+                    })
+                }
+                if p.columns == 3u64 { v.col("last", ui.Box { w: .Fixed { pt: p.side }, h: .Hug }, |mut v| { sessions_card(a, mut v, x, p.side) }) }
+            })
+        })
+    })
+}
+
+fn home_first(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) { if l.home.last is .Some(g) { hero(a, mut v, l.home, g, w) } else { welcome(a, mut v, l, w) } }
+
+/// The same message as over the library, for example a store session that ended.
+fn home_notice(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
+    let .Some(n) = notice(a, l) else { return }
+    let side = if n.action.is_empty() { 0.0 } else { btn_w(mut v, n.action, false) }
+    let msg = n.msg.clone()
+    gn.uikit.banner(mut v, "b", n.tone, n.icon, n.title, n.body, w, .Some((a.t("Library::Dismiss"), .Dismiss(n.key.clone()))), side, |mut v| { act(mut v, "x", n.action, gn.uikit.Btn { h: 32.0 }, msg.clone()) })
+}
+
+fn play_button(a: App, mut v: ui.View<Msg>, g: gn.contract.HomeGame, kind: gn.uikit.ButtonKind) {
+    if g.running { gn.uikit.pill(mut v, "run", a.t("Library::Running"), .Success, .Some(.PlayerPlayFilled)); return }
+    let busy = a.snap.launch is .Some(x) && x.entry_key == g.key && x.failed is .None
+    gn.uikit.button(mut v, "play", a.t("Detail::Play"), gn.uikit.Btn { kind, icon: .Some(.PlayerPlayFilled), busy }, .Do(.Launch { key: g.key.clone(), kind: .Play }))
+}
+
+fn hero(a: App, mut v: ui.View<Msg>, x: gn.contract.HomeView, g: gn.contract.HomeGame, w: f32) {
+    v.stack("hero", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: HERO_H }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), radius: gn.uikit.RADIUS_MD, clip_children: true }) }, |mut v| {
+        let done = false
+        if g.has_artwork && g.game_id is .Some(id) { done = cover_fit(a, mut v, "art", "art:$id", 1.7777778, w, HERO_H) }
+        if !done && g.cover_file is .Some(f) { done = cover_fit(a, mut v, "cov", f, 0.75, w, HERO_H) }
+        if !done { cover(a, mut v, "blank", .None, g.title, w, HERO_H, 0.0, false, false) }
+        fade(mut v, "side", w, HERO_H, gn.uikit.COLOR_BACKGROUND, 0.92, 0.1, false)
+        fade(mut v, "down", w, HERO_H, gn.uikit.COLOR_BACKGROUND, 0.0, 0.6, true)
+        v.col("t", ui.Box { h: .Fixed { pt: HERO_H }, gap: 6.0, justify: .End, pad: ui.Insets.all(PAD) }, |mut v| {
+            let room = w - PAD * 2.0
+            caps_label(mut v, "k", a.t(if g.running { "home.running" } else { "home.continue" }))
+            gn.uikit.para(mut v, "n", g.title, std.num.min<f32>(room, 640.0), gn.uikit.Ink { size: 28.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 34.0 }, 2u64)
+            gn.uikit.txt_fill(mut v, "m", hero_line(a, x, g), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+            gn.uikit.gap_v(mut v, "g", 6.0)
+            v.row("b", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                play_button(a, mut v, g, .Primary)
+                gn.uikit.button(mut v, "diary", a.t("Diary::Game diary"), gn.uikit.Btn { icon: .Some(.Notebook) }, .Diary(g.key.clone()))
+                gn.uikit.button(mut v, "open", a.t("home.details"), gn.uikit.Btn {}, .ShowInLibrary(g.key.clone()))
+            })
+        })
+    })
+}
+
+/// "Last session yesterday, 1 h 42 min · 38 h in total"
+fn hero_line(a: App, x: gn.contract.HomeView, g: gn.contract.HomeGame) -> str {
+    let parts: Vec<str> = []
+    if !g.running && g.last_played_at is .Some(_) {
+        let when = gn.text.lower(last_session(a, g.last_played_at))
+        parts.push(if x.last_session is .Some(s) && s >= 60 { a.t2("home.lastSessionOf", when, long_time(a, .Some(s))) } else { a.t1("home.lastSession", when) })
+    }
+    if g.seconds is .Some(s) && s >= 60 { parts.push(a.t1("home.total", short_time(a, .Some(s)))) }
+    if parts.is_empty() { provider_name(a, g.provider) } else { std.text.join(parts, " · ") }
+}
+
+fn card_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { pad: ui.Insets.all(20.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }
+
+/// Before the first session: what the app found, and where to go on.
+fn welcome(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
+    v.col("hello", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0, style: card_style(mut v) }, |mut v| {
+        let found = l.installed_total
+        let title = if found == 0u64 { a.t("home.foundNone") } else { a.tn("home.foundOne", "home.found", found) }
+        gn.uikit.para(mut v, "t", title, w - 42.0, gn.uikit.Ink { size: 22.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        let stores: Vec<str> = []
+        for p in l.providers {
+            let n: u64 = 0
+            for r in l.palette { if r.installed && r.provider_name == p.name { n += 1u64 } }
+            if n > 0u64 { stores.push("${provider_name(a, p.id)}: $n") }
+        }
+        if !stores.is_empty() { gn.uikit.para(mut v, "s", std.text.join(stores, " · "), w - 42.0, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
+        gn.uikit.para(mut v, "b", a.t("home.foundBody"), w - 42.0, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        gn.uikit.gap_v(mut v, "g", 4.0)
+        v.row("a", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.button(mut v, "all", a.t("home.seeGames"), gn.uikit.Btn { kind: if l.home.choices > 0u64 { .Secondary } else { .Primary }, icon: .Some(.Books) }, .Scope(.All))
+            gn.uikit.button(mut v, "dir", a.t("home.searchFolder"), gn.uikit.Btn { icon: .Some(.FolderSearch) }, .Do(.Local(.AddWatch)))
+            gn.uikit.button(mut v, "store", a.t("Library::Connect a store"), gn.uikit.Btn { kind: .Ghost }, .Settings(.Stores))
+        })
+    })
+}
+
+// ---- What to play now -------------------------------------------------------------------------
+
+/// Chips that go to a next line when the row is full.
+fn chip_lines(mut v: ui.View<Msg>, key: str, label: str, items: Vec<(str, bool, gn.contract.LibraryInput)>, w: f32) {
+    let head: f32 = 72.0
+    let widths = [gn.uikit.measure(mut v, i.0, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 26.0 for i in items]
+    let starts = wrap(widths, 6.0, w - head - 8.0)
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 8.0 }, |mut v| {
+        v.row("l", ui.Box { w: .Fixed { pt: head }, h: .Fixed { pt: 26.0 }, align: .Center }, |mut v| { gn.uikit.txt_fill(mut v, "t", label, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) })
+        v.col("c", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+            for r in 0..starts.len() {
+                let end = if r + 1u64 < starts.len() { starts[r + 1u64] } else { items.len() }
+                v.row_ix(r, ui.Box { h: .Hug, gap: 6.0 }, |mut v| { for n in starts[r]..end { gn.uikit.choice_chip(mut v, "c$n", items[n].0, .None, items[n].1, false, .Lib(items[n].2.clone())) } })
+            }
+        })
+    })
+}
+
+fn draw_card(a: App, mut v: ui.View<Msg>, x: gn.contract.HomeView, w: f32) {
+    let room = w - 42.0
+    v.col("pick", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0, style: card_style(mut v) }, |mut v| {
+        v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.txt(mut v, "t", a.t("home.whatNow"), gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.flex(mut v, "f")
+            if x.learning { gn.uikit.spin_icon(mut v, "i", .Loader2, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED)); gn.uikit.txt(mut v, "l", a.t("home.learning"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        })
+        v.col("q", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+            chip_lines(mut v, "mood", a.t("home.mood"), [(a.t("home.mood.${m.1}"), m.0 == x.mood, gn.contract.LibraryInput.SetMood(m.0)) for m in MOODS], room)
+            chip_lines(mut v, "time", a.t("home.length"), [(a.t("home.length.${m.1}"), m.0 == x.length, gn.contract.LibraryInput.SetGameLength(m.0)) for m in LENGTHS], room)
+        })
+        let .Some(g) = x.pick else { no_pick(a, mut v, x, room); return }
+        v.row("r", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 16.0, align: .Center }, |mut v| {
+            v.stack("c", ui.Box { w: .Fixed { pt: 108.0 }, h: .Fixed { pt: 144.0 } }, |mut v| { cover(a, mut v, "c", g.cover_file, g.title, 108.0, 144.0, gn.uikit.RADIUS_CONTROL, true, false) })
+            v.col("t", ui.Box { w: .Fixed { pt: room - 124.0 }, h: .Hug, gap: 4.0 }, |mut v| {
+                gn.uikit.para(mut v, "n", g.title, room - 124.0, gn.uikit.Ink { size: 18.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY }, 2u64)
+                if x.pick_length is .Some(s) { gn.uikit.txt_fill(mut v, "l", a.t1("home.toFinish", "${std.num.max<i64>(1, (s + 1800) / 3600)}"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT }) }
+                gn.uikit.txt_fill(mut v, "w", why_this(a, g), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                gn.uikit.gap_v(mut v, "g", 6.0)
+                v.row("b", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    play_button(a, mut v, g, if x.last is .None { .Primary } else { .Secondary })
+                    gn.uikit.button(mut v, "again", a.t("home.another"), gn.uikit.Btn { kind: .Ghost, icon: .Some(.ArrowsShuffle), disabled: x.fitting < 2u64 }, .Lib(.DrawGame))
+                })
+            })
+        })
+    })
+}
+
+/// Why the draw may be a good one.
+fn why_this(a: App, g: gn.contract.HomeGame) -> str {
+    if g.status is .Some(.Planned) { return a.t("home.why.planned") }
+    if g.last_played_at is .Some(at) && a.snap.now - at > LONG_AGO { return a.t1("home.why.longAgo", date_text(a, at)) }
+    if g.seconds is .Some(s) && s >= 60 { return a.t1("home.why.played", short_time(a, .Some(s))) }
+    if g.last_played_at is .Some(_) { a.t("home.why.started") } else { a.t("home.why.never") }
+}
+
+fn no_pick(a: App, mut v: ui.View<Msg>, x: gn.contract.HomeView, w: f32) {
+    v.col("none", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 10.0, pad: ui.Insets.xy(0.0, 8.0) }, |mut v| {
+        gn.uikit.para(mut v, "t", a.t("home.noFit"), w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+        v.row("b", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+            if !(x.length is .Any) { gn.uikit.button(mut v, "len", a.t("home.dropLength"), gn.uikit.Btn { h: 32.0 }, .Lib(.SetGameLength(.Any))) }
+            if !(x.mood is .Any) { gn.uikit.button(mut v, "mood", a.t("home.dropMood"), gn.uikit.Btn { h: 32.0 }, .Lib(.SetMood(.Any))) }
+        })
+    })
+}
+
+// ---- The rest ---------------------------------------------------------------------------------
+
+/// How many recent games have a place in a line, and how wide each is: the covers fill the line, near 128 points.
+fn recent_places(w: f32) -> (u64, f32) {
+    let more = std.num.max<f32>(1.0, std.f32.ceil((w + 16.0) / 144.0))
+    let n = if (w + 16.0) / more - 16.0 >= 112.0 { more } else { std.num.max<f32>(1.0, more - 1.0) }
+    (n.to_u64(), std.num.min<f32>(152.0, (w + 16.0) / n - 16.0))
+}
+
+fn recent(a: App, mut v: ui.View<Msg>, list: Vec<gn.contract.HomeGame>, w: f32, lines: u64) {
+    v.col("recent", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 12.0 }, |mut v| {
+        section_head(mut v, a.t("Sidebar::Recently played"), a.t("home.seeAll"), false, .Scope(.Recent))
+        let (places, one) = recent_places(w)
+        for line in 0..lines {
+            if line * places >= list.len() { break }
+            v.row_ix(line, ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
+                for n in line * places..std.num.min<u64>(list.len(), (line + 1u64) * places) {
+                    let g = list[n]
+                    let round = v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL })
+                    v.col_ix(n, ui.Box { w: .Fixed { pt: one }, h: .Hug, gap: 6.0, style: round }, |mut v| {
+                        v.on_click(.ShowInLibrary(g.key.clone()))
+                        v.describe(0u8, g.title)
+                        cover(a, mut v, "c", g.cover_file, g.title, one, one * 4.0 / 3.0, gn.uikit.RADIUS_CONTROL, true, false)
+                        v.col("t", ui.Box { h: .Hug, gap: 1.0 }, |mut v| {
+                            gn.uikit.txt_fill(mut v, "n", g.title, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                            gn.uikit.txt_fill(mut v, "w", last_session(a, g.last_played_at), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                        })
+                    })
+                }
+            })
+        }
+    })
+}
+
+fn guest_card(a: App, mut v: ui.View<Msg>, w: f32) {
+    let label = a.t("home.guest.action")
+    let side = btn_w(mut v, label, false)
+    inset(mut v, "guest", w, Inset { icon: .User, boxed: true, title: a.t("home.guest.title"), text: a.t("home.guest.body"), side }, |mut v| { act(mut v, "in", label, gn.uikit.Btn {}, .Go(.SignIn)) })
+}
+
+/// The pictures of the page.
+fn home_pictures(a: App, l: gn.contract.LibraryView, mut out: Vec<Want>) {
+    if l.home.last is .Some(g) { big(mut out, g.cover_file); if g.has_artwork && g.game_id is .Some(id) { art(mut out, id) } }
+    if l.home.pick is .Some(g) { big(mut out, g.cover_file) }
+    for g in l.home.recent { big(mut out, g.cover_file) }
+    for s in l.home.sessions { small(mut out, s.cover_file) }
+}

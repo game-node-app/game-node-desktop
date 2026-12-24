@@ -69,6 +69,10 @@ pub fn topbar(a: App, mut v: ui.View<Msg>) {
                     gn.uikit.kbd(mut v, "k", ["Ctrl", "K"])
                 })
             })
+            if a.guest() {
+                gn.uikit.button(mut v, "in", a.t("Shell::Sign in"), gn.uikit.Btn { h: 32.0 }, .Go(.SignIn))
+                gn.uikit.gap_h(mut v, "g2b", 8.0)
+            }
             let (label, name, color) = sync_status(a)
             if !label.is_empty() {
                 gn.uikit.spin_icon(mut v, "si", name, 16.0, gn.uikit.rgb(color))
@@ -94,6 +98,7 @@ pub fn topbar(a: App, mut v: ui.View<Msg>) {
 
 pub fn app_menu(a: App, mut v: ui.View<Msg>) {
     let items: Vec<gn.uikit.MenuItem<Msg>> = [
+        gn.uikit.item(a.t("AppMenu::Home"), .Home, .Go(.Home))
         gn.uikit.item(a.t("AppMenu::Library"), .Books, .Go(.Library))
         gn.uikit.item(a.t("AppMenu::Add a game"), .Plus, .Do(.Local(.PickGame)))
         gn.uikit.item(a.t("AppMenu::Rescan library"), .Refresh, .Lib(.Scan))
@@ -103,6 +108,7 @@ pub fn app_menu(a: App, mut v: ui.View<Msg>) {
         gn.uikit.divider()
     ]
     if a.signed_in() { items.push(gn.uikit.item(a.t("AppMenu::Sign out"), .Logout, .Do(.Auth(.SignOut)))) }
+    if a.guest() { items.push(gn.uikit.item(a.t("AppMenu::Sign in"), .User, .Go(.SignIn))) }
     items.push(gn.uikit.MenuItem { label: a.t("AppMenu::Quit GameNode"), icon: .Some(.Power), keys: "Ctrl Q", msg: .Some(.Quit) })
     let l = gn.uikit.menu_open(mut v, "app-menu", a.at, 260.0, gn.uikit.menu_height(items) + 62.0, true, Msg.CloseMenu)
     let who = user_name(a)
@@ -110,7 +116,7 @@ pub fn app_menu(a: App, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { h: .Fixed { pt: 52.0 }, gap: 10.0, align: .Center, pad: ui.Insets.all(10.0) }, |mut v| {
         avatar(a, mut v, "a", 32.0)
         v.col("t", ui.Box { h: .Hug, gap: 1.0 }, |mut v| {
-            gn.uikit.txt_fill(mut v, "n", if !who.is_empty() { who } else if a.signed_in() { connected } else { a.t("AppMenu::Offline") }, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            gn.uikit.txt_fill(mut v, "n", if !who.is_empty() { who } else if a.signed_in() { connected } else if a.guest() { a.t("AppMenu::Not signed in") } else { a.t("AppMenu::Offline") }, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
             if !who.is_empty() { gn.uikit.txt_fill(mut v, "c", connected, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
         })
     })
@@ -211,6 +217,8 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
     let stores = l.layout.filters.stores.clone()
     let n = l.scope_counts
     v.col("space", col, |mut v| {
+        nav(mut v, "home", a.t("Sidebar::Home"), Item { icon: .Home, active: a.page is .Home }, small, .Go(.Home))
+        if !small { gn.uikit.gap_v(mut v, "hg", 10.0) }
         section(a, mut v, "l", a.t("Sidebar::Your space"), small, false)
         nav(mut v, "all", a.t("Sidebar::All games"), Item { icon: .Books, count: .Some(n.all), active: here && scope is .All && stores.is_empty() }, small, .Scope(.All))
         nav(mut v, "ins", a.t("Sidebar::Installed"), Item { icon: .DeviceDesktop, count: .Some(n.installed), active: here && scope is .Installed }, small, .Scope(.Installed))
@@ -241,7 +249,7 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
         let found: u64 = 0
         for c in a.snap.local.candidates { if !c.ignored { found += 1u64 } }
         if found > 0u64 { nav(mut v, "disc", a.t("Sidebar::Discovered games"), Item { icon: .Radar, count: .Some(found), brand: true }, small, .Show(.Discovery)) }
-        if a.signed_in() { nav(mut v, "expl", a.t("Sidebar::Explore GameNode"), Item { icon: .Compass, active: a.page is .Catalog }, small, .Go(.Catalog)) }
+        if a.signed_in() || a.guest() { nav(mut v, "expl", a.t("Sidebar::Explore GameNode"), Item { icon: .Compass, active: a.page is .Catalog }, small, .Go(.Catalog)) }
     })
 }
 

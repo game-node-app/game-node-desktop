@@ -1,0 +1,73 @@
+namespace gn.contract
+
+// What happened in one session of a game.
+
+/// Ratings are in tenths of a star: `45` is 4.5 stars.
+pub const TOP_RATING: u64 = 50
+
+/// The achievements of a session. The store needs some time to tell them.
+@derive(Copy, Eq, Show)
+pub enum RecapAchievements { Unavailable, Checking, Ready }
+
+/// The user's rating of the game on GameNode. It is read when the recap opens.
+@derive(Copy, Eq, Show)
+pub enum RecapRating { NotRead, Reading, Known(Option<u64>), Failed }
+
+@derive(Eq)
+pub struct RecapView {
+    /// Another number for every session.
+    pub id: u64
+    pub entry_key: str
+    /// The matched game of GameNode.
+    pub game_id: Option<u64> = .None
+    pub title: str
+    pub cover_file: Option<str> = .None
+    pub started_at: i64
+    pub ended_at: i64
+    /// The play time of the game with this session, when it is known.
+    pub total_seconds: Option<i64> = .None
+    pub open: bool = false
+    pub achievements: RecapAchievements = .Unavailable
+    /// The achievements that were unlocked in the session, the first one first.
+    pub earned: Vec<AchievementRecord> = []
+    pub unlocked: u64 = 0
+    pub all: u64 = 0
+    pub membership: Membership = .NotChecked
+    /// Why nothing can be saved on GameNode now.
+    pub blocked: Option<Reason> = .None
+    pub rating: RecapRating = .NotRead
+    /// Files with the pictures of the screen from the session, the first one first.
+    pub captures: Vec<str> = []
+    /// Those of `captures` that are on the GameNode profile already, and why no other can go there now.
+    pub sent: Vec<str> = []
+    pub share_blocked: Option<Reason> = .None
+}
+
+/// What the picture of a session shows. The interface gives the texts in the language of the user, and the
+/// engine the paths of the files.
+@derive(Eq)
+pub struct RecapCard {
+    pub label: str = ""
+    pub title: str = ""
+    pub time: str = ""
+    pub total: str = ""
+    /// "2 achievements", and their names.
+    pub unlocks: str = ""
+    pub names: str = ""
+    pub cover: str = ""
+    /// Behind the texts: a capture of the session or the artwork of the game.
+    pub picture: str = ""
+}
+
+/// How a second process of the program gets a card: a list of texts.
+pub fn RecapCard.parts(c: RecapCard) -> Vec<str> { [c.label.clone(), c.title.clone(), c.time.clone(), c.total.clone(), c.unlocks.clone(), c.names.clone(), c.cover.clone(), c.picture.clone()] }
+
+pub fn RecapCard.of(p: [str]) -> Option<RecapCard> {
+    if p.len() < 8u64 { return .None }
+    .Some(RecapCard { label: p[0].clone(), title: p[1].clone(), time: p[2].clone(), total: p[3].clone(), unlocks: p[4].clone(), names: p[5].clone(), cover: p[6].clone(), picture: p[7].clone() })
+}
+
+/// The argument in front of these texts.
+pub const RECAP_IMAGE: str = "--recap-image"
+
+pub fn RecapView.seconds(r: RecapView) -> i64 { std.num.max<i64>(0, r.ended_at - r.started_at) }

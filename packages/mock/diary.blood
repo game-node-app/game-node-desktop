@@ -1,0 +1,70 @@
+/// A diary with two weeks of made-up sessions, and the way of the captures to a GameNode that is not there.
+namespace gn.mock
+
+const HOUR: i64 = 3600
+
+fn diary_input(mut w: World, x: gn.contract.DiaryInput) {
+    match x {
+        .Open(key) => { w.snap.diary = diary(mut w, key) }
+        .Close => { w.snap.diary = .None }
+        .Write(note) => {
+            let .Some(d) = w.snap.diary.clone() else { return }
+            if note.id.is_empty() { w.next += 1u64; d.notes.push(gn.contract.DiaryNote { id: "n${w.next}", written_at: if note.written_at > 0 { note.written_at } else { w.snap.now }, ..note.clone() }) }
+            else { for n in mut d.notes { if n.id == note.id { n.text = note.text.clone() } } }
+            w.snap.diary = .Some(move d)
+        }
+        .DropNote(id) => { if w.snap.diary.clone() is .Some(d) { d.notes.retain(|n| n.id != id); w.snap.diary = .Some(move d) } }
+        .OpenCapture(_) => {}
+    }
+}
+
+fn diary(mut w: World, key: str) -> Option<gn.contract.DiaryView> {
+    let .Some(row) = w.m.row(key) else { return .None }
+    let now = w.snap.now
+    let d = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: row.running, total_seconds: row.playtime.seconds, can_protect: row.installed && !w.s.linux, share_blocked: w.m.network_block() }
+    // A game that was never played has an empty diary.
+    if row.playtime.last_played_at is .None { return .Some(d) }
+    let day = 24 * HOUR
+    let spans: Vec<(i64, i64)> = [(2 * HOUR, 1200), (day + 3 * HOUR, day + HOUR), (3 * day, 3 * day - 1900), (9 * day, 9 * day - 3 * HOUR)]
+    for (from, to) in spans { d.sessions.push(gn.contract.DiarySession { started_at: now - from, ended_at: .Some(now - to) }) }
+    if row.provider == "steam" {
+        let times = [now - HOUR, now - HOUR - 700, now - day - 2 * HOUR, now - 9 * day + HOUR, now - 9 * day + HOUR + 60, now - 9 * day + HOUR + 90, now - 9 * day + HOUR + 95, now - 30 * day]
+        let all = achievements(now)
+        for n in 0..std.num.min<u64>(times.len(), all.len()) { d.earned.push(gn.contract.AchievementRecord { unlocked: true, unlocked_at: .Some(times[n]), ..all[n].clone() }) }
+        d.unlocked = 31u64
+        d.all = 58u64
+    }
+    let dir = w.snap.info.covers_directory.clone()
+    if !dir.is_empty() {
+        for (n, at) in [(1u64, now - 30 * day), (2u64, now - 9 * day + 2 * HOUR), (3u64, now - 9 * day + 2 * HOUR + 40), (4u64, now - day - 2 * HOUR), (5u64, now - HOUR - 900), (6u64, now - HOUR - 300), (7u64, now - HOUR - 200), (8u64, now - HOUR - 100), (9u64, now - HOUR - 60), (10u64, now - HOUR), (11u64, now - 1500)] {
+            d.captures.push(gn.contract.DiaryCapture { file: "$dir/mock-$n.jpg", taken_at: at, sent: n == 4u64 })
+        }
+    }
+    d.notes = [
+        gn.contract.DiaryNote { id: "a", entry_key: key.clone(), written_at: now - 900, text: "Beat the guardian of the tower at last. The trick was to break the two lamps first and to keep away from the stairs, because he calls the others from there. Next time: the door behind the well." }
+        gn.contract.DiaryNote { id: "b", entry_key: key.clone(), written_at: now - 5 * day, text: "The code of the safe is 4-1-7." }
+    ]
+    if d.can_protect {
+        let owner = gn.contract.save_owner(key)
+        w.snap.local.versions.retain(|v| v.installation != owner)
+        for (n, at) in [(1u64, now - 1100), (2u64, now - day - HOUR + 70), (3u64, now - 9 * day + 3 * HOUR + 70)] {
+            w.snap.local.versions.push(gn.contract.BackupVersion { id: "copy-$n", label: "copy $n", installation: owner.clone(), profile: "p-$owner", destination: "D:\\Backups\\GameNode", created_at: .Some(at), bytes: 61_000_000u64 + n * 1_300_000u64, reason: .Some(.AfterSession), play_seconds: .Some(6000) })
+        }
+        if !w.snap.local.profiles.any(|p| p.installation == owner) { w.snap.local.profiles.push(gn.contract.SaveProfile { id: "p-$owner", installation: owner.clone(), title: row.title.clone(), files: ["%APPDATA%\\${row.title}"], support: .Supported }) }
+    }
+    .Some(d)
+}
+
+fn share_input(mut w: World, x: gn.contract.ShareInput) {
+    match x {
+        .Send { key, files, .. } => {
+            w.next += 1u64
+            let gone = w.s.offline
+            // The first one goes, and the rest waits for `Stop`.
+            w.snap.share = .Some(gn.contract.ShareView { id: w.next, entry_key: key.clone(), total: files.len(), sent: if gone { 0u64 } else { 1u64 }, failed: if gone { files.len() } else { 0u64 }, running: !gone && files.len() > 1u64, trouble: if gone { .Some(.Failed) } else { .None } })
+            if w.snap.diary.clone() is .Some(d) { for c in mut d.captures { if files[0] == c.file { c.sent = true } }; w.snap.diary = .Some(move d) }
+        }
+        .Stop => { if w.snap.share.clone() is .Some(s) { s.running = false; w.snap.share = .Some(move s) } }
+        .Close => { w.snap.share = .None }
+    }
+}

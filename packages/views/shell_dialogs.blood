@@ -168,8 +168,8 @@ fn title(mut v: ui.View<Msg>, text: str) { gn.uikit.txt_fill(mut v, "title", tex
 
 fn shortcuts(a: App, mut v: ui.View<Msg>) {
     let click = "Ctrl ${a.t("Shortcuts::Click (key name)")}"
-    let all: [(str, str); 16] = [
-        ("Shortcuts::General", ""), ("Shortcuts::Command palette", "Ctrl K"), ("Shortcuts::Settings", "Ctrl ,"), ("Shortcuts::Rescan", "F5"), ("Shortcuts::Quit", "Ctrl Q")
+    let all: [(str, str); 17] = [
+        ("Shortcuts::General", ""), ("Shortcuts::Command palette", "Ctrl K"), ("Shortcuts::Home", "Ctrl H"), ("Shortcuts::Settings", "Ctrl ,"), ("Shortcuts::Rescan", "F5"), ("Shortcuts::Quit", "Ctrl Q")
         ("Shortcuts::Library", ""), ("Shortcuts::Search", "Ctrl F"), ("Shortcuts::Filters", "Ctrl Shift F"), ("Shortcuts::Grid / list", "Ctrl L")
         ("Shortcuts::Selected game", ""), ("Shortcuts::Play", "Enter"), ("Shortcuts::Favorite", "F"), ("Shortcuts::Details panel", "Ctrl I"), ("Shortcuts::Context menu", "Shift F10"), ("Shortcuts::Select several", click), ("Shortcuts::Select all", "Ctrl A")
     ]

@@ -1,0 +1,155 @@
+/// The window that sends captures to the GameNode profile. The user picks each one; nothing goes before that.
+namespace gn.views
+
+const SHARE_W: f32 = 640.0
+const SHARE_LINE: u64 = 4
+/// This many pictures come at a time.
+const SHARE_STEP: u64 = 24
+const AUDIENCES: [(gn.contract.Audience, str); 3] = [(.Everyone, "everyone"), (.Followers, "followers"), (.OnlyMe, "onlyMe")]
+
+/// The captures that the window offers, and those on GameNode already.
+fn share_files(a: App, key: str) -> (Vec<str>, Vec<str>) {
+    if a.snap.recap is .Some(r) && r.open && r.entry_key == key { return (r.captures.clone(), r.sent.clone()) }
+    let .Some(x) = a.snap.diary else { return ([], []) }
+    if x.entry_key != key { return ([], []) }
+    ([x.captures[x.captures.len() - 1u64 - n].file.clone() for n in 0..x.captures.len()], [c.file.clone() for c in x.captures if c.sent])
+}
+
+fn share_blocked(a: App, key: str) -> Option<gn.contract.Reason> {
+    if a.snap.recap is .Some(r) && r.open && r.entry_key == key { return r.share_blocked }
+    if a.snap.diary is .Some(x) { x.share_blocked } else { .None }
+}
+
+/// `picks` are the captures of the card where the window was opened; they come first.
+fn open_share(mut a: App, key: str, picks: Vec<str>) {
+    a.share_first = picks.clone()
+    a.share_picks = if picks.len() == 1u64 { picks.clone() } else { [] }
+    a.set_text("share-caption", "")
+    a.values.insert("share-spoiler", "")
+    a.values.insert("share-more", "")
+    // The result of an older request is not the answer to this one.
+    if a.snap.share is .Some(s) && !s.running { send(mut a, .Share(.Close)) }
+    a.dialogs.retain(|d| !(d is .Share(_)))
+    a.dialogs.push(.Share(key.clone()))
+}
+
+fn share_pick(mut a: App, file: str) { if a.share_picks.contains(file) { a.share_picks.retain(|x| x != file) } else { a.share_picks.push(file.clone()) } }
+
+/// The offered captures in their order on the screen.
+fn share_list(a: App, key: str) -> (Vec<str>, Vec<str>) {
+    let (all, sent) = share_files(a, key)
+    let out: Vec<str> = []
+    for f in a.share_first { if all.contains(f) { out.push(f.clone()) } }
+    for f in all { if !out.contains(f) { out.push(f.clone()) } }
+    (out, sent)
+}
+
+fn share_shown(a: App) -> u64 { SHARE_STEP + (std.num.parse_u64(a.value("share-more")) catch { _ => 0u64 }) }
+
+fn audience_of(a: App) -> u64 { for n in 0..AUDIENCES.len() { if AUDIENCES[n].1 == a.value("share-audience") { return n } }; 0u64 }
+
+fn trouble_text(a: App, t: gn.contract.ShareTrouble) -> str {
+    a.t(match t {
+        .Failed => "Share::GameNode could not be reached. Try again.", .Rejected => "Share::Your GameNode session ended. Sign in again."
+        .Missing => "Share::A file is not there any more.", .TooLarge => "Share::A picture is larger than 25 MB.", .Kind => "Share::GameNode does not take this kind of picture."
+        .NoSpace => "Share::Your space for captures on GameNode is full.", .DayLimit => "Share::You sent the most captures for one day. Try again tomorrow."
+        .Busy => "Share::GameNode still works on your last captures. Try again in some minutes."
+    })
+}
+
+fn share_result(a: App, s: gn.contract.ShareView) -> str { if s.sent == 0u64 { a.t("Share::No capture was sent") } else { a.tn("Share::1 capture sent to GameNode", "Share::{} captures sent to GameNode", s.sent) } }
+
+/// Tells the end when the window is closed.
+fn share_notices(mut a: App, s: gn.contract.Snapshot) {
+    let .Some(x) = s.share else { return }
+    if x.running || a.seen.shared == x.id { return }
+    a.seen.shared = x.id
+    if a.dialogs.any(|d| d is .Share(key) && key == x.entry_key) { return }
+    let title = share_result(a, x)
+    let body = if x.trouble is .Some(t) { trouble_text(a, t) } else { "" }
+    let see = a.t("Notify::View on GameNode")
+    a.toast(Toast { id: "share", tone: if x.failed > 0u64 { .Danger } else { .Success }, title, body, actions: if x.sent > 0u64 { [(see, .Do(.OpenWeb(.Captures)))] } else { [] } })
+    send(mut a, .Share(.Close))
+}
+
+fn share_dialog(a: App, mut v: ui.View<Msg>, key: str) {
+    let (files, sent) = share_list(a, key)
+    let blocked = share_blocked(a, key)
+    let now: Option<gn.contract.ShareView> = if a.snap.share is .Some(s) && s.entry_key == key { .Some(s.clone()) } else { .None }
+    let finished = now is .Some(s) && !s.running
+    let close: Msg = if finished { .All([.Do(.Share(.Close)), .Hide]) } else { .Hide }
+    let spec = gn.uikit.ModalSpec { title: a.t("Share::Send captures to GameNode"), subtitle: a.t("Share::Only the captures that you pick leave this computer."), w: SHARE_W, h: if now is .Some(_) { 260.0 } else { 640.0 }, at: a.float("share"), footer: true, icon: .Some(.Photo), close_label: a.t("Close") }
+    let m = gn.uikit.modal(mut v, "share", spec, close, |e| drag("share", e))
+    let w = m.w - 40.0
+    if now is .Some(s) { share_progress(a, mut v, s, w) }
+    else { v.scroll("b", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(20.0) }, |mut v| { share_form(a, mut v, files, sent, blocked, w) }) }
+    let picks = a.share_picks.filter(|f| files.contains(f))
+    let long = gn.contract.caption_size(a.text("share-caption").trim()) > gn.contract.CAPTION_LIMIT
+    let count = picks.len()
+    let go: Msg = .Do(.Share(.Send { key: key.clone(), files: picks, caption: a.text("share-caption").trim().clone(), audience: AUDIENCES[audience_of(a)].0, spoiler: a.value("share-spoiler") == "1" }))
+    gn.uikit.modal_end(mut v, move m, |e| drag("share", e), |mut v| {
+        if now is .Some(s) {
+            if s.running { gn.uikit.button(mut v, "stop", a.t("Share::Stop"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Do(.Share(.Stop))) }
+            else if s.sent > 0u64 { gn.uikit.button(mut v, "see", a.t("Notify::View on GameNode"), gn.uikit.Btn { h: 32.0, icon: .Some(.ExternalLink) }, .Do(.OpenWeb(.Captures))) }
+            gn.uikit.flex(mut v, "x")
+            gn.uikit.button(mut v, "ok", a.t(if s.running { "Share::Go on in the background" } else { "Recap::Done" }), gn.uikit.Btn { kind: .Primary, h: 32.0 }, close.clone())
+            return
+        }
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "no", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, close.clone())
+        gn.uikit.button(mut v, "go", if count == 0u64 { a.t("Share::Pick a capture") } else { a.tn("Share::Send 1 capture", "Share::Send {} captures", count) }, gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: count == 0u64 || long || blocked is .Some(_) }, go.clone())
+    })
+}
+
+fn share_progress(a: App, mut v: ui.View<Msg>, s: gn.contract.ShareView, w: f32) {
+    v.col("p", ui.Box { h: .Fill, gap: 14.0, justify: .Center, pad: ui.Insets.all(20.0) }, |mut v| {
+        let done = s.sent + s.failed
+        v.row("t", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+            gn.uikit.spin_icon(mut v, "i", if s.running { .Loader2 } else if s.failed > 0u64 { .AlertTriangle } else { .CircleCheck }, 20.0, gn.uikit.rgb(if s.running { gn.uikit.COLOR_BRAND } else if s.failed > 0u64 { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_SUCCESS }))
+            gn.uikit.txt_fill(mut v, "t", if s.running { a.t2("Share::Sending {} of {}…", "${std.num.min<u64>(done + 1u64, s.total)}", "${s.total}") } else { share_result(a, s) }, gn.uikit.Ink { size: 15.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        })
+        gn.uikit.progress_bar(mut v, "b", if s.total == 0u64 { 0.0 } else { done.to_f32() / s.total.to_f32() }, w)
+        if s.trouble is .Some(t) { gn.uikit.para(mut v, "e", trouble_text(a, t), w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_WARNING }) }
+        else if !s.running && s.sent > 0u64 { gn.uikit.para(mut v, "n", a.t("Share::GameNode prepares the pictures. They come to your profile in a moment."), w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
+    })
+}
+
+fn share_form(a: App, mut v: ui.View<Msg>, files: Vec<str>, sent: Vec<str>, blocked: Option<gn.contract.Reason>, w: f32) {
+    if blocked is .Some(why) { strip(mut v, "why", .Warning, false, reason(a, why), w, 12.0) }
+    let one = (w - 8.0 * (SHARE_LINE - 1u64).to_f32()) / SHARE_LINE.to_f32()
+    let tall = std.f32.round(one * 9.0 / 16.0)
+    let count = std.num.min<u64>(files.len(), share_shown(a))
+    v.col("pics", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+        let at: u64 = 0
+        while at < count {
+            let from = at
+            at = std.num.min<u64>(at + SHARE_LINE, count)
+            v.row_at("r", from, ui.Box { h: .Fixed { pt: tall }, gap: 8.0 }, |mut v| {
+                for k in from..at {
+                    let f = files[k]
+                    let on = a.share_picks.contains(f)
+                    shot(a, mut v, k, Shot { file: f.clone(), w: one, h: tall, sent: sent.contains(f), picked: .Some(on), label: a.t1("Share::Capture {}", "${k + 1u64}") }, .SharePick(f.clone()))
+                }
+            })
+        }
+        if count < files.len() { link_button(mut v, "more", a.t("Diary::Show more"), 12.0, false, .Set { name: "share-more", value: "$count" }) }
+    })
+    let size = gn.contract.caption_size(a.text("share-caption").trim())
+    let long = size > gn.contract.CAPTION_LIMIT
+    gn.uikit.field(mut v, "cap", a.t("Share::Text (optional)"), if long { a.t2("Library::{} of {}", "$size", "${gn.contract.CAPTION_LIMIT}") } else { "" }, long, w, |mut v| { field_input(a, mut v, "i", "share-caption", a.t("Share::Text (optional)"), a.t("Share::What is happening here?"), gn.uikit.Input {}) })
+    let who = audience_of(a)
+    gn.uikit.field(mut v, "who", a.t("Share::Who can see it"), a.t("share.${AUDIENCES[who].1}.help"), false, w, |mut v| {
+        let items: Vec<gn.uikit.Segment> = [gn.uikit.Segment { label: a.t("share.${x.1}") } for x in AUDIENCES]
+        gn.uikit.segments(mut v, "s", items, who, 10.0, true, |n| .Set { name: "share-audience", value: AUDIENCES[n].1.clone() })
+    })
+    let spoiler = a.value("share-spoiler") == "1"
+    v.row("sp", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+        gn.uikit.switch_box(mut v, "s", a.t("Share::Shows a spoiler"), spoiler, false, .Set { name: "share-spoiler", value: if spoiler { "" } else { "1" } })
+        gn.uikit.txt_fill(mut v, "t", a.t("Share::Shows a spoiler"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+    })
+}
+
+fn share_pictures(a: App, key: str, mut out: Vec<Want>) {
+    let (files, _) = share_list(a, key)
+    for n in 0..std.num.min<u64>(files.len(), share_shown(a)) { shot_want(mut out, files[n]) }
+}

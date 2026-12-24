@@ -7,8 +7,12 @@ pub const DETAIL_MAX: f32 = 520.0
 /// All cards with figures have this height, with and without a line under the figure.
 const STAT_H: f32 = 80.4
 
-/// The id of a DRM-free game. The key may also be the bare id, which `store_id_of` does not accept.
-pub fn registration_id(key: str) -> str { if key.contains(":") { gn.contract.store_id_of(key) } else { key.clone() } }
+/// The id of a DRM-free game, which also owns its saves. A game of a store keeps its key. The key may also be the
+/// bare id.
+pub fn registration_id(key: str) -> str { if key.contains(":") { gn.contract.save_owner(key) } else { key.clone() } }
+
+/// The app can copy the saves of this game: of a game of a store only while it is installed, on Windows.
+fn has_saves(a: App, r: gn.contract.Row) -> bool { gn.contract.is_manual_key(r.key) || (a.snap.info.windows && r.installed) }
 
 pub fn tool_summary(a: App, key: str) -> str {
     let parts: Vec<str> = []
@@ -110,6 +114,7 @@ fn actions(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contra
         gn.uikit.icon_button(mut v, "more", .Dots, a.t("Detail::More actions"), gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .None)
         opens(mut v, .More)
     })
+    gn.uikit.button(mut v, "diary", a.t("Diary::Game diary"), gn.uikit.Btn { h: 32.0, icon: .Some(.Notebook), fill: true }, .Diary(r.key.clone()))
     if !running { warn(mut v, "why", if install { why_not(a, act.install) } else { why_not(a, act.play) }, room) }
     if !matched { warn(mut v, "nofav", a.t("Library::Match the game first to use favorites."), room) }
 }
@@ -180,7 +185,7 @@ fn pills(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     }
     if gn.contract.is_manual_key(r.key) { all.push(PillText { text: a.t("Detail::DRM-free"), tone: .Neutral, icon: .Some(.Folder) }) }
     if r.shared && !r.owned { all.push(PillText { text: a.t("Library::Family shared"), tone: .Neutral, icon: .Some(.UsersGroup) }) }
-    if gn.contract.is_manual_key(r.key) && protected(a, registration_id(r.key)) { all.push(PillText { text: a.t("Detail::Saves protected"), tone: .Success, icon: .Some(.ShieldCheck) }) }
+    if protected(a, registration_id(r.key)) { all.push(PillText { text: a.t("Detail::Saves protected"), tone: .Success, icon: .Some(.ShieldCheck) }) }
     if r.status is .Matched { .. } { all.push(PillText { text: a.t("Detail::Matched"), tone: .Neutral, icon: .Some(.Link) }) }
     if r.hidden { all.push(PillText { text: a.t("Library::Hidden"), tone: .Neutral, icon: .Some(.EyeOff) }) }
     pill_lines(mut v, all, room)
@@ -537,7 +542,8 @@ pub fn game_menu(a: App, mut v: ui.View<Msg>) {
     if !many {
         items.push(gn.uikit.divider())
         items.push(gn.uikit.MenuItem { label: a.t("Library::Game tools…"), icon: .Some(.Tool), disabled: r.running, note: if r.running { a.t("Library::Running") } else { "" }, msg: .Some(.Do(.Tool(.Open(r.key.clone())))) })
-        if gn.contract.is_manual_key(r.key) { items.push(gn.uikit.item(a.t("Library::Local save protection"), .ShieldCheck, open_saves(r.key))) }
+        items.push(gn.uikit.item(a.t("Diary::Game diary"), .Notebook, .Diary(r.key.clone())))
+        if has_saves(a, r) { items.push(gn.uikit.item(a.t("Library::Local save protection"), .ShieldCheck, open_saves(r.key))) }
         if l.detail is .Some(d) && d.achievement_backend { items.push(gn.uikit.item(a.t("Library::View achievements"), .Trophy, .Do(.LoadAchievements(r.key.clone())))) }
     }
     items.push(gn.uikit.divider())
@@ -586,9 +592,10 @@ pub fn more_menu(a: App, mut v: ui.View<Msg>) {
     items.push(gn.uikit.divider())
     let tools = tool_summary(a, r.key)
     items.push(gn.uikit.MenuItem { label: if tools.is_empty() { a.t("Library::Game tools…") } else { "${a.t("Library::Game tools…")} · $tools" }, icon: .Some(.Tool), disabled: running, note: if running { a.t("Library::Running") } else { "" }, msg: .Some(.Do(.Tool(.Open(r.key.clone())))) })
+    items.push(gn.uikit.item(a.t("Diary::Game diary"), .Notebook, .Diary(r.key.clone())))
+    if has_saves(a, r) { items.push(gn.uikit.item(a.t("Library::Local save protection"), .ShieldCheck, open_saves(r.key))) }
     if gn.contract.is_manual_key(r.key) {
         items.push(gn.uikit.item(a.t("Library::Game settings…"), .Settings, .Show(.LocalEditor(r.key.clone()))))
-        items.push(gn.uikit.item(a.t("Library::Local save protection"), .ShieldCheck, open_saves(r.key)))
         items.push(gn.uikit.item(a.t("Library::Locate executable…"), .FolderOpen, .Do(.Local(.Relocate(registration_id(r.key))))))
     }
     if d.achievement_backend { items.push(gn.uikit.item(a.t("Library::View achievements"), .Trophy, .Do(.LoadAchievements(r.key.clone())))) }

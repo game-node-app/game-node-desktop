@@ -2,7 +2,7 @@
 namespace gn.views
 
 /// `file` is the key in `App.covers`; `path` is under the covers directory, or after `@` one of
-/// the covers that come with the program.
+/// the covers that come with the program, or after `=` a full path.
 pub struct Want { pub file: str, pub path: str, pub w: u32, pub h: u32 }
 
 /// The key of the small copy of `file`, for thumbnails.
@@ -14,7 +14,7 @@ fn art(mut out: Vec<Want>, id: u64) { out.push(Want { file: "art:$id", path: "ar
 
 pub fn App.wanted(a: App) -> Vec<Want> {
     let out: Vec<Want> = []
-    if !a.signed_in() { for f in wall(a) { big(mut out, .Some(f.clone())) } }
+    if a.page is .SignIn || (!a.signed_in() && a.snap.library is .None) { for f in wall(a) { big(mut out, .Some(f.clone())) } }
     let .Some(l) = a.snap.library else { return out }
     big(mut out, .Some(EMPTY_COVER))
     if l.detail is .Some(d) {
@@ -24,7 +24,9 @@ pub fn App.wanted(a: App) -> Vec<Want> {
         for s in d.suggestions { small(mut out, s.cover_file) }
     }
     if l.selected.len() > 1u64 { let n: u64 = 0; for r in l.rows { if n < 40u64 && l.selected.contains(r.key) { if n < 3u64 { big(mut out, r.cover_file) }; small(mut out, r.cover_file); n += 1u64 } } }
-    if a.page is .Library {
+    if a.page is .Home { home_pictures(a, l, mut out) }
+    else if a.page is .Diary { diary_pictures(a, mut out) }
+    else if a.page is .Library {
         let (all, _) = lines(a, l)
         let h = std.num.max<f32>(400.0, a.list_h.load(.Relaxed).to_f32())
         let (first, end, _) = shown(all, std.num.max<f32>(0.0, a.scroll("library") - h * 0.5), h * 2.0)
@@ -39,6 +41,8 @@ pub fn App.wanted(a: App) -> Vec<Want> {
     }
     if l.match_dialog is .Some(m) { if m.selected is .Some(o) { big(mut out, o.cover_file) }; for o in m.candidates { small(mut out, o.cover_file) }; for o in m.results { small(mut out, o.cover_file) } }
     if l.add_dialog is .Some(d) { for t in d.targets { small(mut out, t.cover_file) } }
+    if a.snap.recap is .Some(r) && r.open { big(mut out, r.cover_file); for x in r.earned { if x.icon_file is .Some(f) && out.len() < 200u64 { out.push(Want { file: "i:$f", path: f.clone(), w: 88, h: 88 }) } }; for n in 0..std.num.min<u64>(r.captures.len(), RECAP_SHOTS) { shot_want(mut out, r.captures[n]) } }
+    for d in a.dialogs { if d is .Share(key) { share_pictures(a, key, mut out) } }
     if a.snap.local.pending_claim is .Some(c) { small(mut out, c.store_cover); small(mut out, c.local_cover) }
     if a.showing(.Discovery) { for c in a.snap.local.candidates { if c.suggestion is .Some(s) { small(mut out, s.cover_file) } } }
     if a.snap.local.picked_cover is .Some(p) { big(mut out, .Some(p.1.clone())) }

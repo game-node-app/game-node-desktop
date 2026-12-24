@@ -17,6 +17,7 @@ pub struct StoreInfo {
     /// Addresses with `{id}` for the store id and `{NAME}` for a field; empty when the store has none.
     pub launch: str = ""
     pub install: str = ""
+    pub uninstall: str = ""
     pub details: str = ""
     pub achievements_page: str = ""
     /// The place of its pictures of the screen, as in the manifest.
@@ -42,7 +43,7 @@ pub fn StoreInfo.of(m: gn.plugin.Manifest) -> Option<StoreInfo> {
     let p = m.provider
     .Some(StoreInfo {
         id: id.clone(), plugin_id: m.id.clone(), name: m.name.clone(), icon: p.icon.clone(), shared_label: p.shared_label.clone(), category: p.category, uid_field: p.uid_field.clone(), category_field: p.category_field.clone(), exclude_ids: p.exclude_ids.clone(), protected_ids: p.protected_ids.clone()
-        launch: p.launch.clone(), install: p.install.clone(), details: p.details.clone(), achievements_page: p.achievements_page.clone(), captures: p.captures.clone()
+        launch: p.launch.clone(), install: p.install.clone(), uninstall: p.uninstall.clone(), details: p.details.clone(), achievements_page: p.achievements_page.clone(), captures: p.captures.clone()
         playtime_source: match p.playtime { .Some(t) => t.source.clone(), .None => "" }, counter_account: match p.playtime { .Some(t) => t.needs_account, .None => false }
         has_counter: m.has("playtime.counter"), has_catalog: m.has("library.catalog"), has_shared: p.shared_label is .Some(_), has_achievements: m.has("achievements.read")
         save_list: p.save_list.clone(), process_rules: p.process_rules.clone(), icon_hosts: p.icon_hosts.clone(), login: p.login.clone()
@@ -51,12 +52,12 @@ pub fn StoreInfo.of(m: gn.plugin.Manifest) -> Option<StoreInfo> {
 
 pub fn StoreInfo.provider(s: StoreInfo) -> gn.library.ProviderRef {
     gn.library.ProviderRef {
-        id: s.id.clone(), name: s.name.clone(), icon: s.icon.clone(), shared_label: s.shared_label.clone(), can_launch: !s.launch.is_empty(), can_install: !s.install.is_empty(), can_details: !s.details.is_empty()
+        id: s.id.clone(), name: s.name.clone(), icon: s.icon.clone(), shared_label: s.shared_label.clone(), can_launch: !s.launch.is_empty(), can_install: !s.install.is_empty(), can_uninstall: !s.uninstall.is_empty(), can_details: !s.details.is_empty()
         has_catalog: s.has_catalog, category: s.category, uid_field: s.uid_field.clone(), category_field: s.category_field.clone(), exclude_ids: s.exclude_ids.clone()
     }
 }
 
-pub fn StoreInfo.page(s: StoreInfo, kind: gn.contract.LaunchKind) -> str { match kind { .Play => s.launch.clone(), .Install => s.install.clone(), .Details => s.details.clone() } }
+pub fn StoreInfo.page(s: StoreInfo, kind: gn.contract.LaunchKind) -> str { match kind { .Play => s.launch.clone(), .Install => s.install.clone(), .Uninstall => s.uninstall.clone(), .Details => s.details.clone() } }
 
 /// A game that must not get changed files, by the plugin of its store.
 fn is_protected(c: Core, key: str) -> bool { for s in c.stores { if s.info.id == gn.contract.provider_of(key) { return s.info.protected_ids.contains(gn.contract.store_id_of(key)) } }; false }
@@ -122,6 +123,10 @@ pub fn catalog_error(code: str) -> gn.contract.CatalogError {
 }
 
 const MOST_GAMES: u64 = 50_000
+/// No game takes a pebibyte. A larger number is a mistake of the plugin.
+const MOST_BYTES: u64 = 1125899906842624
+
+fn good_size(bytes: Option<u64>) -> Option<u64> { match bytes { .Some(b) => if b == 0u64 || b > MOST_BYTES { .None } else { .Some(b) }, .None => .None } }
 
 /// An id of a game: one line, not too long.
 fn good_id(id: str) -> bool { if id.is_empty() || id.len() > 256u64 || id != id.trim() { return false }; for n in 0..id.len() { if id.byte(n) < 32u8 { return false } }; true }
@@ -143,7 +148,7 @@ fn records_of(a: gn.plugin.ScanAnswer) -> Vec<gn.library.Record> {
     for r in a.records {
         if out.len() >= MOST_GAMES { break }
         if !good_id(r.id) || !seen.insert(r.id.clone()) { continue }
-        out.push(gn.library.Record { id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), installed: r.installed, owned: r.owned, fields: r.fields.clone(), target: match r.target { .Some(t) => target_of(t), .None => .None } })
+        out.push(gn.library.Record { id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), installed: r.installed, owned: r.owned, fields: r.fields.clone(), target: match r.target { .Some(t) => target_of(t), .None => .None }, size_bytes: good_size(r.size_bytes) })
     }
     out
 }

@@ -73,6 +73,8 @@ The first message is the event `start`. Its `params`:
 Only `scan` is open to all; the others need permissions that only plugins of the app can have. A record may
 have a `target`: a program inside the game folder (`root`, `path`, `arguments`, `working_directory`). The app
 asks the user before it starts such a program for the first time.
+A record may also have `size_bytes`: the room that the game takes on the disk, as the files of the store say it.
+Leave it out when the store does not know; a plugin does not add up the files of a folder.
 
 A record is an installed game. A store without the permission `library.catalog` may also give the games that the
 user has and did not install: `"installed": false, "owned": true`. The app ignores `owned` for other stores.
@@ -173,10 +175,10 @@ See the examples for complete files. An unknown field is an error.
 | `source_url`, `update_url` | https addresses |
 
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
-`install`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
+`install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
 are optional.
 
-`launch`, `install` and `details` are addresses with `{id}` for the id of the game. They can also name a field of the
+`launch`, `install`, `uninstall` and `details` are addresses with `{id}` for the id of the game. They can also name a field of the
 record, such as `{application}`. Each value has only letters, digits, `-`, `_` and `.`, and at most 200 characters.
 With another value, or without the field, the address does not open.
 

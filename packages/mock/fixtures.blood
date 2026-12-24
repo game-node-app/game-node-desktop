@@ -50,7 +50,7 @@ fn execution(mode: str, tool: str, short: str) -> Map<str, str> {
 
 fn providers(s: Scenario) -> Vec<gn.library.ProviderRef> {
     let out: Vec<gn.library.ProviderRef> = [
-        gn.library.ProviderRef { id: "steam", name: "Steam", icon: "brand-steam", shared_label: .Some("Steam Family"), can_details: true, has_catalog: true }
+        gn.library.ProviderRef { id: "steam", name: "Steam", icon: "brand-steam", shared_label: .Some("Steam Family"), can_details: true, can_uninstall: true, has_catalog: true }
         gn.library.ProviderRef { id: "gog", name: "GOG" }
         gn.library.ProviderRef { id: "epic", name: "Epic Games Store", has_catalog: true }
     ]
@@ -143,7 +143,7 @@ fn large(mut c: Made, now: i64) {
         }
         c.cache.games.push(gn.library.Game { id: 10_000u64 + n, name: "Steam Saga ${n + 1u64}", release_year: .Some(2000 + i % 25), cover_file: .Some(cover(n)) })
         if n % 5u64 != 0u64 { choose(mut c, e.key, .Some(10_000u64 + n), true) }
-        put(mut c, move e, n, if installed { .Some(i * 600) } else { .None }, if installed { .Some(now - i * 3600) } else { .None })
+        put(mut c, move e, n, if installed { .Some(i * 600) } else { .None }, if installed { .Some(now - (if n < 12u64 { i * 3600 } else { i * 10 * DAY })) } else { .None })
     }
     for n in 0..8u64 {
         put(mut c, gn.library.Entry { key: "steam:${5000u64 + n}", provider: "steam", store_id: "${5000u64 + n}", name: .Some("Shared Shelf ${n + 1u64}"), shared: true, first_seen: now - n.to_i64() * DAY }, n, .None, .None)

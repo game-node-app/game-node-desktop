@@ -124,6 +124,8 @@ pub struct Record {
     pub owned: bool = false
     pub fields: Map<str, str> = Map.new()
     pub target: Option<LaunchTarget> = .None
+    /// The room that the game takes, only when the store already knows it. A plugin does not measure folders.
+    pub size_bytes: Option<u64> = .None
 }
 
 /// `scan`. `last` has the fields of the games that the last scan found.

@@ -65,6 +65,7 @@
     "icon": "brand-steam",
     "launch": "steam://rungameid/{id}",
     "install": "steam://nav/games/details/{id}",
+    "uninstall": "steam://uninstall/{id}",
     "details": "steam://nav/games/details/{id}",
     "achievements_page": "https://steamcommunity.com/stats/{id}/achievements",
     "captures": "userdata/*/760/remote/{id}/screenshots",

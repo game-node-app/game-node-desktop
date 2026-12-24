@@ -25,6 +25,7 @@ pub enum LocalJob {
     PickSave { id: str, folder: bool, title: str }
     PickDestination(str)
     CheckSettings { settings: gn.contract.BackupSettings, guarded: Vec<str> }
+    Measure(Measure)
     MeasureUsage { dest: str, names: Vec<(str, str)> }
     // These own the backup program, one after the other.
     Enrich { games: Vec<gn.store.LocalGame>, blank: Vec<str>, dest: str, tool: SaveTool }
@@ -84,7 +85,7 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
         .Records { op, games } => {
             let records: Vec<gn.library.Record> = []
             for g in games {
-                let r = gn.library.Record { id: g.r.id.clone(), name: .Some(g.r.title.clone()), install_dir: g.r.root.clone() }
+                let r = gn.library.Record { id: g.r.id.clone(), name: .Some(g.r.title.clone()), install_dir: g.r.root.clone(), size_bytes: g.size_bytes }
                 r.fields.insert("available", if std.sys.Fs.exists(g.r.executable) ?? false { "true" } else { "false" })
                 r.fields.insert("executable", g.r.executable.clone())
                 records.push(move r)
@@ -97,6 +98,7 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
             if !path.is_empty() { match program(path) { .Some(f) => { game = .Some(new_game(f)) }, .None => { error = bad_target() } } }
             tell(.Picked { replace: replace.clone(), game, error })
         }
+        .Measure(m) => tell(.Measured(measure_part(m, SIZE_PART)))
         .Check { game, was, fresh } => match real_game(game, fresh) {
             .Some(g) => tell(.Checked { game: g, was, transfer: !fresh, error: "" })
             .None => tell(.Checked { game: game.clone(), was, transfer: !fresh, error: bad_target() })

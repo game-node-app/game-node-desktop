@@ -740,6 +740,60 @@ test "only picked captures go to GameNode" {
     assert r.a.toasts.len() == 1u64 && r.a.toasts[0].tone is .Danger
 }
 
+// ---- The room on the disk --------------------------------------------------------------------------
+
+fn space_snapshot(view: gn.contract.ViewMode) -> gn.contract.Snapshot {
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true, size_bytes: .Some(5_000_000_000u64) }
+    let l = gn.contract.LibraryView { total: 9u64, installed_total: 2u64, rows: [row.clone(), gn.contract.Row { key: "shop:2", title: "Second", size_bytes: .None, ..row }], shown_size: gn.contract.SizeTotal { bytes: 5_000_000_000u64, unknown: 1u64 } }
+    l.scope_counts.free_space = 2u64
+    l.layout.scope = .FreeSpace
+    l.layout.view = view
+    l.layout.sort = gn.contract.Sort { key: .SizeOnDisk, direction: .Descending }
+    l.filter_counts.moods[0] = 1u64
+    l.filter_counts.traits_pending = 1u64
+    gn.contract.Snapshot { library: .Some(l), ..signed_snapshot() }
+}
+
+test "the list that frees space opens from the sidebar and draws its sizes and filters" {
+    for view in [gn.contract.ViewMode.List, .Grid] {
+        let a = App {}
+        a.show(space_snapshot(view))
+        let r = rig(move a)
+        r.click("shell/body/sidebar/in/c/s/space/free")
+        assert r.a.page is .Library
+        assert r.a.out.any(|c| c is .Library(x) && x is .SetScope(s) && s is .FreeSpace)
+        assert r.has("shell/body/lib/c")
+        if view is .List { assert r.has("shell/body/lib/c/games/x/l/shop:1/sz") }
+        r.send_msg(.Open { menu: .Filters, at: ui.Rect { x: 300.0, y: 130.0, w: 100.0, h: 34.0 } })
+        let cols = place("filters/at/p/body/cols")
+        assert r.w.rect_of(cols.index(1u64).child("mood").child("info")) is .Some(_)
+        assert r.w.rect_of(cols.index(2u64).child("progress").child("note")) is .Some(_)
+        assert r.w.rect_of(cols.index(2u64).child("size")) is .Some(b) && b.w > 0.0
+    }
+}
+
+test "a menu offers to uninstall only where the store can, and only a game that can go now" {
+    for (now, there, asks) in [(gn.contract.Availability.Available, true, true), (gn.contract.Availability.Disabled(.Running), true, false), (gn.contract.Availability.Disabled(.NoUninstallRule), false, false)] {
+        let s = space_snapshot(.List)
+        let .Some(l) = s.library.clone() else { assert false; return }
+        l.detail = .Some(gn.contract.DetailView { row: l.rows[0].clone() })
+        l.actions = gn.contract.Actions { play: .Available, install: .Disabled(.NoInstallRule), uninstall: now }
+        let a = App {}
+        a.show(gn.contract.Snapshot { library: .Some(l), ..s })
+        let r = rig(move a)
+        r.send_msg(.Open { menu: .More, at: ui.Rect { x: 900.0, y: 200.0, w: 30.0, h: 30.0 } })
+        let label = r.a.t("Library::Uninstall in the store…")
+        assert label.starts_with("Uninstall")
+        // The second line is the item, or the line that parts the groups.
+        let at = place("more-menu/at/m").index(1u64)
+        let .Some(b) = r.w.rect_of(at) else { assert false; return }
+        assert there == (b.h > 20.0)
+        r.send(.Down { x: b.x + 20.0, y: b.y + 4.0 })
+        r.send(.Up { x: b.x + 20.0, y: b.y + 4.0 })
+        assert asks == r.a.out.any(|c| c is .Launch { key, kind } && key == "shop:1" && kind is .Uninstall)
+    }
+}
+
 // ---- The rating in the details ---------------------------------------------------------------------
 
 fn rated_snapshot(x: gn.contract.RatingView) -> gn.contract.Snapshot {

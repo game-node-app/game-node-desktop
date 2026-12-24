@@ -58,3 +58,21 @@ test "each package manager answers in its own way" {
     assert owner_in(.Dpkg, "a, b: /usr/x\n").is_empty()
     assert owner_in(.Rpm, "a\nb\n").is_empty()
 }
+
+test "the sizes of packages come from one answer or from the files of pacman" {
+    let dpkg = sizes_in("supertux 2048\nodd\nzero 0\nsupertux 1\nother x\n", 1024u64)
+    assert dpkg.len() == 1u64 && dpkg.lookup("supertux") == .Some(2097152u64)
+    assert package_of("0ad-data-1:27.1-2") == "0ad-data" && package_of("plain").is_empty()
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("packages")?
+        defer dir.close()?
+        for (name, text) in [("supertux-0.6.3-2", "%NAME%\nsupertux\n\n%SIZE%\n268435456\n\n%PACKAGER%\nx\n"), ("supertux-extra-1-1", "%SIZE%\n5\n"), ("quest-1-1", "%NAME%\nquest\n")] {
+            std.sys.Fs.make_dir_all("${dir.path()}/$name")?
+            std.sys.Fs.write("${dir.path()}/$name/desc", std.bytes.of_str(text))?
+        }
+        let wanted: Set<str> = Set.new()
+        for w in ["supertux", "quest", "gone"] { wanted.insert(w.clone()) }
+        let found = pacman_sizes(dir.path(), wanted)
+        assert found.len() == 1u64 && found.lookup("supertux") == .Some(268435456u64)
+    }
+}

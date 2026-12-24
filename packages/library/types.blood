@@ -40,6 +40,8 @@ pub struct Entry {
     pub shared: bool = false
     pub first_seen: i64 = 0
     pub target: Option<Target> = .None
+    /// The size on this computer, as the last scan told it.
+    pub size_bytes: Option<u64> = .None
 }
 
 pub struct Record {
@@ -51,6 +53,7 @@ pub struct Record {
     pub owned: bool = false
     pub fields: Map<str, str> = Map.new()
     pub target: Option<TargetSpec> = .None
+    pub size_bytes: Option<u64> = .None
 }
 
 pub struct CatalogRecord {

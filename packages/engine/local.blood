@@ -38,6 +38,7 @@ pub enum LocalEvent {
     Plan { id: str, version: gn.contract.BackupVersion, targets: Vec<str>, error: str }
     Restored { id: str, meta: Option<gn.store.Meta>, error: str }
     Usage(gn.contract.BackupUsage)
+    Measured(Measure)
     /// The job that had the backup program to itself has ended.
     LaneFree
 }
@@ -76,6 +77,9 @@ pub struct Local {
     asked: Set<str> = Set.new()
     titles: Map<str, Option<gn.contract.SuggestionView>> = Map.new()
     asking: bool = false
+    // Sizes.
+    sizing: bool = false
+    next_size: i64 = 0
     // One job at a time owns the backup program.
     lane: Vec<LocalJob> = []
     lane_busy: bool = false
@@ -85,8 +89,11 @@ pub struct Local {
     serial: u64 = 0
 }
 
-fn put_game(mut c: Core, g: gn.store.LocalGame) {
+fn put_game(mut c: Core, change: gn.store.LocalGame) {
+    let g = change.clone()
     let known = c.local.games.find_index(|x| x.r.id == g.r.id)
+    // Another folder has another size.
+    if known is .Some(n) { if c.local.games[n].r.root != g.r.root { g.size_bytes = .None; g.sized_at = .None } }
     if known is .Some(n) { c.local.games[n] = g.clone() } else { c.local.games.push(g.clone()) }
     c.writes.push(.Write([.LocalGame(g.clone())]))
     c.m.set_cover(g.key(), if g.r.removed { .None } else { g.r.custom_cover })
@@ -163,7 +170,7 @@ fn local_shown(mut c: Core) {
 }
 
 fn local_scan(mut c: Core, op: u64) { c.jobs.push(.Local(.Records { op, games: c.local.games.filter(|g| !g.r.removed) })) }
-fn local_scanned(mut c: Core) {}
+fn local_scanned(mut c: Core) { show_sizes(mut c) }
 
 // --- commands ----------------------------------------------------------------------------------
 
@@ -519,6 +526,7 @@ fn local_tick(mut c: Core) {
     }
     ask_suggestion(mut c)
     drive_backups(mut c)
+    size_tick(mut c)
     if c.now >= c.local.next_manifest && !c.local.backing_up && c.play.runs.is_empty() {
         c.local.next_manifest = c.now + 86400
         c.long.push(.Local(.RefreshManifest { tool: c.setup.save_tool.clone(), now: c.now }))
@@ -644,6 +652,7 @@ fn local_event(mut c: Core, e: LocalEvent) {
         .Inferred { id, revision, account, game } => { if active_game(c, id) is .Some(g) { if g.r.revision == revision && c.m.account == account { infer_game(mut c, g, game) } } }
         .Suggested { title, best, rejected } => suggested(mut c, title, best, rejected)
         .Enriched(list) => enriched(mut c, list)
+        .Measured(m) => measured(mut c, m)
         .LaneFree => { c.local.lane_busy = false; next_in_lane(mut c) }
         _ => saves_event(mut c, e)
     }

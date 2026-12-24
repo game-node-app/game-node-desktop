@@ -225,6 +225,7 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
         nav(mut v, "fav", a.t("Sidebar::Favorites"), Item { icon: .Star, count: .Some(n.favorites), active: here && scope is .Favorites }, small, .Scope(.Favorites))
         nav(mut v, "rec", a.t("Sidebar::Recently played"), Item { icon: .History, count: .Some(n.recent), active: here && scope is .Recent }, small, .Scope(.Recent))
         nav(mut v, "run", a.t("Sidebar::Running"), Item { icon: .PlayerPlay, count: .Some(n.running), active: here && scope is .Running }, small, .Scope(.Running))
+        nav(mut v, "free", a.t("Sidebar::Free up space"), Item { icon: .Database, count: .Some(n.free_space), active: here && scope is .FreeSpace }, small, .Scope(.FreeSpace))
     })
     v.col("stores", col, |mut v| {
         section(a, mut v, "l", a.t("Sidebar::Stores"), small, false)

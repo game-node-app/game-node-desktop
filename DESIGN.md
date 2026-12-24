@@ -148,6 +148,17 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
 
 - **Top bar.** The program draws the title bar and its window buttons. The empty parts move the window.
 - **Sidebar and detail pane.** The user can resize both; the engine keeps the widths in the layout.
+- **Pages.** Home, library, catalog and sign-in take the same place in the middle. The app opens with Home, unless
+  the user chose a part of the library in the settings. Home shows the last game first, then the draw ("What do I
+  play now?"), then the last games. It has one Primary button: Play of the last game.
+- **Wide windows.** More room shows more parts side by side; it never makes a part larger. Home has one column, two
+  from 1180 px of room, and three from 1600 px: the last game with the recent games, then the draw with the
+  last 7 days, then the last sessions. Columns have a maximum width, and past it the page stays in the middle.
+- **Diary.** Each game has one: its sessions, achievements, captures, notes and save copies, the newest day
+  first. One card holds everything of one session. "Back" returns to the page that opened it. A note is one
+  line that Enter saves; a deleted note can come back from the toast.
+- **Without an account.** The whole app works. A reason to sign in is one quiet card on Home and one entry in
+  the sidebar, never a window that stops the user.
 - **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large), with a cover of 227, 270 or 329 px
   (about 10:16) and 16 px between them.
 - **List.** Rows are 52 px high. The table scrolls sideways when the window is narrower than its columns.
@@ -166,12 +177,17 @@ Use what `gn.uikit` has before you create something new.
 | Menu, context menu | `menu` with `MenuItem` |
 | Panel at a control | `popover` |
 | Result of an action | A toast: bottom of the window, ends by itself, never takes focus |
+| A rating | `stars`, with half stars; the value stays next to it as text |
 | Condition that stays | `banner` in the page, `callout` in a dialog |
 | Nothing to show | `notice` or `empty_state` with the next action |
 
 - These layers already do focus, Escape and stacking. Escape closes only the top layer.
 - **Buttons** (`button`): Primary for the one main action of a surface, Secondary for alternatives, Ghost for
   low emphasis, Danger only to confirm a destructive action. An `icon_button` always has a label.
+- **Sending something to GameNode.** Nothing is picked in advance, except the one item that the user clicked. The
+  window tells what leaves the computer and who sees it. A send can go on in the background.
+- **The picture of a session** (`views/recap_card.blood`) is 1280×720 px: logo, cover, time and achievements over the
+  first capture or the artwork of the game.
 - When an action is not available, keep the button visible and disabled, and give the reason near it.
 - **Settings** apply at once, except text fields, which show "Unsaved changes" with Discard and Save.
 - **Covers** decode in a worker. A missing cover shows a placeholder with the title, and the layout does not

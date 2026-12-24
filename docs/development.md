@@ -6,15 +6,16 @@ Linux from the same source, in `packages/`.
 ## Scope
 
 The app has account sign-in, the library with all its views, collections, search and command palette,
-game details and artwork, catalog matching, playtime and sessions, achievements, sync, DRM-free games and
-folder checks, save backups, game tools, settings, notices, tray, and plugins.
+game details and artwork, catalog matching, playtime and sessions, a recap after a session, a diary for each game,
+captures that the user sends to the GameNode profile, achievements, sync, DRM-free games and folder checks, save
+backups (also for games of the stores), game tools, settings, notices, tray, and plugins.
 
 Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games (Windows) and the
 packages of Linux distributions come with the app. [plugins.md](plugins.md) tells how they work and how to
 write one.
 
-These parts work only on Windows: DRM-free games, folder checks, save backups, game tools, and the Epic
-Games store (its `plugin.json` names one target, `windows`). On Linux, closing the window quits.
+These parts work only on Windows: DRM-free games, folder checks, save backups, game tools, the
+picture of a session in the clipboard, and the Epic Games store (its `plugin.json` names one target, `windows`). On Linux, closing the window quits.
 
 ## Build and run
 
@@ -22,7 +23,7 @@ Games store (its `plugin.json` names one target, `windows`). On Linux, closing t
 scripts/gnb deps                             # once; add --windows-sdk to build for Windows
 scripts/gnb stage                            # dist/linux/GameNode
 scripts/gnb stage --windows                  # dist/windows/GameNode
-scripts/gnb stage --release --archive        # also a .tar.gz (or .zip) in dist/
+scripts/gnb stage --release --archive        # also the setup program, or a .tar.gz, in dist/
 ```
 
 A release build takes about two minutes. Requirements: Blood 0.0.19 in `~/.blood`, Clang 16 or newer, and
@@ -33,11 +34,10 @@ Wayland, XCB and xkbcommon. The Windows build is a cross-build from Linux, and a
 Only Ubuntu 26.04 x86-64 was used to build and run the Linux edition. The program needs the libraries
 above at run time too, except that WebKitGTK is only for the store sign-in.
 
-The archive has an installer for one user:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1     # uninstall.ps1 removes it
-```
+For Windows, `--archive` makes `dist/GameNode-Desktop-Setup-0.1.0.exe`: the program of `packages/setup` with the
+folder of the app at its end. It installs for one user, closes an open copy, and puts its uninstaller in the
+list of installed apps. `--quiet` asks nothing and `--dir FOLDER` takes another folder. It is not signed, so
+Windows SmartScreen shows a warning for a downloaded copy. The archive for Linux has scripts:
 
 ```sh
 ./install.sh                                               # uninstall.sh removes it
@@ -93,9 +93,16 @@ run on Windows; `gn.fieldlab` is a program that checks the Windows services ther
 | `gn.os` | Saved sign-ins, tray, single instance, processes, files, pickers (small C parts) |
 | `gn.login` | `gamenode-login`: the store sign-in window, WebView2 or WebKitGTK, in its own process |
 | `gn.i18n`, `gn.text` | Texts (`texts.json`; run `scripts/gnb texts` after a change) and text rules |
+| `gn.setup` | The setup program and the uninstaller for Windows |
 | `gn.dev` | The tasks behind `scripts/gnb`: checks, builds, packages, texts and icons |
 | `gamenode` | The program |
 | `gn.windowlab`, `gn.fieldlab`, `gn.pluginlab`, `gn.uikit_gallery` | Programs for checks |
+
+## The picture of a session
+
+"Copy image" in the recap starts the program a second time with `--recap-image` and the texts. That process draws
+the card in a window with no screen, puts it in the clipboard and ends, so the window of the user does not wait
+and keeps no memory for it. `gn.demo --card FILE` writes the same card to a file.
 
 ## Memory
 
@@ -141,6 +148,6 @@ a real GPU.
 
 ## Not verified
 
-Adding games to GameNode and sync with a real account, starting and installing Steam games, a real Secret
+Adding games to GameNode and sync with a real account, sending a capture to the real server, starting and installing Steam games, a real Secret
 Service, tray clicks on a real Linux panel, the pointer on native Wayland, and installing OptiScaler.
 `docs/windows-verification.md` lists what was run on Windows.

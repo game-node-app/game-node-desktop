@@ -26,6 +26,7 @@ Synthetic fixtures verify 754 minutes → 45240 seconds, case-insensitive paths,
 latest-account selection, isolated malformed accounts, missing entries, overflow
 and a file updated between reads. They need no account login.
 
-Store is the default global source. Internal records local measured sessions
-instead. Games without a supported counter always use Internal. Changing source
+Store is the default global source. Internal uses local measured sessions
+instead. The app records those sessions with each source, for the session recap;
+with Store they do not change the total. Games without a supported counter always use Internal. Changing source
 keeps both histories separate; imported Steam totals are never added to sessions.

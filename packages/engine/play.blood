@@ -85,6 +85,7 @@ fn play_reset(mut c: Core) {
     close_all(mut c)
     c.play = Play { prefs: old.prefs, source: old.source, available: old.available, gen: old.gen + 1u64, floor: c.now, next_scan: c.now + SCAN_EVERY, serial: old.serial, listing: old.listing }
     c.recaps = Recaps { count: c.recaps.count }
+    c.ratings = Ratings { count: c.ratings.count }
     diary_input(mut c, .Close)
     c.share = Shares { count: c.share.count }
 }

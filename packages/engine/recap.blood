@@ -22,7 +22,8 @@ struct Recap {
     /// The store gave a list, also one from before the end.
     listed: bool = false
     earned: Vec<gn.contract.AchievementRecord> = []
-    rating: gn.contract.RecapRating = .NotRead
+    /// The rating was asked for.
+    asked: bool = false
     captures: Vec<str> = []
 }
 
@@ -74,7 +75,7 @@ fn recap_input(mut c: Core, x: gn.contract.RecapInput) {
             if blocked is .Some(_) { return }
             let .InLibrary { status: old } = membership else { return }
             if status is .Some(s) && status != old { c.m.apply(.SetStatus { keys: [r.key.clone()], status: s }) }
-            if rating is .Some(stars) && row.status.game_id() is .Some(game_id) { if !(r.rating is .Known(.Some(was)) && was == stars) { c.jobs.push(.Rate { api: api_of(c), game_id, rating: stars }) } }
+            if rating is .Some(stars) && row.status.game_id() is .Some(game_id) { rating_set(mut c, game_id, stars) }
             recap_close(mut c)
         }
     }
@@ -122,26 +123,15 @@ fn recap_close(mut c: Core) { c.recaps.now = std.mem.take(mut c.recaps.next) }
 /// Reads the rating of the open recap, as soon as GameNode may be asked.
 fn recap_ask(mut c: Core) {
     let .Some(r) = c.recaps.now.clone() else { return }
-    if !r.open || !(r.rating is .NotRead) { return }
+    if !r.open || r.asked { return }
     let .Some(row) = c.m.row(r.key) else { return }
     let (membership, blocked) = recap_place(c, row)
     if blocked is .Some(_) || !(membership is .InLibrary { .. }) { return }
     let .Some(game_id) = row.status.game_id() else { return }
-    r.rating = .Reading
-    c.jobs.push(.ReadRating { recap: r.id, api: api_of(c), game_id })
+    r.asked = true
     c.recaps.now = .Some(move r)
-    c.dirty = true
+    rating_want(mut c, game_id)
 }
-
-fn recap_rating(mut c: Core, id: u64, rating: gn.contract.RecapRating) {
-    let .Some(r) = c.recaps.now.clone() else { return }
-    if r.id != id { return }
-    r.rating = rating
-    c.recaps.now = .Some(move r)
-    c.dirty = true
-}
-
-fn recap_rated(mut c: Core, ok: bool) { c.snap.ratings_sent += 1u64; c.snap.rating_saved = ok; c.dirty = true }
 
 fn recap_tick(mut c: Core) {
     if c.recaps.now is .None { return }
@@ -197,7 +187,7 @@ fn recap_publish(mut c: Core) {
     let .Some(r) = c.recaps.now.clone() else { return }
     let .Some(row) = c.m.row(r.key) else { return }
     let (membership, blocked) = recap_place(c, row)
-    let v = gn.contract.RecapView { id: r.id, entry_key: r.key.clone(), game_id: row.status.game_id(), title: row.title.clone(), cover_file: row.cover_file.clone(), started_at: r.started, ended_at: r.ended, open: r.open, membership, blocked, rating: r.rating, captures: r.captures.clone(), sent: r.captures.filter(|f| c.play.shared.contains(f)), share_blocked: share_block(c, r.key) }
+    let v = gn.contract.RecapView { id: r.id, entry_key: r.key.clone(), game_id: row.status.game_id(), title: row.title.clone(), cover_file: row.cover_file.clone(), started_at: r.started, ended_at: r.ended, open: r.open, membership, blocked, rating: rating_view(c, row).value, captures: r.captures.clone(), sent: r.captures.filter(|f| c.play.shared.contains(f)), share_blocked: share_block(c, r.key) }
     // The counter of a store learns of the session only later.
     if row.playtime.seconds is .Some(all) && all >= r.ended - r.started { v.total_seconds = .Some(all) }
     let store = gn.contract.provider_of(r.key)

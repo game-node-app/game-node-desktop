@@ -34,14 +34,14 @@ pub enum Msg {
     /// The saved list of the game that the interface opened.
     AchievementList { store: str, account: str, id: str, list: Vec<gn.contract.AchievementRecord> }
     Opened(bool)
-    /// The user's rating of the game of a recap, by the number of the recap.
     Captures { recap: u64, files: Vec<str> }
     AllCaptures { search: u64, list: Vec<gn.contract.DiaryCapture> }
     /// One capture went to GameNode, or not. `account` is the user who sent it.
     CaptureSent { share: u64, account: str, file: str, trouble: Option<gn.contract.ShareTrouble> }
-    RatingRead { recap: u64, rating: gn.contract.RecapRating }
+    /// The user's rating of a game. `op` is the number of the question.
+    RatingRead { op: u64, game_id: u64, rating: gn.contract.RecapRating }
     /// Whether GameNode saved a rating.
-    Rated(bool)
+    Rated { op: u64, game_id: u64, ok: bool }
     /// Whether a text reached the clipboard.
     Copied(bool)
     ImageCopied(bool)
@@ -96,8 +96,8 @@ pub enum Job {
     FindCaptures { recap: u64, root: str, place: str, id: str, from: i64, to: i64 }
     /// All pictures of a game: `spans` are its sessions.
     FindAllCaptures { search: u64, root: str, place: str, id: str, spans: Vec<(i64, i64)> }
-    ReadRating { recap: u64, api: gn.account.Api, game_id: u64 }
-    Rate { api: gn.account.Api, game_id: u64, rating: u64 }
+    ReadRating { op: u64, api: gn.account.Api, game_id: u64 }
+    Rate { op: u64, api: gn.account.Api, game_id: u64, rating: u64 }
     /// Reads `file` and sends it; `capture` has the rest.
     SendCapture { share: u64, account: str, api: gn.account.Api, file: str, capture: gn.account.Capture }
     /// Looks whether the system can keep secrets.

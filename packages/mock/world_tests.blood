@@ -44,5 +44,7 @@ test "a session of the mock ends with a recap that saves" {
     w.send(.Recap(.Save { status: .Some(.Finished), rating: .Some(40u64) }))
     assert w.snap.recap is .None && w.snap.rating_saved && w.snap.ratings_sent == 1u64
     let .Some(v) = w.snap.library.clone() else { assert false; return }
+    w.send(.Library(.Select { key: "steam:5", mode: .Replace }))
+    assert w.snap.library is .Some(l) && l.detail is .Some(d) && d.rating.value == .Known(.Some(40u64))
     assert v.rows.any(|r| r.key == "steam:5" && r.gamenode is .Some(g) && g.status == .Some(.Finished))
 }

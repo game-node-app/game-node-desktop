@@ -108,6 +108,8 @@
   "Detail::Use": ["Use","Usar"],
   "Detail::Via Proton": ["via Proton","via Proton"],
   "Detail::Windows build available": ["A Windows build is also available, so this game can be tried through Proton.","Uma build Windows também está disponível, então o jogo pode ser testado via Proton."],
+  "Detail::Your rating could not be read.": ["Your rating could not be read.","Não foi possível ler a sua nota."],
+  "Detail::Your rating of {} was not saved.": ["Your rating of {} was not saved.","Sua nota {} não foi salva."],
   "Detail::{} copies": ["{} copies","{} cópias"],
   "Detail::{} not on GameNode": ["{} not on GameNode","{} fora"],
   "Detail::{} of {}": ["{} of {}","{} de {}"],

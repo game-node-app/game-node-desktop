@@ -1,0 +1,254 @@
+namespace gn.gog
+
+/// Servers that answer by address, and remember what was asked.
+layer gn.net.Http.Fake(answers: Map<str, (u32, str)>, asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>>): gn.net.Http {
+    fn progress(slot: u64) -> u64 { 0u64 }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        std.sync.Shared.with_mutex(asked, |mut l| l.push(request.clone()))
+        match answers.lookup(request.url) { .Some(a) => gn.net.Response { status: a.0, body: std.bytes.of_str(a.1) }, .None => gn.net.Response { status: 404u32 } }
+    }
+}
+
+/// A registry of `key|name` texts. A key that no text names is not there; `broken` cannot be listed.
+layer gn.os.Registry.Fake(texts: Map<str, str>, broken: str): gn.os.Registry {
+    fn keys(key: str) -> Vec<str> fails { gn.os.DeskError } {
+        if key == broken { fail gn.os.DeskError.Failed }
+        let out: Vec<str> = []
+        for k in texts.keys() {
+            if !k.starts_with("$key\\") { continue }
+            let name = k[key.len() + 1u64..(k.find("|") ?? k.len())].clone()
+            if !out.contains(name) { out.push(name) }
+        }
+        if out.is_empty() { fail gn.os.DeskError.NotFound }
+        out
+    }
+    fn text(key: str, name: str) -> Option<str> { texts.lookup("$key|$name") }
+}
+
+fn t_hosts() -> Hosts { Hosts { auth: "https://a", users: "https://u", library: "https://l", products: "https://p", gameplay: "https://g" } }
+fn t_me() -> gn.plugin.Session { gn.plugin.Session { id: "46", token: "now", credential: "kept" } }
+fn t_token(rest: str) -> str { "https://a/token?$CLIENT&$rest" }
+
+const TOKEN: str = "{\"access_token\":\"now\",\"refresh_token\":\"next\",\"user_id\":\"46\",\"expires_in\":3600}"
+const FIRST: str = "grant_type=authorization_code&code=a%2Bb&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient"
+const AGAIN: str = "grant_type=refresh_token&refresh_token=old%26text"
+
+fn t_code<T>(r: Result<T, gn.plugin.Fault>) -> str { match r { .Ok(_) => "", .Err(f) => f.code.clone() } }
+fn t_put(mut t: Map<str, str>, key: str, values: Vec<(str, str)>) { for v in values { t.insert("$key|${v.0}", v.1.clone()) } }
+
+test "the registry and the files of the games give the installed games" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gog")?
+        defer dir.close()?
+        let base = dir.path()
+        for d in ["Fir/bin", "Oak", "Elm", "Map", "Galaxy"] { std.sys.Fs.make_dir_all(std.path.join(base, d))? }
+        let files = [
+            ("Fir/bin/fir.exe", ""), ("Fir/setup.exe", ""), ("Oak/oak.exe", ""), ("Elm/elm.exe", "")
+            ("Fir/goggame-10.info", "{\"gameId\":\"10\",\"rootGameId\":\"10\",\"name\":\"Fir Tale\",\"playTasks\":[{\"category\":\"tool\",\"path\":\"setup.exe\",\"type\":\"FileTask\"},{\"isPrimary\":true,\"category\":\"game\",\"type\":\"FileTask\",\"path\":\"bin\\\\fir.exe\",\"arguments\":\"-w \\\"a b\\\" c\\\\d\",\"workingDir\":\"bin\"}]}")
+            ("Elm/goggame-30.info", "{\"playTasks\":[{\"isPrimary\":true,\"type\":\"FileTask\",\"path\":\"..\\\\Oak\\\\oak.exe\"}]}")
+            ("Map/goggame-40.info", "{\"rootGameId\":\"10\"}")
+        ]
+        for f in files { std.sys.Fs.write(std.path.join(base, f.0), std.bytes.of_str(f.1))? }
+        let t: Map<str, str> = Map.new()
+        t_put(mut t, "${GAMES[0]}\\10", [("gameID", "10"), ("path", "$base/Fir/")])
+        t_put(mut t, "${GAMES[0]}\\11", [("gameID", "11"), ("gameName", "Fir Songs"), ("path", "$base/Fir"), ("dependsOn", "10")])
+        t_put(mut t, "${GAMES[0]}\\20", [("gameName", "Oak"), ("path", "$base/Oak"), ("exe", "$base/Oak/oak.exe"), ("launchParam", "-x"), ("workingDir", "$base/Oak")])
+        t_put(mut t, "${GAMES[1]}\\20", [("gameName", "Oak again"), ("path", "$base/Oak")])
+        t_put(mut t, "${GAMES[1]}\\30", [("gameName", "Elm"), ("path", "$base/Elm"), ("exe", "$base/Oak/oak.exe")])
+        t_put(mut t, "${GAMES[0]}\\40", [("gameName", "Map"), ("path", "$base/Map")])
+        t_put(mut t, "${GAMES[0]}\\50", [("gameName", "Gone"), ("path", "$base/Gone")])
+        t_put(mut t, "${GAMES[0]}\\tool", [("gameName", "Tool"), ("path", "$base/Oak")])
+        provide { gn.os.Registry.Fake(t, "") } {
+            let a = scan(["$base/Galaxy"])?
+            assert a.root is .None
+            assert [(r.id.clone(), r.name.clone() ?? "") for r in a.records] == [("10", "Fir Tale"), ("20", "Oak"), ("30", "Elm")]
+            let .Some(fir) = a.records[0].target else { assert false; return }
+            assert a.records[0].install_dir == "$base/Fir" && fir.root == "$base/Fir" && fir.path == "bin/fir.exe" && fir.arguments == ["-w", "a b", "c\\d"] && fir.working_directory == gn.os.join("$base/Fir", "bin")
+            let .Some(oak) = a.records[1].target else { assert false; return }
+            assert oak.path == "oak.exe" && oak.arguments == ["-x"] && oak.working_directory == "$base/Oak"
+            // A program outside the folder of the game never starts.
+            assert a.records[2].target is .None
+
+            std.sys.Fs.write(std.path.join(base, "Galaxy/GalaxyClient.exe"), std.bytes.of_str(""))?
+            let b = scan(["$base/missing", "$base/Galaxy/"])?
+            assert b.root == Option.Some("$base/Galaxy") && b.records.len() == 3u64
+            let .Some(c) = b.records[0].target else { assert false; return }
+            assert c.root == "$base/Galaxy" && c.path == "GalaxyClient.exe" && c.arguments == ["/command=runGame", "/gameId=10", "/path=$base/Fir"]
+        }
+        // An unreadable list is not an empty one: the app would take the games away.
+        provide { gn.os.Registry.Fake(t, GAMES[1].clone()) } {
+            let r: Result<gn.plugin.ScanAnswer, gn.plugin.Fault> = try { .Ok(scan([])?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+            assert t_code(r) == "unreadable"
+        }
+        provide { gn.os.Registry.Fake(Map.new(), "") } { assert scan([])?.records.is_empty() }
+    }
+}
+
+test "a command line is divided as Windows does it" {
+    assert arguments("  -a  \"b c\" d\\\\e \"\" \"x\\\"y\" \"end\\\\\" z") == ["-a", "b c", "d\\\\e", "", "x\"y", "end\\", "z"]
+    assert arguments("").is_empty()
+    assert trimmed("C:\\Games\\Fir\\") == "C:\\Games\\Fir" && trimmed("C:\\") == "C:\\"
+    assert below("C:\\Games\\Fir", "c:\\games\\fir\\Bin\\Fir.exe") == "Bin/Fir.exe" && below("C:\\Games\\Fir", "C:\\Games\\Fir2\\a.exe").is_empty() && below("C:\\Games\\Fir", "C:\\Games\\Fir\\..\\a.exe").is_empty()
+    for x in ["", "0", "01", "1a", "-1", "123456789012345678901"] { assert !good_number(x) }
+}
+
+test "a session keeps the new text, and an answer without one keeps the old" {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move asked)
+    let good: Map<str, (u32, str)> = Map.new()
+    good.insert(t_token(FIRST), (200u32, TOKEN.clone()))
+    good.insert(t_token(AGAIN), (200u32, "{\"access_token\":\"later\"}"))
+    good.insert("https://u/users/46", (200u32, "{\"id\":\"46\",\"username\":\" Ana \"}"))
+    provide { gn.net.Http.Fake(good, asked) } {
+        let s = open_session(t_hosts(), "{\"authorization_code\":\"a+b\"}")?
+        assert s.id == "46" && s.name == Option.Some("Ana") && s.token == "now"
+        let kept = gn.plugin.decode<Kept>(s.credential)?
+        assert kept.user == "46" && kept.refresh == "next" && kept.authorization_code.is_empty()
+        let again = open_session(t_hosts(), "{\"user\":\"46\",\"refresh\":\"old&text\"}")?
+        assert again.id == "46" && again.token == "later" && gn.plugin.decode<Kept>(again.credential)?.refresh == "old&text"
+        assert std.sync.Shared.with_mutex(asked, |mut l| l.all(|r| r.redirects == 0u64))
+    }
+    // The new text must reach the app also when the server of the names is down.
+    good.insert("https://u/users/46", (503u32, ""))
+    provide { gn.net.Http.Fake(good, asked) } {
+        let s = open_session(t_hosts(), "{\"authorization_code\":\"a+b\"}")?
+        assert s.name is .None && gn.plugin.decode<Kept>(s.credential)?.refresh == "next"
+    }
+}
+
+test "only a refused text ends the sign-in" {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move asked)
+    for c in [(400u32, "{\"error\":\"invalid_grant\"}", "expired"), (400u32, "{\"error\":\"invalid_client\"}", "changed"), (400u32, "<html>", "changed"), (401u32, "", "changed"), (302u32, "", "changed"), (429u32, "", "rate_limited"), (503u32, "", "server"), (200u32, "{}", "changed")] {
+        let bad: Map<str, (u32, str)> = Map.new()
+        bad.insert(t_token(AGAIN), (c.0, c.1.clone()))
+        provide { gn.net.Http.Fake(bad, asked) } {
+            let r: Result<gn.plugin.Session, gn.plugin.Fault> = try { .Ok(open_session(t_hosts(), "{\"user\":\"46\",\"refresh\":\"old&text\"}")?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+            assert t_code(r) == c.2
+            // The address has the text in it.
+            assert match r { .Err(f) => f.message.is_empty(), .Ok(_) => false }
+        }
+    }
+    let refused: Map<str, (u32, str)> = Map.new()
+    refused.insert("https://l/users/46/releases", (401u32, ""))
+    refused.insert("https://g/clients/10/users/46/achievements", (401u32, ""))
+    provide { gn.net.Http.Fake(refused, asked) } {
+        let a: Result<Vec<gn.plugin.Owned>, gn.plugin.Fault> = try { .Ok(owned_games(t_hosts(), t_me())?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+        let b: Result<gn.plugin.AchievementsAnswer, gn.plugin.Fault> = try { .Ok(achievements(t_hosts(), t_me(), "10", "en")?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+        assert t_code(a) == "server" && t_code(b) == "server"
+    }
+}
+
+test "the account gives its games, without add-ons, films and other stores" {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move asked)
+    let answers: Map<str, (u32, str)> = Map.new()
+    answers.insert("https://l/users/46/releases", (200u32, "{\"total_count\":7,\"limit\":4,\"next_page_token\":\"p 2\",\"items\":[{\"platform_id\":\"gog\",\"external_id\":\"10\",\"owned\":true},{\"platform_id\":\"steam\",\"external_id\":\"20\",\"owned\":true},{\"platform_id\":\"gog\",\"external_id\":\"30\",\"owned\":false},{\"platform_id\":\"gog\",\"external_id\":\"40\",\"owned\":true}]}"))
+    answers.insert("https://l/users/46/releases?page_token=p%202", (200u32, "{\"total_count\":7,\"items\":[{\"platform_id\":\"gog\",\"external_id\":\"50\",\"owned\":true},{\"platform_id\":\"gog\",\"external_id\":\"10\",\"owned\":true},{\"platform_id\":\"gog\",\"external_id\":\"60\",\"owned\":true}]}"))
+    answers.insert("https://p/products?ids=10,40,50,60", (200u32, "[{\"id\":60,\"title\":\"Oak\",\"game_type\":\"game\"},{\"id\":10,\"title\":\" Fir Tale \",\"game_type\":\"game\"},{\"id\":40,\"title\":\"Fir Map\",\"game_type\":\"dlc\"},{\"id\":50,\"title\":\"Film\",\"game_type\":\"movie\"}]"))
+    provide { gn.net.Http.Fake(answers, asked) } {
+        assert [(x.id.clone(), x.name.clone()) for x in owned_games(t_hosts(), t_me())?] == [("10", "Fir Tale"), ("60", "Oak")]
+        // Everybody may read the names, so that server does not get the token.
+        assert std.sync.Shared.with_mutex(asked, |mut l| l.all(|r| r.url.starts_with("https://p/") != r.headers.any(|h| h.1 == "Bearer now")))
+    }
+    // A list that ends early, or that never ends, is not the library.
+    for page in ["{\"total_count\":3,\"items\":[{\"platform_id\":\"gog\",\"external_id\":\"10\",\"owned\":true}]}", "{\"items\":[],\"next_page_token\":\"p 2\"}", "{}"] {
+        answers.insert("https://l/users/46/releases", (200u32, page.clone()))
+        answers.insert("https://l/users/46/releases?page_token=p%202", (200u32, page.clone()))
+        provide { gn.net.Http.Fake(answers, asked) } {
+            let r: Result<Vec<gn.plugin.Owned>, gn.plugin.Fault> = try { .Ok(owned_games(t_hosts(), t_me())?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+            assert t_code(r) == "changed"
+        }
+    }
+}
+
+test "the names are asked in groups that the server takes" {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move asked)
+    let ids = ["${n}" for n in 1..121]
+    let answers: Map<str, (u32, str)> = Map.new()
+    answers.insert("https://l/users/46/releases", (200u32, "{\"items\":[${std.text.join(["{\"platform_id\":\"gog\",\"external_id\":\"$i\",\"owned\":true}" for i in ids], ",")}]}"))
+    for g in [(0u64, 50u64), (50u64, 100u64), (100u64, 120u64)] {
+        let some = ids[g.0..g.1].to_vec()
+        answers.insert("https://p/products?ids=${std.text.join(some, ",")}", (200u32, "[${std.text.join(["{\"id\":$i,\"title\":\"G$i\",\"game_type\":\"game\"}" for i in some], ",")}]"))
+    }
+    provide { gn.net.Http.Fake(answers, asked) } { assert owned_games(t_hosts(), t_me())?.len() == 120u64 }
+}
+
+test "the play time comes in seconds, and a problem does not lose what was read" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>> = std.sync.Shared.new_mutex([])
+        defer std.sync.Shared.release_mutex(move asked)
+        let answers: Map<str, (u32, str)> = Map.new()
+        for g in [("1", "{\"time_sum\":90}"), ("2", "{\"time_sum\":0}"), ("3", "{\"time_sum\":-4}"), ("5", "{\"time_sum\":7}")] { answers.insert("https://g/games/${g.0}/users/46/sessions", (200u32, g.1.clone())) }
+        provide { gn.net.Http.Fake(answers, asked) } {
+            // 3 is nonsense, and the server does not know 4.
+            let (list, count) = play_time(t_hosts(), t_me(), ["1", "2", "3", "4", "5"])?
+            assert count == 5u64 && [(c.id.clone(), c.seconds) for c in list] == [("1", 5400), ("2", 0), ("5", 420)] && list.all(|c| c.last_played is .None)
+        }
+        answers.insert("https://g/games/5/users/46/sessions", (429u32, ""))
+        provide { gn.net.Http.Fake(answers, asked) } {
+            let (list, count) = play_time(t_hosts(), t_me(), ["1", "2", "3", "4", "5", "6", "7", "8", "9"])?
+            assert count == 4u64 && list.len() == 2u64
+            // It stops: 9 would be in the next group.
+            assert !std.sync.Shared.with_mutex(asked, |mut l| l.any(|r| r.url.contains("/games/9/")))
+        }
+        answers.insert("https://g/games/5/users/46/sessions", (401u32, ""))
+        provide { gn.net.Http.Fake(answers, asked) } {
+            let r: Result<bool, gn.plugin.Fault> = try { .Ok(play_time(t_hosts(), t_me(), ["1", "2", "3", "4", "5"])?.1 > 0u64) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+            assert t_code(r) == "expired"
+        }
+        provide { gn.net.Http.Fake(Map.new(), asked) } { assert play_time(t_hosts(), t_me(), ["4"])?.0.is_empty() }
+    }
+}
+
+test "the installed games are counted each time, and all games now and then, in parts" {
+    let c = Counted { user: "46", ids: ["${n}" for n in 1..501], full_at: 1_000_000 }
+    assert to_count(c, ["2", "900"], 1_000_060) == (["2"], 1u64)
+    // The clock of the computer went back.
+    assert to_count(c, [], 5).0.len() == AT_ONCE
+    let late = 1_000_000 + FULL_EVERY
+    let (first, front) = to_count(c, ["2"], late)
+    assert front == 1u64 && first.len() == 1u64 + AT_ONCE && first[1] == "1"
+    // A server that stopped early: the next count goes on there, and does not start again.
+    let some = after_count(c, front, 101u64, late)
+    assert some.done == 100u64 && some.full_at == 1_000_000 && to_count(some, [], late + 60).0[0] == "101"
+    let end = after_count(some, 0u64, 400u64, late + 60)
+    assert end.done == 0u64 && end.full_at == late + 60 && to_count(end, [], late + 120).0.is_empty()
+    assert after_count(c, 1u64, 1u64, late).full_at == 1_000_000
+}
+
+test "the achievements say what is hidden, done and rare" {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move asked)
+    let answers: Map<str, (u32, str)> = Map.new()
+    answers.insert("https://g/clients/10/users/46/achievements", (200u32, "{\"total_count\":2,\"limit\":1000,\"page_token\":\"0\",\"items\":[{\"achievement_id\":\"501\",\"achievement_key\":\"a\",\"visible\":true,\"name\":\"First\",\"description\":\"Do it\",\"image_url_unlocked\":\"https://images.gog.com/a.jpg\",\"image_url_locked\":\"https://images.gog.com/b.jpg\",\"date_unlocked\":\"2024-01-02T03:04:05+0000\",\"rarity\":12.5},{\"achievement_id\":\"502\",\"visible\":false,\"name\":\"Second\",\"description\":null,\"image_url_unlocked\":\"http://x/a.jpg\",\"date_unlocked\":null}]}"))
+    answers.insert("https://g/clients/20/users/46/achievements", (200u32, "{\"total_count\":0,\"items\":[]}"))
+    answers.insert("https://g/clients/30/users/46/achievements", (200u32, "{\"total_count\":9,\"items\":[]}"))
+    provide { gn.net.Http.Fake(answers, asked) } {
+        let a = achievements(t_hosts(), t_me(), "10", "pt-BR")?
+        assert a.known && a.achievements.len() == 2u64
+        let (x, y) = (a.achievements[0].clone(), a.achievements[1].clone())
+        assert x.id == "501" && !x.hidden && x.unlocked && x.unlocked_at == Option.Some(1_704_164_645) && x.global_centi == Option.Some(1250u64) && x.icon_gray == Option.Some("https://images.gog.com/b.jpg")
+        assert y.hidden && !y.unlocked && y.unlocked_at is .None && y.global_centi is .None && y.icon is .None && y.description.is_empty()
+        assert std.sync.Shared.with_mutex(asked, |mut l| l[0].headers.any(|h| h.0 == "x-gog-lc" && h.1 == "pt-BR"))
+        assert !achievements(t_hosts(), t_me(), "20", "en")?.known
+        // A part of a list would show achievements as missing.
+        for id in ["30", "1/../2"] {
+            let r: Result<gn.plugin.AchievementsAnswer, gn.plugin.Fault> = try { .Ok(achievements(t_hosts(), t_me(), id, "en")?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+            assert t_code(r) == "changed"
+        }
+    }
+}
+
+test "the manifest is good for a plugin of the app" {
+    provide { std.sys.Host } {
+        let path = "${std.os.env("PWD") ?? "."}/packages/plugin_gog/plugin.json"
+        let m = gn.plugin.Manifest.read(std.sys.Fs.read(path)?, true)?
+        let p = m.provider.clone()
+        let .Some(login) = p.login else { assert false; return }
+        // The page that ends the sign-in is the one that the exchange of the code names.
+        assert login.start.contains("redirect_uri=${gn.net.percent_encode(BACK)}&") && BACK.starts_with("${login.origin}/") && CLIENT.starts_with(login.start[login.start.find("client_id") ?? 0u64..login.start.find("&") ?? 0u64])
+        assert m.targets.len() == 1u64 && m.targets[0].os == "windows" && p.launch.is_empty()
+    }
+}

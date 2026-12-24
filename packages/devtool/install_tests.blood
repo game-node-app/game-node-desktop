@@ -1,0 +1,37 @@
+namespace gn.dev
+
+test "a path of Windows becomes the path of WSL" {
+    assert to_wsl("C:\\Users\\cassi\\AppData\\Local\\Temp") == "/mnt/c/Users/cassi/AppData/Local/Temp"
+    assert to_wsl("d:/games/GameNode") == "/mnt/d/games/GameNode"
+    assert to_wsl("D:\\") == "/mnt/d/"
+    assert to_wsl("/home/cassi/x") == "/home/cassi/x"
+    assert to_wsl("C:") == "C:"
+    assert to_wsl("") == ""
+}
+
+test "a path of WSL becomes a path of Windows" {
+    assert to_windows("/mnt/c/Users/cassi/AppData") == "C:\\Users\\cassi\\AppData"
+    assert to_windows("/mnt/d/games/GameNode") == "D:\\games\\GameNode"
+    assert to_windows("/home/cassi/x") == "/home/cassi/x"
+    assert to_windows("/mnt/cd/x") == "/mnt/cd/x"
+}
+
+test "the setup program asks nothing, and takes the folder when it is given" {
+    assert std.text.join(setup_args(""), " ") == "--quiet"
+    assert std.text.join(setup_args("C:\\Games\\GameNode"), " ") == "--quiet --dir C:\\Games\\GameNode"
+}
+
+test "the folder of the installation is the one of the setup program" {
+    assert INSTALL_FOLDER == "Programs\\GameNode Desktop Blood"
+}
+
+test "the task reads its options" {
+    let plain = try { wish_of([])? } catch { _ => Wish { build: false, open: false, dir: "?" } }
+    assert plain.build && plain.open && plain.dir.is_empty()
+    let one = try { wish_of(["--no-build", "--no-open"])? } catch { _ => Wish { dir: "?" } }
+    assert !one.build && !one.open
+    let named = try { wish_of(["--dir", "C:\\Games\\GameNode"])? } catch { _ => Wish { dir: "?" } }
+    assert named.dir == "C:\\Games\\GameNode" && named.build
+    let bad = try { let _ = wish_of(["--dir"])?; "" } catch { Stop { why, .. } => why }
+    assert bad.starts_with("--dir needs a folder")
+}

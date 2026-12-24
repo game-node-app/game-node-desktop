@@ -1,0 +1,104 @@
+/// Installs the Windows build on the computer that runs WSL, and opens it.
+///
+/// The setup program of `packages/setup` does the work. This task only builds it, puts it in the
+/// temporary files of Windows and checks what arrived, so that a person who works in WSL does not
+/// copy files by hand. A path of Windows becomes the path of WSL, and the other way round:
+/// `C:\Users\me\AppData` is `/mnt/c/Users/me/AppData`.
+namespace gn.dev
+
+/// The folder that `gn.setup` uses when `--dir` is not given.
+pub const INSTALL_FOLDER: str = "Programs\\GameNode Desktop Blood"
+
+/// Where the setup program waits in the temporary files of Windows.
+const TEMP_FOLDER: str = "gamenode-setup"
+
+/// What this task does, as the person asked.
+pub struct Wish { build: bool = true, open: bool = true, dir: str = "" }
+
+/// Reads the options of `scripts/gnb install`. `--dir` takes the next word.
+pub fn wish_of(rest: [str]) -> Wish fails { Stop } {
+    let w = Wish {}
+    let n = 0u64
+    while n < rest.len() {
+        let x = rest[n].clone()
+        if x == "--no-build" { w.build = false }
+        else if x == "--no-open" { w.open = false }
+        else if x == "--dir" {
+            if n + 1u64 >= rest.len() { fail stop("--dir needs a folder, as C:\\Users\\me\\Games\\GameNode") }
+            n += 1u64
+            w.dir = rest[n].clone()
+        }
+        else { fail stop("unknown option $x\n$USE") }
+        n += 1u64
+    }
+    w
+}
+
+/// `C:\Users\me\AppData` → `/mnt/c/Users/me/AppData`. Any other path stays as it is.
+pub fn to_wsl(path: str) -> str {
+    if path.len() < 3u64 { return path.clone() }
+    if path[1u64..2u64] != ":" { return path.clone() }
+    let end = path[2u64..3u64].clone()
+    if end != "\\" && end != "/" { return path.clone() }
+    let letter = std.text.lower(path[0u64..1u64].clone())
+    "/mnt/$letter/${std.text.replace(path[3u64..path.len()].clone(), "\\", "/")}"
+}
+
+/// `/mnt/c/Users/me/AppData` → `C:\Users\me\AppData`. Any other path stays as it is.
+pub fn to_windows(path: str) -> str {
+    if !path.starts_with("/mnt/") || path.len() < 7u64 { return path.clone() }
+    if path[6u64..7u64] != "/" { return path.clone() }
+    let letter = std.text.upper(path[5u64..6u64].clone())
+    "$letter:\\${std.text.replace(path[7u64..path.len()].clone(), "/", "\\")}"
+}
+
+/// What the setup program says: no question, and the folder when the person gave one.
+pub fn setup_args(dir: str) -> Vec<str> {
+    let out: Vec<str> = ["--quiet"]
+    if !dir.is_empty() { out.push("--dir"); out.push(dir.clone()) }
+    out
+}
+
+/// What `%NAME%` says. It needs the Windows programs, which WSL gives to Linux.
+fn windows_var(name: str) -> str needs { std.sys.Env, std.sys.Process } fails { Stop } {
+    let out = try { run(["cmd.exe", "/c", "echo %$name%"], root())? } catch { _ => fail stop("scripts/gnb install runs in WSL, next to the Windows copy of the app") }
+    let value = out.trim().clone()
+    if value.is_empty() || value.starts_with("%") || !value.contains(":\\") { fail stop("Windows did not answer with %$name%") }
+    value
+}
+
+/// The version of the copy in `dir`, or `""` when there is none.
+fn version_in(dir: str) -> str needs { std.sys.Fs } {
+    let path = "$dir/assets/version.txt"
+    if !there(path) { return "" }
+    let about = try { std.sys.Fs.read_text(path)? } catch { _ => return "" }
+    about.split("\n")[0u64].trim().clone()
+}
+
+/// Starts the installed program and lets it live after this task ends.
+fn open(dir: str) -> () needs { std.sys.Env, std.sys.Process } {
+    let _ = try { run(["powershell.exe", "-NoProfile", "-Command", "Start-Process -FilePath '$dir\\gamenode.exe'"], root())?; true } catch { _ => false }
+}
+
+pub fn install(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let w = wish_of(options)?
+    if std.os.windows() { fail stop("scripts/gnb install runs in WSL; in Windows, start the Setup.exe") }
+    let top = root()
+    if w.build { stage(["--windows", "--release", "--archive"])? }
+    let setup = "$top/dist/GameNode-Desktop-Setup-$VERSION.exe"
+    if !there(setup) { fail stop("$setup is missing: run scripts/gnb stage --windows --release --archive") }
+    let folder = "${to_wsl(windows_var("TEMP")?)}/$TEMP_FOLDER"
+    remove_folder(folder)?
+    make_folder(folder)?
+    copy(setup, "$folder/Setup.exe")?
+    let where = if w.dir.is_empty() { "${windows_var("LOCALAPPDATA")?}\\$INSTALL_FOLDER" } else { to_windows(w.dir.clone()) }
+    say("installing $VERSION in $where")
+    let words: Vec<str> = ["$folder/Setup.exe"]
+    for x in setup_args(w.dir.clone()) { words.push(x.clone()) }
+    let code = run_here(words, folder)?
+    if code != 0u8 { fail stop("the setup program ended with $code; it says why in its own window, and the app may be open or the disk full") }
+    let said = version_in(to_wsl(where.clone()))
+    if said != VERSION { fail stop("nothing of $VERSION is in $where; the version there is \"$said\"") }
+    say("installed $VERSION in $where")
+    if w.open { open(where) }
+}

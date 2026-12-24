@@ -46,6 +46,26 @@ Windows SmartScreen shows a warning for a downloaded copy. The archive for Linux
 Uninstalling keeps the user's data. The `app.gamenode` sign-in address is
 taken only while a sign-in runs, then given back to the program that had it.
 
+### Install the Windows build from WSL
+
+One task does the whole way, so nobody copies files by hand:
+
+```sh
+scripts/gnb install                            # build the release, install it, and open the app
+scripts/gnb install --no-build                 # the setup program that is already in dist/
+scripts/gnb install --no-open                  # install, but do not start the app
+scripts/gnb install --dir 'D:\Games\GameNode'  # another folder; a path of Windows or of WSL
+```
+
+It puts the setup program in the temporary files of Windows, runs it with `--quiet`, and then reads
+`assets/version.txt` of the installed copy: when the version is not the one of this source, it stops
+with a message. It needs the Windows programs, which WSL gives to Linux. In Windows itself, start the
+Setup.exe instead.
+
+The app closes during the installation, so a recap of a session that the person has not opened yet is
+lost. The library, the settings, the sessions and the save copies stay in `%LOCALAPPDATA%\GameNode`;
+the setup program replaces only the files of the program.
+
 | Variable | Use |
 |---|---|
 | `GAMENODE_SERVER_URL`, `GAMENODE_WEB_URL` | Another server. A bad address stops the program with a message |

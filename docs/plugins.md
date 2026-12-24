@@ -73,6 +73,8 @@ The first message is the event `start`. Its `params`:
 Only `scan` is open to all; the others need permissions that only plugins of the app can have. A record may
 have a `target`: a program inside the game folder (`root`, `path`, `arguments`, `working_directory`). The app
 asks the user before it starts such a program for the first time.
+A record may also have `size_bytes`: the room that the game takes on the disk, as the files of the store say it.
+Leave it out when the store does not know; a plugin does not add up the files of a folder.
 
 The `fields` of a record are texts of the plugin, and the app keeps them. One name has a meaning for all stores:
 
@@ -168,7 +170,7 @@ See the examples for complete files. An unknown field is an error.
 | `source_url`, `update_url` | https addresses |
 
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
-`install`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
+`install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
 are optional:
 
 | Field | Type | Contents |

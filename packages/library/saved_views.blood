@@ -11,6 +11,19 @@ pub fn payload_of(l: gn.contract.LibraryLayout, move scope: gn.contract.LibraryS
     gn.contract.SavedViewPayload { scope: if scope is .SavedView(_) { .All } else { move scope }, filters: l.filters.clone(), sort: l.sort, group: l.group, view: l.view }
 }
 
+/// The largest games come first in the "free up space" list. The order from before comes back after it.
+fn enter_free_space(mut m: Machine) {
+    if m.layout.scope is .FreeSpace { return }
+    m.sort_before = .Some(m.layout.sort)
+    m.layout.sort = gn.contract.Sort { key: .SizeOnDisk, direction: .Descending }
+}
+
+pub fn Machine.leave_free_space(mut m: Machine) {
+    if !(m.layout.scope is .FreeSpace) { return }
+    if m.layout.sort.key == gn.contract.SortKey.SizeOnDisk { m.layout.sort = m.sort_before ?? gn.contract.Sort {} }
+    m.sort_before = .None
+}
+
 /// A saved view stays active until the user changes a filter, the order, the groups or the view mode.
 fn reconcile_applied(mut m: Machine) {
     let .SavedView(id) = m.layout.scope.clone() else { m.applied = .None; return }

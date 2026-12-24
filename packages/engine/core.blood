@@ -195,12 +195,14 @@ pub fn Core.tick(mut c: Core) {
     rating_tick(mut c)
     local_tick(mut c)
     tool_tick(mut c)
+    c.m.learn_more()
     copies_tick(mut c)
     update_tick(mut c)
     flow(mut c)
 }
 
 fn start_scope(mut c: Core) {
+    if !(c.settings.preferences.start_scope is .Home | .Last) { c.m.leave_free_space() }
     c.m.layout.scope = match c.settings.preferences.start_scope { .Home | .Last => c.m.layout.scope.clone(), .All => .All, .Installed => .Installed, .Favorites => .Favorites, .Recent => .Recent }
 }
 
@@ -474,6 +476,7 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
     if kind is .Play && seen_running(c, key) { return }
     let .Some(found) = c.m.entries.get_view(key) else { return }
     let e = found.clone()
+    if kind is .Uninstall && (!e.installed || c.play.runs.contains(key)) { return }
     c.launch_seq += 1u64
     let seq = c.launch_seq
     c.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: key.clone(), kind })
@@ -579,7 +582,7 @@ pub fn Core.publish(mut c: Core) {
     c.snap.library = match move watched_view(mut c.m, c.watched) {
         .Some(v) => {
             let next = move v
-            for p in mut next.providers { p.can_install = c.m.provider(p.id) is .Some(x) && x.can_install }
+            for p in mut next.providers { p.can_install = c.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = c.m.provider(p.id) is .Some(y) && y.can_uninstall }
             next.detail = match move std.mem.take(mut next.detail) {
                 .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), ..d })
                 .None => .None

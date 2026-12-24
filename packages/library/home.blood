@@ -108,7 +108,7 @@ pub fn Machine.home(mut m: Machine) -> gn.contract.HomeView {
         v.pick = .Some(home_game(m, m.rows[n]))
         if m.rows[n].status.game_id() is .Some(id) && m.facts.lookup(id) is .Some(f) { v.pick_length = f.main_seconds }
     }
-    v.learning = m.facts_op != 0u64 || m.name_op != 0u64
+    v.learning = m.facts_op != 0u64 && !m.facts_wide || m.name_op != 0u64
     v
 }
 
@@ -130,16 +130,25 @@ fn plan_facts(mut m: Machine) {
     if ids.is_empty() { return }
     let op = m.next_op()
     m.facts_op = op
+    m.facts_wide = false
     m.fx.push(.ReadFacts { op, ids })
 }
 
 fn facts_read(mut m: Machine, op: u64, ids: Vec<u64>, list: Vec<GameFacts>, error: Option<gn.contract.ApiError>) {
     if op != m.facts_op { return }
     m.facts_op = 0u64
-    if error is .Some(_) { m.facts_from = m.now + COVER_RETRY; return }
+    let wide = m.facts_wide
+    m.facts_wide = false
+    if wide { m.facts_wide_from = m.now + WIDE_PAUSE }
+    if error is .Some(_) {
+        // An installed game that waited for the slow question still gets its own.
+        if wide { m.facts_wide_from = m.now + COVER_RETRY; plan_facts(mut m) } else { m.facts_from = m.now + COVER_RETRY }
+        return
+    }
     // A game that the answer leaves out is not asked for again soon.
     for id in ids { m.facts.insert(id, GameFacts { id, read_at: m.now }) }
     for f in list { if ids.contains(f.id) { m.facts.insert(f.id, GameFacts { read_at: m.now, ..f }) } }
+    show_traits(mut m, ids)
     m.fx.push(.SaveFacts(ids.clone()))
     plan_facts(mut m)
 }

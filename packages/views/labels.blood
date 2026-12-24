@@ -146,6 +146,8 @@ pub fn reason(a: App, r: gn.contract.Reason) -> str {
         .TargetUnavailable => a.t("Library::This target is missing or changed. Locate its executable to repair it.")
         .NoLaunchRule => a.t("Library::This store cannot start games from GameNode.")
         .NoInstallRule => a.t("Library::This store cannot install games from GameNode.")
+        .NoUninstallRule => a.t("Library::This store cannot uninstall games from GameNode.")
+        .NotInstalled => a.t("Library::Not installed on this PC")
         .MissingField => a.t("Library::Details this action needs are missing. Rescan to refresh them.")
         .NeedsVerifiedSession => a.t("Library::Your GameNode session is not verified yet. Retry the connection.")
         .NeedsAccount => a.t("Library::Sign in to your GameNode account to use this.")
@@ -166,6 +168,7 @@ pub fn scope_title(a: App, l: gn.contract.LibraryView) -> str {
         .Favorites => a.t("Sidebar::Favorites")
         .Recent => a.t("Sidebar::Recently played")
         .Running => a.t("Sidebar::Running")
+        .FreeSpace => a.t("Sidebar::Free up space")
         .Collection(id) => { for c in l.collections { if c.id == id { return c.name.clone() } }; id.clone() }
         .SavedView(id) => { for v in l.saved_views { if v.id == id { return v.name.clone() } }; "$id" }
     }
@@ -181,6 +184,9 @@ pub fn sort_label(a: App, s: gn.contract.Sort) -> str {
         .Playtime => "Library::Playtime"
         .LastPlayed => "Library::Recently played"
         .DateAdded => "Library::Recently added"
+        .Achievements => "Library::Achievements"
+        .TimeToFinish => "Library::Time to finish"
+        .SizeOnDisk => "Library::Size on disk"
     })
 }
 pub fn group_by_label(a: App, g: gn.contract.GroupBy) -> str {
@@ -201,6 +207,26 @@ pub fn age_label(a: App, x: gn.contract.AgeFilter, added: bool) -> str {
         .LastYear => if added { "Library::This year" } else { "Library::Last year" }
         .OlderThanYear => if added { "Library::Earlier" } else { "Library::Older" }
     })
+}
+pub fn mood_filter_label(a: App, x: gn.contract.MoodFilter) -> str { a.t(match x { .Relax => "Filters::Relaxing", .Story => "Filters::Story", .Challenge => "Filters::Challenge", .Action => "Filters::Action", .Unknown => "Library::Unknown" }) }
+pub fn length_filter_label(a: App, x: gn.contract.LengthFilter) -> str { a.t(match x { .Short => "home.length.short", .Medium => "home.length.medium", .Long => "home.length.long", .Unknown => "Library::Unknown" }) }
+pub fn progress_filter_label(a: App, x: gn.contract.ProgressFilter) -> str { a.t(match x { .NotStarted => "Filters::None yet", .Started => "Filters::In progress", .Complete => "Filters::Complete" }) }
+pub fn size_filter_label(a: App, x: gn.contract.SizeFilter) -> str { a.t(match x { .Under1GB => "Filters::Under 1 GB", .From1To10GB => "Filters::1 to 10 GB", .From10To50GB => "Filters::10 to 50 GB", .Over50GB => "Filters::Over 50 GB", .Unknown => "Library::Unknown" }) }
+
+/// "34 GB", with the number of games whose size nobody told.
+pub fn size_total(a: App, t: gn.contract.SizeTotal) -> str {
+    let more = a.tn("Library::1 game without a known size", "Library::{} games without a known size", t.unknown)
+    if t.unknown == 0u64 { bytes_text(a, t.bytes) } else if t.bytes == 0u64 { more } else { "${bytes_text(a, t.bytes)} + $more" }
+}
+
+/// What the present order compares, when no other part of a row says it.
+pub fn sort_fact(a: App, r: gn.contract.Row, key: gn.contract.SortKey) -> Option<str> {
+    match key {
+        .Achievements => match r.achievements { .Some(x) => .Some(a.t2("Diary::{} of {} achievements", "${x.unlocked}", "${x.total}")), .None => .None }
+        .TimeToFinish => match r.traits.main_seconds { .Some(s) => .Some(a.t1("Library::{} to finish", short_time(a, .Some(s)))), .None => .None }
+        .SizeOnDisk => match r.size_bytes { .Some(b) => .Some(bytes_text(a, b)), .None => .None }
+        _ => .None
+    }
 }
 pub fn playtime_label(a: App, x: gn.contract.PlaytimeThreshold) -> str { a.t(match x { .Any => "Library::Any", .AtLeast10h => "Library::10 h+", .AtLeast100h => "Library::100 h+" }) }
 pub fn played_label(a: App, x: gn.contract.PlayedFilter) -> str { a.t(match x { .Any => "Library::All", .Played => "Library::Played", .Unplayed => "Library::Never played" }) }
@@ -230,6 +256,10 @@ pub fn filter_chips(a: App, l: gn.contract.LibraryView) -> Vec<Chip> {
     if !(f.release is .Any) { out.push(Chip { label: "${a.t("Library::Release")}:", value: release_label(a, f.release), without: gn.contract.LibraryFilters { release: .Any, ..f.clone() } }) }
     if !(f.added is .Any) { out.push(Chip { label: "${a.t("Library::Added")}:", value: age_label(a, f.added, true), without: gn.contract.LibraryFilters { added: .Any, ..f.clone() } }) }
     if !f.execution.is_empty() { out.push(Chip { label: "${a.t("Filters::Execution")}:", value: std.text.join([execution_filter_label(a, x) for x in f.execution], ", "), without: gn.contract.LibraryFilters { execution: [], ..f.clone() } }) }
+    if !f.moods.is_empty() { out.push(Chip { label: "${a.t("Filters::Mood")}:", value: std.text.join([mood_filter_label(a, x) for x in f.moods], ", "), without: gn.contract.LibraryFilters { moods: [], ..f.clone() } }) }
+    if !f.lengths.is_empty() { out.push(Chip { label: "${a.t("Library::Time to finish")}:", value: std.text.join([length_filter_label(a, x) for x in f.lengths], ", "), without: gn.contract.LibraryFilters { lengths: [], ..f.clone() } }) }
+    if !f.progress.is_empty() { out.push(Chip { label: "${a.t("Library::Achievements")}:", value: std.text.join([progress_filter_label(a, x) for x in f.progress], ", "), without: gn.contract.LibraryFilters { progress: [], ..f.clone() } }) }
+    if !f.sizes.is_empty() { out.push(Chip { label: "${a.t("Library::Size on disk")}:", value: std.text.join([size_filter_label(a, x) for x in f.sizes], ", "), without: gn.contract.LibraryFilters { sizes: [], ..f.clone() } }) }
     if f.favorites_only { out.push(Chip { label: a.t("Library::Favorites only"), without: gn.contract.LibraryFilters { favorites_only: false, ..f.clone() } }) }
     if f.running_only { out.push(Chip { label: a.t("Library::Running only"), without: gn.contract.LibraryFilters { running_only: false, ..f.clone() } }) }
     if f.show_hidden { out.push(Chip { label: a.t("Library::Show hidden"), without: gn.contract.LibraryFilters { show_hidden: false, ..f.clone() } }) }

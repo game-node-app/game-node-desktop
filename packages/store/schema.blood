@@ -820,16 +820,80 @@ const UPDATES: str = """
     ALTER TABLE app_state ADD COLUMN update_later_until INTEGER;
     """
 
+/// The filters and orders by mood, length, achievements and size, and the size of a game on this computer.
+const SIZES_AND_MOODS: str = """
+    CREATE TABLE new_views (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        id INTEGER NOT NULL CHECK (id >= 0),
+        name TEXT,
+        position INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        scope TEXT NOT NULL CHECK (scope IN ('All', 'Installed', 'Favorites', 'Recent', 'Running', 'FreeSpace', 'Collection', 'SavedView')),
+        scope_collection_id TEXT,
+        scope_view_id INTEGER,
+        sort_key TEXT NOT NULL CHECK (sort_key IN ('Title', 'Provider', 'MatchStatus', 'GameNodeStatus', 'ReleaseYear', 'Playtime', 'LastPlayed', 'DateAdded', 'Achievements', 'TimeToFinish', 'SizeOnDisk')),
+        sort_direction TEXT NOT NULL CHECK (sort_direction IN ('Ascending', 'Descending')),
+        grouping TEXT NOT NULL CHECK (grouping IN ('None', 'Store', 'GameNodeStatus', 'MatchState', 'Installation', 'ReleaseDecade')),
+        display TEXT NOT NULL CHECK (display IN ('Grid', 'List')),
+        only_installed INTEGER NOT NULL CHECK (only_installed IN (0, 1)),
+        only_owned INTEGER NOT NULL CHECK (only_owned IN (0, 1)),
+        only_shared INTEGER NOT NULL CHECK (only_shared IN (0, 1)),
+        playtime TEXT NOT NULL CHECK (playtime IN ('Any', 'AtLeast10h', 'AtLeast100h')),
+        played TEXT NOT NULL CHECK (played IN ('Any', 'Played', 'Unplayed')),
+        last_played TEXT NOT NULL CHECK (last_played IN ('Any', 'Last7Days', 'Last30Days', 'Last90Days', 'LastYear', 'OlderThanYear')),
+        added TEXT NOT NULL CHECK (added IN ('Any', 'Last7Days', 'Last30Days', 'Last90Days', 'LastYear', 'OlderThanYear')),
+        release TEXT NOT NULL CHECK (release IN ('Any', 'Earlier', 'Unknown', 'Decade')),
+        release_decade INTEGER,
+        favorites_only INTEGER NOT NULL CHECK (favorites_only IN (0, 1)),
+        running_only INTEGER NOT NULL CHECK (running_only IN (0, 1)),
+        show_hidden INTEGER NOT NULL CHECK (show_hidden IN (0, 1)),
+        PRIMARY KEY (account_id, id),
+        CHECK ((id = 0) = (name IS NULL)),
+        CHECK ((scope = 'Collection') = (scope_collection_id IS NOT NULL)),
+        CHECK ((scope = 'SavedView') = (scope_view_id IS NOT NULL)),
+        CHECK ((release = 'Decade') = (release_decade IS NOT NULL))
+    ) STRICT;
+
+    -- The filters of a view that take more than one value.
+    CREATE TABLE new_filters (
+        account_id TEXT NOT NULL,
+        view_id INTEGER NOT NULL,
+        filter TEXT NOT NULL CHECK (filter IN ('store', 'match', 'status', 'execution', 'mood', 'length', 'progress', 'size')),
+        position INTEGER NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (account_id, view_id, filter, position),
+        FOREIGN KEY (account_id, view_id) REFERENCES new_views (account_id, id) ON DELETE CASCADE,
+        CHECK (filter <> 'match' OR value IN ('Matched', 'Ambiguous', 'Unmatched', 'NoGame')),
+        CHECK (filter <> 'status' OR value IN ('Playing', 'Finished', 'Planned', 'Ongoing', 'Dropped', 'InLibrary', 'NotInLibrary')),
+        CHECK (filter <> 'execution' OR value IN ('Native', 'Proton', 'Unknown')),
+        CHECK (filter <> 'mood' OR value IN ('Relax', 'Story', 'Challenge', 'Action', 'Unknown')),
+        CHECK (filter <> 'length' OR value IN ('Short', 'Medium', 'Long', 'Unknown')),
+        CHECK (filter <> 'progress' OR value IN ('NotStarted', 'Started', 'Complete')),
+        CHECK (filter <> 'size' OR value IN ('Under1GB', 'From1To10GB', 'From10To50GB', 'Over50GB', 'Unknown'))
+    ) STRICT;
+    INSERT INTO new_views SELECT * FROM library_views;
+    INSERT INTO new_filters SELECT * FROM library_view_filters;
+    DROP TABLE library_view_filters;
+    DROP TABLE library_views;
+    ALTER TABLE new_views RENAME TO library_views;
+    ALTER TABLE new_filters RENAME TO library_view_filters;
+    -- Without a value nobody told the size.
+    ALTER TABLE library_entries ADD COLUMN size_bytes INTEGER CHECK (size_bytes >= 0);
+    -- The app measures the folder of a DRM-free game. `sized_at` without a size: the folder was too large to measure.
+    ALTER TABLE local_games ADD COLUMN size_bytes INTEGER CHECK (size_bytes >= 0);
+    ALTER TABLE local_games ADD COLUMN sized_at INTEGER;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
         sql.Migration { version: 3, name: "first page", up: HOME.clone() }, sql.Migration { version: 4, name: "diary", up: DIARY.clone() }
         sql.Migration { version: 5, name: "indexes and icon base", up: INDEXES_AND_ICONS.clone() }, sql.Migration { version: 6, name: "measured play time", up: MEASURED.clone() }
         sql.Migration { version: 7, name: "restored copies", up: RESTORED.clone() }
-        sql.Migration { version: 8, name: "updates of the app", up: UPDATES.clone() }
+        sql.Migration { version: 8, name: "updates of the app", up: UPDATES.clone() }, sql.Migration { version: 9, name: "sizes and moods", up: SIZES_AND_MOODS.clone() }
     ]
 }
-const NEWEST: i64 = 8
+const NEWEST: i64 = 9
 
 /// Applies runtime memory tuning (2 MiB page cache cap instead of 16 MiB default).
 pub fn tune() -> () needs { sql.Db } {

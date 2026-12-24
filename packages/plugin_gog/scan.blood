@@ -107,8 +107,7 @@ fn own_program(key: str, folder: str, info: Info) -> Option<gn.plugin.LaunchTarg
     program(folder, below(folder, value(key, "exe")), value(key, "launchParam"), below(folder, value(key, "workingDir")))
 }
 
-/// The command in the shortcuts that GOG Galaxy itself makes. With the folder, it also starts a game that
-/// Galaxy did not install.
+/// The command in the shortcuts that GOG Galaxy itself makes, with the folder of the game.
 fn by_client(client: str, id: str, folder: str) -> gn.plugin.LaunchTarget {
     gn.plugin.LaunchTarget { root: client.clone(), path: CLIENT_FILE, arguments: ["/command=runGame", "/gameId=$id", "/path=$folder"], working_directory: client.clone() }
 }

@@ -39,6 +39,8 @@ pub struct ProviderRef {
     /// The external game category GameNode matches this store's ids by.
     pub category: Option<u64> = .None
     pub uid_field: Option<str> = .None
+    /// The field of an entry with its own category, for a store that shows the games of others.
+    pub category_field: Option<str> = .None
     pub exclude_ids: Vec<str> = []
 }
 

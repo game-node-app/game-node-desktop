@@ -136,3 +136,41 @@ test "cover addresses stay on the image host" {
     assert cover_address("https://example.com/igdb/image/upload/t_thumb/co1a.jpg") is .None
     assert cover_address("//images.igdb.com/igdb/image/upload/t_thumb/../x.jpg") is .None
 }
+
+fn t_made(id: str, category: str, uid: str, installed: bool, owned: bool) -> Record {
+    let r = Record { id: id.clone(), name: .Some("Game $id"), installed, owned }
+    r.fields.insert("category", category.clone())
+    r.fields.insert("uid", uid.clone())
+    r
+}
+
+fn t_shelf(m: Machine, store_id: str) -> Option<(bool, bool)> { match m.entries.lookup(entry_key("shelf", store_id)) { .Some(e) => .Some((e.installed, e.owned)), .None => .None } }
+
+test "a store without an account says itself which games the user has, and the category of each one" {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([ProviderRef { id: "shelf", name: "Shelf", category_field: .Some("category"), uid_field: .Some("uid") }])
+    m.set_account("ana")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    let records: Vec<Record> = [t_made("a", "5", "11", true, true), t_made("b", "23", "12", false, true), t_made("c", "", "13", true, false), t_made("d", "x5", "14", true, false), t_made("e", "5", "", true, false), t_made("f", "5", "16", false, false)]
+    m.event(.Scanned { op: m.scan_op, provider: "shelf", records, error: .None })
+    assert t_shelf(m, "a") == .Some((true, true)) && t_shelf(m, "b") == .Some((false, true)) && t_shelf(m, "c") == .Some((true, false))
+    // Neither installed nor the user's.
+    assert t_shelf(m, "f") is .None
+    let asked: Vec<(u64, Vec<str>)> = []
+    for f in m.fx { match f { .Lookup { category, uids, .. } => asked.push((category, uids.clone())), _ => {} } }
+    asked.sort_by(|a, b| a.0.cmp(b.0))
+    assert asked == [(5u64, ["11"]), (23u64, ["12"])]
+    // The next scan takes back what is no longer there.
+    m.apply(.Scan)
+    m.event(.Scanned { op: m.scan_op, provider: "shelf", records: [t_made("a", "5", "11", false, true)], error: .None })
+    assert t_shelf(m, "a") == .Some((false, true)) && t_shelf(m, "b") == .Some((false, false)) && t_shelf(m, "c") == .Some((false, false))
+}
+
+test "a scan does not decide about the games of an account" {
+    let m = t_library(1u64)
+    m.event(.CatalogSynced { op: 0u64, provider: "steam", owned: .Skipped, shared: .Skipped })
+    m.apply(.Scan)
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "0", name: .Some("Zero"), owned: true }, Record { id: "9", name: .Some("Nine"), installed: false, owned: true }], error: .None })
+    assert m.entries.lookup("steam:0") is .Some(e) && e.installed && !e.owned
+    assert m.entries.lookup("steam:9") is .None
+}

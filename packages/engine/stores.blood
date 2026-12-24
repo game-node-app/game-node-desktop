@@ -10,6 +10,7 @@ pub struct StoreInfo {
     pub shared_label: Option<str> = .None
     pub category: Option<u64> = .None
     pub uid_field: Option<str> = .None
+    pub category_field: Option<str> = .None
     pub exclude_ids: Vec<str> = []
     /// Games that must not get changed files.
     pub protected_ids: Vec<str> = []
@@ -40,7 +41,7 @@ pub fn StoreInfo.of(m: gn.plugin.Manifest) -> Option<StoreInfo> {
     let .Some(id) = m.provider_id else { return .None }
     let p = m.provider
     .Some(StoreInfo {
-        id: id.clone(), plugin_id: m.id.clone(), name: m.name.clone(), icon: p.icon.clone(), shared_label: p.shared_label.clone(), category: p.category, uid_field: p.uid_field.clone(), exclude_ids: p.exclude_ids.clone(), protected_ids: p.protected_ids.clone()
+        id: id.clone(), plugin_id: m.id.clone(), name: m.name.clone(), icon: p.icon.clone(), shared_label: p.shared_label.clone(), category: p.category, uid_field: p.uid_field.clone(), category_field: p.category_field.clone(), exclude_ids: p.exclude_ids.clone(), protected_ids: p.protected_ids.clone()
         launch: p.launch.clone(), install: p.install.clone(), details: p.details.clone(), achievements_page: p.achievements_page.clone(), captures: p.captures.clone()
         playtime_source: match p.playtime { .Some(t) => t.source.clone(), .None => "" }, counter_account: match p.playtime { .Some(t) => t.needs_account, .None => false }
         has_counter: m.has("playtime.counter"), has_catalog: m.has("library.catalog"), has_shared: p.shared_label is .Some(_), has_achievements: m.has("achievements.read")
@@ -51,7 +52,7 @@ pub fn StoreInfo.of(m: gn.plugin.Manifest) -> Option<StoreInfo> {
 pub fn StoreInfo.provider(s: StoreInfo) -> gn.library.ProviderRef {
     gn.library.ProviderRef {
         id: s.id.clone(), name: s.name.clone(), icon: s.icon.clone(), shared_label: s.shared_label.clone(), can_launch: !s.launch.is_empty(), can_install: !s.install.is_empty(), can_details: !s.details.is_empty()
-        has_catalog: s.has_catalog, category: s.category, uid_field: s.uid_field.clone(), exclude_ids: s.exclude_ids.clone()
+        has_catalog: s.has_catalog, category: s.category, uid_field: s.uid_field.clone(), category_field: s.category_field.clone(), exclude_ids: s.exclude_ids.clone()
     }
 }
 
@@ -60,13 +61,13 @@ pub fn StoreInfo.page(s: StoreInfo, kind: gn.contract.LaunchKind) -> str { match
 /// A game that must not get changed files, by the plugin of its store.
 fn is_protected(c: Core, key: str) -> bool { for s in c.stores { if s.info.id == gn.contract.provider_of(key) { return s.info.protected_ids.contains(gn.contract.store_id_of(key)) } }; false }
 
-/// Puts a store id into an address. An id with other characters than letters, digits, `-`, `_` and `.` gives "".
 /// Only letters, digits, `-`, `_` and `.`, so that a value cannot change the form of an address.
 fn address_part(s: str) -> bool {
     for n in 0..s.len() { let c = s.byte(n); if !(std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.') { return false } }
     !s.is_empty() && s.len() <= 200u64
 }
 
+/// Puts a store id into an address. An id with other characters than letters, digits, `-`, `_` and `.` gives "".
 pub fn fill_id(address: str, id: str) -> str { if address.is_empty() || !address_part(id) { "" } else { std.text.replace(address, "{id}", id) } }
 
 /// The same, and puts the fields of the game in the place of their names. A field that is missing or has other
@@ -142,7 +143,7 @@ fn records_of(a: gn.plugin.ScanAnswer) -> Vec<gn.library.Record> {
     for r in a.records {
         if out.len() >= MOST_GAMES { break }
         if !good_id(r.id) || !seen.insert(r.id.clone()) { continue }
-        out.push(gn.library.Record { id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), fields: r.fields.clone(), target: match r.target { .Some(t) => target_of(t), .None => .None } })
+        out.push(gn.library.Record { id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), installed: r.installed, owned: r.owned, fields: r.fields.clone(), target: match r.target { .Some(t) => target_of(t), .None => .None } })
     }
     out
 }

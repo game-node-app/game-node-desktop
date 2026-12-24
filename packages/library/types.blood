@@ -46,6 +46,9 @@ pub struct Record {
     pub id: str
     pub name: Option<str> = .None
     pub install_dir: str = ""
+    pub installed: bool = true
+    /// Only for a store without a catalog: its own files say that the user has the game.
+    pub owned: bool = false
     pub fields: Map<str, str> = Map.new()
     pub target: Option<TargetSpec> = .None
 }

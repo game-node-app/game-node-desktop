@@ -186,11 +186,19 @@ pub fn Machine.network_block(m: Machine) -> Option<gn.contract.Reason> {
 /// The same for what needs no account.
 fn search_block(m: Machine) -> Option<gn.contract.Reason> { if m.access is .Guest { .None } else { m.network_block() } }
 
+/// The number of a category in the field of an entry.
+fn category_of(text: str) -> Option<u64> {
+    if text.is_empty() || text.len() > 6u64 { return .None }
+    for n in 0..text.len() { if !std.text.is_ascii_digit(text.byte(n)) { return .None } }
+    .Some(std.num.parse_u64(text) ?? return .None)
+}
+
 /// The match category and the id GameNode knows the entry by, as one text key.
 fn lookup_uid(m: Machine, e: Entry) -> Option<(u64, str)> {
     for p in m.providers {
         if p.id != e.provider { continue }
-        let .Some(category) = p.category else { return .None }
+        let own = match p.category_field { .Some(f) => category_of(e.field(f)), .None => p.category }
+        let .Some(category) = own else { return .None }
         if p.uid_field is .Some(f) {
             let uid = e.field(f)
             return if uid.is_empty() { .None } else { .Some((category, uid)) }
@@ -519,17 +527,22 @@ fn scanned(mut m: Machine, op: u64, provider: str, records: Vec<Record>, error: 
 
 fn merge_scan(mut m: Machine, provider: str, records: Vec<Record>) {
     let now = m.now
+    // Without a catalog, only the scan says which games the user has.
+    let local = match m.provider(provider) { .Some(p) => !p.has_catalog, .None => false }
     let old: Map<str, Target> = Map.new()
     for e in m.entries.values_view() { if e.provider == provider { if e.target is .Some(t) { old.insert(e.key.clone(), t.clone()) } } }
     change_entries(mut m, provider, |mut e| {
         e.installed = false
+        if local { e.owned = false }
         if e.target is .Some(t) { e.target = .Some(Target { available: false, reported_at: now, ..t.clone() }) }
     })
     for r in records {
+        let has = local && r.owned
+        if !r.installed && !has { continue }
         let key = entry_key(provider, r.id)
-        let e = Entry { key: key.clone(), provider: provider.clone(), store_id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), fields: r.fields.clone(), installed: true, first_seen: now }
+        let e = Entry { key: key.clone(), provider: provider.clone(), store_id: r.id.clone(), name: r.name.clone(), install_dir: r.install_dir.clone(), fields: r.fields.clone(), installed: r.installed, owned: has, first_seen: now }
         if m.entries.get_view(key) is .Some(was) {
-            e.owned = was.owned
+            if !local { e.owned = was.owned }
             e.shared = was.shared
             e.first_seen = was.first_seen
         }

@@ -113,12 +113,15 @@ pub struct LaunchTarget {
     pub working_directory: str = ""
 }
 
-/// An installed game.
+/// A game that the plugin found on this computer.
 @derive(std.Json)
 pub struct Record {
     pub id: str
     pub name: Option<str> = .None
     pub install_dir: str = ""
+    pub installed: bool = true
+    /// The files of the store say that the user has the game. Only a store without an account in the app uses it.
+    pub owned: bool = false
     pub fields: Map<str, str> = Map.new()
     pub target: Option<LaunchTarget> = .None
 }

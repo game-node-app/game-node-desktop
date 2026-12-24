@@ -30,7 +30,7 @@ test "only an official provider describes a sign-in window and addresses" {
 }
 
 test "only an official provider describes the ids of a store and its shared games" {
-    for field in ["\"category\":1", "\"uid_field\":\"namespace\"", "\"uid_field\":\"\"", "\"shared_label\":\"Shop Family\"", "\"playtime\":{\"source\":\"shop\"}", "\"process_rules\":{\"programs\":[\"run\"],\"variables\":[\"SHOP_ID\"]}", "\"icon_hosts\":[\"shop.example\"]", "\"captures\":\"shots/{id}\""] {
+    for field in ["\"category\":1", "\"uid_field\":\"namespace\"", "\"uid_field\":\"\"", "\"uid_field\":\"uid\",\"category_field\":\"category\"", "\"shared_label\":\"Shop Family\"", "\"playtime\":{\"source\":\"shop\"}", "\"process_rules\":{\"programs\":[\"run\"],\"variables\":[\"SHOP_ID\"]}", "\"icon_hosts\":[\"shop.example\"]", "\"captures\":\"shots/{id}\""] {
         let store = with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\",\"provider\":{$field}")
         store = std.text.replace(store, "library.read", "library.discovery")
         assert why(store, false) == "provider_official"
@@ -71,6 +71,13 @@ test "a store names its part of the list of save folders" {
     assert why(provider_with("\"save_list\":\"shop\""), true) == "save_list"
     assert why(provider_with("\"category\":7,\"save_list\":\"Shop List\""), true) == "save_list"
     assert why(provider_with("\"category\":7,\"save_list\":\"shop\""), false) == "provider_official"
+}
+
+test "a program with the games of many stores has the category in each record" {
+    assert why(provider_with("\"uid_field\":\"uid\",\"category_field\":\"category\""), true) == ""
+    for bad in ["\"category_field\":\"category\"", "\"category\":1,\"uid_field\":\"uid\",\"category_field\":\"category\"", "\"uid_field\":\"uid\",\"category_field\":\"The Category\"", "\"uid_field\":\"uid\",\"category_field\":\"\""] { assert why(provider_with(bad), true) == "category_field" }
+    let r = decode<Record>("{\"id\":\"1\"}")?
+    assert r.installed && !r.owned
 }
 
 test "a path stays inside the package" {

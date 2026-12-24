@@ -151,6 +151,8 @@ pub struct Provider {
     /// The number of the store in GameNode's list of external games, and the field with its id there.
     pub category: Option<u64> = .None
     pub uid_field: Option<str> = .None
+    /// The field of a record with its own category, for a program that shows the games of more than one store.
+    pub category_field: Option<str> = .None
     /// The part of the public list of save folders that has the ids of this store. They are the ids of `category`.
     pub save_list: str = ""
     /// The name of a picture of the app's icon set.
@@ -339,8 +341,9 @@ pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
     if !official {
         if p.login is .Some(_) { fail no("provider_official", "login") }
         if !p.launch.is_empty() || !p.install.is_empty() || !p.details.is_empty() || !p.achievements_page.is_empty() { fail no("provider_official", "addresses") }
-        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
+        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.category_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
     }
+    if p.category_field is .Some(f) { if p.category is .Some(_) || p.uid_field is .None || !all_in(f, "_") || f.len() > 48u64 { fail no("category_field", f) } }
     if p.process_rules is .Some(r) { if !r.valid() { fail no("process_rules", "") } }
     if !p.captures.is_empty() && !valid_captures(p.captures) { fail no("captures", p.captures) }
     if !p.save_list.is_empty() && (p.category is .None || !all_in(p.save_list, "-_") || p.save_list.len() > 48u64) { fail no("save_list", p.save_list) }

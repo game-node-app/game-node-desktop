@@ -18,8 +18,12 @@ pub enum SubmitStop { Finished, Unauthorized, Unavailable }
 
 struct Run { started: i64, last_seen: i64, session: str, pids: Vec<u32> = [], first: i64 }
 
-/// How processes of an entry count. A DRM-free game lists its executables.
-struct Watched { key: str, dir: str, provider: str, store_id: str, by_app: bool, manual: bool, gameplay: Vec<str> = [], launchers: Vec<str> = [], game_id: Option<u64>, depth: u64 = 0 }
+/// The field of an entry with the one program of its game; see docs/plugins.md.
+const PROGRAM_FIELD: str = "executable"
+
+/// How processes of an entry count. A DRM-free game lists its executables. With `program`, only a process of exactly
+/// that program counts, and none when it is empty.
+struct Watched { key: str, dir: str, program: Option<str> = .None, provider: str, store_id: str, by_app: bool, manual: bool, gameplay: Vec<str> = [], launchers: Vec<str> = [], game_id: Option<u64>, depth: u64 = 0 }
 
 pub struct Play {
     pub prefs: gn.store.SyncPrefs = gn.store.SyncPrefs {}
@@ -129,6 +133,7 @@ fn watched(c: Core) -> Vec<Watched> {
         for s in c.stores { if s.info.id == e.provider { by_app = linux && s.info.process_rules is .Some(_) } }
         let dir = folder_text(e.install_dir)
         let w = Watched { key: e.key.clone(), depth: dir.len(), dir, provider: e.provider.clone(), store_id: e.store_id.clone(), by_app, manual, game_id: c.m.match_status(e).game_id() }
+        if !manual && e.fields.get_view(PROGRAM_FIELD) is .Some(p) { w.program = .Some(folder_text(p.trim())) }
         if manual {
             for g in c.local.games { let r = g.r.clone(); if r.id == e.store_id { for g in r.gameplay { w.gameplay.push(folder_text(g)) }; for l in r.launchers { w.launchers.push(folder_text(l)) }; if w.gameplay.is_empty() { w.gameplay.push(folder_text(r.executable)) } } }
         }
@@ -146,6 +151,7 @@ fn owner_of_exe(p: gn.os.Process, exe: str, list: Vec<Watched>) -> str {
     for w in list {
         if w.manual { continue }
         if w.by_app { if p.app == w.key { return w.key.clone() }; continue }
+        if w.program is .Some(only) { if !only.is_empty() && exe == only { return w.key.clone() }; continue }
         if exe != w.dir && gn.contract.path_holds(w.dir, exe) && w.depth > depth { best = w.key.clone(); depth = w.depth }
     }
     best

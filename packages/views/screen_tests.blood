@@ -957,3 +957,49 @@ test "the buttons of the update message work on the first page" {
     r.click("shell/body/home/s/b/a/m-Later")
     assert r.a.out.any(|c| c is .Update(.Later))
 }
+
+fn match_snapshot(query: str, no_results: bool) -> gn.contract.Snapshot {
+    let snap = signed_snapshot()
+    snap.library = .Some(gn.contract.LibraryView {
+        match_dialog: .Some(gn.contract.MatchDialogView {
+            entry_key: "steam:99"
+            detected_name: "Unknown Game"
+            provider_name: "Steam"
+            query: query.clone()
+            no_results
+        })
+    })
+    snap
+}
+
+test "the match dialog searches on Enter, on the Search button, and automatically after typing" {
+    let a = App {}
+    a.show(match_snapshot("Unknown Game", true))
+    let r = rig(move a)
+    let field = "match-dialog/at/win/c/body/b/l/f/q/match-field/f/in"
+    let go = "match-dialog/at/win/c/body/b/l/f/q/go"
+    assert r.has(field) && r.has(go)
+
+    // Focus the field, type a new query, and press Enter: sends SearchMatch immediately.
+    r.focus(field)
+    r.send_msg(.Fill { name: "match", text: "Witcher" })
+    r.a.out.clear()
+    r.key(.Enter)
+    assert r.a.out.any(|c| c is .Library(.SearchMatch))
+
+    // Clicking the Search button also sends SearchMatch.
+    r.a.out.clear()
+    r.click(go)
+    assert r.a.out.any(|c| c is .Library(.SearchMatch))
+
+    // Typing without pressing Enter triggers SearchMatch automatically after the 300 ms debounce.
+    r.focus(field)
+    r.a.out.clear()
+    let now = 1_000_000_000u64
+    r.send(.Tick { now_ns: now })
+    r.send(.Commit { text: " 3", composed: false })
+    assert r.a.out.any(|c| c is .Library(.SetMatchQuery(_)))
+    assert !r.a.out.any(|c| c is .Library(.SearchMatch))
+    r.send(.Tick { now_ns: now + 350_000_000u64 })
+    assert r.a.out.any(|c| c is .Library(.SearchMatch))
+}

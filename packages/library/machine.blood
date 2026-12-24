@@ -978,7 +978,13 @@ fn dispatch(mut m: Machine, input: gn.contract.LibraryInput) {
         .Scan => m.request_scan()
         .OpenMatch => open_match(mut m)
         .CloseMatch => { m.dialog = MatchDialog {} }
-        .SetMatchQuery(q) => { m.dialog.query = q.clone() }
+        .SetMatchQuery(q) => {
+            if m.dialog.query != q {
+                m.dialog.query = q.clone()
+                if q.trim().is_empty() { m.dialog.search = .Idle; m.dialog.games = [] }
+                else if m.dialog.search is .Done | .Failed(_) && m.dialog.games.is_empty() { m.dialog.search = .Idle }
+            }
+        }
         .SetMatchPlatformFilter(on) => platform_filter(mut m, on)
         .SearchMatch => search_match(mut m)
         .SelectMatch(id) => select_match(mut m, id)

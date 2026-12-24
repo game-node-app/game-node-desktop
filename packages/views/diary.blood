@@ -152,8 +152,9 @@ fn save_note(a: App, name: str, note: gn.contract.DiaryNote) -> Msg {
 }
 
 fn note_field(a: App, mut v: ui.View<Msg>, name: str, hint: str, save: Msg) {
-    v.row("f", ui.Box { h: .Hug }, |mut v| { field_input(a, mut v, "i", name, hint, hint, gn.uikit.Input { h: 36.0, icon: .Some(.Pencil), size: 14.0 }) })
-    v.on_input(|move e| match e.kind { .Key { key, .. } => if key is .Enter { .Send(save.clone()) } else { .Pass }, _ => .Pass })
+    v.row("f", ui.Box { h: .Hug }, |mut v| {
+        field_input_key(a, mut v, "i", name, hint, hint, gn.uikit.Input { h: 36.0, icon: .Some(.Pencil), size: 14.0 }, |key| if key is .Enter { .Send(save.clone()) } else { .Pass })
+    })
 }
 
 fn composer(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, w: f32) {

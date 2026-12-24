@@ -110,10 +110,10 @@ fn line_box(a: App, mut v: ui.View<Msg>, key: str, name: str, label: str, w: f32
                 v.col_ix(n, ui.Box { h: .Fixed { pt: 19.0 }, justify: .Center }, |mut v| {
                     let next = "$name#${n + 1u64}"
                     let back = if n > 0u64 { "$name#${n - 1u64}" } else { "" }
-                    field_bare(a, mut v, "$name#$n", label, "", 13.0)
-                    v.on_input(|move e| match e.kind {
-                        .Key { key, .. } => if key is .Enter | .Down { if n + 1u64 < count { .Send(.Focus(next.clone())) } else { .Pass } } else if key is .Up { if n > 0u64 { .Send(.Focus(back.clone())) } else { .Pass } } else { .Pass }
-                        _ => .Pass
+                    field_bare_key(a, mut v, "$name#$n", label, "", 13.0, |key| {
+                        if key is .Enter | .Down { if n + 1u64 < count { .Send(.Focus(next.clone())) } else { .Pass } }
+                        else if key is .Up { if n > 0u64 { .Send(.Focus(back.clone())) } else { .Pass } }
+                        else { .Pass }
                     })
                 })
             }

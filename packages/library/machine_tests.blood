@@ -131,6 +131,21 @@ test "a match chosen by the user wins over the lookup" {
     assert t_view(mut m).rows[0].status == gn.contract.MatchStatus.Matched { game_id: 5u64, source: .Chosen }
 }
 
+test "editing the match query clears stale empty results and searches the new text" {
+    let m = t_library(1u64)
+    t_match_all(mut m, 1u64)
+    m.apply(.Select { key: "steam:0", mode: .Replace })
+    m.apply(.OpenMatch)
+    let .Running(op) = m.dialog.search else { assert false; return }
+    m.event(.Searched { op, purpose: .Match, games: [], complete: true, error: .None })
+    assert t_view(mut m).match_dialog is .Some(d) && d.no_results
+    m.apply(.SetMatchQuery("Witcher"))
+    assert t_view(mut m).match_dialog is .Some(d) && !d.no_results && d.query == "Witcher"
+    m.fx.clear()
+    m.apply(.SearchMatch)
+    assert m.fx.any(|e| e is .Search { query, purpose, .. } && query == "Witcher" && purpose is .Match)
+}
+
 test "cover addresses stay on the image host" {
     assert cover_address("//images.igdb.com/igdb/image/upload/t_thumb/co1a.jpg") == Option.Some("https://images.igdb.com/igdb/image/upload/t_cover_big/co1a.jpg")
     assert cover_address("https://example.com/igdb/image/upload/t_thumb/co1a.jpg") is .None

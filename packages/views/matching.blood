@@ -74,8 +74,11 @@ pub fn match_dialog(a: App, mut v: ui.View<Msg>, d: gn.contract.MatchDialogView)
         v.col("l", ui.Box { w: .Fixed { pt: left }, h: .Fixed { pt: inner }, gap: 12.0 }, |mut v| {
             v.col("f", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
                 gn.uikit.txt(mut v, "l", a.t("Library::Search GameNode"), gn.uikit.Ink { size: 12.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_SECONDARY })
-                field_input(a, mut v, "match-field", "match", a.t("Library::Search GameNode"), "", gn.uikit.Input { icon: .Some(.Search), focused: true })
-                v.on_input(|move e| match e.kind { .Key { key, .. } => if key is .Enter { .Send(.Lib(.SearchMatch)) } else { .Pass }, _ => .Pass })
+                let can_search = !d.searching && !a.text("match").trim().is_empty() && d.search_blocked is .None
+                v.row("q", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    field_input_key(a, mut v, "match-field", "match", a.t("Library::Search GameNode"), "", gn.uikit.Input { icon: .Some(.Search), focused: true }, |key| if key is .Enter { .Send(.Lib(.SearchMatch)) } else { .Pass })
+                    gn.uikit.button(mut v, "go", a.t("Library::Search"), gn.uikit.Btn { disabled: !can_search, loading: d.searching }, .Lib(.SearchMatch))
+                })
             })
             if d.platform_filter is .Some(p) {
                 v.row("pf", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {

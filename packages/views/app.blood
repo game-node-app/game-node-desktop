@@ -51,6 +51,8 @@ pub enum Msg {
     CloseMenu
     /// Opens the match window for each selected game in turn.
     MatchAll
+    /// Runs a debounced match dialog search when its generation is still current.
+    MatchAutoSearch(u64)
     Tip { text: str, at: ui.Rect }
     Untip
     Show(Dialog)
@@ -192,6 +194,8 @@ pub struct App {
     sent_columns: u64 = 0
     /// Text edits sent to the backend; see `Snapshot.edits`.
     edits: u64 = 0
+    /// Generation counter for debounced match-dialog search.
+    match_search_gen: u64 = 0
 }
 
 pub fn App.t(a: App, key: str) -> str { gn.i18n.tr(a.loc, key) }
@@ -249,7 +253,7 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
         if current && a.text("search") != l.search { a.set_text("search", l.search) }
         if l.catalog.query != a.text("catalog") && l.catalog.query.is_empty() && !(a.page is .Catalog) { a.set_text("catalog", "") }
         if l.match_dialog is .Some(m) {
-            if a.value("match-for") != m.entry_key { a.values.insert("match-for", m.entry_key.clone()); a.set_text("match", m.query) }
+            if a.value("match-for") != m.entry_key { a.values.insert("match-for", m.entry_key.clone()); a.set_text("match", m.query); a.match_search_gen += 1u64 }
         } else { let _ = a.values.remove("match-for") }
         if current && l.add_dialog is .Some(d) && d.new_collection is .Some(n) { if n.name != a.text("new-collection") { a.set_text("new-collection", n.name) } }
     }
@@ -320,7 +324,11 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .None => {}
         .Do(c) => { close_menu(mut a); send(mut a, move c) }
-        .Lib(i) => { close_menu(mut a); send(mut a, .Library(move i)) }
+        .Lib(i) => {
+            close_menu(mut a)
+            if i is .SearchMatch | .CloseMatch | .ConfirmMatch | .MarkNoGame | .ClearMatch | .OpenMatch { a.match_search_gen += 1u64 }
+            send(mut a, .Library(move i))
+        }
         .All(list) => { for m in move list { update(mut a, move m, mut cmds) } }
         .Go(p) => { close_menu(mut a); if p is .Summary { let at = a.summary_at; open_summary(mut a, at); return }; if p is .Catalog && !(a.page is .Catalog) { want(mut a, "catalog") }; a.page = p }
         .Scope(s) => {
@@ -337,6 +345,11 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let from: Vec<str> = []
             if a.snap.library is .Some(l) { keys = reviewable(l); from = l.selected.clone() }
             if !keys.is_empty() { a.queue = move keys; a.queue_from = move from; a.queue_on = true; next_match(mut a) }
+        }
+        .MatchAutoSearch(gen) => {
+            if gen == a.match_search_gen && a.snap.library is .Some(l) && l.match_dialog is .Some(_) && !a.text("match").trim().is_empty() {
+                send(mut a, .Library(.SearchMatch))
+            }
         }
         .Tip { text, at } => { a.tip = move text; a.tip_at = at }
         .Untip => a.tip = ""
@@ -358,8 +371,14 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if t is .Backups { open_backups(mut a) }
             if !shown { a.set_text("settings-search", ""); open(mut a, .Settings, mut cmds) }
         }
-        .Edit { name, change } => edit(mut a, name, change)
-        .Fill { name, text } => { a.set_text(name, text); typed(mut a, name) }
+        .Edit { name, change } => {
+            if edit(mut a, name, change) && name == "match" { queue_match_search(mut a, mut cmds) }
+        }
+        .Fill { name, text } => {
+            a.set_text(name, text)
+            typed(mut a, name)
+            if name == "match" { queue_match_search(mut a, mut cmds) }
+        }
         .Press { key, button, clicks, mods, x, y } => press(mut a, key, button, clicks, mods, x, y)
         .Wheel { list, dy, view, total } => {
             let most = std.num.max<f32>(0.0, total - view)
@@ -486,13 +505,22 @@ fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) {
     a.dialogs.push(move d)
 }
 
-fn edit(mut a: App, name: str, change: ui.FieldChange) {
+fn queue_match_search(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    a.match_search_gen += 1u64
+    let trimmed = a.text("match").trim()
+    if gn.text.count(trimmed) >= 2u64 {
+        cmds.after(std.time.millis(300), .MatchAutoSearch(a.match_search_gen))
+    }
+}
+
+fn edit(mut a: App, name: str, change: ui.FieldChange) -> bool {
     let f = a.fields.lookup(name) ?? ui.TextField {}
     let before = f.value.clone()
     let _ = f.apply_change(change)
     let changed = f.value != before
     a.fields.insert(name.clone(), move f)
     if changed { if name == "view-name" { a.values.insert("view-touched", "1") }; typed(mut a, name) }
+    changed
 }
 
 /// What the text of field `name` means to the backend.

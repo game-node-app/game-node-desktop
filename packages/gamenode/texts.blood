@@ -5,6 +5,7 @@ fn host_texts(l: gn.i18n.Locale) -> gn.engine.HostTexts {
     gn.engine.HostTexts {
         tray_open: gn.i18n.tr(l, "Tray::Open GameNode")
         tray_quit: gn.i18n.tr(l, "Tray::Quit")
+        tray_running: gn.i18n.tr(l, "Tray::Playing {} · since {}")
         drm_free: gn.i18n.tr(l, "Detail::DRM-free")
         recap_title: gn.i18n.tr(l, "Recap::You played {}")
         recap_text: gn.i18n.tr(l, "Recap::{} in this session. Click to see the recap.")

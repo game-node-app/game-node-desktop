@@ -6,6 +6,8 @@ namespace gn.engine
 pub struct HostTexts {
     pub tray_open: str
     pub tray_quit: str
+    /// The game that runs, then the time of its start.
+    pub tray_running: str
     /// The name of the provider of the DRM-free games.
     pub drm_free: str
     /// The notification after a session: the game, then its time.
@@ -33,7 +35,7 @@ pub struct HostTexts {
 /// For programs that show no windows, such as the tests.
 pub fn HostTexts.none() -> HostTexts {
     HostTexts {
-        tray_open: "", tray_quit: "", drm_free: "", recap_title: "", recap_text: "", hours: "", hours_minutes: "", minutes: "", pick_watch: "", pick_game: "", kind_game: "", pick_cover: "", kind_cover: "", pick_save_folder: "", pick_save_file: ""
+        tray_open: "", tray_quit: "", tray_running: "", drm_free: "", recap_title: "", recap_text: "", hours: "", hours_minutes: "", minutes: "", pick_watch: "", pick_game: "", kind_game: "", pick_cover: "", kind_cover: "", pick_save_folder: "", pick_save_file: ""
         pick_backups: "", pick_target: "", kind_target: "", pick_plugin: "", kind_plugin: "", pick_plugin_folder: "", pick_plugin_program: ""
     }
 }

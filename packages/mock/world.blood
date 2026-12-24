@@ -9,6 +9,9 @@ pub struct World {
     made: Map<str, gn.library.Collection> = Map.new()
     next: u64 = 1000
     held: Vec<gn.library.Event> = []
+    ratings: Map<u64, u64> = Map.new()
+    /// The rating that the server of the scenario did not take.
+    unsaved: Map<u64, u64> = Map.new()
     ach: str = ""
     /// The session of a diary that was deleted last.
     dropped: Option<gn.contract.DiarySession> = .None
@@ -224,7 +227,7 @@ fn publish(mut w: World) {
         if next.detail is .Some(d) {
             let steam = d.row.provider == "steam"
             let counts = gn.contract.AchievementSummary { state: .Ready, unlocked: 31u64, total: 58u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "ACH_0", name: "Achievement 1", unlocked_at: .Some(w.snap.now - 300) }), last_success_at: .Some(w.snap.now - 60) }
-            next.detail = .Some(gn.contract.DetailView { achievement_backend: steam, achievements: if steam { .Some(move counts) } else { .None }, ..d.clone() })
+            next.detail = .Some(gn.contract.DetailView { achievement_backend: steam, achievements: if steam { .Some(move counts) } else { .None }, rating: rating(w, d.row), ..d.clone() })
         }
         w.snap.library = .Some(move next)
     }
@@ -261,6 +264,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .DismissLaunch => { w.snap.launch = .None }
         .StopGame(key) => { let run = w.m.running.clone(); let _ = run.remove(key); w.m.set_running(move run); recap(mut w, key) }
         .Recap(x) => recap_input(mut w, x)
+        .Rating(x) => rating_input(mut w, x)
         .Diary(x) => diary_input(mut w, x)
         .Share(x) => share_input(mut w, x)
         .ApproveTarget { key, revision } => { let _ = w.m.approve_target(key, revision) }
@@ -296,7 +300,7 @@ fn recap(mut w: World, key: str) {
     let r = gn.contract.RecapView { id, entry_key: key.clone(), game_id: row.status.game_id(), title: row.title.clone(), cover_file: row.cover_file.clone(), started_at: w.snap.now - 6120, ended_at: w.snap.now, total_seconds: .Some(6120 + (row.playtime.seconds ?? 0)) }
     if steam { r.achievements = .Ready; r.earned = [achievements(w.snap.now)[1].clone(), achievements(w.snap.now)[0].clone()]; r.unlocked = 31u64; r.all = 58u64 }
     r.blocked = if w.m.network_block() is .Some(why) { .Some(why) } else if r.game_id is .None { .Some(.NotMatched) } else { .None }
-    r.rating = .Known(.None)
+    r.rating = rating(w, row).value
     w.snap.recap = .Some(move r)
 }
 
@@ -315,9 +319,31 @@ fn recap_input(mut w: World, x: gn.contract.RecapInput) {
         .CopyImage(_) => { w.snap.images_copied += 1u64 }
         .Save { status, rating } => {
             if status is .Some(s) { w.m.apply(.SetStatus { keys: [r.entry_key.clone()], status: s }); drain(mut w) }
-            if rating is .Some(_) { w.snap.ratings_sent += 1u64; w.snap.rating_saved = true }
+            if rating is .Some(n) && r.game_id is .Some(id) { rate(mut w, id, n) }
             w.snap.recap = .None
         }
+    }
+}
+
+fn rating(w: World, row: gn.contract.Row) -> gn.contract.RatingView {
+    let blocked = w.m.network_block()
+    let .Some(id) = row.status.game_id() else { return gn.contract.RatingView { blocked } }
+    let value: gn.contract.RecapRating = if blocked is .Some(_) { .NotRead } else if w.s.rating == "loading" { .Reading } else if w.s.rating == "unread" { .Failed } else { .Known(w.ratings.lookup(id)) }
+    gn.contract.RatingView { value, unsaved: w.unsaved.lookup(id), blocked }
+}
+
+fn rate(mut w: World, id: u64, stars: u64) {
+    let ok = w.s.rating != "unsaved"
+    if ok { w.ratings.insert(id, stars); let _ = w.unsaved.remove(id) } else { w.unsaved.insert(id, stars) }
+    w.snap.ratings_sent += 1u64
+    w.snap.rating_saved = ok
+}
+
+fn rating_input(mut w: World, x: gn.contract.RatingInput) {
+    match x {
+        .Set { game_id, rating } => rate(mut w, game_id, rating)
+        .Retry(id) => { w.s.rating = ""; if w.unsaved.lookup(id) is .Some(n) { rate(mut w, id, n) } }
+        .Drop(id) => { let _ = w.unsaved.remove(id) }
     }
 }
 

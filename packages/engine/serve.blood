@@ -44,14 +44,6 @@ fn hand_out(mut c: Core, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Jo
 /// Events that an extension may leave unread.
 const EVENTS_WAIT: u64 = 100
 
-/// The tray icon's title, and its two menu lines.
-fn tray_text(c: Core) -> (str, str, str) {
-    let title = "GameNode"
-    if c.m.running_title() is .Some(t) { title = "GameNode — $t" }
-    let t = host_texts(c)
-    (title, t.tray_open.clone(), t.tray_quit.clone())
-}
-
 /// The snapshot for the interface. The library goes with it: a copy of all rows stays in no other place.
 fn hand_over(mut c: Core) -> gn.contract.Snapshot {
     let library = std.mem.take(mut c.snap.library)
@@ -66,14 +58,14 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
     let c = Core.new(setup.clone(), seconds())
     let ticked: i64 = 0
     let shown: u64 = 0
-    let labels = ("", "", "")
+    let menu = gn.os.TrayMenu {}
     hand_out(mut c, quick, slow, stays, keep, ex)
     while !c.quit {
         let batch: Vec<Msg> = []
         let wait_ns = if c.watched || !c.play.runs.is_empty() { STEP } else { STEP_TRAY }
         if std.sync.Channel.recv_timeout(msgs, wait_ns) is .Ok(m) { batch.push(move m) }
         for _ in 0..400u64 { if std.sync.Channel.try_recv(msgs) is .Ok(m) { batch.push(move m) } else { break } }
-        while gn.os.next_event() is .Some(line) { if line == "tray on" { labels = ("", "", "") }; batch.push(.Outside(line)) }
+        while gn.os.next_event() is .Some(line) { if line == "tray on" { menu = gn.os.TrayMenu {} }; batch.push(.Outside(line)) }
         c.now = seconds()
         let asked = false
         for m in move batch {
@@ -87,8 +79,8 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
         if c.dirty && (asked || at - shown >= CALM) {
             shown = at
             c.publish()
-            let text = tray_text(c)
-            if text != labels { labels = text; gn.os.Native.tray_text(labels.0, labels.1, labels.2) }
+            let next = tray_menu(mut c)
+            if next != menu { menu = move next; gn.os.show_tray(menu) }
             std.sync.Shared.with_mutex(board, |mut b| { b.snap = hand_over(mut c) })
         }
     }

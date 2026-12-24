@@ -537,7 +537,7 @@ fn done_reply() -> Option<Reply> { .Some(Reply {}) }
 fn question(mut c: Core, q: Question) -> Option<Reply> {
     if c.px.questions.len() >= QUESTIONS || c.px.questions.any(|x| x.plugin == q.plugin && !x.asked) { return no_reply("busy") }
     c.px.questions.push(q.clone())
-    c.snap.raise += 1u64
+    raise(mut c, "")
     .None
 }
 

@@ -175,6 +175,7 @@ pub enum Command {
     Account(AccountInput)
     Preference(AppPreferencePatch)
     Recap(RecapInput)
+    Rating(RatingInput)
     Diary(DiaryInput)
     Share(ShareInput)
     SetPlaytimeSource(PlaytimeSource)

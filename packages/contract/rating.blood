@@ -1,0 +1,25 @@
+namespace gn.contract
+
+// The user's rating of a game on GameNode, as the details of the game show it.
+
+@derive(Copy, Eq, Show)
+pub struct RatingView {
+    /// What GameNode has, as far as the app knows. While a new rating goes there, that one.
+    pub value: RecapRating = .NotRead
+    pub sending: bool = false
+    /// A rating that GameNode did not take. `value` is still the old one.
+    pub unsaved: Option<u64> = .None
+    /// Why nothing can be read or saved now.
+    pub blocked: Option<Reason> = .None
+}
+
+/// Every input names its game, because the user can select another one before the engine reads it.
+@derive(Copy, Eq, Show)
+pub enum RatingInput {
+    /// In tenths of a star. The text of the user's review stays as it is.
+    Set { game_id: u64, rating: u64 }
+    /// Sends the rating that was not saved, or reads again the one that could not be read.
+    Retry(u64)
+    /// Forgets the rating that was not saved.
+    Drop(u64)
+}

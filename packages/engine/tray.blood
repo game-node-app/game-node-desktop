@@ -1,0 +1,114 @@
+/// The menu of the tray icon: the game that runs and the games that the user played last. A click starts a
+/// game as the library does. The window opens only when the user must see something.
+namespace gn.engine
+
+const TRAY_GAMES: u64 = 5
+/// How many of the newest sessions the menu looks at. A store tells the end of a session only later.
+const TRAY_SESSIONS: u64 = 40
+
+/// `keys` has every game that was in the menu. The number of a game is its place here plus one and never
+/// belongs to another game, so a click on an old menu finds the right one. `seq` is the start that the
+/// menu asked for last.
+pub struct Tray { keys: Vec<str> = [], seq: u64 = 0 }
+
+fn tray_number(mut c: Core, key: str) -> u64 {
+    for n in 0..c.tray.keys.len() { if c.tray.keys[n] == key { return n + 1u64 } }
+    c.tray.keys.push(key.clone())
+    c.tray.keys.len()
+}
+
+/// The newest games that can start, the last one first. A program that waits for the approval of the user
+/// is one of them: its click opens the window.
+fn tray_recent(c: Core) -> Vec<str> {
+    if !(c.m.phase is .Ready) { return [] }
+    let ends: Map<str, i64> = Map.new()
+    let all = c.play.sessions.len()
+    for n in 0..std.num.min(all, TRAY_SESSIONS) {
+        let s = c.play.sessions[all - 1u64 - n]
+        ends.insert(s.key.clone(), std.num.max(ends.lookup(s.key) ?? 0, s.ended_at ?? s.checkpoint_at))
+    }
+    let top: Vec<(str, i64)> = []
+    for e in c.m.entries.values_view() {
+        if !e.installed || c.m.hidden.contains(e.key) || c.m.excluded.contains(e.key) { continue }
+        let at = ends.lookup(e.key) ?? 0
+        if c.m.playtime.get_view(e.key) is .Some(p) && p.last_played_at is .Some(last) { at = std.num.max(at, last) }
+        if at <= 0 { continue }
+        let place = top.len()
+        while place > 0u64 && (top[place - 1u64].1 < at || top[place - 1u64].1 == at && top[place - 1u64].0 > e.key) { place -= 1u64 }
+        if place >= TRAY_GAMES || !(c.m.play_of(e) is .Available | .Disabled(.TargetNeedsApproval)) { continue }
+        top.push((e.key.clone(), at))
+        let last = top.len() - 1u64
+        while last > place { let x = top[last - 1u64].clone(); top[last - 1u64] = top[last].clone(); top[last] = move x; last -= 1u64 }
+        top.truncate(TRAY_GAMES)
+    }
+    [x.0.clone() for x in top]
+}
+
+/// The game that started last and still runs, with the time of its start.
+fn tray_running(c: Core) -> Option<(str, i64)> {
+    let out: Option<(str, i64)> = .None
+    for (key, at) in c.m.running.entries() {
+        if c.m.hidden.contains(key) || out is .Some(x) && (x.1 > at || x.1 == at && x.0 < key) { continue }
+        if c.m.row(key) is .Some(_) { out = .Some((key.clone(), at)) }
+    }
+    out
+}
+
+fn tray_time(c: Core, at: i64) -> str {
+    let s = ((at + c.setup.info.utc_offset) % 86400 + 86400) % 86400
+    let (h, m) = (s / 3600, s % 3600 / 60)
+    let mm = if m < 10 { "0$m" } else { "$m" }
+    if pt_br(c) { return if h < 10 { "0$h:$mm" } else { "$h:$mm" } }
+    "${if h % 12 == 0 { 12 } else { h % 12 }}:$mm ${if h < 12 { "AM" } else { "PM" }}"
+}
+
+fn tray_menu(mut c: Core) -> gn.os.TrayMenu {
+    let t = host_texts(c)
+    let out = gn.os.TrayMenu { title: "GameNode", open: t.tray_open.clone(), quit: t.tray_quit.clone() }
+    if tray_running(c) is .Some(x) && c.m.row(x.0) is .Some(r) {
+        out.title = "GameNode — ${r.title}"
+        out.running = fill_text(t.tray_running, [gn.os.tray_name(r.title), tray_time(c, x.1)])
+    }
+    let rows: Vec<gn.contract.Row> = []
+    for key in tray_recent(c) { if c.m.row(key) is .Some(r) { rows.push(move r) } }
+    for r in rows {
+        let label = gn.os.tray_name(r.title)
+        // The same game from two stores.
+        if rows.any(|x| x.key != r.key && x.title == r.title) && c.m.provider(r.provider) is .Some(p) { label = "$label (${p.name})" }
+        out.items.push(gn.os.TrayItem { number: tray_number(mut c, r.key), label: move label })
+    }
+    out
+}
+
+/// A click on a game in the menu; `line` ends with its number.
+fn tray_play(mut c: Core, line: str) {
+    let n = std.num.parse_u64(line[gn.os.TRAY_PLAY.len()..line.len()]) ?? 0u64
+    if n == 0u64 || n > c.tray.keys.len() { tray_show(mut c, ""); return }
+    let key = c.tray.keys[n - 1u64].clone()
+    // The game can be gone since the menu opened.
+    let .Some(found) = c.m.entries.get_view(key) else { tray_show(mut c, ""); return }
+    let e = found.clone()
+    match c.m.play_of(e) {
+        .Disabled(.Running) => {}
+        .Available => {
+            c.tray.seq = c.launch_seq + 1u64
+            launch(mut c, key, .Play)
+            // The same start can be on its way already.
+            c.tray.seq = c.launch_seq
+        }
+        _ => tray_show(mut c, key)
+    }
+}
+
+/// A start from the menu that did not work: the details of the game say why.
+fn tray_failed(mut c: Core, seq: u64) {
+    if seq != c.tray.seq { return }
+    c.tray.seq = 0u64
+    if c.snap.launch.clone() is .Some(l) { tray_show(mut c, l.entry_key) }
+}
+
+fn tray_show(mut c: Core, key: str) {
+    raise(mut c, key)
+    set_watched(mut c, true)
+    c.dirty = true
+}

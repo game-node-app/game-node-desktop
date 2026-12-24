@@ -1,0 +1,133 @@
+/// What a release needs beside its two files: `update.json`, which tells the installed apps about it, and
+/// `update.json.sig`, its signature. Both are made after the files, on a computer that has the private key.
+/// The app reads them in `packages/engine/updatework.blood`; docs/releasing.md has the steps.
+namespace gn.dev
+
+/// The bytes before the signed text, so that a signature for the app is good for nothing else.
+/// `gn.engine` has the same text.
+pub const UPDATE_DOMAIN: str = "GameNode/app-update/v1\0"
+/// Where the app has the public keys that it accepts.
+const KEYS_FILE: str = "packages/gamenode/update_keys.blood"
+/// The key file itself, for a computer that builds the releases and keeps it as a secret.
+const KEY_TEXT: str = "GNB_UPDATE_KEY"
+/// The path of the key file.
+const KEY_PATH: str = "GNB_UPDATE_KEY_FILE"
+/// A command that signs a program of Windows. It gets the path of the program as its last word.
+const SIGN: str = "GNB_SIGN"
+const NOTES_MOST: u64 = 4000
+
+/// The same file as `gnplugin keygen` makes.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct KeyFile { schema: u64 = 1, seed: str, development: bool = false }
+
+/// One file of a release.
+@derive(std.Json)
+pub struct ReleaseFile { pub name: str, pub size: u64, pub sha256: str }
+@derive(std.Json)
+pub struct ReleaseNotes { pub en: str, pub pt: str }
+@derive(std.Json)
+pub struct ReleaseInfo { pub schema: u64 = 1, pub version: str, pub date: str, pub notes: ReleaseNotes, pub files: Map<str, ReleaseFile> }
+
+/// The names of the two files that `stage --archive` makes.
+pub fn archive_name(windows: bool) -> str { if windows { "GameNode-Desktop-Setup-$VERSION.exe" } else { "GameNode-Desktop-Blood-$VERSION-linux-x64.tar.gz" } }
+
+/// Reads a key file. The text never appears in a message.
+pub fn seed_of(text: str) -> [u8; 32] fails { Stop } {
+    let k = try { std.json.decode<KeyFile>(text)? } catch { std.json.Bad { .. } => fail stop("the update key is not a key file") }
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(k.seed), .Standard) ?? []
+    if k.schema != 1u64 || raw.len() != 32u64 { fail stop("the update key is not a key file") }
+    let seed: [u8; 32] = [0u8; 32]
+    for n in 0..32u64 { seed[n] = raw[n] }
+    seed
+}
+
+pub fn public_of(seed: [u8; 32]) -> str { std.enc.base64_str(std.crypto.ed25519_public(seed), .Standard) }
+
+/// The signature over the text, as the line in `update.json.sig`.
+pub fn signature_of(text: str, seed: [u8; 32]) -> str {
+    let bytes = std.bytes.of_str(UPDATE_DOMAIN)
+    bytes.push_bytes(std.bytes.of_str(text))
+    "${std.enc.base64_str(std.crypto.ed25519_sign_bytes(seed, bytes), .Standard)}\n"
+}
+
+/// The key comes from a file or from the environment, never from the command line, where other programs see it.
+fn update_key(option: str) -> [u8; 32] needs { std.sys.Env, std.sys.Fs } fails { Stop } {
+    let path = if option.is_empty() { std.os.env(KEY_PATH) ?? "" } else { option.clone() }
+    if !path.is_empty() { return seed_of(text_of(path)?)? }
+    let text = std.os.env(KEY_TEXT) ?? ""
+    if text.is_empty() { fail stop("there is no update key: use --key FILE, $KEY_PATH=FILE or $KEY_TEXT") }
+    seed_of(text)?
+}
+
+/// Makes the key pair of the releases. The private key goes in a new file for this user only.
+fn release_key(path: str) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { Stop } {
+    let full = if path.starts_with("/") { path.clone() } else { "${std.os.env("GNB_HERE") ?? "."}/$path" }
+    let place = std.path.normalize(full)
+    if place.starts_with("${std.path.normalize(root())}/") { fail stop("keep the private key out of the repository: use another folder") }
+    // An answer that is not clear counts as "there": a lost key cannot be made again.
+    if std.sys.Fs.exists(place) ?? true { fail stop("$place exists; a lost key cannot be made again") }
+    let raw = try { std.sys.Random.bytes(32u64)? } catch { _ => fail stop("the system gives no random numbers") }
+    let text = std.json.encode(KeyFile { seed: std.enc.base64_str(raw, .Standard) })
+    make_folder(folder_of(place))?
+    try {
+        let f = std.sys.AtomicFile.create(place, 0o600u32)?
+        try { f.write_all(std.bytes.of_str(text))? } catch { _ => { (move f).abort(); fail stop("cannot write $place") } }
+        (move f).commit()?
+    } catch { _ => fail stop("cannot write $place") }
+    say("public key: ${public_of(seed_of(text)?)}")
+    say("Put the public key in $KEYS_FILE. Keep $place secret, and keep a copy of it in a safe place.")
+}
+
+/// Notes are short plain text: no control characters, and not empty.
+pub fn notes_text(text: str, name: str) -> str fails { Stop } {
+    let t = std.text.replace(text, "\r", "").trim().clone()
+    if t.is_empty() { fail stop("$name is empty") }
+    if t.len() > NOTES_MOST { fail stop("$name is longer than $NOTES_MOST bytes") }
+    for n in 0..t.len() { if t.byte(n) < ' ' && t.byte(n) != '\n' { fail stop("$name has a control character") } }
+    t
+}
+
+/// The description of the files in `dist`.
+pub fn release_text(dist: str, notes: str, date: str) -> str needs { std.sys.Fs } fails { Stop } {
+    let files: Map<str, ReleaseFile> = Map.new()
+    for (system, windows) in [("windows-x64", true), ("linux-x64", false)] {
+        let name = archive_name(windows)
+        if !there("$dist/$name") { fail stop("$dist/$name is not there; make it with scripts/gnb stage${if windows { " --windows" } else { "" }} --release --archive") }
+        let bytes = load("$dist/$name")?
+        files.insert(system.clone(), ReleaseFile { name, size: bytes.len(), sha256: sum(bytes) })
+    }
+    let (en, pt) = ("$notes/$VERSION.en.txt", "$notes/$VERSION.pt.txt")
+    let info = ReleaseInfo { version: VERSION.clone(), date: date.clone(), notes: ReleaseNotes { en: notes_text(text_of(en)?, en)?, pt: notes_text(text_of(pt)?, pt)? }, files }
+    "${std.json.encode(info)}\n"
+}
+
+fn release_info(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let key = ""
+    if rest.len() == 2u64 && rest[0] == "--key" { key = rest[1].clone() } else if !rest.is_empty() { fail stop("unknown option ${rest[0]}\n$USE") }
+    if !key.is_empty() && !key.starts_with("/") { key = "${std.os.env("GNB_HERE") ?? "."}/$key" }
+    let top = root()
+    let seed = update_key(key)?
+    let public = public_of(seed)
+    // An app that does not know this key would refuse the update, and nobody would see it here.
+    if !text_of("$top/$KEYS_FILE")?.contains("\"$public\"") { fail stop("$KEYS_FILE does not have the public key of this private key: $public") }
+    let text = release_text("$top/dist", "$top/release-notes", today())?
+    save("$top/dist/update.json", std.bytes.of_str(text))?
+    save("$top/dist/update.json.sig", std.bytes.of_str(signature_of(text, seed)))?
+    say("$top/dist/update.json\n$top/dist/update.json.sig")
+}
+
+/// The words that sign one file, or none without a command.
+pub fn sign_words(command: str, file: str) -> Vec<str> { if command.trim().is_empty() { [] } else { ["sh", "-c", "$command \"$$1\"", "sh", file.clone()] } }
+
+/// Signs programs of Windows with the command in GNB_SIGN, one after the other. Does nothing without it.
+fn sign_programs(files: Vec<str>, top: str) -> bool needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let command = std.os.env(SIGN) ?? ""
+    if command.trim().is_empty() { return false }
+    for f in files {
+        // The command can have a password in it, so a failure names only the file.
+        if run_here(sign_words(command, f), top)? != 0u8 { fail stop("the command in $SIGN did not sign $f") }
+        say("signed $f")
+    }
+    true
+}

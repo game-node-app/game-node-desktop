@@ -1,0 +1,41 @@
+namespace gn.os
+
+fn scalar(c: u32) -> str { let s = ""; s.push_scalar(c); s }
+
+test "a name in the tray menu is one short line" {
+    assert tray_name("Portal 2") == "Portal 2"
+    assert tray_name("  Two\r\n\tlines \u{A0} here ") == "Two lines here"
+    let long = "The Extremely Long Adventures of a Very Small Robot in Space"
+    let short = tray_name(long)
+    assert short == "The Extremely Long Adventures of a Very Small R…" && short.len() == 50u64
+    // Exactly the room, and a space before the dots.
+    let full = "a".repeat(48u64)
+    assert tray_name(full) == full
+    assert tray_name("${"a".repeat(46u64)} bcd") == "${"a".repeat(46u64)}…"
+    // Wide letters take two places.
+    assert tray_name("界".repeat(24u64)) == "界".repeat(24u64)
+    assert tray_name("界".repeat(25u64)) == "${"界".repeat(23u64)}…"
+}
+
+test "a short name does not end inside a letter" {
+    // An accent and a family of emoji go with their letter, or not at all.
+    let accent = "e${scalar(0x301u32)}"
+    assert tray_name("${"a".repeat(46u64)}${accent}bc") == "${"a".repeat(46u64)}${accent}…"
+    let family = "👩${scalar(0x200Du32)}👧"
+    let cut = tray_name("${"a".repeat(45u64)}${family}xyz")
+    assert cut == "${"a".repeat(45u64)}…"
+}
+
+test "a name from right to left keeps its order in the menu" {
+    let hebrew = "שלום"
+    assert tray_name(hebrew) == "${scalar(0x202Bu32)}$hebrew${scalar(0x202Cu32)}${scalar(0x200Eu32)}"
+    assert tray_name("Portal $hebrew") == "${scalar(0x202Au32)}Portal $hebrew${scalar(0x202Cu32)}${scalar(0x200Eu32)}"
+    // A name cannot turn the text after it.
+    assert tray_name("Game${scalar(0x202Eu32)}exe") == "Gameexe"
+}
+
+test "the menu shows the letters that are keys on each system" {
+    let items: Vec<TrayItem> = [TrayItem { number: 7u64, label: "Ratchet & Clank_2" }, TrayItem { number: 12u64, label: "Portal" }]
+    assert tray_lines(items, true) == "7\tRatchet && Clank_2\n12\tPortal\n"
+    assert tray_lines(items, false) == "7\tRatchet & Clank__2\n12\tPortal\n"
+}

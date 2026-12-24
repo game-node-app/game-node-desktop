@@ -206,6 +206,7 @@ pub struct DetailView {
     pub achievements: Option<AchievementSummary> = .None
     pub detected_target: Option<DetectedTargetView> = .None
     pub suggestions: Vec<SuggestionView> = []
+    pub rating: RatingView = RatingView {}
 }
 
 @derive(Eq)

@@ -17,16 +17,63 @@ const INSIDE: str = "GameNode/"
 
 pub enum Trouble { NoPackage, BadPackage, OtherProgram, NotInstalled, StillRuns, Disk }
 
-/// Where the package starts in the installer, and where it ends; none for the uninstaller.
-pub fn package_at(all: Vec<u8>) -> Option<(u64, u64)> {
-    let n = all.len()
-    if n < 16u64 { return .None }
+fn number_at(b: [u8], at: u64, count: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..count { n |= b[at + i].to_u64() << (i * 8u64).to_u32() }
+    n
+}
+
+/// Reads a slice `[at..at + len]` from `path` without loading the entire self-extracting installer.
+fn read_range(path: str, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } fails { Trouble } {
+    let fd = try { std.sys.Fs.open(path, .Read)? } catch { _ => fail Trouble.Disk }
+    defer { let _ = try { std.sys.Fs.close(move fd)?; true } catch { _ => false } }
+    let out = std.bytes.Bytes.new()
+    let got: u64 = 0
+    while got < len {
+        let step = std.num.min<u64>(len - got, 1_048_576u64)
+        let n = try { std.sys.Fs.read_at(fd, at + got, step, mut out)? } catch { _ => fail Trouble.Disk }
+        if n == 0u64 { fail Trouble.Disk }
+        got += n
+    }
+    out.into_vec()
+}
+
+/// Where the signature of a signed Windows program starts. It is after everything else in the file, so it is
+/// also after the package. Any other file has none, and then the answer is its size.
+fn signature_start(path: str, size: u64) -> u64 needs { std.sys.Fs } fails { Trouble } {
+    if size < 0x40u64 { return size }
+    let head = read_range(path, 0u64, 0x40u64)?
+    if head[0] != 'M' || head[1] != 'Z' { return size }
+    let pe = number_at(head, 0x3cu64, 4u64)
+    if pe + 0xb0u64 > size { return size }
+    let h = read_range(path, pe, 0xb0u64)?
+    if h[0] != 'P' || h[1] != 'E' { return size }
+    // The fifth data directory names the place in the file and the size of the signatures.
+    let at = match number_at(h, 0x18u64, 2u64) { 0x20bu64 => 0xa8u64, 0x10bu64 => 0x98u64, _ => return size }
+    let (start, bytes) = (number_at(h, at, 4u64), number_at(h, at + 4u64, 4u64))
+    if start == 0u64 || bytes == 0u64 || start + bytes > size { size } else { start }
+}
+
+/// Where the package starts in the installer, and where it ends; none for the uninstaller. A signature after
+/// it, and the zero bytes that a signing program puts between them, do not hide it.
+pub fn package_range(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } fails { Trouble } {
+    let size = try { std.sys.Fs.stat(path)?.len } catch { _ => fail Trouble.Disk }
+    let end = signature_start(path, size)?
+    let room = std.num.min<u64>(end, 32u64)
+    if room < 16u64 { return .None }
+    let tail = read_range(path, end - room, room)?
     let mark = std.bytes.of_str(TAIL)
-    for i in 0..8u64 { if all[n - 8u64 + i] != mark[i] { return .None } }
-    let size: u64 = 0
-    for i in 0..8u64 { size = size | (all[n - 16u64 + i].to_u64() << (i * 8u64).to_u32()) }
-    if size == 0u64 || size > n - 16u64 { return .None }
-    .Some((n - 16u64 - size, n - 16u64))
+    let n = room
+    while n >= 16u64 {
+        if tail[n - 8u64..n].to_vec() == mark {
+            let last = end - room + n - 16u64
+            let long = number_at(tail, n - 16u64, 8u64)
+            return if long == 0u64 || long > last { .None } else { .Some((last - long, last)) }
+        }
+        if tail[n - 1u64] != 0u8 { return .None }
+        n -= 1u64
+    }
+    .None
 }
 
 fn same_path(a: str, b: str) -> bool { !a.is_empty() && gn.text.lower(std.text.replace(a, "/", "\\")) == gn.text.lower(std.text.replace(b, "/", "\\")) }
@@ -106,23 +153,44 @@ fn unpack(move zip_bytes: Vec<u8>, next: str) -> Vec<str> needs { Shell, std.sys
     tops
 }
 
+fn moved(from: str, to: str) -> bool needs { std.sys.Fs, std.tasks.Tasks } { patient(|| try { std.sys.Fs.rename(from, to)?; true } catch { _ => false }) }
+
+/// Moves the old files to `old` and the new ones, which are in `next`, to `dir`. When one move fails, all
+/// go back, so that the old version still works.
+fn swap(dir: str, next: str, old: str, tops: Vec<str>) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
+    let done: Vec<(str, bool, bool)> = []
+    let good = true
+    for name in NAMES {
+        if name == MARK { continue }
+        let to = gn.os.join(dir, name)
+        let had = there(to)
+        if had && !moved(to, gn.os.join(old, name)) { good = false; break }
+        let brings = tops.contains(name)
+        if brings && !moved(gn.os.join(next, name), to) { done.push((name.clone(), had, false)); good = false; break }
+        done.push((name.clone(), had, brings))
+    }
+    if good { return true }
+    for d in done {
+        let to = gn.os.join(dir, d.0)
+        if d.2 { let _ = removed(to) }
+        if d.1 { let _ = moved(gn.os.join(old, d.0), to) }
+    }
+    false
+}
+
 /// Puts the files of the package in a folder beside `dir` first. The installed app changes only when
 /// all of them are on the disk.
 pub fn place(move zip_bytes: Vec<u8>, dir: str) -> () needs { Shell, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
     if !free_for_app(dir) { fail Trouble.OtherProgram }
-    let next = "$dir.new"
+    let (next, old) = ("$dir.new", "$dir.old")
     if !removed(next) { fail Trouble.Disk }
     let tops = try { unpack(move zip_bytes, next)? } catch { t => { let _ = removed(next); fail t } }
     // The mark comes first: an installation that stops halfway can be repeated or removed.
     let mark = "{\"product\":$PRODUCT,\"binary\":${std.json.encode(gn.os.join(dir, PROGRAM))}}\n"
-    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write(gn.os.join(dir, MARK), std.bytes.of_str(mark))? } catch { _ => fail Trouble.Disk }
-    for name in NAMES {
-        if name == MARK { continue }
-        let (from, to) = (gn.os.join(next, name), gn.os.join(dir, name))
-        if !removed(to) { fail Trouble.Disk }
-        if tops.contains(name) && !patient(|| try { std.sys.Fs.rename(from, to)?; true } catch { _ => false }) { fail Trouble.Disk }
-    }
+    let good = removed(old) && try { std.sys.Fs.make_dir_all(old)?; std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write(gn.os.join(dir, MARK), std.bytes.of_str(mark))?; true } catch { _ => false } && swap(dir, next, old, tops)
     let _ = removed(next)
+    if !good { fail Trouble.Disk }
+    let _ = removed(old)
 }
 
 /// Removes what an installation made. Other files stay, and then the folder stays too.

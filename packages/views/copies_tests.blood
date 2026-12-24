@@ -1,0 +1,91 @@
+namespace gn.views
+
+fn with_copies(n: u64) -> gn.contract.Snapshot {
+    let s = signed_snapshot()
+    s.now = 1_770_000_000
+    s.copies.listed = true
+    for k in 0..n { s.copies.list.push(gn.contract.DataCopy { id: "c$k", at: s.now - k.to_i64() * 86400, bytes: 1000u64, sessions: k, reason: .Daily }) }
+    s
+}
+
+const DATA: str = "settings/at/win/c/body/b/pane/p1/data"
+
+fn backups_rig(move s: gn.contract.Snapshot) -> Rig {
+    let r = rig(signed_app())
+    r.a.show(move s)
+    r.send_msg(.Settings(.Backups))
+    assert r.has("$DATA/make/s/r/c/b") && r.has("$DATA/restore/s/r/c/b")
+    r
+}
+
+test "the settings make a copy and go back to one after a question" {
+    let r = backups_rig(with_copies(2u64))
+    // The page is there on every system, and reads the folder.
+    assert r.a.out.any(|c| c is .Copies(.Load))
+    r.click("$DATA/make/s/r/c/b")
+    assert r.a.out.any(|c| c is .Copies(.Make))
+    assert !r.has("$DATA/empty")
+    r.click("$DATA/restore/s/r/c/b")
+    assert r.a.showing(.DataCopies)
+    r.send_msg(.Show(.DataRestore("c1")))
+    assert !r.a.out.any(|c| c is .Copies(.Restore(_)))
+    r.click("data-restore/at/d/a/r")
+    assert r.a.out.any(|c| c is .Copies(.Restore(id)) && id == "c1")
+    assert r.a.showing(.DataCopies) && !r.a.showing(.DataRestore("c1"))
+}
+
+test "without copies, and while the data is of a newer version, nothing can be restored" {
+    let r = backups_rig(with_copies(0u64))
+    r.click("$DATA/restore/s/r/c/b")
+    assert !r.a.showing(.DataCopies)
+    let s = with_copies(2u64)
+    s.storage_problem = .Some(.Newer)
+    let r = backups_rig(move s)
+    r.a.out = []
+    r.click("$DATA/restore/s/r/c/b")
+    r.click("$DATA/make/s/r/c/b")
+    assert !r.a.showing(.DataCopies) && !r.a.out.any(|c| c is .Copies(.Make)) && !r.has("$DATA/empty")
+}
+
+test "data that cannot be read offers the copies, and an empty start only after a question" {
+    let r = rig(signed_app())
+    let s = with_copies(2u64)
+    s.storage_problem = .Some(.Unreadable)
+    r.a.show(s.clone())
+    let offers = r.a.toasts.filter(|t| t.id == "storage")
+    assert offers.len() == 1u64 && offers[0].actions.len() == 2u64
+    assert offers[0].actions[0].1 is .Show(.DataCopies) && offers[0].actions[1].1 is .Show(.DataEmpty)
+    r.send_msg(.Settings(.Backups))
+    r.click("$DATA/empty/s/r/c/b")
+    assert r.a.showing(.DataEmpty)
+    r.click("data-empty/at/d/a/c")
+    assert !r.a.showing(.DataEmpty) && !r.a.out.any(|c| c is .Copies(.StartEmpty))
+    r.send_msg(.Show(.DataEmpty))
+    r.click("data-empty/at/d/a/r")
+    assert r.a.out.any(|c| c is .Copies(.StartEmpty))
+    // A newer version, and an update without a copy, offer only the folder.
+    for p in [gn.contract.StorageProblem.Newer, .NotCopied] {
+        s.storage_problem = .Some(p)
+        r.a.show(s.clone())
+        assert r.a.toasts.any(|t| t.id == "storage" && t.actions.len() == 1u64 && t.actions[0].1 is .Do(.OpenDataFolder))
+    }
+}
+
+test "the notes about copies say how it ended" {
+    let r = rig(signed_app())
+    let s = with_copies(1u64)
+    s.copies.made = 1u64
+    r.a.show(s.clone())
+    assert r.a.toasts.any(|t| t.id == COPIES_NOTE && t.tone is .Success)
+    s.copies.work = .Some(.Restoring)
+    r.a.show(s.clone())
+    assert r.a.toasts.any(|t| t.id == COPIES_NOTE && t.busy)
+    s.copies.work = .None
+    s.copies.failures = 1u64
+    s.copies.failed = .Some((.Restoring, .NoRoom))
+    r.a.show(s.clone())
+    assert r.a.toasts.any(|t| t.id == COPIES_NOTE && t.tone is .Danger && !t.busy && t.title == r.a.t("copies.notRestored"))
+    s.copies.restart = true
+    r.a.show(s.clone())
+    assert r.a.toasts.any(|t| t.id == COPIES_NOTE && t.title == r.a.t("copies.restartTitle") && t.until == std.i64.MAX)
+}

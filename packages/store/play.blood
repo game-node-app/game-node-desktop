@@ -12,6 +12,10 @@ struct SentRow { store: str, game_id: u64, accepted_seconds: Option<i64>, reject
 @derive(sql.Row)
 struct SummaryRow { completed_at: i64, accepted_games: u64, stores: u64, held: u64 }
 @derive(sql.Row)
+struct MeasuredRow { counter_key: str, game_id: u64, seconds: i64, first_played_at: Option<i64>, last_played_at: Option<i64>, confirmed: bool, refused_game_id: Option<u64>, refused_at: Option<i64> }
+@derive(sql.Row)
+struct ElsewhereRow { device: str, counter_key: str, game_id: u64, seconds: i64, last_played_at: Option<i64> }
+@derive(sql.Row)
 struct LocalMatchRow { local_game_id: str, revision: u64, game_id: Option<u64>, name: Option<str>, release_year: Option<i64>, cover_url: Option<str> }
 
 fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.Error } {
@@ -22,6 +26,8 @@ fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.
     for t in tx.query_as<TotalRow>(sql"SELECT * FROM play_totals WHERE account_id = ${account} ORDER BY entry_key")? { out.totals.push(Total { key: t.entry_key.clone(), provider: gn.contract.provider_of(t.entry_key), seconds: t.seconds, last_played: t.last_played_at, game_id: t.game_id }) }
     for s in tx.query_as<SentRow>(sql"SELECT * FROM play_submissions WHERE account_id = ${account} ORDER BY store, game_id")? { out.sent.push(Sent { provider: s.store.clone(), game_id: s.game_id, accepted: s.accepted_seconds, rejected: s.rejected_seconds }) }
     if tx.query_opt<SummaryRow>(sql"SELECT * FROM sync_summaries WHERE account_id = ${account}")? is .Some(s) { out.summary = .Some(gn.contract.SyncSummary { completed_at: s.completed_at, accepted_games: s.accepted_games, stores: s.stores, held: s.held }) }
+    for m in tx.query_as<MeasuredRow>(sql"SELECT * FROM measured_submissions WHERE account_id = ${account} ORDER BY counter_key")? { out.measured.push(MeasuredSent { key: m.counter_key.clone(), game_id: m.game_id, seconds: m.seconds, first_played: m.first_played_at, last_played: m.last_played_at, confirmed: m.confirmed, refused_game: m.refused_game_id, refused_at: m.refused_at }) }
+    for e in tx.query_as<ElsewhereRow>(sql"SELECT * FROM play_elsewhere WHERE account_id = ${account} ORDER BY device, counter_key")? { out.elsewhere.push(Elsewhere { device: e.device.clone(), key: e.counter_key.clone(), game_id: e.game_id, seconds: e.seconds, last_played: e.last_played_at }) }
     let local_platforms: Map<u64, Vec<str>> = Map.new()
     for p in tx.query_as<GameText>(sql"SELECT DISTINCT p.game_id AS game_id, p.name AS value FROM game_platforms p JOIN local_game_matches m ON m.game_id = p.game_id WHERE m.account_id = ${account} ORDER BY p.game_id, p.position")? {
         local_platforms.push_entry(p.game_id, p.value.clone())
@@ -49,6 +55,18 @@ fn save_totals(tx: sql.Tx, account: str, list: Vec<Total>) needs { sql.Db } fail
 fn save_sent(tx: sql.Tx, account: str, list: Vec<Sent>) needs { sql.Db } fails { sql.Error } {
     need_account(tx, account)?
     for s in list { run(tx, sql"INSERT OR REPLACE INTO play_submissions (account_id, store, game_id, accepted_seconds, rejected_seconds) VALUES (${account}, ${s.provider}, ${s.game_id}, ${s.accepted}, ${s.rejected})")? }
+}
+
+fn save_measured(tx: sql.Tx, account: str, list: Vec<MeasuredSent>, gone: Vec<str>) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    for m in list { run(tx, sql"INSERT OR REPLACE INTO measured_submissions (account_id, counter_key, game_id, seconds, first_played_at, last_played_at, confirmed, refused_game_id, refused_at) VALUES (${account}, ${m.key}, ${m.game_id}, ${m.seconds}, ${m.first_played}, ${m.last_played}, ${m.confirmed}, ${m.refused_game}, ${m.refused_at})")? }
+    for k in gone { run(tx, sql"DELETE FROM measured_submissions WHERE account_id = ${account} AND counter_key = ${k}")? }
+}
+
+fn save_elsewhere(tx: sql.Tx, account: str, list: Vec<Elsewhere>) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    run(tx, sql"DELETE FROM play_elsewhere WHERE account_id = ${account}")?
+    for e in list { run(tx, sql"INSERT OR REPLACE INTO play_elsewhere (account_id, device, counter_key, game_id, seconds, last_played_at) VALUES (${account}, ${e.device}, ${e.key}, ${e.game_id}, ${e.seconds}, ${e.last_played})")? }
 }
 
 // --- achievements ------------------------------------------------------------------------------

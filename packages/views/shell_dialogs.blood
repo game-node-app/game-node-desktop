@@ -245,8 +245,8 @@ fn delete_view(a: App, mut v: ui.View<Msg>, id: u64) {
 
 /// What the playtime sync sends, and what stays on this computer.
 fn sync_facts(a: App, mut v: ui.View<Msg>) {
-    let lines: [(str, bool); 5] = [("app.syncSendsPlaytime", true), ("app.syncSendsDetectedGames", true), ("app.syncSendsFavorites", true), ("app.syncStaysSaveFiles", false), ("app.syncStaysInstallPaths", false)]
-    for n in 0..5u64 {
+    let lines: [(str, bool); 7] = [("app.syncSendsPlaytime", true), ("app.syncSendsMeasured", true), ("app.syncSendsDetectedGames", true), ("app.syncSendsFavorites", true), ("app.syncStaysSessions", false), ("app.syncStaysSaveFiles", false), ("app.syncStaysInstallPaths", false)]
+    for n in 0..lines.len() {
         let (key, yes) = lines[n]
         v.row_ix(n, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
             gn.uikit.icon(mut v, "i", if yes { .CircleCheck } else { .CircleX }, 14.0, gn.uikit.rgb(if yes { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_DIMMED }), 2.0)

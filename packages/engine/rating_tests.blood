@@ -1,0 +1,187 @@
+namespace gn.engine
+
+const HADES: str = "shop:20"
+
+/// Ana has Portal (7) and Hades (8) on GameNode, and rated Portal with 3.5 stars and a text.
+fn rater(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.entries = ENTRY.clone(); l.review = "{\"rating\":3.5,\"content\":\"<p>Nice</p>\"}" })
+    let c = at_home(dir, lab)
+    gn.library.choose(mut c.m, HADES, .Some(8u64), false)
+    c.m.account_entries.insert(8u64, gn.library.AccountEntry { id: "e8", game_id: 8u64, status: .Some(.Playing) })
+    settle_all(mut c, lab)
+    c
+}
+
+fn pick(mut c: Core, key: str) { c.handle(.Command(.Library(.Select { key: key.clone(), mode: .Replace }))) }
+fn at(mut c: Core, now: i64) { c.now = now; c.tick() }
+/// The questions about ratings that wait for a worker: their numbers and games.
+fn asks(c: Core) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for j in c.jobs { if j is .ReadRating { op, game_id, .. } { out.push((op, game_id)) } }
+    out
+}
+fn sends(c: Core) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for j in c.jobs { if j is .Rate { op, rating, .. } { out.push((op, rating)) } }
+    out
+}
+fn shown(mut c: Core) -> gn.contract.RatingView { c.publish(); if c.snap.library is .Some(l) && l.detail is .Some(d) { d.rating } else { gn.contract.RatingView {} } }
+fn rate_game(mut c: Core, id: u64, rating: u64) { c.handle(.Command(.Rating(.Set { game_id: id, rating }))) }
+
+test "the details ask once for the game that stays, and an old answer stays with its game" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-rating")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = rater(dir.path(), lab)
+            // A walk with the arrow keys: every step comes before the wait is over.
+            for n in 0..6 { pick(mut c, if n % 2 == 0 { PORTAL } else { HADES }); at(mut c, 1001 + n.to_i64()) }
+            assert asks(c).is_empty()
+            at(mut c, 1008)
+            assert asks(c).len() == 1u64 && asks(c)[0].1 == 8u64 && shown(mut c).value is .Reading
+            at(mut c, 1020)
+            assert asks(c).len() == 1u64
+            // The answer about Hades comes while the details show Portal.
+            let op = asks(c)[0].0
+            pick(mut c, PORTAL)
+            c.handle(.RatingRead { op, game_id: 8u64, rating: .Known(.Some(20u64)) })
+            assert shown(mut c).value is .NotRead
+            at(mut c, 1022)
+            settle_all(mut c, lab)
+            assert shown(mut c).value == .Known(.Some(35u64))
+            // Both are known now, so going back asks nothing, until the answer is old.
+            pick(mut c, HADES)
+            at(mut c, 1030)
+            assert asks(c).is_empty() && shown(mut c).value == .Known(.Some(20u64))
+            pick(mut c, PORTAL)
+            at(mut c, 1700)
+            assert asks(c).len() == 1u64 && shown(mut c).value == .Known(.Some(35u64))
+            // A question that failed does not take away what is known.
+            c.handle(.RatingRead { op: asks(c)[0].0, game_id: 7u64, rating: .Failed })
+            assert shown(mut c).value == .Known(.Some(35u64))
+            // Nobody sees the details: no question.
+            c.jobs = []
+            c.handle(.Command(.Library(.SetDetailOpen(false))))
+            pick(mut c, HADES)
+            at(mut c, 9000)
+            c.handle(.Command(.Library(.SetDetailOpen(true))))
+            c.handle(.Command(.Watch(false)))
+            at(mut c, 9100)
+            assert asks(c).is_empty()
+        }
+    }
+}
+
+test "the last rating wins, and one that fails keeps the old value and can go again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-rating")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = rater(dir.path(), lab)
+            pick(mut c, PORTAL)
+            at(mut c, 1010)
+            let read = asks(c)[0].0
+            // Three clicks: one rating is on its way, and only the last one follows it.
+            for n in [50u64, 45u64, 20u64] { rate_game(mut c, 7u64, n) }
+            assert sends(c).len() == 1u64 && sends(c)[0].1 == 50u64
+            assert shown(mut c).value == .Known(.Some(20u64)) && shown(mut c).sending
+            // The question was older than the click.
+            c.handle(.RatingRead { op: read, game_id: 7u64, rating: .Known(.Some(35u64)) })
+            assert shown(mut c).value == .Known(.Some(20u64))
+            let first = sends(c)[0].0
+            c.jobs = []
+            c.handle(.Rated { op: first, game_id: 7u64, ok: true })
+            assert sends(c).len() == 1u64 && sends(c)[0].1 == 20u64 && c.snap.ratings_sent == 0u64
+            let last = sends(c)[0].0
+            c.jobs = []
+            // An answer to an older job changes nothing.
+            c.handle(.Rated { op: first, game_id: 7u64, ok: true })
+            assert shown(mut c).sending
+            c.handle(.Rated { op: last, game_id: 7u64, ok: false })
+            let x = shown(mut c)
+            assert x.value == .Known(.Some(50u64)) && x.unsaved == .Some(20u64) && !x.sending
+            assert c.snap.ratings_sent == 1u64 && !c.snap.rating_saved
+            // The text that is on GameNode goes back as it was.
+            c.handle(.Command(.Rating(.Retry(7u64))))
+            settle_all(mut c, lab)
+            let x = shown(mut c)
+            assert x.value == .Known(.Some(20u64)) && x.unsaved is .None && c.snap.rating_saved
+            let posts = sent(lab, "POST").filter(|s| s.contains("/reviews "))
+            assert posts.len() == 1u64 && posts[0].contains("\"rating\":2.0") && posts[0].contains("\"content\":\"<p>Nice</p>\"")
+            // 0 is not "no rating": it would be the worst one.
+            rate_game(mut c, 7u64, 0u64)
+            rate_game(mut c, 7u64, 51u64)
+            assert sends(c).is_empty()
+        }
+    }
+}
+
+test "without GameNode a rating waits in sight, and the reason is there" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-rating")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = rater(dir.path(), lab)
+            pick(mut c, PORTAL)
+            at(mut c, 1010)
+            c.handle(.RatingRead { op: asks(c)[0].0, game_id: 7u64, rating: .Failed })
+            assert shown(mut c).value is .Failed && shown(mut c).blocked is .None
+            c.jobs = []
+            c.handle(.Command(.Rating(.Retry(7u64))))
+            assert asks(c).len() == 1u64 && shown(mut c).value is .Reading
+            c.handle(.RatingRead { op: asks(c)[0].0, game_id: 7u64, rating: .Known(.None) })
+            c.jobs = []
+            c.m.set_access(.Offline)
+            // `follow_session` would put the access of the session back.
+            rating_set(mut c, 7u64, 40u64)
+            let x = shown(mut c)
+            assert x.blocked is .Some(_) && x.value == .Known(.None) && x.unsaved == .Some(40u64) && sends(c).is_empty()
+            c.m.set_access(.Verified)
+            c.handle(.Command(.Rating(.Drop(7u64))))
+            assert shown(mut c).unsaved is .None && shown(mut c).blocked is .None
+            // Another account starts without them, and an answer for the old one is nobody's.
+            rate_game(mut c, 7u64, 40u64)
+            let op = sends(c)[0].0
+            c.handle(.Command(.Auth(.SignOut)))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedOut && c.ratings.games.len() == 0u64
+            c.handle(.Rated { op, game_id: 7u64, ok: true })
+            assert c.ratings.games.len() == 0u64
+        }
+    }
+}
+
+test "the recap and the details show the same rating" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-rating")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = rater(dir.path(), lab)
+            pick(mut c, PORTAL)
+            see(mut c, lab, 1100, true)
+            see(mut c, lab, 1900, true)
+            see(mut c, lab, 1902, false)
+            c.handle(.Command(.Recap(.Open)))
+            // One question for both.
+            at(mut c, 1910)
+            assert asks(c).len() == 1u64
+            settle_all(mut c, lab)
+            assert c.snap.recap is .Some(r) && r.rating == .Known(.Some(35u64)) && shown(mut c).value == .Known(.Some(35u64))
+            rate_game(mut c, 7u64, 50u64)
+            c.publish()
+            assert c.snap.recap is .Some(r) && r.rating == .Known(.Some(50u64))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Recap(.Save { status: .None, rating: .Some(25u64) })))
+            settle_all(mut c, lab)
+            assert c.snap.recap is .None && shown(mut c).value == .Known(.Some(25u64))
+        }
+    }
+}

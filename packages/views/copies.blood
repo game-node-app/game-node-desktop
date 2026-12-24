@@ -1,0 +1,125 @@
+/// The copies of the app's own data: a group of the settings, the list to go back to one, and the notes about them.
+namespace gn.views
+
+const COPIES_NOTE: str = "data-copies"
+
+/// The data cannot be read, so going back to a copy or starting again cannot lose more of it.
+fn data_unreadable(a: App) -> bool { a.snap.storage_problem is .Some(.Unreadable) }
+/// This run cannot save, and a copy is no way out of it.
+fn copies_off(a: App) -> bool { a.snap.storage_problem is .Some(.Newer | .NotCopied) || a.snap.copies.restart }
+
+fn copied_at(a: App, at: i64) -> str {
+    let time = time_text(a, at)
+    if local_day(a, a.snap.now) == local_day(a, at) { return a.tp("drmFree.todayAt", [("time", time)]) }
+    a.tp("drmFree.dateAt", [("date", date_text(a, at)), ("time", time)])
+}
+
+fn copy_why(a: App, r: gn.contract.CopyReason) -> str { a.t(match r { .Daily => "copies.daily", .Update => "copies.update", .Manual => "copies.manual", .Restore => "copies.beforeRestore" }) }
+fn sessions_text(a: App, n: u64) -> str { a.tp(if n == 1u64 { "copies.sessions.one" } else { "copies.sessions.other" }, [("n", "$n")]) }
+
+fn copy_trouble(a: App, p: gn.contract.CopyProblem) -> str { a.t(match p { .NoRoom => "copies.noRoom", .Damaged => "copies.damaged", .Newer => "copies.newer", .Failed => "copies.failed" }) }
+
+fn copies_group(a: App, mut v: ui.View<Msg>, w: f32) {
+    let x = a.snap.copies
+    let busy = x.work is .Some(_)
+    group(mut v, "data", a.t("copies.title"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        if x.restart { amber_line(mut v, "again", a.t("copies.restartBody"), w) }
+        else if x.failed is .Some((.Copying, why)) { amber_line(mut v, "bad", "${a.t("copies.notMade")} ${copy_trouble(a, why)}", w) }
+        let make = a.t("copies.make")
+        let last = if !x.listed { a.t("copies.loading") } else if x.list.is_empty() { a.t("copies.none") } else { "${a.tp("copies.last", [("when", copied_at(a, x.list[0].at))])} ${a.t("copies.dailyHelp")}" }
+        let side = btn_w(mut v, make, false)
+        line(a, mut v, "make", w, SettingLine { label: a.t("copies.lastLabel"), help: last, side }, |mut v| {
+            act(mut v, "b", make, gn.uikit.Btn { disabled: busy || data_unreadable(a) || copies_off(a) }, .Do(.Copies(.Make)))
+        })
+        let restore = a.t("copies.restore")
+        let side = btn_w(mut v, restore, false)
+        line(a, mut v, "restore", w, SettingLine { label: a.t("copies.restoreLabel"), help: a.t("copies.restoreHelp"), side }, |mut v| {
+            act(mut v, "b", restore, gn.uikit.Btn { disabled: busy || x.list.is_empty() || copies_off(a) }, .Show(.DataCopies))
+        })
+        if data_unreadable(a) {
+            let empty = a.t("copies.empty")
+            let side = btn_w(mut v, empty, false)
+            line(a, mut v, "empty", w, SettingLine { label: a.t("copies.emptyLabel"), help: a.t("copies.emptyHelp"), side }, |mut v| {
+                act(mut v, "b", empty, gn.uikit.Btn { disabled: busy || copies_off(a) }, .Show(.DataEmpty))
+            })
+        }
+        let folder = a.t("copies.openFolder")
+        let side = btn_w(mut v, folder, false)
+        line(a, mut v, "folder", w, SettingLine { label: a.t("copies.folderLabel"), help: a.t("copies.folderHelp"), side }, |mut v| {
+            act(mut v, "b", folder, gn.uikit.Btn {}, .Do(.Copies(.OpenFolder)))
+        })
+    })
+}
+
+/// The copies, the newest one first.
+fn data_copies(a: App, mut v: ui.View<Msg>) {
+    let list = a.snap.copies.list
+    let spec = gn.uikit.ModalSpec { title: a.t("copies.restoreTitle"), subtitle: "", w: 560.0, h: 560.0, at: a.float(COPIES_NOTE), footer: true, close_label: a.t("Close"), plain: true }
+    let m = gn.uikit.modal(mut v, COPIES_NOTE, spec, Msg.Hide, |e| drag(COPIES_NOTE, e))
+    let w = m.w - 40.0
+    let off = a.snap.copies.work is .Some(_) || copies_off(a)
+    v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        gn.uikit.para(mut v, "t", a.t(if data_unreadable(a) { "copies.chooseUnreadable" } else { "copies.choose" }), w, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 18.0 })
+        if list.is_empty() { gn.uikit.txt_fill(mut v, "none", a.t(if a.snap.copies.listed { "copies.none" } else { "copies.loading" }), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        else {
+            v.col("list", ui.Box { w: .Fixed { pt: w }, h: .Hug, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.all(1.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY), gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
+                for n in 0..list.len() { data_copy_row(a, mut v, n, list[n], off, n + 1u64 == list.len()) }
+            })
+        }
+        gn.uikit.para(mut v, "keys", a.t("copies.noKeys"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag(COPIES_NOTE, e), |mut v| {
+        gn.uikit.button(mut v, "folder", a.t("copies.openFolder"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Folder) }, .Do(.Copies(.OpenFolder)))
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "close", a.t("Close"), gn.uikit.Btn { h: 32.0 }, .Hide)
+    })
+}
+
+fn data_copy_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.DataCopy, off: bool, last: bool) {
+    v.col_ix(n, ui.Box { h: .Hug }, |mut v| {
+        v.row("r", ui.Box { h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 10.0) }, |mut v| {
+            gn.uikit.icon(mut v, "i", if x.reason is .Manual { .Archive } else { .History }, 16.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+            v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                gn.uikit.txt_fill(mut v, "t", copied_at(a, x.at), gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                gn.uikit.txt_fill(mut v, "r", "${sessions_text(a, x.sessions)} · ${bytes_text(a, x.bytes)} · ${copy_why(a, x.reason)}", gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            })
+            gn.uikit.button(mut v, "b", a.t("drmFree.restore"), gn.uikit.Btn { h: 32.0, icon: .Some(.ArrowBackUp), disabled: off }, .Show(.DataRestore(x.id.clone())))
+        })
+        if !last { gn.uikit.hr(mut v, "h") }
+    })
+}
+
+/// The question before anything is replaced. The list stays open behind it.
+fn data_restore(a: App, mut v: ui.View<Msg>, id: str) {
+    let when = ""
+    for x in a.snap.copies.list { if x.id == id { when = copied_at(a, x.at) } }
+    let body = a.t(if data_unreadable(a) { "copies.askUnreadable" } else { "copies.ask" })
+    let p = gn.uikit.confirm(mut v, "data-restore", .Danger, .AlertTriangle, a.tp("copies.askTitle", [("when", when.clone())]), body, Msg.Hide, 460.0)
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "r", a.t("copies.askRestore"), gn.uikit.Btn { kind: .Danger, h: 32.0, disabled: when.is_empty() }, .All([.Hide, .Do(.Copies(.Restore(id.clone())))]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+fn data_empty(a: App, mut v: ui.View<Msg>) {
+    let p = gn.uikit.confirm(mut v, "data-empty", .Danger, .AlertTriangle, a.t("copies.emptyTitle"), a.t("copies.emptyBody"), Msg.Hide, 460.0)
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "r", a.t("copies.emptyConfirm"), gn.uikit.Btn { kind: .Danger, h: 32.0 }, .All([.Hide, .Do(.Copies(.StartEmpty))]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+/// Compares the new snapshot `s` with the one on the screen.
+fn copies_notice(mut a: App, s: gn.contract.Snapshot) {
+    if a.snap.copies == s.copies { return }
+    let (old, new) = (a.snap.copies.clone(), s.copies.clone())
+    let note: Option<Toast> = .None
+    if new.restart { if !old.restart { note = .Some(Toast { id: COPIES_NOTE.clone(), tone: .Success, until: std.i64.MAX, title: a.t("copies.restartTitle"), body: a.t("copies.restartBody") }) } }
+    else if new.work is .Some(.Restoring) { note = .Some(Toast { id: COPIES_NOTE.clone(), busy: true, until: std.i64.MAX, title: a.t("copies.working"), body: a.t("copies.workingBody") }) }
+    else if new.failures != old.failures && new.failed is .Some((work, why)) { note = .Some(Toast { id: COPIES_NOTE.clone(), tone: .Danger, title: a.t(if work is .Copying { "copies.notMade" } else { "copies.notRestored" }), body: copy_trouble(a, why) }) }
+    else if new.made != old.made { note = .Some(Toast { id: COPIES_NOTE.clone(), tone: .Success, title: a.t("copies.made") }) }
+    else if old.work is .Some(.Restoring) { a.toasts.retain(|t| t.id != COPIES_NOTE) }
+    if move note is .Some(t) { a.toast(move t) }
+}

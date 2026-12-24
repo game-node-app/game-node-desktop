@@ -13,7 +13,7 @@ const MAX_COVER_BYTES: u64 = 5_242_880
 
 pub struct Api {
     pub base: str = SERVER_URL
-    pub agent: str = "GameNode-Desktop/0.1.0"
+    pub agent: str = "GameNode-Desktop"
     /// Empty while nobody is signed in.
     pub token: str = ""
     pub user: str = ""
@@ -355,14 +355,15 @@ fn review_row(body: [u8]) -> Option<Review> fails { std.json.Bad } {
     let x = std.json.Cursor.new(body)
     if x.kind()? is .Null { return .None }
     let stars = std.num.clamp<f64>(x.field("rating")?.as_f64()?, 0.0, 5.0)
-    .Some(Review { rating: std.f64.round(stars * 10.0).to_u64(), content: x.opt_str("content")? ?? "" })
+    .Some(Review { rating: std.f64.round(stars * 10.0).to_u64(), content: if x.field("content")?.kind()? is .Null { "" } else { x.field("content")?.as_str()? } })
 }
 
 /// The server answers with an empty body when the user has no review of the game.
 pub fn Api.review(api: Api, game_id: u64) -> Option<Review> needs { gn.net.Http } fails { gn.contract.ApiError } {
     if !safe_id(api.user) { fail gn.contract.ApiError.Failed }
     let pairs: Vec<(str, str)> = [("id", api.user.clone()), ("gameId", "$game_id")]
-    let body = ask(api, "GET", "reviews?${gn.net.encode_query_pairs(pairs)}", "", true)?
+    // The server has no "not found" for this, so 404 is a failure: `rate` must not take it for "no text".
+    let body = ask(api, "GET", "reviews?${gn.net.encode_query_pairs(pairs)}", "", false)?
     if body.is_empty() { return .None }
     try { review_row(body)? } catch { _ => fail gn.contract.ApiError.Failed }
 }

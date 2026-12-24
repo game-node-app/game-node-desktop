@@ -244,6 +244,54 @@ test "the explanation of the sync closes for good with its main button" {
     assert r.a.out.any(|c| c is .MarkSyncExplained)
 }
 
+test "measured play time waits for an answer to its note" {
+    let s = signed_snapshot()
+    s.sync = gn.contract.SyncView { enabled: true, explained: true, running: false, measured_notice: true }
+    let r = rig(App {})
+    r.a.show(s.clone())
+    r.again()
+    assert r.has("toasts/measured")
+    r.a.snap.now += 86400
+    r.send_msg(.Tick)
+    assert r.has("toasts/measured")
+    // Closed is not an answer: nothing is said to the engine, and the same run does not ask again.
+    r.click("toasts/measured/x")
+    r.a.show(s.clone())
+    r.again()
+    assert !r.has("toasts/measured") && !r.a.out.any(|c| c is .MarkSyncExplained | .SetSyncEnabled(_))
+    let yes = rig(App {})
+    yes.a.show(s.clone())
+    yes.again()
+    yes.click("toasts/measured/c/a/a0")
+    assert yes.a.toasts.is_empty() && yes.a.out.any(|c| c is .MarkSyncExplained) && !yes.a.out.any(|c| c is .SetSyncEnabled(_))
+    let no = rig(App {})
+    no.a.show(s.clone())
+    no.again()
+    no.click("toasts/measured/c/a/a1")
+    assert no.a.out.any(|c| c is .SetSyncEnabled(false)) && no.a.out.any(|c| c is .MarkSyncExplained)
+    // It goes away with its reason.
+    let gone = rig(App {})
+    gone.a.show(s.clone())
+    s.sync.measured_notice = false
+    gone.a.show(s)
+    assert gone.a.toasts.is_empty()
+}
+
+test "the details tell the time of this computer from that of the others" {
+    let a = App {}
+    let s = home_snapshot(someone())
+    s.preferences.start_scope = .All
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", provider_name: "Shop", playtime: gn.contract.PlaytimeView { seconds: .Some(42 * 3600), source: .Internal, elsewhere: 30 * 3600 } }
+    if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { rows: [row.clone()], detail: .Some(gn.contract.DetailView { row: row.clone() }), ..l.clone() }) }
+    a.show(s)
+    assert elsewhere_line(a, row) == .Some("12 h here · 30 h on other computers")
+    let counted = gn.contract.Row { playtime: gn.contract.PlaytimeView { source: .Store, ..row.playtime.clone() }, ..row.clone() }
+    assert elsewhere_line(a, counted) == .Some("12 h from Shop · 30 h on other computers")
+    assert elsewhere_line(a, gn.contract.Row { playtime: gn.contract.PlaytimeView { seconds: .Some(5), source: .Internal }, ..row.clone() }) is .None
+    let r = rig(move a)
+    assert r.has("shell/body/detail/in/one/body/elsewhere")
+}
+
 // ---- Copies --------------------------------------------------------------------------------------
 
 fn failed_copies(n: u64) -> gn.contract.Snapshot { let s = signed_snapshot(); s.copy_errors = n; s }
@@ -278,6 +326,38 @@ test "the log window does not say that a failed copy worked" {
     assert r.a.value("log-copied") == "1"
     r.a.show(failed_copies(1u64))
     assert r.a.value("log-copied").is_empty()
+}
+
+test "the report window copies exactly what it shows" {
+    let r = rig(signed_app())
+    r.send_msg(.Show(.Report))
+    assert r.a.out.any(|c| c is .LoadReport { titles } && !titles)
+    let s = signed_snapshot()
+    s.report = gn.contract.ReportView { facts: ["facts"], log: ["a line"] }
+    r.a.show(s.clone())
+    r.again()
+    // The log is not here yet.
+    r.click("report/at/win/c/foot/copy")
+    assert !r.a.out.any(|c| c is .CopyText(_))
+    s.report.state = .Ready
+    r.a.show(s.clone())
+    r.again()
+    r.click("report/at/win/c/foot/copy")
+    assert r.a.out.any(|c| c is .CopyText(t) && t == "facts\n\nLog (last lines):\na line")
+    assert r.a.value("log-copied") == "1"
+    r.click("report/at/win/c/body/b/options/log")
+    assert r.a.value("log-copied").is_empty()
+    r.click("report/at/win/c/foot/copy")
+    assert r.a.out.any(|c| c is .CopyText(t) && t == "facts")
+    // Without the log there are no names of games to keep.
+    let before = r.a.out.len()
+    r.click("report/at/win/c/body/b/options/titles")
+    assert r.a.out.len() == before
+    r.click("report/at/win/c/body/b/options/log")
+    r.click("report/at/win/c/body/b/options/titles")
+    assert r.a.out.any(|c| c is .LoadReport { titles } && titles)
+    r.click("report/at/win/c/foot/open")
+    assert r.a.out.any(|c| c is .OpenWeb(.ReportIssue))
 }
 
 // ---- Tools ---------------------------------------------------------------------------------------
@@ -521,7 +601,7 @@ fn diary_snapshot() -> gn.contract.Snapshot {
     s.now = 200_000
     s.diary = .Some(gn.contract.DiaryView {
         entry_key: "shop:1", title: "First", can_protect: true, all: 2u64, unlocked: 1u64
-        sessions: [gn.contract.DiarySession { started_at: 100_000, ended_at: .Some(103_600) }, gn.contract.DiarySession { started_at: 199_000 }]
+        sessions: [gn.contract.DiarySession { id: "s1", started_at: 100_000, ended_at: .Some(103_600), next_at: .Some(110_000) }, gn.contract.DiarySession { id: "s2", started_at: 199_000 }]
         earned: [gn.contract.AchievementRecord { id: "A", name: "Won", description: "", unlocked: true, unlocked_at: .Some(103_700), position: 0u64 }]
         captures: [gn.contract.DiaryCapture { file: "/1.jpg", taken_at: 50 }, gn.contract.DiaryCapture { file: "/2.jpg", taken_at: 101_000 }, gn.contract.DiaryCapture { file: "/3.jpg", taken_at: 101_001, sent: true }]
         notes: [gn.contract.DiaryNote { id: "n", entry_key: "shop:1", written_at: 104_000, text: "A door" }]
@@ -567,6 +647,72 @@ test "a diary opens from the first page, takes notes and closes with its page" {
     assert r.a.out.filter(|c| c is .Diary(x) && x is .Close).len() == 1u64
 }
 
+/// The menu button of the card `n` of the diary.
+fn session_button(n: u64) -> ui.Id { place(DIARY).child("b").index(n).child("s").child("more") }
+
+test "a finished session has a menu, and a running one has none" {
+    let a = App {}
+    a.show(diary_snapshot())
+    a.page = .Diary
+    let r = rig(move a)
+    assert session_menu(r.a, "s1").len() == 2u64 && session_menu(r.a, "s2").is_empty() && session_menu(r.a, "x").is_empty()
+    // The cards: the session that runs, the note, and the full session.
+    assert r.w.rect_of(session_button(0u64)) is .None && r.w.rect_of(session_button(2u64)) is .Some(_)
+    r.send(.Focus { id: session_button(2u64) })
+    r.key(.Enter)
+    assert r.a.menu == .Select("session:s1")
+    r.key(.Escape)
+    assert r.a.menu is .None && r.a.page is .Diary && r.w.focused() == session_button(2u64)
+    r.send_msg(.Show(.EditSession("s1")))
+    assert r.a.text("session-h") == "1" && r.a.text("session-m") == "0"
+    // Nothing changed yet, so Enter saves nothing.
+    r.key(.Enter)
+    assert r.a.showing(.EditSession("s1")) && !r.a.out.any(|c| c is .Diary(x) && x is .EndSession { .. })
+    r.send_msg(.Fill { name: "session-h", text: "" })
+    r.send_msg(.Fill { name: "session-m", text: "30" })
+    r.key(.Enter)
+    assert !r.a.showing(.EditSession("s1")) && r.a.out.any(|c| c is .Diary(x) && x is .EndSession { id, ended_at } && id == "s1" && ended_at == 101_800)
+}
+
+test "a wrong length is refused with a reason, and Escape changes nothing" {
+    let a = App {}
+    a.show(diary_snapshot())
+    a.page = .Diary
+    let r = rig(move a)
+    r.send_msg(.Show(.EditSession("s1")))
+    for bad in [("0", "0"), ("2", "50"), ("25", "0"), ("1h", "0"), ("-1", "0"), ("99999", "0")] {
+        r.send_msg(.Fill { name: "session-h", text: bad.0.clone() })
+        r.send_msg(.Fill { name: "session-m", text: bad.1.clone() })
+        r.key(.Enter)
+        assert r.a.showing(.EditSession("s1"))
+    }
+    r.key(.Escape)
+    assert r.a.dialogs.is_empty() && r.a.page is .Diary && !r.a.out.any(|c| c is .Diary(x) && x is .EndSession { .. })
+    // The window goes away with its session.
+    r.send_msg(.Show(.EditSession("s1")))
+    let s = diary_snapshot()
+    if s.diary.clone() is .Some(d) { d.sessions.retain(|x| x.id != "s1"); s.diary = .Some(move d) }
+    r.a.show(s)
+    assert r.a.dialogs.is_empty()
+}
+
+test "a deleted session can come back, and the store keeps its total" {
+    let a = App {}
+    let s = diary_snapshot()
+    if s.diary.clone() is .Some(d) { s.diary = .Some(gn.contract.DiaryView { total_from_store: true, provider_name: "Shop", ..d.clone() }) }
+    a.show(s)
+    a.page = .Diary
+    let r = rig(move a)
+    r.send_msg(.DropSession("s2"))
+    assert r.a.out.filter(|c| c is .Diary(_)).is_empty()
+    r.send_msg(.DropSession("s1"))
+    assert r.a.out.any(|c| c is .Diary(x) && x is .DropSession(id) && id == "s1")
+    assert r.a.toasts.len() == 1u64 && r.a.toasts[0].body.contains("Shop")
+    let undo = r.a.toasts[0].actions[0].1.clone()
+    r.send_msg(move undo)
+    assert r.a.toasts.is_empty() && r.a.out.any(|c| c is .Diary(x) && x is .RestoreSession(id) && id == "s1")
+}
+
 test "only picked captures go to GameNode" {
     let a = App {}
     a.show(diary_snapshot())
@@ -592,4 +738,145 @@ test "only picked captures go to GameNode" {
     r.a.dialogs = []
     r.a.show(s)
     assert r.a.toasts.len() == 1u64 && r.a.toasts[0].tone is .Danger
+}
+
+// ---- The rating in the details ---------------------------------------------------------------------
+
+fn rated_snapshot(x: gn.contract.RatingView) -> gn.contract.Snapshot {
+    let s = home_snapshot(someone())
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true, status: .Matched { game_id: 7u64, source: .Automatic } }
+    if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { rows: [row.clone()], selected: ["shop:1"], detail: .Some(gn.contract.DetailView { row, membership: .InLibrary { status: .Some(.Playing) }, rating: x }), ..l }) }
+    s
+}
+
+fn rated_rig(x: gn.contract.RatingView) -> Rig {
+    let a = App {}
+    a.show(rated_snapshot(x))
+    a.page = .Library
+    let r = rig(move a)
+    // Tall enough for the whole pane.
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    r.again()
+    r
+}
+
+const RATING: str = "shell/body/detail/in/one/body/gn/rows/ra"
+
+test "a click on a star in the details sends the rating of that game" {
+    let r = rated_rig(gn.contract.RatingView { value: .Known(.Some(35u64)) })
+    assert r.has("$RATING/s") && r.has("$RATING/h/n") && !r.has("$RATING/bad") && !r.has("$RATING/h/w")
+    let .Some(b) = r.w.rect_of(place("$RATING/s").index(4u64)) else { assert false; return }
+    r.send(.Down { x: b.x + 9.0, y: b.y + 9.0 })
+    r.send(.Up { x: b.x + 9.0, y: b.y + 9.0 })
+    assert r.a.out.any(|c| c is .Rating(.Set { game_id, rating }) && game_id == 7u64 && rating == 50u64)
+}
+
+test "the rating in the details shows its states" {
+    let wait = rated_rig(gn.contract.RatingView { value: .Reading })
+    assert wait.has("$RATING/h/w") && !wait.has("$RATING/s") && !wait.has("$RATING/bad")
+    let none = rated_rig(gn.contract.RatingView { value: .Known(.None) })
+    assert none.has("$RATING/s") && none.has("$RATING/h/n") && !none.has("$RATING/h/w")
+    let unread = rated_rig(gn.contract.RatingView { value: .Failed })
+    assert !unread.has("$RATING/s") && !unread.has("$RATING/bad/b/drop")
+    unread.click("$RATING/bad/b/again")
+    assert unread.a.out.any(|c| c is .Rating(.Retry(id)) && id == 7u64)
+    // The old value stays, with the lost one below it.
+    let lost = rated_rig(gn.contract.RatingView { value: .Known(.Some(35u64)), unsaved: .Some(50u64) })
+    assert lost.has("$RATING/s") && lost.has("$RATING/bad/t")
+    lost.click("$RATING/bad/b/drop")
+    assert lost.a.out.any(|c| c is .Rating(.Drop(id)) && id == 7u64)
+    let off = rated_rig(gn.contract.RatingView { value: .NotRead, blocked: .Some(.Offline), unsaved: .Some(50u64) })
+    assert off.has("$RATING/why") && !off.has("$RATING/s") && !off.has("$RATING/h/w") && off.has("$RATING/bad/t")
+    off.click("$RATING/bad/b/again")
+    assert !off.a.out.any(|c| c is .Rating(_))
+}
+
+test "a start from the tray that needs the user shows its game" {
+    let a = App {}
+    a.show(rated_snapshot(gn.contract.RatingView {}))
+    a.page = .Home
+    a.out = []
+    // The window comes to the front, but nothing asks for a game.
+    a.show(gn.contract.Snapshot { raise: 1u64, ..rated_snapshot(gn.contract.RatingView {}) })
+    assert a.page is .Home && a.raising && a.out.is_empty()
+    let next = gn.contract.Snapshot { raise: 2u64, raise_game: "shop:1", ..rated_snapshot(gn.contract.RatingView {}) }
+    a.show(next.clone())
+    assert a.page is .Library && a.out.any(|c| c is .Library(.Select { key, .. }) && key == "shop:1") && a.out.any(|c| c is .Library(.SetDetailOpen(true)))
+    // The same picture again does not take the user back.
+    a.page = .Home
+    a.out = []
+    a.show(next)
+    assert a.page is .Home && a.out.is_empty()
+}
+
+// ---- The update of the app ------------------------------------------------------------------------
+
+fn updated(phase: gn.contract.UpdatePhase, trouble: Option<gn.contract.UpdateTrouble> = .None) -> gn.contract.Snapshot {
+    let s = home_snapshot(someone())
+    s.updates = gn.contract.UpdateView { enabled: true, installed: true, notice: true, phase, trouble, version: "0.2.0", notes: "New things\n\nAnd more", size: 100u64, received: 40u64 }
+    s
+}
+
+test "the message of an update has its actions and is quiet when the engine says so" {
+    let a = App {}
+    a.show(updated(.Available))
+    assert update_notice(a) is .Some(n) && n.msg is .Do(.Update(.Start)) && n.more.len() == 2u64 && n.more[0].1 is .Show(.UpdateNotes) && n.more[1].1 is .Do(.Update(.Later))
+    a.show(updated(.Downloading))
+    assert update_notice(a) is .Some(n) && n.msg is .Do(.Update(.Cancel)) && n.more.is_empty()
+    a.show(updated(.Restart))
+    assert update_notice(a) is .Some(n) && n.msg is .Do(.Update(.Restart))
+    let s = updated(.Available)
+    s.updates.notice = false
+    a.show(s)
+    assert update_notice(a) is .None
+    // Every trouble has its own text.
+    let seen: Vec<str> = []
+    for t in [gn.contract.UpdateTrouble.Offline, .Server, .Signature, .Unreadable, .TooLarge, .Incomplete, .Changed, .NoSpace, .Disk, .Installer, .GameRunning] {
+        a.show(updated(.Available, .Some(t)))
+        let text = update_body(a)
+        assert !text.is_empty() && !text.starts_with("updates.") && !seen.contains(text)
+        seen.push(text)
+    }
+}
+
+test "the page About has the actions of every state, and what is new opens over it" {
+    for (phase, check, go, bar) in [(gn.contract.UpdatePhase.Unknown, true, false, false), (.Current, true, false, false), (.Available, true, true, false), (.Downloading, false, true, true), (.Ready, false, true, false), (.Installing, false, false, false), (.Restart, false, true, false)] {
+        let a = App {}
+        a.show(updated(phase))
+        let r = rig(move a)
+        r.a.dialogs.push(.Settings)
+        r.a.topic = .About
+        r.again()
+        let at = "$WIN/body/b/pane/p0/upd"
+        assert r.has("$at/state")
+        assert r.has("$at/state/s/r/c/b/check") == check
+        assert r.has("$at/state/s/r/c/b/go") == go
+        assert r.has("$at/bar") == bar
+        assert r.has("$at/auto")
+        if phase is .Available {
+            r.click("$at/state/s/r/c/b/check")
+            assert r.a.out.any(|c| c is .Update(.Check))
+            r.click("$at/state/s/r/c/b/go")
+            assert r.a.out.any(|c| c is .Update(.Start))
+            r.click("$at/news/s/r/c/n")
+            assert r.a.showing(.UpdateNotes)
+            r.key(.Escape)
+            assert !r.a.showing(.UpdateNotes) && r.a.showing(.Settings)
+        }
+    }
+    // Without a key the page says that this copy does not update itself, and has no button.
+    let r = rig(signed_app())
+    r.a.dialogs.push(.Settings)
+    r.a.topic = .About
+    r.again()
+    assert r.has("$WIN/body/b/pane/p0/upd/off") && !r.has("$WIN/body/b/pane/p0/upd/state")
+}
+
+test "the buttons of the update message work on the first page" {
+    let a = App {}
+    a.show(updated(.Available))
+    let r = rig(move a)
+    r.click("shell/body/home/s/b/a/m-Later")
+    assert r.a.out.any(|c| c is .Update(.Later))
 }

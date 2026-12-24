@@ -1,0 +1,372 @@
+/// Measured play time between this computer, GameNode and the other computers of the account.
+namespace gn.engine
+
+const DISK: str = "disk:10"
+const DAY: i64 = 86400
+const OTHERS: str = "{\"deviceId\":\"living-room\",\"key\":\"k1\",\"gameId\":7,\"platformId\":6,\"totalPlaytimeSeconds\":3600,\"firstPlayedDate\":null,\"lastPlayedDate\":\"1970-01-03T00:00:00.000Z\"},{\"deviceId\":\"notebook-2\",\"key\":\"k1\",\"gameId\":7,\"platformId\":6,\"totalPlaytimeSeconds\":1800,\"firstPlayedDate\":null,\"lastPlayedDate\":null}"
+
+/// The part of GameNode that keeps measured time. An old server answers 404.
+struct Desktop {
+    status: u32 = 404
+    /// What it has of this computer: game and seconds.
+    counters: Map<str, (u64, i64)> = Map.new()
+    unknown: Vec<u64> = []
+    /// The rows that a read answers with.
+    list: str = ""
+    reads: u64 = 0
+    /// The number of counters in each request, and the bodies.
+    batches: Vec<u64> = []
+    bodies: Vec<str> = []
+}
+
+fn between(text: str, from: str, to: str) -> str {
+    let at = (text.find(from) ?? text.len()) + from.len()
+    if at > text.len() { return "" }
+    let rest = text[at..text.len()].clone()
+    rest[0u64..rest.find(to) ?? rest.len()].clone()
+}
+
+fn Desktop.answer(mut d: Desktop, method: str, body: str) -> gn.net.Response {
+    if method == "GET" { d.reads += 1u64 } else { d.bodies.push(body.clone()) }
+    if d.status != 200u32 { return gn.net.Response { status: d.status } }
+    if method == "GET" { return gn.net.Response { status: 200u32, body: std.bytes.of_str("{\"counters\":[${d.list}]}") } }
+    let out: Vec<str> = []
+    let rows = body.split("{\"key\":")
+    for n in 1u64..rows.len() {
+        let key = between(rows[n], "\"", "\"")
+        let game = std.num.parse_u64(between(rows[n], "\"gameId\":", ",")) ?? 0u64
+        let seconds = std.num.parse_i64(between(rows[n], "\"totalPlaytimeSeconds\":", ",")) ?? -1
+        let ok = seconds == 0 || !d.unknown.contains(game)
+        if seconds == 0 { let _ = d.counters.remove(key) } else if ok { d.counters.insert(key.clone(), (game, seconds)) }
+        out.push("{\"key\":\"$key\",\"status\":\"${if ok { "accepted" } else { "unknown_game" }}\"}")
+    }
+    d.batches.push(out.len())
+    gn.net.Response { status: 200u32, body: std.bytes.of_str("{\"results\":[${std.text.join(out, ",")}]}") }
+}
+
+/// The shop with a counter, and a store without one. Both have the same game.
+fn two_stores(dir: str) -> Setup {
+    let text = SHOP.replace("org.example.shop", "org.example.disk").replace("\"provider_id\":\"shop\"", "\"provider_id\":\"disk\"").replace("{\"id\":\"playtime.counter\",\"reason\":\"x\"},", "").replace("\"playtime\":{\"source\":\"shop\"},", "")
+    let s = setup(dir)
+    let _ = try { s.plugins.push(Plugin { manifest: gn.plugin.Manifest.read(std.bytes.of_str(text), true)?, exe: "/none", official: true }); true } catch { _ => false }
+    s
+}
+
+fn held(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Desktop { std.sync.Shared.with_mutex(lab, |mut l| l.desktop.clone()) }
+fn serve_as(lab: std.sync.Shared<std.sync.Mutex<Lab>>, status: u32) { std.sync.Shared.with_mutex(lab, |mut l| { l.desktop.status = status }) }
+fn at_server(c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, key: str) -> Option<(u64, i64)> { held(lab).counters.lookup(counter_key(c.measured.device, key)) }
+
+fn session(mut c: Core, key: str, from: i64, to: i64) {
+    let s = gn.store.PlaySession { id: "$key-$from", key: key.clone(), started_at: from, ended_at: .Some(to), checkpoint_at: to }
+    c.play.sessions.push(s.clone())
+    put_session(mut c, s)
+}
+
+fn allow(mut c: Core, measured: bool = true) { set_sync(mut c, gn.store.SyncPrefs { enabled: true, explained: true, measured }) }
+
+test "only the time of a store without a counter goes, and not before the note is answered" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            serve_as(lab, 200u32)
+            let c = Core.new(two_stores(dir.path()), 1000)
+            enter(mut c, lab)
+            assert c.measured.device.len() == 32u64 && row(c, DISK) is .Some(r) && r.matched_name == .Some("Portal")
+            session(mut c, "shop:10", 2000, 2600)
+            session(mut c, DISK, 3000, 3300)
+            wake(mut c, lab, 4000)
+            // Nobody read an explanation yet.
+            assert held(lab).reads == 0u64 && !c.snap.sync.measured_notice
+            // Someone who agreed to the older one gets a note first.
+            allow(mut c, false)
+            wake(mut c, lab, 4100)
+            assert held(lab).reads == 1u64 && held(lab).bodies.is_empty() && c.snap.sync.measured_notice && !c.snap.sync.running
+            c.handle(.Command(.MarkSyncExplained))
+            wake(mut c, lab, 4200)
+            assert !c.snap.sync.measured_notice && held(lab).counters.len() == 1u64 && at_server(c, lab, DISK) == .Some((7u64, 300))
+            let body = held(lab).bodies[0].clone()
+            assert !body.contains("disk") && !body.contains("shop") && !body.contains("Portal") && !body.contains("manual") && body.contains("\"platformId\":6")
+            // The counter of the shop still counts when the user looks at the own sessions, or has no account there.
+            c.handle(.Command(.SetPlaytimeSource(.Internal)))
+            c.handle(.Command(.Account(.SignOut("shop"))))
+            wake(mut c, lab, 4300)
+            c.handle(.Command(.SyncNow))
+            wake(mut c, lab, 4400)
+            assert held(lab).counters.len() == 1u64 && held(lab).bodies.len() == 1u64 && !c.snap.sync.running && c.snap.sync.summary is .Some(s) && s.completed_at >= 4300 && s.held == 0u64
+            // A session that runs goes when it ends.
+            go(mut c, lab, 5000, [gn.os.Process { pid: 5u32, parent: 1u32, started: 4_800_000, app: DISK.clone(), exe: "/x" }])
+            assert at_server(c, lab, DISK) == .Some((7u64, 300))
+            go(mut c, lab, 5060, [])
+            assert at_server(c, lab, DISK) is .Some(x) && x.1 > 400
+        }
+    }
+}
+
+test "every change of the sessions and of the match reaches the server, also after a restart" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            serve_as(lab, 200u32)
+            let c = Core.new(two_stores(dir.path()), 1000)
+            enter(mut c, lab)
+            allow(mut c)
+            session(mut c, DISK, 2000, 2600)
+            session(mut c, DISK, 3000, 3400)
+            wake(mut c, lab, 4000)
+            assert at_server(c, lab, DISK) == .Some((7u64, 1000)) && held(lab).bodies.len() == 1u64
+            // Nothing changed, so nothing goes.
+            wake(mut c, lab, 4100)
+            assert held(lab).bodies.len() == 1u64
+            // The clock was wrong for a moment, a year in the future.
+            wake(mut c, lab, 4100 + 365 * DAY)
+            wake(mut c, lab, 4150)
+            assert c.measured.next_look <= 4150 + MEASURED_LOOK && c.measured.next_read <= 4150 + MEASURED_DAY
+            c.handle(.Command(.Diary(.EndSession { id: "$DISK-3000", ended_at: 3100 })))
+            wake(mut c, lab, 4200)
+            assert at_server(c, lab, DISK) == .Some((7u64, 700))
+            c.handle(.Command(.Diary(.DropSession("$DISK-3000"))))
+            wake(mut c, lab, 4300)
+            assert at_server(c, lab, DISK) == .Some((7u64, 600))
+            c.handle(.Command(.Diary(.RestoreSession("$DISK-3000"))))
+            wake(mut c, lab, 4400)
+            assert at_server(c, lab, DISK) == .Some((7u64, 700))
+            // Another game takes the time with it.
+            gn.library.choose(mut c.m, DISK, .Some(9u64), false)
+            wake(mut c, lab, 4500)
+            assert at_server(c, lab, DISK) == .Some((9u64, 700)) && held(lab).counters.len() == 1u64
+            // The app ends before it can withdraw the entry that the user left out.
+            serve_as(lab, 500u32)
+            c.handle(.Command(.Library(.RemoveEntry { key: DISK.clone(), allow_rediscovery: false })))
+            wake(mut c, lab, 4600)
+            assert at_server(c, lab, DISK) is .Some(_) && c.snap.playtime_error
+            let d = Core.new(two_stores(dir.path()), 5000)
+            settle_all(mut d, lab)
+            assert d.measured.device == c.measured.device && d.measured.sent.len() == 1u64
+            serve_as(lab, 200u32)
+            wake(mut d, lab, 5400)
+            assert held(lab).counters.is_empty() && !d.snap.playtime_error && d.measured.sent.is_empty()
+            assert sql"SELECT count(*) FROM measured_submissions".scalar<i64>()? == 0
+            // Without a match there is no game to send it for.
+            d.handle(.Command(.Library(.ResetExcluded)))
+            wake(mut d, lab, 5500)
+            assert at_server(d, lab, DISK) == .Some((9u64, 700))
+            gn.library.choose(mut d.m, DISK, .None, false)
+            wake(mut d, lab, 5600)
+            assert held(lab).counters.is_empty()
+        }
+    }
+}
+
+test "counters go in batches, and an unknown game waits without stopping the others" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            std.sync.Shared.with_mutex(lab, |mut l| { l.desktop = Desktop { status: 200u32, unknown: [150u64] } })
+            let c = Core.new(two_stores(dir.path()), 1000)
+            enter(mut c, lab)
+            allow(mut c)
+            for n in 100u64..350u64 {
+                let key = "disk:g$n"
+                c.m.entries.insert(key.clone(), gn.library.Entry { key: key.clone(), provider: "disk", store_id: "g$n", name: .Some("Game $n"), owned: true })
+                gn.library.choose(mut c.m, key, .Some(n), false)
+                session(mut c, key, 2000, 2060)
+            }
+            wake(mut c, lab, 3000)
+            assert held(lab).batches == [100u64, 100u64, 50u64] && held(lab).counters.len() == 249u64
+            assert c.snap.sync.summary is .Some(s) && s.accepted_games == 249u64 && s.held == 1u64 && s.stores >= 1u64
+            wake(mut c, lab, 3600)
+            assert held(lab).batches.len() == 3u64
+            c.handle(.Command(.SyncNow))
+            settle_all(mut c, lab)
+            assert held(lab).batches.len() == 4u64 && held(lab).batches[3] == 1u64 && !c.snap.sync.running
+            std.sync.Shared.with_mutex(lab, |mut l| { l.desktop.unknown = [] })
+            wake(mut c, lab, 3600 + DAY + 60)
+            assert held(lab).counters.len() == 250u64
+            // A game that moves to an unknown one leaves the one before.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.desktop.unknown = [999u64] })
+            gn.library.choose(mut c.m, "disk:g100", .Some(999u64), false)
+            wake(mut c, lab, c.now + 60)
+            assert at_server(c, lab, "disk:g100") is .None && held(lab).counters.len() == 249u64
+            let asked = held(lab).batches.len()
+            wake(mut c, lab, c.now + 60)
+            wake(mut c, lab, c.now + 60)
+            assert held(lab).batches.len() == asked
+        }
+    }
+}
+
+test "a server without measured time is no error, and its answer is asked for once a day" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(two_stores(dir.path()), 1000)
+            enter(mut c, lab)
+            session(mut c, DISK, 1000, 1500)
+            allow(mut c, false)
+            for at in [2000i64, 3000, 4000, 9000] { wake(mut c, lab, at) }
+            assert held(lab).reads == 1u64 && held(lab).bodies.is_empty() && !c.snap.playtime_error && !c.snap.sync.measured_notice
+            c.handle(.Command(.SyncNow))
+            settle_all(mut c, lab)
+            assert held(lab).reads == 2u64 && !c.snap.sync.running && c.snap.sync.summary is .Some(s) && s.held == 0u64 && !c.snap.playtime_error
+            allow(mut c)
+            serve_as(lab, 200u32)
+            wake(mut c, lab, 9000 + DAY + 60)
+            assert at_server(c, lab, DISK) == .Some((7u64, 500))
+        }
+    }
+}
+
+test "the sync that is off sends nothing and takes nothing back, and a guest has no measured time at GameNode" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            serve_as(lab, 200u32)
+            let c = Core.new(two_stores(dir.path()), 1000)
+            enter(mut c, lab)
+            allow(mut c)
+            session(mut c, DISK, 2000, 2600)
+            wake(mut c, lab, 3000)
+            assert at_server(c, lab, DISK) == .Some((7u64, 600))
+            c.handle(.Command(.SetSyncEnabled(false)))
+            session(mut c, DISK, 3100, 3200)
+            wake(mut c, lab, 3300)
+            c.handle(.Command(.SyncNow))
+            wake(mut c, lab, 3400)
+            assert held(lab).bodies.len() == 1u64 && at_server(c, lab, DISK) == .Some((7u64, 600)) && !c.snap.sync.running
+            c.handle(.Command(.SetSyncEnabled(true)))
+            wake(mut c, lab, 3500)
+            assert at_server(c, lab, DISK) == .Some((7u64, 700))
+            // A failure is tried again after some minutes, and the interface tells of it.
+            serve_as(lab, 503u32)
+            session(mut c, DISK, 3600, 3700)
+            wake(mut c, lab, 3800)
+            assert c.snap.playtime_error && c.measured.sent.values().any(|x| !x.confirmed)
+            let sent = held(lab).bodies.len()
+            wake(mut c, lab, 3900)
+            assert held(lab).bodies.len() == sent
+            serve_as(lab, 200u32)
+            wake(mut c, lab, 3800 + MEASURED_RETRY)
+            assert !c.snap.playtime_error && at_server(c, lab, DISK) == .Some((7u64, 800))
+
+            let before = (held(lab).reads, held(lab).bodies.len())
+            c.handle(.Command(.Auth(.SignOut)))
+            settle_all(mut c, lab)
+            assert c.m.account == gn.store.GUEST && c.measured.sent.is_empty() && !c.measured.device.is_empty()
+            session(mut c, DISK, 5000, 5050)
+            wake(mut c, lab, 6000)
+            assert (held(lab).reads, held(lab).bodies.len()) == before && at_server(c, lab, DISK) == .Some((7u64, 800))
+        }
+    }
+}
+
+test "the time of other computers shows once, and never goes back to GameNode" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(two_stores(dir.path()), 1000)
+            enter(mut c, lab)
+            let own = "{\"deviceId\":\"${c.measured.device}\",\"key\":\"x\",\"gameId\":7,\"platformId\":6,\"totalPlaytimeSeconds\":999999,\"firstPlayedDate\":null,\"lastPlayedDate\":null}"
+            std.sync.Shared.with_mutex(lab, |mut l| { l.desktop.status = 200u32; l.desktop.list = "$OTHERS,$own" })
+            allow(mut c)
+            session(mut c, DISK, 2000, 2600)
+            session(mut c, "shop:10", 2700, 2800)
+            c.handle(.Command(.Diary(.Open(DISK.clone()))))
+            wake(mut c, lab, 200000)
+            // The shop has the same game, but only the entry with measured time gets it.
+            assert row(c, DISK) is .Some(r) && r.playtime.seconds == .Some(600 + 5400) && r.playtime.elsewhere == 5400 && r.playtime.last_played_at == .Some(172800)
+            assert row(c, "shop:10") is .Some(r) && r.playtime.seconds == .Some(7200) && r.playtime.elsewhere == 0
+            assert at_server(c, lab, DISK) == .Some((7u64, 600)) && held(lab).batches == [1u64]
+            // The diary, and the length of the last session, are about this computer.
+            assert c.snap.diary is .Some(d) && d.total_seconds == .Some(600) && d.sessions.len() == 1u64
+            assert last_session(c, DISK) is .None && last_session(c, "shop:10") == .Some(100)
+            // A hidden entry gives it to the one that shows.
+            c.handle(.Command(.Library(.SetHidden { keys: [DISK.clone()], hidden: true })))
+            settle_all(mut c, lab)
+            assert c.m.playtime.get_view(DISK) is .Some(p) && p.elsewhere == 0 && p.seconds == .Some(600)
+            assert row(c, "shop:10") is .Some(r) && r.playtime.seconds == .Some(7200 + 5400) && r.playtime.elsewhere == 5400
+            c.handle(.Command(.Library(.SetHidden { keys: [DISK.clone()], hidden: false })))
+            settle_all(mut c, lab)
+            // It is still there after a start without a network.
+            serve_as(lab, 503u32)
+            let d = Core.new(two_stores(dir.path()), 200100)
+            settle_all(mut d, lab)
+            assert row(d, DISK) is .Some(r) && r.playtime.elsewhere == 5400
+            // A computer that is gone is gone here too.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.desktop.status = 200u32; l.desktop.list = own.clone() })
+            wake(mut d, lab, 200100 + DAY)
+            assert row(d, DISK) is .Some(r) && r.playtime.seconds == .Some(600) && r.playtime.elsewhere == 0
+        }
+    }
+}
+
+test "after a restore the totals at GameNode follow the older data" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            serve_as(lab, 200u32)
+            let c = Core.new(two_stores(dir.path()), 1000)
+            enter(mut c, lab)
+            allow(mut c)
+            session(mut c, DISK, 3000, 3300)
+            wake(mut c, lab, 4000)
+            assert at_server(c, lab, DISK) == .Some((7u64, 300))
+            // What a restore does with the file. GameNode has a later total, and one of an entry that the copy does not know.
+            let _ = sql"UPDATE device SET restored = 1".exec()?
+            let _ = sql"UPDATE measured_submissions SET confirmed = 0".exec()?
+            let (known, lost) = (counter_key(c.measured.device, DISK), counter_key(c.measured.device, "disk:99"))
+            let mine = c.measured.device.clone()
+            let list: Vec<str> = []
+            for (k, n) in [(known.clone(), 900i64), (lost.clone(), 700i64)] { list.push("{\"deviceId\":\"$mine\",\"key\":\"$k\",\"gameId\":7,\"platformId\":6,\"totalPlaytimeSeconds\":$n,\"firstPlayedDate\":null,\"lastPlayedDate\":null}") }
+            std.sync.Shared.with_mutex(lab, |mut l| { l.desktop.list = std.text.join(list, ","); l.desktop.counters.insert(known.clone(), (7u64, 900)); l.desktop.counters.insert(lost.clone(), (7u64, 700)) })
+            let d = Core.new(two_stores(dir.path()), 5000)
+            settle_all(mut d, lab)
+            wake(mut d, lab, 5100)
+            assert d.measured.restored
+            assert at_server(d, lab, DISK) == .Some((7u64, 300))
+            assert !held(lab).counters.contains(lost)
+        }
+    }
+}
+
+test "a DRM-free game goes only when no counter of a store can see the same play" {
+    let c = Core.new(two_stores("/none"), 1000)
+    for id in ["own", "shop", "disk", "gone", "new"] {
+        let from = if id == "shop" { "shop:10" } else if id == "disk" { DISK.clone() } else { "" }
+        c.local.games.push(gn.store.LocalGame { r: gn.contract.Registration { id: id.clone(), title: "T", executable: "/g/$id/a", root: "/g/$id", removed: id == "gone", revision: 2u64 }, identity: "", transferred: from })
+        let key = gn.contract.manual_key(id)
+        c.m.entries.insert(key.clone(), gn.library.Entry { key: key.clone(), provider: MANUAL.clone(), store_id: id.clone(), installed: true })
+        c.local.inferred.insert(id.clone(), gn.store.Inferred { revision: if id == "new" { 1u64 } else { 2u64 }, game: .None })
+        if id != "new" { c.m.set_inferred(key, .Some(gn.library.Game { id: 7u64, name: "T" })) }
+    }
+    assert standing(c, "manual:own") == .Goes(7u64) && standing(c, "manual:disk") == .Goes(7u64)
+    assert standing(c, "manual:shop") == .Stays && standing(c, "manual:gone") == .Stays
+    // Its catalog game is looked for again; what GameNode has stays until then.
+    assert standing(c, "manual:new") == .Unknown
+    c.local.inferred.insert("new", gn.store.Inferred { revision: 2u64, game: .None })
+    assert standing(c, "manual:new") == .Stays
+    // The plugin of the store is off or gone: the app cannot tell what it is.
+    assert standing(c, "other:1") == .Unknown
+    c.m.excluded.insert("manual:own")
+    assert standing(c, "manual:own") == .Stays
+}

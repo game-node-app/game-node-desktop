@@ -14,6 +14,14 @@ fn diary_input(mut w: World, x: gn.contract.DiaryInput) {
             w.snap.diary = .Some(move d)
         }
         .DropNote(id) => { if w.snap.diary.clone() is .Some(d) { d.notes.retain(|n| n.id != id); w.snap.diary = .Some(move d) } }
+        .EndSession { id, ended_at } => { if w.snap.diary.clone() is .Some(d) { for s in mut d.sessions { if s.id == id && s.problem(ended_at, w.snap.now) is .None { s.ended_at = .Some(ended_at) } }; w.snap.diary = .Some(move d) } }
+        .DropSession(id) => {
+            let .Some(d) = w.snap.diary.clone() else { return }
+            for s in d.sessions { if s.id == id { w.dropped = .Some(s.clone()) } }
+            d.sessions.retain(|s| s.id != id)
+            w.snap.diary = .Some(move d)
+        }
+        .RestoreSession(id) => { if w.snap.diary.clone() is .Some(d) && w.dropped is .Some(s) && s.id == id { d.sessions.push(s.clone()); d.sessions.sort_by(|a, b| a.started_at.cmp(b.started_at)); w.dropped = .None; w.snap.diary = .Some(move d) } }
         .OpenCapture(_) => {}
     }
 }
@@ -21,12 +29,13 @@ fn diary_input(mut w: World, x: gn.contract.DiaryInput) {
 fn diary(mut w: World, key: str) -> Option<gn.contract.DiaryView> {
     let .Some(row) = w.m.row(key) else { return .None }
     let now = w.snap.now
-    let d = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: row.running, total_seconds: row.playtime.seconds, can_protect: row.installed && !w.s.linux, share_blocked: w.m.network_block() }
+    let d = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: row.running, total_seconds: row.playtime.seconds, total_from_store: row.playtime.source is .Store, can_protect: row.installed && !w.s.linux, share_blocked: w.m.network_block() }
     // A game that was never played has an empty diary.
     if row.playtime.last_played_at is .None { return .Some(d) }
     let day = 24 * HOUR
     let spans: Vec<(i64, i64)> = [(2 * HOUR, 1200), (day + 3 * HOUR, day + HOUR), (3 * day, 3 * day - 1900), (9 * day, 9 * day - 3 * HOUR)]
-    for (from, to) in spans { d.sessions.push(gn.contract.DiarySession { started_at: now - from, ended_at: .Some(now - to) }) }
+    for n in 0..spans.len() { d.sessions.push(gn.contract.DiarySession { id: "s$n", started_at: now - spans[n].0, ended_at: .Some(now - spans[n].1), next_at: if n == 0u64 { if row.running { .Some(now - 600) } else { .None } } else { .Some(now - spans[n - 1u64].0) } }) }
+    if row.running { d.sessions.push(gn.contract.DiarySession { id: "now", started_at: now - 600 }) }
     if row.provider == "steam" {
         let times = [now - HOUR, now - HOUR - 700, now - day - 2 * HOUR, now - 9 * day + HOUR, now - 9 * day + HOUR + 60, now - 9 * day + HOUR + 90, now - 9 * day + HOUR + 95, now - 30 * day]
         let all = achievements(now)

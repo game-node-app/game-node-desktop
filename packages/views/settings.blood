@@ -14,13 +14,13 @@ fn topics() -> Vec<(str, Vec<TopicInfo>)> {
         ("settings.shell.navGroup.library", [
             TopicInfo { topic: .Stores, icon: .DeviceGamepad2, title: "settings.nav.stores", note: "settings.stores.description", rows: ["settings.stores.includeShared", "settings.stores.credentials", "settings.stores.detected", "settings.stores.rescan", "settings.stores.showHidden"] }
             TopicInfo { topic: .DrmFree, icon: .Folder, title: "settings.nav.drmFree", note: "settings.drmFree.description", rows: ["settings.drmFree.checkAll", "settings.drmFree.watchedFolders", "settings.drmFree.addFolder", "settings.drmFree.discovery.onStart", "settings.drmFree.discovery.realtime", "settings.drmFree.ignored", "settings.drmFree.addFromExecutable"] }
-            TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"] }
+            TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed", "copies.lastLabel", "copies.restoreLabel", "copies.folderLabel"] }
         ])
         ("settings.shell.navGroup.app", [
             TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", note: "settings.general.description", rows: ["settings.general.startWithWindows", "settings.general.startMinimized", "settings.general.closeToTray", "settings.general.sessionRecap", "settings.general.defaultView", "settings.general.coverSize", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"] }
             TopicInfo { topic: .Tools, icon: .Tool, title: "settings.nav.tools", note: "settings.tools.description", rows: ["settings.tools.supportedTools", "settings.tools.autoCheck", "settings.tools.defaultChannel", "settings.tools.downloadCache", "settings.tools.clearCache"] }
             TopicInfo { topic: .Plugins, icon: .Puzzle, title: "settings.nav.plugins", note: "settings.plugins.description", rows: ["settings.plugins.filter.all", "settings.plugins.permissions", "settings.plugins.details", "settings.plugins.communityNote"] }
-            TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", note: "settings.about.description", rows: ["settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
+            TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", note: "settings.about.description", rows: ["updates.title", "updates.check", "updates.auto", "settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
         ])
     ]
 }
@@ -344,7 +344,7 @@ fn synced(a: App, mut v: ui.View<Msg>, w: f32) {
         for side in 0..2u64 {
             let good = side == 0u64
             v.col_ix(side, ui.Box { w: .Fixed { pt: (w - 48.0) / 2.0 }, h: .Hug, gap: 8.0 }, |mut v| {
-                let keys = if good { ["settings.account.sent.playtime", "settings.account.sent.collections"] } else { ["settings.account.notSent.saves", "settings.account.notSent.paths"] }
+                let keys = if good { ["settings.account.sent.playtime", "settings.account.sent.measured", "settings.account.sent.collections"] } else { ["settings.account.notSent.sessions", "settings.account.notSent.saves", "settings.account.notSent.paths"] }
                 for k in keys {
                     v.row(k, ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
                         gn.uikit.icon(mut v, "i", if good { .CircleCheck } else { .CircleX }, 14.0, gn.uikit.rgb(if good { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_TEXT_MUTED }), 2.0)
@@ -463,6 +463,7 @@ fn about_page(a: App, mut v: ui.View<Msg>, w: f32) {
         })
     })
     v.end(move card)
+    updates_group(a, mut v, w)
     let no_log = i.log_directory.is_empty()
     group(mut v, "diag", a.t("settings.about.diagnostics"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
         let show = a.t("settings.about.showRecentLog")
@@ -476,6 +477,11 @@ fn about_page(a: App, mut v: ui.View<Msg>, w: f32) {
         line(a, mut v, "sys", w, SettingLine { icon: .Some(.Cpu), label: a.t("settings.about.systemInfo"), help: a.t("settings.about.systemInfoHelp"), side: side_sys }, |mut v| {
             act(mut v, "c", copy, gn.uikit.Btn { icon: .Some(.Copy) }, .All([.Do(.CopyText(system_info(a))), .Say(INFO_COPIED.clone())]))
         })
+        let prepare = a.t("report.prepare")
+        let side_rep = btn_w(mut v, prepare, true)
+        line(a, mut v, "rep", w, SettingLine { icon: .Some(.AlertTriangle), label: a.t("report.title"), help: a.t("report.help"), side: side_rep }, |mut v| {
+            act(mut v, "r", prepare, gn.uikit.Btn { icon: .Some(.FileText) }, .Show(.Report))
+        })
     })
     group(mut v, "lic", a.t("settings.about.licenses"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
         let show = a.t("settings.about.showLicenseNotices")
@@ -485,7 +491,7 @@ fn about_page(a: App, mut v: ui.View<Msg>, w: f32) {
         })
     })
     v.row("links", ui.Box { h: .Hug, gap: 20.0, pad: ui.Insets.xy(4.0, 0.0) }, |mut v| {
-        let links: [(str, gn.contract.WebPage); 4] = [("settings.about.links.website", .Website), ("settings.about.links.terms", .Terms), ("settings.about.links.privacy", .Privacy), ("settings.about.links.report", .ReportIssue)]
+        let links: [(str, gn.contract.WebPage); 3] = [("settings.about.links.website", .Website), ("settings.about.links.terms", .Terms), ("settings.about.links.privacy", .Privacy)]
         for l in links {
             v.row(l.0, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }, |mut v| {
                 v.on_click(.Do(.OpenWeb(l.1)))

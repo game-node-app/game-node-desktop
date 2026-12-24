@@ -1,0 +1,83 @@
+/// Measured play time against a small HTTP server on this computer.
+namespace gn.account
+
+const GOOD: str = "{\"results\":[{\"key\":\"a\",\"status\":\"accepted\"},{\"key\":\"b\",\"status\":\"unknown_game\"},{\"key\":\"c\",\"status\":\"unknown_platform\"}]}"
+const HELD: str = "{\"counters\":[{\"deviceId\":\"device-one\",\"key\":\"a\",\"gameId\":7,\"platformId\":6,\"totalPlaytimeSeconds\":5400,\"firstPlayedDate\":\"2025-11-15T12:00:00.000Z\",\"lastPlayedDate\":null}]}"
+
+/// One request, whole: the first line, the headers and the body.
+fn heard(c: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    loop {
+        let all = std.text.from_utf8_lossy(std.bytes.Bytes.view_of(got))
+        let head = all.find("\r\n\r\n") ?? all.len()
+        if head < all.len() {
+            let size = 0u64
+            for line in all[0u64..head].lines() { let low = std.text.lower(line.clone()); if low.starts_with("content-length:") { size = std.num.parse_u64(low[15u64..low.len()].trim().clone()) ?? 0u64 } }
+            if all.len() >= head + 4u64 + size { return all.clone() }
+        }
+        if std.sys.Net.recv_upto(c, mut got, 65536u64)? == 0u64 { return "" }
+    }
+}
+
+/// Answers one request for each of `answers`. Status 0 never answers. A client that says nothing ends it.
+fn counter_server(l: std.os.Fd, answers: Vec<(u32, str)>, log: std.sync.Shared<std.sync.Mutex<Vec<str>>>) needs { std.sys.Net } {
+    for a in answers {
+        let c = try { std.sys.Net.accept(l)? } catch { _ => return }
+        let more = try {
+            let all = heard(c)?
+            if all.is_empty() { false } else {
+            std.sync.Shared.with_mutex(log, |mut x| x.push(all.clone()))
+            if a.0 == 0u32 { let rest = std.bytes.Bytes.new(); let _ = std.sys.Net.recv_upto(c, mut rest, 1u64)? }
+            else { std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 ${a.0} X\r\nContent-Type: application/json\r\nContent-Length: ${a.1.len()}\r\nConnection: close\r\n\r\n${a.1}"))? }
+            true }
+        } catch { _ => true }
+        std.sys.Net.close_quiet(move c)
+        if !more { return }
+    }
+}
+
+fn three() -> Vec<PlayCounter> { [PlayCounter { key: "a", game_id: 7u64, seconds: 5400, first_played: .Some(1_763_208_000), last_played: .Some(1_763_208_060) }, PlayCounter { key: "b", game_id: 8u64, seconds: 60 }, PlayCounter { key: "c", game_id: 9u64, seconds: 0 }] }
+
+fn refused(api: Api) -> CounterError needs { gn.net.Http } { try { let _ = api.send_counters("device-one", three())?; CounterError.Missing } catch { e => e } }
+fn unread(api: Api) -> CounterError needs { gn.net.Http } { try { let _ = api.counters()?; CounterError.Rejected } catch { e => e } }
+
+/// Ends the server, also after a check that failed.
+fn stop(l: std.os.Fd) needs { std.sys.Net } {
+    try { std.sys.Net.close_quiet(std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(l)?), .None)?) } catch { _ => {} }
+}
+
+/// The transfer of the system with less patience, so that a test can wait for the end of it.
+layer Hasty: gn.net.Http needs { gn.net.Http } {
+    fn progress(slot: u64) -> u64 { slot }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } { gn.net.Http.send(gn.net.Request { total_ms: 400u32, ..request.clone() })? }
+}
+
+test "measured play time goes to a server and comes back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { gn.net.Http.Live } { provide { Hasty } {
+        let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move l)
+        let log = std.sync.Shared.new_mutex<Vec<str>>([])
+        defer std.sync.Shared.release_mutex(move log)
+        let api = Api { base: "http://127.0.0.1:${std.sys.Net.local_port(l)?}", token: "t", user: "u1" }
+        let answers: Vec<(u32, str)> = [
+            (200u32, GOOD.clone()), (200u32, HELD.clone())
+            (400u32, "{}"), (401u32, ""), (404u32, "{}"), (405u32, ""), (500u32, ""), (0u32, "")
+            (200u32, "<html>"), (200u32, "{\"results\":[]}"), (200u32, GOOD.replace("\"b\"", "\"x\"")), (200u32, GOOD.replace("unknown_game", "later"))
+            (404u32, ""), (401u32, ""), (200u32, "{}"), (200u32, HELD.replace("5400", "-1")), (200u32, HELD.replace("2025-11-15T", "soon")), (0u32, "")
+        ]
+        scope {
+            let server = fork { counter_server(l, answers, log) }
+            defer { stop(l); server.join_ok() }
+            assert api.send_counters("device-one", three())? == [true, false, false]
+            assert api.counters()? == [DeviceCounter { device: "device-one", counter: PlayCounter { key: "a", game_id: 7u64, seconds: 5400, first_played: .Some(1_763_208_000) } }]
+            for want in [CounterError.Rejected, .Unauthorized, .Missing, .Missing, .Unavailable, .Unavailable, .Unavailable, .Unavailable, .Unavailable, .Unavailable] { assert refused(api) == want }
+            for want in [CounterError.Missing, .Unauthorized, .Unavailable, .Unavailable, .Unavailable, .Unavailable] { assert unread(api) == want }
+        }
+        std.sync.Shared.with_mutex(log, |mut x| {
+            assert x.len() == 18u64
+            assert x[0].starts_with("PUT /v1/playtime/desktop HTTP/1.1\r\n") && std.text.lower(x[0]).contains("authorization: bearer t\r\n")
+            assert x[0].ends_with("{\"deviceId\":\"device-one\",\"counters\":[{\"key\":\"a\",\"gameId\":7,\"platformId\":6,\"totalPlaytimeSeconds\":5400,\"firstPlayedDate\":\"2025-11-15T12:00:00.000Z\",\"lastPlayedDate\":\"2025-11-15T12:01:00.000Z\"},{\"key\":\"b\",\"gameId\":8,\"platformId\":6,\"totalPlaytimeSeconds\":60,\"firstPlayedDate\":null,\"lastPlayedDate\":null},{\"key\":\"c\",\"gameId\":9,\"platformId\":6,\"totalPlaytimeSeconds\":0,\"firstPlayedDate\":null,\"lastPlayedDate\":null}]}")
+            assert x[1].starts_with("GET /v1/playtime/desktop HTTP/1.1\r\n")
+        })
+    } } }
+}

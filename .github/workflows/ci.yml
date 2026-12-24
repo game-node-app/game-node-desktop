@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # The release starts the same checks.
+  workflow_call:
+
+permissions:
+  contents: read
+
+# The name is fixed: in a called workflow, `github.workflow` is the name of the caller.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  generated:
+    name: Texts and icons
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          name: generated
+      - run: scripts/gnb texts --check
+      - run: scripts/gnb icons --check
+
+  check:
+    name: Check
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          name: check
+      - run: scripts/gnb check gamenode
+      - run: scripts/gnb check gn.demo
+
+  # The tests draw in a window that nobody sees and use a made-up keyring, so they need no display.
+  test:
+    name: Test (${{ matrix.group }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [engine, views, others]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          name: test-${{ matrix.group }}
+      - name: Run the tests
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          names=()
+          for dir in packages/*/; do
+            compgen -G "${dir}*_tests.blood" > /dev/null || continue
+            name=$(sed -nE 's/^    name: "(.*)",?$/\1/p' "${dir}package.blood")
+            case "$name" in gn.engine) group=engine ;; gn.views) group=views ;; *) group=others ;; esac
+            if [[ $group == "$GROUP" ]]; then names+=("$name"); fi
+          done
+          if (( ${#names[@]} == 0 )); then echo "::error::no package is in the group $GROUP"; exit 1; fi
+          failed=()
+          for name in "${names[@]}"; do
+            echo "::group::$name"
+            scripts/gnb test "$name" || failed+=("$name")
+            echo "::endgroup::"
+          done
+          if (( ${#failed[@]} > 0 )); then echo "::error::these tests failed: ${failed[*]}"; exit 1; fi
+
+  plugins:
+    name: Plugin programs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          name: plugins
+      - run: scripts/gnb plugin-test
+
+  # It shows only that the Windows program compiles. Nothing here runs it.
+  windows:
+    name: Windows cross-build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          name: windows
+          windows: "true"
+      - run: scripts/gnb stage --windows

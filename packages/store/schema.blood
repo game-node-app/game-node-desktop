@@ -769,14 +769,52 @@ const INDEXES_AND_ICONS: str = """
     CREATE INDEX IF NOT EXISTS local_game_matches_by_game ON local_game_matches (game_id);
     """
 
+const MEASURED: str = """
+    -- The random name that this data folder has at GameNode for its measured play time. It says nothing about the
+    -- computer. A copy of the folder on a second computer has the same name; then the last one that sends wins.
+    CREATE TABLE device (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL CHECK (length(name) >= 8)) STRICT;
+    INSERT INTO device (id, name) VALUES (1, lower(hex(randomblob(16))));
+
+    -- 1: the user read that measured play time goes to GameNode too. Before that nothing of it is sent.
+    ALTER TABLE playtime_preferences ADD COLUMN measured_explained INTEGER NOT NULL DEFAULT 0 CHECK (measured_explained IN (0, 1));
+
+    -- The measured play time that GameNode has of this computer. `counter_key` is the hash of a library entry. The
+    -- row exists before the first request leaves, and `confirmed` is 0 until an answer says what the server has.
+    CREATE TABLE measured_submissions (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        counter_key TEXT NOT NULL,
+        game_id INTEGER NOT NULL,
+        seconds INTEGER NOT NULL CHECK (seconds >= 0),
+        first_played_at INTEGER,
+        last_played_at INTEGER,
+        confirmed INTEGER NOT NULL CHECK (confirmed IN (0, 1)),
+        -- The game that the server did not know, and when it said so.
+        refused_game_id INTEGER,
+        refused_at INTEGER,
+        PRIMARY KEY (account_id, counter_key),
+        CHECK ((refused_game_id IS NULL) = (refused_at IS NULL))
+    ) STRICT;
+
+    -- What the other computers of the account measured, as it was last read. It is only shown, never sent.
+    CREATE TABLE play_elsewhere (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        device TEXT NOT NULL,
+        counter_key TEXT NOT NULL,
+        game_id INTEGER NOT NULL,
+        seconds INTEGER NOT NULL CHECK (seconds >= 0),
+        last_played_at INTEGER,
+        PRIMARY KEY (account_id, device, counter_key)
+    ) STRICT;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
         sql.Migration { version: 3, name: "first page", up: HOME.clone() }, sql.Migration { version: 4, name: "diary", up: DIARY.clone() }
-        sql.Migration { version: 5, name: "indexes and icon base", up: INDEXES_AND_ICONS.clone() }
+        sql.Migration { version: 5, name: "indexes and icon base", up: INDEXES_AND_ICONS.clone() }, sql.Migration { version: 6, name: "measured play time", up: MEASURED.clone() }
     ]
 }
-const NEWEST: i64 = 5
+const NEWEST: i64 = 6
 
 /// Applies runtime memory tuning (2 MiB page cache cap instead of 16 MiB default).
 pub fn tune() -> () needs { sql.Db } {

@@ -121,6 +121,52 @@ plugin must not spawn the AppImage, Wine/Proton or an arbitrary executable to wo
 The Linux scan must therefore use a different adapter, not only different roots: the record shape
 and the identity source change. A game build carries `platform: "Windows"` on Linux.
 
+## Detecting a running game and its elapsed time
+
+The reference run launched Torchlight II through the launcher. The process tree was:
+
+```text
+python3 .../compat/runtime/GE-Proton11-14/proton waitforexitandrun .../Torchlight2.exe ...
+└─ wine-preloader (the `exe` of the game process)
+   ├─ wineserver
+   ├─ winedevice.exe
+   └─ ... Torchlight2.exe -eglv2 -epicapp=8e425d507bd6473dbb927f0fea8ef4f6 ...
+```
+
+The game process `exe` resolves to `.../GE-Proton11-14/files/lib/wine/i386-unix/wine-preloader`,
+not to `Torchlight2.exe`; its `cwd` is the install folder. The Epic app id is the `-epicapp=`
+argument, and the environment also names the compatibility prefix:
+
+```text
+STEAM_COMPAT_DATA_PATH=/home/rich/.local/share/com.epicgames.eglv2/compat/compatdata/8e425d507bd6473dbb927f0fea8ef4f6
+WINEPREFIX=.../compat/compatdata/8e425d507bd6473dbb927f0fea8ef4f6/pfx/
+```
+
+The plugin can therefore use the existing `provider.process_rules` on Linux:
+
+| Rule field | Value |
+|---|---|
+| `programs` | `proton`, `wineserver`, `wine-preloader`, `winedevice.exe`, `xalia.exe` |
+| `paths` | `/compat/runtime/` |
+| `argument_marker` | `waitforexitandrun` |
+| `argument` | `-epicapp=` |
+| `digits` | `0` today |
+
+`digits: 0` accepts the 32-character hexadecimal Epic id because, without a digit limit, the
+process reader accepts ASCII letters and digits. The marker and the `-epicapp=` prefix narrow the
+match. A future manifest field for an explicit hexadecimal id would be stricter and is not needed
+for this change.
+
+The parent chain attributes the `wineserver`, `winedevice.exe` and game processes to the `proton`
+entry that carries the id, so the game is recognised from the wrapper even though its own `exe` is
+`wine-preloader`. The engine starts the session at the earliest process start and computes the
+elapsed time from the process clock; the reference run had `proton` at 23:25:40 and the game at
+23:25:44. Epic's counter API provides the stored total, not the live session, so a live “running for”
+timer is the engine's session, not an Epic API value.
+
+Without `-epicapp`, the fallback is the process `cwd` inside a folder listed by
+`installations.jsonl`; a process that carries neither is not guessed.
+
 ## Discovery rules for the Linux adapter
 
 - Read the last record per `installationId`; accept only `complete == true` and an existing `dir`.
@@ -135,6 +181,6 @@ and the identity source change. A game build carries `platform: "Windows"` on Li
 
 ## Not verified
 
-A launch through Proton was not observed: the one-time setup was still downloading
-`GE-Proton11-14`, so the game process tree, the exact Proton command and play time after a session
-remain unverified. The URI handler is also absent on the reference machine.
+The live “running for” timer was observed only as process start times during this spike. A complete
+session (start, elapsed time, stop and play-time submission) and the exact Proton command beyond
+the process table were not recorded. The URI handler is absent on the reference machine.

@@ -72,7 +72,7 @@ fn library_round_trip() needs { sql.Db } fails { sql.Error } {
     assert after.cache.favorites.len() == 1u64
     assert count(sql"SELECT (SELECT count(*) FROM library_entry_fields) + (SELECT count(*) FROM library_entry_target_arguments) + (SELECT count(*) FROM account_entry_platforms)")? == 1
 }
-test "the library of an account survives the database" { provide { sql.sqlite.Memory } { library_round_trip()? } }
+test "the library of an account survives the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { library_round_trip()? } }
 
 fn quiet_scan() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -87,7 +87,7 @@ fn quiet_scan() needs { sql.Db } fails { sql.Error } {
     write([.StoreEntries { account: "u", store: "shop", entries: list, scan: .None }])?
     assert count(sql"SELECT count(*) FROM touched WHERE key = 'shop:2'")? == 1 && count(sql"SELECT count(*) FROM touched")? == 1
 }
-test "a scan writes only the games that changed" { provide { sql.sqlite.Memory } { quiet_scan()? } }
+test "a scan writes only the games that changed" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { quiet_scan()? } }
 
 /// Every word of every enum that has a CHECK or that comes back from a text.
 fn words() needs { sql.Db } fails { sql.Error } {
@@ -120,7 +120,7 @@ fn words() needs { sql.Db } fails { sql.Error } {
     let sources: Vec<gn.contract.PlaytimeSource> = [.Internal, .Store]
     for s in sources { write([.Source(s.clone())])?; assert load_start()?.source == s }
 }
-test "every word of the model has its place" { provide { sql.sqlite.Memory } { words()? } }
+test "every word of the model has its place" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { words()? } }
 
 fn program_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -149,7 +149,7 @@ fn program_round_trip() needs { sql.Db } fails { sql.Error } {
     assert out.user is .None && out.scheme.is_empty() && out.accounts.is_empty()
     assert count(sql"SELECT count(*) FROM accounts WHERE name IS NOT NULL OR email IS NOT NULL")? == 0 && count(sql"SELECT count(*) FROM accounts")? == 2
 }
-test "the program keeps its own data" { provide { sql.sqlite.Memory } { program_round_trip()? } }
+test "the program keeps its own data" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { program_round_trip()? } }
 
 fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -194,7 +194,7 @@ fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     write([.DropAchievements { store: "shop", account: "7" }])?
     assert count(sql"SELECT count(*) FROM achievements")? == 0
 }
-test "play time and achievements survive the database" { provide { sql.sqlite.Memory } { play_round_trip()? } }
+test "play time and achievements survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { play_round_trip()? } }
 
 fn local_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -232,7 +232,7 @@ fn local_round_trip() needs { sql.Db } fails { sql.Error } {
     write([.DropBackup("j")])?
     assert load_start()?.local.works.is_empty()
 }
-test "DRM-free games and saves survive the database" { provide { sql.sqlite.Memory } { local_round_trip()? } }
+test "DRM-free games and saves survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { local_round_trip()? } }
 
 fn plugin_round_trip() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -252,7 +252,7 @@ fn plugin_round_trip() needs { sql.Db } fails { sql.Error } {
     let gone = load_start()?.plugins
     assert gone.installed.is_empty() && gone.rights.is_empty() && count(sql"SELECT count(*) FROM plugin_launch_arguments")? == 0
 }
-test "plugins and their rights survive the database" { provide { sql.sqlite.Memory } { plugin_round_trip()? } }
+test "plugins and their rights survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { plugin_round_trip()? } }
 
 fn fails(changes: Vec<Change>) -> bool needs { sql.Db } { try { write(changes)?; false } catch { _ => true } }
 
@@ -264,7 +264,7 @@ fn whole_or_nothing() needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE store_scans SET catalog_error = 'Moon'".exec()?
     assert (try load_library("u")) is .Err(_)
 }
-test "a change is written whole, and a wrong value is an error" { provide { sql.sqlite.Memory } { whole_or_nothing()? } }
+test "a change is written whole, and a wrong value is an error" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { whole_or_nothing()? } }
 
 fn newer() needs { sql.Db } fails { sql.Error } {
     ready()?
@@ -287,7 +287,7 @@ fn older_saves() needs { sql.Db } fails { sql.Error } {
     sql"DELETE FROM save_profiles WHERE id = 'z'".exec()?
     assert count(sql"SELECT count(*) FROM backup_jobs")? == 0 && count(sql"SELECT count(*) FROM save_profile_places")? == 0
 }
-test "a database from before the diary keeps its saves" { provide { sql.sqlite.Memory } { older_saves()? } }
+test "a database from before the diary keeps its saves" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_saves()? } }
 
 /// A database of the first version with this start scope, as the present version reads it.
 fn older(scope: str) -> gn.contract.AppPreferences needs { sql.Db } fails { sql.Error } {
@@ -327,10 +327,10 @@ fn adoption() needs { sql.Db } fails { sql.Error } {
     assert l.layout == .Some(layout)
     assert load_library(GUEST)?.cache.entries.is_empty() && count(sql"SELECT count(*) FROM accounts")? == 1
 }
-test "the account that signs in gets what was kept without one" { provide { sql.sqlite.Memory } { adoption()? } }
-test "a database of the first version keeps its settings" { provide { sql.sqlite.Memory } { older_settings()? }; provide { sql.sqlite.Memory } { older_start()? } }
+test "the account that signs in gets what was kept without one" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { adoption()? } }
+test "a database of the first version keeps its settings" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_settings()? }; provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_start()? } }
 
-test "a database of a newer version is refused" { provide { sql.sqlite.Memory } { newer()? } }
+test "a database of a newer version is refused" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { newer()? } }
 
 test "a file keeps its data for the next start" {
     provide { std.sys.Host } {

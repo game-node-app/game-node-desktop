@@ -46,6 +46,7 @@ pub struct Core {
     pub ach: Ach = Ach {}
     pub recaps: Recaps = Recaps {}
     pub ratings: Ratings = Ratings {}
+    pub tray: Tray = Tray {}
     pub diary: Diary = Diary {}
     pub share: Shares = Shares {}
     pub local: Local = Local {}
@@ -420,6 +421,9 @@ fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
     if p is .ToolAutoCheck(true) { c.tools.next_check = 0 }
 }
 
+/// Brings the window to the front, at the game `key` when it is not empty.
+fn raise(mut c: Core, key: str) { c.snap.raise += 1u64; c.snap.raise_game = key.clone() }
+
 /// A second start, the tray menu or the browser.
 fn outside(mut c: Core, line: str) {
     match line {
@@ -429,7 +433,8 @@ fn outside(mut c: Core, line: str) {
         "background" => {}
         "folders changed" => { c.local.changed_at = c.now }
         _ => {
-            c.snap.raise += 1u64
+            if line.starts_with(gn.os.TRAY_PLAY) { tray_play(mut c, line); return }
+            raise(mut c, "")
             // The snapshot that opens the window must have the library.
             set_watched(mut c, true)
             if line == RECAP_LINE { recap_open(mut c) }
@@ -492,6 +497,7 @@ fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>) {
         .None => { c.snap.launch = .None }
         .Some(why) => { if c.snap.launch.clone() is .Some(l) { c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), ..l.clone() }) } }
     }
+    if error is .Some(_) { tray_failed(mut c, seq) }
 }
 
 // --- the picture for the interface -------------------------------------------------------------

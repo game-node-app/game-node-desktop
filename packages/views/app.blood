@@ -257,7 +257,9 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     share_notices(mut a, s)
     pages(mut a, s)
     leave_diary(mut a)
+    let called = if s.raise != a.snap.raise { s.raise_game.clone() } else { "" }
     a.snap = move s
+    if !called.is_empty() { show_in_library(mut a, called) }
     for d in a.dialogs.clone() { if d is .LocalEditor(key) { fill_editor(mut a, key, false) } }
     if a.queue_on && had_match && a.snap.library is .Some(l) && l.match_dialog is .None { next_match(mut a) }
     reveal(mut a)

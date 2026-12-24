@@ -602,6 +602,7 @@
   "Title": ["Title","Título"],
   "Tool download cache": ["Tool download cache","Cache de download de ferramentas"],
   "Tray::Open GameNode": ["Open GameNode","Abrir o GameNode"],
+  "Tray::Playing {} · since {}": ["Playing {} · since {}","Jogando {} · desde {}"],
   "Tray::Quit": ["Quit","Sair"],
   "Use the automatic match": ["Use the automatic match","Usar a correspondência automática"],
   "Views::A view with this name already exists": ["A view with this name already exists","Já existe uma visão com esse nome"],

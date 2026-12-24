@@ -123,6 +123,8 @@ pub struct Snapshot {
     pub mural: Vec<str> = []
     /// Grows each time the window must come to the front.
     pub raise: u64 = 0
+    /// The game that the window must then show; empty for none.
+    pub raise_game: str = ""
     /// The app must end, for example from the tray menu.
     pub quit: bool = false
     /// What is wrong with the saved data. It stays to the end of the run.

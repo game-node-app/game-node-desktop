@@ -1,0 +1,102 @@
+/// The texts of the tray menu, so that every system shows them as they are.
+namespace gn.os
+
+/// The event of a click on a game; the number of the game follows.
+pub const TRAY_PLAY: str = "play "
+
+@derive(Eq)
+pub struct TrayItem { pub number: u64, pub label: str }
+
+/// `running` is a line that nobody can click; empty for none.
+@derive(Eq)
+pub struct TrayMenu {
+    pub title: str = ""
+    pub running: str = ""
+    pub items: Vec<TrayItem> = []
+    pub open: str = ""
+    pub quit: str = ""
+}
+
+/// The room of a name in the menu, in narrow letters.
+const NAME_ROOM: u64 = 48
+
+/// Joins the letter before it, so a name must not end between them.
+fn joins(c: u32) -> bool {
+    c >= 0x300u32 && c <= 0x36Fu32 || c >= 0x591u32 && c <= 0x5C7u32 || c >= 0x610u32 && c <= 0x61Au32 || c >= 0x64Bu32 && c <= 0x65Fu32
+        || c >= 0x93Au32 && c <= 0x94Fu32 && c != 0x93Du32 || c == 0xE31u32 || c >= 0xE34u32 && c <= 0xE3Au32 || c >= 0xE47u32 && c <= 0xE4Eu32
+        || c >= 0x1AB0u32 && c <= 0x1AFFu32 || c >= 0x1DC0u32 && c <= 0x1DFFu32 || c == ZWJ || c >= 0x20D0u32 && c <= 0x20FFu32
+        || c == 0x3099u32 || c == 0x309Au32 || c >= 0xFE00u32 && c <= 0xFE0Fu32 || c >= 0xFE20u32 && c <= 0xFE2Fu32
+        || c >= 0x1F3FBu32 && c <= 0x1F3FFu32 || c >= 0xE0020u32 && c <= 0xE01EFu32
+}
+const ZWJ: u32 = 0x200D
+
+fn wide(c: u32) -> bool {
+    c >= 0x1100u32 && c <= 0x115Fu32 || c >= 0x2E80u32 && c <= 0xA4CFu32 || c >= 0xAC00u32 && c <= 0xD7A3u32 || c >= 0xF900u32 && c <= 0xFAFFu32
+        || c >= 0xFF01u32 && c <= 0xFF60u32 || c >= 0x1F300u32 && c <= 0x1FAFFu32 || c >= 0x20000u32 && c <= 0x3FFFDu32
+}
+
+fn right_to_left(c: u32) -> bool { c >= 0x590u32 && c <= 0x8FFu32 || c >= 0xFB1Du32 && c <= 0xFDFFu32 || c >= 0xFE70u32 && c <= 0xFEFCu32 || c >= 0x10800u32 && c <= 0x10FFFu32 || c >= 0x1E800u32 && c <= 0x1EFFFu32 }
+
+/// Changes the direction of the text around it.
+fn turns(c: u32) -> bool { c == 0x61Cu32 || c == 0x200Eu32 || c == 0x200Fu32 || c >= 0x202Au32 && c <= 0x202Eu32 || c >= 0x2066u32 && c <= 0x2069u32 }
+
+fn blank(c: u32) -> bool { c <= 0x20u32 || c >= 0x7Fu32 && c <= 0xA0u32 || c == 0x2028u32 || c == 0x2029u32 || c == 0xFEFFu32 }
+
+/// The name of a game as one short line. A name that is written from right to left keeps its order, and does
+/// not change the order of the text around it.
+pub fn tray_name(name: str) -> str {
+    let kept: Vec<u32> = []
+    let gap = false
+    for c: u32 in name.chars() {
+        if turns(c) { continue }
+        if blank(c) { gap = !kept.is_empty(); continue }
+        if gap { kept.push(0x20u32); gap = false }
+        kept.push(c)
+    }
+    let (room, end) = (0u64, 0u64)
+    let fits = true
+    for n in 0..kept.len() {
+        room += if joins(kept[n]) { 0u64 } else if wide(kept[n]) { 2u64 } else { 1u64 }
+        if room > NAME_ROOM { fits = false; break }
+        // The last place that leaves room for the dots and cuts no letter.
+        if room < NAME_ROOM && kept[n] != ZWJ && (n + 1u64 == kept.len() || !joins(kept[n + 1u64])) { end = n + 1u64 }
+    }
+    if fits { end = kept.len() } else { while end > 0u64 && kept[end - 1u64] == 0x20u32 { end -= 1u64 } }
+    let text = ""
+    let turned = false
+    for n in 0..end { text.push_scalar(kept[n]); turned = turned || right_to_left(kept[n]) }
+    if !fits { text.push("…") }
+    if !turned { return text }
+    let out = ""
+    out.push_scalar(if first_strong(kept) { 0x202Bu32 } else { 0x202Au32 })
+    out.push(text)
+    out.push_scalar(0x202Cu32)
+    // The texts of the app go from left to right.
+    out.push_scalar(0x200Eu32)
+    out
+}
+
+/// The first letter with a direction goes from right to left.
+fn first_strong(text: Vec<u32>) -> bool {
+    for c in text {
+        if right_to_left(c) { return true }
+        if c >= 0x41u32 && c <= 0x5Au32 || c >= 0x61u32 && c <= 0x7Au32 || c >= 0xC0u32 && !(c >= 0x2000u32 && c <= 0x2BFFu32) { return false }
+    }
+    false
+}
+
+/// The menu takes one letter of a label for a key: the one after `&` on Windows, and after `_` on Linux. Two
+/// of them show one.
+fn tray_label(text: str, windows: bool) -> str { if windows { std.text.replace(text, "&", "&&") } else { std.text.replace(text, "_", "__") } }
+
+fn tray_lines(items: Vec<TrayItem>, windows: bool) -> str {
+    let out = ""
+    for i in items { out.push("${i.number}\t${tray_label(i.label, windows)}\n") }
+    out
+}
+
+/// Gives the icon its title and its menu.
+pub fn show_tray(m: TrayMenu) needs { Native } {
+    let w = std.os.windows()
+    Native.tray_text(m.title, tray_label(m.running, w), tray_lines(m.items, w), tray_label(m.open, w), tray_label(m.quit, w))
+}

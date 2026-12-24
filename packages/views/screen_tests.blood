@@ -645,3 +645,21 @@ test "the rating in the details shows its states" {
     off.click("$RATING/bad/b/again")
     assert !off.a.out.any(|c| c is .Rating(_))
 }
+
+test "a start from the tray that needs the user shows its game" {
+    let a = App {}
+    a.show(rated_snapshot(gn.contract.RatingView {}))
+    a.page = .Home
+    a.out = []
+    // The window comes to the front, but nothing asks for a game.
+    a.show(gn.contract.Snapshot { raise: 1u64, ..rated_snapshot(gn.contract.RatingView {}) })
+    assert a.page is .Home && a.raising && a.out.is_empty()
+    let next = gn.contract.Snapshot { raise: 2u64, raise_game: "shop:1", ..rated_snapshot(gn.contract.RatingView {}) }
+    a.show(next.clone())
+    assert a.page is .Library && a.out.any(|c| c is .Library(.Select { key, .. }) && key == "shop:1") && a.out.any(|c| c is .Library(.SetDetailOpen(true)))
+    // The same picture again does not take the user back.
+    a.page = .Home
+    a.out = []
+    a.show(next)
+    assert a.page is .Home && a.out.is_empty()
+}

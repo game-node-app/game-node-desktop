@@ -351,13 +351,6 @@ pub fn Machine.drop_rows(mut m: Machine) {
     m.rows_stale = true
 }
 
-/// The title of a game that runs now.
-pub fn Machine.running_title(m: Machine) -> Option<str> {
-    if m.running.is_empty() { return .None }
-    for e in m.entries.values_view() { if m.running.contains(e.key) && e.visible() { return .Some(row_of(m, e).title.clone()) } }
-    .None
-}
-
 pub fn Machine.visible_keys(mut m: Machine) -> Vec<str> {
     m.refresh()
     [m.rows[n].key.clone() for n in m.q.order]

@@ -83,4 +83,6 @@ pub struct HomeView {
     pub choices: u64 = 0
     /// GameNode did not tell the genres and lengths of all games yet.
     pub learning: bool = false
+    /// The month or the year that ended a few days ago, until the user has seen its summary.
+    pub ready: Option<Period> = .None
 }

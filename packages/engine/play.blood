@@ -115,6 +115,7 @@ fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
         }
         if c.play.sessions[n].ended_at is .Some(at) { c.play.floor = std.num.max(c.play.floor, at) }
     }
+    summary_ask(mut c)
 }
 
 fn play_reset(mut c: Core) {
@@ -126,6 +127,7 @@ fn play_reset(mut c: Core) {
     c.recaps = Recaps { count: c.recaps.count }
     c.ratings = Ratings { count: c.ratings.count }
     diary_input(mut c, .Close)
+    summary_reset(mut c)
     c.share = Shares { count: c.share.count }
 }
 

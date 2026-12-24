@@ -69,3 +69,18 @@ test "the mock has copies of its data, and makes more" {
     w.send(.Copies(.Make))
     assert w.snap.copies.made == 1u64 && w.snap.copies.list.len() == before + 1u64
 }
+
+test "the mock has months and years, and offers the last month once" {
+    let w = World.new(Scenario { summary: true }, 1_797_336_000)
+    let november = gn.contract.Period { year: 2026, month: 11 }
+    assert w.snap.library is .Some(l) && l.home.ready == .Some(november) && w.snap.summary is .None
+    w.send(.Summary(.Open(november)))
+    assert w.snap.summary is .Some(x) && x.period == november && x.bars.len() == 30u64 && x.seconds > 0 && x.can_next && !x.running
+    let sum: i64 = 0
+    if w.snap.summary is .Some(x) { for g in x.top { sum += g.seconds }; assert sum == x.seconds }
+    assert w.snap.library is .Some(l) && l.home.ready is .None
+    w.send(.Summary(.Open(gn.contract.Period { year: 2030 })))
+    assert w.snap.summary is .Some(x) && x.period == gn.contract.Period { year: 2026 } && x.bars.len() == 12u64 && x.running && !x.can_next
+    w.send(.Summary(.Close))
+    assert w.snap.summary is .None
+}

@@ -165,6 +165,18 @@ pub enum DiaryInput {
     OpenCapture(str)
 }
 
+/// What the user does with the summary of a month or a year.
+pub enum SummaryInput {
+    /// A period before the first session, or after now, opens the nearest one that is good.
+    Open(Period)
+    Close
+    CopyImage(SummaryCard)
+    /// Asks for a file, and writes the picture there.
+    SaveImage(SummaryCard)
+    /// Takes the card of Home away until the next month.
+    DismissReady
+}
+
 pub enum AccountInput { Connect(str), Focus(str), Cancel(str), Check(str), SignOut(str), RemoveCredential(str) }
 
 pub enum Command {
@@ -178,6 +190,7 @@ pub enum Command {
     Recap(RecapInput)
     Rating(RatingInput)
     Diary(DiaryInput)
+    Summary(SummaryInput)
     Share(ShareInput)
     SetPlaytimeSource(PlaytimeSource)
     SetSyncEnabled(bool)

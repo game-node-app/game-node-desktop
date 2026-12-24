@@ -93,7 +93,7 @@ test "a long session ends with a recap that saves the status and the rating" {
 
             // A picture of the session: the files are ours, whatever the request says.
             c.handle(.Command(.Recap(.CopyImage(gn.contract.RecapCard { title: "Portal", time: "1 h", picture: "/etc/passwd" }))))
-            assert c.jobs.any(|j| j is .CopyImage { card, .. } && card.title == "Portal" && card.time == "1 h" && card.picture == "/shots/1.jpg")
+            assert c.jobs.any(|j| j is .CopyImage { card: .Session(card), .. } && card.title == "Portal" && card.time == "1 h" && card.picture == "/shots/1.jpg")
             settle_all(mut c, lab)
             assert c.snap.image_errors == 1u64 && c.snap.images_copied == 0u64
             std.sync.Shared.with_mutex(lab, |mut l| { l.login = "drawn" })

@@ -1,0 +1,239 @@
+/// Summaries of months and years.
+namespace gn.engine
+
+/// A moment in UTC.
+fn moment(year: i64, month: u64, day: i64, hour: i64) -> i64 { (gn.contract.Period { year, month }.first_day() + day - 1) * 86400 + hour * 3600 }
+
+const NOVEMBER: gn.contract.Period = gn.contract.Period { year: 2026, month: 11 }
+
+fn count(p: gn.contract.Period, list: Vec<Span>) -> Tally { tally(p, summary_days(p, |_| 0), list) }
+
+test "a month counts its own part of every session" {
+    let t = count(NOVEMBER, [
+        // From October into November, over midnight inside the month, and out of it.
+        Span { key: "a", from: moment(2026, 10, 31, 23), to: moment(2026, 11, 1, 2) }
+        Span { key: "b", from: moment(2026, 11, 9, 22), to: moment(2026, 11, 10, 3) }
+        Span { key: "b", from: moment(2026, 11, 30, 23), to: moment(2026, 12, 1, 9) }
+        Span { key: "c", from: moment(2026, 12, 2, 0), to: moment(2026, 12, 2, 1) }
+    ])
+    assert t.seconds == 8 * 3600 && t.before == 3600 && t.since == .Some(moment(2026, 10, 31, 23))
+    assert t.games == [("b", 6 * 3600), ("a", 2 * 3600)] && t.fresh == ["b"]
+    assert t.bars.len() == 30u64 && t.bars[0] == 7200 && t.bars[8] == 7200 && t.bars[9] == 3 * 3600 && t.bars[29] == 3600 && t.days == 4u64
+    // The part of the last one that is in December does not make it the longest.
+    assert t.longest is .Some(x) && x.key == "b" && x.from == moment(2026, 11, 9, 22) && x.to - x.from == 5 * 3600
+}
+
+test "a year has a bar for each month, also in a leap year" {
+    let t = count(gn.contract.Period { year: 2024 }, [
+        Span { key: "a", from: moment(2023, 12, 31, 23), to: moment(2024, 1, 1, 1) }
+        Span { key: "a", from: moment(2024, 2, 29, 20), to: moment(2024, 2, 29, 22) }
+        Span { key: "a", from: moment(2024, 2, 29, 23), to: moment(2024, 3, 1, 1) }
+        Span { key: "b", from: moment(2024, 12, 31, 23), to: moment(2025, 1, 1, 5) }
+    ])
+    assert t.bars == [3600, 3 * 3600, 3600, 0, 0, 0, 0, 0, 0, 0, 0, 3600]
+    assert t.seconds == 6 * 3600 && t.before == 3600 && t.days == 4u64 && t.fresh == ["b"]
+    let feb = count(gn.contract.Period { year: 2024, month: 2 }, [Span { key: "a", from: moment(2024, 2, 29, 20), to: moment(2024, 2, 29, 22) }])
+    assert feb.bars.len() == 29u64 && feb.bars[28] == 7200
+}
+
+test "a period without play is empty" {
+    let none = count(NOVEMBER, [])
+    assert none.seconds == 0 && none.since is .None && none.bars.len() == 30u64 && none.games.is_empty() && none.longest is .None && none.days == 0u64
+    let other = count(NOVEMBER, [Span { key: "a", from: moment(2026, 9, 1, 0), to: moment(2026, 9, 1, 1) }])
+    assert other.seconds == 0 && other.before == 0 && other.since is .Some(_)
+}
+
+test "the days follow daylight saving time" {
+    // Two hours before UTC in winter and one hour in summer; the clock changes at midnight, and that hour is missing.
+    let spring = moment(2018, 11, 4, 3)
+    let d = summary_days(gn.contract.Period { year: 2018, month: 11 }, |at| if at < moment(2018, 11, 4, 3) { -3 * 3600 } else { -2 * 3600 })
+    assert d.starts[2] == moment(2018, 11, 3, 3) && d.starts[3] == spring && d.starts[4] == moment(2018, 11, 5, 2)
+    // The clock goes back at midnight: 23:00 to 24:00 is there twice, and both belong to the day before.
+    let back = summary_days(gn.contract.Period { year: 2018, month: 2 }, |at| if at < moment(2018, 2, 18, 2) { -2 * 3600 } else { -3 * 3600 })
+    assert back.starts[17] == moment(2018, 2, 18, 3) && back.starts[17] - back.starts[16] == 25 * 3600 && back.before == moment(2018, 1, 1, 2)
+    // Far to the east, with the change inside the day.
+    let east = summary_days(gn.contract.Period { year: 2026, month: 10 }, |at| if at < moment(2026, 10, 3, 16) { 10 * 3600 } else { 11 * 3600 })
+    assert east.starts[3] == moment(2026, 10, 3, 14) && east.starts[4] == moment(2026, 10, 4, 13)
+    // A session over the missing hour loses nothing.
+    let t = tally(gn.contract.Period { year: 2018, month: 11 }, d, [Span { key: "a", from: spring - 3600, to: spring + 3600 }])
+    assert t.bars[2] == 3600 && t.bars[3] == 3600 && t.seconds == 7200
+}
+
+fn made(id: str, centi: u64) -> gn.contract.AchievementRecord { gn.contract.AchievementRecord { id: id.clone(), name: "Name $id", icon_file: .Some("https://media.shop.example/a.jpg"), unlocked: true, unlocked_at: .Some(moment(2026, 11, 12, 12)), global_centi: .Some(centi) } }
+
+fn seen_session(n: i64, key: str, from: i64, seconds: i64) -> gn.store.PlaySession { gn.store.PlaySession { id: "s$n", key: key.clone(), started_at: from, checkpoint_at: from + seconds, ended_at: .Some(from + seconds) } }
+
+test "the page shows a period, follows the sessions and lets go of it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-summary")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            c.now = moment(2026, 12, 15, 12)
+            c.play.sessions = [
+                seen_session(1, PORTAL, moment(2026, 10, 10, 12), 7200), seen_session(2, PORTAL, moment(2026, 11, 10, 12), 3600), seen_session(3, "shop:20", moment(2026, 11, 11, 12), 10800)
+                // Too short to be one, and of a game that is not there.
+                seen_session(4, PORTAL, moment(2026, 11, 12, 12), 30), seen_session(5, "shop:99", moment(2026, 11, 13, 12), 7200)
+            ]
+            c.writes.push(.Write([.Achievements { store: "shop", account: "s1", games: [
+                gn.store.AchSave { id: "10", game: gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .Ready }, list: [made("a", 40u64), made("b", 900u64)] } }
+                gn.store.AchSave { id: "20", game: gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .Ready }, list: [made("c", 200u64)] } }
+            ] }]))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .None
+            c.handle(.Command(.Summary(.Open(NOVEMBER))))
+            c.publish()
+            assert c.snap.summary is .Some(v) && v.loading && v.period == NOVEMBER && v.can_next && v.can_back
+            settle_all(mut c, lab)
+            let .Some(v) = c.snap.summary else { assert false; return }
+            assert !v.loading && !v.running && v.seconds == 14400 && v.games == 2u64 && v.days == 2u64 && v.bars.len() == 30u64
+            assert v.top.len() == 2u64 && v.top[0].key == "shop:20" && v.top[0].title == "Hades" && v.top[1].seconds == 3600
+            assert v.longest is .Some(x) && x.key == "shop:20" && x.seconds == 10800
+            // Before the first session nobody looked, so October is not a whole month to compare with.
+            assert v.before == .Some(7200) && !v.fair && v.since == .Some(moment(2026, 10, 10, 12))
+            // The store counts two hours of Portal, and nothing older of the other one.
+            assert v.fresh == 1u64
+            assert v.unlocks == 3u64 && v.rarest is .Some(r) && r.name == "Name a" && r.game == "Portal" && r.centi == 40u64 && r.icon_file is .Some(_)
+
+            // A correction in the diary changes the open page.
+            c.handle(.Command(.Diary(.EndSession { id: "s3", ended_at: moment(2026, 11, 11, 13) })))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.seconds == 7200
+            c.handle(.Command(.Diary(.DropSession("s3"))))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.seconds == 3600 && x.games == 1u64
+            c.handle(.Command(.Diary(.RestoreSession("s3"))))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.seconds == 7200 && x.games == 2u64
+
+            // What other computers measured is not here.
+            c.measured.others = [gn.store.Elsewhere { device: "device-two", key: "a", game_id: 7u64, seconds: 90000, last_played: .Some(moment(2026, 11, 20, 12)) }]
+            c.dirty = true
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.seconds == 7200
+
+            // Hidden games are nowhere, not even in the numbers.
+            c.handle(.Command(.Library(.SetHidden { keys: [PORTAL.clone()], hidden: true })))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.seconds == 3600 && x.top.len() == 1u64 && x.top[0].key == "shop:20" && x.unlocks == 1u64 && x.rarest is .Some(r) && r.name == "Name c"
+
+            // The present month runs, and the ones before the first session are not there.
+            c.handle(.Command(.Summary(.Open(gn.contract.Period { year: 2031, month: 2 }))))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.period == gn.contract.Period { year: 2026, month: 12 } && x.running && !x.can_next && x.seconds == 0 && x.before == .Some(3600) && !x.fair
+            c.handle(.Command(.Summary(.Open(gn.contract.Period { year: 1999 }))))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.period == gn.contract.Period { year: 2026 } && x.bars.len() == 12u64 && !x.can_back && !x.can_next
+
+            c.handle(.Command(.Summary(.Close)))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .None && c.summary.unlocked.is_empty() && c.summary.days is .None
+        }
+    }
+}
+
+test "a running session counts until now, and a full month before makes the comparison fair" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-summary")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            c.play.sessions = [seen_session(1, PORTAL, moment(2026, 9, 10, 12), 600), seen_session(2, PORTAL, moment(2026, 10, 10, 12), 1200), seen_session(3, PORTAL, moment(2026, 11, 10, 12), 1800)]
+            let noon = moment(2026, 12, 15, 12)
+            c.now = noon
+            go(mut c, lab, noon + 600, portal(noon))
+            c.handle(.Command(.Summary(.Open(gn.contract.Period { year: 2026, month: 12 }))))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.seconds == 600 && x.running && x.longest is .Some(l) && l.started_at == noon
+            c.handle(.Command(.Summary(.Open(NOVEMBER))))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(x) && x.seconds == 1800 && x.before == .Some(1200) && x.fair && x.fresh == 0u64
+
+            // Another account sees nothing of it.
+            c.handle(.Command(.Auth(.SignOut)))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .None || c.snap.summary is .Some(x) && x.seconds == 0
+        }
+    }
+}
+
+test "the first page offers the last month once, and the year in January" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-summary")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            c.play.sessions = [seen_session(1, PORTAL, moment(2026, 11, 10, 12), READY_MONTH - 1)]
+            c.now = moment(2026, 12, 2, 12)
+            assert summary_ready(c) is .None
+            c.play.sessions = [seen_session(1, PORTAL, moment(2026, 11, 10, 12), READY_MONTH)]
+            assert summary_ready(c) == .Some(NOVEMBER)
+            c.dirty = true
+            settle_all(mut c, lab)
+            assert c.snap.library is .Some(l) && l.home.ready == .Some(NOVEMBER)
+            c.now = moment(2026, 12, 7, 23)
+            assert summary_ready(c) == .Some(NOVEMBER)
+            c.now = moment(2026, 12, 8, 0)
+            assert summary_ready(c) is .None
+
+            c.now = moment(2026, 12, 2, 12)
+            c.handle(.Command(.Summary(.DismissReady)))
+            settle_all(mut c, lab)
+            assert c.snap.library is .Some(l) && l.home.ready is .None && sql"SELECT summary_seen_month FROM app_state".scalar<i64>()? == gn.contract.Period { year: 2026, month: 12 }.serial()
+
+            // The next month starts again. The year needs more play than a month.
+            c.now = moment(2027, 1, 2, 12)
+            c.play.sessions = [seen_session(1, PORTAL, moment(2026, 12, 10, 12), READY_MONTH)]
+            assert summary_ready(c) == .Some(gn.contract.Period { year: 2026, month: 12 })
+            c.play.sessions.push(seen_session(2, PORTAL, moment(2026, 3, 10, 0), READY_YEAR - READY_MONTH))
+            assert summary_ready(c) == .Some(gn.contract.Period { year: 2026 })
+            // To open it is enough to take the card away.
+            c.handle(.Command(.Summary(.Open(gn.contract.Period { year: 2026 }))))
+            assert summary_ready(c) is .None && c.writes.any(|w| w is .Write(list) && list.any(|x| x is .SummarySeen(n) && n == gn.contract.Period { year: 2027, month: 1 }.serial()))
+        }
+    }
+}
+
+test "the picture gets its covers from the page, and a closed window is no error" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-summary")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            c.now = moment(2026, 12, 15, 12)
+            c.play.sessions = [seen_session(1, PORTAL, moment(2026, 11, 10, 12), 3600)]
+            let asked = gn.contract.SummaryCard { title: "November 2026", games: [gn.contract.SummaryCardGame { key: PORTAL.clone(), title: "Portal", time: "1 h", cover: "/etc/passwd" }, gn.contract.SummaryCardGame { key: "shop:20", cover: "/etc/passwd" }] }
+            c.handle(.Command(.Summary(.CopyImage(asked.clone()))))
+            assert c.jobs.is_empty()
+            c.handle(.Command(.Summary(.Open(NOVEMBER))))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Summary(.CopyImage(asked.clone()))))
+            assert c.jobs.any(|j| j is .CopyImage { card: .Summary(x), .. } && x.title == "November 2026" && x.games.len() == 1u64 && x.games[0].time == "1 h" && !x.games[0].cover.contains("passwd"))
+            c.jobs = []
+
+            c.handle(.Command(.Summary(.SaveImage(asked.clone()))))
+            assert c.jobs.any(|j| j is .SaveImage { name, .. } && name == "GameNode 2026-11.png")
+            // One window at a time.
+            c.handle(.Command(.Summary(.SaveImage(asked.clone()))))
+            assert c.jobs.len() == 1u64
+            settle_all(mut c, lab)
+            assert c.snap.images_saved == 0u64 && c.snap.image_errors == 0u64 && !c.summary.saving
+            std.sync.Shared.with_mutex(lab, |mut l| { l.picked = "/pictures/a.png" })
+            c.handle(.Command(.Summary(.SaveImage(asked.clone()))))
+            settle_all(mut c, lab)
+            assert c.snap.images_saved == 0u64 && c.snap.image_errors == 1u64
+            std.sync.Shared.with_mutex(lab, |mut l| { l.login = "drawn" })
+            c.handle(.Command(.Summary(.SaveImage(asked.clone()))))
+            settle_all(mut c, lab)
+            assert c.snap.images_saved == 1u64 && c.snap.image_errors == 1u64
+        }
+    }
+}

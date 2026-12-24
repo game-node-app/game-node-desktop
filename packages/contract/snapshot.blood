@@ -111,6 +111,8 @@ pub struct Snapshot {
     pub recap: Option<RecapView> = .None
     /// The diary that is open.
     pub diary: Option<DiaryView> = .None
+    /// The summary that is open.
+    pub summary: Option<SummaryView> = .None
     /// The captures that go to GameNode, until the user has seen the result.
     pub share: Option<ShareView> = .None
     /// Grows with every rating that was sent, and whether the last one was saved.
@@ -140,8 +142,9 @@ pub struct Snapshot {
     pub open_errors: u64 = 0
     /// Grows each time a `Command.CopyText` did not reach the clipboard.
     pub copy_errors: u64 = 0
-    /// Each grows with an answer to `RecapInput.CopyImage`.
+    /// Each grows with an answer to a command that makes a picture.
     pub images_copied: u64 = 0
+    pub images_saved: u64 = 0
     pub image_errors: u64 = 0
 }
 

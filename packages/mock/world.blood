@@ -15,6 +15,8 @@ pub struct World {
     ach: str = ""
     /// The session of a diary that was deleted last.
     dropped: Option<gn.contract.DiarySession> = .None
+    /// The period that the first page offers.
+    ready: Option<gn.contract.Period> = .None
 }
 
 pub fn World.new(move s: Scenario, now: i64) -> World {
@@ -46,6 +48,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     count_cache(mut w)
     w.snap.recap = .None
     if w.s.signed_out { w.snap.auth = if w.s.sign_in_pending { .Pending { provider: .Google, awaiting_browser: true, can_reopen: true, reopen_failed: false } } else { .SignedOut }; open_library(mut w, true) } else { sign_in(mut w) }
+    if w.s.summary { w.ready = .Some(gn.contract.Period.month_at(now, 0).previous()) }
     if !w.s.recap.is_empty() { let key = w.s.recap.clone(); recap(mut w, key) }
     publish(mut w)
     w
@@ -226,6 +229,7 @@ fn publish(mut w: World) {
     if w.snap.library is .Some(v) {
         let next = v.clone()
         if next.home.last is .Some(_) { next.home.last_session = .Some(6120); home_sessions(w, mut next.home) }
+        next.home.ready = w.ready
         for p in mut next.providers { p.can_install = w.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = w.m.provider(p.id) is .Some(y) && y.can_uninstall }
         if next.detail is .Some(d) {
             let steam = d.row.provider == "steam"
@@ -288,6 +292,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Recap(x) => recap_input(mut w, x)
         .Rating(x) => rating_input(mut w, x)
         .Diary(x) => diary_input(mut w, x)
+        .Summary(x) => summary_input(mut w, x)
         .Share(x) => share_input(mut w, x)
         .ApproveTarget { key, revision } => { let _ = w.m.approve_target(key, revision) }
         .LoadAchievements(key) | .RefreshAchievements(key) => {

@@ -127,18 +127,26 @@ static BOOL CALLBACK own_window(HWND window, LPARAM data) {
     return TRUE;
 }
 
-static int32_t pick(const char *title, const char *kind, const char *patterns, int folder, GnosBuffer *out) {
+/* `save` is the name to offer for a new file, or NULL to choose one that is there. */
+static int32_t pick(const char *title, const char *kind, const char *patterns, int folder, const char *save, GnosBuffer *out) {
     HRESULT started = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    IFileOpenDialog *dialog = NULL;
+    IFileDialog *dialog = NULL;
     int32_t status = GNOS_ERR_FAILED;
-    if (SUCCEEDED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&dialog))) {
+    if (SUCCEEDED(CoCreateInstance(save != NULL ? &CLSID_FileSaveDialog : &CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void **)&dialog))) {
         wchar_t *caption = wide(title), *label = wide(kind), *spec = wide(patterns);
         COMDLG_FILTERSPEC filter = {label, spec};
         FILEOPENDIALOGOPTIONS options = 0;
         dialog->lpVtbl->GetOptions(dialog, &options);
-        dialog->lpVtbl->SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+        dialog->lpVtbl->SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | (folder ? FOS_PICKFOLDERS : save != NULL ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
         dialog->lpVtbl->SetTitle(dialog, caption);
         if (patterns[0] != 0) dialog->lpVtbl->SetFileTypes(dialog, 1, &filter);
+        if (save != NULL) {
+            wchar_t *offered = wide(save);
+            const wchar_t *dot = offered == NULL ? NULL : wcsrchr(offered, L'.');
+            if (offered != NULL) dialog->lpVtbl->SetFileName(dialog, offered);
+            if (dot != NULL) dialog->lpVtbl->SetDefaultExtension(dialog, dot + 1);
+            free(offered);
+        }
         HWND owner = NULL;
         EnumWindows(own_window, (LPARAM)&owner);
         HRESULT shown = dialog->lpVtbl->Show(dialog, owner);
@@ -392,8 +400,9 @@ int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
     if (op == GNOS_OP_SECRET_GET && count == 2) return secret_get(arg[0], arg[1], out);
     if (op == GNOS_OP_SECRET_SET && count == 3) return secret_set(arg[0], arg[1], arg[2]);
     if (op == GNOS_OP_SECRET_DELETE && count == 2) return secret_delete(arg[0], arg[1]);
-    if (op == GNOS_OP_PICK_FILE && count == 3) return pick(arg[0], arg[1], arg[2], 0, out);
-    if (op == GNOS_OP_PICK_FOLDER && count >= 1) return pick(arg[0], "", "", 1, out);
+    if (op == GNOS_OP_PICK_FILE && count == 3) return pick(arg[0], arg[1], arg[2], 0, NULL, out);
+    if (op == GNOS_OP_PICK_FOLDER && count >= 1) return pick(arg[0], "", "", 1, NULL, out);
+    if (op == GNOS_OP_PICK_SAVE && count == 4) return pick(arg[0], arg[1], arg[2], 0, arg[3], out);
     if (op == GNOS_OP_INSPECT && count == 1) return gnos_inspect(arg[0], out);
     if (op == GNOS_OP_FOLDER && count == 1) return gnos_folder(arg[0], out);
     if (op == GNOS_OP_PROGRAMS && count == 1) return gnos_programs(arg[0], out);

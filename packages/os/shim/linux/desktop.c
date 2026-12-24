@@ -221,14 +221,16 @@ static void on_choice(GDBusConnection *bus, const char *sender, const char *path
     c->done = 1;
 }
 
-static int32_t pick_with_program(const char *title, int folder, GnosBuffer *out) {
+static int32_t pick_with_program(const char *title, int folder, const char *save, GnosBuffer *out) {
     char *zenity = g_find_program_in_path("zenity");
     char *kdialog = zenity == NULL ? g_find_program_in_path("kdialog") : NULL;
     if (zenity == NULL && kdialog == NULL) return GNOS_ERR_UNSUPPORTED;
     char *text = NULL;
     int status = 0;
-    char *zenity_args[] = {zenity, "--file-selection", "--title", (char *)title, folder ? "--directory" : NULL, NULL};
-    char *kdialog_args[] = {kdialog, folder ? "--getexistingdirectory" : "--getopenfilename", NULL};
+    char *zenity_args[] = {zenity, "--file-selection", "--title", (char *)title, folder ? "--directory" : save != NULL ? "--save" : NULL,
+                           "--confirm-overwrite", "--filename", (char *)save, NULL};
+    char *kdialog_args[] = {kdialog, folder ? "--getexistingdirectory" : save != NULL ? "--getsavefilename" : "--getopenfilename", (char *)save, NULL};
+    if (save == NULL) zenity_args[5] = NULL;
     gboolean ran = g_spawn_sync(NULL, zenity != NULL ? zenity_args : kdialog_args, NULL, G_SPAWN_STDERR_TO_DEV_NULL,
                                 NULL, NULL, &text, NULL, &status, NULL);
     g_free(zenity);
@@ -241,9 +243,10 @@ static int32_t pick_with_program(const char *title, int folder, GnosBuffer *out)
     return result;
 }
 
-/* `patterns` is a `;` list such as `*.png;*.jpg`; empty allows every file. */
+/* `patterns` is a `;` list such as `*.png;*.jpg`; empty allows every file. `save` is the name to offer for a new
+ * file, or NULL to choose one that is there. */
 static int32_t pick(GDBusConnection *bus, const char *title, const char *kind, const char *patterns, int folder,
-                    GnosBuffer *out) {
+                    const char *save, GnosBuffer *out) {
     static gint serial = 0;
     char *token = g_strdup_printf("gamenode%d_%d", (int)getpid(), g_atomic_int_add(&serial, 1));
     char *name = g_strdup(g_dbus_connection_get_unique_name(bus) + 1);
@@ -256,6 +259,7 @@ static int32_t pick(GDBusConnection *bus, const char *title, const char *kind, c
     g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&opts, "{sv}", "handle_token", g_variant_new_string(token));
     if (folder) g_variant_builder_add(&opts, "{sv}", "directory", g_variant_new_boolean(TRUE));
+    if (save != NULL) g_variant_builder_add(&opts, "{sv}", "current_name", g_variant_new_string(save));
     if (patterns[0] != 0) {
         GVariantBuilder globs;
         g_variant_builder_init(&globs, G_VARIANT_TYPE("a(us)"));
@@ -268,12 +272,12 @@ static int32_t pick(GDBusConnection *bus, const char *title, const char *kind, c
         g_variant_builder_add(&opts, "{sv}", "filters", g_variant_builder_end(&filters));
     }
     GVariant *r = g_dbus_connection_call_sync(bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-                                              "org.freedesktop.portal.FileChooser", "OpenFile",
+                                              "org.freedesktop.portal.FileChooser", save != NULL ? "SaveFile" : "OpenFile",
                                               g_variant_new("(ssa{sv})", "", title, &opts), G_VARIANT_TYPE("(o)"),
                                               G_DBUS_CALL_FLAGS_NONE, CALL_MS, NULL, NULL);
     int32_t status;
     if (r == NULL) {
-        status = pick_with_program(title, folder, out);
+        status = pick_with_program(title, folder, save, out);
     } else {
         g_variant_unref(r);
         while (!c.done) {
@@ -590,14 +594,16 @@ static int32_t with_bus(int32_t op, char **arg, int count, GnosBuffer *out) {
                                                      G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
                                                  NULL, NULL, NULL);
     g_free(address);
-    int picker = op == GNOS_OP_PICK_FILE || op == GNOS_OP_PICK_FOLDER;
-    if (bus == NULL) return picker ? pick_with_program(arg[0], op == GNOS_OP_PICK_FOLDER, out) : GNOS_ERR_UNSUPPORTED;
+    const char *save = op == GNOS_OP_PICK_SAVE && count == 4 ? arg[3] : NULL;
+    int picker = op == GNOS_OP_PICK_FILE || op == GNOS_OP_PICK_FOLDER || save != NULL;
+    if (bus == NULL) return picker ? pick_with_program(arg[0], op == GNOS_OP_PICK_FOLDER, save, out) : GNOS_ERR_UNSUPPORTED;
     int32_t status = GNOS_ERR_FAILED;
     if (op == GNOS_OP_SECRET_GET && count == 2) status = secret_get(bus, arg[0], arg[1], out);
     if (op == GNOS_OP_SECRET_SET && count == 3) status = secret_set(bus, arg[0], arg[1], arg[2]);
     if (op == GNOS_OP_SECRET_DELETE && count == 2) status = secret_delete(bus, arg[0], arg[1]);
-    if (op == GNOS_OP_PICK_FILE && count == 3) status = pick(bus, arg[0], arg[1], arg[2], 0, out);
-    if (op == GNOS_OP_PICK_FOLDER && count >= 1) status = pick(bus, arg[0], "", "", 1, out);
+    if (op == GNOS_OP_PICK_FILE && count == 3) status = pick(bus, arg[0], arg[1], arg[2], 0, NULL, out);
+    if (op == GNOS_OP_PICK_FOLDER && count >= 1) status = pick(bus, arg[0], "", "", 1, NULL, out);
+    if (save != NULL) status = pick(bus, arg[0], arg[1], arg[2], 0, save, out);
     if (op == GNOS_OP_COPY && count == 1) status = copy_text(bus, arg[0]);
     g_dbus_connection_close_sync(bus, NULL, NULL);
     g_object_unref(bus);

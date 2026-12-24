@@ -24,9 +24,10 @@ fn update_body(a: App) -> str {
     let u = a.snap.updates
     if u.trouble is .Some(t) { return update_trouble(a, t) }
     match u.phase {
-        .Available | .Ready => if u.installed { a.tp("updates.availableHelp", [("size", bytes_text(a, u.size))]) } else { a.t("updates.portableHelp") }
+        .Available => if u.installed { a.tp(if a.snap.info.windows { "updates.availableHelp" } else { "updates.availableHelpLinux" }, [("size", bytes_text(a, u.size))]) } else { a.t("updates.portableHelp") }
+        .Ready => if u.installed { a.t(if a.snap.info.windows { "updates.readyHelp" } else { "updates.readyHelpLinux" }) } else { a.t("updates.portableHelp") }
         .Downloading => update_part(a)
-        .Installing => a.t("updates.installingHelp")
+        .Installing => a.t(if a.snap.info.windows { "updates.installingHelp" } else { "updates.installingHelpLinux" })
         .Restart => a.t("updates.restartHelp")
         _ => if u.checked_at is .Some(at) { a.tp("updates.lastCheck", [("when", ago(a, at))]) } else { "" }
     }

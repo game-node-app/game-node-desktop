@@ -398,9 +398,18 @@ fn show_play(mut c: Core) {
     let elsewhere = elsewhere_by_entry(c)
     for e in c.m.entries.values_view() {
         let v = if uses_counter(c, e.provider) {
+            let seen = own.lookup(e.key)
             match c.play.totals.get_view(e.key) {
-                .Some(t) => gn.contract.PlaytimeView { seconds: .Some(t.seconds), source: .Store, last_played_at: t.last_played }
-                .None => gn.contract.PlaytimeView { source: .Store }
+                .Some(t) => {
+                    let last: Option<i64> = match (t.last_played, seen) {
+                        (.Some(a), .Some(b)) => .Some(std.num.max(a, b.1))
+                        (.Some(a), .None) => .Some(a)
+                        (.None, .Some(b)) => .Some(b.1)
+                        (.None, .None) => .None
+                    }
+                    gn.contract.PlaytimeView { seconds: .Some(t.seconds), source: .Store, last_played_at: last }
+                }
+                .None => gn.contract.PlaytimeView { source: .Store, last_played_at: if seen is .Some(b) { .Some(b.1) } else { .None } }
             }
         } else {
             match own.lookup(e.key) {

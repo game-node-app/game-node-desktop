@@ -154,7 +154,7 @@ pub fn in_scope(scope: gn.contract.LibraryScope, row: gn.contract.Row, now: i64)
         .Favorites => row.is_favorite
         .Recent => match row.playtime.last_played_at { .Some(t) => t >= now - RECENT, .None => false }
         .Running => row.running
-        .FreeSpace => row.installed && !row.running && (match row.playtime.last_played_at { .Some(t) => t < now - gn.contract.UNUSED_AFTER, .None => true })
+        .FreeSpace => row.installed && !row.running && (match row.playtime.last_played_at { .Some(t) => t < now - gn.contract.UNUSED_AFTER, .None => row.playtime.seconds.unwrap_or(0) <= 0 })
         .Collection(id) => match row.gamenode { .Some(g) => g.collection_ids.contains(id), .None => false }
     }
 }

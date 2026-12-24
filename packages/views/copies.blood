@@ -8,9 +8,9 @@ fn data_unreadable(a: App) -> bool { a.snap.storage_problem is .Some(.Unreadable
 /// This run cannot save, and a copy is no way out of it.
 fn copies_off(a: App) -> bool { a.snap.storage_problem is .Some(.Newer | .NotCopied) || a.snap.copies.restart }
 
-fn copied_at(a: App, at: i64) -> str {
+fn copied_at(a: App, at: i64, inline: bool = false) -> str {
     let time = time_text(a, at)
-    if local_day(a, a.snap.now) == local_day(a, at) { return a.tp("drmFree.todayAt", [("time", time)]) }
+    if local_day(a, a.snap.now) == local_day(a, at) { return a.tp(if inline { "copies.todayAt" } else { "drmFree.todayAt" }, [("time", time)]) }
     a.tp("drmFree.dateAt", [("date", date_text(a, at)), ("time", time)])
 }
 
@@ -26,7 +26,7 @@ fn copies_group(a: App, mut v: ui.View<Msg>, w: f32) {
         if x.restart { amber_line(mut v, "again", a.t("copies.restartBody"), w) }
         else if x.failed is .Some((.Copying, why)) { amber_line(mut v, "bad", "${a.t("copies.notMade")} ${copy_trouble(a, why)}", w) }
         let make = a.t("copies.make")
-        let last = if !x.listed { a.t("copies.loading") } else if x.list.is_empty() { a.t("copies.none") } else { "${a.tp("copies.last", [("when", copied_at(a, x.list[0].at))])} ${a.t("copies.dailyHelp")}" }
+        let last = if !x.listed { a.t("copies.loading") } else if x.list.is_empty() { a.t("copies.none") } else { "${a.tp("copies.last", [("when", copied_at(a, x.list[0].at, true))])} ${a.t("copies.dailyHelp")}" }
         let side = btn_w(mut v, make, false)
         line(a, mut v, "make", w, SettingLine { label: a.t("copies.lastLabel"), help: last, side }, |mut v| {
             act(mut v, "b", make, gn.uikit.Btn { disabled: busy || data_unreadable(a) || copies_off(a) }, .Do(.Copies(.Make)))
@@ -92,7 +92,7 @@ fn data_copy_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.DataCopy, o
 /// The question before anything is replaced. The list stays open behind it.
 fn data_restore(a: App, mut v: ui.View<Msg>, id: str) {
     let when = ""
-    for x in a.snap.copies.list { if x.id == id { when = copied_at(a, x.at) } }
+    for x in a.snap.copies.list { if x.id == id { when = copied_at(a, x.at, true) } }
     let body = a.t(if data_unreadable(a) { "copies.askUnreadable" } else { "copies.ask" })
     let p = gn.uikit.confirm(mut v, "data-restore", .Danger, .AlertTriangle, a.tp("copies.askTitle", [("when", when.clone())]), body, Msg.Hide, 460.0)
     v.row("a", gn.uikit.actions_box(), |mut v| {

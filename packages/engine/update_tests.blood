@@ -264,6 +264,17 @@ fn offline_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf
     ask(mut c, .Check, lab, ex)
     assert c.snap.updates.trouble == .Some(.Offline) && !c.snap.updates.notice && c.snap.updates.checked_at is .None
     assert c.updates.next_check == c.now + UPDATE_RETRY
+    // An automatic check without a network does not turn an available update into a warning.
+    offer_on(shelf, "0.10.0", [1u8], 7u8)
+    let c2 = copy_in(dir, base, [test_key(7u8)])
+    ask(mut c2, .Check, lab, ex)
+    assert c2.snap.updates.phase is .Available && c2.snap.updates.trouble is .None && c2.snap.updates.notice
+    c2.setup.updates = "http://127.0.0.1:9"
+    c2.now += UPDATE_AGAIN
+    c2.tick()
+    assert c2.updates.checking
+    turn(mut c2, lab, ex)
+    assert c2.snap.updates.phase is .Available && c2.snap.updates.trouble is .None && c2.snap.updates.notice
 }
 test "without a network the check says so, and comes again sooner" {
     provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {

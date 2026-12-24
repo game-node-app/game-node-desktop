@@ -106,7 +106,7 @@ fn empty_of(m: Machine) -> Option<gn.contract.EmptyState> {
         let everywhere = !m.providers.any(|p| !m.scans.contains(p.id))
         return if m.scan_waiting.is_empty() && everywhere { .Some(.NoGames { stores: [p.name.clone() for p in m.providers] }) } else { .None }
     }
-    if (a.installed && !a.owned && !a.shared || scope is .Installed) && m.q.installed_in_scope == 0u64 {
+    if (a.installed && !a.owned && !a.shared || scope is .Installed) && m.q.installed_in_scope == 0u64 || scope is .FreeSpace && m.q.installed_total == 0u64 {
         return .Some(.NoInstalled { provider: if m.layout.filters.stores.len() == 1u64 { .Some(m.layout.filters.stores[0].clone()) } else { .None } })
     }
     if m.q.visible_count == 0u64 { .Some(.NothingMatches) } else { .None }

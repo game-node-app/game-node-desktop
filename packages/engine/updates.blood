@@ -23,6 +23,7 @@ pub struct UpdateFile { pub path: str, pub size: u64, pub sha256: str }
 pub struct Updates {
     phase: gn.contract.UpdatePhase = .Unknown
     checking: bool = false
+    manual: bool = false
     installed: bool = false
     offer: Option<UpdateOffer> = .None
     file: Option<UpdateFile> = .None
@@ -59,9 +60,10 @@ fn update_boot(mut c: Core, later: str, until: i64) {
 /// Nothing is on its way that a new look would disturb.
 fn update_idle(c: Core) -> bool { !c.updates.checking && c.updates.phase is .Unknown | .Current | .Available }
 
-fn check_updates(mut c: Core) {
+fn check_updates(mut c: Core, manual: bool) {
     c.updates.checking = true
-    c.updates.trouble = .None
+    c.updates.manual = manual
+    if manual || !(c.updates.phase is .Available) { c.updates.trouble = .None }
     c.updates.next_check = c.now + UPDATE_AGAIN
     c.long.push(.Update(.Check(update_ask(c))))
 }
@@ -75,7 +77,7 @@ fn update_notice(c: Core) -> bool {
 
 fn update_tick(mut c: Core) {
     if !updates_on(c) { return }
-    if c.settings.preferences.update_auto_check && c.now >= c.updates.next_check && c.play.runs.is_empty() && update_idle(c) { check_updates(mut c); c.dirty = true }
+    if c.settings.preferences.update_auto_check && c.now >= c.updates.next_check && c.play.runs.is_empty() && update_idle(c) { check_updates(mut c, false); c.dirty = true }
     if c.updates.waits && !files_move(c) {
         // A game that started meanwhile goes on, and the user decides again.
         if c.play.runs.is_empty() { install_update(mut c) } else { c.updates.waits = false; c.updates.phase = .Ready }
@@ -133,7 +135,7 @@ fn update_input(mut c: Core, i: gn.contract.UpdateInput) {
     // Everything else starts something, and a game is not the time for it.
     if !c.play.runs.is_empty() { c.updates.trouble = .Some(.GameRunning); return }
     match i {
-        .Check => { if update_idle(c) { check_updates(mut c) } }
+        .Check => { if update_idle(c) { check_updates(mut c, true) } }
         .Start => {
             if c.updates.checking { return }
             let .Some(o) = c.updates.offer.clone() else { return }
@@ -165,7 +167,7 @@ fn update_event(mut c: Core, e: UpdateEvent) {
                 }
                 .Err(why) => {
                     warn(mut c, "update: the check did not work: $why")
-                    c.updates.trouble = .Some(why)
+                    if c.updates.manual || !(c.updates.phase is .Available) { c.updates.trouble = .Some(why) }
                     c.updates.next_check = c.now + UPDATE_RETRY
                 }
             }

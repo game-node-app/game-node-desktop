@@ -162,7 +162,7 @@ fn header(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView) -> f32 {
     let parts: Vec<str> = [a.tn("Library::1 game", "Library::{} games", if free { shown_games(l) } else { l.total })]
     if free {
         parts.push(size_total(a, l.shown_size))
-        parts.push(a.t("Library::not played for 90 days or never"))
+        parts.push(a.t("Library::no play in the last 90 days that GameNode knows of"))
     } else if l.layout.group is .None {
         parts.push(a.tn("Library::1 installed on this PC", "Library::{} installed on this PC", l.installed_total))
         parts.push(a.tn("Library::1 store", "Library::{} stores", l.providers.len()))
@@ -528,7 +528,11 @@ fn tile(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.contract.
                 dot(mut v, "d", 6.0, match_dot(r.status))
                 gn.uikit.icon(mut v, "i", provider_icon(a, r.provider), 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
                 gn.uikit.txt_fill(mut v, "p", provider_name(a, r.provider), i)
-                gn.uikit.txt(mut v, "h", sort_fact(a, r, l.layout.sort.key) ?? short_time(a, r.playtime.seconds), i)
+                let fact = match sort_fact(a, r, l.layout.sort.key) {
+                    .Some(t) => t
+                    .None => if l.layout.sort.key is .Achievements | .TimeToFinish | .SizeOnDisk { a.t("Library::Unknown") } else { short_time(a, r.playtime.seconds) }
+                }
+                gn.uikit.txt(mut v, "h", fact, i)
             })
         })
     })
@@ -674,14 +678,15 @@ fn nothing(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, e: gn.contra
         }
         .NoInstalled { .. } => gn.uikit.empty_state(mut v, "noin", .DeviceDesktop, a.t("Library::Nothing is installed on this PC."), a.t("Library::Games you own or share are hidden by the Installed filter."), w, |mut v| {
             let all = gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { installed: false, ..l.layout.filters.availability }, ..l.layout.filters.clone() }
-            gn.uikit.button(mut v, "r", a.t("Library::Show all games"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, if l.layout.scope is .Installed { .Scope(.All) } else { .Lib(.SetFilters(move all)) })
+            gn.uikit.button(mut v, "r", a.t("Library::Show all games"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, if l.layout.scope is .Installed | .FreeSpace { .Scope(.All) } else { .Lib(.SetFilters(move all)) })
         })
         .NothingMatches => {
             let n = filter_chips(a, l).len()
-            let title = if l.layout.scope is .FreeSpace && n == 0u64 && l.search.trim().is_empty() { a.t("Library::You played every installed game in the last 90 days") } else if l.search.trim().is_empty() { a.t("Library::No game matches the filters") } else { a.t1("Library::No game matches “{}”", l.search.trim()) }
+            let filtered = n > 0u64 || !l.search.trim().is_empty()
+            let title = if l.layout.scope is .FreeSpace && !filtered { a.t("Library::There is no game to suggest") } else if l.search.trim().is_empty() { a.t("Library::No game matches the filters") } else { a.t1("Library::No game matches “{}”", l.search.trim()) }
             let body = if n == 0u64 { "" } else { a.tn("Library::1 active filter may be hiding results.", "Library::{} active filters may be hiding results.", n) }
             gn.uikit.empty_state(mut v, "nores", .Search, title, body, w, |mut v| {
-                gn.uikit.button(mut v, "r", a.t("Library::Clear filters"), gn.uikit.Btn { h: 32.0, icon: .Some(.ArrowBackUp) }, .All([.Fill { name: "search", text: "" }, .Lib(.SetFilters(gn.contract.LibraryFilters {})), .Lib(.SetScope(.All))]))
+                gn.uikit.button(mut v, "r", a.t(if filtered { "Library::Clear filters" } else { "Library::Show all games" }), gn.uikit.Btn { h: 32.0, icon: .Some(.ArrowBackUp) }, .All([.Fill { name: "search", text: "" }, .Lib(.SetFilters(gn.contract.LibraryFilters {})), .Lib(.SetScope(.All))]))
                 if !l.search.trim().is_empty() && (a.signed_in() || a.guest()) { gn.uikit.button(mut v, "g", a.t("Library::Search GameNode"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Compass) }, .All([.Go(.Catalog), .Fill { name: "catalog", text: l.search.clone() }])) }
             })
         }

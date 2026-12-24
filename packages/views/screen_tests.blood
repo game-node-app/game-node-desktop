@@ -892,6 +892,29 @@ test "the message of an update has its actions and is quiet when the engine says
         assert !text.is_empty() && !text.starts_with("updates.") && !seen.contains(text)
         seen.push(text)
     }
+    // Linux does not promise an automatic restart, and Ready does not repeat the download size.
+    let lx = updated(.Installing)
+    lx.info.windows = false
+    a.show(lx)
+    assert update_body(a) == a.t("updates.installingHelpLinux")
+    let rd = updated(.Ready)
+    rd.info.windows = true
+    a.show(rd)
+    assert update_body(a) == a.t("updates.readyHelp")
+    // Inline copy timestamps keep "hoje" lowercase in Portuguese.
+    a.loc = .PtBr
+    a.snap.now = 1_797_336_000
+    assert copied_at(a, 1_797_336_000, false).starts_with("Hoje") && copied_at(a, 1_797_336_000, true).starts_with("hoje")
+    // A failed rating does not add a red toast while the details panel already shows it.
+    let rs = rated_snapshot(gn.contract.RatingView { value: .Known(.Some(35u64)), unsaved: .Some(50u64) })
+    let ra = App {}
+    ra.show(rs.clone())
+    ra.page = .Library
+    ra.toasts = []
+    rs.ratings_sent = 1u64
+    rs.rating_saved = false
+    ra.show(rs)
+    assert !ra.toasts.any(|t| t.id == "rating")
 }
 
 test "the page About has the actions of every state, and what is new opens over it" {

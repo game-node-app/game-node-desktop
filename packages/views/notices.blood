@@ -231,12 +231,25 @@ pub fn toasts(a: App, mut v: ui.View<Msg>) {
                     gn.uikit.para(mut v, "t", t.title, room, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 16.0 })
                     if !t.body.is_empty() { gn.uikit.para(mut v, "b", t.body, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) }
                     if !t.actions.is_empty() {
-                        v.row("a", ui.Box { h: .Hug, gap: 12.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| {
-                            for n in 0..std.num.min<u64>(2u64, t.actions.len()) {
-                                let action = t.actions[n].clone()
-                                link_button(mut v, "a$n", action.0, 12.0, false, action.1.clone())
-                            }
-                        })
+                        let shown = std.num.min<u64>(2u64, t.actions.len())
+                        let ink = gn.uikit.Ink { size: 12.0, weight: .Medium }
+                        let stack = shown == 2u64 && gn.uikit.measure(mut v, t.actions[0].0, ink) + gn.uikit.measure(mut v, t.actions[1].0, ink) + 12.0 > room
+                        let pad = ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0, specified: true }
+                        if stack {
+                            v.col("a", ui.Box { h: .Hug, gap: 6.0, pad }, |mut v| {
+                                for n in 0..shown {
+                                    let action = t.actions[n].clone()
+                                    link_button(mut v, "a$n", action.0, 12.0, false, action.1.clone())
+                                }
+                            })
+                        } else {
+                            v.row("a", ui.Box { h: .Hug, gap: 12.0, pad }, |mut v| {
+                                for n in 0..shown {
+                                    let action = t.actions[n].clone()
+                                    link_button(mut v, "a$n", action.0, 12.0, false, action.1.clone())
+                                }
+                            })
+                        }
                     }
                     if t.percent is .Some(p) { v.row("p", ui.Box { h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { gn.uikit.progress_bar(mut v, "p", p.to_f32() / 100.0, room, 4.0) }) }
                 })

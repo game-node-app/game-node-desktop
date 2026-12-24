@@ -114,6 +114,16 @@ test "the list to free up space has the large games that nobody played" {
     m.apply(.ApplyView(4u64))
     let saved = t_view(mut m)
     assert saved.saved_views[0].active && saved.saved_views[0].count == 3u64 && saved.rows[0].key == "steam:1"
+    // A game with play time but no date is not suggested to uninstall.
+    let pt: Map<str, gn.contract.PlaytimeView> = Map.new()
+    pt.insert("steam:1", gn.contract.PlaytimeView { seconds: .Some(3600), source: .Store, last_played_at: .None })
+    m.set_playtime(move pt)
+    m.apply(.SetScope(.FreeSpace))
+    assert !t_view(mut m).rows.any(|r| r.key == "steam:1")
+    // When nothing is installed, FreeSpace shows NoInstalled instead of NothingMatches.
+    let empty_inst = t_owned(1u64)
+    empty_inst.apply(.SetScope(.FreeSpace))
+    assert t_view(mut empty_inst).empty is .Some(.NoInstalled { .. })
 }
 
 test "a store that can take a game away offers it for an installed game that does not run" {

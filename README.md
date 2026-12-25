@@ -70,9 +70,10 @@ The app has no analytics and no telemetry. This is what leaves your computer:
 - **GameNode** (`server.gamenode.app`): your sign-in, the text of your searches, and what finds your games in the catalogue:
   - with an account, the store ids of your games. Without one, no store ids, but the titles of the installed store games
     that have no match yet;
-  - with or without an account, the title of each DRM-free game and of each possible game in a watched folder, also before you add
-    it. This title can come from the name of the program or folder. With an account, also the store ids that the list of
-    save folders knows for a DRM-free game;
+  - with or without an account, the title of each DRM-free game. This title can come from the name of the program or folder.
+    The app adds the games that it finds in a watched folder by itself, but only those with the title of one game in the list of
+    save folders, so other folders and programs there are not sent. With an account, also the store ids that this list knows
+    for a DRM-free game;
   - with or without an account, the title of a game without a match when you select it or open its match dialog.
 
   For the games that it found, the app asks for covers, genres and lengths with their GameNode numbers. When you are signed

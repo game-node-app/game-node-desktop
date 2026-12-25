@@ -49,7 +49,7 @@ AppImage itself (`gn.os.take_image`). The libraries of the system are not in it.
 
 Uninstalling keeps the user's data. The `app.gamenode` sign-in address is
 taken only while a sign-in runs, then given back to the program that had it. On Linux each copy has its own entry,
-`gamenode-blood-<id>.desktop` (the id comes from the path of the program or of its AppImage), in the `applications` folder of an absolute
+`gamenode-desktop-<id>.desktop` (the id comes from the path of the program or of its AppImage), in the `applications` folder of an absolute
 `XDG_DATA_HOME` or of `~/.local/share`. When `xdg-mime` is missing, the
 entry cannot be written, or another program keeps the address, the waiting window of the sign-in shows a warning, and the
 sign-in goes on. A keyring without a default collection is asked to make one when a sign-in is saved; the keyring asks the user
@@ -72,7 +72,7 @@ with a message. It needs the Windows programs, which WSL gives to Linux. In Wind
 Setup.exe instead.
 
 The app closes during the installation, so a recap of a session that the person has not opened yet is
-lost. The library, the settings, the sessions and the save copies stay in `%LOCALAPPDATA%\GameNode`;
+lost. The library, the settings, the sessions and the save copies stay in `%LOCALAPPDATA%\GameNode Desktop`;
 the setup program replaces only the files of the program.
 
 | Variable | Use |
@@ -81,7 +81,7 @@ the setup program replaces only the files of the program.
 | `GAMENODE_UPDATE_URL` | Another place of `update.json`, to test an update of the app |
 | `GAMENODE_DATA_DIR` | Another data folder, with separate saved sign-ins |
 
-Data is in `~/.local/share/gamenode-blood` or `%LOCALAPPDATA%\GameNode\Desktop Blood`: one SQLite file,
+Data is in `~/.local/share/gamenode` or `%LOCALAPPDATA%\GameNode Desktop`: one SQLite file,
 covers, a daily log, and `copies` with copies of the SQLite file.
 
 The app copies the database once a day, before a migration, before a restore, and when the user asks

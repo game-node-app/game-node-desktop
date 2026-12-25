@@ -108,8 +108,8 @@ the handler, and its desktop shortcut calls the AppImage directly.
 
 The manifest opens `apps/{id}`, and the shortcut of the Linux launcher uses
 `apps/<namespace>:<itemId>:<artifactId>`. The Linux launcher accepts the short form for `action=launch`
-(checked on 2026-12-25 with the launcher open, in the tray and closed), so the templates stay as they are.
-Task 1.4a checks `action=install`.
+(checked on 2026-12-25 with the launcher open, in the tray and closed) and for `action=install`, which opens the
+launcher's window to confirm. So the templates stay as they are.
 
 **Opening must not wait for the launcher.** `gnos_open` waits until `xdg-open` ends. On KDE and GNOME that is at
 once. On a desktop without an opener of its own, such as many window managers, `xdg-open` starts the program of the

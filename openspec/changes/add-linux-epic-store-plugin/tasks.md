@@ -27,7 +27,8 @@
 - [x] 1.4 Open `com.epicgames.launcher://apps/<artifactId>?action=launch` and record whether it works.
   - Completion: on 2026-12-25 the short form started Prison Architect, with the address given to the
     AppImage while the launcher was open. The launcher completed the three ids itself.
-- [ ] 1.4a Try the short form with `action=install` for a game that is not installed.
+- [x] 1.4a Try the short form with `action=install` for a game that is not installed.
+  - Completion: on 2026-12-25 it opened the launcher's window to install Into the Breach (`Blobfish`).
 - [x] 1.4b Try `action=launch` while the launcher is in the tray and while it is closed.
   - Completion: on 2026-12-25 both started Prison Architect without a click. With the launcher closed, the
     new process became the launcher. Ending it did not end the game.

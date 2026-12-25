@@ -1,0 +1,115 @@
+/// Fictional emulators, game folders and emulated games.
+namespace gn.mock
+
+pub const EMULATED: str = gn.contract.EMULATED_PROVIDER
+
+struct EmulatedMock { id: str, title: str, console: str, file: str, area: str, revision: str = "", trouble: str = "", hours: i64 = 0 }
+
+/// Games of three consoles that can start, one on a disk that is not there, and one without an emulator.
+fn emulated_games() -> Vec<EmulatedMock> {
+    [
+        EmulatedMock { id: "castle", title: "Castle of Embers", console: "snes", file: "Castle of Embers (USA) (Rev 1).sfc", area: "USA", revision: "Rev 1", hours: 12 }
+        EmulatedMock { id: "castle-gba", title: "Castle of Embers", console: "gba", file: "Castle of Embers (Europe).gba", area: "Europe", hours: 2 }
+        EmulatedMock { id: "tidal", title: "Tidal Racer 2", console: "ps2", file: "Tidal Racer 2 (Japan).chd", area: "Japan", trouble: "emulator:PCSX2", hours: 31 }
+        EmulatedMock { id: "orchard", title: "Orchard Knights", console: "gc", file: "Orchard Knights (USA).rvz", area: "USA", trouble: "file" }
+        EmulatedMock { id: "moon", title: "Paper Moon Station", console: "saturn", file: "Paper Moon Station (Japan).chd", area: "Japan", trouble: "none" }
+    ]
+}
+
+fn put_emulated(mut c: Made, now: i64) {
+    let n: i64 = 0
+    for g in emulated_games() {
+        n += 1
+        let fields = text_map([("console", g.console.clone())])
+        if !g.trouble.is_empty() { fields.insert("trouble", g.trouble.clone()) }
+        put(mut c, gn.library.Entry { key: gn.contract.entry_key(EMULATED, g.id), provider: EMULATED.clone(), store_id: g.id.clone(), name: .Some(g.title.clone()), fields, install_dir: "D:\\Roms\\${g.console}", installed: true, owned: true, size_bytes: .Some((n * 734_003_200).to_u64()), first_seen: now - n * DAY }, (n * 2 + 1).to_u64(), if g.hours > 0 { .Some(g.hours * 3600) } else { .None }, if g.hours > 0 { .Some(now - n * DAY) } else { .None })
+    }
+}
+
+fn option(emulator: str, core: str, name: str) -> gn.contract.EmulatorOption { gn.contract.EmulatorOption { choice: gn.contract.EmulatorChoice { emulator: emulator.clone(), core: core.clone() }, name: name.clone() } }
+
+fn options_of(console: str) -> Vec<gn.contract.EmulatorOption> {
+    match console {
+        "snes" => [option("retroarch", "snes9x", "RetroArch · Snes9x"), option("retroarch", "bsnes", "RetroArch · bsnes")]
+        "gba" => [option("retroarch", "mgba", "RetroArch · mGBA")]
+        "gc" => [option("dolphin", "", "Dolphin")]
+        "ps2" => [option("own", "", "Play!")]
+        _ => []
+    }
+}
+
+fn console_title(id: str) -> str { match gn.emulation.console(id) { .Some(c) => c.name.clone(), .None => id.clone() } }
+
+fn emulation_view(now: i64) -> gn.contract.EmulationView {
+    let v = gn.contract.EmulationView { open: true, names: [gn.contract.ConsoleName { id: c.id.clone(), name: c.name.clone() } for c in gn.emulation.consoles()] }
+    v.emulators = [
+        gn.contract.EmulatorView { id: "retroarch", name: "RetroArch", place: "C:\\RetroArch-Win64\\retroarch.exe", cores: 24u64 }
+        gn.contract.EmulatorView { id: "dolphin", name: "Dolphin", place: "C:\\Emu\\Dolphin-x64\\Dolphin.exe" }
+        gn.contract.EmulatorView { id: "pcsx2", name: "PCSX2", place: "E:\\Emu\\PCSX2\\pcsx2-qt.exe", available: false, removable: true }
+        gn.contract.EmulatorView { id: "own", name: "Play!", place: "C:\\Emu\\Play\\Play.exe", known: false, removable: true, form: gn.contract.EmulatorForm { id: "own", name: "Play!", program: "C:\\Emu\\Play\\Play.exe", consoles: ["ps2"], extensions: "iso, chd", arguments: "--disc {game}" } }
+    ]
+    v.folders = [
+        gn.contract.GameFolderView { id: "f-snes", path: "D:\\Roms\\snes", console: "snes", console_name: console_title("snes"), games: 1u64, removed: 2u64, read_at: .Some(now - 720) }
+        gn.contract.GameFolderView { id: "f-gba", path: "D:\\Roms\\gba", console: "gba", console_name: console_title("gba"), games: 1u64, read_at: .Some(now - 720) }
+        gn.contract.GameFolderView { id: "f-ps2", path: "D:\\Roms\\ps2", console: "ps2", console_name: console_title("ps2"), games: 1u64, read_at: .Some(now - 720), state: .Partial }
+        gn.contract.GameFolderView { id: "f-gc", path: "F:\\GameCube", console: "gc", console_name: console_title("gc"), games: 1u64, state: .Unavailable }
+        gn.contract.GameFolderView { id: "f-saturn", path: "D:\\Roms\\saturn", console: "saturn", console_name: console_title("saturn"), games: 1u64, read_at: .Some(now - 720) }
+    ]
+    v.consoles = [
+        gn.contract.ConsoleView { id: "snes", name: console_title("snes"), games: 1u64, options: options_of("snes"), uses: "RetroArch · Snes9x" }
+        gn.contract.ConsoleView { id: "gba", name: console_title("gba"), games: 1u64, options: options_of("gba"), uses: "RetroArch · mGBA" }
+        gn.contract.ConsoleView { id: "ps2", name: console_title("ps2"), games: 1u64, options: options_of("ps2"), choice: .Some(gn.contract.EmulatorChoice { emulator: "pcsx2" }), uses: "PCSX2", missing: true }
+        gn.contract.ConsoleView { id: "gc", name: console_title("gc"), games: 1u64, options: options_of("gc"), uses: "Dolphin" }
+        gn.contract.ConsoleView { id: "saturn", name: console_title("saturn"), games: 1u64 }
+    ]
+    v
+}
+
+fn emulated_view(key: str) -> Option<gn.contract.EmulatedDetail> {
+    for g in emulated_games() {
+        if gn.contract.entry_key(EMULATED, g.id) != key { continue }
+        let options = options_of(g.console)
+        let uses = if g.trouble.starts_with("emulator:") { "PCSX2" } else if options.is_empty() { "" } else { options[0].name.clone() }
+        return .Some(gn.contract.EmulatedDetail { console: console_title(g.console), file: g.file.clone(), area: g.area.clone(), revision: g.revision.clone(), title: g.title.clone(), emulator: uses, options })
+    }
+    .None
+}
+
+fn emulation(mut w: World, i: gn.contract.EmulationInput) {
+    let v = w.emulation.clone()
+    match i {
+        .Watch(on) => { if v.names.is_empty() { v = if w.s.library == "emulated" { emulation_view(w.snap.now) } else { gn.contract.EmulationView { names: emulation_view(w.snap.now).names } } }; v.open = on }
+        .Search => {}
+        .PickProgram(form) => { v.draft = .Some(match form { .Some(f) => gn.contract.EmulatorForm { program: "D:\\Emu\\Other\\other.exe", ..f.clone() }, .None => gn.contract.EmulatorForm { id: "other", program: "D:\\Emu\\Other\\other.exe" } }) }
+        .SaveEmulator(f) => {
+            v.problem = if f.name.trim().is_empty() { .Some(.NameMissing) } else if f.consoles.is_empty() { .Some(.ConsoleMissing) } else if f.extensions.trim().is_empty() { .Some(.ExtensionsMissing) } else if !f.arguments.contains("{game}") { .Some(.GameMissing) } else { .None }
+            if v.problem is .None {
+                v.emulators.retain(|e| e.id != f.id)
+                v.emulators.push(gn.contract.EmulatorView { id: f.id.clone(), name: f.name.clone(), place: f.program.clone(), known: false, removable: true, form: f.clone() })
+                v.draft = .None
+                v.saved += 1u64
+            }
+        }
+        .RemoveEmulator(id) => v.emulators.retain(|e| e.id != id)
+        .DiscardDraft => { v.draft = .None; v.problem = .None }
+        .ChooseForConsole { console, choice } => {
+            for n in 0..v.consoles.len() {
+                let c = v.consoles[n].clone()
+                if c.id != console { continue }
+                let uses = if c.options.is_empty() { "" } else { c.options[0].name.clone() }
+                for o in c.options { if choice is .Some(x) && x == o.choice { uses = o.name.clone() } }
+                v.consoles[n] = gn.contract.ConsoleView { choice: choice.clone(), missing: false, uses, ..c }
+            }
+        }
+        .ChooseForGame { .. } => {}
+        .PickFolder => { v.offers = [gn.contract.FolderOffer { id: "o1", path: "D:\\Emulation\\roms\\n64", console: "n64" }, gn.contract.FolderOffer { id: "o2", path: "D:\\Emulation\\roms\\psp", console: "psp" }, gn.contract.FolderOffer { id: "o3", path: "D:\\Emulation\\roms\\extra" }] }
+        .AddFolders(list) => { v.offers = []; for f in list { v.folders.push(gn.contract.GameFolderView { id: f.id.clone(), path: f.path.clone(), console: f.console.clone(), console_name: console_title(f.console), state: .Reading }) } }
+        .SetFolderConsole { id, console } => { for f in mut v.folders { if f.id == id { f.console = console.clone(); f.console_name = console_title(console) } } }
+        .RemoveFolder(id) => v.folders.retain(|f| f.id != id)
+        .RestoreGames(id) => { for f in mut v.folders { if f.id == id { f.games += f.removed; f.removed = 0u64 } } }
+        .SetTitle { key, title } => { if title.trim().is_empty() { let _ = w.m.names.remove(key) } else { w.m.names.insert(key.clone(), title.clone()) }; w.m.rows_stale = true }
+        .DismissProblem => { v.problem = .None }
+    }
+    w.snap.emulation = if v.open { v.clone() } else { gn.contract.EmulationView { saved: v.saved } }
+    w.emulation = move v
+}

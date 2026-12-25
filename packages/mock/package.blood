@@ -2,6 +2,7 @@ Package {
     name: "gn.mock"
     deps: [
         Dep { name: "gn.contract" }
+        Dep { name: "gn.emulation" }
         Dep { name: "gn.library" }
         Dep { name: "gn.text" }
     ]

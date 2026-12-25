@@ -36,6 +36,11 @@ pub fn draw_card(assets: str, c: gn.contract.Card) -> Option<image.Image> needs 
         }
         r.invalidate(ui.app.MAIN)
     }
+    window_image(mut r)
+}
+
+/// What the window without a screen shows now.
+fn window_image(mut r: ui.app.Runner<ui.app.Main, gn.views.Msg>) -> Option<image.Image> needs { ui.WindowHost } {
     let out: Option<image.Image> = .None
     let _ = r.with_window(ui.app.MAIN, |mut w| {
         let size = w.pixel_size()
@@ -55,5 +60,22 @@ pub fn card_file(made: image.Image) -> Vec<u8> fails { image.Error } { image.png
 /// Draws the picture into a PNG file.
 pub fn write_card(assets: str, c: gn.contract.Card, to: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
     let .Some(made) = draw_card(assets, c) else { return false }
+    try { std.sys.Fs.write(to, image.png_encode(made)?)?; true } catch { _ => false }
+}
+
+/// Draws the whole interface into a PNG file, for pictures of the screens during development.
+pub fn write_screen(assets: str, mut a: gn.views.App, covers: str, w: u32, h: u32, to: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let r = ui.app.Runner.open_headless<ui.app.Main, gn.views.Msg>(.Retina2x)
+    defer r.close()
+    r.set_fonts(gn.uikit.font_set_in(assets))
+    r.set_idle_wait_ms(5u64)
+    let turn: u64 = 0
+    let kind = ui.app.WindowKind.Standard { initial_size: ui.app.Size.new(w.to_f32(), h.to_f32()), min: .None, frameless: true }
+    while turn < CARD_TURNS && r.next(mut a, |_a, mut sh| { sh.window_with(ui.app.MAIN, "GameNode", ui.app.WindowSpec { kind }) }, |_id, a, mut v| gn.views.draw(a, mut v), gn.views.on) {
+        turn += 1u64
+        if turn == 1u64 { for n in 0..12u64 { card_picture(mut r, mut a, "mock-$n.jpg", "$covers/mock-$n.jpg", 264u32, 352u32) } }
+        r.invalidate(ui.app.MAIN)
+    }
+    let .Some(made) = window_image(mut r) else { return false }
     try { std.sys.Fs.write(to, image.png_encode(made)?)?; true } catch { _ => false }
 }

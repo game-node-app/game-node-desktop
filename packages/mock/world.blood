@@ -47,6 +47,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     for r in releases() { w.snap.tools.cache_entries.push(gn.contract.ToolCacheEntry { tool_id: r.tool_id.clone(), version: r.version.clone(), channel: r.channel, bytes: r.size_bytes, sha256_verified: r.sha256 is .Some(_), in_use: r.version == "0.7.9" }) }
     count_cache(mut w)
     w.snap.recap = .None
+    w.snap.sign_in_trouble = if w.s.signed_out && w.s.sign_in_pending { w.s.sign_in_trouble } else { .None }
     if w.s.signed_out { w.snap.auth = if w.s.sign_in_pending { .Pending { provider: .Google, awaiting_browser: true, can_reopen: true, reopen_failed: false } } else { .SignedOut }; open_library(mut w, true) } else { sign_in(mut w) }
     if w.s.summary { w.ready = .Some(gn.contract.Period.month_at(now, 0).previous()) }
     if !w.s.recap.is_empty() { let key = w.s.recap.clone(); recap(mut w, key) }

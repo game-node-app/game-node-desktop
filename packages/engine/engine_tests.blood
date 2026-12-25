@@ -451,6 +451,38 @@ test "the log keeps ten days, hides the user's folder and shows its end" {
     }
 }
 
+test "the waiting window says when the sign-in address could not be registered" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-scheme")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            if std.os.windows() { return }
+            let c = Core.new(Setup { exe: "/opt/gamenode/gamenode", ..setup(dir.path()) }, 1000)
+            settle_all(mut c, lab)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.mime_missing = true })
+            c.nonce = "n1"
+            c.handle(.Command(.Auth(.StartSignIn(.Google))))
+            settle_all(mut c, lab)
+            // The browser opens all the same, and the window says what is missing.
+            assert c.snap.auth is .Pending { .. } && std.sync.Shared.with_mutex(lab, |mut l| l.opened.len()) == 1u64
+            assert c.snap.sign_in_trouble == .Some(.NoTool)
+            assert c.lines.any(|l| l.ends_with("the sign-in address was not registered: NoTool"))
+            c.handle(.Command(.Auth(.CancelSignIn)))
+            settle_all(mut c, lab)
+            assert c.snap.sign_in_trouble is .None
+            // A good registration shows nothing.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.mime_missing = false })
+            c.nonce = "n2"
+            c.handle(.Command(.Auth(.StartSignIn(.Google))))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .Pending { .. } && c.snap.sign_in_trouble is .None
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.mime.clone()) == gn.os.desktop_file("/opt/gamenode/gamenode")
+        }
+    }
+}
+
 test "a store sign-in that could not be checked is kept and checked again" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("gn-engine-login")?

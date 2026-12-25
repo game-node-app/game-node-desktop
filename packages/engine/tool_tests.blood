@@ -84,7 +84,7 @@ test "a tool goes into a game folder and leaves it as it was" {
             put("$game/bin/dxgi.dll", "from the game", false)
             put("$game/bin/OptiScaler.ini", "my own", false)
             let before = picture_of(game)
-            let c = Core.new(setup("$dir/data"), 1000)
+            let c = Core.new(Setup { windows: true, ..setup("$dir/data") }, 1000)
             enter(mut c, lab)
             c.tools.releases.insert("optiscaler/stable", [have_package("$dir/data", "2.0", "$packs/two.7z"), have_package("$dir/data", "1.0", "$packs/one.7z")])
             c.tools.fetched.insert("optiscaler/stable", c.now)
@@ -196,4 +196,31 @@ fn open_at(mut c: Core, dir: str) {
     let e = gn.library.Entry { key: "shop:77", provider: "shop", store_id: "77", installed: true, install_dir: dir.clone() }
     c.m.entries.insert("shop:77", e)
     c.handle(.Command(.Tool(.Open("shop:77"))))
+}
+
+fn tool_jobs(c: Core) -> u64 { c.jobs.filter(|j| j is .Tool(_)).len() + c.long.filter(|j| j is .Tool(_)).len() }
+
+test "game tools are refused where they are not supported, and a tool from before can go" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.jobs = []
+    c.long = []
+    c.settings.preferences.tool_auto_check = true
+    tool_tick(mut c)
+    assert tool_jobs(c) == 0u64
+    open_at(mut c, "/games/x")
+    assert c.tools.modal is .None && tool_jobs(c) == 0u64
+    // An earlier version installed a tool here.
+    c.tools.records = [ToolRecord { entry: "shop:77", tool: "optiscaler", version: "1.0", root: "/games/x" }]
+    c.tools.releases.insert("optiscaler/stable", [gn.contract.ToolRelease { tool_id: "optiscaler", version: "1.0" }])
+    c.handle(.Command(.Tool(.Open("shop:77"))))
+    assert c.tools.modal is .Some(_)
+    assert !c.jobs.any(|j| j is .Tool(.Fetch { .. }))
+    c.jobs = []
+    c.long = []
+    let .Some(open) = c.tools.modal.clone() else { assert false; return }
+    c.tools.modal = .Some(gn.contract.ToolModalView { inspection: .Some(gn.contract.TargetInspection { entry_key: "shop:77", install_dir: "/games/x", selected_exe: .Some("x.exe") }), selected_version: .Some("1.0"), ..open.clone() })
+    for i in [gn.contract.ToolInput.Install, .Update, .PickTarget, .RefreshVersions] { c.handle(.Command(.Tool(i.clone()))) }
+    assert tool_jobs(c) == 0u64 && c.tools.modal is .Some(m) && m.operation is .None
+    c.handle(.Command(.Tool(.Uninstall)))
+    assert c.long.any(|j| j is .Tool(.Remove { .. }))
 }

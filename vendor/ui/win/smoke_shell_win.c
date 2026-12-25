@@ -1897,6 +1897,17 @@ static void drain_smoke_events(uint64_t h) {
     while (blood_ui_poll(h, 0uLL, tmp, 32uLL) > 0uLL) {}
 }
 
+static int32_t smoke_wheel_fp16(double v) {
+    return (int32_t)llround(v * 16.0);
+}
+
+static double smoke_wheel_notch_pt(bool horizontal) {
+    UINT lines = 3u;
+    if (!SystemParametersInfoW(horizontal ? SPI_GETWHEELSCROLLCHARS : SPI_GETWHEELSCROLLLINES, 0u, &lines, 0u)) lines = 3u;
+    if (lines == WHEEL_PAGESCROLL) return 0.9 * (double)(horizontal ? 320u : 200u);
+    return (double)lines * (100.0 / 3.0);
+}
+
 static bool test_pointer_leave_and_wheel(void) {
     static const uint8_t title[] = "Blood Pointer Leave Wheel";
     static const wchar_t expected_cls[] = L"BloodUiWindowClass";
@@ -1937,9 +1948,10 @@ static bool test_pointer_leave_and_wheel(void) {
     uint64_t n_wh = blood_ui_poll(h, 0uLL, ev, 16uLL);
     int32_t exp_x = (int32_t)llround((64.0 / dpi_scale) * 16.0);
     int32_t exp_y = (int32_t)llround((96.0 / dpi_scale) * 16.0);
+    int32_t exp_wheel = smoke_wheel_fp16(smoke_wheel_notch_pt(false));
     bool wheel_ok = (n_wh >= 2uLL)
                  && (ev[0].kind == UI_INBOX_EV_MOVE && ev[0].a == exp_x && ev[0].b == exp_y)
-                 && (ev[1].kind == UI_INBOX_EV_SCROLL && ev[1].a == 0 && ev[1].b == 24 * 16);
+                 && (ev[1].kind == UI_INBOX_EV_SCROLL && ev[1].a == 0 && ev[1].b == exp_wheel);
 
     // 2. WM_MOUSELEAVE emits off-window EV_MOVE(-16, -16) when not captured, skips it during capture.
     drain_smoke_events(h);
@@ -1980,9 +1992,10 @@ static bool test_pointer_leave_and_wheel(void) {
     double es2 = (double)((float)dpi_scale * 1.25f);
     int32_t exp_x2 = (int32_t)llround((100.0 / es2) * 16.0);
     int32_t exp_y2 = (int32_t)llround((50.0 / es2) * 16.0);
+    int32_t exp_hwheel = smoke_wheel_fp16(-smoke_wheel_notch_pt(true));
     bool hwheel_ok = (n_hw >= 2uLL)
                   && (ev[0].kind == UI_INBOX_EV_MOVE && ev[0].a == exp_x2 && ev[0].b == exp_y2)
-                  && (ev[1].kind == UI_INBOX_EV_SCROLL && ev[1].a == -24 * 16 && ev[1].b == 0);
+                  && (ev[1].kind == UI_INBOX_EV_SCROLL && ev[1].a == exp_hwheel && ev[1].b == 0);
 
     // 4. Synchronous wheel after WM_MOUSEMOVE updates pointer to the wheel's client coordinates.
     (void)blood_ui_set_ui_scale(h, 1000uLL);
@@ -1994,9 +2007,10 @@ static bool test_pointer_leave_and_wheel(void) {
     uint64_t n_tr = blood_ui_poll(h, 0uLL, ev, 16uLL);
     int32_t wh_x3 = (int32_t)llround((120.0 / dpi_scale) * 16.0);
     int32_t wh_y3 = (int32_t)llround((140.0 / dpi_scale) * 16.0);
+    int32_t exp_tracked = smoke_wheel_fp16(-smoke_wheel_notch_pt(false));
     bool tracked_ok = (n_tr >= 2uLL)
                    && (ev[0].kind == UI_INBOX_EV_MOVE && ev[0].a == wh_x3 && ev[0].b == wh_y3)
-                   && (ev[1].kind == UI_INBOX_EV_SCROLL && ev[1].b == -24 * 16);
+                   && (ev[1].kind == UI_INBOX_EV_SCROLL && ev[1].b == exp_tracked);
 
     (void)blood_ui_close(h);
     WNDCLASSEXW ci;

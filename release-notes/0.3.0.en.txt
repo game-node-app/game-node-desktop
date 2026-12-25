@@ -1,0 +1,1 @@
+- Without signing in to GameNode you can now get automatic matches for your games, by store id.

@@ -1,0 +1,1 @@
+- Sem entrar no GameNode, agora você pode receber associações automáticas dos seus jogos, pelo id da loja.

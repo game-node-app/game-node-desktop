@@ -1,0 +1,28 @@
+/// The real folders and files of a store. `std.sys.Fs.stat` tells about a link itself, and a user may have a link or a
+/// junction in the place of any folder.
+namespace gn.plugin_sdk
+
+/// The usual form of a full path of Windows: without the `\\?\` that some links and calls have. A volume without a
+/// letter has no other form, so it stays.
+fn usual_form(path: str) -> str {
+    if !path.starts_with("\\\\?\\") { return path.clone() }
+    let rest: str = path[4u64..path.len()].clone()
+    if std.text.lower(rest).starts_with("unc\\") { return "\\\\${rest[4u64..rest.len()]}" }
+    if rest.len() >= 3u64 && std.text.is_ascii_alpha(rest.byte(0u64)) && rest.byte(1u64) == ':' && rest.byte(2u64) == '\\' { rest } else { path.clone() }
+}
+
+/// The path with every link followed, when it leads to something of this kind. "" for all others.
+fn real_path(path: str, folder: bool) -> str needs { std.sys.Fs } {
+    try {
+        let real = std.sys.Fs.resolve(path)?
+        let kind = std.sys.Fs.stat(real)?.kind
+        if if folder { kind is .Dir } else { kind is .File } { usual_form(real) } else { "" }
+    } catch { _ => "" }
+}
+
+/// The real path of a folder, with every link followed. "" when there is no such folder: nothing there, a file, a
+/// broken link, or links that lead back to themselves. The system reports the programs that run with this path.
+pub fn real_folder(path: str) -> str needs { std.sys.Fs } { real_path(path, true) }
+
+/// The same for a file. A program that keeps other files beside it, such as a database, has them beside the real one.
+pub fn real_file(path: str) -> str needs { std.sys.Fs } { real_path(path, false) }

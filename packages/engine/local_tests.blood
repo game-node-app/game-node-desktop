@@ -368,3 +368,44 @@ test "a catalog question that waited for the session is asked once the session i
         } }
     }
 }
+
+test "every Save of the game editor gets an answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-local-answer")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/tool/manifest.yaml", RULES, false)
+            put("$dir/watched/Portal/Portal.exe", "a", true)
+            let c = Core.new(Setup { windows: true, save_tool: SaveTool { helper: "$dir/none", manifest: "$dir/tool/manifest.yaml", data: dir.clone() }, ..setup("$dir/data") }, 1000)
+            enter(mut c, lab)
+            c.handle(.Local(.WatchPicked { id: "w1", path: "$dir/watched", error: "" }))
+            settle_all(mut c, lab)
+            let r = c.snap.local.registrations[0].clone()
+            assert c.snap.local.edit_answers == 0u64
+            // A wrong folder.
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { root: "$dir/nowhere", ..r.clone() }))))
+            settle_all(mut c, lab)
+            assert c.snap.local.edit_answers == 1u64 && c.snap.local.edit_error == Option.Some(bad_target())
+            // A saved change.
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { title: "Portal One", ..r.clone() }))))
+            settle_all(mut c, lab)
+            assert c.snap.local.edit_answers == 2u64 && c.snap.local.edit_error is .None
+            // An old revision.
+            c.handle(.Command(.Local(.Save(r.clone()))))
+            settle_all(mut c, lab)
+            assert c.snap.local.edit_answers == 3u64 && c.snap.local.edit_error == Option.Some(changed())
+            // A Save while another change runs: the other one goes on.
+            let now = c.snap.local.registrations[0].clone()
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { title: "Portal Two", ..now.clone() }))))
+            c.handle(.Command(.Local(.Save(gn.contract.Registration { title: "Portal Three", ..now.clone() }))))
+            c.publish()
+            assert c.snap.local.edit_answers == 4u64 && c.snap.local.edit_error is .Some(e) && gn.contract.LocalProblem.of(e) == .Some(.Busy) && c.local.busy
+            settle_all(mut c, lab)
+            assert c.snap.local.edit_answers == 5u64 && c.snap.local.edit_error is .None && !c.local.busy && c.snap.local.registrations[0].title == "Portal Two"
+        } }
+    }
+}

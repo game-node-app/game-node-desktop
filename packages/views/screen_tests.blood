@@ -1087,3 +1087,65 @@ test "the match dialog lets the user click, double-click, arrow-select, and conf
     assert r.a.out.any(|c| c is .Library(.SelectMatch(id)) && id == 300u64)
     assert r.a.out.any(|c| c is .Library(.ConfirmMatch))
 }
+
+const EDITED: str = "manual:g1"
+fn portal() -> gn.contract.Registration { gn.contract.Registration { id: "g1", title: "Portal", executable: "C:/Games/Portal/Portal.exe", root: "C:/Games/Portal" } }
+fn editing(r: gn.contract.Registration, answers: u64, error: Option<str>) -> gn.contract.Snapshot {
+    gn.contract.Snapshot { library: .Some(gn.contract.LibraryView {}), local: gn.contract.LocalView { registrations: [r.clone()], edit_answers: answers, edit_error: error.clone(), error: error.clone() }, ..signed_snapshot() }
+}
+const SAVE: str = "editor/at/win/c/foot/s"
+
+test "the game editor stays open until its change is saved, and a refusal keeps what the user typed" {
+    let a = App {}
+    a.show(editing(portal(), 0u64, .None))
+    let r = rig(move a)
+    r.send_msg(.Show(.LocalEditor(EDITED)))
+    r.a.set_text("ed-title", "Portal 2")
+    r.a.set_text("ed-root", "C:/Nowhere")
+    r.again()
+    r.a.out = []
+    r.click(SAVE)
+    assert r.a.showing(.LocalEditor(EDITED))
+    assert r.a.out.len() == 1u64 && r.a.out[0] is .Local(.Save(x)) && x.title == "Portal 2" && x.root == "C:/Nowhere"
+    // Save cannot be pressed again while it waits.
+    r.click(SAVE)
+    assert r.a.out.len() == 1u64
+    let refused = gn.contract.LocalProblem.BadTarget.text("no folder")
+    r.a.show(editing(portal(), 1u64, .Some(refused.clone())))
+    r.again()
+    assert r.a.showing(.LocalEditor(EDITED)) && r.a.text("ed-title") == "Portal 2" && r.a.text("ed-root") == "C:/Nowhere"
+    assert r.a.value("ed-error") == refused && !r.a.toasts.any(|t| t.id == "local")
+    assert r.has("editor/at/win/c/body/b/refused")
+    r.click(SAVE)
+    assert r.a.out.len() == 2u64
+    r.a.show(editing(gn.contract.Registration { title: "Portal 2", revision: 2u64, ..portal() }, 2u64, .None))
+    r.again()
+    assert !r.a.showing(.LocalEditor(EDITED))
+}
+
+test "a new revision of the game keeps what the user typed in the editor" {
+    let a = App {}
+    a.show(editing(portal(), 0u64, .None))
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut a, .Show(.LocalEditor(EDITED)), mut cmds)
+    a.set_text("ed-title", "Typed")
+    // The user located another program.
+    a.show(editing(gn.contract.Registration { executable: "C:/Games/Portal/bin/Portal.exe", revision: 2u64, ..portal() }, 0u64, .None))
+    assert a.text("ed-exe") == "C:/Games/Portal/bin/Portal.exe" && a.text("ed-title") == "Typed" && a.text("ed-root") == "C:/Games/Portal"
+}
+
+test "closing the editor while Save waits keeps the cover, and the editor of a game that is gone closes" {
+    let a = App {}
+    a.show(editing(portal(), 0u64, .None))
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut a, .Show(.LocalEditor(EDITED)), mut cmds)
+    assert editor_stop(a, EDITED) is .All(_)
+    update(mut a, .SaveEditor(EDITED), mut cmds)
+    a.out = []
+    update(mut a, editor_stop(a, EDITED), mut cmds)
+    assert !a.showing(.LocalEditor(EDITED)) && !a.out.any(|c| c is .Local(.DiscardCover(_)))
+    update(mut a, .Show(.LocalEditor(EDITED)), mut cmds)
+    assert a.showing(.LocalEditor(EDITED))
+    a.show(gn.contract.Snapshot { library: .Some(gn.contract.LibraryView {}), local: gn.contract.LocalView { edit_answers: 1u64, edit_error: .Some(gn.contract.LocalProblem.BadTarget.text("gone")), error: .Some(gn.contract.LocalProblem.BadTarget.text("gone")) }, ..signed_snapshot() })
+    assert !a.showing(.LocalEditor(EDITED)) && a.toasts.any(|t| t.id == "local")
+}

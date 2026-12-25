@@ -314,20 +314,31 @@ fn resolve_claim(mut c: Core, transfer: bool) {
     }
 }
 
+/// The answer to one Save of the game editor, which waits for it.
+fn edit_answer(mut c: Core, error: str) {
+    c.snap.local.edit_answers += 1u64
+    c.snap.local.edit_error = if error.is_empty() { .None } else { .Some(error.clone()) }
+}
+
+/// Ends the change of a Save, and answers it.
+fn edit_done(mut c: Core, error: str) { finish(mut c, error); edit_answer(mut c, error) }
+
 fn save_game(mut c: Core, r: gn.contract.Registration) {
-    if !start(mut c) { return }
-    let .Some(old) = active_game(c, r.id) else { finish(mut c, bad_target()); return }
-    if old.r.revision != r.revision { finish(mut c, changed()); return }
-    if r.custom_cover is .Some(f) { if !own_cover(r.id, f) { finish(mut c, bad_target()); return } }
+    // The change that runs belongs to somebody else, so it is not ended here.
+    if !start(mut c) { edit_answer(mut c, bad(.Busy, "another change runs").text); return }
+    let .Some(old) = active_game(c, r.id) else { edit_done(mut c, bad_target()); return }
+    if old.r.revision != r.revision { edit_done(mut c, changed()); return }
+    if r.custom_cover is .Some(f) { if !own_cover(r.id, f) { edit_done(mut c, bad_target()); return } }
     c.jobs.push(.Local(.Check { game: gn.store.LocalGame { r: r.clone(), ..old }, was: r.revision, fresh: true }))
 }
 
 /// The answer of the check that the edited paths are real.
 fn checked(mut c: Core, g: gn.store.LocalGame, was: u64, transfer: bool, error: str) {
-    if !error.is_empty() { finish(mut c, error); return }
+    if !error.is_empty() { if transfer { finish(mut c, error) } else { edit_done(mut c, error) }; return }
     if transfer { put_game(mut c, g); c.m.reveal_entry(g.key()); finish(mut c, ""); return }
-    let .Some(old) = active_game(c, g.r.id) else { finish(mut c, bad_target()); return }
-    if old.r.revision != was { finish(mut c, changed()); return }
+    // Without `transfer`, the check is the one of a Save.
+    let .Some(old) = active_game(c, g.r.id) else { edit_done(mut c, bad_target()); return }
+    if old.r.revision != was { edit_done(mut c, changed()); return }
     let next = gn.store.LocalGame { r: gn.contract.Registration { revision: was + 1u64, ..g.r.clone() }, ..g.clone() }
     put_game(mut c, next)
     c.local.epochs.insert(g.r.id.clone(), (c.local.epochs.lookup(g.r.id) ?? 0u64) + 1u64)
@@ -335,7 +346,7 @@ fn checked(mut c: Core, g: gn.store.LocalGame, was: u64, transfer: bool, error: 
     if old.r.custom_cover is .Some(f) { left.push(f.clone()) }
     if c.local.covers.lookup(g.r.id) is .Some(f) { left.push(f); let _ = c.local.covers.remove(g.r.id) }
     drop_covers(mut c, left)
-    finish(mut c, "")
+    edit_done(mut c, "")
 }
 
 fn remove_game(mut c: Core, id: str, allow: bool) {

@@ -841,6 +841,7 @@
   "drmFree.probablyNotAGame": ["Probably not a game","Provavelmente não é jogo"],
   "drmFree.problemBadTarget": ["The program, folder or value is not valid. Check it and try again.","O programa, a pasta ou o valor não é válido. Verifique e tente novamente."],
   "drmFree.problemChanged": ["The game settings changed. Open the editor again.","As configurações do jogo mudaram. Abra o editor novamente."],
+  "drmFree.problemBusy": ["Another change is still running. Try again in a moment.","Outra alteração ainda está em andamento. Tente novamente em instantes."],
   "drmFree.problemChooseProfile": ["Enter the exact title of one save profile.","Digite o título exato de um perfil de saves."],
   "drmFree.problemDiskFailed": ["A file or folder could not be read or changed. Check the free space and the permissions.","Não foi possível ler ou alterar um arquivo ou uma pasta. Verifique o espaço livre e as permissões."],
   "drmFree.problemFolderUnreadable": ["A watched folder could not be read.","Não foi possível ler uma pasta acompanhada."],

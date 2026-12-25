@@ -43,7 +43,7 @@ The shim returns its own status and `Desk.run` fails with `DeskError.TimedOut`. 
 
 ### D3. Linux follows the same limit
 
-The Linux shim starts the program, reads its output and stops it when the time is over. The parameter then means the same on both systems, and the tests, which run only on Linux, can prove it.
+The Linux shim starts the program in a process group of its own, reads its output and stops the group when the time is over. When the program ends, the shim reads what is in the pipe and does not wait for a child that keeps the pipe open. The parameter then means the same on both systems, and the tests, which run only on Linux, can prove it.
 
 *Alternative considered:* ignore the limit on Linux. This is less code, but the parameter would be wrong there and no automatic test could cover the new failure.
 

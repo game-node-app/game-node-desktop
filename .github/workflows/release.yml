@@ -2,10 +2,12 @@
 #
 # Started by hand on a branch, it is a rehearsal: it tests and builds, and makes no release.
 #
-# Two secrets are optional, best in the environment `release`:
-#   GAMENODE_UPDATE_KEY    the private key file that signs update.json
-#   GAMENODE_SIGN_COMMAND  the command that signs a Windows program; it gets the path as its last word
-# Without them the release has no update.json, or an unsigned setup program, and its notes say so.
+# Two secrets, in the environment `release`:
+#   GAMENODE_UPDATE_KEY    the private key file that signs update.json. A tag needs it
+#   GAMENODE_SIGN_COMMAND  optional: the command that signs a Windows program; it gets the path as its last word
+# A tag also needs a public key in packages/gamenode/update_keys.blood (`scripts/gnb release-check`): the copies of a
+# release without one, or without update.json, could never update themselves. Without the second secret the setup
+# program is not signed, and the notes say so.
 name: Release
 
 on:
@@ -76,6 +78,16 @@ jobs:
         with:
           cache: "false"
           windows: ${{ matrix.system == 'windows' }}
+      # Before the long build: a release from this source must be able to update itself later.
+      - name: Check the source for a release
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [[ $REF_TYPE == tag ]]; then
+            scripts/gnb release-check
+          else
+            scripts/gnb release-check || echo "::warning::a tag of this source would not make a release"
+          fi
       - name: Use the date of the commit
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - name: Build for Linux
@@ -134,9 +146,10 @@ jobs:
         env:
           UPDATE_KEY: ${{ secrets.GAMENODE_UPDATE_KEY }}
         run: |
+          # The installed copies read update.json of the latest release. Without it they would not find this one.
           if [[ -z $UPDATE_KEY ]]; then
-            echo "::warning::no GAMENODE_UPDATE_KEY: this release has no update.json"
-            exit 0
+            echo "::error::no GAMENODE_UPDATE_KEY in the environment release: a release without update.json is not made (docs/releasing.md)"
+            exit 1
           fi
           key="$RUNNER_TEMP/update-key.json"
           trap 'rm -f "$key"' EXIT
@@ -152,7 +165,8 @@ jobs:
           if (( ${#setup[@]} != 1 || ${#linux[@]} != 1 )); then echo "::error::expected one setup program and one archive"; exit 1; fi
           cp "${setup[0]}" "${linux[0]}" "$RUNNER_TEMP/release/"
           update=(dist/update.json dist/update.json.sig)
-          if [[ -f ${update[0]} ]]; then cp "${update[@]}" "$RUNNER_TEMP/release/"; fi
+          if [[ ! -f ${update[0]} || ! -f ${update[1]} ]]; then echo "::error::dist/update.json or its signature is missing"; exit 1; fi
+          cp "${update[@]}" "$RUNNER_TEMP/release/"
           (cd "$RUNNER_TEMP/release" && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS.txt" && mv "$RUNNER_TEMP/SHA256SUMS.txt" .)
           {
             if [[ -f release-notes/$VERSION.en.txt ]]; then cat "release-notes/$VERSION.en.txt"; echo; fi
@@ -165,10 +179,6 @@ jobs:
               echo "The setup program has a signature."
             else
               echo "The setup program is not signed, so Windows SmartScreen shows a warning."
-            fi
-            if [[ ! -f ${update[0]} ]]; then
-              echo
-              echo "This release has no update information (\`update.json\`), because the build had no key to sign it. Installed apps do not find it by themselves."
             fi
             echo
             echo "## SHA-256"

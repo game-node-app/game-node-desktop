@@ -13,7 +13,7 @@ test "the description of a release has the size and the hash of both files" {
         save("$notes/$VERSION.pt.txt", std.bytes.of_str("Uma coisa.\n"))?
         save("$dist/${archive_name(true)}", ['a', 'b', 'c'])?
         let bad = try { let _ = release_text(dist, notes, "2026-12-24")?; "" } catch { Stop { why, .. } => why }
-        assert bad.contains("linux-x64.tar.gz is not there")
+        assert bad.contains("x86_64.AppImage is not there")
         save("$dist/${archive_name(false)}", ['a'])?
         let info = std.json.decode<ReleaseInfo>(release_text(dist, notes, "2026-12-24")?)?
         assert info.schema == 1u64 && info.version == VERSION && info.date == "2026-12-24"
@@ -77,4 +77,12 @@ test "a release needs a public key for the updates and both notes" {
     assert release_problem("pub const UPDATE_KEYS: [str; 2] = [\"THE PUBLIC KEY\", \"\"]", notes).contains("not an Ed25519 public key")
     assert release_problem(one, [("en.txt", "New."), ("pt.txt", "")]) == "pt.txt is not there"
     assert release_problem(one, [("en.txt", " \n"), ("pt.txt", "Novo.")]) == "en.txt is empty"
+}
+
+test "each version is another product of the .msi, and the commands name the installed folder" {
+    let g = guid_of("0.1.0")
+    assert g == guid_of("0.1.0") && g != guid_of("0.1.1") && g.len() == 36u64
+    assert [p.len() for p in g.split("-")] == [8u64, 4u64, 4u64, 4u64, 12u64]
+    // The text goes in a statement between ' and '.
+    for (_, _, _, command) in msi_actions() { assert !command.contains("'") && command.contains("\\GameNode Desktop Blood") }
 }

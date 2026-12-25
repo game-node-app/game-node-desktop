@@ -29,8 +29,14 @@ pub struct ReleaseNotes { pub en: str, pub pt: str }
 @derive(std.Json)
 pub struct ReleaseInfo { pub schema: u64 = 1, pub version: str, pub date: str, pub notes: ReleaseNotes, pub files: Map<str, ReleaseFile> }
 
-/// The names of the two files that `stage --archive` makes.
-pub fn archive_name(windows: bool) -> str { if windows { "GameNode-Desktop-Setup-$VERSION.exe" } else { "GameNode-Desktop-Blood-$VERSION-linux-x64.tar.gz" } }
+/// The .msi. The updates of the app never use it: it runs the setup program that is inside.
+pub const MSI_NAME: str = "GameNode-Desktop-$VERSION.msi"
+/// With "1", `stage --windows --archive` stops when it cannot make the .msi.
+const MUST_MSI: str = "GNB_MSI"
+
+/// The names of the two files that the app installs as an update. The AppImage has no version in its name, because an
+/// update puts the new one in the place of the old one.
+pub fn archive_name(windows: bool) -> str { if windows { "GameNode-Desktop-Setup-$VERSION.exe" } else { "GameNode-Desktop-x86_64.AppImage" } }
 
 /// Reads a key file. The text never appears in a message.
 pub fn seed_of(text: str) -> [u8; 32] fails { Stop } {

@@ -1,7 +1,7 @@
 /// Builds GameNode Desktop and puts everything it needs in one folder: dist/linux/GameNode or
 /// dist/windows/GameNode. The folder can be moved: the program looks for its files beside itself.
-/// `--archive` makes the one file that people download: an archive with an installer for Linux, and a
-/// setup program for Windows.
+/// `--archive` makes the files that people download: an AppImage for Linux, and a setup program and a .msi for
+/// Windows.
 namespace gn.dev
 
 /// The version of the app. No other place has it: the app reads it from assets/version.txt.
@@ -244,11 +244,15 @@ fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) 
         if sign_programs([gone.clone()], top)? { let data = load(gone)?; try { a.put("GameNode/uninstall.exe", data, .Deflated)? } catch { e => fail stop("cannot pack uninstall.exe: $e") } }
         write_setup(target, program, a.to_bytes())?
         let _ = sign_programs([target.clone()], top)?
-    } else if there("/usr/bin/pigz") {
-        let _ = run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--exclude=*.pdb", "-I", "pigz -n", "-cf", target.clone(), "-C", folder_of(out), "GameNode"], top)?
-    } else {
-        let _ = run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--exclude=*.pdb", "-czf", target.clone(), "-C", folder_of(out), "GameNode"], top)?
-    }
+        if msi(top, target, "$top/dist/$MSI_NAME", (std.os.env(MUST_MSI) ?? "") == "1")? {
+            let _ = sign_programs(["$top/dist/$MSI_NAME"], top)?
+            say_size("$top/dist/$MSI_NAME")
+        }
+    } else { app_image(top, out, target)? }
+    say_size(target)
+}
+
+fn say_size(target: str) needs { std.sys.Fs, std.sys.Stdio } {
     let size = try { std.sys.Fs.stat(target)?.len } catch { _ => 0u64 }
     say("$target (${std.text.fmt_f64_fixed(size.to_f64() / 1000000.0, 1u64)} MB)")
 }
@@ -288,6 +292,7 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     } else {
         copy_if_changed("$top/vendor/ui/linux/third_party/wgpu/lib/libwgpu_native.so", "$out/lib/libwgpu_native.so")?
         copy_if_changed("$top/packages/gamenode/assets/gamenode.png", "$out/gamenode.png")?
+        copy_if_changed("$top/packaging/linux/gamenode.desktop", "$out/gamenode.desktop")?
     }
     let art = "$top/packages/uikit/assets"
     for f in files_in(art)? {
@@ -302,7 +307,6 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     save("$out/assets/licenses.txt", notices)?
     copy_if_changed("$top/LICENSE", "$out/LICENSE.txt")?
     save("$out/assets/version.txt", std.bytes.of_str("$VERSION\n${today()}\n"))?
-    if !windows { for name in ["install.sh", "uninstall.sh"] { copy("$top/packaging/linux/$name", "$out/$name")? } }
     say(out)
     if want_archive { archive(top, out, windows, release, setup_built)? }
 }

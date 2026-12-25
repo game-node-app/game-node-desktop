@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=GameNode Desktop
+Comment=Your game library
+Comment[pt_BR]=Sua biblioteca de jogos
+Exec=gamenode
+Icon=gamenode
+Terminal=false
+Categories=Game;
+StartupWMClass=gamenode

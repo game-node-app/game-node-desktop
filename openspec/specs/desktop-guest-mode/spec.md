@@ -31,18 +31,16 @@ captures. The controls for these SHALL say that they need an account.
 - **WHEN** a user without an account ends a session
 - **THEN** no total goes to GameNode
 
-### Requirement: Find games by title
-Without an account the app SHALL look for the GameNode game of an installed game by its title, because only an account may
-ask with the id of a store. It SHALL take only a game whose title fits exactly. The search of the GameNode catalogue SHALL
-work without an account.
+### Requirement: Automatic match without an account
+Without an account the app SHALL look up the store ids of its games and match them to GameNode games the same way as with an account. The search of the GameNode catalogue SHALL work without an account.
 
-#### Scenario: Title fits
-- **WHEN** GameNode has a game with the title of an installed game
+#### Scenario: Store id maps to a game
+- **WHEN** GameNode maps the store id of a game to one GameNode game
 - **THEN** the entry gets that match and its cover
 
-#### Scenario: Title does not fit
-- **WHEN** the search gives only games with other titles
-- **THEN** the entry stays without a match, and is not asked for again for some days
+#### Scenario: Store id maps to several games
+- **WHEN** the lookup gives more than one GameNode game for the store id
+- **THEN** the entry stays without an automatic match and the match dialog lists those games first
 
 #### Scenario: Store game without a usable id
 - **WHEN** an installed store game has no id that GameNode can look up

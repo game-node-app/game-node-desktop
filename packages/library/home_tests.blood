@@ -61,27 +61,19 @@ test "the draw shows every game before it repeats one" {
     assert t_view(mut m).home.pick == before
 }
 
-test "without an account the titles find the games" {
+test "without an account a scan looks up the store ids" {
     let m = Machine { now: 1_700_000_000, access: .Guest }
     m.set_providers([ProviderRef { id: "steam", name: "Steam", category: .Some(1u64) }])
     m.set_account("local")
     m.event(.CacheLoaded { op: m.op, cache: Cache {} })
     m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "1", name: .Some("Portal® 2") }, Record { id: "2", name: .Some("A tool") }], error: .None })
-    assert t_lookup_op(m) == 0u64
-    let asked: Vec<u64> = []
-    for _ in 0..3u64 {
-        for f in std.mem.take(mut m.fx) {
-            if f is .ReadFacts { ids, .. } { asked = ids.clone() }
-            if f is .Search { op, query, purpose } && purpose is .Name { m.event(.Searched { op, purpose: .Name, games: if query.starts_with("Portal") { [Game { id: 6u64, name: "Portal" }, Game { id: 7u64, name: "Portal 2" }] } else { [Game { id: 8u64, name: "Another" }] }, complete: true, error: .None }) }
-        }
-    }
+    let op = t_lookup_op(m)
+    assert op != 0u64 && !m.fx.any(|f| f is .Search { .. })
+    m.event(.LookedUp { op, category: 1u64, found: [("1", Game { id: 7u64, name: "Portal 2" })], error: .None })
     let v = t_view(mut m)
     assert v.rows.len() == 2u64
-    assert m.autos.len() == 2u64
-    assert v.rows.any(|r| r.key == "steam:1" && r.status.game_id() == .Some(7u64))
+    assert v.rows.any(|r| r.key == "steam:1" && r.status == gn.contract.MatchStatus.Matched { game_id: 7u64, source: .Automatic })
     assert v.rows.any(|r| r.key == "steam:2" && r.status is .Unmatched)
-    // The program that no game fits is not drawn, and is not asked for again.
-    assert v.home.choices == 1u64 && m.name_op == 0u64
-    assert asked == [7u64]
+    assert v.home.choices == 1u64
     assert v.actions.add_to_gamenode is .Disabled(_)
 }

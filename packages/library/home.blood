@@ -108,7 +108,7 @@ pub fn Machine.home(mut m: Machine) -> gn.contract.HomeView {
         v.pick = .Some(home_game(m, m.rows[n]))
         if m.rows[n].status.game_id() is .Some(id) && m.facts.lookup(id) is .Some(f) { v.pick_length = f.main_seconds }
     }
-    v.learning = m.facts_op != 0u64 && !m.facts_wide || m.name_op != 0u64
+    v.learning = m.facts_op != 0u64 && !m.facts_wide
     v
 }
 
@@ -150,44 +150,5 @@ fn facts_read(mut m: Machine, op: u64, ids: Vec<u64>, list: Vec<GameFacts>, erro
     for f in list { if ids.contains(f.id) { m.facts.insert(f.id, GameFacts { read_at: m.now, ..f }) } }
     show_traits(mut m, ids)
     m.fx.push(.SaveFacts(ids.clone()))
-    plan_facts(mut m)
-}
-
-// --- names, while nobody is signed in ----------------------------------------------------------
-
-/// Only an account may ask GameNode which game has an id in a store. Without one, the title must do: one
-/// question at a time, for the installed games.
-fn plan_names(mut m: Machine) {
-    if !(m.access is .Guest) || !ready(m) || !m.scan_waiting.is_empty() || m.name_op != 0u64 || m.now < m.names_from { return }
-    let found: Option<(u64, str, str)> = .None
-    for e in m.entries.values_view() {
-        if !e.installed || m.excluded.contains(e.key) || found is .Some(_) { continue }
-        if !(m.match_status(e) is .Unmatched) { continue }
-        let .Some(k) = lookup_uid(m, e) else { continue }
-        if m.autos.get_view(auto_key(k.0, k.1)) is .Some(a) { if m.now - a.checked_at <= LENGTH_RETRY { continue } }
-        found = .Some((k.0, k.1.clone(), e.search_title()))
-    }
-    let .Some(x) = found else { return }
-    let op = m.next_op()
-    m.name_op = op
-    m.name_category = x.0
-    m.name_uid = x.1.clone()
-    m.name_title = x.2.clone()
-    m.fx.push(.Search { op, query: x.2.clone(), purpose: .Name })
-}
-
-fn named(mut m: Machine, op: u64, games: Vec<Game>, error: Option<gn.contract.ApiError>) {
-    if op != m.name_op { return }
-    m.name_op = 0u64
-    if error is .Some(_) { m.names_from = m.now + COVER_RETRY; return }
-    let (category, uid, title) = (m.name_category, m.name_uid.clone(), m.name_title.clone())
-    let ids: Vec<u64> = []
-    // The first one: the search gives the best known game first.
-    for g in games { if ids.is_empty() && title_score(title, g.name) == 1000u64 { ids.push(g.id); merge_games(mut m, [g.clone()]) } }
-    m.autos.insert(auto_key(category, uid), AutoMatch { category, uid: uid.clone(), game_ids: move ids, checked_at: m.now })
-    m.rows_stale = true
-    m.fx.push(.SaveMatches { category, uids: [uid] })
-    plan_covers(mut m, false)
-    plan_names(mut m)
     plan_facts(mut m)
 }

@@ -427,7 +427,7 @@ test "the app works without an account, and the account that signs in gets the p
             let c = Core.new(setup(dir.path()), 1000)
             settle_all(mut c, lab)
             assert c.snap.auth is .SignedOut && c.snap.library is .Some(l) && l.access is .Guest
-            // The title tells the game, because the store id may not be asked about.
+            // The store id tells the game, without an account.
             assert row(c, "shop:10") is .Some(p) && p.installed && p.matched_name == .Some("Portal")
             c.handle(.Command(.SetPlaytimeSource(.Internal)))
             play_once(mut c, lab, 1100, 1700)
@@ -441,9 +441,10 @@ test "the app works without an account, and the account that signs in gets the p
             settle_all(mut c, lab)
             assert c.snap.library is .Some(l) && l.home.pick is .None && l.home.fitting == 0u64 && l.home.choices == 1u64
             assert c.snap.recap is .Some(r) && r.blocked == .Some(.NeedsAccount)
-            // Nothing asked for an answer that only an account gets.
+            // The lookup of the store id went out; only the account answers stayed home.
             let asked = std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone())
-            assert !asked.any(|s| s.contains("game/external") || s.contains("collections") || s.contains("/playtime {"))
+            assert asked.any(|s| s.contains("game/external") && s.contains("category=1") && s.contains("uids=10"))
+            assert !asked.any(|s| s.contains("search/games") || s.contains("collections") || s.contains("/playtime {"))
 
             c.nonce = "n1"
             c.handle(.Command(.Auth(.StartSignIn(.Google))))

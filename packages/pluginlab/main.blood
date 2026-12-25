@@ -42,7 +42,7 @@ layer gn.os.Desk.Room(desk: std.sync.Shared<std.sync.Mutex<Desk>>): gn.os.Desk n
     fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { gn.os.Desk.programs(folder)? }
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { fail gn.os.DeskError.Failed }
-    fn run(dir: str, args: Vec<str>) -> (i64, str) fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
+    fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { gn.os.Desk.spawn(dir, args.clone())? }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } { gn.os.Desk.stop(pid)? }
     fn open(target: str) -> () fails { gn.os.DeskError } {}

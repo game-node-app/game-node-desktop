@@ -104,11 +104,39 @@ test "the bits of the system give the letters of the drives" {
 test "a program runs with its arguments as they are" {
     provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
         if std.os.windows() { return }
-        let (code, out) = Desk.run("/", ["sh", "-c", "printf '%s|' \"$@\"; pwd; exit 3", "x", "a b", "\"q\""])?
+        let (code, out) = Desk.run("/", ["sh", "-c", "printf '%s|' \"$@\"; pwd; exit 3", "x", "a b", "\"q\""], 30u64)?
         assert code == 3
         assert out == "a b|\"q\"|/\n"
         assert (try { let _ = Desk.spawn("/", ["/no/such/program"])?; false } catch { DeskError.NotFound => true, _ => false })
         assert Desk.spawn("/", ["true"])? > 0u32
+    } }
+}
+
+test "a program that passes its limit is stopped and timed out" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
+        if std.os.windows() { return }
+        let start = std.sys.Clock.now()
+        assert (try { let _ = Desk.run("/", ["sh", "-c", "echo part; sleep 5"], 1u64)?; false } catch { DeskError.TimedOut => true, _ => false })
+        assert std.sys.Clock.now() - start < 4_000_000_000u64
+        // A child that keeps the output open is stopped with the program.
+        let start2 = std.sys.Clock.now()
+        assert (try { let _ = Desk.run("/", ["sh", "-c", "sleep 5 & sleep 5"], 1u64)?; false } catch { DeskError.TimedOut => true, _ => false })
+        assert std.sys.Clock.now() - start2 < 4_000_000_000u64
+        // Code 1 before the limit is code 1.
+        let (code, _) = Desk.run("/", ["sh", "-c", "exit 1"], 30u64)?
+        assert code == 1
+    } }
+}
+
+test "a program without a limit ends by itself and all its output arrives" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
+        if std.os.windows() { return }
+        let (code, out) = Desk.run("/", ["sh", "-c", "sleep 1.2; echo done; exit 4"], 0u64)?
+        assert code == 4 && out == "done\n"
+        // Far more than one pipe buffer of 64 KiB.
+        let (big, text) = Desk.run("/", ["sh", "-c", "head -c 1048576 /dev/zero | tr '\\000' a"], 30u64)?
+        assert big == 0 && text.len() == 1048576u64 && text.byte(1048575u64) == 'a'
+        assert (try { let _ = Desk.run("/", ["/no/such/program"], 30u64)?; false } catch { DeskError.NotFound => true, _ => false })
     } }
 }
 
@@ -238,6 +266,46 @@ test "the keys of the registry are listed, and a missing key is not an empty one
             assert (try { let _ = Registry.keys("HKLM\\SOFTWARE\\GameNode\\No such key")?; false } catch { DeskError.NotFound => true, _ => false })
             assert Registry.text("HKLM\\SOFTWARE\\GameNode\\No such key", "x") is .None
             if std.os.windows() { assert Registry.keys("HKLM\\SOFTWARE")?.contains("Microsoft") }
+        }
+    }
+}
+
+/// Runs only on a private session bus with its own keyring, never on the keyring of the person at the computer:
+///
+///     dbus-run-session -- sh -c 'echo -n pw | gnome-keyring-daemon --unlock --components=secrets >/dev/null;
+///         GN_TEST_KEYRING=private scripts/gnb test gn.os -k keyring'
+///
+/// with `HOME` and `XDG_DATA_HOME` in a temporary folder. `GN_TEST_KEYRING=empty` without `--unlock`: a keyring
+/// without a default collection, and no window that could make one.
+fn private_keyring(kind: str) -> bool needs { std.sys.Env } { (std.os.env("GN_TEST_KEYRING") ?? "") == kind && (std.os.env("DBUS_SESSION_BUS_ADDRESS") ?? "") != "" }
+
+test "a keyring with a default collection keeps a secret" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() || !private_keyring("private") { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-keyring")?
+        defer dir.close()?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood keyring test") } {
+            assert has_secret_storage()
+            Desk.secret_set("token", "a.b")?
+            assert Desk.secret_get("token")? == "a.b"
+            Desk.secret_set("token", "c.d")?
+            assert Desk.secret_get("token")? == "c.d"
+            Desk.secret_delete("token")?
+            assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.NotFound => true, _ => false })
+            assert !(std.sys.Fs.exists(dir.join("private")?) ?? true)
+        }
+    }
+}
+
+test "a keyring that cannot make its default collection keeps nothing, also not in a file" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() || !private_keyring("empty") { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-keyring-empty")?
+        defer dir.close()?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood keyring test") } {
+            assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.NotFound => true, _ => false })
+            assert (try { Desk.secret_set("token", "a.b")?; false } catch { DeskError.Failed => true, _ => false })
+            assert !(std.sys.Fs.exists(dir.join("private")?) ?? true)
         }
     }
 }

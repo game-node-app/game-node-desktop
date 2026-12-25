@@ -12,20 +12,46 @@ typedef struct {
     GPtrArray *found; // name, value, name, value …
     guint url_at;
     gboolean asking;
+    /* The user clicked a link to another host; the page of the window that it gives opens in the browser. */
+    gboolean clicked;
     int result;
     char *out;
     size_t room;
 } Login;
 
-static gboolean allowed(Login *l, const char *uri) {
+enum { ALLOWED, BLANK, OTHER_HTTPS, REFUSED };
+
+/* A host of the manifest or one below it, `about:blank`, another `https` host, or anything else, such as an
+ * address with a user name. */
+static int kind_of(char **hosts, const char *uri) {
+    if (!strcmp(uri, "about:blank")) return BLANK;
     g_autoptr(GUri) u = g_uri_parse(uri, G_URI_FLAGS_NONE, NULL);
-    if (!u || g_strcmp0(g_uri_get_scheme(u), "https") || !g_uri_get_host(u) || g_uri_get_userinfo(u)) return FALSE;
+    if (!u || g_strcmp0(g_uri_get_scheme(u), "https") || !g_uri_get_host(u) || !*g_uri_get_host(u) || g_uri_get_userinfo(u)) return REFUSED;
     g_autofree char *host = g_ascii_strdown(g_uri_get_host(u), -1);
-    for (char **h = l->hosts; *h; h++) {
+    for (char **h = hosts; *h; h++) {
         size_t n = strlen(host), m = strlen(*h);
-        if (!strcmp(host, *h) || (n > m && host[n - m - 1] == '.' && !strcmp(host + n - m, *h))) return TRUE;
+        if (!**h) continue;
+        if (!strcmp(host, *h) || (n > m && host[n - m - 1] == '.' && !strcmp(host + n - m, *h))) return ALLOWED;
     }
-    return FALSE;
+    return OTHER_HTTPS;
+}
+
+static gboolean allowed(Login *l, const char *uri) { return kind_of(l->hosts, uri) == ALLOWED; }
+
+/* What the window does with an address. At the start of a navigation WebKitGTK does not tell a frame from the
+ * page of the window; at its answer it does. So a frame may load another https host, and the page may not. */
+static int rule(char **hosts, const char *uri, int stage, int clicked) {
+    int kind = kind_of(hosts, uri);
+    if (stage == GNLOGIN_START) return kind == REFUSED ? GNLOGIN_STOP : GNLOGIN_GO;
+    if (stage == GNLOGIN_FRAME) return kind == REFUSED ? GNLOGIN_STOP : GNLOGIN_GO;
+    if (kind == ALLOWED || kind == BLANK) return GNLOGIN_GO;
+    return kind == OTHER_HTTPS && clicked ? GNLOGIN_OPEN : GNLOGIN_STOP;
+}
+
+int32_t gnlogin_decide(const char *hosts, size_t hosts_len, const char *uri, size_t uri_len, int32_t stage, int32_t clicked) {
+    g_autofree char *h = g_strndup(hosts, hosts_len), *u = g_strndup(uri, uri_len);
+    g_auto(GStrv) list = g_strsplit(h, "\n", 0);
+    return rule(list, u, stage, clicked);
 }
 
 static void outside(const char *uri) { if (g_str_has_prefix(uri, "https://")) g_app_info_launch_default_for_uri(uri, NULL, NULL); }
@@ -38,19 +64,28 @@ static gboolean at_origin(Login *l) {
 
 static gboolean decide(WebKitWebView *v, WebKitPolicyDecision *d, WebKitPolicyDecisionType type, gpointer data) {
     Login *l = data;
-    if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) return FALSE;
-    WebKitNavigationAction *a = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(d));
-    const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(a));
-    gboolean ok = allowed(l, uri);
-    if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
-        if (!ok) outside(uri);
+    if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
+        WebKitResponsePolicyDecision *r = WEBKIT_RESPONSE_POLICY_DECISION(d);
+        const char *uri = webkit_uri_response_get_uri(webkit_response_policy_decision_get_response(r));
+        gboolean page = webkit_response_policy_decision_is_main_frame_main_resource(r);
+        int act = rule(l->hosts, uri ? uri : "", page ? GNLOGIN_PAGE : GNLOGIN_FRAME, l->clicked);
+        if (page) l->clicked = FALSE;
+        if (act == GNLOGIN_GO) return FALSE;
+        if (act == GNLOGIN_OPEN) outside(uri);
         webkit_policy_decision_ignore(d);
         return TRUE;
     }
-    // Frames inside an allowed page (a captcha, for example) load what they need.
-    if (ok || !strcmp(uri, "about:blank") || webkit_navigation_action_get_frame_name(a)) { webkit_policy_decision_use(d); return TRUE; }
-    if (webkit_navigation_action_is_user_gesture(a)) outside(uri);
-    webkit_policy_decision_ignore(d);
+    WebKitNavigationAction *a = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(d));
+    const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(a));
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+        if (!allowed(l, uri)) outside(uri);
+        webkit_policy_decision_ignore(d);
+        return TRUE;
+    }
+    // A frame inside an allowed page (a captcha, for example) loads what it needs; the answer decides for the page.
+    if (rule(l->hosts, uri, GNLOGIN_START, 0) == GNLOGIN_STOP) { webkit_policy_decision_ignore(d); return TRUE; }
+    if (kind_of(l->hosts, uri) == OTHER_HTTPS && webkit_navigation_action_is_user_gesture(a)) l->clicked = TRUE;
+    webkit_policy_decision_use(d);
     return TRUE;
 }
 

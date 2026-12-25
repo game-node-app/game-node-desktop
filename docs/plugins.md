@@ -186,6 +186,10 @@ A place in `roots` has a `path`, or a `registry` key with a `value`. A path can 
 `%FixedDrives%\` becomes `C:\`, `D:\` and so on. Removable, network and CD drives are left out, because they can hold a
 scan.
 
+`exclude_ids` names ids that are no games. The app leaves them out of the list of the account and out of each scan. An
+entry that an earlier scan made for such an id is not installed after the next scan, and its sessions stay. The plugin of
+the Linux packages uses it for the packages of Steam, Heroic and Lutris, whose desktop entries have the category Game.
+
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
 `install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
 are optional.
@@ -231,7 +235,7 @@ example.
 | | Heroic | Lutris |
 |---|---|---|
 | Files | The lists of installed games and of each library, never the files with sign-ins | A private copy of `pga.db`, which the plugin deletes after the scan |
-| Places | The usual package and the Flatpak, together | The first place that has a database |
+| Places | The usual package and the Flatpak, together: for a game in both, the best record (below) | The first place that has a database |
 | Games | Epic, GOG, Amazon and added games; also the ones that are not installed | Installed games, without the ones that Steam starts |
 | Process | `HEROIC_APP_NAME` | `GAME_NAME`, from Lutris 0.5.17. `LUTRIS_GAME_UUID` is another number at each start |
 
@@ -239,6 +243,10 @@ Both start Windows games with the tools of Proton, which put a Steam number in t
 that is also on Steam, it can be the real number of the Steam copy. So their rules have a higher `priority` than
 the ones of Steam, and `"paths": ["/"]`: a native game can be in any folder. The app then reads the environment of
 each process of the user, and keeps only the value of the named variable.
+
+Heroic reads each place on its own. For a game in more than one place it keeps the whole record of one place: an
+installed game whose folder is there, or that has no folder; then an installed game whose folder is gone; then a game
+that is only in a library. Between equal records the first place in `roots` wins.
 
 The launch address of Heroic needs version 2.16 or newer. The two plugins send no play time of the launcher: the app
 measures the sessions itself. These totals go to the GameNode profile only when nothing else brings the time there:

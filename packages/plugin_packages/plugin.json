@@ -36,6 +36,15 @@
     "process"
   ],
   "provider": {
-    "icon": "package"
+    "icon": "package",
+    "exclude_ids": [
+      "steam",
+      "steam-installer",
+      "steam-launcher",
+      "heroic",
+      "heroic-games-launcher",
+      "heroic-games-launcher-bin",
+      "lutris"
+    ]
   }
 }

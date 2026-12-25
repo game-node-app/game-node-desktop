@@ -4,7 +4,7 @@
 
 - `packages/setup/main.blood`, `uninstall`: it closes the app, then calls `forget(dir)`, `step_aside(dir, own)` and `take_away(dir)`, in this order.
 - `forget` removes the shortcuts, the start with Windows, the sign-in address and the key in "Installed apps".
-- `step_aside` renames the running program to `%TEMP%\gamenode-uninstall.exe` and ignores the result. A rename across drives fails on Windows. That the Blood function does not copy instead must be confirmed natively (task 5.4); its source is not in the repository.
+- `step_aside` renames the running program to `%TEMP%\gamenode-uninstall.exe` and ignores the result. A rename across drives fails on Windows. A native run on 2026-12-25 showed that the Blood function does not copy instead, also for a running program (`docs/windows-verification.md`).
 - `packages/setup/files.blood:200`, `take_away`: it removes the known names one by one. `uninstall.exe` is almost the last, and only the mark file comes after it. Windows does not delete a program that runs, so `removed` gives up after about three seconds and the result is `Trouble.Disk`.
 - `packages/setup/main.blood:30`, `wish`: `--dir` is stored as it came. It is then used in:
   - line 41, `running`: it looks for programs whose path starts with `$dir\`. With a `\` at the end there are two, and with `/` there is no match. The open app is not found and not closed.
@@ -41,7 +41,7 @@ The quote matters: in `--dir "D:\Games\"` Windows reads `\"` as a quote in the v
 
 ### D4. The file beside the app folder is swept
 
-After case 2 of D3 a file stays beside the former app folder. The uninstaller copies itself to the temporary folder and starts that copy with `--sweep <file>`. The copy waits until the file can be deleted, deletes it and ends. It accepts only a file with the exact name `gamenode-uninstall.exe`, so the option cannot delete anything else. If it fails, one unused file stays; the uninstall is still a success.
+After case 2 of D3 a file stays beside the former app folder. The uninstaller copies itself to the temporary folder and starts that copy with `--sweep <file>`. The copy waits until the file can be deleted, deletes it and ends. It accepts only a file with the exact name `gamenode-uninstall.exe`, so the option cannot delete anything else. If it fails, one unused file stays; the uninstall is still a success. The copy itself stays in the temporary folder as `gamenode-sweep.exe`, and the next sweep replaces it. The file may also be in the root of a drive, for an app folder such as `D:\GameNode`.
 
 *Alternative considered:* deletion at the next start of Windows. That needs administrator rights.
 

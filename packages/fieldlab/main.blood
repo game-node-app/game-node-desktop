@@ -1,9 +1,11 @@
 /// Runs the engine without a window: folders with games, copies of saves, and a game tool.
 ///
 ///     fieldlab FOLDER PROGRAM ASSETS PACKAGE
+///     fieldlab --limits
 ///
 /// FOLDER must be empty; everything happens in it. PROGRAM is a small program that ends by itself and
 /// plays the game. ASSETS holds Ludusavi; PACKAGE is a .7z of OptiScaler. Nothing leaves the computer.
+/// `--limits` checks only the time limit of the programs that the app waits for, with programs of Windows.
 namespace gn.fieldlab
 
 struct Box { inbox: Vec<gn.engine.Msg> = [] }
@@ -124,9 +126,31 @@ fn tool(mut c: gn.engine.Core, b: std.sync.Shared<std.sync.Mutex<Box>>, dir: str
     say(mut n, "the game folder is as before", read("$game${s}bin${s}dxgi.dll") == "from the game" && left == 2u64, "$left")
 }
 
+/// The time limit of `Desk.run` with programs that every Windows has.
+fn limits(mut n: Count) needs { gn.os.Desk, std.sys.Clock, std.sys.Stdio } {
+    let code = try { run_code(["cmd.exe", "/d", "/c", "exit 1"], 30u64)? } catch { _ => -1 }
+    say(mut n, "a program that ends with code 1 gives code 1", code == 1, "$code")
+    let from = std.sys.Clock.now()
+    let late = try { let _ = run_code(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Write-Output part; Start-Sleep -Seconds 20"], 2u64)?; false } catch { gn.os.DeskError.TimedOut => true, _ => false }
+    let took = (std.sys.Clock.now() - from) / 1_000_000u64
+    say(mut n, "a program that passes its limit is stopped as timed out", late && took < 15_000u64, "late=$late ms=$took")
+    let from2 = std.sys.Clock.now()
+    let free = try { run_code(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 3; exit 4"], 0u64)? } catch { _ => -1 }
+    let took2 = (std.sys.Clock.now() - from2) / 1_000_000u64
+    say(mut n, "a program without a limit ends by itself", free == 4 && took2 >= 3_000u64, "code=$free ms=$took2")
+}
+
+fn run_code(args: Vec<str>, seconds: u64) -> i64 needs { gn.os.Desk } fails { gn.os.DeskError } { gn.os.Desk.run("", args, seconds)?.0 }
+
 pub fn main() -> u8 {
     provide { gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
+        if args.len() == 1u64 && args[0] == "--limits" {
+            let n = Count {}
+            provide { gn.os.Desk.Live("", gn.os.SECRET_SERVICE) } { limits(mut n) }
+            std.sys.Stdio.eprintln("${n.good} good, ${n.bad} bad")
+            return if n.bad == 0u64 { 0u8 } else { 1u8 }
+        }
         if args.len() != 4u64 { std.sys.Stdio.eprintln("fieldlab FOLDER PROGRAM ASSETS PACKAGE"); return 2u8 }
         let b: std.sync.Shared<std.sync.Mutex<Box>> = std.sync.Shared.new_mutex(Box {})
         let n = Count {}

@@ -76,3 +76,17 @@ test "the sizes of packages come from one answer or from the files of pacman" {
         assert found.len() == 1u64 && found.lookup("supertux") == .Some(268435456u64)
     }
 }
+
+/// The packages of store launchers on Arch, Debian, Ubuntu, Fedora and openSUSE. Their desktop entries have the category
+/// Game, and an open launcher must not count as a game.
+const LAUNCHERS: [str; 7] = ["steam", "steam-installer", "steam-launcher", "heroic", "heroic-games-launcher", "heroic-games-launcher-bin", "lutris"]
+
+test "the manifest is good and leaves out the packages of launchers" {
+    provide { std.sys.Host } {
+        let path = "${std.os.env("PWD") ?? "."}/packages/plugin_packages/plugin.json"
+        let m = gn.plugin.Manifest.read(std.sys.Fs.read(path)?, true)?
+        let skip = m.provider.exclude_ids.clone()
+        for name in LAUNCHERS { assert skip.contains(name) }
+        assert skip.len() == LAUNCHERS.len()
+    }
+}

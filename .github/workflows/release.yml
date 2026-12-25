@@ -6,8 +6,8 @@
 #   GAMENODE_UPDATE_KEY    the private key file that signs update.json. A tag needs it
 #   GAMENODE_SIGN_COMMAND  optional: the command that signs a Windows program; it gets the path as its last word
 # A tag also needs a public key in packages/gamenode/update_keys.blood (`scripts/gnb release-check`): the copies of a
-# release without one, or without update.json, could never update themselves. Without the second secret the setup
-# program is not signed, and the notes say so.
+# release without one, or without update.json, could never update themselves. Without the second secret the files
+# for Windows are not signed, and the notes say so.
 name: Release
 
 on:
@@ -90,6 +90,9 @@ jobs:
           fi
       - name: Use the date of the commit
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      # mksquashfs makes the .AppImage; wixl and msibuild make the .msi.
+      - name: Install the packaging programs
+        run: sudo apt-get install -q -y --no-install-recommends squashfs-tools wixl msitools
       - name: Build for Linux
         if: matrix.system == 'linux'
         run: scripts/gnb stage --release --archive
@@ -97,11 +100,14 @@ jobs:
       - name: Build for Windows
         if: matrix.system == 'windows'
         env:
+          GNB_MSI: "1"
           GNB_SIGN: ${{ github.ref_type == 'tag' && secrets.GAMENODE_SIGN_COMMAND || '' }}
         run: |
           scripts/gnb stage --windows --release --archive | tee "$RUNNER_TEMP/stage.txt"
           if [[ -n $GNB_SIGN ]]; then
-            grep -qE '^signed .*/GameNode-Desktop-Setup-[^/]*\.exe$' "$RUNNER_TEMP/stage.txt" || { echo "::error::the setup program was not signed"; exit 1; }
+            for end in 'Setup-[^/]*\.exe' '[0-9.]*\.msi'; do
+              grep -qE "^signed .*/GameNode-Desktop-$end\$" "$RUNNER_TEMP/stage.txt" || { echo "::error::a file for Windows was not signed"; exit 1; }
+            done
             touch dist/signed
           fi
       - name: Compare the version in the package
@@ -159,11 +165,13 @@ jobs:
       - name: Collect the files and write the notes
         run: |
           mkdir "$RUNNER_TEMP/release"
-          shopt -s nullglob
-          setup=(dist/GameNode-Desktop-*"$VERSION"*.exe)
-          linux=(dist/GameNode-Desktop-*"$VERSION"*.tar.gz)
-          if (( ${#setup[@]} != 1 || ${#linux[@]} != 1 )); then echo "::error::expected one setup program and one archive"; exit 1; fi
-          cp "${setup[0]}" "${linux[0]}" "$RUNNER_TEMP/release/"
+          setup="GameNode-Desktop-Setup-$VERSION.exe"
+          msi="GameNode-Desktop-$VERSION.msi"
+          image="GameNode-Desktop-x86_64.AppImage"
+          for file in "$setup" "$msi" "$image"; do
+            if [[ ! -s dist/$file ]]; then echo "::error::dist/$file is missing"; exit 1; fi
+            cp "dist/$file" "$RUNNER_TEMP/release/"
+          done
           update=(dist/update.json dist/update.json.sig)
           if [[ ! -f ${update[0]} || ! -f ${update[1]} ]]; then echo "::error::dist/update.json or its signature is missing"; exit 1; fi
           cp "${update[@]}" "$RUNNER_TEMP/release/"
@@ -172,13 +180,14 @@ jobs:
             if [[ -f release-notes/$VERSION.en.txt ]]; then cat "release-notes/$VERSION.en.txt"; echo; fi
             echo "## Files"
             echo
-            echo "- Windows, x86-64: \`$(basename "${setup[0]}")\`"
-            echo "- Linux, x86-64 (built on Ubuntu 26.04): \`$(basename "${linux[0]}")\`"
+            echo "- Windows, x86-64: \`$setup\`"
+            echo "- Windows, x86-64, the same as a package for Windows Installer: \`$msi\`"
+            echo "- Linux, x86-64: \`$image\`"
             echo
             if [[ -f dist/signed ]]; then
-              echo "The setup program has a signature."
+              echo "The files for Windows have a signature."
             else
-              echo "The setup program is not signed, so Windows SmartScreen shows a warning."
+              echo "The files for Windows are not signed, so Windows SmartScreen shows a warning."
             fi
             echo
             echo "## SHA-256"

@@ -121,7 +121,8 @@ body:
       label: Forma de Instalação / Execução
       options:
         - Instalador do Windows (Setup.exe)
-        - Pacote Linux (tar.gz com install.sh)
+        - Instalador do Windows (.msi)
+        - Linux (AppImage)
         - Compilação local — scripts/gnb stage
         - Outra (especifique no ambiente)
     validations:

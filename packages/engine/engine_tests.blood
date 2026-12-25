@@ -246,6 +246,97 @@ test "sign-in, scan, matching, the store account and play time work together" {
     }
 }
 
+/// Opens the achievements of `shop:10`, read once from the store and saved, and closes them again.
+fn read_and_close(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    settle_all(mut c, lab)
+    c.handle(.Command(.Library(.Select { key: "shop:10", mode: .Replace })))
+    c.tick()
+    settle_all(mut c, lab)
+    c.handle(.Command(.CloseAchievements))
+    settle_all(mut c, lab)
+}
+
+test "a saved list without rows does not end the app" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-ach-gone")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { shop_dir: dir.path().clone() })
+        defer std.sync.Shared.release_mutex(move lab)
+        std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("store/shop", "cookie"))
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            read_and_close(mut c, lab)
+            assert row(c, "shop:10") is .Some(p) && p.achievements is .Some(n) && n.unlocked == 1u32 && n.total == 2u32
+            sql"DELETE FROM achievements".exec()?
+            c.handle(.Command(.LoadAchievements("shop:10")))
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(a) && a.unreadable && a.state is .Some(_) && a.all == 2u64 && a.unlocked == 1u64 && a.locked == 1u64 && a.achievements.is_empty()
+
+            // Pictures and a failed answer of the store do not ask the database again.
+            c.handle(.Icons([("https://media.shop.example/a.jpg", .Some("a"))]))
+            c.handle(.Achievements { store: "shop", gen: c.stores[0].gen, results: [AchResult { id: "10", answer: .Failed(.Unreachable) }] })
+            assert !c.writes.any(|w| w is .ReadAchievements { .. })
+            assert c.snap.achievements is .Some(a) && a.unreadable
+            // The next opening does.
+            settle_all(mut c, lab)
+            c.handle(.Command(.CloseAchievements))
+            c.handle(.Command(.LoadAchievements("shop:10")))
+            assert c.writes.filter(|w| w is .ReadAchievements { .. }).len() == 1u64
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(a) && a.unreadable
+
+            // A complete answer of the store brings the list.
+            c.handle(.Command(.RefreshAchievements("shop:10")))
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(a) && !a.unreadable && a.all == 2u64 && a.achievements.len() == 2u64
+            // An answer that the game has none empties the open list.
+            c.handle(.Achievements { store: "shop", gen: c.stores[0].gen, results: [AchResult { id: "10", answer: .None }] })
+            assert c.snap.achievements is .Some(a) && !a.unreadable && a.state is .Some(s) && s is .None && a.all == 0u64 && a.achievements.is_empty()
+        }
+    }
+}
+
+test "a database that cannot be read does not end the app, and the diary keeps its unlocks" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-ach-broken")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { shop_dir: dir.path().clone() })
+        defer std.sync.Shared.release_mutex(move lab)
+        std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("store/shop", "cookie"))
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            read_and_close(mut c, lab)
+            c.handle(.Command(.Diary(.Open("shop:10"))))
+            settle_all(mut c, lab)
+            assert c.snap.diary is .Some(d) && d.earned.len() == 1u64
+            sql"DROP TABLE achievements".exec()?
+            c.handle(.Command(.LoadAchievements("shop:10")))
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(a) && a.unreadable && a.all == 2u64 && a.unlocked == 1u64 && a.locked == 1u64
+            assert c.snap.diary is .Some(d) && d.earned.len() == 1u64
+            assert c.snap.storage_problem is .Some(_)
+        }
+    }
+}
+
+test "the counts of a saved list that is older than its summary come from its rows" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-ach-old")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { shop_dir: dir.path().clone() })
+        defer std.sync.Shared.release_mutex(move lab)
+        std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("store/shop", "cookie"))
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            read_and_close(mut c, lab)
+            sql"DELETE FROM achievements WHERE id = 'A'".exec()?
+            c.handle(.Command(.LoadAchievements("shop:10")))
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(a) && !a.unreadable && a.all == 1u64 && a.unlocked == 0u64 && a.locked == 1u64 && a.achievements.len() == 1u64
+        }
+    }
+}
+
 test "the diary of a game shows its sessions, unlocks, captures and notes" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("gn-diary")?

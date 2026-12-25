@@ -181,6 +181,22 @@ test "a store without an account says itself which games the user has, and the c
     assert t_shelf(m, "a") == .Some((false, true)) && t_shelf(m, "b") == .Some((false, false)) && t_shelf(m, "c") == .Some((false, false))
 }
 
+test "a scan leaves out the ids that the store excludes" {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([ProviderRef { id: "shelf", name: "Shelf" }])
+    m.set_account("ana")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    m.event(.Scanned { op: m.scan_op, provider: "shelf", records: [t_made("a", "", "", true, false), t_made("launcher", "", "", true, false)], error: .None })
+    assert t_shelf(m, "launcher") == .Some((true, false))
+    // A new version of the manifest excludes the launcher.
+    m.set_providers([ProviderRef { id: "shelf", name: "Shelf", exclude_ids: ["launcher", "other"] }])
+    m.apply(.Scan)
+    m.event(.Scanned { op: m.scan_op, provider: "shelf", records: [t_made("a", "", "", true, false), t_made("launcher", "", "", true, false), t_made("other", "", "", true, false)], error: .None })
+    assert t_shelf(m, "a") == .Some((true, false))
+    assert t_shelf(m, "launcher") == .Some((false, false)) && t_shelf(m, "other") is .None
+    assert m.scan_progress.any(|p| p.provider == "shelf" && p.found == Option.Some(1u64))
+}
+
 test "a scan does not decide about the games of an account" {
     let m = t_library(1u64)
     m.event(.CatalogSynced { op: 0u64, provider: "steam", owned: .Skipped, shared: .Skipped })

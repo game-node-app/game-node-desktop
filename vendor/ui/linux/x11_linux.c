@@ -561,25 +561,6 @@ UI_LINUX_INTERNAL uint64_t x11_window_command(LinuxShell *s, uint64_t command) {
     }
 }
 
-UI_LINUX_INTERNAL uint64_t x11_set_icon(LinuxShell *s, const uint8_t *rgba, uint32_t w, uint32_t h) {
-    xcb_atom_t icon = intern(s->xcb, "_NET_WM_ICON");
-    if (icon == XCB_ATOM_NONE) return 0u;
-    uint32_t n = 2u + w * h;
-    if (n >= xcb_get_maximum_request_length(s->xcb) - 8u) return 0u;
-    uint32_t *data = malloc((size_t)n * sizeof(uint32_t));
-    if (!data) return 0u;
-    data[0] = w;
-    data[1] = h;
-    for (uint32_t i = 0u; i < w * h; i++) {
-        const uint8_t *p = rgba + (size_t)i * 4u;
-        data[2u + i] = ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | (uint32_t)p[2];
-    }
-    xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, icon, XCB_ATOM_CARDINAL, 32, n, data);
-    free(data);
-    xcb_flush(s->xcb);
-    return 1u;
-}
-
 static void x11_set_identity(LinuxShell *s) {
     // EWMH §5.13 requires WM_CLIENT_MACHINE (no trailing NUL) whenever _NET_WM_PID is published.
     char host[256];

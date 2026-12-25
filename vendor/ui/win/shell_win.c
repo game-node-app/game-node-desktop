@@ -1,5 +1,5 @@
 // Native Windows desktop shell for Blood UI (pkg/ui/win/shell_win.c):
-// Implements all 64 blood_ui_* host functions from pkg/ui/ui_host_abi.h backed by:
+// Implements all 63 blood_ui_* host functions from pkg/ui/ui_host_abi.h backed by:
 // - pkg/ui/ui_host_table.h (Win32 SRWLOCK + CONDITION_VARIABLE 16-slot ABA-safe handle table)
 // - pkg/ui/ui_ime.h (RFC-3629 UTF-8 clamping + UiImeCommitQueue FIFO)
 // - pkg/ui/win/d3d12_win.c (owned D3D12 renderer + offline signed DXIL)
@@ -346,7 +346,6 @@ typedef struct WinShell {
     bool              uses_dcomp;
     ULONGLONG         drag_ms;        // last title-bar press, for double-click detection
     POINT             drag_at;
-    HICON             icon;
     uint32_t          resizing_programmatic_depth;
     bool              fullscreen;
     bool              in_fullscreen_toggle;
@@ -2198,10 +2197,6 @@ static void destroy_shell(WinShell *s, bool save_png) {
         s->hwnd = NULL;
         win_wndclass_release();
     }
-    if (s->icon) {
-        DestroyIcon(s->icon);
-        s->icon = NULL;
-    }
 
     if (s->wake_event) {
         CloseHandle(s->wake_event);
@@ -2856,20 +2851,6 @@ static uint64_t start_caption_drag(WinShell *s) {
     return PostMessageW(s->hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(at.x, at.y)) ? 1uLL : 0uLL;
 }
 
-static uint64_t show_system_menu(WinShell *s) {
-    HMENU menu = GetSystemMenu(s->hwnd, FALSE);
-    POINT at = { 0 };
-    if (!menu || !GetCursorPos(&at)) return 0uLL;
-    bool zoomed = IsZoomed(s->hwnd) != FALSE;
-    (void)EnableMenuItem(menu, SC_RESTORE, MF_BYCOMMAND | (zoomed ? MF_ENABLED : MF_GRAYED));
-    (void)EnableMenuItem(menu, SC_MOVE, MF_BYCOMMAND | (zoomed ? MF_GRAYED : MF_ENABLED));
-    (void)EnableMenuItem(menu, SC_SIZE, MF_BYCOMMAND | (zoomed ? MF_GRAYED : MF_ENABLED));
-    (void)EnableMenuItem(menu, SC_MAXIMIZE, MF_BYCOMMAND | (zoomed ? MF_GRAYED : MF_ENABLED));
-    int cmd = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, s->hwnd, NULL);
-    if (cmd != 0) (void)PostMessageW(s->hwnd, WM_SYSCOMMAND, (WPARAM)cmd, 0);
-    return 1uLL;
-}
-
 uint64_t blood_ui_window_command(uint64_t host, uint64_t command) {
     BORROW_SHELL(s, host);
     if (!s || !win_shell_alive(s)) return 0uLL;
@@ -2901,8 +2882,6 @@ uint64_t blood_ui_window_command(uint64_t host, uint64_t command) {
             (void)push_event_shell(s, (HostEvent){ .kind = EV_QUIT, .t_ns = mono_ns() });
             signal_wake(s);
             return 1uLL;
-        case UI_WINDOW_CMD_SYSTEM_MENU:
-            return show_system_menu(s);
         default:
             return 0uLL;
     }
@@ -2952,42 +2931,6 @@ uint64_t blood_ui_window_frame(uint64_t host, float *out, uint64_t out_len) {
         vals[7] = (float)(mi.rcWork.bottom - mi.rcWork.top) / sc;
     }
     memcpy(out, vals, sizeof(vals));
-    return 1uLL;
-}
-
-uint64_t blood_ui_set_window_icon(uint64_t host, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h) {
-    BORROW_SHELL(s, host);
-    if (!s || !rgba || w == 0uLL || h == 0uLL || w > 512uLL || h > 512uLL || rgba_len < w * h * 4uLL) return 0uLL;
-    if (s->headless) return 1uLL;
-    if (!s->hwnd) return 0uLL;
-    BITMAPV5HEADER bi = {
-        .bV5Size = sizeof(bi), .bV5Width = (LONG)w, .bV5Height = -(LONG)h, .bV5Planes = 1, .bV5BitCount = 32,
-        .bV5Compression = BI_BITFIELDS, .bV5RedMask = 0x00FF0000u, .bV5GreenMask = 0x0000FF00u,
-        .bV5BlueMask = 0x000000FFu, .bV5AlphaMask = 0xFF000000u,
-    };
-    uint8_t *px = NULL;
-    HDC dc = GetDC(NULL);
-    HBITMAP color = CreateDIBSection(dc, (const BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&px, NULL, 0u);
-    if (dc) ReleaseDC(NULL, dc);
-    HBITMAP mask = CreateBitmap((int)w, (int)h, 1u, 1u, NULL);
-    HICON icon = NULL;
-    if (color && px && mask) {
-        for (uint64_t i = 0uLL; i < w * h; i++) {
-            px[i * 4u + 0u] = rgba[i * 4u + 2u];
-            px[i * 4u + 1u] = rgba[i * 4u + 1u];
-            px[i * 4u + 2u] = rgba[i * 4u + 0u];
-            px[i * 4u + 3u] = rgba[i * 4u + 3u];
-        }
-        ICONINFO info = { .fIcon = TRUE, .hbmMask = mask, .hbmColor = color };
-        icon = CreateIconIndirect(&info);
-    }
-    if (color) DeleteObject(color);
-    if (mask) DeleteObject(mask);
-    if (!icon) return 0uLL;
-    (void)SendMessageW(s->hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
-    (void)SendMessageW(s->hwnd, WM_SETICON, ICON_SMALL, (LPARAM)icon);
-    if (s->icon) DestroyIcon(s->icon);
-    s->icon = icon;
     return 1uLL;
 }
 

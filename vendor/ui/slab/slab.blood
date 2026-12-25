@@ -530,9 +530,6 @@ pub fn Style.with_hover_opacity(s: ui.Style, hover_opacity: f32) -> ui.Style { u
 pub fn Style.with_pressed_opacity(s: ui.Style, pressed_opacity: f32) -> ui.Style { ui.Style { pressed_opacity: .Some(pressed_opacity), ..s } }
 
 @budget(max_heap_allocs: 0)
-pub fn Style.with_cursor(s: ui.Style, cursor: ui.PointerCursor) -> ui.Style { ui.Style { cursor: .Some(cursor), ..s } }
-
-@budget(max_heap_allocs: 0)
 pub fn Style.with_inherit_hover(s: ui.Style, inherit_hover: bool) -> ui.Style { ui.Style { inherit_hover, ..s } }
 
 @budget(max_heap_allocs: 0)

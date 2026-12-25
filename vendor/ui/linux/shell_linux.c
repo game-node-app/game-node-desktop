@@ -2242,14 +2242,6 @@ uint64_t blood_ui_window_frame(uint64_t host, float *out, uint64_t out_len) {
     return known;
 }
 
-uint64_t blood_ui_set_window_icon(uint64_t host, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h) {
-    BORROW_SHELL(s, host);
-    if (!s || s->dead || !rgba || w == 0uLL || h == 0uLL || w > 512uLL || h > 512uLL || rgba_len < w * h * 4uLL) return 0u;
-    if (s->kind == UI_SURFACE_HEADLESS) return 1u;
-    // Wayland takes the icon from the desktop entry that matches the app id.
-    return s->kind == UI_SURFACE_XCB ? x11_set_icon(s, rgba, (uint32_t)w, (uint32_t)h) : 0u;
-}
-
 uint64_t blood_ui_set_overlay_hits(uint64_t host, const ClipRect *rects, uint64_t rects_len, uint64_t blocking_len) {
     if (blocking_len > rects_len) return 0uLL;
     if (rects_len > (uint64_t)UI_OVERLAY_HIT_CAP || (rects_len > 0uLL && !rects)) return 0uLL;
@@ -2735,9 +2727,6 @@ uint64_t blood_ui_main_window(void) { return 0uLL; }
 uint64_t blood_ui_window_command(uint64_t host, uint64_t command) { (void)host; (void)command; return 0u; }
 uint64_t blood_ui_window_state(uint64_t host) { (void)host; return 0u; }
 uint64_t blood_ui_window_frame(uint64_t host, float *out, uint64_t out_len) { (void)host; (void)out; (void)out_len; return 0u; }
-uint64_t blood_ui_set_window_icon(uint64_t host, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h) {
-    (void)host; (void)rgba; (void)rgba_len; (void)w; (void)h; return 0u;
-}
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) {
     return blood_linux_post_event(host, kind, mods, a, b);
 }

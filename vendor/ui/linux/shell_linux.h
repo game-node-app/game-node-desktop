@@ -368,7 +368,6 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
 UI_LINUX_INTERNAL bool     x11_apply_cursor(LinuxShell *s, uint32_t kind);
 UI_LINUX_INTERNAL uint64_t x11_window_command(LinuxShell *s, uint64_t command);
 UI_LINUX_INTERNAL uint32_t x11_pointer_mods(const LinuxShell *s, uint16_t state);
-UI_LINUX_INTERNAL uint64_t x11_set_icon(LinuxShell *s, const uint8_t *rgba, uint32_t w, uint32_t h);
 UI_LINUX_INTERNAL void     configure_x11_window_size(LinuxShell *s);
 UI_LINUX_INTERNAL bool     x11_panel_origin(LinuxShell *s, float *xy);
 UI_LINUX_INTERNAL bool     x11_set_panel_origin(LinuxShell *s, float x, float y);

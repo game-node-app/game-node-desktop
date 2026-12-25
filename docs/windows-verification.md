@@ -191,3 +191,16 @@ Verified:
 Not verified in this run: a real GOG sign-in or installed GOG/Xbox game, interactive mouse/keyboard checks in
 the installed window, a real self-update with a signed key, live playtime upload against the deployed server,
 sleep/hibernate timing, and restoring a real database copy.
+
+## Time limit of helper programs — 2026-12-25
+
+`gn.fieldlab --limits` (`scripts/gnb build gn.fieldlab --windows`), cross-built on WSL2, ran natively on
+Windows 11 Pro 26H2 (build 26300) in a new folder below `%TEMP%`, with a temporary `GAMENODE_DATA_DIR`:
+
+- `cmd /c exit 1` with a limit of 30 s gave code 1, not "timed out".
+- PowerShell that sleeps 20 s with a limit of 2 s was stopped and reported as timed out.
+- PowerShell that sleeps 3 s and ends with code 4, without a limit, gave code 4.
+
+Not verified: a store sign-in that stays open for more than five minutes, a sign-in that reaches its own
+time, and a copy and a restore of saves that need more than five minutes (task 4.4 of
+`fix-windows-helper-time-limit`).

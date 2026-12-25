@@ -65,7 +65,7 @@ test "the entry is written in the folder that the app gives" {
             let (before, trouble) = claim_scheme("app.gamenode", exe, false, apps)
             assert before == "" && trouble is .None
             let own = desktop_file(exe)
-            assert own.starts_with("gamenode-blood-") && own.len() == 31u64
+            assert own.starts_with("gamenode-desktop-") && own.len() == 33u64
             assert text_of("$apps/$own").contains("\nExec=\"$exe\" %u\n") && text_of("$apps/$own").contains("\nMimeType=x-scheme-handler/app.gamenode;\n")
             assert handler_of(lab) == own
             assert !(std.sys.Fs.exists("${temp.path()}/.local") ?? false)
@@ -138,15 +138,15 @@ test "the old entry and the entries of programs that are gone are not given the 
             let (me, other) = ("${temp.path()}/me/gamenode", "${temp.path()}/other/gamenode")
             for exe in [me.clone(), other.clone()] { std.sys.Fs.make_dir_all(folder_of(exe))?; std.sys.Fs.write(exe, std.bytes.of_str("x"))? }
             // The entry of earlier versions that names this program goes.
-            std.sys.Fs.write("$apps/gamenode-blood.desktop", std.bytes.of_str(entry(me)))?
-            std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "gamenode-blood.desktop" })
+            std.sys.Fs.write("$apps/gamenode-desktop-other.desktop", std.bytes.of_str(entry(me)))?
+            std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "gamenode-desktop-other.desktop" })
             assert claim_scheme("app.gamenode", me, false, apps).0 == ""
-            assert !(std.sys.Fs.exists("$apps/gamenode-blood.desktop") ?? true)
+            assert !(std.sys.Fs.exists("$apps/gamenode-desktop-other.desktop") ?? true)
             // The one of another copy stays and gets the address back.
-            std.sys.Fs.write("$apps/gamenode-blood.desktop", std.bytes.of_str(entry(other)))?
-            std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "gamenode-blood.desktop" })
-            assert claim_scheme("app.gamenode", me, false, apps).0 == "gamenode-blood.desktop"
-            assert std.sys.Fs.exists("$apps/gamenode-blood.desktop") ?? false
+            std.sys.Fs.write("$apps/gamenode-desktop-other.desktop", std.bytes.of_str(entry(other)))?
+            std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "gamenode-desktop-other.desktop" })
+            assert claim_scheme("app.gamenode", me, false, apps).0 == "gamenode-desktop-other.desktop"
+            assert std.sys.Fs.exists("$apps/gamenode-desktop-other.desktop") ?? false
             // A copy that was moved or removed: its entry goes.
             let gone = "${temp.path()}/gone/gamenode"
             std.sys.Fs.write("$apps/${desktop_file(gone)}", std.bytes.of_str(entry(gone)))?

@@ -1,7 +1,7 @@
 namespace gn.os
 
 test "this test process is in the list with its parent" {
-    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop tests") } {
         let me = std.sys.Process.pid()
         let list = Desk.processes([])?
         let mine = list.filter(|p| p.pid == me)
@@ -16,7 +16,7 @@ test "a rule finds the id of a game in its processes" {
         if std.os.windows() { return }
         let dir = std.r#test.TempDir.with_prefix("gn-rules")?
         defer dir.close()?
-        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood tests") } {
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop tests") } {
             let root = Desk.folder(dir.path())?
             for place in ["$root/wraps", "$root/shop/games"] { std.sys.Fs.make_dir_all(place)? }
             let shell = std.sys.Fs.read("/bin/sh")?
@@ -102,7 +102,7 @@ test "the bits of the system give the letters of the drives" {
 }
 
 test "a program runs with its arguments as they are" {
-    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop tests") } {
         if std.os.windows() { return }
         let (code, out) = Desk.run("/", ["sh", "-c", "printf '%s|' \"$@\"; pwd; exit 3", "x", "a b", "\"q\""], 30u64)?
         assert code == 3
@@ -113,7 +113,7 @@ test "a program runs with its arguments as they are" {
 }
 
 test "a program that passes its limit is stopped and timed out" {
-    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop tests") } {
         if std.os.windows() { return }
         let start = std.sys.Clock.now()
         assert (try { let _ = Desk.run("/", ["sh", "-c", "echo part; sleep 5"], 1u64)?; false } catch { DeskError.TimedOut => true, _ => false })
@@ -129,7 +129,7 @@ test "a program that passes its limit is stopped and timed out" {
 }
 
 test "a program without a limit ends by itself and all its output arrives" {
-    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop Blood tests") } {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } { provide { Desk.Live("/nowhere", "GameNode Desktop tests") } {
         if std.os.windows() { return }
         let (code, out) = Desk.run("/", ["sh", "-c", "sleep 1.2; echo done; exit 4"], 0u64)?
         assert code == 4 && out == "done\n"
@@ -144,7 +144,7 @@ test "a session without a keyring keeps secrets in a private file" {
     provide { Native, std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("gn-desk")?
         defer dir.close()?
-        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood tests") } {
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop tests") } {
             if std.os.windows() || (std.os.env("DBUS_SESSION_BUS_ADDRESS") ?? "") != "none:" { return }
             assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.NotFound => true, _ => false })
             Desk.secret_set("token", "a.b")?
@@ -191,7 +191,7 @@ test "a file and a folder tell who they are" {
         std.sys.Fs.write("$game/bin/Play.exe", head)?
         std.sys.Fs.write("$game/bin/deep/notes.txt", std.bytes.of_str("x"))?
         std.sys.Fs.write("$game/bin/deep/other.EXE", std.bytes.of_str("not a program"))?
-        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood tests") } {
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop tests") } {
             let a = Desk.inspect("$game/bin/Play.exe")?
             assert a.path.ends_with("Play.exe") && !a.identity.is_empty()
             assert a.size == "512"
@@ -213,7 +213,7 @@ test "a 7z package is opened, and a dangerous one is refused" {
         if std.os.windows() || !(std.sys.Fs.exists(packs)?) { return }
         let dir = std.r#test.TempDir.with_prefix("gn-7z")?
         defer dir.close()?
-        provide { Desk.Live("${dir.path()}/private", "GameNode Desktop Blood tests") } {
+        provide { Desk.Live("${dir.path()}/private", "GameNode Desktop tests") } {
             let list = Desk.unpack("$packs/one.7z", "${dir.path()}/out", 1_000u64)?
             assert list.len() == 6u64 && list[0].folder
             assert std.sys.Fs.read_text("${dir.path()}/out/Opti 1.0/D3D12_OptiScaler/core.dll")? == "core one"
@@ -284,7 +284,7 @@ test "a keyring with a default collection keeps a secret" {
         if std.os.windows() || !private_keyring("private") { return }
         let dir = std.r#test.TempDir.with_prefix("gn-keyring")?
         defer dir.close()?
-        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood keyring test") } {
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop keyring test") } {
             assert has_secret_storage()
             Desk.secret_set("token", "a.b")?
             assert Desk.secret_get("token")? == "a.b"
@@ -302,7 +302,7 @@ test "a keyring that cannot make its default collection keeps nothing, also not 
         if std.os.windows() || !private_keyring("empty") { return }
         let dir = std.r#test.TempDir.with_prefix("gn-keyring-empty")?
         defer dir.close()?
-        provide { Desk.Live(dir.join("private")?, "GameNode Desktop Blood keyring test") } {
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop keyring test") } {
             assert (try { let _ = Desk.secret_get("token")?; false } catch { DeskError.NotFound => true, _ => false })
             assert (try { Desk.secret_set("token", "a.b")?; false } catch { DeskError.Failed => true, _ => false })
             assert !(std.sys.Fs.exists(dir.join("private")?) ?? true)

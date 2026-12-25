@@ -4,7 +4,7 @@ namespace gn.setup
 /// The mark in the folder of the installed app. The app reads it too: only an installed copy may start
 /// with Windows.
 pub const MARK: str = ".gamenode-desktop-install.json"
-/// As it is in the mark, with its quotes.
+/// As it is in the mark, with its quotes. Nobody sees it, and 0.1.0 looks for this text, so it does not change.
 pub const PRODUCT: str = "\"app.gamenode.desktop.blood\""
 pub const PROGRAM: str = "gamenode.exe"
 pub const UNINSTALLER: str = "uninstall.exe"

@@ -22,7 +22,7 @@ test "the setup program asks nothing, and takes the folder when it is given" {
 }
 
 test "the folder of the installation is the one of the setup program" {
-    assert INSTALL_FOLDER == "Programs\\GameNode Desktop Blood"
+    assert INSTALL_FOLDER == "Programs\\GameNode Desktop"
 }
 
 test "the task reads its options" {

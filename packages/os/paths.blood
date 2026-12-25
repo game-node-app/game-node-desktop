@@ -2,8 +2,8 @@
 ///
 /// | OS      | Data directory                                        |
 /// |---------|-------------------------------------------------------|
-/// | Linux   | `$XDG_DATA_HOME/gamenode-blood` (default `~/.local/share/gamenode-blood`) |
-/// | Windows | `%LOCALAPPDATA%\GameNode\Desktop Blood`               |
+/// | Linux   | `$XDG_DATA_HOME/gamenode` (default `~/.local/share/gamenode`)             |
+/// | Windows | `%LOCALAPPDATA%\GameNode Desktop`                      |
 ///
 /// `GAMENODE_DATA_DIR` overrides every other rule, so a test or a portable run never touches a
 /// real user's data. Nothing here registers a scheme, writes an autostart value or stores a
@@ -96,9 +96,9 @@ pub fn DataPaths.at(data_dir: str) -> DataPaths {
 /// Paths below an explicit base directory, with the OS-specific application folder appended.
 pub fn DataPaths.in_base(base: str) -> DataPaths {
     if std.os.target() is .Windows {
-        return DataPaths { data_dir: join(join(base, "GameNode"), "Desktop Blood") }
+        return DataPaths { data_dir: join(base, "GameNode Desktop") }
     }
-    DataPaths { data_dir: join(base, "gamenode-blood") }
+    DataPaths { data_dir: join(base, "gamenode") }
 }
 
 /// The current user's data directory, or `.None` when the OS reports none. `GAMENODE_DATA_DIR`

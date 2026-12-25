@@ -2,11 +2,10 @@
 namespace gn.os
 
 const RUN_KEY: str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-/// Not the name of the released app, so both can be installed.
-const RUN_NAME: str = "GameNode Desktop Blood"
+const RUN_NAME: str = "GameNode Desktop"
 const INSTALL_MARK: str = ".gamenode-desktop-install.json"
-/// The entry of copies before each copy had its own.
-const OLD_DESKTOP_FILE: str = "gamenode-blood.desktop"
+/// The start of the name of each entry of the app on Linux.
+const DESKTOP_FILE: str = "gamenode-desktop-"
 
 fn folder_of(path: str) -> str {
     let cut: u64 = 0
@@ -47,7 +46,7 @@ pub fn applications_dir(xdg_data_home: str, home: str) -> str {
 }
 
 /// The entry of one copy of the app: two copies in other folders have two entries.
-pub fn desktop_file(exe: str) -> str { "gamenode-blood-${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(exe)))[0u64..8u64]}.desktop" }
+pub fn desktop_file(exe: str) -> str { "$DESKTOP_FILE${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(exe)))[0u64..8u64]}.desktop" }
 
 /// The line that starts the program. A path with `"`, `$`, `` ` ``, `\` or `%` does not fit in it yet.
 /// `extract` starts an AppImage without FUSE.
@@ -88,7 +87,7 @@ fn entry_program(text: str) -> str {
 /// program is gone. Both entries are deleted, except the one of this copy.
 fn former_handler(before: str, own: str, exe: str, dir: str) -> str needs { std.sys.Fs } {
     if before == own { return "" }
-    if before != OLD_DESKTOP_FILE && !(before.starts_with("gamenode-blood-") && before.ends_with(".desktop")) { return before.clone() }
+    if !before.starts_with(DESKTOP_FILE) || !before.ends_with(".desktop") { return before.clone() }
     let path = join(dir, before)
     let text = try { std.sys.Fs.read_text(path)? } catch { _ => return before.clone() }
     let program = entry_program(text)

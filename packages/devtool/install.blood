@@ -7,7 +7,7 @@
 namespace gn.dev
 
 /// The folder that `gn.setup` uses when `--dir` is not given.
-pub const INSTALL_FOLDER: str = "Programs\\GameNode Desktop Blood"
+pub const INSTALL_FOLDER: str = "Programs\\GameNode Desktop"
 
 /// Where the setup program waits in the temporary files of Windows.
 const TEMP_FOLDER: str = "gamenode-setup"

@@ -3,7 +3,7 @@ namespace gn.os
 test "locations follow the documented layout" {
     let paths: DataPaths = DataPaths.in_base("/base")
     if std.os.target() is .Windows {
-        assert paths.data_dir() == "\\base\\GameNode\\Desktop Blood" || paths.data_dir().contains("Desktop Blood")
+        assert paths.data_dir().ends_with("\\GameNode Desktop")
         assert paths.database_file().ends_with("gamenode.sqlite3")
         assert paths.covers_dir().ends_with("covers")
         assert paths.tools_cache_dir().ends_with("tools\\cache")
@@ -12,14 +12,14 @@ test "locations follow the documented layout" {
         assert paths.login_profile_dir("shop").ends_with("login\\shop")
         return
     }
-    assert paths.data_dir() == "/base/gamenode-blood"
-    assert paths.database_file() == "/base/gamenode-blood/gamenode.sqlite3"
-    assert paths.covers_dir() == "/base/gamenode-blood/covers"
-    assert paths.credential_file() == "/base/gamenode-blood/private/session-token"
-    assert paths.login_profile_dir("shop") == "/base/gamenode-blood/private/login/shop"
-    assert paths.tools_cache_dir() == "/base/gamenode-blood/tools/cache"
-    assert paths.tool_backups_dir() == "/base/gamenode-blood/private/tool-backups"
-    assert paths.logs_dir() == "/base/gamenode-blood/logs"
+    assert paths.data_dir() == "/base/gamenode"
+    assert paths.database_file() == "/base/gamenode/gamenode.sqlite3"
+    assert paths.covers_dir() == "/base/gamenode/covers"
+    assert paths.credential_file() == "/base/gamenode/private/session-token"
+    assert paths.login_profile_dir("shop") == "/base/gamenode/private/login/shop"
+    assert paths.tools_cache_dir() == "/base/gamenode/tools/cache"
+    assert paths.tool_backups_dir() == "/base/gamenode/private/tool-backups"
+    assert paths.logs_dir() == "/base/gamenode/logs"
     assert paths.log_file_name("2026-12-22") == "gamenode.2026-12-22.log"
 }
 
@@ -32,17 +32,17 @@ test "the data directory follows XDG, then HOME, and GAMENODE_DATA_DIR wins" {
             std.sys.Env.Test.set("LOCALAPPDATA", "C:\\Users\\me\\AppData\\Local")
             let resolved: str = DataPaths.from_env().data_dir()
             assert resolved.starts_with("C:\\Users\\me\\AppData\\Local")
-            assert resolved.ends_with("Desktop Blood")
+            assert resolved.ends_with("\\GameNode Desktop")
             return
         }
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set("XDG_DATA_HOME", "/data")
-        assert DataPaths.from_env().data_dir() == "/data/gamenode-blood"
+        assert DataPaths.from_env().data_dir() == "/data/gamenode"
         // A relative XDG_DATA_HOME is not a location: the documented default wins.
         std.sys.Env.Test.set("XDG_DATA_HOME", "relative")
-        assert DataPaths.from_env().data_dir() == "/home/me/.local/share/gamenode-blood"
+        assert DataPaths.from_env().data_dir() == "/home/me/.local/share/gamenode"
         std.sys.Env.Test.unset("XDG_DATA_HOME")
-        assert DataPaths.from_env().data_dir() == "/home/me/.local/share/gamenode-blood"
+        assert DataPaths.from_env().data_dir() == "/home/me/.local/share/gamenode"
     }
 }
 

@@ -130,6 +130,25 @@ pub fn handler_names(desktop_id: str, program: str, apps: str, extra: Vec<str>) 
     !desktop_id.is_empty() && !program.is_empty() && handler_program(desktop_id, apps, extra) == program
 }
 
+/// AppImage paths named by existing desktop entries, for a launcher that is not running now.
+pub fn desktop_appimages(apps: str, extra: Vec<str>, process: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let dirs: Vec<str> = []
+    if is_absolute(apps) { dirs.push(apps.clone()) }
+    for d in extra { if is_absolute(d.clone()) && !dirs.contains(d.clone()) { dirs.push(d.clone()) } }
+    for dir in dirs {
+        let names = [e.name.clone() for e in (std.sys.Fs.list(dir.clone()) ?? []) if e.name.ends_with(".desktop")]
+        names.sort()
+        for n in names {
+            let text = try { std.sys.Fs.read_text(join(dir.clone(), n))? } catch { _ => continue }
+            let program = entry_program(text)
+            if appimage_matches(program.clone(), process.clone()) && !out.contains(program.clone()) { out.push(program) }
+        }
+    }
+    out.sort()
+    out
+}
+
 /// A path as the `Exec` line of a desktop entry: quoted, with the characters that the desktop reads as special escaped.
 fn desktop_quoted(path: str) -> str {
     let out = ""

@@ -427,8 +427,11 @@ test "the app works without an account, and the account that signs in gets the p
             let c = Core.new(setup(dir.path()), 1000)
             settle_all(mut c, lab)
             assert c.snap.auth is .SignedOut && c.snap.library is .Some(l) && l.access is .Guest
-            // The store id tells the game, without an account.
-            assert row(c, "shop:10") is .Some(p) && p.installed && p.matched_name == .Some("Portal")
+            // The store id tells the game, without an account, and the cover follows.
+            let asked = std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone())
+            assert asked.any(|s| s.contains("game/external"))
+            assert !asked.any(|s| s.contains("collections") || s.contains("/playtime {"))
+            assert row(c, "shop:10") is .Some(p) && p.installed && p.matched_name == .Some("Portal") && p.cover_file is .Some(_)
             c.handle(.Command(.SetPlaytimeSource(.Internal)))
             play_once(mut c, lab, 1100, 1700)
             assert row(c, "shop:10") is .Some(p) && p.playtime.seconds == .Some(600)
@@ -532,6 +535,33 @@ test "a missing handler offers the running AppImage, and confirming registers it
             assert std.sync.Shared.with_mutex(lab, |mut l| l.mime.clone()) == "gamenode-shop.desktop"
             let text = std.sys.Fs.read_text("${dir.path()}/applications/gamenode-shop.desktop") ?? ""
             assert text.contains("\nExec=\"$appimage\" %u\n") && text.contains("\nName=Epic Games Launcher\n") && text.contains("\nMimeType=x-scheme-handler/com.epicgames.launcher;\n")
+        }
+    }
+}
+
+test "a missing handler offers an AppImage found without the launcher running" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-appimage-found")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let appimage = "${dir.path()}/Downloads/EpicGamesLauncher-x86_64.AppImage"
+        std.sys.Fs.make_dir_all("${dir.path()}/Downloads")?
+        std.sys.Fs.write(appimage, std.bytes.of_str("x"))?
+        std.sync.Shared.with_mutex(lab, |mut l| { l.files = [appimage_file(appimage.clone())] })
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(Setup { home: dir.path(), ..appimage_setup(dir.path())? }, 1000)
+            settle_all(mut c, lab)
+            c.handle(.Command(.Launch { key: "shop:10", kind: .Play }))
+            settle_all(mut c, lab)
+            let o = (c.snap.launch ?? gn.contract.LaunchStatus { entry_key: "", kind: .Play }).offer ?? gn.contract.HandlerOffer { provider: "", scheme: "", appimage: "", name: "" }
+            assert o.appimage == appimage && o.current.is_empty()
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.is_empty())
+            c.handle(.Command(.FixHandler { key: "shop:10" }))
+            settle_all(mut c, lab)
+            assert c.snap.launch is .None
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.clone()) == ["com.epicgames.launcher://apps/10?action=launch"]
         }
     }
 }

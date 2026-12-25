@@ -35,7 +35,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .SignIn { store, start, gen, policy, helper, paths } => Inbox.put(.Store(.SignedIn { store: store.clone(), gen, end: sign_in(store, start, gen, policy, helper, paths) }))
         .LoginControl { store, gen, word, paths } => login_control(store, gen, word, paths)
         .ClearLogins(paths) => { let _ = try { std.sys.Fs.remove_tree(paths.login_dir())?; true } catch { _ => false } }
-        .OpenGame { seq, address, provider, appimage, apps, desktop_dirs } => {
+        .OpenGame { seq, address, provider, appimage, apps, desktop_dirs, home } => {
             let error: Option<gn.contract.LaunchError> = .None
             let offer: Option<gn.contract.HandlerOffer> = .None
             if std.os.windows() {
@@ -49,14 +49,14 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
                         .Unknown => { error = open_address(address) }
                         .Nobody => {
                             if appimage is .Some(spec) {
-                                let found = running_appimage(spec.clone())
+                                let found = candidate_appimage(spec.clone(), apps.clone(), desktop_dirs.clone(), home.clone())
                                 if !found.is_empty() { offer = .Some(handler_offer(provider.clone(), spec, found, "")) }
                             }
                             if offer is .None { error = .Some(.NoHandler) }
                         }
                         .Named(id) => {
                             if appimage is .Some(spec) {
-                                let found = running_appimage(spec.clone())
+                                let found = candidate_appimage(spec.clone(), apps.clone(), desktop_dirs.clone(), home.clone())
                                 if !found.is_empty() && !gn.os.handler_names(id.clone(), found.clone(), apps.clone(), desktop_dirs.clone()) {
                                     offer = .Some(handler_offer(provider.clone(), spec, found, id))
                                 }
@@ -168,6 +168,27 @@ fn open_address(address: str) -> Option<gn.contract.LaunchError> needs { gn.os.D
 fn running_appimage(spec: gn.plugin.LinuxAppImage) -> str needs { gn.os.Desk } {
     let list = try { gn.os.Desk.processes([])? } catch { _ => return "" }
     for exe in gn.os.appimage_candidates(list, spec.process) {
+        let ok = try { gn.os.Desk.inspect(exe.clone())?.program } catch { _ => false }
+        if ok { return exe.clone() }
+    }
+    ""
+}
+
+/// The AppImage to suggest: the running one, else one named by an existing desktop entry or found in the user's
+/// common folders. Only a file that exists and can be run is suggested.
+fn candidate_appimage(spec: gn.plugin.LinuxAppImage, apps: str, desktop_dirs: Vec<str>, home: str) -> str needs { gn.os.Desk, std.sys.Fs } {
+    let running = running_appimage(spec.clone())
+    if !running.is_empty() { return running }
+    let found = gn.os.desktop_appimages(apps, desktop_dirs, spec.process.clone())
+    let folders: Vec<str> = []
+    if !home.is_empty() {
+        for rel in ["", "Downloads", "Applications", "AppImages", "Desktop", ".local/bin", "bin", "Games"] {
+            let dir = if rel.is_empty() { home.clone() } else { gn.os.join(home.clone(), rel.clone()) }
+            if !folders.contains(dir.clone()) { folders.push(dir) }
+        }
+    }
+    for path in gn.os.appimage_files(folders, spec.process) { if !found.contains(path.clone()) { found.push(path.clone()) } }
+    for exe in found {
         let ok = try { gn.os.Desk.inspect(exe.clone())?.program } catch { _ => false }
         if ok { return exe.clone() }
     }

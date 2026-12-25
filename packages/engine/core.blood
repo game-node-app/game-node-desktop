@@ -537,7 +537,7 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
     if kind is .Play && e.target is .Some(t) {
         if !t.available || !t.approved { launched(mut c, seq, .Some(.Incomplete)); return }
         match t.spec {
-            .Uri(address) => { c.launch_address = address.clone(); c.jobs.push(.OpenGame { seq, address: address.clone(), provider: e.provider.clone(), appimage: appimage_of(c, e.provider.clone()), apps: c.setup.apps.clone(), desktop_dirs: c.setup.desktop_dirs.clone() }) }
+            .Uri(address) => { c.launch_address = address.clone(); c.jobs.push(.OpenGame { seq, address: address.clone(), provider: e.provider.clone(), appimage: appimage_of(c, e.provider.clone()), apps: c.setup.apps.clone(), desktop_dirs: c.setup.desktop_dirs.clone(), home: c.setup.home.clone() }) }
             .Executable { root, path, arguments, working_directory } => {
                 let dir = if working_directory.is_empty() { root.clone() } else { working_directory.clone() }
                 c.jobs.push(.StartGame { seq, dir, args: program_line(root.clone(), path.clone(), arguments, c.setup.windows) })
@@ -552,7 +552,7 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
         let address = fill_address(page, e.store_id, e.fields)
         if address.is_empty() { launched(mut c, seq, .Some(.Incomplete)); return }
         c.launch_address = address.clone()
-        c.jobs.push(.OpenGame { seq, address, provider: s.info.id.clone(), appimage: s.info.linux_appimage.clone(), apps: c.setup.apps.clone(), desktop_dirs: c.setup.desktop_dirs.clone() })
+        c.jobs.push(.OpenGame { seq, address, provider: s.info.id.clone(), appimage: s.info.linux_appimage.clone(), apps: c.setup.apps.clone(), desktop_dirs: c.setup.desktop_dirs.clone(), home: c.setup.home.clone() })
         return
     }
 }
@@ -576,7 +576,7 @@ fn use_handler(mut c: Core, key: str) {
     if l.entry_key != key || c.launch_address.is_empty() { return }
     let .Some(o) = l.offer.clone() else { return }
     if o.current.is_empty() { return }
-    c.jobs.push(.OpenGame { seq: c.launch_seq, address: c.launch_address.clone(), provider: o.provider.clone(), appimage: .None, apps: c.setup.apps.clone(), desktop_dirs: c.setup.desktop_dirs.clone() })
+    c.jobs.push(.OpenGame { seq: c.launch_seq, address: c.launch_address.clone(), provider: o.provider.clone(), appimage: .None, apps: c.setup.apps.clone(), desktop_dirs: c.setup.desktop_dirs.clone(), home: c.setup.home.clone() })
 }
 
 /// A program and its arguments, as the system starts them.

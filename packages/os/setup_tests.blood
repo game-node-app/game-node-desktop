@@ -213,3 +213,21 @@ test "the other folders of desktop entries come from XDG_DATA_DIRS" {
     assert desktop_applications("") == ["/usr/local/share/applications", "/usr/share/applications"]
     assert desktop_applications("/opt/a/share:relative:/usr/share") == ["/opt/a/share/applications", "/usr/share/applications"]
 }
+
+test "an AppImage named by an existing desktop entry is suggested" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-desktop-appimage")?
+        defer temp.close()?
+        let apps = "${temp.path()}/applications"
+        let extra = "${temp.path()}/extra"
+        for dir in [apps.clone(), extra.clone()] { std.sys.Fs.make_dir_all(dir)? }
+        let one = "/home/a/Apps/EpicGamesLauncher-x86_64.AppImage"
+        let two = "/opt/other/EpicGamesLauncher.AppImage"
+        std.sys.Fs.write("$apps/one.desktop", std.bytes.of_str("[Desktop Entry]\nExec=\"$one\" %u\n"))?
+        std.sys.Fs.write("$extra/two.desktop", std.bytes.of_str("[Desktop Entry]\nExec=\"$two\" %u\n"))?
+        std.sys.Fs.write("$extra/other.desktop", std.bytes.of_str("[Desktop Entry]\nExec=/opt/Other.AppImage %u\n"))?
+        assert desktop_appimages(apps, [extra], "EpicGamesLauncher") == [one, two]
+        assert desktop_appimages(apps, [], "OtherLauncher").is_empty()
+    }
+}

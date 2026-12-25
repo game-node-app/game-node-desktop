@@ -146,6 +146,22 @@ test "an AppImage is known by its base name, and the temporary mount is not one"
     assert appimage_candidates(list, "epicgameslauncher") == ["/a/EpicGamesLauncher.AppImage", "/b/EpicGamesLauncher.AppImage"]
 }
 
+test "matching AppImages are found directly inside the common folders" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-appimage-files")?
+        defer temp.close()?
+        let dl = "${temp.path()}/Downloads"
+        std.sys.Fs.make_dir_all(dl)?
+        std.sys.Fs.write("$dl/EpicGamesLauncher-x86_64.AppImage", std.bytes.of_str("x"))?
+        std.sys.Fs.write("$dl/Other.AppImage", std.bytes.of_str("x"))?
+        std.sys.Fs.write("$dl/notes.txt", std.bytes.of_str("x"))?
+        assert appimage_files([dl.clone(), "${temp.path()}/missing"], "EpicGamesLauncher") == ["$dl/EpicGamesLauncher-x86_64.AppImage"]
+        assert appimage_files([dl.clone()], "Other").len() == 1u64
+        assert appimage_files([dl], "Gone").is_empty()
+    }
+}
+
 test "opening waits at most five seconds, and the program goes on" {
     provide { Native, std.sys.Host } {
         if std.os.windows() { return }

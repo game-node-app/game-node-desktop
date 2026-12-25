@@ -280,9 +280,10 @@ official plugin may have it. It does not start the AppImage or Proton: Play and 
 When Play or Install finds no handler of `scheme`, or a desktop `Exec` that does not name the running AppImage, the
 app shows the detected path and asks the user before writing `gamenode-<provider>.desktop` below
 `$XDG_DATA_HOME/applications` (or `~/.local/share/applications`) and registering it with `xdg-mime default`. Cancel
-changes nothing. When a handler exists but names another program, the user can also open the address with it. The
-AppImage is detected only from the process table, by its exact path, and must still exist and be executable.
-`packages/plugin_epic/plugin.json` is an example.
+changes nothing. When a handler exists but names another program, the user can also open the address with it. The AppImage is suggested from the process table when it is running, or else from an existing desktop entry or a
+matching file directly in the user's home, Downloads, Applications, AppImages, Desktop, `.local/bin`, `bin` or Games
+folder. It must still exist and be executable; the user confirms before anything is written. Without a candidate the
+action fails with guidance. `packages/plugin_epic/plugin.json` is an example.
 
 ### Linux package manager
 

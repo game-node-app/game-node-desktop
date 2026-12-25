@@ -117,13 +117,15 @@ plugin must not spawn the AppImage, Wine/Proton or an arbitrary executable to wo
 The provider declares a Linux AppImage launcher in its manifest (`linux_appimage` with `scheme`,
 `process`, `name` and `icon`), so the core stays store-agnostic. GameNode:
 
-- detects the running AppImage from the process table by its executable base name (`EpicGamesLauncher`
-  and `.appimage`), taking the exact path from `/proc/<pid>/exe`, never from a plugin or a folder
-  scan; the path must still exist and be executable;
+- suggests the AppImage by its executable base name (`EpicGamesLauncher` and `.appimage`): the exact path from
+  `/proc/<pid>/exe` when it is running, otherwise an existing desktop entry's `Exec`, otherwise a matching file
+  directly in the user's home, Downloads, Applications, AppImages, Desktop, `.local/bin`, `bin` or Games folder;
+  the path must exist and be executable, and the user confirms before anything is registered;
 - treats a missing handler, or a desktop `Exec` that does not name that AppImage, as not correctly
   installed;
-- shows the detected path in a warning when Play or Install would fail, with a confirmation to
-  configure the handler;
+- shows the suggested path in a warning when Play or Install would fail, with a confirmation to
+  configure the handler. One click registers the handler and retries the action, which starts the
+  launcher with the game address; the Epic Games Launcher does not need to be open beforehand;
 - on confirmation, writes `$XDG_DATA_HOME/applications/gamenode-epic.desktop` (or
   `~/.local/share/applications/gamenode-epic.desktop`) with `Exec="<appimage>" %u`,
   `MimeType=x-scheme-handler/com.epicgames.launcher;` and the launcher name and icon, registers it

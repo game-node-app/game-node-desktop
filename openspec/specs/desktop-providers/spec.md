@@ -685,15 +685,20 @@ ends.
 ### Requirement: Linux AppImage handler repair
 
 A provider MAY declare a Linux AppImage launcher with its URI scheme, process base name, display
-name and icon. When a Play or Install request finds no handler, or a handler whose desktop `Exec`
-does not name the running AppImage, the app SHALL detect that AppImage from the process table, show
-its path and offer to register it. Only after confirmation SHALL it write the desktop entry and set
-the default handler; it SHALL NOT start the AppImage or Proton itself.
+name and icon. When Play or Install finds no correct handler, the app SHALL suggest a matching AppImage
+from the process table, existing desktop entries or the user's common folders, and offer to register it.
+The file must exist and be executable. Only after confirmation SHALL the app write the desktop entry, set
+the default handler and retry; it SHALL NOT start the AppImage or Proton itself.
 
 #### Scenario: Missing handler
 
 - **WHEN** the user plays an installed game of an AppImage provider and no handler is registered
-- **THEN** the app shows the detected AppImage path and offers to configure the handler
+- **THEN** the app shows the suggested AppImage path and offers to configure the handler
+
+#### Scenario: Launcher is not running
+
+- **WHEN** no handler is registered and the launcher AppImage is only found in a common folder
+- **THEN** the app suggests its path, and one confirmation registers the handler and retries the action
 
 #### Scenario: Handler points elsewhere
 

@@ -53,6 +53,24 @@ pub fn appimage_candidates(list: Vec<Process>, process: str) -> Vec<str> {
     out
 }
 
+/// Matching AppImage files directly inside these folders, without repeats, in a stable order.
+pub fn appimage_files(folders: Vec<str>, process: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for dir in folders {
+        let entries = std.sys.Fs.list(dir.clone()) ?? []
+        let n: u64 = 0
+        for e in entries {
+            if n >= 4096u64 { break }
+            n += 1u64
+            if !(e.kind is .File) { continue }
+            let path = join(dir.clone(), e.name.clone())
+            if appimage_matches(path.clone(), process.clone()) && !out.contains(path.clone()) { out.push(path) }
+        }
+    }
+    out.sort()
+    out
+}
+
 /// What the system knows about one file, without running it. `identity` stays the same when the file moves
 /// inside its disk.
 @derive(Eq)

@@ -121,8 +121,9 @@ For a signed-in user, matching SHALL send the store ids of the visible store gam
 - **THEN** the titles of the games that have an id to look up are sent one after the other, without the ids
 
 #### Scenario: Game found in a watched folder
-- **WHEN** a watched folder has a possible game that the user did not add yet
-- **THEN** its title is sent to find a suggestion, with or without an account
+- **WHEN** a watched folder has a program with strong evidence for the title of exactly one game in the save list
+- **THEN** the application adds the game and sends its title, with or without an account, before the user reviews it
+- **AND** nothing is sent about the other folders and programs
 
 #### Scenario: DRM-free game of a signed-in user
 - **WHEN** the save list knows store ids for a DRM-free game

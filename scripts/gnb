@@ -44,6 +44,9 @@ if [[ ! -x $tool ]]; then
         if [[ ! -f "$work/package.lock" || ! -f "$work/.pkg-stamp" || $(cat "$work/.pkg-stamp") != "$pkg_stamp" ]]; then
             (cd "$work" && blood pkg lock >/dev/null) >&2
             printf '%s\n' "$pkg_stamp" >"$work/.pkg-stamp"
+        else
+            # A restored cache has the lock without the packages, which are in the cache of Blood.
+            (cd "$work" && blood pkg fetch >/dev/null) >&2
         fi
         (cd "$work" && blood build gn.dev.main -o "$work/gnb.tmp") >&2
         find "$tools" -maxdepth 1 -name 'gnb-*' ! -name "gnb-$hash" -delete

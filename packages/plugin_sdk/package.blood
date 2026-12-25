@@ -4,5 +4,5 @@ Package {
     deps: [
         Dep { name: "gn.plugin" }
     ]
-    test_caps: [.Scheduler]
+    test_caps: [.Fs, .Random, .Clock, .Process, .Env, .Scheduler]
 }

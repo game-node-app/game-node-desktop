@@ -216,7 +216,7 @@ fn measured_end(mut c: Core) {
 
 fn measured_failed(mut c: Core, why: gn.account.CounterError) {
     match why {
-        .Unauthorized => { c.measured.next_try = c.now + MEASURED_RETRY; c.auth.event(.Rejected) }
+        .Unauthorized => { c.measured.next_try = c.now + MEASURED_RETRY; c.auth.event(.Rejected(c.auth.session())) }
         // An older server. The time waits here, and nobody needs to hear of it.
         .Missing => { c.measured.next_try = c.now + MEASURED_DAY; c.measured.error = false; c.measured.known = false }
         .Rejected => { c.measured.next_try = c.now + MEASURED_DAY; c.measured.error = true }

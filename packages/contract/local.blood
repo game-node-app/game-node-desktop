@@ -32,6 +32,8 @@ pub enum LocalProblem {
     RestorePreviewFailed
     RecoveryFailed
     RestorePartial
+    /// Another change of the DRM-free games still runs.
+    Busy
 }
 
 pub fn LocalProblem.text(p: LocalProblem, detail: str) -> str {
@@ -223,6 +225,10 @@ pub struct LocalView {
     /// The cover a user picked in the game editor and did not save yet: entry key and file.
     pub picked_cover: Option<(str, str)> = .None
     pub cover_error: Option<CoverError> = .None
+    /// Grows with each answer to `LocalInput.Save`, also a refusal; `edit_error` is a text of `LocalProblem`, or none
+    /// when the change was saved.
+    pub edit_answers: u64 = 0
+    pub edit_error: Option<str> = .None
 }
 
 @derive(Copy, Eq, Show)

@@ -46,22 +46,26 @@ fn game(bytes: Vec<u8>) -> Option<gn.plugin.Record> {
     .Some(r)
 }
 
-fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
-
 /// Reads the first data folder that exists. No launcher gives no games; a folder that cannot be read
 /// is a failure, so that the app keeps what it knew.
 pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
-    for root in roots {
-        if !is_folder(root) { continue }
+    for place in roots {
+        let root = gn.plugin_sdk.real_folder(place)
+        if root.is_empty() { continue }
         let out = gn.plugin.ScanAnswer { root: .Some(root.clone()) }
-        let dir = std.path.join(root, "Manifests")
-        if !is_folder(dir) { return out }
+        let dir = gn.plugin_sdk.real_folder(std.path.join(root, "Manifests"))
+        if dir.is_empty() { return out }
         let names = try { [e.name.clone() for e in std.sys.Fs.list(dir)? if std.text.lower(e.name).ends_with(".item")] } catch { _ => fail gn.plugin.fault("unreadable", "the folder of the launcher could not be read") }
         names.sort()
         let seen: Set<str> = Set.new()
         for n in names {
             let bytes = try { std.sys.Fs.read(std.path.join(dir, n))? } catch { _ => continue }
-            if game(bytes) is .Some(r) { if seen.insert(r.id.clone()) { out.records.push(r.clone()) } }
+            let .Some(r) = game(bytes) else { continue }
+            if !seen.insert(r.id.clone()) { continue }
+            // Windows reports a running program with its real path. A folder that is not there now keeps its path.
+            let real = gn.plugin_sdk.real_folder(r.install_dir)
+            if !real.is_empty() { r.install_dir = real }
+            out.records.push(r)
         }
         return out
     }

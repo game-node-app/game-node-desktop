@@ -45,7 +45,12 @@ shows a warning for a downloaded copy. [releasing.md](releasing.md) tells how to
 ```
 
 Uninstalling keeps the user's data. The `app.gamenode` sign-in address is
-taken only while a sign-in runs, then given back to the program that had it.
+taken only while a sign-in runs, then given back to the program that had it. On Linux each copy has its own entry,
+`gamenode-blood-<id>.desktop` (the id comes from the path of the program), in the `applications` folder of an absolute
+`XDG_DATA_HOME` or of `~/.local/share`; `uninstall.sh` removes the entries of its copy there. When `xdg-mime` is missing, the
+entry cannot be written, or another program keeps the address, the waiting window of the sign-in shows a warning, and the
+sign-in goes on. A keyring without a default collection is asked to make one when a sign-in is saved; the keyring asks the user
+for its password, and reading a sign-in never opens that window.
 
 ### Install the Windows build from WSL
 

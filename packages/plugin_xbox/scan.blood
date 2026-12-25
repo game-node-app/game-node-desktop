@@ -7,8 +7,6 @@ const USUAL: str = "XboxGames"
 const MOST_FOLDERS: u64 = 64
 const MOST_GAMES: u64 = 5_000
 
-fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
-
 /// A file that is not too large; nothing when there is none. A file that cannot be read now is an error, because an
 /// answer without its games would say that they are not installed.
 fn small_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { gn.plugin.Fault } {
@@ -133,8 +131,8 @@ pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails 
         let folders = match small_file(std.path.join(root, ".GamingRoot"))? { .Some(b) => gaming_folders(b), .None => [] }
         if !folders.any(|f| std.text.lower(f) == std.text.lower(USUAL)) { folders.push(USUAL.clone()) }
         for f in folders {
-            let at = std.path.join(root, f)
-            if !is_folder(at) { continue }
+            let at = gn.plugin_sdk.real_folder(std.path.join(root, f))
+            if at.is_empty() { continue }
             if out.root is .None { out.root = .Some(at.clone()) }
             let names = try { [e.name.clone() for e in std.sys.Fs.list(at)?] } catch { _ => fail gn.plugin.fault("unreadable", "a folder of the Xbox app could not be read") }
             names.sort()

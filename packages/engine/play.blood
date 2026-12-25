@@ -623,7 +623,7 @@ fn submitted(mut c: Core, gen: u64, results: Vec<SubmitResult>, stopped: SubmitS
     c.dirty = true
     match stopped {
         .Finished => { c.play.error = false; pass_done(mut c) }
-        .Unauthorized => { c.play.sync_now = false; c.play.accepted_now = 0u64; c.auth.event(.Rejected) }
+        .Unauthorized => { c.play.sync_now = false; c.play.accepted_now = 0u64; c.auth.event(.Rejected(c.auth.session())) }
         .Unavailable => { c.play.error = true; c.play.sync_now = false; c.play.accepted_now = 0u64 }
     }
     if c.play.again { c.play.again = false; if stopped is .Finished { submit(mut c) } }

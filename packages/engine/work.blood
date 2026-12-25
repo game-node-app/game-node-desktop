@@ -8,7 +8,8 @@ pub layer Inbox.Live(ch: std.sync.Channel<Msg>): Inbox { fn put(move m: Msg) -> 
 
 fn event(move e: gn.library.Event) needs { Inbox } { Inbox.put(.Lib(move e)) }
 
-fn rejected(e: Option<gn.contract.ApiError>) needs { Inbox } { if e is .Some(.Rejected) { Inbox.put(.Auth(.Rejected)) } }
+/// A refusal tells the session of the request, so that a late one of an old session ends nothing.
+fn rejected(api: gn.account.Api, e: Option<gn.contract.ApiError>) needs { Inbox } { if e is .Some(.Rejected) { Inbox.put(.Auth(.Rejected(api.session_no))) } }
 
 pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     match move job {
@@ -38,7 +39,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
             let error: Option<gn.contract.LaunchError> = try { let _ = gn.os.Desk.spawn(dir, args)?; .None } catch { gn.os.DeskError.NotFound => .Some(.Incomplete), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
             Inbox.put(.Launched { seq, error })
         }
-        .ClaimScheme { exe, home } => Inbox.put(.SchemeClaimed(gn.os.claim_scheme(gn.account.SCHEME, exe, home)))
+        .ClaimScheme { exe, apps } => { let (before, trouble) = gn.os.claim_scheme(gn.account.SCHEME, exe, apps); Inbox.put(.SchemeClaimed { before, trouble }) }
         .ReleaseScheme(before) => gn.os.release_scheme(gn.account.SCHEME, before)
         .Open(target) => Inbox.put(.Opened(try { gn.os.Desk.open(target)?; true } catch { _ => false }))
         .CopyText(text) => Inbox.put(.Copied(try { gn.os.Desk.copy_text(text)?; true } catch { _ => false }))
@@ -61,17 +62,17 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
             let rating: gn.contract.RecapRating = .Failed
             try { rating = .Known(match api.review(game_id)? { .Some(r) => .Some(r.rating), .None => .None }) } catch { e => { error = .Some(e) } }
             Inbox.put(.RatingRead { op, game_id, rating })
-            rejected(error)
+            rejected(api, error)
         }
         .Rate { op, api, game_id, rating } => {
             let error: Option<gn.contract.ApiError> = try { api.rate(game_id, rating)?; .None } catch { e => .Some(e) }
             Inbox.put(.Rated { op, game_id, ok: error is .None })
-            rejected(error)
+            rejected(api, error)
         }
         .SendCapture { share, account, api, file, capture } => {
             let trouble = send_capture_job(api, file, move capture)
             Inbox.put(.CaptureSent { share, account: account.clone(), file: file.clone(), trouble })
-            if trouble is .Some(.Rejected) { rejected(.Some(.Rejected)) }
+            if trouble is .Some(.Rejected) { rejected(api, .Some(.Rejected)) }
         }
         .Restart(exe) => Inbox.put(.Copies(.Restarted(try { let _ = gn.os.Desk.spawn("", [exe.clone(), gn.contract.RESTART.clone()])?; true } catch { _ => false })))
         .FindStorage => { if !gn.os.has_secret_storage() { Inbox.put(.Storage(.PrivateFile)) } }
@@ -211,7 +212,7 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
         }
         _ => {}
     }
-    rejected(error)
+    rejected(api, error)
 }
 
 // --- play time and pictures ----------------------------------------------------------------------
@@ -235,7 +236,7 @@ fn draws(exe: str, card: gn.contract.Card, file: str) -> bool needs { gn.os.Desk
     let args: Vec<str> = [exe.clone()]
     for p in card.args() { args.push(p.clone()) }
     if !file.is_empty() { args.push(file.clone()) }
-    try { let (code, _) = gn.os.Desk.run("", args)?; code == 0 } catch { _ => false }
+    try { let (code, _) = gn.os.Desk.run("", args, gn.os.SHORT_RUN)?; code == 0 } catch { _ => false }
 }
 
 const ICONS: str = "achievement-icons"

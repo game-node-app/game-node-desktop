@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Protect local DRM-free game progress with automatic versioned backups and explicit, recoverable restores, using maintained save-location metadata without requiring a separate application setup.
+Protect the progress of DRM-free games, and of installed store games on Windows, with automatic versioned backups and explicit, recoverable restores, using maintained save-location metadata without requiring a separate application setup.
 
 ## Requirements
 
@@ -39,6 +39,25 @@ Each installation SHALL have a save profile distinct from its GameNode match. A 
 - **WHEN** several manifest profiles plausibly describe an installation
 - **THEN** automatic backup waits for profile selection and the UI presents the alternatives
 
+### Requirement: Saves of store games
+On Windows an installed game of any store SHALL have the same save protection as a DRM-free game. Its save profile SHALL be found in the save list by the store id, when the manifest of the store names its `save_list`, or by its title. The application SHALL look for it after the first play session of at least one minute, or when the user asks for a backup.
+
+#### Scenario: First session of a store game
+- **WHEN** an installed store game without a save profile exits after 40 minutes, and the save list knows it
+- **THEN** its profile is set, and a backup is made when automatic backup is on
+
+#### Scenario: Back up now
+- **WHEN** the user chooses Back up now for a store game without a profile
+- **THEN** the application looks for its saves first, and asks for a save location when the list does not know the game
+
+#### Scenario: Not installed
+- **WHEN** a store game is not installed on this PC
+- **THEN** no save protection is offered for it
+
+#### Scenario: Linux
+- **WHEN** the application runs on Linux
+- **THEN** no save protection is offered
+
 ### Requirement: Save locations can be corrected
 The application SHALL let the user change or disable a save profile and configure explicit save files or folders when manifest support is absent or incorrect. Such changes SHALL preview the affected locations, invalidate pending jobs using old locations, and preserve previous backups under their original profile identity.
 
@@ -47,7 +66,7 @@ The application SHALL let the user change or disable a save profile and configur
 - **THEN** the application can protect that folder without requiring a GameNode match or edits to YAML
 
 ### Requirement: Local save protection has independent controls
-Automatic local backup SHALL default to enabled for supported, unambiguous DRM-free profiles and SHALL be explained in game details. Settings SHALL expose the local backup destination and global automatic-backup control, with a per-game override. These controls SHALL be independent of Sync with GameNode. The default destination SHALL be under GameNode's local application-data folder.
+Automatic local backup SHALL default to enabled for supported, unambiguous profiles and SHALL be explained in game details. Settings SHALL expose the local backup destination and global automatic-backup control, with a per-game override. These controls SHALL be independent of Sync with GameNode. The default destination SHALL be under GameNode's local application-data folder.
 
 #### Scenario: Sync disabled
 - **WHEN** Sync with GameNode is off and a supported game exits
@@ -58,10 +77,10 @@ Automatic local backup SHALL default to enabled for supported, unambiguous DRM-f
 - **THEN** no new automatic job is run for affected games and existing backups remain available
 
 ### Requirement: Real game exits trigger automatic backup
-After an observed DRM-free game finishes, the application SHALL schedule one backup after a short settling interval and recheck that it is stopped. External launches SHALL receive the same protection. Checkpoints, session splitting, source changes, sign-out and application shutdown SHALL not masquerade as game exits. Failed or unobserved game starts SHALL not trigger backup.
+After an observed game with a save profile finishes, the application SHALL schedule one backup after a short settling interval and recheck that it is stopped. External launches SHALL receive the same protection. Checkpoints, session splitting, source changes, sign-out and application shutdown SHALL not masquerade as game exits. Failed or unobserved game starts SHALL not trigger backup.
 
 #### Scenario: Desktop shortcut launch
-- **WHEN** an added game started from a desktop shortcut is observed running and then exits
+- **WHEN** a game started from a desktop shortcut or from its store is observed running and then exits
 - **THEN** a backup is scheduled even if the GameNode window was never shown
 
 #### Scenario: Immediate restart

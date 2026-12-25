@@ -83,7 +83,7 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os
             Inbox.put(.AchievementCache { store: store.clone(), account: account.clone(), games })
         }
         .ReadAchievements { store, account, id } => {
-            let list = try { gn.store.load_achievement_list(store, account, id)? } catch { e => { unread(e, mut saving); [] } }
+            let list: Option<Vec<gn.contract.AchievementRecord>> = try { .Some(gn.store.load_achievement_list(store, account, id)?) } catch { e => { unread(e, mut saving); .None } }
             Inbox.put(.AchievementList { store: store.clone(), account: account.clone(), id: id.clone(), list })
         }
         .ReadSummary { period, utc_offset, since, owners } => {

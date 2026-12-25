@@ -113,3 +113,20 @@ test "every drive is looked at, in the folder it names and in the usual one" {
         assert (try { let _ = scan([c])?; false } catch { _ => true })
     }
 }
+
+test "a linked folder for games is read, with its real path" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("xbox")?
+        defer dir.close()?
+        let base = gn.plugin_sdk.real_folder(dir.path())
+        t_put(base, "disk/Games", "Fir Tale", CONFIG, MANIFEST)?
+        std.sys.Fs.make_dir_all("$base/c")?
+        std.sys.Fs.symlink("$base/disk/Games", "$base/c/XboxGames")?
+        std.sys.Fs.make_dir_all("$base/d")?
+        std.sys.Fs.symlink("$base/gone", "$base/d/XboxGames")?
+        let a = scan(["$base/d", "$base/c"])?
+        assert [r.install_dir.clone() for r in a.records] == ["$base/disk/Games/Fir Tale/Content"]
+        assert a.root == Option.Some("$base/disk/Games")
+    }
+}

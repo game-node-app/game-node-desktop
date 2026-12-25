@@ -146,3 +146,55 @@ test "a program is in the folder only below its full name" {
     assert !inside("D:\\Games\\GameNode2\\gamenode.exe", "D:\\Games\\GameNode")
     assert !inside("D:\\Games\\GameNode", "D:\\Games\\GameNode")
 }
+
+test "only the uninstaller beside a folder may be swept" {
+    assert may_sweep("D:\\Games\\gamenode-uninstall.exe")
+    assert may_sweep("\\\\server\\share\\Apps\\gamenode-uninstall.exe")
+    // An app folder such as `D:\GameNode` has its uninstaller beside it in the root.
+    assert may_sweep("D:\\gamenode-uninstall.exe")
+    for p in ["gamenode-uninstall.exe", "D:gamenode-uninstall.exe", "D:\\Games\\\\gamenode-uninstall.exe", "D:\\Games\\gamenode.exe", "D:\\Games\\..\\gamenode-uninstall.exe", "D:\\Games\\gamenode-uninstall.exe.bak", "D:\\Games\\GameNode\\x-gamenode-uninstall.exe", ""] { assert !may_sweep(p) }
+}
+
+/// An installed app in `dir` with its uninstaller, as `place` leaves it.
+fn installed_app(dir: str) needs { Shell, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    place(package([("GameNode/gamenode.exe", "app"), ("GameNode/uninstall.exe", "remover"), ("GameNode/assets/version.txt", "1.0")]), dir)?
+}
+
+test "the uninstaller leaves its folder for the second place when the first cannot be used" {
+    provide { Shell, std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-setup-aside")?
+        defer temp.close()?
+        let dir = "${temp.path()}/app"
+        installed_app(dir)?
+        let own = "$dir/uninstall.exe"
+        let second = "${temp.path()}/gamenode-uninstall.exe"
+        assert step_aside(own, ["${temp.path()}/no such folder/gamenode-uninstall.exe", second.clone()])? == second
+        assert text(second) == "remover" && !there(own)
+        // Both places refused: it stays, and nothing in the folder changed.
+        std.sys.Fs.rename(second, own)?
+        assert (try { let _ = step_aside(own, ["${temp.path()}/none/a.exe", "${temp.path()}/none/b.exe"])?; false } catch { Trouble.Disk => true, _ => false })
+        assert text(own) == "remover" && text("$dir/gamenode.exe") == "app" && installed(dir)
+    }
+}
+
+test "a removal that fails keeps the marks and puts the uninstaller back, and a second one works" {
+    provide { Shell, gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-setup-order")?
+        defer temp.close()?
+        let dir = "${temp.path()}/app"
+        installed_app(dir)?
+        let own = "$dir/uninstall.exe"
+        let aside = "${temp.path()}/gamenode-uninstall.exe"
+        let marks = "${temp.path()}/marks removed"
+        // A folder whose file cannot be removed, as a file that a program holds on Windows.
+        std.sys.Fs.make_dir_all("$dir/assets/held")?
+        put("$dir/assets/held/x", std.bytes.of_str("x"))
+        let _ = gn.os.Native.chmod("$dir/assets/held", 320u32)
+        let first = try { let _ = remove_app(dir, own, ["${temp.path()}/none/a.exe", aside.clone()], || put(marks, std.bytes.of_str("yes")))?; true } catch { _ => false }
+        let _ = gn.os.Native.chmod("$dir/assets/held", 448u32)
+        assert !first && !there(marks)
+        assert text(own) == "remover" && !there(aside) && installed(dir)
+        assert remove_app(dir, own, ["${temp.path()}/none/a.exe", aside.clone()], || put(marks, std.bytes.of_str("yes")))? == aside
+        assert there(marks) && !there(dir) && text(aside) == "remover"
+    }
+}

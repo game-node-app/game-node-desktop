@@ -2,9 +2,11 @@
 ///
 ///     GameNode-Setup.exe [--quiet | --update] [--dir FOLDER]
 ///     uninstall.exe [--quiet]
+///     uninstall.exe --sweep FILE
 ///
 /// `--update` is how the app updates itself: no question, but the progress and a failure show, and the app
-/// opens again at the end, also when the old version had to stay.
+/// opens again at the end, also when the old version had to stay. `--sweep` is for the uninstaller itself: a
+/// copy of it waits until the uninstaller beside a removed folder has ended, and deletes it.
 ///
 /// No administrator rights are necessary. The library and the settings are in another folder, and neither
 /// program changes them.
@@ -20,7 +22,7 @@ const SCHEME_KEY: str = "Software\\Classes\\app.gamenode"
 const CLOSE_WAIT: u64 = 100
 
 /// `bad`: the folder cannot be used, and nothing may happen.
-struct Wish { quiet: bool = false, update: bool = false, dir: str = "", bad: bool = false }
+struct Wish { quiet: bool = false, update: bool = false, dir: str = "", bad: bool = false, sweep: str = "" }
 
 fn wish() -> Wish needs { std.sys.Env } {
     let w = Wish {}
@@ -29,6 +31,7 @@ fn wish() -> Wish needs { std.sys.Env } {
         if args[n] == "--quiet" { w.quiet = true }
         if args[n] == "--update" { w.update = true }
         if args[n] == "--dir" && n + 1u64 < args.len() { w.dir = args[n + 1u64].clone() }
+        if args[n] == "--sweep" && n + 1u64 < args.len() { w.sweep = args[n + 1u64].clone() }
     }
     if w.dir.is_empty() { w.dir = gn.os.join(std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "", "Programs\\GameNode Desktop Blood") }
     // Every later step, also an update, uses the one form of the folder.
@@ -125,14 +128,28 @@ fn install_from(w: Wish, lang: gn.i18n.Locale, exe_path: str, from: u64, to: u64
     if !w.quiet { open_app(w.dir) }
 }
 
-/// The uninstaller is in the folder that it removes, and Windows keeps a program that runs. So it first
-/// moves itself to the folder for temporary files.
-fn step_aside(dir: str, own: str) needs { std.sys.Env, std.sys.Fs } {
-    if !same_path(folder_of(own), dir) { return }
+/// The uninstaller is in the folder that it removes, and Windows keeps a program that runs. So it first moves to
+/// the folder for temporary files, and when that is on another disk, beside the folder.
+fn aside_places(dir: str) -> Vec<str> needs { std.sys.Env } {
+    let temp = std.sys.Env.var_non_empty("TEMP") ?? ""
+    [if temp.is_empty() { "" } else { gn.os.join(temp, ASIDE) }, gn.os.join(folder_of(dir), ASIDE)]
+}
+
+/// A copy in the folder for temporary files deletes the uninstaller beside the folder when it has ended.
+fn start_sweep(at: str) needs { gn.os.Desk, std.sys.Env, std.sys.Fs } {
     let temp = std.sys.Env.var_non_empty("TEMP") ?? return
-    let to = gn.os.join(temp, "gamenode-uninstall.exe")
-    let _ = try { std.sys.Fs.remove(to)?; true } catch { _ => false }
-    let _ = try { std.sys.Fs.rename(own, to)?; true } catch { _ => false }
+    let copy = gn.os.join(temp, "gamenode-sweep.exe")
+    let _ = try { let _ = std.sys.Fs.copy_file_with(at, copy, std.sys.CopyOptions {})?; let _ = gn.os.Desk.spawn(temp, [copy.clone(), "--sweep", at.clone()])?; true } catch { _ => false }
+}
+
+/// Waits up to a minute until the uninstaller has ended and its file can go. One file that stays is no failure.
+fn sweep(path: str) -> u8 needs { std.sys.Fs, std.tasks.Tasks } {
+    if !may_sweep(path) { return 1u8 }
+    for n in 0..240u64 {
+        if !there(path) || try { std.sys.Fs.remove(path)?; true } catch { _ => false } { return 0u8 }
+        try { std.tasks.sleep(std.time.millis(250))? } catch { _ => return 1u8 }
+    }
+    1u8
 }
 
 fn uninstall(w: Wish, lang: gn.i18n.Locale) -> () needs { Shell, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
@@ -141,9 +158,9 @@ fn uninstall(w: Wish, lang: gn.i18n.Locale) -> () needs { Shell, gn.os.Desk, gn.
     if !installed(dir) { fail Trouble.NotInstalled }
     if !w.quiet && !question(say(lang, "title"), say(lang, "removeHead"), say(lang, "removeText"), say(lang, "remove"), say(lang, "cancel"), "").0 { return }
     if !close_app(dir) { fail Trouble.StillRuns }
-    forget(dir)
-    step_aside(dir, own)
-    take_away(dir)?
+    let places = aside_places(dir)
+    let at = remove_app(dir, own, places, || forget(dir))?
+    if at == places[1] { start_sweep(at) }
     if !w.quiet { let _ = question(say(lang, "title"), say(lang, "removedHead"), say(lang, "removedText"), say(lang, "close"), "", "") }
 }
 
@@ -152,6 +169,7 @@ pub fn main() -> u8 {
         let paths = gn.os.DataPaths.resolve() ?? gn.os.DataPaths.at(".")
         provide { gn.os.Desk.Live(paths.private_dir(), gn.os.SECRET_SERVICE) } {
             let w = wish()
+            if !w.sweep.is_empty() { return sweep(w.sweep) }
             let lang: gn.i18n.Locale = if gn.os.Native.portuguese() == 1i32 { .PtBr } else { .En }
             try {
                 let exe_path = gn.os.own_path()

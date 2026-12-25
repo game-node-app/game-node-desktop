@@ -146,7 +146,7 @@ fn write_rules(x: Exec) -> str needs { std.sys.Fs } fails { LocalError } {
 fn helper(x: Exec, args: Vec<str>) -> (i64, str) needs { gn.os.Desk } fails { LocalError } {
     let all: Vec<str> = [x.tool.helper.clone()]
     for a in args { all.push(a.clone()) }
-    try { gn.os.Desk.run("", all)? } catch { gn.os.DeskError.NotFound => fail bad(.HelperMissing, "bundled backup helper is unavailable"), _ => fail bad(.HelperFailed, "the backup helper could not start") }
+    try { gn.os.Desk.run("", all, gn.os.SHORT_RUN)? } catch { gn.os.DeskError.NotFound => fail bad(.HelperMissing, "bundled backup helper is unavailable"), _ => fail bad(.HelperFailed, "the backup helper could not start") }
 }
 
 fn ask_helper(x: Exec, args: Vec<str>) -> (std.json.Value, str) needs { gn.os.Desk } fails { LocalError } {

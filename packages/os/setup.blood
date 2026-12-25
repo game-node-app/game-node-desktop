@@ -37,11 +37,11 @@ pub fn claim_scheme(scheme: str, exe: str, home: str) -> str needs { Desk, std.s
         return before
     }
     let kind = "x-scheme-handler/$scheme"
-    let before = first_line(try { Desk.run("", ["xdg-mime", "query", "default", kind.clone()])?.1 } catch { _ => "" })
+    let before = first_line(try { Desk.run("", ["xdg-mime", "query", "default", kind.clone()], SHORT_RUN)?.1 } catch { _ => "" })
     let dir = "$home/.local/share/applications"
     let text = "[Desktop Entry]\nType=Application\nName=GameNode\nExec=\"$exe\" %u\nNoDisplay=true\nTerminal=false\nMimeType=$kind;\n"
     let _ = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/$DESKTOP_FILE", std.bytes.of_str(text))?; true } catch { _ => false }
-    let _ = try { Desk.run("", ["xdg-mime", "default", DESKTOP_FILE.clone(), kind])?.0 } catch { _ => 1 }
+    let _ = try { Desk.run("", ["xdg-mime", "default", DESKTOP_FILE.clone(), kind], SHORT_RUN)?.0 } catch { _ => 1 }
     if before == DESKTOP_FILE { "" } else { before }
 }
 
@@ -49,7 +49,7 @@ pub fn claim_scheme(scheme: str, exe: str, home: str) -> str needs { Desk, std.s
 pub fn release_scheme(scheme: str, before: str) needs { Desk } {
     if before.is_empty() { return }
     if std.os.windows() { let _ = try { Desk.reg_set("${scheme_key(scheme)}\\shell\\open\\command", "", before)?; true } catch { _ => false }; return }
-    let _ = try { Desk.run("", ["xdg-mime", "default", before.clone(), "x-scheme-handler/$scheme"])?.0 } catch { _ => 1 }
+    let _ = try { Desk.run("", ["xdg-mime", "default", before.clone(), "x-scheme-handler/$scheme"], SHORT_RUN)?.0 } catch { _ => 1 }
 }
 
 fn quoted(line: str) -> str { let v = line.trim(); if v.len() >= 2u64 && v.starts_with("\"") && v.ends_with("\"") { v[1u64..v.len() - 1u64].clone() } else { v } }

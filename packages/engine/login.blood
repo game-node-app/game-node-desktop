@@ -30,7 +30,7 @@ fn sign_in(store: str, start: gn.plugin_host.Start, gen: u64, p: gn.plugin.Login
     let control = control_file(store, gen, paths)
     let end: SignInEnd = try {
         let profile = paths.ensure_login_profile_dir(name)?
-        let (code, text) = gn.os.Desk.run("", login_arguments(p, helper, profile, control))?
+        let (code, text) = gn.os.Desk.run("", login_arguments(p, helper, profile, control), gn.os.SHORT_RUN)?
         let credential = text.trim()
         if code == 1 { .Closed } else if code == 2 { .TimedOut } else if code != 0 || credential.is_empty() { .Failed }
         else { try { .Session(Stores.session(start, credential)?) } catch { why => .Refused { credential: if p.cookies.is_empty() { "" } else { credential.clone() }, why } } }

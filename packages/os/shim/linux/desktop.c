@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <gio/gio.h>
 #include <gio/gunixfdlist.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -487,20 +488,95 @@ static int32_t processes(char **arg, int count, GnosBuffer *out) {
 }
 
 /* Runs a program without a window. The first line of the answer is its exit code. */
+/* The program gets a process group of its own, so that the limit stops its children too. */
+static void own_group(gpointer data) {
+    (void)data;
+    setpgid(0, 0);
+}
+
+/* Reads what is in the pipe now. 0 when it is empty, -1 at its end. */
+static int read_ready(int fd, int wait_ms, GnosBuffer *text) {
+    struct pollfd p = {.fd = fd, .events = POLLIN};
+    int ready = poll(&p, 1, wait_ms);
+    if (ready < 0) return errno == EINTR ? 0 : -1;
+    if (ready == 0) return 0;
+    char part[65536];
+    ssize_t got = read(fd, part, sizeof part);
+    if (got > 0) return gnos_buffer_add(text, part, (size_t)got) ? 1 : -1;
+    if (got < 0 && (errno == EINTR || errno == EAGAIN)) return 0;
+    return -1;
+}
+
+/* Runs `arg[2]` in the folder `arg[1]` and waits for it. `arg[0]` is the limit in seconds, "0" for none. At the
+ * limit the program and its children are stopped, the output is dropped and the answer is GNOS_ERR_TIMED_OUT,
+ * whatever the exit code. When the program ends, what it wrote is read and a child that keeps the pipe open is
+ * not waited for. */
 static int32_t run_program(char **arg, int count, GnosBuffer *out) {
     char *argv[258] = {0};
-    for (int n = 1; n < count; n++) argv[n - 1] = arg[n];
-    char *text = NULL;
-    int status = 0;
-    if (!g_spawn_sync(arg[0][0] != 0 ? arg[0] : NULL, argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_SEARCH_PATH, NULL,
-                      NULL, &text, NULL, &status, NULL))
-        return GNOS_ERR_FAILED;
-    char head[24];
-    snprintf(head, sizeof head, "%d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
-    gnos_buffer_text(out, head);
-    gnos_buffer_text(out, text);
-    g_free(text);
-    return GNOS_OK;
+    for (int n = 2; n < count && n - 2 < 257; n++) argv[n - 2] = arg[n];
+    char *rest = NULL;
+    errno = 0;
+    unsigned long long seconds = strtoull(arg[0], &rest, 10);
+    if (rest == arg[0] || *rest != 0 || errno != 0) return GNOS_ERR_FAILED;
+    if (seconds > 31536000ull) seconds = 31536000ull;
+    gint64 end = seconds > 0 ? g_get_monotonic_time() + (gint64)seconds * G_USEC_PER_SEC : 0;
+    GPid pid = 0;
+    int from = -1;
+    GError *error = NULL;
+    if (!g_spawn_async_with_pipes(arg[1][0] != 0 ? arg[1] : NULL, argv, NULL,
+                                  G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD, own_group,
+                                  NULL, &pid, NULL, &from, NULL, &error)) {
+        int32_t status = g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_NOENT)   ? GNOS_ERR_NOT_FOUND
+                         : g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_ACCES) ? GNOS_ERR_DENIED
+                                                                                      : GNOS_ERR_FAILED;
+        g_clear_error(&error);
+        return status;
+    }
+    GnosBuffer text = {0};
+    int code = 0, ended = 0, late = 0;
+    for (;;) {
+        pid_t got = waitpid(pid, &code, WNOHANG);
+        if (got == pid) {
+            ended = 1;
+            /* All that the program wrote is in the pipe now. */
+            while (from >= 0 && read_ready(from, 0, &text) > 0) {}
+            break;
+        }
+        if (got < 0 && errno != EINTR) break;
+        int wait_ms = from >= 0 ? 100 : 10;
+        if (end != 0) {
+            gint64 left = (end - g_get_monotonic_time()) / 1000;
+            if (left <= 0) {
+                late = 1;
+                break;
+            }
+            if (left < wait_ms) wait_ms = (int)left;
+        }
+        if (from < 0) {
+            g_usleep((gulong)wait_ms * 1000);
+        } else if (read_ready(from, wait_ms, &text) < 0) {
+            close(from);
+            from = -1;
+        }
+    }
+    if (from >= 0) close(from);
+    if (!ended) {
+        if (late) {
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+        }
+        while (waitpid(pid, &code, 0) < 0 && errno == EINTR) {}
+    }
+    g_spawn_close_pid(pid);
+    int32_t status = late ? GNOS_ERR_TIMED_OUT : GNOS_OK;
+    if (!late) {
+        char head[24];
+        snprintf(head, sizeof head, "%d\n", ended && WIFEXITED(code) ? WEXITSTATUS(code) : -1);
+        gnos_buffer_text(out, head);
+        if (text.len > 0) gnos_buffer_add(out, text.data, text.len);
+    }
+    free(text.data);
+    return status;
 }
 
 static void own_session(gpointer data) {
@@ -617,7 +693,7 @@ int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
     if (op == GNOS_OP_INSPECT && count == 1) return gnos_inspect(arg[0], out);
     if (op == GNOS_OP_FOLDER && count == 1) return gnos_folder(arg[0], out);
     if (op == GNOS_OP_PROGRAMS && count == 1) return gnos_programs(arg[0], out);
-    if (op == GNOS_OP_RUN && count > 1) return run_program(arg, count, out);
+    if (op == GNOS_OP_RUN && count > 2) return run_program(arg, count, out);
     if (op == GNOS_OP_SPAWN && count > 1) return spawn_program(arg, count, out);
     if (op == GNOS_OP_GIVE && count > 1) return give_text(arg, count);
     if (op == GNOS_OP_OPEN) return gnos_open((const uint8_t *)arg[0], strlen(arg[0]), 1);

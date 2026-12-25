@@ -1,1 +1,29 @@
-The first public version of GameNode Desktop.
+The first public version of GameNode Desktop, for Windows and Linux.
+
+What it does
+- One library for the games of your stores, with views, filters, favourites, collections, search and a command palette.
+- Starts your games and counts the time that you play: sessions, a recap after each session, a diary for each game, and a summary of each month and year.
+- Finds each game in the GameNode catalogue, with its cover and details, and shows your achievements.
+- Sends your library and play time to your GameNode profile, and the screenshots that you choose. You can also use the app without an account and sign in later.
+- English and Brazilian Portuguese.
+
+Stores
+- Windows: Steam, Epic Games, GOG, and the installed games of the Xbox app.
+- Linux: Steam, the games of Heroic and Lutris, and the games from the packages of your distribution.
+
+Only on Windows
+- DRM-free games and folder checks, save backups, game tools, and the copy of the picture of a session, a month or a year.
+- The tray: on Linux, closing the window quits the app.
+
+Install
+- Windows: start GameNode-Desktop-Setup-0.1.0.exe. It installs for your user only. The setup program has no code signature yet, so Windows SmartScreen shows "Windows protected your PC". Compare the SHA-256 of the file with the one on the release page. If it is the same, choose More info, then Run anyway.
+- Linux: unpack the .tar.gz and run ./install.sh. ./uninstall.sh removes the app. The app needs GTK 3, libsoup 3 and, for the sign-in to a store, WebKitGTK 4.1.
+- Uninstalling keeps your data.
+
+Updates
+The app looks for a new version once a day. You can switch this off in Settings > About. It installs only a version with the signature of GameNode. On Linux, start the app again after the update. A copy that no installer made only shows a link to the release page.
+
+Known limits
+- The Linux version was built and tried only on Ubuntu 26.04, x86-64.
+- Some parts were not tried with real accounts yet: adding games to GameNode and the sync, the play time that the app measures on the GameNode server, sending a screenshot, starting and installing Steam games, real Heroic and Lutris libraries, and the Xbox plugin with a real game.
+- On Windows at 150 % scale, the placeholder cover can show three dark pixels.

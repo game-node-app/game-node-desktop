@@ -131,3 +131,46 @@ fn sign_programs(files: Vec<str>, top: str) -> bool needs { std.sys.Env, std.sys
     }
     true
 }
+
+/// The public keys in the text of `update_keys.blood`, without the empty ones.
+pub fn keys_in(text: str) -> Vec<str> {
+    for line in text.lines() {
+        if !line.trim().starts_with("pub const UPDATE_KEYS") { continue }
+        let parts = line.split("\"")
+        // The texts are between the quotes, in the parts with an odd number.
+        return [parts[n].clone() for n in 0..parts.len() if n % 2u64 == 1u64 && !parts[n].trim().is_empty()]
+    }
+    []
+}
+
+/// An Ed25519 public key in base64.
+pub fn good_key(key: str) -> bool { (std.enc.base64_decode_vec(std.bytes.of_str(key), .Standard) ?? []).len() == 32u64 }
+
+/// Why a release cannot be made from this source; "" when it can. `notes` are the paths and texts of the notes,
+/// with "" for a file that is not there.
+pub fn release_problem(keys_text: str, notes: [(str, str)]) -> str {
+    let keys = keys_in(keys_text)
+    // A copy without a key never asks for an update. Nobody can give it one later.
+    if keys.is_empty() { return "$KEYS_FILE has no public key, so the copies of this release could never update themselves. Make the key first: docs/releasing.md, \"Once: make the key\"" }
+    for k in keys { if !good_key(k) { return "$KEYS_FILE has a text that is not an Ed25519 public key in base64" } }
+    for (path, text) in notes {
+        if text.is_empty() { return "$path is not there" }
+        let why = try { let _ = notes_text(text, path)?; "" } catch { Stop { why, .. } => why }
+        if !why.is_empty() { return why }
+    }
+    ""
+}
+
+/// What a build from a tag checks before it starts: the source has a key for the updates, and the notes.
+fn release_check(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    only(rest, [])?
+    let top = root()
+    let notes: Vec<(str, str)> = []
+    for language in ["en", "pt"] {
+        let path = "release-notes/$VERSION.$language.txt"
+        notes.push((path.clone(), if there("$top/$path") { text_of("$top/$path")? } else { "" }))
+    }
+    let why = release_problem(text_of("$top/$KEYS_FILE")?, notes)
+    if !why.is_empty() { fail stop(why) }
+    say("the source is ready for the release $VERSION")
+}

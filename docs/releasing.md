@@ -20,7 +20,8 @@ gives the files of the release that has the mark *Latest*. A draft and a pre-rel
 
 The app accepts an update only with a signature from your key. **Until a public key is in the source, the update is
 off**: the app asks nothing, and *Settings > About* says that this copy does not update itself. A copy that went out
-without a key can never update itself, so do this before the first public release.
+without a key can never update itself, so do this before the first public release. A build from a tag stops with a
+message while `update_keys.blood` has no public key or the environment `release` has no `GAMENODE_UPDATE_KEY`.
 
 1. Make the key pair in a folder outside the repository:
 
@@ -96,8 +97,10 @@ in front of the signature. No real certificate was used yet to check this.
    compares them as numbers and never installs an equal or older version. `scripts/gnb version` prints it.
 2. Write the notes: `release-notes/VERSION.en.txt` and `release-notes/VERSION.pt.txt`. Short plain text, at most 4000 bytes
    each. The app shows them under "What is new".
-3. Commit both, and put a tag such as `v0.2.0` on that commit.
-4. The workflow `Release` tests and builds, and makes a **draft** on GitHub with all files. Read it, try the
+3. Run `scripts/gnb release-check`. It stops when `update_keys.blood` has no public key, or when a note is missing,
+   empty or too long. The workflow runs it too, before it builds.
+4. Commit both, and put a tag such as `v0.2.0` on that commit.
+5. The workflow `Release` tests and builds, and makes a **draft** on GitHub with all files. Read it, try the
    setup program, and choose *Publish release* with *Set as the latest release*. The installed copies find it in a
    day.
 

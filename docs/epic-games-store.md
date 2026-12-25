@@ -130,6 +130,20 @@ core stays store-agnostic. GameNode will:
 The scheme check comes before the address is opened, because the app cannot see a missing handler from
 `xdg-open` today. The launcher runs from `/tmp/.mount_*`; that path must never be registered.
 
+### Launcher open, in the tray or closed
+
+On 2026-12-25 the short address `com.epicgames.launcher://apps/<artifactId>?action=launch`, given to the
+AppImage, started Prison Architect in each of these states:
+
+- **window closed, icon in the tray:** the new process ended soon, and the game started;
+- **closed from the tray:** the new process became the launcher, restored its session and started the game
+  about one second later, without a click.
+
+In the second state the launcher stays a child of the program that started it. `Ctrl+C` in that terminal ended
+the launcher, and the game went on. A game therefore must not count as ended because the launcher ended.
+
+The launcher itself comes from <https://store.epicgames.com/download>.
+
 This reuses the same `xdg-mime` shape that `gn.os.claim_scheme` uses for GameNode's own sign-in
 scheme. It is not implemented yet.
 
@@ -200,6 +214,19 @@ The engine starts the session at the earliest process that it attributes to the 
 had `proton` at 23:25:40 and the game at 23:25:44, so a session starts a few seconds after the wrapper.
 Epic's counter API provides the stored total, not the live session.
 
+### Epic's own time can be too short
+
+The launcher counts the time of the `proton` program that it started. The log of the launcher shows it
+(`Launch.SessionEnded`, `Playtime.Published`):
+
+| Game | Counted by the launcher |
+|---|---|
+| Torchlight II, 2026-12-24 | 25 min 14 s |
+| Prison Architect, four starts on 2026-12-25 | 6 to 7 s each |
+
+Prison Architect starts the launcher of Paradox and its first program ends after some seconds. The launcher then
+sends these seconds as the play time, although the game goes on. The process rule above sees the whole time.
+
 There is no fallback: the host does not read the `cwd` of a process, and a store with process rules is
 known only by the id. A process without the variable is not guessed.
 
@@ -222,7 +249,7 @@ known only by the id. A process without the variable is not guessed.
 The live “running for” timer was observed only as process start times during this spike. A complete
 session (start, elapsed time, stop and play-time submission) and the exact Proton command beyond
 the process table were not recorded. The short form
-`com.epicgames.launcher://apps/<artifactId>?action=launch`, given to the AppImage while the launcher was
-open, started Prison Architect. Also open: whether `artifactId` equals `appName` for a game with a
+`com.epicgames.launcher://apps/<artifactId>?action=launch` was given to the AppImage directly, not through a
+registered handler. Also open: whether `artifactId` equals `appName` for a game with a
 readable name, how an add-on is recorded, the short form with `action=install`, and native Linux builds,
 which the launcher names as a build platform. The URI handler is absent on the reference machine.

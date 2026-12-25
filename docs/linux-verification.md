@@ -41,3 +41,18 @@ Defects found:
   buffers. Open.
 
 This is one early run, not full Linux acceptance.
+
+## Sign-in address and keyring — 2026-12-25
+
+On WSL2 (Ubuntu), without a desktop:
+
+- `uninstall.sh` in a temporary `HOME`, with and without `XDG_DATA_HOME`: the entries of its copy
+  (`gamenode-blood.desktop` and `gamenode-blood-<id>.desktop`, in the folder of `XDG_DATA_HOME` and in
+  `~/.local/share/applications`) went; the entry of another copy and one of a launcher stayed. The former script left all of them.
+- `gnome-keyring-daemon` 50.0, extracted from its package into a temporary folder, on a private bus (`dbus-run-session`) with a
+  temporary `HOME` and `XDG_DATA_HOME`. With an unlocked default collection, the keyring tests of `gn.os` saved, read, changed
+  and deleted a secret. Without a default collection and without a window for the prompt, saving failed with no file, and
+  `dbus-monitor` showed `ReadAlias`, `CreateCollection` and `Prompt` for the save, and only `SearchItems` for the read.
+
+Not verified: a prompt that the user answers or closes, KDE's Secret Service, the sign-in window with a frame of another host,
+a real sign-in from the release `.tar.gz` on Arch with KDE and Firefox, a second copy, and `XDG_DATA_HOME` in a real session.

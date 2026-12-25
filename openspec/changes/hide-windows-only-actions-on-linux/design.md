@@ -43,7 +43,7 @@ In the engine:
 
 ### D3. The engine refuses too
 
-`AddWatch`, the answer of its dialog, and the tool commands that install, update, choose a target or fetch releases answer with the present message "not available on this system". No dialog opens and nothing is saved. `tool_tick` does nothing on Linux.
+`AddWatch` and the answer of its dialog answer with the present message "not available on this system". No dialog opens and nothing is saved. The tool commands that open the window for a game without a tool, install, update, choose a target or fetch releases do nothing: `ToolErrorCode` has no code for this, the contract stays as it is, and the window does not offer these commands on Linux. `tool_tick` does nothing on Linux.
 
 *Alternative considered:* change only the interface. The rule would then depend on every present and future button.
 

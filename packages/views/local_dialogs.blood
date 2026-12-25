@@ -185,23 +185,72 @@ fn join_arguments(list: [str]) -> str {
     std.text.join(out, " ")
 }
 
-/// Copies the saved game to the fields, when the editor opens or the saved game changed.
+/// Copies the saved game to the fields when the editor opens. When the saved game changes, only the fields whose
+/// saved value changed are written again, so that what the user typed stays.
 fn fill_editor(mut a: App, key: str, again: bool) {
     let .Some(r) = a.snap.local.registration(registration_id(key)) else { return }
     let mark = "${r.id}:${r.revision}"
     if !again && a.value("editor-for") == mark { return }
     a.values.insert("editor-for", mark)
-    a.set_text("ed-title", r.title)
-    a.set_text("ed-exe", r.executable)
-    a.set_text("ed-root", r.root)
-    a.set_text("ed-cwd", r.working_directory)
-    a.set_text("ed-args", join_arguments(r.arguments))
-    a.set_lines("ed-game", r.gameplay)
-    a.set_lines("ed-launch", r.launchers)
-    let usual = r.gameplay.is_empty() || (r.gameplay.len() == 1u64 && r.gameplay[0] == r.executable)
-    a.values.insert("ed-more", if usual && r.launchers.is_empty() { "" } else { "1" })
-    a.values.insert("ed-clear", "")
+    if again { let _ = a.values.remove("ed-wait"); let _ = a.values.remove("ed-error") }
+    fill_field(mut a, "ed-title", r.title, again)
+    fill_field(mut a, "ed-exe", r.executable, again)
+    fill_field(mut a, "ed-root", r.root, again)
+    fill_field(mut a, "ed-cwd", r.working_directory, again)
+    fill_field(mut a, "ed-args", join_arguments(r.arguments), again)
+    let game = fill_lines(mut a, "ed-game", r.gameplay, again)
+    let launch = fill_lines(mut a, "ed-launch", r.launchers, again)
+    if again || game || launch {
+        let usual = r.gameplay.is_empty() || (r.gameplay.len() == 1u64 && r.gameplay[0] == r.executable)
+        a.values.insert("ed-more", if usual && r.launchers.is_empty() { "" } else { "1" })
+    }
+    if again { a.values.insert("ed-clear", "") }
 }
+
+fn fill_field(mut a: App, name: str, saved: str, again: bool) {
+    let mark = "saved:$name"
+    if !again && a.value(mark) == saved { return }
+    a.set_text(name, saved)
+    a.values.insert(mark, saved.clone())
+}
+
+fn fill_lines(mut a: App, name: str, saved: Vec<str>, again: bool) -> bool {
+    let mark = "saved:$name"
+    let text = std.text.join(saved, "\n")
+    if !again && a.value(mark) == text { return false }
+    a.set_lines(name, saved)
+    a.values.insert(mark, text)
+    true
+}
+
+/// A Save waits for the answer of the engine: `ed-wait` is the count of answers before it.
+fn editor_waits(a: App) -> bool { !a.value("ed-wait").is_empty() }
+
+/// The answer to Save closes the editor, or keeps it with the reason. The editor of a game that is gone closes.
+fn editor_answer(mut a: App) {
+    for d in a.dialogs.clone() {
+        let .LocalEditor(key) = d else { continue }
+        if a.snap.local.registration(registration_id(key)) is .None { a.dialogs.retain(|x| x != d); let _ = a.values.remove("ed-wait"); continue }
+        let wait = a.value("ed-wait")
+        if wait.is_empty() || wait == "${a.snap.local.edit_answers}" { continue }
+        let _ = a.values.remove("ed-wait")
+        match a.snap.local.edit_error {
+            .None => { a.dialogs.retain(|x| x != d); let _ = a.values.remove("ed-error") }
+            .Some(e) => a.values.insert("ed-error", e.clone())
+        }
+    }
+}
+
+/// The editor that waits for this snapshot keeps it open and shows its error, so no toast tells it again.
+fn editor_keeps(a: App, s: gn.contract.Snapshot) -> bool {
+    let wait = a.value("ed-wait")
+    if wait.is_empty() || wait == "${s.local.edit_answers}" || s.local.edit_error is .None { return false }
+    for d in a.dialogs { if d is .LocalEditor(key) && s.local.registration(registration_id(key)) is .Some(_) { return true } }
+    false
+}
+
+/// Closing the editor drops the picked cover, but not while a Save may still use it.
+fn editor_stop(a: App, key: str) -> Msg { if editor_waits(a) { .Hide } else { .All([.Do(.Local(.DiscardCover(key.clone()))), .Hide]) } }
 
 /// The cover the editor shows, and whether it is one the user picked.
 fn editor_cover(a: App, key: str, r: gn.contract.Registration) -> (Option<str>, bool) {
@@ -212,7 +261,10 @@ fn editor_cover(a: App, key: str, r: gn.contract.Registration) -> (Option<str>, 
 }
 
 fn save_editor(mut a: App, key: str) {
+    if editor_waits(a) { return }
     let .Some(r) = a.snap.local.registration(registration_id(key)) else { return }
+    a.values.insert("ed-wait", "${a.snap.local.edit_answers}")
+    let _ = a.values.remove("ed-error")
     let (file, mine) = editor_cover(a, key, r)
     let next = gn.contract.Registration {
         title: a.text("ed-title").trim().clone(), executable: a.text("ed-exe").trim().clone(), root: a.text("ed-root").trim().clone(), working_directory: a.text("ed-cwd").trim().clone()
@@ -249,7 +301,8 @@ fn editor_left(a: App, mut v: ui.View<Msg>, key: str, r: gn.contract.Registratio
 
 fn editor(a: App, mut v: ui.View<Msg>, key: str) {
     let .Some(r) = a.snap.local.registration(registration_id(key)) else { return }
-    let stop: Msg = .All([.Do(.Local(.DiscardCover(key.clone()))), .Hide])
+    let stop = editor_stop(a, key)
+    let waiting = editor_waits(a)
     let spec = gn.uikit.ModalSpec { title: a.t("drmFree.gameSettings"), subtitle: a.tp("drmFree.gameSettingsSubtitle", [("game", r.title.clone())]), w: 640.0, h: 660.0, at: a.float("editor"), footer: true, close_label: a.t("drmFree.close") }
     let m = gn.uikit.modal(mut v, "editor", spec, stop, |e| drag("editor", e))
     let w = m.w - 40.0
@@ -257,6 +310,9 @@ fn editor(a: App, mut v: ui.View<Msg>, key: str) {
     let half = (w - 12.0) / 2.0
     let others = same_folder(a, r)
     v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        // The change was refused: the fields keep what the user typed.
+        let refused = a.value("ed-error")
+        if !refused.is_empty() { gn.uikit.callout(mut v, "refused", .Danger, .AlertTriangle, local_error(a, refused), "", w) }
         v.row("top", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
             editor_left(a, mut v, key, r)
             v.col("r", ui.Box { w: .Fixed { pt: right }, h: .Hug, gap: 16.0 }, |mut v| {
@@ -297,6 +353,7 @@ fn editor(a: App, mut v: ui.View<Msg>, key: str) {
         gn.uikit.button(mut v, "r", a.t("drmFree.removeFromLibraryEllipsis"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Trash) }, .All([stop.clone(), .Show(.RemoveLocal(key.clone()))]))
         gn.uikit.flex(mut v, "x")
         gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { h: 32.0 }, stop.clone())
-        gn.uikit.button(mut v, "s", a.t("drmFree.save"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Check) }, .All([.SaveEditor(key.clone()), .Hide]))
+        // The editor closes when the engine says that the change was saved.
+        gn.uikit.button(mut v, "s", a.t("drmFree.save"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Check), busy: waiting, disabled: waiting }, .SaveEditor(key.clone()))
     })
 }

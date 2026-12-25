@@ -26,7 +26,10 @@ pub enum LocalEvent {
     CoverPicked { id: str, epoch: u64, file: str, error: Option<gn.contract.CoverError> }
     Learned { id: str, revision: u64, programs: Vec<str> }
     Inferred { id: str, revision: u64, account: str, game: Option<gn.library.Game> }
-    Suggested { title: str, best: Option<gn.contract.SuggestionView>, rejected: bool }
+    /// `failed`: the catalog could not answer, which is no answer.
+    Suggested { title: str, best: Option<gn.contract.SuggestionView>, failed: bool }
+    /// The catalog could not answer a question of `enriched`; it is asked again later.
+    InferFailed { account: str, ask: Enriched }
     Enriched(Vec<Enriched>)
     SavePicked { id: str, path: str, error: str }
     SaveMade { save: Option<gn.store.Save>, error: str }
@@ -77,6 +80,10 @@ pub struct Local {
     asked: Set<str> = Set.new()
     titles: Map<str, Option<gn.contract.SuggestionView>> = Map.new()
     asking: bool = false
+    /// Questions about catalog games that wait for an account that may ask, or for `next_match`.
+    unasked: Vec<Enriched> = []
+    next_match: i64 = 0
+    next_suggest: i64 = 0
     // Sizes.
     sizing: bool = false
     next_size: i64 = 0
@@ -160,6 +167,8 @@ fn local_boot(mut c: Core, d: gn.store.LocalDocs) {
 /// The library of an account opened: its own names for the games come back.
 fn local_shown(mut c: Core) {
     c.local.tried = Map.new()
+    // `enrich` asks again for this account.
+    c.local.unasked = []
     c.local.titles = Map.new()
     for g in c.local.games.clone() {
         if g.r.removed { continue }
@@ -170,7 +179,24 @@ fn local_shown(mut c: Core) {
 }
 
 fn local_scan(mut c: Core, op: u64) { c.jobs.push(.Local(.Records { op, games: c.local.games.filter(|g| !g.r.removed) })) }
-fn local_scanned(mut c: Core) { show_sizes(mut c) }
+fn local_scanned(mut c: Core) { show_sizes(mut c); relink(mut c) }
+
+/// An older version lost the link of a game that took over a store game, and the time of one play then went to
+/// GameNode twice. A game whose program lies in the folder of an installed store game gets the link back, and
+/// GameNode takes back the measured time that the store counts. A game in another folder stays as it is: it may
+/// be a separate copy.
+fn relink(mut c: Core) {
+    // A change that runs would write its own copy of the game.
+    if c.local.busy { return }
+    let moved = false
+    for g in c.local.games.clone() {
+        if g.r.removed || !g.transferred.is_empty() { continue }
+        let .Some(e) = store_entry_of(c, g.r.executable) else { continue }
+        put_game(mut c, gn.store.LocalGame { transferred: e.key.clone(), ..g.clone() })
+        moved = true
+    }
+    if moved { measured_moved(mut c) }
+}
 
 // --- commands ----------------------------------------------------------------------------------
 
@@ -210,13 +236,17 @@ fn candidate_is(x: gn.contract.Candidate, g: gn.store.LocalGame) -> bool {
     false
 }
 
-/// A game that comes back keeps its id, and so its play time and its saves.
+/// What a new registration of a known game keeps of the old one: the id, and so its play time and its saves; the
+/// next revision; the custom cover; and the store entry whose play it took over.
+fn kept_from(old: gn.store.LocalGame, new: gn.store.LocalGame) -> gn.store.LocalGame {
+    gn.store.LocalGame { r: gn.contract.Registration { id: old.r.id.clone(), revision: old.r.revision + 1u64, custom_cover: old.r.custom_cover.clone(), ..new.r.clone() }, transferred: old.transferred.clone(), ..new.clone() }
+}
+
+/// A game that comes back is the old one.
 fn take_identity(c: Core, mut g: gn.store.LocalGame) {
     for old in c.local.games {
         if !old.r.removed || !(old.identity == g.identity || same_text(old.r.root, g.r.root) || same_text(old.r.executable, g.r.executable)) { continue }
-        g.r.id = old.r.id.clone()
-        g.r.revision = old.r.revision + 1u64
-        g.r.custom_cover = old.r.custom_cover.clone()
+        g = kept_from(old, g)
         return
     }
 }
@@ -227,23 +257,33 @@ fn picked(mut c: Core, replace: str, game: Option<gn.store.LocalGame>, error: st
     let g = found.clone()
     if !replace.is_empty() {
         let .Some(old) = game_of(c, replace) else { local_failed(mut c, bad_target()); return }
-        g.r = gn.contract.Registration { id: old.r.id.clone(), title: old.r.title.clone(), revision: old.r.revision + 1u64, arguments: old.r.arguments.clone(), custom_cover: old.r.custom_cover.clone(), ..g.r.clone() }
+        g = kept_from(old, g)
+        g.r.title = old.r.title.clone()
+        g.r.arguments = old.r.arguments.clone()
         put_game(mut c, g)
         finish(mut c, "")
         return
     }
     for old in c.local.games.clone() { if !old.r.removed && old.identity == g.identity { c.m.reveal_entry(old.key()); return } }
     take_identity(c, mut g)
-    if claim_of(c, g) is .Some(claim) { c.snap.local.pending_claim = .Some(claim); c.local.draft = .Some(move g); return }
+    // A game that comes back with its link was answered for already.
+    if g.transferred.is_empty() && claim_of(c, g) is .Some(claim) { c.snap.local.pending_claim = .Some(claim); c.local.draft = .Some(move g); return }
     put_game(mut c, g)
     c.m.reveal_entry(g.key())
     finish(mut c, "")
 }
 
+/// The installed store game in whose folder this program lies.
+fn store_entry_of(c: Core, executable: str) -> Option<gn.library.Entry> {
+    for e in c.m.entries.values_view() {
+        if e.installed && e.provider != MANUAL && !e.install_dir.trim().is_empty() && holds(e.install_dir, executable) { return .Some(e.clone()) }
+    }
+    .None
+}
+
 /// A store already installed a game in the folder of this program.
 fn claim_of(c: Core, g: gn.store.LocalGame) -> Option<gn.contract.PendingClaim> {
-    for e in c.m.entries.values_view() {
-        if !e.installed || e.provider == MANUAL || e.install_dir.trim().is_empty() || !holds(e.install_dir, g.r.executable) { continue }
+    if store_entry_of(c, g.r.executable) is .Some(e) {
         let seconds: Option<i64> = .None
         if c.m.playtime.get_view(e.key) is .Some(p) && p.seconds is .Some(s) { seconds = .Some(s - p.elsewhere) }
         return .Some(gn.contract.PendingClaim {
@@ -274,20 +314,31 @@ fn resolve_claim(mut c: Core, transfer: bool) {
     }
 }
 
+/// The answer to one Save of the game editor, which waits for it.
+fn edit_answer(mut c: Core, error: str) {
+    c.snap.local.edit_answers += 1u64
+    c.snap.local.edit_error = if error.is_empty() { .None } else { .Some(error.clone()) }
+}
+
+/// Ends the change of a Save, and answers it.
+fn edit_done(mut c: Core, error: str) { finish(mut c, error); edit_answer(mut c, error) }
+
 fn save_game(mut c: Core, r: gn.contract.Registration) {
-    if !start(mut c) { return }
-    let .Some(old) = active_game(c, r.id) else { finish(mut c, bad_target()); return }
-    if old.r.revision != r.revision { finish(mut c, changed()); return }
-    if r.custom_cover is .Some(f) { if !own_cover(r.id, f) { finish(mut c, bad_target()); return } }
+    // The change that runs belongs to somebody else, so it is not ended here.
+    if !start(mut c) { edit_answer(mut c, bad(.Busy, "another change runs").text); return }
+    let .Some(old) = active_game(c, r.id) else { edit_done(mut c, bad_target()); return }
+    if old.r.revision != r.revision { edit_done(mut c, changed()); return }
+    if r.custom_cover is .Some(f) { if !own_cover(r.id, f) { edit_done(mut c, bad_target()); return } }
     c.jobs.push(.Local(.Check { game: gn.store.LocalGame { r: r.clone(), ..old }, was: r.revision, fresh: true }))
 }
 
 /// The answer of the check that the edited paths are real.
 fn checked(mut c: Core, g: gn.store.LocalGame, was: u64, transfer: bool, error: str) {
-    if !error.is_empty() { finish(mut c, error); return }
+    if !error.is_empty() { if transfer { finish(mut c, error) } else { edit_done(mut c, error) }; return }
     if transfer { put_game(mut c, g); c.m.reveal_entry(g.key()); finish(mut c, ""); return }
-    let .Some(old) = active_game(c, g.r.id) else { finish(mut c, bad_target()); return }
-    if old.r.revision != was { finish(mut c, changed()); return }
+    // Without `transfer`, the check is the one of a Save.
+    let .Some(old) = active_game(c, g.r.id) else { edit_done(mut c, bad_target()); return }
+    if old.r.revision != was { edit_done(mut c, changed()); return }
     let next = gn.store.LocalGame { r: gn.contract.Registration { revision: was + 1u64, ..g.r.clone() }, ..g.clone() }
     put_game(mut c, next)
     c.local.epochs.insert(g.r.id.clone(), (c.local.epochs.lookup(g.r.id) ?? 0u64) + 1u64)
@@ -295,7 +346,7 @@ fn checked(mut c: Core, g: gn.store.LocalGame, was: u64, transfer: bool, error: 
     if old.r.custom_cover is .Some(f) { left.push(f.clone()) }
     if c.local.covers.lookup(g.r.id) is .Some(f) { left.push(f); let _ = c.local.covers.remove(g.r.id) }
     drop_covers(mut c, left)
-    finish(mut c, "")
+    edit_done(mut c, "")
 }
 
 fn remove_game(mut c: Core, id: str, allow: bool) {
@@ -419,7 +470,7 @@ fn take_offers(mut c: Core, offers: Vec<Offer>) -> Vec<str> {
         let known = false
         for old in c.local.games {
             if !old.r.removed && old.identity == g.identity { known = true }
-            if old.r.removed && old.rediscovery && (old.identity == g.identity || candidate_is(x, old)) { g.r.id = old.r.id.clone(); g.r.revision = old.r.revision + 1u64 }
+            if old.r.removed && old.rediscovery && (old.identity == g.identity || candidate_is(x, old)) { g = kept_from(old, g) }
         }
         if known { continue }
         put_game(mut c, g)
@@ -483,7 +534,7 @@ fn reviewed(mut c: Core, games: Vec<(str, gn.store.LocalGame)>, error: str) {
                 if old.r.removed { continue }
                 if old.identity == g.identity { g = old.clone(); kept = true; break }
                 // The check added this game with another of its programs.
-                if same_text(old.r.root, x.root) { g.r.id = old.r.id.clone(); g.r.revision = old.r.revision + 1u64; g.r.custom_cover = old.r.custom_cover.clone() }
+                if same_text(old.r.root, x.root) { g = kept_from(old, g); g.r.arguments = old.r.arguments.clone() }
             }
             if !kept { put_game(mut c, g) }
             if x.suggestion is .Some(s) { infer_game(mut c, g, .Some(gn.library.Game { id: s.game_id, name: s.title.clone(), release_year: s.year })) }
@@ -525,6 +576,7 @@ fn local_tick(mut c: Core) {
         let settled = c.local.changed_at > 0 && c.now - c.local.changed_at >= CALM_AFTER_CHANGE && c.now - c.local.scan_ended >= CALM_AFTER_SCAN
         if settled || c.now >= c.local.next_scan { c.local.changed_at = 0; discover(mut c, "") }
     }
+    ask_matches(mut c)
     ask_suggestion(mut c)
     drive_backups(mut c)
     size_tick(mut c)
@@ -563,12 +615,32 @@ fn enriched(mut c: Core, list: Vec<Enriched>) {
         let .Some(g) = active_game(c, x.id) else { continue }
         if g.r.revision != x.revision { continue }
         if x.save is .Some(s) { if !c.local.saves.any(|y| y.p.installation == x.id) { put_save(mut c, s) } }
-        let .Some(who) = x.who.clone() else { continue }
-        // Only an account may ask GameNode about the ids of the stores.
-        let guest = c.m.access is .Guest
-        if !(guest || c.auth.verified() is .Some(_)) || c.m.account.is_empty() { let _ = c.local.tried.remove(x.id); continue }
-        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), id: x.id.clone(), revision: x.revision, who, ids: if guest { [] } else { catalog_ids([s.info.clone() for s in c.stores], x.ids) } }))
+        if x.who is .None { continue }
+        c.local.unasked.retain(|y| y.id != x.id)
+        c.local.unasked.push(Enriched { save: .None, ..x.clone() })
     }
+    ask_matches(mut c)
+}
+
+/// Asks the catalog about the games of `unasked` when an account may ask and no failure is recent.
+fn ask_matches(mut c: Core) {
+    if c.local.unasked.is_empty() || c.now < c.local.next_match || c.m.account.is_empty() { return }
+    // Only an account may ask GameNode about the ids of the stores.
+    let guest = c.m.access is .Guest
+    if !(guest || c.auth.verified() is .Some(_)) { return }
+    for x in std.mem.take(mut c.local.unasked) {
+        let .Some(g) = active_game(c, x.id) else { continue }
+        let .Some(who) = x.who.clone() else { continue }
+        if g.r.revision != x.revision { continue }
+        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), ask: x.clone(), who, ids: if guest { [] } else { catalog_ids([s.info.clone() for s in c.stores], x.ids) } }))
+    }
+}
+
+/// The question waits, as the measured time does after a failure.
+fn infer_failed(mut c: Core, account: str, ask: Enriched) {
+    if account != c.m.account { return }
+    c.local.next_match = c.now + MEASURED_RETRY
+    if !c.local.unasked.any(|y| y.id == ask.id) { c.local.unasked.push(ask.clone()) }
 }
 
 fn infer_game(mut c: Core, g: gn.store.LocalGame, game: Option<gn.library.Game>) {
@@ -582,7 +654,7 @@ fn infer_game(mut c: Core, g: gn.store.LocalGame, game: Option<gn.library.Game>)
 
 /// Asks the catalog for the most likely game of one found title at a time.
 fn ask_suggestion(mut c: Core) {
-    if c.local.asking || c.m.account.is_empty() || !(c.m.access is .Guest || c.auth.verified() is .Some(_)) { return }
+    if c.local.asking || c.now < c.local.next_suggest || c.m.account.is_empty() || !(c.m.access is .Guest || c.auth.verified() is .Some(_)) { return }
     for x in c.local.found.clone() {
         if x.ignored || x.likely_non_game || x.suggestion is .Some(_) { continue }
         let title = gn.text.words(x.title)
@@ -594,9 +666,9 @@ fn ask_suggestion(mut c: Core) {
     }
 }
 
-fn suggested(mut c: Core, title: str, best: Option<gn.contract.SuggestionView>, rejected: bool) {
+fn suggested(mut c: Core, title: str, best: Option<gn.contract.SuggestionView>, failed: bool) {
     c.local.asking = false
-    if rejected { return }
+    if failed { c.local.next_suggest = c.now + MEASURED_RETRY; return }
     c.local.titles.insert(gn.text.words(title), best.clone())
     ask_suggestion(mut c)
 }
@@ -651,7 +723,8 @@ fn local_event(mut c: Core, e: LocalEvent) {
         .CoverPicked { id, epoch, file, error } => cover_picked(mut c, id, epoch, file, error)
         .Learned { id, revision, programs } => learned(mut c, id, revision, programs)
         .Inferred { id, revision, account, game } => { if active_game(c, id) is .Some(g) { if g.r.revision == revision && c.m.account == account { infer_game(mut c, g, game) } } }
-        .Suggested { title, best, rejected } => suggested(mut c, title, best, rejected)
+        .Suggested { title, best, failed } => suggested(mut c, title, best, failed)
+        .InferFailed { account, ask } => infer_failed(mut c, account, ask)
         .Enriched(list) => enriched(mut c, list)
         .Measured(m) => measured(mut c, m)
         .LaneFree => { c.local.lane_busy = false; next_in_lane(mut c) }

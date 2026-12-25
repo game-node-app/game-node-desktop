@@ -108,8 +108,18 @@ Rejected: closing on `local.busy` going back to false. Snapshots are grouped, so
   raises the question for new games, and the effect is only that measured time stays on this computer.
 - After the repair the total at GameNode goes down. That is the correction, and the release notes say so.
 
-## Open questions
+## Decided questions
 
-- **Silent or asked?** The plan links a damaged game without asking (D2). The other way is the present
-  conflict window for each such game, once. Recommended: silent, because the user chose this once for a damaged
-  game, and either choice counts the play once.
+- **Silent or asked?** Silent (D2), as the owner decided: the user chose this once for a damaged game, and either
+  choice counts the play once.
+
+## Notes from the implementation
+
+- D1: a removed game that is picked again and keeps its link does not show the conflict window again: the user
+  answered it for this game already.
+- D3: the `.Infer` job carries the question (`ask: Enriched`), and `.InferFailed` also carries the account, so that
+  a late failure for another account changes nothing. The wait is `MEASURED_RETRY` (300 seconds).
+- D4: the answer `Busy` sets only `edit_error`, not `LocalView.error`, so no toast tells it; the editor shows it. The
+  toast of a refusal is left out only while an open editor of a game that still exists waits for that answer.
+- Tests: the link tests are a new test in `local_tests.blood`, not an extension of the claim test. The test lab of
+  `engine_tests.blood` has a switch for "no network".

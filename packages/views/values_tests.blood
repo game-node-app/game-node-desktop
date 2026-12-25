@@ -130,7 +130,7 @@ test "a failed copy is explained in Portuguese too" {
     assert a.toasts[0].title == "Não foi possível copiar para a área de transferência. Tente novamente."
 }
 
-const PROBLEMS: [gn.contract.LocalProblem; 20] = [.NotHere, .BadTarget, .Changed, .PickerFailed, .GameListMissing, .FolderUnreadable, .Overlap, .DiskFailed, .LinkInBackup, .StopUnknown, .GameRunning, .NeedsPlace, .HelperMissing, .HelperFailed, .ChooseProfile, .PreviewFailed, .VersionMissing, .RestorePreviewFailed, .RecoveryFailed, .RestorePartial]
+const PROBLEMS: [gn.contract.LocalProblem; 21] = [.NotHere, .BadTarget, .Changed, .PickerFailed, .GameListMissing, .FolderUnreadable, .Overlap, .DiskFailed, .LinkInBackup, .StopUnknown, .GameRunning, .NeedsPlace, .HelperMissing, .HelperFailed, .ChooseProfile, .PreviewFailed, .VersionMissing, .RestorePreviewFailed, .RecoveryFailed, .RestorePartial, .Busy]
 
 test "the problems of local games and their saves have a text, without the detail for the log" {
     let a = app()

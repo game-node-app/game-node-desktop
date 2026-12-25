@@ -178,7 +178,8 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     }
     if error != a.seen.local {
         a.seen.local = error.clone()
-        if !error.is_empty() { let title = local_error(a, error); a.toast(Toast { id: "local", tone: .Danger, title }) }
+        // The game editor shows its own refusal.
+        if !error.is_empty() && !editor_keeps(a, s) { let title = local_error(a, error); a.toast(Toast { id: "local", tone: .Danger, title }) }
     }
 }
 
@@ -192,7 +193,7 @@ pub fn local_error(a: App, text: str) -> str {
         .StopUnknown => "drmFree.problemStopUnknown", .GameRunning => "drmFree.problemGameRunning", .NeedsPlace => "drmFree.problemNeedsPlace"
         .HelperMissing => "drmFree.problemHelperMissing", .HelperFailed => "drmFree.problemHelperFailed", .ChooseProfile => "drmFree.problemChooseProfile"
         .PreviewFailed => "drmFree.problemPreviewFailed", .VersionMissing => "drmFree.problemVersionMissing", .RestorePreviewFailed => "drmFree.problemRestorePreviewFailed"
-        .RecoveryFailed => "drmFree.problemRecoveryFailed", .RestorePartial => "drmFree.problemRestorePartial"
+        .RecoveryFailed => "drmFree.problemRecoveryFailed", .RestorePartial => "drmFree.problemRestorePartial", .Busy => "drmFree.problemBusy"
     })
 }
 

@@ -39,5 +39,5 @@ The script fetches when it keeps its own lock. It does so only when it must buil
 
 ## Risks / Trade-offs
 
-- **A batch runs the fetch once for each package.** With about 40 packages this adds one or two seconds to `check-all`. If the measurement in the tasks shows more, one fetch per distinct `package.lock` is enough.
+- **A batch runs the fetch once for each package.** With about 35 packages this adds one or two seconds to `check-all`. If the measurement in the tasks shows more, one fetch per distinct `package.lock` is enough.
 - **Without network and without the packages the task still fails.** The message is then the one of `blood pkg fetch`, which names the address it could not reach.

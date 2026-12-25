@@ -41,8 +41,9 @@ only the games that it changed.
 
 ### Requirement: Apply each migration once
 The application SHALL record the completed versions and apply each pending migration in order, in one
-transaction. Reopening a current database SHALL NOT run a migration again and SHALL NOT reset what is
-stored.
+transaction. Before the first of them it SHALL copy the database, as `desktop-data-copies` describes;
+without that copy no migration SHALL run. Reopening a current database SHALL NOT run a migration
+again and SHALL NOT reset what is stored.
 
 #### Scenario: Reopen current database
 - **WHEN** the application opens a database that already has the current schema
@@ -50,7 +51,13 @@ stored.
 
 #### Scenario: Upgrade an older schema
 - **WHEN** the application opens a supported older database
-- **THEN** pending migrations run in order and preserve existing settings
+- **THEN** it makes a copy of the file, and then the pending migrations run in order and preserve
+  existing settings
+
+#### Scenario: The copy cannot be made
+- **WHEN** an older database is opened and the disk has no room for the copy
+- **THEN** no migration runs, the file stays as it is, and the application says why its data is not
+  open
 
 ### Requirement: Fail safely on unusable local data
 If database access or a migration fails, the application SHALL report the local-storage problem without deleting or replacing the existing database. It SHALL reject a schema newer than it supports without modifying it.
@@ -66,7 +73,7 @@ If database access or a migration fails, the application SHALL report the local-
 ### Requirement: Never replace what could not be read
 After a read that failed, the application SHALL save nothing more in that run, because it knows less than
 the file and its next change would replace what it could not read. It SHALL show a notice that stays until
-the user closes it, with a way to open the data folder. A change that could not be saved SHALL also be shown.
+the user closes it, with a way to open the data folder and, for data that cannot be read, to go back to a copy. A change that could not be saved SHALL also be shown.
 
 #### Scenario: A value that cannot be read
 - **WHEN** a stored value cannot be read in the present shape
@@ -102,7 +109,7 @@ The local database SHALL retain window geometry and library layout across restar
 
 #### Scenario: Sign-out
 - **WHEN** the user signs out of GameNode
-- **THEN** the record of the last signed-in account is removed, and the next start without a session shows sign-in rather than a cached library
+- **THEN** the record of the last signed-in account is removed, and the cached library of that account is not shown until it signs in again
 
 ### Requirement: Persist the library cache per account
 The local database SHALL hold each detected entry with independent installed, owned and shared facts,
@@ -122,6 +129,11 @@ for a later sign-in.
 #### Scenario: Another GameNode account
 - **WHEN** a different GameNode account signs in under the same OS user
 - **THEN** it reads its own stored library, and the first account's entries and matches stay for it
+
+#### Scenario: The library of a guest
+- **WHEN** nobody is signed in
+- **THEN** the library, the play time and the choices are kept in a local account of this PC, and the
+  next account that signs in gets them
 
 #### Scenario: Steam sign-out keeps matches
 - **WHEN** the user signs out of Steam
@@ -168,22 +180,22 @@ The Steam session cookie SHALL use a credential slot and storage location separa
 - **THEN** the database contains no Steam cookie or short-lived API token
 
 ### Requirement: Persist playtime per account
-The local database SHALL store recorded sessions, open sessions with their last checkpoint, and the last accepted store total per game, each tied to the GameNode account it belongs to. Signing out SHALL keep them for a later sign-in by the same account. The database SHALL NOT store process lists or command lines.
+The local database SHALL store the play sessions, open ones with their last checkpoint, the counters read from the stores, and what GameNode last accepted: the store totals and the measured totals. Each SHALL belong to the library of one account or of the guest. Signing out SHALL keep them for a later sign-in by the same account. The database SHALL NOT store process lists or command lines.
 
-#### Scenario: Restart with queued sessions
-- **WHEN** the application restarts with sessions in the queue
-- **THEN** the same sessions, with the same ids and times, are still queued
+#### Scenario: Restart with sessions
+- **WHEN** the application restarts after recorded play
+- **THEN** the same sessions, with the same ids and times, are still there
 
 #### Scenario: Same account signs in again
 - **WHEN** an account signs out and later signs in again on the same PC
-- **THEN** its queued sessions and accepted totals are available again
+- **THEN** its sessions and accepted totals are available again
 
 #### Scenario: A database without play time
 - **WHEN** a database that holds no session and no total is opened
 - **THEN** each entry starts with no play time and the other data is unchanged
 
 ### Requirement: Persist sync preferences
-The local database SHALL keep the "Sync with GameNode" switch and whether its explanation was dismissed. A database without these values SHALL behave as sync on and explanation not yet dismissed. A value that cannot be read SHALL NOT be replaced, so that a user's opt-out is never lost.
+The local database SHALL keep the "Sync with GameNode" switch and whether its explanation was dismissed, also the part about measured play time. A database without these values SHALL behave as sync on and explanation not yet dismissed. A value that cannot be read SHALL NOT be replaced, so that a user's opt-out is never lost.
 
 #### Scenario: Sync setting survives restart
 - **WHEN** the user turns sync off and restarts the application
@@ -312,7 +324,7 @@ The application SHALL remember when the watched DRM-free folders were last check
 - **THEN** the status bar shows the last check as 12 minutes ago after the restart
 
 ### Requirement: Persist application preferences
-The local database SHALL keep, per PC and independent of the signed-in account, the Settings preferences added for startup (start with Windows, start minimized, close to tray), interface language, status bar, library start scope, discovery (check at startup, real-time watching), tools (automatic update checks, default channel) and each store's shared-games inclusion. Cover size SHALL be kept with the library layout. Each preference SHALL have a default and SHALL load before the window opens.
+The local database SHALL keep, per PC and independent of the signed-in account, the preferences of Settings: start with Windows, start minimized, close to tray, session recap, language, status bar, where to open, folder checks at start and in real time, the check for app updates, the check for tool updates and their channel, and each store's shared games. Cover size SHALL be kept with the library layout. Each SHALL have a default and SHALL load before the window opens.
 
 #### Scenario: Preferences survive restart
 - **WHEN** the user turns close-to-tray off, chooses English and Large covers, and restarts
@@ -320,7 +332,11 @@ The local database SHALL keep, per PC and independent of the signed-in account, 
 
 #### Scenario: Upgrade from a build without these preferences
 - **WHEN** an existing database without these preferences is opened
-- **THEN** every preference takes its default (autostart on, start minimized on, close to tray on, System language, status bar on, Last view, discovery at startup on, real-time watching on, automatic tool checks on, Stable channel, shared games included) and existing data is unchanged
+- **THEN** every preference takes its default (autostart on, start minimized on, close to tray on, session recap on, System language, status bar on, open in Home, discovery at startup on, real-time watching on, automatic app update checks on, automatic tool checks on, Stable channel, shared games included) and existing data is unchanged
+
+#### Scenario: A chosen scope from an earlier version
+- **WHEN** a database whose "Open in" was a fixed scope such as Installed is upgraded to the version that added Home
+- **THEN** that choice is kept, and only Last view becomes Home
 
 #### Scenario: Sign-out keeps PC preferences
 - **WHEN** the user signs out of GameNode and signs in with another account

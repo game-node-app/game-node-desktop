@@ -7,11 +7,19 @@ Link each detected game to the GameNode game it is, automatically by store id wh
 ## Requirements
 
 ### Requirement: Automatic match by store id
-For a store whose manifest names an external `category`, the application SHALL look up its detected ids with the existing external-game lookup of GameNode, in batches within the limits of the server. An id that maps to exactly one game SHALL be matched to it. Steam names category 1, and Epic names 1001 with the id in `namespace`.
+For a store whose manifest names an external `category`, the application SHALL look up its detected ids with the external-game lookup of GameNode, in batches within the limits of the server. With `uid_field`, the id SHALL come from that field of the record; with `category_field`, the category SHALL come from the record too. An id that maps to exactly one game SHALL be matched to it.
 
 #### Scenario: Steam game known to GameNode
 - **WHEN** a scan detects a Steam app id that GameNode maps to one game
 - **THEN** the entry is matched to that game and shows its title and cover
+
+#### Scenario: Categories of the bundled stores
+- **WHEN** the manifests of the bundled stores are read
+- **THEN** Steam names category 1, GOG 5, Xbox 11 with the id in `store_id`, and Epic Games 1001 with the id in `namespace`
+
+#### Scenario: Launcher with games of several stores
+- **WHEN** Heroic or Lutris reports a game with the category and the id of its own store in the record
+- **THEN** the game is looked up under that category, and a game without the two values stays unmatched until the user chooses a game or a suggestion by title
 
 #### Scenario: Large library
 - **WHEN** a scan detects more Steam games than one lookup request accepts
@@ -77,16 +85,48 @@ Matches chosen by the user SHALL be stored per GameNode account. Another account
 - **WHEN** user A picked matches, signs out, and user B signs in on the same PC
 - **THEN** B's library has none of A's chosen matches
 
+#### Scenario: A guest signs in
+- **WHEN** a guest picked matches and then signs in to an account
+- **THEN** the choices go to that account, and a choice that the account already has for an entry stays
+
 #### Scenario: Same account signs in again
 - **WHEN** user A signs out and later signs in again on the same PC
 - **THEN** A's chosen matches are restored
 
-### Requirement: Matching needs a verified session
-Lookups and searches SHALL be sent only with a verified session. Without one, entries SHALL keep their stored matches, and the match actions SHALL explain why they are unavailable.
+### Requirement: Matching needs GameNode
+Lookups by store id SHALL be sent only with a verified session. The search by title SHALL be sent with a verified session or for a guest. With a session that is not verified, or without a connection, entries SHALL keep their stored matches, and the match actions SHALL explain why they are unavailable.
 
 #### Scenario: Offline start with a cached library
 - **WHEN** the application opens the cached library while GameNode is unreachable
 - **THEN** stored matches and covers are shown, Match is disabled with an explanation, and lookups resume after the session is verified
+
+#### Scenario: Match without an account
+- **WHEN** a guest opens Match on an entry and confirms a search result
+- **THEN** the entry is matched to that game in the guest library
+
+#### Scenario: Automatic match without an account
+- **WHEN** a guest has an installed game whose store id could be looked up
+- **THEN** the application searches its title instead, one game at a time, and matches it only to a game with the same title
+- **AND** a game that was not found is searched again after a week
+
+### Requirement: What matching sends
+For a signed-in user, matching SHALL send the store ids of the visible store games. For a guest it SHALL send no store id, but the titles of the installed store games without a match. For both, it SHALL send the title of each DRM-free game, of each game found in a watched folder, and of an unmatched game that the user selects or matches by hand. It SHALL NOT send paths.
+
+#### Scenario: Signed-in user
+- **WHEN** a signed-in user has store games whose ids can be looked up
+- **THEN** their ids are sent, and their titles only when such a game has no match and the user selects it or opens Match
+
+#### Scenario: Guest
+- **WHEN** a guest has twenty installed store games without a match
+- **THEN** the titles of the games that have an id to look up are sent one after the other, without the ids
+
+#### Scenario: Game found in a watched folder
+- **WHEN** a watched folder has a possible game that the user did not add yet
+- **THEN** its title is sent to find a suggestion, with or without an account
+
+#### Scenario: DRM-free game of a signed-in user
+- **WHEN** the save list knows store ids for a DRM-free game
+- **THEN** its title and these ids are sent; for a guest only the title is sent
 
 ### Requirement: Infer a title before asking for a match
 For DRM-free entries, the application SHALL attempt title inference from executable product metadata, meaningful executable names and installation context, enriched by manifest evidence when available. Generic engine, launcher and maintenance names SHALL not establish an identity. It SHALL retain the detected title separately from the catalog title and allow the user to edit it.
@@ -138,7 +178,7 @@ Local-evidence matching SHALL obey existing account-specific chosen-match and no
 - **THEN** its old result cannot replace the repaired entry's current match
 
 ### Requirement: Match suggestions in the detail pane
-With a verified session, selecting one unmatched or ambiguous entry SHALL search GameNode for its detected title and show up to two suggestions scored by title similarity and release year, each with its confidence. Only suggestions at 40% or more SHALL be shown. Use SHALL match the entry to that game as a chosen match. Entries marked as not a game SHALL NOT get suggestions.
+With a verified session or for a guest, selecting one unmatched or ambiguous entry SHALL search GameNode for its detected title and show up to two suggestions scored by title similarity and release year, each with its confidence. Only suggestions at 40% or more SHALL be shown. Use SHALL match the entry to that game as a chosen match. Entries marked as not a game SHALL NOT get suggestions.
 
 #### Scenario: Suggestions shown
 - **WHEN** the user selects an unmatched DRM-free entry detected as "hollow_knight"

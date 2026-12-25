@@ -47,7 +47,7 @@ With any filter, sort, grouping or view mode different from the default, or a sc
 - **THEN** Save is disabled and the dialog says that a view with this name already exists
 
 ### Requirement: Apply, rename and delete saved views
-Selecting a saved view SHALL apply its scope, filters, sort, grouping and view mode and mark it active until any of those change. Each view SHALL show the count of rows it would show now. Its context menu SHALL offer Rename and Delete; Delete SHALL ask for confirmation. Saved views SHALL belong to the signed-in account.
+Selecting a saved view SHALL apply its scope, filters, sort, grouping and view mode and mark it active until any of those change. Each view SHALL show the count of rows it would show now. Its context menu SHALL offer Rename and Delete; Delete SHALL ask for confirmation. Saved views SHALL belong to the open library, of an account or of the guest.
 
 #### Scenario: Apply a view
 - **WHEN** the user selects a saved view

@@ -45,6 +45,9 @@ same step as the run before it, and replace its result in `bulk_run` before the 
 `close_add` removes a single run (`account.blood:144`). If its write is already on the way, the next run could read
 the entry before that write lands. So `close_add` removes the run only before its write. After that the run
 goes on to its end like a hidden batch, and its notice tells the result. When a run is removed, the next one starts.
+A single add whose write failed after its dialog closed tells the failure in its notice; with the dialog open, the
+dialog shows the error as before. `finish` starts the next run only after it set the result of the run that ended, so
+that a next run that ends at once does not come first.
 
 ### D4. Known means `membership_of`
 

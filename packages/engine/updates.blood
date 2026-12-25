@@ -44,7 +44,7 @@ pub struct Updates {
 
 fn update_ask(c: Core) -> UpdateAsk {
     let s = c.setup.clone()
-    UpdateAsk { base: s.updates, keys: s.update_keys.filter(|k| !k.is_empty()), version: s.info.version.clone(), windows: s.windows, exe: s.exe, paths: s.paths }
+    UpdateAsk { base: s.updates, keys: s.update_keys.filter(|k| !k.is_empty()), version: s.info.version.clone(), windows: s.windows, exe: s.exe, image: s.image, paths: s.paths }
 }
 
 fn updates_on(c: Core) -> bool { c.setup.update_keys.any(|k| !k.is_empty()) }

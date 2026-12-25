@@ -12,6 +12,8 @@ pub struct Setup {
     pub storage: gn.contract.StorageMethod = .SecretService
     /// The command that starts this program; the login startup uses it.
     pub exe: str = ""
+    /// `exe` is an AppImage.
+    pub image: bool = false
     pub home: str = ""
     /// The folder of the entries of programs on Linux, for the sign-in address.
     pub apps: str = ""

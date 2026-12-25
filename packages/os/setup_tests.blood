@@ -159,3 +159,11 @@ test "the old entry and the entries of programs that are gone are not given the 
         }
     }
 }
+
+test "an AppImage is known by its folder, and another one that started this program is not taken for it" {
+    assert image_of("/tmp/.mount_Game/gamenode", "/home/a/Game Node.AppImage", "/tmp/.mount_Game") == "/home/a/Game Node.AppImage"
+    assert image_of("/tmp/.mount_Game/gamenode", "/home/a/G.AppImage", "/tmp/.mount_Game/") == "/home/a/G.AppImage"
+    assert image_of("/opt/gamenode/gamenode", "/home/a/Other.AppImage", "/tmp/.mount_Other").is_empty()
+    assert image_of("/tmp/.mount_Game2/gamenode", "/home/a/G.AppImage", "/tmp/.mount_Game").is_empty()
+    for x in [("", "/tmp/m"), ("G.AppImage", "/tmp/m"), ("/a/G.AppImage", ""), ("/a/G.AppImage", "/")] { assert image_of("/tmp/m/gamenode", x.0, x.1).is_empty() }
+}

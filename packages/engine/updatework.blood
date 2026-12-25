@@ -24,7 +24,7 @@ const UPDATE_SLOT: u64 = 1
 const UPDATE_LOOK: i64 = 200
 
 /// What a worker must know about this copy of the app.
-pub struct UpdateAsk { pub base: str, pub keys: Vec<str>, pub version: str, pub windows: bool, pub exe: str, pub paths: gn.os.DataPaths }
+pub struct UpdateAsk { pub base: str, pub keys: Vec<str>, pub version: str, pub windows: bool, pub exe: str, pub image: bool = false, pub paths: gn.os.DataPaths }
 
 pub enum UpdateJob {
     /// Removes what older downloads left.
@@ -77,14 +77,14 @@ pub fn update_job(j: UpdateJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Na
 /// A setup program that still runs keeps its file; the next start removes it.
 fn clean_updates(p: gn.os.DataPaths) needs { std.sys.Fs } { let _ = try { if there(p.updates_dir()) { std.sys.Fs.remove_tree(p.updates_dir())? }; true } catch { _ => false } }
 
-/// The folder of this copy when an installer made it, or "". Only such a copy may be replaced: for another
-/// one an installer would make a second copy.
+/// The folder of this copy when it can be replaced, or "". On Windows an installer must have made it: for another
+/// copy the setup program would make a second one. On Linux it must be an AppImage.
 fn installed_in(ask: UpdateAsk) -> str needs { std.sys.Fs } {
     let dir = gn.contract.folder_of(ask.exe)
     if dir.is_empty() { return "" }
-    let mark = try { std.sys.Fs.read_text(gn.os.join(dir, if ask.windows { ".gamenode-desktop-install.json" } else { ".gamenode-desktop-install" }))? } catch { _ => return "" }
-    let ours = if ask.windows { mark.contains("\"app.gamenode.desktop.blood\"") } else { mark.lines().any(|l| l == "product=app.gamenode.desktop.blood") }
-    if ours { dir } else { "" }
+    if !ask.windows { return if ask.image && there(ask.exe) { dir } else { "" } }
+    let mark = try { std.sys.Fs.read_text(gn.os.join(dir, ".gamenode-desktop-install.json"))? } catch { _ => return "" }
+    if mark.contains("\"app.gamenode.desktop.blood\"") { dir } else { "" }
 }
 
 // --- the description ----------------------------------------------------------------------------
@@ -131,7 +131,7 @@ pub fn read_update(text: Vec<u8>, signature: Vec<u8>, keys: Vec<str>, version: s
     // An old description with a good signature must not bring an old version back.
     if gn.plugin.compare(u.version, version) <= 0 { return .None }
     let .Some(f) = u.files.lookup(if windows { "windows-x64" } else { "linux-x64" }) else { return .None }
-    if !plain_file(f.name, if windows { ".exe" } else { ".tar.gz" }) || !is_sha(f.sha256) || f.size == 0u64 { fail gn.contract.UpdateTrouble.Unreadable }
+    if !plain_file(f.name, if windows { ".exe" } else { ".AppImage" }) || !is_sha(f.sha256) || f.size == 0u64 { fail gn.contract.UpdateTrouble.Unreadable }
     if f.size > UPDATE_MOST { fail gn.contract.UpdateTrouble.TooLarge }
     .Some((UpdateOffer { version: u.version.clone(), date: clean_notes(u.date), notes_en: clean_notes(u.notes.en), notes_pt: clean_notes(u.notes.pt), size: f.size }, UpdateFile { path: f.name.clone(), size: f.size, sha256: f.sha256.clone() }))
 }
@@ -213,7 +213,7 @@ fn fetch_file(seq: u64, ask: UpdateAsk, f: UpdateFile, dir: str, ex: std.sync.Sh
 
 // --- the installation ---------------------------------------------------------------------------
 
-fn run_installer(ask: UpdateAsk, f: UpdateFile) -> () needs { gn.os.Desk, std.sys.Fs } fails { gn.contract.UpdateTrouble } {
+fn run_installer(ask: UpdateAsk, f: UpdateFile) -> () needs { gn.os.Desk, gn.os.Native, std.sys.Fs } fails { gn.contract.UpdateTrouble } {
     let dir = installed_in(ask)
     if dir.is_empty() { fail gn.contract.UpdateTrouble.Installer }
     check_file(f)?
@@ -222,30 +222,22 @@ fn run_installer(ask: UpdateAsk, f: UpdateFile) -> () needs { gn.os.Desk, std.sy
         try { let _ = gn.os.Desk.spawn(gn.contract.folder_of(f.path), [f.path.clone(), "--update", "--dir", dir])? } catch { _ => fail gn.contract.UpdateTrouble.Installer }
         return
     }
-    let out = gn.os.join(gn.contract.folder_of(f.path), "package")
-    unpack_update(f.path, out)?
-    let (code, _) = try { gn.os.Desk.run(gn.os.join(out, "GameNode"), ["env", "GAMENODE_INSTALL_DIR=$dir", "bash", "./install.sh"], gn.os.SHORT_RUN)? } catch { _ => fail gn.contract.UpdateTrouble.Installer }
-    if code != 0 { fail gn.contract.UpdateTrouble.Installer }
+    replace_image(ask.exe, f)?
 }
 
-/// The names in an archive are all files and folders below `GameNode`. `long` is `tar -tv`: the first letter
-/// of a line is the kind. `short` is `tar -t`, where a strange name has a `\`.
-pub fn good_archive(long: str, short: str) -> bool {
-    let kinds = long.lines().filter(|l| !l.is_empty())
-    let names = short.lines().filter(|l| !l.is_empty())
-    if names.is_empty() || kinds.len() != names.len() || kinds.any(|l| !l.starts_with("-") && !l.starts_with("d")) { return false }
-    names.all(|n| { let p = if n.ends_with("/") { n[0u64..n.len() - 1u64].clone() } else { n.clone() }; gn.plugin.safe_path(p) && (p == "GameNode" || p.starts_with("GameNode/")) })
-}
-
-/// Unpacks an archive of Linux. A link, a device or a path that leaves the folder stops it before the first file.
-fn unpack_update(archive: str, out: str) -> () needs { gn.os.Desk, std.sys.Fs } fails { gn.contract.UpdateTrouble } {
-    try {
-        let long = gn.os.Desk.run("", ["env", "LC_ALL=C", "tar", "-tvzf", archive.clone()], gn.os.SHORT_RUN)?
-        let short = gn.os.Desk.run("", ["env", "LC_ALL=C", "tar", "-tzf", archive.clone()], gn.os.SHORT_RUN)?
-        if long.0 != 0 || short.0 != 0 || !good_archive(long.1, short.1) { fail gn.contract.UpdateTrouble.Installer }
-        std.sys.Fs.make_dir_all(out)?
-        if gn.os.Desk.run("", ["tar", "-xzf", archive.clone(), "-C", out.clone(), "--no-same-owner"], gn.os.SHORT_RUN)?.0 != 0 { fail gn.contract.UpdateTrouble.Disk }
-    } catch { gn.os.DeskError.NotFound => fail gn.contract.UpdateTrouble.Installer, std.sys.IoError { .. } => fail gn.contract.UpdateTrouble.Disk, _ => fail gn.contract.UpdateTrouble.Installer }
+/// Puts the new AppImage in the place of the old one, whole or not at all. The program that runs keeps the old file.
+fn replace_image(exe: str, f: UpdateFile) -> () needs { gn.os.Native, std.sys.Fs } fails { gn.contract.UpdateTrouble } {
+    // The download can be on another disk, so the file first goes beside the old one.
+    let next = "$exe.new"
+    let done = try {
+        if there(next) { std.sys.Fs.remove(next)? }
+        let _ = std.sys.Fs.copy_file_with(f.path, next, std.sys.CopyOptions {})?
+        check_file(UpdateFile { path: next.clone(), ..f.clone() })?
+        if gn.os.Native.chmod(next, 493u32) != 0i32 { false } else { std.sys.Fs.rename(next, exe)?; true }
+    } catch { _ => false }
+    if done { return }
+    let _ = try { std.sys.Fs.remove(next)?; true } catch { _ => false }
+    fail gn.contract.UpdateTrouble.Installer
 }
 
 /// The new process waits for the end of this one, as after a change of the saved data.

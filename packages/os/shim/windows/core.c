@@ -76,6 +76,12 @@ int32_t gnos_chmod(const uint8_t *path, size_t len, uint32_t mode) {
     return GNOS_ERR_UNSUPPORTED;
 }
 
+/* Only an AppImage needs it. */
+void gnos_unset(const uint8_t *name, size_t len) {
+    (void)name;
+    (void)len;
+}
+
 uint64_t gnos_uid(void) { return 0; }
 
 uint32_t gnos_fixed_drives(void) {

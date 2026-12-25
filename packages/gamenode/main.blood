@@ -75,9 +75,11 @@ fn server(name: str, usual: str) -> Option<str> needs { std.sys.Env } {
 
 fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: str, exe: str, api: str, web: str, updates: str) -> u8 needs { ui.WindowHost, gn.os.Native, gn.net.Http, gn.os.Desk, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let info = app_info(paths, assets)
-    let helper = gn.os.join(gn.contract.folder_of(exe), "gamenode-login")
+    // In an AppImage, `exe` is the file of the user, and the other programs are beside this one.
+    let own = gn.os.own_path()
+    let helper = gn.os.join(gn.contract.folder_of(own), "gamenode-login")
     if info.windows { helper.push(".exe") }
-    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, hidden: start.background, info: info.clone(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), home: home.clone(), apps: gn.os.applications_dir(std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "", home), api: api.clone(), web: web.clone(), updates: updates.clone(), update_keys: [UPDATE_KEYS[0].clone(), UPDATE_KEYS[1].clone()], login_helper: helper, official_dir: plugins.clone(), texts_en: host_texts(.En), texts_pt: host_texts(.PtBr), save_tool: gn.engine.SaveTool.beside(gn.contract.folder_of(gn.os.own_path()), paths.data_dir()) }
+    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, hidden: start.background, info: info.clone(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), image: exe != own, home: home.clone(), apps: gn.os.applications_dir(std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "", home), api: api.clone(), web: web.clone(), updates: updates.clone(), update_keys: [UPDATE_KEYS[0].clone(), UPDATE_KEYS[1].clone()], login_helper: helper, official_dir: plugins.clone(), texts_en: host_texts(.En), texts_pt: host_texts(.PtBr), save_tool: gn.engine.SaveTool.beside(gn.contract.folder_of(own), paths.data_dir()) }
     // Until the tray answers, a start without a window must not open one.
     if start.background { setup.info.background_supported = true }
     icon(assets, if info.system_pt_br { setup.texts_pt } else { setup.texts_en })
@@ -135,6 +137,7 @@ fn claimed(dir: str, asked: str, again: bool) -> gn.os.Instance needs { gn.os.Na
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
+        let image = gn.os.take_image()
         if card_image() is .Some(code) { return code }
         let start = arguments()
         let paths = gn.os.DataPaths.resolve() ?? gn.os.DataPaths.at(".")
@@ -150,10 +153,10 @@ pub fn main() -> u8 {
             // Two processes on one database could lose data: a restore changes the file under the other one.
             .Failed => { std.sys.Stdio.eprintln("GameNode runs already for this data folder and does not answer"); return 1u8 }
         }
-        let exe = gn.os.own_path()
+        let own = gn.os.own_path()
         let assets = assets_folder()
         // The plugins of the app: one folder each.
-        let plugins = std.sys.Env.var_non_empty("GAMENODE_PLUGINS") ?? gn.os.join(gn.contract.folder_of(exe), "plugins")
+        let plugins = std.sys.Env.var_non_empty("GAMENODE_PLUGINS") ?? gn.os.join(gn.contract.folder_of(own), "plugins")
         let home = std.sys.Env.var_non_empty(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
         let api = match server("GAMENODE_SERVER_URL", gn.account.SERVER_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_SERVER_URL is not a valid address"); return 1u8 } }
         let web = match server("GAMENODE_WEB_URL", gn.account.WEB_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_WEB_URL is not a valid address"); return 1u8 } }
@@ -162,7 +165,7 @@ pub fn main() -> u8 {
         let other = std.sys.Env.var_non_empty("GAMENODE_DATA_DIR")
         let service = if other is .Some(d) { "${gn.os.SECRET_SERVICE} $d" } else { gn.os.SECRET_SERVICE.clone() }
         provide { gn.net.Http.Live, gn.os.Desk.Live(paths.private_dir(), service) } {
-            run(start, paths, assets, plugins, home, exe, api, web, updates)
+            run(start, paths, assets, plugins, home, if image.is_empty() { own } else { image }, api, web, updates)
         }
     }
 }

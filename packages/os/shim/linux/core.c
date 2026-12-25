@@ -91,6 +91,13 @@ int32_t gnos_chmod(const uint8_t *path, size_t len, uint32_t mode) {
     return chmod(text, (mode_t)mode) == 0 ? GNOS_OK : GNOS_ERR_FAILED;
 }
 
+void gnos_unset(const uint8_t *name, size_t len) {
+    char text[GNOS_PATH_MAX];
+    if (copy_path(name, len, text) == GNOS_OK) {
+        (void)unsetenv(text);
+    }
+}
+
 uint64_t gnos_uid(void) { return (uint64_t)getuid(); }
 
 uint32_t gnos_fixed_drives(void) { return 0; }

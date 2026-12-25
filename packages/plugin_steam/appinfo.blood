@@ -222,8 +222,9 @@ fn is_shard(name: str) -> bool {
 }
 
 /// The cache from the sharded layout Steam writes now, or `None` when it has no such files.
-fn read_shards(dir: str, wanted: Set<u64>) -> Option<AppInfo> needs { std.sys.Fs } {
-    if !is_folder(dir) { return .None }
+fn read_shards(cache: str, wanted: Set<u64>) -> Option<AppInfo> needs { std.sys.Fs } {
+    let dir = real(cache)
+    if dir.is_empty() { return .None }
     let shards: Vec<str> = []
     for name in names_in(dir) { if is_shard(name.clone()) { shards.push(name.clone()) } }
     if shards.is_empty() || shards.len() > MAX_SHARDS { return .None }

@@ -55,8 +55,6 @@ pub fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
-pub fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
-
 /// The Steam account that played last on this computer.
 fn recent_account(root: str) -> str needs { std.sys.Fs } {
     let best = ""
@@ -94,7 +92,8 @@ pub fn Compat.read(root: str, apps: Vec<str>) -> Compat needs { std.sys.Fs } {
     let dir = join(root, "compatibilitytools.d")
     for name in names_in(dir) {
         let at = join(dir, name)
-        let file = if is_folder(at) { join(at, "compatibilitytool.vdf") } else if std.text.lower(name) == "compatibilitytool.vdf" { at } else { continue }
+        let folder = real(at)
+        let file = if !folder.is_empty() { join(folder, "compatibilitytool.vdf") } else if std.text.lower(name) == "compatibilitytool.vdf" { at } else { continue }
         let (made, _) = tree(file, "compatibilitytools")
         for t in list(inner(made, "compat_tools")) { if is_block(t.1) { c.custom.push(Named { key: std.text.lower(t.0.trim()), name: clean(plain(t.1, "display_name")), systems: systems(plain(t.1, "from_oslist")) }) } }
     }

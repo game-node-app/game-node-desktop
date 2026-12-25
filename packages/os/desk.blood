@@ -78,9 +78,8 @@ pub shareable service Desk {
     fn reg_delete(key: str, name: str) -> () fails { DeskError }
 }
 
-/// The label of our items in Credential Manager and the Secret Service. It is not the name the
-/// released app uses, so both can stay on one computer.
-pub const SECRET_SERVICE: str = "GameNode Desktop Blood"
+/// The label of our items in Credential Manager and the Secret Service.
+pub const SECRET_SERVICE: str = "GameNode Desktop"
 
 /// The seconds that `Desk.run` gives a short helper program, such as a question about a version.
 pub const SHORT_RUN: u64 = 300

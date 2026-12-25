@@ -892,6 +892,10 @@ test "the message of an update has its actions and is quiet when the engine says
         assert !text.is_empty() && !text.starts_with("updates.") && !seen.contains(text)
         seen.push(text)
     }
+    let named = updated(.Available, .Some(.GameRunning))
+    named.updates.game = "Chess"
+    a.show(named)
+    assert update_body(a).starts_with("Chess ")
     // Linux does not promise an automatic restart, and Ready does not repeat the download size.
     let lx = updated(.Installing)
     lx.info.windows = false

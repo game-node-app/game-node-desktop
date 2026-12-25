@@ -12,8 +12,8 @@
     <Binary Id="Setup" SourceFile="$(var.Setup)" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Component Id="Mark" Guid="0E5D9F37-6D3B-4B52-8B0A-0C4C2A1E7D11">
-        <RegistryValue Root="HKCU" Key="Software\GameNode\Desktop Blood" Name="Msi" Type="string" Value="$(var.Version)" KeyPath="yes" />
+      <Component Id="Mark" Guid="8F1C6A52-2B7E-4D0D-A4C3-51E9D7B06F38">
+        <RegistryValue Root="HKCU" Key="Software\GameNode Desktop" Name="Msi" Type="string" Value="$(var.Version)" KeyPath="yes" />
       </Component>
     </Directory>
     <Feature Id="App" Level="1">

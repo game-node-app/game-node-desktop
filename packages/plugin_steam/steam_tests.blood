@@ -152,6 +152,33 @@ fn t_libraries(root: str, paths: Vec<str>) needs { std.sys.Fs } fails { std.sys.
 
 fn t_scan(roots: Vec<str>) -> Scan needs { std.sys.Fs } { let last: Map<str, Map<str, str>> = Map.new(); scan(roots, false, mut last) }
 
+/// `executable` of a record; "-" when the record does not have it.
+fn t_program(s: Scan, id: str) -> str { for r in s.records { if r.id == id { return r.fields.lookup("executable").unwrap_or("-") } }; "gone" }
+
+test "on Windows a program that is not a game never counts as a running game" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-steam")?
+        defer dir.close()?
+        let root = normalize(std.sys.Fs.resolve(dir.path())?)
+        for id in ["10", "431960", "50"] { t_app("$root/steamapps", id)? }
+        let cache = "$root/appcache/appinfo/appinfo_00.vdf"
+        let apps: Vec<(u64, str)> = [(10u64, "\"appinfo\" { \"common\" { \"type\" \"Game\" } }"), (431960u64, "\"appinfo\" { \"common\" { \"type\" \"Application\" } }")]
+        put_bytes(cache, shard_file(apps, [16u64, 16u64])?)?
+        let last: Map<str, Map<str, str>> = Map.new()
+        let s = scan([root.clone()], false, mut last)
+        // Steam knows nothing about 50, so it stays a game.
+        assert s.records.len() == 3u64 && t_program(s, "10") == "-" && t_program(s, "431960").is_empty() && t_program(s, "50") == "-"
+        // Steam writes the file at this moment: the last answer stays.
+        put_bytes(cache, [1u8, 2u8])?
+        let again = scan([root.clone()], false, mut last)
+        assert t_program(again, "10") == "-" && t_program(again, "431960").is_empty()
+        // On Linux the process rules find the program, and the record says nothing.
+        put_bytes(cache, shard_file(apps, [16u64, 16u64])?)?
+        let other: Map<str, Map<str, str>> = Map.new()
+        assert t_program(scan([root.clone()], true, mut other), "431960") == "-"
+    }
+}
+
 test "a root that is a link gives its games" {
     if std.os.windows() { return }
     provide { std.sys.Host } {

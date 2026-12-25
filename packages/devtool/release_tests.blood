@@ -84,5 +84,5 @@ test "each version is another product of the .msi, and the commands name the ins
     assert g == guid_of("0.1.0") && g != guid_of("0.1.1") && g.len() == 36u64
     assert [p.len() for p in g.split("-")] == [8u64, 4u64, 4u64, 4u64, 12u64]
     // The text goes in a statement between ' and '.
-    for (_, _, _, command) in msi_actions() { assert !command.contains("'") && command.contains("\\GameNode Desktop Blood") }
+    for (_, _, _, command) in msi_actions() { assert !command.contains("'") && command.contains("\\GameNode Desktop") }
 }

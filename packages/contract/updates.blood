@@ -54,6 +54,8 @@ pub struct UpdateView {
     pub received: u64 = 0
     pub checked_at: Option<i64> = .None
     pub trouble: Option<UpdateTrouble> = .None
+    /// The game of `.GameRunning`; "" when its name is not known.
+    pub game: str = ""
     /// The message over the pages may show: no game runs, and the user did not put this version off.
     pub notice: bool = false
 }

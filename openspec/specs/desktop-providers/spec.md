@@ -238,6 +238,8 @@ The Steam scanner SHALL read every library folder that `libraryfolders.vdf` list
 its install folder exists. Steam runtimes, Proton builds and redistributables SHALL NOT appear, from
 the manifest's excluded ids and from the app type in Steam's own app info.
 
+On Windows, an item that Steam's app info calls an `application` SHALL stay in the library and SHALL NOT count as
+a running game. An item without a known type SHALL count as a game.
 
 #### Scenario: Games across several library folders
 - **WHEN** Steam has games in its main folder and on a second drive
@@ -250,6 +252,10 @@ the manifest's excluded ids and from the app type in Steam's own app info.
 #### Scenario: Steam tools are hidden
 - **WHEN** Steam Linux Runtime, Proton or Steamworks Common Redistributables are installed
 - **THEN** they are not shown as games
+
+#### Scenario: A program that runs all day
+- **WHEN** Wallpaper Engine, which Steam calls an application, runs on Windows
+- **THEN** it is in the library, it is not marked as running, and no play session starts
 
 ### Requirement: Store playtime counter
 A store's manifest SHALL state whether it has a playtime counter and the name that GameNode knows

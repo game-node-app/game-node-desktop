@@ -46,7 +46,7 @@ on the release page. If it is the same, choose *More info*, then *Run anyway*.
 **Linux**: make `GameNode-Desktop-x86_64.AppImage` executable (`chmod +x`) and start it. It needs glibc 2.38 or newer (such as
 Ubuntu 24.04), FUSE, GTK 3, libsoup 3 and, for the sign-in to a store, WebKitGTK 4.1. Without FUSE, start it with
 `--appimage-extract-and-run`. To remove the app, delete the file and its
-sign-in entry: the `gamenode-blood-*.desktop` in `~/.local/share/applications` (or in `$XDG_DATA_HOME/applications`) whose
+sign-in entry: the `gamenode-desktop-*.desktop` in `~/.local/share/applications` (or in `$XDG_DATA_HOME/applications`) whose
 `Exec` line names that file.
 
 Uninstalling keeps your data.
@@ -98,13 +98,13 @@ The app has no analytics and no telemetry. This is what leaves your computer:
 
 *Settings > About > Report a problem* makes a text that you read first and copy yourself. The app does not send it.
 
-Your data is on your computer, in `%LOCALAPPDATA%\GameNode\Desktop Blood` or `~/.local/share/gamenode-blood`.
+Your data is on your computer, in `%LOCALAPPDATA%\GameNode Desktop` or `~/.local/share/gamenode`.
 Sign-ins are in the Windows Credential Manager or in the keyring of Linux. Without a keyring, they are in a file that only your
 user can read. A keyring without a default collection asks for a new password at the first sign-in: that window is of the
 keyring, not of GameNode.
 
 On Linux, the browser comes back to the app through the address `app.gamenode`. During a sign-in the app writes
-`gamenode-blood-<id>.desktop` in the `applications` folder of `XDG_DATA_HOME` (or `~/.local/share`) and gives the address back
+`gamenode-desktop-<id>.desktop` in the `applications` folder of `XDG_DATA_HOME` (or `~/.local/share`) and gives the address back
 afterwards. When that does not work, the waiting window says what to do, for example to install `xdg-utils`.
 
 ## Documents

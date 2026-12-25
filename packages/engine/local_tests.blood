@@ -22,7 +22,7 @@ test "DRM-free games are added, found in folders, edited, claimed and removed" {
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/tool/manifest.yaml", RULES, false)
             put("$dir/watched/Portal/Portal.exe", "a", true)
@@ -94,7 +94,7 @@ test "a program picked through a link belongs to the store game in the real fold
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/disk/Hades/Hades.exe", "d", true)
             std.sys.Fs.symlink("$dir/disk", "$dir/games")?
@@ -120,7 +120,7 @@ test "saves are copied, listed and brought back" {
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/tool/manifest.yaml", RULES, false)
             put("$dir/watched/Portal/Portal.exe", "a", true)
@@ -196,7 +196,7 @@ test "the saves of a game of a store are found and copied after a session" {
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             std.sync.Shared.with_mutex(lab, |mut l| { l.game_dir = "$dir/games/Portal"; l.shop_dir = "$dir/shop" })
             // The title is not the one of the list: only the id tells the game.
@@ -266,7 +266,7 @@ test "a game that took over a store game keeps the link, its cover and its argum
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             std.sync.Shared.with_mutex(lab, |mut l| { l.game_dir = "$dir/games/Portal" })
             put("$dir/tool/manifest.yaml", RULES, false)
@@ -323,7 +323,7 @@ test "catalog questions that failed are asked again five minutes later" {
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/tool/manifest.yaml", RULES, false)
             put("$dir/watched/Portal/Portal.exe", "a", true)
@@ -365,7 +365,7 @@ test "a catalog question that waited for the session is asked once the session i
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/tool/manifest.yaml", RULES, false)
             put("$dir/watched/Portal/Portal.exe", "a", true)
@@ -400,7 +400,7 @@ test "every Save of the game editor gets an answer" {
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/tool/manifest.yaml", RULES, false)
             put("$dir/watched/Portal/Portal.exe", "a", true)
@@ -527,7 +527,7 @@ test "a restore that ends while it writes says so and keeps the recovery copy" {
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
             if std.os.windows() { return }
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/Portal/save.sav", "old!", false)
@@ -556,7 +556,7 @@ test "a restore that fails before it writes changes nothing and keeps its own er
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
             if std.os.windows() { return }
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/Portal/save.sav", "old!", false)
@@ -581,7 +581,7 @@ test "a copy that reaches its limit leaves the old copies and the next copy work
         defer temp.close()?
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
             if std.os.windows() { return }
             let dir = gn.os.Desk.folder(temp.path())?
             put("$dir/Portal/save.sav", "one!", false)

@@ -12,11 +12,11 @@
 /// program changes them.
 namespace gn.setup
 
-const START_LINK: str = "GameNode Desktop (Blood).lnk"
+const START_LINK: str = "GameNode Desktop.lnk"
 const DESKTOP_LINK: str = "GameNode Desktop.lnk"
-const UNINSTALL_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GameNode Desktop Blood"
+const UNINSTALL_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GameNode Desktop"
 const RUN_KEY: str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-const RUN_NAME: str = "GameNode Desktop Blood"
+const RUN_NAME: str = "GameNode Desktop"
 const SCHEME_KEY: str = "Software\\Classes\\app.gamenode"
 /// How long the app may take to save its work and close.
 const CLOSE_WAIT: u64 = 100
@@ -33,7 +33,7 @@ fn wish() -> Wish needs { std.sys.Env } {
         if args[n] == "--dir" && n + 1u64 < args.len() { w.dir = args[n + 1u64].clone() }
         if args[n] == "--sweep" && n + 1u64 < args.len() { w.sweep = args[n + 1u64].clone() }
     }
-    if w.dir.is_empty() { w.dir = gn.os.join(std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "", "Programs\\GameNode Desktop Blood") }
+    if w.dir.is_empty() { w.dir = gn.os.join(std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "", "Programs\\GameNode Desktop") }
     // Every later step, also an update, uses the one form of the folder.
     w.dir = try { clean_dir(w.dir)? } catch { _ => { w.bad = true; w.dir.clone() } }
     w

@@ -122,7 +122,7 @@ test "a bad package or a folder of another program changes nothing" {
 fn cleaned(text: str) -> str { try { clean_dir(text)? } catch { _ => "refused" } }
 
 test "a folder of --dir has one form" {
-    for (given, clean) in [("D:\\Games\\GameNode\\", "D:\\Games\\GameNode"), ("D:/Games/GameNode", "D:\\Games\\GameNode"), ("D:\\\\Games\\\\\\GameNode", "D:\\Games\\GameNode"), ("\\\\server\\share\\GameNode\\", "\\\\server\\share\\GameNode"), ("c:\\Users\\Ana\\AppData\\Local\\Programs\\GameNode Desktop Blood", "c:\\Users\\Ana\\AppData\\Local\\Programs\\GameNode Desktop Blood")] {
+    for (given, clean) in [("D:\\Games\\GameNode\\", "D:\\Games\\GameNode"), ("D:/Games/GameNode", "D:\\Games\\GameNode"), ("D:\\\\Games\\\\\\GameNode", "D:\\Games\\GameNode"), ("\\\\server\\share\\GameNode\\", "\\\\server\\share\\GameNode"), ("c:\\Users\\Ana\\AppData\\Local\\Programs\\GameNode Desktop", "c:\\Users\\Ana\\AppData\\Local\\Programs\\GameNode Desktop")] {
         assert cleaned(given) == clean
     }
 }

@@ -132,14 +132,18 @@ fn update_input(mut c: Core, i: gn.contract.UpdateInput) {
         }
         _ => {}
     }
-    // Everything else starts something, and a game is not the time for it.
+    match i {
+        // The user asked, and a look closes nothing.
+        .Check => { if update_idle(c) { check_updates(mut c, true) }; return }
+        .Start => { if !c.updates.installed && c.updates.offer is .Some(_) && !c.updates.checking { c.jobs.push(.Open(UPDATE_PAGE.clone())); return } }
+        _ => {}
+    }
+    // Everything else leads to the end of this app, and that would cut the play time.
     if !c.play.runs.is_empty() { c.updates.trouble = .Some(.GameRunning); return }
     match i {
-        .Check => { if update_idle(c) { check_updates(mut c, true) } }
         .Start => {
             if c.updates.checking { return }
             let .Some(o) = c.updates.offer.clone() else { return }
-            if !c.updates.installed { c.jobs.push(.Open(UPDATE_PAGE.clone())); return }
             c.updates.trouble = .None
             if c.updates.phase is .Ready { install_update(mut c); return }
             if !(c.updates.phase is .Available) { return }
@@ -197,6 +201,14 @@ fn update_event(mut c: Core, e: UpdateEvent) {
     }
 }
 
+/// The name of the game that began first, for the message.
+fn update_game(c: Core) -> str {
+    let best = ""
+    let since: i64 = 0
+    for (key, r) in c.play.runs.entries() { if best.is_empty() || r.first < since { best = key.clone(); since = r.first } }
+    match c.m.entries.get_view(best) { .Some(e) => match e.name { .Some(n) => n.trim().clone(), .None => "" }, .None => "" }
+}
+
 fn update_publish(mut c: Core) {
     let u = gn.contract.UpdateView { enabled: updates_on(c), phase: c.updates.phase, checking: c.updates.checking, installed: c.updates.installed, received: c.updates.received, checked_at: c.updates.checked_at, trouble: c.updates.trouble, notice: update_notice(c) }
     if c.updates.offer is .Some(o) {
@@ -207,5 +219,6 @@ fn update_publish(mut c: Core) {
     }
     // The trouble with a game is over when the game is.
     if u.trouble is .Some(.GameRunning) && c.play.runs.is_empty() { u.trouble = .None; c.updates.trouble = .None }
+    if u.trouble is .Some(.GameRunning) { u.game = update_game(c) }
     c.snap.updates = u
 }

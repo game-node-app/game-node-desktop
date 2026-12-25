@@ -188,6 +188,8 @@ fn no_key_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>
     let c = copy_in(dir, base, ["", ""])
     c.now += UPDATE_AGAIN * 2
     c.tick()
+    assert !c.updates.checking && std.sync.Shared.with_mutex(shelf, |mut s| s.asked.is_empty())
+    c.m.entries.insert("shop:1", gn.library.Entry { key: "shop:1", provider: "shop", store_id: "1", name: .Some("Chess"), first_seen: 0 })
     ask(mut c, .Check, lab, ex)
     assert !c.snap.updates.enabled && c.snap.updates.phase is .Unknown
     assert std.sync.Shared.with_mutex(shelf, |mut s| s.asked.is_empty())
@@ -326,12 +328,16 @@ fn game_and_later_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mute
     game(mut c, true)
     c.now += UPDATE_AGAIN
     c.tick()
+    assert !c.updates.checking && std.sync.Shared.with_mutex(shelf, |mut s| s.asked.is_empty())
+    c.m.entries.insert("shop:1", gn.library.Entry { key: "shop:1", provider: "shop", store_id: "1", name: .Some("Chess"), first_seen: 0 })
     ask(mut c, .Check, lab, ex)
-    assert !c.updates.checking && c.snap.updates.trouble == .Some(.GameRunning)
-    assert std.sync.Shared.with_mutex(shelf, |mut s| s.asked.is_empty())
+    // The app does not look by itself, but the user can. The answer shows only in Settings.
+    assert c.snap.updates.phase is .Available && c.snap.updates.trouble is .None && !c.snap.updates.notice
+    ask(mut c, .Start, lab, ex)
+    assert c.snap.updates.phase is .Available && c.snap.updates.trouble == .Some(.GameRunning) && c.snap.updates.game == "Chess"
     game(mut c, false)
-    ask(mut c, .Check, lab, ex)
-    assert c.snap.updates.notice
+    c.publish()
+    assert c.snap.updates.notice && c.snap.updates.trouble is .None && c.snap.updates.game.is_empty()
     game(mut c, true)
     c.publish()
     assert !c.snap.updates.notice && c.snap.updates.phase is .Available

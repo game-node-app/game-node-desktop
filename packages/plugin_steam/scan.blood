@@ -50,7 +50,7 @@ fn read_game(root: str, steamapps: str, file: str) -> Option<Found> needs { std.
     .Some(Found { id, name: plain(state, "name"), dir, root: root.clone(), steamapps: steamapps.clone(), flags: plain(state, "StateFlags"), depots, size: size_of(plain(state, "SizeOnDisk")) })
 }
 
-/// `last` keeps the execution facts of the previous scan for a moment when Steam rewrites its files.
+/// `last` keeps the facts of the previous scan for a moment when Steam rewrites its files.
 pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>) -> Scan needs { std.sys.Fs } {
     let out = Scan {}
     let seen: Set<str> = Set.new()
@@ -81,6 +81,9 @@ pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>) -> 
         let mine: Vec<str> = [g.id.clone() for g in found if g.root == root]
         if mine.is_empty() { continue }
         let c = if linux { Compat.read(root, mine) } else { Compat {} }
+        let wanted: Set<u64> = Set.new()
+        for id in mine { wanted.insert(number(id)) }
+        let info = if linux { AppInfo {} } else { appinfo_facts(root, wanted) }
         for g in found {
             if g.root != root || c.is_non_game(g.id) { continue }
             let fields: Map<str, str> = Map.new()
@@ -88,8 +91,15 @@ pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>) -> 
                 let (prefix, _) = small_text(join(g.steamapps, "compatdata/${g.id}/version"), 256u64)
                 fields = c.fields(g.id, g.depots, prefix)
                 if c.degraded { if last.lookup(g.id) is .Some(old) { fields = old.clone() } }
-                if !fields.is_empty() { facts.insert(g.id.clone(), fields.clone()) }
+            } else {
+                // Programs such as Wallpaper Engine run all day. With an empty program, the app does not take them for
+                // a running game.
+                match info.apps.lookup(number(g.id)) {
+                    .Some(a) => { if a.kind == "application" { fields.insert("executable", "") } }
+                    .None => { if info.degraded { if last.lookup(g.id) is .Some(old) { if old.contains("executable") { fields.insert("executable", "") } } } }
+                }
             }
+            if !fields.is_empty() { facts.insert(g.id.clone(), fields.clone()) }
             if !g.flags.is_empty() { fields.insert("state_flags", g.flags.clone()) }
             out.records.push(gn.plugin.Record { id: g.id.clone(), name: if g.name.is_empty() { .None } else { .Some(g.name.clone()) }, install_dir: g.dir.clone(), fields: move fields, size_bytes: g.size })
         }

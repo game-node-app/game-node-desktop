@@ -2,6 +2,7 @@
 namespace gn.views
 
 fn update_trouble(a: App, t: gn.contract.UpdateTrouble) -> str {
+    if t is .GameRunning && !a.snap.updates.game.is_empty() { return a.tp("updates.trouble.namedGameRunning", [("game", a.snap.updates.game.clone())]) }
     a.t(match t {
         .Offline => "updates.trouble.offline", .Server => "updates.trouble.server", .Signature => "updates.trouble.signature", .Unreadable => "updates.trouble.unreadable"
         .TooLarge => "updates.trouble.tooLarge", .Incomplete => "updates.trouble.incomplete", .Changed => "updates.trouble.changed", .NoSpace => "updates.trouble.noSpace"

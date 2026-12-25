@@ -28,7 +28,8 @@ context: |
 
   Scope in this version: Windows-only parts are DRM-free games, folder checks, save backups, game
   tools, copying a picture to the clipboard, and the stores Epic Games, GOG and Xbox. Linux-only parts
-  are the stores Heroic, Lutris and the package manager. Linux closes the window by quitting.
+  are the stores Heroic, Lutris and the package manager. Emulated games work on both: emulators and
+  consoles are data in `packages/emulation`, never plugins. Linux closes the window by quitting.
   Do not write a requirement that a part works on a platform where it does not.
 
   When a requirement changes, keep this repository's specs and guides true in the same change:

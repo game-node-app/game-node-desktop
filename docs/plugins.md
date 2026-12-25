@@ -203,7 +203,7 @@ See the examples for complete files. An unknown field is an error.
 | `schema` | `1` |
 | `id` | Such as `com.example.shelf`; `org.gamenode.` is reserved |
 | `kind` | `provider` or `extension` |
-| `provider_id` | Only a provider: the first part of its game keys |
+| `provider_id` | Only a provider: the first part of its game keys. `manual`, `drm-free` and `emulated` belong to the app |
 | `name`, `version`, `description` | The version has three numbers |
 | `api` | `min` and `max` version of the messages |
 | `targets` | `os`, `arch`, `abi`, `entrypoint`, and `requires` with the minimum Windows build, libc or distribution |

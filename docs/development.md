@@ -125,6 +125,7 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `gn.engine` | The state (`Core`, without I/O), and the workers that do the I/O |
 | `gn.mock`, `gn.demo` | The same service with fictional data, to look at the screens without an account |
 | `gn.views`, `gn.uikit`, `gn.app` | Screens, controls, window |
+| `gn.emulation` | The known consoles and emulators as data, and their rules: titles, discs, the choice of the emulator ([emulators.md](emulators.md)) |
 | `gn.library` | Rules for the library: sorting, filters, merging |
 | `gn.plugin` | What the app and a plugin share: `plugin.json`, permissions, messages |
 | `gn.plugin_host` | Starts a plugin and talks to it |
@@ -148,6 +149,11 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 
 The database is what the screens show, and a change is saved before it is sent. [offline.md](offline.md) has the
 rules, and how to add a new kind of change.
+
+## A picture of a screen
+
+`gn.demo --shot FILE` writes a picture of a screen without a display, with the same `--library`, `--go` and `--pt` as the
+window: `gn.demo --library emulated --go settings:emulators --shot page.png`.
 
 ## The pictures of a session, a month and a year
 

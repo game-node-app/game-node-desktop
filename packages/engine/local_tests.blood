@@ -218,3 +218,187 @@ test "the saves of a game of a store are found and copied after a session" {
         } }
     }
 }
+
+/// A backup helper in the place of Ludusavi 0.31.0, for one game with one save file. `mode` makes it fail on purpose:
+/// "cut restore" ends in the middle of a restore, "bad plan" fails the restore preview, "late copy" is a copy that
+/// reaches its limit.
+fn fake_ludusavi(args: Vec<str>, mode: str, file: str) -> (i64, str) needs { std.sys.Fs } fails { gn.os.DeskError } {
+    if args.contains("--version") { return (0, "ludusavi 0.31.0\n") }
+    let title = args[args.len() - 1u64].clone()
+    let at = ""
+    for n in 1..args.len() { if args[n - 1u64] == "--path" { at = args[n].clone() } }
+    let report = "{\"games\":{${std.json.encode(title)}:{\"files\":{${std.json.encode(file)}:{}}}},\"overall\":{\"totalGames\":1,\"totalBytes\":4}}"
+    try {
+        let copies = gn.os.join(at, title)
+        let names: Vec<str> = [e.name.clone() for e in (std.sys.Fs.list(copies) ?? []) if e.kind is .Dir]
+        if args.contains("backups") {
+            let list: Vec<str> = []
+            for n in names { list.push("{\"name\":${std.json.encode(n)},\"when\":\"2026-01-01T00:00:0${n[n.len() - 1u64..n.len()]}Z\"}") }
+            return (0, "{\"games\":{${std.json.encode(title)}:{\"backups\":[${std.text.join(list, ",")}]}}}")
+        }
+        if args.contains("backup") {
+            if args.contains("--preview") { return (0, report) }
+            if mode == "late copy" { fail gn.os.DeskError.TimedOut }
+            let one = gn.os.join(copies, "backup-${names.len() + 1u64}")
+            std.sys.Fs.make_dir_all(one)?
+            std.sys.Fs.write(gn.os.join(one, "save.sav"), std.sys.Fs.read(file)?)?
+            return (0, report)
+        }
+        if args.contains("restore") {
+            if args.contains("--preview") { return if mode == "bad plan" { (1, "no report") } else { (0, report) } }
+            std.sys.Fs.write(file, std.bytes.of_str(if mode == "cut restore" { "half" } else { "back" }))?
+            return if mode == "cut restore" { (1, "{\"games\":") } else { (0, report) }
+        }
+    } catch { std.sys.IoError { .. } => fail gn.os.DeskError.Failed, e => fail e }
+    fail gn.os.DeskError.Failed
+}
+
+/// The computer of `Desk.Indoors`, with `fake_ludusavi` as the backup helper.
+layer gn.os.Desk.Saves(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk needs { gn.os.Desk, std.sys.Fs } {
+    fn secret_get(name: str) -> str fails { gn.os.DeskError } { gn.os.Desk.secret_get(name)? }
+    fn secret_set(name: str, value: str) -> () fails { gn.os.DeskError } { gn.os.Desk.secret_set(name, value)? }
+    fn secret_delete(name: str) -> () fails { gn.os.DeskError } { gn.os.Desk.secret_delete(name)? }
+    fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
+    fn pick_folder(title: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
+    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes(rules)? }
+    fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
+    fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
+    fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { gn.os.Desk.programs(folder)? }
+    fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { gn.os.Desk.unpack(archive, dest, limit)? }
+    fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } {
+        if args.is_empty() || !args[0].ends_with("fake-ludusavi") { fail gn.os.DeskError.NotFound }
+        let (mode, file) = std.sync.Shared.with_mutex(lab, |mut l| { l.limits.push(seconds); (l.helper_mode.clone(), l.save_file.clone()) })
+        fake_ludusavi(args, mode, file)?
+    }
+    fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
+    fn stop(pid: u32) -> () fails { gn.os.DeskError } {}
+    fn open(target: str) -> () fails { gn.os.DeskError } {}
+    fn copy_text(text: str) -> () fails { gn.os.DeskError } {}
+    fn reg_get(key: str, name: str) -> Option<str> { .None }
+    fn reg_set(key: str, name: str, value: str) -> () fails { gn.os.DeskError } {}
+    fn reg_delete(key: str, name: str) -> () fails { gn.os.DeskError } {}
+}
+
+/// One game in `dir/Portal` with its save file, and the place for its copies.
+fn saves_exec(dir: str) -> Exec {
+    let game = gn.store.LocalGame { r: gn.contract.Registration { id: "g1", title: "Portal", executable: "$dir/Portal/portal.exe", root: "$dir/Portal" }, identity: "" }
+    let save = gn.store.Save { p: gn.contract.SaveProfile { id: "p1", installation: "g1", title: "Portal", support: .Supported }, definition: "files:\n  \"<base>/save.sav\": {}\n" }
+    Exec { tool: SaveTool { helper: "$dir/fake-ludusavi", manifest: "$dir/manifest.yaml", data: "$dir/data" }, game, save, dest: "$dir/copies" }
+}
+
+/// Makes the first copy of the game; its id.
+fn first_copy(x: Exec, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> str needs { gn.os.Desk, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let (done, meta) = back_up_now(gn.store.Work { j: gn.contract.BackupJob { id: "j1", installation: "g1", profile: "p1", state: .Queued } }, x)
+    assert done.j.state is .Successful && meta is .Some(_)
+    done.j.backup_id ?? ""
+}
+
+/// What the save worker said at the end of a restore.
+fn restored(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> (Option<gn.store.Meta>, str) {
+    for m in std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox)) { if m is .Local(.Restored { meta, error, .. }) { return (meta.clone(), error.clone()) } }
+    (.None, "no answer")
+}
+
+test "each call of the backup helper has its own limit" {
+    assert helper_limit(.Preview) == 300u64 && helper_limit(.History) == 300u64 && helper_limit(.PlanRestore("b")) == 300u64
+    // A copy writes in a second folder, so a stop leaves the old copies; a restore writes over the saves.
+    assert helper_limit(.Copy) == 7200u64
+    assert helper_limit(.Restore("b")) == 0u64
+}
+
+test "a restore that ends while it writes says so and keeps the recovery copy" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-cut-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
+            if std.os.windows() { return }
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/Portal/save.sav", "old!", false)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/Portal/save.sav" })
+            let x = saves_exec(dir)
+            let backup = first_copy(x, lab)
+            put("$dir/Portal/save.sav", "new!", false)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.helper_mode = "cut restore"; l.limits = [] })
+            save_job(.Restore { version: gn.contract.BackupVersion { installation: "g1", profile: "p1", id: backup.clone(), label: backup.clone() }, exec: x.clone(), now: 77 })
+            let (meta, error) = restored(lab)
+            assert gn.contract.LocalProblem.of(error) == .Some(.RestorePartial)
+            assert read("$dir/Portal/save.sav") == "half"
+            // The copy of the saves from before the restore is in the history as the recovery copy.
+            assert meta is .Some(m) && m.reason is .Recovery && m.profile.starts_with("p1_recovery_") && m.created == 77
+            let versions = history([x.clone()], [meta ?? gn.store.Meta { installation: "", profile: "", backup: "", reason: .Manual }])?
+            assert versions.any(|v| v.reason is .Some(.Recovery) && v.profile.starts_with("p1_recovery_"))
+            // The write itself had no limit.
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.limits.clone()).contains(0u64)
+        } }
+    }
+}
+
+test "a restore that fails before it writes changes nothing and keeps its own error" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-plan-fails")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
+            if std.os.windows() { return }
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/Portal/save.sav", "old!", false)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/Portal/save.sav" })
+            let x = saves_exec(dir)
+            let backup = first_copy(x, lab)
+            put("$dir/Portal/save.sav", "new!", false)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.helper_mode = "bad plan" })
+            save_job(.Restore { version: gn.contract.BackupVersion { installation: "g1", profile: "p1", id: backup.clone(), label: backup.clone() }, exec: x.clone(), now: 77 })
+            let (meta, error) = restored(lab)
+            assert gn.contract.LocalProblem.of(error) == .Some(.HelperFailed)
+            assert meta is .None
+            assert read("$dir/Portal/save.sav") == "new!"
+            assert recovery_names(x).is_empty()
+        } }
+    }
+}
+
+test "a copy that reaches its limit leaves the old copies and the next copy works" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-late-copy")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
+            if std.os.windows() { return }
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/Portal/save.sav", "one!", false)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/Portal/save.sav" })
+            let x = saves_exec(dir)
+            let first = first_copy(x, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.limits.clone()).contains(7200u64)
+            put("$dir/Portal/save.sav", "two!", false)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.helper_mode = "late copy" })
+            let (late, meta) = back_up_now(gn.store.Work { j: gn.contract.BackupJob { id: "j2", installation: "g1", profile: "p1", state: .Queued } }, x)
+            assert late.j.state is .Failed && meta is .None
+            assert late.j.error is .Some(e) && gn.contract.LocalProblem.of(e) == .Some(.HelperFailed)
+            let before = history([x.clone()], [])?
+            assert before.len() == 1u64 && before[0].id == first
+            std.sync.Shared.with_mutex(lab, |mut l| { l.helper_mode = "" })
+            let (next, _) = back_up_now(gn.store.Work { j: gn.contract.BackupJob { id: "j3", installation: "g1", profile: "p1", state: .Queued } }, x)
+            assert next.j.state is .Successful
+            assert history([x.clone()], [])?.len() == 2u64
+        } }
+    }
+}
+
+test "a watched folder is refused where DRM-free games are not supported" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.jobs = []
+    c.writes = []
+    c.handle(.Command(.Local(.AddWatch)))
+    assert c.snap.local.error == Option.Some(not_here())
+    assert !c.jobs.any(|j| j is .Local(_))
+    c.snap.local.error = .None
+    c.handle(.Local(.WatchPicked { id: "w1", path: "/games", error: "" }))
+    assert c.snap.local.error == Option.Some(not_here())
+    assert c.local.watches.is_empty() && c.writes.is_empty() && c.long.is_empty()
+}

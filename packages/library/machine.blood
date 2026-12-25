@@ -501,9 +501,12 @@ fn scan_of(m: Machine, provider: str) -> Scan {
     match m.scans.lookup(provider) { .Some(s) => s.clone(), .None => Scan { provider: provider.clone() } }
 }
 
-fn scanned(mut m: Machine, op: u64, provider: str, records: Vec<Record>, error: Option<str>) {
+fn scanned(mut m: Machine, op: u64, provider: str, found: Vec<Record>, error: Option<str>) {
     if op != m.scan_op || !m.scan_waiting.contains(provider) { return }
     m.scan_waiting.retain(|p| p != provider)
+    // The manifest names ids that are no games, such as the package of a launcher.
+    let skip: Vec<str> = match m.provider(provider) { .Some(p) => p.exclude_ids.clone(), .None => [] }
+    let records = found.filter(|r| !skip.contains(r.id.trim()))
     let scan = scan_of(m, provider)
     match error {
         .Some(e) => {

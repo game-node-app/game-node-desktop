@@ -54,7 +54,7 @@ others get the same rule, and a fix in one place serves all.
 
 `exclude_ids` of the package plugin gets the package names of Steam, Heroic and Lutris on Arch, Debian, Ubuntu, Fedora and
 openSUSE. The start of the list is `steam`, `steam-launcher`, `steam-installer`, `heroic`, `heroic-games-launcher`,
-`heroic-games-launcher-bin` and `lutris`. Task 2.1 checks each name; only `steam` on Arch was seen for this plan.
+`heroic-games-launcher-bin` and `lutris`. Task 2.1 checked the names in the package lists of the distributions and of the projects, not on each system: `steam` on Arch, Fedora (RPM Fusion) and openSUSE; `steam-installer` on Debian and Ubuntu, and `steam-launcher` from the package of Valve; `heroic` from the `.deb` and `.rpm` of the project; `heroic-games-launcher-bin` and `heroic-games-launcher` on the AUR; `lutris` everywhere. The list stays as it is. dpkg answers with `name:arch`, and the plugin already keeps only the name.
 
 *Rejected:* leaving out each entry that opens an address (`MimeType=x-scheme-handler/…`). A real game can have one too.
 

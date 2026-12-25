@@ -13,6 +13,8 @@ pub struct Setup {
     /// The command that starts this program; the login startup uses it.
     pub exe: str = ""
     pub home: str = ""
+    /// The folder of the entries of programs on Linux, for the sign-in address.
+    pub apps: str = ""
     /// The program that shows a store's sign-in window.
     pub login_helper: str = ""
     /// Ludusavi and its manifest.
@@ -73,6 +75,8 @@ pub struct Core {
     booted: bool = false
     /// The program that opened sign-in addresses before this one took them.
     scheme_before: str = ""
+    /// Why the browser may not come back to this sign-in.
+    scheme_trouble: Option<gn.contract.HandlerTrouble> = .None
     view_op: u64 = 0
 }
 
@@ -178,7 +182,13 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Tool(e) => { tool_event(mut c, e); c.dirty = true }
         .Update(e) => { update_event(mut c, e); c.dirty = true }
         .Outside(line) => { outside(mut c, line); c.dirty = true }
-        .SchemeClaimed(before) => { c.scheme_before = before.clone(); if !before.is_empty() { c.writes.push(.Write([.Scheme(before.clone())])) } }
+        .SchemeClaimed { before, trouble } => {
+            c.scheme_before = before.clone()
+            if !before.is_empty() { c.writes.push(.Write([.Scheme(before.clone())])) }
+            c.scheme_trouble = match trouble { .Some(.NoTool) => .Some(.NoTool), .Some(.NotWritten) => .Some(.NotWritten), .Some(.NotSet) => .Some(.NotSet), .None => .None }
+            if trouble is .Some(t) { warn(mut c, "the sign-in address was not registered: ${match t { .NoTool => "NoTool", .NotWritten => "NotWritten", .NotSet => "NotSet" }}") }
+            c.dirty = true
+        }
         .Storage(kind) => { c.snap.storage = kind; c.dirty = true }
         .Note(_) => {}
         // The first reason why nothing can be saved is the true one; what follows from it changes nothing.
@@ -249,6 +259,7 @@ fn boot(mut c: Core, b: Boot) {
 
 /// Turns the wishes of the state machines into jobs until they have none left.
 fn flow(mut c: Core) {
+    if !(c.auth.view() is .Pending { .. }) { c.scheme_trouble = .None }
     if !c.scheme_before.is_empty() && c.booted && !(c.auth.view() is .Pending { .. }) {
         c.jobs.push(.ReleaseScheme(c.scheme_before.clone()))
         c.scheme_before = ""
@@ -315,7 +326,7 @@ fn auth_effect(mut c: Core, move e: gn.account.AuthEffect) {
             api.token = credential.expose()
             c.jobs.push(.Auth { api, effect: move e })
         }
-        .BeginSignIn { .. } => { let api = api_of(c); api.token = ""; c.jobs.push(.ClaimScheme { exe: c.setup.exe.clone(), home: c.setup.home.clone() }); c.jobs.push(.Auth { api, effect: move e }) }
+        .BeginSignIn { .. } => { let api = api_of(c); api.token = ""; c.scheme_trouble = .None; c.jobs.push(.ClaimScheme { exe: c.setup.exe.clone(), apps: c.setup.apps.clone() }); c.jobs.push(.Auth { api, effect: move e }) }
         .OpenBrowser(_) => c.jobs.push(.Auth { api: gn.account.Api {}, effect: move e })
     }
 }
@@ -379,7 +390,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .OpenWeb(page) => { let url = web_url(c, page); if !url.is_empty() { c.jobs.push(.Open(url)) } }
         .LoadAchievements(key) => { ach_open(mut c, key.clone()); ach_want(mut c, gn.contract.provider_of(key), [gn.contract.store_id_of(key)], .Selected) }
         .RefreshAchievements(key) => ach_refresh(mut c, key)
-        .CloseAchievements => { c.snap.achievements = .None; c.ach.asked = Set.new(); c.ach.open = ""; c.ach.list = .None }
+        .CloseAchievements => { c.snap.achievements = .None; c.ach.asked = Set.new(); c.ach.open = ""; c.ach.list = .Waiting }
         .OpenAchievementPage(key) => {
             for s in c.stores { if s.info.id == gn.contract.provider_of(key) { let url = fill_id(s.info.achievements_page, gn.contract.store_id_of(key)); if !url.is_empty() { c.jobs.push(.Open(url)); return } } }
         }
@@ -587,6 +598,7 @@ pub fn Core.publish(mut c: Core) {
     c.snap.now = c.now
     c.m.now = c.now
     c.snap.auth = c.auth.view()
+    c.snap.sign_in_trouble = if c.snap.auth is .Pending { .. } { c.scheme_trouble } else { .None }
     c.snap.notice = c.auth.notice.clone()
     c.snap.preferences = c.settings.preferences.clone()
     local_publish(mut c)

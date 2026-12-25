@@ -49,7 +49,7 @@ pub fn game_menu(a: App, mut v: ui.View<Msg>) {
     items.push(gn.uikit.MenuItem { label: a.t("Library::Add to collection"), icon: .Some(.Bookmark), more: true, disabled: !off.is_empty(), note: off, msg: .Some(move open) })
     if !many {
         items.push(gn.uikit.divider())
-        items.push(gn.uikit.MenuItem { label: a.t("Library::Game tools…"), icon: .Some(.Tool), disabled: r.running, note: if r.running { a.t("Library::Running") } else { "" }, msg: .Some(.Do(.Tool(.Open(r.key.clone())))) })
+        if offers_tools(a, r.key) { items.push(gn.uikit.MenuItem { label: a.t("Library::Game tools…"), icon: .Some(.Tool), disabled: r.running, note: if r.running { a.t("Library::Running") } else { "" }, msg: .Some(.Do(.Tool(.Open(r.key.clone())))) }) }
         items.push(gn.uikit.item(a.t("Diary::Game diary"), .Notebook, .Diary(r.key.clone())))
         if has_saves(a, r) { items.push(gn.uikit.item(a.t("Library::Local save protection"), .ShieldCheck, open_saves(r.key))) }
         if l.detail is .Some(d) && d.achievement_backend { items.push(gn.uikit.item(a.t("Library::View achievements"), .Trophy, .Do(.LoadAchievements(r.key.clone())))) }
@@ -100,7 +100,7 @@ pub fn more_menu(a: App, mut v: ui.View<Msg>) {
     items.push(gn.uikit.item(a.t(if r.hidden { "Library::Show in library" } else { "Library::Hide from library" }), if r.hidden { .Eye } else { .EyeOff }, .Lib(.SetHidden { keys: [r.key.clone()], hidden: !r.hidden })))
     items.push(gn.uikit.divider())
     let tools = tool_summary(a, r.key)
-    items.push(gn.uikit.MenuItem { label: if tools.is_empty() { a.t("Library::Game tools…") } else { "${a.t("Library::Game tools…")} · $tools" }, icon: .Some(.Tool), disabled: running, note: if running { a.t("Library::Running") } else { "" }, msg: .Some(.Do(.Tool(.Open(r.key.clone())))) })
+    if offers_tools(a, r.key) { items.push(gn.uikit.MenuItem { label: if tools.is_empty() { a.t("Library::Game tools…") } else { "${a.t("Library::Game tools…")} · $tools" }, icon: .Some(.Tool), disabled: running, note: if running { a.t("Library::Running") } else { "" }, msg: .Some(.Do(.Tool(.Open(r.key.clone())))) }) }
     items.push(gn.uikit.item(a.t("Diary::Game diary"), .Notebook, .Diary(r.key.clone())))
     if has_saves(a, r) { items.push(gn.uikit.item(a.t("Library::Local save protection"), .ShieldCheck, open_saves(r.key))) }
     if gn.contract.is_manual_key(r.key) {

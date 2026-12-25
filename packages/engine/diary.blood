@@ -49,8 +49,10 @@ fn diary_unlocks(mut c: Core, store: str, id: str) {
     if ach_at(c, store) is .Some(k) && !c.ach.stores[k].owner.is_empty() { c.writes.push(.ReadAchievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), id: id.clone() }) }
 }
 
-fn diary_listed(mut c: Core, store: str, id: str, list: Vec<gn.contract.AchievementRecord>) {
+/// Without a list the read failed, and the unlocks on the screen stay.
+fn diary_listed(mut c: Core, store: str, id: str, found: Option<Vec<gn.contract.AchievementRecord>>) {
     if c.diary.key != gn.contract.entry_key(store, id) { return }
+    let .Some(list) = found else { return }
     c.diary.list = [a.clone() for a in list if a.unlocked && a.unlocked_at is .Some(_)]
     if !c.diary.list.is_empty() { ach_ask_icons(mut c, store, c.diary.list.clone()) }
     c.dirty = true

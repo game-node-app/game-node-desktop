@@ -721,7 +721,7 @@
   "auth.continueWith": ["Continue with {provider}","Continuar com {provider}"],
   "auth.createNote": ["New here? The first sign-in creates your account.","É novo aqui? A primeira entrada cria a sua conta."],
   "auth.guest": ["Use without an account","Usar sem conta"],
-  "auth.guestNote": ["Your games and your play time stay on this PC. If you sign in later, they go to your account.","Os seus jogos e o tempo de jogo ficam neste PC. Se você entrar depois, eles vão para a sua conta."],
+  "auth.guestNote": ["If you sign in later, your games and your play time go to your account.","Se você entrar depois, seus jogos e seu tempo de jogo vão para a sua conta."],
   "auth.openAgain": ["Open again","Abrir de novo"],
   "auth.pendingBody": ["We opened the GameNode page in your default browser. Come back here when you're done.","Abrimos a página do GameNode no seu navegador padrão. Volte para cá quando terminar."],
   "auth.pendingConfirming": ["Confirming your account…","Confirmando sua conta…"],

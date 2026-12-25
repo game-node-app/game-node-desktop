@@ -1223,6 +1223,16 @@ fn offer_app(o: gn.contract.HandlerOffer) -> App {
     a
 }
 
+test "a syncing store shows a spinner in its card and status bar" {
+    let a = App {}
+    a.show(signed_snapshot())
+    let x = gn.contract.StoreAccountView { provider: "epic", name: "Epic Games Store", state: .Connected, syncing: true, last_synced_at: .Some(1) }
+    let (_, label, _, spins) = store_pill(a, x.clone(), "Epic Games Store")
+    assert spins && label == a.t("settings.stores.state.syncing")
+    let (text, icon, _) = store_status(a, x)
+    assert text == a.t1("StatusBar::{} · syncing…", provider_name(a, "epic")) && icon is .Loader2
+}
+
 test "the handler warning shows the AppImage and asks before configuring" {
     let o = gn.contract.HandlerOffer { provider: "epic", scheme: "com.epicgames.launcher", appimage: "/home/a/My Apps/EpicGamesLauncher-x86_64.AppImage", name: "Epic Games Launcher" }
     let r = rig(offer_app(o.clone()))

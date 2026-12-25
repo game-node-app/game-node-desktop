@@ -31,6 +31,8 @@ pub struct StoreAccountView {
     pub last_synced_at: Option<i64> = .None
     pub storage: Option<StorageMethod> = .None
     pub persist_failed: bool = false
+    /// The owned library is being read or updated now.
+    pub syncing: bool = false
     pub catalog_error: Option<CatalogError> = .None
     pub shared_error: Option<CatalogError> = .None
     pub can_sign_in: bool = false

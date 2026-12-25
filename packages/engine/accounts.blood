@@ -95,7 +95,9 @@ fn sync_store(mut c: Core, op: u64, store: str) {
     let .Some(n) = account_at(c, store) else { c.m.event(move skip); return }
     let a = c.stores[n].clone()
     if !a.enabled || !a.info.has_catalog || a.credential.is_empty() { c.m.event(move skip); return }
-    if a.state is .Checking | .SigningIn || a.syncing { c.stores[n].waiting = .Some(op); return }
+    if a.state is .Checking | .SigningIn { c.stores[n].waiting = .Some(op); return }
+    // A sync that is already running will be applied when it ends; another scan does not need to restart it.
+    if a.syncing { return }
     let .Some(start) = start_of(c, a.info.plugin_id) else { c.m.event(move skip); return }
     c.stores[n].syncing = true
     let fresh = if c.now - a.session_at < SESSION_FRESH { a.session.clone() } else { Option<StoreSession>.None }
@@ -235,7 +237,7 @@ fn account_views(c: Core) -> Vec<gn.contract.StoreAccountView> {
         let s = a.state
         let v = gn.contract.StoreAccountView {
             provider: a.info.id.clone(), name: a.info.name.clone(), state: s, storage: .Some(c.snap.storage.clone()), shared_label: a.info.shared_label.clone()
-            persist_failed: a.persist_failed, catalog_error: a.catalog_error, shared_error: a.shared_error
+            persist_failed: a.persist_failed, syncing: a.syncing || a.waiting is .Some(_), catalog_error: a.catalog_error, shared_error: a.shared_error
             can_sign_in: s is .NotConnected | .Expired | .CredentialError, can_cancel_sign_in: s is .SigningIn, can_focus_sign_in: s is .SigningIn
             can_sign_out: s is .Connected | .Expired | .Unreachable, can_check: s is .Connected | .Unreachable, can_remove_credential: s is .CredentialError
         }

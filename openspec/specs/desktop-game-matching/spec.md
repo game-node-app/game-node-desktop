@@ -125,7 +125,7 @@ For a signed-in user or a guest, matching SHALL send the store ids of the visibl
 - **AND** nothing is sent about the other folders and programs
 
 #### Scenario: DRM-free game
-- **WHEN** the save list knows store ids for a DRM-free game
+- **WHEN** the save list knows store ids for a DRM-free game and their stores have a configured `save_list` mapping
 - **THEN** its title and these ids are sent, with or without an account
 
 ### Requirement: Infer a title before asking for a match

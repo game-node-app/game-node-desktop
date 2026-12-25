@@ -124,6 +124,12 @@ fn tool_dialog(a: App, mut v: ui.View<Msg>, t: gn.contract.ToolModalView) {
             gn.uikit.pill(mut v, "p", label, tone)
             if !info.source_url.is_empty() { gn.uikit.icon_button(mut v, "s", .ExternalLink, a.t("tools.source"), gn.uikit.IconBtn {}, .Do(.OpenToolSource(info.id.clone()))) }
         })
+        if !has_tools(a) {
+            gn.uikit.para(mut v, "only", a.t("settings.tools.unsupportedHelp"), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
+            if t.operation is .Some(op) && op is .Failed { code, .. } { strip(mut v, "fail", .Danger, false, tool_error(a, code), w, 12.0) }
+            if !busy.is_empty() { strip(mut v, "busy", .Brand, true, busy, w, 12.0) }
+            return
+        }
         let cw = gn.uikit.measure(mut v, a.t("tools.stable"), gn.uikit.Ink { size: 12.0, weight: .SemiBold }) + gn.uikit.measure(mut v, a.t("tools.nightly"), gn.uikit.Ink { size: 12.0, weight: .SemiBold }) + 36.0
         let each = (w - cw - 34.0 - 36.0) / 2.0
         v.row("pick", ui.Box { h: .Hug, gap: 12.0, align: .End }, |mut v| {
@@ -155,6 +161,11 @@ fn tool_dialog(a: App, mut v: ui.View<Msg>, t: gn.contract.ToolModalView) {
     let going = t.operation is .Some(op) && op is .Installing { .. } | .Updating { .. }
     gn.uikit.modal_end(mut v, move m, |e| drag("tools", e), |mut v| {
         if installed { gn.uikit.button(mut v, "un", a.t(if removing { "tools.uninstalling" } else { "tools.uninstall" }), gn.uikit.Btn { kind: .Danger, h: 32.0, disabled: off }, .Do(.Tool(.Uninstall))) }
+        if !has_tools(a) {
+            gn.uikit.flex(mut v, "x")
+            gn.uikit.button(mut v, "c", a.t("tools.cancel"), gn.uikit.Btn { h: 32.0 }, close.clone())
+            return
+        }
         if picked_release(t) is .Some(r) {
             gn.uikit.icon(mut v, "i", .Download, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
             gn.uikit.txt_fill(mut v, "n", download_note(a, r), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })

@@ -9,11 +9,25 @@ enum Found {
 }
 struct Hit { group: str, label: str, found: Found }
 
-const TOPICS: [(str, str, Topic); 12] = [
-    ("settings.account", "settings.sessionAndIdentity", .Account), ("settings.account", "settings.sync", .Account), ("settings.account", "settings.playtimeSource", .Account)
-    ("settings.stores", "settings.detectedStores", .Stores), ("settings.stores", "drmFree.drmFreeGames", .Stores), ("settings.stores", "settings.familyMember", .Stores)
-    ("plugins.navTitle", "plugins.navDescription", .Plugins), ("settings.backups", "settings.automaticProtection", .Backups), ("settings.backups", "Backup destination", .Backups)
-    ("settings.tools", "Tool download cache", .Tools), ("settings.tools", "Supported tools", .Tools), ("settings.about", "settings.aboutGamenodeDesktop", .About)
+/// What a row of the settings needs to be on its page.
+@derive(Eq)
+enum Need { Always, Local, Background, Tools, ToolCache }
+
+fn App.shows(a: App, n: Need) -> bool {
+    match n {
+        .Always => true
+        .Local => has_local(a)
+        .Background => has_background(a)
+        .Tools => has_tools(a)
+        .ToolCache => has_tools(a) || a.snap.tools.total_cache_archives > 0u64
+    }
+}
+
+const TOPICS: [(str, str, Topic, Need); 12] = [
+    ("settings.account", "settings.sessionAndIdentity", .Account, .Always), ("settings.account", "settings.sync", .Account, .Always), ("settings.account", "settings.playtimeSource", .Account, .Always)
+    ("settings.stores", "settings.detectedStores", .Stores, .Always), ("settings.stores", "drmFree.drmFreeGames", .Stores, .Local), ("settings.stores", "settings.familyMember", .Stores, .Always)
+    ("plugins.navTitle", "plugins.navDescription", .Plugins, .Always), ("settings.backups", "settings.automaticProtection", .Backups, .Local), ("settings.backups", "Backup destination", .Backups, .Local)
+    ("settings.tools", "Tool download cache", .Tools, .ToolCache), ("settings.tools", "Supported tools", .Tools, .Tools), ("settings.about", "settings.aboutGamenodeDesktop", .About, .Always)
 ]
 
 fn hits(a: App) -> Vec<Hit> {
@@ -42,6 +56,7 @@ fn hits(a: App) -> Vec<Hit> {
         ("Summary::Your month", .Calendar, .Summary(.None)), ("Summary::Your year", .Calendar, .Summary(.Some(month_now(a).whole_year())))
     ]
     for n in 0..plain.len() {
+        if n == 0u64 && !has_local(a) { continue }
         let label = a.t(plain[n].0)
         if needle.is_empty() || gn.text.lower(label).contains(needle) { acts.push(Hit { group: group.clone(), label, found: .Act { icon: plain[n].1, msg: plain[n].2.clone() } }) }
     }
@@ -49,7 +64,8 @@ fn hits(a: App) -> Vec<Hit> {
     let settings = a.t("Palette::Settings")
     let used: u64 = 0
     for n in 0..TOPICS.len() {
-        let (topic, item, go) = TOPICS[n]
+        let (topic, item, go, need) = TOPICS[n]
+        if !a.shows(need) { continue }
         let label = "$settings › ${a.t(topic)} › ${a.t(item)}"
         if used < 5u64 && (needle.is_empty() || gn.text.lower(label).contains(needle)) { used += 1u64; out.push(Hit { group: settings.clone(), label, found: .Act { icon: .Settings, msg: .Settings(go) } }) }
     }

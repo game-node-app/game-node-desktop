@@ -77,7 +77,9 @@ folder is an account id and never goes into a log.
 
 **Add-ons and engine builds.** The install record has no categories. The namespace `ue` marks an engine
 build. An add-on is left out when the map shows that the account does not list it as a game; how the
-launcher records an add-on was not observed, and task 1.3 looks for it.
+launcher records an add-on was not observed, and task 1.3a looks for it. The category cannot decide: more than half of
+the add-ons of the reference account have `games`. The field `mainGameItem` of the catalogue does, as today. The
+launcher's `library-cache.json` does not have it, so a title from there does not show that an entry is a game.
 
 The adapter keeps the existing filters: no add-ons, no incomplete records, no engine builds, a
 stable `epic:<artifactId>` id and the install location. Missing launcher data is an empty successful

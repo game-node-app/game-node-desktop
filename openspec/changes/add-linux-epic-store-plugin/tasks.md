@@ -20,10 +20,12 @@
     project `namespace` and `itemId`; take the name/categories from the Epic catalogue. Bounds:
     8 MiB and 10 000 records for `installations.jsonl`, paths up to 4 096 bytes. The reference
     launcher was not registered as the `com.epicgames.launcher` handler.
-- [ ] 1.3 Install an Epic game whose `appName` is readable text, and one add-on if the account has
-  one. (Two games with a 32-character id are checked: both ids are equal.) Record whether `artifactId` equals the `appName` of the account, and how
-  `installations.jsonl` records an add-on and an uninstalled game. Stop and change D2 when the ids
-  differ.
+- [x] 1.3 Install an Epic game whose `appName` is readable text, and compare `artifactId` with it.
+  - Completion: on 2026-12-25 Into the Breach had `Blobfish` in both. All three checked games are equal.
+- [ ] 1.3a Install one add-on, such as The Musketeer of Darkest Dungeon, and uninstall a game. Record how
+  `installations.jsonl` shows both, and how an add-on is recognised without an Epic account.
+- [ ] 1.3b Run a game with a readable id, and check that the last folder of `STEAM_COMPAT_DATA_PATH` is that id
+  with the same letters.
 - [x] 1.4 Open `com.epicgames.launcher://apps/<artifactId>?action=launch` and record whether it works.
   - Completion: on 2026-12-25 the short form started Prison Architect, with the address given to the
     AppImage while the launcher was open. The launcher completed the three ids itself.

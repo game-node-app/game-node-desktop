@@ -710,3 +710,25 @@ the default handler; it SHALL NOT start the AppImage or Proton itself.
 
 - **WHEN** the user cancels, or no matching AppImage is running
 - **THEN** nothing is registered and no process is started
+
+### Requirement: Linux package manager games can be started
+
+The Linux package manager plugin SHALL detect games through pacman, apt, dnf, yum and zypper. Each detected game
+SHALL carry a `target` made from its installed desktop entry: the program and arguments of its `Exec` line. Play
+SHALL require the user to approve that target and start it without a shell. Install and Uninstall SHALL stay in the
+system package manager.
+
+#### Scenario: A detected package game
+
+- **WHEN** a game's desktop entry is owned by a package and has `Exec=game --full %U`
+- **THEN** its record names `game` with the argument `--full`, and Play starts it after the user approves the target
+
+#### Scenario: Package managers of different distributions
+
+- **WHEN** the system has pacman, apt, dnf, yum or zypper
+- **THEN** the plugin asks that manager (or the rpm database for dnf, yum and zypper) which package owns the game
+
+#### Scenario: No Install or Uninstall
+
+- **WHEN** the user opens the actions of a Linux package manager game
+- **THEN** Install and Uninstall are not offered, because the package manager owns them

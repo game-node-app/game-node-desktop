@@ -28,7 +28,9 @@ Wine. Installed games are Windows builds and run through a Proton runtime that t
 ### `installations.jsonl`
 
 `~/.local/share/com.epicgames.eglv2/installations.jsonl` is the current source for installed games.
-It is an append-only JSONL log; the **last record for one `installationId` is its state**. A missing
+It is a JSONL log; the **last record for one `installationId` is its state**. The launcher adds records
+and also writes the whole file again: after a later start the header had a new `writtenAt` and
+`entries: 2`. So a reader must not keep a position in the file. A missing
 file or launcher is an empty successful scan. The first line is a header without an `installationId`:
 `{"version":1,"writtenAt":"…","entries":0}`. The fields of one installation record:
 
@@ -37,7 +39,7 @@ file or launcher is an empty successful scan. The first line is a header without
 | `installationId` | The launcher's id for this installation, also the `.egstore` manifest name |
 | `complete` | `true` only after the download and assembly finished |
 | `dir` | Absolute install folder |
-| `namespace`, `itemId`, `artifactId` | The three Epic ids; `artifactId` was equal to the `appName` of the account for Torchlight II; other games were not checked |
+| `namespace`, `itemId`, `artifactId` | The three Epic ids; `artifactId` was equal to the `appName` of the account for Torchlight II and Prison Architect. A game with a readable `appName` was not checked |
 | `platform` | `Windows` for a game build, even on Linux |
 | `launchExecutable` | The program inside the folder, for example `Torchlight2.exe` |
 | `version`, `tags`, `sidecar` | Build version and launcher bookkeeping |
@@ -66,9 +68,10 @@ a discovery source by itself.
 The installation record has no display name or categories. They come from the account catalogue at
 `~/.local/share/com.epicgames.eglv2/cache/prod/account/<account>/library-cache.json` (and the public
 catalogue cache). For Torchlight II that file gives `title: "Torchlight II"`, the same `appId` triple
-and the genre/feature tags. The plugin does not read this cache. It takes the names from the Epic API and
-keeps them in its private storage for the next scan, because the app does not take the name of an
-installed game from the catalogue. Without a kept name it uses the name of the install folder.
+and the genre/feature tags. The plugin takes the names from the Epic API and keeps them in its private
+storage for the next scan, because the app does not take the name of an installed game from the
+catalogue. Without a kept name it reads the title from this cache, and then uses the name of the
+install folder. The folder can have an internal name: Prison Architect is in `eurekaPublic`.
 
 `settings/app-settings.json` holds the default install folder (`~/Games` in the reference
 run) and launcher preferences. It is **not** the list of installed games; the reference game was on
@@ -137,7 +140,7 @@ scheme. It is not implemented yet.
 | Installed games | `Manifests/*.item` JSON under the registry/`ProgramData` root | `installations.jsonl`, last record per `installationId` |
 | Complete flag | `bIsIncompleteInstall` | `complete` |
 | App id | `app_name` | `artifactId` |
-| Name | `display_name` in the item | the names kept from the Epic API, or the install folder |
+| Name | `display_name` in the item | the names kept from the Epic API, `library-cache.json`, or the install folder |
 | Categories | `app_categories` in the item | account catalogue tags |
 | Launch | `com.epicgames.launcher://...` | same URI, but no handler registered by the plain AppImage |
 | Proton | Windows launcher/Proton tool | launcher-owned `compat/runtime/<runtime>` and `compat/compatdata/<artifactId>/pfx` |
@@ -166,6 +169,18 @@ STEAM_COMPAT_DATA_PATH=~/.local/share/com.epicgames.eglv2/compat/compatdata/8e42
 WINEPREFIX=.../compat/compatdata/8e425d507bd6473dbb927f0fea8ef4f6/pfx/
 ```
 
+A second run on 2026-12-25 with Prison Architect gave:
+
+| Process | `exe` | `STEAM_COMPAT_DATA_PATH` |
+|---|---|---|
+| The launcher | `/tmp/.mount_*/usr/bin/EpicGamesLauncher`, and a second process with the path of the AppImage file | none |
+| The wrapper `proton waitforexitandrun` | `/usr/bin/python3.14` | the id of the game |
+| `wineserver`, the services of Wine, the launcher of Paradox, the game | below `compat/runtime/GE-Proton11-14/files/` | the id of the game |
+
+The parent of the Wine processes was the user's `systemd`, not the wrapper. No process had a Steam
+number. The game started six seconds before the launcher of Paradox ended, so one session covers both.
+All processes ended within one second of the game.
+
 The host compares the real executable of a process, and the wrapper `proton` is a Python script, so its
 executable is the Python of the system. The processes of Wine are below the launcher's `compat/runtime`
 and have `STEAM_COMPAT_DATA_PATH`, whose last folder is the `artifactId`. The existing
@@ -193,7 +208,8 @@ known only by the id. A process without the variable is not guessed.
 - Read the last record per `installationId`; accept only `complete == true` and an existing `dir`.
 - Keep `epic:<artifactId>` as the stable id and project `namespace` and `itemId` as catalogue fields.
 - Accept the header with `version` 1, and ignore a last line that is still being written.
-- Take the display name from the kept names of the Epic API, or from the install folder.
+- Take the display name from the kept names of the Epic API, then from `library-cache.json`, then from
+  the install folder.
 - Missing launcher or `installations.jsonl` is an empty successful scan; an unreadable or unknown
   layout fails only the Epic provider and preserves its previous records; never guess a game from an
   arbitrary folder.
@@ -205,6 +221,8 @@ known only by the id. A process without the variable is not guessed.
 
 The live “running for” timer was observed only as process start times during this spike. A complete
 session (start, elapsed time, stop and play-time submission) and the exact Proton command beyond
-the process table were not recorded. Also open: whether `artifactId` equals `appName` for every game, how
-an add-on is recorded, which form of the launch address the Linux launcher accepts, and which process
-keeps the path of the AppImage file. The URI handler is absent on the reference machine.
+the process table were not recorded. The short form
+`com.epicgames.launcher://apps/<artifactId>?action=launch`, given to the AppImage while the launcher was
+open, started Prison Architect. Also open: whether `artifactId` equals `appName` for a game with a
+readable name, how an add-on is recorded, the short form with `action=install`, and native Linux builds,
+which the launcher names as a build platform. The URI handler is absent on the reference machine.

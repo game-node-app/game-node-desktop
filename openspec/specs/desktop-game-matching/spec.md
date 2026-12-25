@@ -93,8 +93,8 @@ Matches chosen by the user SHALL be stored per GameNode account. Another account
 - **WHEN** user A signs out and later signs in again on the same PC
 - **THEN** A's chosen matches are restored
 
-### Requirement: Matching needs GameNode
-Lookups by store id SHALL be sent only with a verified session. The search by title SHALL be sent with a verified session or for a guest. With a session that is not verified, or without a connection, entries SHALL keep their stored matches, and the match actions SHALL explain why they are unavailable.
+### Requirement: Matching needs a connection
+Lookups by store id and searches by title SHALL be sent with a verified session or as a guest. With a session that is not verified, or without a connection, entries SHALL keep their stored matches, and the match actions SHALL explain why they are unavailable.
 
 #### Scenario: Offline start with a cached library
 - **WHEN** the application opens the cached library while GameNode is unreachable
@@ -105,12 +105,11 @@ Lookups by store id SHALL be sent only with a verified session. The search by ti
 - **THEN** the entry is matched to that game in the guest library
 
 #### Scenario: Automatic match without an account
-- **WHEN** a guest has an installed game whose store id could be looked up
-- **THEN** the application searches its title instead, one game at a time, and matches it only to a game with the same title
-- **AND** a game that was not found is searched again after a week
+- **WHEN** a guest has a game whose store id GameNode maps to one game
+- **THEN** the store id is looked up and the entry is matched to that game
 
 ### Requirement: What matching sends
-For a signed-in user, matching SHALL send the store ids of the visible store games. For a guest it SHALL send no store id, but the titles of the installed store games without a match. For both, it SHALL send the title of each DRM-free game, of each game found in a watched folder, and of an unmatched game that the user selects or matches by hand. It SHALL NOT send paths.
+For a signed-in user or a guest, matching SHALL send the store ids of the visible store games. For both, it SHALL send the title of each DRM-free game, of each game found in a watched folder, and of an unmatched game that the user selects or matches by hand. It SHALL NOT send paths.
 
 #### Scenario: Signed-in user
 - **WHEN** a signed-in user has store games whose ids can be looked up
@@ -118,16 +117,16 @@ For a signed-in user, matching SHALL send the store ids of the visible store gam
 
 #### Scenario: Guest
 - **WHEN** a guest has twenty installed store games without a match
-- **THEN** the titles of the games that have an id to look up are sent one after the other, without the ids
+- **THEN** their ids are sent in the lookup, without their titles
 
 #### Scenario: Game found in a watched folder
 - **WHEN** a watched folder has a program with strong evidence for the title of exactly one game in the save list
 - **THEN** the application adds the game and sends its title, with or without an account, before the user reviews it
 - **AND** nothing is sent about the other folders and programs
 
-#### Scenario: DRM-free game of a signed-in user
+#### Scenario: DRM-free game
 - **WHEN** the save list knows store ids for a DRM-free game
-- **THEN** its title and these ids are sent; for a guest only the title is sent
+- **THEN** its title and these ids are sent, with or without an account
 
 ### Requirement: Infer a title before asking for a match
 For DRM-free entries, the application SHALL attempt title inference from executable product metadata, meaningful executable names and installation context, enriched by manifest evidence when available. Generic engine, launcher and maintenance names SHALL not establish an identity. It SHALL retain the detected title separately from the catalog title and allow the user to edit it.

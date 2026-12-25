@@ -43,6 +43,31 @@ test "a scan fills the library and starts a lookup" {
     assert t_view(mut m).rows[0].title == "Match 10"
 }
 
+test "a guest also asks the public lookup and gets the cover" {
+    let m = Machine { now: 1_700_000_000, access: .Guest }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam", category: .Some(1u64), has_catalog: true }])
+    m.set_account("local")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "0", name: .Some("Game 10") }], error: .None })
+    assert t_lookup_op(m) != 0u64
+    m.event(.LookedUp { op: t_lookup_op(m), category: 1u64, found: [("0", Game { id: 100u64, name: "Match 10", cover_url: .Some("//images.igdb.com/igdb/image/upload/t_thumb/co1.jpg") })], error: .None })
+    assert m.fx.any(|f| f is .FetchCover { .. })
+    assert t_view(mut m).rows[0].title == "Match 10"
+}
+
+test "a catalog answer still applies while a newer request is waiting" {
+    let m = t_library(1u64)
+    m.request_catalog()
+    m.request_catalog()
+    let ops: Vec<u64> = []
+    for f in std.mem.take(mut m.fx) { if f is .SyncCatalog { op, provider } && provider == "steam" { ops.push(op) } }
+    assert ops.len() >= 2u64
+    m.event(.CatalogSynced { op: ops[0], provider: "steam", owned: .Loaded([CatalogRecord { id: "7", name: "Owned" }]), shared: .Skipped })
+    assert m.entries.lookup("steam:7") is .Some(e) && e.owned
+    m.event(.CatalogSynced { op: ops[1], provider: "steam", owned: .Loaded([CatalogRecord { id: "8", name: "New" }]), shared: .Skipped })
+    assert m.entries.lookup("steam:8") is .Some(e) && e.owned
+}
+
 test "the grid moves by lines and extends from the anchor" {
     let m = t_library(7u64)
     m.apply(.SetColumns(3u64))

@@ -576,8 +576,9 @@ fn merge_scan(mut m: Machine, provider: str, records: Vec<Record>) {
 }
 
 fn catalog_synced(mut m: Machine, op: u64, provider: str, owned: CatalogResult, shared: CatalogResult) {
-    if m.catalog_ops.lookup(provider) != Option.Some(op) { return }
-    let _ = m.catalog_ops.remove(provider)
+    let current = m.catalog_ops.lookup(provider)
+    if current is .None { return }
+    if current == Option.Some(op) { let _ = m.catalog_ops.remove(provider) }
     merge_catalog(mut m, provider, owned, false)
     merge_catalog(mut m, provider, shared, true)
     m.rows_stale = true

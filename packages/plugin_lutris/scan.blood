@@ -4,8 +4,10 @@
 /// with a write-ahead log gets files next to it. So the plugin copies the files and opens only the copy.
 namespace gn.lutris
 
-/// The database, its write-ahead log and its rollback journal. The last two are there only at some moments.
-const FILES: [str; 3] = ["pga.db", "pga.db-wal", "pga.db-journal"]
+const DATABASE: str = "pga.db"
+/// The ends of the names of the database, its write-ahead log and its rollback journal. The last two are there only at
+/// some moments.
+const ENDS: [str; 3] = ["", "-wal", "-journal"]
 const TRIES: u64 = 5
 
 @derive(sql.Row)
@@ -23,25 +25,26 @@ fn text(s: Option<str>) -> str { match s { .Some(x) => x.trim().clone(), .None =
 fn is_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false } }
 
 /// The size and the time of the files; it changes with every write.
-fn stamp(root: str) -> str needs { std.sys.Fs } {
+fn stamp(database: str) -> str needs { std.sys.Fs } {
     let out = ""
-    for f in FILES { out.push(try { let s = std.sys.Fs.stat(std.path.join(root, f))?; "${s.inode}:${s.len}:${s.modified.ns};" } catch { _ => "-;" }) }
+    for end in ENDS { out.push(try { let s = std.sys.Fs.stat("$database$end")?; "${s.inode}:${s.len}:${s.modified.ns};" } catch { _ => "-;" }) }
     out
 }
 
-/// Copies the files of the database as they were at one moment.
-fn copy_database(root: str, to: str) -> () needs { std.sys.Fs } fails { gn.plugin.Fault } {
+/// Copies the files of the database as they were at one moment. `database` is the real file: SQLite keeps the other files
+/// beside it and names them after it.
+fn copy_database(database: str, to: str) -> () needs { std.sys.Fs } fails { gn.plugin.Fault } {
     for _ in 0..TRIES {
-        let before = stamp(root)
+        let before = stamp(database)
         let whole = true
-        for f in FILES {
-            let (from, own) = (std.path.join(root, f), std.path.join(to, f))
+        for end in ENDS {
+            let (from, own) = ("$database$end", std.path.join(to, "$DATABASE$end"))
             if is_file(own) { let _ = try { std.sys.Fs.remove(own)?; true } catch { _ => false } }
             if !is_file(from) { continue }
             // A log may go away between the look and the copy; then the stamp is another one.
             try { std.sys.Fs.write(own, std.sys.Fs.read(from)?)? } catch { std.sys.IoError { .. } => { whole = false } }
         }
-        if stamp(root) != before { continue }
+        if stamp(database) != before { continue }
         if whole { return }
         fail gn.plugin.fault("unreadable", "the database could not be copied")
     }
@@ -107,13 +110,14 @@ fn read_copy(path: str) -> Vec<gn.plugin.Record> needs { std.sys.Fs, std.sys.Clo
 /// The copy lives in `temp` for a moment, in a folder that only the user can open.
 pub fn scan(roots: Vec<str>, temp: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { gn.plugin.Fault } {
     for root in roots {
-        if !is_file(std.path.join(root, FILES[0])) { continue }
+        let database = gn.plugin_sdk.real_file(std.path.join(root, DATABASE))
+        if database.is_empty() { continue }
         let mark = try { std.enc.hex_str(std.sys.Random.bytes(12u64)?) } catch { _ => fail gn.plugin.fault("unreadable", "no random name") }
         let dir = std.path.join(temp, "gamenode-lutris-$mark")
         try { std.sys.Fs.create_dir_mode(dir, 448u32)? } catch { std.sys.IoError { .. } => fail gn.plugin.fault("unreadable", "no place for the copy") }
         defer drop_copy(dir)
-        copy_database(root, dir)?
-        return gn.plugin.ScanAnswer { records: read_copy(std.path.join(dir, FILES[0]))?, root: .Some(root.clone()) }
+        copy_database(database, dir)?
+        return gn.plugin.ScanAnswer { records: read_copy(std.path.join(dir, DATABASE))?, root: .Some(root.clone()) }
     }
     gn.plugin.ScanAnswer {}
 }

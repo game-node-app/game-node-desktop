@@ -57,8 +57,6 @@ struct Place { id: str, name: str = "", dir: str }
 
 fn text(s: Option<str>) -> str { match s { .Some(x) => x.trim().clone(), .None => "" } }
 
-fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
-
 /// The bytes of a file, or nothing when it is not there. A file that cannot be read is a failure, so that the app
 /// keeps what it knew.
 fn bytes_of(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { gn.plugin.Fault } {
@@ -178,8 +176,9 @@ fn best(lists: Vec<Found>) -> Vec<gn.plugin.Record> needs { std.sys.Fs } {
 pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
     let lists: Vec<Found> = []
     let first: Option<str> = .None
-    for root in roots {
-        if !is_folder(root) { continue }
+    for place in roots {
+        let root = gn.plugin_sdk.real_folder(place)
+        if root.is_empty() { continue }
         if first is .None { first = .Some(root.clone()) }
         let cache = std.path.join(root, "store_cache")
         let f = Found {}

@@ -76,6 +76,20 @@ asks the user before it starts such a program for the first time.
 A record may also have `size_bytes`: the room that the game takes on the disk, as the files of the store say it.
 Leave it out when the store does not know; a plugin does not add up the files of a folder.
 
+`install_dir` must be the real folder of the game when the app has to find the process by it: for each record without an
+`executable`, except on Linux when the store has `process_rules`. The system reports a program with its real path, so a link
+or a junction in `install_dir` hides the running game. In Blood, `gn.plugin_sdk` has two functions for this, which need
+`std.sys.Fs`:
+
+| Function | Result |
+|---|---|
+| `real_folder(path)` | The path of the folder with every link followed; "" when there is no such folder, also for a broken link or a loop |
+| `real_file(path)` | The same for a file |
+
+Use `real_folder` also to ask whether a folder of the store is there: `std.sys.Fs.stat` tells about the link itself, so
+a linked folder looks like something else. Keep the path of the store in a `target`, because the app asks the user again
+when the target changes.
+
 A record is an installed game. A store without the permission `library.catalog` may also give the games that the
 user has and did not install: `"installed": false, "owned": true`. The app ignores `owned` for other stores.
 

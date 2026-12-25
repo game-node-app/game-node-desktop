@@ -87,6 +87,30 @@ test "DRM-free games are added, found in folders, edited, claimed and removed" {
     }
 }
 
+test "a program picked through a link belongs to the store game in the real folder" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-local-link")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/disk/Hades/Hades.exe", "d", true)
+            std.sys.Fs.symlink("$dir/disk", "$dir/games")?
+            let c = Core.new(Setup { windows: true, ..setup("$dir/data") }, 1000)
+            enter(mut c, lab)
+            // The plugins give the real folder of a store game, and the system gives the real path of a program.
+            c.m.entries.insert("shop:77", gn.library.Entry { key: "shop:77", provider: "shop", store_id: "77", name: .Some("Hades"), install_dir: "$dir/disk/Hades", installed: true })
+            let .Some(f) = program("$dir/games/Hades/Hades.exe") else { assert false; return }
+            assert f.path == "$dir/disk/Hades/Hades.exe"
+            c.handle(.Local(.Picked { replace: "", game: .Some(new_game(f)), error: "" }))
+            c.publish()
+            assert c.snap.local.pending_claim is .Some(p) && p.store_key == "shop:77"
+        } }
+    }
+}
+
 /// `GN_TEST_LUDUSAVI` names a Ludusavi 0.31.0 program; without it there is nothing to run.
 test "saves are copied, listed and brought back" {
     provide { std.sys.Host, std.tasks.PoolTasks } {

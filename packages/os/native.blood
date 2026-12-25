@@ -94,6 +94,12 @@ pub shareable extern service Native {
     /// Ends the program at once.
     @target(os = "linux", os = "windows")
     fn leave(code: i32) -> () = "gnos_leave"
+    /// Takes a variable out of the environment, so that the programs that start later do not get it.
+    @target(os = "linux", os = "windows")
+    fn unset(name: [u8]) -> () = "gnos_unset"
+    /// The programs that start later run an AppImage without FUSE.
+    @target(os = "linux", os = "windows")
+    fn extract_images() -> () = "gnos_extract_images"
     /// The path of this program.
     @target(os = "linux", os = "windows")
     fn exe(mut out: [u8]) -> u64 = "gnos_exe"

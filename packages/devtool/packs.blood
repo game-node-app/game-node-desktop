@@ -1,0 +1,73 @@
+/// The two packages that other programs make: the .AppImage of Linux and the .msi of Windows.
+namespace gn.dev
+
+/// The program at the start of an AppImage. It opens the files behind it as a folder and starts the app there.
+const RUNTIME: str = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+const RUNTIME_SUM: str = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+/// The folder of an installation for one user, in the words of Windows Installer.
+const INSTALLED: str = "[LocalAppDataFolder]$INSTALL_FOLDER"
+
+/// Whether `words` starts a program that is on this computer.
+fn has_tool(name: str) -> bool needs { std.sys.Process } { try { let _ = run(["sh", "-c", "command -v \"$$1\"", "sh", name.clone()], "/")?; true } catch { _ => false } }
+
+/// Puts the folder `out` in the AppImage `target`.
+fn app_image(top: str, out: str, target: str) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    if !has_tool("mksquashfs") { fail stop("an AppImage needs mksquashfs: install squashfs-tools") }
+    let runtime = "$top/dist/appimage/$RUNTIME_SUM"
+    if !there(runtime) || sum(load(runtime)?) != RUNTIME_SUM { save(runtime, fetch(RUNTIME, RUNTIME_SUM)?)? }
+    let files = "$top/dist/appimage/files"
+    // The runtime starts AppRun, and desktops read .DirIcon. SOURCE_DATE_EPOCH, when it is there, sets the dates.
+    let _ = run(["mksquashfs", out.clone(), files.clone(), "-noappend", "-quiet", "-no-progress", "-no-xattrs", "-all-root", "-comp", "zstd", "-Xcompression-level", "19", "-p", "AppRun s 777 0 0 gamenode", "-p", ".DirIcon s 777 0 0 gamenode.png"], top)?
+    let all = load(runtime)?
+    all.push_bytes(load(files)?)
+    remove_file(files)?
+    save(target, all)?
+    let _ = run(["chmod", "755", target.clone()], top)?
+}
+
+fn remove_file(path: str) -> () needs { std.sys.Fs } fails { Stop } { try { std.sys.Fs.remove(path)? } catch { _ => fail stop("cannot remove $path") } }
+
+/// The same name always gives the same id, and another name another one.
+pub fn guid_of(name: str) -> str {
+    let h = std.text.upper(sum(std.bytes.of_str("GameNode/msi/$name")))
+    "${h[0u64..8u64]}-${h[8u64..12u64]}-5${h[13u64..16u64]}-8${h[17u64..20u64]}-${h[20u64..32u64]}"
+}
+
+/// The actions of the .msi: name, kind, source and command. The kinds are numbers of Windows Installer: 2 starts a
+/// program of the package and 34 one of the disk; 1024 waits for its turn in the installation; 192 does not wait
+/// for the end and goes on after a failure.
+pub fn msi_actions() -> [(str, u64, str, str); 3] {
+    [
+        ("RunSetup", 2u64 + 1024u64, "Setup", "--quiet --dir \"$INSTALLED\"")
+        ("RunUninstall", 34u64 + 1024u64, "TARGETDIR", "\"$INSTALLED\\uninstall.exe\" --quiet")
+        ("OpenApp", 34u64 + 192u64, "TARGETDIR", "\"$INSTALLED\\gamenode.exe\"")
+    ]
+}
+
+/// What sets UNINSTALLER to the path of the uninstaller, when it is there.
+pub fn msi_search() -> [str; 5] {
+    [
+        "CREATE TABLE `DrLocator` (`Signature_` CHAR(72) NOT NULL, `Parent` CHAR(72), `Path` CHAR(255), `Depth` SHORT PRIMARY KEY `Signature_`, `Parent`, `Path`)"
+        "INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('UNINSTALLER', 'Uninstaller')"
+        "INSERT INTO `Signature` (`Signature`, `FileName`) VALUES ('Uninstaller', 'uninstall.exe')"
+        "INSERT INTO `DrLocator` (`Signature_`, `Path`, `Depth`) VALUES ('Uninstaller', '$INSTALLED', 0)"
+        "INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('AppSearch', 50)"
+    ]
+}
+
+/// Makes the .msi around the setup program. Without the tools it makes none and says so, but `must` stops.
+fn msi(top: str, setup: str, target: str, must: bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    if there(target) { remove_file(target)? }
+    if !has_tool("wixl") || !has_tool("msibuild") {
+        if must { fail stop("the .msi needs wixl and msibuild: install wixl and msitools") }
+        say("no .msi: it needs wixl and msibuild (packages wixl and msitools)")
+        return false
+    }
+    // A new version is a new product, and Windows Installer removes the older one by the UpgradeCode in the file.
+    let _ = run(["wixl", "-a", "x64", "-D", "ProductCode=${guid_of(VERSION)}", "-D", "Version=$VERSION", "-D", "Setup=$setup", "-o", target.clone(), "$top/packaging/windows/gamenode.wxs"], top)?
+    for (name, kind, source, command) in msi_actions() {
+        let _ = run(["msibuild", target.clone(), "-q", "INSERT INTO CustomAction (Action, Type, Source, Target) VALUES ('$name', $kind, '$source', '$command')"], top)?
+    }
+    for query in msi_search() { let _ = run(["msibuild", target.clone(), "-q", query.clone()], top)? }
+    true
+}

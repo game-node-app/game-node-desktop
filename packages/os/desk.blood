@@ -305,6 +305,28 @@ pub fn own_path() -> str needs { Native } {
     std.text.from_utf8(room[0..n].to_vec()) ?? ""
 }
 
+/// The AppImage file of the program `own`, or "". The start of an AppImage puts its files in the folder `dir`, which
+/// goes away with the process, and names the file in `image`. Both variables can also come from another AppImage
+/// that started this program.
+pub fn image_of(own: str, image: str, dir: str) -> str {
+    if is_absolute(image) && is_absolute(dir) && dir.len() > 1u64 && own.starts_with(if dir.ends_with("/") { dir.clone() } else { "$dir/" }) { image.clone() } else { "" }
+}
+
+/// Whether the AppImage of the program `own` runs without FUSE: its start names the folder in this way.
+pub fn extracted(own: str) -> bool { own.contains("/appimage_extracted_") }
+
+/// The AppImage file that this program runs from, or "". The programs that start later do not get the variables of
+/// this AppImage: some of them, such as Heroic, would think that they are one.
+pub fn take_image() -> str needs { Native, std.sys.Env } {
+    if std.os.windows() { return "" }
+    let image = image_of(own_path(), std.sys.Env.var_non_empty("APPIMAGE") ?? "", std.sys.Env.var_non_empty("APPDIR") ?? "")
+    if image.is_empty() { return "" }
+    // Without FUSE, the start with `--appimage-extract-and-run` must also be the one of the next starts.
+    if extracted(own_path()) { Native.extract_images() }
+    for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] { Native.unset(name) }
+    image
+}
+
 /// The system has a safe place for secrets. Without one, `Desk` keeps them in a private file.
 pub fn has_secret_storage() -> bool needs { Native, std.tasks.Tasks } {
     try { let _ = work_text(1i32, [SECRET_SERVICE.clone(), "probe"])? } catch { DeskError.Unsupported => return false, _ => {} }

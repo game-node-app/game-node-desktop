@@ -23,7 +23,7 @@ pictures of a session, a month or a year in the clipboard, and the Epic Games, G
 scripts/gnb deps                             # once; add --windows-sdk to build for Windows
 scripts/gnb stage                            # dist/linux/GameNode
 scripts/gnb stage --windows                  # dist/windows/GameNode
-scripts/gnb stage --release --archive        # also the setup program, or a .tar.gz, in dist/
+scripts/gnb stage --release --archive        # also the .AppImage; with --windows, the .exe and the .msi
 ```
 
 A release build takes about two minutes. Requirements: Blood 0.0.22 in `~/.blood`, Clang 16 or newer, and
@@ -38,16 +38,19 @@ For Windows, `--archive` makes `dist/GameNode-Desktop-Setup-0.1.0.exe`: the prog
 folder of the app at its end. It installs for one user, closes an open copy, and puts its uninstaller in the
 list of installed apps. `--quiet` asks nothing and `--dir FOLDER` takes another folder. `--update` is how the app updates
 itself: no question, and the app opens again at the end. It is not signed without `GNB_SIGN`, so Windows SmartScreen
-shows a warning for a downloaded copy. [releasing.md](releasing.md) tells how to make a release and its signatures. The archive for Linux has scripts:
+shows a warning for a downloaded copy. [releasing.md](releasing.md) tells how to make a release and its signatures.
 
-```sh
-./install.sh                                               # uninstall.sh removes it
-```
+The .msi beside it runs the same setup program (`packaging/windows/gamenode.wxs`). It needs `wixl` and `msibuild`.
+
+For Linux, `--archive` makes `dist/GameNode-Desktop-x86_64.AppImage` with `mksquashfs`: the runtime of the AppImage project
+(its SHA-256 is in `packages/devtool/packs.blood`) and the folder of the app behind it. While it runs, its files are in a
+folder below `/tmp` that goes away at the end. So the restart, the update and the entry of the sign-in address use the path of the
+AppImage itself (`gn.os.take_image`). The libraries of the system are not in it.
 
 Uninstalling keeps the user's data. The `app.gamenode` sign-in address is
 taken only while a sign-in runs, then given back to the program that had it. On Linux each copy has its own entry,
-`gamenode-blood-<id>.desktop` (the id comes from the path of the program), in the `applications` folder of an absolute
-`XDG_DATA_HOME` or of `~/.local/share`; `uninstall.sh` removes the entries of its copy there. When `xdg-mime` is missing, the
+`gamenode-blood-<id>.desktop` (the id comes from the path of the program or of its AppImage), in the `applications` folder of an absolute
+`XDG_DATA_HOME` or of `~/.local/share`. When `xdg-mime` is missing, the
 entry cannot be written, or another program keeps the address, the waiting window of the sign-in shows a warning, and the
 sign-in goes on. A keyring without a default collection is asked to make one when a sign-in is saved; the keyring asks the user
 for its password, and reading a sign-in never opens that window.

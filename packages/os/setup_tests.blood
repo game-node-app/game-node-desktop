@@ -40,7 +40,7 @@ layer Desk.Mime(lab: std.sync.Shared<std.sync.Mutex<Mime>>): Desk {
 
 fn handler_of(lab: std.sync.Shared<std.sync.Mutex<Mime>>) -> str { std.sync.Shared.with_mutex(lab, |mut m| m.handler.clone()) }
 
-fn trouble_of(dir: str, exe: str) -> Option<HandlerTrouble> needs { Desk, std.sys.Fs } { try { register_handler(dir, "x.desktop", "GameNode", exe, "app.gamenode")?; .None } catch { t => .Some(t) } }
+fn trouble_of(dir: str, exe: str) -> Option<HandlerTrouble> needs { Desk, std.sys.Fs } { try { register_handler(dir, "x.desktop", "GameNode", exe, false, "app.gamenode")?; .None } catch { t => .Some(t) } }
 
 fn entry(exe: str) -> str { "[Desktop Entry]\nType=Application\nName=GameNode\nExec=\"$exe\" %u\nMimeType=x-scheme-handler/app.gamenode;\n" }
 
@@ -62,7 +62,7 @@ test "the entry is written in the folder that the app gives" {
         provide { Desk.Mime(lab) } {
             let apps = "${temp.path()}/data/applications"
             let exe = "${temp.path()}/Game Node/gamenode"
-            let (before, trouble) = claim_scheme("app.gamenode", exe, apps)
+            let (before, trouble) = claim_scheme("app.gamenode", exe, false, apps)
             assert before == "" && trouble is .None
             let own = desktop_file(exe)
             assert own.starts_with("gamenode-blood-") && own.len() == 31u64
@@ -115,9 +115,9 @@ test "a second copy gives the address back to the first one" {
             let apps = "${temp.path()}/applications"
             let (a, b) = ("${temp.path()}/a/gamenode", "${temp.path()}/b/gamenode")
             for exe in [a.clone(), b.clone()] { std.sys.Fs.make_dir_all(folder_of(exe))?; std.sys.Fs.write(exe, std.bytes.of_str("x"))? }
-            let _ = claim_scheme("app.gamenode", a, apps)
+            let _ = claim_scheme("app.gamenode", a, false, apps)
             let entry_a = text_of("$apps/${desktop_file(a)}")
-            let (before, trouble) = claim_scheme("app.gamenode", b, apps)
+            let (before, trouble) = claim_scheme("app.gamenode", b, false, apps)
             assert before == desktop_file(a) && trouble is .None && handler_of(lab) == desktop_file(b)
             release_scheme("app.gamenode", before)
             assert handler_of(lab) == desktop_file(a) && text_of("$apps/${desktop_file(a)}") == entry_a
@@ -140,22 +140,35 @@ test "the old entry and the entries of programs that are gone are not given the 
             // The entry of earlier versions that names this program goes.
             std.sys.Fs.write("$apps/gamenode-blood.desktop", std.bytes.of_str(entry(me)))?
             std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "gamenode-blood.desktop" })
-            assert claim_scheme("app.gamenode", me, apps).0 == ""
+            assert claim_scheme("app.gamenode", me, false, apps).0 == ""
             assert !(std.sys.Fs.exists("$apps/gamenode-blood.desktop") ?? true)
             // The one of another copy stays and gets the address back.
             std.sys.Fs.write("$apps/gamenode-blood.desktop", std.bytes.of_str(entry(other)))?
             std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "gamenode-blood.desktop" })
-            assert claim_scheme("app.gamenode", me, apps).0 == "gamenode-blood.desktop"
+            assert claim_scheme("app.gamenode", me, false, apps).0 == "gamenode-blood.desktop"
             assert std.sys.Fs.exists("$apps/gamenode-blood.desktop") ?? false
             // A copy that was moved or removed: its entry goes.
             let gone = "${temp.path()}/gone/gamenode"
             std.sys.Fs.write("$apps/${desktop_file(gone)}", std.bytes.of_str(entry(gone)))?
             std.sync.Shared.with_mutex(lab, |mut m| { m.handler = desktop_file(gone) })
-            assert claim_scheme("app.gamenode", me, apps).0 == ""
+            assert claim_scheme("app.gamenode", me, false, apps).0 == ""
             assert !(std.sys.Fs.exists("$apps/${desktop_file(gone)}") ?? true)
             // Another program keeps its entry.
             std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "browser.desktop" })
-            assert claim_scheme("app.gamenode", me, apps).0 == "browser.desktop"
+            assert claim_scheme("app.gamenode", me, false, apps).0 == "browser.desktop"
         }
     }
+}
+
+test "an AppImage is known by its folder, and another one that started this program is not taken for it" {
+    assert image_of("/tmp/.mount_Game/gamenode", "/home/a/Game Node.AppImage", "/tmp/.mount_Game") == "/home/a/Game Node.AppImage"
+    assert image_of("/tmp/.mount_Game/gamenode", "/home/a/G.AppImage", "/tmp/.mount_Game/") == "/home/a/G.AppImage"
+    assert image_of("/opt/gamenode/gamenode", "/home/a/Other.AppImage", "/tmp/.mount_Other").is_empty()
+    assert image_of("/tmp/.mount_Game2/gamenode", "/home/a/G.AppImage", "/tmp/.mount_Game").is_empty()
+    for x in [("", "/tmp/m"), ("G.AppImage", "/tmp/m"), ("/a/G.AppImage", ""), ("/a/G.AppImage", "/")] { assert image_of("/tmp/m/gamenode", x.0, x.1).is_empty() }
+}
+
+test "the entry of an AppImage without FUSE starts it without FUSE" {
+    assert exec_line("/a/G N.AppImage", true) == "Exec=\"/a/G N.AppImage\" --appimage-extract-and-run %u"
+    assert exec_line("/a/gamenode", false) == "Exec=\"/a/gamenode\" %u"
 }

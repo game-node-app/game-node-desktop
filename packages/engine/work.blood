@@ -39,7 +39,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
             let error: Option<gn.contract.LaunchError> = try { let _ = gn.os.Desk.spawn(dir, args)?; .None } catch { gn.os.DeskError.NotFound => .Some(.Incomplete), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
             Inbox.put(.Launched { seq, error })
         }
-        .ClaimScheme { exe, apps } => { let (before, trouble) = gn.os.claim_scheme(gn.account.SCHEME, exe, apps); Inbox.put(.SchemeClaimed { before, trouble }) }
+        .ClaimScheme { exe, extract, apps } => { let (before, trouble) = gn.os.claim_scheme(gn.account.SCHEME, exe, extract, apps); Inbox.put(.SchemeClaimed { before, trouble }) }
         .ReleaseScheme(before) => gn.os.release_scheme(gn.account.SCHEME, before)
         .Open(target) => Inbox.put(.Opened(try { gn.os.Desk.open(target)?; true } catch { _ => false }))
         .CopyText(text) => Inbox.put(.Copied(try { gn.os.Desk.copy_text(text)?; true } catch { _ => false }))

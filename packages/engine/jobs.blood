@@ -92,7 +92,7 @@ pub enum Job {
     LoginControl { store: str, gen: u64, word: str, paths: gn.os.DataPaths }
     /// Removes what a sign-in window left behind when the program stopped suddenly.
     ClearLogins(gn.os.DataPaths)
-    ClaimScheme { exe: str, apps: str }
+    ClaimScheme { exe: str, extract: bool, apps: str }
     ReleaseScheme(str)
     OpenGame { seq: u64, address: str }
     StartGame { seq: u64, dir: str, args: Vec<str> }

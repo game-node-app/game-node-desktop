@@ -3792,9 +3792,11 @@ float blood_ui_measure_text(
 ) {
     BORROW_SHELL(s, host);
     if (!s || !s->gpu) return 0.0f;
+    uint32_t face = (uint32_t)(weight & 0xFFu);
+    if (face >= UI_FACE_SLOTS) face = 0u;
     return ui_text_measure(
         ui_gpu_text(s->gpu), effective_scale(s), text, text_len, size_pt,
-        (uint32_t)(weight < UI_FACE_SLOTS ? weight : 0u), family, family_len
+        face, family, family_len
     );
 }
 

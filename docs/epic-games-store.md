@@ -12,12 +12,12 @@ Observed on 2026-12-23 (local time, UTC-3) on Arch Linux rolling, with the nativ
 
 | Item | Value |
 |---|---|
-| Launcher | `/home/rich/Downloads/EpicGamesLauncher-x86_64.appimage` |
+| Launcher | `~/Downloads/EpicGamesLauncher-x86_64.appimage` |
 | AppImage mount | `/tmp/.mount_EpicGaLbBbkj` (read-only, temporary) |
 | Launcher data | `~/.local/share/com.epicgames.eglv2` |
 | Launcher cache | `~/.cache/com.epicgames.eglv2` |
 | Game | Torchlight II |
-| Install folder | `/data/DADOS_LINUX/geral/epic/Torchlight2` |
+| Install folder | `/data/games/epic/Torchlight2` (another disk than the home folder) |
 | Build | `1.27.0.0-Windows-55809_202612111523` |
 
 The launcher is a native program (`eglv2`, Rust with a WebView), not the Windows launcher under
@@ -29,14 +29,15 @@ Wine. Installed games are Windows builds and run through a Proton runtime that t
 
 `~/.local/share/com.epicgames.eglv2/installations.jsonl` is the current source for installed games.
 It is an append-only JSONL log; the **last record for one `installationId` is its state**. A missing
-file or launcher is an empty successful scan. The fields of one installation record:
+file or launcher is an empty successful scan. The first line is a header without an `installationId`:
+`{"version":1,"writtenAt":"…","entries":0}`. The fields of one installation record:
 
 | Field | Meaning |
 |---|---|
 | `installationId` | The launcher's id for this installation, also the `.egstore` manifest name |
 | `complete` | `true` only after the download and assembly finished |
 | `dir` | Absolute install folder |
-| `namespace`, `itemId`, `artifactId` | The three Epic ids; `artifactId` is the Windows app name |
+| `namespace`, `itemId`, `artifactId` | The three Epic ids; `artifactId` was equal to the `appName` of the account for Torchlight II; other games were not checked |
 | `platform` | `Windows` for a game build, even on Linux |
 | `launchExecutable` | The program inside the folder, for example `Torchlight2.exe` |
 | `version`, `tags`, `sidecar` | Build version and launcher bookkeeping |
@@ -65,10 +66,11 @@ a discovery source by itself.
 The installation record has no display name or categories. They come from the account catalogue at
 `~/.local/share/com.epicgames.eglv2/cache/prod/account/<account>/library-cache.json` (and the public
 catalogue cache). For Torchlight II that file gives `title: "Torchlight II"`, the same `appId` triple
-and the genre/feature tags. The plugin should keep using the Epic API for names and matching and use
-the local cache only as the reference used while checking a scan.
+and the genre/feature tags. The plugin does not read this cache. It takes the names from the Epic API and
+keeps them in its private storage for the next scan, because the app does not take the name of an
+installed game from the catalogue. Without a kept name it uses the name of the install folder.
 
-`settings/app-settings.json` holds the default install folder (`/home/rich/Games` in the reference
+`settings/app-settings.json` holds the default install folder (`~/Games` in the reference
 run) and launcher preferences. It is **not** the list of installed games; the reference game was on
 another volume. `settings/game-settings.json` was empty (`games: {}`) despite the installed game.
 
@@ -122,6 +124,9 @@ core stays store-agnostic. GameNode will:
   default`, revalidate and retry the launch;
 - never spawn the AppImage, Wine/Proton or an arbitrary executable, and change nothing on cancel.
 
+The scheme check comes before the address is opened, because the app cannot see a missing handler from
+`xdg-open` today. The launcher runs from `/tmp/.mount_*`; that path must never be registered.
+
 This reuses the same `xdg-mime` shape that `gn.os.claim_scheme` uses for GameNode's own sign-in
 scheme. It is not implemented yet.
 
@@ -132,7 +137,7 @@ scheme. It is not implemented yet.
 | Installed games | `Manifests/*.item` JSON under the registry/`ProgramData` root | `installations.jsonl`, last record per `installationId` |
 | Complete flag | `bIsIncompleteInstall` | `complete` |
 | App id | `app_name` | `artifactId` |
-| Name | `display_name` in the item | account `library-cache.json` |
+| Name | `display_name` in the item | the names kept from the Epic API, or the install folder |
 | Categories | `app_categories` in the item | account catalogue tags |
 | Launch | `com.epicgames.launcher://...` | same URI, but no handler registered by the plain AppImage |
 | Proton | Windows launcher/Proton tool | launcher-owned `compat/runtime/<runtime>` and `compat/compatdata/<artifactId>/pfx` |
@@ -157,40 +162,38 @@ not to `Torchlight2.exe`; its `cwd` is the install folder. The Epic app id is th
 argument, and the environment also names the compatibility prefix:
 
 ```text
-STEAM_COMPAT_DATA_PATH=/home/rich/.local/share/com.epicgames.eglv2/compat/compatdata/8e425d507bd6473dbb927f0fea8ef4f6
+STEAM_COMPAT_DATA_PATH=~/.local/share/com.epicgames.eglv2/compat/compatdata/8e425d507bd6473dbb927f0fea8ef4f6
 WINEPREFIX=.../compat/compatdata/8e425d507bd6473dbb927f0fea8ef4f6/pfx/
 ```
 
-The plugin can therefore use the existing `provider.process_rules` on Linux:
+The host compares the real executable of a process, and the wrapper `proton` is a Python script, so its
+executable is the Python of the system. The processes of Wine are below the launcher's `compat/runtime`
+and have `STEAM_COMPAT_DATA_PATH`, whose last folder is the `artifactId`. The existing
+`provider.process_rules` can use that:
 
 | Rule field | Value |
 |---|---|
-| `programs` | `proton`, `wineserver`, `wine-preloader`, `winedevice.exe`, `xalia.exe` |
-| `paths` | `/compat/runtime/` |
-| `argument_marker` | `waitforexitandrun` |
-| `argument` | `-epicapp=` |
-| `digits` | `0` today |
+| `paths` | `/com.epicgames.eglv2/compat/runtime/` |
+| `path_variables` | `STEAM_COMPAT_DATA_PATH` |
+| `digits` | `0`, because the id has letters |
+| `priority` | `10`, before the rules of Steam, because Proton can put a Steam number in the same processes |
 
-`digits: 0` accepts the 32-character hexadecimal Epic id because, without a digit limit, the
-process reader accepts ASCII letters and digits. The marker and the `-epicapp=` prefix narrow the
-match. A future manifest field for an explicit hexadecimal id would be stricter and is not needed
-for this change.
+`-epicapp=` cannot be used as `argument`: that field needs a marker in the same command line, and
+`waitforexitandrun` is only in the one of the Python wrapper.
 
-The parent chain attributes the `wineserver`, `winedevice.exe` and game processes to the `proton`
-entry that carries the id, so the game is recognised from the wrapper even though its own `exe` is
-`wine-preloader`. The engine starts the session at the earliest process start and computes the
-elapsed time from the process clock; the reference run had `proton` at 23:25:40 and the game at
-23:25:44. Epic's counter API provides the stored total, not the live session, so a live “running for”
-timer is the engine's session, not an Epic API value.
+The engine starts the session at the earliest process that it attributes to the game. The reference run
+had `proton` at 23:25:40 and the game at 23:25:44, so a session starts a few seconds after the wrapper.
+Epic's counter API provides the stored total, not the live session.
 
-Without `-epicapp`, the fallback is the process `cwd` inside a folder listed by
-`installations.jsonl`; a process that carries neither is not guessed.
+There is no fallback: the host does not read the `cwd` of a process, and a store with process rules is
+known only by the id. A process without the variable is not guessed.
 
 ## Discovery rules for the Linux adapter
 
 - Read the last record per `installationId`; accept only `complete == true` and an existing `dir`.
 - Keep `epic:<artifactId>` as the stable id and project `namespace` and `itemId` as catalogue fields.
-- Take the display name and categories from the Epic catalogue, not from the install record.
+- Accept the header with `version` 1, and ignore a last line that is still being written.
+- Take the display name from the kept names of the Epic API, or from the install folder.
 - Missing launcher or `installations.jsonl` is an empty successful scan; an unreadable or unknown
   layout fails only the Epic provider and preserves its previous records; never guess a game from an
   arbitrary folder.
@@ -202,4 +205,6 @@ Without `-epicapp`, the fallback is the process `cwd` inside a folder listed by
 
 The live “running for” timer was observed only as process start times during this spike. A complete
 session (start, elapsed time, stop and play-time submission) and the exact Proton command beyond
-the process table were not recorded. The URI handler is absent on the reference machine.
+the process table were not recorded. Also open: whether `artifactId` equals `appName` for every game, how
+an add-on is recorded, which form of the launch address the Linux launcher accepts, and which process
+keeps the path of the AppImage file. The URI handler is absent on the reference machine.

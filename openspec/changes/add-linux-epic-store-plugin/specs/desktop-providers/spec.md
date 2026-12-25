@@ -24,6 +24,23 @@ only.
 
 ## ADDED Requirements
 
+### Requirement: Missing handler of a store address on Linux
+
+On Linux the application SHALL ask the desktop for the handler of a store address before it opens the
+address. Without a handler it SHALL open nothing and say that the store application is missing. When
+the desktop cannot be asked, it SHALL open the address as usual.
+
+#### Scenario: No program opens the address
+
+- **WHEN** the user plays a game and no program is registered for the scheme of its store
+- **THEN** nothing is opened and the game shows that the store application is not installed or cannot
+  be opened
+
+#### Scenario: The desktop cannot be asked
+
+- **WHEN** `xdg-mime` is not available
+- **THEN** the address is opened as before
+
 ### Requirement: Linux AppImage handler repair
 
 A provider MAY declare a Linux AppImage launcher with its URI scheme, process base name, display
@@ -40,7 +57,7 @@ the default handler; it SHALL NOT start the AppImage or Proton itself.
 #### Scenario: Handler points elsewhere
 
 - **WHEN** the default handler's desktop `Exec` does not name the running AppImage
-- **THEN** the app treats the handler as not correctly installed and offers the same repair
+- **THEN** the app offers the same repair, and the user can also open the address with that handler
 
 #### Scenario: Confirmation and retry
 

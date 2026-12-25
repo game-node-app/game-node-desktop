@@ -3,16 +3,26 @@
 ### Requirement: Linux Epic discovery
 
 On Linux the Epic provider SHALL discover installed games from the native launcher's
-`installations.jsonl`, using the last complete record for each installation. It SHALL return a
+`installations.jsonl`, using the last record for each installation when it is complete. It SHALL return a
 stable `epic:<artifactId>` record with its install location and catalogue fields. A missing
 launcher SHALL be a successful empty scan; an unknown layout SHALL fail only the Epic provider and
 preserve its previous records.
 
 #### Scenario: An installed Epic game
 
-- **WHEN** the native launcher records a complete installation for Torchlight II
-- **THEN** the provider returns an `epic:<artifactId>` record with `/data/.../Torchlight2` as its
-  install location and `namespace`/`itemId` fields
+- **WHEN** the native launcher records a complete installation of a game
+- **THEN** the provider returns an `epic:<artifactId>` record with its install folder and the
+  namespace and catalogue item
+
+#### Scenario: The name of an installed game
+
+- **WHEN** an installed game was in the games of the account before
+- **THEN** its record has that name; otherwise it has the name of the install folder, never the id
+
+#### Scenario: Header and unfinished line
+
+- **WHEN** the file starts with the header of version 1, or its last line is still being written
+- **THEN** the complete records are read and the scan succeeds
 
 #### Scenario: The launcher is not installed
 
@@ -22,7 +32,7 @@ preserve its previous records.
 #### Scenario: An incomplete or superseded record
 
 - **WHEN** the last record for an installation has `complete: false`, or a later record replaces it
-- **THEN** only the last complete record is scanned; an incomplete install is not a game
+- **THEN** the last record decides, and an installation whose last record is incomplete is not a game
 
 #### Scenario: The preview layout changes
 
@@ -73,27 +83,25 @@ the game through Proton.
 
 ### Requirement: Linux running game and elapsed time
 
-On Linux the Epic provider SHALL identify a running game from the Proton wrapper's
-`-epicapp=<artifactId>` argument and the `/compat/runtime/` path, and SHALL attribute the wine and
-game processes through the parent chain. The engine SHALL start the session at the earliest process
-start and show elapsed time until the tree exits. A process without that evidence SHALL start no
-Epic session.
+On Linux the Epic provider SHALL identify a running game from the last folder of
+`STEAM_COMPAT_DATA_PATH` in a process of the launcher's own Proton. The engine SHALL start the session
+at the earliest start of the processes that belong to the game, and show elapsed time until they end.
+A process without that evidence SHALL start no Epic session.
 
-#### Scenario: A running Torchlight II
+#### Scenario: A running game
 
-- **WHEN** the launcher runs Torchlight II through `proton waitforexitandrun` with
-  `-epicapp=<artifactId>`
-- **THEN** the game is shown as running, the title names Torchlight II and the elapsed timer starts
-  at the earliest process start
+- **WHEN** the launcher runs an installed game in its Proton
+- **THEN** the game is shown as running and the elapsed timer starts at the earliest process that
+  belongs to it
 
-#### Scenario: The game tree ends
+#### Scenario: The game ends
 
-- **WHEN** the Proton wrapper, wineserver and game processes exit
+- **WHEN** the processes of the game end
 - **THEN** the session ends and its elapsed time is kept for play time
 
-#### Scenario: An unrelated program
+#### Scenario: Proton of another store
 
-- **WHEN** a program with no Epic id and no game `cwd` runs
+- **WHEN** a Steam game runs in the Proton of Steam
 - **THEN** no Epic session starts
 
 ### Requirement: Windows Epic behaviour is unchanged

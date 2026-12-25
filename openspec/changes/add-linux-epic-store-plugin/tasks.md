@@ -20,6 +20,16 @@
     project `namespace` and `itemId`; take the name/categories from the Epic catalogue. Bounds:
     8 MiB and 10 000 records for `installations.jsonl`, paths up to 4 096 bytes. The reference
     launcher was not registered as the `com.epicgames.launcher` handler.
+- [ ] 1.3 Install a second Epic game whose `appName` is readable text, and one add-on if the account has
+  one. Record whether `artifactId` equals the `appName` of the account, and how
+  `installations.jsonl` records an add-on and an uninstalled game. Stop and change D2 when the ids
+  differ.
+- [ ] 1.4 With a handler registered by hand, open `com.epicgames.launcher://apps/<artifactId>?action=launch`
+  and the form `<namespace>:<itemId>:<artifactId>`, and the same for `action=install`. Record which
+  ones work.
+- [ ] 1.5 With the launcher and a game running, record from `/proc`: the process whose `exe` is the
+  AppImage file, the `exe` of each process of the game, and which of them have
+  `STEAM_COMPAT_DATA_PATH`. Record only this variable, not the whole environment.
 
 ## 2. Target, roots and packaging
 
@@ -28,17 +38,18 @@
   unchanged.
 - [ ] 2.2 Verify `scripts/gnb stage` puts `gamenode-plugin-epic` in the Linux layout beside the
   host; keep the Windows layout unchanged.
-- [ ] 2.3 Add the Linux `provider.process_rules` for the Proton wrapper: the wrapper programs,
-  `/compat/runtime/` path, `waitforexitandrun` marker and `-epicapp=` argument, with `digits: 0`
-  for the 32-character id (or a reviewed hexadecimal field if one is added). Do not change the
-  Windows rules.
+- [ ] 2.3 Add `provider.process_rules` as in D7: the path `/com.epicgames.eglv2/compat/runtime/`, the path
+  variable `STEAM_COMPAT_DATA_PATH`, `digits: 0` and `priority: 10`. Windows ignores these rules.
 
 ## 3. Linux discovery adapter
 
 - [ ] 3.1 Extend `packages/plugin_epic/scan.blood` with the Linux source from the spike, keeping
   the add-on, incomplete-record and engine-build filters, stable `epic:<artifactId>` ids and
-  install locations.
-- [ ] 3.2 Cover a valid installed game, missing launcher (empty success) and an unknown layout
+  install locations. Accept the header line, and ignore a last line that is still being written.
+- [ ] 3.1a Keep the names of the account's games in the private storage during `owned`, and use them in
+  `scan`; without one, use the name of the install folder. Verify that no title is an id.
+- [ ] 3.2 Cover a valid installed game, the header, a replaced record, a half-written last line, a game
+  with and without a known name, missing launcher (empty success) and an unknown layout or version
   (explicit failure that keeps previous records) with fixtures in `epic_tests.blood`.
 
 ## 4. Account, catalogue and play time
@@ -52,15 +63,19 @@
 
 - [ ] 5.1 Verify Play and Install open the registered `com.epicgames.launcher://` handler; the
   launcher owns Proton execution.
-- [ ] 5.2 Verify the missing-handler path shows actionable integration guidance and starts no
+- [ ] 5.2 Ask `xdg-mime` for the handler before a store address is opened on Linux, and answer
+  `LaunchError.NoHandler` when there is none. Without `xdg-mime`, open the address as before. Cover the
+  three cases with tests, and check that Steam, Heroic and Lutris still open.
+- [ ] 5.3 Verify the missing-handler path shows actionable integration guidance and starts no
   process. Document the AppImage/desktop-entry integration requirement in
   `docs/epic-games-store.md`.
 
 ## 6. Running game and elapsed time
 
 - [ ] 6.1 With the Linux `process_rules`, verify a running Torchlight II is recognised from the
-  `proton waitforexitandrun ... -epicapp=<artifactId>` wrapper and that the window/game processes
-  inherit the attribution through the parent chain despite `wine-preloader` being their `exe`.
+  `STEAM_COMPAT_DATA_PATH` of its Wine processes, and that a Steam game in Proton at the same time stays
+  a Steam game. Add a test of the rule in `packages/os/desk_tests.blood` with an id of 32 letters and
+  digits.
 - [ ] 6.2 Verify the session starts at the earliest process start, the live elapsed timer advances,
   the session ends when the tree exits, and an unrelated `/usr/bin` program starts no Epic
   session. Record whether the Epic counter total agrees after the session.
@@ -77,17 +92,24 @@
   not correctly installed. On Play/Install, return a generic fix offer carrying the scheme, path,
   name and icon; do not register anything automatically.
 - [ ] 7.4 Show the warning with the detected path and a confirmation. On confirm, write
-  `~/.local/share/applications/gamenode-<provider>.desktop` with the quoted AppImage `Exec`, the
+  `applications/gamenode-<provider>.desktop` below `XDG_DATA_HOME` with the quoted AppImage `Exec`, the
   scheme `MimeType`, register it with `xdg-mime default`, revalidate, and retry the launch. Cancel
-  changes nothing; never spawn the AppImage or Proton.
+  changes nothing; never spawn the AppImage or Proton. A failed step is shown. When a handler exists but
+  names another program, the user can also open the address with it. Texts in English and
+  Portuguese.
 - [ ] 7.5 Cover handler missing, handler pointing elsewhere, successful registration, cancel, a path
   with spaces and a vanished AppImage with host and view tests.
 
-## 8. Acceptance
+## 8. Documents
 
-- [ ] 8.1 Run the focused Linux plugin, engine and package checks, `scripts/gnb plugin-test` and
+- [ ] 8.1 Document `linux_appimage` in `docs/plugins.md`, and correct the places that say Epic works only
+  on Windows: `README.md`, `docs/development.md` and `openspec/config.yaml`.
+
+## 9. Acceptance
+
+- [ ] 9.1 Run the focused Linux plugin, engine and package checks, `scripts/gnb plugin-test` and
   `openspec validate --strict`. Do not run or require Windows acceptance for this change.
-- [ ] 8.2 On a packaged Linux host with the launcher AppImage running and one installed Epic game,
+- [ ] 9.2 On a packaged Linux host with the launcher AppImage running and one installed Epic game,
   record sign-in, library, install/play through the launcher, the handler warning and repair, the
   running title, elapsed time, play time and the missing-handler failure in
   `docs/linux-verification.md`.

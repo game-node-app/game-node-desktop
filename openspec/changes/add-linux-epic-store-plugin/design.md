@@ -9,9 +9,11 @@ target (`windows x86_64 msvc`) and only Windows roots, so the engine does not lo
 (`packages/plugin/manifest.blood`, `packages/engine/pluginstate.blood`).
 
 The native Epic Games Launcher AppImage preview runs on Linux and starts Windows games through
-Proton. Its installed-game metadata and WebView state are not documented. The old proposal recorded
-the WebView state under `~/.local/share/com.epicgames.eglv2`, but that is not, by itself, a game
-install manifest.
+Proton. Epic does not document its installed-game metadata; `docs/epic-games-store.md` records what
+the spike found.
+
+The plan was checked again on 2026-12-25 against `main` at `2e2f2784` (#48). That check changed D2, D3,
+D7 and D8.
 
 ## Goals / Non-goals
 
@@ -26,7 +28,7 @@ install manifest.
 **Non-goals**
 
 - Managing Proton/Wine or running games from GameNode.
-- Installing or integrating the AppImage, or registering the URI handler automatically.
+- Installing the AppImage, or registering the URI handler without a confirmation (D8).
 - Reading the launcher's cookies, tokens or private WebView storage.
 - Changing or testing the Windows adapter, its package layout or Windows acceptance.
 - macOS or a new provider identity.
@@ -46,12 +48,32 @@ is added to the engine.
 The spike of 2026-12-23 (local time, UTC-3; Arch Linux, launcher `0.139.0+g4a988bb`, Torchlight II) found that the
 native launcher does not write the Windows `Manifests/*.item` files. Its current source is
 `~/.local/share/com.epicgames.eglv2/installations.jsonl`: an append-only JSONL log where the last
-record for one `installationId` is the state. Each record carries `complete`, `dir`, `namespace`,
+record for one `installationId` is the state. The first line is a header (`version`, `writtenAt`,
+`entries`) without an `installationId`. Each record carries `complete`, `dir`, `namespace`,
 `itemId`, `artifactId`, `platform`, `launchExecutable` and `version`; a game build says
 `platform: "Windows"`. The install folder also has `.egstore/<installationId>.manifest`, written at
 completion, and the cache has a manifest summary. The display name and categories are not in the
-install record; they come from the account catalogue
-(`cache/prod/account/<account>/library-cache.json`).
+install record.
+
+The adapter accepts the header only with `version: 1`; another version is an unknown layout. A last
+line without its line end can be a write in progress: it is ignored, and the lines before it count.
+Any other line that is not JSON, or has neither the header nor an `installationId`, is an unknown
+layout.
+
+**Identity.** The record id is the `artifactId`, which the app shows as the key `epic:<artifactId>`.
+The account catalogue uses `appName` as its id (`packages/plugin_epic/web.blood`). They must be equal,
+or one game becomes two entries without play time. They are equal for Torchlight II. A game with a
+readable `appName` was not checked; task 1.3 does it before the adapter is written.
+
+**Name.** The install record has no name, and the library does not take one from the catalogue for an
+installed game (`merge_catalog` in `packages/library/machine.blood`). Without a name in the scan, the
+title would be the 32-character id. `owned` therefore keeps a map of id to name in the private storage
+of the plugin, as it does for the counters, and `scan` reads it. Without an entry the name is the last
+part of `dir`. The plugin does not read the launcher's `library-cache.json`.
+
+**Add-ons and engine builds.** The install record has no categories. The namespace `ue` marks an engine
+build. An add-on is left out when the map shows that the account does not list it as a game; how the
+launcher records an add-on was not observed, and task 1.3 looks for it.
 
 The adapter keeps the existing filters: no add-ons, no incomplete records, no engine builds, a
 stable `epic:<artifactId>` id and the install location. Missing launcher data is an empty successful
@@ -64,12 +86,27 @@ records from `installations.jsonl`, with paths up to 4 096 bytes, and never read
 ### D3. Play and Install stay a URI handoff
 
 Both actions keep the existing `com.epicgames.launcher://...` templates. The host opens the
-registered desktop handler; the launcher owns Proton execution. If the scheme has no handler, the
-existing handler-missing path shows an actionable error and starts no process. GameNode must not
-spawn the AppImage, a Wine/Proton command or an arbitrary executable, because that would bypass the
-reviewed launch boundary. The reference AppImage was **not** registered as the handler
-(`xdg-mime` returned empty); its desktop shortcut calls the AppImage directly. The acceptance run
-therefore needs the AppImage integrated first, or a separate decision to add a reviewed fallback.
+registered desktop handler; the launcher owns Proton execution. GameNode must not spawn the AppImage,
+a Wine/Proton command or an arbitrary executable, because that would bypass the reviewed launch
+boundary.
+
+The app cannot tell a missing handler on Linux today. `gnos_open` (`packages/os/shim/linux/core.c`)
+answers `NO_HANDLER` only for exit code 127, which means that `xdg-open` itself could not run. Without a
+handler, `xdg-open` gives another code, or tries a browser, so the user sees a general error or
+nothing. Before it opens the address of a store on Linux, the worker therefore asks `xdg-mime query
+default x-scheme-handler/<scheme>`:
+
+- an empty answer is `LaunchError.NoHandler`, and nothing is opened;
+- when `xdg-mime` cannot run, the address is opened as before, because nobody can tell.
+
+This is for every store and has no store name in it. The reference AppImage was **not** registered as
+the handler, and its desktop shortcut calls the AppImage directly.
+
+The manifest opens `apps/{id}`, and the shortcut of the Linux launcher uses
+`apps/<namespace>:<itemId>:<artifactId>`. Whether the Linux launcher accepts the short form is not
+known. Task 1.4 tries both. If it needs the long form, the templates name the fields of the record,
+as `docs/plugins.md` allows, and the fields must also exist for the games of Windows, whose behaviour
+must not change.
 
 ### D4. Reuse account, catalogue and play time
 
@@ -93,21 +130,35 @@ provider identity.
 target for the system. Adding the Linux target and entrypoint is enough to ship the plugin on
 Linux; a packaging test asserts the executable and manifest are present.
 
-### D7. Recognise a running game through the Proton wrapper
+### D7. Recognise a running game by its Proton prefix
 
-The observed tree has `proton waitforexitandrun <game>.exe -epicapp=<artifactId>` at the top, and
-`wineserver`, `winedevice.exe`, `xalia.exe` and the game under it. The game process `exe` is
-`wine-preloader`, not the game executable, and its `cwd` is the install folder. The manifest's
-existing `process_rules` can express this: `programs` names the wrappers, `paths` contains
-`/compat/runtime/`, `argument_marker` is `waitforexitandrun`, and `argument` is `-epicapp=`.
-`digits: 0` accepts the 32-character hexadecimal id because the reader then allows ASCII letters;
-the marker and prefix keep the match narrow. A future explicit hexadecimal id field is optional and
-not required here.
+The host looks at a process when the file name of `/proc/<pid>/exe` is in `programs`, or its path
+contains one of `paths` (`rule_wants` in `packages/os/shim/linux/desktop.c`). An `argument` counts only
+when `argument_marker` is an argument of the **same** process. The first plan, with the program
+`proton`, the marker `waitforexitandrun` and the argument `-epicapp=`, would find nothing:
 
-The parent chain attributes the wine and game processes to the wrapper that carries the id. The
-engine starts the session at the earliest process start and computes elapsed time from the process
-clock; Epic's counter API supplies the stored total, not a live session. A process with no matching
-id and no `cwd` inside an installed folder is not guessed.
+- the wrapper is a Python script, so its `exe` is the Python of the system, not `proton`;
+- the Wine processes are below `/compat/runtime/`, but `waitforexitandrun` is not in their command line.
+
+The rule is instead:
+
+| Field | Value |
+|---|---|
+| `paths` | `/com.epicgames.eglv2/compat/runtime/` |
+| `path_variables` | `STEAM_COMPAT_DATA_PATH` |
+| `digits` | `0` |
+| `priority` | `10` |
+
+The last folder of `STEAM_COMPAT_DATA_PATH` is the `artifactId`. The path keeps the Proton of Steam and
+of other launchers out. The priority is the one of Heroic and Lutris: Proton can put a Steam number in
+the same processes, and it can be the real number of the Steam copy of the game.
+
+With `process_rules`, the app knows a game only by this id. It does not read the `cwd` of a process, and
+the install folder is not a second way, so there is no fallback. A native Linux build from Epic would
+not be found; none was observed.
+
+The session starts with the first Wine process, some seconds after the Python wrapper. Epic's counter
+gives the stored total, not a live session.
 
 ### D8. Detect and repair the handler from the running AppImage
 
@@ -117,10 +168,13 @@ For Epic the values are `com.epicgames.launcher`, `EpicGamesLauncher`, `Epic Gam
 `EpicGamesLauncher`.
 
 The host detects the running AppImage only from the process table: a process whose executable base
-name contains `process` and ends in `.appimage`, with the exact path taken from `/proc/<pid>/exe`.
+name contains `process` and ends in `.appimage`, without regard to case, with the exact path taken from
+`/proc/<pid>/exe`. The launcher itself runs from the temporary mount `/tmp/.mount_*`, whose path must
+never be registered. The spike did not record that a process keeps the path of the AppImage file; task
+1.5 checks it before this part is written. Without such a process there is no offer, only the guidance.
 It does not accept a path from the plugin, a folder scan or a user guess.
 
-`xdg-mime query default x-scheme-handler/<scheme>` answers whether a handler exists. A handler
+The check of D3 answers whether a handler exists. A handler
 whose desktop `Exec` does not name the detected AppImage is treated as not correctly installed.
 When a Play or Install request finds this, the app shows the detected path and offers to configure
 the handler. Only after confirmation does it write
@@ -131,12 +185,16 @@ changes nothing.
 
 The existing `claim_scheme` in `packages/os/setup.blood` already performs the equivalent
 `xdg-mime` registration for GameNode's own sign-in scheme; the new handler reuses that shape with a
-different desktop file and display name.
+different desktop file and display name. It ignores its errors, and it always writes below
+`~/.local/share`; the new code must report a failure and respect `XDG_DATA_HOME`.
 
 ## Risks / Trade-offs
 
 - **Preview layout is undocumented and may move** → spike first, version-tolerant roots, fail
   closed with previous records kept.
+- **A handler that is a script or an integration tool** → its `Exec` does not name the AppImage, and the
+  app offers a repair that the user does not need. The user must be able to open the address anyway.
+- **The same game in Heroic and in the native launcher** → two entries, as for Heroic and Lutris today.
 - **AppImage not integrated** → explicit error and documentation; no auto-spawn.
 - **No installed Epic game during development** → fixture manifests plus a packaged Linux
   acceptance with one user-installed game.
@@ -147,7 +205,7 @@ different desktop file and display name.
 
 ## Migration Plan
 
-1. Spike the native launcher data and record paths, schema and version.
+1. Spike the native launcher data (done), then close the open questions of tasks 1.3 to 1.5.
 2. Add the Linux target and roots, then the adapter and fixtures.
 3. Reuse the account/catalogue/play-time flow and test it on Linux.
 4. Add handler-present/handler-missing action tests and packaging coverage.

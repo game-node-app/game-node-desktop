@@ -62,8 +62,8 @@ layout.
 
 **Identity.** The record id is the `artifactId`, which the app shows as the key `epic:<artifactId>`.
 The account catalogue uses `appName` as its id (`packages/plugin_epic/web.blood`). They must be equal,
-or one game becomes two entries without play time. They are equal for Torchlight II and Prison Architect. A game
-with a readable `appName`, such as `Flagfin`, was not checked; task 1.3 does it before the adapter is written.
+or one game becomes two entries without play time. They are equal for Torchlight II, Prison
+Architect and Into the Breach, whose id is the readable `Blobfish`.
 
 **Name.** The install record has no name, and the library does not take one from the catalogue for an
 installed game (`merge_catalog` in `packages/library/machine.blood`). Without a name in the scan, the
@@ -76,8 +76,9 @@ data. It is optional: at most 8 MiB, and a missing or changed file is not an err
 folder is an account id and never goes into a log.
 
 **Add-ons and engine builds.** The install record has no categories. The namespace `ue` marks an engine
-build. An add-on is left out when the map shows that the account does not list it as a game; how the
-launcher records an add-on was not observed, and task 1.3a looks for it. The category cannot decide: more than half of
+build. A record with a `parentInstallationId` is an add-on of that installation and is left out, with or without an
+account (seen with The Musketeer of Darkest Dungeon, which has the same `dir` as its game). An entry that the account
+knows as an add-on is left out too. The category cannot decide: more than half of
 the add-ons of the reference account have `games`. The field `mainGameItem` of the catalogue does, as today. The
 launcher's `library-cache.json` does not have it, so a title from there does not show that an entry is a game.
 

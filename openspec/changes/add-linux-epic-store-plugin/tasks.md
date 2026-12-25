@@ -22,10 +22,13 @@
     launcher was not registered as the `com.epicgames.launcher` handler.
 - [x] 1.3 Install an Epic game whose `appName` is readable text, and compare `artifactId` with it.
   - Completion: on 2026-12-25 Into the Breach had `Blobfish` in both. All three checked games are equal.
-- [ ] 1.3a Install one add-on, such as The Musketeer of Darkest Dungeon, and uninstall a game. Record how
-  `installations.jsonl` shows both, and how an add-on is recognised without an Epic account.
+- [x] 1.3a Install one add-on, and record how `installations.jsonl` shows it without an Epic account.
+  - Completion: on 2026-12-25 The Musketeer of Darkest Dungeon had a record of its own with
+    `parentInstallationId`, and the `dir` of its game.
+- [ ] 1.3c Uninstall a game, and record how `installations.jsonl` shows it.
 - [ ] 1.3b Run a game with a readable id, and check that the last folder of `STEAM_COMPAT_DATA_PATH` is that id
-  with the same letters.
+  with the same letters. The launcher's log and the folder `compatdata/Blobfish` already say so; only the
+  variable of the running process is left.
 - [x] 1.4 Open `com.epicgames.launcher://apps/<artifactId>?action=launch` and record whether it works.
   - Completion: on 2026-12-25 the short form started Prison Architect, with the address given to the
     AppImage while the launcher was open. The launcher completed the three ids itself.
@@ -54,11 +57,13 @@
 - [ ] 3.1 Extend `packages/plugin_epic/scan.blood` with the Linux source from the spike, keeping
   the add-on, incomplete-record and engine-build filters, stable `epic:<artifactId>` ids and
   install locations. Accept the header line, and ignore a last line that is still being written.
+  Leave out a record with a `parentInstallationId`.
 - [ ] 3.1a Keep the names of the account's games in the private storage during `owned`, and use them in
   `scan`; without one, use the title in the launcher's `library-cache.json`, then the name of the
   install folder. Verify that no title is an id, and that a missing, large or changed cache only
   leaves the folder name.
-- [ ] 3.2 Cover a valid installed game, the header, a replaced record, a half-written last line, a game
+- [ ] 3.2 Cover a valid installed game, the header, a replaced record, a half-written last line, an
+  add-on in the folder of its game with and without an account, a game
   with and without a known name, missing launcher (empty success) and an unknown layout or version
   (explicit failure that keeps previous records) with fixtures in `epic_tests.blood`.
 

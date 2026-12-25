@@ -20,6 +20,11 @@ preserve its previous records.
 - **THEN** its record has that name; otherwise it has the title from the launcher's list of games or the
   name of the install folder, never the id
 
+#### Scenario: An installed add-on
+
+- **WHEN** a game is installed with an add-on, and no Epic account is connected
+- **THEN** only the game is in the library
+
 #### Scenario: Header and unfinished line
 
 - **WHEN** the file starts with the header of version 1, or its last line is still being written

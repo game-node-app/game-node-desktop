@@ -11,10 +11,6 @@ plugin SHALL name Linux only.
 - **WHEN** the application starts on Linux
 - **THEN** GOG and Xbox are not loaded, not listed as stores and not available for an account
 
-#### Scenario: Epic on Windows
-- **WHEN** the application starts on Windows with the Epic package present
-- **THEN** Epic Games is listed as a store with an account, installed games and play time
-
 #### Scenario: Launchers on Linux
 - **WHEN** the application starts on Linux with the Heroic and Lutris packages present
 - **THEN** both are listed as stores, and on Windows neither is

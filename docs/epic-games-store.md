@@ -39,7 +39,8 @@ file or launcher is an empty successful scan. The first line is a header without
 | `installationId` | The launcher's id for this installation, also the `.egstore` manifest name |
 | `complete` | `true` only after the download and assembly finished |
 | `dir` | Absolute install folder |
-| `namespace`, `itemId`, `artifactId` | The three Epic ids; `artifactId` was equal to the `appName` of the account for Torchlight II and Prison Architect. A game with a readable `appName` was not checked |
+| `namespace`, `itemId`, `artifactId` | The three Epic ids; `artifactId` was equal to the `appName` of the account for the three games that were compared, also for a readable one |
+| `parentInstallationId` | Only for an add-on: the `installationId` of its game |
 | `platform` | `Windows` for a game build, even on Linux |
 | `launchExecutable` | The program inside the folder, for example `Torchlight2.exe` |
 | `version`, `tags`, `sidecar` | Build version and launcher bookkeeping |
@@ -259,6 +260,14 @@ Checked on 2026-12-25 with an account of 222 entries:
   category `addons`; the other 8 have `games`, such as the add-ons of The Outer Worlds. The category alone is
   therefore not enough. The plugin already leaves out every entry with a `mainGameItem`. The launcher's
   `library-cache.json` has all entries as `APPLICATION` and does not tell them apart.
+- **Installed add-on.** Darkest Dungeon was installed with The Musketeer. The add-on has a record of its own, with its
+  own `installationId` and `artifactId`, `complete: true`, an empty `launchExecutable` and the **same `dir`** as the
+  game. Its `parentInstallationId` is the `installationId` of the game. No game had this field, so it tells an add-on
+  without an account.
+- **Proton folder of a readable id.** The launcher started Into the Breach with the prefix
+  `compat/compatdata/Blobfish/pfx`, so the last folder of `STEAM_COMPAT_DATA_PATH` should be the readable id. This
+  comes from the log of the launcher and the folder; the variable of the running process was not read. The launcher
+  counted 62 seconds for a run of 61, so its time is right for a game without a second launcher.
 
 ## Not verified
 
@@ -266,6 +275,6 @@ The live “running for” timer was observed only as process start times during
 session (start, elapsed time, stop and play-time submission) and the exact Proton command beyond
 the process table were not recorded. The short form
 `com.epicgames.launcher://apps/<artifactId>?action=launch` was given to the AppImage directly, not through a
-registered handler. Also open: how an installed add-on is
-recorded, the process of a game with a readable id, and native Linux builds,
+registered handler. Also open: how an uninstalled game is
+recorded, the environment of a running game with a readable id, and native Linux builds,
 which the launcher names as a build platform. The URI handler is absent on the reference machine.

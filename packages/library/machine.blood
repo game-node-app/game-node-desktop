@@ -263,6 +263,13 @@ fn execution_of(e: Entry) -> Option<gn.contract.ExecutionView> {
 fn some_text(move s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(move s) } }
 fn build_known(s: str) -> Option<bool> { if s == "available" { .Some(true) } else if s == "unavailable" { .Some(false) } else { .None } }
 
+/// What the engine says in the field `trouble` of an emulated game: `file`, `none`, or `emulator:` and its name.
+fn trouble_of(e: Entry) -> Option<gn.contract.PlayTrouble> {
+    let text = e.field("trouble")
+    if text.is_empty() { return .None }
+    match text { "file" => .Some(.FileMissing), "none" => .Some(.NoEmulator), _ => .Some(.EmulatorMissing(text[(text.find(":") ?? 0u64) + 1u64..text.len()].clone())) }
+}
+
 fn row_of(m: Machine, e: Entry) -> gn.contract.Row {
     let status = m.match_status(e)
     let detected_name = match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() }
@@ -298,6 +305,7 @@ fn row_of(m: Machine, e: Entry) -> gn.contract.Row {
         playtime: m.playtime.lookup(e.key).unwrap_or(gn.contract.PlaytimeView { source: .Internal })
         running: m.running.contains(e.key), session_started_at: m.running.lookup(e.key)
         size_bytes: if e.installed { e.size_bytes } else { .None }, traits, achievements: m.achieved.lookup(e.key)
+        console: match gn.emulation.console(e.field("console")) { .Some(c) => c.name.clone(), .None => "" }, trouble: trouble_of(e)
     }
 }
 
@@ -348,6 +356,7 @@ fn row_of_indexed(m: Machine, e: Entry, provs: Map<str, (str, bool)>) -> gn.cont
         playtime: m.playtime.lookup(e.key).unwrap_or(gn.contract.PlaytimeView { source: .Internal })
         running: m.running.contains(e.key), session_started_at: m.running.lookup(e.key)
         size_bytes: if e.installed { e.size_bytes } else { .None }, traits, achievements: m.achieved.lookup(e.key)
+        console: match gn.emulation.console(e.field("console")) { .Some(c) => c.name.clone(), .None => "" }, trouble: trouble_of(e)
     }
 }
 
@@ -961,6 +970,33 @@ pub fn Machine.set_playtime(mut m: Machine, move playtime: Map<str, gn.contract.
 pub fn Machine.set_cover(mut m: Machine, key: str, file: Option<str>) {
     match file { .Some(f) => m.covers.insert(key.clone(), f.clone()), .None => { let _ = m.covers.remove(key) } }
     m.rows_stale = true
+}
+
+/// Takes the present games of a provider of the app itself, without a scan of the others.
+pub fn Machine.take_records(mut m: Machine, provider: str, records: Vec<Record>) {
+    merge_scan(mut m, provider, records)
+    m.rows_stale = true
+    m.fx.push(.SaveProvider(provider.clone()))
+    prune_selection(mut m)
+    reveal_pending(mut m)
+    plan_covers(mut m, false)
+    plan_facts(mut m)
+}
+
+/// The games that the catalog has for these entries.
+pub fn Machine.set_inferred_all(mut m: Machine, list: Vec<(str, Option<Game>)>) {
+    if list.is_empty() { return }
+    let games: Vec<Game> = []
+    for x in list {
+        match x.1.clone() {
+            .Some(g) => { m.inferred.insert(x.0.clone(), g.id); games.push(g) }
+            .None => { let _ = m.inferred.remove(x.0) }
+        }
+    }
+    merge_games(mut m, games)
+    m.rows_stale = true
+    plan_covers(mut m, false)
+    plan_facts(mut m)
 }
 
 pub fn Machine.set_inferred(mut m: Machine, key: str, game: Option<Game>) {

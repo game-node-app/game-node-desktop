@@ -44,9 +44,14 @@ fn Run.seconds(r: Run) -> i64 { std.num.max<i64>(0, r.last_seen - r.first - r.aw
 /// The field of an entry with the one program of its game; see docs/plugins.md.
 const PROGRAM_FIELD: str = "executable"
 
-/// How processes of an entry count. A DRM-free game lists its executables. With `program`, only a process of exactly
+/// An emulated game that this app started: only this process and its children are the game.
+struct Began { pid: u32, key: str, at: i64 }
+/// How long after a start its process may stay unseen.
+const BEGAN_WAITS: i64 = 15
+
+/// How processes of an entry count. With `by_start`, only what the app started counts. A DRM-free game lists its executables. With `program`, only a process of exactly
 /// that program counts, and none when it is empty. `named` is how a rule says the name of the game.
-struct Watched { key: str, dir: str, program: Option<str> = .None, provider: str, store_id: str, by_app: bool, named: str = "", manual: bool, gameplay: Vec<str> = [], launchers: Vec<str> = [], game_id: Option<u64>, depth: u64 = 0 }
+struct Watched { key: str, dir: str, program: Option<str> = .None, provider: str, store_id: str, by_app: bool, named: str = "", manual: bool, by_start: bool = false, gameplay: Vec<str> = [], launchers: Vec<str> = [], game_id: Option<u64>, depth: u64 = 0 }
 
 pub struct Play {
     pub prefs: gn.store.SyncPrefs = gn.store.SyncPrefs {}
@@ -72,6 +77,7 @@ pub struct Play {
     pub totals: Map<str, gn.store.Total> = Map.new()
     pub sent: Map<str, gn.store.Sent> = Map.new()
     owners: Map<u32, str> = Map.new()
+    began: Vec<Began> = []
     floor: i64 = 0
     gen: u64 = 0
     listing: bool = false
@@ -105,6 +111,7 @@ fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
     for s in d.sent { c.play.sent.insert(sent_key(s.provider, s.game_id), s.clone()) }
     c.play.summary = d.summary.clone()
     measured_loaded(mut c, d)
+    emulated_loaded(mut c, d.emulated)
     ratings_loaded(mut c, d.ratings)
     c.local.inferred = Map.new()
     for n in d.names { c.local.inferred.insert(n.0.clone(), n.1.clone()) }
@@ -160,8 +167,26 @@ fn process_rules(c: Core) -> Vec<gn.os.ProcessRule> {
 
 fn priority_of(s: StoreInfo) -> u64 { match s.process_rules { .Some(r) => r.priority, .None => 0u64 } }
 
+/// Remembers the process of a game that was started.
+fn play_began(mut c: Core, key: str, pid: u32) {
+    c.play.began.retain(|b| b.pid != pid)
+    c.play.began.push(Began { pid, key: key.clone(), at: c.now })
+}
+
+/// The processes of `began` that still run. The system uses a number again, so the time of the start must fit.
+fn began_now(c: Core, list: Vec<gn.os.Process>) -> Map<u32, str> {
+    let out: Map<u32, str> = Map.new()
+    if c.play.began.is_empty() { return out }
+    for p in list { for b in c.play.began { if b.pid == p.pid && p.started / 1000 <= b.at + 2 && p.started / 1000 >= b.at - 60 { out.insert(p.pid, b.key.clone()) } } }
+    out
+}
+
+fn is_followed(c: Core, key: str) -> bool { c.play.runs.contains(key) || c.play.began.any(|b| b.key == key) }
+
 fn has_watched(c: Core) -> bool {
+    if !c.play.began.is_empty() { return true }
     for e in c.m.entries.values_view() {
+        if e.provider == EMULATED { continue }
         if e.installed && !c.m.excluded.contains(e.key) { return true }
     }
     false
@@ -173,12 +198,15 @@ fn watched(c: Core) -> Vec<Watched> {
     let taken = transferred_keys(c)
     for e in c.m.entries.values_view() {
         if !e.installed || c.m.excluded.contains(e.key) || taken.contains(e.key) { continue }
+        // Only a start tells that an emulated game runs, so the others need no look.
+        let by_start = e.provider == EMULATED
+        if by_start && !is_followed(c, e.key) { continue }
         let manual = e.provider == MANUAL
         let by_app = false
         for s in c.stores { if s.info.id == e.provider { by_app = linux && s.info.process_rules is .Some(_) } }
         let dir = folder_text(e.install_dir)
-        let w = Watched { key: e.key.clone(), depth: dir.len(), dir, provider: e.provider.clone(), store_id: e.store_id.clone(), by_app, named: match e.name { .Some(n) => if n.is_empty() { "" } else { "${e.provider}:=$n" }, .None => "" }, manual, game_id: c.m.match_status(e).game_id() }
-        if !manual && e.fields.get_view(PROGRAM_FIELD) is .Some(p) { w.program = .Some(folder_text(p.trim())) }
+        let w = Watched { key: e.key.clone(), depth: dir.len(), dir, provider: e.provider.clone(), store_id: e.store_id.clone(), by_app, named: match e.name { .Some(n) => if n.is_empty() { "" } else { "${e.provider}:=$n" }, .None => "" }, manual, by_start, game_id: c.m.match_status(e).game_id() }
+        if !manual && !by_start && e.fields.get_view(PROGRAM_FIELD) is .Some(p) { w.program = .Some(folder_text(p.trim())) }
         if manual {
             for g in c.local.games { let r = g.r.clone(); if r.id == e.store_id { for g in r.gameplay { w.gameplay.push(folder_text(g)) }; for l in r.launchers { w.launchers.push(folder_text(l)) }; if w.gameplay.is_empty() { w.gameplay.push(folder_text(r.executable)) } } }
         }
@@ -196,15 +224,16 @@ fn owner_of_exe(p: gn.os.Process, exe: str, list: Vec<Watched>) -> str {
     let best = ""
     let depth: u64 = 0
     for w in list {
-        if w.manual || w.by_app { continue }
+        if w.manual || w.by_app || w.by_start { continue }
         if w.program is .Some(only) { if !only.is_empty() && exe == only { return w.key.clone() }; continue }
         if exe != w.dir && gn.contract.path_holds(w.dir, exe) && w.depth > depth { best = w.key.clone(); depth = w.depth }
     }
     best
 }
 
-/// The entry of every process, itself or through its parents.
-fn attribute(list: Vec<gn.os.Process>, all: Vec<Watched>, before: Map<u32, str>) -> Map<u32, str> {
+/// The entry of every process, itself or through its parents. `began` are the processes that the app started for a
+/// game: they and their children belong to that game, whatever folder their program is in.
+fn attribute(list: Vec<gn.os.Process>, all: Vec<Watched>, before: Map<u32, str>, began: Map<u32, str>) -> Map<u32, str> {
     if all.is_empty() { return Map.new() }
     let has_launchers = all.any(|w| !w.launchers.is_empty())
     let direct: Map<u32, str> = Map.new()
@@ -215,11 +244,23 @@ fn attribute(list: Vec<gn.os.Process>, all: Vec<Watched>, before: Map<u32, str>)
         let key = owner_of_exe(p, exe, all)
         if !key.is_empty() { direct.insert(p.pid, key) }
     }
-    if direct.is_empty() && before.is_empty() { return Map.new() }
+    if direct.is_empty() && before.is_empty() && began.is_empty() { return Map.new() }
     let parents: Map<u32, u32> = Map.new()
     for p in list { parents.insert(p.pid, p.parent) }
     let out: Map<u32, str> = Map.new()
     for p in list {
+        if !began.is_empty() {
+            let from = p.pid
+            for _ in 0..24u64 {
+                if began.lookup(from) is .Some(key) { out.insert(p.pid, key.clone()); break }
+                let up = parents.lookup(from) ?? 0u32
+                if up == from || up == 0u32 { break }
+                from = up
+            }
+            if out.contains(p.pid) { continue }
+        }
+        // The program that the app started has ended, and its child goes on.
+        if before.lookup(p.pid) is .Some(key) { if all.any(|w| w.by_start && w.key == key) { out.insert(p.pid, key.clone()); continue } }
         if launchers.contains(p.pid) { continue }
         let at = p.pid
         let left: u64 = 24
@@ -323,7 +364,7 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
     let blind = c.now - c.play.looked > UNSEEN_MOST
     c.play.looked = c.now
     let all = watched(c)
-    c.play.owners = attribute(list, all, c.play.owners)
+    c.play.owners = attribute(list, all, c.play.owners, began_now(c, list))
     let now = c.now
     let live: Map<str, (i64, Vec<u32>)> = Map.new()
     for p in list {
@@ -373,7 +414,7 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
     for key in c.play.runs.keys() {
         if live.contains(key) { continue }
         let .Some(r) = c.play.runs.lookup(key) else { continue }
-        if gn.contract.is_manual_key(key) && now - r.last_seen < MANUAL_SETTLE { continue }
+        if (gn.contract.is_manual_key(key) || gn.contract.is_emulated_key(key)) && now - r.last_seen < MANUAL_SETTLE { continue }
         let r = r.clone()
         close_run(mut c, key, r.last_seen)
         // Only here did someone see the game end: no other end of a session copies the saves.
@@ -381,6 +422,7 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
         recap_made(mut c, key, r.first, r.last_seen, r.away)
         changed = true
     }
+    if !c.play.began.is_empty() { c.play.began.retain(|b| c.play.runs.contains(b.key) || now - b.at < BEGAN_WAITS) }
     if changed { show_play(mut c) }
 }
 
@@ -444,7 +486,7 @@ fn play_tick(mut c: Core) {
     if c.now >= c.play.next_scan { c.play.next_scan = c.now + SCAN_EVERY; c.m.request_scan(); c.dirty = true }
     if c.play.retries.any(|at| at <= c.now) { c.play.retries.retain(|at| at > c.now); read_counters(mut c) }
     if !c.play.listing && c.now >= c.play.next_list {
-        let wait = if !c.play.runs.is_empty() { LIST_RUNNING } else if c.watched { LIST_EVERY } else { LIST_TRAY }
+        let wait = if !c.play.runs.is_empty() || !c.play.began.is_empty() { LIST_RUNNING } else if c.watched { LIST_EVERY } else { LIST_TRAY }
         c.play.next_list = c.now + wait
         if !c.play.runs.is_empty() || has_watched(c) {
             c.play.listing = true

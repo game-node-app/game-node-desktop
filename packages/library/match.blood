@@ -1,14 +1,38 @@
 /// The match dialog, the suggestions in the details panel and the GameNode catalog search.
 namespace gn.library
 
+/// The console of a game that an emulator plays, or that a store has for a console.
+pub fn console_of(e: Entry) -> Option<gn.emulation.Console> {
+    if gn.emulation.console(e.field("console")) is .Some(c) { return .Some(c) }
+    match gn.emulation.guess_console(e.field("platform")) { .Some(id) => gn.emulation.console(id), .None => .None }
+}
+
+/// Whether the catalog has the game for this console.
+pub fn Game.is_for(g: Game, c: gn.emulation.Console) -> bool { g.platforms.any(|p| c.is_named(p)) || g.platform_names.any(|p| c.is_named(p)) }
+
+/// PC on GameNode.
+pub const PC: u64 = 6
+
+/// The platforms of a new entry for a game: those of the games on this computer that match it. Empty for PC alone.
+fn platforms_of(m: Machine, game: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for e in m.entries.values_view() {
+        if !e.visible() || m.excluded.contains(e.key) || m.match_status(e).game_id() != .Some(game) { continue }
+        let id = if gn.contract.is_emulated_key(e.key) { match gn.emulation.console(e.field("console")) { .Some(c) => c.platform, .None => continue } } else { PC }
+        if !out.contains(id) { out.push(id) }
+    }
+    if out == [PC] { return [] }
+    out.sort_by(|a, b| a.cmp(b))
+    out
+}
+
 fn open_match(mut m: Machine) {
     let key = only_selected(mut m)
     if key.is_empty() || !m.actions().match_game.ok() { return }
     let .Some(e) = m.entries.lookup(key) else { return }
-    let platform: Option<gn.contract.MatchPlatformFilter> = match gn.text.lower(e.field("platform")) {
-        "gamecube" => .Some(gn.contract.MatchPlatformFilter { platform: "gamecube", label: "GameCube", aliases: ["NGC", "GC", "GCN", "GameCube"] })
-        "wii" => .Some(gn.contract.MatchPlatformFilter { platform: "wii", label: "Wii", aliases: ["Wii"] })
-        _ => .None
+    let platform: Option<gn.contract.MatchPlatformFilter> = match console_of(e) {
+        .Some(c) => .Some(gn.contract.MatchPlatformFilter { platform: c.id.clone(), label: c.name.clone(), aliases: gn.emulation.parts(c.catalog) })
+        .None => .None
     }
     m.dialog = MatchDialog { open: true, key: move key, query: e.search_title(), platform: move platform }
     default_match(mut m)
@@ -56,8 +80,9 @@ fn match_option(m: Machine, e: Entry, status: gn.contract.MatchStatus, id: u64) 
 fn platform_shows(m: Machine, o: gn.contract.MatchOption) -> bool {
     let .Some(f) = m.dialog.platform.clone() else { return true }
     if !f.enabled { return true }
-    for p in o.platforms { for a in f.aliases { if gn.text.lower(p) == gn.text.lower(a) { return true } } }
-    false
+    let names = o.platforms.clone()
+    for g in m.dialog.games { if g.id == o.game_id { for p in g.platform_names { names.push(p.clone()) } } }
+    names.any(|p| f.aliases.any(|a| gn.text.lower(p) == gn.text.lower(a)))
 }
 
 /// The store id candidates and the search results, before the platform filter.

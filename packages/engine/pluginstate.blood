@@ -108,6 +108,7 @@ fn plugin_names(mut c: Core) {
         let r = rights_of(c, p.manifest.id)
         if r.granted.contains("library.write") { for n in r.names { names.insert(n.key.clone(), n.name.clone()) } }
     }
+    emulated_names(c, mut names)
     if names != c.m.names { c.m.names = names; c.m.rows_stale = true }
 }
 
@@ -204,7 +205,7 @@ fn refusal(c: Core, o: PackageOffer) -> str {
         let wrong = misfit(c, m)
         if !wrong.is_empty() { return wrong }
         if c.plugins.any(|x| x.official && x.manifest.id == m.id) { return "reserved" }
-        if m.provider_id is .Some(id) { if id == MANUAL || c.plugins.any(|x| x.manifest.id != m.id && x.manifest.provider_id == Option.Some(id.clone())) { return "provider_taken" } }
+        if m.provider_id is .Some(id) { if id == MANUAL || id == EMULATED || c.plugins.any(|x| x.manifest.id != m.id && x.manifest.provider_id == Option.Some(id.clone())) { return "provider_taken" } }
         if installed_of(c, m.id) is .Some(x) {
             if x.key != m.publisher.public_key { return "publisher_changed" }
             if x.bundle != o.bundle { return "bundle_changed" }

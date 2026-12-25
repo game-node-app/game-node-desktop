@@ -1,0 +1,87 @@
+/// The rows of emulators, game folders and emulated games.
+namespace gn.store
+
+@derive(sql.Row)
+struct EmulatorRow { id: str, definition: Option<str>, name: str, program: str, flatpak: bool, chosen: bool }
+@derive(sql.Row)
+struct PickRow { owner: str, emulator_id: str, core: str }
+@derive(sql.Row)
+struct GameFolderRow { id: str, path: str, console: str, removed: bool, read_at: Option<i64> }
+@derive(sql.Row)
+struct EmulatedGameRow { id: str, folder_id: str, path: str, size_bytes: u64, title: str, title_by_user: Option<str>, console: str, removed: bool, missing_since: Option<i64> }
+@derive(sql.Row)
+struct EmulatedMatchRow { id: str, title: str, console: str, game_id: Option<u64>, name: Option<str>, release_year: Option<i64>, cover_url: Option<str> }
+
+fn save_emulator(tx: sql.Tx, e: Emulator) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"INSERT INTO emulators (id, definition, name, program, flatpak, chosen) VALUES (${e.id}, ${filled(e.definition)}, ${e.name}, ${e.program}, ${e.flatpak}, ${e.chosen}) ON CONFLICT (id) DO UPDATE SET definition = excluded.definition, name = excluded.name, program = excluded.program, flatpak = excluded.flatpak, chosen = excluded.chosen")?
+    run(tx, sql"DELETE FROM emulator_arguments WHERE emulator_id = ${e.id}")?
+    run(tx, sql"DELETE FROM emulator_consoles WHERE emulator_id = ${e.id}")?
+    run(tx, sql"DELETE FROM emulator_extensions WHERE emulator_id = ${e.id}")?
+    for n in 0..e.arguments.len() { run(tx, sql"INSERT INTO emulator_arguments (emulator_id, position, value) VALUES (${e.id}, ${n}, ${e.arguments[n]})")? }
+    for n in 0..e.consoles.len() { run(tx, sql"INSERT INTO emulator_consoles (emulator_id, position, console) VALUES (${e.id}, ${n}, ${e.consoles[n]})")? }
+    for n in 0..e.extensions.len() { run(tx, sql"INSERT INTO emulator_extensions (emulator_id, position, extension) VALUES (${e.id}, ${n}, ${e.extensions[n]})")? }
+}
+
+fn save_console_pick(tx: sql.Tx, console: str, pick: Option<gn.emulation.Pick>) needs { sql.Db } fails { sql.Error } {
+    match pick {
+        .Some(p) => { run(tx, sql"INSERT OR REPLACE INTO console_emulators (console, emulator_id, core) VALUES (${console}, ${p.emulator}, ${p.core})")? }
+        .None => { run(tx, sql"DELETE FROM console_emulators WHERE console = ${console}")? }
+    }
+}
+
+fn save_game_pick(tx: sql.Tx, game: str, pick: Option<gn.emulation.Pick>) needs { sql.Db } fails { sql.Error } {
+    match pick {
+        .Some(p) => { run(tx, sql"INSERT OR REPLACE INTO emulated_game_emulators (emulated_game_id, emulator_id, core) VALUES (${game}, ${p.emulator}, ${p.core})")? }
+        .None => { run(tx, sql"DELETE FROM emulated_game_emulators WHERE emulated_game_id = ${game}")? }
+    }
+}
+
+fn save_game_folder(tx: sql.Tx, f: GameFolder) needs { sql.Db } fails { sql.Error } {
+    run(tx, sql"INSERT INTO game_folders (id, path, console, removed, read_at) VALUES (${f.id}, ${f.path}, ${f.console}, ${f.removed}, ${f.read_at}) ON CONFLICT (id) DO UPDATE SET path = excluded.path, console = excluded.console, removed = excluded.removed, read_at = excluded.read_at")?
+}
+
+fn save_emulated_games(tx: sql.Tx, list: Vec<EmulatedGame>) needs { sql.Db } fails { sql.Error } {
+    for g in list { run(tx, sql"INSERT INTO emulated_games (id, folder_id, path, size_bytes, title, title_by_user, console, removed, missing_since) VALUES (${g.id}, ${g.folder}, ${g.path}, ${g.size}, ${g.title}, ${g.given}, ${g.console}, ${g.removed}, ${g.missing}) ON CONFLICT (id) DO UPDATE SET folder_id = excluded.folder_id, path = excluded.path, size_bytes = excluded.size_bytes, title = excluded.title, title_by_user = excluded.title_by_user, console = excluded.console, removed = excluded.removed, missing_since = excluded.missing_since")? }
+}
+
+fn save_emulated_matches(tx: sql.Tx, account: str, list: Vec<EmulatedMatch>) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    for m in list {
+        let game: Option<u64> = match m.game { .Some(g) => .Some(g.id), .None => .None }
+        if m.game is .Some(g) { save_game(tx, g)? }
+        run(tx, sql"INSERT OR REPLACE INTO emulated_game_matches (account_id, emulated_game_id, title, console, game_id) VALUES (${account}, ${m.id}, ${m.title}, ${m.console}, ${game})")?
+    }
+}
+
+fn picks_of(rows: Vec<PickRow>) -> Vec<(str, gn.emulation.Pick)> { [(r.owner.clone(), gn.emulation.Pick { emulator: r.emulator_id.clone(), core: r.core.clone() }) for r in rows] }
+
+fn load_emulation(tx: sql.Tx) -> EmulationDocs needs { sql.Db } fails { sql.Error } {
+    let out = EmulationDocs {}
+    let arguments = lines_of(tx.query_as<Line>(sql"SELECT emulator_id AS owner, value FROM emulator_arguments ORDER BY emulator_id, position")?)
+    let consoles = lines_of(tx.query_as<Line>(sql"SELECT emulator_id AS owner, console AS value FROM emulator_consoles ORDER BY emulator_id, position")?)
+    let extensions = lines_of(tx.query_as<Line>(sql"SELECT emulator_id AS owner, extension AS value FROM emulator_extensions ORDER BY emulator_id, position")?)
+    for e in tx.query_as<EmulatorRow>(sql"SELECT * FROM emulators ORDER BY rowid")? {
+        out.emulators.push(Emulator { id: e.id.clone(), definition: e.definition.clone() ?? "", name: e.name.clone(), program: e.program.clone(), flatpak: e.flatpak, chosen: e.chosen, consoles: consoles.lookup(e.id) ?? [], extensions: extensions.lookup(e.id) ?? [], arguments: arguments.lookup(e.id) ?? [] })
+    }
+    out.consoles = picks_of(tx.query_as<PickRow>(sql"SELECT console AS owner, emulator_id, core FROM console_emulators ORDER BY console")?)
+    out.picks = picks_of(tx.query_as<PickRow>(sql"SELECT emulated_game_id AS owner, emulator_id, core FROM emulated_game_emulators ORDER BY emulated_game_id")?)
+    for f in tx.query_as<GameFolderRow>(sql"SELECT * FROM game_folders ORDER BY rowid")? { out.folders.push(GameFolder { id: f.id.clone(), path: f.path.clone(), console: f.console.clone(), removed: f.removed, read_at: f.read_at }) }
+    for g in tx.query_as<EmulatedGameRow>(sql"SELECT * FROM emulated_games ORDER BY id")? {
+        out.games.push(EmulatedGame { id: g.id.clone(), folder: g.folder_id.clone(), path: g.path.clone(), size: g.size_bytes, title: g.title.clone(), given: g.title_by_user.clone(), console: g.console.clone(), removed: g.removed, missing: g.missing_since })
+    }
+    out
+}
+
+fn load_emulated_matches(tx: sql.Tx, account: str) -> Vec<EmulatedMatch> needs { sql.Db } fails { sql.Error } {
+    let platforms: Map<u64, Vec<str>> = Map.new()
+    for p in tx.query_as<GameText>(sql"SELECT p.game_id AS game_id, p.name AS value FROM game_platforms p WHERE p.game_id IN (SELECT game_id FROM emulated_game_matches WHERE account_id = ${account}) ORDER BY p.game_id, p.position")? { platforms.push_entry(p.game_id, p.value.clone()) }
+    let out: Vec<EmulatedMatch> = []
+    for x in tx.query_as<EmulatedMatchRow>(sql"SELECT m.emulated_game_id AS id, m.title AS title, m.console AS console, m.game_id AS game_id, g.name AS name, g.release_year AS release_year, g.cover_url AS cover_url FROM emulated_game_matches m LEFT JOIN games g ON g.id = m.game_id WHERE m.account_id = ${account} ORDER BY m.emulated_game_id")? {
+        let game: Option<gn.library.Game> = match x.game_id {
+            .Some(id) => .Some(gn.library.Game { id, name: x.name.clone() ?? "", release_year: x.release_year, cover_url: x.cover_url.clone(), platforms: platforms.lookup(id) ?? [] })
+            .None => .None
+        }
+        out.push(EmulatedMatch { id: x.id.clone(), title: x.title.clone(), console: x.console.clone(), game })
+    }
+    out
+}

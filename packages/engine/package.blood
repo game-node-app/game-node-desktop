@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "gn.account" }
         Dep { name: "gn.contract" }
+        Dep { name: "gn.emulation" }
         Dep { name: "gn.library" }
         Dep { name: "gn.net", allow_ffi: true }
         Dep { name: "gn.os", allow_ffi: true }

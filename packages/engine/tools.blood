@@ -63,7 +63,7 @@ fn refresh_old(mut c: Core, tool: str, channel: gn.contract.ToolChannel) {
 
 fn open_tools(mut c: Core, key: str) {
     if c.tools.modal is .Some(m) { if busy_tool(m) { return } }
-    if !tools_here(c) && !has_tool(c, key) { return }
+    if gn.contract.is_emulated_key(key) || (!tools_here(c) && !has_tool(c, key)) { return }
     let (title, root, chosen) = ("", "", "")
     let mine = if gn.contract.is_manual_key(key) { active_game(c, gn.contract.store_id_of(key)) } else { Option<gn.store.LocalGame>.None }
     if mine is .Some(g) { title = g.r.title.clone(); root = g.r.root.clone(); chosen = g.r.executable.clone() }

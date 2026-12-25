@@ -140,7 +140,7 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
                 }
                 .None => { error = .Some(.Incomplete) }
             }
-            Inbox.put(.Launched { seq, error })
+            Inbox.put(.Launched { seq, error, pid: 0u32 })
         }
         .Infer { api, account, ask, who, ids } => {
             let answer = try { Option.Some(catalog_game(api, who, ids)?) } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected(api.session_no))); Option<Option<gn.library.Game>>.None }, _ => Option<Option<gn.library.Game>>.None }

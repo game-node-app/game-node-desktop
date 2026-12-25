@@ -143,7 +143,7 @@ fn facts(row: gn.contract.Row, f: gn.contract.LibraryFilters, needle: str, now: 
     if f.progress.is_empty() || progress < 3u64 && f.progress.any(|x| gn.contract.PROGRESS_FILTERS[progress] == x) { pass |= F_PROGRESS }
     let size = gn.contract.size_index(row.installed, row.size_bytes)
     if f.sizes.is_empty() || size < 5u64 && f.sizes.any(|x| gn.contract.SIZE_FILTERS[size] == x) { pass |= F_SIZE }
-    let search = needle.is_empty() || gn.text.lower(row.detected_name).contains(needle) || gn.text.lower(row.title).contains(needle) || (match row.matched_name { .Some(n) => gn.text.lower(n).contains(needle), .None => false })
+    let search = needle.is_empty() || (!row.console.is_empty() && gn.text.lower(row.console).contains(needle)) || gn.text.lower(row.detected_name).contains(needle) || gn.text.lower(row.title).contains(needle) || (match row.matched_name { .Some(n) => gn.text.lower(n).contains(needle), .None => false })
     Facts { pass, search, hidden: row.hidden, matched, status, last, added, execution, length, progress, size }
 }
 

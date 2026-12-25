@@ -136,9 +136,9 @@ fn search_rows(body: [u8]) -> (Vec<gn.library.Game>, bool) fails { std.json.Bad,
     let at = data.field("items")?
     while at.next_elem()? is .Some(x) {
         let cover = x.opt_str("coverUrl")? ?? ""
-        let platforms: Vec<str> = []
-        for p in (x.opt_str("platformsAbbreviations")? ?? "").split(",") { if !p.trim().is_empty() { platforms.push(p.trim().clone()) } }
-        out.push(gn.library.Game { id: id_of(x, "id")?, name: x.field("name")?.as_str()?, release_year: year_of(x.opt_str("firstReleaseDate")? ?? ""), cover_url: if cover.is_empty() { .None } else { .Some(cover) }, platforms })
+        let platforms = [p.trim().clone() for p in (x.opt_str("platformsAbbreviations")? ?? "").split(",") if !p.trim().is_empty()]
+        let platform_names = [p.trim().clone() for p in (x.opt_str("platformsNames")? ?? "").split(",") if !p.trim().is_empty()]
+        out.push(gn.library.Game { id: id_of(x, "id")?, name: x.field("name")?.as_str()?, release_year: year_of(x.opt_str("firstReleaseDate")? ?? ""), cover_url: if cover.is_empty() { .None } else { .Some(cover) }, platforms, platform_names })
     }
     let count = out.len()
     let complete = if count >= SEARCH_LIMIT { false } else { match data.opt_bool("hasNextPage")? { .Some(m) => !m, .None => match data.opt_u64("total")? { .Some(t) => t <= count, .None => true } } }
@@ -312,9 +312,9 @@ fn write_entry(api: Api, game_id: u64, status: gn.contract.EntryStatus, collecti
     let _ = ask(api, "POST", "collections-entries", body, false)?
 }
 
-/// Adds a game with the PC platform.
-pub fn Api.create_entry(api: Api, game_id: u64, status: gn.contract.EntryStatus, collections: Vec<str>) -> () needs { gn.net.Http } fails { gn.contract.ApiError } {
-    write_entry(api, game_id, status, collections, [6u64], .None)?
+/// Adds a game with these platforms, or with PC.
+pub fn Api.create_entry(api: Api, game_id: u64, status: gn.contract.EntryStatus, collections: Vec<str>, platforms: Vec<u64>) -> () needs { gn.net.Http } fails { gn.contract.ApiError } {
+    write_entry(api, game_id, status, collections, if platforms.is_empty() { [gn.library.PC] } else { platforms }, .None)?
 }
 
 /// Writes the status and lists of an entry; its platforms and finish date stay as they were read.

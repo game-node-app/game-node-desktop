@@ -276,7 +276,7 @@ fn picked(mut c: Core, replace: str, game: Option<gn.store.LocalGame>, error: st
 /// The installed store game in whose folder this program lies.
 fn store_entry_of(c: Core, executable: str) -> Option<gn.library.Entry> {
     for e in c.m.entries.values_view() {
-        if e.installed && e.provider != MANUAL && !e.install_dir.trim().is_empty() && holds(e.install_dir, executable) { return .Some(e.clone()) }
+        if e.installed && e.provider != MANUAL && e.provider != EMULATED && !e.install_dir.trim().is_empty() && holds(e.install_dir, executable) { return .Some(e.clone()) }
     }
     .None
 }
@@ -450,7 +450,7 @@ fn watch_picked(mut c: Core, id: str, path: str, error: str) {
 }
 
 fn in_a_store(c: Core, root: str) -> bool {
-    for e in c.m.entries.values_view() { if e.installed && e.provider != MANUAL && !e.install_dir.trim().is_empty() && holds(e.install_dir, root) { return true } }
+    for e in c.m.entries.values_view() { if e.installed && e.provider != MANUAL && e.provider != EMULATED && !e.install_dir.trim().is_empty() && holds(e.install_dir, root) { return true } }
     false
 }
 
@@ -703,7 +703,7 @@ fn learned(mut c: Core, id: str, revision: u64, programs: Vec<str>) {
 // --- play --------------------------------------------------------------------------------------
 
 fn local_launch(mut c: Core, seq: u64, id: str) {
-    let .Some(g) = active_game(c, id) else { launched(mut c, seq, .Some(.Incomplete)); return }
+    let .Some(g) = active_game(c, id) else { launched(mut c, seq, .Some(.Incomplete), 0u32); return }
     c.jobs.push(.Local(.Launch { seq, game: g }))
 }
 

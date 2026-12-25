@@ -924,6 +924,106 @@ const WAITING: str = """
     ) STRICT;
     """
 
+const EMULATED: str = """
+    -- Emulated games ----------------------------------------------------------------------------
+
+    -- An emulator that was found (`chosen` is 0) or that the user chose. `definition` is its id in the data of
+    -- `gn.emulation`; without one the user described it. `program` is a path, or the id of a Flatpak.
+    CREATE TABLE emulators (
+        id TEXT PRIMARY KEY,
+        definition TEXT,
+        name TEXT NOT NULL,
+        program TEXT NOT NULL,
+        flatpak INTEGER NOT NULL CHECK (flatpak IN (0, 1)),
+        chosen INTEGER NOT NULL CHECK (chosen IN (0, 1))
+    ) STRICT;
+
+    -- What the user said about an emulator that has no definition.
+    CREATE TABLE emulator_arguments (
+        emulator_id TEXT NOT NULL REFERENCES emulators (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (emulator_id, position)
+    ) STRICT;
+    CREATE TABLE emulator_consoles (
+        emulator_id TEXT NOT NULL REFERENCES emulators (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        console TEXT NOT NULL,
+        PRIMARY KEY (emulator_id, position)
+    ) STRICT;
+    CREATE TABLE emulator_extensions (
+        emulator_id TEXT NOT NULL REFERENCES emulators (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        extension TEXT NOT NULL,
+        PRIMARY KEY (emulator_id, position)
+    ) STRICT;
+
+    -- The emulator that the user chose for a console. `core` is empty for an emulator without cores.
+    CREATE TABLE console_emulators (
+        console TEXT PRIMARY KEY,
+        emulator_id TEXT NOT NULL REFERENCES emulators (id) ON DELETE CASCADE,
+        core TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX console_emulators_by_emulator ON console_emulators (emulator_id);
+
+    -- A removed folder stays, so that its games are the same ones when it comes back.
+    CREATE TABLE game_folders (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        console TEXT NOT NULL,
+        removed INTEGER NOT NULL CHECK (removed IN (0, 1)),
+        -- The end of the last search that read the whole folder.
+        read_at INTEGER
+    ) STRICT;
+
+    -- `path` starts at the folder and has `/` between its parts.
+    CREATE TABLE emulated_games (
+        id TEXT PRIMARY KEY,
+        folder_id TEXT NOT NULL REFERENCES game_folders (id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        title_by_user TEXT,
+        console TEXT NOT NULL,
+        removed INTEGER NOT NULL CHECK (removed IN (0, 1)),
+        missing_since INTEGER
+    ) STRICT;
+    CREATE INDEX emulated_games_by_folder ON emulated_games (folder_id);
+
+    -- The emulator that the user chose for one game.
+    CREATE TABLE emulated_game_emulators (
+        emulated_game_id TEXT PRIMARY KEY REFERENCES emulated_games (id) ON DELETE CASCADE,
+        emulator_id TEXT NOT NULL REFERENCES emulators (id) ON DELETE CASCADE,
+        core TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX emulated_game_emulators_by_emulator ON emulated_game_emulators (emulator_id);
+
+    -- The catalog game that fits a title on a console. No game means that none fits.
+    CREATE TABLE emulated_game_matches (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        emulated_game_id TEXT NOT NULL REFERENCES emulated_games (id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        console TEXT NOT NULL,
+        game_id INTEGER REFERENCES games (id),
+        PRIMARY KEY (account_id, emulated_game_id)
+    ) STRICT;
+    CREATE INDEX emulated_game_matches_by_emulated ON emulated_game_matches (emulated_game_id);
+    CREATE INDEX emulated_game_matches_by_game ON emulated_game_matches (game_id);
+
+    -- The platforms of a new entry that waits for GameNode, as ids of GameNode. Without a row it is PC.
+    CREATE TABLE waiting_entry_platforms (
+        account_id TEXT NOT NULL,
+        game_id INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        platform_id INTEGER NOT NULL,
+        PRIMARY KEY (account_id, game_id, position),
+        FOREIGN KEY (account_id, game_id) REFERENCES waiting_entry_changes (account_id, game_id) ON DELETE CASCADE
+    ) STRICT;
+
+    -- The platform that GameNode has for a counter. All counters before this were for PC.
+    ALTER TABLE measured_submissions ADD COLUMN platform_id INTEGER NOT NULL DEFAULT 6;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -932,9 +1032,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 7, name: "restored copies", up: RESTORED.clone() }
         sql.Migration { version: 8, name: "updates of the app", up: UPDATES.clone() }, sql.Migration { version: 9, name: "sizes and moods", up: SIZES_AND_MOODS.clone() }
         sql.Migration { version: 10, name: "summary", up: SUMMARY.clone() }, sql.Migration { version: 11, name: "changes that wait for GameNode", up: WAITING.clone() }
+        sql.Migration { version: 12, name: "emulated games", up: EMULATED.clone() }
     ]
 }
-const NEWEST: i64 = 11
+const NEWEST: i64 = 12
 
 /// Applies runtime memory tuning (2 MiB page cache cap instead of 16 MiB default).
 pub fn tune() -> () needs { sql.Db } {

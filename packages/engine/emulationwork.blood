@@ -1,0 +1,293 @@
+/// The disk work of emulated games: it looks for emulators, reads the game folders and starts games. Workers run
+/// it; the answers go to `emulation_event`.
+namespace gn.engine
+
+/// One search of a folder stops here, so that a wrong folder does not keep a worker busy.
+const FILES_MOST: u64 = 50_000
+const LEVELS_MOST: u64 = 8
+const LIST_FILE_MOST: u64 = 1_048_576
+
+/// Where programs can be. `names` are the folders of the system, as in the environment.
+pub struct Places { pub windows: bool, pub home: str, pub names: Map<str, str> = Map.new() }
+
+/// An emulator that the app has already.
+pub struct KnownEmulator { pub id: str, pub definition: str, pub program: str, pub flatpak: bool }
+
+/// An emulator on this computer. `id` is a new random one, for an emulator that the app does not have yet.
+pub struct FoundEmulator { pub id: str, pub definition: str, pub program: str, pub flatpak: bool = false, pub cores: Vec<(str, str)> = [] }
+
+pub struct FolderAsk { pub id: str, pub path: str, pub formats: Vec<str> }
+pub struct FoundGame { pub id: str, pub path: str, pub size: u64 }
+@derive(Copy, Eq, Show)
+pub enum FolderResult {
+    Whole
+    /// The search stopped at a limit, or a folder inside could not be read.
+    Partial
+    /// The folder is not where it was, but the folder around it is.
+    Gone
+    Unreadable
+}
+pub struct FolderReport { pub id: str, pub path: str, pub result: FolderResult, pub games: Vec<FoundGame> = [] }
+
+/// A start that was decided. `file` and `program` are checked right before it.
+pub struct EmulatedStart { pub seq: u64, pub file: str, pub program: str, pub flatpak: bool, pub dir: str, pub args: Vec<str> }
+
+pub enum EmulationJob {
+    Search { places: Places, known: Vec<KnownEmulator> }
+    Read { op: u64, folders: Vec<FolderAsk> }
+    PickFolder { title: str, known: Vec<str> }
+    PickProgram { title: str, kind: str, form: Option<gn.contract.EmulatorForm> }
+    Start(EmulatedStart)
+    /// Asks the catalog for the game with this title on a console.
+    Match { api: gn.account.Api, account: str, title: str, console: str }
+}
+
+pub enum EmulationEvent {
+    Searched { found: Vec<FoundEmulator>, there: Vec<(str, bool, Vec<(str, str)>)> }
+    Read { op: u64, reports: Vec<FolderReport> }
+    FolderPicked { offers: Vec<gn.contract.FolderOffer>, problem: Option<gn.contract.EmulationProblem> }
+    /// `id` is a new random one.
+    ProgramPicked { id: str, path: str, form: Option<gn.contract.EmulatorForm>, problem: Option<gn.contract.EmulationProblem> }
+    /// `failed`: the catalog could not answer, which is no answer.
+    Matched { account: str, title: str, console: str, game: Option<gn.library.Game>, failed: bool }
+}
+
+fn show(move e: EmulationEvent) needs { Inbox } { Inbox.put(.Emulation(move e)) }
+
+pub fn emulation_job(j: EmulationJob) needs { Inbox, gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    match j {
+        .Search { places, known } => {
+            let found: Vec<FoundEmulator> = []
+            for d in gn.emulation.definitions() { for x in find_emulator(places, d) { found.push(x.clone()) } }
+            let there: Vec<(str, bool, Vec<(str, str)>)> = []
+            for k in known {
+                let ok = if k.flatpak { flatpak_there(places.home, k.program) } else { is_file(k.program) }
+                there.push((k.id.clone(), ok, if ok { installed_cores(places, k.definition, k.program, k.flatpak) } else { [] }))
+            }
+            show(.Searched { found, there })
+        }
+        .Read { op, folders } => {
+            let all: Vec<str> = [f.path.clone() for f in folders]
+            show(.Read { op, reports: [read_folder(f, all) for f in folders] })
+        }
+        .PickFolder { title, known } => {
+            let (path, error) = ask_folder(title)
+            if path.is_empty() { show(.FolderPicked { offers: [], problem: if error.is_empty() { .None } else { .Some(.PickerFailed) } }); return }
+            let .Some(root) = real_folder(path) else { show(.FolderPicked { offers: [], problem: .Some(.BadFolder) }); return }
+            let (offers, problem) = offers_for(root, known)
+            show(.FolderPicked { offers, problem })
+        }
+        .PickProgram { title, kind, form } => {
+            let (path, error) = ask_file(title, kind, if std.os.windows() { "*.exe" } else { "" })
+            let problem: Option<gn.contract.EmulationProblem> = if !error.is_empty() { .Some(.PickerFailed) } else if !path.is_empty() && !is_file(path) { .Some(.BadProgram) } else { .None }
+            show(.ProgramPicked { id: random_text(16u64), path: if problem is .None { path } else { "" }, form: form.clone(), problem })
+        }
+        .Start(s) => {
+            let (error, pid) = start_emulated(s)
+            Inbox.put(.Launched { seq: s.seq, error, pid })
+        }
+        .Match { api, account, title, console } => {
+            let game: Option<gn.library.Game> = .None
+            let bad = false
+            try {
+                let (games, complete) = api.search(title)?
+                game = title_match(title, console, games, complete)
+            } catch {
+                gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected(api.session_no))); bad = true }
+                _ => { bad = true }
+            }
+            show(.Matched { account: account.clone(), title: title.clone(), console: console.clone(), game, failed: bad })
+        }
+    }
+}
+
+// --- emulators ---------------------------------------------------------------------------------
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false } }
+fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
+
+/// The folders that a place of the data means; none when this computer does not have it.
+fn places_for(p: Places, place: str, program: str) -> Vec<str> {
+    let end = place.find("}") ?? return [place.clone()]
+    let rest = place[end + 1u64..place.len()].clone()
+    let name = place[0u64..end + 1u64].clone()
+    if name == "{path}" { return [d.clone() for d in (p.names.lookup("PATH") ?? "").split(if p.windows { ";" } else { ":" }) if !d.is_empty()] }
+    let base = match name {
+        "{home}" => p.home.clone()
+        "{config}" => p.names.lookup("XDG_CONFIG_HOME") ?? (if p.home.is_empty() { "" } else { "${p.home}/.config" })
+        "{appdata}" => p.names.lookup("APPDATA") ?? ""
+        "{localappdata}" => p.names.lookup("LOCALAPPDATA") ?? ""
+        "{programfiles}" => p.names.lookup("ProgramFiles") ?? ""
+        "{programfiles86}" => p.names.lookup("ProgramFiles(x86)") ?? ""
+        "{program}" => gn.contract.folder_of(program)
+        _ => ""
+    }
+    if base.is_empty() { [] } else { [std.text.replace("$base$rest", if p.windows { "/" } else { "\\" }, if p.windows { "\\" } else { "/" })] }
+}
+
+/// Every copy of an emulator, in the order of its places. It only reads names and starts nothing.
+fn find_emulator(p: Places, d: gn.emulation.Definition) -> Vec<FoundEmulator> needs { std.sys.Fs, std.sys.Random } {
+    let s = d.system(p.windows)
+    let programs = gn.emulation.parts(s.programs)
+    let out: Vec<FoundEmulator> = []
+    let seen: Set<str> = Set.new()
+    let places = gn.emulation.parts(s.places)
+    for x in gn.emulation.places(p.windows) { places.push(x.clone()) }
+    for place in places {
+        for dir in places_for(p, place, "") {
+            for path in programs_in(dir, programs, place == "{path}") {
+                // Two names can lead to one program, such as in `/bin` and `/usr/bin`.
+                if !seen.insert(std.sys.Fs.resolve(path) ?? path.clone()) { continue }
+                out.push(FoundEmulator { id: random_text(16u64), definition: d.id.clone(), cores: installed_cores(p, d.id, path, false), program: path.clone() })
+            }
+        }
+    }
+    if !p.windows {
+        for id in gn.emulation.parts(s.flatpak) {
+            if flatpak_there(p.home, id) { out.push(FoundEmulator { id: random_text(16u64), definition: d.id.clone(), flatpak: true, cores: installed_cores(p, d.id, id, true), program: id.clone() }) }
+        }
+    }
+    out
+}
+
+/// The programs of a folder that fit. `exact`: only whole names, for the folders of `PATH`, which can be large.
+fn programs_in(dir: str, programs: Vec<str>, exact: bool) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if exact || !programs.any(|x| x.contains("*")) {
+        for x in programs { if !x.contains("*") && is_file(gn.os.join(dir, x)) { out.push(gn.os.join(dir, x)) } }
+        return out
+    }
+    let names = [e.name.clone() for e in (std.sys.Fs.list(dir) ?? [])]
+    names.sort()
+    for x in programs { for n in names { if gn.emulation.fits(n, x) && !out.contains(gn.os.join(dir, n)) && is_file(gn.os.join(dir, n)) { out.push(gn.os.join(dir, n)) } } }
+    out
+}
+
+fn flatpak_there(home: str, id: str) -> bool needs { std.sys.Fs } {
+    is_folder("$home/.local/share/flatpak/app/$id") || is_folder("/var/lib/flatpak/app/$id")
+}
+
+/// The cores of an emulator, as (file of the definition, full path).
+fn installed_cores(p: Places, definition: str, program: str, flatpak: bool) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    let cores = gn.emulation.cores_of(definition)
+    let .Some(d) = gn.emulation.definition(definition) else { return out }
+    if cores.is_empty() { return out }
+    let s = d.system(p.windows)
+    let end = if p.windows { "_libretro.dll" } else { "_libretro.so" }
+    for place in gn.emulation.parts(if flatpak { s.flatpak_core_folders } else { s.core_folders }) {
+        for dir in places_for(p, place, program) {
+            let names: Set<str> = Set.new()
+            for e in std.sys.Fs.list(dir) ?? [] { let _ = names.insert(gn.text.lower(e.name)) }
+            if names.is_empty() { continue }
+            for k in cores { if names.contains("${k.file}$end") && !out.any(|o| o.0 == k.file) { out.push((k.file.clone(), gn.os.join(dir, "${k.file}$end"))) } }
+        }
+    }
+    out
+}
+
+// --- game folders ------------------------------------------------------------------------------
+
+/// The text of a list of tracks or discs. Its names can be in an old encoding.
+fn list_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        if std.sys.Fs.stat(path)?.len > LIST_FILE_MOST { return .None }
+        let bytes = std.sys.Fs.read(path)?
+        let text = std.text.from_utf8(bytes.clone()) ?? ""
+        if !text.is_empty() || bytes.is_empty() { return .Some(text) }
+        let out = std.text.with_capacity(bytes.len())
+        for b in bytes { out.push_scalar(b.to_u32()) }
+        .Some(out)
+    } catch { _ => .None }
+}
+
+/// Reads one game folder. A folder of `all` that lies inside it is read by itself, and links are not followed.
+fn read_folder(ask: FolderAsk, all: Vec<str>) -> FolderReport needs { std.sys.Fs, std.sys.Random } {
+    let r = FolderReport { id: ask.id.clone(), path: ask.path.clone(), result: .Whole }
+    let files: Vec<gn.emulation.Item> = []
+    let lists: Vec<gn.emulation.ListFile> = []
+    let left: Vec<(str, u64)> = [("", 0u64)]
+    let seen: u64 = 0
+    while !left.is_empty() {
+        let (below, level) = left.pop() ?? ("", 0u64)
+        let dir = if below.is_empty() { ask.path.clone() } else { gn.os.join(ask.path, below) }
+        let list = try { std.sys.Fs.list(dir)? } catch {
+            _ => {
+                if !below.is_empty() { r.result = .Partial; continue }
+                r.result = if !(std.sys.Fs.exists(ask.path) ?? true) && is_folder(gn.contract.folder_of(ask.path)) { .Gone } else { .Unreadable }
+                return r
+            }
+        }
+        for e in list {
+            seen += 1u64
+            if seen > FILES_MOST { r.result = .Partial; break }
+            if e.name.starts_with(".") { continue }
+            let path = if below.is_empty() { e.name.clone() } else { "$below/${e.name}" }
+            match e.kind {
+                .Dir => {
+                    let full = gn.os.join(ask.path, path)
+                    if all.any(|x| x != ask.path && folder_text(x) == folder_text(full)) { continue }
+                    if level + 1u64 >= LEVELS_MOST { r.result = .Partial; continue }
+                    left.push((path, level + 1u64))
+                }
+                .File => {
+                    if !gn.emulation.has(ask.formats, gn.emulation.extension(path)) { continue }
+                    if gn.emulation.is_list(path) { if list_text(gn.os.join(ask.path, path)) is .Some(text) { lists.push(gn.emulation.ListFile { path: path.clone(), text }) } }
+                    files.push(gn.emulation.Item { path, size: 0u64 })
+                }
+                _ => {}
+            }
+        }
+        if seen > FILES_MOST { break }
+    }
+    for g in gn.emulation.games_in(files, lists, ask.formats) {
+        let size = try { std.sys.Fs.lstat(gn.os.join(ask.path, g.path))?.len } catch { _ => continue }
+        r.games.push(FoundGame { id: random_text(16u64), path: g.path.clone(), size })
+    }
+    r
+}
+
+/// The folders that a folder of the user stands for: itself, or the ones inside it whose names are consoles.
+fn offers_for(root: str, known: Vec<str>) -> (Vec<gn.contract.FolderOffer>, Option<gn.contract.EmulationProblem>) needs { std.sys.Fs, std.sys.Random } {
+    let own = gn.emulation.guess_console(gn.contract.leaf_of(root)) ?? ""
+    let out: Vec<gn.contract.FolderOffer> = []
+    if own.is_empty() {
+        let names = [e.name.clone() for e in (std.sys.Fs.list(root) ?? []) if e.kind is .Dir]
+        names.sort()
+        let some = false
+        for n in names {
+            let .Some(console) = gn.emulation.guess_console(n) else { continue }
+            some = true
+            let path = gn.os.join(root, n)
+            if !known.any(|k| folder_text(k) == folder_text(path)) { out.push(gn.contract.FolderOffer { id: random_text(16u64), path, console }) }
+        }
+        if some { return (out.clone(), if out.is_empty() { .Some(.FolderKnown) } else { .None }) }
+    }
+    if known.any(|k| folder_text(k) == folder_text(root)) { return ([], .Some(.FolderKnown)) }
+    ([gn.contract.FolderOffer { id: random_text(16u64), path: root.clone(), console: own }], .None)
+}
+
+// --- starting and matching ---------------------------------------------------------------------
+
+fn start_emulated(s: EmulatedStart) -> (Option<gn.contract.LaunchError>, u32) needs { gn.os.Desk, std.sys.Fs } {
+    if !is_file(s.file) { return (.Some(.FileMissing), 0u32) }
+    if !s.flatpak && !is_file(s.program) { return (.Some(.EmulatorMissing), 0u32) }
+    try { (.None, gn.os.Desk.spawn(s.dir, s.args)?) } catch { gn.os.DeskError.NotFound => (.Some(.EmulatorMissing), 0u32), gn.os.DeskError.Unsupported => (.Some(.Unsupported), 0u32), _ => (.Some(.Failed), 0u32) }
+}
+
+/// The one game with this title on a console. The catalog puts the same titles first, so an answer that goes on
+/// with another title has them all, also when it is not complete.
+pub fn title_match(title: str, console: str, games: Vec<gn.library.Game>, complete: bool) -> Option<gn.library.Game> {
+    let .Some(k) = gn.emulation.console(console) else { return .None }
+    let words = gn.text.words(title)
+    if words.is_empty() || games.is_empty() { return .None }
+    if !complete && gn.text.words(games[games.len() - 1u64].name) == words { return .None }
+    let same = games.filter(|g| gn.text.words(g.name) == words && g.is_for(k))
+    // A file name cannot have every sign, so names that differ only in signs are second.
+    let exact = same.filter(|g| file_title(g.name) == file_title(title))
+    let list = if exact.is_empty() { same } else { exact }
+    if list.is_empty() || list.any(|g| g.id != list[0].id) { .None } else { .Some(list[0].clone()) }
+}
+
+/// A title as a file name shows it: `Zelda: Link` is often `Zelda - Link`.
+fn file_title(title: str) -> str { std.text.replace(plain_title(title), ": ", " - ") }

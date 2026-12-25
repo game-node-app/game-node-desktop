@@ -88,6 +88,19 @@ test "the server's games, entries and collections are read" {
     })
 }
 
+test "a new entry has the platforms of its games" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Fake(std.sync.Shared.share(log), [(201u32, "{}"), (201u32, "{}"), (201u32, "{}")]) } {
+        api().create_entry(7u64, .Playing, [], [])?
+        api().create_entry(7u64, .Playing, [], [19u64])?
+        api().create_entry(7u64, .Playing, ["c1"], [6u64, 19u64])?
+    }
+    std.sync.Shared.with_mutex(log, |mut l| {
+        assert l.len() == 3u64 && l[0].body.contains("\"platformIds\":[6]") && l[1].body.contains("\"platformIds\":[19]") && l[2].body.contains("\"platformIds\":[6,19]")
+    })
+}
+
 test "the browser address carries the state cookie" {
     let log = std.sync.Shared.new_mutex<Vec<Said>>([])
     defer std.sync.Shared.release_mutex(move log)

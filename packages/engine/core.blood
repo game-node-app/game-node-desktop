@@ -29,6 +29,8 @@ pub struct Setup {
     pub updates: str = UPDATE_URL
     /// The public keys that may sign an update. Without one the app does not look for updates.
     pub update_keys: Vec<str> = []
+    /// Folders of the system by the names of the environment, and `PATH`.
+    pub places: Map<str, str> = Map.new()
     pub plugins: Vec<Plugin> = []
     /// The folder of the plugins that came with the app.
     pub official_dir: str = ""
@@ -63,6 +65,7 @@ pub struct Core {
     pub summary: Summary = Summary {}
     pub share: Shares = Shares {}
     pub local: Local = Local {}
+    pub emulation: Emulation = Emulation {}
     pub tools: Tools = Tools {}
     copies: Copies = Copies {}
     pub updates: Updates = Updates {}
@@ -117,6 +120,7 @@ fn show_providers(mut c: Core) {
     let list: Vec<gn.library.ProviderRef> = []
     for s in c.stores { if s.enabled { list.push(s.info.provider()) } }
     list.push(gn.library.ProviderRef { id: MANUAL.clone(), name: host_texts(c).drm_free, icon: "folder", can_install: false })
+    list.push(gn.library.ProviderRef { id: EMULATED.clone(), name: host_texts(c).emulated, icon: "device-gamepad", can_install: false })
     c.m.set_providers(move list)
 }
 
@@ -146,6 +150,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
                 c.m.shared_excluded = c.settings.preferences.shared_excluded.clone()
                 c.m.event(.CacheLoaded { op, cache: move cache })
                 local_shown(mut c)
+                emulated_shown(mut c)
                 show_play(mut c)
             }
             c.dirty = true
@@ -165,7 +170,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .NoAnswer => link_doubt(mut c)
         .Probed { op, reached } => link_answer(mut c, op, reached)
         .Store(e) => { store_event(mut c, e); c.dirty = true }
-        .Launched { seq, error } => launched(mut c, seq, error)
+        .Launched { seq, error, pid } => launched(mut c, seq, error, pid)
         .Mural(files) => { c.snap.mural = files.clone(); c.dirty = true }
         .Processes(list) => processes_answer(mut c, list)
         .Counters { gen, list } => counters_read(mut c, gen, list)
@@ -191,6 +196,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Icons(list) => ach_icons(mut c, list)
         .IconBytes(n) => { if c.tools.icon_bytes != n { c.tools.icon_bytes = n; c.dirty = true } }
         .Local(e) => { local_event(mut c, e); c.dirty = true }
+        .Emulation(e) => { emulation_event(mut c, e); c.dirty = true }
         .Tool(e) => { tool_event(mut c, e); c.dirty = true }
         .Update(e) => { update_event(mut c, e); c.dirty = true }
         .Outside(line) => { outside(mut c, line); c.dirty = true }
@@ -230,6 +236,7 @@ pub fn Core.tick(mut c: Core) {
     recap_tick(mut c)
     rating_tick(mut c)
     local_tick(mut c)
+    emulation_tick(mut c)
     tool_tick(mut c)
     c.m.learn_more()
     copies_tick(mut c)
@@ -266,6 +273,7 @@ fn boot(mut c: Core, b: Boot) {
     show_providers(mut c)
     plugins_boot(mut c, b.data.plugins)
     local_boot(mut c, b.data.local)
+    emulation_boot(mut c, b.data.emulation)
     tool_boot(mut c, b.data.tools)
     update_boot(mut c, b.data.later, b.data.later_until)
     c.auth.start()
@@ -350,6 +358,7 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
         .LoadCache { op, account_id } => c.writes.push(.Library { op, account: account_id.clone() })
         .Scan { op, provider } => {
             if provider == MANUAL { local_scan(mut c, op); return }
+            if provider == EMULATED { emulated_scan(mut c, op); return }
             let last: Map<str, Map<str, str>> = Map.new()
             for x in c.m.entries.values_view() { if x.provider == provider && x.installed { last.insert(x.store_id.clone(), x.fields.clone()) } }
             let .Some(start) = store_start(c, provider) else { c.m.event(.Scanned { op, provider: provider.clone(), records: [], error: .Some("no plugin") }); return }
@@ -377,12 +386,13 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
 fn command(mut c: Core, move x: gn.contract.Command) {
     match move x {
         .Library(input) => {
-            if input is .RemoveEntry { key, allow_rediscovery } { if gn.contract.is_manual_key(key) { local_input(mut c, .Remove { id: gn.contract.store_id_of(key), allow_rediscovery }); return } }
+            if input is .RemoveEntry { key, allow_rediscovery } { if gn.contract.is_manual_key(key) { local_input(mut c, .Remove { id: gn.contract.store_id_of(key), allow_rediscovery }); return }; if gn.contract.is_emulated_key(key) { remove_emulated(mut c, gn.contract.store_id_of(key)); return } }
             if input.is_text_edit() { c.snap.edits += 1u64 }
             c.m.apply(input)
         }
         .Auth(input) => { c.auth.apply(input, c.nonce); c.nonce = "" }
         .Local(input) => local_input(mut c, input)
+        .Emulation(input) => emulation_input(mut c, input)
         .Tool(input) => tool_input(mut c, input)
         .Update(input) => update_input(mut c, input)
         .Account(input) => account_input(mut c, input)
@@ -522,12 +532,16 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
     let seq = c.launch_seq
     c.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: key.clone(), kind })
     if kind is .Play { if custom_start(c, key) is .Some(s) { c.jobs.push(.StartGame { seq, dir: s.0.clone(), args: s.1.clone() }); return } }
+    if e.provider == EMULATED {
+        if kind is .Play { emulated_launch(mut c, seq, e.store_id) } else { launched(mut c, seq, .Some(.Unsupported), 0u32) }
+        return
+    }
     if e.provider == MANUAL {
-        if kind is .Play { local_launch(mut c, seq, e.store_id) } else { launched(mut c, seq, .Some(.Unsupported)) }
+        if kind is .Play { local_launch(mut c, seq, e.store_id) } else { launched(mut c, seq, .Some(.Unsupported), 0u32) }
         return
     }
     if kind is .Play && e.target is .Some(t) {
-        if !t.available || !t.approved { launched(mut c, seq, .Some(.Incomplete)); return }
+        if !t.available || !t.approved { launched(mut c, seq, .Some(.Incomplete), 0u32); return }
         match t.spec {
             .Uri(address) => c.jobs.push(.OpenGame { seq, address: address.clone() })
             .Executable { root, path, arguments, working_directory } => {
@@ -540,9 +554,9 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
     for s in c.stores {
         if s.info.id != e.provider { continue }
         let page = s.info.page(kind)
-        if page.is_empty() { launched(mut c, seq, .Some(.Unsupported)); return }
+        if page.is_empty() { launched(mut c, seq, .Some(.Unsupported), 0u32); return }
         let address = fill_address(page, e.store_id, e.fields)
-        if address.is_empty() { launched(mut c, seq, .Some(.Incomplete)); return }
+        if address.is_empty() { launched(mut c, seq, .Some(.Incomplete), 0u32); return }
         c.jobs.push(.OpenGame { seq, address })
         return
     }
@@ -557,7 +571,12 @@ fn program_line(root: str, path: str, arguments: Vec<str>, windows: bool) -> Vec
     out
 }
 
-fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>) {
+/// `pid` is the process of a program that was started here; 0 when nobody knows it.
+fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>, pid: u32) {
+    if c.emulation.starting.lookup(seq) is .Some(key) {
+        let _ = c.emulation.starting.remove(seq)
+        if error is .None && pid != 0u32 { play_began(mut c, key, pid) }
+    }
     if seq != c.launch_seq { return }
     c.dirty = true
     c.play.next_list = 0
@@ -620,6 +639,7 @@ pub fn Core.publish(mut c: Core) {
     c.snap.notice = if c.snap.auth is .SignedIn(_) && c.auth.notice is .Some(.ConnectionProblem) { .None } else { c.auth.notice.clone() }
     c.snap.preferences = c.settings.preferences.clone()
     local_publish(mut c)
+    emulation_publish(mut c)
     c.m.discovery_scanning = c.snap.local.discovery_scanning
     plugin_names(mut c)
     // Nobody looks at the rows while the app rests in the tray, and a large library has many.
@@ -628,7 +648,7 @@ pub fn Core.publish(mut c: Core) {
             let next = move v
             for p in mut next.providers { p.can_install = c.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = c.m.provider(p.id) is .Some(y) && y.can_uninstall }
             next.detail = match move std.mem.take(mut next.detail) {
-                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), ..d })
+                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), emulated: emulated_detail(c, d.row.key), ..d })
                 .None => .None
             }
             if next.home.last is .Some(g) { next.home.last_session = last_session(c, g.key) }

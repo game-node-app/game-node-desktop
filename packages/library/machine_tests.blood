@@ -256,7 +256,7 @@ fn t_step(mut m: Machine, mut s: TServer) -> bool {
         let error: Option<gn.contract.ApiError> = if failed { .Some(.Failed) } else { .None }
         match f {
             .ReadEntry { op, game_id } => { m.event(.EntryRead { op, game_id, entry: match s.entries.lookup(game_id) { .Some(e) => .Some(e.clone()), .None => .None }, error: .None }) }
-            .CreateEntry { op, game_id, status, collection_ids } => { if !failed { t_put(mut s, game_id, status, collection_ids) }; m.event(.EntryWritten { op, game_id, error }) }
+            .CreateEntry { op, game_id, status, collection_ids, .. } => { if !failed { t_put(mut s, game_id, status, collection_ids) }; m.event(.EntryWritten { op, game_id, error }) }
             .UpdateEntry { op, game_id, status, collection_ids, .. } => { if !failed { t_put(mut s, game_id, status, collection_ids) }; m.event(.EntryWritten { op, game_id, error }) }
             .DeleteEntry { op, game_id, .. } => { if !failed { let _ = s.entries.remove(game_id); s.writes.push("$game_id deleted") }; m.event(.EntryWritten { op, game_id, error }) }
             _ => { continue }
@@ -547,4 +547,36 @@ test "a guest without a connection changes nothing at GameNode and asks for no p
     m.set_access(.Guest, true)
     m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
     assert m.changes.is_empty() && m.write_block() == .Some(.NeedsAccount) && search_block(m) == .Some(.Offline)
+}
+
+fn t_console_game(id: str, console: str) -> Record {
+    let fields: Map<str, str> = Map.new()
+    if !console.is_empty() { fields.insert("console", console.clone()) }
+    Record { id: id.clone(), name: .Some("Same Game"), fields }
+}
+
+test "a game of a console searches only among the games of that console, and a new entry has its platforms" {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([ProviderRef { id: "emulated", name: "Emulated" }, ProviderRef { id: "manual", name: "DRM-free" }])
+    m.set_account("ana")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    m.event(.Scanned { op: m.scan_op, provider: "emulated", records: [t_console_game("a", "ngp"), t_console_game("b", "snes")], error: .None })
+    m.event(.Scanned { op: m.scan_op, provider: "manual", records: [t_console_game("c", "")], error: .None })
+    // Many consoles have a name in the catalog but no abbreviation.
+    m.apply(.Select { key: "emulated:a", mode: .Replace })
+    open_match(mut m)
+    assert m.dialog.platform is .Some(f) && f.platform == "ngp" && f.enabled
+    let .Running(op) = m.dialog.search else { assert false; return }
+    m.event(.Searched { op, purpose: .Match, games: [Game { id: 1u64, name: "Same Game", platforms: ["PC"] }, Game { id: 2u64, name: "Same Game", platform_names: ["Neo Geo Pocket"] }], complete: true, error: .None })
+    assert m.dialog.selected == .Some(2u64)
+    confirm_match(mut m)
+
+    // One console, two of them, and PC with a console.
+    assert platforms_of(m, 2u64) == [119u64]
+    choose(mut m, "emulated:b", .Some(2u64), false)
+    assert platforms_of(m, 2u64).len() == 2u64 && !platforms_of(m, 2u64).contains(PC)
+    choose(mut m, "manual:c", .Some(2u64), false)
+    assert platforms_of(m, 2u64).len() == 3u64 && platforms_of(m, 2u64)[0] == PC
+    choose(mut m, "manual:c", .Some(3u64), false)
+    assert platforms_of(m, 3u64).is_empty()
 }

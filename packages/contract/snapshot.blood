@@ -121,6 +121,7 @@ pub struct Snapshot {
     pub launch: Option<LaunchStatus> = .None
     pub add_notice: Option<AddNotice> = .None
     pub local: LocalView = LocalView {}
+    pub emulation: EmulationView = EmulationView {}
     pub tools: ToolsView = ToolsView {}
     pub updates: UpdateView = UpdateView {}
     pub store_accounts: Vec<StoreAccountView> = []

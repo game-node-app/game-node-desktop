@@ -185,6 +185,7 @@ pub enum Command {
     Auth(AuthInput)
     Library(LibraryInput)
     Local(LocalInput)
+    Emulation(EmulationInput)
     Tool(ToolInput)
     Update(UpdateInput)
     Account(AccountInput)

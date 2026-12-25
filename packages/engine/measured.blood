@@ -48,7 +48,7 @@ enum Standing { Goes(u64), Stays, Unknown }
 /// not known. The time of a store with a counter never goes, also without an account at the store and with the
 /// source "Internal": the counter, or the own connection of GameNode to the store, would count it twice.
 fn measured_goes(c: Core, provider: str) -> Option<bool> {
-    if provider == MANUAL { return .Some(true) }
+    if provider == MANUAL || provider == EMULATED { return .Some(true) }
     for s in c.stores { if s.info.id == provider { return .Some(!s.info.has_counter) } }
     .None
 }
@@ -73,6 +73,13 @@ fn standing(c: Core, key: str) -> Standing {
         if !g.transferred.is_empty() { goes = measured_goes(c, gn.contract.provider_of(g.transferred)) }
         settled = c.local.inferred.lookup(id) is .Some(i) && i.revision == g.r.revision
     }
+    if gn.contract.is_emulated_key(key) {
+        let id = gn.contract.store_id_of(key)
+        let .Some(g) = c.emulation.games.lookup(id) else { return .Unknown }
+        if g.removed { return .Stays }
+        // The match of a folder that the user took out is not read, and its time was played.
+        settled = emulated_game(c, id) is .Some(_) && answered(c, g)
+    }
     match goes { .None => { return .Unknown }, .Some(false) => { return .Stays }, .Some(true) => {} }
     // An entry can be away for a while, for example when its game is not installed now. Its time was played.
     let .Some(e) = c.m.entries.get_view(key) else { return .Unknown }
@@ -88,6 +95,13 @@ fn standing(c: Core, key: str) -> Standing {
 
 /// The name of an entry at GameNode. It is always the same and tells neither the store nor the game.
 fn counter_key(device: str, key: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$device\n$key"))) }
+
+/// The platform of GameNode for the time of an entry.
+fn platform_of(c: Core, key: str) -> u64 {
+    if !gn.contract.is_emulated_key(key) { return gn.library.PC }
+    let .Some(g) = c.emulation.games.lookup(gn.contract.store_id_of(key)) else { return gn.library.PC }
+    match gn.emulation.console(g.console) { .Some(k) => k.platform, .None => gn.library.PC }
+}
 
 /// The ended sessions of every entry: seconds, first start, last end. A session that runs goes when it ends.
 fn ended_sums(c: Core) -> Map<str, (i64, i64, i64)> {
@@ -117,12 +131,12 @@ fn measured_plan(c: Core) -> Plan {
         if state is .Stays { continue }
         let id = counter_key(c.measured.device, key)
         let .Goes(game_id) = state else { kept.insert(id); continue }
-        let want = gn.account.PlayCounter { key: id.clone(), game_id, seconds: std.num.min(x.0, gn.account.MOST_COUNTER_SECONDS), first_played: .Some(x.1), last_played: .Some(x.2) }
+        let want = gn.account.PlayCounter { key: id.clone(), game_id, seconds: std.num.min(x.0, gn.account.MOST_COUNTER_SECONDS), first_played: .Some(x.1), last_played: .Some(x.2), platform: platform_of(c, key) }
         let provider = gn.contract.provider_of(key)
-        if provider != MANUAL && !out.stores.contains(provider) { out.stores.push(provider) }
+        if provider != MANUAL && provider != EMULATED && !out.stores.contains(provider) { out.stores.push(provider) }
         let old = c.measured.sent.lookup(id)
         if old is .Some(o) {
-            if o.confirmed && o.game_id == want.game_id && o.seconds == want.seconds && o.first_played == want.first_played && o.last_played == want.last_played { kept.insert(id); continue }
+            if o.confirmed && o.game_id == want.game_id && o.seconds == want.seconds && o.first_played == want.first_played && o.last_played == want.last_played && o.platform == want.platform { kept.insert(id); continue }
         }
         out.held += 1u64
         if old is .Some(o) && o.refused_game == .Some(game_id) && o.refused_at is .Some(at) && at >= c.measured.retry_mark && c.now - at < MEASURED_DAY {
@@ -134,7 +148,7 @@ fn measured_plan(c: Core) -> Plan {
         out.due.push(want)
     }
     for o in c.measured.sent.values_view() {
-        if !kept.contains(o.key) && (o.seconds > 0 || !o.confirmed) { out.due.push(gn.account.PlayCounter { key: o.key.clone(), game_id: o.game_id, seconds: 0 }) }
+        if !kept.contains(o.key) && (o.seconds > 0 || !o.confirmed) { out.due.push(gn.account.PlayCounter { key: o.key.clone(), game_id: o.game_id, seconds: 0, platform: o.platform }) }
     }
     out
 }
@@ -248,7 +262,7 @@ fn measured_read(mut c: Core, gen: u64, list: Vec<gn.account.DeviceCounter>, err
 fn measured_compare(mut c: Core, list: Vec<gn.account.DeviceCounter>) {
     for x in list {
         if x.device != c.measured.device || x.counter.seconds == 0 || c.measured.sent.contains(x.counter.key) { continue }
-        c.measured.sent.insert(x.counter.key.clone(), gn.store.MeasuredSent { key: x.counter.key.clone(), game_id: x.counter.game_id, seconds: x.counter.seconds, first_played: x.counter.first_played, last_played: x.counter.last_played, confirmed: true })
+        c.measured.sent.insert(x.counter.key.clone(), gn.store.MeasuredSent { key: x.counter.key.clone(), game_id: x.counter.game_id, seconds: x.counter.seconds, first_played: x.counter.first_played, last_played: x.counter.last_played, confirmed: true, platform: x.counter.platform })
     }
 }
 
@@ -267,7 +281,7 @@ fn measured_sent(mut c: Core, gen: u64, list: Vec<gn.account.PlayCounter>, taken
         let row = if taken[n] {
             if x.seconds > 0 { c.play.accepted_now += 1u64 }
             // A withdrawal keeps only what it still has to know: the game that GameNode did not know.
-            gn.store.MeasuredSent { key: x.key.clone(), game_id: x.game_id, seconds: x.seconds, first_played: x.first_played, last_played: x.last_played, confirmed: true, refused_game: if x.seconds == 0 { old.refused_game } else { .None }, refused_at: if x.seconds == 0 { old.refused_at } else { .None } }
+            gn.store.MeasuredSent { key: x.key.clone(), game_id: x.game_id, seconds: x.seconds, first_played: x.first_played, last_played: x.last_played, confirmed: true, platform: x.platform, refused_game: if x.seconds == 0 { old.refused_game } else { .None }, refused_at: if x.seconds == 0 { old.refused_at } else { .None } }
         // The server kept what it had before.
         } else { gn.store.MeasuredSent { confirmed: true, refused_game: .Some(x.game_id), refused_at: .Some(c.now), ..old } }
         if row.seconds == 0 && row.refused_game is .None { gone.push(x.key.clone()); let _ = c.measured.sent.remove(x.key); continue }

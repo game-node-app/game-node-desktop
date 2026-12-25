@@ -90,6 +90,8 @@ pub struct Game {
     pub release_year: Option<i64> = .None
     pub cover_url: Option<str> = .None
     pub platforms: Vec<str> = []
+    /// The full names of the platforms, only in the answer of a search. Many consoles have no abbreviation.
+    pub platform_names: Vec<str> = []
     pub cover_file: Option<str> = .None
     pub cover_failed_at: Option<i64> = .None
 }
@@ -145,7 +147,8 @@ pub enum Effect {
     Lookup { op: u64, category: u64, uids: Vec<str> }
     Search { op: u64, query: str, purpose: SearchUse }
     ReadEntry { op: u64, game_id: u64 }
-    CreateEntry { op: u64, game_id: u64, status: gn.contract.EntryStatus, collection_ids: Vec<str> }
+    /// Without platforms the entry is for PC.
+    CreateEntry { op: u64, game_id: u64, status: gn.contract.EntryStatus, collection_ids: Vec<str>, platforms: Vec<u64> }
     UpdateEntry { op: u64, game_id: u64, status: gn.contract.EntryStatus, collection_ids: Vec<str>, existing: AccountEntry }
     DeleteEntry { op: u64, game_id: u64, entry_id: str }
     ListCollections(u64)

@@ -5,12 +5,12 @@ namespace gn.account
 /// The server takes at most this many counters at once.
 pub const COUNTER_BATCH: u64 = 100
 pub const MOST_COUNTER_SECONDS: i64 = 2147483647
-/// The platform "PC" of GameNode, as for the counters of the stores.
+/// The platform "PC" of GameNode, for every counter but those of emulated games.
 const PC: u64 = 6
 
 /// `key` names a local game and tells nothing about it. A total of 0 withdraws the counter.
 @derive(Eq)
-pub struct PlayCounter { pub key: str, pub game_id: u64, pub seconds: i64, pub first_played: Option<i64> = .None, pub last_played: Option<i64> = .None }
+pub struct PlayCounter { pub key: str, pub game_id: u64, pub seconds: i64, pub first_played: Option<i64> = .None, pub last_played: Option<i64> = .None, pub platform: u64 = PC }
 
 /// A counter as the server has it, with the computer that sent it.
 @derive(Eq)
@@ -34,7 +34,7 @@ fn counter_answer(api: Api, method: str, body: str) -> Vec<u8> needs { gn.net.Ht
 fn date_text(at: Option<i64>) -> str { match at { .Some(s) => text(iso_date(s)), .None => "null" } }
 
 fn counters_body(device: str, list: Vec<PlayCounter>) -> str {
-    let rows = ["{\"key\":${text(c.key)},\"gameId\":${c.game_id},\"platformId\":$PC,\"totalPlaytimeSeconds\":${c.seconds},\"firstPlayedDate\":${date_text(c.first_played)},\"lastPlayedDate\":${date_text(c.last_played)}}" for c in list]
+    let rows = ["{\"key\":${text(c.key)},\"gameId\":${c.game_id},\"platformId\":${c.platform},\"totalPlaytimeSeconds\":${c.seconds},\"firstPlayedDate\":${date_text(c.first_played)},\"lastPlayedDate\":${date_text(c.last_played)}}" for c in list]
     "{\"deviceId\":${text(device)},\"counters\":[${std.text.join(rows, ",")}]}"
 }
 
@@ -64,7 +64,7 @@ fn counter_rows(body: [u8]) -> Vec<DeviceCounter> fails { std.json.Bad, std.Malf
     let out: Vec<DeviceCounter> = []
     let at = std.json.Cursor.new(body).field("counters")?
     while at.next_elem()? is .Some(x) {
-        let counter = PlayCounter { key: x.field("key")?.as_str()?, game_id: id_of(x, "gameId")?, seconds: x.field("totalPlaytimeSeconds")?.as_i64()?, first_played: date_of(x, "firstPlayedDate")?, last_played: date_of(x, "lastPlayedDate")? }
+        let counter = PlayCounter { key: x.field("key")?.as_str()?, game_id: id_of(x, "gameId")?, seconds: x.field("totalPlaytimeSeconds")?.as_i64()?, first_played: date_of(x, "firstPlayedDate")?, last_played: date_of(x, "lastPlayedDate")?, platform: x.opt_u64("platformId")? ?? PC }
         if counter.seconds < 0 || counter.seconds > MOST_COUNTER_SECONDS { fail std.Malformed { at: 0 } }
         out.push(DeviceCounter { device: x.field("deviceId")?.as_str()?, counter })
     }

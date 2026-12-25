@@ -241,7 +241,7 @@ fn confirm_add(mut m: Machine) {
     let picked: Vec<str> = []
     if m.add.state is .Loaded { for c in m.add.list { if m.add.picked.contains(c.id) { picked.push(c.id.clone()) } } }
     let status = applied_status(m.add).0
-    for i in items { if i.game != 0u64 { wish(mut m, chosen_change(m.add, i.game, status, picked)) } }
+    for i in items { if i.game != 0u64 { wish(mut m, chosen_change(m, i.game, status, picked)) } }
     m.last_editing = m.add.editing_existing
     let id = m.next_op()
     m.add.error = .None
@@ -255,9 +255,9 @@ fn confirm_add(mut m: Machine) {
 
 /// What the dialog says about one game. For an entry that is there, only the difference counts, so that a
 /// collection that the game got on the website in the meantime stays.
-fn chosen_change(a: AddDialog, game: u64, status: gn.contract.EntryStatus, picked: Vec<str>) -> Change {
-    let c = Change { game_id: game, create: .Some(status), create_in: picked.clone() }
-    if a.base is .Some(e) {
+fn chosen_change(m: Machine, game: u64, status: gn.contract.EntryStatus, picked: Vec<str>) -> Change {
+    let c = Change { game_id: game, create: .Some(status), create_in: picked.clone(), platforms: platforms_of(m, game) }
+    if m.add.base is .Some(e) {
         if e.status != .Some(status) { c.status = .Some(status) }
         c.add = [id.clone() for id in picked if !e.collection_ids.contains(id)]
         c.remove = [id.clone() for id in e.collection_ids if !picked.contains(id)]
@@ -422,12 +422,12 @@ fn entry_read(mut m: Machine, op: u64, game_id: u64, entry: Option<AccountEntry>
         .Nothing => { forget_change(mut m, game_id); end_item(mut m, n, .Added, was) }
         .Present => { forget_change(mut m, game_id); end_item(mut m, n, if adds { .AlreadyPresent } else { .Added }, was) }
         .Impossible => { forget_change(mut m, game_id); end_item(mut m, n, .Skipped, .None) }
-        .Create { status, ids } => {
-            m.runs[n].items[k].wrote = .Some(AccountEntry { id: "", game_id, status: .Some(status), collection_ids: ids.clone() })
+        .Create { status, ids, platforms } => {
+            m.runs[n].items[k].wrote = .Some(AccountEntry { id: "", game_id, status: .Some(status), collection_ids: ids.clone(), platform_ids: platforms.clone() })
             m.runs[n].items[k].sent = .Some(c.clone())
             m.runs[n].op = next
             m.runs[n].phase = .Writing
-            m.fx.push(.CreateEntry { op: next, game_id, status, collection_ids: ids })
+            m.fx.push(.CreateEntry { op: next, game_id, status, collection_ids: ids, platforms })
         }
         .Update { status, ids, existing } => {
             m.runs[n].items[k].wrote = .Some(AccountEntry { status: .Some(status), collection_ids: ids.clone(), ..existing.clone() })

@@ -74,6 +74,10 @@ pub struct Row {
     pub traits: GameTraits = GameTraits {}
     /// `.None` when the game has no achievements, or when they were not read yet.
     pub achievements: Option<AchievementCount> = .None
+    /// The name of the console of an emulated game, else empty.
+    pub console: str = ""
+    /// Why an emulated game cannot start.
+    pub trouble: Option<PlayTrouble> = .None
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -216,6 +220,7 @@ pub struct DetailView {
     pub detected_target: Option<DetectedTargetView> = .None
     pub suggestions: Vec<SuggestionView> = []
     pub rating: RatingView = RatingView {}
+    pub emulated: Option<EmulatedDetail> = .None
 }
 
 @derive(Eq)
@@ -657,6 +662,7 @@ pub struct PaletteEntry {
     pub key: str
     pub title: str
     pub provider_name: str
+    pub console: str = ""
     pub installed: bool = false
     pub seconds: Option<i64> = .None
 }
@@ -664,7 +670,7 @@ pub struct PaletteEntry {
 @derive(Copy, Eq, Show)
 pub enum LaunchKind { Play, Install, Details, Uninstall }
 @derive(Copy, Eq, Show)
-pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed }
+pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed, FileMissing, EmulatorMissing, NoEmulator }
 
 @derive(Eq)
 pub struct LaunchStatus {

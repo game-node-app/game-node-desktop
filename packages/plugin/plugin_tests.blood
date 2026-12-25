@@ -41,6 +41,14 @@ test "only an official provider describes the ids of a store and its shared game
     assert why(std.text.replace(open, "library.read", "library.discovery"), false) == ""
 }
 
+test "the ids of the providers of the app itself are taken" {
+    for id in ["manual", "drm-free", "emulated"] {
+        let own = with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"$id\",\"provider\":{}")
+        assert why(std.text.replace(own, "library.read", "library.discovery"), false) == "provider_id"
+    }
+    assert why(provider_with(""), false) == ""
+}
+
 fn provider_with(fields: str) -> str { std.text.replace(with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\",\"provider\":{$fields}"), "library.read", "library.discovery") }
 
 test "a manifest says where the store keeps pictures of the screen" {

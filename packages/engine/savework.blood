@@ -10,8 +10,8 @@ enum SaveOp { Preview, Copy, History, PlanRestore(str), Restore(str) }
 
 struct Report { state: gn.contract.JobState, value: std.json.Value, text: str }
 
-/// `text` is one of `gn.contract.LocalProblem`.
-pub struct LocalError { pub text: str }
+/// `text` is one of `gn.contract.LocalProblem`. `wrote`: a restore had begun to write over the saves.
+pub struct LocalError { pub text: str, pub wrote: bool = false }
 
 /// `detail` is for the log; the interface explains the problem itself.
 fn bad(why: gn.contract.LocalProblem, detail: str) -> LocalError { LocalError { text: why.text(detail) } }
@@ -143,14 +143,22 @@ fn write_rules(x: Exec) -> str needs { std.sys.Fs } fails { LocalError } {
     dir
 }
 
-fn helper(x: Exec, args: Vec<str>) -> (i64, str) needs { gn.os.Desk } fails { LocalError } {
+fn helper(x: Exec, args: Vec<str>, seconds: u64) -> (i64, str) needs { gn.os.Desk } fails { LocalError } {
     let all: Vec<str> = [x.tool.helper.clone()]
     for a in args { all.push(a.clone()) }
-    try { gn.os.Desk.run("", all, gn.os.SHORT_RUN)? } catch { gn.os.DeskError.NotFound => fail bad(.HelperMissing, "bundled backup helper is unavailable"), _ => fail bad(.HelperFailed, "the backup helper could not start") }
+    try { gn.os.Desk.run("", all, seconds)? } catch { gn.os.DeskError.NotFound => fail bad(.HelperMissing, "bundled backup helper is unavailable"), _ => fail bad(.HelperFailed, "the backup helper could not start") }
 }
 
-fn ask_helper(x: Exec, args: Vec<str>) -> (std.json.Value, str) needs { gn.os.Desk } fails { LocalError } {
-    let (code, text) = helper(x, args)?
+/// The seconds that the helper may need for the main call of `op`. A copy is written in a second folder, so a
+/// stop leaves the old copies. A restore writes over the saves, and a stop in the middle would damage them.
+fn helper_limit(op: SaveOp) -> u64 {
+    match op { .Copy => COPY_LIMIT, .Restore(_) => 0u64, _ => gn.os.SHORT_RUN }
+}
+
+const COPY_LIMIT: u64 = 7200
+
+fn ask_helper(x: Exec, args: Vec<str>, seconds: u64) -> (std.json.Value, str) needs { gn.os.Desk } fails { LocalError } {
+    let (code, text) = helper(x, args, seconds)?
     let v = try { std.json.decode_value_bytes(std.bytes.of_str(text), 128u64)? } catch { _ => fail bad(.HelperFailed, "backup helper returned invalid JSON") }
     if code != 0 && !has_failure(v) { fail bad(.HelperFailed, "backup helper reported failure") }
     (v, text)
@@ -159,7 +167,7 @@ fn ask_helper(x: Exec, args: Vec<str>) -> (std.json.Value, str) needs { gn.os.De
 fn execute(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     let title = x.save.p.title.clone()
     if title.trim().is_empty() { fail LocalError { text: bad_target() } }
-    let (code, version) = helper(x, ["--version"])?
+    let (code, version) = helper(x, ["--version"], gn.os.SHORT_RUN)?
     if code != 0 || version.trim() != HELPER_VERSION { fail bad(.HelperFailed, "incompatible backup helper version") }
     let active = copies_at(x.dest, x.game.r.id, x.save.p.id)?
     if op is .History && !there(active) { return Report { state: .Successful, value: .Null, text: "{\"games\":{}}" } }
@@ -173,14 +181,25 @@ fn execute(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, std.sys.
     let rules = write_rules(x)?
     let first: Vec<str> = ["--config", rules.clone(), "--no-manifest-update"]
     if copying {
-        let (seen, _) = ask_helper(x, joined(first, ["backup", "--preview", "--api", "--no-cloud-sync", "--path", active.clone(), "--", title.clone()]))?
+        let (seen, _) = ask_helper(x, joined(first, ["backup", "--preview", "--api", "--no-cloud-sync", "--path", active.clone(), "--", title.clone()]), gn.os.SHORT_RUN)?
         let guarded = names_of(part(part(part(seen, "games"), title), "files"))
         guarded.push(x.game.r.root.clone())
         let why = overlap(x.dest, guarded)
         if !why.is_empty() { fail LocalError { text: why } }
         if has_failure(seen) { fail bad(.PreviewFailed, "save preview reported partial failure") }
     }
-    if op is .Restore(backup) { keep_present(x, backup, active)? }
+    if op is .Restore(backup) {
+        keep_present(x, backup, active)?
+        // From here the saves may change, so every failure says that only a part may have come back.
+        return try { run_helper(x, op, job, active, first)? } catch { LocalError { text, .. } => fail LocalError { text: bad(.RestorePartial, "restore stopped after it began to write: $text").text, wrote: true } }
+    }
+    run_helper(x, op, job, active, first)?
+}
+
+/// The main call of the helper and what follows it.
+fn run_helper(x: Exec, op: SaveOp, job: str, active: str, first: Vec<str>) -> Report needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    let title = x.save.p.title.clone()
+    let copying = op is .Copy
     let stage = "$active.staging"
     if copying {
         stopped(x.game)?
@@ -199,7 +218,7 @@ fn execute(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, std.sys.
     }
     args.push("--")
     args.push(title.clone())
-    let (value, text) = ask_helper(x, args)?
+    let (value, text) = ask_helper(x, args, helper_limit(op))?
     let games = part(value, "games")
     if !(games is .Object { .. }) { fail bad(.HelperFailed, "backup helper report has no games") }
     let listed = names_of(games)
@@ -323,7 +342,7 @@ fn back_up_now(w: gn.store.Work, x: Exec) -> (gn.store.Work, Option<gn.store.Met
             if !id.is_empty() { j.backup_id = .Some(id.clone()) }
             if r.state is .Successful && !id.is_empty() { meta = .Some(gn.store.Meta { installation: j.installation.clone(), profile: j.profile.clone(), backup: id, reason: if w.period.is_empty() { .Manual } else { .AfterSession }, seconds: if w.period.is_empty() { .None } else { .Some(w.seconds) }, created: seconds() }) }
         }
-    } catch { LocalError { text } => { j.state = .Failed; j.error = .Some(text) } }
+    } catch { LocalError { text, .. } => { j.state = .Failed; j.error = .Some(text) } }
     (gn.store.Work { j, ..w.clone() }, meta)
 }
 
@@ -439,15 +458,15 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
             tell(.Enriched(out))
         }
         .MakeSave { game, wish, dest, tool } => {
-            try { tell(.SaveMade { save: .Some(make_one(game, wish, dest, tool)?), error: "" }) } catch { LocalError { text } => tell(.SaveMade { save: .None, error: text }) }
+            try { tell(.SaveMade { save: .Some(make_one(game, wish, dest, tool)?), error: "" }) } catch { LocalError { text, .. } => tell(.SaveMade { save: .None, error: text }) }
         }
         .FindSaves { game, place, dest, tool, period, seconds } => {
-            let save: Option<gn.store.Save> = try { store_save(game, place, dest, tool)? } catch { LocalError { text } => { Inbox.put(.Note("saves not found: $text")); .None } }
+            let save: Option<gn.store.Save> = try { store_save(game, place, dest, tool)? } catch { LocalError { text, .. } => { Inbox.put(.Note("saves not found: $text")); .None } }
             tell(.SavesFound { id: game.r.id.clone(), save, period: period.clone(), seconds })
         }
         .Backup { work, exec } => { let (w, meta) = back_up_now(work, exec); tell(.BackupDone { work: w, meta }) }
         .ReadHistory { id, list, metas } => {
-            try { tell(.History { id: id.clone(), versions: history(list, metas)?, error: "" }) } catch { LocalError { text } => tell(.History { id: id.clone(), versions: [], error: text }) }
+            try { tell(.History { id: id.clone(), versions: history(list, metas)?, error: "" }) } catch { LocalError { text, .. } => tell(.History { id: id.clone(), versions: [], error: text }) }
         }
         .PlanRestore { version, exec } => {
             try {
@@ -455,22 +474,29 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
                 if r.state is .Partial { fail bad(.RestorePreviewFailed, "restore preview failed") }
                 let game = part(part(r.value, "games"), exec.save.p.title)
                 tell(.Plan { id: version.installation.clone(), version: version.clone(), targets: joined(names_of(part(game, "files")), names_of(part(game, "registry"))), error: "" })
-            } catch { LocalError { text } => tell(.Plan { id: version.installation.clone(), version: version.clone(), targets: [], error: text }) }
+            } catch { LocalError { text, .. } => tell(.Plan { id: version.installation.clone(), version: version.clone(), targets: [], error: text }) }
         }
         .Restore { version, exec, now } => {
             let error = ""
             let meta: Option<gn.store.Meta> = .None
+            let before = recovery_names(exec)
+            let wrote = false
             try {
-                let before = recovery_names(exec)
                 let r = execute(exec, .Restore(version.id.clone()), "")?
+                wrote = true
                 if r.state is .Partial { error = bad(.RestorePartial, "restore partially completed; recovery snapshot retained in the backup namespace").text }
-                for name in recovery_names(exec) {
-                    if before.contains(name) { continue }
-                    let kept = Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: name.clone(), ..exec.save.p.clone() }, ..exec.save.clone() }, ..exec.clone() }
-                    let id = newest(execute(kept, .History, "")?.value, exec.save.p.title)
-                    if !id.is_empty() { meta = .Some(gn.store.Meta { installation: version.installation.clone(), profile: name.clone(), backup: id, reason: .Recovery, created: now }) }
-                }
-            } catch { LocalError { text } => { error = text } }
+            } catch { LocalError { text, wrote: began } => { error = text; wrote = began } }
+            // Once the restore began to write, the copy of the former saves is the way back.
+            if wrote {
+                try {
+                    for name in recovery_names(exec) {
+                        if before.contains(name) { continue }
+                        let kept = Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: name.clone(), ..exec.save.p.clone() }, ..exec.save.clone() }, ..exec.clone() }
+                        let id = newest(execute(kept, .History, "")?.value, exec.save.p.title)
+                        if !id.is_empty() { meta = .Some(gn.store.Meta { installation: version.installation.clone(), profile: name.clone(), backup: id, reason: .Recovery, created: now }) }
+                    }
+                } catch { LocalError { text, .. } => { if error.is_empty() { error = text } } }
+            }
             tell(.Restored { id: version.installation.clone(), meta, error })
         }
         _ => {}

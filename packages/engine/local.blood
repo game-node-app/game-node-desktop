@@ -627,7 +627,7 @@ fn ask_matches(mut c: Core) {
     if c.local.unasked.is_empty() || c.now < c.local.next_match || c.m.account.is_empty() { return }
     // Only an account may ask GameNode about the ids of the stores.
     let guest = c.m.access is .Guest
-    if !(guest || c.auth.verified() is .Some(_)) { return }
+    if c.link.offline || !(guest || c.auth.verified() is .Some(_)) { return }
     for x in std.mem.take(mut c.local.unasked) {
         let .Some(g) = active_game(c, x.id) else { continue }
         let .Some(who) = x.who.clone() else { continue }
@@ -654,7 +654,7 @@ fn infer_game(mut c: Core, g: gn.store.LocalGame, game: Option<gn.library.Game>)
 
 /// Asks the catalog for the most likely game of one found title at a time.
 fn ask_suggestion(mut c: Core) {
-    if c.local.asking || c.now < c.local.next_suggest || c.m.account.is_empty() || !(c.m.access is .Guest || c.auth.verified() is .Some(_)) { return }
+    if c.local.asking || c.now < c.local.next_suggest || c.m.account.is_empty() || c.link.offline || !(c.m.access is .Guest || c.auth.verified() is .Some(_)) { return }
     for x in c.local.found.clone() {
         if x.ignored || x.likely_non_game || x.suggestion is .Some(_) { continue }
         let title = gn.text.words(x.title)

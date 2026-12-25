@@ -74,6 +74,28 @@ fn library_round_trip() needs { sql.Db } fails { sql.Error } {
 }
 test "the library of an account survives the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { library_round_trip()? } }
 
+fn waiting_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let m = gn.library.Machine { account: "u1" }
+    let full = gn.library.Change { game_id: 7u64, create: .Some(.Planned), create_in: ["c3"], status: .Some(.Dropped), add: ["c2", "c1"], remove: ["c4"], made_at: 5 }
+    m.changes.insert(7u64, full.clone())
+    for s in gn.contract.ENTRY_STATUSES.clone() { let id = 10u64 + m.changes.len(); m.changes.insert(id, gn.library.Change { game_id: id, create: .Some(s), status: .Some(s), made_at: 9 }) }
+    for _ in 0..2 { for id in m.changes.keys_view() { match library_change(m, .SaveChange(id)) { .Some(c) => write([c])?, .None => assert false } } }
+    let rating = WaitingRating { game_id: 7u64, rating: 45u64, made_at: 6 }
+    write([.WaitingRating { account: "u1", rating: WaitingRating { rating: 10u64, ..rating } }, .WaitingRating { account: "u1", rating }, .WaitingRating { account: "u2", rating }])?
+    let l = load_library("u1")?
+    assert l.cache.changes.len() == 6u64 && l.cache.changes[0] == full && l.play.ratings == [rating]
+    for c in l.cache.changes { assert m.changes.lookup(c.game_id) == .Some(c.clone()) }
+    // What GameNode took goes away, with its collections. The other account keeps its own.
+    let _ = m.changes.remove(7u64)
+    match library_change(m, .SaveChange(7u64)) { .Some(c) => write([c, .NoWaitingRating { account: "u1", game: 7u64 }])?, .None => assert false }
+    let l = load_library("u1")?
+    assert l.cache.changes.len() == 5u64 && l.play.ratings.is_empty() && load_library("u2")?.play.ratings == [rating]
+    assert count(sql"SELECT count(*) FROM waiting_entry_collections")? == 0
+    assert fails([.WaitingRating { account: "u1", rating: WaitingRating { rating: 0u64, ..rating } }])
+}
+test "what waits for GameNode survives the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { waiting_round_trip()? } }
+
 fn quiet_scan() needs { sql.Db } fails { sql.Error } {
     ready()?
     let list: Vec<gn.library.Entry> = [entry("1"), entry("2")]

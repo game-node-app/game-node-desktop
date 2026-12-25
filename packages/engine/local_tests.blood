@@ -376,7 +376,7 @@ test "a catalog question that waited for the session is asked once the session i
             no_network(lab, true)
             let c = Core.new(s.clone(), 2000)
             settle_all(mut c, lab)
-            assert c.snap.auth is .RestoreFailed && c.m.account == "u1"
+            assert c.snap.auth is .SignedIn(_) && c.snap.connection.offline && c.m.account == "u1"
             c.handle(.Local(.WatchPicked { id: "w1", path: "$dir/watched", error: "" }))
             settle_all(mut c, lab)
             let id = c.snap.local.registrations[0].id.clone()

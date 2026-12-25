@@ -1,0 +1,140 @@
+/// The app without a connection to GameNode: what still works, what waits, and what happens when it is back.
+namespace gn.engine
+
+fn net(lab: std.sync.Shared<std.sync.Mutex<Lab>>, on: bool) { std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = !on; l.sent = [] }) }
+fn to_gamenode(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> u64 { std.sync.Shared.with_mutex(lab, |mut l| l.sent.len()) }
+fn status_shown(c: Core, key: str) -> Option<gn.contract.EntryStatus> { if row(c, key) is .Some(r) && r.gamenode is .Some(g) { g.status } else { .None } }
+
+test "a change without a connection is saved, and goes to GameNode after a restart" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-offline")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = rater(dir.path(), lab)
+            assert !c.snap.connection.offline && c.snap.connection.waiting == 0u64
+            net(lab, false)
+            c.handle(.Command(.Library(.SetStatus { keys: [PORTAL.clone()], status: .Finished })))
+            settle_all(mut c, lab)
+            // One request without an answer is only a doubt. The change is safe already.
+            assert !c.snap.connection.offline && c.snap.connection.waiting == 1u64 && status_shown(c, PORTAL) == .Some(.Finished)
+            at(mut c, 1006)
+            settle_all(mut c, lab)
+            assert c.snap.connection.offline && c.m.access is .Offline && c.snap.auth is .SignedIn(_)
+            pick(mut c, PORTAL)
+            rate_game(mut c, 7u64, 50u64)
+            settle_all(mut c, lab)
+            let x = shown(mut c)
+            assert x.value == .Known(.Some(50u64)) && x.waiting && x.blocked is .None && c.snap.rating_result is .Later
+            assert c.snap.connection.waiting == 2u64
+
+            // The computer starts again, still without a connection. The account and its changes are there.
+            let d = Core.new(setup(dir.path()), 5000)
+            settle_all(mut d, lab)
+            assert d.snap.auth is .SignedIn(u) && u.name == "Ana" && d.snap.notice is .None
+            assert d.snap.connection.offline && d.snap.connection.waiting == 2u64 && status_shown(d, PORTAL) == .Some(.Finished)
+            pick(mut d, PORTAL)
+            assert shown(mut d).value == .Known(.Some(50u64))
+
+            net(lab, true)
+            d.now = 5010
+            d.handle(.Command(.Reconnect))
+            d.tick()
+            settle_all(mut d, lab)
+            assert !d.snap.connection.offline && d.snap.connection.waiting == 0u64 && d.m.access is .Verified
+            let posts = sent(lab, "POST")
+            assert posts.any(|p| p.contains("/collections-entries ") && p.contains("\"status\":\"finished\"") && p.contains("\"c1\""))
+            assert posts.any(|p| p.contains("/reviews ") && p.contains("\"rating\":5.0") && p.contains("<p>Nice</p>"))
+            assert sql"SELECT (SELECT count(*) FROM waiting_entry_changes) + (SELECT count(*) FROM waiting_ratings)".scalar<i64>()? == 0
+        }
+    }
+}
+
+test "without a connection the app asks again later each time, and never while all is well" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-offline")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = rater(dir.path(), lab)
+            c.measured.device = "a computer"
+            net(lab, true)
+            for n in 1i64..600i64 { c.now = 1000 + n; link_tick(mut c) }
+            assert c.jobs.is_empty()
+            net(lab, false)
+            c.handle(.NoAnswer)
+            let asked: Vec<i64> = []
+            for n in 600i64..5600i64 { c.now = 1000 + n; link_tick(mut c); if !c.jobs.is_empty() { asked.push(c.now); settle_all(mut c, lab) } }
+            assert c.snap.connection.offline && asked[0] == 1600
+            let waits = [asked[n] - asked[n - 1u64] for n in 1u64..asked.len()]
+            assert waits[0] >= LINK_FIRST && waits[0] <= 7 && waits[1] >= 10 && waits[2] >= 20
+            assert waits[waits.len() - 1u64] >= LINK_MOST && waits[waits.len() - 1u64] <= LINK_MOST * 5 / 4 + 1 && asked.len() < 25u64
+            // Somebody opens the window: the question comes now. Many clicks do not make many questions.
+            c.now = asked[asked.len() - 1u64] + 30
+            c.handle(.Command(.Watch(false)))
+            c.handle(.Command(.Watch(true)))
+            c.handle(.Command(.Reconnect))
+            link_tick(mut c)
+            let probes = c.jobs.filter(|j| j is .Probe { .. })
+            assert probes.len() == 1u64
+            settle_all(mut c, lab)
+            c.handle(.Command(.Reconnect))
+            link_tick(mut c)
+            assert !c.jobs.any(|j| j is .Probe { .. })
+            // One bad moment does not make the app offline.
+            net(lab, true)
+            c.now += 10
+            link_tick(mut c)
+            settle_all(mut c, lab)
+            assert !c.snap.connection.offline
+            c.handle(.NoAnswer)
+            c.now += 10
+            link_tick(mut c)
+            settle_all(mut c, lab)
+            assert !c.snap.connection.offline && c.m.access is .Verified
+        }
+    }
+}
+
+test "without an account the lost connection is known too, and a refused session ends the offline account" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-offline")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { no_network: true })
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.NoAnswer)
+            at(mut c, 1001)
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedOut && c.snap.connection.offline && c.snap.connection.waiting == 0u64 && c.m.access is .Guest && c.m.offline
+            net(lab, true)
+            at(mut c, 1020)
+            settle_all(mut c, lab)
+            assert !c.snap.connection.offline && !c.m.offline
+
+            // Ana changes a game without a connection. The server ends her session before it is back.
+            let c = rater(dir.path(), lab)
+            net(lab, false)
+            c.handle(.Command(.Library(.SetStatus { keys: [PORTAL.clone()], status: .Dropped })))
+            settle_all(mut c, lab)
+            let d = Core.new(setup(dir.path()), 5000)
+            settle_all(mut d, lab)
+            assert d.snap.auth is .SignedIn(_) && d.snap.connection.waiting == 1u64
+            net(lab, true)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.refuse = true })
+            at(mut d, 5010)
+            settle_all(mut d, lab)
+            assert d.snap.auth is .SignedOut && d.snap.notice is .Some(.SessionRejected) && d.snap.connection.waiting == 0u64
+            // Her change waits for her, and goes when she signs in again.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.refuse = false; l.sent = [] })
+            gamenode_sign_in(mut d, lab, "n5")
+            at(mut d, 5020)
+            settle_all(mut d, lab)
+            assert d.snap.connection.waiting == 0u64 && sent(lab, "POST").any(|p| p.contains("\"status\":\"dropped\""))
+        }
+    }
+}

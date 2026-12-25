@@ -82,6 +82,20 @@ pub struct AppInfo {
 @derive(Copy, Eq, Show)
 pub enum LogState { Loading, Ready, Failed }
 
+/// The connection to GameNode. The app works without one.
+@derive(Copy, Eq, Show)
+pub struct ConnectionView {
+    pub offline: bool = false
+    /// The app asks right now whether GameNode is back.
+    pub checking: bool = false
+    /// Changes of the user that are saved on this computer and not at GameNode yet.
+    pub waiting: u64 = 0
+}
+
+/// What became of the last rating. `Later`: it is saved on this computer, and GameNode gets it later.
+@derive(Copy, Eq, Show)
+pub enum RatingResult { Saved, Later, Refused }
+
 @derive(Eq)
 pub struct Snapshot {
     /// Grows with every published change.
@@ -94,7 +108,9 @@ pub struct Snapshot {
     /// The saved settings are in this snapshot. The window opens with them, at its last place.
     pub ready: bool = false
     pub info: AppInfo = AppInfo {}
+    /// The account whose library is shown. A saved session that could not be checked yet counts as signed in.
     pub auth: AuthView = .Starting
+    pub connection: ConnectionView = ConnectionView {}
     /// Only while a sign-in waits for the browser.
     pub sign_in_trouble: Option<HandlerTrouble> = .None
     pub notice: Option<Notice> = .None
@@ -123,9 +139,9 @@ pub struct Snapshot {
     pub summary: Option<SummaryView> = .None
     /// The captures that go to GameNode, until the user has seen the result.
     pub share: Option<ShareView> = .None
-    /// Grows with every rating that was sent, and whether the last one was saved.
+    /// Grows with every rating that has a result, and that result.
     pub ratings_sent: u64 = 0
-    pub rating_saved: bool = false
+    pub rating_result: RatingResult = .Saved
     pub backup_usage: Option<BackupUsage> = .None
     /// The most recent log lines, filled after `Command.LoadLog`.
     pub log: Vec<str> = []

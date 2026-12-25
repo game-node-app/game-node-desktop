@@ -310,7 +310,8 @@ fn account_page(a: App, mut v: ui.View<Msg>, w: f32) {
             } else { gn.uikit.txt_fill(mut v, "s", a.t("settings.account.signInWithGamenode"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
         })
         if signed {
-            gn.uikit.pill(mut v, "p", a.t("settings.account.connected"), .Success, .Some(.CircleCheck))
+            if a.snap.connection.offline { gn.uikit.pill(mut v, "p", a.t("Shell::Offline"), .Warning, .Some(.CloudOff)) }
+            else { gn.uikit.pill(mut v, "p", a.t("settings.account.connected"), .Success, .Some(.CircleCheck)) }
             act(mut v, "o", a.t("settings.account.openProfile"), gn.uikit.Btn { icon: .Some(.ExternalLink) }, .Do(.OpenWeb(.Profile)))
             act(mut v, "x", a.t("settings.account.signOut"), gn.uikit.Btn { kind: .Ghost, icon: .Some(.Logout) }, .Do(.Auth(.SignOut)))
         }
@@ -321,6 +322,16 @@ fn account_page(a: App, mut v: ui.View<Msg>, w: f32) {
         })
     }
     v.end(move card)
+    let link = a.snap.connection
+    if signed && (link.offline || link.waiting > 0u64) {
+        group(mut v, "link", a.t("settings.account.waiting"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+            let label = a.t("Library::Try now")
+            let side = if link.offline { btn_w(mut v, label, true) } else { 0.0 }
+            line(a, mut v, "n", w, SettingLine { label: if link.waiting == 0u64 { a.t("settings.account.nothingWaits") } else { a.count("settings.account.changes", link.waiting) }, help: a.t("settings.account.waitingHelp"), side }, |mut v| {
+                if link.offline { act(mut v, "b", label, gn.uikit.Btn { icon: .Some(.Refresh), loading: link.checking, disabled: link.checking }, .Do(.Reconnect)) }
+            })
+        })
+    }
     let sync = a.snap.sync.clone()
     group(mut v, "sync", a.t("settings.account.playtimeSync"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
         switch_line(a, mut v, "on", w, "settings.account.syncWithGamenode", a.t("settings.account.syncHelp"), sync.enabled, .All([.Do(.SetSyncEnabled(!sync.enabled)), .Say("settings.account.syncWithGamenode")]))

@@ -7,9 +7,11 @@ pub struct RatingView {
     /// What GameNode has, as far as the app knows. While a new rating goes there, that one.
     pub value: RecapRating = .NotRead
     pub sending: bool = false
+    /// `value` is saved on this computer, and GameNode does not have it yet.
+    pub waiting: bool = false
     /// A rating that GameNode did not take. `value` is still the old one.
     pub unsaved: Option<u64> = .None
-    /// Why nothing can be read or saved now.
+    /// Why the rating cannot be changed now. A missing connection is no reason.
     pub blocked: Option<Reason> = .None
 }
 
@@ -20,6 +22,6 @@ pub enum RatingInput {
     Set { game_id: u64, rating: u64 }
     /// Sends the rating that was not saved, or reads again the one that could not be read.
     Retry(u64)
-    /// Forgets the rating that was not saved.
+    /// Forgets the rating that was not saved, or that still waits.
     Drop(u64)
 }

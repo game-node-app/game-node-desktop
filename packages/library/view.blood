@@ -15,7 +15,7 @@ pub fn Machine.play_of(m: Machine, e: Entry) -> gn.contract.Availability {
 pub fn Machine.actions(mut m: Machine) -> gn.contract.Actions {
     let keys = m.selected_keys()
     if keys.is_empty() { return gn.contract.Actions {} }
-    let block = m.network_block()
+    let block = m.write_block()
     if keys.len() > 1u64 {
         let matched = keys.any(|k| status_of_key(m, k).game_id() is .Some(_))
         return gn.contract.Actions {
@@ -32,11 +32,12 @@ pub fn Machine.actions(mut m: Machine) -> gn.contract.Actions {
         .Some(r) => .Disabled(r)
         .None => match status.game_id() {
             .None => .Disabled(.NotMatched)
-            .Some(id) => match m.membership.lookup(id).unwrap_or(gn.contract.Membership.NotChecked) {
-                .NotChecked | .Checking => .Disabled(.CheckingMembership)
+            // What the app knows of the whole library is enough: the entry is read again before it is written.
+            .Some(id) => if m.account_ready { .Available } else { match m.membership_of(id) {
+                .NotChecked | .Checking => .Disabled(if online(m) { .CheckingMembership } else { .MembershipUnavailable })
                 .Unavailable => .Disabled(.MembershipUnavailable)
                 _ => .Available
-            }
+            } }
         }
     }
     gn.contract.Actions {
@@ -66,8 +67,10 @@ fn detail_of(m: Machine, row: gn.contract.Row) -> gn.contract.DetailView {
     }
     if row.status.game_id() is .Some(id) {
         d.membership = m.membership_of(id)
+        // One that is on its way now is no news.
+        d.waiting = m.waits(id) && (m.network_block() is .Some(_) || m.change_waits.contains(id))
         d.has_artwork = m.artwork_known.lookup(id).unwrap_or(false)
-    } else if m.access is .Verified | .Guest && !(row.status is .NoGame) {
+    } else if reachable(m) && !(row.status is .NoGame) {
         for s in m.suggestions.lookup(row.key).unwrap_or([]) {
             let cover: Option<str> = match m.games.get_view(s.game_id) { .Some(g) => g.cover_file.clone(), .None => .None }
             d.suggestions.push(gn.contract.SuggestionView { cover_file: move cover, ..s.clone() })
@@ -137,7 +140,7 @@ fn add_view(m: Machine) -> Option<gn.contract.AddDialogView> {
     let applied = applied_status(a)
     let v = gn.contract.AddDialogView {
         mode: a.mode, editing_existing: a.editing_existing, status: a.status, applied_status: applied.0, applied_from: applied.1.clone()
-        error: a.error, can_confirm: can_confirm(m), blocked: m.network_block()
+        error: a.error, can_confirm: can_confirm(m), blocked: m.write_block(), later: m.network_block() is .Some(_)
     }
     for t in a.targets {
         let info = target_info(m, t)
@@ -163,7 +166,7 @@ fn add_view(m: Machine) -> Option<gn.contract.AddDialogView> {
     .Some(move v)
 }
 
-fn add_summary(m: Machine, s: gn.contract.AddSummary) -> gn.contract.AddSummary { gn.contract.AddSummary { undoable: !m.last_created.is_empty(), ..s.clone() } }
+fn add_summary(m: Machine, s: gn.contract.AddSummary) -> gn.contract.AddSummary { gn.contract.AddSummary { undoable: undoable(m, s), ..s.clone() } }
 
 /// The finished add run, with the undo offer as it is now.
 pub fn Machine.notice(m: Machine) -> Option<gn.contract.AddNotice> {
@@ -172,12 +175,13 @@ pub fn Machine.notice(m: Machine) -> Option<gn.contract.AddNotice> {
 
 fn collection_size(m: Machine, id: str) -> u64 {
     let n: u64 = 0
-    for e in m.account_entries.values_view() { if e.collection_ids.contains(id) { n += 1u64 } }
+    for e in m.account_entries.values_view() { if !m.waits(e.game_id) && e.collection_ids.contains(id) { n += 1u64 } }
+    for game in m.changes.keys_view() { if m.entry_of(game) is .Some(e) && e.collection_ids.contains(id) { n += 1u64 } }
     n
 }
 
 fn catalog_view(m: Machine) -> gn.contract.CatalogView {
-    let v = gn.contract.CatalogView { query: m.catalog.query.clone(), status: if m.catalog.status is .Idle || m.access is .Verified | .Guest { m.catalog.status } else { .Offline }, incomplete: m.catalog.incomplete, focused: m.catalog.focused }
+    let v = gn.contract.CatalogView { query: m.catalog.query.clone(), status: if m.catalog.status is .Idle || m.access is .Verified | .Guest && !m.offline { m.catalog.status } else { .Offline }, incomplete: m.catalog.incomplete, focused: m.catalog.focused }
     if m.catalog.games.is_empty() { return v }
     let local: Map<u64, str> = Map.new()
     for r in m.rows { if r.status.game_id() is .Some(id) { if !local.contains(id) { local.insert(id, r.key.clone()) } } }
@@ -186,7 +190,7 @@ fn catalog_view(m: Machine) -> gn.contract.CatalogView {
             game_id: g.id, title: g.name.clone(), year: g.release_year, cover_url: g.cover_url.clone()
             cover_file: match m.games.get_view(g.id) { .Some(k) => k.cover_file.clone(), .None => .None }
             has_artwork: m.artwork_known.lookup(g.id).unwrap_or(false)
-            in_library: m.account_ready && m.account_entries.contains(g.id), local_key: local.lookup(g.id)
+            in_library: m.account_ready && m.entry_of(g.id) is .Some(_), local_key: local.lookup(g.id)
         })
     }
     v

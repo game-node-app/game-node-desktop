@@ -251,7 +251,7 @@ pub fn plugin_job(move j: PluginJob) needs { std.tasks.Tasks, Inbox, gn.plugin_h
             let r = try {
                 let (games, _) = api.search(query)?
                 Reply { value: "{\"games\":[${std.text.join(["{\"id\":${g.id},\"name\":${std.json.encode(g.name)}}" for g in games], ",")}]}" }
-            } catch { gn.contract.ApiError.Rejected => { rejected(api, .Some(.Rejected)); Reply { code: "account" } }, _ => Reply { code: "network" } }
+            } catch { gn.contract.ApiError.Rejected => { failed(api, .Some(.Rejected)); Reply { code: "account" } }, e => { failed(api, .Some(e)); Reply { code: "network" } } }
             tell_plugin(.Reply { ticket, reply: r })
         }
         .Cover { ticket, key, dir, name, bytes } => tell_plugin(.Covered { ticket, key: key.clone(), file: if save_picture(dir, name, bytes) { name.clone() } else { "" } })

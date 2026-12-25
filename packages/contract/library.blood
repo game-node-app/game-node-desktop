@@ -209,6 +209,8 @@ pub struct DetailView {
     pub release_year: Option<i64> = .None
     pub has_artwork: bool = false
     pub membership: Membership = .NotChecked
+    /// The status or the collections are saved here, and GameNode could not take them yet.
+    pub waiting: bool = false
     pub achievement_backend: bool = false
     pub achievements: Option<AchievementSummary> = .None
     pub detected_target: Option<DetectedTargetView> = .None
@@ -524,8 +526,9 @@ pub struct CollectionOption {
     pub entry_count: Option<u64> = .None
 }
 
+/// `Unavailable`: no answer, or one that says to come back later. The same request can work the next time.
 @derive(Copy, Eq, Show)
-pub enum ApiError { Rejected, Failed }
+pub enum ApiError { Rejected, Failed, Unavailable }
 
 @derive(Eq)
 pub enum CollectionsView { Loading, Failed(ApiError), Loaded(Vec<CollectionOption>) }
@@ -541,12 +544,15 @@ pub struct NewCollectionView {
     pub error: Option<NewCollectionError> = .None
 }
 
+/// `Queued`: saved on this computer. GameNode gets it when it can be reached.
 @derive(Copy, Eq, Show)
-pub enum AddItemState { Waiting, Adding, Added, AlreadyPresent, Skipped, Failed }
+pub enum AddItemState { Waiting, Adding, Added, AlreadyPresent, Skipped, Failed, Queued }
 
 @derive(Eq)
 pub struct AddItem {
     pub target: AddTarget
+    /// The game at GameNode; 0 without a match.
+    pub game: u64 = 0
     pub entry_key: Option<str> = .None
     pub title: str
     pub state: AddItemState = .Waiting
@@ -563,6 +569,7 @@ pub struct AddSummary {
     pub already_present: u64 = 0
     pub skipped: u64 = 0
     pub failed: u64 = 0
+    pub queued: u64 = 0
 }
 
 @derive(Eq)
@@ -579,6 +586,8 @@ pub struct AddDialogView {
     pub error: Option<ApiError> = .None
     pub can_confirm: bool = false
     pub blocked: Option<Reason> = .None
+    /// GameNode cannot be reached: the choice is saved here and goes there later.
+    pub later: bool = false
     pub summary: Option<AddSummary> = .None
     pub new_collection: Option<NewCollectionView> = .None
 }
@@ -589,15 +598,17 @@ pub enum UndoState { Done, Partial, Failed }
 @derive(Copy, Eq, Show)
 pub struct UndoAddView { pub run: u64, pub state: UndoState, pub deleted: u64, pub failed: u64 }
 
-/// The result of one bulk status or collection change.
+/// The result of one bulk status or collection change, or of sending the changes that waited (`late`).
 @derive(Eq)
 pub struct BulkRunView {
     pub run: u64
+    pub late: bool = false
     pub status: Option<EntryStatus> = .None
     pub collection_name: Option<str> = .None
     pub changed: u64 = 0
     pub skipped: u64 = 0
     pub failed: u64 = 0
+    pub queued: u64 = 0
 }
 
 @derive(Eq)

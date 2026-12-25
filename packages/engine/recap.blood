@@ -126,7 +126,7 @@ fn recap_close(mut c: Core) { c.recaps.now = std.mem.take(mut c.recaps.next) }
 /// Reads the rating of the open recap, as soon as GameNode may be asked.
 fn recap_ask(mut c: Core) {
     let .Some(r) = c.recaps.now.clone() else { return }
-    if !r.open || r.asked { return }
+    if !r.open || r.asked || c.m.network_block() is .Some(_) { return }
     let .Some(row) = c.m.row(r.key) else { return }
     let (membership, blocked) = recap_place(c, row)
     if blocked is .Some(_) || !(membership is .InLibrary { .. }) { return }
@@ -177,12 +177,12 @@ fn earned_in(list: Vec<gn.contract.AchievementRecord>, started: i64, ended: i64)
 
 /// Whether the game is in the GameNode library, and why nothing can be saved there now.
 fn recap_place(c: Core, row: gn.contract.Row) -> (gn.contract.Membership, Option<gn.contract.Reason>) {
-    if c.m.network_block() is .Some(why) { return (.NotChecked, .Some(why)) }
+    if c.m.write_block() is .Some(why) { return (.NotChecked, .Some(why)) }
     let .Some(id) = row.status.game_id() else { return (.NotChecked, .Some(.NotMatched)) }
     // The whole library is known, so a game that is not in it is not in it.
     let m = c.m.membership_of(id)
     if c.m.account_ready && m is .NotChecked { return (.NotInLibrary, .None) }
-    (m, match m { .Checking => .Some(.CheckingMembership), .NotChecked | .Unavailable => .Some(.MembershipUnavailable), _ => .None })
+    (m, match m { .Checking => .Some(.CheckingMembership), .NotChecked | .Unavailable => .Some(c.m.network_block() ?? .MembershipUnavailable), _ => .None })
 }
 
 fn recap_publish(mut c: Core) {

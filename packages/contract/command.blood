@@ -62,6 +62,8 @@ pub enum LibraryInput {
     ConfirmAdd
     DismissAddNotice
     UndoAdd(u64)
+    /// Takes back what waits for this game and is not at GameNode yet.
+    DropChange(u64)
     SetStatus { keys: Vec<str>, status: EntryStatus }
     AddToCollection { keys: Vec<str>, collection_id: str }
     UseSuggestion { key: str, game_id: u64 }
@@ -196,6 +198,8 @@ pub enum Command {
     SetSyncEnabled(bool)
     MarkSyncExplained
     SyncNow
+    /// Asks now whether GameNode can be reached again.
+    Reconnect
     Launch { key: str, kind: LaunchKind }
     DismissLaunch
     StopGame(str)

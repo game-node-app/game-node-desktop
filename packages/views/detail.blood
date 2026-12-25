@@ -233,6 +233,14 @@ fn elsewhere_line(a: App, r: gn.contract.Row) -> Option<str> {
     .Some(if p.source is .Store { a.tp("Detail::Time of the store and elsewhere", [("time", here), ("store", r.provider_name.clone()), ("more", there)]) } else { a.t2("Detail::{} here · {} on other computers", here, there) })
 }
 
+/// What the user changed is only on this computer, and can be taken back.
+fn waits(a: App, mut v: ui.View<Msg>, key: str, move drop: Msg, room: f32) {
+    v.col(key, ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0, specified: true } }, |mut v| {
+        gn.uikit.para(mut v, "t", a.t("Detail::Saved on this computer. GameNode gets it when it can be reached."), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        link_button(mut v, "drop", a.t("Detail::Undo this change"), 12.0, false, move drop)
+    })
+}
+
 fn on_gamenode(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.DetailView, room: f32) {
     let r = d.row
     if d.membership is .InLibrary { status } {
@@ -252,6 +260,7 @@ fn on_gamenode(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.co
                     opens(mut v, .RowStatus)
                 } else { gn.uikit.pill(mut v, "p", a.t("Detail::In your GameNode library"), .Neutral) }
             })
+            if d.waiting && r.status.game_id() is .Some(id) { waits(a, mut v, "wait", .Lib(.DropChange(id)), room) }
             gn.uikit.hr(mut v, "h1")
             if r.status.game_id() is .Some(id) {
                 rating_part(a, mut v, id, d.rating, room)

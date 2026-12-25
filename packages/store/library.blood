@@ -302,6 +302,37 @@ fn save_account(tx: sql.Tx, account: str, read_at: i64, entries: Vec<gn.library.
     for id in before.keys_view() { save_account_entry(tx, account, id, .None)? }
 }
 
+// --- what waits for GameNode --------------------------------------------------------------------
+
+@derive(sql.Row)
+struct WaitingRow { game_id: u64, new_status: Option<str>, status: Option<str>, made_at: i64 }
+
+fn save_waiting(tx: sql.Tx, account: str, game: u64, change: Option<gn.library.Change>) needs { sql.Db } fails { sql.Error } {
+    need_account(tx, account)?
+    run(tx, sql"DELETE FROM waiting_entry_changes WHERE account_id = ${account} AND game_id = ${game}")?
+    let .Some(c) = change else { return }
+    run(tx, sql"INSERT INTO waiting_entry_changes (account_id, game_id, new_status, status, made_at) VALUES (${account}, ${game}, ${word_of(c.create)}, ${word_of(c.status)}, ${c.made_at})")?
+    let lists: Vec<(str, Vec<str>)> = [("new", c.create_in.clone()), ("add", c.add.clone()), ("remove", c.remove.clone())]
+    for (part, ids) in lists {
+        for n in 0..ids.len() { run(tx, sql"INSERT INTO waiting_entry_collections (account_id, game_id, part, position, collection_id) VALUES (${account}, ${game}, ${part}, ${n}, ${ids[n]})")? }
+    }
+}
+
+/// The three lists of collections of a change.
+fn waiting_parts() -> Vec<str> { ["new", "add", "remove"] }
+
+fn load_waiting(tx: sql.Tx, account: str) -> Vec<gn.library.Change> needs { sql.Db } fails { sql.Error } {
+    let lists: Map<str, Vec<str>> = Map.new()
+    for part in waiting_parts() {
+        for x in tx.query_as<GameText>(sql"SELECT game_id, collection_id AS value FROM waiting_entry_collections WHERE account_id = ${account} AND part = ${part} ORDER BY game_id, position")? { lists.push_entry("$part ${x.game_id}", x.value.clone()) }
+    }
+    let out: Vec<gn.library.Change> = []
+    for x in tx.query_as<WaitingRow>(sql"SELECT game_id, new_status, status, made_at FROM waiting_entry_changes WHERE account_id = ${account} ORDER BY made_at, game_id")? {
+        out.push(gn.library.Change { game_id: x.game_id, create: unword_of<gn.contract.EntryStatus>(x.new_status.clone())?, status: unword_of<gn.contract.EntryStatus>(x.status.clone())?, made_at: x.made_at, create_in: lists.remove("new ${x.game_id}") ?? [], add: lists.remove("add ${x.game_id}") ?? [], remove: lists.remove("remove ${x.game_id}") ?? [] })
+    }
+    out
+}
+
 // --- reading it all ----------------------------------------------------------------------------
 
 /// The library, the layout and the play time of an account, as one state of the database.
@@ -309,7 +340,7 @@ pub fn load_library(account: str) -> Library needs { sql.Db } fails { sql.Error 
 
 fn load_library_of(tx: sql.Tx, account: str) -> Library needs { sql.Db } fails { sql.Error } {
     {
-        let c = gn.library.Cache { entries: load_entries(tx, account, .None)?, account_entries: load_account_entries(tx, account)? }
+        let c = gn.library.Cache { entries: load_entries(tx, account, .None)?, account_entries: load_account_entries(tx, account)?, changes: load_waiting(tx, account)? }
         for s in tx.query_as<ScanRow>(sql"SELECT * FROM store_scans WHERE account_id = ${account} ORDER BY store")? {
             c.scans.push(gn.library.Scan { provider: s.store.clone(), last_success_at: s.scanned_at, last_error: s.scan_error.clone(), last_catalog_at: s.catalog_at, catalog_error: unword_of<gn.contract.CatalogError>(s.catalog_error.clone())?, last_shared_at: s.shared_at, shared_error: unword_of<gn.contract.CatalogError>(s.shared_error.clone())?, install_root: s.install_root.clone(), library_folders: s.library_folders, detected: s.detected })
         }
@@ -374,6 +405,7 @@ pub fn library_change(m: gn.library.Machine, f: gn.library.Effect) -> Option<Cha
         .SaveExcluded => .Some(.Removed { account, keys: [k.clone() for k in m.excluded.items_view()] })
         .SaveAccount => .Some(.Account { account, read_at: m.account_read_at, entries: [e.clone() for e in m.account_entries.values_view()], collections: m.collections.clone() })
         .SaveAccountEntry(game) => .Some(.AccountEntry { account, game, entry: m.account_entries.lookup(game) })
+        .SaveChange(game) => .Some(.Waiting { account, game, change: m.changes.lookup(game) })
         _ => .None
     }
 }

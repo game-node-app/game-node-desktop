@@ -94,22 +94,22 @@ test "the last rating wins, and one that fails keeps the old value and can go ag
             assert shown(mut c).value == .Known(.Some(20u64))
             let first = sends(c)[0].0
             c.jobs = []
-            c.handle(.Rated { op: first, game_id: 7u64, ok: true })
+            c.handle(.Rated { op: first, game_id: 7u64, error: .None })
             assert sends(c).len() == 1u64 && sends(c)[0].1 == 20u64 && c.snap.ratings_sent == 0u64
             let last = sends(c)[0].0
             c.jobs = []
             // An answer to an older job changes nothing.
-            c.handle(.Rated { op: first, game_id: 7u64, ok: true })
+            c.handle(.Rated { op: first, game_id: 7u64, error: .None })
             assert shown(mut c).sending
-            c.handle(.Rated { op: last, game_id: 7u64, ok: false })
+            c.handle(.Rated { op: last, game_id: 7u64, error: .Some(.Failed) })
             let x = shown(mut c)
             assert x.value == .Known(.Some(50u64)) && x.unsaved == .Some(20u64) && !x.sending
-            assert c.snap.ratings_sent == 1u64 && !c.snap.rating_saved
+            assert c.snap.ratings_sent == 1u64 && c.snap.rating_result is .Refused
             // The text that is on GameNode goes back as it was.
             c.handle(.Command(.Rating(.Retry(7u64))))
             settle_all(mut c, lab)
             let x = shown(mut c)
-            assert x.value == .Known(.Some(20u64)) && x.unsaved is .None && c.snap.rating_saved
+            assert x.value == .Known(.Some(20u64)) && x.unsaved is .None && c.snap.rating_result is .Saved
             let posts = sent(lab, "POST").filter(|s| s.contains("/reviews "))
             assert posts.len() == 1u64 && posts[0].contains("\"rating\":2.0") && posts[0].contains("\"content\":\"<p>Nice</p>\"")
             // 0 is not "no rating": it would be the worst one.
@@ -120,7 +120,7 @@ test "the last rating wins, and one that fails keeps the old value and can go ag
     }
 }
 
-test "without GameNode a rating waits in sight, and the reason is there" {
+test "without GameNode a rating is saved here, and it can be taken back" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("gn-rating")?
         defer dir.close()?
@@ -137,21 +137,32 @@ test "without GameNode a rating waits in sight, and the reason is there" {
             assert asks(c).len() == 1u64 && shown(mut c).value is .Reading
             c.handle(.RatingRead { op: asks(c)[0].0, game_id: 7u64, rating: .Known(.None) })
             c.jobs = []
-            c.m.set_access(.Offline)
-            // `follow_session` would put the access of the session back.
-            rating_set(mut c, 7u64, 40u64)
+            link_down(mut c)
+            rate_game(mut c, 7u64, 40u64)
             let x = shown(mut c)
-            assert x.blocked is .Some(_) && x.value == .Known(.None) && x.unsaved == .Some(40u64) && sends(c).is_empty()
-            c.m.set_access(.Verified)
+            assert x.blocked is .None && x.value == .Known(.Some(40u64)) && x.waiting && x.unsaved is .None && sends(c).is_empty() && c.snap.rating_result is .Later
             c.handle(.Command(.Rating(.Drop(7u64))))
-            assert shown(mut c).unsaved is .None && shown(mut c).blocked is .None
+            assert shown(mut c).value == .Known(.None) && !shown(mut c).waiting
+            link_up(mut c)
+            assert sends(c).is_empty()
+            // No answer: the rating stays, and goes again after a while.
+            rate_game(mut c, 7u64, 30u64)
+            c.handle(.Rated { op: sends(c)[0].0, game_id: 7u64, error: .Some(.Unavailable) })
+            c.jobs = []
+            assert shown(mut c).value == .Known(.Some(30u64)) && shown(mut c).waiting && c.snap.rating_result is .Later
+            at(mut c, 1020)
+            assert sends(c).is_empty()
+            at(mut c, 1050)
+            assert sends(c).len() == 1u64 && sends(c)[0].1 == 30u64
+            c.handle(.Rated { op: sends(c)[0].0, game_id: 7u64, error: .None })
+            c.jobs = []
             // Another account starts without them, and an answer for the old one is nobody's.
             rate_game(mut c, 7u64, 40u64)
             let op = sends(c)[0].0
             c.handle(.Command(.Auth(.SignOut)))
             settle_all(mut c, lab)
             assert c.snap.auth is .SignedOut && c.ratings.games.len() == 0u64
-            c.handle(.Rated { op, game_id: 7u64, ok: true })
+            c.handle(.Rated { op, game_id: 7u64, error: .None })
             assert c.ratings.games.len() == 0u64
         }
     }

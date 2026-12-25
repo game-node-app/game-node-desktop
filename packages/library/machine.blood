@@ -48,6 +48,8 @@ pub struct AddDialog {
     pub stage: Stage = .Editing
     pub error: Option<gn.contract.ApiError> = .None
     pub fresh: NewCollection = NewCollection {}
+    /// The entry as the user saw it when the dialog opened. Only what differs from it is a wish.
+    pub base: Option<AccountEntry> = .None
 }
 
 pub struct CatalogSession {
@@ -64,6 +66,8 @@ pub struct Machine {
     pub phase: Phase = .Inactive
     pub account: str = ""
     pub access: gn.contract.Access = .Unverified
+    /// GameNode does not answer. `access` says it too, but not for a guest.
+    pub offline: bool = false
     pub layout: gn.contract.LibraryLayout = gn.contract.LibraryLayout {}
     pub search: str = ""
     pub now: i64 = 0
@@ -101,6 +105,9 @@ pub struct Machine {
     pub collections: Vec<Collection> = []
     pub account_op: u64 = 0
     pub account_writes: Set<u64> = Set.new()
+    /// What GameNode does not have yet, one change for each game.
+    pub changes: Map<u64, Change> = Map.new()
+    pub change_waits: Map<u64, Wait> = Map.new()
     /// The complete entries read one at a time; they carry the platforms and the finish date.
     pub read: Map<u64, AccountEntry> = Map.new()
     pub membership: Map<u64, gn.contract.Membership> = Map.new()
@@ -117,6 +124,8 @@ pub struct Machine {
     pub favorites_active: bool = false
     pub favorites_wanted: bool = false
     pub favorites_op: u64 = 0
+    /// When to try again what GameNode could not answer; 0 for nothing.
+    favorites_retry: i64 = 0
     pub favorite_pushes: Map<u64, u64> = Map.new()
     pub cover_waiting: Vec<u64> = []
     pub cover_head: u64 = 0
@@ -160,6 +169,8 @@ pub struct Machine {
     pub runs: Vec<Run> = []
     pub last_add: Option<gn.contract.AddSummary> = .None
     pub last_created: Vec<(u64, str)> = []
+    /// The last add changed an entry that was there, so it has no way back.
+    pub last_editing: bool = false
     pub add_notice: Option<gn.contract.AddNotice> = .None
     pub undo: Option<gn.contract.UndoAddView> = .None
     pub bulk_run: Option<gn.contract.BulkRunView> = .None
@@ -180,7 +191,7 @@ pub fn Machine.active(m: Machine) -> bool { !(m.phase is .Inactive) }
 fn ready(m: Machine) -> bool { m.phase is .Ready }
 fn online(m: Machine) -> bool { m.access is .Verified && ready(m) }
 /// What GameNode shows to everybody may be read: games, searches and pictures.
-fn reachable(m: Machine) -> bool { m.access is .Verified | .Guest && ready(m) }
+fn reachable(m: Machine) -> bool { m.access is .Verified | .Guest && !m.offline && ready(m) }
 
 pub fn Machine.provider(m: Machine, id: str) -> Option<ProviderRef> {
     for p in m.providers { if p.id == id { return .Some(p.clone()) } }
@@ -190,8 +201,10 @@ pub fn Machine.provider(m: Machine, id: str) -> Option<ProviderRef> {
 pub fn Machine.network_block(m: Machine) -> Option<gn.contract.Reason> {
     match m.access { .Unverified => .Some(.NeedsVerifiedSession), .Guest => .Some(.NeedsAccount), .Offline => .Some(.Offline), .Verified => .None }
 }
-/// The same for what needs no account.
-fn search_block(m: Machine) -> Option<gn.contract.Reason> { if m.access is .Guest { .None } else { m.network_block() } }
+/// Why the user cannot change their GameNode library. Without a connection they can: the change waits here.
+pub fn Machine.write_block(m: Machine) -> Option<gn.contract.Reason> { if m.access is .Guest { .Some(.NeedsAccount) } else { .None } }
+/// The same as `network_block` for what needs no account.
+fn search_block(m: Machine) -> Option<gn.contract.Reason> { if m.offline { .Some(.Offline) } else if m.access is .Guest { .None } else { m.network_block() } }
 
 /// The number of a category in the field of an entry.
 fn category_of(text: str) -> Option<u64> {
@@ -266,7 +279,7 @@ fn row_of(m: Machine, e: Entry) -> gn.contract.Row {
         }
         if m.favorites.lookup(id) is .Some(f) { is_favorite = f.on }
         if m.account_ready {
-            if m.account_entries.lookup(id) is .Some(a) { gamenode = .Some(gn.contract.RowGameNode { status: a.status, collection_ids: a.collection_ids.clone(), entry_id: a.id.clone() }) }
+            if m.entry_of(id) is .Some(a) { gamenode = .Some(gn.contract.RowGameNode { status: a.status, collection_ids: a.collection_ids.clone(), entry_id: a.id.clone() }) }
         }
     }
     let traits = traits_of(m, status.game_id())
@@ -318,7 +331,7 @@ fn row_of_indexed(m: Machine, e: Entry, provs: Map<str, (str, bool)>) -> gn.cont
         }
         if m.favorites.lookup(id) is .Some(f) { is_favorite = f.on }
         if m.account_ready {
-            if m.account_entries.lookup(id) is .Some(a) { gamenode = .Some(gn.contract.RowGameNode { status: a.status, collection_ids: a.collection_ids.clone(), entry_id: a.id.clone() }) }
+            if m.entry_of(id) is .Some(a) { gamenode = .Some(gn.contract.RowGameNode { status: a.status, collection_ids: a.collection_ids.clone(), entry_id: a.id.clone() }) }
         }
     }
     let traits = traits_of(m, status.game_id())
@@ -404,7 +417,7 @@ fn selected_game(mut m: Machine) -> Option<u64> {
 pub fn Machine.set_account(mut m: Machine, id: str) {
     if m.account == id && m.active() != id.is_empty() { return }
     let kept = Machine {
-        providers: std.mem.take(mut m.providers), layout: m.layout.clone(), access: m.access, now: m.now, op: m.op
+        providers: std.mem.take(mut m.providers), layout: m.layout.clone(), access: m.access, offline: m.offline, now: m.now, op: m.op
         playtime: std.mem.take(mut m.playtime), running: std.mem.take(mut m.running), achieved: std.mem.take(mut m.achieved), inferred: Map.new()
         covers: Map.new(), shared_excluded: m.shared_excluded.clone(), favorites_active: m.favorites_active
         generation: m.generation, columns: m.columns, fx: std.mem.take(mut m.fx), account: id.clone(), watched: m.watched
@@ -432,6 +445,7 @@ fn cache_loaded(mut m: Machine, op: u64, move cache: Cache) {
     for k in c.excluded { m.excluded.insert(k.clone()) }
     for k in c.hidden { m.hidden.insert(k.clone()) }
     m.saved_views = c.saved_views.clone()
+    for x in c.changes { m.changes.insert(x.game_id, x.clone()) }
     if c.account_read_at is .Some(at) {
         m.account_ready = true
         m.account_read_at = at
@@ -633,15 +647,23 @@ pub fn Machine.request_scan(mut m: Machine) {
     if m.scan_waiting.is_empty() { start_scan(mut m) } else { m.scan_again = true }
 }
 
-pub fn Machine.set_access(mut m: Machine, access: gn.contract.Access) {
+/// `offline`: GameNode does not answer, also for a user without an account.
+pub fn Machine.set_access(mut m: Machine, access: gn.contract.Access, offline: bool) {
     let became = access is .Verified && !(m.access is .Verified)
+    let back = m.offline && !offline
     m.access = access
+    m.offline = offline
+    if back {
+        // What failed without a connection says nothing about the picture or the change.
+        m.change_waits = Map.new()
+        for id in m.artwork_known.keys() { if m.artwork_known.lookup(id) == .Some(false) { let _ = m.artwork_known.remove(id) } }
+    }
     plan_lookups(mut m)
     plan_names(mut m)
-    plan_covers(mut m, false)
+    plan_covers(mut m, back)
     plan_facts(mut m)
     if became { sync_account(mut m) }
-    if !(access is .Verified) { stop_adding(mut m) }
+    if access is .Verified { m.send_waiting() } else { stop_adding(mut m) }
     settle(mut m)
 }
 
@@ -781,7 +803,7 @@ pub fn Machine.set_watched(mut m: Machine, on: bool) {
 }
 
 fn start_covers(mut m: Machine) {
-    if !m.watched { return }
+    if !m.watched || !reachable(m) { return }
     while m.cover_running.len() < MAX_COVERS && m.cover_head < m.cover_waiting.len() {
         let game_id = m.cover_waiting[m.cover_head]
         m.cover_head += 1u64
@@ -895,12 +917,13 @@ fn favorites_synced(mut m: Machine, op: u64, ids: Vec<u64>, error: Option<gn.con
         for id in drop_ids { put_favorite(mut m, id, false, false) }
     }
     plan_favorites(mut m)
+    if error is .Some(.Unavailable) { m.favorites_wanted = true; m.favorites_retry = m.now + SEND_MOST / 12 }
 }
 
 fn favorite_pushed(mut m: Machine, op: u64, game_id: u64, favorite: bool, error: Option<FavoriteError>) {
     if m.favorite_pushes.lookup(game_id) != Option.Some(op) { return }
     let _ = m.favorite_pushes.remove(game_id)
-    if error is .Some(_) { return }
+    if error is .Some(e) { if e is .Unavailable { m.favorites_retry = m.now + SEND_MOST / 12 }; return }
     let f = m.favorites.lookup(game_id).unwrap_or(Favorite {})
     if f.on == favorite && f.pending { put_favorite(mut m, game_id, favorite, false) }
     plan_favorites(mut m)
@@ -1057,6 +1080,7 @@ fn dispatch(mut m: Machine, input: gn.contract.LibraryInput) {
         .ConfirmAdd => confirm_add(mut m)
         .DismissAddNotice => { m.add_notice = .None }
         .UndoAdd(run) => undo_add(mut m, run)
+        .DropChange(id) => drop_change(mut m, id)
         .SetStatus { keys, status } => bulk(mut m, .Status, keys, status, "")
         .AddToCollection { keys, collection_id } => bulk(mut m, .Collection, keys, .Playing, collection_id)
         .UseSuggestion { key, game_id } => use_suggestion(mut m, key, game_id)

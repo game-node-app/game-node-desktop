@@ -1,0 +1,121 @@
+/// Whether GameNode can be reached.
+///
+/// The app never waits for this answer: it works with what it has, and keeps what the user changes until it can be
+/// sent (docs/offline.md). While all is well nothing asks. A request without an answer is a doubt, and one small
+/// question settles it. Without a connection the question comes again, later each time, and at once when the
+/// user opens the window or asks for it.
+namespace gn.engine
+
+/// The first and the longest wait between two questions, in seconds.
+const LINK_FIRST: i64 = 5
+const LINK_MOST: i64 = 300
+
+pub struct Link {
+    pub offline: bool = false
+    /// The questions without an answer since the last good one.
+    fails: u64 = 0
+    /// When the next question is due; 0 for no question.
+    due: i64 = 0
+    /// The number of the question that is open; 0 for none.
+    probing: u64 = 0
+    count: u64 = 0
+    asked_at: i64 = 0
+}
+
+/// The session is good, and the last question had an answer.
+fn gamenode(c: Core) -> bool { c.auth.verified() is .Some(_) && !c.link.offline }
+
+/// A request had no answer. That can be one bad moment, so a question comes before the app calls itself offline.
+fn link_doubt(mut c: Core) {
+    if c.link.offline || c.link.probing != 0u64 || c.link.due != 0 { return }
+    c.link.due = std.num.max(c.now, c.link.asked_at + LINK_FIRST)
+}
+
+/// The next question comes now, but not more often than every few seconds.
+fn link_soon(mut c: Core) {
+    if !c.link.offline || c.link.probing != 0u64 { return }
+    c.link.due = std.num.min(c.link.due, std.num.max(c.now, c.link.asked_at + LINK_FIRST))
+}
+
+/// The wait grows with every failure. Each computer waits a little differently, so that they do not all come back
+/// to a server at the same moment.
+fn link_wait(c: Core) -> i64 {
+    let wait = LINK_FIRST
+    for _ in 1u64..std.num.clamp<u64>(c.link.fails, 1u64, 8u64) { wait *= 2 }
+    wait = std.num.min(wait, LINK_MOST)
+    let own: i64 = c.link.fails.to_i64()
+    for b in std.bytes.of_str(c.measured.device) { own += b.to_i64() }
+    wait + own % (wait / 4 + 1)
+}
+
+fn link_tick(mut c: Core) {
+    // After the clock was set back, nothing waits for the old time.
+    if c.link.due > c.now + LINK_MOST * 2 { c.link.due = c.now }
+    if c.link.due == 0 || c.now < c.link.due || c.link.probing != 0u64 { return }
+    c.link.due = 0
+    c.link.asked_at = c.now
+    c.dirty = true
+    // The saved session was never checked in this run, so its check is the question.
+    if c.auth.view() is .RestoreFailed { c.auth.apply(.RetryRestore, ""); return }
+    if c.auth.restoring() { return }
+    c.link.count += 1u64
+    c.link.probing = c.link.count
+    c.jobs.push(.Probe { op: c.link.probing, api: api_of(c) })
+}
+
+fn link_answer(mut c: Core, op: u64, reached: bool) {
+    if op != c.link.probing { return }
+    c.link.probing = 0u64
+    c.dirty = true
+    if reached { link_up(mut c) } else { link_down(mut c) }
+}
+
+fn link_down(mut c: Core) {
+    if !c.link.offline { warn(mut c, "GameNode cannot be reached; changes stay on this computer until it can") }
+    c.link.offline = true
+    c.link.fails += 1u64
+    c.link.asked_at = c.now
+    c.link.due = c.now + link_wait(c)
+}
+
+fn link_up(mut c: Core) {
+    let back = c.link.offline
+    c.link.offline = false
+    c.link.fails = 0u64
+    c.link.due = 0
+    c.link.asked_at = c.now
+    if !back { return }
+    info(mut c, "GameNode can be reached again")
+    // The library, the changes and the favourites follow in `follow_session`. The rest does not wait for its old
+    // time: that time came from requests without a connection.
+    follow_session(mut c)
+    ratings_soon(mut c)
+    c.measured.next_try = 0
+    c.measured.next_look = 0
+    c.local.next_match = 0
+    c.local.next_suggest = 0
+    submit(mut c)
+    for n in 0..c.stores.len() { if c.stores[n].state is .Unreachable && !c.stores[n].credential.is_empty() { ask_check(mut c, n); c.stores[n].again = true } }
+}
+
+/// What the check of the session says about the connection.
+fn link_checked(mut c: Core, result: gn.account.Checked, restoring: bool) {
+    if result is .Err(.Unreachable) { if restoring { link_down(mut c) } else { link_doubt(mut c) } } else { link_up(mut c) }
+    c.dirty = true
+}
+
+/// The account that the interface shows. While the saved session waits for its check, that is the last one: the
+/// library on this computer does not need the server.
+fn shown_auth(c: Core) -> gn.contract.AuthView {
+    if c.auth.restoring() && c.user is .Some(u) { return .SignedIn(u.clone()) }
+    c.auth.view()
+}
+
+fn link_view(c: Core) -> gn.contract.ConnectionView {
+    let v = gn.contract.ConnectionView { offline: c.link.offline, checking: c.link.offline && (c.link.probing != 0u64 || c.link.due == 0) }
+    if c.m.account == gn.store.GUEST { return v }
+    v.waiting = c.m.changes.len()
+    for r in c.ratings.games.values_view() { if r.waiting is .Some(_) { v.waiting += 1u64 } }
+    if c.play.prefs.enabled && c.play.prefs.explained { for f in c.m.favorites.values_view() { if f.pending { v.waiting += 1u64 } } }
+    v
+}

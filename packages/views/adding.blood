@@ -13,9 +13,10 @@ fn item_text(a: App, x: gn.contract.AddItem) -> (str, u32, Option<gn.uikit.IconN
         .Adding => (a.t("Library::Adding…"), gn.uikit.COLOR_TEXT_SECONDARY, .Some(.Loader2))
         .Added => (a.t("Library::Added"), gn.uikit.COLOR_SUCCESS, .Some(.CircleCheck))
         .AlreadyPresent => (a.t("Library::Already in the library"), gn.uikit.COLOR_TEXT_DIMMED, .Some(.CircleCheck))
+        .Queued => (a.t("Library::Saved here, goes to GameNode later"), gn.uikit.COLOR_TEXT_SECONDARY, .Some(.CloudOff))
         .Skipped => (a.t("Library::Skipped: no GameNode match"), gn.uikit.COLOR_WARNING, .Some(.AlertTriangle))
         .Failed => {
-            let why = if x.error is .Some(e) { match e { .Rejected => a.t("Library::GameNode rejected the session"), .Failed => a.t("Library::The request could not be completed") } } else { a.t("Library::Failed") }
+            let why = if x.error is .Some(e) { match e { .Rejected => a.t("Library::GameNode rejected the session"), .Failed => a.t("Library::The request could not be completed"), .Unavailable => a.t("Library::GameNode cannot be reached right now.") } } else { a.t("Library::Failed") }
             (a.t1("Library::Failed: {}", why), gn.uikit.COLOR_DANGER, .Some(.CircleX))
         }
     }
@@ -157,6 +158,7 @@ pub fn add_dialog(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn
             })
             pick_collections(a, mut v, d, w)
             if d.error is .Some(e) { gn.uikit.para(mut v, "e", a.t(if e is .Rejected { "Library::GameNode rejected your session. Sign in again." } else { "Library::Could not save the game. Your choices are kept; try again." }), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER }) }
+            if d.later && d.blocked is .None { gn.uikit.para(mut v, "later", a.t("Library::GameNode can't be reached now. Your choice is saved on this computer and goes there later."), w, small) }
             if d.blocked is .Some(r) { gn.uikit.para(mut v, "bl", reason(a, r), w, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
         })
     }

@@ -1,10 +1,12 @@
 /// GameNode library membership, the add dialog and the runs that write entries: add, bulk status,
-/// bulk collection and undo. The runs wait in one queue, in the order of the user, and only the first
-/// one works. A run reads each entry when its turn comes, right before it writes it.
+/// bulk collection, undo, and the changes that waited for a connection. What the user wants is saved first, as a
+/// `Change` (outbox.blood); a run only carries it to GameNode and tells the result. The runs wait in one queue, in
+/// the order of the user, and only the first one works. A run reads each entry when its turn comes, right before
+/// it writes it. Without GameNode a run ends at once, and its changes stay.
 namespace gn.library
 
 @derive(Copy, Eq)
-pub enum RunKind { Add, Status, Collection, Undo }
+pub enum RunKind { Add, Status, Collection, Undo, Late }
 @derive(Copy, Eq)
 pub enum RunPhase { Checking, Writing, ReadingBack }
 
@@ -16,6 +18,9 @@ pub struct RunItem {
     pub state: gn.contract.AddItemState = .Waiting
     pub status: Option<gn.contract.EntryStatus> = .None
     pub error: Option<gn.contract.ApiError> = .None
+    /// The change that the request carries, and the entry that it makes.
+    pub sent: Option<Change> = .None
+    pub wrote: Option<AccountEntry> = .None
 }
 
 pub struct Run {
@@ -23,7 +28,6 @@ pub struct Run {
     pub kind: RunKind
     pub status: gn.contract.EntryStatus = .Playing
     pub collection_ids: Vec<str> = []
-    pub collection_id: str = ""
     pub collection_name: str = ""
     pub editing_existing: bool = false
     pub mode: gn.contract.AddMode = .Library
@@ -34,13 +38,18 @@ pub struct Run {
     pub phase: RunPhase = .Checking
     pub created: Vec<(u64, str)> = []
     pub skipped: u64 = 0
+    /// Undo: games whose add GameNode never got.
+    pub dropped: u64 = 0
 }
 
 fn game_status(e: AccountEntry) -> gn.contract.Membership { .InLibrary { status: e.status } }
 
 pub fn Machine.membership_of(m: Machine, id: u64) -> gn.contract.Membership {
-    if m.account_ready { if m.account_entries.get_view(id) is .Some(e) { return game_status(e) } }
-    m.membership.lookup(id).unwrap_or(gn.contract.Membership.NotChecked)
+    if m.account_ready || m.waits(id) { if m.entry_of(id) is .Some(e) { return game_status(e) } }
+    let known = m.membership.lookup(id).unwrap_or(gn.contract.Membership.NotChecked)
+    // The whole library was read, so a game that is not in it is not in it.
+    if m.account_ready && !online(m) && known is .NotChecked | .Unavailable { return .NotInLibrary }
+    known
 }
 
 /// Reads the selected game's entry once per selection.
@@ -125,27 +134,33 @@ fn start_add(mut m: Machine, move targets: Vec<gn.contract.AddTarget>, mode: gn.
     let add = AddDialog { open: true, targets: move targets, mode, list_op: op }
     if mode == gn.contract.AddMode.Library {
         if selected_game(mut m) is .Some(id) {
-            if m.read.get_view(id) is .Some(e) {
+            if m.entry_of(id) is .Some(e) {
                 add.editing_existing = true
                 add.status = e.status.unwrap_or(gn.contract.EntryStatus.Playing)
                 add.picked = e.collection_ids.clone()
+                add.base = .Some(e)
             }
         }
     }
+    // The collections that the app knows show at once; the answer of GameNode replaces them.
+    if m.account_ready && !add.picked.any(|id| !m.collections.any(|c| c.id == id)) { add.list = m.collections.clone(); add.state = .Loaded }
+    if m.network_block() is .Some(_) { if add.state is .Loading { add.state = .Failed(.Unavailable) } } else { m.fx.push(.ListCollections(op)) }
     m.add = move add
-    m.fx.push(.ListCollections(op))
 }
 
-/// A batch keeps running without the dialog. A single add stops with it before its write; once the
-/// write is on the way, the run goes on to its end and its notice tells the result, so that the next
-/// run reads the entry only after that write.
+fn stops(r: Run) -> bool { r.kind is .Add && !r.batch && !r.editing_existing && r.phase is .Checking }
+
+/// A batch keeps running without the dialog. A single add stops with it before its write, and its change goes
+/// away; once the write is on the way, the run goes on to its end and its notice tells the result, so that the
+/// next run reads the entry only after that write. An edit that was confirmed always goes on.
 fn close_add(mut m: Machine, hide: bool) {
     if !m.add.open { return }
     let running = m.add.stage == Stage.Running
     if m.add.stage != Stage.Editing { m.membership_focus = 0u64 }
     m.add = AddDialog {}
     if !running { return }
-    m.runs.retain(|r| !(r.kind is .Add && !r.batch && r.phase is .Checking))
+    for r in m.runs.filter(|r| stops(r)) { for i in r.items { forget_change(mut m, i.game) } }
+    m.runs.retain(|r| !stops(r))
     start_first(mut m)
 }
 
@@ -180,10 +195,12 @@ fn collection_created(mut m: Machine, op: u64, error: Option<gn.contract.NewColl
 }
 
 fn collections_listed(mut m: Machine, op: u64, list: Vec<Collection>, error: Option<gn.contract.ApiError>) {
-    if !m.add.open || op != m.add.list_op || !(m.add.state is .Loading) { return }
+    if !m.add.open || op != m.add.list_op || m.add.stage != Stage.Editing || m.add.state is .Failed(_) { return }
     if error is .Some(e) {
+        // The list that the app knows already is good enough.
+        if m.add.state is .Loaded { return }
         m.add.state = .Failed(e)
-        if m.add.fresh.created { m.add.fresh.created = false; m.add.fresh.error = .Some(if e is .Rejected { .Rejected } else if m.access is .Offline { .Offline } else { .Failed }) }
+        if m.add.fresh.created { m.add.fresh.created = false; m.add.fresh.error = .Some(if e is .Rejected { .Rejected } else if e is .Unavailable { .Offline } else { .Failed }) }
         return
     }
     if m.add.fresh.created {
@@ -209,7 +226,7 @@ fn applied_status(a: AddDialog) -> (gn.contract.EntryStatus, Option<str>) {
 }
 
 fn can_confirm(m: Machine) -> bool {
-    if !m.add.open || m.add.stage != Stage.Editing || m.network_block() is .Some(_) || m.runs.any(|r| r.kind is .Add) { return false }
+    if !m.add.open || m.add.stage != Stage.Editing || m.write_block() is .Some(_) || m.runs.any(|r| r.kind is .Add) { return false }
     if m.add.editing_existing { if !(m.add.state is .Loaded) { return false } } else if m.add.state is .Loading { return false }
     m.add.targets.any(|t| target_info(m, t).1 != 0u64)
 }
@@ -224,6 +241,8 @@ fn confirm_add(mut m: Machine) {
     let picked: Vec<str> = []
     if m.add.state is .Loaded { for c in m.add.list { if m.add.picked.contains(c.id) { picked.push(c.id.clone()) } } }
     let status = applied_status(m.add).0
+    for i in items { if i.game != 0u64 { wish(mut m, chosen_change(m.add, i.game, status, picked)) } }
+    m.last_editing = m.add.editing_existing
     let id = m.next_op()
     m.add.error = .None
     m.add.stage = .Running
@@ -234,21 +253,36 @@ fn confirm_add(mut m: Machine) {
     queue(mut m, Run { id, kind: .Add, status, collection_ids: move picked, editing_existing: m.add.editing_existing, mode: m.add.mode, batch: items.len() > 1u64, items: move items })
 }
 
+/// What the dialog says about one game. For an entry that is there, only the difference counts, so that a
+/// collection that the game got on the website in the meantime stays.
+fn chosen_change(a: AddDialog, game: u64, status: gn.contract.EntryStatus, picked: Vec<str>) -> Change {
+    let c = Change { game_id: game, create: .Some(status), create_in: picked.clone() }
+    if a.base is .Some(e) {
+        if e.status != .Some(status) { c.status = .Some(status) }
+        c.add = [id.clone() for id in picked if !e.collection_ids.contains(id)]
+        c.remove = [id.clone() for id in e.collection_ids if !picked.contains(id)]
+    }
+    c
+}
+
 // --- runs --------------------------------------------------------------------------------------
 
 fn bulk(mut m: Machine, kind: RunKind, keys: Vec<str>, status: gn.contract.EntryStatus, collection_id: str) {
-    if m.network_block() is .Some(_) { return }
+    if m.write_block() is .Some(_) { return }
     let name = collection_id.clone()
     for c in m.collections { if c.id == collection_id { name = c.name.clone() } }
     let id = m.next_op()
-    let r = Run { id, kind, status, collection_id: collection_id.clone(), collection_name: move name, batch: true }
+    let r = Run { id, kind, status, collection_name: move name, batch: true }
     let seen: Vec<u64> = []
     for key in keys {
         let game = status_of_key(m, key).game_id().unwrap_or(0u64)
         if game == 0u64 { r.skipped += 1u64; continue }
         if seen.contains(game) { continue }
         seen.push(game)
-        if takes(m, game, kind, collection_id) { r.items.push(RunItem { target: .Row(key.clone()), game }) } else { r.skipped += 1u64 }
+        if takes(m, game, kind, collection_id) {
+            r.items.push(RunItem { target: .Row(key.clone()), game })
+            wish(mut m, if kind is .Status { Change { game_id: game, status: .Some(status) } } else { Change { game_id: game, add: [collection_id.clone()] } })
+        } else { r.skipped += 1u64 }
     }
     // A run without work ends now: behind another one it would end in the same step and hide its result.
     if r.items.is_empty() { m.runs.push(move r); finish(mut m, id); return }
@@ -259,19 +293,22 @@ fn bulk(mut m: Machine, kind: RunKind, keys: Vec<str>, status: gn.contract.Entry
 /// or by itself. The run reads the entry again before it writes, so an old answer does no harm.
 fn takes(m: Machine, game: u64, kind: RunKind, collection_id: str) -> bool {
     if !(m.membership_of(game) is .InLibrary { status: .Some(_) }) { return false }
-    if kind is .Collection { if m.account_entries.get_view(game) is .Some(e) { return !e.collection_ids.contains(collection_id) } }
+    if kind is .Collection { if m.entry_of(game) is .Some(e) { return !e.collection_ids.contains(collection_id) } }
     true
 }
 
 fn undo_add(mut m: Machine, run: u64) {
-    if m.network_block() is .Some(_) || m.runs.any(|r| r.kind is .Undo) || m.last_created.is_empty() { return }
     let .Some(s) = m.last_add.clone() else { return }
-    if s.run_id != run { return }
+    if s.run_id != run || m.runs.any(|r| r.kind is .Undo) || !undoable(m, s) { return }
     let r = Run { id: run, kind: .Undo, phase: .Writing }
+    // What GameNode never got only has to be forgotten.
+    for i in s.items { if i.state is .Queued && m.waits(i.game) { drop_change(mut m, i.game); if !m.waits(i.game) { r.dropped += 1u64 } } }
     for c in m.last_created { r.items.push(RunItem { target: .Game(c.0), game: c.0, entry_id: c.1.clone() }) }
     m.last_created = []
     queue(mut m, move r)
 }
+
+fn undoable(m: Machine, s: gn.contract.AddSummary) -> bool { !m.last_editing && (!m.last_created.is_empty() && m.network_block() is .None || s.items.any(|i| i.state is .Queued && m.waits(i.game))) }
 
 /// A run goes to the end of the queue, and works when it is the first.
 fn queue(mut m: Machine, move r: Run) {
@@ -293,7 +330,7 @@ fn run_index(m: Machine, id: u64) -> Option<u64> {
 /// Starts the next waiting item, or ends the run.
 fn next_item(mut m: Machine, id: u64) {
     let .Some(n) = run_index(m, id) else { return }
-    if m.network_block() is .Some(_) { fail_rest(mut m, n, .Rejected) }
+    if m.network_block() is .Some(_) { leave_rest(mut m, n) }
     loop {
         let at = m.runs[n].items.find_index(|i| i.state is .Waiting)
         let .Some(k) = at else { finish(mut m, id); return }
@@ -314,16 +351,48 @@ fn next_item(mut m: Machine, id: u64) {
     }
 }
 
-fn fail_rest(mut m: Machine, n: u64, error: gn.contract.ApiError) {
-    for i in mut m.runs[n].items { if i.state is .Waiting | .Adding { i.state = .Failed; i.error = .Some(error) } }
+/// GameNode cannot be asked now. The changes stay on this computer; only an undo has nothing that could wait.
+fn leave_rest(mut m: Machine, n: u64) {
+    for k in 0..m.runs[n].items.len() {
+        if !(m.runs[n].items[k].state is .Waiting | .Adding) { continue }
+        let id = m.runs[n].items[k].game
+        if m.runs[n].kind is .Undo { m.runs[n].items[k].state = .Failed; m.runs[n].items[k].error = .Some(.Unavailable); continue }
+        if id == 0u64 { m.runs[n].items[k].state = .Skipped; continue }
+        let known = m.account_entries.lookup(id)
+        if m.changes.lookup(id) is .Some(c) && only_adds(c) && known is .Some(e) {
+            m.runs[n].items[k].state = if m.runs[n].editing_existing { .Added } else { .AlreadyPresent }
+            m.runs[n].items[k].status = e.status
+            forget_change(mut m, id)
+            continue
+        }
+        m.runs[n].items[k].state = if m.waits(id) { .Queued } else { .Added }
+        m.runs[n].items[k].status = if m.entry_of(id) is .Some(e) { e.status } else { .None }
+    }
+}
+
+/// GameNode refused what the request carried, so the change goes away and the entry shows what GameNode has.
+/// Later runs had their wish in the same change.
+fn refuse(mut m: Machine, n: u64, error: gn.contract.ApiError) {
+    let game = m.runs[n].items[m.runs[n].at].game
+    for r in mut m.runs { for i in mut r.items { if i.game == game && !(r.kind is .Undo) && i.state is .Waiting | .Adding { i.state = .Failed; i.error = .Some(error) } } }
+    m.runs[n].items[m.runs[n].at].state = .Failed
+    m.runs[n].items[m.runs[n].at].error = .Some(error)
+    if !(m.runs[n].kind is .Undo) { forget_change(mut m, game) }
 }
 
 fn fail_item(mut m: Machine, n: u64, error: gn.contract.ApiError) {
-    let k = m.runs[n].at
-    m.runs[n].items[k].state = .Failed
-    m.runs[n].items[k].error = .Some(error)
-    if error is .Rejected { fail_rest(mut m, n, error) }
-    next_item(mut m, m.runs[n].id)
+    let id = m.runs[n].id
+    if error is .Failed || m.runs[n].kind is .Undo { refuse(mut m, n, error); if error is .Failed { next_item(mut m, id); return } }
+    // The next game would get the same answer. The one that failed waits longest, so that it cannot hold up the rest.
+    else if error is .Unavailable {
+        let failed = m.runs[n].items[m.runs[n].at].game
+        for i in m.runs[n].items.clone() {
+            if i.game == failed { put_off(mut m, i.game) }
+            else if i.state is .Waiting && m.waits(i.game) { m.change_waits.insert(i.game, Wait { tries: (m.change_waits.lookup(i.game) ?? Wait {}).tries, until: m.now + SEND_AGAIN }) }
+        }
+    }
+    leave_rest(mut m, n)
+    next_item(mut m, id)
 }
 
 fn end_item(mut m: Machine, n: u64, state: gn.contract.AddItemState, status: Option<gn.contract.EntryStatus>) {
@@ -340,53 +409,64 @@ fn entry_read(mut m: Machine, op: u64, game_id: u64, entry: Option<AccountEntry>
         return
     }
     let .Some(n) = m.runs.find_index(|r| r.op == op) else { return }
-    if m.runs[n].phase is .ReadingBack {
-        if error is .None { record_entry(mut m, game_id, entry, error) }
-        let status = Option.Some(m.runs[n].status)
-        if entry is .Some(e) {
-            if m.runs[n].kind is .Add && !m.runs[n].editing_existing && !e.id.is_empty() { m.runs[n].created.push((game_id, e.id.clone())) }
-            status = e.status
-        }
-        let k = m.runs[n].at
-        if m.runs[n].items[k].state is .Failed { next_item(mut m, m.runs[n].id) } else { end_item(mut m, n, .Added, status) }
-        return
-    }
+    let k = m.runs[n].at
+    if m.runs[n].phase is .ReadingBack { read_back(mut m, n, game_id, entry, error); return }
     if error is .Some(e) { fail_item(mut m, n, e); return }
     record_entry(mut m, game_id, entry, .None)
-    let kind = m.runs[n].kind
-    let status = m.runs[n].status
+    let adds = m.runs[n].kind is .Add && !m.runs[n].editing_existing
+    let was = match entry { .Some(e) => e.status, .None => Option<gn.contract.EntryStatus>.None }
+    // An earlier run already carried this wish, or the user took it back.
+    let .Some(c) = m.changes.lookup(game_id) else { end_item(mut m, n, if entry is .None { .Skipped } else if adds { .AlreadyPresent } else { .Added }, was); return }
     let next = m.next_op()
-    match entry {
-        .None => {
-            if !(kind is .Add) { end_item(mut m, n, .Skipped, .None); return }
+    match rebase(c, entry) {
+        .Nothing => { forget_change(mut m, game_id); end_item(mut m, n, .Added, was) }
+        .Present => { forget_change(mut m, game_id); end_item(mut m, n, if adds { .AlreadyPresent } else { .Added }, was) }
+        .Impossible => { forget_change(mut m, game_id); end_item(mut m, n, .Skipped, .None) }
+        .Create { status, ids } => {
+            m.runs[n].items[k].wrote = .Some(AccountEntry { id: "", game_id, status: .Some(status), collection_ids: ids.clone() })
+            m.runs[n].items[k].sent = .Some(c.clone())
             m.runs[n].op = next
             m.runs[n].phase = .Writing
-            m.fx.push(.CreateEntry { op: next, game_id, status, collection_ids: m.runs[n].collection_ids.clone() })
+            m.fx.push(.CreateEntry { op: next, game_id, status, collection_ids: ids })
         }
-        .Some(e) => {
-            if kind is .Add && !m.runs[n].editing_existing { end_item(mut m, n, .AlreadyPresent, e.status); return }
-            let ids = if kind is .Add { m.runs[n].collection_ids.clone() } else { e.collection_ids.clone() }
-            if kind is .Status | .Collection { if e.status is .None { end_item(mut m, n, .Skipped, .None); return } }
-            if kind is .Collection {
-                if ids.contains(m.runs[n].collection_id) { end_item(mut m, n, .Skipped, .None); return }
-                ids.push(m.runs[n].collection_id.clone())
-                status = e.status.unwrap_or(status)
-                m.runs[n].status = status
-            }
+        .Update { status, ids, existing } => {
+            m.runs[n].items[k].wrote = .Some(AccountEntry { status: .Some(status), collection_ids: ids.clone(), ..existing.clone() })
+            m.runs[n].items[k].sent = .Some(c.clone())
             m.runs[n].op = next
             m.runs[n].phase = .Writing
-            m.fx.push(.UpdateEntry { op: next, game_id, status, collection_ids: ids, existing: e.clone() })
+            m.fx.push(.UpdateEntry { op: next, game_id, status, collection_ids: ids, existing })
         }
     }
+}
+
+/// The entry after a write. The change waited until now, so that the view never shows the old entry in between.
+fn read_back(mut m: Machine, n: u64, game_id: u64, entry: Option<AccountEntry>, error: Option<gn.contract.ApiError>) {
+    let i = m.runs[n].items[m.runs[n].at].clone()
+    let wrote = i.wrote.clone()
+    // A wish that came while the request was on its way still waits.
+    if i.sent is .Some(c) && m.changes.lookup(game_id) == .Some(c) { forget_change(mut m, game_id) }
+    if error is .None { record_entry(mut m, game_id, entry, error) }
+    // The write worked, so the entry is known without the answer. Only its number is not.
+    else if wrote is .Some(e) && !(i.state is .Failed) { put_account_entry(mut m, e.clone()) }
+    let status: Option<gn.contract.EntryStatus> = if wrote is .Some(e) { e.status } else { .None }
+    if entry is .Some(e) {
+        status = e.status
+        let created = wrote is .Some(w) && w.id.is_empty() && !e.id.is_empty()
+        // An add that waited can still be undone as long as its notice is there.
+        let ours = if m.runs[n].kind is .Late { !m.last_editing && m.last_add is .Some(s) && s.items.any(|x| x.game == game_id && x.state is .Queued) } else { m.runs[n].kind is .Add && !m.runs[n].editing_existing }
+        if created && ours { if m.runs[n].kind is .Late { m.last_created.push((game_id, e.id.clone())) } else { m.runs[n].created.push((game_id, e.id.clone())) } }
+    }
+    // A favourite of a game that was not in the library could not go before.
+    if wrote is .Some(w) && w.id.is_empty() { plan_favorites(mut m) }
+    if i.state is .Failed { next_item(mut m, m.runs[n].id) } else { end_item(mut m, n, .Added, status) }
 }
 
 fn entry_written(mut m: Machine, op: u64, game_id: u64, error: Option<gn.contract.ApiError>) {
     let .Some(n) = m.runs.find_index(|r| r.op == op) else { return }
     if error is .Some(e) {
-        // A failed update may still have reached the server, so the entry is read again.
-        if e is .Rejected || m.runs[n].kind is .Add { fail_item(mut m, n, e); return }
-        let k = m.runs[n].at
-        m.runs[n].items[k].state = .Failed
+        // After a refusal of an update the entry is read again, because GameNode may have taken a part of it.
+        if !(e is .Failed) || m.runs[n].kind is .Add | .Undo { fail_item(mut m, n, e); return }
+        refuse(mut m, n, e)
     } else if m.runs[n].kind is .Undo {
         m.membership.insert(game_id, .NotInLibrary)
         let _ = m.read.remove(game_id)
@@ -398,7 +478,6 @@ fn entry_written(mut m: Machine, op: u64, game_id: u64, error: Option<gn.contrac
     m.runs[n].op = next
     m.runs[n].phase = .ReadingBack
     m.membership_ops.insert(game_id, 0u64)
-    m.membership.insert(game_id, .InLibrary { status: .Some(m.runs[n].status) })
     m.fx.push(.ReadEntry { op: next, game_id })
 }
 
@@ -410,7 +489,7 @@ fn count(r: Run, state: gn.contract.AddItemState) -> u64 {
 
 fn item_views(r: Run) -> Vec<gn.contract.AddItem> {
     let out: Vec<gn.contract.AddItem> = []
-    for i in r.items { out.push(gn.contract.AddItem { target: i.target.clone(), entry_key: if i.target is .Row(k) { .Some(k.clone()) } else { .None }, title: i.title.clone(), state: i.state, status: i.status, error: i.error }) }
+    for i in r.items { out.push(gn.contract.AddItem { target: i.target.clone(), game: i.game, entry_key: if i.target is .Row(k) { .Some(k.clone()) } else { .None }, title: i.title.clone(), state: i.state, status: i.status, error: i.error }) }
     out
 }
 
@@ -421,15 +500,18 @@ fn finish(mut m: Machine, id: u64) {
     let added = count(r, .Added)
     let failed = count(r, .Failed)
     let skipped = r.skipped + count(r, .Skipped)
+    let queued = count(r, .Queued)
     match r.kind {
-        .Undo => { m.undo = .Some(gn.contract.UndoAddView { run: id, state: if failed == 0u64 { .Done } else if added == 0u64 { .Failed } else { .Partial }, deleted: added, failed }) }
-        .Status => { m.bulk_run = .Some(gn.contract.BulkRunView { run: id, status: .Some(r.status), changed: added, skipped, failed }) }
-        .Collection => { m.bulk_run = .Some(gn.contract.BulkRunView { run: id, collection_name: .Some(r.collection_name.clone()), changed: added, skipped, failed }) }
+        .Undo => { m.undo = .Some(gn.contract.UndoAddView { run: id, state: if failed == 0u64 { .Done } else if added + r.dropped == 0u64 { .Failed } else { .Partial }, deleted: added + r.dropped, failed }) }
+        .Status => { m.bulk_run = .Some(gn.contract.BulkRunView { run: id, status: .Some(r.status), changed: added, skipped, failed, queued }) }
+        .Collection => { m.bulk_run = .Some(gn.contract.BulkRunView { run: id, collection_name: .Some(r.collection_name.clone()), changed: added, skipped, failed, queued }) }
+        // Nobody waits for this one. It speaks up only when something arrived or was refused.
+        .Late => { if added + failed > 0u64 { m.bulk_run = .Some(gn.contract.BulkRunView { run: id, late: true, changed: added, skipped, failed, queued }) } }
         .Add => {
             // A single add whose dialog closed during its write tells its end as a notice.
             if !r.batch && failed == 1u64 && m.add.open { m.add.error = r.items[0].error; m.add.stage = .Editing }
             else {
-                let s = gn.contract.AddSummary { run_id: id, undoable: !r.created.is_empty(), items: item_views(r), added, already_present: count(r, .AlreadyPresent), skipped, failed }
+                let s = gn.contract.AddSummary { run_id: id, undoable: !r.created.is_empty(), items: item_views(r), added, already_present: count(r, .AlreadyPresent), skipped, failed, queued }
                 m.last_created = r.created.clone()
                 m.last_add = .Some(s.clone())
                 m.add_notice = .Some(gn.contract.AddNotice { batch: r.batch, summary: move s })
@@ -441,9 +523,9 @@ fn finish(mut m: Machine, id: u64) {
     start_first(mut m)
 }
 
-/// The session ended: nothing more can be written.
+/// The session ended or the connection is gone: nothing more can be written now.
 fn stop_adding(mut m: Machine) {
     for id in [r.id for r in m.runs] {
-        if run_index(m, id) is .Some(n) { fail_rest(mut m, n, .Rejected); finish(mut m, id) }
+        if run_index(m, id) is .Some(n) { leave_rest(mut m, n); finish(mut m, id) }
     }
 }

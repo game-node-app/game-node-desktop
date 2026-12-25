@@ -1,0 +1,131 @@
+/// What the user changed in their GameNode library and GameNode does not have yet.
+///
+/// A change is kept as a wish for one game, not as a list of steps: "Finished", "also in this collection". The app
+/// shows the last known entry with the wish on top of it, and saves the wish before any request. When GameNode can
+/// be reached, the wish is put on the entry that the server has then, so what changed there in the meantime stays.
+/// Sending a wish twice gives the same entry, so an answer that was lost does no harm.
+namespace gn.library
+
+/// The first wait after GameNode could not take a change, in seconds, and the longest one.
+const SEND_AGAIN: i64 = 30
+const SEND_MOST: i64 = 3600
+
+@derive(Eq, std.Json)
+pub struct Change {
+    pub game_id: u64
+    /// Make an entry with this status when GameNode has none. An entry that is there already stays as it is.
+    pub create: Option<gn.contract.EntryStatus> = .None
+    /// The collections of the new entry.
+    pub create_in: Vec<str> = []
+    /// The status that the user chose for an entry.
+    pub status: Option<gn.contract.EntryStatus> = .None
+    pub add: Vec<str> = []
+    pub remove: Vec<str> = []
+    pub made_at: i64 = 0
+}
+
+/// How often a change could not be sent in this run of the app, and when the next try is due.
+@derive(Copy)
+pub struct Wait { pub tries: u64 = 0, pub until: i64 = 0 }
+
+/// What must be written so that the entry fits the change.
+enum Step {
+    /// The entry is as the user wants it.
+    Nothing
+    /// A game to add is there already; its entry stays.
+    Present
+    /// The entry is gone, or it has no status that can be kept.
+    Impossible
+    Create { status: gn.contract.EntryStatus, ids: Vec<str> }
+    Update { status: gn.contract.EntryStatus, ids: Vec<str>, existing: AccountEntry }
+}
+
+fn only_adds(c: Change) -> bool { c.create is .Some(_) && c.status is .None && c.add.is_empty() && c.remove.is_empty() }
+fn is_empty_change(c: Change) -> bool { c.create is .None && c.status is .None && c.add.is_empty() && c.remove.is_empty() }
+
+fn moved(ids: Vec<str>, c: Change) -> Vec<str> {
+    let out = [id.clone() for id in ids if !c.remove.contains(id)]
+    for id in c.add { if !out.contains(id) { out.push(id.clone()) } }
+    out
+}
+
+/// Puts a change on the entry that GameNode has now.
+fn rebase(c: Change, entry: Option<AccountEntry>) -> Step {
+    let .Some(e) = entry else {
+        let .Some(first) = c.create else { return .Impossible }
+        return .Create { status: c.status ?? first, ids: moved(c.create_in, c) }
+    }
+    if only_adds(c) { return .Present }
+    let .Some(status) = (if c.status is .Some(s) { Option.Some(s) } else { e.status }) else { return .Impossible }
+    let ids = moved(e.collection_ids, c)
+    if e.status == .Some(status) && ids == e.collection_ids { return .Nothing }
+    .Update { status, ids, existing: e.clone() }
+}
+
+/// The entry of a game as the user sees it: what GameNode said last, with the change that waits.
+pub fn Machine.entry_of(m: Machine, id: u64) -> Option<AccountEntry> {
+    let known = m.account_entries.lookup(id)
+    let .Some(c) = m.changes.get_view(id) else { return known }
+    match rebase(c, known) {
+        .Create { status, ids } => .Some(AccountEntry { id: "", game_id: id, status: .Some(status), collection_ids: ids })
+        .Update { status, ids, existing } => .Some(AccountEntry { status: .Some(status), collection_ids: ids, ..existing })
+        _ => known
+    }
+}
+
+pub fn Machine.waits(m: Machine, id: u64) -> bool { m.changes.contains(id) }
+
+/// Adds a wish to what already waits for the game. The later wish wins.
+fn wish(mut m: Machine, next: Change) {
+    if is_empty_change(next) { return }
+    let id = next.game_id
+    let c = m.changes.lookup(id) ?? Change { game_id: id, made_at: m.now }
+    if next.create is .Some(_) { c.create = next.create; c.create_in = next.create_in.clone() }
+    if next.status is .Some(_) { c.status = next.status }
+    c.add.retain(|x| !next.remove.contains(x))
+    c.remove.retain(|x| !next.add.contains(x))
+    for x in next.add { if !c.add.contains(x) { c.add.push(x.clone()) } }
+    for x in next.remove { if !c.remove.contains(x) { c.remove.push(x.clone()) } }
+    m.changes.insert(id, move c)
+    let _ = m.change_waits.remove(id)
+    m.rows_stale = true
+    m.fx.push(.SaveChange(id))
+}
+
+fn forget_change(mut m: Machine, id: u64) {
+    if m.changes.remove(id) is .None { return }
+    let _ = m.change_waits.remove(id)
+    m.rows_stale = true
+    m.fx.push(.SaveChange(id))
+}
+
+/// GameNode could not take the change now. It stays, and the next try comes later each time.
+fn put_off(mut m: Machine, id: u64) {
+    if !m.changes.contains(id) { return }
+    let w = m.change_waits.lookup(id) ?? Wait {}
+    let pause = SEND_AGAIN
+    for _ in 0..std.num.min<u64>(w.tries, 7u64) { pause *= 2 }
+    m.change_waits.insert(id, Wait { tries: w.tries + 1u64, until: m.now + std.num.min(pause, SEND_MOST) })
+}
+
+/// Sends what waits, when GameNode can be reached and no other run already has it.
+pub fn Machine.send_waiting(mut m: Machine) {
+    if m.favorites_retry != 0 && m.now >= m.favorites_retry { m.favorites_retry = 0; plan_favorites(mut m) }
+    if m.changes.is_empty() || !online(m) || m.runs.any(|r| r.kind is .Late) { return }
+    let due: Vec<Change> = []
+    for c in m.changes.values_view() {
+        if m.change_waits.lookup(c.game_id) is .Some(w) && w.until > m.now { continue }
+        if m.runs.any(|r| r.items.any(|i| i.game == c.game_id && i.state is .Waiting | .Adding)) { continue }
+        due.push(c.clone())
+    }
+    if due.is_empty() { return }
+    due.sort_by(|a, b| a.made_at.cmp(b.made_at).then(a.game_id.cmp(b.game_id)))
+    let id = m.next_op()
+    queue(mut m, Run { id, kind: .Late, batch: true, items: [RunItem { target: .Game(c.game_id), game: c.game_id } for c in due] })
+}
+
+/// The user takes back a change that GameNode does not have. A request that is on its way cannot be taken back.
+fn drop_change(mut m: Machine, id: u64) {
+    if m.runs.any(|r| r.op != 0u64 && r.phase is .Writing && r.items[r.at].game == id) { return }
+    forget_change(mut m, id)
+}

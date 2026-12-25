@@ -110,7 +110,7 @@ test "a long session ends with a recap that saves the status and the rating" {
 
             c.handle(.Command(.Recap(.Save { status: .Some(.Finished), rating: .Some(45u64) })))
             settle_all(mut c, lab)
-            assert c.snap.recap is .None && c.snap.ratings_sent == 1u64 && c.snap.rating_saved
+            assert c.snap.recap is .None && c.snap.ratings_sent == 1u64 && c.snap.rating_result is .Saved
             let posts = sent(lab, "POST")
             assert posts.any(|s| s.contains("/reviews {") && s.contains("\"rating\":4.5") && s.contains("<p>Nice</p>"))
             assert posts.any(|s| s.contains("/collections-entries {") && s.contains("\"status\":\"finished\"") && s.contains("\"c1\""))
@@ -265,7 +265,7 @@ fn recap_opened(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core nee
     c
 }
 
-test "the status of a recap waits for a status change that runs, and is not lost" {
+test "the status of a recap joins a status change that runs, and is not lost" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("gn-recap-queue")?
         defer dir.close()?
@@ -281,7 +281,7 @@ test "the status of a recap waits for a status change that runs, and is not lost
             assert c.recaps.now is .None
             settle_all(mut c, lab)
             let writes = sent(lab, "POST").filter(|s| s.contains("/collections-entries {"))
-            assert writes.len() == 2u64 && writes[0].contains("\"status\":\"dropped\"") && writes[1].contains("\"status\":\"finished\"") && writes[1].contains("\"c1\"")
+            assert writes.len() == 1u64 && writes[0].contains("\"status\":\"finished\"") && writes[0].contains("\"c1\"") && c.m.changes.is_empty()
         }
     }
 }

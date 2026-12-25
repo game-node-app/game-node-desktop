@@ -247,12 +247,25 @@ known only by the id. A process without the variable is not guessed.
 - Bounds: at most 8 MiB and 10 000 records from `installations.jsonl`, and at most 4 096 bytes for a
   path. These limits are proposed, not measured.
 
+## Readable ids, add-ons and native builds
+
+Checked on 2026-12-25 with an account of 222 entries:
+
+- **Readable id.** Into the Breach was recorded with `artifactId` `Blobfish`, which is the `appName` of the account.
+  Three installed games are checked now, and both ids are equal in all of them.
+- **Native builds.** The launcher has a list of the platform of each game (`platform-availability-cache.json`). All
+  222 entries say `Windows`, also for Prison Architect and Darkest Dungeon, which have a Linux build on Steam.
+- **Add-ons.** 14 entries belong to another game: the catalogue names it in `mainGameItem`. Only 6 of them have the
+  category `addons`; the other 8 have `games`, such as the add-ons of The Outer Worlds. The category alone is
+  therefore not enough. The plugin already leaves out every entry with a `mainGameItem`. The launcher's
+  `library-cache.json` has all entries as `APPLICATION` and does not tell them apart.
+
 ## Not verified
 
 The live “running for” timer was observed only as process start times during this spike. A complete
 session (start, elapsed time, stop and play-time submission) and the exact Proton command beyond
 the process table were not recorded. The short form
 `com.epicgames.launcher://apps/<artifactId>?action=launch` was given to the AppImage directly, not through a
-registered handler. Also open: whether `artifactId` equals `appName` for a game with a
-readable name, how an add-on is recorded, and native Linux builds,
+registered handler. Also open: how an installed add-on is
+recorded, the process of a game with a readable id, and native Linux builds,
 which the launcher names as a build platform. The URI handler is absent on the reference machine.

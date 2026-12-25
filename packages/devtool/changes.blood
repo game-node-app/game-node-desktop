@@ -1,0 +1,162 @@
+/// The release notes of single changes. Each pull request adds a file in `.changeset`, and the next release on `main`
+/// takes the files that the release before it did not have. docs/releasing.md has the format.
+namespace gn.dev
+
+const CHANGES: str = ".changeset"
+const VERSION_FILE: str = "packages/devtool/stage.blood"
+
+/// How much a change moves the version. A change of `None` releases nothing.
+@derive(Copy, Eq, Show)
+pub enum Bump { None, Patch, Minor, Major }
+
+/// One line of the notes in both languages.
+@derive(Eq, Show)
+pub struct Item { pub en: str, pub pt: str }
+
+pub struct Change { pub bump: Bump, pub items: Vec<Item>, pub commit: str = "" }
+
+fn size_of(b: Bump) -> u64 { match b { .None => 0u64, .Patch => 1u64, .Minor => 2u64, .Major => 3u64 } }
+
+/// Reads a file of `.changeset`: `release: patch|minor|major|none` between two lines `---`, and then pairs of an `en:` line
+/// and a `pt:` line.
+pub fn change_of(text: str, name: str) -> Change fails { Stop } {
+    let lines = [l.trim().clone() for l in std.text.replace(text, "\r", "").split("\n") if !l.trim().is_empty()]
+    if lines.len() < 3u64 || lines[0] != "---" || lines[2] != "---" || !lines[1].starts_with("release:") { fail stop("$name must start with ---, release: patch|minor|major|none and ---") }
+    let bump: Bump = match lines[1][8u64..lines[1].len()].trim() {
+        "patch" => .Patch
+        "minor" => .Minor
+        "major" => .Major
+        "none" => .None
+        other => fail stop("$name has the release \"$other\", which is not patch, minor, major or none")
+    }
+    let items: Vec<Item> = []
+    // A change that releases nothing can say why in free text.
+    if bump is .None { return Change { bump, items } }
+    let n = 3u64
+    while n < lines.len() {
+        if !lines[n].starts_with("en:") || n + 1u64 >= lines.len() || !lines[n + 1u64].starts_with("pt:") { fail stop("$name needs pairs of a line en: and a line pt: after the release") }
+        let (en, pt) = (lines[n][3u64..lines[n].len()].trim().clone(), lines[n + 1u64][3u64..lines[n + 1u64].len()].trim().clone())
+        items.push(Item { en: notes_text(en, name)?, pt: notes_text(pt, name)? })
+        n += 2u64
+    }
+    if items.is_empty() { fail stop("$name has no notes; use release: none for a change that needs no release") }
+    Change { bump, items }
+}
+
+/// The three numbers of a tag such as `v0.1.0`.
+pub fn numbers_of(tag: str) -> Option<[u64; 3]> {
+    if !tag.starts_with("v") { return .None }
+    let parts = tag[1u64..tag.len()].clone().split(".")
+    if parts.len() != 3u64 { return .None }
+    let out: [u64; 3] = [0u64; 3]
+    for n in 0..3u64 {
+        if parts[n].is_empty() || parts[n].len() > 6u64 { return .None }
+        for i in 0..parts[n].len() {
+            let c = parts[n].byte(i)
+            if !is_digit(c) { return .None }
+            out[n] = out[n] * 10u64 + (c - '0').to_u64()
+        }
+    }
+    .Some(out)
+}
+
+fn is_newer(a: [u64; 3], b: [u64; 3]) -> bool {
+    for n in 0..3u64 { if a[n] != b[n] { return a[n] > b[n] } }
+    false
+}
+
+/// The tag of the last release, or "" before the first one.
+pub fn last_tag(tags: str) -> str {
+    let best = ""
+    for t in tags.split("\n") {
+        let a = numbers_of(t.trim()) ?? continue
+        if best.is_empty() || is_newer(a, numbers_of(best) ?? [0u64; 3]) { best = t.trim().clone() }
+    }
+    best
+}
+
+/// The version after the one of `tag`, without the `v`.
+pub fn next_version(tag: str, bump: Bump) -> str {
+    let v = numbers_of(tag) ?? [0u64; 3]
+    match bump {
+        .None => "${v[0]}.${v[1]}.${v[2]}"
+        .Patch => "${v[0]}.${v[1]}.${v[2] + 1u64}"
+        .Minor => "${v[0]}.${v[1] + 1u64}.0"
+        .Major => "${v[0] + 1u64}.0.0"
+    }
+}
+
+/// The notes for the app: the largest changes first, and only whole lines up to the limit.
+pub fn app_notes(changes: [Change], portuguese: bool) -> str {
+    let out = ""
+    for bump in [Bump.Major, Bump.Minor, Bump.Patch] {
+        for c in changes {
+            if c.bump != bump { continue }
+            for i in c.items {
+                let line = "- ${if portuguese { i.pt } else { i.en }}\n"
+                if out.len() + line.len() > NOTES_MOST { return out }
+                out.push(line)
+            }
+        }
+    }
+    out
+}
+
+/// The notes for the page of the release.
+pub fn page_notes(changes: [Change]) -> str {
+    let out = ""
+    for (bump, title) in [(Bump.Major, "Major"), (Bump.Minor, "Minor"), (Bump.Patch, "Patch")] {
+        let lines: Vec<str> = []
+        for c in changes { if c.bump == bump { for i in c.items { lines.push("- ${if c.commit.is_empty() { "" } else { "${c.commit}: " }}${i.en}") } } }
+        if lines.is_empty() { continue }
+        out.push("${if out.is_empty() { "" } else { "\n" }}## $title Changes\n\n${std.text.join(lines, "\n")}\n")
+    }
+    out
+}
+
+/// The files of `.changeset` in a commit.
+fn change_files(top: str, commit: str) -> Vec<str> needs { std.sys.Process } fails { Stop } {
+    [f.clone() for f in run(["git", "ls-tree", "--name-only", commit.clone(), "$CHANGES/"], top)?.split("\n") if f.ends_with(".md") && name_of(f) != "README.md"]
+}
+
+/// The changes in HEAD that the commit `before` does not have.
+fn new_changes(top: str, before: str) -> Vec<Change> needs { std.sys.Process } fails { Stop } {
+    let old = change_files(top, before)?
+    let out: Vec<Change> = []
+    for f in change_files(top, "HEAD")? {
+        if has(old, f) { continue }
+        let c = change_of(run(["git", "show", "HEAD:$f"], top)?, f)?
+        out.push(Change { bump: c.bump, items: c.items.clone(), commit: run(["git", "log", "-1", "--diff-filter=A", "--format=%h", "--", f.clone()], top)?.trim().clone() })
+    }
+    out
+}
+
+/// A pull request to the commit `base` has a note, and every new note can be read.
+fn change_check(base: str) -> () needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let top = root()
+    let found = new_changes(top, run(["git", "merge-base", base.clone(), "HEAD"], top)?.trim())?
+    if found.is_empty() { fail stop("this change needs a note in $CHANGES; see $CHANGES/README.md. For a change that needs no release, use release: none") }
+    say("${found.len()} new in $CHANGES")
+}
+
+/// Writes the version and the notes of the next release in the source, and prints `version`, `previous` and `pending`.
+/// The first release has the version and the notes that a person wrote.
+fn release_plan(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    only(rest, [])?
+    let top = root()
+    let tag = last_tag(run(["git", "tag", "--list", "v*"], top)?)
+    if tag.is_empty() { say("version=$VERSION\nprevious=\npending=true"); return }
+    let changes = new_changes(top, tag)?
+    let bump: Bump = .None
+    for c in changes { if size_of(c.bump) > size_of(bump) { bump = c.bump } }
+    let version = next_version(tag, bump)
+    if bump is .None { say("version=$version\nprevious=$tag\npending=false"); return }
+    let source = text_of("$top/$VERSION_FILE")?
+    let line = "const VERSION: str = \"$VERSION\"\n"
+    if !source.contains(line) { fail stop("$VERSION_FILE has no line with the version $VERSION") }
+    save("$top/$VERSION_FILE", std.bytes.of_str(std.text.replace(source, line, "const VERSION: str = \"$version\"\n")))?
+    save("$top/release-notes/$version.en.txt", std.bytes.of_str(app_notes(changes, false)))?
+    save("$top/release-notes/$version.pt.txt", std.bytes.of_str(app_notes(changes, true)))?
+    save("$top/release-notes/$version.md", std.bytes.of_str(page_notes(changes)))?
+    say("version=$version\nprevious=$tag\npending=true")
+}

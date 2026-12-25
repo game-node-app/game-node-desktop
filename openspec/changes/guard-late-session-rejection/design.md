@@ -29,12 +29,13 @@ are still open is likely, not rare.
 
 ### D1. The number travels in `Api`
 
-`Auth` gets `session: u64`. It grows by one when `checked` reaches `SignedIn`. `Auth.session()` gives it while signed
-in, and 0 otherwise. `gn.account.Api` gets `session: u64 = 0`, and `api_of` (`packages/engine/core.blood:116`) fills
+`Auth` gets `serial: u64`. It grows by one when `checked` reaches `SignedIn`. `Auth.session()` gives it while signed
+in, and 0 otherwise. `gn.account.Api` gets `session_no: u64 = 0` (`Api.session()` is already the call that checks a
+session, so the field has another name), and `api_of` (`packages/engine/core.blood:116`) fills
 it next to the token. So every job that can be refused has the right number without a new field in each job. The
 number is never sent to the server.
 
-`AuthEvent.Rejected(u64)` carries it. `rejected` takes the `Api` of the job. `Auth.event` ignores a number that is not the
+`AuthEvent.Rejected(u64)` carries it. `rejected` takes the `Api` of the job and sends its `session_no`. `Auth.event` ignores a number that is not the
 present one. Because a session number is at least 1, a request without a token (0) can never end a session.
 
 The two direct calls in the core pass `c.auth.session()`; `gen` already tells that the answer is new.

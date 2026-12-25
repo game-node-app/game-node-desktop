@@ -121,6 +121,7 @@ fn api_of(c: Core) -> gn.account.Api {
     let api = gn.account.Api { base: c.setup.api.clone(), agent: "GameNode-Desktop/${c.setup.info.version}" }
     if c.auth.verified() is .Some(k) { api.token = k.expose() }
     if c.auth.user() is .Some(u) { api.user = u.id.clone() }
+    api.session_no = c.auth.session()
     api
 }
 

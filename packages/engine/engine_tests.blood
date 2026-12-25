@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {} }
+struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, login_late: bool = false, limits: Vec<u64> = [], helper_mode: str = "", save_file: str = "" }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -42,7 +42,11 @@ layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk {
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { (std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()).filter(|f| f.path.starts_with("$folder/")), false) }
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { fail gn.os.DeskError.NotFound }
     fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { let (list, blind) = std.sync.Shared.with_mutex(lab, |mut l| { l.rules = rules.clone(); (l.procs.clone(), l.blind) }); if blind { fail gn.os.DeskError.Failed }; list }
-    fn run(dir: str, args: Vec<str>) -> (i64, str) fails { gn.os.DeskError } { let made = std.sync.Shared.with_mutex(lab, |mut l| l.login.clone()); (if made.is_empty() { 1 } else { 0 }, made) }
+    fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } {
+        let (made, late) = std.sync.Shared.with_mutex(lab, |mut l| { l.limits.push(seconds); (l.login.clone(), l.login_late) })
+        if late { fail gn.os.DeskError.TimedOut }
+        (if made.is_empty() { 1 } else { 0 }, made)
+    }
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.spawned.push(args.clone())); 1u32 }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } {}
     fn open(target: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.opened.push(target.clone())) }
@@ -66,7 +70,7 @@ layer gn.os.Desk.Indoors: gn.os.Desk needs { gn.os.Desk } {
     fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { gn.os.Desk.programs(folder)? }
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { gn.os.Desk.unpack(archive, dest, limit)? }
-    fn run(dir: str, args: Vec<str>) -> (i64, str) fails { gn.os.DeskError } { if args.len() > 0u64 && args[0] == "xdg-mime" { fail gn.os.DeskError.NotFound }; gn.os.Desk.run(dir, args.clone())? }
+    fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } { if args.len() > 0u64 && args[0] == "xdg-mime" { fail gn.os.DeskError.NotFound }; gn.os.Desk.run(dir, args.clone(), seconds)? }
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { gn.os.Desk.spawn(dir, args.clone())? }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } { gn.os.Desk.stop(pid)? }
     fn open(target: str) -> () fails { gn.os.DeskError } {}
@@ -547,6 +551,16 @@ test "a store sign-in that could not be checked is kept and checked again" {
             c.handle(.Command(.Account(.Connect("shop"))))
             settle_all(mut c, lab)
             assert state_of(c) is .NotConnected
+            assert c.lines.any(|l| l.ends_with("shop sign-in window closed"))
+            // The window may stay for the time of the manifest, and a little more is left for the helper to end it.
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.limits.clone()) == [660u64]
+            // A window that reached its time is not one that the user closed.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.login_late = true })
+            c.handle(.Command(.Account(.Connect("shop"))))
+            settle_all(mut c, lab)
+            assert state_of(c) is .NotConnected
+            assert c.lines.any(|l| l.ends_with("shop sign-in took too long"))
+            std.sync.Shared.with_mutex(lab, |mut l| { l.login_late = false })
             std.sync.Shared.with_mutex(lab, |mut l| { l.login = "who=me"; l.offline = true })
             c.handle(.Command(.Account(.Connect("shop"))))
             settle_all(mut c, lab)

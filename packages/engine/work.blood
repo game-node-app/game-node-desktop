@@ -235,7 +235,7 @@ fn draws(exe: str, card: gn.contract.Card, file: str) -> bool needs { gn.os.Desk
     let args: Vec<str> = [exe.clone()]
     for p in card.args() { args.push(p.clone()) }
     if !file.is_empty() { args.push(file.clone()) }
-    try { let (code, _) = gn.os.Desk.run("", args)?; code == 0 } catch { _ => false }
+    try { let (code, _) = gn.os.Desk.run("", args, gn.os.SHORT_RUN)?; code == 0 } catch { _ => false }
 }
 
 const ICONS: str = "achievement-icons"

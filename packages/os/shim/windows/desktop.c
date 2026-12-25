@@ -235,13 +235,29 @@ static wchar_t *command_line(char **arg, int from, int count) {
     return out;
 }
 
-/* A program that runs this long without an end, or tells this much, is stopped. */
-#define RUN_LIMIT_MS (300u * 1000)
+/* A program that tells this much is stopped. */
 #define RUN_LIMIT_BYTES (16u * 1024 * 1024)
 
-static void CALLBACK run_too_long(void *process, BOOLEAN late) { if (late) TerminateProcess((HANDLE)process, 1); }
+typedef struct {
+    HANDLE process;
+    volatile LONG late;
+} RunLimit;
 
+/* The flag is set before the program is stopped, so its exit code cannot hide that the limit ended it. */
+static void CALLBACK run_too_long(void *data, BOOLEAN timed_out) {
+    RunLimit *limit = data;
+    if (!timed_out) return;
+    InterlockedExchange(&limit->late, 1);
+    TerminateProcess(limit->process, 1);
+}
+
+/* `arg[0]` is the limit in seconds, "0" for none; `arg[1]` the folder; then the program and its arguments. */
 static int32_t run_program(char **arg, int count, GnosBuffer *out) {
+    char *rest = NULL;
+    unsigned long long seconds = _strtoui64(arg[0], &rest, 10);
+    if (rest == arg[0] || *rest != 0) return GNOS_ERR_FAILED;
+    /* A wait of the thread pool takes milliseconds in a DWORD, and INFINITE is its largest value. */
+    DWORD wait_ms = seconds == 0 ? INFINITE : seconds >= (INFINITE - 1) / 1000 ? INFINITE - 1 : (DWORD)(seconds * 1000);
     SECURITY_ATTRIBUTES shared = {sizeof shared, NULL, TRUE};
     HANDLE from = NULL, to = NULL;
     if (!CreatePipe(&from, &to, &shared, 0)) return GNOS_ERR_FAILED;
@@ -249,7 +265,7 @@ static int32_t run_program(char **arg, int count, GnosBuffer *out) {
     HANDLE none = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &shared, OPEN_EXISTING, 0, NULL);
     STARTUPINFOW start = {.cb = sizeof start, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = none, .hStdOutput = to, .hStdError = none};
     PROCESS_INFORMATION info = {0};
-    wchar_t *line = command_line(arg, 1, count), *dir = arg[0][0] != 0 ? wide(arg[0]) : NULL;
+    wchar_t *line = command_line(arg, 2, count), *dir = arg[1][0] != 0 ? wide(arg[1]) : NULL;
     BOOL ok = CreateProcessW(NULL, line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, dir, &start, &info);
     DWORD error = GetLastError();
     free(line);
@@ -261,18 +277,24 @@ static int32_t run_program(char **arg, int count, GnosBuffer *out) {
         GnosBuffer text = {0};
         char part[4096];
         DWORD got = 0, code = 1;
-        HANDLE limit = NULL;
-        RegisterWaitForSingleObject(&limit, info.hProcess, run_too_long, info.hProcess, RUN_LIMIT_MS, WT_EXECUTEONLYONCE);
+        RunLimit limit = {info.hProcess, 0};
+        HANDLE timer = NULL;
+        if (wait_ms != INFINITE && !RegisterWaitForSingleObject(&timer, info.hProcess, run_too_long, &limit, wait_ms, WT_EXECUTEONLYONCE)) timer = NULL;
         while (ReadFile(from, part, sizeof part, &got, NULL) && got > 0) {
             if (text.len > RUN_LIMIT_BYTES) TerminateProcess(info.hProcess, 1); else gnos_buffer_add(&text, part, got);
         }
         WaitForSingleObject(info.hProcess, INFINITE);
-        if (limit != NULL) UnregisterWaitEx(limit, INVALID_HANDLE_VALUE);
+        /* Waits until a callback that runs has ended, so `limit` lives as long as it is used. */
+        if (timer != NULL) UnregisterWaitEx(timer, INVALID_HANDLE_VALUE);
         GetExitCodeProcess(info.hProcess, &code);
-        char head[24];
-        snprintf(head, sizeof head, "%ld\n", (long)code);
-        gnos_buffer_text(out, head);
-        gnos_buffer_add(out, text.data, text.len);
+        if (InterlockedCompareExchange(&limit.late, 0, 0) != 0) {
+            status = GNOS_ERR_TIMED_OUT;
+        } else {
+            char head[24];
+            snprintf(head, sizeof head, "%ld\n", (long)code);
+            gnos_buffer_text(out, head);
+            gnos_buffer_add(out, text.data, text.len);
+        }
         free(text.data);
         CloseHandle(info.hThread);
         CloseHandle(info.hProcess);
@@ -406,7 +428,7 @@ int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
     if (op == GNOS_OP_INSPECT && count == 1) return gnos_inspect(arg[0], out);
     if (op == GNOS_OP_FOLDER && count == 1) return gnos_folder(arg[0], out);
     if (op == GNOS_OP_PROGRAMS && count == 1) return gnos_programs(arg[0], out);
-    if (op == GNOS_OP_RUN && count > 1) return run_program(arg, count, out);
+    if (op == GNOS_OP_RUN && count > 2) return run_program(arg, count, out);
     if (op == GNOS_OP_SPAWN && count > 1) return spawn_program(arg, count, out);
     if (op == GNOS_OP_COPY && count == 1) return copy_text(arg[0]);
     if (op == GNOS_OP_OPEN && count == 1) {

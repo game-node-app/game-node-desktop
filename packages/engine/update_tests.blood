@@ -60,7 +60,7 @@ fn update_archive(dir: str, text: str, code: u64) -> Vec<u8> needs { std.sys.Fs,
         std.sys.Fs.make_dir_all("$dir/made/GameNode")?
         std.sys.Fs.write("$dir/made/GameNode/gamenode", std.bytes.of_str(text))?
         std.sys.Fs.write("$dir/made/GameNode/install.sh", std.bytes.of_str(if code == 0u64 { "cp gamenode \"$$GAMENODE_INSTALL_DIR/gamenode\"\n" } else { "exit $code\n" }))?
-        let _ = gn.os.Desk.run("", ["tar", "-czf", "$dir/made.tar.gz", "-C", "$dir/made", "GameNode"])?
+        let _ = gn.os.Desk.run("", ["tar", "-czf", "$dir/made.tar.gz", "-C", "$dir/made", "GameNode"], 60u64)?
         std.sys.Fs.read("$dir/made.tar.gz")?
     } catch { _ => [] }
 }
@@ -496,8 +496,8 @@ test "an archive with links or strange paths is not unpacked" {
         let dir = temp.path()
         provide { gn.os.Desk.Live("$dir/private", "gn-update-test") } {
             std.sys.Fs.make_dir_all("$dir/GameNode")?
-            let _ = gn.os.Desk.run("", ["ln", "-s", "/etc", "$dir/GameNode/out"])?
-            let _ = gn.os.Desk.run("", ["tar", "-czf", "$dir/link.tar.gz", "-C", dir.clone(), "GameNode"])?
+            let _ = gn.os.Desk.run("", ["ln", "-s", "/etc", "$dir/GameNode/out"], 60u64)?
+            let _ = gn.os.Desk.run("", ["tar", "-czf", "$dir/link.tar.gz", "-C", dir.clone(), "GameNode"], 60u64)?
             assert (try { unpack_update("$dir/link.tar.gz", "$dir/to")?; false } catch { _ => true }) && !there("$dir/to")
         }
     }

@@ -1261,3 +1261,17 @@ test "the search in the settings finds only what the page shows" {
         assert !hits(linux).any(|h| h.label.contains(linux.t(key))) && hits(windows).any(|h| h.label.contains(windows.t(key)))
     }
 }
+
+test "the achievements say why there are no rows" {
+    let a = signed_app()
+    let list = gn.contract.AchievementListView { entry_key: "shop:1", provider_name: "Shop", all: 5u64, unlocked: 2u64, locked: 3u64 }
+    assert ach_note(a, list, 0u64) == "Loading achievements…"
+    assert ach_note(a, gn.contract.AchievementListView { state: .Some(.Ready), unreadable: true, ..list.clone() }, 0u64) == "The saved achievements of this game could not be read."
+    let none = "This game has no achievements."
+    assert ach_note(a, gn.contract.AchievementListView { state: .Some(.None), all: 0u64, ..list.clone() }, 0u64) == none
+    assert ach_note(a, gn.contract.AchievementListView { state: .Some(.Ready), all: 0u64, ..list.clone() }, 0u64) == none
+    assert ach_note(a, gn.contract.AchievementListView { state: .Some(.Failed), all: 0u64, ..list.clone() }, 0u64) == "Achievements could not be loaded."
+    let full = gn.contract.AchievementListView { state: .Some(.Ready), achievements: [gn.contract.AchievementRecord { id: "A", name: "Won" }], ..list.clone() }
+    assert ach_note(a, full, 0u64) == "No achievements match this filter."
+    assert ach_note(a, full, 1u64).is_empty()
+}

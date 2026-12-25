@@ -389,3 +389,16 @@ test "a copy that reaches its limit leaves the old copies and the next copy work
         } }
     }
 }
+
+test "a watched folder is refused where DRM-free games are not supported" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.jobs = []
+    c.writes = []
+    c.handle(.Command(.Local(.AddWatch)))
+    assert c.snap.local.error == Option.Some(not_here())
+    assert !c.jobs.any(|j| j is .Local(_))
+    c.snap.local.error = .None
+    c.handle(.Local(.WatchPicked { id: "w1", path: "/games", error: "" }))
+    assert c.snap.local.error == Option.Some(not_here())
+    assert c.local.watches.is_empty() && c.writes.is_empty() && c.long.is_empty()
+}

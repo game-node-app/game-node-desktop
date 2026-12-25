@@ -41,3 +41,39 @@ Defects found:
   buffers. Open.
 
 This is one early run, not full Linux acceptance.
+
+## Release archive in WSL — 2026-12-25
+
+Version 0.1.0 from branch `fix/steam-stale-proton-record`, release build from `scripts/gnb stage --release --archive`.
+It ran in **WSL2 on Windows (Ubuntu 26.04.1), with WSLg**, not on a native Linux desktop. Mesa had no access to
+`/dev/dri`, so it drew with its software drivers (lavapipe for Vulkan, llvmpipe for GL). Nothing used a real account,
+the normal data folder, the keyring or the network: `HOME` was a temporary folder, `GAMENODE_DATA_DIR` was a
+temporary folder, the server and update addresses were `https://127.0.0.1:9`, and the D-Bus session was disabled.
+
+Verified:
+
+- `install.sh` from the unpacked `.tar.gz` installs into `~/.local/opt/gamenode-desktop-blood` and writes the menu
+  entry. `uninstall.sh` removes both and keeps the data folder.
+- The installed program starts as a guest and opens its window. The log names the system, and the scan of each
+  store ends (Heroic found 1 game, the others 0).
+- Session tracking with a made-up game: a sideload entry in a made-up Heroic folder. Its script runs `sleep`. A
+  process started with `HEROIC_APP_NAME=fake1` for 100 s gave one row in `play_sessions` for `heroic:fake1`, with
+  `started_at` at the start of the process and `ended_at` 99 s later.
+
+Not verified:
+
+- **Launch from the app.** Nothing clicked in the window. A launch of a Heroic game also needs Heroic itself.
+- The recap, sync of play time to the server, and a real store.
+
+Memory of this run, from `/proc/PID/smaps_rollup` with the window open on an empty library:
+
+| | All backends of wgpu | Vulkan only (#62) |
+|---|---|---|
+| RSS | 209.5 MB | 181.1 MB |
+| Anonymous | 68.1 MB | 50.0 MB |
+| Threads | 85 | 51 |
+
+With all backends, wgpu-native also started GL through EGL and loaded llvmpipe beside lavapipe. In the Vulkan-only
+build, the largest parts were `libLLVM` of the software driver (58 MB, file-backed), the heap (28 MB), the files of the
+app (26 MB) and `memfd:mesa-shared` (12 MB). The numbers are for software rendering in WSL. They tell nothing about a
+real GPU, where the 383 MiB above was seen.

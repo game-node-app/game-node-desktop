@@ -150,6 +150,10 @@ pub fn signed_out(a: App, mut v: ui.View<Msg>) {
             gn.uikit.spin_icon(mut v, "i", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
             gn.uikit.para(mut v, "t", a.t(if awaiting_browser { "auth.pendingWaiting" } else { "auth.pendingConfirming" }), 320.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
         })
+        // The browser opened, but it may not find the way back.
+        if a.snap.sign_in_trouble is .Some(t) {
+            gn.uikit.banner(mut v, "trouble", .Warning, .AlertTriangle, a.t("auth.handlerTitle"), a.t(handler_text(t)), 398.0, .None, 0.0, |mut v| {})
+        }
         if reopen_failed {
             v.row("e", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
                 gn.uikit.icon(mut v, "i", .AlertTriangle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_DANGER), 2.0)
@@ -164,3 +168,6 @@ pub fn signed_out(a: App, mut v: ui.View<Msg>) {
         gn.uikit.panel_end(mut v, move p)
     }
 }
+
+/// The step that can help when the sign-in address is not this program's.
+fn handler_text(t: gn.contract.HandlerTrouble) -> str { match t { .NoTool => "auth.handlerNoTool", .NotWritten => "auth.handlerNotWritten", .NotSet => "auth.handlerNotSet" } }

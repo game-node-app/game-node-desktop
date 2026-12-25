@@ -155,11 +155,61 @@ static int32_t secret_get(GDBusConnection *bus, const char *service, const char 
     return status;
 }
 
+/* The collection that the alias `default` names; "/" when there is none. NULL when the service cannot answer. */
+static char *read_default(GDBusConnection *bus) {
+    GVariant *r = secrets_call(bus, SECRETS_PATH, SERVICE, "ReadAlias", g_variant_new("(s)", "default"), "(o)", NULL);
+    if (r == NULL) return NULL;
+    char *path = NULL;
+    g_variant_get(r, "(o)", &path);
+    g_variant_unref(r);
+    return path;
+}
+
+/* The collection for a new secret. A keyring without a default collection is asked to make one: it shows its own
+ * window, in which the user chooses a password. Only saving comes here, so reading never opens that window. */
+static char *default_collection(GDBusConnection *bus, int32_t *status) {
+    char *path = read_default(bus);
+    /* A service without ReadAlias: the alias path, as before. */
+    if (path == NULL) return g_strdup(SECRETS_PATH "/aliases/default");
+    if (strcmp(path, "/") != 0) return path;
+    g_free(path);
+    GVariantBuilder props;
+    g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&props, "{sv}", "org.freedesktop.Secret.Collection.Label", g_variant_new_string("Default keyring"));
+    GVariant *r = secrets_call(bus, SECRETS_PATH, SERVICE, "CreateCollection", g_variant_new("(a{sv}s)", &props, "default"),
+                               "(oo)", NULL);
+    if (r == NULL) {
+        *status = GNOS_ERR_FAILED;
+        return NULL;
+    }
+    const char *made = "/", *prompt = "/";
+    g_variant_get(r, "(&o&o)", &made, &prompt);
+    int ok = strcmp(made, "/") != 0 || run_prompt(bus, prompt);
+    g_variant_unref(r);
+    if (!ok) {
+        *status = GNOS_ERR_DENIED;
+        return NULL;
+    }
+    path = read_default(bus);
+    if (path == NULL || strcmp(path, "/") == 0) {
+        g_free(path);
+        *status = GNOS_ERR_FAILED;
+        return NULL;
+    }
+    return path;
+}
+
 static int32_t secret_set(GDBusConnection *bus, const char *service, const char *key, const char *value) {
     char *session = open_session(bus);
     if (session == NULL) return GNOS_ERR_UNSUPPORTED;
-    const char *collection = SECRETS_PATH "/aliases/default";
+    int32_t found = GNOS_OK;
+    char *collection = default_collection(bus, &found);
+    if (collection == NULL) {
+        g_free(session);
+        return found;
+    }
     if (!unlock(bus, collection)) {
+        g_free(collection);
         g_free(session);
         return GNOS_ERR_DENIED;
     }
@@ -181,6 +231,7 @@ static int32_t secret_set(GDBusConnection *bus, const char *service, const char 
         g_variant_unref(r);
     }
     g_free(label);
+    g_free(collection);
     g_free(session);
     return status;
 }

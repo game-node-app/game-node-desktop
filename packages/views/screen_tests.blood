@@ -1088,6 +1088,25 @@ test "the match dialog lets the user click, double-click, arrow-select, and conf
     assert r.a.out.any(|c| c is .Library(.ConfirmMatch))
 }
 
+// ---- Sign-in -------------------------------------------------------------------------------------
+
+fn waiting_app(trouble: Option<gn.contract.HandlerTrouble>) -> App {
+    let a = App {}
+    a.show(gn.contract.Snapshot { auth: .Pending { provider: .Google, awaiting_browser: true, can_reopen: true, reopen_failed: false }, sign_in_trouble: trouble, info: gn.contract.AppInfo { version: "1.0" } })
+    a
+}
+
+test "the waiting window says why the browser may not come back" {
+    for t in [gn.contract.HandlerTrouble.NoTool, gn.contract.HandlerTrouble.NotWritten, gn.contract.HandlerTrouble.NotSet] {
+        let r = rig(waiting_app(.Some(t)))
+        assert r.has("pending/at/d/trouble")
+        assert r.has("pending/at/d/a/x")
+    }
+    assert handler_text(.NoTool) == "auth.handlerNoTool" && handler_text(.NotWritten) == "auth.handlerNotWritten" && handler_text(.NotSet) == "auth.handlerNotSet"
+    let r = rig(waiting_app(.None))
+    assert !r.has("pending/at/d/trouble") && r.has("pending/at/d/a/x")
+}
+
 // ---- What Linux does not offer ---------------------------------------------------------------------
 
 fn system_snapshot(windows: bool) -> gn.contract.Snapshot {

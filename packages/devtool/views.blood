@@ -180,10 +180,12 @@ fn lock_fingerprint(view: str, used: Vec<Member>) -> str needs { std.sys.Env, st
     sum(std.bytes.of_str(std.text.join(parts, "\n---\n")))
 }
 
+/// Makes `package.lock` right and brings its packages to this computer. A kept lock says nothing about them: they are in
+/// the cache of Blood, and CI restores only the views. With all of them there, the fetch needs no network.
 fn ensure_locked(view: str, used: Vec<Member>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let stamp_path = "${folder_of(view)}/.${name_of(view)}.lock-stamp"
     let fp = lock_fingerprint(view, used)
-    if there("$view/package.lock") && (std.sys.Fs.read_text(stamp_path) ?? "") == fp { return }
+    if there("$view/package.lock") && (std.sys.Fs.read_text(stamp_path) ?? "") == fp { let _ = run(["blood", "pkg", "fetch"], view)?; return }
     let _ = run(["blood", "pkg", "lock"], view)?
     save(stamp_path, std.bytes.of_str(fp))?
 }

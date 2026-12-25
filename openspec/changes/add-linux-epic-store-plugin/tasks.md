@@ -7,7 +7,7 @@
   observed launcher version, exact paths and file format. Do not read cookies, tokens,
   IndexedDB/localStorage or other private WebView state.
   - Completion: observed on Arch Linux rolling with launcher `0.139.0+g4a988bb` and Torchlight II.
-    The source is `~/.local/share/com.epicgames.eglv2/installations.jsonl` (append-only JSONL, last
+    The source is `~/.local/share/com.epicgames.eglv2/installations.jsonl` (JSONL, last
     record per `installationId`), not Windows `Manifests/*.item`. The install folder carries
     `.egstore/<installationId>.manifest`; the cache has a manifest summary; the name comes from the
     account `library-cache.json`. `settings/app-settings.json` is not the installed list. Full
@@ -20,16 +20,19 @@
     project `namespace` and `itemId`; take the name/categories from the Epic catalogue. Bounds:
     8 MiB and 10 000 records for `installations.jsonl`, paths up to 4 096 bytes. The reference
     launcher was not registered as the `com.epicgames.launcher` handler.
-- [ ] 1.3 Install a second Epic game whose `appName` is readable text, and one add-on if the account has
-  one. Record whether `artifactId` equals the `appName` of the account, and how
+- [ ] 1.3 Install an Epic game whose `appName` is readable text, and one add-on if the account has
+  one. (Two games with a 32-character id are checked: both ids are equal.) Record whether `artifactId` equals the `appName` of the account, and how
   `installations.jsonl` records an add-on and an uninstalled game. Stop and change D2 when the ids
   differ.
-- [ ] 1.4 With a handler registered by hand, open `com.epicgames.launcher://apps/<artifactId>?action=launch`
-  and the form `<namespace>:<itemId>:<artifactId>`, and the same for `action=install`. Record which
-  ones work.
-- [ ] 1.5 With the launcher and a game running, record from `/proc`: the process whose `exe` is the
+- [x] 1.4 Open `com.epicgames.launcher://apps/<artifactId>?action=launch` and record whether it works.
+  - Completion: on 2026-12-25 the short form started Prison Architect, with the address given to the
+    AppImage while the launcher was open. The launcher completed the three ids itself.
+- [ ] 1.4a Try the short form with `action=install` for a game that is not installed, and `action=launch`
+  while the launcher is closed.
+- [x] 1.5 With the launcher and a game running, record from `/proc`: the process whose `exe` is the
   AppImage file, the `exe` of each process of the game, and which of them have
   `STEAM_COMPAT_DATA_PATH`. Record only this variable, not the whole environment.
+  - Completion: on 2026-12-25 with Prison Architect; the result is in `docs/epic-games-store.md`.
 
 ## 2. Target, roots and packaging
 
@@ -47,7 +50,9 @@
   the add-on, incomplete-record and engine-build filters, stable `epic:<artifactId>` ids and
   install locations. Accept the header line, and ignore a last line that is still being written.
 - [ ] 3.1a Keep the names of the account's games in the private storage during `owned`, and use them in
-  `scan`; without one, use the name of the install folder. Verify that no title is an id.
+  `scan`; without one, use the title in the launcher's `library-cache.json`, then the name of the
+  install folder. Verify that no title is an id, and that a missing, large or changed cache only
+  leaves the folder name.
 - [ ] 3.2 Cover a valid installed game, the header, a replaced record, a half-written last line, a game
   with and without a known name, missing launcher (empty success) and an unknown layout or version
   (explicit failure that keeps previous records) with fixtures in `epic_tests.blood`.

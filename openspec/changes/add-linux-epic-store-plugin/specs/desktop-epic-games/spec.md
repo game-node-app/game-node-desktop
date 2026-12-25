@@ -17,7 +17,8 @@ preserve its previous records.
 #### Scenario: The name of an installed game
 
 - **WHEN** an installed game was in the games of the account before
-- **THEN** its record has that name; otherwise it has the name of the install folder, never the id
+- **THEN** its record has that name; otherwise it has the title from the launcher's list of games or the
+  name of the install folder, never the id
 
 #### Scenario: Header and unfinished line
 

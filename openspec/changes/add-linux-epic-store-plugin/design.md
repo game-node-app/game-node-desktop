@@ -47,7 +47,7 @@ is added to the engine.
 
 The spike of 2026-12-23 (local time, UTC-3; Arch Linux, launcher `0.139.0+g4a988bb`, Torchlight II) found that the
 native launcher does not write the Windows `Manifests/*.item` files. Its current source is
-`~/.local/share/com.epicgames.eglv2/installations.jsonl`: an append-only JSONL log where the last
+`~/.local/share/com.epicgames.eglv2/installations.jsonl`: a JSONL log where the last
 record for one `installationId` is the state. The first line is a header (`version`, `writtenAt`,
 `entries`) without an `installationId`. Each record carries `complete`, `dir`, `namespace`,
 `itemId`, `artifactId`, `platform`, `launchExecutable` and `version`; a game build says
@@ -62,14 +62,18 @@ layout.
 
 **Identity.** The record id is the `artifactId`, which the app shows as the key `epic:<artifactId>`.
 The account catalogue uses `appName` as its id (`packages/plugin_epic/web.blood`). They must be equal,
-or one game becomes two entries without play time. They are equal for Torchlight II. A game with a
-readable `appName` was not checked; task 1.3 does it before the adapter is written.
+or one game becomes two entries without play time. They are equal for Torchlight II and Prison Architect. A game
+with a readable `appName`, such as `Flagfin`, was not checked; task 1.3 does it before the adapter is written.
 
 **Name.** The install record has no name, and the library does not take one from the catalogue for an
 installed game (`merge_catalog` in `packages/library/machine.blood`). Without a name in the scan, the
 title would be the 32-character id. `owned` therefore keeps a map of id to name in the private storage
-of the plugin, as it does for the counters, and `scan` reads it. Without an entry the name is the last
-part of `dir`. The plugin does not read the launcher's `library-cache.json`.
+of the plugin, as it does for the counters, and `scan` reads it. Without an entry, before the
+first sign-in for example, `scan` takes the title from the launcher's
+`cache/prod/account/<account>/library-cache.json`, and then the last part of `dir`. The folder alone is a
+poor name: the one of Prison Architect is `eurekaPublic`. The cache is a list of games without sign-in
+data. It is optional: at most 8 MiB, and a missing or changed file is not an error. The name of its
+folder is an account id and never goes into a log.
 
 **Add-ons and engine builds.** The install record has no categories. The namespace `ue` marks an engine
 build. An add-on is left out when the map shows that the account does not list it as a game; how the
@@ -103,10 +107,8 @@ This is for every store and has no store name in it. The reference AppImage was 
 the handler, and its desktop shortcut calls the AppImage directly.
 
 The manifest opens `apps/{id}`, and the shortcut of the Linux launcher uses
-`apps/<namespace>:<itemId>:<artifactId>`. Whether the Linux launcher accepts the short form is not
-known. Task 1.4 tries both. If it needs the long form, the templates name the fields of the record,
-as `docs/plugins.md` allows, and the fields must also exist for the games of Windows, whose behaviour
-must not change.
+`apps/<namespace>:<itemId>:<artifactId>`. The Linux launcher accepts the short form for `action=launch`
+(checked on 2026-12-25), so the templates stay as they are. Task 1.4a checks `action=install`.
 
 ### D4. Reuse account, catalogue and play time
 
@@ -154,10 +156,18 @@ of other launchers out. The priority is the one of Heroic and Lutris: Proton can
 the same processes, and it can be the real number of the Steam copy of the game.
 
 With `process_rules`, the app knows a game only by this id. It does not read the `cwd` of a process, and
-the install folder is not a second way, so there is no fallback. A native Linux build from Epic would
-not be found; none was observed.
+the install folder is not a second way, so there is no fallback. The launcher also names `Linux` as a
+build platform. A native Linux build would not run below `compat/runtime` and would not be found. None
+was observed; when one appears, `installations.jsonl` says it in `platform`, and this rule needs an
+addition.
 
-The session starts with the first Wine process, some seconds after the Python wrapper. Epic's counter
+A run with Prison Architect on 2026-12-25 confirmed the rule: every Wine process had the variable with
+the right id, and none had a Steam number. The Wine processes were not children of the wrapper, so the
+id must come from each process and not from its parent. The processes ended within one second of the
+game.
+
+The session starts with the first Wine process, some seconds after the Python wrapper. A launcher of the
+publisher, such as the one of Paradox, runs in the same Proton, so its time counts too. Epic's counter
 gives the stored total, not a live session.
 
 ### D8. Detect and repair the handler from the running AppImage
@@ -170,8 +180,7 @@ For Epic the values are `com.epicgames.launcher`, `EpicGamesLauncher`, `Epic Gam
 The host detects the running AppImage only from the process table: a process whose executable base
 name contains `process` and ends in `.appimage`, without regard to case, with the exact path taken from
 `/proc/<pid>/exe`. The launcher itself runs from the temporary mount `/tmp/.mount_*`, whose path must
-never be registered. The spike did not record that a process keeps the path of the AppImage file; task
-1.5 checks it before this part is written. Without such a process there is no offer, only the guidance.
+never be registered. A second process keeps the path of the AppImage file (checked on 2026-12-25). Without such a process there is no offer, only the guidance.
 It does not accept a path from the plugin, a folder scan or a user guess.
 
 The check of D3 answers whether a handler exists. A handler

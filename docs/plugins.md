@@ -198,7 +198,7 @@ characters. With another value, or without the field, the address does not open.
 |---|---|---|
 | `category` | number | The number of the store in GameNode's list of external games |
 | `uid_field` | text | The name in a record's `fields` that has the id for `category`. Without it, the app uses the `id` of the game |
-| `category_field` | text | For a launcher with the games of more than one store, instead of `category`: the name in a record's `fields` that has the number, with at most 6 digits. Needs `uid_field`. A game without the two values is found by its title. The counters, the achievements and `save_list` do not use it |
+| `category_field` | text | For a launcher with the games of more than one store, instead of `category`: the name in a record's `fields` that has the number, with at most 6 digits. Needs `uid_field`. A game without the two values is not matched by itself; the suggestions and the match dialog look for its title. The counters, the achievements and `save_list` do not use it |
 | `shared_label` | text | The name of the games that others share with the account, such as `Steam Family`. With it, the app asks for `shared` |
 | `save_list` | text, empty by default | The part of the public list of save folders that has the ids of this store, such as `steam`. Needs `category`; at most 48 small letters, digits, `-` and `_` |
 | `captures` | text, empty by default | Where the store keeps pictures of the screen, below its own folder, such as `shots/*/{id}`. `*` is any folder and `{id}` is the game. The session recap and the diary of the game show them |

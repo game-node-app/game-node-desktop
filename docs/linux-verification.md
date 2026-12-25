@@ -26,10 +26,14 @@ Defects found:
   `plugins.problem.integrity` — *A file of the package does not match its list. The package may have been
   changed.* It is not known yet whether the package was built for the former edition and is simply
   incompatible, or whether the reader rejects a valid package. No plugin was installed in this run.
+  *Later:* issue #41. Fixed in the code in #48: the app now says that such a package was made for an older
+  GameNode. No new run on Linux confirmed it.
 - **A false running session.** The status bar showed `Running: 0 A.D. · 0:02:04` while nothing was
   started. `0 A.D.` comes from the Linux package manager; the program matched one of its `/usr/bin`
   entries as an installed game, possibly the first of the list. The Rust and Tauri edition had the same
   defect and it was fixed there; this is a regression in the Blood edition.
+  *Later:* issue #42. Fixed in the code in #48: the package plugin names the one program of each game, and
+  only that program counts. No new run on Linux confirmed it.
 - **Memory.** `btop` showed 383 MiB (1.20 % of 31.2 GiB) for `gamenode`, with 34 threads and about 0 %
   CPU after 5 min 35 s, with the window open on the installed view. That is far above the Windows
   numbers in `docs/development.md` (45–47 MB with the window open) and above what the reduced-RAM work

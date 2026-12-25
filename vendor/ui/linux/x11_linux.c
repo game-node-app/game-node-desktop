@@ -1596,7 +1596,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 } else if (bp->detail >= 1 && bp->detail <= 3) {
                     push_button(s, type == XCB_BUTTON_PRESS,
                         x11_pointer_mods(s, bp->state) | (bp->detail == 3 ? UI_MOD_BUTTON_RIGHT : bp->detail == 2 ? UI_MOD_BUTTON_MIDDLE : 0u), bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
-                } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
+                } else if (type == XCB_BUTTON_PRESS && bp->detail >= 4 && bp->detail <= 7) {
                     // EV_SCROLL carries no point; emit EV_MOVE first with the same timestamp so
                     // the wheel hits the event's logical position with no tick in between.
                     uint32_t mods = x11_pointer_mods(s, bp->state);

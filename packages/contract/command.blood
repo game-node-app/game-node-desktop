@@ -201,6 +201,10 @@ pub enum Command {
     /// Asks now whether GameNode can be reached again.
     Reconnect
     Launch { key: str, kind: LaunchKind }
+    /// Writes the desktop entry of the running AppImage as the handler, checks it and retries the launch.
+    FixHandler { key: str }
+    /// Opens the address with the handler that exists, although it does not name the running AppImage.
+    UseHandler { key: str }
     DismissLaunch
     StopGame(str)
     ApproveTarget { key: str, revision: u64 }

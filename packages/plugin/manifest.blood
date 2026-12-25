@@ -142,6 +142,20 @@ pub struct ProcessRules {
     pub priority: u64 = 0
 }
 
+/// A launcher that its provider ships as an AppImage on Linux. When Play or Install finds no handler of `scheme`,
+/// or one whose desktop entry names another program, the app offers to make the running AppImage the handler.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct LinuxAppImage {
+    pub scheme: str
+    /// Part of the base name of the running AppImage program, without regard to case.
+    pub process: str
+    /// The name of the entry and what the user sees.
+    pub name: str
+    /// The picture of the entry; empty for none.
+    pub icon: str = ""
+}
+
 /// What the app must know about a store. Addresses have `{id}` for the id of the game. `launch`, `install` and
 /// `details` can also name a field of the game, such as `{application}`.
 @derive(Eq, std.Json)
@@ -168,6 +182,8 @@ pub struct Provider {
     pub playtime: Option<Playtime> = .None
     /// With these rules, a game on Linux is known only by the id that its processes carry.
     pub process_rules: Option<ProcessRules> = .None
+    /// A launcher of this provider that runs as an AppImage on Linux; see `LinuxAppImage`.
+    pub linux_appimage: Option<LinuxAppImage> = .None
     pub icon_hosts: Vec<str> = []
     pub exclude_ids: Vec<str> = []
     /// Games with an anti-cheat: the app offers no tool that changes their files.
@@ -286,6 +302,13 @@ fn variable(name: str) -> bool {
     !name.is_empty() && name.len() <= 128u64 && !std.text.is_ascii_digit(name.byte(0u64))
 }
 
+/// A URI scheme: a letter, then letters, digits, `+`, `-` and `.`.
+fn valid_scheme(s: str) -> bool {
+    if s.is_empty() || s.len() > 64u64 || !std.text.is_ascii_alpha(s.byte(0u64)) { return false }
+    for n in 1..s.len() { let c = s.byte(n); if !(std.text.is_ascii_alnum(c) || c == '+' || c == '-' || c == '.') { return false } }
+    true
+}
+
 /// Whether the rules can find a process and an id.
 fn ProcessRules.valid(r: ProcessRules) -> bool {
     for count in [r.programs.len(), r.paths.len(), r.variables.len(), r.path_variables.len(), r.name_variables.len()] { if count > 16u64 { return false } }
@@ -294,6 +317,10 @@ fn ProcessRules.valid(r: ProcessRules) -> bool {
     if r.argument.is_empty() != r.argument_marker.is_empty() || r.digits > 20u64 || r.priority > 100u64 { return false }
     if !r.argument.is_empty() && !(clean_text(r.argument, 128u64) && clean_text(r.argument_marker, 128u64)) { return false }
     !(r.programs.is_empty() && r.paths.is_empty()) && !(r.variables.is_empty() && r.path_variables.is_empty() && r.name_variables.is_empty() && r.argument.is_empty())
+}
+
+fn LinuxAppImage.valid(a: LinuxAppImage) -> bool {
+    valid_scheme(a.scheme) && clean_text(a.process, 128u64) && !a.process.contains("/") && clean_text(a.name, 80u64) && (a.icon.is_empty() || clean_text(a.icon, 64u64))
 }
 
 /// Reads and checks a manifest. `official` is for the plugins that come with the app: only they may
@@ -345,10 +372,11 @@ pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
     if !official {
         if p.login is .Some(_) { fail no("provider_official", "login") }
         if !p.launch.is_empty() || !p.install.is_empty() || !p.uninstall.is_empty() || !p.details.is_empty() || !p.achievements_page.is_empty() { fail no("provider_official", "addresses") }
-        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.category_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
+        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || p.linux_appimage is .Some(_) || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.category_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
     }
     if p.category_field is .Some(f) { if p.category is .Some(_) || p.uid_field is .None || !all_in(f, "_") || f.len() > 48u64 { fail no("category_field", f) } }
     if p.process_rules is .Some(r) { if !r.valid() { fail no("process_rules", "") } }
+    if p.linux_appimage is .Some(a) { if !a.valid() { fail no("linux_appimage", "") } }
     if !p.captures.is_empty() && !valid_captures(p.captures) { fail no("captures", p.captures) }
     if !p.save_list.is_empty() && (p.category is .None || !all_in(p.save_list, "-_") || p.save_list.len() > 48u64) { fail no("save_list", p.save_list) }
     m

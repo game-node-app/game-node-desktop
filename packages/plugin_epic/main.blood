@@ -2,19 +2,32 @@
 namespace gn.epic
 
 const COUNTERS: str = "counters"
+const NAMES: str = "names"
 
 @derive(std.Json)
 struct Put { key: str, value: Map<str, str> }
 @derive(std.Json)
 struct Got { value: Option<Map<str, str>> = .None }
 
+/// The names of the games by their ids, for a later scan without a session.
+pub fn names_of(list: Vec<gn.plugin.Owned>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for x in list { if !x.name.is_empty() { out.insert(x.id.clone(), x.name.clone()) } }
+    out
+}
+
 layer gn.plugin_sdk.Store.Epic: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, gn.net.Http, std.sys.Fs } {
-    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { scan(gn.plugin_sdk.Link.context().roots)? }
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } {
+        let names: Map<str, str> = try { gn.plugin.decode<Got>(gn.plugin_sdk.Link.call("storage.get", "{\"key\":\"$NAMES\"}")?)?.value ?? Map.new() } catch { _ => Map.new() }
+        scan_with_names(gn.plugin_sdk.Link.context().roots, names)?
+    }
     fn session(credential: str) -> gn.plugin.Session fails { gn.plugin.Fault } { open_session(Hosts {}, credential)? }
     fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } {
         let g = owned_games(Hosts {}, session.token)?
-        // The play time comes later, in another start of this program.
+        // The play time comes later, in another start of this program, and a scan needs the names of the games.
         let _ = try { let _ = gn.plugin_sdk.Link.call("storage.put", gn.plugin.encode(Put { key: COUNTERS, value: g.counters.clone() }))?; true } catch { _ => false }
+        let names = names_of(g.list.clone())
+        let _ = try { let _ = gn.plugin_sdk.Link.call("storage.put", gn.plugin.encode(Put { key: NAMES, value: names }))?; true } catch { _ => false }
         g.list
     }
     fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [] }

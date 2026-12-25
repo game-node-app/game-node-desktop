@@ -694,7 +694,7 @@
   "The log is empty.": ["The log is empty.","O log está vazio."],
   "The search failed. Check your connection and try again.": ["The search failed. Check your connection and try again.","A busca falhou. Verifique sua conexão e tente novamente."],
   "The session was rejected. Please sign in again.": ["The session was rejected. Please sign in again.","A sessão foi recusada. Entre novamente."],
-  "The store application is not installed or cannot be opened.": ["The store application is not installed or cannot be opened.","O aplicativo da loja não está instalado ou não pode ser aberto."],
+  "The store application is not installed or cannot be opened.": ["The store application is not installed or cannot open its links. Install it or register it for its links.","O aplicativo da loja não está instalado ou não consegue abrir os links dele. Instale-o ou registre-o como handler dos links."],
   "This store cannot install games from GameNode.": ["This store cannot install games from GameNode.","Esta loja não pode instalar jogos pelo GameNode."],
   "This store cannot start games from GameNode.": ["This store cannot start games from GameNode.","Esta loja não pode iniciar jogos pelo GameNode."],
   "This store does not support that action.": ["This store does not support that action.","Esta loja não oferece suporte a essa ação."],
@@ -1544,5 +1544,18 @@
   "{} games selected": ["{} games selected","{} jogos selecionados"],
   "{} h {} min": ["{} h {} min","{} h {} min"],
   "{} min": ["{} min","{} min"],
-  "{} s": ["{} s","{} s"]
+  "{} s": ["{} s","{} s"],
+  "Library::Another program still opens these links.": ["Another program still opens these links.","Outro programa ainda abre estes links."],
+  "Library::Cancel": ["Cancel","Cancelar"],
+  "Library::Configure handler": ["Configure handler","Configurar handler"],
+  "Library::Configuring…": ["Configuring…","Configurando…"],
+  "Library::GameNode writes a desktop entry for this AppImage and sets it as the handler. It does not start the launcher or Proton.": ["GameNode writes a desktop entry for this AppImage and sets it as the handler. It does not start the launcher or Proton.","O GameNode grava uma entrada de desktop para este AppImage e a define como handler. Ele não inicia o launcher nem o Proton."],
+  "Library::No program opens these links. Configure the running AppImage as the handler?": ["No program opens these links. Configure the running AppImage as the handler?","Nenhum programa abre estes links. Configurar o AppImage em execução como handler?"],
+  "Library::Open with the current handler": ["Open with the current handler","Abrir com o handler atual"],
+  "Library::The AppImage is no longer there or cannot be run.": ["The AppImage is no longer there or cannot be run.","O AppImage não está mais lá ou não pode ser executado."],
+  "Library::The current handler ({}) does not start this AppImage. Configure the running AppImage as the handler?": ["The current handler ({}) does not start this AppImage. Configure the running AppImage as the handler?","O handler atual ({}) não inicia este AppImage. Configurar o AppImage em execução como handler?"],
+  "Library::The desktop entry could not be written.": ["The desktop entry could not be written.","Não foi possível gravar a entrada de desktop."],
+  "Library::xdg-mime is not installed. Install xdg-utils and try again.": ["xdg-mime is not installed. Install xdg-utils and try again.","O xdg-mime não está instalado. Instale o pacote xdg-utils e tente novamente."],
+  "Library::{} does not open store links yet": ["{} does not open store links yet","{} ainda não abre links da loja"],
+  "auth.handlerMissing": ["The program that was to open the sign-in address is missing.","O programa que abriria o endereço de entrada está ausente."]
 }

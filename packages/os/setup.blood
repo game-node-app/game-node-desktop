@@ -34,6 +34,8 @@ pub enum HandlerTrouble {
     NotWritten
     /// Another program is still the handler.
     NotSet
+    /// The AppImage that was to be registered is gone or cannot be run.
+    Missing
 }
 
 /// The program that opens the addresses of a scheme: the name of its entry, nobody, or no answer.
@@ -77,10 +79,86 @@ fn entry_program(text: str) -> str {
     for line in text.split("\n") {
         if !line.starts_with("Exec=") { continue }
         let rest = line[5u64..line.len()].trim()
-        if rest.starts_with("\"") { let end = rest[1u64..rest.len()].find("\"") ?? return ""; return rest[1u64..end + 1u64].clone() }
+        if rest.starts_with("\"") {
+            // Desktop Entry escaping: a backslash takes the next byte literally.
+            let out = ""
+            let at = 1u64
+            while at < rest.len() {
+                let c = rest.byte(at)
+                if c == '\\' && at + 1u64 < rest.len() { at += 1u64; out.push(rest[at..at + 1u64]); at += 1u64; continue }
+                if c == '"' { return out }
+                out.push(rest[at..at + 1u64])
+                at += 1u64
+            }
+            return ""
+        }
         return rest.split(" ")[0].clone()
     }
     ""
+}
+
+/// The `applications` folders named by `XDG_DATA_DIRS`; the default ones when it is empty.
+pub fn desktop_applications(data_dirs: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let source = if data_dirs.is_empty() { "/usr/local/share:/usr/share" } else { data_dirs }
+    for part in source.split(":") {
+        if !is_absolute(part) { continue }
+        let dir = join(part, "applications")
+        if !out.contains(dir.clone()) { out.push(dir) }
+    }
+    out
+}
+
+fn desktop_text(desktop_id: str, apps: str, extra: Vec<str>) -> str needs { std.sys.Fs } {
+    if desktop_id.is_empty() { return "" }
+    if is_absolute(desktop_id) { return try { std.sys.Fs.read_text(desktop_id)? } catch { _ => "" } }
+    let dirs: Vec<str> = []
+    if is_absolute(apps) { dirs.push(apps.clone()) }
+    for d in extra { if !dirs.contains(d.clone()) { dirs.push(d.clone()) } }
+    for dir in dirs {
+        let path = join(dir, desktop_id)
+        if std.sys.Fs.exists(path) ?? false { return try { std.sys.Fs.read_text(path)? } catch { _ => "" } }
+    }
+    ""
+}
+
+/// The program that the desktop entry `desktop_id` starts; "" when the entry or its `Exec` is missing.
+pub fn handler_program(desktop_id: str, apps: str, extra: Vec<str>) -> str needs { std.sys.Fs } { entry_program(desktop_text(desktop_id, apps, extra)) }
+
+/// Whether the entry starts exactly this program.
+pub fn handler_names(desktop_id: str, program: str, apps: str, extra: Vec<str>) -> bool needs { std.sys.Fs } {
+    !desktop_id.is_empty() && !program.is_empty() && handler_program(desktop_id, apps, extra) == program
+}
+
+/// A path as the `Exec` line of a desktop entry: quoted, with the characters that the desktop reads as special escaped.
+fn desktop_quoted(path: str) -> str {
+    let out = ""
+    for n in 0..path.len() {
+        let c = path.byte(n)
+        if c == '"' || c == '`' || c == '$' || c == '\\' { out.push("\\") }
+        if c == '%' { out.push("%") }
+        out.push(path[n..n + 1u64])
+    }
+    out
+}
+
+fn entry_text_ok(text: str) -> bool { for n in 0..text.len() { if text.byte(n) < 32u8 { return false } }; true }
+
+/// Writes the entry of a running AppImage as the handler of `scheme`, registers it and checks that it is the
+/// handler. A path with spaces is quoted. A missing or non-executable AppImage is `Missing`.
+pub fn register_appimage_handler(provider: str, scheme: str, appimage: str, name: str, icon: str, apps: str, extra: Vec<str>) -> () needs { Desk, std.sys.Fs } fails { HandlerTrouble } {
+    if !is_absolute(apps) || !is_absolute(appimage) || !entry_text_ok(appimage) || !entry_text_ok(name) || !entry_text_ok(icon) { fail HandlerTrouble.NotWritten }
+    let facts = try { Desk.inspect(appimage)? } catch { _ => fail HandlerTrouble.Missing }
+    if !facts.program { fail HandlerTrouble.Missing }
+    let file = "gamenode-$provider.desktop"
+    let lines = "[Desktop Entry]\nType=Application\nName=$name\nExec=\"${desktop_quoted(appimage)}\" %u\n"
+    if !icon.is_empty() { lines.push("Icon=$icon\n") }
+    lines.push("NoDisplay=true\nTerminal=false\nMimeType=${mime_kind(scheme)};\n")
+    try { std.sys.Fs.make_dir_all(apps)?; std.sys.Fs.write_atomic(join(apps, file), std.bytes.of_str(lines))? } catch { _ => fail HandlerTrouble.NotWritten }
+    let code = try { Desk.run("", ["xdg-mime", "default", file.clone(), mime_kind(scheme)], SHORT_RUN)?.0 } catch { DeskError.NotFound => fail HandlerTrouble.NoTool, _ => fail HandlerTrouble.NotSet }
+    if code != 0 { fail HandlerTrouble.NotSet }
+    if !(scheme_handler(scheme) is .Named(n) && n == file) { fail HandlerTrouble.NotSet }
+    if !handler_names(file, appimage, apps, extra) { fail HandlerTrouble.NotSet }
 }
 
 /// The former handler that gets the addresses back: "" when it is this program, or a copy of the app whose

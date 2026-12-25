@@ -667,9 +667,27 @@ pub enum LaunchKind { Play, Install, Details, Uninstall }
 pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed }
 
 @derive(Eq)
+pub struct HandlerOffer {
+    pub provider: str
+    pub scheme: str
+    /// The exact path of the running AppImage.
+    pub appimage: str
+    pub name: str
+    pub icon: str = ""
+    /// The desktop entry that opens the address now; empty when there is none.
+    pub current: str = ""
+    /// The confirmation is being written and checked.
+    pub busy: bool = false
+    /// Why the last confirmation failed.
+    pub trouble: Option<HandlerTrouble> = .None
+}
+
+@derive(Eq)
 pub struct LaunchStatus {
     pub entry_key: str
     pub kind: LaunchKind
     /// `.None` while the store or the game is opening.
     pub failed: Option<LaunchError> = .None
+    /// The running AppImage can be registered as the handler of the store address.
+    pub offer: Option<HandlerOffer> = .None
 }

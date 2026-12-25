@@ -16,6 +16,12 @@
       "arch": "x86_64",
       "abi": "msvc",
       "entrypoint": "gamenode-plugin-epic.exe"
+    },
+    {
+      "os": "linux",
+      "arch": "x86_64",
+      "abi": "gnu",
+      "entrypoint": "gamenode-plugin-epic"
     }
   ],
   "publisher": {
@@ -62,6 +68,22 @@
       "source": "epicgames",
       "needs_account": true
     },
+    "process_rules": {
+      "paths": [
+        "/com.epicgames.eglv2/compat/runtime/"
+      ],
+      "path_variables": [
+        "STEAM_COMPAT_DATA_PATH"
+      ],
+      "digits": 0,
+      "priority": 10
+    },
+    "linux_appimage": {
+      "scheme": "com.epicgames.launcher",
+      "process": "EpicGamesLauncher",
+      "name": "Epic Games Launcher",
+      "icon": "EpicGamesLauncher"
+    },
     "protected_ids": [
       "Fortnite"
     ],
@@ -73,6 +95,11 @@
         },
         {
           "path": "%ProgramData%\\Epic\\EpicGamesLauncher\\Data"
+        }
+      ],
+      "linux": [
+        {
+          "path": "~/.local/share/com.epicgames.eglv2"
         }
       ]
     },

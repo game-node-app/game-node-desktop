@@ -19,6 +19,8 @@ pub struct Setup {
     pub home: str = ""
     /// The folder of the entries of programs on Linux, for the sign-in address.
     pub apps: str = ""
+    /// The other `applications` folders of `XDG_DATA_DIRS` on Linux.
+    pub desktop_dirs: Vec<str> = []
     /// The program that shows a store's sign-in window.
     pub login_helper: str = ""
     /// Ludusavi and its manifest.
@@ -69,6 +71,8 @@ pub struct Core {
     settings: gn.contract.Settings = gn.contract.Settings {}
     user: Option<gn.contract.User> = .None
     launch_seq: u64 = 0
+    /// The address of the last launch, for the handler repair and its retry.
+    launch_address: str = ""
     scanning: bool = false
     /// A fresh random text for the next sign-in.
     pub nonce: str = ""
@@ -166,6 +170,8 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Probed { op, reached } => link_answer(mut c, op, reached)
         .Store(e) => { store_event(mut c, e); c.dirty = true }
         .Launched { seq, error } => launched(mut c, seq, error)
+        .HandlerBlocked { seq, offer } => handler_blocked(mut c, seq, offer)
+        .HandlerResult { seq, trouble, error } => handler_result(mut c, seq, trouble, error)
         .Mural(files) => { c.snap.mural = files.clone(); c.dirty = true }
         .Processes(list) => processes_answer(mut c, list)
         .Counters { gen, list } => counters_read(mut c, gen, list)
@@ -197,8 +203,8 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .SchemeClaimed { before, trouble } => {
             c.scheme_before = before.clone()
             if !before.is_empty() { c.writes.push(.Write([.Scheme(before.clone())])) }
-            c.scheme_trouble = match trouble { .Some(.NoTool) => .Some(.NoTool), .Some(.NotWritten) => .Some(.NotWritten), .Some(.NotSet) => .Some(.NotSet), .None => .None }
-            if trouble is .Some(t) { warn(mut c, "the sign-in address was not registered: ${match t { .NoTool => "NoTool", .NotWritten => "NotWritten", .NotSet => "NotSet" }}") }
+            c.scheme_trouble = match trouble { .Some(.NoTool) => .Some(.NoTool), .Some(.NotWritten) => .Some(.NotWritten), .Some(.NotSet) => .Some(.NotSet), .Some(.Missing) => .Some(.Missing), .None => .None }
+            if trouble is .Some(t) { warn(mut c, "the sign-in address was not registered: ${match t { .NoTool => "NoTool", .NotWritten => "NotWritten", .NotSet => "NotSet", .Missing => "Missing" }}") }
             c.dirty = true
         }
         .Storage(kind) => { c.snap.storage = kind; c.dirty = true }
@@ -398,7 +404,9 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .SyncNow => { link_soon(mut c); sync_now(mut c) }
         .Reconnect => link_soon(mut c)
         .Launch { key, kind } => launch(mut c, key, kind)
-        .DismissLaunch => { c.launch_seq += 1u64; c.snap.launch = .None }
+        .FixHandler { key } => fix_handler(mut c, key)
+        .UseHandler { key } => use_handler(mut c, key)
+        .DismissLaunch => { c.launch_seq += 1u64; c.snap.launch = .None; c.launch_address = "" }
         .StopGame(key) => { if c.play.runs.lookup(key) is .Some(r) { c.jobs.push(.StopGame(r.pids.clone())) } }
         .ApproveTarget { key, revision } => { let _ = c.m.approve_target(key, revision) }
         .OpenFolder(key) => { if c.m.entries.get_view(key) is .Some(e) { if !e.install_dir.is_empty() { c.jobs.push(.Open(e.install_dir.clone())) } } }
@@ -529,7 +537,7 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
     if kind is .Play && e.target is .Some(t) {
         if !t.available || !t.approved { launched(mut c, seq, .Some(.Incomplete)); return }
         match t.spec {
-            .Uri(address) => c.jobs.push(.OpenGame { seq, address: address.clone() })
+            .Uri(address) => { c.launch_address = address.clone(); c.jobs.push(.OpenGame { seq, address: address.clone(), provider: e.provider.clone(), appimage: appimage_of(c, e.provider.clone()), apps: c.setup.apps.clone(), desktop_dirs: c.setup.desktop_dirs.clone() }) }
             .Executable { root, path, arguments, working_directory } => {
                 let dir = if working_directory.is_empty() { root.clone() } else { working_directory.clone() }
                 c.jobs.push(.StartGame { seq, dir, args: program_line(root.clone(), path.clone(), arguments, c.setup.windows) })
@@ -543,9 +551,32 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
         if page.is_empty() { launched(mut c, seq, .Some(.Unsupported)); return }
         let address = fill_address(page, e.store_id, e.fields)
         if address.is_empty() { launched(mut c, seq, .Some(.Incomplete)); return }
-        c.jobs.push(.OpenGame { seq, address })
+        c.launch_address = address.clone()
+        c.jobs.push(.OpenGame { seq, address, provider: s.info.id.clone(), appimage: s.info.linux_appimage.clone(), apps: c.setup.apps.clone(), desktop_dirs: c.setup.desktop_dirs.clone() })
         return
     }
+}
+
+fn appimage_of(c: Core, provider: str) -> Option<gn.plugin.LinuxAppImage> {
+    for s in c.stores { if s.info.id == provider { return s.info.linux_appimage.clone() } }
+    .None
+}
+
+fn fix_handler(mut c: Core, key: str) {
+    let .Some(l) = c.snap.launch.clone() else { return }
+    if l.entry_key != key || c.launch_address.is_empty() { return }
+    let .Some(o) = l.offer.clone() else { return }
+    if o.busy { return }
+    c.snap.launch = .Some(gn.contract.LaunchStatus { offer: .Some(gn.contract.HandlerOffer { busy: true, trouble: .None, ..o.clone() }), ..l.clone() })
+    c.jobs.push(.FixHandler { seq: c.launch_seq, address: c.launch_address.clone(), offer: o, apps: c.setup.apps.clone(), desktop_dirs: c.setup.desktop_dirs.clone() })
+}
+
+fn use_handler(mut c: Core, key: str) {
+    let .Some(l) = c.snap.launch.clone() else { return }
+    if l.entry_key != key || c.launch_address.is_empty() { return }
+    let .Some(o) = l.offer.clone() else { return }
+    if o.current.is_empty() { return }
+    c.jobs.push(.OpenGame { seq: c.launch_seq, address: c.launch_address.clone(), provider: o.provider.clone(), appimage: .None, apps: c.setup.apps.clone(), desktop_dirs: c.setup.desktop_dirs.clone() })
 }
 
 /// A program and its arguments, as the system starts them.
@@ -562,10 +593,26 @@ fn launched(mut c: Core, seq: u64, error: Option<gn.contract.LaunchError>) {
     c.dirty = true
     c.play.next_list = 0
     match error {
-        .None => { c.snap.launch = .None }
-        .Some(why) => { if c.snap.launch.clone() is .Some(l) { c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), ..l.clone() }) } }
+        .None => { c.snap.launch = .None; c.launch_address = "" }
+        .Some(why) => { if c.snap.launch.clone() is .Some(l) { c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(why), offer: .None, ..l.clone() }) } }
     }
     if error is .Some(_) { tray_failed(mut c, seq) }
+}
+
+fn handler_blocked(mut c: Core, seq: u64, offer: gn.contract.HandlerOffer) {
+    if seq != c.launch_seq { return }
+    if c.snap.launch.clone() is .Some(l) { c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .None, offer: .Some(offer.clone()), ..l.clone() }); c.dirty = true }
+}
+
+fn handler_result(mut c: Core, seq: u64, trouble: Option<gn.contract.HandlerTrouble>, error: Option<gn.contract.LaunchError>) {
+    if seq != c.launch_seq { return }
+    if trouble is .Some(t) {
+        if c.snap.launch.clone() is .Some(l) {
+            if l.offer is .Some(o) { c.snap.launch = .Some(gn.contract.LaunchStatus { offer: .Some(gn.contract.HandlerOffer { busy: false, trouble: .Some(t), ..o }), ..l.clone() }); c.dirty = true }
+        }
+        return
+    }
+    launched(mut c, seq, error)
 }
 
 // --- the picture for the interface -------------------------------------------------------------

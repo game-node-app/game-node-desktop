@@ -1202,14 +1202,63 @@ fn waiting_app(trouble: Option<gn.contract.HandlerTrouble>) -> App {
 }
 
 test "the waiting window says why the browser may not come back" {
-    for t in [gn.contract.HandlerTrouble.NoTool, gn.contract.HandlerTrouble.NotWritten, gn.contract.HandlerTrouble.NotSet] {
+    for t in [gn.contract.HandlerTrouble.NoTool, gn.contract.HandlerTrouble.NotWritten, gn.contract.HandlerTrouble.NotSet, gn.contract.HandlerTrouble.Missing] {
         let r = rig(waiting_app(.Some(t)))
         assert r.has("pending/at/d/trouble")
         assert r.has("pending/at/d/a/x")
     }
-    assert handler_text(.NoTool) == "auth.handlerNoTool" && handler_text(.NotWritten) == "auth.handlerNotWritten" && handler_text(.NotSet) == "auth.handlerNotSet"
+    assert handler_text(.NoTool) == "auth.handlerNoTool" && handler_text(.NotWritten) == "auth.handlerNotWritten" && handler_text(.NotSet) == "auth.handlerNotSet" && handler_text(.Missing) == "auth.handlerMissing"
     let r = rig(waiting_app(.None))
     assert !r.has("pending/at/d/trouble") && r.has("pending/at/d/a/x")
+}
+
+fn offer_app(o: gn.contract.HandlerOffer) -> App {
+    let s = home_snapshot(someone())
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true }
+    if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { rows: [row.clone()], selected: ["shop:1"], detail: .Some(gn.contract.DetailView { row }), ..l }) }
+    s.launch = .Some(gn.contract.LaunchStatus { entry_key: "shop:1", kind: .Play, offer: .Some(o.clone()) })
+    let a = App {}
+    a.show(move s)
+    a.page = .Library
+    a
+}
+
+test "the handler warning shows the AppImage and asks before configuring" {
+    let o = gn.contract.HandlerOffer { provider: "epic", scheme: "com.epicgames.launcher", appimage: "/home/a/My Apps/EpicGamesLauncher-x86_64.AppImage", name: "Epic Games Launcher" }
+    let r = rig(offer_app(o.clone()))
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    r.again()
+    assert r.has("shell/body/detail/in/one/body/offer")
+    assert !r.has("shell/body/detail/in/one/body/offer/a/use")
+    r.a.out = []
+    r.click("shell/body/detail/in/one/body/offer/a/ok")
+    assert r.a.out.len() == 1u64
+    let fixed = match r.a.out[0] { .FixHandler { key } => key.clone(), _ => "" }
+    assert fixed == "shop:1"
+    r.a.out = []
+    r.click("shell/body/detail/in/one/body/offer/a/x")
+    assert r.a.out.len() == 1u64 && r.a.out[0] is .DismissLaunch
+    // With a handler that points elsewhere, the user can open with it.
+    let r = rig(offer_app(gn.contract.HandlerOffer { current: "other.desktop".clone(), ..o.clone() }))
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    r.again()
+    assert r.has("shell/body/detail/in/one/body/offer/a/use")
+    r.a.out = []
+    r.click("shell/body/detail/in/one/body/offer/a/use")
+    assert r.a.out.len() == 1u64
+    let used = match r.a.out[0] { .UseHandler { key } => key.clone(), _ => "" }
+    assert used == "shop:1"
+    // A failed step and a busy registration are shown, and the button waits.
+    let r = rig(offer_app(gn.contract.HandlerOffer { busy: true, trouble: .Some(.Missing), ..o }))
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    r.again()
+    assert r.has("shell/body/detail/in/one/body/offer/e")
+    r.a.out = []
+    r.click("shell/body/detail/in/one/body/offer/a/ok")
+    assert r.a.out.is_empty()
 }
 
 // ---- What Linux does not offer ---------------------------------------------------------------------

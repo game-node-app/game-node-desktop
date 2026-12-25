@@ -170,4 +170,4 @@ pub fn signed_out(a: App, mut v: ui.View<Msg>) {
 }
 
 /// The step that can help when the sign-in address is not this program's.
-fn handler_text(t: gn.contract.HandlerTrouble) -> str { match t { .NoTool => "auth.handlerNoTool", .NotWritten => "auth.handlerNotWritten", .NotSet => "auth.handlerNotSet" } }
+fn handler_text(t: gn.contract.HandlerTrouble) -> str { match t { .NoTool => "auth.handlerNoTool", .NotWritten => "auth.handlerNotWritten", .NotSet => "auth.handlerNotSet", .Missing => "auth.handlerMissing" } }

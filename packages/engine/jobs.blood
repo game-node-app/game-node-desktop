@@ -24,6 +24,10 @@ pub enum Msg {
     Auth(gn.account.AuthEvent)
     Store(StoreEvent)
     Launched { seq: u64, error: Option<gn.contract.LaunchError> }
+    /// Play or Install found no correct handler, and a matching AppImage is running.
+    HandlerBlocked { seq: u64, offer: gn.contract.HandlerOffer }
+    /// The registration finished; `trouble` says why it failed, or `error` why the retry did.
+    HandlerResult { seq: u64, trouble: Option<gn.contract.HandlerTrouble>, error: Option<gn.contract.LaunchError> }
     Mural(Vec<str>)
     Processes(Option<Vec<gn.os.Process>>)
     Counters { gen: u64, list: Vec<(str, StoreCounters)> }
@@ -98,7 +102,9 @@ pub enum Job {
     ClearLogins(gn.os.DataPaths)
     ClaimScheme { exe: str, extract: bool, apps: str }
     ReleaseScheme(str)
-    OpenGame { seq: u64, address: str }
+    OpenGame { seq: u64, address: str, provider: str, appimage: Option<gn.plugin.LinuxAppImage>, apps: str, desktop_dirs: Vec<str> }
+    /// Registers the offered AppImage as the handler of the scheme, checks it and opens the address.
+    FixHandler { seq: u64, address: str, offer: gn.contract.HandlerOffer, apps: str, desktop_dirs: Vec<str> }
     StartGame { seq: u64, dir: str, args: Vec<str> }
     Open(str)
     CopyText(str)

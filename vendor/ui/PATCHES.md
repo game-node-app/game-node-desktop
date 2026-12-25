@@ -1,17 +1,54 @@
 # Changes to Blood's `ui` 0.0.23
 
 This folder is a copy of `ui` from the Blood 0.0.23 toolchain (MIT, see `LICENSE`). Its tests and the
-sources for other platforms are left out. To update it, copy
-the new version and apply these changes again. The native libraries in `linux/third_party/wgpu/lib`
+sources for other platforms are left out. The native libraries in `linux/third_party/wgpu/lib`
 are downloaded by `scripts/gnb deps`.
+
+## What belongs here
+
+A change belongs here only if GameNode uses it, and each one makes the next update more difficult.
+
+- Do not fix a defect of Blood that no screen of GameNode shows. Report it to Blood. This is also the
+  answer to a review comment on code that is the same as in Blood.
+- Remove a change when Blood has the same function, or when GameNode does not use it any more.
+- Add code next to the code of Blood. Do not move, rename or format the code of Blood.
+- Give each change a row in the table below.
+
+## Update to a new version
+
+Merge the changes between the two versions into this folder, from the top of the repository:
+
+```sh
+old=0.0.23 new=0.0.24 tmp=$(mktemp -d)
+for v in $old $new; do git clone -q --depth 1 --branch v$v https://github.com/anomalyco/blood $tmp/$v & done; wait
+git ls-files vendor/ui | while read -r f; do
+  a=$tmp/$old/pkg/${f#vendor/} b=$tmp/$new/pkg/${f#vendor/}
+  if [ ! -f "$a" ]; then continue                 # a file of GameNode
+  elif [ ! -f "$b" ]; then echo "removed: $f"
+  elif cmp -s "$f" "$a"; then cp "$b" "$f"        # no change of GameNode in it
+  else git merge-file -q --diff3 "$f" "$a" "$b" || echo "conflict: $f"; fi
+done
+diff -rq $tmp/$old/pkg/ui $tmp/$new/pkg/ui | grep "^Only in $tmp/$new"   # new files
+```
+
+Then:
+
+1. Solve the conflicts. If Blood now does the same thing, take the version of Blood.
+2. Copy the new files that the package needs: no tests, and no `android`, `ios`, `web` or `terminal`.
+3. Compare `diff -ru $tmp/$new/pkg/ui vendor/ui` with the table. Each difference must have a row.
+4. Change the version in this file and in the places that `git grep -F "$old"` shows. The setup action of
+   the CI also needs the commit and the SHA-256 values.
+5. Run the checks of `AGENTS.md`, build for Windows, and look at the screens of `gn.demo`.
+
+## Changes
 
 | Topic | Change | Files |
 |---|---|---|
 | Frameless window | `WindowKind.Standard { frameless, caption_h, maximized }`: the app draws the title bar; resize borders, shadow, snapping and double-press-to-maximize stay native | `app/spec`, `app/runner`, `host/abi`, `win/shell_win.c`, `linux/{shell,wayland,x11}_linux.c` |
-| Window control | `ui.window_command`, `window_state`, `window_frame`, `set_window_icon`, `main_window` (5 new host functions, 64 in total) | `window/shell`, `host/abi`, `ui_host_abi*.h`, the hosts |
+| Window control | `ui.window_command`, `window_state`, `window_frame`, `main_window` (4 new host functions, 63 in total) | `window/shell`, `host/abi`, `ui_host_abi*.h`, the hosts |
 | Saved place | A window with a saved place opens hidden, moves there, then shows, on each platform; upstream does this only on Linux | `app/runner` |
-| Pointer | `Style.cursor` / `with_cursor`, `Scene.cursor_at`, two diagonal shapes and "not allowed"; the user's cursor theme on Linux, also when the Wayland compositor has no `cursor-shape-v1`. Upstream has the basic X11 cursors and the pointer-left event | `slab/slab`, `routing/routes`, `interaction`, the hosts |
-| Wheel | One notch scrolls as far as in a browser of the same system; upstream has the wheel place from its own message | the hosts |
+| Pointer | `Style.cursor`, `Scene.cursor_at`, two diagonal shapes and "not allowed"; the user's cursor theme on Linux, also when the Wayland compositor has no `cursor-shape-v1`. Upstream has the basic X11 cursors and the pointer-left event | `slab/slab`, `routing/routes`, `interaction`, the hosts |
+| Wheel | One notch scrolls as far as in a browser of the same system; on X11 also the horizontal wheel (buttons 6 and 7). Upstream has the wheel place from its own message | the hosts |
 | Wheel over items | A wheel turn that an `on_input` handler passes goes to the next handler below, so a list scrolls with the pointer over its items | `step` |
 | Buttons and keys | The hosts report the right and middle buttons (`UI_MOD_BUTTON_*`); on Linux every pointer event also carries the modifier keys, for Ctrl and Shift clicks | `ui_host_abi.h`, the hosts |
 | Wide tables | `ui.ListAt.left` moves the rows of a virtual list sideways | `slab/fenwick`, `slab/layout` |

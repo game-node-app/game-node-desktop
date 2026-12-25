@@ -386,81 +386,6 @@ static bool x11_cursor_api_ready(void) {
     return g_x11_cursor_api.context_new && g_x11_cursor_api.load && g_x11_cursor_api.context_free;
 }
 
-static bool x11_cursor_check(LinuxShell *s, xcb_void_cookie_t cookie) {
-    xcb_generic_error_t *err = xcb_request_check(s->xcb, cookie);
-    bool ok = (err == NULL);
-    free(err);
-    if (xcb_connection_has_error(s->xcb)) { shell_die(s); return false; }
-    return ok;
-}
-
-static bool x11_cursor_valid_xid(LinuxShell *s, uint32_t xid) {
-    if (xid != (uint32_t)XCB_NONE && xid != UINT32_MAX) return true;
-    if (xcb_connection_has_error(s->xcb)) shell_die(s);
-    return false;
-}
-
-_Static_assert(XCB_CURSOR_NONE == 0 && XCB_NONE == 0 && UI_CURSOR_DEFAULT == 0u,
-               "X11 cursor state relies on zero-init");
-
-static xcb_cursor_t x11_load_cursor(LinuxShell *s, uint32_t kind) {
-    static const char *const names[8] = {
-        "left_ptr", "hand2", "xterm", "sb_h_double_arrow", "sb_v_double_arrow",
-        "bottom_right_corner", "bottom_left_corner", "crossed_circle",
-    };
-    static const uint16_t glyphs[8] = { 68u, 60u, 152u, 108u, 116u, 14u, 12u, 0u };
-    if (x11_cursor_api_ready()) {
-        if (!s->x11_cursor_ctx) {
-            xcb_screen_iterator_t it = xcb_setup_roots_iterator(xcb_get_setup(s->xcb));
-            while (it.rem > 1 && it.data->root != s->xroot) xcb_screen_next(&it);
-            if (g_x11_cursor_api.context_new(s->xcb, it.data, &s->x11_cursor_ctx) < 0) s->x11_cursor_ctx = NULL;
-        }
-        xcb_cursor_t c = s->x11_cursor_ctx ? g_x11_cursor_api.load(s->x11_cursor_ctx, names[kind]) : XCB_CURSOR_NONE;
-        if (c != XCB_CURSOR_NONE) return c;
-    }
-    if (s->x11_cursor_font == (xcb_font_t)XCB_NONE) {
-        if (s->x11_cursor_font_failed) return XCB_CURSOR_NONE;
-        xcb_font_t font = xcb_generate_id(s->xcb);
-        if (!x11_cursor_valid_xid(s, font)) return XCB_CURSOR_NONE;
-        if (!x11_cursor_check(s, xcb_open_font_checked(s->xcb, font, 6u, "cursor"))) {
-            if (!s->dead) s->x11_cursor_font_failed = true;
-            return XCB_CURSOR_NONE;
-        }
-        s->x11_cursor_font = font;
-    }
-    xcb_cursor_t created = xcb_generate_id(s->xcb);
-    if (!x11_cursor_valid_xid(s, created)) return XCB_CURSOR_NONE;
-    if (!x11_cursor_check(s, xcb_create_glyph_cursor_checked(
-        s->xcb, created, s->x11_cursor_font, s->x11_cursor_font,
-        glyphs[kind], (uint16_t)(glyphs[kind] + 1u),
-        0u, 0u, 0u, 0xFFFFu, 0xFFFFu, 0xFFFFu
-    ))) return XCB_CURSOR_NONE;
-    return created;
-}
-
-UI_LINUX_INTERNAL bool x11_apply_cursor(LinuxShell *s, uint32_t kind) {
-    if (!s || s->dead || !s->xcb || !s->xwin || kind > UI_CURSOR_NOT_ALLOWED) return false;
-    if (xcb_connection_has_error(s->xcb)) { shell_die(s); return false; }
-    xcb_cursor_t cid = s->x11_cursors[kind];
-    if (cid == XCB_CURSOR_NONE) {
-        cid = x11_load_cursor(s, kind);
-        if (cid == XCB_CURSOR_NONE) return false;
-        s->x11_cursors[kind] = cid;
-    }
-    uint32_t val = (uint32_t)cid;
-    if (!x11_cursor_check(s, xcb_change_window_attributes_checked(s->xcb, s->xwin, XCB_CW_CURSOR, &val))) return false;
-    xcb_flush(s->xcb);
-    s->cursor_shown = kind;
-    return true;
-}
-
-UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind) {
-    if (!s || s->dead || !s->xcb || !s->xwin || kind > UI_CURSOR_NOT_ALLOWED) return 0uLL;
-    if (!x11_apply_cursor(s, kind)) return 0uLL;
-    s->cur_kind = kind;
-    return 1uLL;
-}
-
 static void x11_root_message(LinuxShell *s, xcb_atom_t type, const uint32_t data[5]) {
     xcb_client_message_event_t cm;
     memset(&cm, 0, sizeof(cm));
@@ -1451,7 +1376,8 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
         }
     }
     x11_set_identity(s);
-    x11_apply_cursor(s, UI_CURSOR_DEFAULT);
+    s->cursor_shown = UINT32_MAX; // nothing is shown yet, so the next line applies
+    (void)x11_apply_cursor(s, UI_CURSOR_DEFAULT);
     x11_apply_show_state(s);
     if (ui_shell_core_is_visible(&s->core)) xcb_map_window(s->xcb, s->xwin);
     xcb_flush(s->xcb);
@@ -1546,7 +1472,7 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
                 uint32_t edge = frameless_edge(s, mx, my);
                 uint32_t want = edge != 0u ? edge_cursor(edge) : s->cur_kind;
                 s->ptr_inside = true;
-                if (want != s->cursor_shown) x11_apply_cursor(s, want);
+                (void)x11_apply_cursor(s, want);
                 push_point(s, EV_MOVE, x11_pointer_mods(s, mn->state), mx, my);
             }
         } else if (type == XCB_LEAVE_NOTIFY) {
@@ -1861,7 +1787,7 @@ UI_LINUX_INTERNAL void teardown_x11(LinuxShell *s) {
     if (s->xkb_map) { xkb_keymap_unref(s->xkb_map); s->xkb_map = NULL; }
     if (s->x11_cursor_ctx) { g_x11_cursor_api.context_free(s->x11_cursor_ctx); s->x11_cursor_ctx = NULL; }
     if (s->xcb) {
-        for (uint32_t i = 0u; i < 8u; i++) {
+        for (uint32_t i = 0u; i <= UI_CURSOR_NOT_ALLOWED; i++) {
             if (s->x11_cursors[i] != XCB_CURSOR_NONE) xcb_free_cursor(s->xcb, s->x11_cursors[i]);
         }
         if (s->x11_cursor_font != (xcb_font_t)XCB_NONE) xcb_close_font(s->xcb, s->x11_cursor_font);
@@ -1942,6 +1868,100 @@ UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s) {
                    (const char *)&cm);
     xcb_flush(s->xcb);
     return 1; // PropertyNotify reports the new state
+}
+
+// Core X11 "cursor" font glyph indices (<X11/cursorfont.h> XC_*; mask is glyph + 1),
+// kept inline so builds only require libxcb without Xlib headers.
+static uint16_t x11_cursor_glyph(uint32_t kind) {
+    switch (kind) {
+        case UI_CURSOR_POINTER:   return 60u;  // XC_hand2
+        case UI_CURSOR_TEXT:      return 152u; // XC_xterm
+        case UI_CURSOR_RESIZE_EW: return 108u; // XC_sb_h_double_arrow
+        case UI_CURSOR_RESIZE_NS: return 116u; // XC_sb_v_double_arrow
+        case UI_CURSOR_RESIZE_NWSE: return 14u; // XC_bottom_right_corner
+        case UI_CURSOR_RESIZE_NESW: return 12u; // XC_bottom_left_corner
+        case UI_CURSOR_NOT_ALLOWED: return 24u; // XC_circle
+        default:                  return 0u;
+    }
+}
+
+_Static_assert(XCB_CURSOR_NONE == 0 && XCB_NONE == 0 && UI_CURSOR_DEFAULT == 0u,
+               "X11 cursor state relies on zero-init");
+
+static bool x11_cursor_check(LinuxShell *s, xcb_void_cookie_t cookie) {
+    xcb_generic_error_t *err = xcb_request_check(s->xcb, cookie);
+    bool ok = (err == NULL);
+    free(err);
+    if (xcb_connection_has_error(s->xcb)) { shell_die(s); return false; }
+    return ok;
+}
+
+static bool x11_cursor_valid_xid(LinuxShell *s, uint32_t xid) {
+    if (xid != (uint32_t)XCB_NONE && xid != UINT32_MAX) return true;
+    if (xcb_connection_has_error(s->xcb)) shell_die(s);
+    return false;
+}
+
+// The cursor of the user's theme, kept in `x11_cursors`.
+static xcb_cursor_t x11_theme_cursor(LinuxShell *s, uint32_t kind) {
+    static const char *const names[UI_CURSOR_NOT_ALLOWED + 1u] = {
+        "left_ptr", "hand2", "xterm", "sb_h_double_arrow", "sb_v_double_arrow",
+        "bottom_right_corner", "bottom_left_corner", "crossed_circle",
+    };
+    if (s->x11_cursors[kind] != XCB_CURSOR_NONE || !x11_cursor_api_ready()) return s->x11_cursors[kind];
+    if (!s->x11_cursor_ctx) {
+        xcb_screen_iterator_t it = xcb_setup_roots_iterator(xcb_get_setup(s->xcb));
+        while (it.rem > 1 && it.data->root != s->xroot) xcb_screen_next(&it);
+        if (g_x11_cursor_api.context_new(s->xcb, it.data, &s->x11_cursor_ctx) < 0) s->x11_cursor_ctx = NULL;
+    }
+    if (s->x11_cursor_ctx) s->x11_cursors[kind] = g_x11_cursor_api.load(s->x11_cursor_ctx, names[kind]);
+    return s->x11_cursors[kind];
+}
+
+// GameNode: shows `kind` without making it the app's choice: a resize border has its own cursor.
+UI_LINUX_INTERNAL uint64_t x11_apply_cursor(LinuxShell *s, uint32_t kind) {
+    if (!s || s->dead || !s->xcb || !s->xwin || kind > UI_CURSOR_NOT_ALLOWED) return 0uLL;
+    if (xcb_connection_has_error(s->xcb)) { shell_die(s); return 0uLL; }
+    if (s->cursor_shown == kind) return 1uLL;
+    xcb_cursor_t cid = x11_theme_cursor(s, kind);
+    if (cid == XCB_CURSOR_NONE && kind != UI_CURSOR_DEFAULT) {
+        cid = s->x11_cursors[kind];
+        if (cid == XCB_CURSOR_NONE) {
+            uint16_t glyph = x11_cursor_glyph(kind);
+            if (glyph == 0u) return 0uLL;
+            if (s->x11_cursor_font == (xcb_font_t)XCB_NONE) {
+                if (s->x11_cursor_font_failed) return 0uLL;
+                xcb_font_t font = xcb_generate_id(s->xcb);
+                if (!x11_cursor_valid_xid(s, font)) return 0uLL;
+                if (!x11_cursor_check(s, xcb_open_font_checked(s->xcb, font, 6u, "cursor"))) {
+                    if (!s->dead) s->x11_cursor_font_failed = true;
+                    return 0uLL;
+                }
+                s->x11_cursor_font = font;
+            }
+            xcb_cursor_t created = xcb_generate_id(s->xcb);
+            if (!x11_cursor_valid_xid(s, created)) return 0uLL;
+            if (!x11_cursor_check(s, xcb_create_glyph_cursor_checked(
+                s->xcb, created, s->x11_cursor_font, s->x11_cursor_font,
+                glyph, (uint16_t)(glyph + 1u),
+                0u, 0u, 0u, 0xFFFFu, 0xFFFFu, 0xFFFFu
+            ))) return 0uLL;
+            s->x11_cursors[kind] = created;
+            cid = created;
+        }
+    }
+    uint32_t val = cid;
+    if (!x11_cursor_check(s, xcb_change_window_attributes_checked(s->xcb, s->xwin, XCB_CW_CURSOR, &val))) {
+        return 0uLL;
+    }
+    s->cursor_shown = kind;
+    return 1uLL;
+}
+
+UI_LINUX_INTERNAL uint64_t x11_set_cursor(LinuxShell *s, uint32_t kind) {
+    if (x11_apply_cursor(s, kind) == 0uLL) return 0uLL;
+    s->cur_kind = kind;
+    return 1uLL;
 }
 
 UI_LINUX_INTERNAL uint64_t fill_x11_display(LinuxShell *s, bool at_pointer, UiDisplayMetrics *out) {

@@ -1246,19 +1246,6 @@ static void push_pointer_left(WinShell *s) {
     });
 }
 
-// The pointer is at (x, y) of the client area, in pixels.
-static void push_pointer_at(WinShell *s, int x, int y) {
-    track_mouse_leave(s, s->hwnd);
-    float es = effective_scale(s);
-    (void)push_event_shell(s, (HostEvent){
-        .kind = EV_MOVE,
-        .mods = win_current_mods(),
-        .a = clamp_fp16((double)x / (double)es),
-        .b = clamp_fp16((double)y / (double)es),
-        .t_ns = mono_ns(),
-    });
-}
-
 // Points per wheel notch: the user's line setting at 100 points for the default 3 lines, which is
 // what browsers use on Windows; "one screen at a time" scrolls by the window.
 static double wheel_notch_pt(const WinShell *s, bool horizontal) {
@@ -1498,9 +1485,20 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             }
             return 0;
 
-        case WM_MOUSEMOVE:
-            push_pointer_at(s, win_lparam_x(lp), win_lparam_y(lp));
+        case WM_MOUSEMOVE: {
+            track_mouse_leave(s, hwnd);
+            float es = effective_scale(s);
+            double x_pt = (double)win_lparam_x(lp) / (double)es;
+            double y_pt = (double)win_lparam_y(lp) / (double)es;
+            (void)push_event_shell(s, (HostEvent){
+                .kind = EV_MOVE,
+                .mods = win_current_mods(),
+                .a = clamp_fp16(x_pt),
+                .b = clamp_fp16(y_pt),
+                .t_ns = mono_ns(),
+            });
             return 0;
+        }
 
         case WM_MOUSELEAVE:
             push_pointer_left(s);

@@ -227,7 +227,6 @@ typedef struct LinuxShell {
     xcb_atom_t        net_max_v, net_max_h, net_hidden;
     int16_t           x11_press_x, x11_press_y; // root coordinates of the last left press
     uint16_t          x11_state; // modifier bits of the last pointer event
-    xcb_cursor_t      x11_cursors[8];
     void             *x11_cursor_ctx;           // xcb_cursor_context_t, from libxcb-cursor when present
     uint32_t          x11_last_rel_time;
     uint8_t           x11_last_rel_detail;
@@ -263,6 +262,7 @@ typedef struct LinuxShell {
     uint16_t          x11_xkb_names_len;
     xcb_font_t        x11_cursor_font;
     bool              x11_cursor_font_failed;
+    xcb_cursor_t      x11_cursors[UI_CURSOR_NOT_ALLOWED + 1u];
 
     pthread_mutex_t mu;
     bool            mu_init;
@@ -365,7 +365,7 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
 #endif
 
 // X11/XCB backend (x11_linux.c).
-UI_LINUX_INTERNAL bool     x11_apply_cursor(LinuxShell *s, uint32_t kind);
+UI_LINUX_INTERNAL uint64_t x11_apply_cursor(LinuxShell *s, uint32_t kind);
 UI_LINUX_INTERNAL uint64_t x11_window_command(LinuxShell *s, uint64_t command);
 UI_LINUX_INTERNAL uint32_t x11_pointer_mods(const LinuxShell *s, uint16_t state);
 UI_LINUX_INTERNAL void     configure_x11_window_size(LinuxShell *s);

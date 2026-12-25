@@ -1,5 +1,5 @@
-/// The GameNode server, as the desktop app uses it. Calls never retry; 401 is `.Rejected` and every
-/// other failure is `.Failed`.
+/// The GameNode server, as the desktop app uses it. Calls never retry. 401 is `.Rejected`; no answer, or one that
+/// says to come back later, is `.Unavailable`; every other failure is `.Failed`.
 namespace gn.account
 
 pub const SERVER_URL: str = "https://server.gamenode.app"
@@ -31,12 +31,17 @@ fn send(api: Api, method: str, path: str, body: str) -> gn.net.Response needs { 
 fn text(s: str) -> str { std.json.encode(s.clone()) }
 fn texts(list: Vec<str>) -> str { std.json.encode(list.clone()) }
 
+/// Whether the same request can work later: GameNode was not reached, or it is busy or being repaired.
+fn no_answer(e: gn.net.Failure) -> bool { !(e is .TooLarge | .BadUrl | .Unsupported | .Encoding) }
+fn come_back(status: u32) -> bool { status == 408u32 || status == 425u32 || status == 429u32 || status >= 500u32 }
+
 /// The body of a good answer. `missing` allows 404, which then gives an empty body.
 fn ask(api: Api, method: str, path: str, body: str, missing: bool) -> Vec<u8> needs { gn.net.Http } fails { gn.contract.ApiError } {
-    let r = try { send(api, method, path, body)? } catch { gn.net.NetError { .. } => fail gn.contract.ApiError.Failed }
+    let r = try { send(api, method, path, body)? } catch { gn.net.NetError { why } => { if no_answer(why) { fail gn.contract.ApiError.Unavailable }; fail gn.contract.ApiError.Failed } }
     if r.ok() { return r.body.clone() }
     if r.status == 401u32 { fail gn.contract.ApiError.Rejected }
     if missing && r.status == 404u32 { return [] }
+    if come_back(r.status) { fail gn.contract.ApiError.Unavailable }
     fail gn.contract.ApiError.Failed
 }
 
@@ -297,7 +302,8 @@ fn entry_row(body: [u8], game_id: u64) -> gn.library.AccountEntry fails { std.js
 pub fn Api.entry(api: Api, game_id: u64) -> Option<gn.library.AccountEntry> needs { gn.net.Http } fails { gn.contract.ApiError } {
     let body = ask(api, "GET", "collections-entries/game/$game_id", "", true)?
     if body.is_empty() { return .None }
-    try { .Some(entry_row(body, game_id)?) } catch { _ => fail gn.contract.ApiError.Failed }
+    // An answer that nobody can read, such as the page of a proxy, refuses nothing.
+    try { .Some(entry_row(body, game_id)?) } catch { _ => fail gn.contract.ApiError.Unavailable }
 }
 
 fn write_entry(api: Api, game_id: u64, status: gn.contract.EntryStatus, collections: Vec<str>, platforms: Vec<u64>, finished: Option<str>) -> () needs { gn.net.Http } fails { gn.contract.ApiError } {
@@ -341,10 +347,11 @@ pub fn Api.favorites(api: Api) -> Vec<u64> needs { gn.net.Http } fails { gn.cont
 }
 
 pub fn Api.set_favorite(api: Api, game_id: u64, on: bool) -> () needs { gn.net.Http } fails { gn.library.FavoriteError } {
-    let r = try { send(api, "POST", "collections-entries/game/$game_id/favorite", "{\"isFavorite\":$on}")? } catch { gn.net.NetError { .. } => fail gn.library.FavoriteError.Failed }
+    let r = try { send(api, "POST", "collections-entries/game/$game_id/favorite", "{\"isFavorite\":$on}")? } catch { gn.net.NetError { why } => { if no_answer(why) { fail gn.library.FavoriteError.Unavailable }; fail gn.library.FavoriteError.Failed } }
     if r.ok() { return }
     if r.status == 401u32 { fail gn.library.FavoriteError.Rejected }
     if r.status == 404u32 { fail gn.library.FavoriteError.NotInLibrary }
+    if come_back(r.status) { fail gn.library.FavoriteError.Unavailable }
     fail gn.library.FavoriteError.Failed
 }
 
@@ -367,7 +374,7 @@ pub fn Api.review(api: Api, game_id: u64) -> Option<Review> needs { gn.net.Http 
     // The server has no "not found" for this, so 404 is a failure: `rate` must not take it for "no text".
     let body = ask(api, "GET", "reviews?${gn.net.encode_query_pairs(pairs)}", "", false)?
     if body.is_empty() { return .None }
-    try { review_row(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+    try { review_row(body)? } catch { _ => fail gn.contract.ApiError.Unavailable }
 }
 
 /// Changes only the rating. The server replaces the whole review, so its text is read first and goes back

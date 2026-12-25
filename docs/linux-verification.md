@@ -109,3 +109,15 @@ Verified:
 
 The update from a server is tested only by `gn.engine`, with a small file in the place of the AppImage. Not verified: another
 distribution, a native desktop, a game, a real sign-in, and an update between two real releases.
+
+## Offline changes in WSL — 2026-12-25
+
+Development build of `feat/offline-first` in WSL2 (Ubuntu 26.04.1) with WSLg:
+
+- `scripts/gnb plugin-test`: 22 good, 0 bad, with the same offline part as on Windows.
+- `gamenode`, with a temporary `HOME` and data folder, a private D-Bus session with a made-up Secret Service, two waiting
+  changes, and a local server that opened 25 s after the script began: the app started with the saved account and kept both
+  changes. About 38 s after the script began it found the server by itself, and sent each change once.
+- `gn.demo --offline`: the notice on Home in Portuguese, and the account page of the settings in English.
+
+Not verified: a real keyring, a real account, a real loss of the network, and a native desktop.

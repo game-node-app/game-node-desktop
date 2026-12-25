@@ -65,6 +65,7 @@ test "the server's games, entries and collections are read" {
         (200u32, "{\"id\":\"e1\",\"status\":\"playing\",\"collections\":[{\"id\":\"c\"}],\"ownedPlatforms\":[{\"id\":6}],\"finishedAt\":null}")
         (404u32, "")
         (401u32, "")
+        (503u32, ""), (429u32, ""), (400u32, ""), (200u32, "<html>")
     ]) } {
         let found = api().lookup(1, ["440"])?
         assert found.len() == 1u64
@@ -76,7 +77,9 @@ test "the server's games, entries and collections are read" {
         assert e.platform_ids == [6u64]
         assert e.status == .Some(.Playing)
         assert api().entry(8)? is .None
-        assert (try { let _ = api().collections()?; false } catch { gn.contract.ApiError.Rejected => true, gn.contract.ApiError.Failed => false })
+        assert (try { let _ = api().collections()?; false } catch { gn.contract.ApiError.Rejected => true, _ => false })
+        // A server that is down or busy did not refuse anything.
+        for want in [gn.contract.ApiError.Unavailable, .Unavailable, .Failed, .Unavailable] { assert (try { let _ = api().entry(7)?; false } catch { e => e == want }) }
     }
     std.sync.Shared.with_mutex(log, |mut l| {
         assert l[0].bearer == "Bearer t"
@@ -127,7 +130,7 @@ test "a rating keeps the text of the review" {
         api().rate(7, 40)?
         api().rate(7, 0)?
         // The text could not be read, so nothing is sent.
-        for _ in 0..4 { assert (try { api().rate(7, 40)?; false } catch { gn.contract.ApiError.Failed => true, _ => false }) }
+        for want in [gn.contract.ApiError.Unavailable, .Unavailable, .Failed, .Unavailable] { assert (try { api().rate(7, 40)?; false } catch { e => e == want }) }
         assert api().review(7)? is .Some(r) && r.rating == 40u64 && r.content.is_empty()
         assert (try { api().rate(7, 51)?; false } catch { _ => true })
     }

@@ -16,6 +16,8 @@ struct MeasuredRow { counter_key: str, game_id: u64, seconds: i64, first_played_
 @derive(sql.Row)
 struct ElsewhereRow { device: str, counter_key: str, game_id: u64, seconds: i64, last_played_at: Option<i64> }
 @derive(sql.Row)
+struct WaitingRatingRow { game_id: u64, rating: u64, made_at: i64 }
+@derive(sql.Row)
 struct LocalMatchRow { local_game_id: str, revision: u64, game_id: Option<u64>, name: Option<str>, release_year: Option<i64>, cover_url: Option<str> }
 
 fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.Error } {
@@ -28,6 +30,7 @@ fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.
     if tx.query_opt<SummaryRow>(sql"SELECT * FROM sync_summaries WHERE account_id = ${account}")? is .Some(s) { out.summary = .Some(gn.contract.SyncSummary { completed_at: s.completed_at, accepted_games: s.accepted_games, stores: s.stores, held: s.held }) }
     for m in tx.query_as<MeasuredRow>(sql"SELECT * FROM measured_submissions WHERE account_id = ${account} ORDER BY counter_key")? { out.measured.push(MeasuredSent { key: m.counter_key.clone(), game_id: m.game_id, seconds: m.seconds, first_played: m.first_played_at, last_played: m.last_played_at, confirmed: m.confirmed, refused_game: m.refused_game_id, refused_at: m.refused_at }) }
     for e in tx.query_as<ElsewhereRow>(sql"SELECT * FROM play_elsewhere WHERE account_id = ${account} ORDER BY device, counter_key")? { out.elsewhere.push(Elsewhere { device: e.device.clone(), key: e.counter_key.clone(), game_id: e.game_id, seconds: e.seconds, last_played: e.last_played_at }) }
+    for r in tx.query_as<WaitingRatingRow>(sql"SELECT game_id, rating, made_at FROM waiting_ratings WHERE account_id = ${account} ORDER BY made_at, game_id")? { out.ratings.push(WaitingRating { game_id: r.game_id, rating: r.rating, made_at: r.made_at }) }
     let local_platforms: Map<u64, Vec<str>> = Map.new()
     for p in tx.query_as<GameText>(sql"SELECT DISTINCT p.game_id AS game_id, p.name AS value FROM game_platforms p JOIN local_game_matches m ON m.game_id = p.game_id WHERE m.account_id = ${account} ORDER BY p.game_id, p.position")? {
         local_platforms.push_entry(p.game_id, p.value.clone())

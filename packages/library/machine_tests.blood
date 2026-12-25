@@ -213,6 +213,8 @@ struct TServer {
     done: u64 = 0
     /// How many of the next writes fail.
     fail_writes: u64 = 0
+    /// No request gets an answer.
+    down: bool = false
     writes: Vec<str> = []
     /// The most runs that had a request open at one time.
     most: u64 = 0
@@ -240,6 +242,15 @@ fn t_step(mut m: Machine, mut s: TServer) -> bool {
         if s.done >= m.fx.len() { return false }
         let f = m.fx[s.done].clone()
         s.done += 1u64
+        if s.down {
+            match f {
+                .ReadEntry { op, game_id } => m.event(.EntryRead { op, game_id, entry: .None, error: .Some(.Unavailable) })
+                .CreateEntry { op, game_id, .. } | .UpdateEntry { op, game_id, .. } | .DeleteEntry { op, game_id, .. } => m.event(.EntryWritten { op, game_id, error: .Some(.Unavailable) })
+                _ => { continue }
+            }
+            t_seen(m, mut s)
+            return true
+        }
         let failed = f is .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. } && s.fail_writes > 0u64
         if failed { s.fail_writes -= 1u64 }
         let error: Option<gn.contract.ApiError> = if failed { .Some(.Failed) } else { .None }
@@ -259,6 +270,9 @@ fn t_serve(mut m: Machine, mut s: TServer) { for _ in 0..1000u64 { if !t_step(mu
 
 fn t_status(s: TServer, game_id: u64) -> Option<gn.contract.EntryStatus> { match s.entries.lookup(game_id) { .Some(e) => e.status, .None => .None } }
 fn t_ids(s: TServer, game_id: u64) -> Vec<str> { match s.entries.lookup(game_id) { .Some(e) => e.collection_ids.clone(), .None => [] } }
+
+/// The entry as the user sees it.
+fn t_shown(m: Machine, id: u64) -> str { match m.entry_of(id) { .Some(e) => std.text.replace("${e.status ?? .Playing} ${std.text.join(e.collection_ids, ",")}", "EntryStatus.", ""), .None => "none" } }
 
 fn t_entry_requests(m: Machine, from: u64) -> u64 {
     let n: u64 = 0
@@ -288,13 +302,13 @@ test "a status and a collection change of one game both stay" {
     assert s.most == 1u64 && m.runs.is_empty()
 }
 
-test "a second status change waits and wins" {
+test "a second status change wins, and one write is enough" {
     let s = TServer {}
     let m = t_account(mut s)
     m.apply(.SetStatus { keys: ["steam:0", "steam:1"], status: .Finished })
     m.apply(.SetStatus { keys: ["steam:0"], status: .Dropped })
     t_serve(mut m, mut s)
-    assert std.text.join(s.writes, "|") == "100 Finished c1|101 Finished |100 Dropped c1"
+    assert std.text.join(s.writes, "|") == "100 Dropped c1|101 Finished "
     assert t_status(s, 100u64) == .Some(.Dropped) && t_status(s, 101u64) == .Some(.Finished)
     assert s.most == 1u64
     assert s.results.len() == 2u64 && s.results[0].changed == 2u64 && s.results[1].changed == 1u64 && s.results[1].status == .Some(.Dropped)
@@ -344,7 +358,7 @@ test "an edit and an undo wait behind a status run, and the dialog shows them wa
     assert m.runs.len() == 3u64 && s.most <= 1u64
     t_serve(mut m, mut s)
     assert s.most == 1u64 && m.runs.is_empty()
-    assert s.writes[s.writes.len() - 3u64..s.writes.len()] == ["100 Finished c1", "102 deleted", "100 Dropped c1"]
+    assert s.writes[s.writes.len() - 2u64..s.writes.len()] == ["100 Dropped c1", "102 deleted"]
     assert t_view(mut m).undo is .Some(u) && u.state == gn.contract.UndoState.Done
 }
 
@@ -391,19 +405,146 @@ test "a sign-out ends the working run and the waiting ones without a request" {
     m.apply(.SetStatus { keys: ["steam:0", "steam:1"], status: .Dropped })
     assert m.runs.len() == 3u64
     let before = m.fx.len()
-    m.set_access(.Guest)
+    m.set_access(.Guest, false)
     assert m.runs.is_empty() && t_entry_requests(m, before) == 0u64
-    assert m.bulk_run is .Some(b) && b.status == .Some(.Dropped) && b.failed == 2u64
+    assert m.bulk_run is .Some(b) && b.status == .Some(.Dropped) && b.failed == 0u64 && b.queued == 2u64
     t_serve(mut m, mut s)
     assert s.writes.is_empty() && t_entry_requests(m, before) == 0u64
 }
 
-test "a run whose write fails is told, and the next one still works" {
+test "a refused change is told by every run that had a part in it, and the entry shows what GameNode has" {
     let s = TServer { fail_writes: 1u64 }
     let m = t_account(mut s)
     m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
     m.apply(.AddToCollection { keys: ["steam:0"], collection_id: "c2" })
     t_serve(mut m, mut s)
-    assert s.results.len() == 2u64 && s.results[0].failed == 1u64 && s.results[1].changed == 1u64
+    // Both runs end with the one refusal, and the later one is on the screen.
+    assert s.results.len() == 1u64 && s.results[0].failed == 1u64 && s.results[0].queued == 0u64 && m.runs.is_empty()
+    assert m.changes.is_empty() && t_shown(m, 100u64) == "Playing c1"
+    // The next one starts without the refused wish.
+    m.apply(.AddToCollection { keys: ["steam:0"], collection_id: "c2" })
+    t_serve(mut m, mut s)
     assert t_status(s, 100u64) == .Some(.Playing) && t_ids(s, 100u64) == ["c1", "c2"]
+}
+
+test "changes without a connection show at once, need no request, and go out together later" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.set_access(.Offline, true)
+    let before = m.fx.len()
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Dropped })
+    m.apply(.AddToCollection { keys: ["steam:0"], collection_id: "c2" })
+    assert t_shown(m, 100u64) == "Dropped c1,c2" && t_entry_requests(m, before) == 0u64
+    assert m.bulk_run is .Some(b) && b.queued == 1u64 && b.failed == 0u64 && b.changed == 0u64
+    assert t_view(mut m).rows.any(|r| r.key == "steam:0" && r.gamenode is .Some(g) && g.status == .Some(.Dropped))
+    // In the meantime the website put the game in another collection and took it out of the first one.
+    s.entries.insert(100u64, AccountEntry { id: "e100", game_id: 100u64, status: .Some(.Playing), collection_ids: ["c9"] })
+    s.done = m.fx.len()
+    m.set_access(.Verified, false)
+    t_serve(mut m, mut s)
+    assert s.writes == ["100 Dropped c9,c2"] && m.changes.is_empty() && m.runs.is_empty()
+    assert t_shown(m, 100u64) == "Dropped c9,c2"
+    assert m.bulk_run is .Some(b) && b.late && b.changed == 1u64
+}
+
+test "a game is added without a connection, changed, and its entry is made once" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.set_access(.Offline, true)
+    m.apply(.Select { key: "steam:2", mode: .Replace })
+    assert t_view(mut m).actions.add_to_gamenode.ok()
+    m.apply(.OpenAdd)
+    // The collections that the app knows are enough.
+    assert t_view(mut m).add_dialog is .Some(d) && d.collections is .Loaded(c) && c.len() == 2u64 && d.can_confirm && d.later
+    m.apply(.ToggleAddCollection("c1"))
+    m.apply(.SetAddStatus(.Planned))
+    m.apply(.ConfirmAdd)
+    assert m.notice() is .Some(n) && n.summary.queued == 1u64 && n.summary.added == 0u64 && n.summary.undoable
+    assert t_shown(m, 102u64) == "Planned c1" && t_view(mut m).detail is .Some(d) && d.waiting && d.membership is .InLibrary { status: .Some(.Planned) }
+    m.apply(.CloseAdd)
+    m.apply(.SetStatus { keys: ["steam:2"], status: .Playing })
+    s.done = m.fx.len()
+    m.set_access(.Verified, false)
+    t_serve(mut m, mut s)
+    assert s.writes == ["102 Playing c1"] && m.changes.is_empty()
+    // The add of the notice arrived late, and it can still be undone.
+    let run_id = match m.last_add { .Some(x) => x.run_id, .None => 0u64 }
+    m.apply(.UndoAdd(run_id))
+    t_serve(mut m, mut s)
+    assert t_status(s, 102u64) is .None && t_shown(m, 102u64) == "none"
+}
+
+test "an add that waits is undone without a request, and one that is there already changes nothing" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.set_access(.Offline, true)
+    m.apply(.Select { key: "steam:2", mode: .Replace })
+    m.apply(.OpenAdd)
+    m.apply(.ConfirmAdd)
+    let run_id = match m.last_add { .Some(x) => x.run_id, .None => 0u64 }
+    let before = m.fx.len()
+    m.apply(.UndoAdd(run_id))
+    assert m.changes.is_empty() && t_entry_requests(m, before) == 0u64 && t_shown(m, 102u64) == "none"
+    assert t_view(mut m).undo is .Some(u) && u.state == gn.contract.UndoState.Done && u.deleted == 1u64
+
+    m.apply(.CloseAdd)
+    m.apply(.OpenAdd)
+    m.apply(.ConfirmAdd)
+    s.entries.insert(102u64, AccountEntry { id: "web", game_id: 102u64, status: .Some(.Finished) })
+    s.done = m.fx.len()
+    m.set_access(.Verified, false)
+    t_serve(mut m, mut s)
+    assert s.writes.is_empty() && m.changes.is_empty() && t_shown(m, 102u64) == "Finished "
+}
+
+test "a request without an answer keeps the change, and the next try comes later" {
+    let s = TServer { down: true }
+    let m = t_account(mut s)
+    m.apply(.SetStatus { keys: ["steam:0", "steam:1"], status: .Finished })
+    t_serve(mut m, mut s)
+    assert m.bulk_run is .Some(b) && b.queued == 2u64 && b.failed == 0u64
+    assert m.changes.len() == 2u64 && t_shown(m, 100u64) == "Finished c1"
+    let before = m.fx.len()
+    m.now += 10
+    m.send_waiting()
+    assert t_entry_requests(m, before) == 0u64
+    m.now += 30
+    m.send_waiting()
+    t_serve(mut m, mut s)
+    assert m.changes.len() == 2u64 && m.change_waits.lookup(100u64) is .Some(w) && w.until > m.now
+    s.down = false
+    m.now += 7200
+    m.send_waiting()
+    t_serve(mut m, mut s)
+    assert m.changes.is_empty() && t_status(s, 100u64) == .Some(.Finished) && t_status(s, 101u64) == .Some(.Finished)
+}
+
+test "a wish that comes while a write is on its way is not lost" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    assert t_step(mut m, mut s)
+    // The write is on its way now.
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Dropped })
+    t_serve(mut m, mut s)
+    assert s.writes == ["100 Finished c1", "100 Dropped c1"] && m.changes.is_empty()
+}
+
+test "a change comes back after a start, and the user can take it back" {
+    let m = Machine { now: 1_700_000_000, access: .Offline, offline: true }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam", category: .Some(1u64), has_catalog: true }])
+    m.set_account("ana")
+    m.event(.CacheLoaded { op: m.op, cache: Cache { account_read_at: .Some(5), account_entries: [AccountEntry { id: "e", game_id: 100u64, status: .Some(.Playing) }], changes: [Change { game_id: 100u64, status: .Some(.Finished) }] } })
+    assert t_shown(m, 100u64) == "Finished "
+    m.apply(.DropChange(100u64))
+    assert t_shown(m, 100u64) == "Playing " && m.changes.is_empty() && m.fx.any(|f| f is .SaveChange(100u64))
+}
+
+test "a guest without a connection changes nothing at GameNode and asks for no picture" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.set_access(.Guest, true)
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    assert m.changes.is_empty() && m.write_block() == .Some(.NeedsAccount) && search_block(m) == .Some(.Offline)
 }

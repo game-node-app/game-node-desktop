@@ -1,5 +1,6 @@
 /// The user's ratings on GameNode, for the details of a game and for the recap of a session. Both show what is
-/// here, so they always agree. Only the memory keeps it, and only for the account that is open.
+/// here, so they always agree. A new rating is saved on this computer until GameNode has it; the rest is only in the
+/// memory, and only for the account that is open.
 namespace gn.engine
 
 /// The details ask for the rating when the game stayed selected this long, so that a walk through the library
@@ -18,6 +19,12 @@ struct Rated {
     sending: Option<u64> = .None
     send: u64 = 0
     next: Option<u64> = .None
+    /// The last rating of the user that GameNode does not have. It is in the database, and `tries` and `until` are
+    /// those of its last failures.
+    waiting: Option<u64> = .None
+    tries: u64 = 0
+    until: i64 = 0
+    /// A rating that GameNode refused.
     unsaved: Option<u64> = .None
 }
 
@@ -29,6 +36,7 @@ fn rated_of(c: Core, id: u64) -> Rated { match c.ratings.games.lookup(id) { .Som
 fn rating_known(r: Rated) -> gn.contract.RecapRating {
     if r.next is .Some(x) { return .Known(.Some(x)) }
     if r.sending is .Some(x) { return .Known(.Some(x)) }
+    if r.waiting is .Some(x) { return .Known(.Some(x)) }
     if r.known is .NotRead && r.reading != 0u64 { .Reading } else { r.known }
 }
 
@@ -36,7 +44,7 @@ fn rating_view(c: Core, row: gn.contract.Row) -> gn.contract.RatingView {
     let (_, blocked) = recap_place(c, row)
     let .Some(id) = row.status.game_id() else { return gn.contract.RatingView { blocked } }
     let r = rated_of(c, id)
-    gn.contract.RatingView { value: rating_known(r), sending: r.sending is .Some(_), unsaved: r.unsaved, blocked }
+    gn.contract.RatingView { value: rating_known(r), sending: r.sending is .Some(_), waiting: r.waiting is .Some(_) && r.sending is .None, unsaved: r.unsaved, blocked }
 }
 
 fn rating_read(mut c: Core, id: u64) {
@@ -72,44 +80,91 @@ fn rating_input(mut c: Core, x: gn.contract.RatingInput) {
     match x {
         .Set { game_id, rating } => rating_set(mut c, game_id, rating)
         .Retry(id) => { if rated_of(c, id).unsaved is .Some(x) { rating_set(mut c, id, x) } else if c.m.network_block() is .None { rating_read(mut c, id) } }
-        .Drop(id) => { let r = rated_of(c, id); r.unsaved = .None; c.ratings.games.insert(id, move r) }
+        .Drop(id) => {
+            let r = rated_of(c, id)
+            r.unsaved = .None
+            if r.sending is .None && r.waiting is .Some(_) { r.waiting = .None; forget_rating(mut c, id) }
+            c.ratings.games.insert(id, move r)
+        }
     }
 }
 
-/// GameNode has no safe way to take a rating away: only the whole review can go, with its text. So 0 is no rating.
+fn forget_rating(mut c: Core, id: u64) { c.writes.push(.Write([.NoWaitingRating { account: c.m.account.clone(), game: id }])) }
+
+/// The ratings that GameNode did not get in an earlier run of the app.
+fn ratings_loaded(mut c: Core, list: Vec<gn.store.WaitingRating>) { for w in list { c.ratings.games.insert(w.game_id, Rated { waiting: .Some(w.rating) }) } }
+
+/// Saves the rating here, and sends it when GameNode can be reached. GameNode has no safe way to take a rating
+/// away: only the whole review can go, with its text. So 0 is no rating.
 fn rating_set(mut c: Core, id: u64, stars: u64) {
     if stars == 0u64 || stars > gn.contract.TOP_RATING { return }
     let r = rated_of(c, id)
     r.unsaved = .None
-    if r.sending is .Some(now) { r.next = if now == stars { .None } else { .Some(stars) } }
-    else if r.known == gn.contract.RecapRating.Known(.Some(stars)) {}
-    else if c.m.network_block() is .Some(_) { r.unsaved = .Some(stars); if r.known is .NotRead { r.known = .Failed } }
+    if c.m.write_block() is .Some(_) { r.unsaved = .Some(stars) }
+    else if r.sending is .None && r.known == gn.contract.RecapRating.Known(.Some(stars)) { if r.waiting is .Some(_) { r.waiting = .None; forget_rating(mut c, id) } }
     else {
-        c.ratings.count += 1u64
-        r.send = c.ratings.count
-        r.sending = .Some(stars)
-        r.reading = 0u64
-        c.jobs.push(.Rate { op: r.send, api: api_of(c), game_id: id, rating: stars })
+        r.waiting = .Some(stars)
+        r.tries = 0u64
+        r.until = 0
+        if r.sending is .Some(now) { r.next = if now == stars { .None } else { .Some(stars) } }
+        c.writes.push(.Write([.WaitingRating { account: c.m.account.clone(), rating: gn.store.WaitingRating { game_id: id, rating: stars, made_at: c.now } }]))
     }
     c.ratings.games.insert(id, move r)
     c.dirty = true
+    if !rating_send(mut c, id) && rated_of(c, id).sending is .None && rated_of(c, id).waiting is .Some(_) { rating_told(mut c, .Later) }
 }
 
-fn rating_sent(mut c: Core, op: u64, id: u64, ok: bool) {
+fn rating_told(mut c: Core, result: gn.contract.RatingResult) { c.snap.ratings_sent += 1u64; c.snap.rating_result = result; c.dirty = true }
+
+/// Sends the rating of a game that waits, when it may go now.
+fn rating_send(mut c: Core, id: u64) -> bool {
+    let r = rated_of(c, id)
+    let .Some(stars) = r.waiting else { return false }
+    if r.sending is .Some(_) || c.now < r.until || !gamenode(c) || c.m.network_block() is .Some(_) { return false }
+    // The game itself goes first.
+    if c.m.changes.lookup(id) is .Some(x) && x.create is .Some(_) { return false }
+    c.ratings.count += 1u64
+    r.send = c.ratings.count
+    r.sending = .Some(stars)
+    r.reading = 0u64
+    c.jobs.push(.Rate { op: r.send, api: api_of(c), game_id: id, rating: stars })
+    c.ratings.games.insert(id, move r)
+    c.dirty = true
+    true
+}
+
+/// What waits goes now: GameNode can be reached again.
+fn ratings_soon(mut c: Core) {
+    for id in c.ratings.games.keys() { let r = rated_of(c, id); if r.waiting is .Some(_) { r.tries = 0u64; r.until = 0; c.ratings.games.insert(id, move r); let _ = rating_send(mut c, id) } }
+}
+
+fn rating_sent(mut c: Core, op: u64, id: u64, error: Option<gn.contract.ApiError>) {
     let r = rated_of(c, id)
     let .Some(stars) = r.sending else { return }
     if r.send != op { return }
-    let next = r.next
+    let more = r.next is .Some(_)
     r.sending = .None
     r.next = .None
-    if ok { r.known = .Known(.Some(stars)); r.read_at = c.now } else if r.known is .NotRead { r.known = .Failed }
-    if !ok && next is .None { r.unsaved = .Some(stars) }
+    let refused = error is .Some(.Failed)
+    if error is .None { r.known = .Known(.Some(stars)); r.read_at = c.now } else if r.known is .NotRead { r.known = .Failed }
+    if error is .Some(_) && !refused {
+        // GameNode did not take it, and did not refuse it either.
+        let pause = LINK_FIRST * 6
+        for _ in 0..std.num.min<u64>(r.tries, 7u64) { pause *= 2 }
+        r.tries += 1u64
+        r.until = c.now + std.num.min<i64>(pause, 3600)
+    } else if !more {
+        // Only the last wish of the user counts.
+        r.waiting = .None
+        forget_rating(mut c, id)
+        if refused { r.unsaved = .Some(stars) }
+    }
+    let late = error is .Some(_) && !refused && r.tries > 1u64
     c.ratings.games.insert(id, move r)
     c.dirty = true
-    // Only the last wish of the user counts.
-    if next is .Some(x) { rating_set(mut c, id, x); return }
-    c.snap.ratings_sent += 1u64
-    c.snap.rating_saved = ok
+    if more && (error is .None || refused) { let _ = rating_send(mut c, id); return }
+    // The user knows already that it waits.
+    if !late { rating_told(mut c, if error is .None { .Saved } else if refused { .Refused } else { .Later }) }
 }
 
 /// The game whose rating the details show now; 0 for none.
@@ -132,6 +187,9 @@ fn rating_follow(mut c: Core) {
 
 /// Without GameNode the question waits until the app may ask it.
 fn rating_tick(mut c: Core) {
+    let due: Vec<u64> = []
+    for id in c.ratings.games.keys_view() { if c.ratings.games.get_view(id) is .Some(r) && r.waiting is .Some(_) && r.sending is .None { due.push(id) } }
+    for id in due { let _ = rating_send(mut c, id) }
     if c.ratings.due == 0 || c.now < c.ratings.due || c.m.network_block() is .Some(_) { return }
     c.ratings.due = 0
     let id = c.ratings.shown

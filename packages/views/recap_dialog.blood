@@ -60,10 +60,11 @@ fn recap_notices(mut a: App, s: gn.contract.Snapshot) {
     }
     if s.ratings_sent != a.seen.ratings {
         a.seen.ratings = s.ratings_sent
-        let shown = !s.rating_saved && a.page is .Library && !(s.recap is .Some(r) && r.open) && s.library is .Some(l) && l.detail is .Some(d) && d.rating.unsaved is .Some(_)
+        let saved = s.rating_result is .Saved
+        let shown = !saved && a.page is .Library && !(s.recap is .Some(r) && r.open) && s.library is .Some(l) && l.detail is .Some(d) && (d.rating.unsaved is .Some(_) || d.rating.waiting)
         if !shown {
-            let title = a.t(if s.rating_saved { "Recap::Rating saved on GameNode" } else { "Recap::Couldn't save the rating" })
-            a.toast(Toast { id: "rating", tone: if s.rating_saved { .Success } else { .Danger }, title })
+            let title = a.t(match s.rating_result { .Saved => "Recap::Rating saved on GameNode", .Later => "Recap::Rating saved on this computer", .Refused => "Recap::Couldn't save the rating" })
+            a.toast(Toast { id: "rating", tone: match s.rating_result { .Saved => .Success, .Later => .Neutral, .Refused => .Danger }, title })
         }
     }
 }

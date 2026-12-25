@@ -12,6 +12,8 @@ pub struct World {
     ratings: Map<u64, u64> = Map.new()
     /// The rating that the server of the scenario did not take.
     unsaved: Map<u64, u64> = Map.new()
+    /// The games whose rating waits for the connection.
+    late: Set<u64> = Set.new()
     ach: str = ""
     /// The session of a diary that was deleted last.
     dropped: Option<gn.contract.DiarySession> = .None
@@ -70,7 +72,7 @@ fn sign_in(mut w: World) {
 fn open_library(mut w: World, guest: bool) {
     let made = world(w.s, w.snap.now)
     if guest { made.cache.account_entries = []; made.cache.collections = []; made.cache.favorites = [] }
-    w.m = gn.library.Machine { now: w.snap.now, access: if guest { .Guest } else if w.s.offline { .Offline } else { .Verified }, favorites_active: !guest }
+    w.m = gn.library.Machine { now: w.snap.now, access: if guest { .Guest } else if w.s.offline { .Offline } else { .Verified }, offline: w.s.offline, favorites_active: !guest && !w.s.offline }
     w.m.layout.detail_open = false
     if w.s.library == "no-installed" { w.m.layout.scope = .Installed }
     let list = providers(w.s)
@@ -133,7 +135,7 @@ fn drain(mut w: World) {
     }
 }
 
-fn wall(w: World) -> Option<gn.contract.ApiError> { if w.s.offline { .Some(.Failed) } else { .None } }
+fn wall(w: World) -> Option<gn.contract.ApiError> { if w.s.offline { .Some(.Unavailable) } else { .None } }
 
 fn answer(mut w: World, f: gn.library.Effect) {
     match f {
@@ -225,6 +227,7 @@ fn home_sessions(w: World, mut h: gn.contract.HomeView) {
 fn publish(mut w: World) {
     w.snap.revision += 1u64
     if w.snap.recap.clone() is .Some(r) && r.game_id is .Some(id) { r.membership = match w.m.membership_of(id) { .NotChecked => .NotInLibrary, m => m }; w.snap.recap = .Some(move r) }
+    w.snap.connection = gn.contract.ConnectionView { offline: w.s.offline, waiting: w.m.changes.len() + w.late.len() }
     w.snap.library = w.m.view()
     w.snap.add_notice = w.m.notice()
     if w.snap.library is .Some(v) {
@@ -282,6 +285,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Preference(p) => preference(mut w, p)
         .SetPlaytimeSource(p) => { w.snap.playtime_source = p }
         .SetSyncEnabled(on) => { w.snap.sync.enabled = on }
+        .Reconnect => { w.s.offline = false; w.late = Set.new(); w.m.set_access(if w.snap.auth is .SignedIn(_) { .Verified } else { .Guest }, false); w.m.set_favorites_sync(w.snap.auth is .SignedIn(_)); drain(mut w) }
         .MarkSyncExplained => { w.snap.sync.explained = true; w.snap.sync.measured_notice = false }
         .SyncNow => { w.snap.sync.summary = .Some(gn.contract.SyncSummary { completed_at: w.snap.now, accepted_games: 6u64, stores: 2u64, held: 0u64 }) }
         .Launch { key, kind } => {
@@ -328,7 +332,7 @@ fn recap(mut w: World, key: str) {
     let steam = row.provider == "steam"
     let r = gn.contract.RecapView { id, entry_key: key.clone(), game_id: row.status.game_id(), title: row.title.clone(), cover_file: row.cover_file.clone(), started_at: w.snap.now - 6120, ended_at: w.snap.now, total_seconds: .Some(6120 + (row.playtime.seconds ?? 0)) }
     if steam { r.achievements = .Ready; r.earned = [achievements(w.snap.now)[1].clone(), achievements(w.snap.now)[0].clone()]; r.unlocked = 31u64; r.all = 58u64 }
-    r.blocked = if w.m.network_block() is .Some(why) { .Some(why) } else if r.game_id is .None { .Some(.NotMatched) } else { .None }
+    r.blocked = if w.m.write_block() is .Some(why) { .Some(why) } else if r.game_id is .None { .Some(.NotMatched) } else { .None }
     r.rating = rating(w, row).value
     w.snap.recap = .Some(move r)
 }
@@ -355,24 +359,25 @@ fn recap_input(mut w: World, x: gn.contract.RecapInput) {
 }
 
 fn rating(w: World, row: gn.contract.Row) -> gn.contract.RatingView {
-    let blocked = w.m.network_block()
+    let blocked = w.m.write_block()
     let .Some(id) = row.status.game_id() else { return gn.contract.RatingView { blocked } }
     let value: gn.contract.RecapRating = if blocked is .Some(_) { .NotRead } else if w.s.rating == "loading" { .Reading } else if w.s.rating == "unread" { .Failed } else { .Known(w.ratings.lookup(id)) }
-    gn.contract.RatingView { value, unsaved: w.unsaved.lookup(id), blocked }
+    gn.contract.RatingView { value, waiting: w.late.contains(id), unsaved: w.unsaved.lookup(id), blocked }
 }
 
 fn rate(mut w: World, id: u64, stars: u64) {
     let ok = w.s.rating != "unsaved"
     if ok { w.ratings.insert(id, stars); let _ = w.unsaved.remove(id) } else { w.unsaved.insert(id, stars) }
     w.snap.ratings_sent += 1u64
-    w.snap.rating_saved = ok
+    if ok && w.s.offline { let _ = w.late.insert(id) }
+    w.snap.rating_result = if !ok { .Refused } else if w.s.offline { .Later } else { .Saved }
 }
 
 fn rating_input(mut w: World, x: gn.contract.RatingInput) {
     match x {
         .Set { game_id, rating } => rate(mut w, game_id, rating)
         .Retry(id) => { w.s.rating = ""; if w.unsaved.lookup(id) is .Some(n) { rate(mut w, id, n) } }
-        .Drop(id) => { let _ = w.unsaved.remove(id) }
+        .Drop(id) => { let _ = w.unsaved.remove(id); if w.late.remove(id) { let _ = w.ratings.remove(id) } }
     }
 }
 

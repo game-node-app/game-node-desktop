@@ -87,11 +87,15 @@ A navegação SHALL ter um campo "Buscar configurações". O texto digitado SHAL
 - **THEN** todos os tópicos voltam a aparecer e o tópico selecionado continua selecionado
 
 ### Requirement: Painel Conta
-O painel Conta e sincronização SHALL mostrar o estado da conta: avatar ou um marcador, nome de exibição, o método de armazenamento da sessão, o indicador Conectado, Abrir perfil e Sair quando há sessão. Sem sessão, SHALL mostrar "Sem sessão" e os botões de entrar pelo navegador com GameNode via Google, Discord e Twitter.
+O painel Conta e sincronização SHALL mostrar o estado da conta: avatar ou um marcador, nome de exibição, o método de armazenamento da sessão, o indicador Conectado ou Offline, Abrir perfil e Sair quando há sessão. Offline ou com mudanças pendentes, SHALL mostrar quantas mudanças esperam pelo GameNode e, offline, Tentar agora. Sem sessão, SHALL mostrar "Sem sessão" e os botões de entrar pelo navegador com GameNode via Google, Discord e Twitter.
 
 #### Scenario: Conta conectada
 - **WHEN** há sessão válida e o usuário abre Conta e sincronização
 - **THEN** o painel mostra a identidade conectada, o método de armazenamento da sessão, Abrir perfil e Sair
+
+#### Scenario: Mudanças pendentes
+- **WHEN** o GameNode não responde e duas mudanças esperam
+- **THEN** o painel mostra Offline, duas mudanças pendentes e Tentar agora
 
 #### Scenario: Sem sessão
 - **WHEN** não há sessão e o usuário abre Conta e sincronização

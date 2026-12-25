@@ -68,7 +68,7 @@ When sync is active — the switch is on, its explanation has been dismissed, an
 - **THEN** local favorites are unchanged and the read is retried later
 
 ### Requirement: Pending favorites retry
-A favorite change that cannot be sent SHALL stay applied locally and SHALL be retried when sync is active again or at the next library sync. A game that is not in the GameNode library SHALL stay pending until the game is added, then sync without a further user action.
+A favorite change that cannot be sent SHALL stay applied locally and SHALL be retried when sync is active again, when GameNode can be reached again, or at the next library sync. A game that is not in the GameNode library SHALL stay pending until the game is added, then sync without a further user action.
 
 #### Scenario: Offline change
 - **WHEN** the user favorites a game while GameNode is unreachable

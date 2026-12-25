@@ -43,6 +43,12 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .DropView { account, id } => { run(tx, sql"DELETE FROM library_views WHERE account_id = ${account} AND id = ${id} AND name IS NOT NULL")? }
         .Account { account, read_at, entries, collections } => save_account(tx, account, read_at, entries, collections)?
         .AccountEntry { account, game, entry } => { need_account(tx, account)?; save_account_entry(tx, account, game, entry)? }
+        .Waiting { account, game, change } => save_waiting(tx, account, game, change)?
+        .WaitingRating { account, rating } => {
+            need_account(tx, account)?
+            run(tx, sql"INSERT OR REPLACE INTO waiting_ratings (account_id, game_id, rating, made_at) VALUES (${account}, ${rating.game_id}, ${rating.rating}, ${rating.made_at})")?
+        }
+        .NoWaitingRating { account, game } => { run(tx, sql"DELETE FROM waiting_ratings WHERE account_id = ${account} AND game_id = ${game}")? }
 
         .Session { account, session } => save_session(tx, account, session)?
         .DropSession { account, id } => { run(tx, sql"DELETE FROM play_sessions WHERE account_id = ${account} AND id = ${id}")? }

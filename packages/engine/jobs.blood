@@ -44,7 +44,11 @@ pub enum Msg {
     /// The user's rating of a game. `op` is the number of the question.
     RatingRead { op: u64, game_id: u64, rating: gn.contract.RecapRating }
     /// Whether GameNode saved a rating.
-    Rated { op: u64, game_id: u64, ok: bool }
+    Rated { op: u64, game_id: u64, error: Option<gn.contract.ApiError> }
+    /// A request to GameNode had no answer.
+    NoAnswer
+    /// Whether GameNode could be reached. `op` is the number of the question.
+    Probed { op: u64, reached: bool }
     /// Whether a text reached the clipboard.
     Copied(bool)
     ImageCopied(bool)
@@ -108,6 +112,8 @@ pub enum Job {
     FindCaptures { recap: u64, root: str, place: str, id: str, from: i64, to: i64 }
     /// All pictures of a game: `spans` are its sessions.
     FindAllCaptures { search: u64, root: str, place: str, id: str, spans: Vec<(i64, i64)> }
+    /// Asks whether GameNode can be reached.
+    Probe { op: u64, api: gn.account.Api }
     ReadRating { op: u64, api: gn.account.Api, game_id: u64 }
     Rate { op: u64, api: gn.account.Api, game_id: u64, rating: u64 }
     /// Reads `file` and sends it; `capture` has the rest.

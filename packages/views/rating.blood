@@ -5,15 +5,17 @@ fn rating_part(a: App, mut v: ui.View<Msg>, id: u64, x: gn.contract.RatingView, 
     let small = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
     let known: Option<u64> = if x.value is .Known(stars) { stars } else { .None }
     // Without GameNode there is nothing to wait for.
-    let busy = x.sending || (x.blocked is .None && x.value is .NotRead | .Reading)
-    let open = x.blocked is .None && x.value is .Known(_)
+    let away = a.snap.connection.offline
+    let busy = x.sending || (x.blocked is .None && !away && x.value is .NotRead | .Reading)
+    // A rating can be given without knowing the old one: it is saved here first.
+    let open = x.blocked is .None && (away || x.value is .Known(_))
     v.col("ra", ui.Box { h: .Hug, gap: 4.0, pad: ui.Insets.xy(0.0, 8.0) }, |mut v| {
         v.row("h", ui.Box { h: .Fixed { pt: 22.0 }, gap: 8.0, align: .Center }, |mut v| {
             gn.uikit.txt(mut v, "l", a.t("Recap::Your rating"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
             gn.uikit.flex(mut v, "f")
             if busy { gn.uikit.spin_icon(mut v, "w", .Loader2, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED)) }
             if known is .Some(n) { gn.uikit.txt(mut v, "n", stars_text(a, n), gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY }) }
-            else if open { gn.uikit.txt(mut v, "n", a.t("Recap::No rating"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+            else if open && x.value is .Known(_) { gn.uikit.txt(mut v, "n", a.t("Recap::No rating"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
         })
         if x.blocked is .Some(why) { gn.uikit.para(mut v, "why", reason(a, why), room, small) }
         else if open {
@@ -21,8 +23,9 @@ fn rating_part(a: App, mut v: ui.View<Msg>, id: u64, x: gn.contract.RatingView, 
             gn.uikit.stars(mut v, "s", a.t("Recap::Your rating"), names, known ?? 0u64, |n| .Do(.Rating(.Set { game_id: id, rating: n })))
             gn.uikit.para(mut v, "p", a.t("Recap::Click a star again for half. Your rating is public on GameNode."), room, small)
         }
+        if x.waiting { waits(a, mut v, "wait", .Do(.Rating(.Drop(id))), room) }
         if x.unsaved is .Some(n) { rating_trouble(a, mut v, id, a.t1("Detail::Your rating of {} was not saved.", stars_text(a, n)), x.blocked is .None, true, room) }
-        else if x.blocked is .None && x.value is .Failed { rating_trouble(a, mut v, id, a.t("Detail::Your rating could not be read."), true, false, room) }
+        else if x.blocked is .None && !away && x.value is .Failed { rating_trouble(a, mut v, id, a.t("Detail::Your rating could not be read."), true, false, room) }
     })
 }
 

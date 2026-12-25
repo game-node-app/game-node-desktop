@@ -141,7 +141,7 @@ fn measured_plan(c: Core) -> Plan {
 
 /// The same conditions as for the totals of the stores. Without the saved data, sums would be wrong.
 fn measured_allowed(c: Core) -> bool {
-    c.play.prefs.enabled && c.play.prefs.explained && !c.measured.device.is_empty() && c.auth.verified() is .Some(_) && c.m.phase is .Ready && c.m.account != gn.store.GUEST
+    c.play.prefs.enabled && c.play.prefs.explained && !c.measured.device.is_empty() && gamenode(c) && c.m.phase is .Ready && c.m.account != gn.store.GUEST
     && c.auth.user() is .Some(u) && u.id == c.m.account && data_lives(c)
 }
 
@@ -220,7 +220,7 @@ fn measured_failed(mut c: Core, why: gn.account.CounterError) {
         // An older server. The time waits here, and nobody needs to hear of it.
         .Missing => { c.measured.next_try = c.now + MEASURED_DAY; c.measured.error = false; c.measured.known = false }
         .Rejected => { c.measured.next_try = c.now + MEASURED_DAY; c.measured.error = true }
-        .Unavailable => { c.measured.next_try = c.now + MEASURED_RETRY; c.measured.error = c.play.prefs.measured && !measured_plan(c).due.is_empty() }
+        .Unavailable => { link_doubt(mut c); c.measured.next_try = c.now + MEASURED_RETRY; c.measured.error = c.play.prefs.measured && !measured_plan(c).due.is_empty() }
     }
     measured_end(mut c)
 }

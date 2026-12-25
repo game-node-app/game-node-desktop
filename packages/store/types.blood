@@ -41,6 +41,10 @@ pub struct MeasuredSent {
 @derive(Eq, std.Json)
 pub struct Elsewhere { pub device: str, pub key: str, pub game_id: u64, pub seconds: i64, pub last_played: Option<i64> = .None }
 
+/// A rating that GameNode does not have yet, in tenths of a star.
+@derive(Copy, Eq, std.Json)
+pub struct WaitingRating { pub game_id: u64, pub rating: u64, pub made_at: i64 = 0 }
+
 pub struct PlayDocs {
     pub sessions: Vec<PlaySession> = []
     /// The oldest one first.
@@ -53,6 +57,7 @@ pub struct PlayDocs {
     pub names: Vec<(str, Inferred)> = []
     pub measured: Vec<MeasuredSent> = []
     pub elsewhere: Vec<Elsewhere> = []
+    pub ratings: Vec<WaitingRating> = []
 }
 
 // --- achievements ------------------------------------------------------------------------------
@@ -236,6 +241,11 @@ pub enum Change {
     /// The whole library at GameNode.
     Account { account: str, read_at: i64, entries: Vec<gn.library.AccountEntry>, collections: Vec<gn.library.Collection> }
     AccountEntry { account: str, game: u64, entry: Option<gn.library.AccountEntry> }
+    /// What waits for GameNode about the entry of a game; `.None` when nothing does.
+    Waiting { account: str, game: u64, change: Option<gn.library.Change> }
+    /// A rating that waits for GameNode, and a game whose rating does not wait any more.
+    WaitingRating { account: str, rating: WaitingRating }
+    NoWaitingRating { account: str, game: u64 }
 
     Session { account: str, session: PlaySession }
     DropSession { account: str, id: str }

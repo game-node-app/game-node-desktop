@@ -889,6 +889,41 @@ const SUMMARY: str = """
     ALTER TABLE app_state ADD COLUMN summary_seen_month INTEGER;
     """
 
+const WAITING: str = """
+    -- What the user changed and GameNode does not have yet. A row is there before the request leaves, and goes away
+    -- with the answer. It is one wish for each game, not a list of steps; see docs/offline.md.
+    CREATE TABLE waiting_entry_changes (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        game_id INTEGER NOT NULL,
+        -- The status of the entry to make when GameNode has none.
+        new_status TEXT CHECK (new_status IN ('Playing', 'Finished', 'Planned', 'Dropped', 'Ongoing')),
+        -- The status that the user chose for an entry.
+        status TEXT CHECK (status IN ('Playing', 'Finished', 'Planned', 'Dropped', 'Ongoing')),
+        made_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, game_id)
+    ) STRICT;
+
+    -- The collections of such a change: those of a new entry, and those to add to an entry or to take from it.
+    CREATE TABLE waiting_entry_collections (
+        account_id TEXT NOT NULL,
+        game_id INTEGER NOT NULL,
+        part TEXT NOT NULL CHECK (part IN ('new', 'add', 'remove')),
+        position INTEGER NOT NULL,
+        collection_id TEXT NOT NULL,
+        PRIMARY KEY (account_id, game_id, part, position),
+        FOREIGN KEY (account_id, game_id) REFERENCES waiting_entry_changes (account_id, game_id) ON DELETE CASCADE
+    ) STRICT;
+
+    -- Ratings in tenths of a star.
+    CREATE TABLE waiting_ratings (
+        account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        game_id INTEGER NOT NULL,
+        rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 50),
+        made_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, game_id)
+    ) STRICT;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -896,10 +931,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 5, name: "indexes and icon base", up: INDEXES_AND_ICONS.clone() }, sql.Migration { version: 6, name: "measured play time", up: MEASURED.clone() }
         sql.Migration { version: 7, name: "restored copies", up: RESTORED.clone() }
         sql.Migration { version: 8, name: "updates of the app", up: UPDATES.clone() }, sql.Migration { version: 9, name: "sizes and moods", up: SIZES_AND_MOODS.clone() }
-        sql.Migration { version: 10, name: "summary", up: SUMMARY.clone() }
+        sql.Migration { version: 10, name: "summary", up: SUMMARY.clone() }, sql.Migration { version: 11, name: "changes that wait for GameNode", up: WAITING.clone() }
     ]
 }
-const NEWEST: i64 = 10
+const NEWEST: i64 = 11
 
 /// Applies runtime memory tuning (2 MiB page cache cap instead of 16 MiB default).
 pub fn tune() -> () needs { sql.Db } {

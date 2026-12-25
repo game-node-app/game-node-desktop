@@ -1,4 +1,4 @@
-/// Runs the plugins of the app and the example packages as real programs.
+/// Runs the plugins of the app and the example packages as real programs, and the app without a connection.
 ///
 ///     pluginlab FOLDER PLUGINS SHELF.gnplugin DIARY.gnplugin
 ///
@@ -7,13 +7,28 @@
 /// user is touched: GameNode's server and the secret storage are made up here.
 namespace gn.pluginlab
 
-struct Desk { picked: str = "", secrets: Map<str, str> = Map.new(), attempt: str = "" }
+/// `down`: GameNode does not answer. `entry` and `review` are what it has of the game 7, and `writes` what came.
+struct Desk { picked: str = "", secrets: Map<str, str> = Map.new(), attempt: str = "", down: bool = false, entry: str = "", review: str = "null", writes: Vec<str> = [] }
 
 layer gn.net.Http.Room(desk: std.sync.Shared<std.sync.Mutex<Desk>>): gn.net.Http {
     fn progress(slot: u64) -> u64 { 0u64 }
     fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
         let out = ""
-        if request.url.contains("auth/sign-in/social") {
+        if std.sync.Shared.with_mutex(desk, |mut d| d.down) { fail gn.net.NetError { why: .Connect } }
+        if request.url.ends_with("/collections-entries") || request.url.ends_with("/reviews") {
+            let body = std.text.from_utf8(request.body.clone()) ?? ""
+            std.sync.Shared.with_mutex(desk, |mut d| {
+                d.writes.push(body.clone())
+                if request.url.ends_with("/reviews") { d.review = "{\"rating\":4.5,\"content\":null}" } else { d.entry = "{\"id\":\"e7\",\"gameId\":7,\"status\":\"planned\",\"collections\":[],\"ownedPlatforms\":[{\"id\":6}],\"finishedAt\":null}" }
+            })
+            out = "{}"
+        }
+        else if request.url.contains("/collections-entries/game/7") {
+            out = std.sync.Shared.with_mutex(desk, |mut d| d.entry.clone())
+            if out.is_empty() { return gn.net.Response { status: 404u32 } }
+        }
+        else if request.url.contains("/reviews?") { out = std.sync.Shared.with_mutex(desk, |mut d| d.review.clone()) }
+        else if request.url.contains("auth/sign-in/social") {
             let body = std.text.from_utf8(request.body.clone()) ?? ""
             let cut = body.find("desktop_attempt=") ?? body.len()
             let id = ""
@@ -22,7 +37,7 @@ layer gn.net.Http.Room(desk: std.sync.Shared<std.sync.Mutex<Desk>>): gn.net.Http
             out = "{\"url\":\"https://accounts.example/x\"}"
         } else if request.url.contains("auth/get-session") { out = "{\"user\":{\"id\":\"u1\",\"name\":\"Ana\"}}" }
         else if request.url.contains("collections/library") { out = "[]" }
-        else if request.url.contains("collections-entries") { out = "{\"data\":[]}" }
+        else if request.url.contains("collections-entries") { out = "{\"data\":[${std.sync.Shared.with_mutex(desk, |mut d| d.entry.clone())}]}" }
         else if request.url.starts_with("https://api.example") { out = "{}" }
         else { return gn.net.Response { status: 503u32 } }
         gn.net.Response { status: 200u32, body: std.bytes.of_str(out) }
@@ -100,6 +115,47 @@ fn put_in(mut now: gn.contract.Snapshot, desk: std.sync.Shared<std.sync.Mutex<De
     say(mut n, "$id is installed", done, "${now.plugin_view.problem} ${state(now)}")
 }
 
+fn sign_in(desk: std.sync.Shared<std.sync.Mutex<Desk>>, msgs: std.sync.Channel<gn.engine.Msg>, mut now: gn.contract.Snapshot, mut n: Count) needs { gn.contract.Backend, std.tasks.Tasks, std.sys.Stdio } {
+    // The app answers a sign-in only after it read its own saved state.
+    let _ = wait(mut now, |x| x.auth is .SignedOut)
+    std.sync.Shared.with_mutex(desk, |mut d| { d.attempt = "" })
+    order(.Auth(.StartSignIn(.Google)))
+    for _ in 0..100u64 { if !std.sync.Shared.with_mutex(desk, |mut d| d.attempt.is_empty()) { break }; let _ = try { std.tasks.sleep(std.time.millis(50))?; true } catch { _ => false } }
+    let attempt = std.sync.Shared.with_mutex(desk, |mut d| d.attempt.clone())
+    let _ = std.sync.Channel.send(msgs, gn.engine.Msg.Outside("app.gamenode://home?desktop_attempt=$attempt&cookie=better-auth.session_token%3Dtok.sig%3B%20Path%3D%2F"))
+    say(mut n, "the made-up account is signed in", wait(mut now, |x| x.auth is .SignedIn(_)), "attempt ${attempt.len()} ${auth_name(now)}")
+}
+
+fn link_name(s: gn.contract.Snapshot) -> str { "${auth_name(s)}, offline=${s.connection.offline}, waiting=${s.connection.waiting}" }
+
+/// GameNode goes away while the app runs. The user adds a game and rates it.
+fn lose(desk: std.sync.Shared<std.sync.Mutex<Desk>>, msgs: std.sync.Channel<gn.engine.Msg>, mut n: Count) needs { gn.contract.Backend, std.tasks.Tasks, std.sys.Stdio } {
+    let now = gn.contract.Snapshot {}
+    order(.Watch(true))
+    sign_in(desk, msgs, mut now, mut n)
+    let _ = wait(mut now, |x| ready(x))
+    std.sync.Shared.with_mutex(desk, |mut d| { d.down = true })
+    order(.Library(.OpenAddForGame { game_id: 7u64, title: "Portal", cover_url: .None }))
+    order(.Library(.SetAddStatus(.Planned)))
+    order(.Library(.ConfirmAdd))
+    say(mut n, "a game that is added without a connection is saved here", wait(mut now, |x| x.connection.waiting == 1u64 && x.add_notice is .Some(a) && a.summary.queued == 1u64), link_name(now))
+    say(mut n, "the app notices that GameNode is gone", wait(mut now, |x| x.connection.offline), link_name(now))
+    order(.Rating(.Set { game_id: 7u64, rating: 45u64 }))
+    say(mut n, "a rating without a connection is saved here", wait(mut now, |x| x.connection.waiting == 2u64), link_name(now))
+}
+
+/// The app starts again without GameNode, and then GameNode comes back.
+fn recover(desk: std.sync.Shared<std.sync.Mutex<Desk>>, mut n: Count) needs { gn.contract.Backend, std.tasks.Tasks, std.sys.Stdio } {
+    let now = gn.contract.Snapshot {}
+    order(.Watch(true))
+    say(mut n, "the next start without GameNode has the account and what waits", wait(mut now, |x| x.auth is .SignedIn(_) && x.connection.offline && x.connection.waiting == 2u64) && now.library is .Some(_), link_name(now))
+    std.sync.Shared.with_mutex(desk, |mut d| { d.down = false })
+    order(.Reconnect)
+    say(mut n, "what waits goes to GameNode when it is back", wait(mut now, |x| !x.connection.offline && x.connection.waiting == 0u64), link_name(now))
+    let writes = std.sync.Shared.with_mutex(desk, |mut d| d.writes.clone())
+    say(mut n, "GameNode got the game once, and then its rating", writes.len() == 2u64 && writes[0].contains("\"status\":\"planned\"") && writes[1].contains("\"rating\":4.5"), "${writes.len()} writes")
+}
+
 fn check(desk: std.sync.Shared<std.sync.Mutex<Desk>>, msgs: std.sync.Channel<gn.engine.Msg>, dir: str, exe: str, shelf: str, diary: str, mut n: Count) needs { gn.contract.Backend, gn.os.Native, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
     let now = gn.contract.Snapshot {}
     let s = gn.os.separator()
@@ -108,13 +164,7 @@ fn check(desk: std.sync.Shared<std.sync.Mutex<Desk>>, msgs: std.sync.Channel<gn.
     let own = wait(mut now, |x| !x.plugins.is_empty())
     say(mut n, "the plugins of the app are there", own && !now.plugins.any(|p| !p.official || !p.running), state(now))
 
-    // The app answers a sign-in only after it read its own saved state.
-    let _ = wait(mut now, |x| x.auth is .SignedOut)
-    order(.Auth(.StartSignIn(.Google)))
-    for _ in 0..100u64 { if !std.sync.Shared.with_mutex(desk, |mut d| d.attempt.is_empty()) { break }; let _ = try { std.tasks.sleep(std.time.millis(50))?; true } catch { _ => false } }
-    let attempt = std.sync.Shared.with_mutex(desk, |mut d| d.attempt.clone())
-    let _ = std.sync.Channel.send(msgs, gn.engine.Msg.Outside("app.gamenode://home?desktop_attempt=$attempt&cookie=better-auth.session_token%3Dtok.sig%3B%20Path%3D%2F"))
-    say(mut n, "the made-up account is signed in", wait(mut now, |x| x.auth is .SignedIn(_)), "attempt ${attempt.len()} ${auth_name(now)}")
+    sign_in(desk, msgs, mut now, mut n)
     say(mut n, "the plugins of the app answer", wait(mut now, |x| ready(x)) && !now.plugins.any(|p| !p.problem.is_empty()), state(now))
     if now.library is .Some(l) { for p in l.providers { std.sys.Stdio.eprintln("      ${p.id}: ${p.count} games") } }
 
@@ -162,9 +212,12 @@ fn check(desk: std.sync.Shared<std.sync.Mutex<Desk>>, msgs: std.sync.Channel<gn.
     say(mut n, "the plugins and their files are removed", gone && (std.sys.Fs.list(home) ?? []).is_empty(), state(now))
 }
 
-fn room(args: Vec<str>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, mut n: Count) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+enum Part { Plugins, Lose, Recover }
+
+/// One run of the app, from its start to its end.
+fn visit(part: Part, folder: str, args: Vec<str>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, mut n: Count) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
     let dir = args[0].clone()
-    let paths = gn.os.DataPaths.at("$dir${gn.os.separator()}data")
+    let paths = gn.os.DataPaths.at("$dir${gn.os.separator()}$folder")
     let _ = try { paths.ensure_data_dir()?; true } catch { _ => false }
     let exe = gn.os.own_path()
     let info = gn.contract.AppInfo { version: "0.1.0", arch: "x86_64", windows: std.os.windows(), data_directory: paths.data_dir() }
@@ -176,7 +229,9 @@ fn room(args: Vec<str>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, mut n: Coun
     let ended = gn.engine.ending()
     scope {
         let engine = fork { gn.engine.run_engine(setup, names, board, msgs, ended) }
-        provide { gn.contract.Backend.Engine(board, msgs) } { check(desk, msgs, dir, exe, args[2], args[3], mut n) }
+        provide { gn.contract.Backend.Engine(board, msgs) } {
+            match part { .Plugins => check(desk, msgs, dir, exe, args[2], args[3], mut n), .Lose => lose(desk, msgs, mut n), .Recover => recover(desk, mut n) }
+        }
         gn.engine.stop_engine(msgs, ended)
         std.tasks.Task.join_ok(move engine)
     }
@@ -192,7 +247,12 @@ pub fn main() -> u8 {
         let desk: std.sync.Shared<std.sync.Mutex<Desk>> = std.sync.Shared.new_mutex(Desk {})
         let n = Count {}
         provide { gn.os.Desk.Live("${args[0]}${gn.os.separator()}private", "GameNode Desktop plugin check") } {
-            provide { gn.net.Http.Room(desk), gn.os.Desk.Room(desk) } { room(args, desk, mut n) }
+            provide { gn.net.Http.Room(desk), gn.os.Desk.Room(desk) } {
+                visit(.Plugins, "data", args, desk, mut n)
+                std.sync.Shared.with_mutex(desk, |mut d| { d.secrets = Map.new() })
+                visit(.Lose, "offline", args, desk, mut n)
+                visit(.Recover, "offline", args, desk, mut n)
+            }
         }
         std.sync.Shared.release_mutex(move desk)
         std.sys.Stdio.eprintln("${n.good} good, ${n.bad} bad")

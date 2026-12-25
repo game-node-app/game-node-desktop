@@ -105,6 +105,7 @@ fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
     for s in d.sent { c.play.sent.insert(sent_key(s.provider, s.game_id), s.clone()) }
     c.play.summary = d.summary.clone()
     measured_loaded(mut c, d)
+    ratings_loaded(mut c, d.ratings)
     c.local.inferred = Map.new()
     for n in d.names { c.local.inferred.insert(n.0.clone(), n.1.clone()) }
     for n in 0..c.play.sessions.len() {
@@ -568,7 +569,7 @@ fn wanted_now(c: Core, s: Submission, retry: bool) -> bool {
 
 fn submit(mut c: Core) {
     if c.play.sync_now && (c.play.waiting_scan || c.play.waiting_counters) { return }
-    let ready = c.play.prefs.enabled && c.play.prefs.explained && c.auth.verified() is .Some(_) && c.m.phase is .Ready
+    let ready = c.play.prefs.enabled && c.play.prefs.explained && gamenode(c) && c.m.phase is .Ready
     if !ready { c.play.sync_now = false; return }
     // "Sync now" sends the measured time first, and comes back here after it.
     if c.play.sync_now && !c.measured.passed { measured_go(mut c); return }
@@ -624,7 +625,7 @@ fn submitted(mut c: Core, gen: u64, results: Vec<SubmitResult>, stopped: SubmitS
     match stopped {
         .Finished => { c.play.error = false; pass_done(mut c) }
         .Unauthorized => { c.play.sync_now = false; c.play.accepted_now = 0u64; c.auth.event(.Rejected(c.auth.session())) }
-        .Unavailable => { c.play.error = true; c.play.sync_now = false; c.play.accepted_now = 0u64 }
+        .Unavailable => { link_doubt(mut c); c.play.error = true; c.play.sync_now = false; c.play.accepted_now = 0u64 }
     }
     if c.play.again { c.play.again = false; if stopped is .Finished { submit(mut c) } }
 }
@@ -665,8 +666,8 @@ fn set_sync(mut c: Core, next: gn.store.SyncPrefs) {
     submit(mut c)
 }
 
-/// Favourites go to GameNode only while the sync is on, explained and signed in.
+/// Favourites go to GameNode only while the sync is on and explained, and GameNode can be reached.
 fn favorites_gate(mut c: Core) {
-    let on = c.play.prefs.enabled && c.play.prefs.explained && c.auth.verified() is .Some(_)
+    let on = c.play.prefs.enabled && c.play.prefs.explained && gamenode(c)
     if on != c.m.favorites_active { c.m.set_favorites_sync(on) }
 }

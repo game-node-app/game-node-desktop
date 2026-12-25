@@ -20,10 +20,9 @@
 
 ## Specification changes
 
-- When an instruction appears to change an OpenSpec specification, state the
-  interpretation and ask before editing specs, unless the user already asked
-  for the update. Once authorized, keep the proposal, design, delta and main
-  specs and tasks consistent, and report the files changed.
+- The OpenSpec specifications must always be up to date with the code. When a change alters behaviour that a
+  specification describes, or adds behaviour, update the specifications in the same pull request.
+- Keep the proposal, design, delta and main specs and tasks consistent, and report the files changed.
 
 ## Architecture guardrails (Blood)
 

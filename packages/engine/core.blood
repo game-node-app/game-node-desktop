@@ -57,6 +57,7 @@ pub struct Core {
     pub ach: Ach = Ach {}
     pub recaps: Recaps = Recaps {}
     pub ratings: Ratings = Ratings {}
+    pub link: Link = Link {}
     pub tray: Tray = Tray {}
     pub diary: Diary = Diary {}
     pub summary: Summary = Summary {}
@@ -155,7 +156,14 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
             if lookup { submit(mut c) }
             c.dirty = true
         }
-        .Auth(e) => { c.auth.event(e); c.dirty = true }
+        .Auth(e) => {
+            let restoring = c.auth.restoring()
+            c.auth.event(e)
+            if e is .Checked { result, .. } { link_checked(mut c, result, restoring) }
+            c.dirty = true
+        }
+        .NoAnswer => link_doubt(mut c)
+        .Probed { op, reached } => link_answer(mut c, op, reached)
         .Store(e) => { store_event(mut c, e); c.dirty = true }
         .Launched { seq, error } => launched(mut c, seq, error)
         .Mural(files) => { c.snap.mural = files.clone(); c.dirty = true }
@@ -172,7 +180,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .AllCaptures { search, list } => diary_captures(mut c, search, list)
         .CaptureSent { share, account, file, trouble } => share_done(mut c, share, account, file, trouble)
         .RatingRead { op, game_id, rating } => rating_answer(mut c, op, game_id, rating)
-        .Rated { op, game_id, ok } => rating_sent(mut c, op, game_id, ok)
+        .Rated { op, game_id, error } => rating_sent(mut c, op, game_id, error)
         .ImageCopied(ok) => { if ok { c.snap.images_copied += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true }
         .ImageSaved(done) => { c.summary.saving = false; if done is .Some(ok) { if ok { c.snap.images_saved += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true } }
         .Summary { period, days, unlocked } => summary_read(mut c, period, days, unlocked)
@@ -214,6 +222,8 @@ pub fn Core.tick(mut c: Core) {
     let notice = c.auth.notice is .Some(_)
     c.auth.tick()
     if notice != (c.auth.notice is .Some(_)) { c.dirty = true }
+    link_tick(mut c)
+    c.m.send_waiting()
     play_tick(mut c)
     measured_tick(mut c)
     ach_tick(mut c)
@@ -292,9 +302,9 @@ fn follow_session(mut c: Core) {
     let user: Option<gn.contract.User> = .None
     let guest = false
     match c.auth.view() {
-        .SignedIn(u) => { user = .Some(u.clone()); access = .Verified }
-        .Verifying => { if !c.auth.restoring() { return }; user = c.user.clone() }
-        .RestoreFailed => { user = c.user.clone() }
+        .SignedIn(u) => { user = .Some(u.clone()); access = if c.link.offline { .Offline } else { .Verified } }
+        .Verifying => { if !c.auth.restoring() { return }; user = c.user.clone(); if c.link.offline { access = .Offline } }
+        .RestoreFailed => { user = c.user.clone(); access = .Offline }
         .SignedOut | .SigningOut => { guest = true; access = .Guest }
         .Starting | .Pending { .. } => { return }
     }
@@ -311,7 +321,7 @@ fn follow_session(mut c: Core) {
         c.snap.achievements = .None
         plugins_account(mut c)
     }
-    if access != c.m.access { c.m.set_access(access) }
+    if access != c.m.access || c.link.offline != c.m.offline { c.m.set_access(access, c.link.offline) }
     favorites_gate(mut c)
 }
 
@@ -385,7 +395,8 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .SetPlaytimeSource(s) => set_source(mut c, s)
         .SetSyncEnabled(on) => set_sync(mut c, gn.store.SyncPrefs { enabled: on, ..c.play.prefs })
         .MarkSyncExplained => set_sync(mut c, gn.store.SyncPrefs { explained: true, measured: true, ..c.play.prefs })
-        .SyncNow => sync_now(mut c)
+        .SyncNow => { link_soon(mut c); sync_now(mut c) }
+        .Reconnect => link_soon(mut c)
         .Launch { key, kind } => launch(mut c, key, kind)
         .DismissLaunch => { c.launch_seq += 1u64; c.snap.launch = .None }
         .StopGame(key) => { if c.play.runs.lookup(key) is .Some(r) { c.jobs.push(.StopGame(r.pids.clone())) } }
@@ -427,6 +438,7 @@ fn set_watched(mut c: Core, on: bool) {
     c.watched = on
     c.m.set_watched(on)
     if on {
+        link_soon(mut c)
         if !c.icons_measured { c.icons_measured = true; c.jobs.push(.MeasureIcons(c.setup.paths.covers_dir())) }
         if c.booted && c.user is .None && c.snap.mural.is_empty() { c.jobs.push(.Mural(c.setup.paths.covers_dir())) }
         c.dirty = true
@@ -435,7 +447,7 @@ fn set_watched(mut c: Core, on: bool) {
 
 fn web_url(c: Core, page: gn.contract.WebPage) -> str {
     let web = c.setup.web.clone()
-    let user = match c.auth.user() { .Some(u) => gn.net.percent_encode(u.id), .None => "" }
+    let user = match c.user { .Some(u) => gn.net.percent_encode(u.id), .None => "" }
     match page {
         .Website => web
         .Terms => "$web/terms"
@@ -601,9 +613,11 @@ pub fn Core.publish(mut c: Core) {
     c.snap.revision += 1u64
     c.snap.now = c.now
     c.m.now = c.now
-    c.snap.auth = c.auth.view()
+    c.snap.auth = shown_auth(c)
+    c.snap.connection = link_view(c)
     c.snap.sign_in_trouble = if c.snap.auth is .Pending { .. } { c.scheme_trouble } else { .None }
-    c.snap.notice = c.auth.notice.clone()
+    // The library says itself that GameNode cannot be reached.
+    c.snap.notice = if c.snap.auth is .SignedIn(_) && c.auth.notice is .Some(.ConnectionProblem) { .None } else { c.auth.notice.clone() }
     c.snap.preferences = c.settings.preferences.clone()
     local_publish(mut c)
     c.m.discovery_scanning = c.snap.local.discovery_scanning

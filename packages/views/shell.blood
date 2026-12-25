@@ -30,11 +30,11 @@ pub fn window_controls(a: App, mut v: ui.View<Msg>) {
 
 fn sync_status(a: App) -> (str, gn.uikit.IconName, u32) {
     if !a.signed_in() { return ("", .CloudOff, 0u32) }
+    if a.snap.connection.offline { return (a.t("Shell::Offline"), .CloudOff, gn.uikit.COLOR_WARNING) }
     if !a.snap.sync.enabled { return (a.t("Shell::Sync off"), .CloudOff, gn.uikit.COLOR_TEXT_DIMMED) }
     let busy = a.snap.store_accounts.any(|x| x.state is .Checking | .SigningIn)
     let access: gn.contract.Access = .Unverified
     if a.snap.library is .Some(l) { access = l.access; if l.scanning { busy = true } }
-    if access is .Offline { return (a.t("Shell::Offline"), .CloudOff, gn.uikit.COLOR_WARNING) }
     if access is .Unverified || busy { return (a.t("Shell::Syncing…"), .Loader2, gn.uikit.COLOR_TEXT_SECONDARY) }
     (a.t("Shell::Synced"), .CloudCheck, gn.uikit.COLOR_SUCCESS)
 }
@@ -120,7 +120,7 @@ pub fn app_menu(a: App, mut v: ui.View<Msg>) {
     let items = app_menu_items(a)
     let l = gn.uikit.menu_open(mut v, "app-menu", a.at, 260.0, gn.uikit.menu_height(items) + 62.0, true, Msg.CloseMenu)
     let who = user_name(a)
-    let connected = a.t("AppMenu::Connected to GameNode")
+    let connected = a.t(if a.snap.connection.offline { "AppMenu::Offline" } else { "AppMenu::Connected to GameNode" })
     v.row("head", ui.Box { h: .Fixed { pt: 52.0 }, gap: 10.0, align: .Center, pad: ui.Insets.all(10.0) }, |mut v| {
         avatar(a, mut v, "a", 32.0)
         v.col("t", ui.Box { h: .Hug, gap: 1.0 }, |mut v| {

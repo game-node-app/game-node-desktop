@@ -129,6 +129,7 @@ pub struct Cache {
     pub account_read_at: Option<i64> = .None
     pub account_entries: Vec<AccountEntry> = []
     pub collections: Vec<Collection> = []
+    pub changes: Vec<Change> = []
 }
 
 @derive(Copy, Eq)
@@ -169,10 +170,12 @@ pub enum Effect {
     SaveExcluded
     SaveAccount
     SaveAccountEntry(u64)
+    /// The change that waits for a game, or that none waits any more.
+    SaveChange(u64)
 }
 
 @derive(Copy, Eq, Show)
-pub enum FavoriteError { NotInLibrary, Rejected, Failed }
+pub enum FavoriteError { NotInLibrary, Rejected, Failed, Unavailable }
 
 pub enum Read<T> { Ok(T), Err(gn.contract.ApiError) }
 

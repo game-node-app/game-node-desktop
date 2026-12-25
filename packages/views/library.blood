@@ -332,7 +332,11 @@ struct Notice { kind: str, key: str, tone: gn.uikit.Tone, icon: gn.uikit.IconNam
 
 fn notice(a: App, l: gn.contract.LibraryView) -> Option<Notice> {
     let all: Vec<Notice> = []
-    if l.access is .Offline { all.push(Notice { kind: "offline", key: "offline", tone: .Neutral, icon: .WifiOff, title: a.t("Library::You're offline"), body: a.t("Library::Showing the last synced copy. Playing still works.") }) }
+    if a.snap.connection.offline && a.signed_in() {
+        let n = a.snap.connection.waiting
+        let body = if n == 0u64 { a.t("Library::Your games and your library still work here. What you change goes to GameNode later.") } else { a.tn("Library::1 change is saved on this computer. It goes to GameNode when it is back.", "Library::{} changes are saved on this computer. They go to GameNode when it is back.", n) }
+        all.push(Notice { kind: "offline", key: "offline", tone: .Neutral, icon: .WifiOff, title: a.t("Library::GameNode can't be reached"), body, action: a.t("Library::Try now"), msg: .Do(.Reconnect) })
+    }
     for x in a.snap.store_accounts {
         if x.state is .NotConnected | .Checking | .SigningIn { continue }
         let name = provider_name(a, x.provider)

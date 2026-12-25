@@ -249,3 +249,18 @@ real ones. An uninstaller that fails gives exit 1603, and the product stays. The
 the package, which nothing reads, stays in the registry. When the app is already gone, `/x` gives exit 0 and removes the product.
 
 Not verified: a start by double click, which also opens the app at the end, and an update from an older .msi.
+
+## Offline changes — 2026-12-25
+
+Development build of `feat/offline-first`, cross-built on WSL2, ran natively on Windows 11 Pro 26H2 (build 26300) in a new
+folder below `%TEMP%`, which was removed after the run.
+
+- `pluginlab`: 22 good, 0 bad. The new part adds a game and rates it without GameNode, starts the engine again, still
+  without it, and lets GameNode come back.
+- `gamenode.exe --background`, with its own data folder and credential, two waiting changes (a status and a rating), and
+  a local server that opened 25 s after the script began: the app started with the saved account, called itself offline
+  after 2 s, and kept both changes in the database. About 47 s after the script began it found the server by itself, and sent
+  each change once. The tables were then empty, and the saved status was the new one. Private working set 14 s after
+  the start, offline: 7.3 MB.
+
+Not verified: the window and its new texts on Windows, a real account, a real loss of the network, and sleep.

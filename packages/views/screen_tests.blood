@@ -500,7 +500,7 @@ test "Escape closes the recap without saving" {
 
 test "a recap that cannot save says why" {
     let s = recapped(true)
-    if s.recap.clone() is .Some(x) { s.recap = .Some(gn.contract.RecapView { blocked: .Some(.Offline), membership: .NotChecked, ..x }) }
+    if s.recap.clone() is .Some(x) { s.recap = .Some(gn.contract.RecapView { blocked: .Some(.MembershipUnavailable), membership: .NotChecked, ..x }) }
     let a = App {}
     a.show(move s)
     let r = rig(move a)
@@ -840,10 +840,49 @@ test "the rating in the details shows its states" {
     assert lost.has("$RATING/s") && lost.has("$RATING/bad/t")
     lost.click("$RATING/bad/b/drop")
     assert lost.a.out.any(|c| c is .Rating(.Drop(id)) && id == 7u64)
-    let off = rated_rig(gn.contract.RatingView { value: .NotRead, blocked: .Some(.Offline), unsaved: .Some(50u64) })
+    let off = rated_rig(gn.contract.RatingView { value: .NotRead, blocked: .Some(.NeedsAccount), unsaved: .Some(50u64) })
     assert off.has("$RATING/why") && !off.has("$RATING/s") && !off.has("$RATING/h/w") && off.has("$RATING/bad/t")
     off.click("$RATING/bad/b/again")
     assert !off.a.out.any(|c| c is .Rating(_))
+    // Without a connection the stars still work, also when nobody knows the old rating.
+    let away = rated_snapshot(gn.contract.RatingView { value: .NotRead })
+    away.connection = gn.contract.ConnectionView { offline: true }
+    let a = App {}
+    a.show(away)
+    a.page = .Library
+    let r = rig(move a)
+    assert r.has("$RATING/s") && !r.has("$RATING/h/w") && !r.has("$RATING/h/n") && !r.has("$RATING/wait")
+    let late = rated_rig(gn.contract.RatingView { value: .Known(.Some(40u64)), waiting: true })
+    late.click("$RATING/wait/drop")
+    assert late.a.out.any(|c| c is .Rating(.Drop(id)) && id == 7u64)
+}
+
+test "without a connection the library says what waits, and offers another try" {
+    let s = home_snapshot(someone())
+    s.connection = gn.contract.ConnectionView { offline: true }
+    let a = App {}
+    a.show(s.clone())
+    let .Some(l) = a.snap.library.clone() else { assert false; return }
+    assert notice(a, l) is .Some(n) && n.kind == "offline" && n.msg is .Do(.Reconnect)
+    let quiet = match notice(a, l) { .Some(n) => n.body.clone(), .None => "" }
+    s.connection.waiting = 3u64
+    a.show(s.clone())
+    assert notice(a, l) is .Some(n) && n.body.contains("3") && n.body != quiet
+    s.connection = gn.contract.ConnectionView {}
+    a.show(s)
+    assert !(notice(a, l) is .Some(n) && n.kind == "offline")
+}
+
+test "a change that waits is told once, and once more when it arrived" {
+    let s = home_snapshot(someone())
+    let a = App {}
+    a.show(s.clone())
+    if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { bulk_run: .Some(gn.contract.BulkRunView { run: 5u64, status: .Some(.Finished), queued: 1u64 }), ..l }) }
+    a.show(s.clone())
+    assert a.toasts.any(|t| t.id == "bulk-5" && t.tone is .Neutral && t.body == a.t("Notify::Saved on this computer. GameNode gets it later."))
+    if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { bulk_run: .Some(gn.contract.BulkRunView { run: 6u64, late: true, changed: 1u64 }), ..l }) }
+    a.show(s)
+    assert a.toasts.any(|t| t.id == "bulk-late" && t.tone is .Success && t.title == a.t("Notify::1 change reached GameNode"))
 }
 
 test "a start from the tray that needs the user shows its game" {
@@ -916,7 +955,7 @@ test "the message of an update has its actions and is quiet when the engine says
     ra.page = .Library
     ra.toasts = []
     rs.ratings_sent = 1u64
-    rs.rating_saved = false
+    rs.rating_result = .Refused
     ra.show(rs)
     assert !ra.toasts.any(|t| t.id == "rating")
 }

@@ -618,6 +618,7 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
         "matching.search" => {
             let text = cut_text(given_text(at, "query"), 200u64)
             if gn.text.count(text) < 2u64 { return no_reply("bad_params") }
+            if c.m.access is .Offline { return no_reply("network") }
             if !(c.m.access is .Verified) { return no_reply("account") }
             c.jobs.push(.Plugin(.Search { ticket: q.ticket, api: api_of(c), query: text }))
             .None

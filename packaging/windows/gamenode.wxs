@@ -20,9 +20,10 @@
       <ComponentRef Id="Mark" />
     </Feature>
 
-    <!-- `wixl` cannot write actions that start a program, so `scripts/gnb stage` adds these three to the table. -->
+    <!-- `wixl` cannot write actions that start a program, so `scripts/gnb stage` adds these three to the table,
+         and the search that sets UNINSTALLER: the user can have removed the app in "Installed apps" already. -->
     <InstallExecuteSequence>
-      <Custom Action="RunUninstall" After="InstallInitialize">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="RunUninstall" After="InstallInitialize">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND UNINSTALLER</Custom>
       <Custom Action="RunSetup" Before="InstallFinalize">NOT REMOVE="ALL"</Custom>
       <Custom Action="OpenApp" After="InstallFinalize">NOT REMOVE="ALL" AND UILevel &gt; 3</Custom>
     </InstallExecuteSequence>

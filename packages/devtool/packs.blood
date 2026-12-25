@@ -34,14 +34,24 @@ pub fn guid_of(name: str) -> str {
 }
 
 /// The actions of the .msi: name, kind, source and command. The kinds are numbers of Windows Installer: 2 starts a
-/// program of the package and 34 one of the disk; 1024 waits for its turn in the installation; 64 goes on after a
-/// failure; 192 does not wait for the end.
+/// program of the package and 34 one of the disk; 1024 waits for its turn in the installation; 192 does not wait
+/// for the end and goes on after a failure.
 pub fn msi_actions() -> [(str, u64, str, str); 3] {
     [
         ("RunSetup", 2u64 + 1024u64, "Setup", "--quiet --dir \"$INSTALLED\"")
-        // The user can have removed the app in "Installed apps" already.
-        ("RunUninstall", 34u64 + 1024u64 + 64u64, "TARGETDIR", "\"$INSTALLED\\uninstall.exe\" --quiet")
+        ("RunUninstall", 34u64 + 1024u64, "TARGETDIR", "\"$INSTALLED\\uninstall.exe\" --quiet")
         ("OpenApp", 34u64 + 192u64, "TARGETDIR", "\"$INSTALLED\\gamenode.exe\"")
+    ]
+}
+
+/// What sets UNINSTALLER to the path of the uninstaller, when it is there.
+pub fn msi_search() -> [str; 5] {
+    [
+        "CREATE TABLE `DrLocator` (`Signature_` CHAR(72) NOT NULL, `Parent` CHAR(72), `Path` CHAR(255), `Depth` SHORT PRIMARY KEY `Signature_`, `Parent`, `Path`)"
+        "INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('UNINSTALLER', 'Uninstaller')"
+        "INSERT INTO `Signature` (`Signature`, `FileName`) VALUES ('Uninstaller', 'uninstall.exe')"
+        "INSERT INTO `DrLocator` (`Signature_`, `Path`, `Depth`) VALUES ('Uninstaller', '$INSTALLED', 0)"
+        "INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('AppSearch', 50)"
     ]
 }
 
@@ -58,5 +68,6 @@ fn msi(top: str, setup: str, target: str, must: bool) -> bool needs { std.sys.Fs
     for (name, kind, source, command) in msi_actions() {
         let _ = run(["msibuild", target.clone(), "-q", "INSERT INTO CustomAction (Action, Type, Source, Target) VALUES ('$name', $kind, '$source', '$command')"], top)?
     }
+    for query in msi_search() { let _ = run(["msibuild", target.clone(), "-q", query.clone()], top)? }
     true
 }

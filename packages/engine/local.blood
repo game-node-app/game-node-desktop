@@ -170,7 +170,24 @@ fn local_shown(mut c: Core) {
 }
 
 fn local_scan(mut c: Core, op: u64) { c.jobs.push(.Local(.Records { op, games: c.local.games.filter(|g| !g.r.removed) })) }
-fn local_scanned(mut c: Core) { show_sizes(mut c) }
+fn local_scanned(mut c: Core) { show_sizes(mut c); relink(mut c) }
+
+/// An older version lost the link of a game that took over a store game, and the time of one play then went to
+/// GameNode twice. A game whose program lies in the folder of an installed store game gets the link back, and
+/// GameNode takes back the measured time that the store counts. A game in another folder stays as it is: it may
+/// be a separate copy.
+fn relink(mut c: Core) {
+    // A change that runs would write its own copy of the game.
+    if c.local.busy { return }
+    let moved = false
+    for g in c.local.games.clone() {
+        if g.r.removed || !g.transferred.is_empty() { continue }
+        let .Some(e) = store_entry_of(c, g.r.executable) else { continue }
+        put_game(mut c, gn.store.LocalGame { transferred: e.key.clone(), ..g.clone() })
+        moved = true
+    }
+    if moved { measured_moved(mut c) }
+}
 
 // --- commands ----------------------------------------------------------------------------------
 
@@ -247,10 +264,17 @@ fn picked(mut c: Core, replace: str, game: Option<gn.store.LocalGame>, error: st
     finish(mut c, "")
 }
 
+/// The installed store game in whose folder this program lies.
+fn store_entry_of(c: Core, executable: str) -> Option<gn.library.Entry> {
+    for e in c.m.entries.values_view() {
+        if e.installed && e.provider != MANUAL && !e.install_dir.trim().is_empty() && holds(e.install_dir, executable) { return .Some(e.clone()) }
+    }
+    .None
+}
+
 /// A store already installed a game in the folder of this program.
 fn claim_of(c: Core, g: gn.store.LocalGame) -> Option<gn.contract.PendingClaim> {
-    for e in c.m.entries.values_view() {
-        if !e.installed || e.provider == MANUAL || e.install_dir.trim().is_empty() || !holds(e.install_dir, g.r.executable) { continue }
+    if store_entry_of(c, g.r.executable) is .Some(e) {
         let seconds: Option<i64> = .None
         if c.m.playtime.get_view(e.key) is .Some(p) && p.seconds is .Some(s) { seconds = .Some(s - p.elsewhere) }
         return .Some(gn.contract.PendingClaim {

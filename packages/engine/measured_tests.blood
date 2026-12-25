@@ -441,3 +441,52 @@ test "a DRM-free game goes only when no counter of a store can see the same play
     c.m.excluded.insert("manual:own")
     assert standing(c, "manual:own") == .Stays
 }
+
+fn drm_free(mut c: Core, id: str, exe: str, removed: bool) {
+    let g = gn.store.LocalGame { r: gn.contract.Registration { id: id.clone(), title: "Portal", executable: exe.clone(), root: gn.contract.folder_of(exe), removed }, identity: "i-$id" }
+    put_game(mut c, g.clone())
+    infer_game(mut c, g, .Some(gn.library.Game { id: 7u64, name: "Portal" }))
+}
+
+test "a DRM-free game in the folder of a store game gets its lost link back, and GameNode its time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-measured-link")?
+        defer dir.close()?
+        // The store game lies somewhere else at first.
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { game_dir: "/elsewhere/Portal" })
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            serve_as(lab, 200u32)
+            let c = Core.new(setup(dir.path()), 1000)
+            enter(mut c, lab)
+            allow(mut c)
+            drm_free(mut c, "g1", "/games/Portal/Portal.exe", false)
+            drm_free(mut c, "g2", "/other/Portal/Portal.exe", false)
+            drm_free(mut c, "g3", "/games/Portal/Old.exe", true)
+            for k in ["manual:g1", "manual:g2"] { session(mut c, k, 2000, 2600) }
+            c.m.request_scan()
+            wake(mut c, lab, 3000)
+            // As an older version left it: GameNode has the time of the game in the folder of the store.
+            assert at_server(c, lab, "manual:g1") == .Some((7u64, 600)) && at_server(c, lab, "manual:g2") == .Some((7u64, 600))
+            assert game_of(c, "g1") is .Some(g) && g.transferred.is_empty()
+
+            // A scan finds the store game in that folder.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.game_dir = "/games/Portal" })
+            c.m.request_scan()
+            wake(mut c, lab, 3100)
+            wake(mut c, lab, 3200)
+            assert game_of(c, "g1") is .Some(g) && g.transferred == "shop:10" && g.r.revision == 1u64
+            assert c.local.inferred.lookup("g1") is .Some(i) && i.revision == 1u64
+            assert row(c, "manual:g1") is .Some(r) && r.matched_name == .Some("Portal")
+            assert standing(c, "manual:g1") is .Stays && at_server(c, lab, "manual:g1") is .None
+            // A separate copy, and a removed game, stay as they are.
+            assert game_of(c, "g2") is .Some(g) && g.transferred.is_empty() && at_server(c, lab, "manual:g2") == .Some((7u64, 600))
+            assert game_of(c, "g3") is .Some(g) && g.transferred.is_empty()
+            // The link was saved.
+            assert sql"SELECT took_over_entry_key FROM local_games WHERE id = 'g1'".scalar<str>()? == "shop:10"
+            let again = Core.new(setup(dir.path()), 4000)
+            settle_all(mut again, lab)
+            assert game_of(again, "g1") is .Some(g) && g.transferred == "shop:10"
+        }
+    }
+}

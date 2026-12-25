@@ -178,7 +178,7 @@ fn stores_page(a: App, mut v: ui.View<Msg>, w: f32) {
     let failed: Vec<str> = []
     let busy = false
     if a.snap.library is .Some(l) {
-        list = l.providers.clone()
+        list = l.providers.filter(|p| p.id != gn.contract.EMULATED_PROVIDER)
         failed = l.failed_providers.clone()
         busy = l.scanning
         for f in l.failed_providers { if !list.any(|p| p.id == f) { list.push(gn.contract.ProviderCount { id: f.clone(), name: provider_name(a, f) }) } }

@@ -250,8 +250,10 @@ pub fn place<Msg>(mut v: ui.View<Msg>, anchor: ui.Rect, w: f32, h: f32, right: b
 }
 
 pub fn menu<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, anchor: ui.Rect, width: f32, right: bool, items: [MenuItem<Msg>], close: Msg) {
-    let p = menu_open(mut v, key, anchor, width, menu_height(items), right, close)
-    menu_rows(mut v, items)
+    let h = menu_height(items)
+    let p = menu_open(mut v, key, anchor, width, h, right, close)
+    // A list that is longer than the window scrolls.
+    if h > v.height() - 16.0 { v.scroll("s", ui.Box { h: .Fill, gap: 1.0 }, |mut v| { menu_rows(mut v, items) }) } else { menu_rows(mut v, items) }
     panel_end(mut v, move p)
 }
 

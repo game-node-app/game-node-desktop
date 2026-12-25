@@ -165,7 +165,7 @@ fn header(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView) -> f32 {
         parts.push(a.t("Library::no play in the last 90 days that GameNode knows of"))
     } else if l.layout.group is .None {
         parts.push(a.tn("Library::1 installed on this PC", "Library::{} installed on this PC", l.installed_total))
-        parts.push(a.tn("Library::1 store", "Library::{} stores", l.providers.len()))
+        parts.push(a.tn("Library::1 store", "Library::{} stores", l.providers.filter(|p| p.id != gn.contract.EMULATED_PROVIDER).len()))
     } else {
         let by = gn.text.lower(group_by_label(a, l.layout.group))
         parts.push(a.t1("Library::grouped by {}", by))
@@ -503,6 +503,7 @@ fn tile(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.contract.
             cover(a, mut v, "c", r.cover_file, r.title, cw, ch, gn.uikit.RADIUS_CONTROL, true, true)
             v.col("b", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, gap: 4.0, pad: ui.Insets.all(6.0) }, |mut v| {
                 if r.running { badge(mut v, "run", .PlayerPlayFilled, running_time(a, r), true) }
+                else if r.trouble is .Some(_) { badge(mut v, "bad", .AlertTriangle, a.t("Library::Not available"), false) }
                 else if r.installed { badge(mut v, "ins", .DeviceDesktop, a.t("Library::Installed"), false) }
                 if r.shared { badge(mut v, "fam", .UsersGroup, a.t("Library::Family"), false) }
                 if r.hidden { badge(mut v, "hid", .EyeOff, a.t("Library::Hidden"), false) }
@@ -531,7 +532,7 @@ fn tile(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.contract.
                 let i = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
                 dot(mut v, "d", 6.0, match_dot(r.status))
                 gn.uikit.icon(mut v, "i", provider_icon(a, r.provider), 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
-                gn.uikit.txt_fill(mut v, "p", provider_name(a, r.provider), i)
+                gn.uikit.txt_fill(mut v, "p", origin_name(a, r), i)
                 let fact = match sort_fact(a, r, l.layout.sort.key) {
                     .Some(t) => t
                     .None => if l.layout.sort.key is .Achievements | .TimeToFinish | .SizeOnDisk { a.t("Library::Unknown") } else { short_time(a, r.playtime.seconds) }
@@ -639,6 +640,7 @@ fn table_row(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.cont
                 let n: u64 = 0
                 if r.execution is .Some(e) { execution_badge(a, mut v, "ex", e, false); n = 1u64 }
                 if r.running { flag(mut v, "run", .Some(.PlayerPlayFilled), running_time(a, r), dimmed, mut n, gn.uikit.COLOR_SUCCESS) }
+                else if r.trouble is .Some(_) { flag(mut v, "bad", .Some(.AlertTriangle), a.t("Library::Not available"), dimmed, mut n, gn.uikit.COLOR_WARNING) }
                 else if r.installed { flag(mut v, "ins", .Some(.DeviceDesktop), a.t("Library::Installed"), dimmed, mut n, gn.uikit.COLOR_SUCCESS) }
                 else { flag(mut v, "not", .Some(.Download), a.t("Library::Not installed"), dimmed, mut n) }
                 if r.shared { flag(mut v, "fam", .Some(.UsersGroup), a.t("Library::Family shared"), dimmed, mut n) }
@@ -649,7 +651,7 @@ fn table_row(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.cont
         })
         v.row("s", ui.Box { w: .Fixed { pt: 130.0 }, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
             gn.uikit.icon(mut v, "i", provider_icon(a, r.provider), 14.0, gn.uikit.rgb(dimmed), 2.0)
-            gn.uikit.txt_fill(mut v, "t", provider_name(a, r.provider), body)
+            gn.uikit.txt_fill(mut v, "t", origin_name(a, r), body)
         })
         v.row("g", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug, align: .Center }, |mut v| {
             if r.gamenode is .Some(g) { let (label, tone) = status_pill(a, g.status); gn.uikit.pill(mut v, "p", label, tone) }

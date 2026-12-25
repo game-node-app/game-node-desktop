@@ -8,7 +8,7 @@ namespace gn.views
 pub enum Page { Home, Library, Catalog, Diary, Summary, SignIn }
 
 @derive(Copy, Eq, Show)
-pub enum Topic { Account, Stores, DrmFree, Backups, General, Tools, Plugins, About }
+pub enum Topic { Account, Stores, DrmFree, Emulators, Backups, General, Tools, Plugins, About }
 
 /// The open menu or popover; there is one at a time.
 @derive(Eq)
@@ -22,6 +22,8 @@ pub enum Dialog {
     Licenses, Log, Report, UpdateNotes, DiscardDraft, SyncInfo, RemovePlugin(str), EditSession(str)
     /// The copies of the data of the app, the question before one of them is used, and the one before an empty start.
     DataCopies, DataRestore(str), DataEmpty
+    /// The folders that wait for the user, the form of an emulator, a folder that goes away, and the title of a game.
+    FolderOffers, EmulatorForm, RemoveGameFolder(str), GameTitle(str)
 }
 
 pub struct Toast {
@@ -116,6 +118,8 @@ pub enum Msg {
     Share { key: str, picks: Vec<str> }
     SharePick(str)
     SaveEditor(str)
+    /// Opens the form of an emulator that the user described.
+    EditEmulator(str)
     /// Another program of the same folder, for the game editor.
     EditorTarget(str)
 }
@@ -146,6 +150,8 @@ pub struct App {
     /// The same for the summary, and its period.
     before_summary: Page = .Home
     summary_open: bool = false
+    /// The engine fills the page of the emulators.
+    watching: bool = false
     summary_at: Option<gn.contract.Period> = .None
     /// The captures that come first in the window that sends them, and the picked ones.
     share_first: Vec<str> = []
@@ -274,6 +280,7 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     pages(mut a, s)
     leave_diary(mut a)
     leave_summary(mut a)
+    emulation_changes(mut a, s)
     if a.page is .Summary && s.summary is .Some(x) { a.summary_at = .Some(x.period) }
     let called = if s.raise != a.snap.raise { s.raise_game.clone() } else { "" }
     a.snap = move s
@@ -315,6 +322,7 @@ pub fn on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHo
     update(mut a, move msg, mut cmds)
     leave_diary(mut a)
     leave_summary(mut a)
+    watch_emulators(mut a)
     for cmd in std.mem.take(mut a.window_out) { let _ = ui.window_command(ui.main_window(), cmd) }
     if resized { a.maximized = ui.window_state(ui.main_window()).maximized }
     // When the program quits instead, its end saves the place.
@@ -358,7 +366,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Untip => a.tip = ""
         .CloseMenu => close_menu(mut a)
         .Show(d) => { close_menu(mut a); open(mut a, move d, mut cmds) }
-        .Hide => { if !a.dialogs.is_empty() { let gone = try { a.dialogs.pop()? } catch { NotFound => .DiscardDraft }; if gone is .Discovery { send(mut a, .Local(.DismissFound)) } } }
+        .Hide => { if !a.dialogs.is_empty() { let gone = try { a.dialogs.pop()? } catch { NotFound => .DiscardDraft }; if gone is .Discovery { send(mut a, .Local(.DismissFound)) }; if gone is .FolderOffers { send(mut a, .Emulation(.AddFolders([]))) }; if gone is .EmulatorForm { send(mut a, .Emulation(.DiscardDraft)) } } }
         .Settings(t) => {
             close_menu(mut a)
             let shown = a.showing(.Settings)
@@ -455,6 +463,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Share { key, picks } => { close_menu(mut a); open_share(mut a, key, picks) }
         .SharePick(file) => share_pick(mut a, file)
         .SaveEditor(key) => save_editor(mut a, key)
+        .EditEmulator(id) => { close_menu(mut a); edit_emulator(mut a, id) }
         .EditorTarget(exe) => {
             close_menu(mut a)
             let games = a.lines_of("ed-game")
@@ -495,6 +504,7 @@ fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) {
         .EditSession(id) => fill_session(mut a, id)
         .RemoveLocal(_) => a.values.insert("remove-again", "")
         .Discovery => a.values.insert("found-again", "")
+        .GameTitle(key) => { let title = emulated_title(a, key); a.set_text("game-title", title); want(mut a, "game-title") }
         .DataCopies => send(mut a, .Copies(.Load))
         .Log => { a.values.insert("log-copied", ""); send(mut a, .LoadLog) }
         .Report => { a.values.insert("log-copied", ""); a.values.insert("report-log", "1"); a.scrolls.insert("report", 0.0); send(mut a, .LoadReport { titles: false }) }
@@ -568,6 +578,8 @@ fn launch_or_install(mut a: App, key: str) {
     let kind: Option<gn.contract.LaunchKind> = .None
     if a.snap.library is .Some(l) { for r in l.rows { if r.key == key { kind = primary_action(a, r) } } }
     if kind is .Some(k) { send(mut a, .Launch { key: key.clone(), kind: k }) }
+    // The details say why it cannot start.
+    else if a.snap.library is .Some(l) && l.rows.any(|r| r.key == key && r.trouble is .Some(_)) && !l.layout.detail_open { send(mut a, .Library(.SetDetailOpen(true))) }
 }
 
 /// Goes on with "Match…" for many games: the next one, or back to the first selection.

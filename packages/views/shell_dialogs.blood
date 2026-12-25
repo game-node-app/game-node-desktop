@@ -23,9 +23,10 @@ fn App.shows(a: App, n: Need) -> bool {
     }
 }
 
-const TOPICS: [(str, str, Topic, Need); 12] = [
+const TOPICS: [(str, str, Topic, Need); 14] = [
     ("settings.account", "settings.sessionAndIdentity", .Account, .Always), ("settings.account", "settings.sync", .Account, .Always), ("settings.account", "settings.playtimeSource", .Account, .Always)
     ("settings.stores", "settings.detectedStores", .Stores, .Always), ("settings.stores", "drmFree.drmFreeGames", .Stores, .Local), ("settings.stores", "settings.familyMember", .Stores, .Always)
+    ("settings.nav.emulators", "settings.emulators.list", .Emulators, .Always), ("settings.nav.emulators", "settings.emulators.folders", .Emulators, .Always)
     ("plugins.navTitle", "plugins.navDescription", .Plugins, .Always), ("settings.backups", "settings.automaticProtection", .Backups, .Local), ("settings.backups", "Backup destination", .Backups, .Local)
     ("settings.tools", "Tool download cache", .Tools, .ToolCache), ("settings.tools", "Supported tools", .Tools, .Tools), ("settings.about", "settings.aboutGamenodeDesktop", .About, .Always)
 ]
@@ -43,7 +44,8 @@ fn hits(a: App) -> Vec<Hit> {
         if out.len() >= 5u64 { break }
         let action = if e.installed { "Palette::Play" } else if l.rows.any(|r| r.key == e.key && r.owned) { "Palette::Install" } else { "Palette::Open" }
         let time = if e.seconds is .Some(_) { short_time(a, e.seconds) } else { "" }
-        let note = if !e.installed { a.t1("Palette::{} · Not installed", e.provider_name) } else if time.is_empty() { "${e.provider_name} · ${a.t("Library::Installed")}" } else { a.t2("Palette::{} · Installed · {}", e.provider_name, time) }
+        let from = if e.console.is_empty() { e.provider_name.clone() } else { e.console.clone() }
+        let note = if !e.installed { a.t1("Palette::{} · Not installed", from) } else if time.is_empty() { "$from · ${a.t("Library::Installed")}" } else { a.t2("Palette::{} · Installed · {}", from, time) }
         out.push(Hit { group: games.clone(), label: e.title.clone(), found: .Game { key: e.key.clone(), action: action.clone(), note } })
     }
     let list = l.layout.view is .List

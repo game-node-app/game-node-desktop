@@ -19,7 +19,11 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
             .Settings => settings(a, mut v)
             .Discovery => discovery(a, mut v)
             .LocalEditor(key) => editor(a, mut v, key)
-            .RemoveLocal(key) => remove_local(a, mut v, key)
+            .RemoveLocal(key) => { if gn.contract.is_emulated_key(key) { remove_game(a, mut v, key) } else { remove_local(a, mut v, key) } }
+            .FolderOffers => folder_offers(a, mut v)
+            .EmulatorForm => emulator_form(a, mut v)
+            .RemoveGameFolder(id) => remove_game_folder(a, mut v, id)
+            .GameTitle(key) => game_title_dialog(a, mut v, key)
             .Saves(key) => saves(a, mut v, key)
             .Licenses => licenses(a, mut v)
             .Log => recent_log(a, mut v)
@@ -41,7 +45,7 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
         for d in a.dialogs { if d is .Share(key) { share_dialog(a, mut v, key) } }
     }
     plugin_dialogs(a, mut v)
-    if a.menu is .Select(name) && (!a.showing(.Settings) || name.starts_with("plugin-choice:")) { pick_menu(a, mut v, name) }
+    if a.menu is .Select(name) && (!a.showing(.Settings) || name.starts_with("plugin-choice:") || name.starts_with("offer-console:")) { pick_menu(a, mut v, name) }
     if a.signed_in() && !a.snap.sync.explained && !a.showing(.SyncInfo) { sync_info(a, mut v) }
 }
 
@@ -88,6 +92,8 @@ fn pick_menu(a: App, mut v: ui.View<Msg>, name: str) {
             for n in KEEP { items.push(choice_item(a.tp("drmFree.mostRecentCopies", [("n", "$n")]), n == retention_of(a, p), if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .None, retention: .Some(n) })) } else { .None })) }
         }
         "plugin-choice" => { if a.snap.plugin_view.form is .Some(f) { for x in f.fields { if x.key == rest { for o in x.options { items.push(choice_item(o.1, o.0 == a.value(form_name(rest)), .Set { name: form_name(rest), value: o.0.clone() })) } } } } }
+        "offer-console" => { for c in a.snap.emulation.names { items.push(choice_item(c.name, c.id == offer_console(a, rest), .Set { name: name.clone(), value: c.id.clone() })) } }
+        "game-emulator" => items = game_emulator_menu(a, rest)
         "tool-version" => { if a.snap.tools.modal is .Some(t) { for n in 0..t.available_versions.len() { let r = t.available_versions[n].version.clone(); items.push(choice_item(tool_release_label(a, t, n), t.selected_version is .Some(x) && x == r, .Do(.Tool(.SelectVersion(r))))) } } }
         "tool-proxy" => { if a.snap.tools.modal is .Some(t) { for d in gn.contract.PROXY_DLLS { items.push(choice_item("$d.dll", d == t.selected_proxy, .Do(.Tool(.SelectProxy(d.clone()))))) } } }
         _ => {}

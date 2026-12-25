@@ -210,13 +210,17 @@ fn candidate_is(x: gn.contract.Candidate, g: gn.store.LocalGame) -> bool {
     false
 }
 
-/// A game that comes back keeps its id, and so its play time and its saves.
+/// What a new registration of a known game keeps of the old one: the id, and so its play time and its saves; the
+/// next revision; the custom cover; and the store entry whose play it took over.
+fn kept_from(old: gn.store.LocalGame, new: gn.store.LocalGame) -> gn.store.LocalGame {
+    gn.store.LocalGame { r: gn.contract.Registration { id: old.r.id.clone(), revision: old.r.revision + 1u64, custom_cover: old.r.custom_cover.clone(), ..new.r.clone() }, transferred: old.transferred.clone(), ..new.clone() }
+}
+
+/// A game that comes back is the old one.
 fn take_identity(c: Core, mut g: gn.store.LocalGame) {
     for old in c.local.games {
         if !old.r.removed || !(old.identity == g.identity || same_text(old.r.root, g.r.root) || same_text(old.r.executable, g.r.executable)) { continue }
-        g.r.id = old.r.id.clone()
-        g.r.revision = old.r.revision + 1u64
-        g.r.custom_cover = old.r.custom_cover.clone()
+        g = kept_from(old, g)
         return
     }
 }
@@ -227,14 +231,17 @@ fn picked(mut c: Core, replace: str, game: Option<gn.store.LocalGame>, error: st
     let g = found.clone()
     if !replace.is_empty() {
         let .Some(old) = game_of(c, replace) else { local_failed(mut c, bad_target()); return }
-        g.r = gn.contract.Registration { id: old.r.id.clone(), title: old.r.title.clone(), revision: old.r.revision + 1u64, arguments: old.r.arguments.clone(), custom_cover: old.r.custom_cover.clone(), ..g.r.clone() }
+        g = kept_from(old, g)
+        g.r.title = old.r.title.clone()
+        g.r.arguments = old.r.arguments.clone()
         put_game(mut c, g)
         finish(mut c, "")
         return
     }
     for old in c.local.games.clone() { if !old.r.removed && old.identity == g.identity { c.m.reveal_entry(old.key()); return } }
     take_identity(c, mut g)
-    if claim_of(c, g) is .Some(claim) { c.snap.local.pending_claim = .Some(claim); c.local.draft = .Some(move g); return }
+    // A game that comes back with its link was answered for already.
+    if g.transferred.is_empty() && claim_of(c, g) is .Some(claim) { c.snap.local.pending_claim = .Some(claim); c.local.draft = .Some(move g); return }
     put_game(mut c, g)
     c.m.reveal_entry(g.key())
     finish(mut c, "")
@@ -418,7 +425,7 @@ fn take_offers(mut c: Core, offers: Vec<Offer>) -> Vec<str> {
         let known = false
         for old in c.local.games {
             if !old.r.removed && old.identity == g.identity { known = true }
-            if old.r.removed && old.rediscovery && (old.identity == g.identity || candidate_is(x, old)) { g.r.id = old.r.id.clone(); g.r.revision = old.r.revision + 1u64 }
+            if old.r.removed && old.rediscovery && (old.identity == g.identity || candidate_is(x, old)) { g = kept_from(old, g) }
         }
         if known { continue }
         put_game(mut c, g)
@@ -482,7 +489,7 @@ fn reviewed(mut c: Core, games: Vec<(str, gn.store.LocalGame)>, error: str) {
                 if old.r.removed { continue }
                 if old.identity == g.identity { g = old.clone(); kept = true; break }
                 // The check added this game with another of its programs.
-                if same_text(old.r.root, x.root) { g.r.id = old.r.id.clone(); g.r.revision = old.r.revision + 1u64; g.r.custom_cover = old.r.custom_cover.clone() }
+                if same_text(old.r.root, x.root) { g = kept_from(old, g); g.r.arguments = old.r.arguments.clone() }
             }
             if !kept { put_game(mut c, g) }
             if x.suggestion is .Some(s) { infer_game(mut c, g, .Some(gn.library.Game { id: s.game_id, name: s.title.clone(), release_year: s.year })) }

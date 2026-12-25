@@ -107,6 +107,8 @@ fn tool_dialog(a: App, mut v: ui.View<Msg>, t: gn.contract.ToolModalView) {
     let have: Option<gn.contract.GameToolView> = .None
     for x in t.tools { if x.tool_id == t.active_tool_id { have = .Some(x.clone()) } }
     let installed = have is .Some(x) && x.state is .Installed | .Updating
+    // A removal that failed leaves its record, and the engine takes it again.
+    let removable = installed || have is .Some(y) && y.state is .Uninstalling
     let busy = tool_busy(a, t)
     let guard = if t.inspection is .Some(n) { n.anticheat.clone() } else { gn.contract.AntiCheatReport {} }
     let blocked = !guard.detected.is_empty() && !t.anticheat_confirmed
@@ -160,7 +162,7 @@ fn tool_dialog(a: App, mut v: ui.View<Msg>, t: gn.contract.ToolModalView) {
     let removing = t.operation is .Some(op) && op is .Uninstalling
     let going = t.operation is .Some(op) && op is .Installing { .. } | .Updating { .. }
     gn.uikit.modal_end(mut v, move m, |e| drag("tools", e), |mut v| {
-        if installed { gn.uikit.button(mut v, "un", a.t(if removing { "tools.uninstalling" } else { "tools.uninstall" }), gn.uikit.Btn { kind: .Danger, h: 32.0, disabled: off }, .Do(.Tool(.Uninstall))) }
+        if removable { gn.uikit.button(mut v, "un", a.t(if removing { "tools.uninstalling" } else { "tools.uninstall" }), gn.uikit.Btn { kind: .Danger, h: 32.0, disabled: off }, .Do(.Tool(.Uninstall))) }
         if !has_tools(a) {
             gn.uikit.flex(mut v, "x")
             gn.uikit.button(mut v, "c", a.t("tools.cancel"), gn.uikit.Btn { h: 32.0 }, close.clone())

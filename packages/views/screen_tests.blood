@@ -1176,10 +1176,10 @@ test "game tools are offered only where they are supported, or when a tool is th
     assert more > 0u64 && more + 1u64 == more_tool
 }
 
-fn linux_tool_rig() -> Rig {
+fn linux_tool_rig(state: gn.contract.ToolInstallState = .Installed) -> Rig {
     let s = signed_snapshot()
     s.info.windows = false
-    let have = gn.contract.GameToolView { tool_id: "any", name: "Any Tool", version: "1.0" }
+    let have = gn.contract.GameToolView { tool_id: "any", name: "Any Tool", version: "1.0", state }
     s.tools = gn.contract.ToolsView { installed: [("shop:1", have.clone())], catalog: [gn.contract.ToolCatalogItem { id: "any", name: "Any Tool", config_file: "any.ini" }], modal: .Some(gn.contract.ToolModalView { entry_key: "shop:1", title: "A", active_tool_id: "any", tools: [have] }) }
     rig(system_app(move s))
 }
@@ -1194,6 +1194,23 @@ test "the tools of a game offer only to remove them where tools are not supporte
     r.click("$foot/un")
     assert r.a.out.any(|c| c is .Tool(x) && x is .Uninstall)
     assert !r.a.out.any(|c| c is .Tool(x) && x is .Install | .Update)
+}
+
+test "a removal of a tool that failed can be tried again" {
+    let r = linux_tool_rig(.Uninstalling)
+    r.click("tools/at/win/c/foot/un")
+    assert r.a.out.any(|c| c is .Tool(x) && x is .Uninstall)
+}
+
+test "Enter takes the last result when results went away under an open palette" {
+    let r = rig(system_app(system_snapshot(true)))
+    r.send_msg(.Show(.Palette))
+    r.a.set_text("palette", "tools")
+    let n = hits(r.a).len()
+    assert n > 0u64
+    r.a.palette_at = n + 3u64
+    r.send_msg(.Palette(.Run))
+    assert !r.a.dialogs.any(|d| d is .Palette)
 }
 
 fn tools_page_rig(cached: u64) -> Rig {

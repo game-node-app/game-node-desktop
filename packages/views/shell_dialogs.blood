@@ -89,6 +89,8 @@ fn palette_step(mut a: App, move step: PaletteStep, mut cmds: ui.Cmds<Msg>) {
     let all = hits(a)
     if all.is_empty() { return }
     let n = all.len()
+    // A result can go away while the palette is open, for example when the saved copies of the tools are deleted.
+    a.palette_at = std.num.min<u64>(a.palette_at, n - 1u64)
     let run = n
     match step {
         .Down => { a.palette_at = (a.palette_at + 1u64) % n }
@@ -97,7 +99,7 @@ fn palette_step(mut a: App, move step: PaletteStep, mut cmds: ui.Cmds<Msg>) {
         .Run => { run = a.palette_at }
         .Pick(x) => { run = x }
         .Menu => {
-            let at = std.num.min<u64>(a.palette_at, n - 1u64)
+            let at = a.palette_at
             if all[at].found is .Game { key, .. } {
                 let k = key.clone()
                 a.dialogs.retain(|x| !(x is .Palette))

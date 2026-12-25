@@ -142,7 +142,7 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
             Inbox.put(.Launched { seq, error })
         }
         .Infer { api, account, id, revision, who, ids } => {
-            let answer = try { Option.Some(catalog_game(api, who, ids)?) } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected)); return }, _ => Option<Option<gn.library.Game>>.None }
+            let answer = try { Option.Some(catalog_game(api, who, ids)?) } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected(api.session_no))); return }, _ => Option<Option<gn.library.Game>>.None }
             if answer is .Some(game) { tell(.Inferred { id: id.clone(), revision, account: account.clone(), game }) }
         }
         .Suggest { api, title, years } => {
@@ -151,7 +151,7 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
                 let (games, _) = api.search(title)?
                 let list = gn.library.rank_suggestions(title, years, games)
                 if !list.is_empty() { best = .Some(list[0].clone()) }
-            } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected)); tell(.Suggested { title: title.clone(), best: .None, rejected: true }); return }, _ => {} }
+            } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected(api.session_no))); tell(.Suggested { title: title.clone(), best: .None, rejected: true }); return }, _ => {} }
             tell(.Suggested { title: title.clone(), best, rejected: false })
         }
         .RefreshManifest { tool, now } => refresh_manifest(tool, now)

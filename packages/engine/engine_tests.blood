@@ -498,3 +498,99 @@ test "saved data that cannot be read stays as it is" {
         provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { unreadable(dir.path(), lab)? }
     }
 }
+
+fn gamenode_sign_in(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, nonce: str) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    c.nonce = nonce.clone()
+    c.handle(.Command(.Auth(.StartSignIn(.Google))))
+    settle_all(mut c, lab)
+    c.handle(.Outside("app.gamenode://home?desktop_attempt=$nonce&cookie=better-auth.session_token%3Dtok.sig%3B%20Path%3D%2F"))
+    settle_all(mut c, lab)
+}
+
+/// Runs the old jobs against a server that refuses, and hands their answers to the core.
+fn run_refused(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, jobs: Vec<Job>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.refuse = true })
+    for j in jobs { run_job(j.clone()) }
+    std.sync.Shared.with_mutex(lab, |mut l| { l.refuse = false })
+    for m in std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox)) { c.handle(m.clone()) }
+    settle_all(mut c, lab)
+}
+
+fn late_jobs(c: Core) -> Vec<Job> {
+    let api = api_of(c)
+    [
+        Job.Lib { api: api.clone(), covers: c.setup.paths.covers_dir(), effect: .SyncAccount(999u64) },
+        Job.Local(.Infer { api: api.clone(), account: c.m.account.clone(), id: "x", revision: 1u64, who: Identity { title: "Portal", strong: true, conflict: false }, ids: [] }),
+        Job.Local(.Suggest { api: api.clone(), title: "Portal", years: [] }),
+    ]
+}
+
+test "a late refusal of an old session does not end the new one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-late")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            // Jobs of the guest, sent before anybody signed in.
+            let guest = late_jobs(c)
+            gamenode_sign_in(mut c, lab, "n1")
+            assert c.snap.auth is .SignedIn(_)
+            run_refused(mut c, lab, guest)
+            assert c.snap.auth is .SignedIn(_)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("session")) is .Some(_)
+
+            let old = late_jobs(c)
+            c.handle(.Command(.Auth(.SignOut)))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedOut
+            gamenode_sign_in(mut c, lab, "n2")
+            assert c.snap.auth is .SignedIn(_)
+            c.lines = []
+            run_refused(mut c, lab, old)
+            assert c.snap.auth is .SignedIn(_)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("session")) is .Some(_)
+            // The log does not tell of a refusal that ended nothing.
+            assert c.lines.any(|l| l.contains("INFO GameNode refused a request of an earlier session")) && !c.lines.any(|l| l.contains("refused the session"))
+
+            // A refusal of the present session still ends it.
+            run_refused(mut c, lab, [late_jobs(c)[0].clone()])
+            assert c.snap.auth is .SignedOut
+            assert c.lines.any(|l| l.contains("WARN GameNode refused the session"))
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("session")) is .None
+        }
+    }
+}
+
+test "a late refusal of play time from an old library changes nothing, and one of the present session signs out" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-late-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            gamenode_sign_in(mut c, lab, "n1")
+            let old = c.play.gen
+            c.handle(.Command(.Auth(.SignOut)))
+            settle_all(mut c, lab)
+            gamenode_sign_in(mut c, lab, "n2")
+            assert c.snap.auth is .SignedIn(_) && c.play.gen != old
+            c.handle(.Submitted { gen: old, results: [], stopped: .Unauthorized })
+            c.handle(.MeasuredRead { gen: old, list: [], error: .Some(.Unauthorized) })
+            c.handle(.MeasuredSent { gen: old, list: [], taken: [], error: .Some(.Unauthorized) })
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedIn(_)
+            c.handle(.Submitted { gen: c.play.gen, results: [], stopped: .Unauthorized })
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedOut && std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup("session")) is .None
+            gamenode_sign_in(mut c, lab, "n3")
+            c.handle(.MeasuredRead { gen: c.play.gen, list: [], error: .Some(.Unauthorized) })
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedOut
+        }
+    }
+}

@@ -33,8 +33,9 @@ pub enum AuthEvent {
     Stored { op: u64, ok: bool }
     SignedOut { op: u64, confirmed: bool, deleted: bool }
     Deleted(bool)
-    /// A request of the signed-in account was refused with 401.
-    Rejected
+    /// A request was refused with 401. It carries `Api.session_no` of the request: only the present
+    /// session ends, so a late answer of an old session or of a request without one changes nothing.
+    Rejected(u64)
 }
 
 enum State {
@@ -54,6 +55,8 @@ pub struct Auth {
     started: i64 = 0
     pub notice: Option<gn.contract.Notice> = .None
     op: u64 = 0
+    /// Grows by one with each verified session; never sent to the server.
+    serial: u64 = 0
     pub fx: Vec<AuthEffect> = []
     pub now: i64 = 0
 }
@@ -73,6 +76,9 @@ pub fn Auth.user(a: Auth) -> Option<gn.contract.User> { match a.state { .SignedI
 
 /// The credential of the verified session; requests for the account use it.
 pub fn Auth.verified(a: Auth) -> Option<SessionCredential> { match a.state { .SignedIn(_) => a.credential.clone(), _ => .None } }
+
+/// The number of the verified session, or 0 while nobody is signed in.
+pub fn Auth.session(a: Auth) -> u64 { if a.state is .SignedIn(_) { a.serial } else { 0u64 } }
 
 /// The saved session is being checked, so the last account is still the right one to show.
 pub fn Auth.restoring(a: Auth) -> bool { a.state is .Verifying { restore: true } | .RestoreFailed }
@@ -166,6 +172,7 @@ fn checked(mut a: Auth, op: u64, result: Checked) {
     if op != a.op { return }
     match result {
         .Ok(user) => {
+            a.serial += 1u64
             a.state = .SignedIn(user.clone())
             a.notice = .None
             if !restore { if a.credential.clone() is .Some(c) { a.fx.push(.Store { op, credential: c.clone() }) } }
@@ -217,8 +224,8 @@ pub fn Auth.event(mut a: Auth, ev: AuthEvent) {
             a.notice = if !deleted { .Some(.CredentialDeleteFailed) } else if !confirmed { .Some(.SignOutNotConfirmed) } else { .None }
         }
         .Deleted(ok) => { if !ok && a.state is .SignedOut { a.notice = .Some(.CredentialDeleteFailed) } }
-        .Rejected => {
-            if !(a.state is .SignedIn(_)) { return }
+        .Rejected(session) => {
+            if session == 0u64 || session != a.session() { return }
             a.op += 1u64
             drop_to_signed_out(mut a, .SessionRejected)
             a.fx.push(.DeleteCredential)

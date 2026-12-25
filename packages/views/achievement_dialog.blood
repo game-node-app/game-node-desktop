@@ -85,8 +85,9 @@ fn ach_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.AchievementRecord
 }
 
 fn ach_note(a: App, x: gn.contract.AchievementListView, shown: u64) -> str {
+    if x.unreadable { return a.t("Library::The saved achievements of this game could not be read.") }
     if x.state is .None { return a.t("Library::Loading achievements…") }
-    if x.state is .Some(s) && s is .None { return a.t("Library::This game has no achievements.") }
+    if x.state is .Some(s) && (s is .None || (s is .Ready && x.all == 0u64)) { return a.t("Library::This game has no achievements.") }
     if x.state is .Some(s) && s is .Failed && x.achievements.is_empty() {
         return if x.failure is .Some(e) && e is .Privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", x.provider_name) } else { a.t("Library::Achievements could not be loaded.") }
     }

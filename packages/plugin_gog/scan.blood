@@ -38,7 +38,6 @@ fn good_number(id: str) -> bool {
     true
 }
 
-fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
 fn is_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .File } catch { _ => false } }
 
 /// A path without the separators at its end. `C:\` keeps its own.
@@ -94,7 +93,7 @@ fn arguments(line: str) -> Vec<str> {
 fn program(folder: str, path: str, line: str, work: str) -> Option<gn.plugin.LaunchTarget> needs { std.sys.Fs } {
     if path.is_empty() || !is_file(gn.os.join(folder, native(path))) { return .None }
     let start = if work.is_empty() { folder.clone() } else { gn.os.join(folder, native(work)) }
-    .Some(gn.plugin.LaunchTarget { root: folder.clone(), path: path.clone(), arguments: arguments(line), working_directory: if is_folder(start) { start } else { folder.clone() } })
+    .Some(gn.plugin.LaunchTarget { root: folder.clone(), path: path.clone(), arguments: arguments(line), working_directory: if gn.plugin_sdk.real_folder(start).is_empty() { folder.clone() } else { start } })
 }
 
 /// How the game starts without GOG Galaxy: the main task of its file, or what the registry says.
@@ -117,14 +116,18 @@ fn game(key: str, last: str, client: str) -> Option<gn.plugin.Record> needs { gn
     let id = value(key, "gameID")
     if id.is_empty() { id = last.clone() }
     let folder = trimmed(value(key, "path"))
-    if !good_number(id) || !value(key, "dependsOn").is_empty() || folder.is_empty() || !is_folder(folder) { return .None }
+    if !good_number(id) || !value(key, "dependsOn").is_empty() || folder.is_empty() { return .None }
+    // Windows reports a running program with its real path. The target keeps the folder of the registry: GOG Galaxy knows
+    // the game by it, and the user approved the start with it.
+    let real = gn.plugin_sdk.real_folder(folder)
+    if real.is_empty() { return .None }
     let info = try { std.json.Cursor.new(std.sys.Fs.read(gn.os.join(folder, "goggame-$id.info"))?).decode<Info>()? } catch { _ => Info {} }
     let main = text(info.root_game_id)
     if !main.is_empty() && main != id { return .None }
     let name = value(key, "gameName")
     if name.is_empty() { name = text(info.name) }
     .Some(gn.plugin.Record {
-        id: id.clone(), name: if name.is_empty() { .None } else { .Some(name) }, install_dir: folder.clone()
+        id: id.clone(), name: if name.is_empty() { .None } else { .Some(name) }, install_dir: real
         target: if client.is_empty() { own_program(key, folder, info) } else { .Some(by_client(client, id, folder)) }
     })
 }

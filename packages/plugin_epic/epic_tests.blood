@@ -85,3 +85,19 @@ test "the account gives its games and their play time" {
         assert std.sync.Shared.with_mutex(asked, |mut l| l.all(|r| r.headers.any(|h| h.1 == "Bearer now")))
     }
 }
+
+test "linked folders of the launcher and of a game are followed" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("epic")?
+        defer dir.close()?
+        let base = gn.plugin_sdk.real_folder(dir.path())
+        for d in ["data", "items", "disk/Fir", "games"] { std.sys.Fs.make_dir_all("$base/$d")? }
+        for l in [("disk/Fir", "games/Fir"), ("items", "data/Manifests"), ("data", "launcher"), ("gone", "games/Oak")] { std.sys.Fs.symlink("$base/${l.0}", "$base/${l.1}")? }
+        for g in ["Fir", "Gone", "Oak"] { std.sys.Fs.write("$base/items/$g.item", std.bytes.of_str("{\"AppName\":\"$g\",\"InstallLocation\":\"$base/games/$g\",\"AppCategories\":[\"games\"]}"))? }
+        let a = scan(["$base/launcher"])?
+        // A folder that is not there now keeps the path of the file.
+        assert [r.install_dir.clone() for r in a.records] == ["$base/disk/Fir", "$base/games/Gone", "$base/games/Oak"]
+        assert a.root == Option.Some("$base/data")
+    }
+}

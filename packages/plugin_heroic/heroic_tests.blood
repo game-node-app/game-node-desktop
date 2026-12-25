@@ -90,3 +90,21 @@ test "no Heroic is no failure, and a file of another format is one" {
         }
     }
 }
+
+test "a linked folder of Heroic is read, and two paths to it give each game once" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let base = gn.plugin_sdk.real_folder(dir.path())
+        let (real, link) = (std.path.join(base, "dotfiles/heroic"), std.path.join(base, "heroic"))
+        t_put(real, t_whole())?
+        std.sys.Fs.symlink(real, link)?
+        std.sys.Fs.symlink(std.path.join(base, "gone"), std.path.join(base, "broken"))?
+        let direct = scan([real.clone()])?
+        let a = scan([std.path.join(base, "broken"), link.clone()])?
+        assert a.records.len() == 9u64 && [t_line(r) for r in a.records] == [t_line(r) for r in direct.records]
+        assert a.root == Option.Some(real.clone())
+        assert [t_line(r) for r in scan([link, real])?.records] == [t_line(r) for r in direct.records]
+    }
+}

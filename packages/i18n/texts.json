@@ -1372,6 +1372,7 @@
   "settings.unsaved.saved": ["Settings saved","Configurações salvas"],
   "settings.unsaved.title": ["Unsaved changes","Alterações não salvas"],
   "settings.youHaveUnsavedChangesDoYouWant": ["You have unsaved changes. Do you want to discard them?","Você tem alterações não salvas. Deseja descartá-las?"],
+  "setup.badFolder": ["This folder cannot be used. Give a full folder, such as D:\\Games\\GameNode.","Esta pasta não pode ser usada. Informe uma pasta completa, como D:\\Games\\GameNode."],
   "setup.badPackage": ["This file is damaged. Download it again.","Este arquivo está danificado. Baixe de novo."],
   "setup.cancel": ["Cancel","Cancelar"],
   "setup.close": ["Close","Fechar"],

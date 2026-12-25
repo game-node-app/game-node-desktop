@@ -27,8 +27,10 @@
 - [x] 1.4 Open `com.epicgames.launcher://apps/<artifactId>?action=launch` and record whether it works.
   - Completion: on 2026-12-25 the short form started Prison Architect, with the address given to the
     AppImage while the launcher was open. The launcher completed the three ids itself.
-- [ ] 1.4a Try the short form with `action=install` for a game that is not installed, and `action=launch`
-  while the launcher is closed.
+- [ ] 1.4a Try the short form with `action=install` for a game that is not installed.
+- [x] 1.4b Try `action=launch` while the launcher is in the tray and while it is closed.
+  - Completion: on 2026-12-25 both started Prison Architect without a click. With the launcher closed, the
+    new process became the launcher. Ending it did not end the game.
 - [x] 1.5 With the launcher and a game running, record from `/proc`: the process whose `exe` is the
   AppImage file, the `exe` of each process of the game, and which of them have
   `STEAM_COMPAT_DATA_PATH`. Record only this variable, not the whole environment.
@@ -75,6 +77,10 @@
   process. Document the AppImage/desktop-entry integration requirement in
   `docs/epic-games-store.md`.
 
+- [ ] 5.4 Start `xdg-open` in its own session and wait at most five seconds, as in D3. Test with a program
+  in the place of `xdg-open` that ends with 0, ends with an error, and does not end; the last one is a success
+  and goes on running.
+
 ## 6. Running game and elapsed time
 
 - [ ] 6.1 With the Linux `process_rules`, verify a running Torchlight II is recognised from the
@@ -84,6 +90,7 @@
 - [ ] 6.2 Verify the session starts at the earliest process start, the live elapsed timer advances,
   the session ends when the tree exits, and an unrelated `/usr/bin` program starts no Epic
   session. Record whether the Epic counter total agrees after the session.
+  Also end the launcher while the game runs, and verify that the session goes on.
 
 ## 7. AppImage handler repair
 
@@ -109,6 +116,9 @@
 
 - [ ] 8.1 Document `linux_appimage` in `docs/plugins.md`, and correct the places that say Epic works only
   on Windows: `README.md`, `docs/development.md` and `openspec/config.yaml`.
+
+- [ ] 8.2 Say in `docs/epic-games-store.md` and in the release notes that Epic's total can be too short for a
+  game with a launcher of its publisher, and that Internal shows the measured time.
 
 ## 9. Acceptance
 

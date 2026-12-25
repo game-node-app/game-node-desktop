@@ -4,23 +4,28 @@
 
 A store that comes with the application SHALL be an official plugin in the `plugins` folder beside
 the program, and SHALL be loaded only where its manifest names a target. Steam SHALL name Windows
-and Linux; Epic Games SHALL name Windows and Linux; the package manager plugin SHALL name Linux
-only.
+and Linux; Epic Games SHALL name Windows and Linux; GOG and Xbox SHALL name Windows only; Heroic, Lutris and the package manager
+plugin SHALL name Linux only.
+
+#### Scenario: Windows stores on Linux
+- **WHEN** the application starts on Linux
+- **THEN** GOG and Xbox are not loaded, not listed as stores and not available for an account
+
+#### Scenario: Epic on Windows
+- **WHEN** the application starts on Windows with the Epic package present
+- **THEN** Epic Games is listed as a store with an account, installed games and play time
+
+#### Scenario: Launchers on Linux
+- **WHEN** the application starts on Linux with the Heroic and Lutris packages present
+- **THEN** both are listed as stores, and on Windows neither is
 
 #### Scenario: Epic on Linux
-
 - **WHEN** the application starts on Linux with the Epic package present
 - **THEN** Epic Games is listed as a store with an account, installed games and play time
 
 #### Scenario: Epic on Windows
-
 - **WHEN** the application starts on Windows with the Epic package present
 - **THEN** Epic Games keeps its registry/ProgramData discovery, account and play time unchanged
-
-#### Scenario: Store for another platform
-
-- **WHEN** a plugin's manifest names no target of the current system
-- **THEN** that store is not loaded and not shown as a filter
 
 ## ADDED Requirements
 
@@ -40,6 +45,17 @@ the desktop cannot be asked, it SHALL open the address as usual.
 
 - **WHEN** `xdg-mime` is not available
 - **THEN** the address is opened as before
+
+### Requirement: Opening an address does not wait for the store
+
+On Linux the application SHALL hand over the address of a store without waiting for the end of the program that
+opens it. An error that the desktop reports at once SHALL be shown. The store application SHALL go on when GameNode
+ends.
+
+#### Scenario: The store application was closed
+
+- **WHEN** the user plays a game and the store application starts because of it
+- **THEN** Play is complete after some seconds, and other actions work while the store application runs
 
 ### Requirement: Linux AppImage handler repair
 

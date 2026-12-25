@@ -108,7 +108,21 @@ the handler, and its desktop shortcut calls the AppImage directly.
 
 The manifest opens `apps/{id}`, and the shortcut of the Linux launcher uses
 `apps/<namespace>:<itemId>:<artifactId>`. The Linux launcher accepts the short form for `action=launch`
-(checked on 2026-12-25), so the templates stay as they are. Task 1.4a checks `action=install`.
+(checked on 2026-12-25 with the launcher open, in the tray and closed), so the templates stay as they are.
+Task 1.4a checks `action=install`.
+
+**Opening must not wait for the launcher.** `gnos_open` waits until `xdg-open` ends. On KDE and GNOME that is at
+once. On a desktop without an opener of its own, such as many window managers, `xdg-open` starts the program of the
+handler itself and ends only together with it. With the launcher closed, the new process **is** the launcher. The
+worker would then wait for hours, Play would get no answer, and the launcher would belong to the session of
+GameNode. This comes from the script `xdg-open` and from the run in a terminal; it was not seen in GameNode, because
+the reference machine has KDE.
+
+`gnos_open` therefore starts `xdg-open` in a session of its own and waits at most five seconds. An exit code within
+this time decides as today; after it the address counts as handed over, and nothing is stopped. This is for every
+store and every address.
+
+*Rejected:* never waiting. The app would lose the errors that `xdg-open` gives at once.
 
 ### D4. Reuse account, catalogue and play time
 
@@ -117,6 +131,16 @@ per-provider secret slot, refresh rotation, owned-library sync, namespace matchi
 `epicgames` counter. No new provider method or permission is required. The manifest's
 `native_access` list stays `files`, `network`, `registry`: the Windows registry entry is a Windows
 disclosure and is inert on Linux, and adding a per-platform list is not needed for this feature.
+
+**The counter can be too short.** The Linux launcher counts only the first program that it starts. For a game with a
+launcher of its publisher, such as Prison Architect, it sent six seconds for each start (see
+`docs/epic-games-store.md`). With an Epic account and the preference Store, GameNode shows and sends the total of
+Epic, so the time of such a game is too small. The sessions that GameNode measured are right, stay on the PC, and are
+shown with the preference Internal.
+
+This change keeps the counter, as for every store with one, and documents the limit. *Rejected here:* taking the larger
+of both values. The two histories have different starts and devices, and the rule would touch every store. If it is
+wanted, it needs a change of its own.
 
 ### D5. Windows stays untouched and out of scope
 

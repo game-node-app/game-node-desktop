@@ -100,6 +100,11 @@ A process without that evidence SHALL start no Epic session.
 - **WHEN** the processes of the game end
 - **THEN** the session ends and its elapsed time is kept for play time
 
+#### Scenario: The launcher ends before the game
+
+- **WHEN** the launcher ends while the game goes on
+- **THEN** the game stays running and its session continues
+
 #### Scenario: Proton of another store
 
 - **WHEN** a Steam game runs in the Proton of Steam

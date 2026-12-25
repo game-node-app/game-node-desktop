@@ -118,3 +118,31 @@ test "a bad package or a folder of another program changes nothing" {
         assert (try { take_away(dir)?; false } catch { _ => true })
     }
 }
+
+fn cleaned(text: str) -> str { try { clean_dir(text)? } catch { _ => "refused" } }
+
+test "a folder of --dir has one form" {
+    for (given, clean) in [("D:\\Games\\GameNode\\", "D:\\Games\\GameNode"), ("D:/Games/GameNode", "D:\\Games\\GameNode"), ("D:\\\\Games\\\\\\GameNode", "D:\\Games\\GameNode"), ("\\\\server\\share\\GameNode\\", "\\\\server\\share\\GameNode"), ("c:\\Users\\Ana\\AppData\\Local\\Programs\\GameNode Desktop Blood", "c:\\Users\\Ana\\AppData\\Local\\Programs\\GameNode Desktop Blood")] {
+        assert cleaned(given) == clean
+    }
+}
+
+test "a folder that cannot be used safely is refused" {
+    for given in ["", "GameNode", "D:GameNode", "D:\\", "D:", "\\\\server\\share", "\\\\server\\share\\", "D:\\a\\..\\b", "D:\\a\\.\\b", "D:\\Games\"", "D:\\a<b", "D:\\a|b", "D:\\a?", "D:\\a*", "D:\\a:b", "1:\\a", "\\Games\\GameNode"] {
+        assert cleaned(given) == "refused"
+    }
+}
+
+test "a stored location with a separator at the end is the same folder" {
+    assert same_path("D:\\Games\\GameNode\\", "D:\\Games\\GameNode")
+    assert same_path("d:/games/gamenode", "D:\\Games\\GameNode")
+    assert !same_path("D:\\Games\\GameNode2", "D:\\Games\\GameNode")
+    assert !same_path("", "D:\\Games\\GameNode")
+}
+
+test "a program is in the folder only below its full name" {
+    assert inside("d:\\games\\gamenode\\gamenode.exe", "D:\\Games\\GameNode")
+    assert inside("D:\\Games\\GameNode\\plugins\\steam\\steam.exe", "D:\\Games\\GameNode\\")
+    assert !inside("D:\\Games\\GameNode2\\gamenode.exe", "D:\\Games\\GameNode")
+    assert !inside("D:\\Games\\GameNode", "D:\\Games\\GameNode")
+}

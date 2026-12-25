@@ -19,7 +19,8 @@ const SCHEME_KEY: str = "Software\\Classes\\app.gamenode"
 /// How long the app may take to save its work and close.
 const CLOSE_WAIT: u64 = 100
 
-struct Wish { quiet: bool = false, update: bool = false, dir: str = "" }
+/// `bad`: the folder cannot be used, and nothing may happen.
+struct Wish { quiet: bool = false, update: bool = false, dir: str = "", bad: bool = false }
 
 fn wish() -> Wish needs { std.sys.Env } {
     let w = Wish {}
@@ -30,6 +31,8 @@ fn wish() -> Wish needs { std.sys.Env } {
         if args[n] == "--dir" && n + 1u64 < args.len() { w.dir = args[n + 1u64].clone() }
     }
     if w.dir.is_empty() { w.dir = gn.os.join(std.sys.Env.var_non_empty("LOCALAPPDATA") ?? "", "Programs\\GameNode Desktop Blood") }
+    // Every later step, also an update, uses the one form of the folder.
+    w.dir = try { clean_dir(w.dir)? } catch { _ => { w.bad = true; w.dir.clone() } }
     w
 }
 
@@ -38,9 +41,8 @@ fn say(lang: gn.i18n.Locale, key: str) -> str { gn.i18n.tr(lang, "setup.$key") }
 /// The programs that run from the folder, without this one.
 fn running(dir: str) -> u64 needs { gn.os.Desk, gn.os.Native } {
     let own = gn.os.own_path()
-    let inside = gn.text.lower("$dir\\")
     let n: u64 = 0
-    for p in (try { gn.os.Desk.processes([])? } catch { _ => return 0u64 }) { if gn.text.lower(p.exe).starts_with(inside) && !same_path(p.exe, own) { n += 1u64 } }
+    for p in (try { gn.os.Desk.processes([])? } catch { _ => return 0u64 }) { if inside(p.exe, dir) && !same_path(p.exe, own) { n += 1u64 } }
     n
 }
 
@@ -57,7 +59,7 @@ fn close_app(dir: str) -> bool needs { gn.os.Desk, gn.os.Native, std.sys.Env, st
 }
 
 fn trouble_text(lang: gn.i18n.Locale, t: Trouble) -> str {
-    say(lang, match t { .NoPackage | .BadPackage => "badPackage", .OtherProgram => "otherProgram", .NotInstalled => "notInstalled", .StillRuns => "stillRuns", .Disk => "disk" })
+    say(lang, match t { .NoPackage | .BadPackage => "badPackage", .OtherProgram => "otherProgram", .NotInstalled => "notInstalled", .StillRuns => "stillRuns", .Disk => "disk", .BadFolder => "badFolder" })
 }
 
 /// The files that show the app to the user, and its line in the list of installed apps.
@@ -92,6 +94,8 @@ fn forget(dir: str) needs { Shell, gn.os.Desk, std.sys.Fs } {
 fn open_app(dir: str) needs { gn.os.Desk } { let _ = try { gn.os.Desk.spawn(dir, [gn.os.join(dir, PROGRAM)])? } catch { _ => 0u32 } }
 
 fn install_from(w: Wish, lang: gn.i18n.Locale, exe_path: str, from: u64, to: u64) -> () needs { Shell, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    // The uninstaller uses its own folder, so only a setup with a package needs `--dir`.
+    if w.bad { fail Trouble.BadFolder }
     if !free_for_app(w.dir) { fail Trouble.OtherProgram }
     let before = installed(w.dir)
     let desktop = false
@@ -110,7 +114,7 @@ fn install_from(w: Wish, lang: gn.i18n.Locale, exe_path: str, from: u64, to: u64
         // Without its package this program is the uninstaller. A signed release brings its own.
         if !there(gn.os.join(w.dir, UNINSTALLER)) { std.sys.Fs.write(gn.os.join(w.dir, UNINSTALLER), read_range(exe_path, 0u64, from)?)? }
         Option<Trouble>.None
-    } catch { std.sys.IoError { .. } => .Some(Trouble.Disk), Trouble.NoPackage => .Some(.NoPackage), Trouble.BadPackage => .Some(.BadPackage), Trouble.OtherProgram => .Some(.OtherProgram), Trouble.NotInstalled => .Some(.NotInstalled), Trouble.StillRuns => .Some(.StillRuns), Trouble.Disk => .Some(.Disk) }
+    } catch { std.sys.IoError { .. } => .Some(Trouble.Disk), Trouble.NoPackage => .Some(.NoPackage), Trouble.BadPackage => .Some(.BadPackage), Trouble.OtherProgram => .Some(.OtherProgram), Trouble.NotInstalled => .Some(.NotInstalled), Trouble.StillRuns => .Some(.StillRuns), Trouble.Disk => .Some(.Disk), Trouble.BadFolder => .Some(.BadFolder) }
     if result is .None {
         let about = try { std.sys.Fs.read_text(gn.os.join(w.dir, "assets\\version.txt"))? } catch { _ => "" }
         make_known(w.dir, desktop, about.split("\n")[0].trim().clone(), bytes * 2u64)
@@ -156,7 +160,7 @@ pub fn main() -> u8 {
             } catch { t => {
                 if !w.quiet { let _ = Shell.ask(std.bytes.of_str(texts([say(lang, "title"), say(lang, if w.update { "updateFailed" } else { "failed" }), trouble_text(lang, t), say(lang, "close")])), 1) }
                 // The user had the app open before the update. The old version, or what is there, opens again.
-                if w.update && installed(w.dir) { open_app(w.dir) }
+                if w.update && !w.bad && installed(w.dir) { open_app(w.dir) }
                 1u8
             } }
         }

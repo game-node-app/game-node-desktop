@@ -1,4 +1,4 @@
-/// The program of the plugin for Linux packages. The app starts it, asks, and closes it.
+/// The program of the plugin for the Linux package manager. The app starts it, asks, and closes it.
 namespace gn.packages
 
 layer gn.plugin_sdk.Store.Packages(search: str): gn.plugin_sdk.Store needs { std.sys.Fs, std.sys.Process } {

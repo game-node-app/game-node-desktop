@@ -6,9 +6,14 @@ const MOST: u64 = 4096
 const PATIENCE: u64 = 5_000_000_000
 
 /// A visible program of the category Game whose file exists.
-pub struct Entry { pub path: str, pub name: str, pub program: str }
+pub struct Entry { pub path: str, pub name: str, pub program: str, pub arguments: Vec<str> = [], pub working_directory: str = "" }
 
-pub enum Manager { Pacman, Dpkg, Rpm }
+/// One package manager command line: the program and its arguments.
+pub struct Command { pub program: str = "", pub arguments: Vec<str> = [] }
+
+/// The package managers that Linux distributions use. Dnf, Yum and Zypper read the rpm database through `rpm`.
+@derive(Copy, Eq, Show)
+pub enum Manager { Pacman, Apt, Dnf, Yum, Zypper, Rpm }
 
 /// Which package manager a system has, by its `/etc/os-release`.
 pub fn manager(release: str) -> Option<Manager> {
@@ -21,36 +26,104 @@ pub fn manager(release: str) -> Option<Manager> {
         }
     }
     for f in families {
-        if f == "arch" { return .Some(.Pacman) }
-        if f == "debian" || f == "ubuntu" { return .Some(.Dpkg) }
-        if f == "fedora" || f == "rhel" || f == "suse" || f == "opensuse" { return .Some(.Rpm) }
+        if f == "arch" || f == "manjaro" || f == "endeavouros" || f == "cachyos" { return .Some(.Pacman) }
+        if f == "debian" || f == "ubuntu" || f == "linuxmint" || f == "pop" || f == "kali" || f == "apt" { return .Some(.Apt) }
+        if f == "opensuse" || f == "suse" || f == "sles" || f == "zypper" { return .Some(.Zypper) }
+        if f == "fedora" || f == "nobara" || f == "dnf" { return .Some(.Dnf) }
+        if f == "rhel" || f == "centos" || f == "rocky" || f == "alma" || f == "oracle" || f == "scientific" || f == "yum" { return .Some(.Yum) }
     }
     .None
 }
 
+/// Which package manager this computer has: the release first, then the commands that are in `search`.
+pub fn detect(release: str, search: str) -> Option<Manager> needs { std.sys.Fs } {
+    if manager(release) is .Some(m) { return .Some(m) }
+    for (m, program) in [
+        (Manager.Pacman, "pacman"), (Manager.Apt, "dpkg-query"), (Manager.Zypper, "zypper"), (Manager.Dnf, "dnf"), (Manager.Yum, "yum"), (Manager.Rpm, "rpm")
+    ] { if !find_program(program, search).is_empty() { return .Some(m) } }
+    .None
+}
+
+pub fn label(m: Manager) -> str {
+    match m { .Pacman => "pacman", .Apt => "apt", .Dnf => "dnf", .Yum => "yum", .Zypper => "zypper", .Rpm => "rpm" }
+}
+
+/// The raw tokens of an `Exec` line, before field codes are expanded. Nothing of it runs, and shell signs are not read.
+fn raw_tokens(line: str) -> Option<Vec<Vec<u8>>> {
+    if line.len() > 8192u64 { return .None }
+    let out: Vec<Vec<u8>> = []
+    let cur: Vec<u8> = []
+    let quoted = false
+    let started = false
+    let n: u64 = 0
+    while n < line.len() {
+        let c = line.byte(n)
+        n += 1u64
+        if c == '"' { quoted = !quoted; started = true }
+        else if c == '\\' {
+            if n >= line.len() { return .None }
+            let next = line.byte(n)
+            n += 1u64
+            if quoted && next != '"' && next != '`' && next != '$' && next != '\\' { return .None }
+            cur.push(next)
+            started = true
+        }
+        else if (c == ' ' || c == '\t') && !quoted {
+            if started || !cur.is_empty() { out.push(cur.clone()); cur.clear(); started = false }
+        }
+        else { cur.push(c); started = true }
+    }
+    if quoted { return .None }
+    if started || !cur.is_empty() { out.push(cur.clone()) }
+    .Some(out)
+}
+
+/// One token after the field codes of a desktop entry are expanded. Unknown codes stay as they are.
+fn expand_token(token: Vec<u8>, name: str, icon: str, desktop: str) -> Option<Vec<Vec<u8>>> {
+    if token.len() == 2u64 && token[0] == '%' && token[1] == 'i' {
+        if icon.is_empty() { return .Some([]) }
+        return .Some([std.bytes.of_str("--icon"), std.bytes.of_str(icon)])
+    }
+    let out: Vec<u8> = []
+    let n: u64 = 0
+    while n < token.len() {
+        if token[n] == '%' && n + 1u64 < token.len() {
+            let code = token[n + 1u64]
+            n += 2u64
+            if code == '%' { out.push('%') }
+            else if code == 'c' { out.push_bytes(std.bytes.of_str(name)) }
+            else if code == 'k' { out.push_bytes(std.bytes.of_str(desktop)) }
+            else if code == 'i' { }
+            else if code == 'f' || code == 'F' || code == 'u' || code == 'U' || code == 'd' || code == 'D' || code == 'n' || code == 'N' || code == 'v' || code == 'm' { }
+            else { out.push('%'); out.push(code) }
+        }
+        else { out.push(token[n]); n += 1u64 }
+    }
+    if out.is_empty() { .None } else { .Some([out]) }
+}
+
+/// The program and arguments of an `Exec` line, with the field codes of the desktop entry expanded. Nothing of it runs,
+/// and shell signs are not read. `.None` for a line that cannot be read or names no program.
+pub fn exec_parts(line: str, name: str, icon: str, desktop: str) -> Option<Command> {
+    let raw = raw_tokens(line)?
+    let parts: Vec<Vec<u8>> = []
+    for token in raw {
+        for expanded in expand_token(token, name.clone(), icon.clone(), desktop.clone()) ?? [] { parts.push(expanded.clone()) }
+    }
+    if parts.is_empty() { return .None }
+    let program = std.text.from_utf8(parts[0].clone()) ?? ""
+    if program.is_empty() { return .None }
+    let arguments: Vec<str> = []
+    for n in 1..parts.len() {
+        let a = std.text.from_utf8(parts[n].clone()) ?? ""
+        if !a.is_empty() { arguments.push(a.clone()) }
+    }
+    .Some(Command { program, arguments })
+}
+
 /// The program of an `Exec` line. Nothing of it runs, and shell signs are not read.
 pub fn exec_program(line: str) -> str {
-    let s = line.trim()
-    if s.len() > 8192u64 { return "" }
-    let out: Vec<u8> = []
-    let quoted = false
-    let n: u64 = 0
-    while n < s.len() {
-        let c = s.byte(n)
-        n += 1u64
-        if c == '"' { quoted = !quoted }
-        else if c == '\\' {
-            if n >= s.len() { return "" }
-            let next = s.byte(n)
-            n += 1u64
-            if quoted && next != '"' && next != '`' && next != '$' && next != '\\' { return "" }
-            out.push(next)
-        }
-        else if (c == ' ' || c == '\t') && !quoted { break }
-        else if c == '%' { return "" }
-        else { out.push(c) }
-    }
-    if quoted { "" } else { std.text.from_utf8(out) ?? "" }
+    match exec_parts(line, "", "", "") { .Some(c) => c.program, .None => "" }
 }
 
 /// `stat` tells about a link itself, and many programs in `/usr/bin` are links.
@@ -67,7 +140,7 @@ fn find_program(name: str, path: str) -> str needs { std.sys.Fs } {
 /// Reads one desktop entry. `.None` for programs that are no visible game.
 pub fn read_entry(path: str, text: str, search: str) -> Option<Entry> needs { std.sys.Fs } {
     let inside = false
-    let (kind, name, exec, categories, hidden) = ("", "", "", "", false)
+    let (kind, name, exec, categories, hidden, icon, workdir) = ("", "", "", "", false, "", "")
     for raw in text.split("\n") {
         let line = raw.trim()
         if line.starts_with("[") { inside = line == "[Desktop Entry]"; continue }
@@ -78,14 +151,17 @@ pub fn read_entry(path: str, text: str, search: str) -> Option<Entry> needs { st
             "Type" => { kind = value }
             "Name" => { name = value }
             "Exec" => { exec = value }
+            "Icon" => { icon = value }
+            "Path" => { workdir = value }
             "Categories" => { categories = std.text.lower(value) }
             "NoDisplay" | "Hidden" => { if std.text.lower(value) == "true" { hidden = true } }
             _ => {}
         }
     }
     if kind != "Application" || hidden || !categories.split(";").any(|c| c.trim() == "game") { return .None }
-    let program = find_program(exec_program(exec), search)
-    if program.is_empty() { .None } else { .Some(Entry { path: path.clone(), name, program }) }
+    let .Some(cmd) = exec_parts(exec, name.clone(), icon.clone(), path.clone()) else { return .None }
+    let program = find_program(cmd.program, search)
+    if program.is_empty() { .None } else { .Some(Entry { path: path.clone(), name, program, arguments: cmd.arguments, working_directory: if workdir.starts_with("/") { workdir } else { "" } }) }
 }
 
 pub fn entries(folders: Vec<str>, search: str) -> Vec<Entry> needs { std.sys.Fs } {
@@ -105,8 +181,9 @@ pub fn entries(folders: Vec<str>, search: str) -> Vec<Entry> needs { std.sys.Fs 
 fn question(m: Manager, path: str) -> Vec<str> {
     match m {
         .Pacman => ["pacman", "-Qqo", "--", path.clone()]
-        .Dpkg => ["dpkg-query", "-S", "--", path.clone()]
-        .Rpm => ["rpm", "-qf", "--qf", "%{NAME}\\n", "--", path.clone()]
+        .Apt => ["dpkg-query", "-S", "--", path.clone()]
+        // Dnf, Yum, Zypper and Rpm keep the same rpm database.
+        .Dnf | .Yum | .Zypper | .Rpm => ["rpm", "-qf", "--qf", "%{NAME}\\n", "--", path.clone()]
     }
 }
 
@@ -116,7 +193,7 @@ pub fn owner_in(m: Manager, answer: str) -> str {
     if lines.len() != 1u64 { return "" }
     let line = lines[0].clone()
     let name = match m {
-        .Dpkg => { let at = line.find(": ") ?? return ""; let all = line[0u64..at].clone(); if all.contains(",") { return "" }; all.split(":")[0].clone() }
+        .Apt => { let at = line.find(": ") ?? return ""; let all = line[0u64..at].clone(); if all.contains(",") { return "" }; all.split(":")[0].clone() }
         _ => line
     }
     if name.is_empty() || name.len() > 256u64 || name.contains(" ") || name.contains("/") { "" } else { name }
@@ -177,8 +254,8 @@ fn sizes_of(m: Manager, wanted: Set<str>) -> Map<str, u64> needs { std.sys.Fs, s
     if wanted.is_empty() { return Map.new() }
     let (words, unit): (Vec<str>, u64) = match m {
         .Pacman => return pacman_sizes("/var/lib/pacman/local", wanted)
-        .Dpkg => (["dpkg-query", "-W", "-f", "$${Package} $${Installed-Size}\\n", "--"], 1024u64)
-        .Rpm => (["rpm", "-q", "--qf", "%{NAME} %{LONGSIZE}\\n", "--"], 1u64)
+        .Apt => (["dpkg-query", "-W", "-f", "$${Package} $${Installed-Size}\\n", "--"], 1024u64)
+        .Dnf | .Yum | .Zypper | .Rpm => (["rpm", "-q", "--qf", "%{NAME} %{LONGSIZE}\\n", "--"], 1u64)
     }
     let cmd = std.sys.command(words[0])
     for n in 1u64..words.len() { std.sys.arg(mut cmd, words[n]) }
@@ -251,9 +328,17 @@ pub fn real_program(path: str) -> str needs { std.sys.Fs } {
 
 fn folder(path: str) -> str { let cut: u64 = 0; for n in 0..path.len() { if path.byte(n) == '/' { cut = n } }; if cut == 0u64 { "/" } else { path[0u64..cut].clone() } }
 
+/// The target that starts a game as its package recommends: the desktop entry's program and arguments.
+pub fn launch_target(e: Entry) -> Option<gn.plugin.LaunchTarget> {
+    let root = folder(e.program)
+    let path = leaf(e.program)
+    if root.is_empty() || !gn.plugin.safe_path(path.clone()) { return .None }
+    .Some(gn.plugin.LaunchTarget { root, path, arguments: e.arguments.clone(), working_directory: e.working_directory.clone() })
+}
+
 pub fn scan(search: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Process } fails { gn.plugin.Fault } {
-    let m = manager(try { std.sys.Fs.read_text("/etc/os-release")? } catch { _ => "" }) ?? return gn.plugin.ScanAnswer {}
-    let label = match m { .Pacman => "pacman", .Dpkg => "dpkg", .Rpm => "rpm" }
+    let m = detect(try { std.sys.Fs.read_text("/etc/os-release")? } catch { _ => "" }, search) ?? return gn.plugin.ScanAnswer {}
+    let manager_label = label(m)
     let out = gn.plugin.ScanAnswer {}
     let seen: Set<str> = Set.new()
     for e in entries([f.clone() for f in FOLDERS], search) {
@@ -261,10 +346,11 @@ pub fn scan(search: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Pro
         if id.is_empty() || !seen.insert(id.clone()) { continue }
         let r = gn.plugin.Record { id: id.clone(), name: if e.name.is_empty() { .None } else { .Some(e.name.clone()) }, install_dir: folder(e.program) }
         r.fields.insert("package_id", id)
-        r.fields.insert("package_manager", label.clone())
+        r.fields.insert("package_manager", manager_label.clone())
         r.fields.insert("desktop_file", e.path.clone())
         // The folder has the programs of the whole system, so only this one is the game.
         r.fields.insert("executable", real_program(e.program))
+        if launch_target(e.clone()) is .Some(t) { r.target = .Some(t) }
         out.records.push(r)
     }
     let sizes = sizes_of(m, seen)

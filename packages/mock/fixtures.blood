@@ -26,6 +26,8 @@ pub struct Scenario {
     /// What is open for the plugins; see `plugin_view`.
     pub plugin: str = ""
     pub sign_in_pending: bool = false
+    /// Why the browser may not come back to a sign-in that waits.
+    pub sign_in_trouble: Option<gn.contract.HandlerTrouble> = .None
     pub storage: Option<gn.contract.StorageProblem> = .None
     /// How far the update of the app is; see `updates`.
     pub update: str = ""

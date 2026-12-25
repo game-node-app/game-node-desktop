@@ -62,6 +62,60 @@ test "the package and the Flatpak are both read, and no game comes twice" {
     }
 }
 
+/// Two folders of Heroic with the same Epic game: `a` and `b` are the files of each one, and the game folders are made
+/// when `a_dir` or `b_dir` is true.
+fn t_twice(base: str, a: Vec<(str, str)>, b: Vec<(str, str)>, a_dir: bool, b_dir: bool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, gn.plugin.Fault } {
+    let (one, two) = (std.path.join(base, "package"), std.path.join(base, "flatpak"))
+    t_put(one, a)?
+    t_put(two, b)?
+    if a_dir { std.sys.Fs.make_dir_all(std.path.join(base, "games/one"))? }
+    if b_dir { std.sys.Fs.make_dir_all(std.path.join(base, "games/two"))? }
+    [t_line(r) for r in scan([one, two])?.records]
+}
+
+fn t_epic(base: str, folder: str) -> (str, str) { ("legendaryConfig/legendary/installed.json", "{\"Oak\":{\"title\":\"Oak\",\"install_path\":\"${std.path.join(base, folder)}\",\"is_dlc\":false}}") }
+
+fn t_library() -> (str, str) { ("store_cache/legendary_library.json", "{\"library\":[{\"app_name\":\"Oak\",\"title\":\"Oak\",\"namespace\":\"oak\",\"is_installed\":false,\"install\":{}}]}") }
+
+test "a game installed in the second folder of Heroic wins over the library of the first" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let base = dir.path()
+        let lines = t_twice(base, [t_library()], [t_epic(base, "games/two"), t_library()], false, true)?
+        assert lines == ["Oak|Oak|${std.path.join(base, "games/two")}|true|true|legendary|1001|oak|true"]
+    }
+}
+
+test "an installed game whose folder exists wins over one whose folder is gone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let base = dir.path()
+        let lines = t_twice(base, [t_epic(base, "games/one")], [t_epic(base, "games/two")], false, true)?
+        assert lines.len() == 1u64 && lines[0].starts_with("Oak|Oak|${std.path.join(base, "games/two")}|true")
+    }
+}
+
+test "between equal records of two folders of Heroic the first one stays" {
+    provide { std.sys.Host } {
+        for (a_dir, b_dir) in [(true, true), (false, false)] {
+            let dir = std.r#test.TempDir.with_prefix("heroic")?
+            defer dir.close()?
+            let base = dir.path()
+            let lines = t_twice(base, [t_epic(base, "games/one")], [t_epic(base, "games/two")], a_dir, b_dir)?
+            assert lines.len() == 1u64 && lines[0].starts_with("Oak|Oak|${std.path.join(base, "games/one")}|true")
+        }
+        // A web page has no folder and stays installed, and a game only in the libraries comes once.
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let base = dir.path()
+        let page = ("sideload_apps/library.json", "{\"games\":[{\"app_name\":\"m2\",\"title\":\"Page\",\"is_installed\":true,\"install\":{\"executable\":\"\"}}]}")
+        let lines = t_twice(base, [page, t_library()], [t_library()], false, false)?
+        assert lines == ["Oak|Oak||false|true|legendary|1001|oak|true", "m2|Page||true|false|sideload|-|-|-"]
+    }
+}
+
 fn t_code(root: str) -> str needs { std.sys.Fs } { try { let _ = scan([root.clone()])?; "" } catch { gn.plugin.Fault { code, .. } => code } }
 
 test "no Heroic is no failure, and a file of another format is one" {
@@ -88,5 +142,23 @@ test "no Heroic is no failure, and a file of another format is one" {
             t_put(root, [f.clone()])?
             assert t_code(root) == "changed"
         }
+    }
+}
+
+test "a linked folder of Heroic is read, and two paths to it give each game once" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("heroic")?
+        defer dir.close()?
+        let base = gn.plugin_sdk.real_folder(dir.path())
+        let (real, link) = (std.path.join(base, "dotfiles/heroic"), std.path.join(base, "heroic"))
+        t_put(real, t_whole())?
+        std.sys.Fs.symlink(real, link)?
+        std.sys.Fs.symlink(std.path.join(base, "gone"), std.path.join(base, "broken"))?
+        let direct = scan([real.clone()])?
+        let a = scan([std.path.join(base, "broken"), link.clone()])?
+        assert a.records.len() == 9u64 && [t_line(r) for r in a.records] == [t_line(r) for r in direct.records]
+        assert a.root == Option.Some(real.clone())
+        assert [t_line(r) for r in scan([link, real])?.records] == [t_line(r) for r in direct.records]
     }
 }

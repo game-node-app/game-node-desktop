@@ -11,7 +11,7 @@ The application SHALL start sign-in using the existing GameNode mobile authentic
 
 #### Scenario: Successful sign-in
 - **WHEN** the user starts sign-in and completes an existing GameNode provider flow in the browser
-- **THEN** the matching callback authenticates the application, persists its session credential, and shows the signed-in user above the empty library
+- **THEN** the matching callback authenticates the application, persists its session credential, and opens Home with the library of the signed-in user
 
 #### Scenario: Sign-in cannot complete
 - **WHEN** opening the browser fails, the provider rejects sign-in, the attempt expires, or the user cancels
@@ -54,7 +54,7 @@ On startup the application SHALL restore a persisted session and obtain the sign
 
 #### Scenario: Session is rejected
 - **WHEN** GameNode rejects the restored credential as invalid or expired
-- **THEN** the application clears the rejected local credential, hides the cached library, and offers sign-in
+- **THEN** the application clears the rejected local credential, hides the cached library of that account, and offers sign-in or going on without an account
 
 #### Scenario: Network unavailable during restoration
 - **WHEN** restoring a session fails because GameNode is temporarily unreachable
@@ -77,6 +77,10 @@ Sign-out SHALL clear persisted credentials, in-memory identity, and pending sign
 - **WHEN** the signed-in user signs out with GameNode reachable
 - **THEN** the current server session is invalidated and local authentication is removed
 - **AND** restarting the application does not restore that session
+
+#### Scenario: After the sign-out
+- **WHEN** the sign-out ends
+- **THEN** the sign-in page opens, the library of the account is hidden, and the user can go on without an account in the guest library
 
 #### Scenario: Sign-out while offline
 - **WHEN** the user signs out while GameNode is unreachable

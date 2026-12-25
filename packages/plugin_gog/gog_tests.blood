@@ -84,6 +84,32 @@ test "the registry and the files of the games give the installed games" {
     }
 }
 
+test "a linked game has its real folder, and its target keeps the folder of the registry" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gog")?
+        defer dir.close()?
+        let base = gn.plugin_sdk.real_folder(dir.path())
+        for d in ["disk/Fir", "disk/work", "games", "Galaxy"] { std.sys.Fs.make_dir_all("$base/$d")? }
+        for l in [("disk/Fir", "games/Fir"), ("disk/work", "disk/Fir/work"), ("gone", "games/Oak")] { std.sys.Fs.symlink("$base/${l.0}", "$base/${l.1}")? }
+        std.sys.Fs.write("$base/disk/Fir/fir.exe", std.bytes.of_str(""))?
+        let t: Map<str, str> = Map.new()
+        t_put(mut t, "${GAMES[0]}\\10", [("gameName", "Fir"), ("path", "$base/games/Fir"), ("exe", "$base/games/Fir/fir.exe"), ("workingDir", "$base/games/Fir/work")])
+        t_put(mut t, "${GAMES[0]}\\20", [("gameName", "Oak"), ("path", "$base/games/Oak")])
+        provide { gn.os.Registry.Fake(t, "") } {
+            let a = scan([])?
+            // The link of the other game leads to nothing.
+            assert [(r.id.clone(), r.install_dir.clone()) for r in a.records] == [("10", "$base/disk/Fir")]
+            let .Some(own) = a.records[0].target else { assert false; return }
+            assert own.root == "$base/games/Fir" && own.path == "fir.exe" && own.working_directory == gn.os.join("$base/games/Fir", "work")
+            std.sys.Fs.write("$base/Galaxy/GalaxyClient.exe", std.bytes.of_str(""))?
+            let b = scan(["$base/Galaxy"])?
+            let .Some(client) = b.records[0].target else { assert false; return }
+            assert b.records[0].install_dir == "$base/disk/Fir" && client.arguments.contains("/path=$base/games/Fir")
+        }
+    }
+}
+
 test "a command line is divided as Windows does it" {
     assert arguments("  -a  \"b c\" d\\\\e \"\" \"x\\\"y\" \"end\\\\\" z") == ["-a", "b c", "d\\\\e", "", "x\"y", "end\\", "z"]
     assert arguments("").is_empty()

@@ -87,3 +87,26 @@ test "no Lutris is no failure, and another database is one" {
         assert !t_names(dir.path())?.any(|x| x.starts_with("gamenode-lutris-"))
     }
 }
+
+test "a linked database is read with the log beside the real file" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("lutris")?
+        defer dir.close()?
+        let (root, temp, real) = (std.path.join(dir.path(), "lutris"), std.path.join(dir.path(), "temp"), std.path.join(dir.path(), "sync/games.sqlite"))
+        for d in [root.clone(), temp.clone(), std.path.join(dir.path(), "sync")] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.Fs.symlink(real, std.path.join(root, "pga.db"))?
+        // A link to nothing is no Lutris.
+        assert scan([root.clone()], temp)?.root is .None
+        provide { sql.sqlite.Open(real, sql.sqlite.OpenOptions {}) } {
+            sql.sqlite.Sqlite.pragma_exec("journal_mode=wal")?
+            t_library()?
+            // The log has the games; the file itself is still old.
+            assert !std.sys.Fs.read("$real-wal")?.is_empty()
+            let a = scan([root.clone()], temp)?
+            assert [t_line(r) for r in a.records] == [w.clone() for w in WANTED]
+            assert a.root == Option.Some(root.clone())
+        }
+        assert t_names(temp)?.is_empty() && t_names(root)? == ["pga.db"]
+    }
+}

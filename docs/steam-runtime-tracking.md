@@ -24,13 +24,18 @@ The `reaper` also carries `SteamLaunch AppId=<id>` on its command line.
 
 ## What the adapter reads
 
-`packages/os/shim/linux/desktop.c` reads the app id for **candidates only**:
+The rules come from `process_rules` in `packages/plugin_steam/plugin.json`;
+`packages/os/shim/linux/desktop.c` only applies the rules that it gets, and names no store.
+[docs/plugins.md](plugins.md) describes each field. The app id is read for **candidates only**:
 
-- any executable under a `/steamapps/` tree, which covers the game and Wine processes in a Proton
-  or runtime container; or
-- the named wrapper executables `reaper`, `pv-adverb`, `srt-bwrap`, `srt-launcher-service`,
+- any executable whose path has `/steamapps/`, which covers the game and Wine processes in a Proton
+  or runtime container, or `/Steam/steamrt`, which has the runtime that comes with the client (`paths`); or
+- the wrapper executables `reaper`, `pv-adverb`, `srt-bwrap`, `srt-launcher-service`,
   `steam-runtime-supervisor`, `steam-runtime-launch-client`, `proton`, `wine-preloader`,
-  `wine64-preloader`, `wineserver` and `winedevice.exe`.
+  `wine64-preloader`, `wineserver` and `winedevice.exe` (`programs`).
+
+The rules count only while a Steam game is installed. A launcher whose rules have a higher `priority`,
+such as Heroic or Lutris, wins when its rules find a game in the same process.
 
 For a candidate it reads at most **64 KiB** of `/proc/<pid>/environ` and `/proc/<pid>/cmdline` and
 takes the first match, in this order:

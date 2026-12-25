@@ -17,6 +17,8 @@ pub struct Api {
     /// Empty while nobody is signed in.
     pub token: str = ""
     pub user: str = ""
+    /// `Auth.session` when the request was made, so that a late refusal of an old session is known. Never sent.
+    pub session_no: u64 = 0
 }
 
 fn send(api: Api, method: str, path: str, body: str) -> gn.net.Response needs { gn.net.Http } fails { gn.net.NetError } {

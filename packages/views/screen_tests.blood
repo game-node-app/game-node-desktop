@@ -1087,3 +1087,272 @@ test "the match dialog lets the user click, double-click, arrow-select, and conf
     assert r.a.out.any(|c| c is .Library(.SelectMatch(id)) && id == 300u64)
     assert r.a.out.any(|c| c is .Library(.ConfirmMatch))
 }
+
+const EDITED: str = "manual:g1"
+fn portal() -> gn.contract.Registration { gn.contract.Registration { id: "g1", title: "Portal", executable: "C:/Games/Portal/Portal.exe", root: "C:/Games/Portal" } }
+fn editing(r: gn.contract.Registration, answers: u64, error: Option<str>) -> gn.contract.Snapshot {
+    gn.contract.Snapshot { library: .Some(gn.contract.LibraryView {}), local: gn.contract.LocalView { registrations: [r.clone()], edit_answers: answers, edit_error: error.clone(), error: error.clone() }, ..signed_snapshot() }
+}
+const SAVE: str = "editor/at/win/c/foot/s"
+
+test "the game editor stays open until its change is saved, and a refusal keeps what the user typed" {
+    let a = App {}
+    a.show(editing(portal(), 0u64, .None))
+    let r = rig(move a)
+    r.send_msg(.Show(.LocalEditor(EDITED)))
+    r.a.set_text("ed-title", "Portal 2")
+    r.a.set_text("ed-root", "C:/Nowhere")
+    r.again()
+    r.a.out = []
+    r.click(SAVE)
+    assert r.a.showing(.LocalEditor(EDITED))
+    assert r.a.out.len() == 1u64 && r.a.out[0] is .Local(.Save(x)) && x.title == "Portal 2" && x.root == "C:/Nowhere"
+    // Save cannot be pressed again while it waits.
+    r.click(SAVE)
+    assert r.a.out.len() == 1u64
+    let refused = gn.contract.LocalProblem.BadTarget.text("no folder")
+    r.a.show(editing(portal(), 1u64, .Some(refused.clone())))
+    r.again()
+    assert r.a.showing(.LocalEditor(EDITED)) && r.a.text("ed-title") == "Portal 2" && r.a.text("ed-root") == "C:/Nowhere"
+    assert r.a.value("ed-error") == refused && !r.a.toasts.any(|t| t.id == "local")
+    assert r.has("editor/at/win/c/body/b/refused")
+    r.click(SAVE)
+    assert r.a.out.len() == 2u64
+    r.a.show(editing(gn.contract.Registration { title: "Portal 2", revision: 2u64, ..portal() }, 2u64, .None))
+    r.again()
+    assert !r.a.showing(.LocalEditor(EDITED))
+}
+
+test "a new revision of the game keeps what the user typed in the editor" {
+    let a = App {}
+    a.show(editing(portal(), 0u64, .None))
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut a, .Show(.LocalEditor(EDITED)), mut cmds)
+    a.set_text("ed-title", "Typed")
+    // The user located another program.
+    a.show(editing(gn.contract.Registration { executable: "C:/Games/Portal/bin/Portal.exe", revision: 2u64, ..portal() }, 0u64, .None))
+    assert a.text("ed-exe") == "C:/Games/Portal/bin/Portal.exe" && a.text("ed-title") == "Typed" && a.text("ed-root") == "C:/Games/Portal"
+}
+
+test "closing the editor while Save waits keeps the cover, and the editor of a game that is gone closes" {
+    let a = App {}
+    a.show(editing(portal(), 0u64, .None))
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut a, .Show(.LocalEditor(EDITED)), mut cmds)
+    assert editor_stop(a, EDITED) is .All(_)
+    update(mut a, .SaveEditor(EDITED), mut cmds)
+    a.out = []
+    update(mut a, editor_stop(a, EDITED), mut cmds)
+    assert !a.showing(.LocalEditor(EDITED)) && !a.out.any(|c| c is .Local(.DiscardCover(_)))
+    update(mut a, .Show(.LocalEditor(EDITED)), mut cmds)
+    assert a.showing(.LocalEditor(EDITED))
+    a.show(gn.contract.Snapshot { library: .Some(gn.contract.LibraryView {}), local: gn.contract.LocalView { edit_answers: 1u64, edit_error: .Some(gn.contract.LocalProblem.BadTarget.text("gone")), error: .Some(gn.contract.LocalProblem.BadTarget.text("gone")) }, ..signed_snapshot() })
+    assert !a.showing(.LocalEditor(EDITED)) && a.toasts.any(|t| t.id == "local")
+}
+
+// ---- Sign-in -------------------------------------------------------------------------------------
+
+fn waiting_app(trouble: Option<gn.contract.HandlerTrouble>) -> App {
+    let a = App {}
+    a.show(gn.contract.Snapshot { auth: .Pending { provider: .Google, awaiting_browser: true, can_reopen: true, reopen_failed: false }, sign_in_trouble: trouble, info: gn.contract.AppInfo { version: "1.0" } })
+    a
+}
+
+test "the waiting window says why the browser may not come back" {
+    for t in [gn.contract.HandlerTrouble.NoTool, gn.contract.HandlerTrouble.NotWritten, gn.contract.HandlerTrouble.NotSet] {
+        let r = rig(waiting_app(.Some(t)))
+        assert r.has("pending/at/d/trouble")
+        assert r.has("pending/at/d/a/x")
+    }
+    assert handler_text(.NoTool) == "auth.handlerNoTool" && handler_text(.NotWritten) == "auth.handlerNotWritten" && handler_text(.NotSet) == "auth.handlerNotSet"
+    let r = rig(waiting_app(.None))
+    assert !r.has("pending/at/d/trouble") && r.has("pending/at/d/a/x")
+}
+
+// ---- What Linux does not offer ---------------------------------------------------------------------
+
+fn system_snapshot(windows: bool) -> gn.contract.Snapshot {
+    let s = home_snapshot(someone())
+    s.info.windows = windows
+    s
+}
+
+fn system_app(move s: gn.contract.Snapshot) -> App { let a = App {}; a.show(move s); a }
+
+fn says_pick(m: Msg) -> bool {
+    match m {
+        .Do(c) => c is .Local(x) && x is .PickGame
+        .All(list) => list.any(|x| says_pick(x))
+        _ => false
+    }
+}
+
+fn picks_game(items: Vec<gn.uikit.MenuItem<Msg>>) -> bool { items.any(|i| i.msg is .Some(m) && says_pick(m)) }
+
+fn palette_picks(a: App) -> bool { hits(a).any(|h| h.found is .Act { msg, .. } && says_pick(msg)) }
+
+test "DRM-free games are offered only where they are supported" {
+    for windows in [true, false] {
+        let a = system_app(system_snapshot(windows))
+        assert picks_game(app_menu_items(a)) == windows
+        assert palette_picks(a) == windows
+        a.set_text("palette", "DRM")
+        assert palette_picks(a) == windows
+        let r = rig(move a)
+        assert r.has("shell/body/sidebar/in/c/add") == windows
+        let s = system_snapshot(windows)
+        if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { home: gn.contract.HomeView { last: .None, ..l.home.clone() }, ..l.clone() }) }
+        let first = rig(system_app(move s))
+        assert first.has("shell/body/home/s/hello/a/store")
+        assert first.has("shell/body/home/s/hello/a/dir") == windows
+    }
+}
+
+test "the first-run guide has a folder step only where DRM-free games are supported" {
+    for windows in [true, false] {
+        let s = system_snapshot(windows)
+        if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { total: 0u64, installed_total: 0u64, empty: .Some(.NoGames { stores: [] }), ..l.clone() }) }
+        let a = system_app(move s)
+        a.page = .Library
+        let r = rig(move a)
+        let steps = place("shell/body/lib/c/first/steps")
+        assert r.w.rect_of(steps.index(0u64)) is .Some(_) && r.w.rect_of(steps.index(1u64)) is .Some(_)
+        assert (r.w.rect_of(steps.index(2u64)) is .Some(_)) == windows
+    }
+}
+
+fn menu_rows(r: Rig, menu: str) -> u64 {
+    let n: u64 = 0
+    while r.w.rect_of(place("$menu/at/m").index(n)) is .Some(_) { n += 1u64 }
+    n
+}
+
+/// The rows of the menu of a game and of the menu of its details, and whether the details show its tools.
+fn tool_places(windows: bool, installed: bool) -> (u64, u64, bool) {
+    let s = system_snapshot(windows)
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true }
+    if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { rows: [row.clone()], selected: ["shop:1"], detail: .Some(gn.contract.DetailView { row: row.clone(), install_dir: "/games/first" }), ..l.clone() }) }
+    if installed { s.tools.installed = [("shop:1", gn.contract.GameToolView { tool_id: "any", name: "Any", version: "1.0" })] }
+    let a = system_app(move s)
+    a.page = .Library
+    let r = rig(move a)
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    let pane = r.has("shell/body/detail/in/one/body/pc/rows/tools")
+    r.send_msg(.Open { menu: .Game, at: ui.Rect { x: 300.0, y: 200.0, w: 30.0, h: 30.0 } })
+    let game = menu_rows(r, "game-menu")
+    r.send_msg(.CloseMenu)
+    r.send_msg(.Open { menu: .More, at: ui.Rect { x: 900.0, y: 200.0, w: 30.0, h: 30.0 } })
+    (game, menu_rows(r, "more-menu"), pane)
+}
+
+test "game tools are offered only where they are supported, or when a tool is there" {
+    let (_, _, pane) = tool_places(true, false)
+    assert pane
+    // The menus of Linux also have no save protection, so they are compared with a tool and without one.
+    let (game, more, none) = tool_places(false, false)
+    let (game_tool, more_tool, there) = tool_places(false, true)
+    assert !none && there
+    assert game > 0u64 && game + 1u64 == game_tool
+    assert more > 0u64 && more + 1u64 == more_tool
+}
+
+fn linux_tool_rig(state: gn.contract.ToolInstallState = .Installed) -> Rig {
+    let s = signed_snapshot()
+    s.info.windows = false
+    let have = gn.contract.GameToolView { tool_id: "any", name: "Any Tool", version: "1.0", state }
+    s.tools = gn.contract.ToolsView { installed: [("shop:1", have.clone())], catalog: [gn.contract.ToolCatalogItem { id: "any", name: "Any Tool", config_file: "any.ini" }], modal: .Some(gn.contract.ToolModalView { entry_key: "shop:1", title: "A", active_tool_id: "any", tools: [have] }) }
+    rig(system_app(move s))
+}
+
+test "the tools of a game offer only to remove them where tools are not supported" {
+    let r = linux_tool_rig()
+    let foot = "tools/at/win/c/foot"
+    assert r.has("tools/at/win/c/body/b/tool") && r.has("tools/at/win/c/body/b/only")
+    assert !r.has("tools/at/win/c/body/b/pick") && !r.has("tools/at/win/c/body/b/exe") && !r.has("tools/at/win/c/body/b/reset")
+    let w = tool_rig("any.ini")
+    assert w.has("tools/at/win/c/body/b/pick") && !w.has("tools/at/win/c/body/b/only")
+    r.click("$foot/un")
+    assert r.a.out.any(|c| c is .Tool(x) && x is .Uninstall)
+    assert !r.a.out.any(|c| c is .Tool(x) && x is .Install | .Update)
+}
+
+test "a removal of a tool that failed can be tried again" {
+    let r = linux_tool_rig(.Uninstalling)
+    r.click("tools/at/win/c/foot/un")
+    assert r.a.out.any(|c| c is .Tool(x) && x is .Uninstall)
+}
+
+test "Enter takes the last result when results went away under an open palette" {
+    let r = rig(system_app(system_snapshot(true)))
+    r.send_msg(.Show(.Palette))
+    r.a.set_text("palette", "tools")
+    let n = hits(r.a).len()
+    assert n > 0u64
+    r.a.palette_at = n + 3u64
+    r.send_msg(.Palette(.Run))
+    assert !r.a.dialogs.any(|d| d is .Palette)
+}
+
+fn tools_page_rig(cached: u64) -> Rig {
+    let s = signed_snapshot()
+    s.info.windows = false
+    s.tools = gn.contract.ToolsView { total_cache_archives: cached, catalog: [gn.contract.ToolCatalogItem { id: "any", name: "Any Tool" }] }
+    let a = system_app(move s)
+    a.dialogs.push(.Settings)
+    a.topic = .Tools
+    rig(move a)
+}
+
+test "the Tools page says that tools are not available, and shows a cache that is not empty" {
+    let pane = "$WIN/body/b/pane/p0"
+    let r = tools_page_rig(0u64)
+    assert r.has("$pane/p") && r.has("$pane/t") && !r.has("$pane/all") && !r.has("$pane/cache")
+    let kept = tools_page_rig(2u64)
+    assert kept.has("$pane/p") && !kept.has("$pane/all") && kept.has("$pane/cache")
+}
+
+fn found_topics(mut a: App, text: str) -> Vec<Topic> {
+    a.set_text("settings-search", text)
+    let q = a.settings_query()
+    let out: Vec<Topic> = []
+    for g in topics(a) { for t in g.1 { if topic_matches(a, t, q) { out.push(t.topic) } } }
+    out
+}
+
+fn found_rows(mut a: App, key: str) -> bool { let text = gn.text.fold(a.t(key)); found_topics(mut a, text).len() > 0u64 }
+
+test "the search in the settings finds only what the page shows" {
+    let linux = system_app(system_snapshot(false))
+    assert !found_rows(mut linux, "settings.general.startWithWindows")
+    assert !found_rows(mut linux, "settings.drmFree.addFolder")
+    assert !found_rows(mut linux, "settings.backups.destination")
+    assert found_rows(mut linux, "copies.restoreLabel")
+    for t in ["settings.nav.drmFree", "settings.nav.backups", "settings.nav.tools", "settings.nav.general"] { assert found_rows(mut linux, t) }
+    let windows = system_app(system_snapshot(true))
+    for k in ["settings.general.startWithWindows", "settings.drmFree.addFolder", "settings.backups.destination"] { assert found_rows(mut windows, k) }
+    let no_tray = system_snapshot(true)
+    no_tray.info.background_supported = false
+    let quiet = system_app(move no_tray)
+    assert !found_rows(mut quiet, "settings.general.startWithWindows") && !found_rows(mut quiet, "settings.general.closeToTray")
+    // The palette offers the same.
+    for (key, text) in [("Backup destination", "backup"), ("Supported tools", "tools")] {
+        linux.set_text("palette", text)
+        windows.set_text("palette", text)
+        assert !hits(linux).any(|h| h.label.contains(linux.t(key))) && hits(windows).any(|h| h.label.contains(windows.t(key)))
+    }
+}
+
+test "the achievements say why there are no rows" {
+    let a = signed_app()
+    let list = gn.contract.AchievementListView { entry_key: "shop:1", provider_name: "Shop", all: 5u64, unlocked: 2u64, locked: 3u64 }
+    assert ach_note(a, list, 0u64) == "Loading achievements…"
+    assert ach_note(a, gn.contract.AchievementListView { state: .Some(.Ready), unreadable: true, ..list.clone() }, 0u64) == "The saved achievements of this game could not be read."
+    let none = "This game has no achievements."
+    assert ach_note(a, gn.contract.AchievementListView { state: .Some(.None), all: 0u64, ..list.clone() }, 0u64) == none
+    assert ach_note(a, gn.contract.AchievementListView { state: .Some(.Ready), all: 0u64, ..list.clone() }, 0u64) == none
+    assert ach_note(a, gn.contract.AchievementListView { state: .Some(.Failed), all: 0u64, ..list.clone() }, 0u64) == "Achievements could not be loaded."
+    let full = gn.contract.AchievementListView { state: .Some(.Ready), achievements: [gn.contract.AchievementRecord { id: "A", name: "Won" }], ..list.clone() }
+    assert ach_note(a, full, 0u64) == "No achievements match this filter."
+    assert ach_note(a, full, 1u64).is_empty()
+}

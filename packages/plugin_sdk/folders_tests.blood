@@ -1,0 +1,39 @@
+namespace gn.plugin_sdk
+
+test "a folder and a file are found, and each only as what it is" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-folders")?
+        defer dir.close()?
+        let base = real_folder(dir.path())
+        assert !base.is_empty()
+        let (folder, file) = (std.path.join(base, "folder"), std.path.join(base, "file"))
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write(file, std.bytes.of_str("x"))?
+        assert real_folder(folder) == folder && real_file(file) == file
+        assert real_folder(file).is_empty() && real_file(folder).is_empty()
+        for none in ["", std.path.join(base, "none"), std.path.join(file, "none")] { assert real_folder(none).is_empty() && real_file(none).is_empty() }
+    }
+}
+
+test "links are followed to the end, and a link to nothing is nothing" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-folders")?
+        defer dir.close()?
+        let base = real_folder(dir.path())
+        std.sys.Fs.make_dir_all("$base/folder/inner")?
+        std.sys.Fs.write("$base/folder/file", std.bytes.of_str("x"))?
+        for l in [("$base/folder", "to-folder"), ("folder/file", "to-file"), ("to-folder", "again"), ("to-file", "file-again"), ("gone", "broken"), ("two", "one"), ("one", "two"), ("self", "self")] { std.sys.Fs.symlink(l.0, "$base/${l.1}")? }
+        for f in ["to-folder", "again", "again/"] { assert real_folder("$base/$f") == "$base/folder" && real_file("$base/$f").is_empty() }
+        for f in ["to-file", "file-again", "again/file"] { assert real_file("$base/$f") == "$base/folder/file" && real_folder("$base/$f").is_empty() }
+        // A link in the middle of the path.
+        assert real_folder("$base/again/inner") == "$base/folder/inner"
+        for f in ["broken", "one", "two", "self", "one/inner", "broken/inner"] { assert real_folder("$base/$f").is_empty() && real_file("$base/$f").is_empty() }
+    }
+}
+
+test "a path of Windows gets its usual form" {
+    assert usual_form("\\\\?\\E:\\Games\\Portal 2") == "E:\\Games\\Portal 2" && usual_form("\\\\?\\E:\\") == "E:\\"
+    assert usual_form("\\\\?\\UNC\\nas\\games\\Fir") == "\\\\nas\\games\\Fir"
+    for same in ["E:\\Games", "\\\\nas\\games", "/games/fir", "", "\\\\?\\", "\\\\?\\E:", "\\\\?\\Volume{12345678-0000-0000-0000-000000000000}\\Games"] { assert usual_form(same) == same }
+}

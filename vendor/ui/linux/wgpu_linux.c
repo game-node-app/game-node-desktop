@@ -718,7 +718,13 @@ static uint32_t        g_instance_refs;
 static WGPUInstance acquire_instance(void) {
     pthread_mutex_lock(&g_instance_mu);
     if (!g_instance) {
+        // Only Vulkan: the adapter is always a Vulkan one, and the other backends of wgpu-native (GL through
+        // EGL) would load a second driver, with its own threads and memory, that nothing uses.
+        WGPUInstanceExtras extras = {0};
+        extras.chain.sType = (WGPUSType)WGPUSType_InstanceExtras;
+        extras.backends = WGPUInstanceBackend_Vulkan;
         WGPUInstanceDescriptor idesc = WGPU_INSTANCE_DESCRIPTOR_INIT;
+        idesc.nextInChain = &extras.chain;
         g_instance = wgpuCreateInstance(&idesc);
     }
     WGPUInstance instance = g_instance;

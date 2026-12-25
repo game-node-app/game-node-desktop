@@ -27,6 +27,7 @@ are downloaded by `scripts/gnb deps`.
 | Memory: frame buffers | The Direct3D upload rings start small and grow to the old maximum on demand (`ring_room`) | `win/d3d12_win.c` |
 | Memory: pictures | One upload buffer serves every picture, instead of a new one for each; buffers over 512 KiB are released after the upload finishes so artwork/card peaks do not stay pinned | `win/d3d12_win.c` |
 | Memory: swap chain | `SWAPCHAIN_BUFFERS` reduced from 3 to 2 for desktop VSync (`Present(1, 0)`), saving one full HiDPI backbuffer | `win/d3d12_win.c` |
+| Memory: Vulkan only | The wgpu instance on Linux enables only the Vulkan backend (`WGPUInstanceExtras.backends`). The adapter was always a Vulkan one; with all backends, wgpu-native also started GL through EGL and loaded a second driver, with its own threads, that nothing used | `linux/wgpu_linux.c` |
 | Build | The `batches:` entries are removed: their paths only exist in Blood's own repository. The Linux library path `$ORIGIN/lib` comes from `scripts/blood-clang`, because Blood 0.0.22 refuses it in `ld_flags` | every `package.blood` |
 
 Known defect: on Windows, at 150 % scale, a placeholder cover can show three almost black pixels at

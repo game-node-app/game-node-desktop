@@ -347,3 +347,29 @@ test "a session can be corrected and deleted, and everything that counts it foll
         }
     }
 }
+
+/// The shop of the tests, with a manifest that leaves out the id of Portal.
+fn shop_without_portal() -> Vec<Plugin> {
+    let text = SHOP.replace("\"provider\":{", "\"provider\":{\"exclude_ids\":[\"10\"],")
+    try { [Plugin { manifest: gn.plugin.Manifest.read(std.bytes.of_str(text), true)?, exe: "/none", official: true }] } catch { _ => [] }
+}
+
+test "a program of an id that the store excludes starts no session" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            assert shop_without_portal().len() == 1u64
+            let c = Core.new(Setup { plugins: shop_without_portal(), ..setup(dir.path()) }, 1000)
+            settle_all(mut c, lab)
+            c.handle(.Command(.SetPlaytimeSource(.Internal)))
+            settle_all(mut c, lab)
+            go(mut c, lab, 1100, [])
+            go(mut c, lab, 1400, portal(1101))
+            assert spans(c).is_empty()
+            assert !(row(c, PORTAL) is .Some(r) && (r.installed || r.running))
+        }
+    }
+}

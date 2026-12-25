@@ -55,8 +55,6 @@ pub fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
-pub fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
-
 /// The Steam account that played last on this computer.
 fn recent_account(root: str) -> str needs { std.sys.Fs } {
     let best = ""
@@ -94,7 +92,8 @@ pub fn Compat.read(root: str, apps: Vec<str>) -> Compat needs { std.sys.Fs } {
     let dir = join(root, "compatibilitytools.d")
     for name in names_in(dir) {
         let at = join(dir, name)
-        let file = if is_folder(at) { join(at, "compatibilitytool.vdf") } else if std.text.lower(name) == "compatibilitytool.vdf" { at } else { continue }
+        let folder = real(at)
+        let file = if !folder.is_empty() { join(folder, "compatibilitytool.vdf") } else if std.text.lower(name) == "compatibilitytool.vdf" { at } else { continue }
         let (made, _) = tree(file, "compatibilitytools")
         for t in list(inner(made, "compat_tools")) { if is_block(t.1) { c.custom.push(Named { key: std.text.lower(t.0.trim()), name: clean(plain(t.1, "display_name")), systems: systems(plain(t.1, "from_oslist")) }) } }
     }
@@ -123,6 +122,27 @@ fn installed_system(a: App, installed: Vec<str>) -> Option<System> {
         if d.systems.contains("windows") && supports(a, .Windows) { windows = true }
     }
     if windows { .Some(.Windows) } else { .None }
+}
+
+/// Whether the installed depots that count name each system: not shared, not of a DLC, and of a system of the app.
+fn depot_systems(a: App, installed: Vec<str>) -> (bool, bool) {
+    let (linux, windows) = (false, false)
+    for d in a.depots {
+        if !installed.contains(d.id) || d.shared || d.dlc { continue }
+        if d.systems.contains("linux") && supports(a, .Linux) { linux = true }
+        if d.systems.contains("windows") && supports(a, .Windows) { windows = true }
+    }
+    (linux, windows)
+}
+
+/// A record of `compat.vdf` stays until the next start of the game. When the user chose no tool and the depots that
+/// count are all of the other system, the record is old: the user went back to the default and Steam installed the
+/// other build.
+fn stale(c: Compat, id: str, app: Option<App>, record: System, installed: Vec<str>) -> bool {
+    if c.chosen.contains(id) { return false }
+    let .Some(a) = app else { return false }
+    let (linux, windows) = depot_systems(a, installed)
+    (linux || windows) && !(match record { .Linux => linux, .Windows => windows })
 }
 
 fn default_system(a: App) -> Option<System> { if supports(a, .Linux) { .Some(.Linux) } else if supports(a, .Windows) { .Some(.Windows) } else { .None } }
@@ -161,6 +181,7 @@ pub fn Compat.fields(c: Compat, id: str, depots: Vec<str>, prefix: str) -> Map<s
     let mine = match c.chosen.lookup(id) { .Some(name) => tool_named(c, name), .None => Option<Named>.None }
     let tool_system = match mine { .Some(t) => system_of(t.systems), .None => Option<System>.None }
     let forced = c.forced.lookup(id).unwrap_or(.None)
+    if forced is .Some(f) { if stale(c, id, app.clone(), f, depots) { forced = .None } }
     let system = forced
     if system is .None { system = tool_system }
     if app is .Some(a) {

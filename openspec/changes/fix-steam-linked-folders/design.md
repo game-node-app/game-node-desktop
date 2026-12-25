@@ -100,7 +100,10 @@ now. `stamp` then sees every write.
   through a junction. Tests cannot prove it; the native Windows run must.
 - **Changed `install_dir`.** A linked game that is already in a library (possible with a linked `common`,
   GOG or Epic) gets another folder at the next scan. The entry key does not contain the folder, so matches, play time and saves stay.
-- **Capabilities.** The checker may ask for `.Fs` in the `caps` of each `gn.plugin_sdk` dependency. Add it only then.
+- **DRM-free games.** The app compares the folder of a store game with the path of a program that the user adds, as
+  text. A program added by the path of the link is no longer seen as the store's own when `install_dir` was that link
+  before (Epic, or a linked `common`). Picking it by the real path is seen now. The engine stays as it is.
+- **Capabilities.** The checker did not ask for `.Fs` in the `caps` of the `gn.plugin_sdk` dependencies, so they stay.
 
 ## Open questions
 

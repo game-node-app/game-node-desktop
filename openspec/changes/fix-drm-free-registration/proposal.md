@@ -39,8 +39,9 @@ Three defects make a DRM-free game lose what the user gave it.
 ## Impact
 
 - `packages/engine`: `local.blood`, `localwork.blood`, and their tests in `local_tests.blood` and
-  `measured_tests.blood`.
+  `measured_tests.blood`. The test lab of `engine_tests.blood` gets a switch for "no network".
 - `packages/contract`: `local.blood` gets the answer to an edit and one more `LocalProblem`.
-- `packages/views`: `local_dialogs.blood`, `app.blood`, `notices.blood` and tests.
+- `packages/views`: `local_dialogs.blood`, `app.blood`, `notices.blood`, and tests in `screen_tests.blood` and
+  `values_tests.blood`.
 - `packages/i18n/texts.json`: one text, in English and Portuguese.
 - No change of the database: `local_games.took_over_entry_key` exists. No change of the plugin protocol.

@@ -189,3 +189,205 @@ test "a scan does not decide about the games of an account" {
     assert m.entries.lookup("steam:0") is .Some(e) && e.installed && !e.owned
     assert m.entries.lookup("steam:9") is .None
 }
+
+/// A GameNode server that answers the requests of the machine one at a time, in the order they were sent.
+struct TServer {
+    entries: Map<u64, AccountEntry> = Map.new()
+    /// The effects of the machine that were answered.
+    done: u64 = 0
+    /// How many of the next writes fail.
+    fail_writes: u64 = 0
+    writes: Vec<str> = []
+    /// The most runs that had a request open at one time.
+    most: u64 = 0
+    results: Vec<gn.contract.BulkRunView> = []
+}
+
+fn t_open_runs(m: Machine) -> u64 { m.runs.filter(|r| r.op != 0u64).len() }
+
+fn t_seen(m: Machine, mut s: TServer) {
+    let open = t_open_runs(m)
+    if open > s.most { s.most = open }
+    if m.bulk_run is .Some(b) { if s.results.is_empty() || s.results[s.results.len() - 1u64] != b { s.results.push(b.clone()) } }
+}
+
+fn t_put(mut s: TServer, game_id: u64, status: gn.contract.EntryStatus, ids: Vec<str>) {
+    let id = match s.entries.lookup(game_id) { .Some(e) => e.id.clone(), .None => "e$game_id" }
+    s.entries.insert(game_id, AccountEntry { id, game_id, status: .Some(status), collection_ids: ids.clone() })
+    s.writes.push(std.text.replace("$game_id $status ${std.text.join(ids, ",")}", "EntryStatus.", ""))
+}
+
+/// Answers the oldest request that is not answered yet. False when none is left.
+fn t_step(mut m: Machine, mut s: TServer) -> bool {
+    t_seen(m, mut s)
+    loop {
+        if s.done >= m.fx.len() { return false }
+        let f = m.fx[s.done].clone()
+        s.done += 1u64
+        let failed = f is .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. } && s.fail_writes > 0u64
+        if failed { s.fail_writes -= 1u64 }
+        let error: Option<gn.contract.ApiError> = if failed { .Some(.Failed) } else { .None }
+        match f {
+            .ReadEntry { op, game_id } => { m.event(.EntryRead { op, game_id, entry: match s.entries.lookup(game_id) { .Some(e) => .Some(e.clone()), .None => .None }, error: .None }) }
+            .CreateEntry { op, game_id, status, collection_ids } => { if !failed { t_put(mut s, game_id, status, collection_ids) }; m.event(.EntryWritten { op, game_id, error }) }
+            .UpdateEntry { op, game_id, status, collection_ids, .. } => { if !failed { t_put(mut s, game_id, status, collection_ids) }; m.event(.EntryWritten { op, game_id, error }) }
+            .DeleteEntry { op, game_id, .. } => { if !failed { let _ = s.entries.remove(game_id); s.writes.push("$game_id deleted") }; m.event(.EntryWritten { op, game_id, error }) }
+            _ => { continue }
+        }
+        t_seen(m, mut s)
+        return true
+    }
+}
+
+fn t_serve(mut m: Machine, mut s: TServer) { for _ in 0..1000u64 { if !t_step(mut m, mut s) { return } } }
+
+fn t_status(s: TServer, game_id: u64) -> Option<gn.contract.EntryStatus> { match s.entries.lookup(game_id) { .Some(e) => e.status, .None => .None } }
+fn t_ids(s: TServer, game_id: u64) -> Vec<str> { match s.entries.lookup(game_id) { .Some(e) => e.collection_ids.clone(), .None => [] } }
+
+fn t_entry_requests(m: Machine, from: u64) -> u64 {
+    let n: u64 = 0
+    for k in from..m.fx.len() { if m.fx[k] is .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. } { n += 1u64 } }
+    n
+}
+
+/// Two games in the account library: 100 Playing in c1, and 101 Playing.
+fn t_account(mut s: TServer) -> Machine {
+    let m = t_library(3u64)
+    t_match_all(mut m, 3u64)
+    let list: Vec<AccountEntry> = [AccountEntry { id: "e100", game_id: 100u64, status: .Some(.Playing), collection_ids: ["c1"] }, AccountEntry { id: "e101", game_id: 101u64, status: .Some(.Playing) }]
+    for e in list { s.entries.insert(e.game_id, e.clone()) }
+    m.account_op = 77u64
+    m.event(.AccountSynced { op: 77u64, entries: list, collections: [Collection { id: "c1", name: "Backlog" }, Collection { id: "c2", name: "Best" }], error: .None })
+    s.done = m.fx.len()
+    m
+}
+
+test "a status and a collection change of one game both stay" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    m.apply(.AddToCollection { keys: ["steam:0"], collection_id: "c2" })
+    t_serve(mut m, mut s)
+    assert t_status(s, 100u64) == .Some(.Finished) && t_ids(s, 100u64) == ["c1", "c2"]
+    assert s.most == 1u64 && m.runs.is_empty()
+}
+
+test "a second status change waits and wins" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.apply(.SetStatus { keys: ["steam:0", "steam:1"], status: .Finished })
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Dropped })
+    t_serve(mut m, mut s)
+    assert std.text.join(s.writes, "|") == "100 Finished c1|101 Finished |100 Dropped c1"
+    assert t_status(s, 100u64) == .Some(.Dropped) && t_status(s, 101u64) == .Some(.Finished)
+    assert s.most == 1u64
+    assert s.results.len() == 2u64 && s.results[0].changed == 2u64 && s.results[1].changed == 1u64 && s.results[1].status == .Some(.Dropped)
+}
+
+test "a run without work ends at once and does not hide the result of the run before" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    // Game 100 is in c1 already, and the game of steam:2 is not in the library.
+    m.apply(.AddToCollection { keys: ["steam:0", "steam:2"], collection_id: "c1" })
+    assert m.bulk_run is .Some(b) && b.collection_name == .Some("Backlog") && b.skipped == 2u64 && b.changed == 0u64
+    assert m.runs.len() == 1u64
+    t_serve(mut m, mut s)
+    assert m.bulk_run is .Some(b) && b.status == .Some(.Finished) && b.changed == 1u64
+}
+
+test "an edit and an undo wait behind a status run, and the dialog shows them waiting" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    // Game 102 is added, so that its add can be undone.
+    m.apply(.Select { key: "steam:2", mode: .Replace })
+    t_serve(mut m, mut s)
+    m.apply(.OpenAdd)
+    m.event(.CollectionsListed { op: m.add.list_op, list: [Collection { id: "c1", name: "Backlog" }, Collection { id: "c2", name: "Best" }], error: .None })
+    m.apply(.ConfirmAdd)
+    t_serve(mut m, mut s)
+    let run_id = match m.last_add { .Some(x) => x.run_id, .None => 0u64 }
+    assert t_status(s, 102u64) == .Some(.Playing) && run_id != 0u64
+    m.apply(.CloseAdd)
+
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    let before = m.fx.len()
+    m.apply(.UndoAdd(run_id))
+    assert t_entry_requests(m, before) == 0u64
+    m.apply(.Select { key: "steam:0", mode: .Replace })
+    // Only the read of the selected game; the status run still waits for its answer.
+    let membership = m.fx.len() - 1u64
+    assert m.fx[membership] is .ReadEntry { .. }
+    let (op, game) = match m.fx[membership] { .ReadEntry { op, game_id } => (op, game_id), _ => (0u64, 0u64) }
+    m.event(.EntryRead { op, game_id: game, entry: .Some(AccountEntry { id: "e100", game_id: 100u64, status: .Some(.Playing), collection_ids: ["c1"] }), error: .None })
+    m.apply(.OpenAdd)
+    m.event(.CollectionsListed { op: m.add.list_op, list: [Collection { id: "c1", name: "Backlog" }, Collection { id: "c2", name: "Best" }], error: .None })
+    m.apply(.SetAddStatus(.Dropped))
+    m.apply(.ConfirmAdd)
+    assert t_view(mut m).add_dialog is .Some(d) && d.items.len() == 1u64 && d.items[0].state is .Waiting
+    assert m.runs.len() == 3u64 && s.most <= 1u64
+    t_serve(mut m, mut s)
+    assert s.most == 1u64 && m.runs.is_empty()
+    assert s.writes[s.writes.len() - 3u64..s.writes.len()] == ["100 Finished c1", "102 deleted", "100 Dropped c1"]
+    assert t_view(mut m).undo is .Some(u) && u.state == gn.contract.UndoState.Done
+}
+
+test "a single add that closes before its write goes away, and the next run starts" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.apply(.Select { key: "steam:2", mode: .Replace })
+    t_serve(mut m, mut s)
+    m.apply(.OpenAdd)
+    m.event(.CollectionsListed { op: m.add.list_op, list: [], error: .None })
+    m.apply(.ConfirmAdd)
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    m.apply(.CloseAdd)
+    assert m.runs.len() == 1u64 && m.runs[0].kind is .Status && m.runs[0].op != 0u64
+    t_serve(mut m, mut s)
+    assert t_status(s, 102u64) is .None && t_status(s, 100u64) == .Some(.Finished)
+    assert s.most == 1u64
+}
+
+test "a single add that closes after its write ends, and only then the next run reads" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.apply(.Select { key: "steam:2", mode: .Replace })
+    t_serve(mut m, mut s)
+    m.apply(.OpenAdd)
+    m.event(.CollectionsListed { op: m.add.list_op, list: [], error: .None })
+    m.apply(.ConfirmAdd)
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    // The add reads the entry and sends its write; then the dialog closes.
+    assert t_step(mut m, mut s)
+    m.apply(.CloseAdd)
+    assert m.runs.len() == 2u64 && m.runs[1].op == 0u64
+    t_serve(mut m, mut s)
+    assert s.writes[s.writes.len() - 2u64..s.writes.len()] == ["102 Playing ", "100 Finished c1"]
+    assert m.notice() is .Some(n) && !n.batch && n.summary.added == 1u64
+    assert s.most == 1u64
+}
+
+test "a sign-out ends the working run and the waiting ones without a request" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    m.apply(.AddToCollection { keys: ["steam:0"], collection_id: "c2" })
+    m.apply(.SetStatus { keys: ["steam:0", "steam:1"], status: .Dropped })
+    assert m.runs.len() == 3u64
+    let before = m.fx.len()
+    m.set_access(.Guest)
+    assert m.runs.is_empty() && t_entry_requests(m, before) == 0u64
+    assert m.bulk_run is .Some(b) && b.status == .Some(.Dropped) && b.failed == 2u64
+    t_serve(mut m, mut s)
+    assert s.writes.is_empty() && t_entry_requests(m, before) == 0u64
+}
+
+test "a run whose write fails is told, and the next one still works" {
+    let s = TServer { fail_writes: 1u64 }
+    let m = t_account(mut s)
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    m.apply(.AddToCollection { keys: ["steam:0"], collection_id: "c2" })
+    t_serve(mut m, mut s)
+    assert s.results.len() == 2u64 && s.results[0].failed == 1u64 && s.results[1].changed == 1u64
+    assert t_status(s, 100u64) == .Some(.Playing) && t_ids(s, 100u64) == ["c1", "c2"]
+}

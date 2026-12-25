@@ -7,11 +7,11 @@ Integrate GameNode Desktop into Windows and Linux as a per-user application with
 ## Requirements
 
 ### Requirement: Installable Windows and Linux builds
-CI SHALL produce unsigned, per-user-installable application artifacts for Windows and Linux. Installation SHALL provide the binary, bundled assets and license notices, an application entry point, and `app.gamenode://` handling without requiring administrator privileges.
+CI SHALL produce unsigned, per-user-installable application artifacts for Windows and Linux. Installation SHALL provide the binary, bundled assets and license notices, and an application entry point without requiring administrator privileges. The installed application SHALL register itself for `app.gamenode://` when a sign-in starts.
 
 #### Scenario: Install a CI artifact
 - **WHEN** a user installs the Windows or Linux CI artifact
-- **THEN** they can open the application from its registered entry point and the OS can deliver a GameNode scheme URL to it
+- **THEN** they can open the application from its registered entry point, and during a sign-in the OS can deliver a GameNode scheme URL to it
 - **AND** fonts, logos, translations, and About/license information are present in the installed application
 
 ### Requirement: One running application instance

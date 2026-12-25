@@ -1,0 +1,72 @@
+# Offline
+
+The app works without a connection. The database on the computer is what the screens show, and the network only
+brings it up to date. This is the same on Windows and Linux.
+
+## The rules
+
+1. **Save first.** A change of the GameNode library is in the database before any request. The screen shows it at once,
+   and it stays after the app is closed.
+2. **A change is a wish, not a list of steps.** For each game the app keeps what the user wants: "Finished", "also in
+   this collection", "4.5 stars". A second change of the same game joins the first one.
+3. **The wish goes on top of the server's entry.** Before it sends, the app reads the entry that GameNode has now, puts the
+   wish on it, and writes the result. A collection that was added on the website in the meantime stays. When both sides
+   changed the same field, the change that is sent last wins.
+4. **Sending twice does no harm.** The app compares the entry with the wish first. So an answer that was lost gives no
+   second entry.
+5. **No answer is not a refusal.** With no answer, or with 408, 425, 429 or 5xx, the change stays and is sent later. With a real
+   refusal, the change goes away, the old value comes back, and the app tells the user.
+6. **An account keeps its own changes.** They wait in the database for the account that made them, also while nobody is
+   signed in. An expired sign-in deletes nothing.
+
+## Is GameNode there?
+
+`packages/engine/connection.blood` answers this, from real requests. It does not use the network state of the operating
+system, because a computer with a network can still be unable to reach GameNode.
+
+- While all is well, nothing asks. There is no polling.
+- A request without an answer is a doubt. One small question (the check of the session) settles it.
+- Without an answer, the app is offline. It asks again after 5, 10, 20 seconds and so on, up to 5 minutes. Each computer
+  waits a little differently, so that they do not all come back at one moment.
+- It asks at once when the window opens or when the user selects "Try now".
+- When GameNode answers, everything that waits is sent.
+
+A start without a connection shows the last account and its library. The first good answer then checks the session.
+
+## Where it is
+
+| Part | File |
+|---|---|
+| The wish of a game, its join with the server's entry, the retries | `packages/library/outbox.blood` |
+| The connection | `packages/engine/connection.blood` |
+| Ratings | `packages/engine/rating.blood` |
+| Tables `waiting_entry_changes`, `waiting_entry_collections`, `waiting_ratings` | `packages/store/schema.blood` |
+| What an answer of the server means | `packages/account/api.blood` |
+| What the screens see: `Snapshot.connection`, `DetailView.waiting`, `RatingView.waiting` | `packages/contract` |
+
+Favorites, play time and matches had their own saved queues before; they now follow the same connection.
+
+## What still needs a connection
+
+- Signing in, and connecting a store.
+- Search in the GameNode catalog and matching a game for the first time.
+- Making a collection: its id comes from the server.
+- Sending captures, which can be large and which the user starts by hand.
+- Undoing an addition that GameNode already has.
+
+## Adding a new kind of change
+
+Save it in a table with the account in its key, show it on top of the last known value, and send it only when
+`gamenode(c)` is true. Tell `.Unavailable` from a refusal. Add it to the count in `link_view`, and add tests for: a restart
+while it waits, a refusal, and a lost answer.
+
+## References
+
+- [Android: build an offline-first app](https://developer.android.com/topic/architecture/data-layer/offline-first): the
+  local database as the source of truth, saved writes, longer waits between tries.
+- [Replicache: how it works](https://doc.replicache.dev/concepts/how-it-works): waiting changes that are put on the new
+  state of the server.
+- [Heroic Games Launcher](https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher), `src/backend/online_monitor.ts`: a
+  game launcher that watches its connection, with a saved queue of play time.
+- [Ink & Switch: local-first software](https://www.inkandswitch.com/local-first/): the ideals. GameNode Desktop is
+  offline-first, not local-first: the server stays the place where the devices of a user meet.

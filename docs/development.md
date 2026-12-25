@@ -107,7 +107,7 @@ above 20 GB (`--max-gb N`). `--dry-run` only tells the sizes. A worktree with it
 scripts/gnb check gn.engine
 scripts/gnb test gn.engine
 scripts/gnb build gn.demo --dev              # every screen with fictional data
-scripts/gnb plugin-test                      # the engine with real plugin programs and a made-up account
+scripts/gnb plugin-test                      # the engine with real plugin programs, a made-up account and a lost connection
 ```
 
 Packages that link the UI need `LD_LIBRARY_PATH=$PWD/dist/dev/lib` for their tests. `blood test` cannot
@@ -143,6 +143,11 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `gn.dev` | The tasks behind `scripts/gnb`: checks, builds, packages, texts and icons |
 | `gamenode` | The program |
 | `gn.windowlab`, `gn.fieldlab`, `gn.pluginlab`, `gn.uikit_gallery` | Programs for checks |
+
+## Without a connection
+
+The database is what the screens show, and a change is saved before it is sent. [offline.md](offline.md) has the
+rules, and how to add a new kind of change.
 
 ## The pictures of a session, a month and a year
 

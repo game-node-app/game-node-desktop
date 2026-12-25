@@ -5,7 +5,8 @@ const RUN_KEY: str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 /// Not the name of the released app, so both can be installed.
 const RUN_NAME: str = "GameNode Desktop Blood"
 const INSTALL_MARK: str = ".gamenode-desktop-install.json"
-const DESKTOP_FILE: str = "gamenode-blood.desktop"
+/// The entry of copies before each copy had its own.
+const OLD_DESKTOP_FILE: str = "gamenode-blood.desktop"
 
 fn folder_of(path: str) -> str {
     let cut: u64 = 0
@@ -25,31 +26,103 @@ fn scheme_key(scheme: str) -> str { "HKCU\\Software\\Classes\\$scheme" }
 
 fn first_line(s: str) -> str { let all = s.trim().split("\n"); if all.is_empty() { "" } else { all[0].trim().clone() } }
 
-/// Makes this program open `scheme:` addresses while a sign-in runs. The answer is what opened them
-/// before, for `release_scheme`; "" when nobody did.
-pub fn claim_scheme(scheme: str, exe: str, home: str) -> str needs { Desk, std.sys.Fs } {
+/// Why this program may not get the addresses of a scheme.
+@derive(Copy, Eq, Show)
+pub enum HandlerTrouble {
+    /// `xdg-mime` is not there.
+    NoTool
+    /// The entry could not be written.
+    NotWritten
+    /// Another program is still the handler.
+    NotSet
+}
+
+/// The program that opens the addresses of a scheme: the name of its entry, nobody, or no answer.
+@derive(Eq, Show)
+pub enum Handler { Named(str), Nobody, Unknown }
+
+/// The folder of the entries of programs on Linux: below an absolute `XDG_DATA_HOME`, else below `~/.local/share`.
+pub fn applications_dir(xdg_data_home: str, home: str) -> str {
+    if is_absolute(xdg_data_home) { join(xdg_data_home, "applications") } else { join(join(home, ".local/share"), "applications") }
+}
+
+/// The entry of one copy of the app: two copies in other folders have two entries.
+pub fn desktop_file(exe: str) -> str { "gamenode-blood-${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(exe)))[0u64..8u64]}.desktop" }
+
+/// The line that starts the program. A path with `"`, `$`, `` ` ``, `\` or `%` does not fit in it yet.
+fn exec_line(exe: str) -> str { "Exec=\"$exe\" %u" }
+
+fn mime_kind(scheme: str) -> str { "x-scheme-handler/$scheme" }
+
+pub fn scheme_handler(scheme: str) -> Handler needs { Desk } {
+    try {
+        let (code, out) = Desk.run("", ["xdg-mime", "query", "default", mime_kind(scheme)], SHORT_RUN)?
+        if code != 0 { return .Unknown }
+        let name = first_line(out)
+        if name.is_empty() { .Nobody } else { .Named(name) }
+    } catch { _ => .Unknown }
+}
+
+/// Writes the entry `file` in `dir`, whole or not at all, makes it the handler of `scheme`, and asks again.
+pub fn register_handler(dir: str, file: str, name: str, exe: str, scheme: str) -> () needs { Desk, std.sys.Fs } fails { HandlerTrouble } {
+    let text = "[Desktop Entry]\nType=Application\nName=$name\n${exec_line(exe)}\nNoDisplay=true\nTerminal=false\nMimeType=${mime_kind(scheme)};\n"
+    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic(join(dir, file), std.bytes.of_str(text))? } catch { _ => fail HandlerTrouble.NotWritten }
+    let code = try { Desk.run("", ["xdg-mime", "default", file.clone(), mime_kind(scheme)], SHORT_RUN)?.0 } catch { DeskError.NotFound => fail HandlerTrouble.NoTool, _ => fail HandlerTrouble.NotSet }
+    if code != 0 { fail HandlerTrouble.NotSet }
+    if !(scheme_handler(scheme) is .Named(n) && n == file) { fail HandlerTrouble.NotSet }
+}
+
+/// The program of an entry, from its `Exec` line; "" when it has none.
+fn entry_program(text: str) -> str {
+    for line in text.split("\n") {
+        if !line.starts_with("Exec=") { continue }
+        let rest = line[5u64..line.len()].trim()
+        if rest.starts_with("\"") { let end = rest[1u64..rest.len()].find("\"") ?? return ""; return rest[1u64..end + 1u64].clone() }
+        return rest.split(" ")[0].clone()
+    }
+    ""
+}
+
+/// The former handler that gets the addresses back: "" when it is this program, or a copy of the app whose
+/// program is gone. Both entries are deleted, except the one of this copy.
+fn former_handler(before: str, own: str, exe: str, dir: str) -> str needs { std.sys.Fs } {
+    if before == own { return "" }
+    if before != OLD_DESKTOP_FILE && !(before.starts_with("gamenode-blood-") && before.ends_with(".desktop")) { return before.clone() }
+    let path = join(dir, before)
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => return before.clone() }
+    let program = entry_program(text)
+    if program == exe || program.is_empty() || !(std.sys.Fs.exists(program) ?? false) {
+        let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false }
+        return ""
+    }
+    before.clone()
+}
+
+/// Makes this program open `scheme:` addresses while a sign-in runs. `apps` is the folder of the entries on
+/// Linux. The answer is what opened them before, for `release_scheme` ("" when nobody did or it was this
+/// program), and why this program may not get them.
+pub fn claim_scheme(scheme: str, exe: str, apps: str) -> (str, Option<HandlerTrouble>) needs { Desk, std.sys.Fs } {
     if std.os.windows() {
         let key = scheme_key(scheme)
         let ours = "\"$exe\" \"%1\""
         let before = Desk.reg_get("$key\\shell\\open\\command", "") ?? ""
-        if before == ours { return "" }
-        let _ = try { Desk.reg_set(key, "", "URL:GameNode")?; Desk.reg_set(key, "URL Protocol", "")?; Desk.reg_set("$key\\shell\\open\\command", "", ours)?; true } catch { _ => false }
-        return before
+        if before == ours { return ("", .None) }
+        let set = try { Desk.reg_set(key, "", "URL:GameNode")?; Desk.reg_set(key, "URL Protocol", "")?; Desk.reg_set("$key\\shell\\open\\command", "", ours)?; true } catch { _ => false }
+        return (before, if set { .None } else { .Some(.NotSet) })
     }
-    let kind = "x-scheme-handler/$scheme"
-    let before = first_line(try { Desk.run("", ["xdg-mime", "query", "default", kind.clone()], SHORT_RUN)?.1 } catch { _ => "" })
-    let dir = "$home/.local/share/applications"
-    let text = "[Desktop Entry]\nType=Application\nName=GameNode\nExec=\"$exe\" %u\nNoDisplay=true\nTerminal=false\nMimeType=$kind;\n"
-    let _ = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/$DESKTOP_FILE", std.bytes.of_str(text))?; true } catch { _ => false }
-    let _ = try { Desk.run("", ["xdg-mime", "default", DESKTOP_FILE.clone(), kind], SHORT_RUN)?.0 } catch { _ => 1 }
-    if before == DESKTOP_FILE { "" } else { before }
+    // A relative folder would put the entry where this process happens to run.
+    if !is_absolute(apps) { return ("", .Some(.NotWritten)) }
+    let own = desktop_file(exe)
+    let before = match scheme_handler(scheme) { .Named(n) => former_handler(n, own, exe, apps), _ => "" }
+    let trouble: Option<HandlerTrouble> = try { register_handler(apps, own, "GameNode", exe, scheme)?; .None } catch { t => .Some(t) }
+    (before, trouble)
 }
 
 /// Gives the addresses back to `before`, the program that had them.
 pub fn release_scheme(scheme: str, before: str) needs { Desk } {
     if before.is_empty() { return }
     if std.os.windows() { let _ = try { Desk.reg_set("${scheme_key(scheme)}\\shell\\open\\command", "", before)?; true } catch { _ => false }; return }
-    let _ = try { Desk.run("", ["xdg-mime", "default", before.clone(), "x-scheme-handler/$scheme"], SHORT_RUN)?.0 } catch { _ => 1 }
+    let _ = try { Desk.run("", ["xdg-mime", "default", before.clone(), mime_kind(scheme)], SHORT_RUN)?.0 } catch { _ => 1 }
 }
 
 fn quoted(line: str) -> str { let v = line.trim(); if v.len() >= 2u64 && v.starts_with("\"") && v.ends_with("\"") { v[1u64..v.len() - 1u64].clone() } else { v } }

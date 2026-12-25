@@ -13,6 +13,8 @@ pub struct Setup {
     /// The command that starts this program; the login startup uses it.
     pub exe: str = ""
     pub home: str = ""
+    /// The folder of the entries of programs on Linux, for the sign-in address.
+    pub apps: str = ""
     /// The program that shows a store's sign-in window.
     pub login_helper: str = ""
     /// Ludusavi and its manifest.
@@ -177,7 +179,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Tool(e) => { tool_event(mut c, e); c.dirty = true }
         .Update(e) => { update_event(mut c, e); c.dirty = true }
         .Outside(line) => { outside(mut c, line); c.dirty = true }
-        .SchemeClaimed(before) => { c.scheme_before = before.clone(); if !before.is_empty() { c.writes.push(.Write([.Scheme(before.clone())])) } }
+        .SchemeClaimed { before, .. } => { c.scheme_before = before.clone(); if !before.is_empty() { c.writes.push(.Write([.Scheme(before.clone())])) } }
         .Storage(kind) => { c.snap.storage = kind; c.dirty = true }
         .Note(_) => {}
         // The first reason why nothing can be saved is the true one; what follows from it changes nothing.
@@ -314,7 +316,7 @@ fn auth_effect(mut c: Core, move e: gn.account.AuthEffect) {
             api.token = credential.expose()
             c.jobs.push(.Auth { api, effect: move e })
         }
-        .BeginSignIn { .. } => { let api = api_of(c); api.token = ""; c.jobs.push(.ClaimScheme { exe: c.setup.exe.clone(), home: c.setup.home.clone() }); c.jobs.push(.Auth { api, effect: move e }) }
+        .BeginSignIn { .. } => { let api = api_of(c); api.token = ""; c.jobs.push(.ClaimScheme { exe: c.setup.exe.clone(), apps: c.setup.apps.clone() }); c.jobs.push(.Auth { api, effect: move e }) }
         .OpenBrowser(_) => c.jobs.push(.Auth { api: gn.account.Api {}, effect: move e })
     }
 }

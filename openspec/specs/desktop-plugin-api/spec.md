@@ -183,7 +183,8 @@ A plugin SHALL have at most 20 notes waiting in the application.
 
 A scan answer SHALL hold at most 50 000 records. A record SHALL have an id of one line, at most 256
 characters, and a record without a usable id SHALL be left out. A record id that repeats within one
-answer SHALL be kept once.
+answer SHALL be kept once. A record MAY give the size of the game in `size_bytes`, one named program
+in `executable`, and `local_only` in its fields.
 
 #### Scenario: A record without an id
 - **WHEN** a provider sends a record with an empty id or with a line end in its id

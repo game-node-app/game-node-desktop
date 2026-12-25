@@ -24,7 +24,7 @@ O aplicativo SHALL abrir as configurações num modal centralizado sobre a janel
 
 #### Scenario: Sem sessão
 - **WHEN** o aplicativo não tem sessão e o usuário abre Settings
-- **THEN** o modal abre normalmente e todos os tópicos estão disponíveis
+- **THEN** o modal abre normalmente sobre a biblioteca sem conta e todos os tópicos estão disponíveis
 
 ### Requirement: Fechar o modal
 O modal SHALL fechar pelo botão de fechar na barra de título, pela tecla `Esc` e por clique no overlay fora do modal. A barra de título SHALL mostrar a dica `Esc` como texto decorativo, sem ser um controle. Ao fechar, a biblioteca atrás do modal volta a receber foco e cliques. Se houver alterações não salvas, fechar SHALL abrir a confirmação de descarte.
@@ -61,7 +61,7 @@ A navegação lateral SHALL listar os tópicos em três grupos rotulados, nesta 
 - **THEN** o modal abre em Conta e sincronização
 
 ### Requirement: Tópicos sem suporte nesta plataforma
-Os tópicos Jogos DRM-free e Backups SHALL continuar listados em qualquer sistema. Em sistema sem suporte, o painel SHALL mostrar a pílula "Indisponível neste sistema" e explicar que o recurso existe na versão para Windows, sem controles de pasta, de destino ou de espaço.
+Os tópicos Jogos DRM-free e Backups SHALL continuar listados em qualquer sistema. Em sistema sem suporte a jogos DRM-free ou a backups de saves, o painel SHALL explicar que o recurso existe na versão para Windows, sem controles de pasta, de destino ou de espaço. As cópias dos dados do GameNode SHALL aparecer em Backups em qualquer sistema.
 
 #### Scenario: Jogos DRM-free no Linux
 - **WHEN** o usuário abre Jogos DRM-free num sistema sem suporte
@@ -69,7 +69,7 @@ Os tópicos Jogos DRM-free e Backups SHALL continuar listados em qualquer sistem
 
 #### Scenario: Backups no Linux
 - **WHEN** o usuário abre Backups num sistema sem suporte
-- **THEN** o painel mostra a pílula "Indisponível neste sistema" e nenhum controle de backup
+- **THEN** o painel mostra o cartão Dados do GameNode, a pílula "Indisponível neste sistema" para os saves e nenhum controle de backup de saves
 
 ### Requirement: Busca nas configurações
 A navegação SHALL ter um campo "Buscar configurações". O texto digitado SHALL filtrar os tópicos pelos títulos, descrições e rótulos de configuração, sem diferenciar maiúsculas nem acentos, e SHALL abrir o primeiro tópico correspondente. As linhas correspondentes SHALL ficar destacadas no painel.
@@ -114,7 +114,8 @@ O painel SHALL mostrar o interruptor "Sync with GameNode", a fonte do tempo de j
 
 #### Scenario: O que é sincronizado
 - **WHEN** o usuário abre Conta e sincronização
-- **THEN** o painel lista como enviados o tempo de jogo e as coleções, e como não enviados os arquivos de save e os caminhos e executáveis locais
+- **THEN** o painel lista como enviados o tempo de jogo e a última sessão, o tempo total de jogos sem contador da loja, e o status e as coleções escolhidos
+- **AND** lista como não enviados as sessões de jogo individuais, os arquivos de save, e os caminhos e executáveis locais
 
 #### Scenario: Falha ao sincronizar
 - **WHEN** a última sincronização do tempo de jogo falhou
@@ -397,8 +398,19 @@ Remover SHALL pedir confirmação com o nome do plugin, ou o nome do conjunto, e
 - **WHEN** o usuário remove um plugin que veio num conjunto
 - **THEN** o diálogo avisa que todos os plugins do conjunto param e têm os arquivos apagados
 
+### Requirement: Dados do GameNode no painel Backups
+O painel Backups SHALL começar com o cartão Dados do GameNode, em qualquer sistema. O cartão SHALL mostrar a última cópia dos dados do próprio aplicativo e oferecer Fazer cópia agora, Restaurar uma cópia… e abrir a pasta das cópias, conforme `desktop-data-copies`. Começar com dados vazios… SHALL aparecer só quando os dados não puderem ser lidos.
+
+#### Scenario: Cópias no Linux
+- **WHEN** o usuário abre Backups no Linux
+- **THEN** o cartão Dados do GameNode funciona como no Windows
+
+#### Scenario: Dados em ordem
+- **WHEN** os dados salvos podem ser lidos
+- **THEN** o cartão não oferece Começar com dados vazios…
+
 ### Requirement: Painel Backups
-Com suporte a backups locais, o painel Backups SHALL expor, num cartão Proteção automática, o backup automático global, a pasta de destino e a quantidade padrão de cópias mantidas por jogo (5, 10, 20 ou 50), e, num cartão Uso do espaço, o total ocupado pelos backups e o espaço e a quantidade de cópias de cada jogo. O painel SHALL explicar que os backups ficam neste PC e que esses controles são independentes de "Sync with GameNode".
+Com suporte a backups de saves, o painel Backups SHALL expor, num cartão Proteção automática, o backup automático global, a pasta de destino e a quantidade padrão de cópias mantidas por jogo (5, 10, 20 ou 50), e, num cartão Uso do espaço, o total ocupado pelos backups e o espaço e a quantidade de cópias de cada jogo. O painel SHALL explicar que os backups ficam neste PC e que esses controles são independentes de "Sync with GameNode".
 
 #### Scenario: Desativar backup automático
 - **WHEN** o usuário desliga o backup automático e ativa Salvar alterações
@@ -447,22 +459,26 @@ O painel Ferramentas SHALL listar as ferramentas suportadas, começando por Opti
 - **THEN** cada versão aparece com seu tamanho e verificação SHA-256, com as marcas Em uso e Nightly
 
 ### Requirement: Painel Geral
-O tópico Geral SHALL reunir as preferências deste PC: inicialização (iniciar com o Windows, iniciar minimizado, fechar para a bandeja), biblioteca (visualização padrão, tamanho das capas, abrir em, barra de status), e idioma e atalhos. O cartão de inicialização SHALL aparecer somente onde o sistema oferece segundo plano e iniciar com o sistema.
+O tópico Geral SHALL reunir as preferências deste PC: inicialização (iniciar com o Windows, iniciar minimizado, fechar para a bandeja), sessões (resumo pós-jogo), biblioteca (visualização padrão, tamanho das capas, abrir em, barra de status), e idioma e atalhos. O cartão de inicialização SHALL aparecer somente onde o sistema oferece segundo plano e iniciar com o sistema.
 
 #### Scenario: Abrir Geral no Windows
 - **WHEN** o usuário abre Geral no Windows
-- **THEN** o painel mostra os cartões Inicialização, Biblioteca, e Idioma e atalhos com os valores atuais
+- **THEN** o painel mostra os cartões Inicialização, Sessões, Biblioteca, e Idioma e atalhos com os valores atuais
 
 #### Scenario: Abrir Geral no Linux
 - **WHEN** o usuário abre Geral no Linux
-- **THEN** o cartão Inicialização não aparece, e Biblioteca e Idioma e atalhos aparecem
+- **THEN** o cartão Inicialização não aparece, e os demais cartões aparecem
+
+#### Scenario: Desligar o resumo pós-jogo
+- **WHEN** o usuário desliga Resumo pós-jogo
+- **THEN** o fim de uma sessão não abre mais o resumo, e a escolha continua após reiniciar
 
 #### Scenario: Ver atalhos
 - **WHEN** o usuário ativa Ver atalhos
 - **THEN** a lista de atalhos de teclado abre sobre o modal e, ao fechá-la, o foco volta para Ver atalhos
 
 ### Requirement: Painel Sobre
-O painel Sobre SHALL mostrar a marca, o nome e a versão instalada do aplicativo com a data do build, o sistema e a arquitetura; Diagnóstico com Mostrar log recente, Abrir pasta de logs e Copiar informações do sistema; Licenças com a licença GPL-3.0-only, o resumo das licenças de arte, fonte e runtime e os avisos completos em visualização rolável; e links para site, termos, privacidade e relatar um problema. O painel SHALL NOT oferecer atualização do aplicativo.
+O painel Sobre SHALL mostrar a marca, o nome e a versão instalada com a data do build, o sistema e a arquitetura; Atualizações; Diagnóstico com Mostrar log recente, Abrir pasta de logs, Copiar informações do sistema e Relatar um problema; Licenças com a licença GPL-3.0-only, o resumo das licenças de arte, fonte e runtime e os avisos completos em visualização rolável; e links para site, termos e privacidade.
 
 #### Scenario: Ler avisos de licença
 - **WHEN** o usuário ativa Mostrar avisos de licença no painel Sobre
@@ -473,8 +489,26 @@ O painel Sobre SHALL mostrar a marca, o nome e a versão instalada do aplicativo
 - **THEN** a área de transferência recebe a versão, o build, o sistema e a arquitetura, os plugins e as lojas detectadas, sem tokens, credenciais, nomes de conta ou caminhos do perfil do usuário
 
 #### Scenario: Abrir um link
-- **WHEN** o usuário ativa "Relatar um problema"
+- **WHEN** o usuário ativa o link do site, dos termos ou da privacidade
 - **THEN** a página correspondente abre no navegador do sistema e o modal continua aberto
+
+### Requirement: Atualizações no painel Sobre
+O grupo Atualizações SHALL mostrar o estado da atualização, Verificar atualizações, a ação que cabe ao estado e o interruptor "Verificar atualizações automaticamente", conforme `desktop-app-updates`. Numa cópia sem chave de atualização, o grupo SHALL só dizer que ela não procura atualizações.
+
+#### Scenario: Cópia sem chave
+- **WHEN** o usuário abre Sobre numa cópia feita sem chave de atualização
+- **THEN** o grupo diz que esta cópia não procura atualizações e não mostra botão nem interruptor
+
+#### Scenario: Versão nova
+- **WHEN** há uma versão nova
+- **THEN** o grupo mostra a versão, as novidades e a ação para atualizar, e nada é baixado antes da escolha do usuário
+
+### Requirement: Relatar um problema no painel Sobre
+Preparar relato SHALL abrir um diálogo com o texto exato do relato, conforme `desktop-problem-report`. O aplicativo SHALL NOT enviar o texto. A página de relatos SHALL abrir no navegador só quando o usuário a escolher no diálogo.
+
+#### Scenario: Preparar o relato
+- **WHEN** o usuário ativa Preparar relato
+- **THEN** o diálogo mostra o texto, com Copiar relato e Abrir a página de relatos, e nenhuma página abre sozinha
 
 ### Requirement: Preferências aplicam imediatamente
 Interruptores, rádios, seletores e controles segmentados do modal SHALL aplicar e persistir a mudança no momento da interação, sem botão de salvar. A exceção são os controles do cartão Proteção automática do painel Backups, que seguem o requisito de alterações salvas em grupo.

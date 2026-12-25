@@ -26,11 +26,15 @@ The library SHALL let the user mark a matched entry as a favorite and remove it 
 - **THEN** the action is disabled with a reason saying the game must be matched first
 
 ### Requirement: Favorites are local-first and per account
-Favorites SHALL be stored locally for the signed-in GameNode account and SHALL remain usable while signed out, offline, with sync off, or while the session is unverified. Signing out SHALL keep the account's favorites for its next sign-in and SHALL NOT expose them to another account.
+Favorites SHALL be stored locally for the open library, of a GameNode account or of a guest, and SHALL remain usable offline, with sync off, or while the session is unverified. Signing out SHALL keep the account's favorites for its next sign-in and SHALL NOT expose them to another account or to the guest.
 
 #### Scenario: Favorite with sync off
 - **WHEN** the user favorites a game while sync is off
 - **THEN** the star stays filled and no favorite request is sent
+
+#### Scenario: Favorite without an account
+- **WHEN** a guest favorites a matched game and later signs in
+- **THEN** the favorite goes to the account and is sent when sync is active
 
 #### Scenario: Sign out and back in
 - **WHEN** the user favorites a game, signs out, and signs in again with the same account

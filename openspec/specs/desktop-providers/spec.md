@@ -10,7 +10,7 @@ Describe each game source (a store plugin or manual adds) with one manifest, tur
 
 Every store SHALL be a separate program in `packages/plugin_*` with a `plugin.json`, started by
 the application for a job and ended after the answer. The manifest SHALL give the store's id, name,
-icon, platforms, launch, install and details addresses, excluded and protected ids, image hosts,
+icon, platforms, launch, install, uninstall and details addresses, excluded and protected ids, image hosts,
 sign-in policy, and whether it has a catalogue, a playtime counter and achievements. The engine,
 the contract and the screens SHALL name no store: a new store SHALL need only its own package.
 
@@ -35,16 +35,20 @@ the contract and the screens SHALL name no store: a new store SHALL need only it
 
 A store that comes with the application SHALL be an official plugin in the `plugins` folder beside
 the program, and SHALL be loaded only where its manifest names a target. Steam SHALL name Windows
-and Linux; Epic Games SHALL name Windows only; the package manager plugin SHALL name Linux only.
+and Linux; Epic Games, GOG and Xbox SHALL name Windows only; Heroic, Lutris and the package manager
+plugin SHALL name Linux only.
 
-#### Scenario: Epic on Linux
+#### Scenario: Windows stores on Linux
 - **WHEN** the application starts on Linux
-- **THEN** Epic Games is not loaded, not listed as a store and not available for an account
+- **THEN** Epic Games, GOG and Xbox are not loaded, not listed as stores and not available for an account
 
 #### Scenario: Epic on Windows
 - **WHEN** the application starts on Windows with the Epic package present
 - **THEN** Epic Games is listed as a store with an account, installed games and play time
 
+#### Scenario: Launchers on Linux
+- **WHEN** the application starts on Linux with the Heroic and Lutris packages present
+- **THEN** both are listed as stores, and on Windows neither is
 
 ### Requirement: Scanners return plain records
 Each scan SHALL produce records with a provider-local `id`, an optional `name`, an `install_dir`
@@ -64,31 +68,91 @@ that repeats within one answer SHALL be kept once.
 - **WHEN** a provider reports a game that is not installed on this PC
 - **THEN** the record is kept with an empty install folder and the entry is not shown as installed
 
+### Requirement: What a record can add
+A record MAY name in `executable` the one program inside its folder that is the game, and MAY give
+`size_bytes`. With `executable`, only that program SHALL count as the running game. The application
+SHALL show the size that the store gives and SHALL measure only the folders of DRM-free games itself.
+
+#### Scenario: Package in a shared folder
+- **WHEN** the record of a Linux package names one program of `/usr/bin`
+- **THEN** another program of `/usr/bin` does not make that game running
+
+#### Scenario: Store without a size
+- **WHEN** the record of an installed store game has no `size_bytes`
+- **THEN** the size of the game is unknown, and the application does not measure its folder
+
+### Requirement: Games whose time stays local
+A record MAY have the field `local_only` for a game whose play time GameNode gets in another way. The
+application SHALL measure and show the sessions of that game, and SHALL NOT send their total, as
+`desktop-measured-playtime` describes.
+
+#### Scenario: Xbox game
+- **WHEN** the user plays an installed Xbox game
+- **THEN** its sessions are in the library and in the diary, and no total of it is sent
+
+#### Scenario: Epic game in Heroic
+- **WHEN** Heroic reports a game of Epic or GOG
+- **THEN** the record has `local_only`, because Heroic sends that time to the store
+
+### Requirement: Launchers with games of several stores
+A manifest MAY name `category_field` in the place of `category`, together with `uid_field`: the fields of a
+record that hold the number of its own store in GameNode and its id there. A manifest SHALL NOT name
+both `category` and `category_field`, and SHALL NOT name `category_field` without `uid_field`.
+
+#### Scenario: GOG game in Heroic
+- **WHEN** Heroic reports a GOG game with category 5 and its GOG id
+- **THEN** the application looks it up as a GOG game
+
+#### Scenario: Manifest without the id field
+- **WHEN** a manifest names `category_field` and no `uid_field`
+- **THEN** the plugin is refused as invalid
+
+### Requirement: Process rules on Linux
+A store's manifest MAY say in `process_rules` how the processes of its games tell the id or the name of
+the game on Linux. A process SHALL be read only when its program or path is named there. The rules
+SHALL count only while a game of that store is installed. When the rules of two stores find a game in
+one process, the higher `priority` SHALL win. Windows SHALL ignore the rules.
+
+#### Scenario: Heroic game with Proton
+- **WHEN** a process has both `HEROIC_APP_NAME` and a Steam app id
+- **THEN** the game of Heroic is the running one, because its rules have the higher priority
+
+#### Scenario: Lutris tells a name
+- **WHEN** a process has `GAME_NAME` with the name of an installed Lutris game
+- **THEN** that game is running
+
+#### Scenario: No game of the store
+- **WHEN** no Lutris game is installed
+- **THEN** the application does not read processes for the rules of Lutris
+
 ### Requirement: Placeholder filling
-The application SHALL fill a store's `{id}` in its launch, install and details addresses from the
-record's id. An id that holds anything other than letters, digits, `-`, `_` and `.`, or that is
-longer than 200 characters, SHALL NOT produce an address. An address template with no usable value
-SHALL leave its action unavailable.
+The application SHALL fill `{id}` in a store's launch, install, uninstall and details addresses from the
+record's id, and another name in braces from that field of the record. A value that holds anything
+other than letters, digits, `-`, `_` and `.`, or that is longer than 200 characters, SHALL NOT produce
+an address. An address with a value that is missing or not usable SHALL NOT be opened.
 
 #### Scenario: Fill a launch address
 - **WHEN** a Steam record with id `620` is launched with `steam://rungameid/{id}`
 - **THEN** the target is `steam://rungameid/620`
 
-#### Scenario: Value with reserved characters
-- **WHEN** a record id contains `/`, `?`, `#`, `%`, whitespace or control characters
-- **THEN** the action is unavailable and nothing is opened
+#### Scenario: Fill a field of the record
+- **WHEN** a Heroic record with the id `Quail` and the field `runner` `legendary` is launched
+- **THEN** the target is `heroic://launch?appName=Quail&runner=legendary`
 
-#### Scenario: Missing id
-- **WHEN** the record has no id for the address
-- **THEN** the action is unavailable for that game and nothing is opened
+#### Scenario: Value with reserved characters
+- **WHEN** a value contains `/`, `?`, `#`, `%`, whitespace or control characters
+- **THEN** nothing is opened
+
+#### Scenario: Missing value
+- **WHEN** the record has no value for a name in the address
+- **THEN** nothing is opened for that game
 
 ### Requirement: Approved URI and executable game launch
-Play, Install and Details SHALL open only the addressed URI of the store's own manifest, passed as
-one argument without a shell. The DRM-free provider SHALL additionally permit Play through a
-user-approved executable inside its registered game folder, with a stored argument list and working
-directory. DRM-free entries SHALL have no Install action. Executable targets SHALL be revalidated
-before each launch.
-
+Play, Install, Uninstall and Details SHALL open only the address of the store's own manifest, as one
+argument without a shell. Play SHALL also start a program without a shell: the approved executable of
+a DRM-free game, with its stored arguments and folder, or the `target` that a store names in a record,
+after the user approved it. DRM-free entries SHALL have no Install action. A program SHALL be checked
+again before each start.
 
 #### Scenario: Play a Steam game
 - **WHEN** the user plays a detected Steam game
@@ -106,13 +170,35 @@ before each launch.
 - **WHEN** the user plays an available DRM-free entry
 - **THEN** its approved executable is started with its stored argument list and working directory without invoking a shell
 
+#### Scenario: Program named by a store
+- **WHEN** the user plays a game for the first time whose record names a `target`
+- **THEN** the application shows the program and starts it only after the user approves it
+
 #### Scenario: Escaping the registered folder
 - **WHEN** an executable resolves through a replaced junction outside its registered game folder
 - **THEN** launch is refused and the entry offers repair
 
+### Requirement: Uninstall in the store
+A store's manifest MAY name an `uninstall` address. The application SHALL then offer Uninstall for an
+installed game of that store that is not running, and SHALL open that address, so that the store
+removes the game. The application itself SHALL delete no file of a store game.
+
+#### Scenario: Uninstall a Steam game
+- **WHEN** the user chooses Uninstall for an installed Steam game
+- **THEN** the OS opens `steam://uninstall/<id>`, and the entry changes only when a later scan no longer finds the game
+
+#### Scenario: Running game
+- **WHEN** the game is running
+- **THEN** Uninstall is off and says why
+
+#### Scenario: Store without the address
+- **WHEN** the manifest names no `uninstall` address, as those of Epic Games, GOG and Xbox
+- **THEN** the application opens no uninstall page for its games
+
 ### Requirement: Store roots come from the manifest
 A store's manifest SHALL name the places to look for it, for each system: a path with `~` or a
-`%NAME%` of the system, or a value of the Windows registry. The application SHALL fill the real
+`%NAME%` of the system, or a value of the Windows registry. `%FixedDrives%` SHALL give one place for each
+fixed disk of a Windows PC. The application SHALL fill the real
 places into the context of the plugin, which decides how to read them. A missing place SHALL NOT be
 an error, and places that resolve to the same folder SHALL be given once.
 
@@ -127,6 +213,10 @@ an error, and places that resolve to the same folder SHALL be given once.
 #### Scenario: Steam not installed
 - **WHEN** no Steam place exists
 - **THEN** the scan finishes with no Steam games and no error message
+
+#### Scenario: Fixed disks
+- **WHEN** the Xbox plugin runs on a PC with the fixed disks C and D and a USB disk E
+- **THEN** it gets the places `C:\` and `D:\` and not `E:\`
 
 #### Scenario: Registry place of Epic
 - **WHEN** the Epic plugin runs on Windows
@@ -173,7 +263,7 @@ game's total SHALL leave that game's total unchanged, not set it to zero.
 
 #### Scenario: Counter cannot read a game
 - **WHEN** the counter's file is missing, unreadable or has no entry for a game
-- **THEN** no total is submitted for that game and the failure is logged without file contents
+- **THEN** no counter total is submitted for that game and the failure is logged without file contents
 
 
 ### Requirement: Steam playtime counter
@@ -496,3 +586,60 @@ values SHALL be informational and SHALL NOT change which folders are scanned.
 #### Scenario: Store not installed
 - **WHEN** a provider's scan finds no installation
 - **THEN** no location is reported and Settings shows the store as not found
+
+### Requirement: GOG
+On Windows the GOG plugin SHALL list the installed games and, with a GOG account, the owned games, the
+play time that GOG counts and the achievements. Install and Details SHALL open the page of the game
+in GOG Galaxy. Play SHALL start the `target` of the record: GOG Galaxy with the command for that game,
+or the game's own program when Galaxy is not installed.
+
+#### Scenario: Play with Galaxy
+- **WHEN** GOG Galaxy is installed and the user plays an installed GOG game that is approved
+- **THEN** Galaxy starts that game
+
+#### Scenario: Play without Galaxy
+- **WHEN** GOG Galaxy is not installed
+- **THEN** the program of the game itself is started after the user approved it
+
+#### Scenario: No GOG account
+- **WHEN** no GOG account is connected
+- **THEN** the installed games are listed, and GOG gives no play time
+
+### Requirement: Xbox
+On Windows the Xbox plugin SHALL list the installed games that it finds in the game folders at the
+root of the fixed disks. It SHALL have no account, no catalogue and no counter. Play SHALL open the
+installed application of the game. All its records SHALL have `local_only`.
+
+#### Scenario: Installed Xbox game
+- **WHEN** a fixed disk has an Xbox game with its configuration and a program for a PC
+- **THEN** the game is in the library and Play opens it through Windows
+
+#### Scenario: Additional content
+- **WHEN** a folder holds only additional content of a game
+- **THEN** it is not listed as a game
+
+### Requirement: Heroic
+On Linux the Heroic plugin SHALL list the installed games of Heroic and also the games of its libraries
+that are not installed. It SHALL read the lists of games and never the files with sign-ins. Play and
+Install SHALL open the address of Heroic for that game. It SHALL have no account in the application.
+
+#### Scenario: Game that is not installed
+- **WHEN** a game is in a library of Heroic and is not installed
+- **THEN** the library shows it as owned, and Install opens it in Heroic
+
+#### Scenario: Usual package and Flatpak
+- **WHEN** Heroic is installed both ways
+- **THEN** the games of both are listed, each id once
+
+### Requirement: Lutris
+On Linux the Lutris plugin SHALL list the installed games of Lutris, without those that Steam starts. It
+SHALL read a private copy of the Lutris database and delete that copy after the scan. Play SHALL open
+the address of Lutris for that game. It SHALL have no account and no Install action.
+
+#### Scenario: Steam game in Lutris
+- **WHEN** Lutris lists a game that Steam starts
+- **THEN** the Lutris plugin leaves it out, and the Steam plugin lists it
+
+#### Scenario: After the scan
+- **WHEN** a scan of Lutris ends
+- **THEN** the copy of the database is deleted and the database of Lutris is unchanged

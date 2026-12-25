@@ -15,8 +15,8 @@ The application SHALL offer Add game in the library toolbar and empty state. Sel
 - **AND** title inference, matching and save support are resolved asynchronously
 
 #### Scenario: Add offline
-- **WHEN** a signed-in user with a cached library selects an executable while offline
-- **THEN** the entry is added and playable with a local title and matching is retried when access is verified
+- **WHEN** a user, signed in or not, selects an executable while offline
+- **THEN** the entry is added and playable with a local title, and matching is tried again later
 
 #### Scenario: Invalid selection
 - **WHEN** the selection is missing, is a directory, or is not a supported executable

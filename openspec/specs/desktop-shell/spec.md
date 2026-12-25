@@ -2,26 +2,30 @@
 
 ## Purpose
 
-Provide the native GameNode Desktop shell that hosts authentication and foundation settings on Windows and Linux, using the shared brand without importing web product features.
+Provide the native GameNode Desktop shell that hosts sign-in, Home, the library and settings on Windows and Linux, using the shared brand without importing web product features.
 
 ## Requirements
 
 ### Requirement: Foundation shell and navigation
 The application SHALL open a native window drawn without the title bar of the system, with its own top
 bar, sidebar, main view and status bar. The top bar SHALL show the wordmark, a command search, the
-state of the GameNode connection, the account menu, and the controls to minimize, maximize or restore
-and close. The main view of a signed-in user SHALL be the library of `desktop-library`, and Settings
+connection to GameNode, the account menu, and the controls to minimize, maximize or restore and
+close. The main view SHALL start on Home, or on the library when "Open in" says so, and Settings
 SHALL open as the modal of `desktop-settings` over it.
 
 #### Scenario: Signed-in foundation
 - **WHEN** a valid session becomes available
-- **THEN** the top bar identifies the signed-in user and the main view displays the library of installed games
+- **THEN** the top bar identifies the signed-in user and the main view displays Home or the library
 - **AND** the user can open Settings/About, rescan, open the keyboard shortcuts, and invoke sign-out or Quit through the app menu
 
-#### Scenario: Signed-out foundation
-- **WHEN** the application has no usable session
-- **THEN** it offers browser sign-in and access to Settings/About
+#### Scenario: Without an account
+- **WHEN** the application starts and nobody is signed in
+- **THEN** it opens the guest library with a Sign in button in the top bar and access to Settings/About
 - **AND** it does not display a signed-in user's identity
+
+#### Scenario: Sign-in page
+- **WHEN** the user chooses Sign in, or signs out
+- **THEN** the sign-in page offers sign-in in the browser and going on without an account
 
 #### Scenario: Quit versus close
 - **WHEN** the user chooses Quit in the app menu on Windows
@@ -83,17 +87,23 @@ The screens SHALL send commands to the engine and draw the snapshot that it publ
 - **THEN** the UI receives coalesced snapshot updates without blocking user input, menu navigation, or window resizing
 
 ### Requirement: The app menu
-The app menu of the top bar SHALL hold Library, Add a game, Rescan library, Settings, Keyboard
-shortcuts, About and licenses, Sign out while a user is signed in, and Quit GameNode. Quit SHALL stop
-the application; closing the window with the top bar's close control SHALL follow `desktop-lifecycle`.
+The app menu of the top bar SHALL hold Home, Library, Your month, Your year, Add a game, Rescan
+library, Settings, Keyboard shortcuts, About and licenses, Sign out while a user is signed in or Sign
+in for a guest, and Quit GameNode. Quit SHALL stop the application; closing the window with the top
+bar's close control SHALL follow `desktop-lifecycle`.
 
 #### Scenario: Quit from the menu
 - **WHEN** the user chooses Quit GameNode
 - **THEN** the application stops, whatever the preference for the tray says
 
-#### Scenario: Without a session
+#### Scenario: Without an account
 - **WHEN** no user is signed in
-- **THEN** the menu holds no Sign out item and the rest of the items stay
+- **THEN** the menu says Not signed in and holds Sign in in the place of Sign out, and the rest of the
+  items stay
+
+#### Scenario: Your month
+- **WHEN** the user chooses Your month
+- **THEN** the summary of the present month opens
 
 ### Requirement: English and Brazilian Portuguese
 The application SHALL provide English and Brazilian Portuguese for every screen, menu and message.
@@ -126,14 +136,26 @@ Settings/About SHALL display the application version, the repository's GPL-3.0-o
 
 ### Requirement: Keyboard access
 The shell SHALL reach every action from the keyboard, with a visible focus ring, and SHALL provide
-`Ctrl+K` for the command palette, `Ctrl+,` for Settings, `F5` to rescan, `Ctrl+Q` to quit, `Ctrl+F`
-for the library search, `Ctrl+Shift+F` for the filters, `Ctrl+L` for grid or list, `Ctrl+I` for the
-detail pane, `Enter` to play, `F` for favourites, `Shift+F10` for the context menu, `Ctrl+A` to select
-all, `Shift+S` for the sort direction, `Esc` to clear the selection and `?` for the shortcut list.
+`Ctrl+K` for the command palette, `Ctrl+H` for Home, `Ctrl+,` for Settings, `F5` to rescan, `Ctrl+Q`
+to quit, `Ctrl+F` for the search, `Ctrl+Shift+F` for the filters, `Ctrl+L` for grid or list, `Ctrl+I`
+for the detail pane, `Enter` to play, `F` for favourites, `Shift+F10` for the context menu, `Ctrl+A`
+to select all, `Shift+S` for the sort direction, `Esc` to go back and `?` for the shortcut list.
 
 #### Scenario: Complete foundation navigation by keyboard
 - **WHEN** the user operates the application with the keyboard
 - **THEN** they can reach and activate every foundation action and identify the focused control
+
+#### Scenario: Open the store page of a game
+- **WHEN** the user presses Ctrl+Enter with one game selected in the library
+- **THEN** the page of the game opens in its store when the store has a details address
+
+#### Scenario: Search in the catalog
+- **WHEN** the user presses Ctrl+F in Explore GameNode
+- **THEN** the catalog search gets the focus
+
+#### Scenario: Esc in the library
+- **WHEN** several games are selected and the user presses Esc
+- **THEN** the selection is cleared
 
 #### Scenario: Shortcut while typing
 - **WHEN** the library search has focus and the user types "f"
@@ -148,7 +170,7 @@ The tray menu and tooltip, the Running indicator, the sync setting and its expla
 
 #### Scenario: Brazilian Portuguese tray
 - **WHEN** the application runs in the background with a Brazilian Portuguese OS locale
-- **THEN** the tray menu's Open and Quit items and its tooltip are in Brazilian Portuguese, and the running game's title is unchanged
+- **THEN** the texts of the tray menu and its tooltip are in Brazilian Portuguese, and the titles of games are unchanged
 
 ### Requirement: Sync controls are keyboard accessible
 The "Sync with GameNode" switch in Settings and the actions of its first-run explanation SHALL be reachable and operable by keyboard with visible focus, and the explanation SHALL trap focus and close with Escape like the other overlays.
@@ -166,7 +188,7 @@ immediate application and explanatory text that games without store counters use
 - **THEN** the preference is applied and persisted immediately
 
 ### Requirement: Status bar
-A status bar SHALL show each connected store's state (synced with its relative time, checking, session expired, unreachable), the watched folders' last check, and the running game with its session time. Each store item SHALL use an icon and text, not color alone.
+A status bar SHALL show each connected store's state (synced with its relative time, checking, session expired, unreachable), the watched folders' last check, and the running game with its session time. It SHALL say when play time is not counted now. Each store item SHALL use an icon and text, not color alone.
 
 #### Scenario: Healthy and expired stores
 - **WHEN** Steam synced two minutes ago and Epic's session expired
@@ -176,8 +198,12 @@ A status bar SHALL show each connected store's state (synced with its relative t
 - **WHEN** a game is running
 - **THEN** the status bar shows its title and session time, updated every minute
 
+#### Scenario: Processes cannot be listed
+- **WHEN** two listings of the processes fail in a row
+- **THEN** the status bar says that play time is not counted now, until a listing works again
+
 ### Requirement: Command palette
-Ctrl+K or the top-bar search SHALL open a command palette that searches games (title), actions (add DRM-free game, rescan, search GameNode, keyboard shortcuts, toggle grid or list) and Settings items. Results SHALL be grouped, navigable with the arrow keys, and run with Enter; on a game, Enter SHALL play or open it and Shift+F10 SHALL open its context menu. The palette SHALL trap focus and close with Escape like other overlays.
+Ctrl+K or the top-bar search SHALL open a command palette that searches games (title), actions (add DRM-free game, rescan, search GameNode, keyboard shortcuts, toggle grid or list, Your month, Your year) and Settings items. Results SHALL be grouped, navigable with the arrow keys, and run with Enter; on a game, Enter SHALL play or open it and Shift+F10 SHALL open its context menu. The palette SHALL trap focus and close with Escape like other overlays.
 
 #### Scenario: Play from the palette
 - **WHEN** the user presses Ctrl+K, types "ember" and presses Enter on an installed game

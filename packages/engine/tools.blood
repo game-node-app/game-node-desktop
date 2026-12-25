@@ -25,7 +25,13 @@ fn tool_boot(mut c: Core, lists: Vec<gn.store.ToolList>) {
     c.long.push(.Tool(.Load(c.setup.paths.clone())))
 }
 
+/// Game tools are Windows programs. On another system only a tool that an earlier version installed can be removed.
+fn tools_here(c: Core) -> bool { c.setup.windows }
+
+fn has_tool(c: Core, key: str) -> bool { c.tools.records.any(|r| r.entry == key) }
+
 fn fetch_releases(mut c: Core, tool: str, channel: gn.contract.ToolChannel) {
+    if !tools_here(c) { return }
     let key = releases_key(tool, channel)
     if c.tools.waiting.contains(key) { return }
     c.tools.waiting.insert(key, true)
@@ -33,7 +39,7 @@ fn fetch_releases(mut c: Core, tool: str, channel: gn.contract.ToolChannel) {
 }
 
 fn tool_tick(mut c: Core) {
-    if !c.settings.preferences.tool_auto_check || c.now < c.tools.next_check { return }
+    if !tools_here(c) || !c.settings.preferences.tool_auto_check || c.now < c.tools.next_check { return }
     c.tools.next_check = c.now + TOOLS_AGAIN
     for t in game_tools() { fetch_releases(mut c, t.id, .Stable) }
     for r in c.tools.records.clone() { fetch_releases(mut c, r.tool, r.channel) }
@@ -57,6 +63,7 @@ fn refresh_old(mut c: Core, tool: str, channel: gn.contract.ToolChannel) {
 
 fn open_tools(mut c: Core, key: str) {
     if c.tools.modal is .Some(m) { if busy_tool(m) { return } }
+    if !tools_here(c) && !has_tool(c, key) { return }
     let (title, root, chosen) = ("", "", "")
     let mine = if gn.contract.is_manual_key(key) { active_game(c, gn.contract.store_id_of(key)) } else { Option<gn.store.LocalGame>.None }
     if mine is .Some(g) { title = g.r.title.clone(); root = g.r.root.clone(); chosen = g.r.executable.clone() }
@@ -84,6 +91,7 @@ fn tool_input(mut c: Core, i: gn.contract.ToolInput) {
     let .Some(open) = c.tools.modal.clone() else { return }
     let m = open.clone()
     if busy_tool(m) { return }
+    if !tools_here(c) && !(i is .Uninstall || i is .DismissError) { return }
     match i {
         .SelectTool(id) => { if tool_named(id) is .Some(_) && id != m.active_tool_id { m.active_tool_id = id.clone(); show_versions(c, mut m); refresh_old(mut c, id, m.selected_channel) } }
         .SelectChannel(ch) => { if ch != m.selected_channel { m.selected_channel = ch.clone(); m.selected_version = .None; show_versions(c, mut m); refresh_old(mut c, m.active_tool_id, ch) } }

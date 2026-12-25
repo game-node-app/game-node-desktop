@@ -203,6 +203,61 @@ layer Fake(move log: std.sync.Shared<std.sync.Mutex<Vec<Said>>>, answers: Vec<(s
     }
 }
 
+/// One Steam with game 70, which has a Linux depot (701), a Windows depot (702), a shared depot (703) and a depot of a
+/// DLC (704), and game 80 that appinfo does not know. Account 111 played last.
+fn proton_steam(root: str) needs { std.sys.Fs } fails { std.sys.IoError, ParseError } {
+    let game = "\"appinfo\" { \"common\" { \"type\" \"Game\" \"oslist\" \"windows,linux\" } \"depots\" { \"701\" { \"config\" { \"oslist\" \"linux\" } } \"702\" { \"config\" { \"oslist\" \"windows\" } } \"703\" { \"config\" { \"oslist\" \"windows\" } \"sharedinstall\" \"1\" } \"704\" { \"config\" { \"oslist\" \"windows\" } \"dlcappid\" \"71\" } \"705\" { } } }"
+    let sniper = "\"appinfo\" { \"common\" { \"type\" \"Config\" } \"extended\" { \"compat_tools\" { \"steamlinuxruntime_sniper\" { \"display_name\" \"Steam Linux Runtime 3.0 (sniper)\" \"from_oslist\" \"linux\" } } \"app_mappings\" { \"70\" { \"tool\" \"SteamLinuxRuntime_sniper\" } } } }"
+    put_bytes("$root/appcache/appinfo.vdf", appinfo_file([(70u64, game), (STEAMPLAY, sniper)])?)?
+    place(root, "compatibilitytools.d/P/compatibilitytool.vdf", "\"compatibilitytools\" { \"compat_tools\" { \"proton_stable\" { \"display_name\" \"Proton 9.0\" \"from_oslist\" \"windows\" } } }")?
+    place(root, "userdata/111/config/localconfig.vdf", "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"70\" { \"LastPlayed\" \"2000\" } } } } } }")?
+    place(root, "userdata/222/config/localconfig.vdf", "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"70\" { \"LastPlayed\" \"1000\" } } } } } }")?
+    place(root, "steamapps/compatdata/70/version", "9.0-1")?
+    for id in ["70", "80"] { std.sys.Fs.make_dir_all("$root/steamapps/common/G$id")? }
+}
+
+/// One stage of the experiment: the installed depots of game `id`, the tool that the user chose, and the record of
+/// `compat.vdf` of each account. The answer is `execution|execution_tool`.
+fn proton_stage(root: str, id: str, depots: Vec<str>, chosen: str, recent: str, other: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let list = std.text.join(["\"$d\" { }" for d in depots], " ")
+    place(root, "steamapps/appmanifest_$id.acf", "\"AppState\" { \"appid\" \"$id\" \"name\" \"G$id\" \"installdir\" \"G$id\" \"StateFlags\" \"4\" \"InstalledDepots\" { $list } }")?
+    let map = if chosen.is_empty() { "" } else { "\"$id\" { \"name\" \"$chosen\" }" }
+    place(root, "config/config.vdf", "\"InstallConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"CompatToolMapping\" { $map \"0\" { \"name\" \"proton_stable\" } } } } } }")?
+    for (account, src) in [("111", recent.clone()), ("222", other.clone())] {
+        let rec = if src.is_empty() { "" } else { "\"$id\" { \"src\" \"$src\" \"dest\" \"linux\" }" }
+        place(root, "userdata/$account/config/compat.vdf", "\"platform_overrides\" { $rec }")?
+    }
+    let last: Map<str, Map<str, str>> = Map.new()
+    let s = scan([root.clone()], true, mut last)
+    "${field(s, id, "execution")}|${field(s, id, "execution_tool")}"
+}
+
+test "a stale Proton record of Steam does not hide the Linux build" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-steam")?
+        defer dir.close()?
+        let root = "${dir.path()}/steam"
+        proton_steam(root)?
+        let native = "native|Steam Linux Runtime 3.0 (sniper)"
+        let proton = "proton|Proton 9.0"
+        // The stages of issue #14: native, Proton chosen, update done, back to the default, first start.
+        assert proton_stage(root, "70", ["701"], "", "", "")? == native
+        assert proton_stage(root, "70", ["701"], "proton_stable", "", "")? == proton
+        assert proton_stage(root, "70", ["702"], "proton_stable", "windows", "")? == proton
+        assert proton_stage(root, "70", ["701"], "", "windows", "")? == native
+        assert proton_stage(root, "70", ["701"], "", "", "")? == native
+        // The record counts with depots of both systems, with only shared, DLC or unknown depots, and for a game that
+        // appinfo does not know.
+        assert proton_stage(root, "70", ["701", "702"], "", "windows", "")? == proton
+        assert proton_stage(root, "70", ["703", "704", "705"], "", "windows", "")? == proton
+        assert proton_stage(root, "80", ["801"], "", "windows", "")? == "proton|Proton 9.0"
+        // The other way: a Linux record with only the Windows depot.
+        assert proton_stage(root, "70", ["702"], "", "linux", "")? == proton
+        // Only the account that played last counts, and its stale record too.
+        assert proton_stage(root, "70", ["701"], "", "windows", "linux")? == native
+    }
+}
+
 fn page(user: str) -> str { "<html><div class=\"x\" id=\"application_config\" data-userinfo=\"$user\" data-store_user_config=\"{&quot;webapi_token&quot;:&quot;tok&quot;}\"></div>" }
 
 const SIGNED: str = "{&quot;logged_in&quot;:true,&quot;steamid&quot;:&quot;765&quot;,&quot;account_name&quot;:&quot;ana &amp; b&quot;}"

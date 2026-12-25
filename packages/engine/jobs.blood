@@ -34,8 +34,8 @@ pub enum Msg {
     Achievements { store: str, gen: u64, results: Vec<AchResult> }
     /// The saved games, without their lists.
     AchievementCache { store: str, account: str, games: Vec<(str, gn.store.AchGame)> }
-    /// The saved list of the game that the interface opened.
-    AchievementList { store: str, account: str, id: str, list: Vec<gn.contract.AchievementRecord> }
+    /// The saved achievements of one game; `.None` when the database could not be read.
+    AchievementList { store: str, account: str, id: str, list: Option<Vec<gn.contract.AchievementRecord>> }
     Opened(bool)
     Captures { recap: u64, files: Vec<str> }
     AllCaptures { search: u64, list: Vec<gn.contract.DiaryCapture> }

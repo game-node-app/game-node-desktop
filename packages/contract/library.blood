@@ -175,6 +175,8 @@ pub struct AchievementListView {
     pub unlocked: u64 = 0
     pub locked: u64 = 0
     pub has_rarity: bool = false
+    /// The saved list could not be read, and the counts are those of the summary.
+    pub unreadable: bool = false
     pub provider_name: str = ""
     pub has_provider_page: bool = false
     pub achievements: Vec<AchievementRecord> = []

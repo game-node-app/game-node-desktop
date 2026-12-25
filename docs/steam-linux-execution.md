@@ -26,6 +26,12 @@ declared Linux platform or Linux launch option when it has one, otherwise Window
 alone is not a native build; it can be a server depot. A stale override that contradicts the
 applied tool is reported as unknown.
 
+The override does not count when the user chose no tool for the app (no `CompatToolMapping` entry
+of its own), appinfo knows the app, and the installed depots that count are all of the other
+platform. This happens when the user goes back from Proton to Steam's default: Steam installs the
+other build at once, but removes the override only at the next start of the game. With depots of
+both platforms, or with no depot that counts, the override still decides.
+
 **Tool.** The user's `CompatToolMapping` entry wins, then the app's own `app_mappings` for the
 installed platform, then `891390`'s mapping, then — for a Linux build — Steam Linux Runtime 1.0.
 A Windows build with no mapping reports `proton` without inventing a version. A tool id is matched

@@ -389,7 +389,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .OpenWeb(page) => { let url = web_url(c, page); if !url.is_empty() { c.jobs.push(.Open(url)) } }
         .LoadAchievements(key) => { ach_open(mut c, key.clone()); ach_want(mut c, gn.contract.provider_of(key), [gn.contract.store_id_of(key)], .Selected) }
         .RefreshAchievements(key) => ach_refresh(mut c, key)
-        .CloseAchievements => { c.snap.achievements = .None; c.ach.asked = Set.new(); c.ach.open = ""; c.ach.list = .None }
+        .CloseAchievements => { c.snap.achievements = .None; c.ach.asked = Set.new(); c.ach.open = ""; c.ach.list = .Waiting }
         .OpenAchievementPage(key) => {
             for s in c.stores { if s.info.id == gn.contract.provider_of(key) { let url = fill_id(s.info.achievements_page, gn.contract.store_id_of(key)); if !url.is_empty() { c.jobs.push(.Open(url)); return } } }
         }

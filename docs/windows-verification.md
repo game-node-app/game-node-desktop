@@ -217,3 +217,22 @@ A throwaway build of `gn.fieldlab` with one call of `std.sys.Fs.rename` ran nati
 So Blood's rename does not copy across drives, and the second place of the uninstaller (beside the app
 folder, on its drive) works for a running program. The setup program and the uninstaller themselves were not
 run (tasks 5.4 and 5.5 of `fix-windows-setup-folders`).
+
+## Pre-launch fixes together — 2026-12-25
+
+A local merge of the open pull requests #49 to #52, #54 to #56 and #58 to #67, cross-built on
+WSL2, ran natively on Windows 11 Pro 26H2 (build 26300). It is not a commit of `main`.
+
+- `gn.fieldlab`: 12 good, 0 bad, with a copy and a restore of saves and with OptiScaler. `--limits`: 3 good.
+- `pluginlab`: 15 good, 0 bad. Steam found 5 installed games.
+- Setup program, before #65 to #67 were in the build, with the app on `F:` and `%TEMP%` on `C:`, always with `--quiet`:
+  a relative `--dir` gave exit 1 and changed nothing; `--dir F:\...\App\` installed; an uninstall with one app file held
+  open gave exit 1 and kept the entry, the Start menu link and the uninstaller; the next uninstall gave exit 0 and
+  left no folder, entry, link or file on `F:`.
+- `scripts/gnb install --no-build` over an installation with real data, after the user closed the app: the app started
+  with its signed-in session and found the 5 Steam games. The database passed `PRAGMA integrity_check` and kept its
+  rows; the start with Windows, the links and the uninstall entry stayed.
+
+Not verified: an update with the app open, an uninstall from "Installed apps" (tasks 5.4 and 5.5 of
+`fix-windows-setup-folders`), a new sign-in, a real self-update with a signed key, a sign-in or a save copy of more
+than five minutes, and Steam behind a folder link (#49).

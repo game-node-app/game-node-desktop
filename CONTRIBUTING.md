@@ -72,6 +72,11 @@ A commit holds one logical change that a reviewer can read, revert or bisect on 
 - When several people or agents share a working tree, stage explicit paths instead of
   `git add -A` or `git commit -a`, so nobody else's work lands in your commit.
 
+### Release notes
+
+Each pull request adds a note in `.changeset`, because a push on `main` makes a release. Use `release: none` for a change
+that users do not see. [.changeset/README.md](.changeset/README.md) has the format.
+
 Examples of filtering history:
 
 ```sh

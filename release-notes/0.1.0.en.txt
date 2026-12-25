@@ -18,7 +18,7 @@ Only on Windows
 Install
 - Windows: start GameNode-Desktop-Setup-0.1.0.exe. It installs for your user only. The setup program has no code signature yet, so Windows SmartScreen shows "Windows protected your PC". Compare the SHA-256 of the file with the one on the release page. If it is the same, choose More info, then Run anyway.
 - Windows, for companies: GameNode-Desktop-0.1.0.msi makes the same installation.
-- Linux: make GameNode-Desktop-x86_64.AppImage executable and start it. It needs glibc 2.38 or newer (such as Ubuntu 24.04), FUSE, GTK 3, libsoup 3 and, for the sign-in to a store, WebKitGTK 4.1. To remove the app, delete the file.
+- Linux: make GameNode-Desktop-x86_64.AppImage executable and start it. It needs glibc 2.38 or newer (such as Ubuntu 24.04), FUSE, GTK 3, libsoup 3 and, for the sign-in to a store, WebKitGTK 4.1. To remove the app, delete the file and, in ~/.local/share/applications, the gamenode-blood-*.desktop entry that names it.
 - Uninstalling keeps your data.
 
 Updates

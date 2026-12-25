@@ -1,0 +1,43 @@
+namespace gn.dev
+
+fn t_why(text: str) -> str { try { let _ = change_of(text, "a.md")?; "" } catch { Stop { why, .. } => why } }
+fn t_change(bump: Bump, en: str) -> Change { Change { bump, items: [Item { en: en.clone(), pt: "pt $en" }], commit: "abc1234" } }
+
+test "a note has a size and pairs of lines in both languages" {
+    let c = change_of("---\r\nrelease: minor\r\n---\r\n\r\nen: New: a thing.\r\npt: Novo: uma coisa.\r\n\r\nen: Two.\r\npt: Dois.\r\n", "a.md")?
+    assert c.bump == Bump.Minor
+    assert c.items == [Item { en: "New: a thing.", pt: "Novo: uma coisa." }, Item { en: "Two.", pt: "Dois." }]
+    let none = change_of("---\nrelease: none\n---\nOnly the CI.\n", "a.md")?
+    assert none.bump == Bump.None && none.items.is_empty()
+}
+
+test "a note that cannot be used says why" {
+    for t in ["", "release: patch\n", "---\npatch\n---\nen: a\npt: b\n"] { assert t_why(t).contains("must start with ---") }
+    assert t_why("---\nrelease: big\n---\n").contains("\"big\"")
+    assert t_why("---\nrelease: patch\n---\n").contains("has no notes")
+    for t in ["en: a", "pt: a\nen: b", "en: a\npt: b\nen: c", "free text"] { assert t_why("---\nrelease: patch\n---\n$t\n").contains("needs pairs") }
+    assert t_why("---\nrelease: patch\n---\nen:\npt: b\n") == "a.md is empty"
+}
+
+test "the last release is the one with the largest numbers" {
+    assert last_tag("v0.9.0\nv0.10.0\nv0.2.0\nlegacy-tauri\nv1\nv0.10.0-rc1\n") == "v0.10.0"
+    assert last_tag("legacy-tauri\n").is_empty()
+}
+
+test "a change moves one number and clears the ones after it" {
+    assert next_version("v0.1.9", .Patch) == "0.1.10"
+    assert next_version("v0.1.9", .Minor) == "0.2.0"
+    assert next_version("v0.1.9", .Major) == "1.0.0"
+}
+
+test "the notes have the largest changes first, and the app gets whole lines" {
+    let list = [t_change(.Patch, "Fix."), t_change(.None, "No."), t_change(.Minor, "New.")]
+    assert app_notes(list, false) == "- New.\n- Fix.\n"
+    assert app_notes(list, true) == "- pt New.\n- pt Fix.\n"
+    assert page_notes(list) == "## Minor Changes\n\n- abc1234: New.\n\n## Patch Changes\n\n- abc1234: Fix.\n"
+    let many: Vec<Change> = []
+    for n in 0..200u64 { many.push(t_change(.Patch, "A line of the notes with number $n.")) }
+    let text = app_notes(many, false)
+    assert text.len() <= NOTES_MOST && text.len() > NOTES_MOST - 60u64 && text.ends_with(".\n")
+    assert !notes_text(text, "n")?.is_empty()
+}

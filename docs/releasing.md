@@ -21,7 +21,7 @@ gives the files of the release that has the mark *Latest*. A draft and a pre-rel
 
 The app accepts an update only with a signature from your key. **Until a public key is in the source, the update is
 off**: the app asks nothing, and *Settings > About* says that this copy does not update itself. A copy that went out
-without a key can never update itself, so do this before the first public release. A build from a tag stops with a
+without a key can never update itself, so do this before the first public release. The workflow stops with a
 message while `update_keys.blood` has no public key or the environment `release` has no `GAMENODE_UPDATE_KEY`.
 
 1. Make the key pair in a folder outside the repository:
@@ -39,7 +39,7 @@ message while `update_keys.blood` has no public key or the environment `release`
    ```
 3. Keep a copy of the private key in a safe place that is not this computer, for example a password manager.
    **Never commit it, and never put it in a chat or a log.** Who has it can give every user a program.
-4. On GitHub, open *Settings > Environments*, make the environment `release` with yourself as required reviewer, and
+4. On GitHub, open *Settings > Environments*, make the environment `release`, let only the branch `main` use it, and
    add the secret `GAMENODE_UPDATE_KEY` with the whole text of the key file. For example:
 
    ```sh
@@ -87,25 +87,35 @@ mv "$1.signed" "$1"
 ```
 
 Do not write a password in the command. On GitHub, the secret is `GAMENODE_SIGN_COMMAND` in the environment
-`release`. The computer there must also have the signing program.
+`release`, and the variable `SIGN_WINDOWS` of the repository must be `true`. The computer there must also have the signing
+program.
 
 `stage --archive` signs the .msi too. The setup program has its package at its end, and a signature comes after that. The setup program finds the package
 in front of the signature. No real certificate was used yet to check this.
 
 ## Each release
 
-1. Change `VERSION` in `packages/devtool/stage.blood`. It is the only place, and it has three numbers. The app
-   compares them as numbers and never installs an equal or older version. `scripts/gnb version` prints it.
-2. Write the notes: `release-notes/VERSION.en.txt` and `release-notes/VERSION.pt.txt`. Short plain text, at most 4000 bytes
-   each. The app shows them under "What is new".
-3. Run `scripts/gnb release-check`. It stops when `update_keys.blood` has no public key, or when a note is missing,
-   empty or too long. The workflow runs it too, before it builds.
-4. Commit both, and put a tag such as `v0.2.0` on that commit.
-5. The workflow `Release` tests and builds, and makes a **draft** on GitHub with all files. Read it, try the
-   setup program, and choose *Publish release* with *Set as the latest release*. The installed copies find it in a
-   day.
+A push on `main` makes the release. Nobody changes the version by hand.
 
-Do not change a file of a release after that: the app refuses a file that is not the one in `update.json`. When a
+1. Each pull request adds a note in `.changeset`, in English and Portuguese, with the size of the change: `patch`, `minor`,
+   `major`, or `none` for no release. [.changeset/README.md](../.changeset/README.md) has the format, and the CI stops
+   without a note. To check it: `scripts/gnb change-check origin/main`.
+2. After the merge, the workflow `Release` runs the tests. `scripts/gnb release-plan` takes the notes that the last release
+   did not have, and raises its version by the largest of them. With only `none`, it stops there.
+3. It builds the three files, signs the update information, and publishes the release as *Latest*. The page has the notes, the
+   pull requests ("What's Changed") and the files. The app shows the notes under "What is new". The installed copies find
+   the release in a day.
+
+While the environment `release` has a required reviewer, step 3 waits before the signature until that person approves the run.
+
+The first release has the version in `packages/devtool/stage.blood` and the notes in `release-notes/`. After that, the version
+and the notes of a release are only in the commit of its tag, such as `v0.2.0`; `main` keeps the first ones. So a build
+from `main` says that it is the first version.
+
+A release that failed loses nothing: run the failed jobs again, or let the next push take its notes. A manual start of the
+workflow only rehearses the build.
+
+Do not change a file of a release: the app refuses a file that is not the one in `update.json`. When a
 release is bad, make a new one with a higher version. Without a new one, remove the bad release: then the one
 before it is the latest, and the app offers nothing.
 

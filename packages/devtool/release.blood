@@ -167,7 +167,7 @@ pub fn release_problem(keys_text: str, notes: [(str, str)]) -> str {
     ""
 }
 
-/// What a build from a tag checks before it starts: the source has a key for the updates, and the notes.
+/// What the workflow checks before it builds a release: the source has a key for the updates, and the notes.
 fn release_check(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Stop } {
     only(rest, [])?
     let top = root()

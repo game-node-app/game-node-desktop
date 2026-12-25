@@ -121,3 +121,43 @@ Development build of `feat/offline-first` in WSL2 (Ubuntu 26.04.1) with WSLg:
 - `gn.demo --offline`: the notice on Home in Portuguese, and the account page of the settings in English.
 
 Not verified: a real keyring, a real account, a real loss of the network, and a native desktop.
+
+## Epic Games on Linux — 2026-12-25
+
+Development branch `feat/linux-epic-appimage`, on the reference Arch Linux machine with the native
+Epic Games Launcher AppImage `0.139.0+g4a988bb` and the installed games of the spike. The Linux plugin
+was staged with `scripts/gnb stage` into `dist/linux/GameNode/plugins/gamenode-plugin-epic` beside the
+host, with its `plugin.json`.
+
+Verified:
+
+- The staged Epic plugin scans the real `~/.local/share/com.epicgames.eglv2` root and returns four
+  games with their install folders, namespace and catalogue item: Torchlight II, Prison Architect,
+  Into the Breach and Darkest Dungeon. The installed add-on of Darkest Dungeon is left out; the names
+  come from the launcher's library cache.
+- `scripts/gnb test gn.epic`: the Linux adapter fixtures cover the header, a replaced record, a
+  half-written last line, add-ons with and without an account, engine builds, missing launcher, changed
+  layout, oversized metadata, kept names and the library-cache/folder fallbacks.
+- `scripts/gnb test gn.os`: the Epic Proton rule finds a 32-letter id from `STEAM_COMPAT_DATA_PATH`
+  below `/com.epicgames.eglv2/compat/runtime/`, and an unrelated process gets no Epic session. AppImage
+  detection ignores the temporary mount and other AppImages. Registering an AppImage handler writes
+  the quoted `Exec`, checks `xdg-mime`, refuses a vanished AppImage, and the wait limit hands over after
+  five seconds while the program keeps running.
+- `scripts/gnb test gn.engine`: missing handler and handler pointing elsewhere produce the offer with
+  the detected path; confirming writes the desktop entry, registers it and retries the launch; cancel
+  changes nothing; a vanished AppImage is reported; without an AppImage the missing handler is
+  `NoHandler`, and without `xdg-mime` the address opens as before.
+- `scripts/gnb test gn.views`: the warning shows the path and asks before configuring, offers to open
+  with an existing handler, shows a failed step and disables the button while busy.
+- `scripts/gnb plugin-test`: the official Epic plugin loads on Linux and answers in the plugin check.
+- `openspec validate add-linux-epic-store-plugin --strict` passes.
+
+Not verified in this run:
+
+- Sign-in with a real Epic account in the packaged app, the owned catalogue and the `epicgames`
+  play-time totals, and installing/playing through the launcher with the handler warning and repair in
+  the packaged UI. The real `xdg-mime` handler of the reference machine was not changed by the test
+  run; the tests use a temporary applications folder and a fake `xdg-mime`.
+- A real running game with the new process rule, its elapsed timer, the session end and the Epic
+  counter total. The rule was tested with real `/proc` processes and the spike's recorded values, not
+  with the game running.

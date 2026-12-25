@@ -112,24 +112,31 @@ empty: the AppImage is not registered as the desktop handler, and the shortcut w
 fails unless the user integrates the AppImage (AppImageLauncher or a manual desktop entry). The
 plugin must not spawn the AppImage, Wine/Proton or an arbitrary executable to work around it.
 
-### Repairing the handler (planned)
+### Repairing the handler
 
-The provider can declare a Linux AppImage launcher (`scheme`, `process`, `name`, `icon`) so the
-core stays store-agnostic. GameNode will:
+The provider declares a Linux AppImage launcher in its manifest (`linux_appimage` with `scheme`,
+`process`, `name` and `icon`), so the core stays store-agnostic. GameNode:
 
-- detect the running AppImage from the process table by its executable base name (`EpicGamesLauncher`
-  and `.appimage`), taking the exact path from the process, never from a plugin or a folder scan;
-- treat a missing handler, or a desktop `Exec` that does not name that AppImage, as not correctly
+- detects the running AppImage from the process table by its executable base name (`EpicGamesLauncher`
+  and `.appimage`), taking the exact path from `/proc/<pid>/exe`, never from a plugin or a folder
+  scan; the path must still exist and be executable;
+- treats a missing handler, or a desktop `Exec` that does not name that AppImage, as not correctly
   installed;
-- show the detected path in a warning when Play/Install would fail, with a confirmation to
+- shows the detected path in a warning when Play or Install would fail, with a confirmation to
   configure the handler;
-- on confirmation, write `~/.local/share/applications/gamenode-<provider>.desktop` with
-  `Exec="<appimage>" %u` and `MimeType=x-scheme-handler/<scheme>;`, register it with `xdg-mime
-  default`, revalidate and retry the launch;
-- never spawn the AppImage, Wine/Proton or an arbitrary executable, and change nothing on cancel.
+- on confirmation, writes `$XDG_DATA_HOME/applications/gamenode-epic.desktop` (or
+  `~/.local/share/applications/gamenode-epic.desktop`) with `Exec="<appimage>" %u`,
+  `MimeType=x-scheme-handler/com.epicgames.launcher;` and the launcher name and icon, registers it
+  with `xdg-mime default`, revalidates and retries the launch;
+- never spawns the AppImage, Wine/Proton or an arbitrary executable, and changes nothing on cancel.
+  When a handler exists but points elsewhere, the warning also lets the user open the address with
+  that handler.
 
 The scheme check comes before the address is opened, because the app cannot see a missing handler from
-`xdg-open` today. The launcher runs from `/tmp/.mount_*`; that path must never be registered.
+`xdg-open` alone. The launcher runs from `/tmp/.mount_*`; that path is never registered. Without a
+running AppImage, Play or Install fails with `NoHandler` and shows guidance to install or integrate the
+launcher. The launch itself starts `xdg-open` in its own session and waits at most five seconds, so a
+store that starts from closed does not hold the action or GameNode's session.
 
 ### Launcher open, in the tray or closed
 
@@ -149,7 +156,7 @@ install Into the Breach, with the folder and the sizes. Nothing is installed bef
 The launcher itself comes from <https://store.epicgames.com/download>.
 
 This reuses the same `xdg-mime` shape that `gn.os.claim_scheme` uses for GameNode's own sign-in
-scheme. It is not implemented yet.
+scheme, with a separate `gamenode-epic.desktop` entry.
 
 ## Difference from the Windows adapter
 
@@ -230,6 +237,9 @@ The launcher counts the time of the `proton` program that it started. The log of
 
 Prison Architect starts the launcher of Paradox and its first program ends after some seconds. The launcher then
 sends these seconds as the play time, although the game goes on. The process rule above sees the whole time.
+Epic's total can therefore be too short for a game with a launcher of its publisher; the measured sessions stay on
+this computer and are shown and sent when the play-time preference is Internal. The preference Store keeps Epic's
+counter for every game.
 
 There is no fallback: the host does not read the `cwd` of a process, and a store with process rules is
 known only by the id. A process without the variable is not guessed.

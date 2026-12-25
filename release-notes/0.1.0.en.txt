@@ -9,7 +9,7 @@ What it does
 
 Stores
 - Windows: Steam, Epic Games, GOG, and the installed games of the Xbox app.
-- Linux: Steam, the games of Heroic and Lutris, and the games from the packages of your distribution.
+- Linux: Steam, Epic Games (through the Epic Games Launcher AppImage), the games of Heroic and Lutris, and the games from the packages of your distribution.
 
 Only on Windows
 - DRM-free games and folder checks, save backups, game tools, and the copy of the picture of a session, a month or a year.
@@ -28,3 +28,4 @@ Known limits
 - The Linux version was built and tried only on Ubuntu 26.04, x86-64.
 - Some parts were not tried with real accounts yet: adding games to GameNode and the sync, the play time that the app measures on the GameNode server, sending a screenshot, starting and installing Steam games, real Heroic and Lutris libraries, and the Xbox plugin with a real game.
 - On Windows at 150 % scale, the placeholder cover can show three dark pixels.
+- Epic's own play-time counter can be too short for a game with a launcher of its publisher; the measured time is shown with the Internal play-time preference.

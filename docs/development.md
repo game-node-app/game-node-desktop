@@ -10,12 +10,12 @@ game details and artwork, catalog matching, playtime and sessions, a recap after
 a summary of each month and year, captures that the user sends to the GameNode profile, achievements, sync,
 DRM-free games and folder checks, save backups (also for games of the stores), game tools, settings, notices, tray, and plugins.
 
-Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games (Windows), GOG (Windows),
+Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games (Windows and Linux), GOG (Windows),
 the installed games of the Xbox app (Windows), and for Linux Heroic, Lutris and the packages of distributions come
 with the app. [plugins.md](plugins.md) tells how they work and how to write one.
 
 These parts work only on Windows: DRM-free games, folder checks, save backups, game tools, the
-pictures of a session, a month or a year in the clipboard, and the Epic Games, GOG and Xbox plugins (their `plugin.json` names one target, `windows`). On Linux, closing the window quits.
+pictures of a session, a month or a year in the clipboard, and the GOG and Xbox plugins (their `plugin.json` names one target, `windows`). On Linux, closing the window quits.
 
 ## Build and run
 

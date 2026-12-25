@@ -241,6 +241,7 @@ characters. With another value, or without the field, the address does not open.
 | `save_list` | text, empty by default | The part of the public list of save folders that has the ids of this store, such as `steam`. Needs `category`; at most 48 small letters, digits, `-` and `_` |
 | `captures` | text, empty by default | Where the store keeps pictures of the screen, below its own folder, such as `shots/*/{id}`. `*` is any folder and `{id}` is the game. The session recap and the diary of the game show them |
 | `process_rules` | object | How the processes of a game tell its id on Linux; see below |
+| `linux_appimage` | object | The store launcher that runs as an AppImage on Linux; see below |
 
 ### `process_rules`
 
@@ -263,6 +264,25 @@ while a game of that store is installed.
 The rules need at least one of `programs` and `paths`, and at least one of `variables`, `path_variables`,
 `argument` and `name_variables`. Each list has at most 16 values. `packages/plugin_steam/plugin.json` is a complete
 example.
+
+### `linux_appimage`
+
+A provider may name the launcher that it ships as an AppImage on Linux. The app uses it only on Linux, and only an
+official plugin may have it. It does not start the AppImage or Proton: Play and Install keep their URI handoff.
+
+| Field | Contents |
+|---|---|
+| `scheme` | The URI scheme that the launcher handles, such as `com.epicgames.launcher` |
+| `process` | Part of the base name of the running AppImage, without regard to case, such as `EpicGamesLauncher` |
+| `name` | The name that the user sees and of the desktop entry |
+| `icon` | The icon name of the desktop entry; empty for none |
+
+When Play or Install finds no handler of `scheme`, or a desktop `Exec` that does not name the running AppImage, the
+app shows the detected path and asks the user before writing `gamenode-<provider>.desktop` below
+`$XDG_DATA_HOME/applications` (or `~/.local/share/applications`) and registering it with `xdg-mime default`. Cancel
+changes nothing. When a handler exists but names another program, the user can also open the address with it. The
+AppImage is detected only from the process table, by its exact path, and must still exist and be executable.
+`packages/plugin_epic/plugin.json` is an example.
 
 ### Heroic and Lutris
 

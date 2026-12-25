@@ -15,6 +15,8 @@
   is shared with other agents.
 - These conventions do not authorize committing, pushing, or rewriting history;
   perform those actions only when requested.
+- Each pull request adds a note in `.changeset` ([format](.changeset/README.md)), in English and Portuguese. A push on
+  `main` with a new note makes a release. Use `release: none` when users see no change.
 
 ## Specification changes
 

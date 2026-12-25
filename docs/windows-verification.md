@@ -204,3 +204,16 @@ Windows 11 Pro 26H2 (build 26300) in a new folder below `%TEMP%`, with a tempora
 Not verified: a store sign-in that stays open for more than five minutes, a sign-in that reaches its own
 time, and a copy and a restore of saves that need more than five minutes (task 4.4 of
 `fix-windows-helper-time-limit`).
+
+## Rename of the uninstaller across drives — 2026-12-25
+
+A throwaway build of `gn.fieldlab` with one call of `std.sys.Fs.rename` ran natively on Windows 11 Pro 26H2
+(build 26300), in new folders below `%TEMP%` and on `F:`, which were removed after the run:
+
+- A plain file from `C:` to `F:`: refused, the file stayed.
+- A running program that renames itself from `C:` to `F:`: refused, the file stayed.
+- A running program that renames itself on `C:`: moved.
+
+So Blood's rename does not copy across drives, and the second place of the uninstaller (beside the app
+folder, on its drive) works for a running program. The setup program and the uninstaller themselves were not
+run (tasks 5.4 and 5.5 of `fix-windows-setup-folders`).

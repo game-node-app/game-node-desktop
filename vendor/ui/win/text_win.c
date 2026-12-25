@@ -1329,9 +1329,11 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
     float natural_base = lead * 0.5f + asc;
     float pitch_pt = ui_run_pitch_pt(tr);
     float pitch = pitch_pt > 0.0f ? pitch_pt * sc : natural_line;
-    float inset = (pitch_pt > 0.0f && ui_run_untrimmed(tr))
+    bool untrimmed = pitch_pt > 0.0f && ui_run_untrimmed(tr);
+    float inset = untrimmed
         ? ui_line_inset(pitch, natural_line, natural_base) : 0.0f;
-    float base = tr->rect[1] * sc + inset + natural_base;
+    float top = tr->rect[1] * sc;
+    float base = top + inset + natural_base;
     uint32_t lines = 0u;
     uint32_t p0 = 0u;
     while (p0 <= utf8_len) {
@@ -1342,7 +1344,10 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
         uint32_t n = p1 > p0 ? shape_cached(t, fslot, utf8 + p0, p1 - p0, em_px, &glyphs, &pw) : 0u;
         uint32_t start = 0u;
         do {
-            if (base + desc > bottom + 0.5f || lines >= MAX_LINES) return;
+            float line_bottom = untrimmed
+                ? top + (float)(lines + 1u) * pitch
+                : base + desc;
+            if (line_bottom > bottom + 0.5f || lines >= MAX_LINES) return;
             float w = 0.0f;
             uint32_t i = start, brk = UINT32_MAX;
             while (i < n) {

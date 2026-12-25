@@ -19,22 +19,6 @@ pub fn SizeInputs.new(cap: u64) -> SizeInputs {
     }
 }
 
-/// Composed incoming presentation scale for row `i` (ancestors and the row's own scale track),
-/// used to convert window-space morph snapshots to local layout units.
-priv fn morph_composed_scale(t: Tracks, d: Decl, i: u64, now: u64) -> f32 {
-    loop (cur: u64 = i, steps: u64 = 0u64, s: f32 = 1.0) {
-        if cur >= d.len() || steps > d.len() { break s }
-        let st_scale = d.styles[d.style[cur].to_u64()].scale
-        let raw = if t.has_track(d.id[cur], .Scale) { t.at(d.id[cur], .Scale, now).x } else { st_scale }
-        let v = ui.nonneg_f32(raw)
-        let next_s = if std.f32.is_finite(v) && v > 0.0 { s * v } else { s }
-        if cur >= d.parent.len() { break next_s }
-        let p = d.parent[cur]
-        if p == ui.NO_NODE || cur == 0u64 { break next_s }
-        continue(p.to_u64(), steps + 1u64, next_s)
-    }
-}
-
 fn Tracks.axis(mut t: Tracks, id: ui.Id, p: ui.Prop, dim: ui.Sizing, x: f32, velocity: f32,
     now: u64, transition: ui.Transition) {
     if t.is_pinned(id, p) { return }
@@ -64,9 +48,8 @@ pub fn Tracks.start_sizes(mut t: Tracks, d: Decl, prev: Shown, now: u64,
         let transition = d.styles[d.style[i].to_u64()].transition
         if t.morph.pending {
             let .Some(sample) = t.morph.at(i) else { continue }
-            let scale = morph_composed_scale(t, d, i, now)
-            t.axis(id, .Width, d.w[i], sample.bounds[2] / scale, sample.bounds_velocity[2] / scale, now, transition)
-            t.axis(id, .Height, d.h[i], sample.bounds[3] / scale, sample.bounds_velocity[3] / scale, now, transition)
+            t.axis(id, .Width, d.w[i], sample.bounds[2], sample.bounds_velocity[2], now, transition)
+            t.axis(id, .Height, d.h[i], sample.bounds[3], sample.bounds_velocity[3], now, transition)
         } else {
             let width = t.sizing && slot(t, id, .Width) < t.items.len()
             let height = t.sizing && slot(t, id, .Height) < t.items.len()

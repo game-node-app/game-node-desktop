@@ -747,16 +747,6 @@ pub fn start_tracks(decl: ui.engine.Decl, laid: ui.engine.Laid, prev: ui.engine.
                             t.drop(id, ui.Prop.Y)
                         }
                     }
-                    let prev_dir = prev.style[value].direction
-                    let dir_flipped = (prev_dir is .RightToLeft) != (style.direction is .RightToLeft)
-                    if dir_flipped && (opted || t.is_pinned(id, ui.Prop.X)) {
-                        let ix = slot(t, id, ui.Prop.X)
-                        if ix < t.items.len() {
-                            let seg = t.items[ix].s.seg
-                            let target = if t.items[ix].pin is .Pinned { .. } { -seg.target } else { seg.target }
-                            t.items[ix].s.seg = ui.motion.Segment { target, x0: -seg.x0, v0: -seg.v0, form: seg.form }
-                        }
-                    }
                     if dx_rel != 0.0 && (opted || t.is_pinned(id, ui.Prop.X)) {
                         let p = t.at(id, ui.Prop.X, t_ns)
                         let ix = slot(t, id, ui.Prop.X)
@@ -992,8 +982,6 @@ priv fn ghost(prev: ui.engine.Shown, j: u64, src_text: u32, src_icon: u32, use_p
             shown.kind[victim] = prev.kind[j]
             shown.laid[victim] = prev.laid[j]
             shown.presented[victim] = prev.presented[j]
-            shown.scales[victim] = prev.scale_at(j)
-            shown.scales_y[victim] = prev.scale_y_at(j)
             shown.clip[victim] = prev.clip[j]
             shown.clip_radii[victim] = prev.clip_radii_at(j)
             shown.alpha[victim] = alpha

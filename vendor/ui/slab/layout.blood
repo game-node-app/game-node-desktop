@@ -150,29 +150,24 @@ priv fn span_has_newline(decl: ui.engine.Decl, i: u64) -> bool {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn text_rect_with_default(at: ui.Rect, pad: ui.Insets, def_x: f32, def_y: f32, scale_x: f32 = 1.0, scale_y: f32 = 1.0) -> ui.Rect {
-    if !pad.specified {
-        let sx = if std.f32.is_finite(scale_x) && scale_x > 0.0 { scale_x } else { 1.0 }
-        let sy = if std.f32.is_finite(scale_y) && scale_y > 0.0 { scale_y } else { 1.0 }
-        return at.inset_xy(def_x * sx, def_y * sy)
-    }
+priv fn text_rect_with_default(at: ui.Rect, pad: ui.Insets, def_x: f32, def_y: f32) -> ui.Rect {
+    if !pad.specified { return at.inset_xy(def_x, def_y) }
     ui.Rect.new(at.x + ui.nonneg_f32(pad.left), at.y + ui.nonneg_f32(pad.top),
         ui.nonneg_f32(at.w - pad_x(pad)), ui.nonneg_f32(at.h - pad_y(pad)))
 }
 
 /// Medium-aware inner label rect for a button or single-line field (matching `button_pad`).
-/// Explicit padding is already scaled by presentation projection; unset defaults scale here.
 @budget(max_heap_allocs: 0)
-fn button_text_rect_in(at: ui.Rect, pad: ui.Insets, cell: bool, scale_x: f32 = 1.0, scale_y: f32 = 1.0) -> ui.Rect {
-    if cell { text_rect_with_default(at, pad, CELL_BUTTON_PAD_X, CELL_BUTTON_PAD_Y, scale_x, scale_y) }
-    else { text_rect_with_default(at, pad, BUTTON_PAD_X, BUTTON_PAD_Y, scale_x, scale_y) }
+fn button_text_rect_in(at: ui.Rect, pad: ui.Insets, cell: bool) -> ui.Rect {
+    if cell { text_rect_with_default(at, pad, CELL_BUTTON_PAD_X, CELL_BUTTON_PAD_Y) }
+    else { text_rect_with_default(at, pad, BUTTON_PAD_X, BUTTON_PAD_Y) }
 }
 
 /// Medium-aware inner content rect for a multiline editor (matching `editor_pad`).
 @budget(max_heap_allocs: 0)
-fn editor_text_rect_in(at: ui.Rect, pad: ui.Insets, cell: bool, scale_x: f32 = 1.0, scale_y: f32 = 1.0) -> ui.Rect {
-    if cell { text_rect_with_default(at, pad, CELL_BUTTON_PAD_X, CELL_BUTTON_PAD_Y, scale_x, scale_y) }
-    else { text_rect_with_default(at, pad, BUTTON_PAD_X, FIELD_PAD_Y, scale_x, scale_y) }
+fn editor_text_rect_in(at: ui.Rect, pad: ui.Insets, cell: bool) -> ui.Rect {
+    if cell { text_rect_with_default(at, pad, CELL_BUTTON_PAD_X, CELL_BUTTON_PAD_Y) }
+    else { text_rect_with_default(at, pad, BUTTON_PAD_X, FIELD_PAD_Y) }
 }
 
 /// Match the custom label insets used by button measurement. A trailing accessory
@@ -738,12 +733,9 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
             stretch_w(decl, widths, i, x0, room, align, mut laid)
         }
         ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } | ui.engine.Kind.Stack => {
-            let is_list = decl.kind[i] is ui.engine.Kind.List { at: _ }
             let left: f32 = if decl.kind[i] is ui.engine.Kind.List { at } { decl.lists[at.to_u64()].left } else { 0.0 }
-            let rtl = decl.styles[decl.style[i].to_u64()].direction == .RightToLeft
-            let start_left = if is_list && rtl { 0.0 } else { left }
             let room = if unnarrowed && px > 0.0 { more(inner_w, widest(decl, i, laid)) } else { inner_w }
-            stretch_w(decl, widths, i, x0 - start_left, room, ui.Align.Start, mut laid)
+            stretch_w(decl, widths, i, x0 - left, room, ui.Align.Start, mut laid)
         }
         ui.engine.Kind.Button => {
             if !(heights[i] is ui.Sizing.Fixed { pt: _ }) && decl.text_len[i] != 0u32 && is_multiline_field(decl, i) {
@@ -760,11 +752,10 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
     // Reflect direct children before descending. Each child's own direction controls
     // its contents, including an LTR island in an RTL row.
     if decl.styles[decl.style[i].to_u64()].direction == .RightToLeft {
-        let left_after: f32 = if decl.kind[i] is ui.engine.Kind.List { at } { decl.lists[at.to_u64()].left } else { 0.0 }
         loop (j: u64 = i + 1) {
             if j >= end { break }
             let child = laid.target[j]
-            laid.target[j].x = r.x + (r.w - child.w) - (child.x - r.x) - left_after
+            laid.target[j].x = r.x + (r.w - child.w) - (child.x - r.x)
             continue(decl.end[j].to_u64())
         }
     }

@@ -1297,17 +1297,6 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
         float du = slot->metrics.designUnitsPerEm > 0u ? (float)slot->metrics.designUnitsPerEm : 2048.0f;
         float cap = (float)slot->metrics.capHeight * (em_px / du);
         if (cap > 0.0f) base = tr->rect[1] * sc + (tr->rect[3] * sc + cap) * 0.5f;
-    } else {
-        float pitch_pt = ui_run_pitch_pt(tr);
-        if (pitch_pt > 0.0f && ui_run_untrimmed(tr)) {
-            float natural_line = fmaxf(line, asc + desc);
-            float lead = fmaxf(natural_line - asc - desc, 0.0f);
-            float natural_base = lead * 0.5f + asc;
-            float pitch = pitch_pt * sc;
-            float rh_px = tr->rect[3] * sc;
-            base = tr->rect[1] * sc + (rh_px - pitch) * 0.5f
-                + ui_line_inset(pitch, natural_line, natural_base) + natural_base;
-        }
     }
     emit_range(t, em, glyphs, 0u, keep, ox, base);
     if (keep < n && ell_gid != 0u) {
@@ -1324,16 +1313,8 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
     float bottom = (tr->rect[1] + tr->rect[3]) * sc;
     float asc = 0.0f, desc = 0.0f, line = 0.0f;
     face_metrics_px(&slot->metrics, em_px, &asc, &desc, &line);
-    float natural_line = fmaxf(line, asc + desc);
-    float lead = fmaxf(natural_line - asc - desc, 0.0f);
-    float natural_base = lead * 0.5f + asc;
-    float pitch_pt = ui_run_pitch_pt(tr);
-    float pitch = pitch_pt > 0.0f ? pitch_pt * sc : natural_line;
-    bool untrimmed = pitch_pt > 0.0f && ui_run_untrimmed(tr);
-    float inset = untrimmed
-        ? ui_line_inset(pitch, natural_line, natural_base) : 0.0f;
-    float top = tr->rect[1] * sc;
-    float base = top + inset + natural_base;
+    float pitch = line;
+    float base = tr->rect[1] * sc + pitch - desc;
     uint32_t lines = 0u;
     uint32_t p0 = 0u;
     while (p0 <= utf8_len) {
@@ -1344,10 +1325,7 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
         uint32_t n = p1 > p0 ? shape_cached(t, fslot, utf8 + p0, p1 - p0, em_px, &glyphs, &pw) : 0u;
         uint32_t start = 0u;
         do {
-            float line_bottom = untrimmed
-                ? top + (float)(lines + 1u) * pitch
-                : base + desc;
-            if (line_bottom > bottom + 0.5f || lines >= MAX_LINES) return;
+            if (base + desc > bottom + 0.5f || lines >= MAX_LINES) return;
             float w = 0.0f;
             uint32_t i = start, brk = UINT32_MAX;
             while (i < n) {

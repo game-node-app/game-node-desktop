@@ -193,14 +193,14 @@ priv fn ll_is_rounded(st: ui.Style) -> bool {
     }
 }
 
-priv fn ll_text_span_x(d: ui.engine.Decl, node: u64, r: ui.Rect, pad: ui.Insets, is_btn: bool, cell: bool, line_w: f32, align: ui.TextAlign, scale_x: f32 = 1.0, scale_y: f32 = 1.0) -> (f32, f32, ui.Rect) {
+priv fn ll_text_span_x(d: ui.engine.Decl, node: u64, r: ui.Rect, pad: ui.Insets, is_btn: bool, cell: bool, line_w: f32, align: ui.TextAlign) -> (f32, f32, ui.Rect) {
     let ir = if is_btn {
-        if ui.engine.is_multiline_field(d, node) { ui.engine.editor_text_rect_in(r, pad, cell, scale_x, scale_y) }
-        else { ui.engine.button_text_rect_in(r, pad, cell, scale_x, scale_y) }
+        if ui.engine.is_multiline_field(d, node) { ui.engine.editor_text_rect_in(r, pad, cell) }
+        else { ui.engine.button_text_rect_in(r, pad, cell) }
     } else {
         ui.engine.inset_rect(r, pad)
     }
-    let tw = std.num.min<f32>(ui.nonneg_f32(line_w * scale_x), ir.w)
+    let tw = std.num.min<f32>(ui.nonneg_f32(line_w), ir.w)
     let x0 = match align {
         ui.TextAlign.Left => ir.x
         ui.TextAlign.Center => ir.x + (ir.w - tw) * 0.5
@@ -236,7 +236,7 @@ priv fn ll_check_pills(d: ui.engine.Decl, l: ui.engine.Laid, s: ui.engine.Shown,
         if vis.w <= 0.5 || vis.h <= 0.5 || !ll_has_surface(st, k) || !ll_is_rounded(st) { continue }
         if k is ui.engine.Kind.Button {
             if d.text_len[i] == 0u32 || ll_is_field(fields, i) { continue }
-            let (tx, tw, _) = ll_text_span_x(d, i, r, st.pad, true, l.is_cell_medium(), l.line[i], st.text_align ?? d.font[i].align, s.scale_at(i), s.scale_y_at(i))
+            let (tx, tw, _) = ll_text_span_x(d, i, r, st.pad, true, l.is_cell_medium(), l.line[i], st.text_align ?? d.font[i].align)
             let lp = tx - r.x
             let rp = r.right() - (tx + tw)
             let left_row = cfg.is_left_row(r.w, lp)
@@ -258,7 +258,7 @@ priv fn ll_check_pills(d: ui.engine.Decl, l: ui.engine.Laid, s: ui.engine.Shown,
             let stj = s.style[j]
             if ll_has_surface(stj, kj) { nested = true; break }
             if kj is ui.engine.Kind.Text && d.text_len[j] > 0u32 {
-                let (tx, tw, _) = ll_text_span_x(d, j, rj, stj.pad, false, l.is_cell_medium(), l.line[j], stj.text_align ?? d.font[j].align, s.scale_at(j), s.scale_y_at(j))
+                let (tx, tw, _) = ll_text_span_x(d, j, rj, stj.pad, false, l.is_cell_medium(), l.line[j], stj.text_align ?? d.font[j].align)
                 x0 = std.num.min<f32>(x0, tx)
                 x1 = std.num.max<f32>(x1, tx + tw)
                 n_text += 1u64
@@ -319,22 +319,14 @@ priv fn ll_check_rows_and_leaves(d: ui.engine.Decl, l: ui.engine.Laid, s: ui.eng
         }
         if !vis || !(r.w > 0.5 && r.h > 0.5) { continue }
         if (k is ui.engine.Kind.Text | ui.engine.Kind.Button) && d.text_len[i] > 0u32 && !ll_is_field(fields, i) {
-            let sy = s.scale_y_at(i)
-            if k is ui.engine.Kind.Text && s.style[i].text_trim != ui.TextTrim.Cap
-                && r.h > d.font[i].effective_pt() * ui.engine.RUN_WRAP_HEIGHT_RATIO * sy
-            {
-                if i < l.nat.len() {
-                    let nat_h = l.nat[i].h * sy
-                    if nat_h > r.h + cfg.overflow_tol_pt {
-                        ll_push(mut out, .ContentOverflow, i, i, "wrapped multiline text height exceeds assigned box", ui.Rect.new(r.x, r.y, r.w, nat_h), r, nat_h, r.h)
-                    }
+            if k is ui.engine.Kind.Text && s.style[i].text_trim != ui.TextTrim.Cap && r.h > d.font[i].effective_pt() * ui.engine.RUN_WRAP_HEIGHT_RATIO {
+                if i < l.nat.len() && l.nat[i].h > r.h + cfg.overflow_tol_pt {
+                    ll_push(mut out, .ContentOverflow, i, i, "wrapped multiline text height exceeds assigned box", ui.Rect.new(r.x, r.y, r.w, l.nat[i].h), r, l.nat[i].h, r.h)
                 }
             } else if i < l.line.len() {
-                let scale_x = s.scale_at(i)
-                let (_, _, ir) = ll_text_span_x(d, i, r, s.style[i].pad, k is ui.engine.Kind.Button, l.is_cell_medium(), l.line[i], ui.TextAlign.Left, scale_x, s.scale_y_at(i))
-                let line_px = l.line[i] * scale_x
-                if line_px > ir.w + cfg.overflow_tol_pt {
-                    ll_push(mut out, .ContentOverflow, i, i, "single-line text advance exceeds inner box width", ui.Rect.new(ir.x, ir.y, line_px, ir.h), ir, line_px, ir.w)
+                let (_, _, ir) = ll_text_span_x(d, i, r, s.style[i].pad, k is ui.engine.Kind.Button, l.is_cell_medium(), l.line[i], ui.TextAlign.Left)
+                if l.line[i] > ir.w + cfg.overflow_tol_pt {
+                    ll_push(mut out, .ContentOverflow, i, i, "single-line text advance exceeds inner box width", ui.Rect.new(ir.x, ir.y, l.line[i], ir.h), ir, l.line[i], ir.w)
                 }
             }
         }
@@ -1464,8 +1456,8 @@ priv fn ll_compute_bands(d: ui.engine.Decl, s: ui.engine.Shown, pal: ui.Theme, t
                     let pad = st.pad
                     let is_ml = is_btn && d.msg[i] is .None && ui.engine.is_multiline_field(d, i)
                     let tr0 = if is_btn {
-                        if is_ml { ui.engine.editor_text_rect_in(at, pad, cell_medium, s.scale_at(i), s.scale_y_at(i)) }
-                        else { ui.engine.button_text_rect_in(at, pad, cell_medium, s.scale_at(i), s.scale_y_at(i)) }
+                        if is_ml { ui.engine.editor_text_rect_in(at, pad, cell_medium) }
+                        else { ui.engine.button_text_rect_in(at, pad, cell_medium) }
                     } else {
                         ui.engine.inset_rect(at, pad)
                     }
@@ -1498,7 +1490,7 @@ priv fn ll_compute_bands(d: ui.engine.Decl, s: ui.engine.Shown, pal: ui.Theme, t
                             run_tr, size_pt, s.scale_at(i), s.scale_y_at(i),
                         )
                     }
-                    let tr = ui.Rect.new(run_tr.x + dx * s.scale_at(i), run_tr.y + dy * s.scale_y_at(i), run_tr.w, run_tr.h)
+                    let tr = ui.Rect.new(run_tr.x + dx, run_tr.y + dy, run_tr.w, run_tr.h)
                     let run_clip = if has_field || is_ml {
                         let (own, own_r) = ui.engine.clip_rounded_to(clip, s.clip_radii_at(i), at, ui.engine.resolve_corner_radii(st, at))
                         let zero_r: [f32; 4] = [0.0, 0.0, 0.0, 0.0]

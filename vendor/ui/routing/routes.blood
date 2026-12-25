@@ -106,7 +106,6 @@ pub struct DisplayedField {
     wide_field: bool
     line_w: f32
     value_len: u32
-    scale: f32 = 1.0
     priv layer: DisplayedKey
 }
 
@@ -242,9 +241,7 @@ fn push_field(mut r: Routing, target: ui.authority.Target, decl: Decl, laid: Lai
             let i = f.node.to_u64()
             let at = if i < shown.presented.len() { shown.presented[i] } else { ui.Rect.zero() }
             let st = if i < shown.style.len() { shown.style[i] } else { decl.style_of(i) }
-            let scale = shown.scale_at(i)
-            let scale_y = shown.scale_y_at(i)
-            let text_rect = button_text_rect_in(at, st.pad, laid.is_cell_medium(), scale, scale_y)
+            let text_rect = button_text_rect_in(at, st.pad, laid.is_cell_medium())
             let font = if i < decl.font.len() { decl.font[i] } else { ui.Font.body() }
             let (slide_dx, slide_min_w) = field_slide_info(shown, i, mut slide)
             r.staged.fields.push(DisplayedField {
@@ -255,7 +252,6 @@ fn push_field(mut r: Routing, target: ui.authority.Target, decl: Decl, laid: Lai
                 wide_field: slide_min_w > text_rect.w
                 line_w: field_line_width(decl, laid, f, stops)
                 value_len: f.value_len
-                scale
                 layer: field_displayed_layer(shown, f)
             })
         }

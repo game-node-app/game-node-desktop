@@ -227,14 +227,8 @@ fn refresh_field_chrome_with<T: ui.engine.TextSystem>(decl: ui.engine.Decl, fiel
         let at = shown.presented[i]
         if !(f.kind is .SingleLine) { continue }
         let st = shown.style[i]
-        let raw_scale = shown.scale_at(i)
-        let raw_scale_y = shown.scale_y_at(i)
-        let scale = if std.f32.is_finite(raw_scale) && raw_scale > 0.0 { raw_scale } else { 1.0 }
-        let scale_y = if std.f32.is_finite(raw_scale_y) && raw_scale_y > 0.0 { raw_scale_y } else { scale }
         let caret_color = field_caret_color(decl, shown.style.view_of(), i)
-        let tr = button_text_rect_in(at, st.pad, laid.is_cell_medium(), scale, scale_y)
-        let box_w = tr.w / scale
-        let caret_w = 1.5 * scale
+        let tr = button_text_rect_in(at, st.pad, laid.is_cell_medium())
         let value_len = f.value_len
         let text_at = decl.text_at[i]
         let bytes: [u8] = decl.bytes.view_of()
@@ -267,7 +261,7 @@ fn refresh_field_chrome_with<T: ui.engine.TextSystem>(decl: ui.engine.Decl, fiel
             }
             .None => .None
         }
-        let room = if box_w > 1.5 { box_w - 1.5 } else { 0.0 }
+        let room = if tr.w > 1.5 { tr.w - 1.5 } else { 0.0 }
         let margin = if room * 0.2 > 14.0 { 14.0 } else if room * 0.2 > 0.0 { room * 0.2 } else { 0.0 }
         let oy = tr.y - at.y
         let h = if tr.h > 0.0 { tr.h } else { at.h }
@@ -301,52 +295,47 @@ fn refresh_field_chrome_with<T: ui.engine.TextSystem>(decl: ui.engine.Decl, fiel
                 let want = caret_x_raw - room + margin
                 if want <= 0.0 { 0.0 } else if want > comp_w - room { comp_w - room } else { want }
             } else { 0.0 }
-            let min_w_local = if comp_len > 0u32 && (comp_w > box_w || scroll > 0.0) {
-                std.num.max<f32>(comp_w + 4.0, box_w + scroll + 4.0)
+            let min_w = if comp_len > 0u32 && (comp_w > tr.w || scroll > 0.0) {
+                std.num.max<f32>(comp_w + 4.0, tr.w + scroll + 4.0)
             } else { 0.0 }
-            let min_w = min_w_local * scale
-            let wide_field = min_w_local > box_w
+            let wide_field = min_w > tr.w
             shown.field_slides.push(ui.engine.TextSlide { node: f.node, dx: 0.0 - scroll, dy: 0.0, fade_y: 0.0, min_w })
             if tr.w <= 0.0 { continue }
-            let align_dx = field_align_offset(field_text_align(st, decl.font[i]), box_w, comp_w, wide_field)
-            let ox = (tr.x - at.x) + align_dx * scale
+            let align_dx = field_align_offset(field_text_align(st, decl.font[i]), tr.w, comp_w, wide_field)
+            let ox = (tr.x - at.x) + align_dx
             if clause_lo < clause_hi {
                 let cx0 = cx0_raw - scroll
                 let cx1 = caret_x_raw - scroll
                 if cx1 > cx0 {
                     shown.field_paints.push(ui.engine.PaintAt {
                         node: f.node
-                        mark: ui.PaintRect { at: ui.Rect.new(ox + cx0 * scale, oy, (cx1 - cx0) * scale, h), fill: selection_color }
-                        presented: true
+                        mark: ui.PaintRect { at: ui.Rect.new(ox + cx0, oy, cx1 - cx0, h), fill: selection_color }
                     })
                 }
             }
             let ux0 = ux0_raw - scroll
             let ux1 = ux1_raw - scroll
-            let uh_max = 1.5 * scale_y
-            let uh = if h < uh_max { h } else { uh_max }
+            let uh = if h < 1.5 { h } else { 1.5 }
             let uy = oy + (if h > uh { h - uh } else { 0.0 })
             if ux1 > ux0 && uh > 0.0 {
                 shown.field_paints.push(ui.engine.PaintAt {
                     node: f.node
-                    mark: ui.PaintRect { at: ui.Rect.new(ox + ux0 * scale, uy, (ux1 - ux0) * scale, uh), fill: caret_color }
+                    mark: ui.PaintRect { at: ui.Rect.new(ox + ux0, uy, ux1 - ux0, uh), fill: caret_color }
                     caret_ink: true
-                    presented: true
                 })
             }
-            let raw_cx = ox + (caret_x_raw - scroll) * scale
-            let cx = if at.w >= caret_w && raw_cx > at.w - caret_w { at.w - caret_w } else if raw_cx < 0.0 { 0.0 } else { raw_cx }
+            let raw_cx = ox + (caret_x_raw - scroll)
+            let cx = if at.w >= 1.5 && raw_cx > at.w - 1.5 { at.w - 1.5 } else if raw_cx < 0.0 { 0.0 } else { raw_cx }
             if clause_lo == clause_hi {
                 shown.field_paints.push(ui.engine.PaintAt {
                     node: f.node
-                    mark: ui.PaintRect { at: ui.Rect.new(cx, oy, caret_w, h), fill: caret_color }
+                    mark: ui.PaintRect { at: ui.Rect.new(cx, oy, 1.5, h), fill: caret_color }
                     caret_ink: true
-                    presented: true
                 })
             }
             let u16_lo = ui.edit_utf16(bytes, text_at.to_u64(), lo.to_u64(), lo.to_u64())
             let u16_hi = if lo == hi { u16_lo } else { ui.edit_utf16(bytes, text_at.to_u64(), hi.to_u64(), hi.to_u64()) }
-            shown.ime_cursor = ui.ImeCursor.at(ui.Rect.new(at.x + cx, at.y + oy, caret_w, h), u16_lo, u16_hi)
+            shown.ime_cursor = ui.ImeCursor.at(ui.Rect.new(at.x + cx, at.y + oy, 1.5, h), u16_lo, u16_hi)
             continue
         }
         let line_w = field_line_width(decl, laid, f, stops)
@@ -355,15 +344,14 @@ fn refresh_field_chrome_with<T: ui.engine.TextSystem>(decl: ui.engine.Decl, fiel
             let want = caret_x_raw - room + margin
             if want <= 0.0 { 0.0 } else if want > line_w - room { line_w - room } else { want }
         } else { 0.0 }
-        let min_w_local = if value_len > 0u32 && (line_w > box_w || scroll > 0.0) {
-            std.num.max<f32>(line_w + 4.0, box_w + scroll + 4.0)
+        let min_w = if value_len > 0u32 && (line_w > tr.w || scroll > 0.0) {
+            std.num.max<f32>(line_w + 4.0, tr.w + scroll + 4.0)
         } else { 0.0 }
-        let min_w = min_w_local * scale
-        let wide_field = min_w_local > box_w
+        let wide_field = min_w > tr.w
         shown.field_slides.push(ui.engine.TextSlide { node: f.node, dx: 0.0 - scroll, dy: 0.0, fade_y: 0.0, min_w })
         if !focused || (value_len == 0u32 && tr.w <= 0.0) { continue }
-        let align_dx = field_align_offset(field_text_align(st, decl.font[i]), box_w, line_w, wide_field)
-        let ox = (tr.x - at.x) + align_dx * scale
+        let align_dx = field_align_offset(field_text_align(st, decl.font[i]), tr.w, line_w, wide_field)
+        let ox = (tr.x - at.x) + align_dx
         if anchor != head {
             let ax = field_x_at(bytes, text_at, value_len, stops, f.first_stop, f.stop_count, anchor, line_w, scroll)
             let hx = field_x_at(bytes, text_at, value_len, stops, f.first_stop, f.stop_count, head, line_w, scroll)
@@ -372,22 +360,20 @@ fn refresh_field_chrome_with<T: ui.engine.TextSystem>(decl: ui.engine.Decl, fiel
             if w > 0.0 {
                 shown.field_paints.push(ui.engine.PaintAt {
                     node: f.node
-                    mark: ui.PaintRect { at: ui.Rect.new(ox + x0 * scale, oy, w * scale, h), fill: selection_color }
-                    presented: true
+                    mark: ui.PaintRect { at: ui.Rect.new(ox + x0, oy, w, h), fill: selection_color }
                 })
             }
         }
-        let raw_cx = ox + field_x_at(bytes, text_at, value_len, stops, f.first_stop, f.stop_count, head, line_w, scroll) * scale
-        let cx = if at.w >= caret_w && raw_cx > at.w - caret_w { at.w - caret_w } else if raw_cx < 0.0 { 0.0 } else { raw_cx }
+        let raw_cx = ox + field_x_at(bytes, text_at, value_len, stops, f.first_stop, f.stop_count, head, line_w, scroll)
+        let cx = if at.w >= 1.5 && raw_cx > at.w - 1.5 { at.w - 1.5 } else if raw_cx < 0.0 { 0.0 } else { raw_cx }
         shown.field_paints.push(ui.engine.PaintAt {
             node: f.node
-            mark: ui.PaintRect { at: ui.Rect.new(cx, oy, caret_w, h), fill: caret_color }
+            mark: ui.PaintRect { at: ui.Rect.new(cx, oy, 1.5, h), fill: caret_color }
             caret_ink: true
-            presented: true
         })
         let u16_lo = ui.edit_utf16(bytes, text_at.to_u64(), sel_lo.to_u64(), sel_lo.to_u64())
         let u16_hi = if sel_lo == sel_hi { u16_lo } else { ui.edit_utf16(bytes, text_at.to_u64(), sel_hi.to_u64(), sel_hi.to_u64()) }
-        shown.ime_cursor = ui.ImeCursor.at(ui.Rect.new(at.x + cx, at.y + oy, caret_w, h), u16_lo, u16_hi)
+        shown.ime_cursor = ui.ImeCursor.at(ui.Rect.new(at.x + cx, at.y + oy, 1.5, h), u16_lo, u16_hi)
     }
 }
 
@@ -1000,13 +986,11 @@ fn prior_field_sel<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.FieldSelection
 @budget(max_heap_allocs: 0)
 priv fn field_hit_pos<Msg>(w: ui.Scene<Msg>, id: ui.Id, x: f32, route: ui.authority.FieldRoute, df: ui.engine.DisplayedField) -> Option<(u32, bool)> {
     let tr = df.text_rect
-    let scale = if std.f32.is_finite(df.scale) && df.scale > 0.0 { df.scale } else { 1.0 }
-    let box_w = tr.w / scale
-    let base_x = (x - tr.x) / scale - df.slide_dx
+    let base_x = (x - tr.x) - df.slide_dx
     let rstops: [ui.authority.GlyphStop] = if w.routing.pointer_frozen { w.routing.pointer_routes.stops.view_of() } else { w.latch.routes().stops.view_of() }
     if field_stops_valid(rstops, route.first_stop, route.stop_count) {
         let line_w = if df.value_len == 0u32 { 0.0 } else { field_stops_width(rstops, route.first_stop, route.stop_count) }
-        let local = base_x - field_align_offset(df.align, box_w, line_w, df.wide_field)
+        let local = base_x - field_align_offset(df.align, tr.w, line_w, df.wide_field)
         let off = if df.value_len == 0u32 { 0u32 } else { field_hit_stops(rstops, route.first_stop, route.stop_count, local) }
         let right_half = off > 0u32 && field_stop_x(rstops, route.first_stop, route.stop_count, off, 0.0) > local
         return .Some((off, right_half))
@@ -1015,7 +999,7 @@ priv fn field_hit_pos<Msg>(w: ui.Scene<Msg>, id: ui.Id, x: f32, route: ui.author
     if span.1 != df.value_len { return .None }
     let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
     let total = if span.1 == 0u32 { 0.0 } else { df.line_w }
-    let local = base_x - field_align_offset(df.align, box_w, total, df.wide_field)
+    let local = base_x - field_align_offset(df.align, tr.w, total, df.wide_field)
     let off = field_hit_clusters(bytes, span, local, total)
     let right_half = off > 0u32 && field_cluster_x(bytes, span.0, span.1, off, total, 0.0) > local
     .Some((off, right_half))

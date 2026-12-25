@@ -1,1 +1,29 @@
-A primeira versão pública do GameNode Desktop.
+A primeira versão pública do GameNode Desktop, para Windows e Linux.
+
+O que ele faz
+- Uma biblioteca para os jogos das suas lojas, com visualizações, filtros, favoritos, coleções, busca e uma paleta de comandos.
+- Abre os seus jogos e conta o tempo que você joga: sessões, um resumo depois de cada sessão, um diário de cada jogo e um resumo de cada mês e de cada ano.
+- Encontra cada jogo no catálogo do GameNode, com a capa e os detalhes, e mostra as suas conquistas.
+- Envia a sua biblioteca e o seu tempo de jogo para o seu perfil do GameNode, e as capturas de tela que você escolher. Você também pode usar o app sem conta e entrar depois.
+- Inglês e português do Brasil.
+
+Lojas
+- Windows: Steam, Epic Games, GOG e os jogos instalados do app Xbox.
+- Linux: Steam, os jogos do Heroic e do Lutris, e os jogos dos pacotes da sua distribuição.
+
+Só no Windows
+- Jogos sem DRM e verificação de pastas, backups de saves, ferramentas de jogos, e a cópia da imagem de uma sessão, de um mês ou de um ano.
+- A bandeja do sistema: no Linux, fechar a janela fecha o app.
+
+Instalação
+- Windows: abra GameNode-Desktop-Setup-0.1.0.exe. Ele instala só para o seu usuário. O instalador ainda não tem assinatura de código, então o Windows SmartScreen mostra "O Windows protegeu o computador". Compare o SHA-256 do arquivo com o da página da versão. Se for igual, escolha Mais informações e depois Executar assim mesmo.
+- Linux: descompacte o .tar.gz e execute ./install.sh. ./uninstall.sh remove o app. O app precisa do GTK 3, do libsoup 3 e, para entrar numa loja, do WebKitGTK 4.1.
+- Desinstalar mantém os seus dados.
+
+Atualizações
+O app procura uma versão nova uma vez por dia. Você pode desligar isso em Configurações > Sobre. Ele só instala uma versão com a assinatura do GameNode. No Linux, abra o app de novo depois da atualização. Uma cópia que nenhum instalador fez só mostra um link para a página da versão.
+
+Limites conhecidos
+- A versão para Linux foi compilada e testada só no Ubuntu 26.04, x86-64.
+- Algumas partes ainda não foram testadas com contas reais: adicionar jogos ao GameNode e a sincronização, o tempo de jogo que o app mede no servidor do GameNode, o envio de uma captura de tela, abrir e instalar jogos da Steam, bibliotecas reais do Heroic e do Lutris, e o plugin do Xbox com um jogo real.
+- No Windows com escala de 150 %, a capa provisória pode mostrar três pixels escuros.

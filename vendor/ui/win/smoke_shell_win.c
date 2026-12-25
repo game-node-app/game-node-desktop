@@ -1122,15 +1122,18 @@ static bool test_clipboard_utf8(void) {
     uint8_t out[128] = { 0 };
     uint64_t got = set_ok ? ui_win_clipboard_get_utf8(host, out, sizeof(out)) : 0uLL;
     bool match = set_ok && (got == (uint64_t)plen) && (memcmp(out, payload, plen) == 0);
+    uint8_t small[8] = { 0 };
+    bool short_ok = set_ok && (ui_win_clipboard_get_utf8(host, small, sizeof(small)) == 0uLL);
 
     if (orig) {
         (void)ui_win_clipboard_set_utf8(host, orig, orig_len);
         free(orig);
     }
     if (host != 0uLL) (void)blood_ui_close(host);
-    printf("smoke_shell_win[clipboard]: set=%d len=%llu match=%d -> %s\n",
-           set_ok, (unsigned long long)got, match, match ? "ok" : "FAILED");
-    return match;
+    bool ok = match && short_ok;
+    printf("smoke_shell_win[clipboard]: set=%d len=%llu match=%d short=%d -> %s\n",
+           set_ok, (unsigned long long)got, match, short_ok, ok ? "ok" : "FAILED");
+    return ok;
 }
 
 // -----------------------------------------------------------------------------

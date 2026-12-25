@@ -869,18 +869,8 @@ uint64_t ui_win_clipboard_get_utf8(uint64_t host, uint8_t *out, uint64_t out_cap
                             if (result < out_cap) out[result] = 0u;
                         }
                     } else {
-                        // Truncate cleanly on a UTF-8 scalar boundary.
-                        char *tmp = malloc((size_t)need);
-                        if (tmp) {
-                            int got = WideCharToMultiByte(CP_UTF8, 0u, src, (int)wlen, tmp, need, NULL, NULL);
-                            if (got > 0) {
-                                size_t clamped = ui_utf8_clamp((const uint8_t *)tmp, (size_t)got, (size_t)out_cap);
-                                if (clamped > 0u) memcpy(out, tmp, clamped);
-                                if (clamped < (size_t)out_cap) out[clamped] = 0u;
-                                result = (uint64_t)clamped;
-                            }
-                            free(tmp);
-                        }
+                        // Report failure so the caller can retry with the new size.
+                        result = 0uLL;
                     }
                 }
             }

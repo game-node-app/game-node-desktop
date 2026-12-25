@@ -454,7 +454,17 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
                 }
             }
         }
-        if restoring { motion.resume_row(decl, eph, i, l, p_dx, p_dy, t_ns) }
+        push_style_reserved(decl, i, mut shown.style)
+        // Transform local offsets (including scroll) around the parent's laid origin.
+        // Descendants inherit the composed scale, but their layout remains untouched.
+        let parent_scale = if p_node == ui.NO_NODE { 1.0f32 } else { shown.scale_at(p_node.to_u64()) }
+        let parent_scale_y_base = if p_node == ui.NO_NODE { 1.0f32 } else { shown.scale_y_at(p_node.to_u64()) }
+        let parent_scale_y = parent_scale_y_base * p_stretch
+        let local = shown.style[i].scale
+        let scale = if tracked { ui.nonneg_f32(motion.value(id, .Scale, local, t_ns).x) } else { local }
+        let total = parent_scale * scale
+        let total_y = parent_scale_y * scale
+        if restoring { motion.resume_row(decl, eph, i, l, p_dx, p_dy, t_ns, total, total_y) }
         let dx = if tracked { decl.style_of(i).direction.horizontal(motion.at(id, ui.Prop.X, t_ns).x) } else { 0.0 }
         let dy = if tracked { motion.at(id, ui.Prop.Y, t_ns).x } else { 0.0 }
         shown.id.push(id)
@@ -465,21 +475,15 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
             r.w = ui.nonneg_f32(l.w + motion.at(id, .OffsetW, t_ns).x)
             r.h = ui.nonneg_f32(l.h + motion.at(id, .OffsetH, t_ns).x)
         }
-        push_style_reserved(decl, i, mut shown.style)
-        // Transform local offsets (including scroll) around the parent's laid origin.
-        // Descendants inherit the composed scale, but their layout remains untouched.
-        let parent_scale = if p_node == ui.NO_NODE { 1.0f32 } else { shown.scale_at(p_node.to_u64()) }
-        let parent_scale_y = if p_node == ui.NO_NODE { 1.0f32 } else { shown.scale_y_at(p_node.to_u64()) }
         if parent_scale != 1.0 {
             r.x += (r.x - shown.presented[p_node.to_u64()].x) * (parent_scale - 1.0)
         }
-        if parent_scale_y != 1.0 {
-            r.y += (r.y - shown.presented[p_node.to_u64()].y) * (parent_scale_y - 1.0)
+        if parent_scale_y_base != 1.0 {
+            r.y += (r.y - shown.presented[p_node.to_u64()].y) * (parent_scale_y_base - 1.0)
         }
         if p_stretch != 1.0 {
             // Pin the pulled viewport edge and keep the scroll container's own clip fixed.
             r.y = p_anchor_y + (r.y - p_anchor_y) * p_stretch
-            parent_scale_y *= p_stretch
         }
         if shown.rotation_supported && shown.rotation_end == 0u64 {
             let angle = shown.style[i].rotation
@@ -494,10 +498,6 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
         } else {
             shown.style[i].rotation = 0.0
         }
-        let local = shown.style[i].scale
-        let scale = if tracked { ui.nonneg_f32(motion.value(id, .Scale, local, t_ns).x) } else { local }
-        let total = parent_scale * scale
-        let total_y = parent_scale_y * scale
         if scale != 1.0 {
             r.x += r.w * parent_scale * (1.0 - scale) * shown.style[i].anchor_x
             r.y += r.h * parent_scale_y * (1.0 - scale) * shown.style[i].anchor_y

@@ -102,6 +102,8 @@ Verified:
 - It starts from its FUSE folder, the scan of each store ends, and it stays open. `--appimage-extract-and-run` works too.
 - A second start, and a start with a sign-in address, reach the first process and end with code 0.
 - The file can be replaced while the app runs, and a start with `--restart` waits for the old process and opens.
+- After `--appimage-extract-and-run`, the programs that the app starts get `APPIMAGE_EXTRACT_AND_RUN`, so a restart needs no
+  FUSE either. A second start in this way forwards its address and leaves the files of the first one.
 - The plugin processes do not get `APPIMAGE`, `APPDIR`, `ARGV0` or `OWD`.
 - Two builds of the same commit with `SOURCE_DATE_EPOCH` are equal.
 

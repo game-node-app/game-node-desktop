@@ -244,4 +244,8 @@ A .msi of version 0.1.0 with a test folder ran natively on Windows 11 Pro 26H2 (
 - The installation gave exit 0, the app and its uninstaller were in the folder, and "Installed apps" had one line.
 - The same command again brought a deleted program file back. `/x` gave exit 0 and left no folder, entry or product.
 
+The rows of the table for the removal ran in a .msi with another product, another folder and small programs in the place of the
+real ones. An uninstaller that fails gives exit 1603, and the product stays. The next `/x` removes it, but the value `Msi` of
+the package, which nothing reads, stays in the registry. When the app is already gone, `/x` gives exit 0 and removes the product.
+
 Not verified: a start by double click, which also opens the app at the end, and an update from an older .msi.

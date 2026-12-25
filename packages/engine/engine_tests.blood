@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false }
+struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -11,6 +11,7 @@ layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
     fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
         let body = std.text.from_utf8(request.body.clone()) ?? ""
         let (path, refuse) = std.sync.Shared.with_mutex(lab, |mut l| { l.sent.push("${request.method} ${request.url} $body"); (request.url.clone(), l.refuse) })
+        if std.sync.Shared.with_mutex(lab, |mut l| l.no_network) { fail gn.net.NetError { why: .Connect } }
         if refuse { return gn.net.Response { status: 401u32 } }
         if path.contains("playtime/desktop") { return std.sync.Shared.with_mutex(lab, |mut l| l.desktop.answer(request.method, body)) }
         let out = "{}"
@@ -521,7 +522,7 @@ fn late_jobs(c: Core) -> Vec<Job> {
     let api = api_of(c)
     [
         Job.Lib { api: api.clone(), covers: c.setup.paths.covers_dir(), effect: .SyncAccount(999u64) },
-        Job.Local(.Infer { api: api.clone(), account: c.m.account.clone(), id: "x", revision: 1u64, who: Identity { title: "Portal", strong: true, conflict: false }, ids: [] }),
+        Job.Local(.Infer { api: api.clone(), account: c.m.account.clone(), ask: Enriched { id: "x", revision: 1u64 }, who: Identity { title: "Portal", strong: true, conflict: false }, ids: [] }),
         Job.Local(.Suggest { api: api.clone(), title: "Portal", years: [] }),
     ]
 }

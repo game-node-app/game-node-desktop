@@ -288,3 +288,83 @@ test "a game that took over a store game keeps the link, its cover and its argum
         } }
     }
 }
+
+fn no_network(lab: std.sync.Shared<std.sync.Mutex<Lab>>, off: bool) { std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = off }) }
+fn inferred_game(c: Core, id: str) -> u64 { match c.local.inferred.lookup(id) { .Some(i) => match i.game { .Some(g) => g.id, .None => 0u64 }, .None => 0u64 } }
+
+test "catalog questions that failed are asked again five minutes later" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-local-again")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/tool/manifest.yaml", RULES, false)
+            put("$dir/watched/Portal/Portal.exe", "a", true)
+            let c = Core.new(Setup { windows: true, save_tool: SaveTool { helper: "$dir/none", manifest: "$dir/tool/manifest.yaml", data: dir.clone() }, ..setup("$dir/data") }, 1000)
+            enter(mut c, lab)
+            no_network(lab, true)
+            c.handle(.Local(.WatchPicked { id: "w1", path: "$dir/watched", error: "" }))
+            settle_all(mut c, lab)
+            let id = c.snap.local.registrations[0].id.clone()
+            assert c.local.inferred.lookup(id) is .None
+            c.now = 1001
+            c.tick()
+            settle_all(mut c, lab)
+            // A failure is no answer.
+            assert c.local.titles.lookup(gn.text.words("Portal")) is .None && c.snap.local.candidates[0].suggestion is .None
+            no_network(lab, false)
+            c.now = 1299
+            c.tick()
+            settle_all(mut c, lab)
+            assert c.local.inferred.lookup(id) is .None && c.snap.local.candidates[0].suggestion is .None
+            c.now = 1302
+            c.tick()
+            settle_all(mut c, lab)
+            assert inferred_game(c, id) == 7u64
+            assert c.snap.local.candidates[0].suggestion is .Some(s) && s.game_id == 7u64
+            // An answer for another version or another account changes nothing.
+            let revision = c.snap.local.registrations[0].revision
+            c.handle(.Local(.Inferred { id: id.clone(), revision: revision + 1u64, account: c.m.account.clone(), game: .None }))
+            c.handle(.Local(.Inferred { id: id.clone(), revision, account: "someone", game: .None }))
+            assert inferred_game(c, id) == 7u64
+        } }
+    }
+}
+
+test "a catalog question that waited for the session is asked once the session is verified" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-local-wait")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop Blood tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/tool/manifest.yaml", RULES, false)
+            put("$dir/watched/Portal/Portal.exe", "a", true)
+            let s = Setup { windows: true, save_tool: SaveTool { helper: "$dir/none", manifest: "$dir/tool/manifest.yaml", data: dir.clone() }, ..setup("$dir/data") }
+            let first = Core.new(s.clone(), 1000)
+            enter(mut first, lab)
+            // The app starts again while GameNode cannot be reached.
+            no_network(lab, true)
+            let c = Core.new(s.clone(), 2000)
+            settle_all(mut c, lab)
+            assert c.snap.auth is .RestoreFailed && c.m.account == "u1"
+            c.handle(.Local(.WatchPicked { id: "w1", path: "$dir/watched", error: "" }))
+            settle_all(mut c, lab)
+            let id = c.snap.local.registrations[0].id.clone()
+            assert c.local.inferred.lookup(id) is .None
+            no_network(lab, false)
+            c.handle(.Command(.Auth(.RetryRestore)))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .SignedIn(_)
+            c.now = 2001
+            c.tick()
+            settle_all(mut c, lab)
+            assert inferred_game(c, id) == 7u64
+        } }
+    }
+}

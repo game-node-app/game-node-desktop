@@ -26,7 +26,10 @@ pub enum LocalEvent {
     CoverPicked { id: str, epoch: u64, file: str, error: Option<gn.contract.CoverError> }
     Learned { id: str, revision: u64, programs: Vec<str> }
     Inferred { id: str, revision: u64, account: str, game: Option<gn.library.Game> }
-    Suggested { title: str, best: Option<gn.contract.SuggestionView>, rejected: bool }
+    /// `failed`: the catalog could not answer, which is no answer.
+    Suggested { title: str, best: Option<gn.contract.SuggestionView>, failed: bool }
+    /// The catalog could not answer a question of `enriched`; it is asked again later.
+    InferFailed { account: str, ask: Enriched }
     Enriched(Vec<Enriched>)
     SavePicked { id: str, path: str, error: str }
     SaveMade { save: Option<gn.store.Save>, error: str }
@@ -77,6 +80,10 @@ pub struct Local {
     asked: Set<str> = Set.new()
     titles: Map<str, Option<gn.contract.SuggestionView>> = Map.new()
     asking: bool = false
+    /// Questions about catalog games that wait for an account that may ask, or for `next_match`.
+    unasked: Vec<Enriched> = []
+    next_match: i64 = 0
+    next_suggest: i64 = 0
     // Sizes.
     sizing: bool = false
     next_size: i64 = 0
@@ -160,6 +167,8 @@ fn local_boot(mut c: Core, d: gn.store.LocalDocs) {
 /// The library of an account opened: its own names for the games come back.
 fn local_shown(mut c: Core) {
     c.local.tried = Map.new()
+    // `enrich` asks again for this account.
+    c.local.unasked = []
     c.local.titles = Map.new()
     for g in c.local.games.clone() {
         if g.r.removed { continue }
@@ -555,6 +564,7 @@ fn local_tick(mut c: Core) {
         let settled = c.local.changed_at > 0 && c.now - c.local.changed_at >= CALM_AFTER_CHANGE && c.now - c.local.scan_ended >= CALM_AFTER_SCAN
         if settled || c.now >= c.local.next_scan { c.local.changed_at = 0; discover(mut c, "") }
     }
+    ask_matches(mut c)
     ask_suggestion(mut c)
     drive_backups(mut c)
     size_tick(mut c)
@@ -593,12 +603,32 @@ fn enriched(mut c: Core, list: Vec<Enriched>) {
         let .Some(g) = active_game(c, x.id) else { continue }
         if g.r.revision != x.revision { continue }
         if x.save is .Some(s) { if !c.local.saves.any(|y| y.p.installation == x.id) { put_save(mut c, s) } }
-        let .Some(who) = x.who.clone() else { continue }
-        // Only an account may ask GameNode about the ids of the stores.
-        let guest = c.m.access is .Guest
-        if !(guest || c.auth.verified() is .Some(_)) || c.m.account.is_empty() { let _ = c.local.tried.remove(x.id); continue }
-        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), id: x.id.clone(), revision: x.revision, who, ids: if guest { [] } else { catalog_ids([s.info.clone() for s in c.stores], x.ids) } }))
+        if x.who is .None { continue }
+        c.local.unasked.retain(|y| y.id != x.id)
+        c.local.unasked.push(Enriched { save: .None, ..x.clone() })
     }
+    ask_matches(mut c)
+}
+
+/// Asks the catalog about the games of `unasked` when an account may ask and no failure is recent.
+fn ask_matches(mut c: Core) {
+    if c.local.unasked.is_empty() || c.now < c.local.next_match || c.m.account.is_empty() { return }
+    // Only an account may ask GameNode about the ids of the stores.
+    let guest = c.m.access is .Guest
+    if !(guest || c.auth.verified() is .Some(_)) { return }
+    for x in std.mem.take(mut c.local.unasked) {
+        let .Some(g) = active_game(c, x.id) else { continue }
+        let .Some(who) = x.who.clone() else { continue }
+        if g.r.revision != x.revision { continue }
+        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), ask: x.clone(), who, ids: if guest { [] } else { catalog_ids([s.info.clone() for s in c.stores], x.ids) } }))
+    }
+}
+
+/// The question waits, as the measured time does after a failure.
+fn infer_failed(mut c: Core, account: str, ask: Enriched) {
+    if account != c.m.account { return }
+    c.local.next_match = c.now + MEASURED_RETRY
+    if !c.local.unasked.any(|y| y.id == ask.id) { c.local.unasked.push(ask.clone()) }
 }
 
 fn infer_game(mut c: Core, g: gn.store.LocalGame, game: Option<gn.library.Game>) {
@@ -612,7 +642,7 @@ fn infer_game(mut c: Core, g: gn.store.LocalGame, game: Option<gn.library.Game>)
 
 /// Asks the catalog for the most likely game of one found title at a time.
 fn ask_suggestion(mut c: Core) {
-    if c.local.asking || c.m.account.is_empty() || !(c.m.access is .Guest || c.auth.verified() is .Some(_)) { return }
+    if c.local.asking || c.now < c.local.next_suggest || c.m.account.is_empty() || !(c.m.access is .Guest || c.auth.verified() is .Some(_)) { return }
     for x in c.local.found.clone() {
         if x.ignored || x.likely_non_game || x.suggestion is .Some(_) { continue }
         let title = gn.text.words(x.title)
@@ -624,9 +654,9 @@ fn ask_suggestion(mut c: Core) {
     }
 }
 
-fn suggested(mut c: Core, title: str, best: Option<gn.contract.SuggestionView>, rejected: bool) {
+fn suggested(mut c: Core, title: str, best: Option<gn.contract.SuggestionView>, failed: bool) {
     c.local.asking = false
-    if rejected { return }
+    if failed { c.local.next_suggest = c.now + MEASURED_RETRY; return }
     c.local.titles.insert(gn.text.words(title), best.clone())
     ask_suggestion(mut c)
 }
@@ -681,7 +711,8 @@ fn local_event(mut c: Core, e: LocalEvent) {
         .CoverPicked { id, epoch, file, error } => cover_picked(mut c, id, epoch, file, error)
         .Learned { id, revision, programs } => learned(mut c, id, revision, programs)
         .Inferred { id, revision, account, game } => { if active_game(c, id) is .Some(g) { if g.r.revision == revision && c.m.account == account { infer_game(mut c, g, game) } } }
-        .Suggested { title, best, rejected } => suggested(mut c, title, best, rejected)
+        .Suggested { title, best, failed } => suggested(mut c, title, best, failed)
+        .InferFailed { account, ask } => infer_failed(mut c, account, ask)
         .Enriched(list) => enriched(mut c, list)
         .Measured(m) => measured(mut c, m)
         .LaneFree => { c.local.lane_busy = false; next_in_lane(mut c) }

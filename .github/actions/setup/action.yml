@@ -29,10 +29,10 @@ runs:
     - name: Install Blood
       shell: bash
       env:
-        BLOOD_VERSION: 0.0.22
-        BLOOD_COMMIT: 0d07ddcf89721ce27cff19f8a346029fc0f28937
-        INSTALLER_SHA256: 1ea6e84a721766502bac2cdcb22c96eb5157e161f321ef13d95f656d68ffc6cd
-        ARCHIVE_SHA256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+        BLOOD_VERSION: 0.0.23
+        BLOOD_COMMIT: f3fc22cb0beab5bef698feaf274a7d472deb61af
+        INSTALLER_SHA256: efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
+        ARCHIVE_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
       run: |
         dir=$(mktemp -d)
         archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
@@ -54,8 +54,8 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/gamenode-blood
-        key: gnb-0.0.22-${{ inputs.name }}-${{ github.sha }}
-        restore-keys: gnb-0.0.22-${{ inputs.name }}-
+        key: gnb-0.0.23-${{ inputs.name }}-${{ github.sha }}
+        restore-keys: gnb-0.0.23-${{ inputs.name }}-
 
     # The SDK comes from Microsoft each time: a cache of a public repository would give it to others.
     - name: Install xwin

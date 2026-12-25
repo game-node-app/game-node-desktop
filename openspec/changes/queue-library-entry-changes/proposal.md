@@ -33,5 +33,6 @@ A change of a GameNode library entry can disappear without a word.
 ## Impact
 
 - `packages/library`: `account.blood` and `machine_tests.blood`.
-- `packages/engine`: tests in `recap_tests.blood`. `recap.blood` needs no change.
+- `packages/engine`: tests in `recap_tests.blood`, and a lab server in `engine_tests.blood` whose read of the whole
+  account library can fail. `recap.blood` needs no change.
 - No change of the contract, the texts, the database or the server requests.

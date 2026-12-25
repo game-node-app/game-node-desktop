@@ -2,9 +2,7 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
-  # The release starts the same checks.
+  # release.yml starts the same checks for each push on `main`.
   workflow_call:
 
 permissions:
@@ -27,12 +25,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
           name: generated
       - run: scripts/gnb texts --check
       - run: scripts/gnb icons --check
+      - name: Look for a note of the change
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/gnb change-check "$BASE"
 
   check:
     name: Check

@@ -4,6 +4,9 @@ namespace gn.engine
 
 const PART: str = "\x1e"
 
+/// The seconds beyond the time of the window that the sign-in helper may need to close it.
+const LOGIN_MARGIN: u64 = 60
+
 fn login_name(store: str, gen: u64) -> str { "$store-$gen" }
 
 fn control_file(store: str, gen: u64, paths: gn.os.DataPaths) -> str { gn.os.join(paths.login_dir(), "${login_name(store, gen)}.control") }
@@ -30,11 +33,12 @@ fn sign_in(store: str, start: gn.plugin_host.Start, gen: u64, p: gn.plugin.Login
     let control = control_file(store, gen, paths)
     let end: SignInEnd = try {
         let profile = paths.ensure_login_profile_dir(name)?
-        let (code, text) = gn.os.Desk.run("", login_arguments(p, helper, profile, control), gn.os.SHORT_RUN)?
+        // The helper ends the window at `p.timeout` itself; this limit only stops a helper that hangs.
+        let (code, text) = gn.os.Desk.run("", login_arguments(p, helper, profile, control), p.timeout + LOGIN_MARGIN)?
         let credential = text.trim()
         if code == 1 { .Closed } else if code == 2 { .TimedOut } else if code != 0 || credential.is_empty() { .Failed }
         else { try { .Session(Stores.session(start, credential)?) } catch { why => .Refused { credential: if p.cookies.is_empty() { "" } else { credential.clone() }, why } } }
-    } catch { _ => .Failed }
+    } catch { gn.os.DeskError.TimedOut => .TimedOut, _ => .Failed }
     // The web engine may hold its files for a moment after the window ends.
     for _ in 0..20u64 {
         if try { paths.remove_login_profile_dir(name)?; true } catch { _ => false } { break }

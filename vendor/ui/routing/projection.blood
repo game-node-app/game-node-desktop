@@ -464,7 +464,12 @@ pub fn commit(decl: ui.engine.Decl, laid: ui.engine.Laid, eph: ui.engine.Ephemer
         let scale = if tracked { ui.nonneg_f32(motion.value(id, .Scale, local, t_ns).x) } else { local }
         let total = parent_scale * scale
         let total_y = parent_scale_y * scale
-        if restoring { motion.resume_row(decl, eph, i, l, p_dx, p_dy, t_ns, total, total_y) }
+        let p_pres = if p_node == ui.NO_NODE { ui.Rect.zero() } else { shown.presented[p_node.to_u64()] }
+        if restoring {
+            motion.resume_row(decl, eph, i, l, p_dx, p_dy, t_ns, total, total_y,
+                parent_scale, parent_scale_y_base, p_pres.x, p_pres.y,
+                p_stretch, p_anchor_y, scale, shown.style[i].anchor_x, shown.style[i].anchor_y)
+        }
         let dx = if tracked { decl.style_of(i).direction.horizontal(motion.at(id, ui.Prop.X, t_ns).x) } else { 0.0 }
         let dy = if tracked { motion.at(id, ui.Prop.Y, t_ns).x } else { 0.0 }
         shown.id.push(id)

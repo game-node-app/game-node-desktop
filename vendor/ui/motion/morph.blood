@@ -87,8 +87,16 @@ fn sample_owner(t: Tracks, eph: Ephemera, d: Decl, drawn: Shown, i: u64, window:
     let height = t.value(id, .Height, r.h, now)
     let dw = t.at(id, .OffsetW, now)
     let dh = t.at(id, .OffsetH, now)
-    let w = width.x + (dw.x - t.at(id, .OffsetW, last).x)
-    let h = height.x + (dh.x - t.at(id, .OffsetH, last).x)
+    let raw_sx = drawn.scale_at(i)
+    let raw_sy = drawn.scale_y_at(i)
+    let sx = if std.f32.is_finite(raw_sx) && raw_sx > 0.0 { raw_sx } else { 1.0 }
+    let sy = if std.f32.is_finite(raw_sy) && raw_sy > 0.0 { raw_sy } else { 1.0 }
+    let has_width = t.has_track(id, .Width)
+    let has_height = t.has_track(id, .Height)
+    let base_w = if has_width { width.x * sx } else { width.x }
+    let base_h = if has_height { height.x * sy } else { height.x }
+    let w = base_w + (dw.x - t.at(id, .OffsetW, last).x) * sx
+    let h = base_h + (dh.x - t.at(id, .OffsetH, last).x) * sy
     let style = d.style_of(i)
     style.opacity = t.opacity(id, style.opacity, now).x
     t.surface_at(id, mut style, now)
@@ -101,7 +109,7 @@ fn sample_owner(t: Tracks, eph: Ephemera, d: Decl, drawn: Shown, i: u64, window:
     ui.handoff.MorphSnapshot {
         key, sampled_ns: now
         bounds: [r.x + dx, r.y + dy, w, h]
-        bounds_velocity: [style.direction.horizontal(x.v) + parent[2], y.v + parent[3], width.v + dw.v, height.v + dh.v]
+        bounds_velocity: [style.direction.horizontal(x.v) + parent[2], y.v + parent[3], (width.v + dw.v) * sx, (height.v + dh.v) * sy]
         style: style_target(style), style_velocity: velocity
     }
 }
@@ -195,7 +203,11 @@ namespace ui.engine
 /// must never interpolate an unmatched incarnation using the previous id.
 @budget(max_heap_allocs: 0)
 fn Tracks.resume_row(mut t: Tracks, d: Decl, eph: Ephemera, i: u64,
-    r: ui.Rect, dx: f32, dy: f32, now: u64, scale_x: f32 = 1.0, scale_y: f32 = 1.0) {
+    r: ui.Rect, dx: f32, dy: f32, now: u64, scale_x: f32 = 1.0, scale_y: f32 = 1.0,
+    parent_scale_x: f32 = 1.0, parent_scale_y_base: f32 = 1.0,
+    parent_x: f32 = 0.0, parent_y: f32 = 0.0,
+    stretch: f32 = 1.0, stretch_anchor_y: f32 = 0.0,
+    child_scale: f32 = 1.0, anchor_x: f32 = 0.0, anchor_y: f32 = 0.0) {
     let .Some(s) = t.morph.at(i) else { return }
     let id = d.id[i]
     if t.dups.len() > 0 && id_duplicated(t, id) { return }
@@ -204,8 +216,27 @@ fn Tracks.resume_row(mut t: Tracks, d: Decl, eph: Ephemera, i: u64,
     let transition = style.transition
     let sx = if std.f32.is_finite(scale_x) && scale_x > 0.0 { scale_x } else { 1.0 }
     let sy = if std.f32.is_finite(scale_y) && scale_y > 0.0 { scale_y } else { 1.0 }
-    t.toward(id, .X, style.direction.horizontal(s.bounds[0] - (r.x + dx)), style.direction.horizontal(s.bounds_velocity[0] - parent[2]), 0.0, now, transition)
-    t.toward(id, .Y, s.bounds[1] - (r.y + dy), s.bounds_velocity[1] - parent[3], 0.0, now, transition)
+    let psx = if std.f32.is_finite(parent_scale_x) && parent_scale_x > 0.0 { parent_scale_x } else { 1.0 }
+    let psy_base = if std.f32.is_finite(parent_scale_y_base) && parent_scale_y_base > 0.0 { parent_scale_y_base } else { 1.0 }
+    let st = if std.f32.is_finite(stretch) && stretch > 0.0 { stretch } else { 1.0 }
+    let cs = if std.f32.is_finite(child_scale) { child_scale } else { 1.0 }
+    let ax = if std.f32.is_finite(anchor_x) { anchor_x } else { 0.0 }
+    let ay = if std.f32.is_finite(anchor_y) { anchor_y } else { 0.0 }
+    // Local size at `now` after OffsetW/H seeding, used for the child scale anchor offset.
+    let rw = if d.w[i] is .Fixed(_) { r.w } else { s.bounds[2] / sx }
+    let rh = if d.h[i] is .Fixed(_) { r.h } else { s.bounds[3] / sy }
+    let anchor_off_x = rw * psx * (1.0 - cs) * ax
+    let anchor_off_y = rh * (psy_base * st) * (1.0 - cs) * ay
+    let after_parent_x = s.bounds[0] - anchor_off_x
+    let pre_x = parent_x + (after_parent_x - parent_x) / psx
+    let local_x = pre_x - r.x - dx
+    let after_stretch_y = s.bounds[1] - anchor_off_y
+    let after_base_y = stretch_anchor_y + (after_stretch_y - stretch_anchor_y) / st
+    let pre_y = parent_y + (after_base_y - parent_y) / psy_base
+    let local_y = pre_y - r.y - dy
+    let ps_y = psy_base * st
+    t.toward(id, .X, style.direction.horizontal(local_x), style.direction.horizontal((s.bounds_velocity[0] - parent[2]) / psx), 0.0, now, transition)
+    t.toward(id, .Y, local_y, (s.bounds_velocity[1] - parent[3]) / ps_y, 0.0, now, transition)
     // Fixed lengths were already sampled before placement. Intrinsic boxes
     // retain their layout constraints and interpolate their visual extent.
     if !(d.w[i] is .Fixed(_)) {

@@ -101,8 +101,11 @@ now. `stamp` then sees every write.
 - **Changed `install_dir`.** A linked game that is already in a library (possible with a linked `common`,
   GOG or Epic) gets another folder at the next scan. The entry key does not contain the folder, so matches, play time and saves stay.
 - **DRM-free games.** The app compares the folder of a store game with the path of a program that the user adds, as
-  text. A program added by the path of the link is no longer seen as the store's own when `install_dir` was that link
-  before (Epic, or a linked `common`). Picking it by the real path is seen now. The engine stays as it is.
+  text. This is no risk: `gn.os.Desk.inspect` keeps a picked program by its real path (`realpath` on Linux,
+  `GetFinalPathNameByHandleW` on Windows), also when the user picked it through a link. Before this change a linked
+  `install_dir` (Epic, or a linked `common`) did not hold that path; now both are real, and the app asks whether the
+  program is the store game. The test "a program picked through a link belongs to the store game in the real folder"
+  in `gn.engine` shows it on Linux.
 - **Capabilities.** The checker did not ask for `.Fs` in the `caps` of the `gn.plugin_sdk` dependencies, so they stay.
 
 ## Open questions

@@ -28,8 +28,8 @@ SHALL NOT be needed to list the games installed on this PC.
 - **THEN** the provider still lists the games installed on this PC
 
 #### Scenario: Epic Games on Linux
-- **WHEN** the application runs on Linux
-- **THEN** the Epic provider is not loaded, so no Epic account card exists
+- **WHEN** the application runs on Linux with the Epic package present
+- **THEN** the Epic account card exists and offers the sign-in
 
 ### Requirement: Isolated web sign-in window
 

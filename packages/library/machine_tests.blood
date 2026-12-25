@@ -548,3 +548,12 @@ test "a guest without a connection changes nothing at GameNode and asks for no p
     m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
     assert m.changes.is_empty() && m.write_block() == .Some(.NeedsAccount) && search_block(m) == .Some(.Offline)
 }
+
+test "a guest without a connection does not look up store ids" {
+    let m = Machine { now: 1_700_000_000, access: .Guest, offline: true }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam", category: .Some(1u64) }])
+    m.set_account("local")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "1", name: .Some("Portal") }], error: .None })
+    assert t_lookup_op(m) == 0u64
+}

@@ -622,17 +622,15 @@ fn enriched(mut c: Core, list: Vec<Enriched>) {
     ask_matches(mut c)
 }
 
-/// Asks the catalog about the games of `unasked` when an account may ask and no failure is recent.
+/// Asks the catalog about the games of `unasked` when no failure is recent.
 fn ask_matches(mut c: Core) {
     if c.local.unasked.is_empty() || c.now < c.local.next_match || c.m.account.is_empty() { return }
-    // Only an account may ask GameNode about the ids of the stores.
-    let guest = c.m.access is .Guest
-    if c.link.offline || !(guest || c.auth.verified() is .Some(_)) { return }
+    if c.link.offline || !(c.m.access is .Guest || c.auth.verified() is .Some(_)) { return }
     for x in std.mem.take(mut c.local.unasked) {
         let .Some(g) = active_game(c, x.id) else { continue }
         let .Some(who) = x.who.clone() else { continue }
         if g.r.revision != x.revision { continue }
-        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), ask: x.clone(), who, ids: if guest { [] } else { catalog_ids([s.info.clone() for s in c.stores], x.ids) } }))
+        c.jobs.push(.Local(.Infer { api: api_of(c), account: c.m.account.clone(), ask: x.clone(), who, ids: catalog_ids([s.info.clone() for s in c.stores], x.ids) }))
     }
 }
 

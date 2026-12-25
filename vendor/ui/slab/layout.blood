@@ -738,9 +738,12 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
             stretch_w(decl, widths, i, x0, room, align, mut laid)
         }
         ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } | ui.engine.Kind.Stack => {
+            let is_list = decl.kind[i] is ui.engine.Kind.List { at: _ }
             let left: f32 = if decl.kind[i] is ui.engine.Kind.List { at } { decl.lists[at.to_u64()].left } else { 0.0 }
+            let rtl = decl.styles[decl.style[i].to_u64()].direction == .RightToLeft
+            let start_left = if is_list && rtl { 0.0 } else { left }
             let room = if unnarrowed && px > 0.0 { more(inner_w, widest(decl, i, laid)) } else { inner_w }
-            stretch_w(decl, widths, i, x0 - left, room, ui.Align.Start, mut laid)
+            stretch_w(decl, widths, i, x0 - start_left, room, ui.Align.Start, mut laid)
         }
         ui.engine.Kind.Button => {
             if !(heights[i] is ui.Sizing.Fixed { pt: _ }) && decl.text_len[i] != 0u32 && is_multiline_field(decl, i) {
@@ -757,10 +760,11 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
     // Reflect direct children before descending. Each child's own direction controls
     // its contents, including an LTR island in an RTL row.
     if decl.styles[decl.style[i].to_u64()].direction == .RightToLeft {
+        let left_after: f32 = if decl.kind[i] is ui.engine.Kind.List { at } { decl.lists[at.to_u64()].left } else { 0.0 }
         loop (j: u64 = i + 1) {
             if j >= end { break }
             let child = laid.target[j]
-            laid.target[j].x = r.x + (r.w - child.w) - (child.x - r.x)
+            laid.target[j].x = r.x + (r.w - child.w) - (child.x - r.x) - left_after
             continue(decl.end[j].to_u64())
         }
     }

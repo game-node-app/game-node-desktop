@@ -1297,6 +1297,17 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
         float du = slot->metrics.designUnitsPerEm > 0u ? (float)slot->metrics.designUnitsPerEm : 2048.0f;
         float cap = (float)slot->metrics.capHeight * (em_px / du);
         if (cap > 0.0f) base = tr->rect[1] * sc + (tr->rect[3] * sc + cap) * 0.5f;
+    } else {
+        float pitch_pt = ui_run_pitch_pt(tr);
+        if (pitch_pt > 0.0f && ui_run_untrimmed(tr)) {
+            float natural_line = fmaxf(line, asc + desc);
+            float lead = fmaxf(natural_line - asc - desc, 0.0f);
+            float natural_base = lead * 0.5f + asc;
+            float pitch = pitch_pt * sc;
+            float rh_px = tr->rect[3] * sc;
+            base = tr->rect[1] * sc + (rh_px - pitch) * 0.5f
+                + ui_line_inset(pitch, natural_line, natural_base) + natural_base;
+        }
     }
     emit_range(t, em, glyphs, 0u, keep, ox, base);
     if (keep < n && ell_gid != 0u) {
@@ -1313,8 +1324,14 @@ static void emit_wrapped(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *
     float bottom = (tr->rect[1] + tr->rect[3]) * sc;
     float asc = 0.0f, desc = 0.0f, line = 0.0f;
     face_metrics_px(&slot->metrics, em_px, &asc, &desc, &line);
-    float pitch = line;
-    float base = tr->rect[1] * sc + pitch - desc;
+    float natural_line = fmaxf(line, asc + desc);
+    float lead = fmaxf(natural_line - asc - desc, 0.0f);
+    float natural_base = lead * 0.5f + asc;
+    float pitch_pt = ui_run_pitch_pt(tr);
+    float pitch = pitch_pt > 0.0f ? pitch_pt * sc : natural_line;
+    float inset = (pitch_pt > 0.0f && ui_run_untrimmed(tr))
+        ? ui_line_inset(pitch, natural_line, natural_base) : 0.0f;
+    float base = tr->rect[1] * sc + inset + natural_base;
     uint32_t lines = 0u;
     uint32_t p0 = 0u;
     while (p0 <= utf8_len) {

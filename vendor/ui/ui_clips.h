@@ -140,6 +140,35 @@ static inline float ui_run_scale_y(const TextRun *tr, float scale_x) {
     return isfinite(scale_y) && scale_y > 0.0f ? scale_y : scale_x;
 }
 
+// Indexed, banded text carries Font.run_style in lane 1 above the low-byte draw band:
+// features (bits 8..18), pitch in sixteenths (bits 19..30), and untrimmed line-height (bit 31).
+static inline uint32_t ui_run_style_word(const TextRun *tr) {
+    if (!tr || (tr->align & (UI_RUN_BANDED | UI_RUN_CLIP_INDEX)) != (UI_RUN_BANDED | UI_RUN_CLIP_INDEX)) {
+        return 0u;
+    }
+    uint32_t lane1 = 0u;
+    memcpy(&lane1, (const uint8_t *)&tr->clip + sizeof(uint32_t), sizeof(lane1));
+    return lane1;
+}
+
+static inline float ui_run_pitch_pt(const TextRun *tr) {
+    uint32_t bits = (ui_run_style_word(tr) >> 19u) & 0xFFFu;
+    return bits > 0u ? ((float)bits / 16.0f) : 0.0f;
+}
+
+static inline bool ui_run_untrimmed(const TextRun *tr) {
+    return (ui_run_style_word(tr) & 0x80000000u) != 0u;
+}
+
+// Mirrors ui.line_inset in pkg/ui/slab/slab.blood: distributes extra line pitch by the
+// natural baseline ratio, or by the descent ratio when contracting.
+static inline float ui_line_inset(float pitch, float natural, float baseline) {
+    if (!(natural > 0.0f)) return 0.0f;
+    float ratio = baseline / natural;
+    float extra = pitch - natural;
+    return extra * (extra >= 0.0f ? ratio : 1.0f - ratio);
+}
+
 // Shape in natural coordinates, then scale the glyph instances. Clip boxes stay in screen space.
 static inline TextRun ui_natural_run_xy(const TextRun *tr, float scale_x, float scale_y) {
     TextRun run = *tr;

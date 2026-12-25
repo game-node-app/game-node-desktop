@@ -236,3 +236,12 @@ WSL2, ran natively on Windows 11 Pro 26H2 (build 26300). It is not a commit of `
 Not verified: an update with the app open, an uninstall from "Installed apps" (tasks 5.4 and 5.5 of
 `fix-windows-setup-folders`), a new sign-in, a real self-update with a signed key, a sign-in or a save copy of more
 than five minutes, and Steam behind a folder link (#49).
+
+## The .msi — 2026-12-25
+
+A .msi of version 0.1.0 with a test folder ran natively on Windows 11 Pro 26H2 (build 26300) with `/qn`, without an administrator:
+
+- The installation gave exit 0, the app and its uninstaller were in the folder, and "Installed apps" had one line.
+- The same command again brought a deleted program file back. `/x` gave exit 0 and left no folder, entry or product.
+
+Not verified: a start by double click, which also opens the app at the end, and an update from an older .msi.

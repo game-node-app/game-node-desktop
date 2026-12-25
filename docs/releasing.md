@@ -8,8 +8,9 @@ A release on GitHub has these files:
 | File | Made by |
 |---|---|
 | `GameNode-Desktop-Setup-VERSION.exe` | `scripts/gnb stage --windows --release --archive` |
-| `GameNode-Desktop-Blood-VERSION-linux-x64.tar.gz` | `scripts/gnb stage --release --archive` |
-| `update.json`: the version, the date, the notes, and the name, size and SHA-256 of the two files | `scripts/gnb release-info` |
+| `GameNode-Desktop-VERSION.msi`: the setup program as a package for Windows Installer | the same command |
+| `GameNode-Desktop-x86_64.AppImage` | `scripts/gnb stage --release --archive` |
+| `update.json`: the version, the date, the notes, and the name, size and SHA-256 of the setup program and the AppImage | `scripts/gnb release-info` |
 | `update.json.sig`: its Ed25519 signature | `scripts/gnb release-info` |
 | `SHA256SUMS.txt`, for people | `.github/workflows/release.yml` |
 
@@ -88,7 +89,7 @@ mv "$1.signed" "$1"
 Do not write a password in the command. On GitHub, the secret is `GAMENODE_SIGN_COMMAND` in the environment
 `release`. The computer there must also have the signing program.
 
-The setup program has its package at its end, and a signature comes after that. The setup program finds the package
+`stage --archive` signs the .msi too. The setup program has its package at its end, and a signature comes after that. The setup program finds the package
 in front of the signature. No real certificate was used yet to check this.
 
 ## Each release
@@ -117,7 +118,10 @@ scripts/gnb stage --windows --release --archive          # GNB_SIGN signs, when 
 scripts/gnb release-info --key ~/gamenode-keys/update-key.json
 ```
 
-`release-info` needs both files in `dist/`. It stops when a file or a note is missing, or when the public key of
+The .AppImage needs `mksquashfs` (package `squashfs-tools`), and the .msi needs `wixl` and `msibuild` (packages `wixl` and
+`msitools`). Without the last two, `stage` says so and makes only the setup program; `GNB_MSI=1` makes that an error.
+
+`release-info` needs the setup program and the AppImage in `dist/`. It stops when a file or a note is missing, or when the public key of
 this private key is not in `update_keys.blood`. The key never goes on the command line. It comes from one of these:
 
 | Source | Contents |
@@ -137,8 +141,13 @@ Then put the two files of `dist/`, `dist/update.json` and `dist/update.json.sig`
 - While a game runs, it shows nothing and starts nothing.
 - **Windows**: it starts the setup program with `--update --dir FOLDER`. That closes the app, replaces the files and opens
   the app again. When something fails, the old files come back, and a window says why.
-- **Linux**: it unpacks the archive, runs its `install.sh` for the same folder, and asks for a restart.
-- A copy that no installer made (an unpacked folder, or a build) gets only a button for the release page.
+- **Linux**: it puts the new AppImage in the place of the old one, with the same name, and asks for a restart. A folder
+  that the user cannot write gives an error, and the old file stays.
+- A copy that is not installed (a build, or on Linux not an AppImage) gets only a button for the release page.
+
+The .msi has the setup program inside and runs it with `--quiet` for the present user. So the app of both files is the
+same: it updates itself with the setup program, and has one line in "Installed apps". A company can install it with
+`msiexec /i FILE /qn` and remove it with `msiexec /x FILE /qn`. It needs no administrator.
 
 To try it without a release, serve a folder with the four files and start an installed copy with `GAMENODE_UPDATE_URL`:
 

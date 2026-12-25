@@ -41,7 +41,11 @@ There is no published release yet. When there is one, it will be on the
 code signature now, so Windows SmartScreen shows "Windows protected your PC". Compare the SHA-256 of the file with the one
 on the release page. If it is the same, choose *More info*, then *Run anyway*.
 
-**Linux**: unpack the `.tar.gz` and run `./install.sh`. `./uninstall.sh` removes the app.
+`GameNode-Desktop-VERSION.msi` makes the same installation, for people who need a package for Windows Installer.
+
+**Linux**: make `GameNode-Desktop-x86_64.AppImage` executable (`chmod +x`) and start it. It needs glibc 2.38 or newer (such as
+Ubuntu 24.04), FUSE, GTK 3, libsoup 3 and, for the sign-in to a store, WebKitGTK 4.1. Without FUSE, start it with
+`--appimage-extract-and-run`. To remove the app, delete the file.
 
 Uninstalling keeps your data.
 
@@ -53,7 +57,7 @@ built from Linux too.
 ```sh
 scripts/gnb deps        # once; add --windows-sdk to build for Windows
 scripts/gnb stage       # dist/linux/GameNode; add --windows for dist/windows/GameNode
-scripts/gnb stage --release --archive    # the .tar.gz; with --windows, the setup program
+scripts/gnb stage --release --archive    # the .AppImage; with --windows, the .exe and the .msi
 ```
 
 ## Plugins

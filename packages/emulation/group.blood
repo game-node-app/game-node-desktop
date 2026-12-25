@@ -1,0 +1,86 @@
+/// Which files of a folder are games: tracks belong to their disc, and the discs of one game are one entry.
+namespace gn.emulation
+
+/// A file below a game folder, with `/` in its path.
+pub struct Item { pub path: str, pub size: u64 }
+
+/// The text of a `.cue`, `.gdi` or `.m3u` file.
+pub struct ListFile { pub path: str, pub text: str }
+
+pub fn is_list(path: str) -> bool { has(["cue", "gdi", "m3u"], extension(path)) }
+
+/// The path of a file that a list names, from the game folder. Nothing for a name that leaves the folder of the list.
+fn inside(list: str, name: str) -> Option<str> {
+    let s = std.text.replace(name.trim(), "\\", "/")
+    while s.starts_with("./") { s = s[2u64..s.len()].clone() }
+    if s.is_empty() || s.starts_with("/") || s.contains(":") || s.split("/").any(|p| p == ".." || p.is_empty()) { return .None }
+    .Some("${folder_part(list)}$s")
+}
+
+/// The text between the first and the last quote, or the word at `n` of a line without quotes.
+fn quoted_or_word(line: str, n: u64) -> str {
+    let (a, b) = (line.find("\"") ?? 0u64, line.rfind("\"") ?? 0u64)
+    if b > a { return line[a + 1u64..b].clone() }
+    let words = [w.clone() for w in line.split(" ") if !w.is_empty()]
+    if n < words.len() { words[n].clone() } else { "" }
+}
+
+/// The files that a list names, in its order.
+pub fn named_in(list: ListFile) -> Vec<str> {
+    let out: Vec<str> = []
+    let kind = extension(list.path)
+    let rows = list.text.split("\n")
+    for n in 0..rows.len() {
+        let line = std.text.replace(rows[n], "\t", " ").trim()
+        if n == 0u64 && line.starts_with("\u{FEFF}") { line = line[3u64..line.len()].trim() }
+        let name = match kind {
+            "cue" => if gn.text.lower(line).starts_with("file ") { quoted_or_word(line, 1u64) } else { "" }
+            // Each track is `number address type sector-size file offset`.
+            "gdi" => if n == 0u64 { "" } else { quoted_or_word(line, 4u64) }
+            // `disc.cue|name` is a form of some emulators.
+            _ => if line.starts_with("#") { "" } else { line[0u64..line.find("|") ?? line.len()].clone() }
+        }
+        if name.is_empty() { continue }
+        if inside(list.path, name) is .Some(p) { out.push(p) }
+    }
+    out
+}
+
+/// What the discs of one game have in common.
+fn set_of(path: str) -> str { gn.text.lower("${folder_part(path)}${disc_free(file_name(path))}") }
+
+fn disc_of(path: str) -> u64 { naming(without_extension(file_name(path))).disc }
+
+/// The games among the files of a folder, in the order of their paths. `formats` are the extensions of the
+/// console, and `lists` the texts of its lists of tracks and discs.
+pub fn games_in(files: [Item], lists: [ListFile], formats: [str]) -> Vec<Item> {
+    let there: Map<str, u64> = Map.new()
+    for n in 0..files.len() { let _ = there.insert(gn.text.lower(files[n].path), n) }
+    let hidden: Set<str> = Set.new()
+    for l in lists {
+        // A list that no emulator opens says nothing.
+        if !has(formats, extension(l.path)) { continue }
+        for p in named_in(l) { let key = gn.text.lower(p); if key != gn.text.lower(l.path) { let _ = hidden.insert(key) } }
+    }
+    for f in files {
+        let pair = match extension(f.path) { "img" | "sub" => "ccd", "mdf" => "mds", _ => continue }
+        if has(formats, pair) && there.contains("${gn.text.lower(without_extension(f.path))}.$pair") { let _ = hidden.insert(gn.text.lower(f.path)) }
+    }
+    let left = [f.clone() for f in files if has(formats, extension(f.path)) && !hidden.contains(gn.text.lower(f.path))]
+    left.sort_by(|a, b| a.path.cmp(b.path))
+    // The first disc of each set.
+    let first: Map<str, u64> = Map.new()
+    for n in 0..left.len() {
+        let disc = disc_of(left[n].path)
+        if disc == 0u64 { continue }
+        let key = set_of(left[n].path)
+        let better = match first.lookup(key) { .Some(m) => disc_of(left[m].path) > disc, .None => true }
+        if better { let _ = first.insert(key, n) }
+    }
+    let out: Vec<Item> = []
+    for n in 0..left.len() {
+        if disc_of(left[n].path) > 0u64 && first.lookup(set_of(left[n].path)) != .Some(n) { continue }
+        out.push(left[n].clone())
+    }
+    out
+}

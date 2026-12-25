@@ -21,6 +21,9 @@ The wordmark's intrinsic 72.8:28 aspect ratio must be preserved.
 `THIRD-PARTY-NOTICES.txt` has the notices of the libraries inside wgpu-native. The other bundled parts are
 in `packages/gamenode/assets/notices.txt`. The app shows both files in Settings, About.
 
+The definitions of the emulators (`packages/emulation/*.json`) come from facts in the definitions of Playnite and
+the find rules of ES-DE. Both are MIT; their notices are in `Playnite-MIT.txt` and `ES-DE-MIT.txt`, and About shows them.
+
 The Windows package includes Ludusavi v0.31.0 and a pinned primary manifest at
 revision `b58576fb97d128089fc3017033d8b9aff695465d`. Their MIT notices are retained in
 `Ludusavi-MIT.txt` and `Ludusavi-manifest-MIT.txt`, and shown in About. Release URLs

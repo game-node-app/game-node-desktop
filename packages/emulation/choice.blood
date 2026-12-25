@@ -1,0 +1,124 @@
+/// Which emulator starts a game, and with which arguments.
+namespace gn.emulation
+
+/// An emulator of this computer: a known one that was found or chosen, or one that the user described.
+pub struct Installed {
+    pub id: str
+    /// Empty for one that the user described.
+    pub definition: str = ""
+    pub name: str
+    /// The path of the program, or the id of a Flatpak.
+    pub program: str = ""
+    pub flatpak: bool = false
+    pub available: bool = true
+    /// The installed cores, as (file of the definition, full path).
+    pub cores: Vec<(str, str)> = []
+    /// Only for one that the user described.
+    pub consoles: Vec<str> = []
+    pub extensions: Vec<str> = []
+    pub arguments: Vec<str> = []
+}
+
+/// An emulator, with its core when it has cores.
+@derive(Eq, Show)
+pub struct Pick { pub emulator: str, pub core: str = "" }
+
+pub enum Choice {
+    Ready(Pick)
+    /// The user chose this one, and it is not available.
+    Missing(Pick)
+    Nothing
+}
+
+/// Whether an emulator can open a file format for a console, with any core.
+pub fn Installed.opens(e: Installed, console: str, format: str) -> bool {
+    if e.definition.is_empty() { return has(e.consoles, console) && has(e.extensions, format) }
+    has(formats_of(e.definition, console), format)
+}
+
+/// The choices for a console with one emulator: one for each installed core, or one without cores.
+pub fn Installed.picks(e: Installed, console: str) -> Vec<Pick> {
+    if e.definition.is_empty() { return if has(e.consoles, console) { [Pick { emulator: e.id.clone() }] } else { [] } }
+    if formats_of(e.definition, console).is_empty() { return [] }
+    let cores = cores_of(e.definition)
+    if cores.is_empty() { return [Pick { emulator: e.id.clone() }] }
+    [Pick { emulator: e.id.clone(), core: c.file.clone() } for c in cores if has(parts(c.consoles), console) && e.cores.any(|k| k.0 == c.file)]
+}
+
+fn find(list: [Installed], id: str) -> Option<Installed> { for e in list { if e.id == id { return .Some(e.clone()) } }; .None }
+
+/// What can start a file of this format, in the order of the emulators. An empty format means any.
+pub fn options(list: [Installed], console: str, format: str) -> Vec<Pick> {
+    let out: Vec<Pick> = []
+    for e in list { if e.available && (format.is_empty() || e.opens(console, format)) { for p in e.picks(console) { out.push(p.clone()) } } }
+    out
+}
+
+/// The choice of the game, else of the console, else the first emulator that opens the file. A choice that is
+/// not available is never replaced.
+pub fn choose(list: [Installed], console: str, format: str, game: Option<Pick>, usual: Option<Pick>) -> Choice {
+    let all = options(list, console, format)
+    for wish in [game.clone(), usual.clone()] {
+        let .Some(p) = wish else { continue }
+        // A removed emulator is no choice any more.
+        let .Some(e) = find(list, p.emulator) else { continue }
+        if all.any(|o| o == p) { return .Ready(p.clone()) }
+        if !e.available || !e.picks(console).any(|o| o == p) { return .Missing(p.clone()) }
+    }
+    if all.is_empty() { .Nothing } else { .Ready(all[0].clone()) }
+}
+
+/// The program and its arguments for a game, never as one line of text. `folder` is the folder of the game;
+/// a Flatpak may read it during this run.
+pub fn command(e: Installed, pick: Pick, windows: bool, game: str, folder: str) -> (str, Vec<str>) {
+    let pattern = if e.definition.is_empty() { e.arguments.clone() } else { match definition(e.definition) { .Some(d) => parts(d.system(windows).arguments), .None => [] } }
+    let core = ""
+    for k in e.cores { if k.0 == pick.core { core = k.1.clone() } }
+    let out: Vec<str> = if e.flatpak { ["run", "--filesystem=$folder:ro", e.program.clone()] } else { [] }
+    for a in pattern { out.push(if a == "{core}" { core.clone() } else { put_in(a, game) }) }
+    (if e.flatpak { "flatpak" } else { e.program.clone() }, out)
+}
+
+/// An argument of the user can have `{game}` inside another text, such as `--rom={game}`.
+fn put_in(argument: str, game: str) -> str {
+    let n = argument.find("{game}") ?? return argument.clone()
+    "${argument[0u64..n]}$game${argument[n + 6u64..argument.len()]}"
+}
+
+/// How often the arguments name the game.
+pub fn game_places(arguments: [str]) -> u64 { let n = 0u64; for a in arguments { n += a.split("{game}").len() - 1u64 }; n }
+
+/// The arguments of a line that the user typed. Quotes keep spaces; nothing else has a meaning.
+pub fn split_arguments(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    let (open, some) = (false, false)
+    for c in line.chars() {
+        if c == 0x22u32 { open = !open; some = true; continue }
+        if c == 0x20u32 && !open { if some { out.push(now); now = ""; some = false }; continue }
+        now.push_scalar(c)
+        some = true
+    }
+    if some { out.push(now) }
+    out
+}
+
+pub fn join_arguments(list: [str]) -> str { std.text.join([if a.is_empty() || a.contains(" ") { "\"$a\"" } else { a.clone() } for a in list], " ") }
+
+/// Whether a file name fits a pattern with `*`. Capital letters do not count.
+pub fn fits(name: str, pattern: str) -> bool {
+    let (s, p) = (gn.text.lower(name), gn.text.lower(pattern))
+    let pieces = p.split("*")
+    if pieces.len() == 1u64 { return s == p }
+    let last = pieces[pieces.len() - 1u64].clone()
+    if !s.starts_with(pieces[0]) || s.len() < pieces[0].len() + last.len() || !s.ends_with(last) { return false }
+    let at = pieces[0].len()
+    for n in 1u64..pieces.len() - 1u64 { let k = s.find_from(pieces[n], at) ?? return false; at = k + pieces[n].len() }
+    at + last.len() <= s.len()
+}
+
+/// The known emulator that a program is, from its file name.
+pub fn known_program(name: str, windows: bool) -> Option<str> {
+    for d in DEFINITIONS { if parts(d.system(windows).programs).any(|p| fits(name, p)) { return .Some(d.id.clone()) } }
+    .None
+}

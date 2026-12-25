@@ -304,6 +304,7 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     copy_if_changed("$top/packages/gamenode/assets/tray.rgba", "$out/assets/tray.rgba")?
     let notices = load("$top/packages/gamenode/assets/notices.txt")?
     notices.push_bytes(load("$top/licenses/THIRD-PARTY-NOTICES.txt")?)
+    for f in ["Playnite-MIT.txt", "ES-DE-MIT.txt"] { notices.push_bytes(std.bytes.of_str("\n\n")); notices.push_bytes(load("$top/licenses/$f")?) }
     save("$out/assets/licenses.txt", notices)?
     copy_if_changed("$top/LICENSE", "$out/LICENSE.txt")?
     save("$out/assets/version.txt", std.bytes.of_str("$VERSION\n${today()}\n"))?

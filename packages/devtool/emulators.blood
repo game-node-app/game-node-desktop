@@ -1,0 +1,137 @@
+/// Makes the tables of `gn.emulation` from `consoles.json` and `emulators.json`, and finds what is wrong in
+/// them. docs/emulators.md tells what each field means.
+namespace gn.dev
+
+@derive(std.Json)
+pub struct ConsoleData {
+    pub id: str
+    pub name: str
+    pub folders: Vec<str>
+    pub platform: u64
+    pub catalog: Vec<str>
+    pub retroachievements: Option<u64> = .None
+    pub cartridges: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct SystemData {
+    pub programs: Vec<str>
+    pub places: Vec<str> = []
+    pub flatpak: Vec<str> = []
+    pub arguments: Vec<str>
+    pub core_folders: Vec<str> = []
+    pub flatpak_core_folders: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct CoreData { pub file: str, pub name: str, pub consoles: Vec<str> }
+
+@derive(std.Json)
+pub struct EmulatorData {
+    pub id: str
+    pub name: str
+    pub consoles: Map<str, Vec<str>>
+    pub windows: SystemData
+    pub linux: SystemData
+    pub cores: Vec<CoreData> = []
+}
+
+@derive(std.Json)
+pub struct PlacesData { pub windows: Vec<str>, pub linux: Vec<str> }
+
+@derive(std.Json)
+pub struct EmulatorsData { pub places: PlacesData, pub emulators: Vec<EmulatorData> }
+
+/// The formats that `gamenode-romhash` reads for every console, besides the plain cartridge files.
+const READABLE: [str; 24] = ["7z", "bin", "ccd", "chd", "ciso", "cso", "cue", "ecm", "gcm", "gcz", "gdi", "gz", "img", "iso", "m3u", "mdf", "mds", "pbp", "rvz", "wad", "wbfs", "wia", "zip", "zso"]
+
+fn is_extension(s: str) -> bool { !s.is_empty() && !std.bytes.of_str(s).any(|c| !is_digit(c) && !(c >= 'a' && c <= 'z')) }
+
+/// The generated table joins lists with this sign.
+fn joins(list: [str]) -> bool { !list.any(|x| x.is_empty() || x.contains("|")) }
+
+fn times(list: [str], x: str) -> u64 { let n = 0u64; for y in list { if y == x { n += 1u64 } }; n }
+
+fn console_of(consoles: [ConsoleData], id: str) -> Option<ConsoleData> { for c in consoles { if c.id == id { return .Some(c.clone()) } }; .None }
+
+fn system_problems(at: str, s: SystemData, cores: bool, mut out: Vec<str>) {
+    if s.programs.is_empty() { out.push("$at has no program") }
+    if times(s.arguments, "{game}") != 1u64 { out.push("$at needs the argument {game} exactly once") }
+    if times(s.arguments, "{core}") != (if cores { 1u64 } else { 0u64 }) { out.push(if cores { "$at needs the argument {core} exactly once" } else { "$at has {core} without cores" }) }
+    if cores && s.core_folders.is_empty() { out.push("$at has no folder for cores") }
+    if !joins(s.programs) || !joins(s.places) || !joins(s.flatpak) || !joins(s.arguments) || !joins(s.core_folders) || !joins(s.flatpak_core_folders) { out.push("$at has an empty text or the sign |") }
+}
+
+/// Everything that is wrong in the two files.
+pub fn emulator_problems(consoles: [ConsoleData], data: EmulatorsData) -> Vec<str> {
+    let out: Vec<str> = []
+    let ids: Vec<str> = []
+    let folders: Vec<str> = []
+    for c in consoles {
+        if has(ids, c.id) { out.push("the console ${c.id} is there twice") }
+        ids.push(c.id.clone())
+        if c.id.is_empty() || c.name.is_empty() || c.platform == 0u64 { out.push("the console ${c.id} needs an id, a name and a platform") }
+        if c.folders.is_empty() || c.catalog.is_empty() { out.push("the console ${c.id} needs names of folders and names in the catalog") }
+        if !joins(c.folders) || !joins(c.catalog) || !joins(c.cartridges) { out.push("the console ${c.id} has an empty text or the sign |") }
+        for f in c.folders { if has(folders, f) { out.push("the folder $f belongs to two consoles") }; folders.push(f.clone()) }
+    }
+    let known: Vec<str> = []
+    for e in data.emulators {
+        if has(known, e.id) { out.push("the emulator ${e.id} is there twice") }
+        known.push(e.id.clone())
+        if e.id.is_empty() || e.name.is_empty() { out.push("the emulator ${e.id} needs an id and a name") }
+        if e.consoles.keys().is_empty() { out.push("${e.id} has no console") }
+        for id in e.consoles.keys() {
+            let list = e.consoles.lookup(id) ?? []
+            let .Some(c) = console_of(consoles, id) else { out.push("${e.id} has the unknown console $id"); continue }
+            if list.is_empty() { out.push("${e.id} has no file format for $id") }
+            for x in list {
+                if !is_extension(x) { out.push("${e.id} has the bad file format \"$x\" for $id") }
+                if c.retroachievements is .Some(_) && !has(c.cartridges, x) && !has(READABLE, x) { out.push("${e.id} opens .$x for $id, but gamenode-romhash cannot read it") }
+            }
+            if !e.cores.is_empty() && !e.cores.any(|k| has(k.consoles, id)) { out.push("${e.id} has no core for $id") }
+        }
+        let files: Vec<str> = []
+        for k in e.cores {
+            if has(files, k.file) { out.push("${e.id} has the core ${k.file} twice") }
+            files.push(k.file.clone())
+            if k.file.is_empty() || k.name.is_empty() || k.consoles.is_empty() || !joins(k.consoles) { out.push("the core ${k.file} of ${e.id} needs a file, a name and consoles") }
+            for id in k.consoles { if !e.consoles.contains(id) { out.push("the core ${k.file} of ${e.id} plays $id, which has no file formats") } }
+        }
+        system_problems("${e.id} on Windows", e.windows, !e.cores.is_empty(), mut out)
+        system_problems("${e.id} on Linux", e.linux, !e.cores.is_empty(), mut out)
+    }
+    out
+}
+
+fn joined(list: [str]) -> str { source_text(std.text.join(list.to_vec(), "|")) }
+
+fn system_source(s: SystemData) -> str { "System { programs: ${joined(s.programs)}, places: ${joined(s.places)}, flatpak: ${joined(s.flatpak)}, arguments: ${joined(s.arguments)}, core_folders: ${joined(s.core_folders)}, flatpak_core_folders: ${joined(s.flatpak_core_folders)} }" }
+
+/// The source of the tables. A list is one text with `|` between its parts, because a constant has no `Vec`.
+pub fn emulator_source(consoles: [ConsoleData], data: EmulatorsData) -> str {
+    let (rows, emulators, formats, cores): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
+    for c in consoles { rows.push("    Console { id: ${source_text(c.id)}, name: ${source_text(c.name)}, folders: ${joined(c.folders)}, platform: ${c.platform}, catalog: ${joined(c.catalog)}, retroachievements: ${c.retroachievements ?? 0u64} }") }
+    for e in data.emulators {
+        emulators.push("    Definition { id: ${source_text(e.id)}, name: ${source_text(e.name)}, windows: ${system_source(e.windows)}, linux: ${system_source(e.linux)} }")
+        for c in consoles { if e.consoles.lookup(c.id) is .Some(list) { formats.push("    Formats { emulator: ${source_text(e.id)}, console: ${source_text(c.id)}, extensions: ${joined(list)} }") } }
+        for k in e.cores { cores.push("    Core { emulator: ${source_text(e.id)}, file: ${source_text(k.file)}, name: ${source_text(k.name)}, consoles: ${joined(k.consoles)} }") }
+    }
+    let out = "/// Generated by `scripts/gnb emulators` from consoles.json and emulators.json; do not edit by hand.\nnamespace gn.emulation\n\n"
+    out.push("const WINDOWS_PLACES: str = ${joined(data.places.windows)}\nconst LINUX_PLACES: str = ${joined(data.places.linux)}\n\n")
+    out.push(table("CONSOLES", "Console", rows))
+    out.push(table("DEFINITIONS", "Definition", emulators))
+    out.push(table("FORMATS", "Formats", formats))
+    out.push(table("CORES", "Core", cores))
+    out[0u64..out.len() - 1u64].clone()
+}
+
+fn emulators(check: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Stop } {
+    let dir = "${root()}/packages/emulation"
+    let (first, second) = (text_of("$dir/consoles.json")?, text_of("$dir/emulators.json")?)
+    let consoles = try { std.json.decode<Vec<ConsoleData>>(first)? } catch { std.json.Bad { .. } => fail stop("consoles.json is not a list of consoles") }
+    let data = try { std.json.decode<EmulatorsData>(second)? } catch { std.json.Bad { .. } => fail stop("emulators.json is not a list of emulators") }
+    let wrong = emulator_problems(consoles, data)
+    if !wrong.is_empty() { fail stop("the definitions of the emulators have mistakes:\n  ${lines(wrong)}") }
+    generated("packages/emulation/data.blood", emulator_source(consoles, data), check, "emulators", "${consoles.len()} consoles, ${data.emulators.len()} emulators")?
+}

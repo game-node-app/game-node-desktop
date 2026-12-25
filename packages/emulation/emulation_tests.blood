@@ -1,0 +1,160 @@
+namespace gn.emulation
+
+fn facts(name: str) -> str { let n = naming(name); "${n.title}|${n.area}|${n.revision}|${n.disc}" }
+
+test "names of dumps" {
+    assert facts("Chrono Trigger (USA) (Rev 1)") == "Chrono Trigger|USA|Rev 1|0"
+    assert facts("Final Fantasy VII (Europe, Australia) (En,Fr) (Disc 2)") == "Final Fantasy VII|Europe, Australia||2"
+    assert facts("Metroid Prime [!] (v1.02)") == "Metroid Prime||v1.02|0"
+    assert facts("Legend of Zelda, The - A Link to the Past (USA)") == "The Legend of Zelda - A Link to the Past|USA||0"
+    assert facts("[T-En] Mother 3 (Japan)") == "Mother 3|Japan||0"
+}
+
+test "names without brackets" {
+    assert facts("Sonic the Hedgehog 2") == "Sonic the Hedgehog 2|||0"
+    assert facts("Unfinished (part") == "Unfinished (part|||0"
+    assert facts("(Unlicensed)") == "(Unlicensed)|||0"
+}
+
+test "names in Portuguese and Japanese" {
+    assert facts("Pokémon Edição Ouro (Brasil) (Disco 1)") == "Pokémon Edição Ouro|Brasil||1"
+    assert facts("ゼルダの伝説 (Japan)") == "ゼルダの伝説|Japan||0"
+    assert facts("ファイナルファンタジー（Japan）【Rev A】") == "ファイナルファンタジー|Japan|Rev A|0"
+}
+
+test "paths" {
+    assert extension("a.b/Game.v2.SFC") == "sfc"
+    assert extension("a.b/Game") == ""
+    assert extension("a/.hidden") == ""
+    assert without_extension("a/Game.v2.sfc") == "a/Game.v2"
+}
+
+// --- discs and tracks --------------------------------------------------------------------------
+
+fn found(files: [str], lists: [(str, str)], formats: [str]) -> str {
+    let items: Vec<Item> = [Item { path: f.clone(), size: 1u64 } for f in files]
+    let texts: Vec<ListFile> = [ListFile { path: l.0.clone(), text: l.1.clone() } for l in lists]
+    std.text.join([g.path.clone() for g in games_in(items, texts, formats)], "|")
+}
+
+const DISCS: [str; 6] = ["cue", "bin", "chd", "m3u", "ccd", "img"]
+
+test "the tracks of a disc are one game" {
+    let cue = "FILE \"Game (Track 1).bin\" BINARY\r\n  TRACK 01 MODE2/2352\r\nFILE \"Game (Track 2).bin\" BINARY\r\n"
+    assert found(["Game (Track 1).bin", "Game (Track 2).bin", "Game.cue"], [("Game.cue", cue)], DISCS) == "Game.cue"
+    assert found(["d/disc.gdi", "d/track01.bin", "d/track03.bin"], [("d/disc.gdi", "3\n1 0 4 2352 track01.bin 0\n3 45000 4 2352 \"track03.bin\" 0\n")], ["gdi", "bin"]) == "d/disc.gdi"
+    assert found(["Game.ccd", "Game.img", "Other.img"], [], DISCS) == "Game.ccd|Other.img"
+}
+
+test "the first disc starts the game" {
+    assert found(["Game (Disc 2).chd", "Game (Disc 1).chd", "Else.chd"], [], DISCS) == "Else.chd|Game (Disc 1).chd"
+    assert found(["a/Game (USA) (Disc 2) (Rev 1).chd", "b/Game (USA) (Disc 1) (Rev 1).chd"], [], DISCS) == "a/Game (USA) (Disc 2) (Rev 1).chd|b/Game (USA) (Disc 1) (Rev 1).chd"
+}
+
+test "a list of discs starts the game when an emulator opens it" {
+    let files = ["Game (Disc 1).chd", "Game (Disc 2).chd", "Game.m3u"]
+    let list = [("Game.m3u", "\u{FEFF}#EXTM3U\nGame (Disc 1).chd\n./Game (Disc 2).chd|Two\n")]
+    assert found(files, list, DISCS) == "Game.m3u"
+    assert found(files, list, ["chd"]) == "Game (Disc 1).chd"
+}
+
+test "a list cannot name files outside its folder" {
+    let list = ListFile { path: "psx/Game.m3u", text: "../secret.chd\n/etc/passwd\nC:\\x.chd\nmore/../../x.chd\ndiscs\\One.chd" }
+    assert named_in(list) == ["psx/discs/One.chd"]
+    assert found(["secret.chd", "psx/Game.m3u"], [("psx/Game.m3u", "../secret.chd")], DISCS) == "psx/Game.m3u|secret.chd"
+}
+
+// --- consoles ----------------------------------------------------------------------------------
+
+test "folders name their console" {
+    for (folder, id) in [("snes", "snes"), ("SFC", "snes"), ("ps2", "ps2"), ("gc", "gc"), ("switch", "switch"), ("PlayStation 2", "ps2"), ("Nintendo - Super Nintendo Entertainment System", "snes"), ("Sega - Mega Drive - Genesis", "megadrive"), ("Sony - PlayStation Portable", "psp"), ("tg-cd", "pcenginecd"), ("n3ds", "3ds")] {
+        assert (guess_console(folder) ?? "-") == id
+    }
+    for folder in ["notes", "", "bios", "emulators", "日本"] { assert guess_console(folder) is .None }
+}
+
+test "the catalog names a console" {
+    let c = console("nes") ?? CONSOLES[0].clone()
+    assert c.is_named("Family Computer") && c.is_named("nes") && !c.is_named("SNES")
+}
+
+// --- the choice --------------------------------------------------------------------------------
+
+fn emulator(id: str, definition: str) -> Installed { Installed { id: id.clone(), definition: definition.clone(), name: id.clone(), program: "/bin/$id" } }
+
+fn retroarch(cores: Vec<str>) -> Installed { let e = emulator("ra", "retroarch"); e.cores = [(c.clone(), "/cores/${c}_libretro.so") for c in cores]; e }
+
+fn shown(c: Choice) -> str { match c { .Ready(p) => "${p.emulator}:${p.core}", .Missing(p) => "missing ${p.emulator}:${p.core}", .Nothing => "nothing" } }
+
+fn pick(id: str) -> Option<Pick> { .Some(Pick { emulator: id.clone() }) }
+
+test "the choice of the game comes before the one of the console" {
+    let other = Installed { id: "own", name: "Own", program: "/bin/own", consoles: ["ps2"], extensions: ["iso"], arguments: ["{game}"] }
+    let list = [emulator("a", "pcsx2"), emulator("b", "pcsx2"), other]
+    assert shown(choose(list, "ps2", "iso", .None, .None)) == "a:"
+    assert shown(choose(list, "ps2", "iso", .None, pick("b"))) == "b:"
+    assert shown(choose(list, "ps2", "iso", pick("own"), pick("b"))) == "own:"
+    // The first emulator that opens the file.
+    assert shown(choose(list, "ps2", "chd", pick("own"), .None)) == "a:"
+}
+
+test "a choice that is gone is not replaced" {
+    let gone = emulator("a", "pcsx2")
+    gone.available = false
+    let list = [gone, emulator("b", "pcsx2")]
+    assert shown(choose(list, "ps2", "iso", .None, pick("a"))) == "missing a:"
+    assert shown(choose(list, "ps2", "iso", .None, .None)) == "b:"
+    assert shown(choose(list, "ps2", "iso", pick("removed"), .None)) == "b:"
+    assert shown(choose(list, "snes", "sfc", .None, .None)) == "nothing"
+}
+
+test "a core plays only its consoles" {
+    let list = [retroarch(["mgba"])]
+    assert shown(choose(list, "snes", "sfc", .None, .None)) == "nothing"
+    assert shown(choose(list, "gba", "gba", .None, .None)) == "ra:mgba"
+    let two = [retroarch(["bsnes", "snes9x"])]
+    assert options(two, "snes", "sfc") == [Pick { emulator: "ra", core: "snes9x" }, Pick { emulator: "ra", core: "bsnes" }]
+    assert shown(choose(two, "snes", "sfc", .Some(Pick { emulator: "ra", core: "mesen-s" }), .None)) == "missing ra:mesen-s"
+}
+
+// --- the start ---------------------------------------------------------------------------------
+
+const ODD: str = "/games/Tom & Jerry \"50%\" $$HOME.iso"
+
+test "the path of the game is one argument" {
+    let (program, words) = command(emulator("a", "pcsx2"), Pick { emulator: "a" }, false, ODD, "/games")
+    assert program == "/bin/a"
+    assert words == ["-batch", "-fullscreen", ODD]
+    let ra = retroarch(["snes9x"])
+    assert command(ra, Pick { emulator: "ra", core: "snes9x" }, false, "/g.sfc", "/").1 == ["-L", "/cores/snes9x_libretro.so", "/g.sfc"]
+}
+
+test "a Flatpak reads the folder of the game for this run" {
+    let e = emulator("a", "pcsx2")
+    e.flatpak = true
+    e.program = "net.pcsx2.PCSX2"
+    let (program, words) = command(e, Pick { emulator: "a" }, false, ODD, "/games")
+    assert program == "flatpak"
+    assert words == ["run", "--filesystem=/games:ro", "net.pcsx2.PCSX2", "-batch", "-fullscreen", ODD]
+}
+
+test "arguments of the user" {
+    assert split_arguments("-f  \"a b\" --rom={game} \"\"") == ["-f", "a b", "--rom={game}", ""]
+    assert join_arguments(["-f", "a b", ""]) == "-f \"a b\" \"\""
+    assert game_places(["-f", "--rom={game}"]) == 1u64
+    assert game_places(["{game}{game}"]) == 2u64
+    let e = Installed { id: "x", name: "X", program: "/x", consoles: ["nes"], extensions: ["nes"], arguments: ["--rom={game}", "{core"] }
+    assert command(e, Pick { emulator: "x" }, true, "C:/a b.nes", "").1 == ["--rom=C:/a b.nes", "{core"]
+}
+
+test "file names of programs" {
+    assert known_program("duckstation-qt-x64-ReleaseLTCG.exe", true) == .Some("duckstation")
+    assert known_program("RetroArch-Linux-x86_64.AppImage", false) == .Some("retroarch")
+    assert known_program("notepad.exe", true) is .None
+    assert fits("abab", "ab*ab") && !fits("ab", "ab*ab") && fits("a-1-b", "a*1*b") && !fits("a-b", "a*1*b")
+}
+
+test "the known emulators are there on both systems" {
+    let names = [d.name.clone() for d in definitions()]
+    assert std.text.join(names, " ") == "RetroArch DuckStation PCSX2 PPSSPP Dolphin Ryujinx Eden Citron"
+}

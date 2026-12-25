@@ -1,0 +1,98 @@
+/// What the name of a game file tells: the title, the region, the revision and the number of the disc.
+namespace gn.emulation
+
+pub struct Naming { pub title: str, pub area: str = "", pub revision: str = "", pub disc: u64 = 0 }
+
+const REGIONS: [str; 44] = ["usa", "europe", "japan", "world", "brazil", "brasil", "korea", "china", "taiwan", "hong kong", "asia", "australia", "canada", "france", "germany", "italy", "spain", "netherlands", "sweden", "norway", "denmark", "finland", "portugal", "russia", "poland", "greece", "uk", "united kingdom", "latin america", "scandinavia", "new zealand", "india", "israel", "turkey", "argentina", "mexico", "u", "e", "j", "ue", "ju", "je", "jue", "unknown"]
+
+/// The name of a file without its folder.
+pub fn file_name(path: str) -> str { let n = path.rfind("/") ?? return path.clone(); path[n + 1u64..path.len()].clone() }
+
+/// The folder of a path with its last `/`, or nothing.
+pub fn folder_part(path: str) -> str { let n = path.rfind("/") ?? return ""; path[0u64..n + 1u64].clone() }
+
+/// The extension in lower case, without the point.
+pub fn extension(path: str) -> str {
+    let name = file_name(path)
+    let n = name.rfind(".") ?? return ""
+    if n == 0u64 { "" } else { gn.text.lower(name[n + 1u64..name.len()].clone()) }
+}
+
+pub fn without_extension(path: str) -> str {
+    let end = extension(path)
+    if end.is_empty() { path.clone() } else { path[0u64..path.len() - end.len() - 1u64].clone() }
+}
+
+fn is_number(s: str) -> bool { !s.is_empty() && !std.bytes.of_str(s).any(|c| c < '0' || c > '9') }
+
+/// `Disc 2`, `Disk 2`, `CD2` or `Disc 2 of 3`; 0 for another text.
+fn disc_number(group: str) -> u64 {
+    let s = gn.text.words(group)
+    for word in ["disc", "disk", "cd", "disco"] {
+        if !s.starts_with(word) { continue }
+        let rest = s[word.len()..s.len()].trim().split(" ")
+        if is_number(rest[0]) { return std.num.parse_u64(rest[0]) ?? 0u64 }
+    }
+    0u64
+}
+
+fn is_region(group: str) -> bool { group.split(",").all(|p| has(REGIONS, gn.text.lower(p.trim()))) }
+
+fn is_revision(group: str) -> bool {
+    let s = gn.text.lower(group.trim())
+    if s.starts_with("rev ") || s.starts_with("version ") { return true }
+    s.len() > 1u64 && s.starts_with("v") && s.byte(1u64) >= '0' && s.byte(1u64) <= '9'
+}
+
+/// The other end of a bracket; 0 for another sign. Names in Japanese also use the wide forms.
+fn closing_sign(c: u32) -> u32 { match c { 0x28u32 => 0x29u32, 0x5Bu32 => 0x5Du32, 0xFF08u32 => 0xFF09u32, 0x3010u32 => 0x3011u32, _ => 0u32 } }
+
+/// "Legend of Zelda, The - A Link to the Past" is "The Legend of Zelda - A Link to the Past".
+fn article_first(title: str) -> str {
+    for word in ["The", "A", "An"] {
+        let mark = ", $word"
+        let n = title.find(mark) ?? continue
+        let rest = title[n + mark.len()..title.len()].clone()
+        if rest.is_empty() || rest.starts_with(" - ") { return "$word ${title[0u64..n]}$rest" }
+    }
+    title.clone()
+}
+
+/// Reads a name without its extension.
+pub fn naming(name: str) -> Naming {
+    let out = Naming { title: "" }
+    let (title, group) = ("", "")
+    let until = 0u32
+    for c in name.chars() {
+        if until == 0u32 {
+            until = closing_sign(c)
+            if until == 0u32 { title.push_scalar(c) } else { group = ""; title.push(" ") }
+            continue
+        }
+        if c != until { group.push_scalar(c); continue }
+        until = 0u32
+        if out.disc == 0u64 { out.disc = disc_number(group) }
+        if out.area.is_empty() && is_region(group) { out.area = group.trim().clone() }
+        if out.revision.is_empty() && is_revision(group) { out.revision = group.trim().clone() }
+    }
+    // A bracket that never ends is part of the title.
+    if until != 0u32 { title = name.clone() }
+    let words = [w.clone() for w in title.split(" ") if !w.is_empty()]
+    out.title = article_first(std.text.join(words, " "))
+    if out.title.is_empty() { out.title = name.trim().clone() }
+    out
+}
+
+/// The name without its number of the disc, to find the other discs.
+fn disc_free(name: str) -> str {
+    let out = ""
+    let from = 0u64
+    loop {
+        let open = name.find_from("(", from) ?? break
+        let end = name.find_from(")", open) ?? break
+        if disc_number(name[open + 1u64..end].clone()) == 0u64 { out.push(name[from..end + 1u64]) } else { out.push(name[from..open].trim_end()) }
+        from = end + 1u64
+    }
+    out.push(name[from..name.len()])
+    out
+}

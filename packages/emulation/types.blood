@@ -1,0 +1,84 @@
+/// Consoles and emulators as data. The tables are in `data.blood`; docs/emulators.md tells what they mean.
+///
+/// This package has only rules: no files, no processes and no network.
+namespace gn.emulation
+
+/// The lists of a table row are one text with `|` between the parts; `parts` reads them.
+pub struct Console {
+    pub id: str
+    pub name: str
+    pub folders: str
+    /// The platform on GameNode.
+    pub platform: u64
+    /// The names and abbreviations of the platform in the catalog.
+    pub catalog: str
+    /// The console on RetroAchievements; 0 without one.
+    pub retroachievements: u64
+}
+
+pub struct System {
+    pub programs: str
+    pub places: str
+    pub flatpak: str
+    pub arguments: str
+    pub core_folders: str
+    pub flatpak_core_folders: str
+}
+
+pub struct Definition { pub id: str, pub name: str, pub windows: System, pub linux: System }
+struct Formats { emulator: str, console: str, extensions: str }
+/// A core of an emulator such as RetroArch: `file` is the start of its file name.
+pub struct Core { pub emulator: str, pub file: str, pub name: str, pub consoles: str }
+
+pub fn parts(list: str) -> Vec<str> { if list.is_empty() { [] } else { list.split("|") } }
+
+pub fn has(list: [str], x: str) -> bool { for y in list { if y == x { return true } }; false }
+
+pub fn consoles() -> Vec<Console> { [c.clone() for c in CONSOLES] }
+pub fn definitions() -> Vec<Definition> { [d.clone() for d in DEFINITIONS] }
+
+pub fn console(id: str) -> Option<Console> { for c in CONSOLES { if c.id == id { return .Some(c.clone()) } }; .None }
+pub fn definition(id: str) -> Option<Definition> { for d in DEFINITIONS { if d.id == id { return .Some(d.clone()) } }; .None }
+
+pub fn Definition.system(d: Definition, windows: bool) -> System { if windows { d.windows.clone() } else { d.linux.clone() } }
+
+/// The folders where programs of every emulator can be.
+pub fn places(windows: bool) -> Vec<str> { parts(if windows { WINDOWS_PLACES } else { LINUX_PLACES }) }
+
+pub fn cores_of(emulator: str) -> Vec<Core> { [c.clone() for c in CORES if c.emulator == emulator] }
+
+pub fn consoles_of(emulator: str) -> Vec<str> { [f.console.clone() for f in FORMATS if f.emulator == emulator] }
+
+/// The file formats that a known emulator opens for a console.
+pub fn formats_of(emulator: str, console: str) -> Vec<str> {
+    for f in FORMATS { if f.emulator == emulator && f.console == console { return parts(f.extensions) } }
+    []
+}
+
+/// The file formats that some known emulator opens for a console.
+pub fn formats(console: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in FORMATS { if f.console == console { for x in parts(f.extensions) { if !has(out, x) { out.push(x.clone()) } } } }
+    out
+}
+
+/// Whether one of the names that the catalog gives for the platforms of a game is this console.
+pub fn Console.is_named(c: Console, platform: str) -> bool {
+    let name = gn.text.lower(platform)
+    parts(c.catalog).any(|n| gn.text.lower(n) == name)
+}
+
+/// The letters and digits of a name in lower case, without spaces.
+fn squeezed(name: str) -> str { std.text.replace(gn.text.words(name), " ", "") }
+
+/// The console that the name of a folder means, such as `snes`, `Super Nintendo` or `Sega - Saturn`.
+pub fn guess_console(folder: str) -> Option<str> {
+    let name = squeezed(folder)
+    if name.is_empty() { return .None }
+    for c in CONSOLES {
+        if name == squeezed(c.id) || name == squeezed(c.name) || parts(c.folders).any(|f| squeezed(f) == name) || parts(c.catalog).any(|n| squeezed(n) == name) { return .Some(c.id.clone()) }
+    }
+    // "Nintendo - Super Nintendo Entertainment System", the form of dump collections and playlists.
+    let n = folder.find(" - ") ?? return .None
+    guess_console(folder[n + 3u64..folder.len()].clone())
+}

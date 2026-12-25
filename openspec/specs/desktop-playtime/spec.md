@@ -3,14 +3,14 @@
 ## Purpose
 
 Record how long the user plays each detected game, whichever way it was started, and turn that into
-GameNode play time: a store total where the plugin of that store has a counter, measured sessions
-everywhere else.
+GameNode play time: the total of the store where its plugin has a counter, and the total of the
+measured sessions everywhere else.
 
 ## Requirements
 
 ### Requirement: Detect running games from install folders
 
-While the library of an account is open, an installed store entry SHALL be running while a process
+While a library is open, of an account or of a guest, an installed store entry SHALL be running while a process
 runs inside its install folder. A DRM-free entry SHALL instead need a configured or recognised
 gameplay executable inside its registered folder; installers, uninstallers, crash reporters and
 launchers SHALL NOT count as play. Paths SHALL follow the case rules of the system and respect folder
@@ -41,8 +41,8 @@ boundaries, and one executable SHALL be given to at most one entry, the deepest 
 
 ### Requirement: Exits are found from the process listing
 
-The application SHALL list the processes every few seconds, every two seconds while a game runs, and
-every five seconds otherwise. A game SHALL be running while a process of it appears in the listing,
+The application SHALL list the processes every two seconds while a game runs, every five seconds
+while the window is open, and every ten seconds while it is in the tray. A game SHALL be running while a process of it appears in the listing,
 and its session SHALL end at the last time that process was seen. A DRM-free game SHALL wait ten
 seconds after its last process before the session ends, so that a launcher that restarts the game
 keeps one play period.
@@ -57,20 +57,25 @@ keeps one play period.
 
 #### Scenario: A failed listing
 - **WHEN** a process listing fails
-- **THEN** the entry is not declared finished because of that failure, and tracking resumes at the
-  next listing
+- **THEN** the entry is not declared finished because of that failure, and the application lists
+  again after a short wait
+
+#### Scenario: Nobody saw the game
+- **WHEN** more than two minutes pass without a good listing, for example while the PC sleeps
+- **THEN** that time does not count as play, and the session ends at the last listing that saw the
+  game
 
 #### Scenario: Missing parent
 - **WHEN** the parent of a game process already ended and the last listing had given that process to
   an entry that still exists
 - **THEN** the process keeps counting for that entry
 
-### Requirement: Tracking belongs to the signed-in account
+### Requirement: Tracking belongs to the open library
 
-The application SHALL track only while a GameNode account is open, including with a library that is
-not yet verified. Every session and every total SHALL belong to that account. Signing out SHALL
-first end any open session at that moment. No account SHALL see, change or send another account's
-sessions or totals.
+The application SHALL track while a library is open: the one of a GameNode account, also when it is
+not yet verified, or the one of a guest. Every session and every total SHALL belong to that library.
+Signing out SHALL first end any open session at that moment. No account SHALL see, change or send
+the sessions or totals of another account.
 
 #### Scenario: Sign out during play
 - **WHEN** the user signs out while a game is running
@@ -78,19 +83,27 @@ sessions or totals.
 
 #### Scenario: Another account signs in
 - **WHEN** a different GameNode account signs in on the same PC
-- **THEN** it starts with its own empty sessions and the first account's sessions are kept and are
-  not visible to it
+- **THEN** the sessions of the first account are kept and are not visible to it
 
-#### Scenario: Signed out
-- **WHEN** no account is open
-- **THEN** no process is tracked and no session is recorded
+#### Scenario: Nobody is signed in
+- **WHEN** the user plays a game without a GameNode account
+- **THEN** the session is recorded in the guest library of this PC and nothing about it is sent
+
+#### Scenario: The guest signs in
+- **WHEN** an account signs in after play in the guest library
+- **THEN** the sessions of the guest go to that account, next to the ones that it already has
 
 ### Requirement: Measured sessions
 
-For a store without a counter, or while the global Internal preference is selected, every play period
-SHALL be recorded as one session with a unique id, the library key, the start and the end. A session
-SHALL start at the creation time of the first process seen, and SHALL NOT start before the time the
-tracking of this account began.
+Every play period of every tracked game SHALL be recorded as a session with a unique id, the library
+key, the start and the end, also when the counter of a store gives the play time. A session SHALL
+start at the creation time of the first process seen, and SHALL NOT start before the tracking of
+this library began. A session longer than 24 hours SHALL be split.
+
+#### Scenario: Play a game of a store with a counter
+- **WHEN** the user plays a game whose store has a counter, and Store is selected
+- **THEN** a session is recorded for the diary and the summaries, and the shown play time is still
+  the one of the store
 
 #### Scenario: Play an unmatched game
 - **WHEN** the user plays a game that has no GameNode match
@@ -119,38 +132,45 @@ time the application starts.
 - **THEN** the old session is closed at its last checkpoint and a new session starts for the running
   game
 
-### Requirement: Measured sessions stay on this PC
+### Requirement: Single sessions stay on this PC
 
-Measured sessions SHALL stay in local storage of the account, in order, because there is no session
-endpoint. Only a store total SHALL be sent to GameNode. The library SHALL show the sum of the
-sessions of an entry as its play time while Internal is selected.
+No request SHALL carry a single session. For a game whose store has no counter, and for a DRM-free
+game, only the total of its ended sessions SHALL go to GameNode, under the rules of measured play
+time. The library SHALL show the sum of the sessions of an entry as its play time when its store has
+no counter or while Internal is selected.
 
-#### Scenario: Sessions are local
-- **WHEN** sessions are recorded and GameNode is reachable
-- **THEN** no request carries a session, and the library shows their sum as the play time
+#### Scenario: Game without a store counter
+- **WHEN** a matched DRM-free game is played twice, sync is on and the user agreed to it
+- **THEN** GameNode gets one total with the first and the last play date, and no session
 
 #### Scenario: Internal selected
-- **WHEN** the user selects Internal and plays two games
-- **THEN** both entries show the sum of their sessions and no store total is sent
+- **WHEN** the user selects Internal and plays two Steam games
+- **THEN** both entries show the sum of their sessions, and neither a store total nor a measured
+  total of them is sent
+
+#### Scenario: Nobody is signed in
+- **WHEN** a guest plays a game
+- **THEN** its play time is shown and no total is sent
 
 ### Requirement: A store with a counter gives the total
 
 While the global Store preference is selected, for a store whose plugin has the `playtime.counter`
-permission, the application SHALL NOT record measured sessions. It SHALL read the counter after a
-game stops, when the application starts, after each scan, and when a store account connects, and
-SHALL send the total to GameNode as that store's source for the PC platform.
+permission, the counter SHALL give the play time. The application SHALL read it after a game stops,
+when the application starts, after each scan, and when a store account connects, and SHALL send the
+total to GameNode as that store's source for the PC platform. The measured total of such a game
+SHALL never be sent.
 
 #### Scenario: Steam game exits
 - **WHEN** a matched Steam game exits and its plugin has the counter
 - **THEN** the application reads Steam's total for that game and sends it as the `steam` total, and
-  no measured session was recorded for that play
+  the measured session stays on this PC
 
 #### Scenario: Play from before installing GameNode
 - **WHEN** the application starts for the first time and the counter already holds hours
 - **THEN** that total is sent, including the play from before the application existed
 
 #### Scenario: Counter of the account
-- **WHEN** a store's counter needs the account session, as Epic's does
+- **WHEN** a store's counter needs the account session, as Epic's and GOG's do
 - **THEN** it is read only while that account is connected
 
 ### Requirement: A total is sent once per change
@@ -158,7 +178,7 @@ SHALL send the total to GameNode as that store's source for the PC platform.
 The application SHALL remember, per account, store and game, the total GameNode accepted, and SHALL
 send a total only when it differs. A total SHALL wait while the game is unmatched, while the sync is
 off, while the session is not verified or while GameNode is unreachable, and SHALL be sent at the
-next opportunity.
+next opportunity. A library without an account SHALL send no total.
 
 #### Scenario: Unchanged total
 - **WHEN** a scan reads a total equal to the last accepted one
@@ -182,46 +202,51 @@ Process tracking SHALL run on Windows and Linux from the same code. When the pro
 unavailable, the application SHALL show no entry as running, record no session and keep working.
 
 #### Scenario: Windows
-- **WHEN** an account's library is open on Windows
+- **WHEN** a library is open on Windows
 - **THEN** installed games are tracked
 
 #### Scenario: Linux
 - **WHEN** the application runs on Linux
-- **THEN** a native game is tracked by its processes and a game started through Proton is tracked by
-  the app id that its processes carry
+- **THEN** a game of a store with process rules is tracked by what its processes carry, and another
+  game by its processes and folder
 
 #### Scenario: Tracking unavailable
 - **WHEN** the process listing cannot run
-- **THEN** no entry is shown as running, no session is recorded, and the library still works
+- **THEN** no entry is shown as running, no session is recorded, the status bar says that play time
+  is not counted now, and the library still works
 
 ### Requirement: Global play time source preference
 
-Settings SHALL offer a PC-wide Store (default) or Internal preference. Store SHALL use the counters of
-the stores that have one; a game without a counter SHALL always use measured sessions. Internal SHALL
-measure sessions and send no store total. Changing the preference SHALL apply at once, end the open
-sessions, and keep the two histories apart.
+Settings SHALL offer a PC-wide Store (default) or Internal preference. Store SHALL show the counters
+of the stores that have one. Internal SHALL show the measured sessions of all games and send no store
+total. A game without a counter SHALL always show its measured sessions. A change SHALL apply at
+once, SHALL NOT end a running session, and SHALL keep both histories.
 
 #### Scenario: Default Steam source
 - **WHEN** the user plays a Steam game with the default preferences
-- **THEN** Steam's total is imported and no measured session is created
+- **THEN** the shown play time is Steam's total
 
 #### Scenario: Internal selected globally
 - **WHEN** the user selects Internal and plays Steam and other games
-- **THEN** all entries use measured sessions and no total is sent
+- **THEN** all entries show their measured sessions and no store total is sent
 
 #### Scenario: No store counter
 - **WHEN** Store is selected and a store has no counter
-- **THEN** its games use measured sessions
+- **THEN** its games show their measured sessions
 
 #### Scenario: Changing during play
 - **WHEN** the user changes the preference while a game is running
-- **THEN** the open session ends and the new source applies from that moment
+- **THEN** the shown play time follows the new source and the running session goes on
+
+#### Scenario: Time of a store with a counter under Internal
+- **WHEN** Internal is selected and a game of a store with a counter is played
+- **THEN** the measured time of that game is not sent, so that GameNode does not count it twice
 
 ### Requirement: Steam games on Linux are known by their app id
 
-On Linux a Steam game SHALL be found by the app id that its processes report, and SHALL NOT be found
-by an executable under its install folder. The id MAY come from a parent process. A game without that
-evidence SHALL NOT be marked as running.
+On Linux a Steam game SHALL be found by the app id that its processes report, as the process rules
+of the Steam plugin say, and SHALL NOT be found by an executable under its install folder. The id
+MAY come from a parent process. A game without that evidence SHALL NOT be marked as running.
 
 #### Scenario: A Proton game runs
 - **WHEN** Wine processes run under a Proton folder and report the game's Steam app id
@@ -239,6 +264,26 @@ evidence SHALL NOT be marked as running.
 - **WHEN** a process runs from a Steam game folder and no process reports an app id
 - **THEN** that Steam game is not marked as running
 
+### Requirement: One named program can stand for a game
+
+When the record of a store game has the field `executable`, only a process of exactly that program,
+and the programs that it starts, SHALL count for the game. An empty value SHALL mean that the program
+is not known, and the game SHALL then have no tracked play time. Process rules SHALL come first on
+Linux.
+
+#### Scenario: Game in a shared folder
+- **WHEN** a game of the Linux package manager is installed in `/usr/bin` and another program runs
+  from that folder
+- **THEN** the game is not marked as running
+
+#### Scenario: The named program runs
+- **WHEN** a process of the program in `executable` runs
+- **THEN** the game is running and a session starts
+
+#### Scenario: Program not known
+- **WHEN** `executable` is present and empty
+- **THEN** no process counts for the game, and no session is recorded
+
 ### Requirement: Only an observed exit starts an after-play backup
 
 The application SHALL treat an observed end of the last process as the end of the play period, and
@@ -255,13 +300,18 @@ SHALL start an after-play save backup, and it SHALL start once.
 
 ### Requirement: Last played follows the selected source
 
-The library SHALL show the last-played time from the selected source. With Store it SHALL come from
-the store total. With Internal it SHALL be the end of the latest session, including the running one.
-Without a date it SHALL be unknown rather than invented, and an account change SHALL clear it.
+The library SHALL show the last-played time from the selected source. With Store it SHALL be the
+later of the date of the counter and the end of the latest session on this PC. With Internal it SHALL
+be the end of the latest session, including the running one. Without a date it SHALL be unknown
+rather than invented, and an account change SHALL clear it.
 
 #### Scenario: Store last played
-- **WHEN** Store is selected and the counter reports a last-played date
+- **WHEN** Store is selected and the counter reports a later date than the last session on this PC
 - **THEN** that date is used by the Last played sort and filter
+
+#### Scenario: The counter is late
+- **WHEN** Store is selected and a session on this PC ended after the date of the counter
+- **THEN** last played is the end of that session
 
 #### Scenario: Internal last played
 - **WHEN** Internal is selected and the latest session ended at 18:00

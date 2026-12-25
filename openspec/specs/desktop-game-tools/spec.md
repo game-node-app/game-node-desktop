@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provide a scalable, reversible per-game tools management system that fetches tool releases from fixed sources, resolves each game's main executable directory, warns on anti-cheat or cross-tool conflicts, and installs, updates, or uninstalls tools (starting with OptiScaler, and architected for MFG Unlocker, DLSS / FSR 4 & FSR 4 RDNA 2 Lite Swapper, AMD NR Launcher, and AeonSR) while guaranteeing byte-identical restoration of the game folder.
+Install, update and remove tools of others, today OptiScaler, in the folder of a game on Windows. Releases come from fixed sources, the user is warned about anti-cheat, and removing a tool gives the game folder back as it was.
 
 ## Requirements
 
@@ -62,27 +62,19 @@ unpacked by the application itself, so that it serves every game and works offli
 - **WHEN** a downloaded archive fails SHA-256 verification (when a release digest is published) or fails archive integrity checks
 - **THEN** the partial/corrupt file is deleted, no files are written to the game folder, and a localized error is shown
 
-### Requirement: Stopped-game check, cross-tool slot conflict detection, and layered library composition
-The application SHALL verify via host process listing that no process runs inside `install_dir` before mutating tool files. If another `ProxyDllInjector` claims the same proxy DLL filename, the application SHALL warn the user to pick an alternate proxy filename, replace the tool, or attach as an `AddonOverlay` plugin. When a `SiblingLibrarySwapper` or `AddonOverlay` layers onto a native or host-tool file/INI, the ledger SHALL record prior ownership and INI values for reversible uninstall.
+### Requirement: No change while the game runs
+Before it installs, updates, moves or removes a tool, the application SHALL list the processes and SHALL refuse the change when a program runs inside `install_dir`, or when the processes cannot be listed. A file of the game that has the name of the proxy DLL SHALL be copied before it is replaced, and SHALL come back when the tool is removed.
 
 #### Scenario: Attempt to install or uninstall while game is running
 - **WHEN** the user triggers tool install, update, or uninstall while the game is running
 - **THEN** the action is refused with a reason stating that the game must be closed first, and no files in the game folder are modified
 
-#### Scenario: Proxy DLL slot collision between two tools
-- **WHEN** Tool A (`OptiScaler`) is already installed as `dxgi.dll` in the game's executable directory and the user attempts to install Tool B (`AeonSR` or another proxy injector) with `dxgi.dll`
-- **THEN** the engine detects the slot collision and prompts the user to select an alternate supported proxy filename or uninstall Tool A first
-
-#### Scenario: Sibling library swapper layers over native game DLL or OptiScaler companion DLL
-- **WHEN** a `SiblingLibrarySwapper` tool (e.g., replacing an FSR 4 DLL with FSR 4 RDNA 2 Lite) is installed on a game that either ships with a native FSR 4 DLL or has OptiScaler installed with `amd_fidelityfx_dx12.dll` / `amd_fidelityfx_upscaler_dx12.dll`
-- **THEN** the swapper backs up the prior DLL with its `prior_owner_tool_id` (`NULL` for native game file, or `optiscaler` for OptiScaler's companion file), deploys the swapped DLL, and uninstalling either tool in any order restores the remaining tool's DLL or the original unmodded game state byte-for-byte
-
-#### Scenario: AddonOverlay installs as an OptiScaler ASI plugin and enables LoadAsiPlugins
-- **WHEN** an `AddonOverlay` tool (such as MFG Unlocker in OptiScaler plugin mode) is installed on a game where OptiScaler is active
-- **THEN** the engine places the plugin into `<exe_dir>/plugins/` (as `.asi`), records the prior `[Plugins] LoadAsiPlugins` setting from `OptiScaler.ini` in the ledger, sets `LoadAsiPlugins=true` in `OptiScaler.ini` without losing user comments or edits, and upon uninstalling the plugin removes the `.asi` file (and `plugins/` if empty) and restores `LoadAsiPlugins` to its prior value
+#### Scenario: The game has a file with the proxy name
+- **WHEN** OptiScaler is installed as `dxgi.dll` in a folder that already has a `dxgi.dll`
+- **THEN** the file of the game is copied first, and removing OptiScaler puts it back
 
 ### Requirement: Transactional installation and byte-identical uninstallation
-Tool installation SHALL back up any overwritten game or lower-layer tool files to `<data_dir>/private/tool-backups/<entry_key>/<tool_id>/` before deployment, place the tool's main DLL as the chosen proxy filename (`dxgi.dll` default, or wiki fallback) alongside `OptiScaler.ini` and support files (excluding `.bat`/`.sh` scripts), and record SHA-256 digests for byte-identical uninstall or rollback.
+Tool installation SHALL back up any overwritten files to `<data_dir>/private/tool-backups/<entry_key>/<tool_id>/` before deployment, place the tool's main DLL as the chosen proxy filename (`dxgi.dll` default, or wiki fallback) alongside `OptiScaler.ini` and support files (without scripts), and record SHA-256 digests in a `record.json` there before the first change, for byte-identical uninstall or rollback.
 
 #### Scenario: Install then uninstall OptiScaler leaves game folder byte-identical
 - **WHEN** OptiScaler is installed into a game folder (including when the game folder already had an existing `dxgi.dll` or `amd_fidelityfx_dx12.dll`) and is then uninstalled
@@ -91,6 +83,10 @@ Tool installation SHALL back up any overwritten game or lower-layer tool files t
 #### Scenario: Rollback on mid-install failure
 - **WHEN** extracting or writing a file fails partway through tool installation
 - **THEN** all files written during that attempt are removed, any overwritten pre-existing files are restored from backup, and no partial installation record is committed
+
+#### Scenario: The application stops during an installation
+- **WHEN** the application ends before an installation is complete
+- **THEN** the next start takes the half installation back with its record
 
 ### Requirement: Updating or switching tool versions preserves user configuration
 When updating an installed tool, switching between `Stable` and `Nightly`, or changing its proxy DLL filename, the application SHALL remove obsolete files from the prior tool version while preserving user-modified configuration files (`OptiScaler.ini`) by default and retaining the original pre-tool game file backups for future uninstallation.

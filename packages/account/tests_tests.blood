@@ -1,15 +1,16 @@
 namespace gn.account
 
-struct Said { method: str, url: str, body: str, bearer: str }
+struct Said { method: str, url: str, body: str, bearer: str, headers: str = "" }
 
 /// Answers every request with the next text of `answers` and keeps what was asked.
 layer Fake(move log: std.sync.Shared<std.sync.Mutex<Vec<Said>>>, answers: Vec<(u32, str)>): gn.net.Http {
     fn progress(slot: u64) -> u64 { slot }
     fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
         let bearer = ""
-        for h in request.headers { if h.0 == "authorization" { bearer = h.1.clone() } }
+        let all = ""
+        for h in request.headers { all = "$all${h.0}: ${h.1}\n"; if h.0 == "authorization" { bearer = h.1.clone() } }
         let n: u64 = 0
-        std.sync.Shared.with_mutex(log, |mut l| { n = l.len(); l.push(Said { method: request.method.clone(), url: request.url.clone(), body: std.text.from_utf8(request.body.clone()) ?? "", bearer: bearer.clone() }) })
+        std.sync.Shared.with_mutex(log, |mut l| { n = l.len(); l.push(Said { method: request.method.clone(), url: request.url.clone(), body: std.text.from_utf8(request.body.clone()) ?? "", bearer: bearer.clone(), headers: all.clone() }) })
         if n >= answers.len() { fail gn.net.NetError { why: .Connect } }
         gn.net.Response { status: answers[n].0, headers: [("set-cookie", "__Secure-better-auth.oauth_state=a%2Bb; Path=/")], body: std.bytes.of_str(answers[n].1) }
     }
@@ -159,4 +160,51 @@ test "a capture goes as a form, and the answers have their meaning" {
         assert (try { Api { user: "u1" }.send_capture(x)?; false } catch { e => e is .Rejected })
     }
     std.sync.Shared.with_mutex(log, |mut l| { assert l.len() == 9u64 && l[0].method == "POST" && l[0].url == "https://server.gamenode.app/v1/captures/upload" && l[0].bearer == "Bearer t" })
+}
+
+fn signed_in(mut a: Auth) {
+    a.apply(.StartSignIn(.Google), "n")
+    let .BeginSignIn { op, .. } = a.fx[a.fx.len() - 1u64] else { assert false; return }
+    a.event(.BrowserOpened { op, url: "https://x" })
+    a.event(.Callback("app.gamenode://home?desktop_attempt=n&cookie=better-auth.session_token%3Dsigned.value"))
+    let .Verify { op: check, .. } = a.fx[a.fx.len() - 1u64] else { assert false; return }
+    a.event(.Checked { op: check, result: .Ok(gn.contract.User { id: "u1", name: "Ana" }) })
+}
+
+test "only a refusal of the present session ends it" {
+    let a = Auth { now: 100 }
+    a.start()
+    a.event(.Loaded { op: 1, found: .None })
+    assert a.session() == 0u64
+    signed_in(mut a)
+    let first = a.session()
+    assert first >= 1u64
+    a.apply(.SignOut, "")
+    let .SignOut { op, .. } = a.fx[a.fx.len() - 1u64] else { assert false; return }
+    a.event(.SignedOut { op, confirmed: true, deleted: true })
+    assert a.session() == 0u64
+    signed_in(mut a)
+    let second = a.session()
+    assert second > first
+    a.fx = []
+    // A late answer of the old session, and one sent without a session, change nothing.
+    a.event(.Rejected(first))
+    a.event(.Rejected(0u64))
+    assert a.view() is .SignedIn(_) && a.verified() is .Some(_) && a.fx.is_empty()
+    a.event(.Rejected(second))
+    assert a.view() is .SignedOut && a.notice == .Some(.SessionRejected)
+    assert a.fx.len() == 1u64 && a.fx[0] is .DeleteCredential
+    a.event(.Rejected(second))
+    assert a.fx.len() == 1u64
+}
+
+test "the number of the session is never sent" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Fake(std.sync.Shared.share(log), [(200u32, "{\"data\":[],\"pagination\":{\"hasNextPage\":false}}"), (200u32, "{}")]) } {
+        let api = Api { token: "t", user: "u1", session_no: 48151623u64 }
+        let _ = try { api.collections()? } catch { _ => [] }
+        let _ = try { api.rate(7, 5)? } catch { _ => {} }
+    }
+    std.sync.Shared.with_mutex(log, |mut l| { assert l.len() == 2u64; for s in l { assert !s.url.contains("48151623") && !s.body.contains("48151623") && !s.headers.contains("48151623") } })
 }

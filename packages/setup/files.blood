@@ -15,7 +15,11 @@ const TAIL: str = "GNSETUP1"
 /// The folder in the package.
 const INSIDE: str = "GameNode/"
 
-pub enum Trouble { NoPackage, BadPackage, OtherProgram, NotInstalled, StillRuns, Disk }
+/// `BadFolder`: the folder of `--dir` is not one that the setup can use safely.
+pub enum Trouble { NoPackage, BadPackage, OtherProgram, NotInstalled, StillRuns, Disk, BadFolder }
+
+/// The name of the uninstaller while it is out of the folder that it removes.
+pub const ASIDE: str = "gamenode-uninstall.exe"
 
 fn number_at(b: [u8], at: u64, count: u64) -> u64 {
     let n: u64 = 0
@@ -76,7 +80,40 @@ pub fn package_range(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } fails
     .None
 }
 
-fn same_path(a: str, b: str) -> bool { !a.is_empty() && gn.text.lower(std.text.replace(a, "/", "\\")) == gn.text.lower(std.text.replace(b, "/", "\\")) }
+/// A full folder of Windows in one form: `\` between the parts, none repeated and none at the end. A drive
+/// (`D:\Games`) or a share (`\\server\share\Games`) with at least one folder below it. A relative path, `.`, `..`
+/// and the characters that Windows does not allow are refused; a quote comes from `\"` at the end of `--dir`.
+pub fn clean_dir(text: str) -> str fails { Trouble } {
+    let t = std.text.replace(text, "/", "\\")
+    let share = t.starts_with("\\\\")
+    let parts: Vec<str> = t.split("\\").filter(|p| !p.is_empty())
+    let least: u64 = if share { 3u64 } else { 2u64 }
+    if parts.len() < least { fail Trouble.BadFolder }
+    if !share {
+        let d = parts[0]
+        if d.len() != 2u64 || d.byte(1u64) != ':' || !std.text.is_ascii_alpha(d.byte(0u64)) || !t.starts_with("$d\\") { fail Trouble.BadFolder }
+    }
+    for n in (if share { 0u64 } else { 1u64 })..parts.len() {
+        let p = parts[n]
+        if p == "." || p == ".." { fail Trouble.BadFolder }
+        for i in 0..p.len() { let c = p.byte(i); if c < 32u8 || c == '"' || c == '<' || c == '>' || c == '|' || c == '?' || c == '*' || c == ':' { fail Trouble.BadFolder } }
+    }
+    "${if share { "\\\\" } else { "" }}${std.text.join(parts, "\\")}"
+}
+
+/// Two paths of Windows name the same place. A stored location of an earlier version may end with `\`.
+fn same_path(a: str, b: str) -> bool {
+    if a.is_empty() { return false }
+    try { gn.text.lower(clean_dir(a)?) == gn.text.lower(clean_dir(b)?) } catch { _ => gn.text.lower(std.text.replace(a, "/", "\\")) == gn.text.lower(std.text.replace(b, "/", "\\")) }
+}
+
+/// The program is below the folder.
+fn inside(program: str, dir: str) -> bool {
+    try { gn.text.lower(clean_dir(program)?).starts_with(gn.text.lower("${clean_dir(dir)?}\\")) } catch { _ => false }
+}
+
+/// `--sweep` deletes only an uninstaller that waits beside a folder, by its full path.
+fn may_sweep(path: str) -> bool { try { clean_dir(path)? == path && path == "${folder_of(path)}\\$ASIDE" } catch { _ => false } }
 
 fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
@@ -191,6 +228,31 @@ pub fn place(move zip_bytes: Vec<u8>, dir: str) -> () needs { Shell, std.sys.Fs,
     let _ = removed(next)
     if !good { fail Trouble.Disk }
     let _ = removed(old)
+}
+
+/// Moves the running uninstaller `own` to the first of `targets` that takes it, so that its folder can go; the
+/// new place. Windows renames a file only on its own disk, so the second target is beside the folder.
+/// `Disk` when none takes it: then nothing changed.
+fn step_aside(own: str, targets: Vec<str>) -> str needs { std.sys.Fs } fails { Trouble } {
+    for to in targets {
+        if to.is_empty() { continue }
+        let _ = try { std.sys.Fs.remove(to)?; true } catch { _ => false }
+        if try { std.sys.Fs.rename(own, to)?; true } catch { _ => false } { return to.clone() }
+    }
+    fail Trouble.Disk
+}
+
+/// The order of an uninstall: the uninstaller leaves the folder, the files go, and only then `marks`, the entry
+/// in the list of apps and the shortcuts. When the files cannot all go, the uninstaller comes back and the marks
+/// stay, so that the user can try again. Where the uninstaller is at the end.
+fn remove_app(dir: str, own: str, targets: Vec<str>, marks: || -> ()) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    let at = if same_path(folder_of(own), dir) { step_aside(own, targets)? } else { own.clone() }
+    try { take_away(dir)? } catch { t => {
+        if at != own { let _ = moved(at, own) }
+        fail t
+    } }
+    marks()
+    at
 }
 
 /// Removes what an installation made. Other files stay, and then the folder stays too.

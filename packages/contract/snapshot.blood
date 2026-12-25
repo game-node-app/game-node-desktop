@@ -41,6 +41,12 @@ pub struct StoreAccountView {
     pub can_remove_credential: bool = false
 }
 
+/// Why the browser may not come back to the app after a sign-in: the address `app.gamenode` could not be
+/// given to this program. `NoTool`: `xdg-mime` is missing. `NotWritten`: its entry could not be written.
+/// `NotSet`: another program still has the address.
+@derive(Copy, Eq, Show)
+pub enum HandlerTrouble { NoTool, NotWritten, NotSet }
+
 @derive(Eq)
 pub enum AuthView {
     Starting
@@ -89,6 +95,8 @@ pub struct Snapshot {
     pub ready: bool = false
     pub info: AppInfo = AppInfo {}
     pub auth: AuthView = .Starting
+    /// Only while a sign-in waits for the browser.
+    pub sign_in_trouble: Option<HandlerTrouble> = .None
     pub notice: Option<Notice> = .None
     pub storage: StorageMethod = .SecretService
     pub window: Option<WindowGeometry> = .None

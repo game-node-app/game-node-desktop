@@ -7,11 +7,11 @@ Integrate GameNode Desktop into Windows and Linux as a per-user application with
 ## Requirements
 
 ### Requirement: Installable Windows and Linux builds
-CI SHALL produce unsigned, per-user-installable application artifacts for Windows and Linux. Installation SHALL provide the binary, bundled assets and license notices, an application entry point, and `app.gamenode://` handling without requiring administrator privileges.
+CI SHALL produce unsigned, per-user-installable application artifacts for Windows and Linux. Installation SHALL provide the binary, bundled assets and license notices, and an application entry point without requiring administrator privileges. The installed application SHALL register itself for `app.gamenode://` when a sign-in starts.
 
 #### Scenario: Install a CI artifact
 - **WHEN** a user installs the Windows or Linux CI artifact
-- **THEN** they can open the application from its registered entry point and the OS can deliver a GameNode scheme URL to it
+- **THEN** they can open the application from its registered entry point, and during a sign-in the OS can deliver a GameNode scheme URL to it
 - **AND** fonts, logos, translations, and About/license information are present in the installed application
 
 ### Requirement: One running application instance
@@ -117,7 +117,7 @@ application is uninstalled.
 - **THEN** the `Run` value is removed
 
 ### Requirement: Tray icon
-While the application runs on Windows, it SHALL show a tray icon with GameNode's icon. Activating the icon SHALL show the window. Its menu SHALL offer Open GameNode and Quit, and its tooltip SHALL name the running game while one is running.
+While the application runs on Windows, it SHALL show a tray icon with GameNode's icon. Activating the icon SHALL show the window. Its menu SHALL name the running game with its start time, list up to five recently played games, and offer Open GameNode and Quit. Its tooltip SHALL name the running game while one is running.
 
 #### Scenario: Open from the tray
 - **WHEN** the user clicks the tray icon while the window is hidden
@@ -126,3 +126,26 @@ While the application runs on Windows, it SHALL show a tray icon with GameNode's
 #### Scenario: Tooltip during play
 - **WHEN** a detected game is running
 - **THEN** the tray icon's tooltip names that game
+
+#### Scenario: Two running games
+- **WHEN** two games are running
+- **THEN** the menu and the tooltip name the one that started last
+
+### Requirement: Recent games in the tray menu
+The tray menu SHALL list the games that were played last, the newest first, when they are installed, not hidden and not running, and can start. A click SHALL start the game as Play does, without opening the window. When the start needs the user or fails, the window SHALL open at the details of the game. Two games with one title SHALL carry the name of their store.
+
+#### Scenario: Start a recent game
+- **WHEN** the user clicks a game in the tray menu while the window is hidden
+- **THEN** the game starts and the window stays hidden
+
+#### Scenario: The start fails
+- **WHEN** a game chosen in the tray menu cannot start
+- **THEN** the window opens at its details, which say why
+
+#### Scenario: Program without approval
+- **WHEN** the chosen game has a launch program that the user has not approved
+- **THEN** nothing starts and the window opens at the details of the game
+
+#### Scenario: Nothing played yet
+- **WHEN** no game was played
+- **THEN** the menu holds Open GameNode and Quit and no game

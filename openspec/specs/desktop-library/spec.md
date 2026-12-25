@@ -18,8 +18,7 @@ Each detected game SHALL be one library entry with the key `<provider>:<id>`. Th
 - **THEN** its entry keeps its key, match and cover, and shows the new folder
 
 ### Requirement: Scans run when a library opens and on demand
-The application SHALL scan all loaded providers when the library of a signed-in account finishes
-loading, when the user asks for a rescan, and every 30 minutes while the library is open. Scans SHALL
+The application SHALL scan all loaded providers when a library finishes loading, of an account or of a guest, when the user asks for a rescan, and every 30 minutes while the library is open. Scans SHALL
 run outside the interface thread, one at a time. A request made during a scan SHALL cause exactly one
 more scan after it.
 
@@ -50,7 +49,7 @@ are already known stay usable below.
 - **THEN** the panel names that store with a failure and the other stores keep their progress
 
 ### Requirement: Grid and list views
-The signed-in main view SHALL show the library as a cover grid or a list, which the user switches
+The library page SHALL show the library as a cover grid or a list, which the user switches
 with the segmented control or `Ctrl+L`. Both views SHALL draw only the rows inside the viewport and a
 bounded overscan. A grid tile SHALL show the cover, the title and indicators for installed, running,
 shared, favourite and hidden.
@@ -125,8 +124,9 @@ facet, and SHALL offer a single action that clears every filter.
 
 ### Requirement: Sort keys and directions
 The user SHALL be able to sort by title, store, match state, GameNode status, release year, play
-time, last played or date added, from the Sort menu, the list headers, or `Shift+S` for the
-direction. A key SHALL start in its natural direction and only the leading order SHALL flip.
+time, last played, date added, achievements, time to finish or size on disk, from the Sort menu, the
+list headers, or `Shift+S` for the direction. A key SHALL start in its natural direction and only
+the leading order SHALL flip.
 
 #### Scenario: Sort by play time
 - **WHEN** the user chooses Play time
@@ -138,8 +138,9 @@ direction. A key SHALL start in its natural direction and only the leading order
   status, then not on GameNode, with ties by title
 
 #### Scenario: Natural direction
-- **WHEN** the user chooses Release year, Last played or Date added
-- **THEN** the order starts newest first, while Title and Store start A to Z
+- **WHEN** the user chooses Release year, Last played, Date added, Achievements or Size on disk
+- **THEN** the order starts with the newest, the most or the largest, while Title and Store start A to
+  Z and Time to finish starts with the shortest
 
 #### Scenario: Direction
 - **WHEN** the user changes the sort direction
@@ -152,14 +153,24 @@ direction. A key SHALL start in its natural direction and only the leading order
 
 ### Requirement: The facets of the filter popover
 The popover SHALL offer availability, store, shortcuts (favourites only, running only, show hidden),
-match state, GameNode status, play time, history, last session, release decade, date added and, on
-Linux, execution. Store, match state and GameNode status SHALL accept several choices, which are
-alternatives inside their facet, and the facets SHALL intersect.
+match state, GameNode status, mood, time to finish, play time, history, achievements, size on disk,
+last session, release, date added and, when a store reports it, execution. Store, match state,
+GameNode status, execution, mood, time to finish, achievements and size on disk SHALL accept several
+choices, which are alternatives inside their facet, and the facets SHALL intersect.
 
 #### Scenario: Faceted counts
 - **WHEN** Store: Steam is active and the user looks at the Match facet
 - **THEN** each match option shows how many Steam entries it would leave, and the Store options show
   counts computed without the Store facet
+
+#### Scenario: Mood and time to finish
+- **WHEN** the user chooses the mood Relax and the lengths Short and Medium
+- **THEN** only games of that mood with a short or a medium time to finish are shown
+
+#### Scenario: Size on disk
+- **WHEN** the user chooses more than 50 GB
+- **THEN** only installed games of that size are shown, and a game whose size is not known is found
+  under Unknown
 
 #### Scenario: Search inside the popover
 - **WHEN** the user types "steam" in the popover's search
@@ -203,6 +214,10 @@ Each step SHALL show whether it is done and offer its action, and the guide SHAL
 - **THEN** the library shows the first-run guide, marks the sign-in step done for a signed-in user, and
   offers Connect and Choose folder
 
+#### Scenario: Without an account
+- **WHEN** a guest sees the guide
+- **THEN** the sign-in step is open and offers Sign in, and the other two steps work without it
+
 #### Scenario: No game found but a store is connected
 - **WHEN** a scan finishes with no game and a store account is already connected
 - **THEN** the library says that no game was found, names the stores it looked in, and offers Rescan
@@ -229,22 +244,45 @@ The library SHALL support keyboard navigation in both views, opening the selecte
 ### Requirement: Context menus
 Each entry SHALL have a context menu, opened by right-click or by the keyboard menu key, grouped
 into play, GameNode, organisation, tools and danger sections. It SHALL hold only the actions that
-apply to that entry, and Install SHALL be left out for a store without an install address.
+apply to that entry. Install SHALL be left out for a store without an install address, and Uninstall
+in the store for a game that is not installed or whose store has no uninstall address.
 
 #### Scenario: The actions of one game
 - **WHEN** the menu opens on a matched, installed Steam game
-- **THEN** it offers Play, Open install folder, Edit on GameNode, Change match, the favourite action,
-  Add to collection, Game tools, View achievements and Hide from library
+- **THEN** it offers Play, Open install folder, Uninstall in the store, Edit on GameNode or Add to
+  GameNode, Change match, the favourite action, Add to collection, Game tools, Game diary, View
+  achievements and Hide from library
 
 #### Scenario: A DRM-free game
 - **WHEN** the menu opens on a DRM-free game
-- **THEN** it offers Play, Game tools, Game settings, Locate executable, Remove from library, Local
-  save protection, Match or Change match and Add to GameNode, and no Install
+- **THEN** it offers Play, Game tools, Game diary, Game settings, Locate executable, Remove from
+  library, Local save protection, Match or Change match and Add to GameNode, and no Install
+
+#### Scenario: Save protection of a store game
+- **WHEN** the menu opens on an installed game of a store on Windows
+- **THEN** it also offers Local save protection, and for a game that is not installed it does not
 
 #### Scenario: Several games
 - **WHEN** several games are selected
 - **THEN** Play, Game tools and Change match are not offered, while Add to GameNode, Change status,
   favourites, Add to collection and Hide from library are
+
+### Requirement: Remove a game from the library
+The detail pane SHALL offer Remove from library for every entry. It SHALL ask first, and SHALL let
+the user choose whether the game may come back with a later scan. Removing SHALL NOT delete files of
+the game, uninstall it or delete its save backups.
+
+#### Scenario: Remove a store game for good
+- **WHEN** the user removes a store game and chooses not to import it again
+- **THEN** the entry leaves the library and later scans do not bring it back
+
+#### Scenario: Remove a store game for now
+- **WHEN** the user removes a store game and only wants it gone now
+- **THEN** a later scan that finds the game adds it again
+
+#### Scenario: Bring removed games back
+- **WHEN** the user chooses Show hidden games in Settings › Stores
+- **THEN** the removed store games are considered again
 
 ### Requirement: Detail pane
 Selecting one entry SHALL show a detail pane with a hero image, the title, the store and the release
@@ -272,6 +310,14 @@ saves, and sections for GameNode, Match, Achievements, this PC and Game tools.
 - **WHEN** an owned or family-shared Steam game is selected and it is not installed
 - **THEN** the pane offers Install as its primary action and says it is not installed on this PC instead of showing an install folder
 
+#### Scenario: Store without an install address
+- **WHEN** a game of a store without an install address is selected and it is not installed
+- **THEN** the pane shows no Install action
+
+#### Scenario: Diary
+- **WHEN** a game is selected
+- **THEN** the pane offers Game diary
+
 #### Scenario: Family-shared details
 - **WHEN** a family-shared Steam game is selected
 - **THEN** the pane identifies it as shared through Steam Family and explains that playtime and achievements are the user's own
@@ -285,8 +331,8 @@ saves, and sections for GameNode, Match, Achievements, this PC and Game tools.
 - **THEN** the pane shows no shared-access line and no text naming another store
 
 ### Requirement: Play and Install actions
-Play SHALL open the launch address of the store's manifest, or start the approved executable of a
-DRM-free game, as one argument without a shell. Install SHALL open the install address of the
+Play SHALL open the launch address of the store's manifest, or start the approved program of a
+DRM-free game or of the record of a store game, without a shell. Install SHALL open the install address of the
 manifest and SHALL be unavailable for a DRM-free entry. Both SHALL show progress until the system
 takes the request, and a failure SHALL show a localized error.
 
@@ -301,6 +347,11 @@ takes the request, and a failure SHALL show a localized error.
 #### Scenario: Double-click or press Enter on an unplayable game in the library
 - **WHEN** the user double-clicks or presses Enter on a game whose Play action is unavailable (such as a running game or a DRM-free entry with a missing executable)
 - **THEN** that game is selected and its detail pane opens showing why Play is unavailable
+
+#### Scenario: Program named by a store
+- **WHEN** the record of a store game names a program as its launch target
+- **THEN** Play is unavailable until the user approves that program in the detail pane, and starts it
+  after that
 
 #### Scenario: Close the window after Play
 - **WHEN** the user presses Play and then closes the GameNode window
@@ -360,13 +411,17 @@ be remembered. A collection or a saved view that no longer exists SHALL become A
 
 ### Requirement: Library opens from local data
 The library SHALL be shown from local data before any network request finishes, and SHALL stay usable
-while GameNode or a store is unreachable. Matching, the GameNode search and Add to GameNode SHALL be
-unavailable, with an explanation, until the session is verified and the network is up. Cached
+while GameNode or a store is unreachable. While a session is not verified or the network is down,
+matching, the GameNode search and Add to GameNode SHALL be unavailable, with an explanation. Cached
 installed, owned and shared facts SHALL stay visible after a failed store request.
 
 #### Scenario: Offline after a verified session
 - **WHEN** GameNode becomes unreachable while the user is signed in
 - **THEN** the library, covers, Play and Install keep working, and network actions say that GameNode cannot be reached
+
+#### Scenario: Without an account
+- **WHEN** nobody is signed in
+- **THEN** the guest library opens from local data, Play, Install, matching and the GameNode search work, and Add to GameNode says that it needs an account
 
 #### Scenario: Steam offline
 - **WHEN** Steam cannot be reached while the cached Steam catalog exists
@@ -388,13 +443,13 @@ An entry whose game is running SHALL show a "Running" indicator in the grid, in 
 - **THEN** the Running indicator disappears from its entry
 
 #### Scenario: Tracking unavailable
-- **WHEN** tracking is unavailable on this platform
-- **THEN** no entry shows Running and nothing indicates an error
+- **WHEN** the process listings fail
+- **THEN** no entry shows Running, and the status bar says that play time is not counted now
 
 ### Requirement: Visible play time
 Each game SHALL show the play time of the selected source in the grid, the list and the detail pane,
-and the details SHALL name the source. An internal total SHALL include the running session. A value
-that the source does not have SHALL be unknown, never zero, and an account change SHALL clear the
+and the details SHALL name the source. An internal total SHALL include the running session. Time from
+other computers of the account SHALL be added and named apart in the details. A value that the source does not have SHALL be unknown, never zero, and an account change SHALL clear the
 previous values first.
 
 #### Scenario: Imported Steam total
@@ -418,6 +473,11 @@ exist in English and Brazilian Portuguese.
 #### Scenario: Known game with saves
 - **WHEN** a supported DRM-free game is selected
 - **THEN** details show its backup status and history alongside Play and Change match
+
+#### Scenario: Store game with saves
+- **WHEN** an installed game of a store is selected on Windows
+- **THEN** its menu opens the same save protection, and launch editing and Locate executable are not
+  offered
 
 #### Scenario: Unsupported backup
 - **WHEN** the selected game has no known save profile
@@ -446,11 +506,15 @@ When a DRM-free installation folder contains multiple candidate game executables
 - **THEN** the dialog lists the detected executables and choosing one updates the executable field
 
 ### Requirement: Per-game local save protection dialog
-Opening local save protection for a DRM-free game SHALL automatically load its backup history and display the active save profile title, the exact save folders, files, and registry keys being backed up, and the backup destination folder. Snapshots SHALL display human-readable sizes and offer a restore preview showing the targets to be replaced before confirmation.
+Opening local save protection for a DRM-free game, or for an installed store game on Windows, SHALL load its backup history and display the active save profile title, the exact save folders, files, and registry keys being backed up, and the backup destination folder. Snapshots SHALL display human-readable sizes and offer a restore preview showing the targets to be replaced before confirmation.
 
 #### Scenario: View configured save protection and folders
 - **WHEN** the user opens Local save protection for a DRM-free game with a resolved save profile
 - **THEN** the modal displays the profile name, the resolved save file or folder paths and registry keys to be backed up, the backup archive destination, and automatically loads existing backup snapshots
+
+#### Scenario: Store game without a profile yet
+- **WHEN** the user opens Local save protection for a store game that has no save profile
+- **THEN** the modal says that nothing is configured, and Back up now looks for the saves of the game first
 
 #### Scenario: Preview and confirm restore
 - **WHEN** the user selects a backup snapshot to restore
@@ -703,12 +767,12 @@ and it SHALL NOT change Play or Install.
 
 ### Requirement: Running title names the game
 
-The status bar, tray tooltip and notifications SHALL name a running game entry, never a Steam
-runtime or Proton tool entry. When several games run, the existing deterministic order chooses
-one; a tool entry SHALL never be selected while a game is running.
+The status bar, the tray menu and the tray tooltip SHALL name a running game entry, never a Steam
+runtime or Proton tool entry. When several games run, the tray SHALL name the game that started last
+and the status bar SHALL name one of them; a tool entry SHALL never be named.
 
 #### Scenario: A Proton game is running
-- **WHEN** the status bar or tray shows the running game while Proton hosts it
+- **WHEN** the status bar shows the running game while Proton hosts it
 - **THEN** the name is the game, not the Proton tool
 
 #### Scenario: A native game is running
@@ -716,15 +780,20 @@ one; a tool entry SHALL never be selected while a game is running.
 - **THEN** the name is the game, not the runtime
 
 #### Scenario: Two games are running
-- **WHEN** two game entries are running at once
-- **THEN** the existing deterministic first-entry order selects one game and never a tool
+- **WHEN** two games run on Windows
+- **THEN** the tray menu and its tooltip name the one that started last
 
 ### Requirement: Sidebar scopes and store shortcuts
-The sidebar SHALL offer the scopes All games, Installed, Favorites, Recently played (played in the last 14 days) and Running, each with its count, and one item per store that sets the Store filter to that store alone. A store item SHALL be highlighted only when the Store filter holds exactly that store. The header title SHALL name the active scope, store, collection or saved view.
+The sidebar SHALL offer Home, the scopes All games, Installed, Favorites, Recently played (the last 14 days), Running and Free up space, each with its count, and one item per store that sets the Store filter to that store alone. A store item SHALL be highlighted only when the Store filter holds exactly that store. The header title SHALL name the active scope, store, collection or saved view.
 
 #### Scenario: Recently played
 - **WHEN** the user selects Recently played
 - **THEN** only entries last played in the last 14 days are shown in the current sort, and the header says Recently played
+
+#### Scenario: Free up space
+- **WHEN** the user selects Free up space
+- **THEN** only installed games that do not run and were not played for 90 days, or never, are shown, the largest first
+- **AND** the former sort comes back when the user leaves the scope
 
 #### Scenario: Store shortcut
 - **WHEN** the user selects Epic under Stores
@@ -792,8 +861,12 @@ The "Default view" control in Settings SHALL show and change the same remembered
 - **WHEN** the library is in grid view and the user chooses List in Settings
 - **THEN** the library switches to list view and the toolbar switch shows List
 
-### Requirement: Library opens in a chosen scope
-The "Open in" preference SHALL choose the sidebar scope the library opens with at start: Last view (the default, the remembered scope), All games, Installed, Favorites or Recent. A fixed choice SHALL apply only at start and SHALL NOT stop the user from changing the scope afterwards; the remembered filters, sort and view still apply.
+### Requirement: The application opens in a chosen place
+The "Open in" preference SHALL choose where the application opens at start: Home (the default), Last view (the remembered scope), All games, Installed, Favorites or Recent. A fixed choice SHALL apply only at start and SHALL NOT stop the user from changing the scope afterwards; the remembered filters, sort and view still apply.
+
+#### Scenario: Default
+- **WHEN** the application starts for the first time
+- **THEN** it opens on Home, and the library page keeps its remembered scope
 
 #### Scenario: Always open in Installed
 - **WHEN** "Open in" is Installed and the user closes the application while viewing Favorites

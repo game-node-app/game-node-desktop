@@ -224,7 +224,7 @@ fn run_installer(ask: UpdateAsk, f: UpdateFile) -> () needs { gn.os.Desk, std.sy
     }
     let out = gn.os.join(gn.contract.folder_of(f.path), "package")
     unpack_update(f.path, out)?
-    let (code, _) = try { gn.os.Desk.run(gn.os.join(out, "GameNode"), ["env", "GAMENODE_INSTALL_DIR=$dir", "bash", "./install.sh"])? } catch { _ => fail gn.contract.UpdateTrouble.Installer }
+    let (code, _) = try { gn.os.Desk.run(gn.os.join(out, "GameNode"), ["env", "GAMENODE_INSTALL_DIR=$dir", "bash", "./install.sh"], gn.os.SHORT_RUN)? } catch { _ => fail gn.contract.UpdateTrouble.Installer }
     if code != 0 { fail gn.contract.UpdateTrouble.Installer }
 }
 
@@ -240,11 +240,11 @@ pub fn good_archive(long: str, short: str) -> bool {
 /// Unpacks an archive of Linux. A link, a device or a path that leaves the folder stops it before the first file.
 fn unpack_update(archive: str, out: str) -> () needs { gn.os.Desk, std.sys.Fs } fails { gn.contract.UpdateTrouble } {
     try {
-        let long = gn.os.Desk.run("", ["env", "LC_ALL=C", "tar", "-tvzf", archive.clone()])?
-        let short = gn.os.Desk.run("", ["env", "LC_ALL=C", "tar", "-tzf", archive.clone()])?
+        let long = gn.os.Desk.run("", ["env", "LC_ALL=C", "tar", "-tvzf", archive.clone()], gn.os.SHORT_RUN)?
+        let short = gn.os.Desk.run("", ["env", "LC_ALL=C", "tar", "-tzf", archive.clone()], gn.os.SHORT_RUN)?
         if long.0 != 0 || short.0 != 0 || !good_archive(long.1, short.1) { fail gn.contract.UpdateTrouble.Installer }
         std.sys.Fs.make_dir_all(out)?
-        if gn.os.Desk.run("", ["tar", "-xzf", archive.clone(), "-C", out.clone(), "--no-same-owner"])?.0 != 0 { fail gn.contract.UpdateTrouble.Disk }
+        if gn.os.Desk.run("", ["tar", "-xzf", archive.clone(), "-C", out.clone(), "--no-same-owner"], gn.os.SHORT_RUN)?.0 != 0 { fail gn.contract.UpdateTrouble.Disk }
     } catch { gn.os.DeskError.NotFound => fail gn.contract.UpdateTrouble.Installer, std.sys.IoError { .. } => fail gn.contract.UpdateTrouble.Disk, _ => fail gn.contract.UpdateTrouble.Installer }
 }
 

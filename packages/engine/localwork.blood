@@ -19,7 +19,8 @@ pub enum LocalJob {
     DropCovers { dir: str, files: Vec<str> }
     Learn { game: gn.store.LocalGame, programs: Vec<str> }
     Launch { seq: u64, game: gn.store.LocalGame }
-    Infer { api: gn.account.Api, account: str, id: str, revision: u64, who: Identity, ids: Vec<(u64, str)> }
+    /// `ask` comes back in `.InferFailed` when the catalog could not answer.
+    Infer { api: gn.account.Api, account: str, ask: Enriched, who: Identity, ids: Vec<(u64, str)> }
     Suggest { api: gn.account.Api, title: str, years: Vec<i64> }
     RefreshManifest { tool: SaveTool, now: i64 }
     PickSave { id: str, folder: bool, title: str }
@@ -141,9 +142,12 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
             }
             Inbox.put(.Launched { seq, error })
         }
-        .Infer { api, account, id, revision, who, ids } => {
-            let answer = try { Option.Some(catalog_game(api, who, ids)?) } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected)); return }, _ => Option<Option<gn.library.Game>>.None }
-            if answer is .Some(game) { tell(.Inferred { id: id.clone(), revision, account: account.clone(), game }) }
+        .Infer { api, account, ask, who, ids } => {
+            let answer = try { Option.Some(catalog_game(api, who, ids)?) } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected(api.session_no))); Option<Option<gn.library.Game>>.None }, _ => Option<Option<gn.library.Game>>.None }
+            match answer {
+                .Some(game) => tell(.Inferred { id: ask.id.clone(), revision: ask.revision, account: account.clone(), game })
+                .None => tell(.InferFailed { account: account.clone(), ask: ask.clone() })
+            }
         }
         .Suggest { api, title, years } => {
             let best: Option<gn.contract.SuggestionView> = .None
@@ -151,8 +155,11 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
                 let (games, _) = api.search(title)?
                 let list = gn.library.rank_suggestions(title, years, games)
                 if !list.is_empty() { best = .Some(list[0].clone()) }
-            } catch { gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected)); tell(.Suggested { title: title.clone(), best: .None, rejected: true }); return }, _ => {} }
-            tell(.Suggested { title: title.clone(), best, rejected: false })
+            } catch {
+                gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected(api.session_no))); tell(.Suggested { title: title.clone(), best: .None, failed: true }); return }
+                _ => { tell(.Suggested { title: title.clone(), best: .None, failed: true }); return }
+            }
+            tell(.Suggested { title: title.clone(), best, failed: false })
         }
         .RefreshManifest { tool, now } => refresh_manifest(tool, now)
         .PickSave { id, folder, title } => {

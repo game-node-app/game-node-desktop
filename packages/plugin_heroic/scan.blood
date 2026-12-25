@@ -148,22 +148,47 @@ fn own_folder(g: Shown) -> str {
     if program.starts_with("/") { std.path.parent(program) ?? "" } else { "" }
 }
 
-/// Reads every folder of Heroic that exists: the usual package and the Flatpak may both be there. No Heroic gives
-/// no games.
+fn folder_there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false } }
+
+/// How good a record of one folder of Heroic is: installed with a folder that is there, or with no folder (a web page,
+/// or a game of another launcher); then installed with a folder that is gone; then only in a library.
+fn rank(r: gn.plugin.Record) -> u64 needs { std.sys.Fs } {
+    if !r.installed { 1u64 } else if r.install_dir.is_empty() || folder_there(r.install_dir) { 3u64 } else { 2u64 }
+}
+
+/// One record for each game of all folders: the best one, and the one of the first folder between equal ones. A record
+/// is taken whole, so that the folder and the runner are of the same copy.
+fn best(lists: Vec<Found>) -> Vec<gn.plugin.Record> needs { std.sys.Fs } {
+    let out: Vec<gn.plugin.Record> = []
+    let at: Map<str, u64> = Map.new()
+    for f in lists {
+        for r in f.records {
+            let n = at.lookup(r.id) ?? out.len()
+            if n == out.len() { at.insert(r.id.clone(), n); out.push(r.clone()) }
+            else if rank(r) > rank(out[n]) { out[n] = r.clone() }
+        }
+    }
+    out
+}
+
+/// Reads every folder of Heroic that exists: the usual package and the Flatpak may both be there, and an old one may
+/// still have games that are now installed in the other. No Heroic gives no games.
 pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
-    let f = Found {}
+    let lists: Vec<Found> = []
     let first: Option<str> = .None
     for place in roots {
         let root = gn.plugin_sdk.real_folder(place)
         if root.is_empty() { continue }
         if first is .None { first = .Some(root.clone()) }
         let cache = std.path.join(root, "store_cache")
+        let f = Found {}
         add_store(mut f, "legendary", EPIC, epic(root)?, shown(std.path.join(cache, "legendary_library.json"))?)
         add_store(mut f, "gog", GOG, gog(root)?, shown(std.path.join(cache, "gog_library.json"))?)
         add_store(mut f, "nile", AMAZON, amazon(root)?, shown(std.path.join(cache, "nile_library.json"))?)
         for g in shown(std.path.join(root, "sideload_apps/library.json"))? {
             if g.is_installed { add(mut f, "sideload", "", "", Place { id: text(g.app_name), name: text(g.title), dir: own_folder(g) }, true, false) }
         }
+        lists.push(f)
     }
-    gn.plugin.ScanAnswer { records: f.records.clone(), root: first }
+    gn.plugin.ScanAnswer { records: best(lists), root: first }
 }

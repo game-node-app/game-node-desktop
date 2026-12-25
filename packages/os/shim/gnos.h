@@ -26,6 +26,8 @@
 #define GNOS_ERR_ROOT_CHANGED 11
 #define GNOS_ERR_FAILED 12
 #define GNOS_ERR_BUSY 13
+/* A program that the caller let run for a limited time did not end in it. */
+#define GNOS_ERR_TIMED_OUT 14
 
 /* Longest path either platform accepts in UTF-8 bytes, plus one for a NUL. */
 #define GNOS_PATH_MAX 4096

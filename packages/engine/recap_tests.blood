@@ -252,3 +252,56 @@ test "captures go to GameNode one by one, only those that were shown, and the ap
         }
     }
 }
+
+/// A session of an hour ends, and the user opens its recap.
+fn recap_opened(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = at_home(dir, lab)
+    see(mut c, lab, 1100, true)
+    see(mut c, lab, 4900, true)
+    see(mut c, lab, 4902, false)
+    settle_all(mut c, lab)
+    c.handle(.Outside("recap"))
+    settle_all(mut c, lab)
+    c
+}
+
+test "the status of a recap waits for a status change that runs, and is not lost" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-recap-queue")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { entries: ENTRY.clone() })
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = recap_opened(dir.path(), lab)
+            assert c.snap.recap is .Some(r) && r.open && r.blocked is .None && r.membership == .InLibrary { status: .Some(.Playing) }
+            // A status change of the library runs: its read has not come back yet.
+            c.handle(.Command(.Library(.SetStatus { keys: [PORTAL], status: .Dropped })))
+            assert c.m.runs.len() == 1u64
+            c.handle(.Command(.Recap(.Save { status: .Some(.Finished), rating: .None })))
+            assert c.recaps.now is .None
+            settle_all(mut c, lab)
+            let writes = sent(lab, "POST").filter(|s| s.contains("/collections-entries {"))
+            assert writes.len() == 2u64 && writes[0].contains("\"status\":\"dropped\"") && writes[1].contains("\"status\":\"finished\"") && writes[1].contains("\"c1\"")
+        }
+    }
+}
+
+test "the status of a recap reaches GameNode when only the entry of the game was read" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-recap-entry")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { entries: ENTRY.clone(), list_fails: true })
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = recap_opened(dir.path(), lab)
+            assert !c.m.account_ready
+            c.handle(.Command(.Library(.Select { key: PORTAL, mode: .Replace })))
+            settle_all(mut c, lab)
+            assert c.snap.recap is .Some(r) && r.open && r.blocked is .None && r.membership == .InLibrary { status: .Some(.Playing) }
+            c.handle(.Command(.Recap(.Save { status: .Some(.Finished), rating: .None })))
+            settle_all(mut c, lab)
+            assert c.snap.recap is .None
+            assert sent(lab, "POST").any(|s| s.contains("/collections-entries {") && s.contains("\"status\":\"finished\"") && s.contains("\"c1\""))
+        }
+    }
+}

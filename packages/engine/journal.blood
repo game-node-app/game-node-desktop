@@ -59,7 +59,7 @@ fn journal(mut c: Core, msg: Msg) {
                 if !deleted { warn(mut c, "could not delete the saved session") }
             }
             .Deleted(ok) => { if !ok { warn(mut c, "could not delete the saved session") } }
-            .Rejected => warn(mut c, "GameNode refused the session")
+            .Rejected(session) => { if session != 0u64 && session == c.auth.session() { warn(mut c, "GameNode refused the session") } else { info(mut c, "GameNode refused a request of an earlier session") } }
             _ => {}
         }
         .Store(e) => match e {

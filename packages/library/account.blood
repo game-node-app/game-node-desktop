@@ -1,5 +1,6 @@
-/// GameNode library membership, the add dialog and the runs that write entries one at a time:
-/// add, bulk status, bulk collection and undo. A run reads each entry before it writes it.
+/// GameNode library membership, the add dialog and the runs that write entries: add, bulk status,
+/// bulk collection and undo. The runs wait in one queue, in the order of the user, and only the first
+/// one works. A run reads each entry when its turn comes, right before it writes it.
 namespace gn.library
 
 @derive(Copy, Eq)
@@ -135,13 +136,17 @@ fn start_add(mut m: Machine, move targets: Vec<gn.contract.AddTarget>, mode: gn.
     m.fx.push(.ListCollections(op))
 }
 
-/// A batch keeps running without the dialog; a single add stops with it.
+/// A batch keeps running without the dialog. A single add stops with it before its write; once the
+/// write is on the way, the run goes on to its end and its notice tells the result, so that the next
+/// run reads the entry only after that write.
 fn close_add(mut m: Machine, hide: bool) {
     if !m.add.open { return }
     let running = m.add.stage == Stage.Running
     if m.add.stage != Stage.Editing { m.membership_focus = 0u64 }
     m.add = AddDialog {}
-    if running && !m.runs.any(|r| r.kind is .Add && r.batch) { m.runs.retain(|r| !(r.kind is .Add)) }
+    if !running { return }
+    m.runs.retain(|r| !(r.kind is .Add && !r.batch && r.phase is .Checking))
+    start_first(mut m)
 }
 
 fn retry_collections(mut m: Machine) {
@@ -226,14 +231,13 @@ fn confirm_add(mut m: Machine) {
     m.last_created = []
     m.add_notice = .None
     m.undo = .None
-    m.runs.push(Run { id, kind: .Add, status, collection_ids: move picked, editing_existing: m.add.editing_existing, mode: m.add.mode, batch: items.len() > 1u64, items: move items })
-    next_item(mut m, id)
+    queue(mut m, Run { id, kind: .Add, status, collection_ids: move picked, editing_existing: m.add.editing_existing, mode: m.add.mode, batch: items.len() > 1u64, items: move items })
 }
 
 // --- runs --------------------------------------------------------------------------------------
 
 fn bulk(mut m: Machine, kind: RunKind, keys: Vec<str>, status: gn.contract.EntryStatus, collection_id: str) {
-    if m.network_block() is .Some(_) || m.runs.any(|r| r.kind == kind) { return }
+    if m.network_block() is .Some(_) { return }
     let name = collection_id.clone()
     for c in m.collections { if c.id == collection_id { name = c.name.clone() } }
     let id = m.next_op()
@@ -244,12 +248,19 @@ fn bulk(mut m: Machine, kind: RunKind, keys: Vec<str>, status: gn.contract.Entry
         if game == 0u64 { r.skipped += 1u64; continue }
         if seen.contains(game) { continue }
         seen.push(game)
-        let known = false
-        if m.account_ready { if m.account_entries.get_view(game) is .Some(e) { known = e.status is .Some(_) && !(kind is .Collection && e.collection_ids.contains(collection_id)) } }
-        if known { r.items.push(RunItem { target: .Row(key.clone()), game }) } else { r.skipped += 1u64 }
+        if takes(m, game, kind, collection_id) { r.items.push(RunItem { target: .Row(key.clone()), game }) } else { r.skipped += 1u64 }
     }
-    m.runs.push(move r)
-    next_item(mut m, id)
+    // A run without work ends now: behind another one it would end in the same step and hide its result.
+    if r.items.is_empty() { m.runs.push(move r); finish(mut m, id); return }
+    queue(mut m, move r)
+}
+
+/// Whether a bulk run takes the game: GameNode has its entry with a status, read with the account library
+/// or by itself. The run reads the entry again before it writes, so an old answer does no harm.
+fn takes(m: Machine, game: u64, kind: RunKind, collection_id: str) -> bool {
+    if !(m.membership_of(game) is .InLibrary { status: .Some(_) }) { return false }
+    if kind is .Collection { if m.account_entries.get_view(game) is .Some(e) { return !e.collection_ids.contains(collection_id) } }
+    true
 }
 
 fn undo_add(mut m: Machine, run: u64) {
@@ -259,8 +270,19 @@ fn undo_add(mut m: Machine, run: u64) {
     let r = Run { id: run, kind: .Undo, phase: .Writing }
     for c in m.last_created { r.items.push(RunItem { target: .Game(c.0), game: c.0, entry_id: c.1.clone() }) }
     m.last_created = []
+    queue(mut m, move r)
+}
+
+/// A run goes to the end of the queue, and works when it is the first.
+fn queue(mut m: Machine, move r: Run) {
     m.runs.push(move r)
-    next_item(mut m, run)
+    start_first(mut m)
+}
+
+/// Starts the first run if it did not start yet. Its first request gives it an operation number.
+fn start_first(mut m: Machine) {
+    if m.runs.is_empty() || m.runs[0].op != 0u64 { return }
+    next_item(mut m, m.runs[0].id)
 }
 
 fn run_index(m: Machine, id: u64) -> Option<u64> {
@@ -404,17 +426,19 @@ fn finish(mut m: Machine, id: u64) {
         .Status => { m.bulk_run = .Some(gn.contract.BulkRunView { run: id, status: .Some(r.status), changed: added, skipped, failed }) }
         .Collection => { m.bulk_run = .Some(gn.contract.BulkRunView { run: id, collection_name: .Some(r.collection_name.clone()), changed: added, skipped, failed }) }
         .Add => {
-            if !r.batch && failed == 1u64 {
-                if m.add.open { m.add.error = r.items[0].error; m.add.stage = .Editing }
-                return
+            // A single add whose dialog closed during its write tells its end as a notice.
+            if !r.batch && failed == 1u64 && m.add.open { m.add.error = r.items[0].error; m.add.stage = .Editing }
+            else {
+                let s = gn.contract.AddSummary { run_id: id, undoable: !r.created.is_empty(), items: item_views(r), added, already_present: count(r, .AlreadyPresent), skipped, failed }
+                m.last_created = r.created.clone()
+                m.last_add = .Some(s.clone())
+                m.add_notice = .Some(gn.contract.AddNotice { batch: r.batch, summary: move s })
+                if m.add.open { m.add.stage = .Done }
             }
-            let s = gn.contract.AddSummary { run_id: id, undoable: !r.created.is_empty(), items: item_views(r), added, already_present: count(r, .AlreadyPresent), skipped, failed }
-            m.last_created = r.created.clone()
-            m.last_add = .Some(s.clone())
-            m.add_notice = .Some(gn.contract.AddNotice { batch: r.batch, summary: move s })
-            if m.add.open { m.add.stage = .Done }
         }
     }
+    // After the result of this run, so that a next one that ends at once comes later.
+    start_first(mut m)
 }
 
 /// The session ended: nothing more can be written.

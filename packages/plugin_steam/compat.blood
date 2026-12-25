@@ -124,6 +124,27 @@ fn installed_system(a: App, installed: Vec<str>) -> Option<System> {
     if windows { .Some(.Windows) } else { .None }
 }
 
+/// Whether the installed depots that count name each system: not shared, not of a DLC, and of a system of the app.
+fn depot_systems(a: App, installed: Vec<str>) -> (bool, bool) {
+    let (linux, windows) = (false, false)
+    for d in a.depots {
+        if !installed.contains(d.id) || d.shared || d.dlc { continue }
+        if d.systems.contains("linux") && supports(a, .Linux) { linux = true }
+        if d.systems.contains("windows") && supports(a, .Windows) { windows = true }
+    }
+    (linux, windows)
+}
+
+/// A record of `compat.vdf` stays until the next start of the game. When the user chose no tool and the depots that
+/// count are all of the other system, the record is old: the user went back to the default and Steam installed the
+/// other build.
+fn stale(c: Compat, id: str, app: Option<App>, record: System, installed: Vec<str>) -> bool {
+    if c.chosen.contains(id) { return false }
+    let .Some(a) = app else { return false }
+    let (linux, windows) = depot_systems(a, installed)
+    (linux || windows) && !(match record { .Linux => linux, .Windows => windows })
+}
+
 fn default_system(a: App) -> Option<System> { if supports(a, .Linux) { .Some(.Linux) } else if supports(a, .Windows) { .Some(.Windows) } else { .None } }
 fn system_of(list: Vec<str>) -> Option<System> { if list.contains("windows") { .Some(.Windows) } else if list.contains("linux") { .Some(.Linux) } else { .None } }
 fn fits(list: Vec<str>, s: Option<System>) -> bool { match s { .None => true, .Some(x) => list.is_empty() || list.contains(word(x)) } }
@@ -160,6 +181,7 @@ pub fn Compat.fields(c: Compat, id: str, depots: Vec<str>, prefix: str) -> Map<s
     let mine = match c.chosen.lookup(id) { .Some(name) => tool_named(c, name), .None => Option<Named>.None }
     let tool_system = match mine { .Some(t) => system_of(t.systems), .None => Option<System>.None }
     let forced = c.forced.lookup(id).unwrap_or(.None)
+    if forced is .Some(f) { if stale(c, id, app.clone(), f, depots) { forced = .None } }
     let system = forced
     if system is .None { system = tool_system }
     if app is .Some(a) {

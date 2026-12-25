@@ -96,22 +96,28 @@ pub fn topbar(a: App, mut v: ui.View<Msg>) {
     })
 }
 
-pub fn app_menu(a: App, mut v: ui.View<Msg>) {
+/// The items of the app menu.
+fn app_menu_items(a: App) -> Vec<gn.uikit.MenuItem<Msg>> {
     let items: Vec<gn.uikit.MenuItem<Msg>> = [
         gn.uikit.item(a.t("AppMenu::Home"), .Home, .Go(.Home))
         gn.uikit.item(a.t("AppMenu::Library"), .Books, .Go(.Library))
         gn.uikit.item(a.t("Summary::Your month"), .Calendar, .Summary(.None))
         gn.uikit.item(a.t("Summary::Your year"), .Calendar, .Summary(.Some(month_now(a).whole_year())))
-        gn.uikit.item(a.t("AppMenu::Add a game"), .Plus, .Do(.Local(.PickGame)))
-        gn.uikit.item(a.t("AppMenu::Rescan library"), .Refresh, .Lib(.Scan))
-        gn.uikit.MenuItem { label: a.t("AppMenu::Settings"), icon: .Some(.Settings), keys: "Ctrl ,", msg: .Some(.Settings(.Account)) }
-        gn.uikit.MenuItem { label: a.t("AppMenu::Keyboard shortcuts"), icon: .Some(.Keyboard), keys: "?", msg: .Some(.Show(.Shortcuts)) }
-        gn.uikit.item(a.t("AppMenu::About and licenses"), .InfoCircle, .Settings(.About))
-        gn.uikit.divider()
     ]
+    if has_local(a) { items.push(gn.uikit.item(a.t("AppMenu::Add a game"), .Plus, .Do(.Local(.PickGame)))) }
+    items.push(gn.uikit.item(a.t("AppMenu::Rescan library"), .Refresh, .Lib(.Scan)))
+    items.push(gn.uikit.MenuItem { label: a.t("AppMenu::Settings"), icon: .Some(.Settings), keys: "Ctrl ,", msg: .Some(.Settings(.Account)) })
+    items.push(gn.uikit.MenuItem { label: a.t("AppMenu::Keyboard shortcuts"), icon: .Some(.Keyboard), keys: "?", msg: .Some(.Show(.Shortcuts)) })
+    items.push(gn.uikit.item(a.t("AppMenu::About and licenses"), .InfoCircle, .Settings(.About)))
+    items.push(gn.uikit.divider())
     if a.signed_in() { items.push(gn.uikit.item(a.t("AppMenu::Sign out"), .Logout, .Do(.Auth(.SignOut)))) }
     if a.guest() { items.push(gn.uikit.item(a.t("AppMenu::Sign in"), .User, .Go(.SignIn))) }
     items.push(gn.uikit.MenuItem { label: a.t("AppMenu::Quit GameNode"), icon: .Some(.Power), keys: "Ctrl Q", msg: .Some(.Quit) })
+    items
+}
+
+pub fn app_menu(a: App, mut v: ui.View<Msg>) {
+    let items = app_menu_items(a)
     let l = gn.uikit.menu_open(mut v, "app-menu", a.at, 260.0, gn.uikit.menu_height(items) + 62.0, true, Msg.CloseMenu)
     let who = user_name(a)
     let connected = a.t("AppMenu::Connected to GameNode")
@@ -192,7 +198,7 @@ pub fn sidebar(a: App, mut v: ui.View<Msg>) {
                 }
                 v.scroll("s", ui.Box { h: .Fill, gap: 20.0 }, |mut v| { destinations(a, mut v, small) })
                 gn.uikit.gap_v(mut v, "g", 12.0)
-                if small { v.row("add", ui.Box { h: .Hug, justify: .Center }, |mut v| { gn.uikit.icon_button(mut v, "x", .Plus, a.t("Sidebar::Add DRM-free game"), gn.uikit.IconBtn { kind: .Outlined, size: 32.0 }, .Do(.Local(.PickGame))) }) }
+                if !has_local(a) {} else if small { v.row("add", ui.Box { h: .Hug, justify: .Center }, |mut v| { gn.uikit.icon_button(mut v, "x", .Plus, a.t("Sidebar::Add DRM-free game"), gn.uikit.IconBtn { kind: .Outlined, size: 32.0 }, .Do(.Local(.PickGame))) }) }
                 else { gn.uikit.button(mut v, "add", a.t("Sidebar::Add DRM-free game"), gn.uikit.Btn { h: 32.0, icon: .Some(.Plus), fill: true }, .Do(.Local(.PickGame))) }
                 gn.uikit.gap_v(mut v, "g2", 2.0)
                 nav(mut v, "settings", a.t("Sidebar::Settings"), Item { icon: .Settings, settings: true }, small, .Settings(.Account))

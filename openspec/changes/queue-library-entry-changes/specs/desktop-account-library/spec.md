@@ -11,10 +11,10 @@ The application SHALL work on one change of GameNode library entries at a time: 
 
 #### Scenario: Two status changes
 - **WHEN** the user sets Finished and then Dropped before the first change ends
-- **THEN** both changes run and the game ends as Dropped
+- **THEN** the game ends as Dropped, with one write or two
 
 #### Scenario: The change before fails
-- **WHEN** a change fails while another one waits
+- **WHEN** GameNode refuses a change while one for another game waits
 - **THEN** the failure is reported and the waiting change still runs
 
 #### Scenario: The dialog of a single add closes
@@ -23,7 +23,7 @@ The application SHALL work on one change of GameNode library entries at a time: 
 
 #### Scenario: Sign-out with waiting changes
 - **WHEN** the account signs out while changes wait
-- **THEN** no further request is sent for them
+- **THEN** no further request is sent for them, and they stay for the next sign-in of that account
 
 ### Requirement: The status chosen in a recap is not lost
 A status saved in the recap of a session SHALL be taken as a change of the library entry, also while another change runs and also when only this entry, not the whole account library, was read. The recap SHALL stay open with the choices while the membership of the game is not known. A change that later fails SHALL be reported.

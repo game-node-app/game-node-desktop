@@ -15,7 +15,7 @@ For a selected matched entry, the detail pane SHALL show whether the game is alr
 
 #### Scenario: Membership cannot be read
 - **WHEN** GameNode cannot be reached while the detail pane loads membership
-- **THEN** the cached state, if any, stays visible, Add to GameNode is disabled with an explanation, and nothing is sent
+- **THEN** the cached state, if any, stays visible, and Add to GameNode saves the addition on this computer until it can be sent
 
 #### Scenario: Changed on the web
 - **WHEN** the cache says Planned, the user changed the game to Playing on the web, and then selects it
@@ -34,8 +34,12 @@ Add to GameNode SHALL open a dialog where the user picks one status (Playing, Fi
 - **THEN** the dialog shows that status, as GameNode will apply it, before the user confirms
 
 #### Scenario: Request fails
-- **WHEN** the create request fails or is rejected
+- **WHEN** GameNode refuses the create request
 - **THEN** a localized error is shown, the dialog keeps the user's choices, and the user can retry
+
+#### Scenario: Add offline
+- **WHEN** the user confirms while GameNode cannot be reached
+- **THEN** the game shows the chosen status, and the application says that the addition is saved on this computer and goes to GameNode later
 
 ### Requirement: Explicit editing of a detected game
 The application SHALL offer Edit for a matched entry already in the GameNode library, filled with its
@@ -50,8 +54,12 @@ SHALL NOT become an entry.
 - **AND** its platforms and completion date are preserved according to the server’s status rules
 
 #### Scenario: Edit save fails
-- **WHEN** saving an edit fails
+- **WHEN** GameNode refuses an edit
 - **THEN** the choices are retained for retry
+
+#### Scenario: Edit offline
+- **WHEN** the user confirms an edit while GameNode cannot be reached
+- **THEN** the choices show at once and wait until they can be sent
 
 #### Scenario: Existing collections cannot be loaded
 - **WHEN** the dialog cannot load all existing collection choices
@@ -69,7 +77,7 @@ The application SHALL check that the game is not already in the user's GameNode 
 - **THEN** the application does not send the create request and shows the existing status
 
 ### Requirement: Add several games at once
-With several matched entries selected, Add to GameNode SHALL apply one status and set of collections to every selected game that is not already in the user's GameNode library. The result SHALL be shown as a notification saying how many games were added, already present, skipped or failed, with Undo and View on GameNode when at least one game was added.
+With several matched entries selected, Add to GameNode SHALL apply one status and set of collections to every selected game that is not already in the user's GameNode library. The result SHALL be shown as a notification saying how many games were added, already present, saved for later, skipped or failed, with Undo and View on GameNode when at least one game was added.
 
 #### Scenario: Mixed multi-selection
 - **WHEN** the user adds five selected games, one of which is already in their GameNode library and one unmatched
@@ -94,11 +102,15 @@ With a verified session, the application SHALL read every entry of the user's Ga
 - **THEN** the previous cache stays unchanged and the read is retried at the next rescan
 
 ### Requirement: Undo an add
-After an add creates entries, its notification SHALL offer Undo while shown. Undo SHALL delete exactly the entries that add created, never entries that were already present, then refresh those games and report the result.
+After an add creates entries, its notification SHALL offer Undo while shown. Undo SHALL delete exactly the entries that add created, never entries that were already present, then refresh those games and report the result. An addition that still waits SHALL be undone without a request.
 
 #### Scenario: Undo a multi-add
 - **WHEN** an add creates three entries, skips one already present, and the user chooses Undo
 - **THEN** the three created entries are deleted from the GameNode library, the existing one is untouched, and a notification confirms the undo
+
+#### Scenario: Undo an addition that waits
+- **WHEN** the user undoes an addition made offline that was not sent
+- **THEN** the game is not in the library any more and nothing is sent
 
 #### Scenario: Undo fails
 - **WHEN** a delete request fails during Undo
@@ -110,6 +122,10 @@ Change status, from the batch bar, the multi-selection detail pane or the contex
 #### Scenario: Mixed selection
 - **WHEN** three games are selected, two in the library, and the user chooses Change status › Finished
 - **THEN** the two games become Finished, and the notification says the status changed for 2 games and 1 not on GameNode was skipped
+
+#### Scenario: Offline
+- **WHEN** the user changes the status of two library games while GameNode cannot be reached
+- **THEN** both show the new status, and the notification says that the changes are saved here and go to GameNode later
 
 ### Requirement: Add to a collection
 Add to collection, from the context menu or the multi-selection detail pane, SHALL list the user's collections and add every selected game already in the GameNode library to the chosen one, keeping its status and existing collections. It SHALL be disabled with "Add to GameNode first" when no selected game is in the library.
@@ -164,7 +180,7 @@ The add and edit dialog SHALL let the user create a new collection by name throu
 - **THEN** the create action is disabled
 
 ### Requirement: Batch add shows per-game progress
-Adding several games SHALL show each selected game with its outcome as it happens (waiting, adding, added, already in the library, skipped with no GameNode match, or failed) and overall progress. Unmatched games SHALL be listed as skipped and SHALL NOT stop the others. Hiding the dialog SHALL NOT cancel the run; the remaining games SHALL keep being added and the final result SHALL be reported as a notification.
+Adding several games SHALL show each selected game with its outcome as it happens (waiting, adding, added, already in the library, saved for later, skipped with no GameNode match, or failed) and overall progress. Unmatched games SHALL be listed as skipped and SHALL NOT stop the others. Hiding the dialog SHALL NOT cancel the run; the remaining games SHALL keep being added and the final result SHALL be reported as a notification.
 
 #### Scenario: Progress with a skipped game
 - **WHEN** the user adds three selected games and one has no GameNode match
@@ -176,4 +192,4 @@ Adding several games SHALL show each selected game with its outcome as it happen
 
 #### Scenario: Sign-out during a hidden run
 - **WHEN** the account signs out or changes while a hidden run is still adding games
-- **THEN** no further create request is sent and the notification reports the games that were not added
+- **THEN** no further create request is sent, and the remaining additions wait for that account

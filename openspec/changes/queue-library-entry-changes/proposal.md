@@ -22,7 +22,8 @@ A change of a GameNode library entry can disappear without a word.
 
 - A change that the user makes at the same moment on the website. The server has no version of an entry to compare.
 - Favorites and ratings: they have their own addresses and do not write the entry.
-- A list of waiting changes on the screen, and keeping them after the app ends.
+- A list of waiting changes on the screen, and keeping them after the app ends. The change
+  `save-library-changes-offline` adds both.
 
 ## Capabilities
 

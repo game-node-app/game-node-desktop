@@ -319,9 +319,15 @@ priv fn ll_check_rows_and_leaves(d: ui.engine.Decl, l: ui.engine.Laid, s: ui.eng
         }
         if !vis || !(r.w > 0.5 && r.h > 0.5) { continue }
         if (k is ui.engine.Kind.Text | ui.engine.Kind.Button) && d.text_len[i] > 0u32 && !ll_is_field(fields, i) {
-            if k is ui.engine.Kind.Text && s.style[i].text_trim != ui.TextTrim.Cap && r.h > d.font[i].effective_pt() * ui.engine.RUN_WRAP_HEIGHT_RATIO {
-                if i < l.nat.len() && l.nat[i].h > r.h + cfg.overflow_tol_pt {
-                    ll_push(mut out, .ContentOverflow, i, i, "wrapped multiline text height exceeds assigned box", ui.Rect.new(r.x, r.y, r.w, l.nat[i].h), r, l.nat[i].h, r.h)
+            let sy = s.scale_y_at(i)
+            if k is ui.engine.Kind.Text && s.style[i].text_trim != ui.TextTrim.Cap
+                && r.h > d.font[i].effective_pt() * ui.engine.RUN_WRAP_HEIGHT_RATIO * sy
+            {
+                if i < l.nat.len() {
+                    let nat_h = l.nat[i].h * sy
+                    if nat_h > r.h + cfg.overflow_tol_pt {
+                        ll_push(mut out, .ContentOverflow, i, i, "wrapped multiline text height exceeds assigned box", ui.Rect.new(r.x, r.y, r.w, nat_h), r, nat_h, r.h)
+                    }
                 }
             } else if i < l.line.len() {
                 let scale_x = s.scale_at(i)
@@ -1492,7 +1498,7 @@ priv fn ll_compute_bands(d: ui.engine.Decl, s: ui.engine.Shown, pal: ui.Theme, t
                             run_tr, size_pt, s.scale_at(i), s.scale_y_at(i),
                         )
                     }
-                    let tr = ui.Rect.new(run_tr.x + dx, run_tr.y + dy, run_tr.w, run_tr.h)
+                    let tr = ui.Rect.new(run_tr.x + dx * s.scale_at(i), run_tr.y + dy * s.scale_y_at(i), run_tr.w, run_tr.h)
                     let run_clip = if has_field || is_ml {
                         let (own, own_r) = ui.engine.clip_rounded_to(clip, s.clip_radii_at(i), at, ui.engine.resolve_corner_radii(st, at))
                         let zero_r: [f32; 4] = [0.0, 0.0, 0.0, 0.0]

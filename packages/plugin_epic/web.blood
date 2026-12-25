@@ -104,6 +104,11 @@ fn titles(h: Hosts, token: str, space: str, ids: Vec<str>) -> Map<str, str> need
 pub struct Games { pub list: Vec<gn.plugin.Owned> = [], pub counters: Map<str, str> = Map.new() }
 
 pub fn owned_games(h: Hosts, token: str) -> Games needs { gn.net.Http } fails { gn.plugin.Fault } {
+    owned_games_known(h, token, Map.new())?
+}
+
+/// The same, using the names already kept for the ids of the account so a sync only asks the catalog for new games.
+pub fn owned_games_known(h: Hosts, token: str, known: Map<str, str>) -> Games needs { gn.net.Http } fails { gn.plugin.Fault } {
     let out = Games {}
     let spaces: Map<str, Vec<(str, str)>> = Map.new()
     let seen: Set<str> = Set.new()
@@ -112,6 +117,13 @@ pub fn owned_games(h: Hosts, token: str) -> Games needs { gn.net.Http } fails { 
         if app.is_empty() { continue }
         if !counter.is_empty() && !out.counters.contains(counter) { out.counters.insert(counter, app.clone()) }
         if space.is_empty() || item.is_empty() || std.text.lower(space) == "ue" || !seen.insert(app.clone()) { continue }
+        if known.lookup(app.clone()) is .Some(name) {
+            let g = gn.plugin.Owned { id: app.clone(), name: name.clone() }
+            g.fields.insert("namespace", space.clone())
+            g.fields.insert("catalog_item_id", item.clone())
+            out.list.push(g)
+            continue
+        }
         let list = spaces.lookup(space) ?? []
         list.push((app, item))
         spaces.insert(space, list)

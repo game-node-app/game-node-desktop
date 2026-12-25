@@ -168,6 +168,32 @@ test "the names of the owned games are those of their ids" {
     assert names.len() == 1u64 && names.lookup("A1") == Option.Some("Fir Tale")
 }
 
+test "the manifest names the console sign-in hosts" {
+    provide { std.sys.Host } {
+        let path = "${std.os.env("PWD") ?? "."}/packages/plugin_epic/plugin.json"
+        let m = gn.plugin.Manifest.read(std.sys.Fs.read(path)?, true)?
+        let .Some(login) = m.provider.login else { assert false; return }
+        for host in ["live.com", "microsoft.com", "xboxlive.com", "playstation.com", "sonyentertainmentnetwork.com", "nintendo.com", "google.com", "steampowered.com", "facebook.com", "apple.com"] {
+            assert login.hosts.contains(host)
+        }
+    }
+}
+
+test "a known name does not ask the catalog again" {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move asked)
+    let answers: Map<str, (u32, str)> = Map.new()
+    answers.insert("https://l/library/api/public/items?includeMetadata=true", (200u32, "{\"responseMetadata\":{},\"records\":[{\"appName\":\"Fir\",\"namespace\":\"n\",\"catalogItemId\":\"1\",\"artifactId\":\"A1\"}]}"))
+    let known: Map<str, str> = Map.new()
+    known.insert("Fir", "Fir Tale")
+    provide { gn.net.Http.Fake(answers, asked) } {
+        let g = owned_games_known(t_hosts(), "now", known)?
+        assert g.list.len() == 1u64 && g.list[0].name == "Fir Tale" && g.list[0].fields.lookup("namespace") == Option.Some("n")
+        let sent = std.sync.Shared.with_mutex(asked, |mut l| l.clone())
+        assert sent.len() == 1u64 && sent[0].url.contains("/library/api/public/items")
+    }
+}
+
 test "linked folders of the launcher and of a game are followed" {
     if std.os.windows() { return }
     provide { std.sys.Host } {

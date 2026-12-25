@@ -23,7 +23,8 @@ layer gn.plugin_sdk.Store.Epic: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, 
     }
     fn session(credential: str) -> gn.plugin.Session fails { gn.plugin.Fault } { open_session(Hosts {}, credential)? }
     fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } {
-        let g = owned_games(Hosts {}, session.token)?
+        let known = try { gn.plugin.decode<Got>(gn.plugin_sdk.Link.call("storage.get", "{\"key\":\"$NAMES\"}")?)?.value ?? Map.new() } catch { _ => Map.new() }
+        let g = owned_games_known(Hosts {}, session.token, known)?
         // The play time comes later, in another start of this program, and a scan needs the names of the games.
         let _ = try { let _ = gn.plugin_sdk.Link.call("storage.put", gn.plugin.encode(Put { key: COUNTERS, value: g.counters.clone() }))?; true } catch { _ => false }
         let names = names_of(g.list.clone())

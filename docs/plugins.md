@@ -16,6 +16,26 @@ Plugins of the earlier editions of GameNode Desktop (messages 1.x) do not work, 
 translates them: the messages and `plugin.json` changed. The app refuses such a package or bundle and says that
 it was made for an older GameNode. Build the plugin again for messages 2.0.0.
 
+## Why not gRPC or Protobuf
+
+The earlier edition of GameNode Desktop was in Rust and connected plugins with gRPC and
+Protobuf over local sockets and named pipes. The Blood edition uses one JSON message per line
+on standard input and output instead.
+
+This is a choice, not a limit of Blood:
+
+- The app, the host and the SDK are Blood. Blood has `std.json` and pipes between programs, but
+  the toolchain has no gRPC or Protobuf package. To use them, we would need a Protobuf compiler,
+  generated code and an outside runtime. Blood can call C, so it can do this, but it would break
+  the rule that our code is Blood.
+- A plugin gets no address and no key. It holds the ends of two pipes, and nobody else can
+  reach them. The system is the same on Windows and Linux.
+- Any language can write a plugin without generated stubs. The cost is that a `.proto` file
+  does not check the messages: the types are Blood structs with `std.Json`, and this guide is
+  the reference. A question also has one answer, not a stream of messages.
+- The earlier edition carried a `protoc` binary for its build. Its Go gRPC example was
+  removed because it needed Go and `protoc` in CI.
+
 ## Start from an example
 
 - `examples/plugins/shelf`: a provider that finds the games in a folder.

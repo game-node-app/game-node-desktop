@@ -1,0 +1,3 @@
+- Agora você pode verificar atualizações com um jogo aberto. A mensagem que pede para fechar um jogo diz qual é o jogo e o motivo.
+- O app agora se chama apenas GameNode Desktop no menu Iniciar, na barra de tarefas e nas suas pastas. Os dados ficam em uma pasta nova: %LOCALAPPDATA%\GameNode Desktop no Windows e ~/.local/share/gamenode no Linux.
+- Programas da Steam que não são jogos, como o Wallpaper Engine, não contam mais como jogo aberto no Windows e não impedem mais as atualizações do app.

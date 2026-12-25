@@ -36,7 +36,8 @@ the code; it was not run. On Windows, `NavigationStarting` is only for the page 
   `NotSet` (another program is still the handler).
 
 `claim_scheme` uses both. The applications folder comes from `main.blood`: an absolute `XDG_DATA_HOME`, or
-`~/.local/share`, as in `paths.blood`. On Windows a failed write to the registry is `NotSet`.
+`~/.local/share`, as in `paths.blood`. On Windows a failed write to the registry is `NotSet`. A folder that is not absolute is `NotWritten`
+and nothing is written, so that an empty setting never puts the entry in the present folder of the process.
 
 ### D2. The waiting window shows the reason
 
@@ -98,7 +99,9 @@ At the start of a navigation, WebKitGTK 4.1 does not tell a frame from the page 
   clicked;
 - response for a frame: goes on.
 
-The decision is a function without WebKit types, so that a test can call it. New windows do not change. The app takes cookies
+The decision is a function without WebKit types, so that a test can call it. It is `gnlogin_decide` in the Linux shim, and uses GLib to read the address. At the start, a
+refused address (not `https`, or with a user name) does not open in the browser, also after a click. The answer for a frame
+that is not `https` is refused too. New windows do not change. The app takes cookies
 and values only at `origin` of the manifest, and that does not change either.
 
 *Rejected:* an extension in the web process, which knows the frame at the start. It is one more library to build and ship for

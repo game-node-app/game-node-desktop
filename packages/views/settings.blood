@@ -6,19 +6,29 @@ struct TopicInfo { topic: Topic, icon: gn.uikit.IconName, title: str, note: str,
 
 const NAV_W: f32 = 232.0
 
-fn topics() -> Vec<(str, Vec<TopicInfo>)> {
+/// The rows that `need` lets the page show.
+fn rows_if(a: App, need: Need, rows: Vec<str>) -> Vec<str> { if a.shows(need) { rows } else { [] } }
+
+fn joined(parts: Vec<Vec<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in parts { for r in p { out.push(r.clone()) } }
+    out
+}
+
+/// The pages and the rows that they show on this system, for the search.
+fn topics(a: App) -> Vec<(str, Vec<TopicInfo>)> {
     [
         ("settings.shell.navGroup.account", [
             TopicInfo { topic: .Account, icon: .User, title: "settings.nav.accountSync", note: "settings.account.description", rows: ["settings.account.syncWithGamenode", "settings.account.playtimeSource", "settings.account.lastSync", "settings.account.whatIsSynced", "settings.account.openProfile"] }
         ])
         ("settings.shell.navGroup.library", [
             TopicInfo { topic: .Stores, icon: .DeviceGamepad2, title: "settings.nav.stores", note: "settings.stores.description", rows: ["settings.stores.includeShared", "settings.stores.credentials", "settings.stores.detected", "settings.stores.rescan", "settings.stores.showHidden"] }
-            TopicInfo { topic: .DrmFree, icon: .Folder, title: "settings.nav.drmFree", note: "settings.drmFree.description", rows: ["settings.drmFree.checkAll", "settings.drmFree.watchedFolders", "settings.drmFree.addFolder", "settings.drmFree.discovery.onStart", "settings.drmFree.discovery.realtime", "settings.drmFree.ignored", "settings.drmFree.addFromExecutable"] }
-            TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed", "copies.lastLabel", "copies.restoreLabel", "copies.folderLabel"] }
+            TopicInfo { topic: .DrmFree, icon: .Folder, title: "settings.nav.drmFree", note: "settings.drmFree.description", rows: rows_if(a, .Local, ["settings.drmFree.checkAll", "settings.drmFree.watchedFolders", "settings.drmFree.addFolder", "settings.drmFree.discovery.onStart", "settings.drmFree.discovery.realtime", "settings.drmFree.ignored", "settings.drmFree.addFromExecutable"]) }
+            TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: joined([rows_if(a, .Local, ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"]), ["copies.lastLabel", "copies.restoreLabel", "copies.folderLabel"]]) }
         ])
         ("settings.shell.navGroup.app", [
-            TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", note: "settings.general.description", rows: ["settings.general.startWithWindows", "settings.general.startMinimized", "settings.general.closeToTray", "settings.general.sessionRecap", "settings.general.defaultView", "settings.general.coverSize", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"] }
-            TopicInfo { topic: .Tools, icon: .Tool, title: "settings.nav.tools", note: "settings.tools.description", rows: ["settings.tools.supportedTools", "settings.tools.autoCheck", "settings.tools.defaultChannel", "settings.tools.downloadCache", "settings.tools.clearCache"] }
+            TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", note: "settings.general.description", rows: joined([rows_if(a, .Background, ["settings.general.startWithWindows", "settings.general.startMinimized", "settings.general.closeToTray"]), ["settings.general.sessionRecap", "settings.general.defaultView", "settings.general.coverSize", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"]]) }
+            TopicInfo { topic: .Tools, icon: .Tool, title: "settings.nav.tools", note: "settings.tools.description", rows: joined([rows_if(a, .Tools, ["settings.tools.supportedTools", "settings.tools.autoCheck", "settings.tools.defaultChannel"]), rows_if(a, .ToolCache, ["settings.tools.downloadCache", "settings.tools.clearCache"])]) }
             TopicInfo { topic: .Plugins, icon: .Puzzle, title: "settings.nav.plugins", note: "settings.plugins.description", rows: ["settings.plugins.filter.all", "settings.plugins.permissions", "settings.plugins.details", "settings.plugins.communityNote"] }
             TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", note: "settings.about.description", rows: ["updates.title", "updates.check", "updates.auto", "settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
         ])
@@ -41,7 +51,7 @@ fn topic_matches(a: App, t: TopicInfo, q: str) -> bool {
 fn first_topic(a: App) -> Option<Topic> {
     let q = a.settings_query()
     if q.is_empty() { return .None }
-    for g in topics() { for t in g.1 { if topic_matches(a, t, q) { return .Some(t.topic) } } }
+    for g in topics(a) { for t in g.1 { if topic_matches(a, t, q) { return .Some(t.topic) } } }
     .None
 }
 
@@ -213,7 +223,7 @@ fn nav_pane(a: App, mut v: ui.View<Msg>) {
         })
         let any = false
         let n: u64 = 0
-        for g in topics() {
+        for g in topics(a) {
             let list: Vec<TopicInfo> = []
             for t in g.1 { if topic_matches(a, t, q) { list.push(t.clone()) } }
             n += 1u64
@@ -249,7 +259,7 @@ fn page(a: App, mut v: ui.View<Msg>, w: f32) {
     let (title, note) = topic_text(a)
     let checking = a.snap.local.discovery_scanning
     let all = a.topic is .Plugins && !a.snap.plugins.is_empty()
-    let check = a.topic is .DrmFree && a.snap.info.windows
+    let check = a.topic is .DrmFree && has_local(a)
     v.row("head", ui.Box { h: .Hug, gap: 12.0, align: .End }, |mut v| {
         let room = w - (if check { btn_w(mut v, a.t("settings.drmFree.checkAll"), true) + 12.0 } else if all { let names = plugin_filters(a); segment_w(mut v, names) + 16.0 } else { 0.0 })
         v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 4.0 }, |mut v| {
@@ -273,7 +283,7 @@ fn page(a: App, mut v: ui.View<Msg>, w: f32) {
 }
 
 fn topic_text(a: App) -> (str, str) {
-    for g in topics() { for t in g.1 { if t.topic == a.topic { return (a.t(t.title), a.t(t.note)) } } }
+    for g in topics(a) { for t in g.1 { if t.topic == a.topic { return (a.t(t.title), a.t(t.note)) } } }
     ("", "")
 }
 
@@ -371,7 +381,7 @@ const COPIES: [u64; 4] = [5, 10, 20, 50]
 
 fn general_page(a: App, mut v: ui.View<Msg>, w: f32) {
     let p = a.snap.preferences.clone()
-    if a.snap.info.windows && a.snap.info.background_supported {
+    if has_background(a) {
         group(mut v, "start", a.t("settings.general.startup"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
             switch_line(a, mut v, "a", w, "settings.general.startWithWindows", "${a.t("settings.general.startWithWindowsHelp")} ${a.t("settings.general.startWithWindowsInstalledOnly")}", p.start_with_windows, .Do(.Preference(.StartWithWindows(!p.start_with_windows))))
             switch_line(a, mut v, "b", w, "settings.general.startMinimized", "", p.start_minimized, .Do(.Preference(.StartMinimized(!p.start_minimized))))

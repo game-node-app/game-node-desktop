@@ -14,6 +14,15 @@ pub fn registration_id(key: str) -> str { if key.contains(":") { gn.contract.sav
 /// The app can copy the saves of this game: of a game of a store only while it is installed, on Windows.
 fn has_saves(a: App, r: gn.contract.Row) -> bool { gn.contract.is_manual_key(r.key) || (a.snap.info.windows && r.installed) }
 
+/// DRM-free games and watched folders work only on Windows.
+fn has_local(a: App) -> bool { a.snap.info.windows }
+/// Start with the system and the tray: Windows, with a tray.
+fn has_background(a: App) -> bool { a.snap.info.windows && a.snap.info.background_supported }
+/// Game tools work only on Windows.
+fn has_tools(a: App) -> bool { a.snap.info.windows }
+/// Elsewhere a tool that an earlier version installed can still be removed.
+fn offers_tools(a: App, key: str) -> bool { has_tools(a) || a.snap.tools.installed.any(|t| t.0 == key) }
+
 pub fn tool_summary(a: App, key: str) -> str {
     let parts: Vec<str> = []
     for (k, t) in a.snap.tools.installed {
@@ -381,7 +390,7 @@ fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32)
         if r.installed { fact(mut v, "size", a.t("Library::Size on disk"), if r.size_bytes is .Some(b) { bytes_text(a, b) } else { "" }, a.t("Library::Unknown"), false, .None, .None, room * 0.5) }
         if gn.contract.is_manual_key(r.key) { return }
         fact(mut v, "count", a.t("Detail::Playtime counter"), if r.playtime.source is .Store { r.provider_name.clone() } else { a.t("Detail::Internal") }, "", false, .None, .None, room * 0.5)
-        fact(mut v, "tools", a.t("Detail::Game tools"), tools, a.t("Detail::None"), false, .Some(.Success), if d.running || r.running { .None } else { .Some(.Do(.Tool(.Open(r.key.clone())))) }, room * 0.6)
+        if offers_tools(a, r.key) { fact(mut v, "tools", a.t("Detail::Game tools"), tools, a.t("Detail::None"), false, .Some(.Success), if d.running || r.running { .None } else { .Some(.Do(.Tool(.Open(r.key.clone())))) }, room * 0.6) }
         if d.running || r.running { warn(mut v, "run", a.t("Library::Running"), room) }
     })
 }
@@ -431,7 +440,7 @@ fn local_sections(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: 
         section_head(mut v, a.t("Detail::Tools and protection"), "", false, .None)
         v.col("rows", ui.Box { h: .Hug }, |mut v| {
             fact(mut v, "p", a.t("Detail::Local save protection"), if protected(a, id) { a.t("Detail::Active") } else { "" }, a.t("Detail::Off"), false, .Some(.Success), .Some(open_saves(r.key)), 120.0)
-            fact(mut v, "t", a.t("Detail::Game tools"), tool_summary(a, r.key), none, true, .Some(.Success), if d.running || r.running { .None } else { .Some(.Do(.Tool(.Open(r.key.clone())))) }, room * 0.6)
+            if offers_tools(a, r.key) { fact(mut v, "t", a.t("Detail::Game tools"), tool_summary(a, r.key), none, true, .Some(.Success), if d.running || r.running { .None } else { .Some(.Do(.Tool(.Open(r.key.clone())))) }, room * 0.6) }
         })
         if d.running || r.running { warn(mut v, "run", a.t("Library::Running"), room) }
     })

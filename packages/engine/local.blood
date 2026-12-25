@@ -208,7 +208,7 @@ fn local_input(mut c: Core, i: gn.contract.LocalInput) {
         .Relocate(id) => pick_game(mut c, id)
         .Save(r) => save_game(mut c, r)
         .Remove { id, allow_rediscovery } => remove_game(mut c, id, allow_rediscovery)
-        .AddWatch => c.jobs.push(.Local(.PickWatch(host_texts(c).pick_watch)))
+        .AddWatch => { if c.setup.windows { c.jobs.push(.Local(.PickWatch(host_texts(c).pick_watch))) } else { local_failed(mut c, not_here()) } }
         .RemoveWatch(id) => { for w in c.local.watches.clone() { if w.id == id { put_watch(mut c, gn.store.Watch { enabled: false, ..w.clone() }) } } }
         .CheckWatches => discover(mut c, "")
         .ResetIgnores => reset_ignores(mut c)
@@ -440,6 +440,7 @@ fn discover(mut c: Core, only: str) {
 fn local_check_watches(mut c: Core) { c.local.next_look = 0 }
 
 fn watch_picked(mut c: Core, id: str, path: str, error: str) {
+    if !c.setup.windows { local_failed(mut c, not_here()); return }
     local_failed(mut c, error)
     if path.is_empty() { return }
     let w = gn.store.Watch { id: id.clone(), path: path.clone() }

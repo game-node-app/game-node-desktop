@@ -1,0 +1,161 @@
+namespace gn.os
+
+/// What `xdg-mime` knows in a test: the handler of `x-scheme-handler/app.gamenode`, and how the tool behaves.
+/// `missing`: there is no tool. `broken`: it ends with an error. `stubborn`: it says yes, but the desktop keeps
+/// its own handler.
+struct Mime { handler: str = "", missing: bool = false, broken: bool = false, stubborn: bool = false }
+
+layer Desk.Mime(lab: std.sync.Shared<std.sync.Mutex<Mime>>): Desk {
+    fn secret_get(name: str) -> str fails { DeskError } { fail DeskError.NotFound }
+    fn secret_set(name: str, value: str) -> () fails { DeskError } {}
+    fn secret_delete(name: str) -> () fails { DeskError } {}
+    fn pick_file(title: str, kind: str, patterns: str) -> str fails { DeskError } { fail DeskError.Cancelled }
+    fn pick_folder(title: str) -> str fails { DeskError } { fail DeskError.Cancelled }
+    fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { DeskError } { fail DeskError.Cancelled }
+    fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError } { [] }
+    fn inspect(path: str) -> FileFacts fails { DeskError } { fail DeskError.NotFound }
+    fn folder(path: str) -> str fails { DeskError } { path.clone() }
+    fn programs(folder: str) -> (Vec<FileFacts>, bool) fails { DeskError } { ([], false) }
+    fn unpack(archive: str, dest: str, limit: u64) -> Vec<Packed> fails { DeskError, BadPackage } { fail DeskError.NotFound }
+    fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { DeskError } {
+        if args.len() < 4u64 || args[0] != "xdg-mime" || args[3] != "x-scheme-handler/app.gamenode" && args[2] != "x-scheme-handler/app.gamenode" { fail DeskError.Failed }
+        let (missing, code, out): (bool, i64, str) = std.sync.Shared.with_mutex(lab, |mut m| {
+            if m.missing { return (true, 0i64, "") }
+            if m.broken { return (false, 2, "") }
+            if args[1] == "query" { return (false, 0, if m.handler.is_empty() { "" } else { "${m.handler}\n" }) }
+            if !m.stubborn { m.handler = args[2].clone() }
+            (false, 0, "")
+        })
+        if missing { fail DeskError.NotFound }
+        (code, out)
+    }
+    fn spawn(dir: str, args: Vec<str>) -> u32 fails { DeskError } { fail DeskError.Failed }
+    fn stop(pid: u32) -> () fails { DeskError } {}
+    fn open(target: str) -> () fails { DeskError } {}
+    fn copy_text(text: str) -> () fails { DeskError } {}
+    fn reg_get(key: str, name: str) -> Option<str> { .None }
+    fn reg_set(key: str, name: str, value: str) -> () fails { DeskError } {}
+    fn reg_delete(key: str, name: str) -> () fails { DeskError } {}
+}
+
+fn handler_of(lab: std.sync.Shared<std.sync.Mutex<Mime>>) -> str { std.sync.Shared.with_mutex(lab, |mut m| m.handler.clone()) }
+
+fn trouble_of(dir: str, exe: str) -> Option<HandlerTrouble> needs { Desk, std.sys.Fs } { try { register_handler(dir, "x.desktop", "GameNode", exe, "app.gamenode")?; .None } catch { t => .Some(t) } }
+
+fn entry(exe: str) -> str { "[Desktop Entry]\nType=Application\nName=GameNode\nExec=\"$exe\" %u\nMimeType=x-scheme-handler/app.gamenode;\n" }
+
+fn text_of(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+test "the folder of the entries follows XDG_DATA_HOME" {
+    assert applications_dir("/data/me", "/home/ana") == "/data/me/applications"
+    assert applications_dir("", "/home/ana") == "/home/ana/.local/share/applications"
+    assert applications_dir("relative", "/home/ana") == "/home/ana/.local/share/applications"
+}
+
+test "the entry is written in the folder that the app gives" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-scheme-place")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Mime>> = std.sync.Shared.new_mutex(Mime {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { Desk.Mime(lab) } {
+            let apps = "${temp.path()}/data/applications"
+            let exe = "${temp.path()}/Game Node/gamenode"
+            let (before, trouble) = claim_scheme("app.gamenode", exe, apps)
+            assert before == "" && trouble is .None
+            let own = desktop_file(exe)
+            assert own.starts_with("gamenode-blood-") && own.len() == 31u64
+            assert text_of("$apps/$own").contains("\nExec=\"$exe\" %u\n") && text_of("$apps/$own").contains("\nMimeType=x-scheme-handler/app.gamenode;\n")
+            assert handler_of(lab) == own
+            assert !(std.sys.Fs.exists("${temp.path()}/.local") ?? false)
+        }
+    }
+}
+
+test "the registration says why it did not work" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-scheme-trouble")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Mime>> = std.sync.Shared.new_mutex(Mime {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { Desk.Mime(lab) } {
+            let apps = "${temp.path()}/applications"
+            let exe = "${temp.path()}/a b/gamenode"
+            std.sync.Shared.with_mutex(lab, |mut m| { m.missing = true })
+            assert scheme_handler("app.gamenode") is .Unknown
+            assert trouble_of(apps, exe) == .Some(.NoTool)
+            std.sync.Shared.with_mutex(lab, |mut m| { m.missing = false; m.broken = true })
+            assert scheme_handler("app.gamenode") is .Unknown
+            assert trouble_of(apps, exe) == .Some(.NotSet)
+            std.sync.Shared.with_mutex(lab, |mut m| { m.broken = false; m.stubborn = true; m.handler = "browser.desktop" })
+            assert scheme_handler("app.gamenode") == .Named("browser.desktop")
+            assert trouble_of(apps, exe) == .Some(.NotSet)
+            // A file where the folder should be.
+            std.sys.Fs.write("${temp.path()}/file", std.bytes.of_str("x"))?
+            assert trouble_of("${temp.path()}/file/applications", exe) == .Some(.NotWritten)
+            std.sync.Shared.with_mutex(lab, |mut m| { m.stubborn = false; m.handler = "" })
+            assert scheme_handler("app.gamenode") is .Nobody
+            assert trouble_of(apps, exe) is .None
+            assert scheme_handler("app.gamenode") == .Named("x.desktop")
+            assert text_of("$apps/x.desktop").contains("\nExec=\"$exe\" %u\n")
+        }
+    }
+}
+
+test "a second copy gives the address back to the first one" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-scheme-copies")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Mime>> = std.sync.Shared.new_mutex(Mime {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { Desk.Mime(lab) } {
+            let apps = "${temp.path()}/applications"
+            let (a, b) = ("${temp.path()}/a/gamenode", "${temp.path()}/b/gamenode")
+            for exe in [a.clone(), b.clone()] { std.sys.Fs.make_dir_all(folder_of(exe))?; std.sys.Fs.write(exe, std.bytes.of_str("x"))? }
+            let _ = claim_scheme("app.gamenode", a, apps)
+            let entry_a = text_of("$apps/${desktop_file(a)}")
+            let (before, trouble) = claim_scheme("app.gamenode", b, apps)
+            assert before == desktop_file(a) && trouble is .None && handler_of(lab) == desktop_file(b)
+            release_scheme("app.gamenode", before)
+            assert handler_of(lab) == desktop_file(a) && text_of("$apps/${desktop_file(a)}") == entry_a
+        }
+    }
+}
+
+test "the old entry and the entries of programs that are gone are not given the address back" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-scheme-old")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Mime>> = std.sync.Shared.new_mutex(Mime {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { Desk.Mime(lab) } {
+            let apps = "${temp.path()}/applications"
+            std.sys.Fs.make_dir_all(apps)?
+            let (me, other) = ("${temp.path()}/me/gamenode", "${temp.path()}/other/gamenode")
+            for exe in [me.clone(), other.clone()] { std.sys.Fs.make_dir_all(folder_of(exe))?; std.sys.Fs.write(exe, std.bytes.of_str("x"))? }
+            // The entry of earlier versions that names this program goes.
+            std.sys.Fs.write("$apps/gamenode-blood.desktop", std.bytes.of_str(entry(me)))?
+            std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "gamenode-blood.desktop" })
+            assert claim_scheme("app.gamenode", me, apps).0 == ""
+            assert !(std.sys.Fs.exists("$apps/gamenode-blood.desktop") ?? true)
+            // The one of another copy stays and gets the address back.
+            std.sys.Fs.write("$apps/gamenode-blood.desktop", std.bytes.of_str(entry(other)))?
+            std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "gamenode-blood.desktop" })
+            assert claim_scheme("app.gamenode", me, apps).0 == "gamenode-blood.desktop"
+            assert std.sys.Fs.exists("$apps/gamenode-blood.desktop") ?? false
+            // A copy that was moved or removed: its entry goes.
+            let gone = "${temp.path()}/gone/gamenode"
+            std.sys.Fs.write("$apps/${desktop_file(gone)}", std.bytes.of_str(entry(gone)))?
+            std.sync.Shared.with_mutex(lab, |mut m| { m.handler = desktop_file(gone) })
+            assert claim_scheme("app.gamenode", me, apps).0 == ""
+            assert !(std.sys.Fs.exists("$apps/${desktop_file(gone)}") ?? true)
+            // Another program keeps its entry.
+            std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "browser.desktop" })
+            assert claim_scheme("app.gamenode", me, apps).0 == "browser.desktop"
+        }
+    }
+}

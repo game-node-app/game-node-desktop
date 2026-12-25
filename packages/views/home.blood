@@ -135,7 +135,7 @@ fn welcome(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
         gn.uikit.gap_v(mut v, "g", 4.0)
         v.row("a", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
             gn.uikit.button(mut v, "all", a.t("home.seeGames"), gn.uikit.Btn { kind: if l.home.choices > 0u64 { .Secondary } else { .Primary }, icon: .Some(.Books) }, .Scope(.All))
-            gn.uikit.button(mut v, "dir", a.t("home.searchFolder"), gn.uikit.Btn { icon: .Some(.FolderSearch) }, .Do(.Local(.AddWatch)))
+            if has_local(a) { gn.uikit.button(mut v, "dir", a.t("home.searchFolder"), gn.uikit.Btn { icon: .Some(.FolderSearch) }, .Do(.Local(.AddWatch))) }
             gn.uikit.button(mut v, "store", a.t("Library::Connect a store"), gn.uikit.Btn { kind: .Ghost }, .Settings(.Stores))
         })
     })

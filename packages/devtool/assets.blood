@@ -9,7 +9,7 @@ fn fetch(url: str, sha256: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.
     let dir = "${root()}/dist/download"
     let file = "$dir/$sha256"
     make_folder(dir)?
-    let _ = run(["curl", "-fsSL", "--proto", "=https", "--connect-timeout", "60", "--retry", "4", "--retry-all-errors", "-o", file.clone(), url.clone()], dir)?
+    let _ = run(["curl", "-fsSL", "--proto", "=https", "--connect-timeout", "60", "--retry", "6", "--retry-all-errors", "-o", file.clone(), url.clone()], dir)?
     let bytes = load(file)?
     remove_folder(dir)?
     if sum(bytes) != sha256 { fail stop("$url gave another file: expected $sha256, got ${sum(bytes)}") }

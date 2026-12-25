@@ -711,13 +711,13 @@ fn first_run(a: App, mut v: ui.View<Msg>) {
         v.col("top", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
             v.row("o", gn.uikit.box_fixed(56.0, 56.0, v.style(gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.radius_round(56.0), .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))))), |mut v| { gn.uikit.icon(mut v, "i", .Books, 28.0, gn.uikit.rgb(gn.uikit.COLOR_PRIMARY), 2.0) })
             gn.uikit.txt(mut v, "t", a.t("Library::Your library is empty"), gn.uikit.Ink { size: 18.0, weight: .SemiBold, lh: 25.2, color: gn.uikit.COLOR_TEXT_PRIMARY })
-            gn.uikit.para(mut v, "b", a.t("Library::Connect a store or choose a DRM-free games folder to get started."), 420.0, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, align: .Center, lh: 18.2 })
+            gn.uikit.para(mut v, "b", a.t(if has_local(a) { "Library::Connect a store or choose a DRM-free games folder to get started." } else { "Library::Connect a store to get started." }), 420.0, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, align: .Center, lh: 18.2 })
         })
         v.col("steps", ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 2.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SECONDARY)), radius: gn.uikit.RADIUS_MD, pad: ui.Insets.all(6.0) }) }, |mut v| {
             let who = user_name(a)
             step_row(mut v, 0u64, a.signed_in(), a.t("Library::Sign in to GameNode"), if who.is_empty() { a.t("Library::Sign in to keep your history") } else { a.t1("Library::Account {} connected", who) }, a.t("Shell::Sign in"), false, .Go(.SignIn))
             step_row(mut v, 1u64, false, a.t("Library::Connect a store"), first_store(a), a.t("Library::Connect"), true, .Settings(.Stores))
-            step_row(mut v, 2u64, false, a.t("Library::Add a DRM-free folder"), a.t("Library::GameNode finds the executables"), a.t("Library::Choose folder…"), false, .Do(.Local(.AddWatch)))
+            if has_local(a) { step_row(mut v, 2u64, false, a.t("Library::Add a DRM-free folder"), a.t("Library::GameNode finds the executables"), a.t("Library::Choose folder…"), false, .Do(.Local(.AddWatch))) }
         })
         gn.uikit.button(mut v, "r", a.t("Library::Rescan"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Lib(.Scan))
     })

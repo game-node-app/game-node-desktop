@@ -218,7 +218,7 @@ fn watch_side(mut v: ui.View<Msg>, x: gn.contract.WatchView, state: str, check: 
 }
 
 fn local_page(a: App, mut v: ui.View<Msg>, w: f32) {
-    if !a.snap.info.windows { unavailable(a, mut v, "settings.drmFree.unsupportedHelp", w); return }
+    if !has_local(a) { unavailable(a, mut v, "settings.drmFree.unsupportedHelp", w); return }
     let l = a.snap.local.clone()
     let p = a.snap.preferences.clone()
     if l.discovery_error is .Some(e) { gn.uikit.callout(mut v, "err", .Danger, .AlertTriangle, "", local_error(a, e), w) }
@@ -304,7 +304,7 @@ fn folder_side(a: App, mut v: ui.View<Msg>, pick: str, moved: bool) {
 
 fn backups_page(a: App, mut v: ui.View<Msg>, w: f32) {
     copies_group(a, mut v, w)
-    if !a.snap.info.windows { unavailable(a, mut v, "settings.backups.unsupportedHelp", w); return }
+    if !has_local(a) { unavailable(a, mut v, "settings.backups.unsupportedHelp", w); return }
     let d = a.draft()
     let changed = a.unsaved()
     group(mut v, "auto", a.t("settings.backups.automaticProtection"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
@@ -406,7 +406,8 @@ fn tool_line(a: App, mut v: ui.View<Msg>, x: gn.contract.ToolCatalogItem, w: f32
 fn tools_page(a: App, mut v: ui.View<Msg>, w: f32) {
     let t = a.snap.tools.clone()
     let p = a.snap.preferences.clone()
-    group(mut v, "all", a.t("settings.tools.supportedTools"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+    if !has_tools(a) { unavailable(a, mut v, "settings.tools.unsupportedHelp", w) }
+    if has_tools(a) { group(mut v, "all", a.t("settings.tools.supportedTools"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
         for x in t.catalog {
             tool_line(a, mut v, x, w)
         }
@@ -416,7 +417,8 @@ fn tools_page(a: App, mut v: ui.View<Msg>, w: f32) {
         line(a, mut v, "chan", w, SettingLine { label: a.t("settings.tools.defaultChannel"), help: a.t("settings.tools.defaultChannelHelp"), side: side_chan }, |mut v| {
             gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: names[0].clone() }, gn.uikit.Segment { label: names[1].clone() }], if p.tool_default_channel is .Stable { 0u64 } else { 1u64 }, 12.0, false, |n| .Do(.Preference(.ToolDefaultChannel(if n == 0u64 { .Stable } else { .Nightly }))))
         })
-    })
+    }) }
+    if !a.shows(.ToolCache) { return }
     let none = t.total_cache_archives == 0u64
     group(mut v, "cache", a.t("settings.tools.downloadCache"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.tools.clearCache"), gn.uikit.Btn { h: 32.0, icon: .Some(.Trash), disabled: none }, .All([.Do(.Tool(.ClearCache)), .Say("settings.toolCacheCleared")]))), |mut v, _| { cache_list(a, mut v) })
 }

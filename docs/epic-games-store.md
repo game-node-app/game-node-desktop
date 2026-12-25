@@ -142,6 +142,9 @@ AppImage, started Prison Architect in each of these states:
 In the second state the launcher stays a child of the program that started it. `Ctrl+C` in that terminal ended
 the launcher, and the game went on. A game therefore must not count as ended because the launcher ended.
 
+The short address with `action=install` and the readable id `Blobfish` opened the launcher's own window to
+install Into the Breach, with the folder and the sizes. Nothing is installed before the user confirms there.
+
 The launcher itself comes from <https://store.epicgames.com/download>.
 
 This reuses the same `xdg-mime` shape that `gn.os.claim_scheme` uses for GameNode's own sign-in
@@ -251,5 +254,5 @@ session (start, elapsed time, stop and play-time submission) and the exact Proto
 the process table were not recorded. The short form
 `com.epicgames.launcher://apps/<artifactId>?action=launch` was given to the AppImage directly, not through a
 registered handler. Also open: whether `artifactId` equals `appName` for a game with a
-readable name, how an add-on is recorded, the short form with `action=install`, and native Linux builds,
+readable name, how an add-on is recorded, and native Linux builds,
 which the launcher names as a build platform. The URI handler is absent on the reference machine.

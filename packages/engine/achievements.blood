@@ -15,7 +15,10 @@ struct Want { id: str, level: u64, due: i64, order: u64 }
 
 struct AchStore { store: str, games: Map<str, gn.store.AchGame> = Map.new(), queue: Vec<Want> = [], queued: Map<str, u64> = Map.new(), busy: bool = false, paused: i64 = 0, wait: i64 = 0, stopped: bool = false, next: i64 = 0, owner: str = "" }
 
-pub struct Ach { stores: Vec<AchStore> = [], order: u64 = 0, reconcile_at: i64 = 0, last_selected: str = "", open: str = "", list: Option<Vec<gn.contract.AchievementRecord>> = .None, icons: Map<str, str> = Map.new(), asked: Set<str> = Set.new() }
+/// The full list of the open game. The database is asked only in `Waiting`, so a read that failed is not repeated.
+enum AchList { Waiting, Here(Vec<gn.contract.AchievementRecord>), Unreadable }
+
+pub struct Ach { stores: Vec<AchStore> = [], order: u64 = 0, reconcile_at: i64 = 0, last_selected: str = "", open: str = "", list: AchList = .Waiting, icons: Map<str, str> = Map.new(), asked: Set<str> = Set.new() }
 
 fn ach_at(c: Core, store: str) -> Option<u64> { c.ach.stores.find_index(|s| s.store == store) }
 
@@ -211,12 +214,15 @@ fn ach_answer(mut c: Core, store: str, gen: u64, results: Vec<AchResult>) {
             .Ready(list) => {
                 let next = list.clone()
                 if c.ach.open == gn.contract.entry_key(store, r.id) {
-                    if c.ach.list.clone() is .Some(shown) { keep_rarity(mut next, shown) }
-                    c.ach.list = .Some(next.clone())
+                    if c.ach.list is .Here(shown) { keep_rarity(mut next, shown) }
+                    c.ach.list = .Here(next.clone())
                 }
                 gn.store.AchGame { summary: summarize(next, c.now), pt_br: pt_br(c), attempt_at: c.now, list: next }
             }
-            .None => gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .None, last_success_at: .Some(c.now) }, pt_br: pt_br(c), attempt_at: c.now }
+            .None => {
+                if c.ach.open == gn.contract.entry_key(store, r.id) { c.ach.list = .Here([]) }
+                gn.store.AchGame { summary: gn.contract.AchievementSummary { state: .None, last_success_at: .Some(c.now) }, pt_br: pt_br(c), attempt_at: c.now }
+            }
             .Failed(why) => {
                 if why is .RateLimited { slow = true }
                 if why is .Expired | .InvalidCredential { refused(mut c, n, .Expired); c.ach.stores[k].stopped = true }
@@ -273,26 +279,37 @@ fn ach_icons(mut c: Core, list: Vec<(str, Option<str>)>) {
 
 fn ach_clear_icons(mut c: Core) { c.ach.icons = Map.new(); c.jobs.push(.ClearIcons(c.setup.paths.covers_dir())) }
 
-/// The saved list of the open game arrived.
-fn ach_read(mut c: Core, store: str, account: str, id: str, list: Vec<gn.contract.AchievementRecord>) {
+/// The saved list of the open game arrived, or could not be read. Rows that the summary knows and the database
+/// does not have were never saved, so the list is not known either.
+fn ach_read(mut c: Core, store: str, account: str, id: str, list: Option<Vec<gn.contract.AchievementRecord>>) {
     let key = gn.contract.entry_key(store, id)
     let .Some(k) = ach_at(c, store) else { return }
-    if c.ach.open != key || c.ach.list is .Some(_) || c.ach.stores[k].owner != account { return }
-    c.ach.list = .Some(list.clone())
+    if c.ach.open != key || !(c.ach.list is .Waiting) || c.ach.stores[k].owner != account { return }
+    let known = match c.ach.stores[k].games.lookup(id) { .Some(g) => g.summary.total, .None => 0u64 }
+    c.ach.list = match list { .Some(l) => if l.is_empty() && known > 0u64 { .Unreadable } else { .Here(l.clone()) }, .None => .Unreadable }
     if c.snap.achievements is .Some(v) { if v.entry_key == key { ach_open(mut c, key) } }
 }
 
 /// Opens (or renews) the list of one game. The text of a hidden, locked achievement stays away from the view.
 fn ach_open(mut c: Core, key: str) {
     let store = gn.contract.provider_of(key)
-    if c.ach.open != key { c.ach.open = key.clone(); c.ach.list = .None }
+    if c.ach.open != key { c.ach.open = key.clone(); c.ach.list = .Waiting }
     let v = gn.contract.AchievementListView { entry_key: key.clone(), provider_name: store.clone() }
     for s in c.stores { if s.info.id == store { v.provider_name = s.info.name.clone(); v.connected = s.state is .Connected | .Checking | .Unreachable; v.has_provider_page = !fill_id(s.info.achievements_page, gn.contract.store_id_of(key)).is_empty() } }
     if ach_at(c, store) is .Some(k) {
         if c.ach.stores[k].games.lookup(gn.contract.store_id_of(key)) is .Some(g) {
+            // The counts have one source: the rows, or the summary while there are none.
+            v.all = g.summary.total
+            v.unlocked = std.num.min(g.summary.unlocked, g.summary.total)
+            v.locked = v.all - v.unlocked
             let list: Vec<gn.contract.AchievementRecord> = []
             // Until the saved list is here, the state stays empty: the dialog shows that it loads.
-            if c.ach.list.clone() is .Some(l) { list = l.clone() } else if g.summary.total > 0u64 {
+            if c.ach.list is .Here(l) {
+                list = l.clone()
+                v.all = list.len()
+                v.unlocked = list.filter(|r| r.unlocked).len()
+                v.locked = v.all - v.unlocked
+            } else if c.ach.list is .Unreadable { v.unreadable = true } else if g.summary.total > 0u64 {
                 c.writes.push(.ReadAchievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), id: gn.contract.store_id_of(key) })
                 c.snap.achievements = .Some(move v)
                 c.dirty = true
@@ -301,9 +318,6 @@ fn ach_open(mut c: Core, key: str) {
             v.state = .Some(g.summary.state)
             v.last_success_at = g.summary.last_success_at
             v.failure = g.summary.failure
-            v.all = list.len()
-            v.unlocked = g.summary.unlocked
-            v.locked = v.all - v.unlocked
             v.achievements = list.clone()
             for r in mut v.achievements { if r.global_centi is .Some(_) { v.has_rarity = true }; if r.hidden && !r.unlocked { r.name = ""; r.description = "" } }
             ach_ask_icons(mut c, store, list)

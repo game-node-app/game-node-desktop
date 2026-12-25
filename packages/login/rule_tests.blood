@@ -1,0 +1,37 @@
+namespace gn.login
+
+shareable extern service Rule {
+    @target(os = "linux")
+    fn decide(hosts: [u8], uri: [u8], stage: i32, clicked: i32) -> i32 = "gnlogin_decide"
+}
+
+const HOSTS: str = "store.example\nlogin.store.example"
+const START: i32 = 0i32
+const PAGE: i32 = 1i32
+const FRAME: i32 = 2i32
+const GO: i32 = 0i32
+const STOP: i32 = 1i32
+const OPEN: i32 = 2i32
+
+fn act(uri: str, stage: i32, clicked: bool) -> i32 needs { Rule } { Rule.decide(std.bytes.of_str(HOSTS), std.bytes.of_str(uri), stage, if clicked { 1i32 } else { 0i32 }) }
+
+test "a frame of another host loads, and the window stays on the hosts of the store" {
+    provide { Rule } {
+        if std.os.windows() { return }
+        // The start of a navigation: an allowed host, about:blank, and another https host go on.
+        for u in ["https://store.example/login", "https://a.login.store.example/x", "about:blank", "https://captcha.example/frame"] { assert act(u, START, false) == GO }
+        // Every other address stops, also with a click.
+        for u in ["http://store.example/", "javascript:alert(1)", "file:///etc/passwd", "https://me@store.example/", "https://me:pw@captcha.example/", "https:///x", "data:text/html,x"] { assert act(u, START, true) == STOP }
+        // The answer for the page of the window.
+        assert act("https://store.example/home", PAGE, false) == GO
+        assert act("about:blank", PAGE, false) == GO
+        assert act("https://elsewhere.example/", PAGE, false) == STOP
+        assert act("https://elsewhere.example/", PAGE, true) == OPEN
+        assert act("https://notstore.example/", PAGE, true) == OPEN
+        assert act("https://me@elsewhere.example/", PAGE, true) == STOP
+        // The answer for a frame.
+        assert act("https://captcha.example/frame", FRAME, false) == GO
+        assert act("https://store.example/frame", FRAME, false) == GO
+        assert act("http://captcha.example/frame", FRAME, false) == STOP
+    }
+}

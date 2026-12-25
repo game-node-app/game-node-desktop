@@ -62,3 +62,19 @@ test "a file is signed only with a command, and its name is no part of the comma
         assert run_here(sign_words("false", file), dir.path())? != 0u8
     }
 }
+
+test "a release needs a public key for the updates and both notes" {
+    let notes = [("en.txt", "New."), ("pt.txt", "Novo.")]
+    let none = "/// Text with \"quotes\".\nnamespace gamenode\n\npub const UPDATE_KEYS: [str; 2] = [\"\", \"\"]\n"
+    assert keys_in(none).is_empty()
+    assert release_problem(none, notes).contains("could never update themselves")
+    let key = public_of(test_seed())
+    let one = "pub const UPDATE_KEYS: [str; 2] = [\"$key\", \"\"]\n"
+    assert keys_in(one) == [key.clone()]
+    assert release_problem(one, notes).is_empty()
+    // The next key may be the only one, while the first place waits.
+    assert release_problem("pub const UPDATE_KEYS: [str; 2] = [\"\", \"$key\"]", notes).is_empty()
+    assert release_problem("pub const UPDATE_KEYS: [str; 2] = [\"THE PUBLIC KEY\", \"\"]", notes).contains("not an Ed25519 public key")
+    assert release_problem(one, [("en.txt", "New."), ("pt.txt", "")]) == "pt.txt is not there"
+    assert release_problem(one, [("en.txt", " \n"), ("pt.txt", "Novo.")]) == "en.txt is empty"
+}

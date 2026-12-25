@@ -150,24 +150,29 @@ priv fn span_has_newline(decl: ui.engine.Decl, i: u64) -> bool {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn text_rect_with_default(at: ui.Rect, pad: ui.Insets, def_x: f32, def_y: f32) -> ui.Rect {
-    if !pad.specified { return at.inset_xy(def_x, def_y) }
+priv fn text_rect_with_default(at: ui.Rect, pad: ui.Insets, def_x: f32, def_y: f32, scale_x: f32 = 1.0, scale_y: f32 = 1.0) -> ui.Rect {
+    if !pad.specified {
+        let sx = if std.f32.is_finite(scale_x) && scale_x > 0.0 { scale_x } else { 1.0 }
+        let sy = if std.f32.is_finite(scale_y) && scale_y > 0.0 { scale_y } else { 1.0 }
+        return at.inset_xy(def_x * sx, def_y * sy)
+    }
     ui.Rect.new(at.x + ui.nonneg_f32(pad.left), at.y + ui.nonneg_f32(pad.top),
         ui.nonneg_f32(at.w - pad_x(pad)), ui.nonneg_f32(at.h - pad_y(pad)))
 }
 
 /// Medium-aware inner label rect for a button or single-line field (matching `button_pad`).
+/// Explicit padding is already scaled by presentation projection; unset defaults scale here.
 @budget(max_heap_allocs: 0)
-fn button_text_rect_in(at: ui.Rect, pad: ui.Insets, cell: bool) -> ui.Rect {
-    if cell { text_rect_with_default(at, pad, CELL_BUTTON_PAD_X, CELL_BUTTON_PAD_Y) }
-    else { text_rect_with_default(at, pad, BUTTON_PAD_X, BUTTON_PAD_Y) }
+fn button_text_rect_in(at: ui.Rect, pad: ui.Insets, cell: bool, scale_x: f32 = 1.0, scale_y: f32 = 1.0) -> ui.Rect {
+    if cell { text_rect_with_default(at, pad, CELL_BUTTON_PAD_X, CELL_BUTTON_PAD_Y, scale_x, scale_y) }
+    else { text_rect_with_default(at, pad, BUTTON_PAD_X, BUTTON_PAD_Y, scale_x, scale_y) }
 }
 
 /// Medium-aware inner content rect for a multiline editor (matching `editor_pad`).
 @budget(max_heap_allocs: 0)
-fn editor_text_rect_in(at: ui.Rect, pad: ui.Insets, cell: bool) -> ui.Rect {
-    if cell { text_rect_with_default(at, pad, CELL_BUTTON_PAD_X, CELL_BUTTON_PAD_Y) }
-    else { text_rect_with_default(at, pad, BUTTON_PAD_X, FIELD_PAD_Y) }
+fn editor_text_rect_in(at: ui.Rect, pad: ui.Insets, cell: bool, scale_x: f32 = 1.0, scale_y: f32 = 1.0) -> ui.Rect {
+    if cell { text_rect_with_default(at, pad, CELL_BUTTON_PAD_X, CELL_BUTTON_PAD_Y, scale_x, scale_y) }
+    else { text_rect_with_default(at, pad, BUTTON_PAD_X, FIELD_PAD_Y, scale_x, scale_y) }
 }
 
 /// Match the custom label insets used by button measurement. A trailing accessory

@@ -78,7 +78,7 @@ pub fn is_material_kind(kind: u32) -> bool {
 /// corners) and tags the quad with `QUAD_FIELD_MARK` for `Shown.field_paints`. Clipped group marks
 /// (`clip_children` without `own_clip`) inset by `border_w` via `inner_clip_box`.
 @budget(max_heap_allocs: 0)
-fn emit_paint_rect(p: ui.PaintRect, i: u64, s: ui.engine.Shown, own_clip: bool, mut bands: DrawBands, mut fb: FrameBuffers) {
+fn emit_paint_rect(p: ui.PaintRect, i: u64, s: ui.engine.Shown, own_clip: bool, presented: bool, mut bands: DrawBands, mut fb: FrameBuffers) {
     let (border_w, border_col) = ui.normalized_border(p)
     if !p.emits(border_w) { return }
     let box = s.presented[i]
@@ -86,7 +86,9 @@ fn emit_paint_rect(p: ui.PaintRect, i: u64, s: ui.engine.Shown, own_clip: bool, 
     if !(box.w > 0.0 && box.h > 0.0 && alpha > 0.0 && alpha <= 1.0) { return }
     if !ui.paint_bounds_ok(box) || !ui.paint_bounds_ok(s.clip[i]) { return }
     let scale = s.scale_at(i)
-    let local = p.at.scaled_xy(scale, s.scale_y_at(i))
+    let local = if presented { p.at } else { p.at.scaled_xy(scale, s.scale_y_at(i)) }
+    let radius = if presented { p.radius } else { p.radius * scale }
+    let border_scale = if presented { border_w } else { border_w * scale }
     let rect = local.offset(box.x + p.pin_x.offset(box.w - local.w), box.y + p.pin_y.offset(box.h - local.h))
     let base_r = s.clip_radii_at(i)
     let (clip, clip_r) = if own_clip {
@@ -104,13 +106,13 @@ fn emit_paint_rect(p: ui.PaintRect, i: u64, s: ui.engine.Shown, own_clip: bool, 
     let flags = quad_band_flags(mut bands, s.style[i].overlay, rect, clip, !own_clip)
         | (if own_clip { ui.engine.QUAD_FIELD_MARK } else { 0u32 })
     let kind = if p.material > 0u32 { QUAD_MATERIAL_BASE + p.material } else { QUAD_RECT }
-    let q = quad(rect, clip, kind, flags, p.radius * scale, border_w * scale, p.fill, border_col, 0.0, 0.0, 0.0, alpha)
+    let q = quad(rect, clip, kind, flags, radius, border_scale, p.fill, border_col, 0.0, 0.0, 0.0, alpha)
     fb.quads.push(apply_quad_clip(q, clip, clip_r, mut fb))
 }
 
 
 @derive(Copy)
-pub struct PaintAt { node: u32, mark: ui.PaintRect, caret_ink: bool = false }
+pub struct PaintAt { node: u32, mark: ui.PaintRect, caret_ink: bool = false, presented: bool = false }
 
 namespace ui
 

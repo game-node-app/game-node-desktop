@@ -222,7 +222,7 @@ scan.
 
 `exclude_ids` names ids that are no games. The app leaves them out of the list of the account and out of each scan. An
 entry that an earlier scan made for such an id is not installed after the next scan, and its sessions stay. The plugin of
-the Linux packages uses it for the packages of Steam, Heroic and Lutris, whose desktop entries have the category Game.
+the Linux package manager uses it for the packages of Steam, Heroic and Lutris, whose desktop entries have the category Game.
 
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
 `install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
@@ -283,6 +283,15 @@ app shows the detected path and asks the user before writing `gamenode-<provider
 changes nothing. When a handler exists but names another program, the user can also open the address with it. The
 AppImage is detected only from the process table, by its exact path, and must still exist and be executable.
 `packages/plugin_epic/plugin.json` is an example.
+
+### Linux package manager
+
+The Linux package manager plugin finds games through the desktop entries of the category `Game` and the package
+manager of the distribution: pacman, apt (`dpkg-query`), dnf, yum and zypper (the last three through the rpm
+database). It records the package and the desktop entry, and gives each game a `target` with the program and
+arguments of the entry's `Exec` line, with field codes such as `%U` expanded or left out. Play asks the user to
+approve that target and starts it without a shell; Install and Uninstall stay in the package manager. The
+provider id `packagekit` stays for saved entries.
 
 ### Heroic and Lutris
 

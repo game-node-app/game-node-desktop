@@ -392,7 +392,7 @@ fn with_file(g: gn.store.EmulatedGame, f: gn.store.GameFolder, x: FoundGame) -> 
 fn has_codes(console: str) -> bool { gn.emulation.console(console) is .Some(k) && k.codes }
 
 fn title_of_file(path: str) -> str {
-    let name = gn.emulation.without_extension(gn.emulation.file_name(path))
+    let name = gn.emulation.given_name(path)
     let title = gn.emulation.naming(name).title
     if title.is_empty() { name } else { title }
 }
@@ -657,7 +657,7 @@ fn console_name(id: str) -> str { match gn.emulation.console(id) { .Some(k) => k
 fn emulated_detail(c: Core, key: str) -> Option<gn.contract.EmulatedDetail> {
     if !gn.contract.is_emulated_key(key) { return .None }
     let .Some(g) = emulated_game(c, gn.contract.store_id_of(key)) else { return .None }
-    let name = gn.emulation.naming(gn.emulation.without_extension(gn.emulation.file_name(g.path)))
+    let name = gn.emulation.naming(gn.emulation.given_name(g.path))
     let list = known_emulators(c)
     let pick = match choice_for(c, list, g) { .Ready(p) => Option.Some(p.clone()), .Missing(p) => Option.Some(p.clone()), .Nothing => Option<gn.emulation.Pick>.None }
     let (uses, keeps_time) = match pick { .Some(p) => (pick_name(list, p), time_keeper(c, list, p)), .None => ("", "") }

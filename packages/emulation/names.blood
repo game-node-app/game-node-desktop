@@ -23,6 +23,13 @@ pub fn without_extension(path: str) -> str {
     if end.is_empty() { path.clone() } else { path[0u64..path.len() - end.len() - 1u64].clone() }
 }
 
+/// The name that a file has for its game. A downloaded PSP game is always `EBOOT.PBP`, and its folder has the name.
+pub fn given_name(path: str) -> str {
+    let name = without_extension(file_name(path))
+    let folder = folder_part(path)
+    if folder.is_empty() || gn.text.lower(file_name(path)) != "eboot.pbp" { name } else { file_name(folder[0u64..folder.len() - 1u64].clone()) }
+}
+
 fn is_number(s: str) -> bool { !s.is_empty() && !std.bytes.of_str(s).any(|c| c < '0' || c > '9') }
 
 /// `Disc 2`, `Disk 2`, `CD2` or `Disc 2 of 3`; 0 for another text.

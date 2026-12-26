@@ -27,6 +27,9 @@ test "paths" {
     assert extension("a.b/Game") == ""
     assert extension("a/.hidden") == ""
     assert without_extension("a/Game.v2.sfc") == "a/Game.v2"
+    assert given_name("a/Game.v2.sfc") == "Game.v2"
+    assert given_name("psp/Kobo Deluxe v1.0/EBOOT.PBP") == "Kobo Deluxe v1.0" && given_name("Kobo/eboot.pbp") == "Kobo"
+    assert given_name("EBOOT.PBP") == "EBOOT" && given_name("Kobo/Other.pbp") == "Other"
 }
 
 // --- discs and tracks --------------------------------------------------------------------------

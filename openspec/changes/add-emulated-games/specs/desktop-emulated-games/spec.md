@@ -126,7 +126,7 @@ of the folder. A failed or incomplete search SHALL NOT remove a game.
 
 ### Requirement: The title comes from the file name
 The title of a new game SHALL be its file name without the extension and without the parts in round or square brackets.
-The region and the revision SHALL stay visible in the details. The user SHALL be able to change the title, and a new scan
+For a file `EBOOT.PBP` in a folder below the game folder, the name of that folder SHALL count instead. The region and the revision SHALL stay visible in the details. The user SHALL be able to change the title, and a new scan
 SHALL keep that title.
 
 #### Scenario: Article at the end
@@ -136,6 +136,10 @@ SHALL keep that title.
 #### Scenario: Name of a dump
 - **WHEN** the file is `Chrono Trigger (USA) (Rev 1).sfc`
 - **THEN** the title is `Chrono Trigger`, and the details show `USA` and `Rev 1`
+
+#### Scenario: Downloaded PSP game
+- **WHEN** the file is `Kobo Deluxe/EBOOT.PBP` in the game folder
+- **THEN** the title is `Kobo Deluxe`
 
 ### Requirement: The identity survives a move
 Each emulated game SHALL have a random id that depends on neither its path nor its match. When a file is gone and exactly

@@ -1,0 +1,1 @@
+- Criação mais rápida do banco de dados ao iniciar com uma pasta de dados nova.

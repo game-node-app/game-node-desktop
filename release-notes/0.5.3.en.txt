@@ -1,0 +1,1 @@
+- Faster first-time database creation when starting with a new data folder.

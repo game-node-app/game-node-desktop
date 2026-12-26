@@ -187,8 +187,21 @@ immediate application and explanatory text that games without store counters use
 - **WHEN** the user focuses the source choice and selects Internal by keyboard
 - **THEN** the preference is applied and persisted immediately
 
+### Requirement: Sync state in the top bar
+The top bar SHALL show in one place whether the app is syncing or checking the library, is up to date, or
+is offline, for an account and for a guest. The search SHALL keep its place when this state changes. The
+state SHALL open a panel with the check of each source and Rescan.
+
+#### Scenario: Check in the background
+- **WHEN** the periodic scan starts and ends
+- **THEN** only the state in the top bar and in the status bar changes, and the search and page stay in place
+
+#### Scenario: See what is checked
+- **WHEN** the user presses the state in the top bar
+- **THEN** a panel shows each source with its state and its count, and offers Rescan
+
 ### Requirement: Status bar
-A status bar SHALL show each connected store's state (synced with its relative time, checking, session expired, unreachable), the watched folders' last check, and the running game with its session time. It SHALL say when play time is not counted now. Each store item SHALL use an icon and text, not color alone.
+A status bar SHALL show each connected store's state (synced with its relative time, checking, session expired, unreachable), the watched folders' last check, and the running game with its session time. It SHALL say when play time is not counted now. Each store item SHALL use an icon and text, not color alone. An item that starts or ends a check SHALL NOT move the items after it.
 
 #### Scenario: Healthy and expired stores
 - **WHEN** Steam synced two minutes ago and Epic's session expired
@@ -225,7 +238,7 @@ Pressing ? outside a text field, or choosing Keyboard shortcuts in the app menu 
 - **THEN** the keyboard shortcuts dialog opens and Escape closes it with focus restored
 
 ### Requirement: Notifications
-Notifications SHALL appear in a corner region announced to assistive technology, in success, danger, info or progress tones, with an optional body, up to two actions and a progress bar. Success and info notifications SHALL close by themselves after 6 seconds unless hovered or focused; danger and progress notifications SHALL stay until closed or finished.
+Notifications SHALL appear in a corner region announced to assistive technology, in success, danger, info or progress tones, with an optional body, up to two actions and a progress bar. Success and info notifications SHALL close by themselves after 6 seconds unless hovered or focused; danger and progress notifications SHALL stay until closed or finished. They SHALL appear above a message of the page and SHALL NOT cover it.
 
 #### Scenario: Add with Undo
 - **WHEN** an add to GameNode completes

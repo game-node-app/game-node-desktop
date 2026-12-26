@@ -50,14 +50,22 @@ more scan after it.
 - **THEN** the game is in the library and tracked after the next periodic scan
 
 ### Requirement: A scan shows its progress
-The library SHALL show that a scan is running, and for each provider and for the DRM-free folders,
-whether it is waiting, scanning or done and how many games it has found so far, while the rows that
-are already known stay usable below.
+The top bar SHALL show that a scan is running. Its state SHALL open a panel that tells, for each provider
+and for the DRM-free folders, whether it is waiting, scanning, done or failed and how many games it has
+found so far. A scan SHALL NOT move or replace the content of a page that has games. A library with no
+game yet SHALL show the scan in the page.
 
 #### Scenario: Scanning progress
 - **WHEN** a scan is running with Steam done, Epic scanning and DRM-free folders waiting
-- **THEN** the panel shows each source with its state and its found count, and the known rows stay
-  usable below it
+- **THEN** the panel of the top bar shows each source with its state and its found count
+
+#### Scenario: Games stay in place
+- **WHEN** a scan starts or ends while the library shows games, or a filter that matches none
+- **THEN** the search, the games and the no-match message keep their place
+
+#### Scenario: First scan
+- **WHEN** a scan is running and the library has no game
+- **THEN** the page shows each source with its state and its found count
 
 #### Scenario: Store that failed
 - **WHEN** a store's scan fails
@@ -348,8 +356,8 @@ saves, and sections for GameNode, Match, Achievements, this PC and Game tools.
 ### Requirement: Play and Install actions
 Play SHALL open the launch address of the store's manifest, or start the approved program of a
 DRM-free game or of the record of a store game, without a shell. Install SHALL open the install address of the
-manifest and SHALL be unavailable for a DRM-free entry. Both SHALL show progress until the system
-takes the request, and a failure SHALL show a localized error.
+manifest and SHALL be unavailable for a DRM-free entry. Both SHALL show progress on the control itself,
+without moving the details, until the system takes the request. A failure SHALL show a localized error.
 
 #### Scenario: Play from the detail pane
 - **WHEN** the user presses Play on a Steam game
@@ -441,7 +449,7 @@ installed, owned and shared facts SHALL stay visible after a failed store reques
 
 #### Scenario: Steam offline
 - **WHEN** Steam cannot be reached while the cached Steam catalog exists
-- **THEN** the cached Steam entries, covers, Play and Install keep working and the library shows a connection banner
+- **THEN** the cached Steam entries, covers, Play and Install keep working and the library shows a connection message
 
 #### Scenario: No cached catalog
 - **WHEN** the application starts offline and Steam was never synced
@@ -500,11 +508,11 @@ exist in English and Brazilian Portuguese.
 - **THEN** details explain the missing support and offer save-location setup while Play remains available
 
 ### Requirement: Automatic watched-folder discovery and library notice
-Recognized DRM-free installations found in watched folders SHALL be added to the library automatically with a preferred launch executable and matched in the background. When watched-folder scans add new entries, the library view SHALL show a dismissible notice banner identifying the newly added games. Removing a DRM-free entry SHALL suppress automatic re-addition until ignored discoveries are reset in Settings.
+Recognized DRM-free installations found in watched folders SHALL be added to the library automatically with a preferred launch executable and matched in the background. When watched-folder scans add new entries, the library view SHALL show a dismissible message, over the lower edge of the page, that names the newly added games. Removing a DRM-free entry SHALL suppress automatic re-addition until ignored discoveries are reset in Settings.
 
 #### Scenario: New game discovered in a watched folder
 - **WHEN** a watched folder scan finds a recognized DRM-free installation that is not already registered or ignored
-- **THEN** the installation is automatically added to the library, background GameNode matching and save-profile resolution begin, and a notice banner appears in the library view
+- **THEN** the installation is automatically added to the library, background GameNode matching and save-profile resolution begin, and a message appears in the library view
 
 #### Scenario: Discovered folder has multiple executables
 - **WHEN** a recognized installation in a watched folder contains both 32-bit and 64-bit game executables
@@ -613,19 +621,23 @@ A Steam entry that is owned or family-shared but not installed SHALL keep Play a
 - **THEN** Play and Install show a localized error and the library is unchanged
 
 ### Requirement: Steam account attention in the library
-When a store account needs re-authentication or cannot be reached, or GameNode is offline, the library SHALL show a banner in the matching tone explaining that the saved library is shown, with an action: Sign in again (opens Settings > Stores), or Try now (asks again). The affected store SHALL show an attention icon in the sidebar and its state in the status bar. Banners SHALL NOT block Play, Install, search, sort or selection, and SHALL be dismissible for the session.
+When a store account needs re-authentication or cannot be reached, or GameNode is offline, the library SHALL show a message over the lower edge of the page, with an action: Sign in again (opens Settings > Stores), or Try now (asks again). The affected store SHALL show an attention icon in the sidebar and its state in the status bar. The message SHALL NOT move the page or block Play, Install, search, sort or selection, and SHALL be dismissible for the session.
 
 #### Scenario: Expired session
 - **WHEN** Steam rejects the stored session
-- **THEN** the library keeps the cached Steam entries, shows a warning banner to sign in again, and the Steam sidebar item shows an attention icon
+- **THEN** the library keeps the cached Steam entries, shows a message to sign in again, and the Steam sidebar item shows an attention icon
 
 #### Scenario: Steam unreachable
 - **WHEN** Steam cannot be reached during a sync
-- **THEN** the library keeps the cached Steam entries and shows a connection banner with Try now
+- **THEN** the library keeps the cached Steam entries and shows a connection message with Try now
+
+#### Scenario: Last games under a message
+- **WHEN** a message shows and the user scrolls to the end of the library
+- **THEN** the last games can be seen above the message
 
 #### Scenario: GameNode unreachable
 - **WHEN** GameNode cannot be reached and two changes wait
-- **THEN** the banner says that two changes are saved on this computer and offers Try now
+- **THEN** the message says that two changes are saved on this computer and offers Try now
 
 #### Scenario: Action opens Stores
 - **WHEN** the user activates Sign in again
@@ -633,10 +645,10 @@ When a store account needs re-authentication or cannot be reached, or GameNode i
 
 #### Scenario: Recovered
 - **WHEN** the session is restored or a later sync succeeds
-- **THEN** the banner and attention icon disappear without reloading the library
+- **THEN** the message and attention icon disappear without reloading the library
 
 #### Scenario: Dismissed
-- **WHEN** the user dismisses a banner
+- **WHEN** the user dismisses a message
 - **THEN** it stays hidden until the application restarts or the same problem appears again after recovering
 
 ### Requirement: Catalog updates preserve the view
@@ -861,7 +873,7 @@ With several entries selected, the detail pane SHALL show a stacked cover previe
 - **THEN** it is deselected and the pane updates
 
 ### Requirement: Discovered games entry
-The sidebar SHALL show Discovered games with the number of discovered DRM-free candidates awaiting review, when there are any. Selecting it SHALL open the discovery review. The discovered-games banner SHALL offer the same review.
+The sidebar SHALL show Discovered games with the number of discovered DRM-free candidates awaiting review, when there are any. Selecting it SHALL open the discovery review. The message about discovered games SHALL offer the same review.
 
 #### Scenario: Pending discoveries
 - **WHEN** watched folders found three candidates that need review

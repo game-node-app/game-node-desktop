@@ -7,7 +7,7 @@ Link each detected game to the GameNode game it is, automatically by store id wh
 ## Requirements
 
 ### Requirement: Automatic match by store id
-For a store whose manifest names an external `category`, the application SHALL look up its detected ids with the external-game lookup of GameNode, in batches within the limits of the server. With `uid_field`, the id SHALL come from that field of the record; with `category_field`, the category SHALL come from the record too. An id that maps to exactly one game SHALL be matched to it.
+For a store whose manifest names an external `category`, the application SHALL look up its detected ids with the external-game lookup of GameNode, in batches within the limits of the server and a few at a time. Each answer SHALL be kept when it arrives, also when other batches fail; an id without a game is an answer too. With `uid_field`, the id SHALL come from that field of the record; with `category_field`, the category SHALL come from the record too. An id that maps to exactly one game SHALL be matched to it.
 
 #### Scenario: Steam game known to GameNode
 - **WHEN** a scan detects a Steam app id that GameNode maps to one game
@@ -68,15 +68,23 @@ The user SHALL be able to change any entry's match, automatic or chosen, and to 
 - **THEN** the entry stays unmatched, playable, and is not matched automatically again
 
 ### Requirement: The user's choice wins
-A match or no-match chosen by the user SHALL NOT be replaced by a later automatic lookup. Automatic matches without a user choice SHALL be refreshed by later lookups. A failed lookup SHALL NOT change any match.
+A match or no-match chosen by the user SHALL NOT be replaced by a later automatic lookup. Automatic matches without a user choice SHALL be refreshed by later lookups. A failed lookup SHALL NOT change any match. After a lookup without an answer, the application SHALL ask for the ids that are left after waits that grow to about 5 minutes and that differ between computers, one batch first, and SHALL go on at once when the connection is back. It SHALL NOT ask before a time that GameNode named. A batch that GameNode refuses SHALL NOT hold up the others, and SHALL wait for the next scan after a few tries.
 
 #### Scenario: Rescan after a manual pick
 - **WHEN** the user picked a match and a later lookup returns a different game for that store id
 - **THEN** the user's pick is kept
 
 #### Scenario: Lookup fails
-- **WHEN** a lookup request fails during a scan
-- **THEN** existing matches are kept and the next scan tries again
+- **WHEN** one lookup request of many fails
+- **THEN** existing matches and the answers of the other requests are kept, and the ids of the failed request are asked for again without a scan
+
+#### Scenario: Connection lost during the first match
+- **WHEN** the connection is lost for some seconds while a large library is matched
+- **THEN** matching goes on from where it stopped soon after the connection is back
+
+#### Scenario: Too many requests
+- **WHEN** GameNode answers a lookup with 429 and a time to wait
+- **THEN** no lookup is sent before that time, also when a scan ends in the meantime
 
 ### Requirement: Matches belong to the account
 Matches chosen by the user SHALL be stored per GameNode account. Another account signed in on the same PC SHALL NOT see or use them, and SHALL get its own automatic matches.

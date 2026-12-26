@@ -272,6 +272,7 @@ fn boot(mut c: Core, b: Boot) {
     c.play.prefs = b.data.sync
     c.play.source = b.data.source.clone()
     c.measured.device = b.data.device.clone()
+    c.m.share = own_share(c)
     c.measured.restored = b.data.restored
     c.scheme_before = b.data.scheme.clone()
     c.summary.seen = b.data.summary_seen

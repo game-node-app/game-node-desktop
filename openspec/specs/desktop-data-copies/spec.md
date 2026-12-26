@@ -16,6 +16,10 @@ start is over.
 - **WHEN** the app runs and the last daily copy is older than a day
 - **THEN** a new one is made in the background
 
+#### Scenario: Other work during the check
+- **WHEN** a daily copy, or one that the user asked for, is being read back
+- **THEN** the app saves and reads its data without a wait for the end of that check
+
 #### Scenario: Copy by hand
 - **WHEN** the user chooses Make a copy now
 - **THEN** a copy is made, and a message says so
@@ -43,7 +47,7 @@ the user once and not at each new try.
 
 #### Scenario: The app stops during a copy
 - **WHEN** the app ends before a copy is complete
-- **THEN** the half copy is not offered, and the next start removes it
+- **THEN** the half copy is not offered, the older copies stay, and the next start removes the half copy
 
 ### Requirement: How many copies stay
 The app SHALL keep the five newest daily copies, five made by the user and two from before an update. It SHALL
@@ -70,7 +74,7 @@ It SHALL say that sign-ins are not in the copies.
 ### Requirement: Go back to a copy
 The app SHALL ask before it goes back to a copy, and SHALL say that later changes are lost. It SHALL first
 make a copy of the present data. After the change the app SHALL start again. The sign-ins SHALL stay as they
-are.
+are. A copy that is still being checked SHALL end first.
 
 #### Scenario: Restore
 - **WHEN** the user chooses a copy of yesterday and confirms

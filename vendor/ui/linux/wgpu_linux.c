@@ -24,6 +24,7 @@
 #if UI_LINUX_HAS_WGPU && UI_LINUX_MEASURE_DIRECT_HB
 static void ui_measure_note_face(const UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight, bool registered);
 static void ui_measure_forget_text(const UiText *t);
+static void ui_measure_trim_idle(void);
 #endif
 
 #if UI_LINUX_HAS_WGPU
@@ -35,6 +36,9 @@ UI_LINUX_DEP_LIB("wgpu_native");
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __GLIBC__
+#  include <malloc.h>
+#endif
 #include <webgpu/webgpu.h>
 #include <webgpu/wgpu.h>
 
@@ -43,9 +47,9 @@ UI_LINUX_DEP_LIB("wgpu_native");
 #include "../ui_clips.h"
 
 // Instances each buffer starts with; reserve_instances grows it for a larger frame.
-#define INITIAL_QUADS   4096u
-#define INITIAL_TRIS    4096u
-#define INITIAL_STROKES 4096u
+#define INITIAL_QUADS   512u
+#define INITIAL_TRIS    256u
+#define INITIAL_STROKES 256u
 #define MAX_GLYPHS      32768u
 #define MAX_CLIPS       16384u
 _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
@@ -468,7 +472,12 @@ static bool configure_targets(UiGpu *g) {
     }
     if (g->surface_ok && g->px_w == pw && g->px_h == ph) return true;
     if (probe_device_lost(g)) return false;
+    WGPUSurfaceConfigurationExtras extras = {
+        .chain = { .next = NULL, .sType = (WGPUSType)WGPUSType_SurfaceConfigurationExtras },
+        .desiredMaximumFrameLatency = 2u,
+    };
     WGPUSurfaceConfiguration cfg = WGPU_SURFACE_CONFIGURATION_INIT;
+    cfg.nextInChain = &extras.chain;
     cfg.device = g->device;
     cfg.format = g->surface_fmt;
     cfg.usage = WGPUTextureUsage_RenderAttachment;
@@ -735,12 +744,22 @@ static WGPUInstance acquire_instance(void) {
 }
 
 static void release_instance(void) {
+    bool released = false;
     pthread_mutex_lock(&g_instance_mu);
     if (--g_instance_refs == 0u) {
         wgpuInstanceRelease(g_instance);
         g_instance = NULL;
+        released = true;
     }
     pthread_mutex_unlock(&g_instance_mu);
+    if (released) {
+#if UI_LINUX_MEASURE_DIRECT_HB
+        ui_measure_trim_idle();
+#endif
+#ifdef __GLIBC__
+        malloc_trim(0);
+#endif
+    }
 }
 
 UiGpu *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale) {
@@ -2473,6 +2492,20 @@ static void ui_measure_forget_text(const UiText *t) {
             memset(&g_measure.reg_faces[i], 0, sizeof(g_measure.reg_faces[i]));
         }
     }
+    pthread_mutex_unlock(&g_measure_mu);
+}
+
+/* Releases cached FreeType/HarfBuzz font faces when the last window closes (e.g. to tray). */
+static void ui_measure_trim_idle(void) {
+    pthread_mutex_lock(&g_measure_mu);
+    for (uint32_t i = 0; i < MEASURE_FONT_CAP; i++) {
+        if (g_measure.fonts[i].used) {
+            if (g_measure.fonts[i].hb) hb_font_destroy(g_measure.fonts[i].hb);
+            if (g_measure.fonts[i].ft) FT_Done_Face(g_measure.fonts[i].ft);
+            memset(&g_measure.fonts[i], 0, sizeof(g_measure.fonts[i]));
+        }
+    }
+    memset(g_measure.widths, 0, sizeof(g_measure.widths));
     pthread_mutex_unlock(&g_measure_mu);
 }
 #endif

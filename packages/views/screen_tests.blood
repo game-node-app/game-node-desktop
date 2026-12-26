@@ -997,7 +997,7 @@ test "the buttons of the update message work on the first page" {
     let a = App {}
     a.show(updated(.Available))
     let r = rig(move a)
-    r.click("shell/body/home/s/b/a/m-Later")
+    r.click("shell/body/home/float/b/r/m-Later")
     assert r.a.out.any(|c| c is .Update(.Later))
 }
 
@@ -1471,4 +1471,98 @@ test "the detail pane shows the copy switcher and compatibility tool editor" {
     assert r.has("execution/at/win/c/foot/f/ok")
     r.click("execution/at/win/c/foot/f/ok")
     assert r.a.out.any(|c| c is .Execution(x) && x is .Apply)
+}
+
+// ---- Nothing on the page moves by itself -----------------------------------------------------------
+
+fn place_of(r: Rig, path: str) -> (f32, f32, f32, f32) { if r.w.rect_of(place(path)) is .Some(b) { (b.x, b.y, b.w, b.h) } else { (-1.0, -1.0, -1.0, -1.0) } }
+
+fn still_snapshot(scans: bool, offline: bool, page: gn.contract.ViewMode = .List) -> gn.contract.Snapshot {
+    let s = space_snapshot(page)
+    s.connection.offline = offline
+    if s.library.clone() is .Some(l) {
+        l.scanning = scans
+        l.scan_progress = [gn.contract.ScanProgress { provider: "shop", name: "Shop", state: if scans { .Scanning } else { .Done }, found: .Some(2u64) }, gn.contract.ScanProgress { provider: gn.contract.FOLDER_SCAN.clone(), name: "", state: .Waiting }]
+        s.library = .Some(move l)
+    }
+    s
+}
+
+test "a scan and a message do not move the games or the search" {
+    for view in [gn.contract.ViewMode.List, .Grid] {
+        let a = App {}
+        a.show(still_snapshot(false, false, view))
+        a.page = .Library
+        let r = rig(move a)
+        let games = place_of(r, "shell/body/lib/c/games")
+        let search = place_of(r, SEARCH)
+        assert games.3 > 0.0 && search.2 > 0.0 && !r.has("shell/body/lib/float/b")
+        for (scans, offline) in [(true, false), (false, true), (true, true)] {
+            r.a.show(still_snapshot(scans, offline, view))
+            r.again()
+            assert place_of(r, "shell/body/lib/c/games") == games && place_of(r, SEARCH) == search
+            assert !r.has("shell/body/lib/c/scanning") && r.has("shell/body/lib/float/b") == offline
+        }
+    }
+}
+
+test "a scan of a list without results keeps the empty page" {
+    let s = still_snapshot(true, false)
+    if s.library.clone() is .Some(l) { l.rows = []; l.empty = .Some(.NothingMatches); s.library = .Some(move l) }
+    let a = App {}
+    a.show(s)
+    a.page = .Library
+    let r = rig(move a)
+    assert r.has("shell/body/lib/c/nores") && !r.has("shell/body/lib/c/scanning")
+}
+
+test "the state in the top bar opens the progress of each source" {
+    let a = App {}
+    a.show(still_snapshot(true, false))
+    let r = rig(move a)
+    r.click("shell/top/r/sync")
+    assert r.a.menu is .Sync
+    r.again()
+    assert r.has("sync-panel/at/p/l/p-shop/i") && r.has("sync-panel/at/p/scan")
+    let before = place_of(r, "sync-panel/at/p")
+    r.a.show(still_snapshot(false, false))
+    r.again()
+    assert place_of(r, "sync-panel/at/p") == before
+    r.key(.Escape)
+    assert r.a.menu is .None
+}
+
+test "a message on the first page does not move its parts, and a toast stays above it" {
+    let a = App {}
+    a.show(home_snapshot(someone()))
+    let r = rig(move a)
+    let hero = place_of(r, "shell/body/home/s/hero")
+    assert hero.3 > 0.0
+    r.a.show(updated(.Available))
+    r.a.toast(a_toast())
+    r.again()
+    assert place_of(r, "shell/body/home/s/hero") == hero
+    let (note, toast) = (place_of(r, "shell/body/home/float/b"), place_of(r, "toasts/note"))
+    assert note.3 > 0.0 && toast.3 > 0.0 && toast.1 + toast.3 <= note.1 + 0.5
+}
+
+test "a game that opens does not move its details" {
+    let s = rated_snapshot(gn.contract.RatingView {})
+    let a = App {}
+    a.show(s.clone())
+    a.page = .Library
+    let r = rig(move a)
+    let path = "shell/body/detail/in/one/body/stats"
+    let stats = place_of(r, path)
+    assert stats.3 > 0.0
+    for kind in [gn.contract.LaunchKind.Play, .Details] {
+        s.launch = .Some(gn.contract.LaunchStatus { entry_key: "shop:1", kind })
+        r.a.show(s.clone())
+        r.again()
+        assert place_of(r, path) == stats && !r.has("shell/body/detail/in/one/body/launch")
+    }
+    s.launch = .Some(gn.contract.LaunchStatus { entry_key: "shop:1", kind: .Play, failed: .Some(.NoHandler) })
+    r.a.show(s)
+    r.again()
+    assert r.has("shell/body/detail/in/one/body/launch")
 }

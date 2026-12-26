@@ -136,7 +136,7 @@ test "a period without play has no picture, and Windows and Linux can copy one" 
     assert r.has("$SUM/empty") && !r.has("$SUM/top/save") && !r.has("$SUM/time")
 }
 
-test "the first page offers a summary only when it has nothing else to say" {
+test "the first page offers a summary, also below a message" {
     let a = App {}
     let s = summary_snapshot(.None)
     if s.library.clone() is .Some(l) { l.home.ready = .Some(NOV); s.library = .Some(move l) }
@@ -144,6 +144,11 @@ test "the first page offers a summary only when it has nothing else to say" {
     let r = rig(move a)
     let .Some(l) = r.a.snap.library.clone() else { assert false; return }
     assert notice(r.a, l) is .None && r.has("shell/body/home/s/ready/e/open")
+    let offline = r.a.snap.clone()
+    offline.connection.offline = true
+    r.a.show(offline)
+    r.again()
+    assert r.has("shell/body/home/float/b") && r.has("shell/body/home/s/ready/e/open")
     r.click("shell/body/home/s/ready/e/x")
     assert r.a.out.any(|c| c is .Summary(x) && x is .DismissReady) && r.a.page is .Home
     r.click("shell/body/home/s/ready/e/open")

@@ -433,7 +433,7 @@ fn discover(mut c: Core, only: str) {
     let list: Vec<(str, str)> = [(w.id.clone(), w.path.clone()) for w in c.local.watches if w.enabled && (only.is_empty() || w.id == only)]
     c.local.scanning = true
     c.local.checking = [w.0.clone() for w in list]
-    c.snap.local.discovery_error = .None
+    // The last error stays until this check has its answer.
     c.long.push(.Local(.Discover { watches: list, tool: c.setup.save_tool.clone(), everything: only.is_empty() }))
 }
 

@@ -2,6 +2,7 @@
 namespace gn.views
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
+    a.float_h.store(0u32, .Relaxed)
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_BACKGROUND)) }) }, |mut v| {
         if a.page is .SignIn { signed_out(a, mut v) }
         else if a.snap.library is .Some(_) || a.signed_in() { shell(a, mut v) }
@@ -60,6 +61,7 @@ fn overlays(a: App, mut v: ui.View<Msg>) {
     match a.menu {
         .None | .Select(_) => {}
         .App => app_menu(a, mut v)
+        .Sync => sync_panel(a, mut v)
         .Sort => sort_menu(a, mut v)
         .Group => group_menu(a, mut v)
         .Filters => filters(a, mut v)

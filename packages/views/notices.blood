@@ -240,7 +240,8 @@ fn add_toast(mut a: App, x: gn.contract.AddSummary) {
 /// them keeps the keyboard and its clicks.
 pub fn toasts(a: App, mut v: ui.View<Msg>) {
     if a.toasts.is_empty() { return }
-    v.col("toasts", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .End, justify: .End, pad: ui.Insets.all(24.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }, |mut v| {
+    let lift = a.float_h.load(.Relaxed).to_f32()
+    v.col("toasts", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .End, justify: .End, pad: ui.Insets { left: 24.0, top: 24.0, right: 24.0, bottom: std.num.max<f32>(24.0, lift), specified: true }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }, |mut v| {
         v.decorative()
         for t in a.toasts {
             let bar = if t.tone is .Neutral { gn.uikit.COLOR_BRAND } else { t.tone.color() }

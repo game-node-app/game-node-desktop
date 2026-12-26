@@ -89,7 +89,7 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "log-lines" => .Do(.LoadLog)
         "usage" => .Do(.Local(.LoadUsage))
         "group" => .Lib(.SetGroup(match value { "store" => .Store, "status" => .GameNodeStatus, _ => .None }))
-        "menu" => .Open { menu: match value { "app" => .App, "sort" => .Sort, "group" => .Group, "filters" => .Filters, "game" => .Game, "more" => .More, "status" => .Status, "collections" => .Collections, "view" => .SavedView(1u64), _ => .None }, at: match value { "app" => at(16.0, 40.0), "game" => at(500.0, 250.0), "view" => at(60.0, 400.0), _ => at(560.0, 160.0) } }
+        "menu" => .Open { menu: match value { "app" => .App, "sort" => .Sort, "group" => .Group, "filters" => .Filters, "game" => .Game, "more" => .More, "status" => .Status, "collections" => .Collections, "sync" => .Sync, "view" => .SavedView(1u64), _ => .None }, at: match value { "app" => at(16.0, 40.0), "game" => at(500.0, 250.0), "sync" => at(976.0, 40.0), "view" => at(60.0, 400.0), _ => at(560.0, 160.0) } }
         _ => .None
     }
 }

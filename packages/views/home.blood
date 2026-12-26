@@ -13,9 +13,10 @@ pub fn home_page(a: App, mut v: ui.View<Msg>) {
     let .Some(l) = a.snap.library else { return }
     let full = std.num.max<f32>(200.0, a.w - a.sidebar_width())
     let room = full - PAD * 2.0
-    v.col("home", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
+    let fit = if l.total == 0u64 { Option<FloatFit>.None } else { notice_fit(a, mut v, l, full) }
+    v.stack("home", ui.Box { w: .Fixed { pt: full }, h: .Fill }, |mut v| {
         if l.total == 0u64 {
-            if l.scanning { let _ = scanning(a, mut v, l, full, true) } else { first_run(a, mut v) }
+            v.col("c", ui.Box.fill(), |mut v| { if l.scanning { scanning(a, mut v, l, full) } else { first_run(a, mut v) } })
             return
         }
         let x = l.home
@@ -25,8 +26,7 @@ pub fn home_page(a: App, mut v: ui.View<Msg>) {
         let left = PAD + std.num.max<f32>(0.0, (room - w) / 2.0)
         let draw = x.choices > 0u64
         let week = !x.days.is_empty()
-        v.scroll("s", ui.Box { h: .Fill, gap: PAD, pad: ui.Insets { left, top: PAD, right: PAD, bottom: 32.0, specified: true } }, |mut v| {
-            home_notice(a, mut v, l, w)
+        v.scroll("s", ui.Box { h: .Fill, gap: PAD, pad: ui.Insets { left, top: PAD, right: PAD, bottom: 32.0 + notice_space(fit), specified: true } }, |mut v| {
             if p.columns == 1u64 {
                 home_first(a, mut v, l, w)
                 home_ready(a, mut v, l, w)
@@ -57,24 +57,14 @@ pub fn home_page(a: App, mut v: ui.View<Msg>) {
                 if p.columns == 3u64 { v.col("last", ui.Box { w: .Fixed { pt: p.side }, h: .Hug }, |mut v| { sessions_card(a, mut v, x, p.side) }) }
             })
         })
+        // The same message as over the library, for example a store session that ended.
+        floating_notice(a, mut v, fit, 0.0)
     })
 }
 
 fn home_first(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) { if l.home.last is .Some(g) { hero(a, mut v, l.home, g, w) } else { welcome(a, mut v, l, w) } }
 
-fn home_ready(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) { if l.home.ready is .Some(p) && notice(a, l) is .None { ready_card(a, mut v, p, w) } }
-
-/// The same message as over the library, for example a store session that ended.
-fn home_notice(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
-    let .Some(n) = notice(a, l) else { return }
-    let side = if n.action.is_empty() { 0.0 } else { btn_w(mut v, n.action, false) }
-    for x in n.more { side += btn_w(mut v, x.0, false) + (if side > 0.0 { 8.0 } else { 0.0 }) }
-    let close: Option<(str, Msg)> = if n.stays { .None } else { .Some((a.t("Library::Dismiss"), .Dismiss(n.key.clone()))) }
-    gn.uikit.banner(mut v, "b", n.tone, n.icon, n.title, n.body, w, close, side, |mut v| {
-        for x in n.more { act(mut v, "m-${x.0}", x.0, gn.uikit.Btn { kind: .Ghost }, x.1.clone()) }
-        if !n.action.is_empty() { act(mut v, "x", n.action, gn.uikit.Btn { h: 32.0 }, n.msg.clone()) }
-    })
-}
+fn home_ready(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) { if l.home.ready is .Some(p) { ready_card(a, mut v, p, w) } }
 
 fn play_button(a: App, mut v: ui.View<Msg>, g: gn.contract.HomeGame, kind: gn.uikit.ButtonKind) {
     if g.running { gn.uikit.pill(mut v, "run", a.t("Library::Running"), .Success, .Some(.PlayerPlayFilled)); return }

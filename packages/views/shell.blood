@@ -29,14 +29,66 @@ pub fn window_controls(a: App, mut v: ui.View<Msg>) {
 }
 
 fn sync_status(a: App) -> (str, gn.uikit.IconName, u32) {
+    let scans = a.snap.library is .Some(l) && l.scanning
+    if a.guest() { return if scans { (a.t("Shell::Checking…"), .Loader2, gn.uikit.COLOR_TEXT_SECONDARY) } else { (a.t("Shell::Up to date"), .CircleCheck, gn.uikit.COLOR_TEXT_DIMMED) } }
     if !a.signed_in() { return ("", .CloudOff, 0u32) }
     if a.snap.connection.offline { return (a.t("Shell::Offline"), .CloudOff, gn.uikit.COLOR_WARNING) }
+    if !a.snap.sync.enabled && scans { return (a.t("Shell::Checking…"), .Loader2, gn.uikit.COLOR_TEXT_SECONDARY) }
     if !a.snap.sync.enabled { return (a.t("Shell::Sync off"), .CloudOff, gn.uikit.COLOR_TEXT_DIMMED) }
     let busy = a.snap.store_accounts.any(|x| x.state is .Checking | .SigningIn)
     let access: gn.contract.Access = .Unverified
-    if a.snap.library is .Some(l) { access = l.access; if l.scanning { busy = true } }
-    if access is .Unverified || busy { return (a.t("Shell::Syncing…"), .Loader2, gn.uikit.COLOR_TEXT_SECONDARY) }
+    if a.snap.library is .Some(l) { access = l.access }
+    if access is .Unverified || busy || scans { return (a.t("Shell::Syncing…"), .Loader2, gn.uikit.COLOR_TEXT_SECONDARY) }
     (a.t("Shell::Synced"), .CloudCheck, gn.uikit.COLOR_SUCCESS)
+}
+
+/// The room for every text that the state can have by itself, so that the search beside it does not move.
+fn sync_room(a: App, mut v: ui.View<Msg>) -> f32 {
+    let names: Vec<str> = if a.guest() { ["Shell::Checking…", "Shell::Up to date"] } else if a.snap.sync.enabled { ["Shell::Offline", "Shell::Syncing…", "Shell::Synced"] } else { ["Shell::Offline", "Shell::Checking…", "Shell::Sync off"] }
+    let w: f32 = 0.0
+    for n in names { w = std.num.max<f32>(w, gn.uikit.measure(mut v, a.t(n), gn.uikit.Ink { size: 12.0 })) }
+    w + 40.0
+}
+
+/// The state of the library at the right of the search. It opens the progress of each source.
+fn sync_state(a: App, mut v: ui.View<Msg>) {
+    let (label, name, color) = sync_status(a)
+    if label.is_empty() { return }
+    let room = sync_room(a, mut v)
+    v.row("sync", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
+        v.on_click(.None)
+        v.describe(0u8, "$label. ${a.t("Sync::Library check")}")
+        gn.uikit.spin_icon(mut v, "i", name, 16.0, gn.uikit.rgb(color))
+        gn.uikit.txt_fill(mut v, "t", label, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+    })
+    opens(mut v, .Sync)
+    gn.uikit.gap_h(mut v, "g2", 8.0)
+}
+
+const SYNC_ROW: f32 = 28.0
+
+/// Each source of games: whether it waits, is read, is done or failed, and how many games it has.
+fn sync_panel(a: App, mut v: ui.View<Msg>) {
+    let .Some(l) = a.snap.library else { return }
+    let list = l.scan_progress
+    let p = gn.uikit.popover(mut v, "sync-panel", a.at, 300.0, 24.0 + 2.0 + 38.0 + 12.0 + list.len().to_f32() * SYNC_ROW + 12.0 + 32.0, true, 12.0, 12.0, Msg.CloseMenu)
+    let failed = list.any(|x| x.state is .Failed)
+    v.col("h", ui.Box { h: .Fixed { pt: 38.0 }, gap: 2.0 }, |mut v| {
+        gn.uikit.txt_fill(mut v, "t", a.t("Sync::Library check"), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        gn.uikit.txt_fill(mut v, "s", a.t(if l.scanning { "Library::Scanning the library…" } else if failed { "Sync::Some games could not be checked" } else { "Sync::Games found in each place" }), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+    })
+    v.scroll("l", ui.Box { h: .Fill }, |mut v| {
+        for x in list {
+            v.row("p-${x.provider}", ui.Box { h: .Fixed { pt: SYNC_ROW }, gap: 8.0, align: .Center }, |mut v| {
+                let (mark, color): (gn.uikit.IconName, u32) = match x.state { .Waiting => (.Clock, gn.uikit.COLOR_TEXT_DIMMED), .Scanning => (.Loader2, gn.uikit.COLOR_BRAND), .Done => (.CircleCheck, gn.uikit.COLOR_SUCCESS), .Failed => (.AlertTriangle, gn.uikit.COLOR_WARNING) }
+                gn.uikit.spin_icon(mut v, "i", mark, 14.0, gn.uikit.rgb(color))
+                gn.uikit.txt_fill(mut v, "n", scan_name(a, x), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                gn.uikit.txt(mut v, "c", match x.state { .Waiting => a.t("Sync::Waiting"), .Scanning => a.t("Shell::Checking…"), .Done => "${x.found ?? 0u64}", .Failed => a.t("Library::Failed") }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+            })
+        }
+    })
+    gn.uikit.button(mut v, "scan", a.t("Library::Rescan"), gn.uikit.Btn { h: 32.0, icon: .Some(.Refresh), busy: l.scanning, fill: true }, .Lib(.Scan))
+    gn.uikit.panel_end(mut v, move p)
 }
 
 pub fn user_name(a: App) -> str {
@@ -73,13 +125,7 @@ pub fn topbar(a: App, mut v: ui.View<Msg>) {
                 gn.uikit.button(mut v, "in", a.t("Shell::Sign in"), gn.uikit.Btn { h: 32.0 }, .Go(.SignIn))
                 gn.uikit.gap_h(mut v, "g2b", 8.0)
             }
-            let (label, name, color) = sync_status(a)
-            if !label.is_empty() {
-                gn.uikit.spin_icon(mut v, "si", name, 16.0, gn.uikit.rgb(color))
-                gn.uikit.gap_h(mut v, "g1", 6.0)
-                gn.uikit.txt(mut v, "st", label, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
-                gn.uikit.gap_h(mut v, "g2", 16.0)
-            }
+            sync_state(a, mut v)
             v.row("user", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), bg: .Some(ui.Color.clear()), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(8.0, 0.0) }) }, |mut v| {
                 v.on_click(.None)
                 v.describe(0u8, a.t("Shell::Account menu"))
@@ -259,8 +305,9 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
         section(a, mut v, "l", a.t("Sidebar::Browse"), small, false)
         let found: u64 = 0
         for c in a.snap.local.candidates { if !c.ignored { found += 1u64 } }
-        if found > 0u64 { nav(mut v, "disc", a.t("Sidebar::Discovered games"), Item { icon: .Radar, count: .Some(found), brand: true }, small, .Show(.Discovery)) }
         if a.signed_in() || a.guest() { nav(mut v, "expl", a.t("Sidebar::Explore GameNode"), Item { icon: .Compass, active: a.page is .Catalog }, small, .Go(.Catalog)) }
+        // The last one, because it comes and goes with the checks of the folders.
+        if found > 0u64 { nav(mut v, "disc", a.t("Sidebar::Discovered games"), Item { icon: .Radar, count: .Some(found), brand: true }, small, .Show(.Discovery)) }
     })
 }
 
@@ -277,6 +324,12 @@ pub fn saved_view_menu(a: App, mut v: ui.View<Msg>, id: u64) {
 fn store_status(a: App, x: gn.contract.StoreAccountView) -> (str, gn.uikit.IconName, u32) {
     let name = provider_name(a, x.provider)
     if x.state is .Checking | .SigningIn { return (a.t1("StatusBar::{} · checking…", name), .Loader2, gn.uikit.COLOR_TEXT_DIMMED) }
+    store_rest(a, x)
+}
+
+/// The state of a store while no check runs.
+fn store_rest(a: App, x: gn.contract.StoreAccountView) -> (str, gn.uikit.IconName, u32) {
+    let name = provider_name(a, x.provider)
     if x.state is .Expired | .CredentialError || is_expired(x.catalog_error) { return (a.t1("StatusBar::{} · session expired", name), .AlertTriangle, gn.uikit.COLOR_WARNING) }
     if x.state is .Unreachable || is_unreachable(x.catalog_error) { return (a.t1("StatusBar::{} · unreachable", name), .AlertTriangle, gn.uikit.COLOR_WARNING) }
     if x.last_synced_at is .Some(at) { return (a.t2("StatusBar::{} · synced {}", name, ago(a, at)), .CircleCheck, gn.uikit.COLOR_SUCCESS) }
@@ -293,16 +346,21 @@ pub fn statusbar(a: App, mut v: ui.View<Msg>) {
             for x in a.snap.store_accounts {
                 if x.state is .NotConnected { continue }
                 let (label, name, color) = store_status(a, x)
-                v.row("s-${x.provider}", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                // During a check the item keeps the room of its text, so that the items beside it do not move.
+                let (rest, _, _) = store_rest(a, x)
+                let keep = if x.state is .Checking { gn.uikit.measure(mut v, rest, i) + 18.0 } else { 0.0 }
+                v.row("s-${x.provider}", ui.Box { w: .Hug, min_w: keep, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
                     gn.uikit.spin_icon(mut v, "i", name, 12.0, gn.uikit.rgb(color))
                     gn.uikit.txt(mut v, "t", label, i)
                 })
             }
             let checked = a.snap.local.discovery_last_checked_at
             if a.snap.local.discovery_scanning || checked is .Some(_) {
-                v.row("w", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                let rest = if checked is .Some(at) { a.t1("StatusBar::Watched folders · last check {}", ago(a, at)) } else { "" }
+                let keep = if rest.is_empty() { 0.0 } else { gn.uikit.measure(mut v, rest, i) + 18.0 }
+                v.row("w", ui.Box { w: .Hug, min_w: keep, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
                     gn.uikit.spin_icon(mut v, "i", if a.snap.local.discovery_scanning { .Loader2 } else { .FolderSearch }, 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED))
-                    gn.uikit.txt(mut v, "t", if a.snap.local.discovery_scanning { a.t("StatusBar::Watched folders · checking…") } else { a.t1("StatusBar::Watched folders · last check {}", ago(a, checked ?? a.snap.now)) }, i)
+                    gn.uikit.txt(mut v, "t", if a.snap.local.discovery_scanning { a.t("StatusBar::Watched folders · checking…") } else { rest }, i)
                 })
             }
             gn.uikit.flex(mut v, "f")

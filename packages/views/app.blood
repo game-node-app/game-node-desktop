@@ -12,7 +12,7 @@ pub enum Topic { Account, Stores, DrmFree, Emulators, Backups, General, Tools, P
 
 /// The open menu or popover; there is one at a time.
 @derive(Eq)
-pub enum Menu { None, App, Sort, Group, Filters, SavedView(u64), Game, More, Status, Collections, Select(str), RowStatus, RowCollections, Catalog }
+pub enum Menu { None, App, Sort, Group, Filters, SavedView(u64), Game, More, Status, Collections, Select(str), RowStatus, RowCollections, Catalog, Sync }
 
 /// Windows over the page that the interface opens by itself, the newest last.
 @derive(Eq)
@@ -176,6 +176,8 @@ pub struct App {
     want_focus: str = ""
     field_id: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0u64)
     pub list_h: std.sync.Atomic<u32> = std.sync.Atomic.new<u32>(600u32)
+    /// How much of the lower edge the message over the page covers in this frame; the toasts stay above it.
+    float_h: std.sync.Atomic<u32> = std.sync.Atomic.new<u32>(0u32)
     pub covers: Map<str, ui.ImageId> = Map.new()
     pub sidebar_drag: Option<f32> = .None
     pub detail_drag: Option<f32> = .None

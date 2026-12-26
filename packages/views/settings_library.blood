@@ -3,7 +3,7 @@ namespace gn.views
 
 // ---- Stores -------------------------------------------------------------------------------------
 
-struct StoreAct { label: str, icon: gn.uikit.IconName, msg: Msg }
+struct StoreAct { label: str, icon: gn.uikit.IconName, msg: Msg, off: bool = false }
 
 fn store_acts(x: gn.contract.StoreAccountView) -> Vec<StoreAct> {
     let id = x.provider
@@ -35,7 +35,11 @@ fn store_acts(x: gn.contract.StoreAccountView) -> Vec<StoreAct> {
             if x.can_sign_in { out.push(move again) }
             if x.can_remove_credential { out.push(move forget) }
         }
-        .Checking => {}
+        // The buttons stay during a check, off, so that the card does not change its form.
+        .Checking => {
+            out.push(StoreAct { label: if is_unreachable(x.catalog_error) { "settings.stores.action.tryAgain" } else { "settings.stores.action.syncNow" }, icon: .Refresh, msg: .None, off: true })
+            out.push(StoreAct { off: true, ..move leave })
+        }
     }
     out
 }
@@ -45,7 +49,7 @@ fn store_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
     for x in a.snap.store_accounts {
         if x.provider != id { continue }
         let n: u64 = 0
-        for one_act in move store_acts(x) { let StoreAct { label, icon, msg } = move one_act; if n > 0u64 { out.push(gn.uikit.item(a.t(label), icon, move msg)) }; n += 1u64 }
+        for one_act in move store_acts(x) { let StoreAct { label, icon, msg, off } = move one_act; if n > 0u64 { out.push(gn.uikit.MenuItem { disabled: off, ..gn.uikit.item(a.t(label), icon, move msg) }) }; n += 1u64 }
     }
     out
 }
@@ -113,8 +117,8 @@ fn store_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoreAccountView, w: f
         let many = acts.len() > 1u64
         let n: u64 = 0
         for one_act in move acts {
-            let StoreAct { label: text, icon, msg } = move one_act
-            if n == 0u64 { act(mut v, "b", a.t(text), gn.uikit.Btn { kind: if x.state is .NotConnected | .Expired | .CredentialError { .Primary } else { .Secondary }, icon: .Some(icon) }, move msg) }
+            let StoreAct { label: text, icon, msg, off } = move one_act
+            if n == 0u64 { act(mut v, "b", a.t(text), gn.uikit.Btn { kind: if x.state is .NotConnected | .Expired | .CredentialError { .Primary } else { .Secondary }, icon: .Some(icon), disabled: off }, move msg) }
             n += 1u64
         }
         if many {
@@ -153,7 +157,7 @@ fn store_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoreAccountView, w: f
     if x.state is .Expired { amber_line(mut v, "w1", a.t("settings.stores.expiredHelp"), inner) }
     if x.persist_failed { amber_line(mut v, "w2", a.tp("settings.storePersistFailedWarning", [("provider", name.clone())]), inner) }
     if shared && x.shared_error is .Some(_) { amber_line(mut v, "w3", a.tp("settings.storeSharedWarning", [("label", who.clone())]), inner) }
-    if x.catalog_error is .Some(_) && x.state is .Connected { amber_line(mut v, "w4", a.tp("settings.storeCatalogWarning", [("provider", name.clone())]), inner) }
+    if x.catalog_error is .Some(_) && x.state is .Connected | .Checking { amber_line(mut v, "w4", a.tp("settings.storeCatalogWarning", [("provider", name.clone())]), inner) }
     v.end(move card)
 }
 
@@ -212,7 +216,7 @@ fn watch_side(mut v: ui.View<Msg>, x: gn.contract.WatchView, state: str, check: 
     let checking = x.state is .Checking
     v.row("c", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }, |mut v| {
         gn.uikit.pill(mut v, "p", state, if checking { .Neutral } else if off { .Warning } else { .Success })
-        if !off && !checking { act(mut v, "c", check, gn.uikit.Btn { kind: .Ghost, icon: .Some(.Refresh), disabled: busy }, .Do(.Local(.CheckWatches))) }
+        if !off { act(mut v, "c", check, gn.uikit.Btn { kind: .Ghost, icon: .Some(.Refresh), disabled: busy || checking }, .Do(.Local(.CheckWatches))) }
         act(mut v, "s", stop, gn.uikit.Btn { kind: .Ghost, icon: .Some(.X) }, .Do(.Local(.RemoveWatch(x.id.clone()))))
     })
 }
@@ -238,7 +242,7 @@ fn local_page(a: App, mut v: ui.View<Msg>, w: f32) {
             let check = a.t("settings.drmFree.check")
             let stop = a.t("settings.drmFree.stopWatching")
             let state = a.t(if checking { "settings.drmFree.state.checking" } else if off { "settings.drmFree.state.unavailable" } else { "settings.drmFree.state.watching" })
-            let side = gn.uikit.measure(mut v, state, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 27.0 + btn_w(mut v, stop, true) + (if off || checking { 0.0 } else { btn_w(mut v, check, true) + 10.0 })
+            let side = gn.uikit.measure(mut v, state, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 27.0 + btn_w(mut v, stop, true) + (if off { 0.0 } else { btn_w(mut v, check, true) + 10.0 })
             line(a, mut v, x.id, w, SettingLine { low: true, small: true, icon: .Some(if off { .AlertTriangle } else { .Folder }), warn: off, label: x.path.clone(), help, side }, |mut v| {
                 watch_side(mut v, x, state, check, stop, l.busy || l.discovery_scanning)
             })

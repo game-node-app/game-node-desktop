@@ -30,6 +30,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           name: generated
+          system-deps: minimal
+          native-deps: "false"
       - run: scripts/gnb texts --check
       - run: scripts/gnb icons --check
       - run: scripts/gnb emulators --check
@@ -61,7 +63,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [engine, views, others]
+        include:
+          - group: engine
+            system-deps: net
+            native-deps: "false"
+          - group: views
+            system-deps: full
+            native-deps: "true"
+          - group: store
+            system-deps: minimal
+            native-deps: "false"
+          - group: others
+            system-deps: full
+            native-deps: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,6 +83,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           name: test-${{ matrix.group }}
+          system-deps: ${{ matrix.system-deps }}
+          native-deps: ${{ matrix.native-deps }}
       - name: Run the tests
         env:
           GROUP: ${{ matrix.group }}
@@ -77,16 +93,48 @@ jobs:
           for dir in packages/*/; do
             compgen -G "${dir}*_tests.blood" > /dev/null || continue
             name=$(sed -nE 's/^    name: "(.*)",?$/\1/p' "${dir}package.blood")
-            case "$name" in gn.engine) group=engine ;; gn.views) group=views ;; *) group=others ;; esac
+            case "$name" in
+              gn.engine) group=engine ;;
+              gn.views) group=views ;;
+              gn.store) group=store ;;
+              *) group=others ;;
+            esac
             if [[ $group == "$GROUP" ]]; then names+=("$name"); fi
           done
           if (( ${#names[@]} == 0 )); then echo "::error::no package is in the group $GROUP"; exit 1; fi
           failed=()
-          for name in "${names[@]}"; do
-            echo "::group::$name"
-            scripts/gnb test "$name" || failed+=("$name")
+          if (( ${#names[@]} == 1 )); then
+            echo "::group::${names[0]}"
+            scripts/gnb test "${names[0]}" || failed+=("${names[0]}")
             echo "::endgroup::"
-          done
+          else
+            # Build `gnb` once before running parallel workers so they do not contend on its lock.
+            scripts/gnb version > /dev/null
+            logs=$(mktemp -d)
+            trap 'rm -rf "$logs"' EXIT
+            max_jobs=2
+            pids=()
+            running_names=()
+            flush_oldest() {
+              local pid=${pids[0]}
+              local pkg=${running_names[0]}
+              pids=("${pids[@]:1}")
+              running_names=("${running_names[@]:1}")
+              local rc=0
+              wait "$pid" || rc=$?
+              echo "::group::$pkg"
+              cat "$logs/$pkg.log"
+              echo "::endgroup::"
+              if (( rc != 0 )); then failed+=("$pkg"); fi
+            }
+            for name in "${names[@]}"; do
+              if (( ${#pids[@]} >= max_jobs )); then flush_oldest; fi
+              BLOOD_JOBS=2 scripts/gnb test "$name" > "$logs/$name.log" 2>&1 &
+              pids+=($!)
+              running_names+=("$name")
+            done
+            while (( ${#pids[@]} > 0 )); do flush_oldest; done
+          fi
           if (( ${#failed[@]} > 0 )); then echo "::error::these tests failed: ${failed[*]}"; exit 1; fi
 
   plugins:
@@ -100,6 +148,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           name: plugins
+          system-deps: net
+          native-deps: "false"
       - run: scripts/gnb plugin-test
 
   # It shows only that the Windows program compiles. Nothing here runs it.

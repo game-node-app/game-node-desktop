@@ -95,6 +95,8 @@ fn prepare_resource(top: str, p: Program) -> (str, Option<Vec<str>>) needs { std
 
 /// Builds packages at the same time, syncing views in-process without re-entering `scripts/gnb`.
 fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: bool) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Stop } {
+    let slot = acquire_host_slot()?
+    defer release_slot(move slot)
     let res_paths: Vec<str> = []
     let rc_jobs: Vec<Vec<str>> = []
     if windows {
@@ -107,6 +109,10 @@ fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: boo
     }
     let all = discover_all(top)
     let now_ns = std.sys.Clock.wall().ns
+    let has_jobs_env = !(std.os.env("BLOOD_JOBS") ?? "").is_empty()
+    let (cpus, _) = detect_host()
+    let width = batch_concurrency()
+    let per_job = batch_blood_jobs(cpus, width)
     let jobs: Vec<(Vec<str>, str)> = []
     let outs: Vec<str> = []
     for n in 0..list.len() {
@@ -117,10 +123,11 @@ fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: boo
         outs.push(target.clone())
         let (view, _) = prepare_view(top, all, p.package, now_ns)?
         let words: Vec<str> = []
-        if windows || release {
+        if windows || release || (!has_jobs_env && !std.os.windows()) {
             words.push("env")
             if windows { words.push("GNB_RESOURCE=${res_paths[n]}") }
             if release { words.push("GNB_RELEASE=1") }
+            if !has_jobs_env && !std.os.windows() { words.push("BLOOD_JOBS=$per_job") }
         }
         words.push("blood")
         words.push("build")
@@ -131,7 +138,7 @@ fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: boo
         words.push(target)
         jobs.push((words, view))
     }
-    let _ = run_all_in(jobs)?
+    let _ = run_all_in_limit(jobs, width)?
     if windows {
         for target in outs { patch_windowed(target)? }
     } else if release && there("/usr/bin/llvm-strip") {

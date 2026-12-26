@@ -89,10 +89,11 @@ fn copy_if_changed(from: str, to: str) -> () needs { std.sys.Fs } fails { Stop }
     copy(from, to)?
 }
 
-/// Runs programs at the same time in their own working folders, and stops with the words of the first failure.
-fn run_all_in(jobs: Vec<(Vec<str>, str)>) -> Vec<str> needs { std.sys.Process } fails { Stop } {
+/// Runs programs at the same time in their own working folders with bounded concurrency, and stops with the words of the first failure.
+fn run_all_in_limit(jobs: Vec<(Vec<str>, str)>, limit: u64) -> Vec<str> needs { std.sys.Process } fails { Stop } {
     if jobs.is_empty() { return [] }
-    let done = try { std.sys.run_batch([command_of(j.0, j.1) for j in jobs], 16u64)? } catch { _ => fail stop("cannot start ${jobs[0].0[0]}") }
+    let width = std.num.max(1u64, limit)
+    let done = try { std.sys.run_batch([command_of(j.0, j.1) for j in jobs], width)? } catch { _ => fail stop("cannot start ${jobs[0].0[0]}") }
     for n in 0..done.len() {
         let good = match done[n].status { .Code { code } => code == 0u8, _ => false }
         if !good { fail stop("${std.text.join(jobs[n].0, " ")}\n${done[n].stdout}${done[n].stderr}") }
@@ -100,12 +101,17 @@ fn run_all_in(jobs: Vec<(Vec<str>, str)>) -> Vec<str> needs { std.sys.Process } 
     [d.stdout.clone() for d in done]
 }
 
-/// Runs programs at the same time, and stops with the words of the first one that failed.
-fn run_all(list: Vec<Vec<str>>, dir: str) -> Vec<str> needs { std.sys.Process } fails { Stop } {
-    run_all_in([(w.clone(), dir.clone()) for w in list])?
+/// Runs programs at the same time in their own working folders, capped by host CPU/RAM concurrency.
+fn run_all_in(jobs: Vec<(Vec<str>, str)>) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    run_all_in_limit(jobs, batch_concurrency())?
 }
 
-fn run(words: Vec<str>, dir: str) -> str needs { std.sys.Process } fails { Stop } { run_all([words.clone()], dir)?[0].clone() }
+/// Runs programs at the same time, and stops with the words of the first one that failed.
+fn run_all(list: Vec<Vec<str>>, dir: str) -> Vec<str> needs { std.sys.Process } fails { Stop } {
+    run_all_in_limit([(w.clone(), dir.clone()) for w in list], 8u64)?
+}
+
+fn run(words: Vec<str>, dir: str) -> str needs { std.sys.Process } fails { Stop } { run_all_in_limit([(words.clone(), dir.clone())], 1u64)?[0].clone() }
 
 // --- start -------------------------------------------------------------------------------------
 

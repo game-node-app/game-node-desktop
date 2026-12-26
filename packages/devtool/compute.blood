@@ -1,0 +1,152 @@
+/// Host compute budgeting and machine-wide concurrency slots for `scripts/gnb`.
+///
+/// Running many `blood test` or `blood build` processes at once across agents or batch commands
+/// saturates CPU and exhausts RAM (especially on hosts without swap). This module detects host
+/// CPU/RAM, picks safe concurrency limits, and coordinates heavy Blood commands through kernel
+/// `flock` slots under `~/.cache/gamenode-blood/slots`.
+namespace gn.dev
+
+const SLOT_POLL_NS: i64 = 200_000_000
+
+/// Counts logical CPUs from Linux `/proc/cpuinfo` text. Returns 0 if unparseable.
+pub fn parse_cpuinfo_count(text: str) -> u64 {
+    let count: u64 = 0
+    for line in text.split("\n") {
+        let trimmed = line.trim()
+        if trimmed.starts_with("processor") && trimmed.contains(":") { count += 1u64 }
+    }
+    count
+}
+
+/// Reads total RAM in whole GiB (rounded down) from Linux `/proc/meminfo` text. Returns 0 if unparseable.
+pub fn parse_meminfo_gb(text: str) -> u64 {
+    for line in text.split("\n") {
+        if !line.starts_with("MemTotal:") { continue }
+        let rest = line[9u64..line.len()].trim()
+        let end = rest.find(" ") ?? rest.len()
+        let kb = try { std.num.parse_u64(rest[0u64..end])? } catch { _ => return 0u64 }
+        return kb / 1_048_576u64
+    }
+    0u64
+}
+
+/// Default concurrent heavy Blood commands for a host with `cpus` logical CPUs and `ram_gb` GiB RAM.
+/// Leaves RAM headroom on zero-swap hosts while still allowing 2-way concurrency on 4-vCPU CI runners.
+pub fn default_slots(cpus: u64, ram_gb: u64) -> u64 {
+    let eff_cpus = if cpus == 0u64 { 4u64 } else { cpus }
+    let eff_ram = if ram_gb == 0u64 { 12u64 } else { ram_gb }
+    let by_cpu = std.num.max(1u64, eff_cpus / 2u64)
+    let by_ram = std.num.max(1u64, eff_ram / 6u64)
+    std.num.clamp(std.num.min(by_cpu, by_ram), 1u64, 4u64)
+}
+
+/// Default `BLOOD_JOBS` for a single heavy Blood invocation when `slots` concurrent commands may run.
+pub fn default_blood_jobs(cpus: u64, slots: u64) -> u64 {
+    let eff_cpus = if cpus == 0u64 { 4u64 } else { cpus }
+    let eff_slots = if slots == 0u64 { 1u64 } else { slots }
+    std.num.max(2u64, eff_cpus / eff_slots)
+}
+
+/// Default `BLOOD_JOBS` per child inside a multi-package `run_batch` of width `batch_width`.
+pub fn batch_blood_jobs(cpus: u64, batch_width: u64) -> u64 {
+    let eff_cpus = if cpus == 0u64 { 4u64 } else { cpus }
+    let eff_width = if batch_width == 0u64 { 1u64 } else { batch_width }
+    std.num.clamp(eff_cpus / eff_width, 1u64, 4u64)
+}
+
+/// Parses an explicit `GNB_SLOTS` override. `"0"` disables slot limiting; invalid values return `.None`.
+pub fn parse_slots_override(raw: Option<str>) -> Option<u64> {
+    let .Some(text) = raw else { return .None }
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return .None }
+    let n = try { std.num.parse_u64(trimmed)? } catch { _ => return .None }
+    if n == 0u64 { return .Some(0u64) }
+    .Some(std.num.clamp(n, 1u64, 16u64))
+}
+
+/// Detects host `(cpus, ram_gb)` from `/proc` on Linux, falling back to safe defaults elsewhere.
+fn detect_host() -> (u64, u64) needs { std.sys.Fs } {
+    let cpus = parse_cpuinfo_count(std.sys.Fs.read_text("/proc/cpuinfo") ?? "")
+    let ram_gb = parse_meminfo_gb(std.sys.Fs.read_text("/proc/meminfo") ?? "")
+    (if cpus == 0u64 { 4u64 } else { cpus }, if ram_gb == 0u64 { 12u64 } else { ram_gb })
+}
+
+/// Configured machine-wide heavy Blood slot count (`0` means unlimited via `GNB_SLOTS=0`).
+fn configured_slots() -> u64 needs { std.sys.Env, std.sys.Fs } {
+    if parse_slots_override(std.sys.Env.var("GNB_SLOTS")) is .Some(n) { return n }
+    let (cpus, ram_gb) = detect_host()
+    default_slots(cpus, ram_gb)
+}
+
+/// Maximum concurrency for in-process `run_batch` waves (`stage`, `plugin-test`, `test-all`).
+fn batch_concurrency() -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let (cpus, ram_gb) = detect_host()
+    let def = default_slots(cpus, ram_gb)
+    match parse_slots_override(std.sys.Env.var("GNB_SLOTS")) {
+        .Some(0u64) => def
+        .Some(n) => n
+        .None => def
+    }
+}
+
+fn slot_dir() -> str needs { std.sys.Env } {
+    std.os.env("GNB_SLOT_DIR") ?? "${std.os.env("HOME") ?? "."}/.cache/gamenode-blood/slots"
+}
+
+/// Acquires one exclusive kernel `flock` slot from `dir/slot-0..count-1`, polling until one is free.
+/// Returns `.None` when `count == 0` (slot limiting disabled).
+pub fn acquire_slot(dir: str, count: u64) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock } fails { Stop } {
+    if count == 0u64 { return .None }
+    make_folder(dir)?
+    loop {
+        for i in 0u64..count {
+            let path = "$dir/slot-$i"
+            let got = try { std.sys.Fs.try_lock_path(path, .Exclusive)? } catch { _ => fail stop("cannot lock slot $path") }
+            match move got {
+                .Some(lock) => return .Some(move lock)
+                .None => {}
+            }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: SLOT_POLL_NS })
+    }
+}
+
+/// Releases an acquired slot lock, if any.
+pub fn release_slot(move slot: Option<std.sys.Fs.Lock>) needs { std.sys.Fs } {
+    match move slot {
+        .Some(lock) => (move lock).release()
+        .None => {}
+    }
+}
+
+/// Acquires one slot using the host's configured slot directory and limit.
+fn acquire_host_slot() -> Option<std.sys.Fs.Lock> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    acquire_slot(slot_dir(), configured_slots())?
+}
+
+/// Prepends `env BLOOD_JOBS=<jobs>` when `BLOOD_JOBS` is unset on Unix hosts.
+pub fn with_blood_jobs(words: Vec<str>, jobs: u64, has_jobs_env: bool, is_windows: bool) -> Vec<str> {
+    if has_jobs_env || is_windows || jobs == 0u64 { return words.clone() }
+    let out: Vec<str> = ["env", "BLOOD_JOBS=$jobs"]
+    for w in words { out.push(w.clone()) }
+    out
+}
+
+/// Whether `top` is a linked git worktree (its `.git` entry is a file rather than a directory).
+pub fn is_linked_worktree(top: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat("$top/.git")?.kind is .File } catch { _ => false }
+}
+
+/// Resolves the views folder for checkout `top`, automatically isolating linked git worktrees
+/// into `views-<worktree-name>` unless `GNB_VIEWS` overrides it.
+pub fn views_dir_for(top: str, home: str, env_override: Option<str>) -> str needs { std.sys.Fs } {
+    if env_override is .Some(v) {
+        if !v.is_empty() { return v.clone() }
+    }
+    let base = "$home/.cache/gamenode-blood"
+    if is_linked_worktree(top) {
+        let name = name_of(top)
+        if !name.is_empty() && name != "." && name != "/" { return "$base/views-$name" }
+    }
+    "$base/views"
+}

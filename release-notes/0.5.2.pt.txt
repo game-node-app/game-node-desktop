@@ -1,0 +1,21 @@
+- Quando uma falha curta de conexão impede a leitura da biblioteca do GameNode, o app lê de novo em segundos, e não só na próxima busca.
+- Com uma biblioteca grande, o app continua rápido enquanto as capas chegam e enquanto muitos favoritos vão para o GameNode.
+- A cópia diária dos seus dados não atrasa mais outras gravações e telas enquanto a cópia é verificada.
+- Jogos emulados novos recebem nome e capa mais rápido. O app pergunta ao GameNode sobre vários jogos de uma vez, e uma pasta grande não gasta mais as buscas que você mesmo faz.
+- Mudar o status, a coleção ou os favoritos de muitos jogos de uma vez ficou muito mais rápido. O GameNode não mostra essas mudanças em massa no seu feed de atividades e não dá XP por elas. A mudança de um só jogo continua com os dois.
+- Adicionar muitos jogos selecionados ao GameNode de uma vez, e trabalhar com uma seleção grande, agora é muito mais rápido em bibliotecas grandes.
+- No Debian, no Ubuntu e em sistemas parecidos, a busca de jogos do gerenciador de pacotes está muito mais rápida quando há muitos jogos instalados.
+- Quando o gerenciador de pacotes desses sistemas tem um erro, os jogos dele agora continuam na biblioteca.
+- A lista de cópias dos saves agora abre mais rápido, principalmente em jogos com muitas cópias.
+- A primeira sincronização de uma conta com muitos favoritos é salva mais rápido e não ocupa mais memória extra até o app fechar.
+- Sua biblioteca da Epic Games sincroniza muito mais rápido. O app lembra os nomes dos seus jogos e pede à Epic só os novos e, a cada poucos dias, as mudanças.
+- O diário, o resumo e a janela de envio de capturas mostram capturas JPEG grandes com muito menos memória, e as capturas em 4K mais rápido.
+- A primeira associação de uma biblioteca grande ao GameNode usa muito menos processador.
+- Associar uma biblioteca grande ao GameNode ficou mais rápido, e uma falha curta de conexão não perde mais as associações já encontradas.
+- Com uma biblioteca grande, o Início não diz mais por um momento que a sua biblioteca está vazia quando o app abre.
+- Um jogo agora inicia na hora, mesmo enquanto as imagens de uma lista longa de conquistas carregam ou o servidor delas não responde.
+- Uma busca não grava mais no disco os jogos instalados quando nada mudou neles.
+- No Linux, a primeira correspondência de uma biblioteca grande e suas capas agora carregam muito mais rápido, principalmente em uma conexão lenta ou distante.
+- No Windows, o aplicativo agora faz vários pedidos ao GameNode pela mesma conexão, para que uma biblioteca grande carregue mais rápido.
+- No Linux, a sua biblioteca agora abre na hora, mesmo quando o chaveiro ainda pede a senha.
+- As capas na tela agora carregam primeiro, mesmo enquanto você segura a barra de rolagem. Elas não ficam mais vazias depois de uma rolagem rápida.

@@ -28,9 +28,26 @@ cannot be fetched SHALL show a placeholder and SHALL NOT hide the achievement.
 
 ### Requirement: Icons are fetched only for a list that is open
 
-Icons SHALL be downloaded only while the full list of a game is open, twelve at a time, over HTTPS
+Icons SHALL be downloaded only for what a screen shows: the full list of a game, the diary, a recap or
+the summary. They SHALL be downloaded in batches of twelve, with at most six requests at a time, over HTTPS
 from the hosts of the manifest, and SHALL be shown from the local cache after that. A list that
-closes SHALL stop asking.
+closes SHALL start no more batches, unless the diary, a recap or the summary is open. An icon that did not
+come SHALL be asked for again by the next opening. A batch SHALL stop asking after two requests in a row
+without an answer. When the hosts of a batch answered nothing, the batches that wait for the same hosts
+SHALL use only the local cache.
+
+#### Scenario: The list closes early
+- **WHEN** the user closes a list of 500 achievements while its first icons load
+- **THEN** the batches that did not start are dropped, and the next opening asks for the missing icons
+
+#### Scenario: The server of the icons is silent
+- **WHEN** no request for an icon gets an answer
+- **THEN** each batch that started ends after two requests, the other batches ask nothing, and icons in the
+  cache are shown
+
+#### Scenario: One connection breaks
+- **WHEN** the connection breaks during one icon
+- **THEN** the other icons of the batch are still asked for
 
 #### Scenario: Cached icon offline
 - **WHEN** a previously opened list is opened again offline

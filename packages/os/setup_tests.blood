@@ -172,3 +172,30 @@ test "the entry of an AppImage without FUSE starts it without FUSE" {
     assert exec_line("/a/G N.AppImage", true) == "Exec=\"/a/G N.AppImage\" --appimage-extract-and-run %u"
     assert exec_line("/a/gamenode", false) == "Exec=\"/a/gamenode\" %u"
 }
+
+test "Linux autostart folder follows XDG_CONFIG_HOME and writes or removes its desktop entry" {
+    assert autostart_dir("/cfg/me", "/home/ana") == "/cfg/me/autostart"
+    assert autostart_dir("", "/home/ana") == "/home/ana/.config/autostart"
+    assert autostart_dir("relative", "/home/ana") == "/home/ana/.config/autostart"
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-autostart")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Mime>> = std.sync.Shared.new_mutex(Mime {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { Desk.Mime(lab) } {
+            let dir = "${temp.path()}/autostart"
+            let file = "$dir/gamenode-desktop.desktop"
+            set_autostart("/opt/Game Node/gamenode", true, true, true, dir)?
+            let text = text_of(file)
+            assert text.contains("\nExec=\"/opt/Game Node/gamenode\" --appimage-extract-and-run --background\n")
+            assert text.contains("\nX-GNOME-Autostart-enabled=true\n")
+            set_autostart("/opt/Game Node/gamenode", true, false, false, dir)?
+            assert text_of(file).contains("\nExec=\"/opt/Game Node/gamenode\"\n")
+            set_autostart("/opt/Game Node/gamenode", false, false, false, dir)?
+            assert !(std.sys.Fs.exists(file) ?? true)
+            // Removing again when already absent succeeds.
+            set_autostart("/opt/Game Node/gamenode", false, false, false, dir)?
+        }
+    }
+}

@@ -44,18 +44,18 @@ The registered Windows and Linux URI handlers SHALL deliver the complete GameNod
 - **THEN** the application rejects unsupported data without executing it or modifying the active session
 
 ### Requirement: Close returns to the background
-On Windows, while the "Closing the window minimizes to the tray" preference is on (the default), closing the window SHALL hide it and keep the application running with tracking and the tray icon. While it is off, closing the window SHALL end the application as Quit does. Either way it SHALL save window geometry and layout as closing did before. On other platforms in the MVP, closing the window SHALL stop the application as in step 1, and the preference SHALL NOT be offered.
+On Windows and on Linux desktops that provide a StatusNotifierItem tray, while the "Closing the window minimizes to the tray" preference is on (the default), closing the window SHALL hide it and keep the application running with tracking and the tray icon. While the preference is off, or when the desktop provides no tray, closing the window SHALL end the application as Quit does. Either way it SHALL save window geometry and layout as closing did before.
 
 #### Scenario: Close the window during play
-- **WHEN** the tray preference is on and the user closes the window while a game is running
+- **WHEN** the tray preference is on and the desktop provides a tray, and the user closes the window while a game is running
 - **THEN** the window disappears, the tray icon stays, and the game's play keeps being tracked
 
 #### Scenario: Close with the tray preference off
 - **WHEN** the user has turned the tray preference off and closes the window while a game is running
 - **THEN** the session ends at that time, state is saved, the tray icon disappears and no GameNode process remains
 
-#### Scenario: Close on Linux
-- **WHEN** the user closes the window on Linux
+#### Scenario: Close on Linux without a tray
+- **WHEN** the desktop provides no tray and the user closes the window on Linux
 - **THEN** the application stops and releases single-instance resources
 
 ### Requirement: Quit ends the application
@@ -87,10 +87,11 @@ Started with `--background`, the application SHALL start tracking and show the t
 
 ### Requirement: Autostart at login
 On Windows, while "Start with Windows" is on, the application SHALL write a value under the `Run` key
-of the current user, with its own path and, only while start minimized is on, `--background`. It
-SHALL write that value again at each start, SHALL NOT undo the user turning the entry off in the
-startup settings of Windows, and SHALL remove the value when the preference goes off or the
-application is uninstalled.
+of the current user, with its own path and, only while start minimized is on, `--background`. On Linux,
+while "Start at login" is on, the application SHALL write `gamenode-desktop.desktop` under
+`$XDG_CONFIG_HOME/autostart` (or `~/.config/autostart`) with its own path, `--appimage-extract-and-run`
+when running extracted, and `--background` only while start minimized is on. On both platforms it SHALL
+write the entry again at each start and remove it when the preference is turned off.
 
 #### Scenario: First start after install
 - **WHEN** the installed application starts for the first time
@@ -117,7 +118,7 @@ application is uninstalled.
 - **THEN** the `Run` value is removed
 
 ### Requirement: Tray icon
-While the application runs on Windows, it SHALL show a tray icon with GameNode's icon. Activating the icon SHALL show the window. Its menu SHALL name the running game with its start time, list up to five recently played games, and offer Open GameNode and Quit. Its tooltip SHALL name the running game while one is running.
+While the application runs on Windows, or on Linux with a StatusNotifierItem tray, it SHALL show a tray icon with GameNode's icon. Activating the icon SHALL show the window. Its menu SHALL name the running game with its start time, list up to five recently played games, and offer Open GameNode and Quit. Its tooltip SHALL name the running game while one is running.
 
 #### Scenario: Open from the tray
 - **WHEN** the user clicks the tray icon while the window is hidden

@@ -146,6 +146,7 @@ fn places_for(p: Places, place: str, program: str) -> Vec<str> {
     let base = match name {
         "{home}" => p.home.clone()
         "{config}" => p.names.lookup("XDG_CONFIG_HOME") ?? (if p.home.is_empty() { "" } else { "${p.home}/.config" })
+        "{data}" => p.names.lookup("XDG_DATA_HOME") ?? (if p.home.is_empty() { "" } else { "${p.home}/.local/share" })
         "{appdata}" => p.names.lookup("APPDATA") ?? ""
         "{localappdata}" => p.names.lookup("LOCALAPPDATA") ?? ""
         "{programfiles}" => p.names.lookup("ProgramFiles") ?? ""

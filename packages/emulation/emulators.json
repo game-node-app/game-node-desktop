@@ -97,7 +97,16 @@
           "{config}/retroarch/retroarch.cfg",
           "{home}/snap/retroarch/current/.config/retroarch/retroarch.cfg"
         ],
-        "flatpak_settings": ["{home}/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg"]
+        "flatpak_settings": ["{home}/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg"],
+        "saves": [
+          "{config}/retroarch/saves",
+          "{home}/.var/app/org.libretro.RetroArch/config/retroarch/saves",
+          "{home}/snap/retroarch/current/.config/retroarch/saves"
+        ],
+        "save_files": [
+          "srm", "sav", "sram", "ram", "rtc", "eep", "sra", "fla", "mpk", "dsv", "nv", "hi", "mcr", "mcd", "0.mcr", "1.mcr", "bkr", "bcr", "smpc", "brm",
+          "A1.bin", "B1.bin", "C1.bin", "D1.bin"
+        ]
       },
       "cores": [
         {"file": "snes9x", "name": "Snes9x", "consoles": ["snes"]},
@@ -193,7 +202,8 @@
         "programs": ["duckstation-qt", "duckstation", "duckstation-nogui", "DuckStation*.AppImage"],
         "places": [],
         "flatpak": ["org.duckstation.DuckStation"],
-        "arguments": ["-batch", "-fullscreen", "{game}"]
+        "arguments": ["-batch", "-fullscreen", "{game}"],
+        "saves": ["{data}/duckstation/memcards", "{config}/duckstation/memcards", "{home}/.var/app/org.duckstation.DuckStation/config/duckstation/memcards"]
       }
     },
     {
@@ -217,7 +227,8 @@
         "programs": ["pcsx2-qt", "pcsx2", "pcsx2-v*.AppImage", "pcsx2-Qt*.AppImage"],
         "places": [],
         "flatpak": ["net.pcsx2.PCSX2"],
-        "arguments": ["-batch", "-fullscreen", "{game}"]
+        "arguments": ["-batch", "-fullscreen", "{game}"],
+        "saves": ["{config}/PCSX2/memcards", "{home}/.var/app/net.pcsx2.PCSX2/config/PCSX2/memcards"]
       }
     },
     {
@@ -234,7 +245,8 @@
         "programs": ["ppsspp", "PPSSPPSDL", "PPSSPPQt", "ppsspp-sdl", "ppsspp-qt", "PPSSPP*.AppImage"],
         "places": [],
         "flatpak": ["org.ppsspp.PPSSPP"],
-        "arguments": ["--fullscreen", "{game}"]
+        "arguments": ["--fullscreen", "{game}"],
+        "saves": ["{config}/ppsspp/PSP/SAVEDATA", "{home}/.var/app/org.ppsspp.PPSSPP/config/ppsspp/PSP/SAVEDATA"]
       }
     },
     {
@@ -257,7 +269,8 @@
         "programs": ["dolphin-emu", "Dolphin_Emulator*.AppImage"],
         "places": [],
         "flatpak": ["org.DolphinEmu.dolphin-emu"],
-        "arguments": ["-b", "-e", "{game}"]
+        "arguments": ["-b", "-e", "{game}"],
+        "saves": ["{data}/dolphin-emu/GC", "{data}/dolphin-emu/Wii/title/*/*/data", "{home}/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/GC", "{home}/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu/Wii/title/*/*/data"]
       }
     },
     {
@@ -281,7 +294,8 @@
         "programs": ["Ryujinx", "ryujinx", "Ryujinx.Ava", "Ryujinx*.AppImage"],
         "places": ["{home}/Applications/publish", "{home}/.local/bin/publish"],
         "flatpak": ["io.github.ryubing.Ryujinx", "org.ryujinx.Ryujinx"],
-        "arguments": ["--fullscreen", "{game}"]
+        "arguments": ["--fullscreen", "{game}"],
+        "saves": ["{config}/Ryujinx/bis/user/save", "{home}/.var/app/io.github.ryubing.Ryujinx/config/Ryujinx/bis/user/save", "{home}/.var/app/org.ryujinx.Ryujinx/config/Ryujinx/bis/user/save"]
       }
     },
     {
@@ -294,7 +308,7 @@
         "arguments": ["-f", "-g", "{game}"],
         "saves": ["{program}/user/nand/user/save", "{appdata}/eden/nand/user/save"]
       },
-      "linux": {"programs": ["eden", "Eden*.AppImage"], "places": [], "flatpak": ["dev.eden_emu.eden"], "arguments": ["-f", "-g", "{game}"]}
+      "linux": {"programs": ["eden", "Eden*.AppImage"], "places": [], "flatpak": ["dev.eden_emu.eden"], "arguments": ["-f", "-g", "{game}"], "saves": ["{data}/eden/nand/user/save", "{home}/.var/app/dev.eden_emu.eden/data/eden/nand/user/save"]}
     },
     {
       "id": "citron",
@@ -306,7 +320,7 @@
         "arguments": ["{game}"],
         "saves": ["{program}/user/nand/user/save", "{appdata}/citron/nand/user/save"]
       },
-      "linux": {"programs": ["citron", "Citron*.AppImage"], "places": [], "flatpak": ["org.citron_emu.citron"], "arguments": ["{game}"]}
+      "linux": {"programs": ["citron", "Citron*.AppImage"], "places": [], "flatpak": ["org.citron_emu.citron"], "arguments": ["{game}"], "saves": ["{data}/citron/nand/user/save", "{home}/.var/app/org.citron_emu.citron/data/citron/nand/user/save"]}
     }
   ],
   "frontends": [

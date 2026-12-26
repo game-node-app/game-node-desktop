@@ -19,16 +19,17 @@ It is written in [Blood](https://github.com/anomalyco/blood). The version is 0.1
 
 | | Windows x86-64 | Linux x86-64 |
 |---|---|---|
-| Steam | Yes | Yes |
-| Epic Games | Yes | No |
+| Steam (including Linux native/Proton visibility & control) | Yes | Yes |
+| Epic Games (including native Linux AppImage launcher) | Yes | Yes |
 | GOG | Yes | No |
 | Xbox app, installed games | Yes | No |
 | Games of Heroic and Lutris | No | Yes |
 | Packages of the distribution | No | Yes |
-| DRM-free games and folder checks | Yes | No |
-| Save backups and game tools | Yes | No |
-| Copy the picture of a session, a month or a year | Yes | No |
-| Stays in the tray when the window closes | Yes | No, closing the window quits |
+| DRM-free games and watched folder checks | Yes | Yes |
+| Save backups (Ludusavi, store, DRM-free & emulators) | Yes | Yes |
+| Game tools (OptiScaler) | Yes | No |
+| Copy the picture of a session, a month or a year | Yes | Yes (Wayland `wl-copy` / X11 `xclip`) |
+| Stays in the tray when the window closes & autostart | Yes | Yes (StatusNotifierItem tray & XDG autostart) |
 
 The Linux edition was built and run only on Ubuntu 26.04.
 

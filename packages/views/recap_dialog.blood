@@ -206,8 +206,7 @@ fn recap_dialog(a: App, mut v: ui.View<Msg>, r: gn.contract.RecapView) {
     let done: Msg = if save { .Do(.Recap(.Save { status, rating })) } else { close.clone() }
     gn.uikit.modal_end(mut v, move m, |e| drag("recap", e), |mut v| {
         gn.uikit.button(mut v, "diary", a.t("Diary::Open the diary"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Notebook) }, .All([done.clone(), .Diary(r.entry_key.clone())]))
-        // Only Windows keeps a picture after the program that drew it has ended.
-        if a.snap.info.windows { gn.uikit.button(mut v, "image", a.t("Recap::Copy image"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Copy), busy: a.value("recap-image") == "1" }, .All([.Set { name: "recap-image", value: "1" }, .Do(.Recap(.CopyImage(recap_card(a, r))))])) }
+        gn.uikit.button(mut v, "image", a.t("Recap::Copy image"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Copy), busy: a.value("recap-image") == "1" }, .All([.Set { name: "recap-image", value: "1" }, .Do(.Recap(.CopyImage(recap_card(a, r))))]))
         gn.uikit.flex(mut v, "x")
         gn.uikit.button(mut v, "ok", a.t(if save { "Recap::Save" } else { "Recap::Done" }), gn.uikit.Btn { kind: .Primary, h: 32.0 }, done.clone())
     })

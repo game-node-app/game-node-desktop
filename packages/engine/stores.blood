@@ -34,6 +34,8 @@ pub struct StoreInfo {
     pub save_list: str = ""
     /// With these, a game of this store is known on Linux only by the id its processes carry.
     pub process_rules: Option<gn.plugin.ProcessRules> = .None
+    pub linux_appimage: Option<gn.plugin.LinuxAppImage> = .None
+    pub compat_tools: bool = false
     pub icon_hosts: Vec<str> = []
     pub login: Option<gn.plugin.Login> = .None
 }
@@ -46,13 +48,13 @@ pub fn StoreInfo.of(m: gn.plugin.Manifest) -> Option<StoreInfo> {
         launch: p.launch.clone(), install: p.install.clone(), uninstall: p.uninstall.clone(), details: p.details.clone(), achievements_page: p.achievements_page.clone(), captures: p.captures.clone()
         playtime_source: match p.playtime { .Some(t) => t.source.clone(), .None => "" }, counter_account: match p.playtime { .Some(t) => t.needs_account, .None => false }
         has_counter: m.has("playtime.counter"), has_catalog: m.has("library.catalog"), has_shared: p.shared_label is .Some(_), has_achievements: m.has("achievements.read")
-        save_list: p.save_list.clone(), process_rules: p.process_rules.clone(), icon_hosts: p.icon_hosts.clone(), login: p.login.clone()
+        save_list: p.save_list.clone(), process_rules: p.process_rules.clone(), linux_appimage: p.linux_appimage.clone(), compat_tools: p.compat_tools, icon_hosts: p.icon_hosts.clone(), login: p.login.clone()
     })
 }
 
 pub fn StoreInfo.provider(s: StoreInfo) -> gn.library.ProviderRef {
     gn.library.ProviderRef {
-        id: s.id.clone(), name: s.name.clone(), icon: s.icon.clone(), shared_label: s.shared_label.clone(), can_launch: !s.launch.is_empty(), can_install: !s.install.is_empty(), can_uninstall: !s.uninstall.is_empty(), can_details: !s.details.is_empty()
+        id: s.id.clone(), name: s.name.clone(), icon: s.icon.clone(), shared_label: s.shared_label.clone(), can_launch: !s.launch.is_empty(), can_install: !s.install.is_empty(), can_uninstall: !s.uninstall.is_empty(), can_details: !s.details.is_empty(), can_compat: s.compat_tools
         has_catalog: s.has_catalog, category: s.category, uid_field: s.uid_field.clone(), category_field: s.category_field.clone(), exclude_ids: s.exclude_ids.clone()
     }
 }
@@ -106,7 +108,17 @@ pub shareable service Stores {
     fn sync(start: gn.plugin_host.Start, credential: str, known: Option<StoreSession>, shared: bool) -> StoreSync
     fn achievements(start: gn.plugin_host.Start, session: StoreSession, ids: Vec<str>, pt_br: bool) -> Vec<AchResult>
     fn counters(start: gn.plugin_host.Start, session: Option<StoreSession>) -> StoreCounters
+    fn compat_list(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.CompatListAnswer, gn.contract.CompatError>
+    fn compat_set(start: gn.plugin_host.Start, id: str, tool: Option<str>) -> Option<gn.contract.CompatError>
     fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> ()
+}
+
+pub fn compat_error(code: str) -> gn.contract.CompatError {
+    match code {
+        "client_running" => .ClientRunning
+        "unsupported" => .Unsupported
+        _ => .Failed
+    }
 }
 
 pub fn catalog_error(code: str) -> gn.contract.CatalogError {
@@ -242,6 +254,12 @@ pub layer Stores.Live(names: Map<str, str>): Stores needs { gn.plugin_host.Servi
             let a = gn.plugin.decode<gn.plugin.CountersAnswer>(ask_store(start, names, "counters", gn.plugin.encode(given))?)?
             StoreCounters { list: [(x.id.clone(), Counter { seconds: x.seconds, last_played: x.last_played }) for x in a.counters if x.seconds >= 0 && good_id(x.id)] }
         } catch { gn.plugin.Fault { code, .. } => StoreCounters { error: .Some(catalog_error(code)) } }
+    }
+    fn compat_list(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.CompatListAnswer, gn.contract.CompatError> {
+        try { .Ok(gn.plugin.decode<gn.plugin.CompatListAnswer>(ask_store(start, names, "compat.list", gn.plugin.encode(gn.plugin.CompatListAsk { id: id.clone() }))?)?) } catch { gn.plugin.Fault { code, .. } => .Err(compat_error(code)) }
+    }
+    fn compat_set(start: gn.plugin_host.Start, id: str, tool: Option<str>) -> Option<gn.contract.CompatError> {
+        try { let _ = ask_store(start, names, "compat.set", gn.plugin.encode(gn.plugin.CompatSetAsk { id: id.clone(), tool: tool.clone() }))?; .None } catch { gn.plugin.Fault { code, .. } => .Some(compat_error(code)) }
     }
     fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> () { let _ = try { let _ = ask_store(start, names, "sign_out", gn.plugin.encode(gn.plugin.SessionGiven { session: .Some(wire_session(session)) }))?; true } catch { _ => false } }
 }

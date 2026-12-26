@@ -17,16 +17,16 @@ fn emulated_saves(a: App, key: str) -> Option<gn.contract.EmulatedSaves> { for x
 /// The owner of the saves of a game: the game itself, or the emulator that keeps the saves of all its games together.
 fn saves_id(a: App, key: str) -> str { match emulated_saves(a, key) { .Some(x) => x.owner.clone(), .None => registration_id(key) } }
 
-/// The app can copy the saves of this game: of a game of a store only while it is installed, on Windows.
+/// The app can copy the saves of this game: of a game of a store while it is installed, of a DRM-free game, or of an emulated game.
 fn has_saves(a: App, r: gn.contract.Row) -> bool {
     if gn.contract.is_emulated_key(r.key) { return emulated_saves(a, r.key) is .Some(_) }
-    gn.contract.is_manual_key(r.key) || (a.snap.info.windows && r.installed)
+    gn.contract.is_manual_key(r.key) || r.installed
 }
 
-/// DRM-free games and watched folders work only on Windows.
-fn has_local(a: App) -> bool { a.snap.info.windows }
-/// Start with the system and the tray: Windows, with a tray.
-fn has_background(a: App) -> bool { a.snap.info.windows && a.snap.info.background_supported }
+/// DRM-free games, watched folders and save backups work on Windows and Linux.
+fn has_local(a: App) -> bool { let _ = a.snap.info.windows; true }
+/// Start with the system and the tray, whenever the desktop provides a tray.
+fn has_background(a: App) -> bool { a.snap.info.background_supported }
 /// Game tools work only on Windows.
 fn has_tools(a: App) -> bool { a.snap.info.windows }
 /// Elsewhere a tool that an earlier version installed can still be removed.
@@ -93,6 +93,7 @@ fn one(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.D
     })
     let room = w - 32.0
     v.scroll("body", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(16.0) }, |mut v| {
+        if r.copies.len() > 1u64 { copy_switcher(a, mut v, r, room) }
         v.col("act", ui.Box { h: .Hug, gap: 8.0 }, |mut v| { actions(a, mut v, l, d, room) })
         launch_note(a, mut v, d, room)
         pills(a, mut v, d, room)
@@ -109,6 +110,48 @@ fn one(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.D
             v.on_click(.Show(.RemoveLocal(r.key.clone())))
             gn.uikit.txt(mut v, "t", a.t("Detail::Remove from library…"), gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_DANGER })
         })
+    })
+}
+
+fn copy_switcher(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, room: f32) {
+    let .Some(gid) = r.status.game_id() else { return }
+    let i = gn.uikit.Ink { size: 12.0, weight: .Medium }
+    let labels: Vec<str> = []
+    let widths: Vec<f32> = []
+    for c in r.copies {
+        let name = if c.console.is_empty() { provider_name(a, c.provider) } else { c.console.clone() }
+        labels.push(name.clone())
+        let extra: f32 = 38.0 + (if c.installed || c.running { 11.0 } else { 0.0 })
+        widths.push(gn.uikit.measure(mut v, name, i) + extra)
+    }
+    let starts = wrap(widths, 6.0, room)
+    v.col("copies", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+        caps_label(mut v, "h", a.t1("Detail::Available in {} places", "${r.copies.len()}"))
+        for n in 0..starts.len() {
+            let end = if n + 1u64 < starts.len() { starts[n + 1u64] } else { r.copies.len() }
+            v.row_ix(n, ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+                for k in starts[n]..end {
+                    let c = r.copies[k]
+                    let active = c.key == r.key
+                    let style = v.style(ui.Style {
+                        bg: .Some(if active { gn.uikit.subtle(gn.uikit.COLOR_BRAND) } else { gn.uikit.rgb(gn.uikit.COLOR_RAISED) })
+                        hover_bg: if active { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) }
+                        radius: gn.uikit.RADIUS_CONTROL, border_w: 1.0
+                        border: .Some(gn.uikit.rgb(if active { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE }))
+                        pad: ui.Insets.xy(9.0, 0.0), cursor: .Some(.Pointer)
+                    })
+                    let key = c.key.clone()
+                    v.row("c-$k", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center, style }, |mut v| {
+                        v.on_click(.Lib(.SelectCopy { game_id: gid, key }))
+                        v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, labels[k])
+                        gn.uikit.icon(mut v, "i", provider_icon(a, c.provider), 13.0, gn.uikit.rgb(if active { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0)
+                        gn.uikit.txt(mut v, "t", labels[k], gn.uikit.Ink { size: 12.0, weight: if active { .SemiBold } else { .Medium }, color: if active { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT } })
+                        if c.running { gn.uikit.icon(mut v, "r", .PlayerPlayFilled, 10.0, gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0) }
+                        else if c.installed { dot(mut v, "d", 6.0, gn.uikit.COLOR_SUCCESS) }
+                    })
+                }
+            })
+        }
     })
 }
 
@@ -163,8 +206,18 @@ fn launch_note(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32
         } else { a.t(match x.kind { .Play => if d.emulated is .Some(_) { "Library::Opening the emulator…" } else { "Library::Opening the game in its store…" }, .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…", .Uninstall => "Library::Opening the store to uninstall…" }) }
         let failed = x.failed is .Some(_)
         v.col("launch", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.subtle(if failed { gn.uikit.COLOR_DANGER } else { gn.uikit.COLOR_BRAND })), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
-            gn.uikit.para(mut v, "t", text, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
-            if failed { small_button(mut v, "x", a.t("Library::Dismiss"), .Do(.DismissLaunch)) }
+            if x.handler_offer is .Some(o) {
+                gn.uikit.para(mut v, "t", a.t2("Library::{} is not registered to open {}:// links on this desktop.", o.name, o.scheme), room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                gn.uikit.para(mut v, "p", o.appimage, room - 24.0, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                v.row("hb", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+                    small_button(mut v, "reg", a.t("Library::Register handler & launch"), .Do(.RegisterLaunchHandler { key: d.row.key.clone(), kind: x.kind }))
+                    if o.existing_handler is .Some(_) { small_button(mut v, "any", a.t("Library::Open anyway"), .Do(.LaunchAnyway { key: d.row.key.clone(), kind: x.kind })) }
+                    small_button(mut v, "x", a.t("Library::Dismiss"), .Do(.DismissLaunch))
+                })
+            } else {
+                gn.uikit.para(mut v, "t", text, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                if failed { small_button(mut v, "x", a.t("Library::Dismiss"), .Do(.DismissLaunch)) }
+            }
         })
     }
     if d.detected_target is .Some(t) {
@@ -448,12 +501,26 @@ fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32)
 fn execution(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract.ExecutionView, room: f32) {
     let native = e.mode is .Native
     let in_w = room - 22.0
-    section_head(mut v, a.t("Detail::Execution"), "", false, .None)
+    section_head(mut v, a.t("Detail::Execution"), if e.can_configure { a.t("Detail::Change…") } else { "" }, r.running, if e.can_configure { .Do(.Execution(.Open(r.key.clone()))) } else { .None })
     v.col("b", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(10.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {
         v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
             execution_badge(a, mut v, "x", e, false)
-            gn.uikit.txt_fill(mut v, "t", if native { e.tool ?? a.t("Library::Native") } else { a.t("Detail::Via Proton") }, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            let heading = match e.mode { .Native => e.tool.clone() ?? a.t("Library::Native"), .Proton => a.t("Detail::Via Proton"), .Compat => a.t("Detail::Via compatibility tool") }
+            gn.uikit.txt_fill(mut v, "t", heading, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+            if e.custom_choice is .Some(custom) {
+                gn.uikit.pill(mut v, "src", a.t(if custom { "Detail::Override" } else { "Detail::Default" }), if custom { .Brand } else { .Neutral })
+            }
         })
+        if e.version is .Some(ver) {
+            let show_ver = match e.tool { .Some(t) => !t.contains(ver), .None => true }
+            if show_ver { gn.uikit.txt_fill(mut v, "ver", a.t1("Detail::Build {}", ver), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        }
+        if e.pending {
+            v.row("pend", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 7.0), ..gn.uikit.surface(gn.uikit.subtle(gn.uikit.COLOR_WARNING), gn.uikit.RADIUS_SM, .Some(gn.uikit.rgba(gn.uikit.COLOR_WARNING, 0.25))) }) }, |mut v| {
+                gn.uikit.icon(mut v, "i", .AlertTriangle, 14.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+                gn.uikit.para(mut v, "t", a.t1("Detail::Build switch pending", r.provider_name), in_w - 30.0, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+            })
+        }
         if !native && e.native_build is .Some(true) {
             v.row("n", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 7.0), ..gn.uikit.surface(gn.uikit.subtle(gn.uikit.COLOR_SUCCESS), gn.uikit.RADIUS_SM, .Some(gn.uikit.rgba(gn.uikit.COLOR_SUCCESS, 0.2))) }) }, |mut v| {
                 v.col("d", ui.Box { w: .Fixed { pt: 6.0 }, h: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { dot(mut v, "d", 6.0, gn.uikit.COLOR_SUCCESS) })
@@ -467,6 +534,84 @@ fn execution(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract.Exe
         v.row("f", ui.Box { h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }, |mut v| {
             gn.uikit.para(mut v, "p", a.t1("Detail::Execution hint", r.provider_name), std.num.min<f32>(200.0, in_w), gn.uikit.Ink { size: 10.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 13.5 })
             if r.details_available { gn.uikit.button(mut v, "o", a.t1("Detail::Open in {}", r.provider_name), gn.uikit.Btn { h: 32.0, icon: .Some(.ExternalLink) }, .Do(.Launch { key: r.key.clone(), kind: .Details })) }
+        })
+    })
+}
+
+pub fn execution_dialog(a: App, mut v: ui.View<Msg>, ed: gn.contract.ExecutionEditorView) {
+    let spec = gn.uikit.ModalSpec { title: a.t("Detail::Compatibility tool"), w: 500.0, h: 520.0, at: a.float("execution"), footer: true, head_h: 52.0, icon: .Some(.Tool), close_label: a.t("Library::Close") }
+    let m = gn.uikit.modal(mut v, "execution", spec, .Do(.Execution(.Close)), |e| drag("execution", e))
+    let w = m.w - 40.0
+    v.col("body", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        gn.uikit.txt_fill(mut v, "sub", ed.title, gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        if ed.client_running {
+            gn.uikit.callout(mut v, "run", .Warning, .AlertTriangle, "", a.t1("Detail::Close {} before changing compatibility tools.", ed.provider_name), w)
+        }
+        if ed.error is .Some(err) {
+            let msg = match err {
+                .ClientRunning => a.t1("Detail::Close {} before changing compatibility tools.", ed.provider_name)
+                .GameRunning => a.t("Detail::Stop the game before changing its compatibility tool.")
+                .Unsupported => a.t("Library::This store does not support that action.")
+                .Failed => a.t("Detail::Could not update the compatibility tool.")
+            }
+            gn.uikit.callout(mut v, "err", .Danger, .AlertTriangle, "", msg, w)
+        }
+        if ed.loading {
+            v.row("ld", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }, |mut v| {
+                gn.uikit.spin_icon(mut v, "s", .Loader2, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
+                gn.uikit.txt(mut v, "t", a.t("Detail::Loading compatibility tools…"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+            })
+        } else {
+            v.scroll("list", ui.Box { h: .Fill, gap: 6.0 }, |mut v| {
+                let def_on = ed.selected is .None
+                let def_style = v.style(ui.Style {
+                    bg: .Some(if def_on { gn.uikit.subtle(gn.uikit.COLOR_BRAND) } else { gn.uikit.rgb(gn.uikit.COLOR_RAISED) })
+                    hover_bg: if def_on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) }
+                    radius: gn.uikit.RADIUS_CONTROL, border_w: 1.0
+                    border: .Some(gn.uikit.rgb(if def_on { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE }))
+                    pad: ui.Insets.xy(12.0, 10.0), cursor: .Some(.Pointer)
+                })
+                v.row("default", ui.Box { h: .Hug, gap: 10.0, align: .Center, style: def_style }, |mut v| {
+                    v.on_click(.Do(.Execution(.Select(.None))))
+                    v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "n", a.t1("Detail::{} default", ed.provider_name), gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                        gn.uikit.txt_fill(mut v, "h", a.t("Detail::Restore default compatibility selection"), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                    })
+                    if def_on { gn.uikit.icon(mut v, "ck", .Check, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND), 2.0) }
+                })
+                for n in 0..ed.tools.len() {
+                    let t = ed.tools[n]
+                    let tid = t.id.clone()
+                    let on = ed.selected == .Some(tid.clone())
+                    let st = v.style(ui.Style {
+                        bg: .Some(if on { gn.uikit.subtle(gn.uikit.COLOR_BRAND) } else { gn.uikit.rgb(gn.uikit.COLOR_RAISED) })
+                        hover_bg: if on { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)) }
+                        radius: gn.uikit.RADIUS_CONTROL, border_w: 1.0
+                        border: .Some(gn.uikit.rgb(if on { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_BORDER_SUBTLE }))
+                        pad: ui.Insets.xy(12.0, 10.0), cursor: .Some(.Pointer)
+                    })
+                    v.row("t-$n", ui.Box { h: .Hug, gap: 10.0, align: .Center, style: st }, |mut v| {
+                        v.on_click(.Do(.Execution(.Select(.Some(tid)))))
+                        v.col("c", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                            v.row("h", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                                gn.uikit.txt_fill(mut v, "n", t.name, gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                                if t.custom { gn.uikit.pill(mut v, "cu", a.t("Detail::Custom"), .Neutral) }
+                            })
+                            if t.version is .Some(ver) && !t.name.contains(ver) {
+                                gn.uikit.txt_fill(mut v, "v", ver, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                            }
+                        })
+                        if on { gn.uikit.icon(mut v, "ck", .Check, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND), 2.0) }
+                    })
+                }
+            })
+        }
+    })
+    let can_apply = !ed.loading && !ed.saving && !ed.client_running && ed.selected != ed.current
+    gn.uikit.modal_end(mut v, move m, |e| drag("execution", e), |mut v| {
+        v.row("f", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .End }, |mut v| {
+            gn.uikit.button(mut v, "x", a.t("Cancel"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .Do(.Execution(.Close)))
+            gn.uikit.button(mut v, "ok", a.t("Detail::Apply"), gn.uikit.Btn { kind: .Primary, h: 32.0, loading: ed.saving, disabled: !can_apply }, .Do(.Execution(.Apply)))
         })
     })
 }

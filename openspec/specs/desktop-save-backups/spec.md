@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Protect the progress of DRM-free games, and of installed store games on Windows, with automatic versioned backups and explicit, recoverable restores, using maintained save-location metadata without requiring a separate application setup.
+Protect the progress of DRM-free games, emulated games, and installed store games on Windows and Linux, with automatic versioned backups and explicit, recoverable restores, using maintained save-location metadata without requiring a separate application setup.
 
 ## Requirements
 
 ### Requirement: Backup support works after installation
-The Windows package SHALL include a pinned compatible backup engine and baseline save manifest. Supported backup operations SHALL work offline without a separate Ludusavi installation. Missing or unusable backup components SHALL disable backup actions with a recoverable explanation while leaving play and tracking available.
+The Windows and Linux packages SHALL each include a pinned compatible Ludusavi backup engine and baseline save manifest. Supported backup operations SHALL work offline without a separate Ludusavi installation. Missing or unusable backup components SHALL disable backup actions with a recoverable explanation while leaving play and tracking available.
 
 #### Scenario: First use offline
 - **WHEN** the packaged application is installed without internet access and a known game is added
@@ -40,7 +40,7 @@ Each installation SHALL have a save profile distinct from its GameNode match. A 
 - **THEN** automatic backup waits for profile selection and the UI presents the alternatives
 
 ### Requirement: Saves of store games
-On Windows an installed game of any store SHALL have the same save protection as a DRM-free game. Its save profile SHALL be found in the save list by the store id, when the manifest of the store names its `save_list`, or by its title. The application SHALL look for it after the first play session of at least one minute, or when the user asks for a backup.
+On Windows and Linux an installed game of any store SHALL have the same save protection as a DRM-free game. Its save profile SHALL be found in the save list by the store id, when the manifest of the store names its `save_list`, or by its title. The application SHALL look for it after the first play session of at least one minute, or when the user asks for a backup.
 
 #### Scenario: First session of a store game
 - **WHEN** an installed store game without a save profile exits after 40 minutes, and the save list knows it
@@ -55,8 +55,8 @@ On Windows an installed game of any store SHALL have the same save protection as
 - **THEN** no save protection is offered for it
 
 #### Scenario: Linux
-- **WHEN** the application runs on Linux
-- **THEN** no save protection is offered
+- **WHEN** the application runs on Linux with the bundled Ludusavi binary
+- **THEN** DRM-free, store, and emulator save protection works offline using Linux paths
 
 ### Requirement: Save locations can be corrected
 The application SHALL let the user change or disable a save profile and configure explicit save files or folders when manifest support is absent or incorrect. Such changes SHALL preview the affected locations, invalidate pending jobs using old locations, and preserve previous backups under their original profile identity.

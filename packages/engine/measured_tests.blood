@@ -74,6 +74,8 @@ test "only the time of a store without a counter goes, and not before the note i
             serve_as(lab, 200u32)
             let c = Core.new(two_stores(dir.path()), 1000)
             enter(mut c, lab)
+            c.handle(.Command(.Library(.SetCombineDuplicates(false))))
+            settle_all(mut c, lab)
             assert c.measured.device.len() == 32u64 && row(c, DISK) is .Some(r) && r.matched_name == .Some("Portal")
             session(mut c, "shop:10", 2000, 2600)
             session(mut c, DISK, 3000, 3300)
@@ -354,6 +356,8 @@ test "the time of other computers shows once, and never goes back to GameNode" {
         provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
             let c = Core.new(two_stores(dir.path()), 1000)
             enter(mut c, lab)
+            c.handle(.Command(.Library(.SetCombineDuplicates(false))))
+            settle_all(mut c, lab)
             let own = "{\"deviceId\":\"${c.measured.device}\",\"key\":\"x\",\"gameId\":7,\"platformId\":6,\"totalPlaytimeSeconds\":999999,\"firstPlayedDate\":null,\"lastPlayedDate\":null}"
             std.sync.Shared.with_mutex(lab, |mut l| { l.desktop.status = 200u32; l.desktop.list = "$OTHERS,$own" })
             allow(mut c)
@@ -459,6 +463,8 @@ test "a DRM-free game in the folder of a store game gets its lost link back, and
             serve_as(lab, 200u32)
             let c = Core.new(setup(dir.path()), 1000)
             enter(mut c, lab)
+            c.handle(.Command(.Library(.SetCombineDuplicates(false))))
+            settle_all(mut c, lab)
             allow(mut c)
             drm_free(mut c, "g1", "/games/Portal/Portal.exe", false)
             drm_free(mut c, "g2", "/other/Portal/Portal.exe", false)

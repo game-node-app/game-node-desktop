@@ -21,9 +21,27 @@ fn select_to_visible(mut m: Machine, key: str) {
     m.focus = key.clone()
 }
 
+fn expose_copy(mut m: Machine, key: str) {
+    if !(m.layout.combine_duplicates && m.layout.group != .Store) { return }
+    let .Some(gid) = status_of_key(m, key).game_id() else { return }
+    let .Some(e) = m.entries.get_view(key) else { return }
+    if !e.visible() || m.excluded.contains(key) { return }
+    for n in m.q.order {
+        if m.rows[n].status.game_id() == .Some(gid) {
+            m.preferred.insert(gid, key.clone())
+            m.query_stale = true
+            m.refresh()
+            return
+        }
+    }
+}
+
 fn select(mut m: Machine, key: str, mode: gn.contract.SelectMode) {
     m.refresh()
-    if visible_index_of(m, key) is .None { return }
+    if visible_index_of(m, key) is .None {
+        if mode is .Replace { expose_copy(mut m, key) }
+        if visible_index_of(m, key) is .None { return }
+    }
     match mode {
         .Replace => select_only(mut m, key)
         .Toggle => {
@@ -117,6 +135,7 @@ fn reveal_pending(mut m: Machine) {
     if m.reveal.is_empty() { return }
     m.refresh()
     let key = m.reveal.clone()
+    if visible_index_of(m, key) is .None { expose_copy(mut m, key) }
     if visible_index_of(m, key) is .None { return }
     m.reveal = ""
     select_only(mut m, key)

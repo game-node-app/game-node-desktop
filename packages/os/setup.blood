@@ -13,9 +13,28 @@ fn folder_of(path: str) -> str {
     path[0..cut].clone()
 }
 
-/// Only an installed copy may change this. A copy without the mark changes nothing.
-pub fn set_autostart(exe: str, on: bool, background: bool) -> () needs { Desk, std.sys.Fs } fails { DeskError } {
-    if !std.os.windows() { return }
+const AUTOSTART_FILE: str = "gamenode-desktop.desktop"
+
+/// The folder of XDG autostart entries on Linux: below an absolute `XDG_CONFIG_HOME`, else below `~/.config`.
+pub fn autostart_dir(xdg_config_home: str, home: str) -> str {
+    if is_absolute(xdg_config_home) { join(xdg_config_home, "autostart") } else { join(join(home, ".config"), "autostart") }
+}
+
+/// Only an installed copy may change this on Windows. On Linux this manages the XDG autostart entry in `dir`.
+pub fn set_autostart(exe: str, on: bool, background: bool, extract: bool = false, dir: str = "") -> () needs { Desk, std.sys.Fs } fails { DeskError } {
+    if !std.os.windows() {
+        if !is_absolute(dir) { return }
+        let file = join(dir, AUTOSTART_FILE)
+        if !on {
+            try { std.sys.Fs.remove(file)? } catch { std.sys.IoError { kind: .NotFound, .. } => {}, _ => fail DeskError.Failed }
+            return
+        }
+        if exe.is_empty() { fail DeskError.Failed }
+        let flags = "${if extract { " --appimage-extract-and-run" } else { "" }}${if background { " --background" } else { "" }}"
+        let text = "[Desktop Entry]\nType=Application\nName=GameNode\nExec=\"$exe\"$flags\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+        try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic(file, std.bytes.of_str(text))? } catch { _ => fail DeskError.Failed }
+        return
+    }
     if !(std.sys.Fs.exists(join(folder_of(exe), INSTALL_MARK)) ?? false) { return }
     if !on { Desk.reg_delete(RUN_KEY, RUN_NAME)?; return }
     Desk.reg_set(RUN_KEY, RUN_NAME, if background { "\"$exe\" --background" } else { "\"$exe\"" })?
@@ -123,6 +142,68 @@ pub fn release_scheme(scheme: str, before: str) needs { Desk } {
     if before.is_empty() { return }
     if std.os.windows() { let _ = try { Desk.reg_set("${scheme_key(scheme)}\\shell\\open\\command", "", before)?; true } catch { _ => false }; return }
     let _ = try { Desk.run("", ["xdg-mime", "default", before.clone(), mime_kind(scheme)], SHORT_RUN)?.0 } catch { _ => 1 }
+}
+
+/// Checks whether a desktop handler entry on Linux points to a program that still exists.
+pub fn handler_valid(apps: str, handler_file: str) -> bool needs { std.sys.Fs } {
+    if handler_file.is_empty() || !handler_file.ends_with(".desktop") { return false }
+    let dirs = [apps.clone(), "/usr/local/share/applications", "/usr/share/applications"]
+    for d in dirs {
+        if d.is_empty() { continue }
+        let text = try { std.sys.Fs.read_text(join(d, handler_file))? } catch { _ => continue }
+        let prog = entry_program(text)
+        if prog.is_empty() { return false }
+        if is_absolute(prog) { return std.sys.Fs.exists(prog) ?? false }
+        return true
+    }
+    false
+}
+
+/// Looks for a Linux AppImage matching `process` (running process `APPIMAGE` env / desktop entries / standard folders).
+pub fn find_appimage(process: str, home: str, apps: str) -> Option<str> needs { std.sys.Fs } {
+    if std.os.windows() || process.is_empty() { return .None }
+    let needle = std.text.lower(process)
+    // 1. Running process with APPIMAGE environment variable (never /tmp/.mount_*).
+    let procs = try { std.sys.Fs.list("/proc")? } catch { _ => [] }
+    for p in procs {
+        if !(p.kind is .Dir) || p.name.is_empty() || !std.text.is_ascii_digit(p.name.byte(0u64)) { continue }
+        let comm = std.text.lower(try { std.sys.Fs.read_text("/proc/${p.name}/comm")? } catch { _ => "" })
+        if !comm.contains(needle) { continue }
+        let env_bytes = try { std.sys.Fs.read("/proc/${p.name}/environ")? } catch { _ => [] }
+        let env_text = std.text.from_utf8(env_bytes) ?? ""
+        for item in env_text.split("\0") {
+            if item.starts_with("APPIMAGE=") {
+                let path = item[9u64..item.len()].trim().clone()
+                if is_absolute(path) && !path.starts_with("/tmp/.mount_") && (std.sys.Fs.exists(path) ?? false) { return .Some(path) }
+            }
+        }
+    }
+    // 2. Existing .desktop entries referencing an AppImage.
+    if !apps.is_empty() {
+        let entries = try { std.sys.Fs.list(apps)? } catch { _ => [] }
+        for e in entries {
+            if !e.name.ends_with(".desktop") { continue }
+            let text = try { std.sys.Fs.read_text(join(apps, e.name))? } catch { _ => continue }
+            let prog = entry_program(text)
+            let low = std.text.lower(prog)
+            if is_absolute(prog) && low.ends_with(".appimage") && low.contains(needle) && (std.sys.Fs.exists(prog) ?? false) { return .Some(prog) }
+        }
+    }
+    // 3. Standard user AppImage folders.
+    if !home.is_empty() {
+        for sub in ["", "Applications", "AppImages", "Downloads", "Desktop", ".local/bin", "bin", "Games"] {
+            let folder = if sub.is_empty() { home.clone() } else { join(home, sub) }
+            let entries = try { std.sys.Fs.list(folder)? } catch { _ => continue }
+            let found: Vec<str> = []
+            for e in entries {
+                let low = std.text.lower(e.name)
+                if low.ends_with(".appimage") && low.contains(needle) { found.push(join(folder, e.name)) }
+            }
+            found.sort()
+            if !found.is_empty() { return .Some(found[found.len() - 1u64].clone()) }
+        }
+    }
+    .None
 }
 
 fn quoted(line: str) -> str { let v = line.trim(); if v.len() >= 2u64 && v.starts_with("\"") && v.ends_with("\"") { v[1u64..v.len() - 1u64].clone() } else { v } }

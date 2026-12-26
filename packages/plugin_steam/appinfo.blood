@@ -27,7 +27,7 @@ pub struct App {
     pub depots: Vec<Depot> = []
     pub mappings: Vec<Mapping> = []
 }
-pub struct Tool { pub key: str, pub name: str = "", pub systems: Vec<str> = [], pub aliases: Vec<str> = [] }
+pub struct Tool { pub key: str, pub name: str = "", pub systems: Vec<str> = [], pub to_systems: Vec<str> = [], pub aliases: Vec<str> = [], pub appid: u64 = 0, pub install_path: str = "" }
 
 pub struct AppInfo {
     pub apps: Map<u64, App> = Map.new()
@@ -103,7 +103,19 @@ fn read_app(root: Value) -> App {
 
 fn read_tools(root: Value, mut out: AppInfo) {
     let extended = inner(inner(root, "appinfo"), "extended")
-    for t in list(inner(extended, "compat_tools")) { if is_block(t.1) { out.tools.push(Tool { key: std.text.lower(t.0.trim()), name: plain(t.1, "display_name"), systems: systems(plain(t.1, "from_oslist")), aliases: systems(plain(t.1, "aliases")) }) } }
+    for t in list(inner(extended, "compat_tools")) {
+        if is_block(t.1) {
+            out.tools.push(Tool {
+                key: std.text.lower(t.0.trim())
+                name: plain(t.1, "display_name")
+                systems: systems(plain(t.1, "from_oslist"))
+                to_systems: systems(plain(t.1, "to_oslist"))
+                aliases: systems(plain(t.1, "aliases"))
+                appid: number(plain(t.1, "appid"))
+                install_path: plain(t.1, "install_path")
+            })
+        }
+    }
     for m in list(inner(extended, "app_mappings")) { let tool = plain(m.1, "tool"); let id = number(m.0.trim()); if id > 0u64 && !tool.is_empty() { out.global.insert(id, std.text.lower(tool)) } }
 }
 

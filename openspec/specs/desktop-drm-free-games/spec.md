@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Make locally installed DRM-free Windows games easy to add, identify, launch and maintain, automatically adding recognized games while routing ambiguous discoveries through review so unrelated programs stay out of the library.
+Make locally installed DRM-free Windows and Linux games easy to add, identify, launch and maintain, automatically adding recognized games while routing ambiguous discoveries through review so unrelated programs stay out of the library.
 
 ## Requirements
 
 ### Requirement: Add a game from one executable selection
-The application SHALL offer Add game in the library toolbar and empty state. Selecting a valid Windows game executable SHALL create a playable DRM-free entry without requiring a title, GameNode match or save profile. Enrichment SHALL run in the background. Cancelling SHALL create nothing.
+The application SHALL offer Add game in the library toolbar and empty state on Windows and Linux. Selecting a valid game executable SHALL create a playable DRM-free entry without requiring a title, GameNode match or save profile. Enrichment SHALL run in the background. Cancelling SHALL create nothing. On Linux, watched-folder real-time monitoring SHALL use inotify.
 
 #### Scenario: Quick add
 - **WHEN** the user chooses Add game and selects `F:\NonSteamLibrary\Celeste\Celeste.exe`

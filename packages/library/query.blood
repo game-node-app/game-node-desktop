@@ -39,6 +39,7 @@ pub struct ProviderRef {
     pub can_install: bool = true
     pub can_details: bool = false
     pub can_uninstall: bool = false
+    pub can_compat: bool = false
     /// The store has an account whose owned games the host can list.
     pub has_catalog: bool = false
     /// The external game category GameNode matches this store's ids by.
@@ -100,7 +101,10 @@ fn age_passes(filter: u64, value: u64) -> bool {
 
 @budget(max_heap_allocs: 0)
 fn execution_index(row: gn.contract.Row, reports: bool) -> u64 {
-    match row.execution { .Some(e) => if e.mode == gn.contract.ExecutionMode.Native { 0u64 } else { 1u64 }, .None => if reports { 2u64 } else { 3u64 } }
+    match row.execution {
+        .Some(e) => match e.mode { .Native => 0u64, .Proton => 1u64, .Compat => 2u64 }
+        .None => if reports { 3u64 } else { 4u64 }
+    }
 }
 
 @budget(max_heap_allocs: 0)
@@ -135,7 +139,7 @@ fn facts(row: gn.contract.Row, f: gn.contract.LibraryFilters, needle: str, now: 
     if !f.favorites_only || row.is_favorite { pass |= F_FAVORITES }
     if !f.running_only || row.running { pass |= F_RUNNING }
     let execution = execution_index(row, reports)
-    if f.execution.is_empty() || f.execution.any(|e| (match e { .Native => 0u64, .Proton => 1u64, .Unknown => 2u64 }) == execution) { pass |= F_EXECUTION }
+    if f.execution.is_empty() || f.execution.any(|e| (match e { .Native => 0u64, .Proton => 1u64, .Compat => 2u64, .Unknown => 3u64 }) == execution) { pass |= F_EXECUTION }
     if f.moods.is_empty() || f.moods.any(|x| row.traits.feels(x)) { pass |= F_MOOD }
     let length = row.traits.length_index()
     if f.lengths.is_empty() || f.lengths.any(|x| gn.contract.LENGTH_FILTERS[length] == x) { pass |= F_LENGTH }
@@ -284,17 +288,71 @@ pub fn is_excluded(row: gn.contract.Row, excluded: Vec<str>) -> bool {
 @budget(max_heap_allocs: 0)
 fn others(f: Facts, facet: u32) -> bool { (f.pass | facet) == F_ALL }
 
-pub fn count_matching(rows: [gn.contract.Row], scope: gn.contract.LibraryScope, f: gn.contract.LibraryFilters, now: i64) -> u64 {
+pub fn copy_beats(a: gn.contract.Row, b: gn.contract.Row, pref: Option<str>) -> bool {
+    if a.running != b.running { return a.running }
+    if pref is .Some(p) {
+        let ap = a.key == p
+        let bp = b.key == p
+        if ap != bp { return ap }
+    }
+    if a.installed != b.installed { return a.installed }
+    if a.owned != b.owned { return a.owned }
+    let as_ = a.playtime.seconds.unwrap_or(-1)
+    let bs_ = b.playtime.seconds.unwrap_or(-1)
+    if as_ != bs_ { return as_ > bs_ }
+    let al = a.playtime.last_played_at.unwrap_or(-1)
+    let bl = b.playtime.last_played_at.unwrap_or(-1)
+    if al != bl { return al > bl }
+    let p = a.provider.cmp(b.provider)
+    if p != Ordering.Equal { p == Ordering.Less } else { a.key.cmp(b.key) == Ordering.Less }
+}
+
+pub fn copy_order(a: gn.contract.Row, b: gn.contract.Row) -> Ordering {
+    if a.installed != b.installed { return if a.installed { Ordering.Less } else { Ordering.Greater } }
+    if a.owned != b.owned { return if a.owned { Ordering.Less } else { Ordering.Greater } }
+    let p = gn.text.fold(a.provider_name).cmp(gn.text.fold(b.provider_name))
+    if p != Ordering.Equal { return p }
+    let c = gn.text.fold(a.console).cmp(gn.text.fold(b.console))
+    if c != Ordering.Equal { return c }
+    a.key.cmp(b.key)
+}
+
+fn dedupe_indices(rows: Vec<gn.contract.Row>, indices: Vec<u64>, preferred: Map<u64, str>) -> Vec<u64> {
+    let best: Map<u64, u64> = Map.new()
+    for n in indices {
+        let .Some(id) = rows[n].status.game_id() else { continue }
+        match best.lookup(id) {
+            .None => best.insert(id, n)
+            .Some(cur) => if copy_beats(rows[n], rows[cur], preferred.lookup(id)) { best.insert(id, n) }
+        }
+    }
+    let out: Vec<u64> = Vec.with_capacity(indices.len())
+    for n in indices {
+        match rows[n].status.game_id() {
+            .None => out.push(n)
+            .Some(id) => if best.lookup(id) == .Some(n) { out.push(n) }
+        }
+    }
+    out
+}
+
+fn count_once(combine: bool, id: Option<u64>, mut seen: Set<u64>) -> bool {
+    if !combine { return true }
+    match id { .None => true, .Some(g) => seen.insert(g) }
+}
+
+pub fn count_matching(rows: [gn.contract.Row], scope: gn.contract.LibraryScope, f: gn.contract.LibraryFilters, now: i64, combine: bool = false) -> u64 {
     let reports: Set<str> = Set.new()
     if !f.execution.is_empty() {
         for r in rows { if r.execution is .Some(_) { let _ = reports.insert(r.provider.clone()) } }
     }
+    let seen: Set<u64> = Set.new()
     let count: u64 = 0
     for row in rows {
         if row.hidden && !f.show_hidden { continue }
         if !in_scope(scope, row, now) { continue }
         let x = facts(row, f, "", now, !f.execution.is_empty() && reports.contains(row.provider))
-        if x.pass == F_ALL { count += 1u64 }
+        if x.pass == F_ALL && count_once(combine, row.status.game_id(), mut seen) { count += 1u64 }
     }
     count
 }
@@ -324,9 +382,10 @@ fn row_order_pre(a: gn.contract.Row, b: gn.contract.Row, fa: str, fb: str, pa: s
     if p != Ordering.Equal { p } else { a.key.cmp(b.key) }
 }
 
-pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search: str, now: i64, providers: Vec<ProviderRef>, gamenode_available: bool, excluded: Vec<str>) -> Query {
+pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search: str, now: i64, providers: Vec<ProviderRef>, gamenode_available: bool, excluded: Vec<str>, preferred: Map<u64, str> = Map.new()) -> Query {
     let needle = gn.text.lower(search.trim())
     let f = layout.filters
+    let combine = layout.combine_duplicates && layout.group != gn.contract.GroupBy.Store
     let q = Query {}
     let reports: Set<str> = Set.new()
     for r in rows { if r.execution is .Some(_) { let _ = reports.insert(r.provider.clone()) } }
@@ -337,36 +396,66 @@ pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search
     let unknown: u64 = 0
     let kept: Vec<u64> = []
     let has_excluded = !excluded.is_empty()
+    let seen_total: Set<u64> = Set.new()
+    let seen_inst: Set<u64> = Set.new()
+    let seen_inst_scope: Set<u64> = Set.new()
+    let seen_hidden: Set<u64> = Set.new()
+    let seen_s_all: Set<u64> = Set.new()
+    let seen_s_inst: Set<u64> = Set.new()
+    let seen_s_fav: Set<u64> = Set.new()
+    let seen_s_rec: Set<u64> = Set.new()
+    let seen_s_run: Set<u64> = Set.new()
+    let seen_s_free: Set<u64> = Set.new()
+    let seen_c_inst: Set<u64> = Set.new()
+    let seen_c_own: Set<u64> = Set.new()
+    let seen_c_sh: Set<u64> = Set.new()
+    let facet_rep: Map<u64, u64> = Map.new()
+    if combine {
+        for n in 0..rows.len() {
+            let row = rows[n]
+            if has_excluded && is_excluded(row, excluded) { continue }
+            if row.hidden && !f.show_hidden { continue }
+            if !(f.stores.is_empty() || f.stores.contains(row.provider)) { continue }
+            let .Some(gid) = row.status.game_id() else { continue }
+            match facet_rep.lookup(gid) {
+                .None => facet_rep.insert(gid, n)
+                .Some(cur) => if copy_beats(row, rows[cur], preferred.lookup(gid)) { facet_rep.insert(gid, n) }
+            }
+        }
+    }
     for n in 0..rows.len() {
         let row = rows[n]
         if has_excluded && is_excluded(row, excluded) { continue }
         let x = facts(row, f, needle, now, reports.contains(row.provider))
         let scoped = in_scope(layout.scope, row, now)
-        if x.hidden && x.search && scoped && x.pass == F_ALL { c.show_hidden += 1u64 }
+        let gid = row.status.game_id()
+        if x.hidden && x.search && scoped && x.pass == F_ALL && count_once(combine, gid, mut seen_hidden) { c.show_hidden += 1u64 }
         if x.hidden && !f.show_hidden { continue }
-        q.total += 1u64
+        if count_once(combine, gid, mut seen_total) { q.total += 1u64 }
         if row.achievements is .Some(_) { c.progress_offered = true }
         if row.installed {
-            q.installed_total += 1u64
-            if scoped && (x.pass & F_STORES) != 0u32 { q.installed_in_scope += 1u64 }
+            if count_once(combine, gid, mut seen_inst) { q.installed_total += 1u64 }
+            if scoped && (x.pass & F_STORES) != 0u32 && count_once(combine, gid, mut seen_inst_scope) { q.installed_in_scope += 1u64 }
         }
         if !x.search { continue }
         if others(x, F_STORES) {
             stores.insert(row.provider.clone(), stores.lookup(row.provider).unwrap_or(0u64) + 1u64)
-            q.scopes.all += 1u64
-            if row.installed { q.scopes.installed += 1u64 }
-            if row.is_favorite { q.scopes.favorites += 1u64 }
-            if in_scope(.Recent, row, now) { q.scopes.recent += 1u64 }
-            if row.running { q.scopes.running += 1u64 }
-            if in_scope(.FreeSpace, row, now) { q.scopes.free_space += 1u64 }
+            if count_once(combine, gid, mut seen_s_all) { q.scopes.all += 1u64 }
+            if row.installed && count_once(combine, gid, mut seen_s_inst) { q.scopes.installed += 1u64 }
+            if row.is_favorite && count_once(combine, gid, mut seen_s_fav) { q.scopes.favorites += 1u64 }
+            if in_scope(.Recent, row, now) && count_once(combine, gid, mut seen_s_rec) { q.scopes.recent += 1u64 }
+            if row.running && count_once(combine, gid, mut seen_s_run) { q.scopes.running += 1u64 }
+            if in_scope(.FreeSpace, row, now) && count_once(combine, gid, mut seen_s_free) { q.scopes.free_space += 1u64 }
         }
         if !scoped { continue }
-        if x.pass == F_ALL { kept.push(n); q.size.add(row) }
+        if x.pass == F_ALL { kept.push(n) }
         if others(x, F_AVAILABILITY) {
-            if row.installed { c.installed += 1u64 }
-            if row.owned { c.owned += 1u64 }
-            if row.shared { c.shared += 1u64 }
+            if row.installed && count_once(combine, gid, mut seen_c_inst) { c.installed += 1u64 }
+            if row.owned && count_once(combine, gid, mut seen_c_own) { c.owned += 1u64 }
+            if row.shared && count_once(combine, gid, mut seen_c_sh) { c.shared += 1u64 }
         }
+        let is_rep = !combine || match gid { .None => true, .Some(g) => facet_rep.lookup(g) == .Some(n) }
+        if !is_rep { continue }
         if others(x, F_MATCH) { c.match_states[x.matched] += 1u64 }
         if others(x, F_GAMENODE) { c.gamenode[x.status] += 1u64 }
         let seconds = row.playtime.seconds.unwrap_or(-1)
@@ -384,7 +473,7 @@ pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search
         if others(x, F_ADDED) { count_age(mut c.added, x.added) }
         if row.is_favorite && others(x, F_FAVORITES) { c.favorites_only += 1u64 }
         if row.running && others(x, F_RUNNING) { c.running_only += 1u64 }
-        if x.execution < 3u64 && others(x, F_EXECUTION) { c.execution[x.execution] += 1u64 }
+        if x.execution < 4u64 && others(x, F_EXECUTION) { c.execution[x.execution] += 1u64 }
         if others(x, F_MOOD) { for i in 0..5u64 { if row.traits.feels(gn.contract.MOOD_FILTERS[i]) { c.moods[i] += 1u64 } } }
         if others(x, F_LENGTH) { c.lengths[x.length] += 1u64 }
         if x.progress < 3u64 && others(x, F_PROGRESS) { c.progress[x.progress] += 1u64 }
@@ -397,6 +486,8 @@ pub fn run(rows: Vec<gn.contract.Row>, layout: gn.contract.LibraryLayout, search
             }
         }
     }
+    if combine { kept = dedupe_indices(rows, kept, preferred) }
+    for n in kept { q.size.add(rows[n]) }
     for p in providers { c.stores.push((p.id.clone(), p.name.clone(), stores.lookup(p.id).unwrap_or(0u64))) }
     let more: Vec<str> = []
     for id in stores.keys_view() { if !providers.any(|p| p.id == id) { more.push(id.clone()) } }

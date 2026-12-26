@@ -34,16 +34,17 @@ the contract and the screens SHALL name no store: a new store SHALL need only it
 ### Requirement: Bundled plugins and their systems
 
 A store that comes with the application SHALL be an official plugin in the `plugins` folder beside
-the program, and SHALL be loaded only where its manifest names a target. Steam SHALL name Windows
-and Linux; Epic Games, GOG and Xbox SHALL name Windows only; Heroic, Lutris and the package manager
+the program, and SHALL be loaded only where its manifest names a target. Steam and Epic Games SHALL
+name Windows and Linux; GOG and Xbox SHALL name Windows only; Heroic, Lutris and the package manager
 plugin SHALL name Linux only.
 
-#### Scenario: Windows stores on Linux
+#### Scenario: Windows-only stores on Linux
 - **WHEN** the application starts on Linux
-- **THEN** Epic Games, GOG and Xbox are not loaded, not listed as stores and not available for an account
+- **THEN** GOG and Xbox are not loaded, not listed as stores and not available for an account, while
+  Steam, Epic Games, Heroic, Lutris and the package manager plugin are loaded
 
-#### Scenario: Epic on Windows
-- **WHEN** the application starts on Windows with the Epic package present
+#### Scenario: Epic on Windows and Linux
+- **WHEN** the application starts on Windows or Linux with the Epic package present
 - **THEN** Epic Games is listed as a store with an account, installed games and play time
 
 #### Scenario: Launchers on Linux
@@ -289,10 +290,10 @@ The Steam integration SHALL read each Steam account's per-game total and last-pl
 
 ### Requirement: The DRM-free provider is part of the application
 The application SHALL have one provider of its own, not a plugin: id `manual`, display name
-DRM-free, playtime source `manual`. On Windows its scan SHALL read approved local registrations;
-on other systems it SHALL list nothing. Its ids SHALL be installation identities rather than
-catalog or save-manifest ids. Unapproved folder discoveries SHALL never be scanner records. It
-SHALL not declare a store counter, an install action or an account.
+DRM-free, playtime source `manual`. On Windows and Linux its scan SHALL read approved local
+registrations. Its ids SHALL be installation identities rather than catalog or save-manifest ids.
+Unapproved folder discoveries SHALL never be scanner records. It SHALL not declare a store counter,
+an install action or an account.
 
 #### Scenario: Scan manual registrations
 - **WHEN** a scan runs after an executable was manually added
@@ -302,9 +303,9 @@ SHALL not declare a store counter, an install action or an account.
 - **WHEN** the GameNode match or Ludusavi profile changes
 - **THEN** the provider id, installation id and `manual` playtime source stay unchanged
 
-#### Scenario: DRM-free outside Windows
+#### Scenario: DRM-free on Linux
 - **WHEN** the application runs on Linux
-- **THEN** the DRM-free provider lists no games and Settings shows its panel as unavailable
+- **THEN** the DRM-free provider lists approved Linux registrations, watches folders via inotify, and supports save backups
 
 ### Requirement: Store catalog capability
 A store's manifest SHALL state whether the store has a catalogue, by the `library.catalog`
@@ -448,11 +449,33 @@ store whose manifest names it.
 
 ### Requirement: Steam Linux execution facts
 
-On Linux the Steam scan SHALL report, for every installed game, whether it runs natively or
-through Proton, the effective tool or runtime, and whether native Linux and Windows builds exist,
-using the files, precedence and fields in `docs/steam-linux-execution.md`. It SHALL NOT write
-Steam files or use the network, SHALL omit a fact it cannot establish except where the last-known
-rule applies, and SHALL still list the game.
+On Linux the Steam scan SHALL report, for every installed game, whether it runs natively, through
+Proton, or through another compatibility tool (`compat`), the effective tool or runtime, whether it
+is Steam's default or a per-game override (`execution_source`), the installed tool build version
+when known (`execution_version`), any pending build conversion (`execution_pending`), and whether
+native Linux and Windows builds exist, using the files, precedence and fields in
+`docs/steam-linux-execution.md`. The scan SHALL read user, system, and `STEAM_EXTRA_COMPAT_TOOLS_PATHS`
+`compatibilitytools.d` directories, SHALL NOT write Steam files or use the network during scans,
+and SHALL still list the game.
+
+When the user asks to change a game's compatibility tool, the Steam plugin SHALL expose
+`compat.list` and `compat.set` RPCs (`provider.compat_tools: true`). `compat.set` SHALL refuse
+writes with `client_running` while Steam is running, and when Steam is closed SHALL perform a
+surgical format-preserving atomic edit of `CompatToolMapping` in `config/config.vdf` (creating
+`config.vdf.gamenode.bak` and verifying the resulting VDF before renaming).
+
+### Requirement: Epic Games Store on Linux
+On Linux the Epic plugin SHALL discover installed games from the native Linux Epic Games Launcher
+data folder (`$XDG_DATA_HOME/com.epicgames.eglv2` or `~/.local/share/com.epicgames.eglv2`) by
+reading `installations.jsonl` (header `version: 1`, last record per `installationId`, `complete == true`,
+existing install directory, excluding `parentInstallationId` add-ons and `namespace == "ue"`, tolerating
+an incomplete trailing line without a newline, and failing closed on unknown versions or corrupt
+non-trailing lines). Display names SHALL resolve from cached account titles, then optional
+`library-cache.json`, then install folder basename, and sizes from optional `manifest-summaries`.
+Its manifest SHALL declare `process_rules` for `/com.epicgames.eglv2/compat/runtime/` via
+`STEAM_COMPAT_DATA_PATH` and `linux_appimage` so that when `com.epicgames.launcher://` has no valid
+desktop handler on Linux, the application offers user-confirmed `.desktop` handler registration for
+a detected AppImage before opening the URI.
 
 #### Scenario: Native game and its runtime
 - **WHEN** a game is installed as its Linux build and runs in a Steam Linux Runtime

@@ -121,3 +121,38 @@ Development build of `feat/offline-first` in WSL2 (Ubuntu 26.04.1) with WSLg:
 - `gn.demo --offline`: the notice on Home in Portuguese, and the account page of the settings in English.
 
 Not verified: a real keyring, a real account, a real loss of the network, and a native desktop.
+
+## Linux parity, close-to-tray, and memory profile in WSL — 2026-12-26
+
+Development build of `feat/linux-parity-and-store-grouping` (`scripts/gnb build gamenode --dev`) in **WSL2 on Windows
+with WSLg**, using temporary `HOME`, `XDG_CONFIG_HOME`, and `GAMENODE_DATA_DIR`, `GAMENODE_API_URL=https://127.0.0.1:9`,
+and `DBUS_SESSION_BUS_ADDRESS=""`. Not a native Linux desktop.
+
+Memory from `/proc/PID/smaps_rollup` and `/proc/PID/status` (unstripped dev binary, empty library):
+
+| | `--background` (tray / no window) | Window open (WSLg) |
+|---|---|---|
+| RSS | 55.5 MB (`55540 kB`) | 297.5 MB (`297480 kB`) |
+| PSS | 48.5 MB (`48522 kB`) | 261.3 MB (`261342 kB`) |
+| Anonymous | 14.5 MB (`14508 kB`) | 109.7 MB (`109660 kB`) |
+| Threads | 16 | 56 |
+
+Breakdown of the largest RSS mappings with the window open in WSLg:
+
+- `libLLVM.so.21.1`: 60.7 MB (`60660 kB`)
+- `[anon]` (driver allocations, thread stacks, surface buffers): 57.8 MB (`57828 kB`)
+- `amdxc64.so` (WSL D3D12 driver via `libvulkan_dzn.so`): 47.1 MB (`47092 kB`)
+- `[heap]`: 36.1 MB (`36088 kB`)
+- `dist/dev/gamenode` (dev binary): 30.8 MB (`30828 kB`)
+- `/memfd:mesa-shared`: 12.0 MB (`12000 kB`)
+- `libvulkan_lvp.so`: 9.1 MB (`9112 kB`)
+- `libwgpu_native.so`: 6.7 MB (`6740 kB`)
+
+In WSLg, the Vulkan loader loads both `libvulkan_dzn.so` (with `amdxc64.so` and `libd3d12core.so`) and Mesa's
+`libvulkan_lvp.so` (with `libLLVM.so.21.1`). With `--background`, no Vulkan instance or window is created and RSS stays
+at 55.5 MB (14.5 MB anonymous). On close-to-tray, `vendor/ui/linux/wgpu_linux.c` releases the wgpu surface, device,
+instance, and atlas caches and calls `malloc_trim(0)` (`vendor/ui/PATCHES.md`).
+
+Not verified: native Linux GPU RSS (where the earlier 383 MiB figure was measured), tray icon menu click and
+close-to-tray reopen in a native desktop session, Ludusavi live backup execution on Linux, Epic Linux AppImage launch,
+and Steam `config.vdf` edits against a live Steam installation.

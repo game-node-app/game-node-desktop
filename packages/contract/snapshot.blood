@@ -119,6 +119,7 @@ pub struct Snapshot {
     pub preferences: AppPreferences = AppPreferences {}
     pub library: Option<LibraryView> = .None
     pub launch: Option<LaunchStatus> = .None
+    pub execution_editor: Option<ExecutionEditorView> = .None
     pub add_notice: Option<AddNotice> = .None
     pub local: LocalView = LocalView {}
     pub emulation: EmulationView = EmulationView {}

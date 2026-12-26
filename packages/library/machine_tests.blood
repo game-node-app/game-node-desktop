@@ -589,3 +589,81 @@ test "a guest without a connection does not look up store ids" {
     m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "1", name: .Some("Portal") }], error: .None })
     assert t_lookup_op(m) == 0u64
 }
+
+test "duplicate games across stores combine into one row with copy switching" {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([
+        ProviderRef { id: "steam", name: "Steam", category: .Some(1u64), has_catalog: true }
+        ProviderRef { id: "epic", name: "Epic Games", category: .Some(26u64), has_catalog: true }
+        ProviderRef { id: "gog", name: "GOG", category: .Some(5u64), has_catalog: true }
+    ])
+    m.set_account("ana")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {
+        games: [Game { id: 42u64, name: "Hades" }, Game { id: 99u64, name: "Celeste" }]
+        chosen: [
+            Chosen { entry_key: "steam:10", game_id: .Some(42u64), chosen_at: 1 }
+            Chosen { entry_key: "epic:hades", game_id: .Some(42u64), chosen_at: 1 }
+            Chosen { entry_key: "gog:777", game_id: .Some(42u64), chosen_at: 1 }
+            Chosen { entry_key: "epic:celeste", game_id: .Some(99u64), chosen_at: 1 }
+        ]
+    } })
+    let scan_op = m.scan_op
+    m.event(.Scanned { op: scan_op, provider: "steam", records: [Record { id: "10", name: .Some("Hades"), installed: true }], error: .None })
+    m.event(.Scanned { op: scan_op, provider: "epic", records: [], error: .None })
+    m.event(.Scanned { op: scan_op, provider: "gog", records: [], error: .None })
+    let epic_cat = m.catalog_ops.lookup("epic") ?? 0u64
+    m.event(.CatalogSynced { op: epic_cat, provider: "epic", owned: .Loaded([CatalogRecord { id: "hades", name: "Hades" }, CatalogRecord { id: "celeste", name: "Celeste" }]), shared: .Skipped })
+    let gog_cat = m.catalog_ops.lookup("gog") ?? 0u64
+    m.event(.CatalogSynced { op: gog_cat, provider: "gog", owned: .Loaded([CatalogRecord { id: "777", name: "Hades" }]), shared: .Skipped })
+
+    // Combined by default: 2 unique games, installed Steam copy wins for Hades, sidebar counts stay per-store.
+    let v = t_view(mut m)
+    assert v.total == 2u64 && v.installed_total == 1u64 && v.rows.len() == 2u64
+    let hades = v.rows.filter(|r| r.title == "Hades")
+    assert hades.len() == 1u64 && hades[0].key == "steam:10" && hades[0].copies.len() == 3u64
+    assert v.providers.any(|p| p.id == "steam" && p.count == 1u64)
+    assert v.providers.any(|p| p.id == "epic" && p.count == 2u64)
+    assert v.providers.any(|p| p.id == "gog" && p.count == 1u64)
+
+    // Switching copy selects Epic, persists SavePreferred, and makes Epic the winning row.
+    m.fx.clear()
+    m.apply(.SelectCopy { game_id: 42u64, key: "epic:hades" })
+    assert m.fx.any(|f| f is .SavePreferred { game_id: 42u64, key: "epic:hades" })
+    let v2 = t_view(mut m)
+    assert v2.selected == ["epic:hades"] && v2.detail is .Some(d) && d.row.key == "epic:hades" && d.row.copies.len() == 3u64
+
+    // Running copy beats preferred copy while it runs.
+    let running: Map<str, i64> = Map.new()
+    running.insert("steam:10", 1_700_000_000)
+    m.set_running(move running)
+    let v_run = t_view(mut m)
+    assert v_run.rows.any(|r| r.key == "steam:10") && !v_run.rows.any(|r| r.key == "epic:hades")
+    m.set_running(Map.new())
+
+    // Store filter shows that store's copy even when another copy is preferred.
+    m.apply(.SetStore("gog"))
+    let v_gog = t_view(mut m)
+    assert v_gog.rows.len() == 1u64 && v_gog.rows[0].key == "gog:777" && v_gog.rows[0].copies.len() == 3u64
+
+    // Clicking a copy from another store while filtered clears the store filter and selects that copy.
+    m.apply(.SelectCopy { game_id: 42u64, key: "steam:10" })
+    let v_back = t_view(mut m)
+    assert v_back.layout.filters.stores.is_empty() && v_back.selected == ["steam:10"]
+
+    // Grouping by Store expands duplicates across store groups.
+    m.apply(.SetGroup(.Store))
+    let v_by_store = t_view(mut m)
+    assert v_by_store.rows.len() == 4u64
+
+    // Disabling combine_duplicates shows all copies even without Store grouping.
+    m.apply(.SetGroup(.None))
+    m.apply(.SetCombineDuplicates(false))
+    let v_all = t_view(mut m)
+    assert v_all.total == 4u64 && v_all.rows.len() == 4u64
+
+    // Re-enabling combine_duplicates while viewing a non-winning copy remaps selection to the winner.
+    m.apply(.Select { key: "gog:777", mode: .Replace })
+    m.apply(.SetCombineDuplicates(true))
+    let v_comb = t_view(mut m)
+    assert v_comb.rows.len() == 2u64 && v_comb.selected == ["steam:10"]
+}

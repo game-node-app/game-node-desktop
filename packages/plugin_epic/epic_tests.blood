@@ -101,3 +101,51 @@ test "linked folders of the launcher and of a game are followed" {
         assert a.root == Option.Some("$base/data")
     }
 }
+
+test "linux native installations.jsonl discovers installed games with fallback names and sizes" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("epic-linux")?
+        defer dir.close()?
+        let base = gn.plugin_sdk.real_folder(dir.path())
+        for d in ["games/FirTale", "games/OakWoods", "games/Pine", "games/Uninstalled", "cache/prod/account/acct1", "cache/manifest-summaries"] {
+            std.sys.Fs.make_dir_all("$base/$d")?
+        }
+        std.sys.Fs.write("$base/cache/prod/account/acct1/library-cache.json", std.bytes.of_str("[{\"artifactId\":\"Oak\",\"title\":\"Oak from Cache\"}]"))?
+        std.sys.Fs.write("$base/cache/manifest-summaries/inst-1.json", std.bytes.of_str("{\"installSize\":12345678}"))?
+
+        let jsonl = std.text.join([
+            "{\"version\":1,\"entries\":6}"
+            "{\"installationId\":\"inst-1\",\"artifactId\":\"Fir\",\"namespace\":\"ns1\",\"itemId\":\"c1\",\"dir\":\"$base/games/FirTale\",\"complete\":false}"
+            "{\"installationId\":\"inst-1\",\"artifactId\":\"Fir\",\"namespace\":\"ns1\",\"itemId\":\"c1\",\"dir\":\"$base/games/FirTale\",\"complete\":true}"
+            "{\"installationId\":\"inst-dlc\",\"artifactId\":\"FirDlc\",\"namespace\":\"ns1\",\"itemId\":\"c2\",\"dir\":\"$base/games/FirTale\",\"complete\":true,\"parentInstallationId\":\"inst-1\"}"
+            "{\"installationId\":\"inst-ue\",\"artifactId\":\"UE5\",\"namespace\":\"ue\",\"itemId\":\"c3\",\"dir\":\"$base/games/Pine\",\"complete\":true}"
+            "{\"installationId\":\"inst-2\",\"artifactId\":\"Oak\",\"namespace\":\"ns2\",\"itemId\":\"c4\",\"dir\":\"$base/games/OakWoods\",\"complete\":true}"
+            "{\"installationId\":\"inst-3\",\"artifactId\":\"Pine\",\"namespace\":\"ns3\",\"itemId\":\"c5\",\"dir\":\"$base/games/Pine\",\"complete\":true}"
+            "{\"installationId\":\"inst-4\",\"artifactId\":\"Missing\",\"namespace\":\"ns4\",\"itemId\":\"c6\",\"dir\":\"$base/games/DoesNotExist\",\"complete\":true}"
+            "{\"installationId\":\"inst-5\",\"artifactId\":\"Removed\",\"namespace\":\"ns5\",\"itemId\":\"c7\",\"dir\":\"$base/games/Uninstalled\",\"complete\":true}"
+            "{\"installationId\":\"inst-5\",\"artifactId\":\"Removed\",\"namespace\":\"ns5\",\"itemId\":\"c7\",\"dir\":\"$base/games/Uninstalled\",\"complete\":false}"
+            "{\"installationId\":\"partial-write\",\"artifactId\":\"Half"
+        ], "\n")
+        std.sys.Fs.write("$base/installations.jsonl", std.bytes.of_str(jsonl))?
+
+        let saved: Map<str, str> = Map.new()
+        saved.insert("Fir", "Fir from Account")
+        let a = scan_with_names([base.clone()], saved)?
+        assert a.root == Option.Some(base.clone())
+        assert a.records.len() == 3u64
+        assert a.records[0].id == "Fir" && a.records[0].name == .Some("Fir from Account") && a.records[0].size_bytes == .Some(12345678u64)
+        assert a.records[0].fields.lookup("namespace") == .Some("ns1") && a.records[0].fields.lookup("catalog_item_id") == .Some("c1")
+        assert a.records[1].id == "Oak" && a.records[1].name == .Some("Oak from Cache")
+        assert a.records[2].id == "Pine" && a.records[2].name == .Some("Pine")
+
+        // Unknown header version and corrupt non-trailing line fail closed.
+        std.sys.Fs.write("$base/installations.jsonl", std.bytes.of_str("{\"version\":2}\n"))?
+        let r_ver: Result<gn.plugin.ScanAnswer, gn.plugin.Fault> = try { .Ok(scan([base.clone()])?) } catch { f => .Err(f) }
+        assert t_code(r_ver) == "changed"
+
+        std.sys.Fs.write("$base/installations.jsonl", std.bytes.of_str("{\"version\":1}\nnot-json\n{\"installationId\":\"a\",\"appName\":\"Fir\",\"dir\":\"$base/games/FirTale\",\"complete\":true}\n"))?
+        let r_bad: Result<gn.plugin.ScanAnswer, gn.plugin.Fault> = try { .Ok(scan([base.clone()])?) } catch { f => .Err(f) }
+        assert t_code(r_bad) == "unreadable"
+    }
+}

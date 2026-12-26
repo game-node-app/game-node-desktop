@@ -6,6 +6,7 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
     let recap = a.snap.recap is .Some(r) && r.open
     if !recap { game_dialogs(a, mut v) }
     if a.snap.tools.modal is .Some(t) { tool_dialog(a, mut v, t) }
+    if a.snap.execution_editor is .Some(ed) { execution_dialog(a, mut v, ed) }
     if !recap { achievements_over(a, mut v) }
     for d in a.dialogs {
         match d {

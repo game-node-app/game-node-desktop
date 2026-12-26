@@ -146,6 +146,7 @@ pub fn bytes_text(a: App, n: u64) -> str {
 
 pub fn execution_text(a: App, e: gn.contract.ExecutionView) -> str {
     if e.mode is .Proton { return e.tool.clone() ?? a.t("Library::Proton") }
+    if e.mode is .Compat { return e.tool.clone() ?? a.t("Filters::ExecutionCompat") }
     let runtime = if e.short is .Some(s) { s.clone() } else { e.tool.clone() ?? "" }
     if runtime.is_empty() { a.t("Library::Native") } else { "${a.t("Library::Native")} - $runtime" }
 }
@@ -248,7 +249,7 @@ pub fn match_filter_label(a: App, x: gn.contract.MatchFilter) -> str { a.t(match
 pub fn gamenode_filter_label(a: App, x: gn.contract.GameNodeFilter) -> str {
     a.t(match x { .Playing => "Library::Playing", .Finished => "Library::Finished", .Planned => "Library::Planned", .Ongoing => "Library::Ongoing", .Dropped => "Library::Dropped", .InLibrary => "Library::In library", .NotInLibrary => "Library::Not on GameNode" })
 }
-pub fn execution_filter_label(a: App, x: gn.contract.ExecutionFilter) -> str { a.t(match x { .Native => "Filters::ExecutionNative", .Proton => "Filters::ExecutionProton", .Unknown => "Filters::ExecutionUnknown" }) }
+pub fn execution_filter_label(a: App, x: gn.contract.ExecutionFilter) -> str { a.t(match x { .Native => "Filters::ExecutionNative", .Proton => "Filters::ExecutionProton", .Compat => "Filters::ExecutionCompat", .Unknown => "Filters::ExecutionUnknown" }) }
 
 /// One active filter: its name, its value, and the filters without it.
 pub struct Chip { pub label: str, pub value: str = "", pub without: gn.contract.LibraryFilters }

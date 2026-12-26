@@ -422,6 +422,8 @@ test "emulated games are matched by title and console, one after the other" {
             put("$dir/secret/snes/Doom - Two (Europe).smc", "12", false)
             put("$dir/secret/snes/Other.sfc", "1", false)
             let c = begin(dir, lab)
+            c.handle(.Command(.Library(.SetCombineDuplicates(false))))
+            settle_all(mut c, lab)
             std.sync.Shared.with_mutex(lab, |mut l| { l.sent = []; l.no_network = true })
             take_folder(mut c, lab, "$dir/secret/snes")
             // Without an answer the games are there, and the question waits.

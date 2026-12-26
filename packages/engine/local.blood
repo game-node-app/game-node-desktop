@@ -210,7 +210,7 @@ fn local_input(mut c: Core, i: gn.contract.LocalInput) {
         .Relocate(id) => pick_game(mut c, id)
         .Save(r) => save_game(mut c, r)
         .Remove { id, allow_rediscovery } => remove_game(mut c, id, allow_rediscovery)
-        .AddWatch => { if c.setup.windows { c.jobs.push(.Local(.PickWatch(host_texts(c).pick_watch))) } else { local_failed(mut c, not_here()) } }
+        .AddWatch => c.jobs.push(.Local(.PickWatch(host_texts(c).pick_watch)))
         .RemoveWatch(id) => { for w in c.local.watches.clone() { if w.id == id { put_watch(mut c, gn.store.Watch { enabled: false, ..w.clone() }) } } }
         .CheckWatches => discover(mut c, "")
         .ResetIgnores => reset_ignores(mut c)
@@ -223,7 +223,6 @@ fn local_input(mut c: Core, i: gn.contract.LocalInput) {
 }
 
 fn pick_game(mut c: Core, replace: str) {
-    if !c.setup.windows { local_failed(mut c, not_here()); return }
     c.jobs.push(.Local(.PickGame { replace: replace.clone(), title: host_texts(c).pick_game, kind: host_texts(c).kind_game }))
 }
 
@@ -430,7 +429,6 @@ fn drop_covers(mut c: Core, files: Vec<str>) {
 // --- watched folders ---------------------------------------------------------------------------
 
 fn discover(mut c: Core, only: str) {
-    if !c.setup.windows { return }
     if c.local.scanning { if only.is_empty() { c.local.again = true }; return }
     let list: Vec<(str, str)> = [(w.id.clone(), w.path.clone()) for w in c.local.watches if w.enabled && (only.is_empty() || w.id == only)]
     c.local.scanning = true
@@ -442,7 +440,6 @@ fn discover(mut c: Core, only: str) {
 fn local_check_watches(mut c: Core) { c.local.next_look = 0 }
 
 fn watch_picked(mut c: Core, id: str, path: str, error: str) {
-    if !c.setup.windows { local_failed(mut c, not_here()); return }
     local_failed(mut c, error)
     if path.is_empty() { return }
     let w = gn.store.Watch { id: id.clone(), path: path.clone() }
@@ -563,7 +560,6 @@ fn looked(mut c: Core, list: Vec<(str, bool)>) {
 }
 
 fn local_tick(mut c: Core) {
-    if !c.setup.windows { return }
     let live = c.settings.preferences.discovery_realtime
     if c.now >= c.local.next_look && !c.local.looking && !c.local.watches.is_empty() {
         c.local.next_look = c.now + if c.watched { LOOK_EVERY } else { 15 }
@@ -592,7 +588,6 @@ fn local_tick(mut c: Core) {
 
 /// Looks for the saves and the catalog game of what is new or changed.
 fn enrich(mut c: Core) {
-    if !c.setup.windows { return }
     let list: Vec<gn.store.LocalGame> = []
     let blank: Vec<str> = []
     for g in c.local.games {
@@ -675,7 +670,6 @@ fn suggested(mut c: Core, title: str, best: Option<gn.contract.SuggestionView>, 
 
 /// A program that runs below the folder of a known game may be the game itself, started by a launcher.
 fn local_learn(mut c: Core, list: Vec<gn.os.Process>) {
-    if !c.setup.windows { return }
     for g in c.local.games.clone() {
         if g.r.removed { continue }
         let new: Vec<str> = []

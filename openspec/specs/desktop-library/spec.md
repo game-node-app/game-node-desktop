@@ -9,6 +9,21 @@ Keep one local library of the games installed on this PC, from every loaded prov
 ### Requirement: Library entries are keyed by provider
 Each detected game SHALL be one library entry with the key `<provider>:<id>`. The same game found by two providers SHALL be two entries. A later scan SHALL update an entry with the same key and SHALL NOT duplicate it.
 
+### Requirement: Combine duplicate games across stores
+While "Combine duplicate games" is enabled (the default) and the library is not grouped by Store, entries that match the same GameNode `game_id` SHALL combine into one row in library lists, counts, and Home recommendations. The winning copy SHALL follow the priority order: running, user-preferred copy for that `game_id`, installed, owned over shared-only, higher playtime, then deterministic provider and key order. Sidebar store counts SHALL remain per-store. When a game has two or more non-hidden copies, grid tiles and list rows SHALL indicate the extra copies (`+N`) and the detail pane SHALL offer a store/platform switcher that selects the chosen copy and remembers it as the preferred copy for that `game_id`.
+
+#### Scenario: Same game on Steam and Epic
+- **WHEN** a user owns the same matched game installed on Steam and owned-only on Epic with duplicate combining on
+- **THEN** All games shows one row using the installed Steam copy with a `+1` indicator, sidebar counts include both Steam and Epic, and the detail pane offers switching between Steam and Epic
+
+#### Scenario: Switch preferred copy in the detail pane
+- **WHEN** the user clicks Epic in the detail pane copy switcher
+- **THEN** the detail pane switches to the Epic copy, persists Epic as the preferred copy for that `game_id`, and clears any store filter that would hide it
+
+#### Scenario: Group by store or disable combining
+- **WHEN** the user groups by Store or turns off "Combine duplicate games" in the Group menu or Settings
+- **THEN** every copy appears as its own row while the detail pane still offers the copy switcher
+
 #### Scenario: Rescan an unchanged PC
 - **WHEN** a scan finds the same installed games as the previous one
 - **THEN** the library shows the same entries, with their matches and covers kept
@@ -702,10 +717,11 @@ without facts.
 ### Requirement: Execution filter facet
 
 When at least one loaded entry reports execution, the filter popover SHALL offer an Execution
-facet with `Native` and `Proton` and, when some entries lack facts, `Unknown`. Several choices
-SHALL be alternatives inside the facet, the facet SHALL intersect the other facets, each option
-SHALL show its faceted count, and the choice SHALL produce an active-filter chip and persist in
-the layout and saved views. Without any reported execution the facet SHALL NOT be offered.
+facet with `Native`, `Proton`, and — when such entries exist — `Compatibility tool` (`Compat`)
+and `Unknown`. Several choices SHALL be alternatives inside the facet, the facet SHALL intersect
+the other facets, each option SHALL show its faceted count, and the choice SHALL produce an
+active-filter chip and persist in the layout and saved views. Without any reported execution the
+facet SHALL NOT be offered.
 
 #### Scenario: Show only native games
 - **WHEN** the user selects `Native` in the Execution facet
@@ -738,10 +754,13 @@ the layout and saved views. Without any reported execution the facet SHALL NOT b
 ### Requirement: Execution section in the detail pane
 
 The detail pane SHALL show an Execution section when the entry reports execution. It SHALL name
-the mode, the tool or Linux runtime, and SHALL state whether the other build exists when known: a
-native Linux build for a Proton entry, or a Windows build, so it can be tried through Proton, for
-a native entry. It SHALL omit a fact it does not know, SHALL show no Execution section for an
-entry without facts, and SHALL NOT write to the store.
+the mode (`Native`, `Proton`, or `Compatibility tool`), the tool or Linux runtime, whether it is
+the store default or a per-game override, the installed build version when known, any pending build
+switch, and whether the other build exists when known. It SHALL omit a fact it does not know and
+SHALL show no Execution section for an entry without facts. When the provider declares
+`compat_tools`, the section SHALL offer a modal picker to choose an installed compatibility tool or
+restore the store default; applying a change SHALL be refused while the store client or the game
+is running, and SHALL rescan on success.
 
 #### Scenario: Native entry
 - **WHEN** a native Steam game is selected

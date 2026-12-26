@@ -516,7 +516,7 @@ const SIGNED_IN: str = "\"session\":{\"id\":\"765\",\"token\":\"t\",\"credential
 
 /// What the program answers to one question: the JSON of the result, or `code|message` of the fault.
 fn said(answers: Vec<(str, u32, str, str, str)>, roots: Vec<str>, method: str, params: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
-    provide { Asker(roots), Fake(std.sync.Shared.new_mutex<Vec<Said>>([]), answers) } { provide { gn.plugin_sdk.Store.Steam } { provide { gn.plugin_sdk.Plugin.Provider } {
+    provide { Asker(roots), Fake(std.sync.Shared.new_mutex<Vec<Said>>([]), answers) } { provide { gn.plugin_sdk.Store.Steam("") } { provide { gn.plugin_sdk.Plugin.Provider } {
         try { gn.plugin_sdk.Plugin.ask(method, params)? } catch { gn.plugin.Fault { code, message } => "$code|$message" }
     } } }
 }
@@ -576,5 +576,71 @@ test "the manifest names the processes of a game and the lists with its id" {
         assert r.programs.contains("reaper") && r.programs.contains("proton") && r.paths == ["/steamapps/", "/Steam/steamrt"]
         assert r.variables == ["STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId"] && r.path_variables == ["STEAM_COMPAT_DATA_PATH"]
         assert r.argument_marker == "SteamLaunch" && r.argument == "AppId=" && r.digits == 10u64
+        assert m.provider.compat_tools
+    }
+}
+
+test "execution source, tool versions, non-Proton compat tools, pending builds, and compat.list/set" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-steam-compat")?
+        defer dir.close()?
+        let root = "${dir.path()}/steam"
+        let extra = "${dir.path()}/extra-tools"
+
+        // Installed games: 10 (native default), 20 (Proton default, updating StateFlags=6), 30 (Luxtorpeda override), 40 (custom extra tool override)
+        place(root, "steamapps/appmanifest_10.acf", "\"AppState\" { \"appid\" \"10\" \"name\" \"Native\" \"installdir\" \"G10\" \"StateFlags\" \"4\" \"InstalledDepots\" { \"101\" { } } }")?
+        place(root, "steamapps/appmanifest_20.acf", "\"AppState\" { \"appid\" \"20\" \"name\" \"WinGame\" \"installdir\" \"G20\" \"StateFlags\" \"6\" \"InstalledDepots\" { \"201\" { } } }")?
+        place(root, "steamapps/appmanifest_30.acf", "\"AppState\" { \"appid\" \"30\" \"name\" \"Retro\" \"installdir\" \"G30\" \"StateFlags\" \"4\" \"InstalledDepots\" { \"301\" { } } }")?
+        place(root, "steamapps/appmanifest_40.acf", "\"AppState\" { \"appid\" \"40\" \"name\" \"Extra\" \"installdir\" \"G40\" \"StateFlags\" \"4\" \"InstalledDepots\" { \"401\" { } } }")?
+        for id in ["10", "20", "30", "40"] { std.sys.Fs.make_dir_all("$root/steamapps/common/G$id")? }
+
+        // Installed Valve Proton 9 tool via appmanifest_2805730.acf + version file
+        place(root, "steamapps/appmanifest_2805730.acf", "\"AppState\" { \"appid\" \"2805730\" \"name\" \"Proton 9.0\" \"installdir\" \"Proton 9.0\" \"StateFlags\" \"4\" }")?
+        place(root, "steamapps/common/Proton 9.0/version", "1741234567 proton-9.0-4e\n")?
+
+        // Custom tools: Luxtorpeda in compatibilitytools.d and GE-Proton in STEAM_EXTRA_COMPAT_TOOLS_PATHS
+        place(root, "compatibilitytools.d/lux/compatibilitytool.vdf", "\"compatibilitytools\" { \"compat_tools\" { \"luxtorpeda\" { \"display_name\" \"Luxtorpeda\" \"from_oslist\" \"windows\" \"install_path\" \".\" } } }")?
+        place(root, "compatibilitytools.d/lux/version", "73.0.0\n")?
+        place(extra, "ge/compatibilitytool.vdf", "\"compatibilitytools\" { \"compat_tools\" { \"GE-Proton9-25\" { \"display_name\" \"GE-Proton9-25\" \"from_oslist\" \"windows\" \"install_path\" \".\" } } }")?
+        place(extra, "ge/version", "1740000000 GE-Proton9-25\n")?
+
+        let cfg = "\"InstallConfigStore\"\n{\n\t// keep this comment\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"OtherKey\"\t\t\"KeepMe\"\n\t\t\t\t\"CompatToolMapping\"\n\t\t\t\t{\n\t\t\t\t\t\"0\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"name\"\t\t\"proton_9\"\n\t\t\t\t\t\t\"config\"\t\t\"\"\n\t\t\t\t\t\t\"priority\"\t\t\"75\"\n\t\t\t\t\t}\n\t\t\t\t\t\"30\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"name\"\t\t\"luxtorpeda\"\n\t\t\t\t\t\t\"config\"\t\t\"\"\n\t\t\t\t\t\t\"priority\"\t\t\"250\"\n\t\t\t\t\t}\n\t\t\t\t\t\"40\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"name\"\t\t\"GE-Proton9-25\"\n\t\t\t\t\t\t\"config\"\t\t\"\"\n\t\t\t\t\t\t\"priority\"\t\t\"250\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n"
+        place(root, "config/config.vdf", cfg)?
+
+        let steamplay = "\"appinfo\" { \"common\" { \"type\" \"Config\" } \"extended\" { \"compat_tools\" { \"proton_9\" { \"display_name\" \"Proton 9.0\" \"from_oslist\" \"windows\" \"to_oslist\" \"linux\" \"appid\" \"2805730\" } \"steamlinuxruntime_sniper\" { \"display_name\" \"Steam Linux Runtime 3.0 (sniper)\" \"from_oslist\" \"linux\" \"to_oslist\" \"linux\" } } \"app_mappings\" { \"10\" { \"tool\" \"steamlinuxruntime_sniper\" } } } }"
+        let g10 = "\"appinfo\" { \"common\" { \"type\" \"Game\" \"oslist\" \"windows,linux\" } \"depots\" { \"101\" { \"config\" { \"oslist\" \"linux\" } } } }"
+        let g20 = "\"appinfo\" { \"common\" { \"type\" \"Game\" \"oslist\" \"windows\" } \"depots\" { \"201\" { \"config\" { \"oslist\" \"windows\" } } } }"
+        let g30 = "\"appinfo\" { \"common\" { \"type\" \"Game\" \"oslist\" \"windows\" } \"depots\" { \"301\" { \"config\" { \"oslist\" \"windows\" } } } }"
+        let g40 = "\"appinfo\" { \"common\" { \"type\" \"Game\" \"oslist\" \"windows,linux\" } \"depots\" { \"401\" { \"config\" { \"oslist\" \"linux\" } } } }"
+        std.sys.Fs.make_dir_all("$root/appcache")?
+        std.sys.Fs.write("$root/appcache/appinfo.vdf", appinfo_file([(10u64, g10), (20u64, g20), (30u64, g30), (40u64, g40), (STEAMPLAY, steamplay)])?)?
+
+        let last: Map<str, Map<str, str>> = Map.new()
+        let s = scan([root.clone()], true, mut last, extra.clone())
+        assert field(s, "10", "execution") == "native" && field(s, "10", "execution_source") == "default" && field(s, "10", "execution_pending") == ""
+        assert field(s, "20", "execution") == "proton" && field(s, "20", "execution_source") == "default" && field(s, "20", "execution_version") == "proton-9.0-4e" && field(s, "20", "execution_pending") == "true"
+        assert field(s, "30", "execution") == "compat" && field(s, "30", "execution_source") == "user" && field(s, "30", "execution_tool") == "Luxtorpeda" && field(s, "30", "execution_version") == "73.0.0"
+        // 40 has only Linux depot 401 installed while user overrode to GE-Proton9-25 -> pending conversion!
+        assert field(s, "40", "execution") == "proton" && field(s, "40", "execution_source") == "user" && field(s, "40", "execution_version") == "GE-Proton9-25" && field(s, "40", "execution_pending") == "true"
+
+        // compat_list returns installed Valve + custom + extra tools and current override.
+        let listed = compat_list([root.clone()], "30", extra.clone())
+        assert !listed.client_running && listed.current == .Some("luxtorpeda")
+        assert listed.tools.any(|t| t.id == "proton_9" && t.version == .Some("proton-9.0-4e") && !t.custom)
+        assert listed.tools.any(|t| t.id == "luxtorpeda" && t.kind == "compat" && t.custom)
+        assert listed.tools.any(|t| t.id == "GE-Proton9-25" && t.kind == "proton" && t.custom)
+
+        // compat_set writes surgical atomic edits preserving unrelated keys/comments and creates .gamenode.bak.
+        compat_set([root.clone()], "10", .Some("GE-Proton9-25"))?
+        let after_set = std.sys.Fs.read_text("$root/config/config.vdf")?
+        assert after_set.contains("// keep this comment") && after_set.contains("\"OtherKey\"")
+        assert std.sys.Fs.exists("$root/config/config.vdf.gamenode.bak")?
+        assert compat_list([root.clone()], "10", extra.clone()).current == .Some("GE-Proton9-25")
+
+        // Restore default removes only app 10's mapping while preserving 0, 30, 40.
+        compat_set([root.clone()], "10", .None)?
+        assert compat_list([root.clone()], "10", extra).current is .None
+        assert compat_list([root.clone()], "30", "").current == .Some("luxtorpeda")
     }
 }

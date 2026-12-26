@@ -63,14 +63,31 @@ struct Contract { inputs: Map<str, Input> }
 struct Prepared { assets: Map<str, str> = Map.new(), stats: Map<str, str> = Map.new() }
 
 const HELPER: str = "helper_archive"
-const PROGRAM: str = "ludusavi.exe"
+const PROGRAM_WIN: str = "ludusavi.exe"
+const PROGRAM_LINUX: str = "ludusavi"
 
 fn stat_key(path: str) -> str needs { std.sys.Fs } {
     let st = try { std.sys.Fs.stat(path)? } catch { _ => return "" }
     "${st.len}:${st.modified.ns}"
 }
 
-/// Whether the folder has what `packaging/windows/backup-inputs.json` asks for, unchanged.
+/// Extracts the single matching file `name` from a `.tar.gz` archive using `tar`.
+fn from_tar_gz(bytes: Vec<u8>, name: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
+    let dir = "${root()}/dist/download-tar"
+    let archive = "$dir/archive.tar.gz"
+    let out_dir = "$dir/out"
+    remove_folder(dir)?
+    make_folder(out_dir)?
+    save(archive, bytes)?
+    let _ = run(["tar", "-xzf", archive.clone(), "-C", out_dir.clone()], dir)?
+    let found: Vec<str> = [f.clone() for f in files_in(out_dir)? if f == name || f.ends_with("/$name")]
+    if found.len() != 1u64 { remove_folder(dir)?; fail stop("the tar.gz archive must have one $name, and it has ${found.len()}") }
+    let data = load("$out_dir/${found[0]}")?
+    remove_folder(dir)?
+    data
+}
+
+/// Whether the folder has what `packaging/<system>/backup-inputs.json` asks for, unchanged.
 fn is_prepared(dir: str, contract: str) -> bool needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text("$dir/build-inputs.json") ?? return false
     let good = try { std.json.Value.parse(text)?.get("contract")?.encode() == std.json.Value.parse(contract)?.encode() } catch { _ => false }
@@ -84,9 +101,11 @@ fn is_prepared(dir: str, contract: str) -> bool needs { std.sys.Fs } {
     kept.assets.keys().all(|n| sum(std.sys.Fs.read("$dir/$n") ?? []) == (kept.assets.lookup(n) ?? ""))
 }
 
-/// Ludusavi copies the saves of DRM-free games on Windows, and its list names their places.
-fn backup_assets(dir: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
-    let contract = text_of("${root()}/packaging/windows/backup-inputs.json")?
+/// Ludusavi copies the saves of DRM-free, store and emulated games, and its list names their places.
+fn backup_assets(dir: str, windows: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
+    let system = if windows { "windows" } else { "linux" }
+    let program = if windows { PROGRAM_WIN.clone() } else { PROGRAM_LINUX.clone() }
+    let contract = text_of("${root()}/packaging/$system/backup-inputs.json")?
     if is_prepared(dir, contract) { return }
     let c = try { std.json.decode<Contract>(contract)? } catch { std.json.Bad { .. } => fail stop("backup-inputs.json is not valid") }
     // Everything is checked before the first file is written.
@@ -95,12 +114,16 @@ fn backup_assets(dir: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         let .Some(i) = c.inputs.lookup(name) else { continue }
         let old = std.sys.Fs.read("$dir/$name") ?? []
         let data = if !old.is_empty() && sum(old) == i.sha256 { old } else { fetch(i.url, i.sha256)? }
-        if name == HELPER { ready.push((PROGRAM.clone(), from_zip(data, PROGRAM)?)) } else { ready.push((name.clone(), data)) }
+        if name == HELPER {
+            let bin = if windows { from_zip(data, program)? } else { from_tar_gz(data, program)? }
+            ready.push((program.clone(), bin))
+        } else { ready.push((name.clone(), data)) }
     }
     let sums: Map<str, str> = Map.new()
     let stats: Map<str, str> = Map.new()
     for f in ready {
         save("$dir/${f.0}", f.1)?
+        if !windows && f.0 == program { let _ = run(["chmod", "755", "$dir/${f.0}"], root())? }
         sums.insert(f.0.clone(), sum(f.1))
         stats.insert(f.0.clone(), stat_key("$dir/${f.0}"))
     }

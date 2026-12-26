@@ -127,6 +127,7 @@ pub struct Cache {
     pub favorites: Vec<(u64, Favorite)> = []
     pub excluded: Vec<str> = []
     pub hidden: Vec<str> = []
+    pub preferred: Vec<(u64, str)> = []
     pub saved_views: Vec<gn.contract.SavedView> = []
     pub account_read_at: Option<i64> = .None
     pub account_entries: Vec<AccountEntry> = []
@@ -158,6 +159,7 @@ pub enum Effect {
     ReadFacts { op: u64, ids: Vec<u64> }
     // Storage. The host writes these in order, away from the UI thread.
     SaveLayout
+    SavePreferred { game_id: u64, key: str }
     /// Every entry and the scan facts of one store.
     SaveProvider(str)
     SaveTarget(str)

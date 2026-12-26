@@ -9,7 +9,7 @@ struct Put { key: str, value: Map<str, str> }
 @derive(std.Json)
 struct Got { value: Option<Map<str, str>> = .None }
 
-layer gn.plugin_sdk.Store.Epic: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, gn.net.Http, std.sys.Fs } {
+layer gn.plugin_sdk.Store.Epic: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, gn.net.Http, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
     fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } {
         let saved = try { gn.plugin.decode<Got>(gn.plugin_sdk.Link.call("storage.get", "{\"key\":\"$NAMES\"}")?)?.value ?? Map.new() } catch { _ => Map.new() }
         scan_with_names(gn.plugin_sdk.Link.context().roots, saved)?
@@ -31,7 +31,7 @@ layer gn.plugin_sdk.Store.Epic: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, 
         play_time(Hosts {}, s, saved)?
     }
     fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { gn.plugin.AchievementsAnswer { known: false } }
-    fn sign_out(session: gn.plugin.Session) -> () { end_session(Hosts {}, session) }
+    fn sign_out(session: gn.plugin.Session) -> () { forget_names(); end_session(Hosts {}, session) }
 }
 
 pub fn main() -> u8 {

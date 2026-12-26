@@ -158,7 +158,7 @@ app; the plugin waits up to four minutes.
 | Permission | Methods |
 |---|---|
 | none | `context.get`, `settings.get`, `log.write` (`message`; 60 a minute) |
-| `storage.private` | `storage.get`, `storage.put` (`key`, `value`), `storage.delete`, `storage.list`, `storage.clear`: 256 values of 1 MiB |
+| `storage.private` | `storage.get`, `storage.put` (`key`, `value`), `storage.delete`, `storage.list`, `storage.clear`: 256 values of 1 MiB. A key without a value, or with a broken file, gives `null` |
 | `network.fetch` | `network.fetch` (`method`, `url`, `headers`, `body` or `body_base64`): only the origins in `scope.origins` |
 | `notifications.publish` | `notifications.publish` (`title`, `body`; 5 a minute): a message inside the app |
 | `data.publish` | `data.publish` (`kind`, `value`), `data.remove` |

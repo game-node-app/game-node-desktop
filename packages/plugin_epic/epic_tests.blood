@@ -75,7 +75,9 @@ test "the account gives its games and their play time" {
     answers.insert("https://l/library/api/public/items?includeMetadata=true&cursor=p%202", (200u32, "{\"responseMetadata\":{},\"records\":[{\"appName\":\"Oak\",\"namespace\":\"n\",\"catalogItemId\":\"3\",\"artifactId\":\"A3\"},{\"appName\":\"UE\",\"namespace\":\"ue\",\"catalogItemId\":\"4\"}]}"))
     answers.insert("https://c/catalog/api/shared/namespace/n/bulk/items?id=1,2,3&includeMainGameDetails=true&country=US&locale=en-US", (200u32, "{\"1\":{\"id\":\"1\",\"title\":\"Fir Tale\",\"categories\":[{\"path\":\"games\"}]},\"2\":{\"id\":\"2\",\"title\":\"Fir Map\",\"mainGameItem\":{\"id\":\"1\"},\"categories\":[{\"path\":\"games\"}]},\"3\":{\"title\":\"Oak\",\"mainGameItem\":null,\"categories\":[{\"path\":\"games\"}]}}"))
     answers.insert("https://l/library/api/public/playtime/account/me/all", (200u32, "[{\"accountId\":\"me\",\"artifactId\":\"A1\",\"totalTime\":120},{\"artifactId\":\"A9\",\"totalTime\":5},{\"artifactId\":\"A3\",\"totalTime\":7}]"))
-    provide { gn.net.Http.Fake(answers, asked) } {
+    let kept = std.sync.Shared.new_mutex(World {})
+    defer std.sync.Shared.release_mutex(move kept)
+    provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, gn.plugin_sdk.Link.World(kept), gn.net.Http.Fake(answers, asked) } {
         let g = owned_games(t_hosts(), "now")?
         assert [(x.id.clone(), x.name.clone()) for x in g.list] == [("Fir", "Fir Tale"), ("Oak", "Oak")]
         assert g.list[0].fields.lookup("namespace") == Option.Some("n")

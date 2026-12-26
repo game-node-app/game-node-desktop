@@ -1,0 +1,59 @@
+/// What Epic said of its catalog items, kept in the private storage of the plugin from one sync to the next. The names are
+/// public, but the list of them is the library of a person: it has no account and no token, and a sign-out deletes it.
+///
+/// It only saves time. Without a storage, or with a value that nobody can read, each name is asked again.
+namespace gn.epic
+
+/// What Epic said of an item, and when. An add-on or a program has no name.
+@derive(std.Json)
+pub struct Said { pub at: i64, pub name: str = "" }
+
+/// The value `names` of `main.blood` is another one: it has only games, by the id of the launcher, for the scan.
+const CATALOG: str = "catalog-"
+/// The app takes 1 MiB for one value, so the names of many games go into parts: about 8,000 fit in one.
+const PART: u64 = 1_000_000
+/// An answer is good for four to seven days, in seconds.
+const GOOD: i64 = 345_600
+const SPREAD: u64 = 259_200
+
+/// False when Epic must say it again. The namespace gives the time between four and seven days, so the names that
+/// came together do not all go in one sync. An answer from the future came before somebody corrected the clock.
+fn Said.good(s: Said, space: str, now: i64) -> bool { s.at <= now && now - s.at < GOOD + (std.hash.wyhash(std.bytes.of_str(space), 0u64) % SPREAD).to_i64() }
+
+@derive(std.Json)
+struct Keys { keys: Vec<str> = [] }
+@derive(std.Json)
+struct Part { value: Option<Map<str, Said>> = .None }
+
+fn parts() -> Vec<str> needs { gn.plugin_sdk.Link } fails { gn.plugin.Fault } { [k.clone() for k in gn.plugin.decode<Keys>(gn.plugin_sdk.Link.call("storage.list", "{}")?)?.keys if k.starts_with(CATALOG)] }
+
+/// What is kept, by namespace and item.
+fn kept_names() -> Map<str, Said> needs { gn.plugin_sdk.Link } {
+    let out: Map<str, Said> = Map.new()
+    for key in (try { parts()? } catch { _ => [] }) {
+        let part = try { gn.plugin.decode<Part>(gn.plugin_sdk.Link.call("storage.get", "{\"key\":${std.json.encode(key)}}")?)?.value ?? Map.new() } catch { _ => Map.new() }
+        for (item, s) in part.entries() { out.insert(item.clone(), s.clone()) }
+    }
+    out
+}
+
+/// Keeps these names and nothing else.
+fn keep_names(names: Map<str, Said>) needs { gn.plugin_sdk.Link } {
+    let texts: Vec<str> = []
+    let text = ""
+    for (item, s) in names.entries() {
+        let one = "${std.json.encode(item)}:${std.json.encode(s)}"
+        if !text.is_empty() && text.len() + one.len() > PART { texts.push(text.clone()); text = "" }
+        if !text.is_empty() { text.push(",") }
+        text.push(one)
+    }
+    if !text.is_empty() { texts.push(text) }
+    let _ = try {
+        for n in 0..texts.len() { let _ = gn.plugin_sdk.Link.call("storage.put", "{\"key\":\"$CATALOG$n\",\"value\":{${texts[n]}}}")? }
+        let used = ["$CATALOG$n" for n in 0..texts.len()]
+        for key in parts()? { if !used.contains(key) { let _ = gn.plugin_sdk.Link.call("storage.delete", "{\"key\":${std.json.encode(key)}}")? } }
+        true
+    } catch { _ => false }
+}
+
+fn forget_names() needs { gn.plugin_sdk.Link } { keep_names(Map.new()) }

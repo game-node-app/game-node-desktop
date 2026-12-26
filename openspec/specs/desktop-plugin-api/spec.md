@@ -41,6 +41,14 @@ application while it answers a question.
 - **WHEN** the application sends a message with a method and no id
 - **THEN** the plugin treats it as an event and sends no answer
 
+### Requirement: A broken stored value is no value
+When a file in the private storage of a plugin is not one whole JSON value, `storage.get` SHALL answer with the value `null`,
+as for a key that does not exist.
+
+#### Scenario: File cut by a power loss
+- **WHEN** a plugin asks `storage.get` for a key whose file is empty or cut
+- **THEN** it gets `{"value":null}` at once and can store a new value
+
 ### Requirement: The first message is the start event
 
 The first message SHALL be the event `start`, whose `params` hold `api`, the version of the

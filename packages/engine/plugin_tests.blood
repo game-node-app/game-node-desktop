@@ -138,6 +138,12 @@ test "the private values, the shared data and the network keep to their limits" 
         assert t_store(dir.path(), "storage.list", "{}") == "{\"keys\":[\"a.b\"]}"
         assert t_store(dir.path(), "storage.put", "{\"key\":\"../a\",\"value\":1}") == "!bad_params"
         assert t_store(dir.path(), "storage.put", "{\"key\":\"A\",\"value\":1}") == "!bad_params"
+        // A file that somebody or a power loss broke is no value. Inside the answer it would make the whole message unreadable,
+        // and the plugin would wait until the app stops it.
+        for bad in ["", "{\"n\":[1,", "\0\0\0\0", "1,\"b\":2", "nothing"] {
+            std.sys.Fs.write(gn.os.join(gn.os.join(dir.path(), "store"), "a.b.json"), std.bytes.of_str(bad))?
+            assert t_store(dir.path(), "storage.get", "{\"key\":\"a.b\"}") == "{\"value\":null}"
+        }
         assert t_store(dir.path(), "storage.delete", "{\"key\":\"a.b\"}") == "null"
         assert t_store(dir.path(), "storage.get", "{\"key\":\"a.b\"}") == "{\"value\":null}"
         assert public_origin("https://Example.com/a?b") == "https://example.com"

@@ -190,14 +190,16 @@ fn ensure_locked(view: str, used: Vec<Member>) -> () needs { std.sys.Env, std.sy
     save(stamp_path, std.bytes.of_str(fp))?
 }
 
-fn views_dir() -> str needs { std.sys.Env } {
-    std.os.env("GNB_VIEWS") ?? "${std.os.env("HOME") ?? "."}/.cache/gamenode-blood/views"
+fn views_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    views_dir_for(root(), std.os.env("HOME") ?? ".", std.sys.Env.var("GNB_VIEWS"))
 }
 
 /// Prepares a package view (sync + cached lock) using pre-discovered `all` members.
 fn prepare_view(top: str, all: Vec<Member>, name: str, now_ns: i64) -> (str, Member) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let views = views_dir()
     make_folder(views)?
+    let lock = try { std.sys.Fs.lock_path("$views/$name", .Exclusive)? } catch { _ => fail stop("cannot lock the view of $name") }
+    defer (move lock).release()
     let view = "$views/$name"
     let used = closure(all, name)?
     sync_members(top, view, all, used, now_ns)?
@@ -227,10 +229,13 @@ fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sy
     let top = root()
     let views = views_dir()
     make_folder(views)?
+    let heavy = verb == "test" || verb == "check" || verb == "lint" || verb == "build"
+    // Acquire machine-wide slot BEFORE per-view lock to maintain a strict global lock order.
+    let slot: Option<std.sys.Fs.Lock> = if heavy { acquire_host_slot()? } else { .None }
+    defer release_slot(move slot)
     // One command at a time for each view; the lock ends with this program.
-    let lock = try { std.sys.Fs.open("$views/.$name.lock", .ReadWriteCreate)? } catch { _ => fail stop("cannot open the lock of $name") }
-    defer { let _ = try { std.sys.Fs.close(move lock)?; true } catch { _ => false } }
-    try { std.sys.Fs.lock(lock, .Exclusive)? } catch { _ => fail stop("cannot lock the view of $name") }
+    let lock = try { std.sys.Fs.lock_path("$views/$name", .Exclusive)? } catch { _ => fail stop("cannot lock the view of $name") }
+    defer (move lock).release()
     let view = "$views/$name"
     let all = discover_all(top)
     let used = closure(all, name)?
@@ -247,6 +252,12 @@ fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sy
         if verb != "map" { words.push(m.path.clone()) }
         for x in rest { words.push(x.clone()) }
     }
+    if heavy {
+        let (cpus, _) = detect_host()
+        let slots = configured_slots()
+        let has_jobs_env = !(std.os.env("BLOOD_JOBS") ?? "").is_empty()
+        words = with_blood_jobs(words, default_blood_jobs(cpus, slots), has_jobs_env, std.os.windows())
+    }
     run_here(words, view)?
 }
 
@@ -260,6 +271,8 @@ fn has_tests(top: str, rel_dir: str) -> bool needs { std.sys.Fs } {
 
 /// Runs `test`, `check`, or `lint` across every package in `packages/` in parallel using isolated views.
 fn blood_all(verb: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    let slot = acquire_host_slot()?
+    defer release_slot(move slot)
     let top = root()
     let all = discover_all(top)
     all.sort_by(|a, b| a.path.cmp(b.path))
@@ -274,14 +287,17 @@ fn blood_all(verb: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, s
         if cur.is_empty() { wgpu } else { "$wgpu:$cur" }
     } else { "" }
     let has_jobs_env = (std.os.env("BLOOD_JOBS") ?? "") != ""
+    let (cpus, _) = detect_host()
+    let width = batch_concurrency()
+    let per_job = batch_blood_jobs(cpus, width)
     let jobs: Vec<(Vec<str>, str)> = []
     for m in targets {
         let (view, _) = prepare_view(top, all, m.name, now_ns)?
         let words: Vec<str> = []
-        if has_wgpu || !has_jobs_env {
+        if !std.os.windows() && (has_wgpu || !has_jobs_env) {
             words.push("env")
             if has_wgpu { words.push("LD_LIBRARY_PATH=$ld") }
-            if !has_jobs_env { words.push("BLOOD_JOBS=2") }
+            if !has_jobs_env { words.push("BLOOD_JOBS=$per_job") }
         }
         words.push("blood")
         words.push(verb.clone())
@@ -289,7 +305,7 @@ fn blood_all(verb: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, s
         for x in rest { words.push(x.clone()) }
         jobs.push((words, view))
     }
-    let done = try { std.sys.run_batch([command_of(j.0, j.1) for j in jobs], 8u64)? } catch { _ => fail stop("cannot start batch $verb") }
+    let done = try { std.sys.run_batch([command_of(j.0, j.1) for j in jobs], width)? } catch { _ => fail stop("cannot start batch $verb") }
     let failed: u64 = 0
     for n in 0..done.len() {
         let ok = match done[n].status { .Code { code } => code == 0u8, _ => false }

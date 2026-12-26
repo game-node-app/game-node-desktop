@@ -40,12 +40,19 @@ fn plugin_test(windows: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     let all = discover_all(top)
     let now_ns = std.sys.Clock.wall().ns
     let plugins: Vec<Program> = [p.clone() for p in programs(top, system, end)? if !p.manifest.is_empty()]
+    let has_jobs_env = !(std.os.env("BLOOD_JOBS") ?? "").is_empty()
+    let (cpus, _) = detect_host()
+    let width = batch_concurrency()
+    let per_job = batch_blood_jobs(cpus, width)
     let jobs: Vec<(Vec<str>, str)> = []
     let win_outs: Vec<str> = []
+    // Acquire machine-wide slot before preparing views and launching the build wave.
+    let slot = acquire_host_slot()?
+    defer release_slot(move slot)
     // Host tool runs on Linux even when building Windows test artifacts.
     let (tool_view, _) = prepare_view(top, all, "gn.plugin_tool", now_ns)?
-    jobs.push((["blood", "build", "gn.plugin_tool.main", "--dev", "-o", "$base/gnplugin"], tool_view))
-    // Single parallel wave: pluginlab, example plugins, and all bundled store plugins.
+    jobs.push((with_blood_jobs(["blood", "build", "gn.plugin_tool.main", "--dev", "-o", "$base/gnplugin"], per_job, has_jobs_env, std.os.windows()), tool_view))
+    // Bounded parallel wave: pluginlab, example plugins, and all bundled store plugins.
     for (package, file) in [("gn.pluginlab", "pluginlab"), ("example.shelf", "shelf"), ("example.diary", "diary")] {
         let (v, _) = prepare_view(top, all, package, now_ns)?
         let out_file = "$target/$file$end"
@@ -53,7 +60,7 @@ fn plugin_test(windows: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
         if windows { words.push("--target"); words.push("x86_64-pc-windows-msvc") }
         words.push("-o")
         words.push(out_file)
-        jobs.push((words, v))
+        jobs.push((with_blood_jobs(words, per_job, has_jobs_env, std.os.windows()), v))
     }
     for p in plugins {
         let (v, _) = prepare_view(top, all, p.package, now_ns)?
@@ -63,9 +70,9 @@ fn plugin_test(windows: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
         if windows { words.push("--target"); words.push("x86_64-pc-windows-msvc"); win_outs.push(out_file.clone()) }
         words.push("-o")
         words.push(out_file)
-        jobs.push((words, v))
+        jobs.push((with_blood_jobs(words, per_job, has_jobs_env, std.os.windows()), v))
     }
-    let _ = run_all_in(jobs)?
+    let _ = run_all_in_limit(jobs, width)?
     if windows { for f in win_outs { patch_windowed(f)? } }
     place_manifests(plugins, target)?
     let public = run(["$base/gnplugin", "keygen", "$work/key.json", "--development"], top)?.lines()[0].clone()

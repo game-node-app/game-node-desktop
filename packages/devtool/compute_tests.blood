@@ -1,0 +1,93 @@
+namespace gn.dev
+
+test "cpuinfo and meminfo parsers handle typical Linux proc files" {
+    let cpuinfo = "processor\t: 0\nvendor_id\t: AuthenticAMD\n\nprocessor\t: 1\nprocessor : 2\nmodel name : processor x\n"
+    assert parse_cpuinfo_count(cpuinfo) == 3u64
+    assert parse_cpuinfo_count("") == 0u64
+
+    let meminfo = "MemTotal:       24117248 kB\nMemFree:        12000000 kB\n"
+    assert parse_meminfo_gb(meminfo) == 23u64
+    assert parse_meminfo_gb("MemTotal: 16777216 kB\n") == 16u64
+    assert parse_meminfo_gb("") == 0u64
+}
+
+test "compute slot and blood jobs defaults scale safely with host CPU and RAM" {
+    // 16 CPUs, 23 GiB RAM (WSL2 zero-swap host) -> 3 slots, 5 BLOOD_JOBS single, 4 batch
+    assert default_slots(16u64, 23u64) == 3u64
+    assert default_blood_jobs(16u64, 3u64) == 5u64
+    assert batch_blood_jobs(16u64, 3u64) == 4u64
+
+    // 4 vCPUs, 16 GiB RAM (GitHub Actions runner) -> 2 slots, 2 BLOOD_JOBS
+    assert default_slots(4u64, 16u64) == 2u64
+    assert default_blood_jobs(4u64, 2u64) == 2u64
+    assert batch_blood_jobs(4u64, 2u64) == 2u64
+
+    // Small host (2 CPUs, 4 GiB RAM) -> 1 slot
+    assert default_slots(2u64, 4u64) == 1u64
+    assert default_blood_jobs(2u64, 1u64) == 2u64
+
+    // Large host (32 CPUs, 64 GiB RAM) -> capped at 4 slots
+    assert default_slots(32u64, 64u64) == 4u64
+    assert default_blood_jobs(32u64, 4u64) == 8u64
+    assert batch_blood_jobs(32u64, 4u64) == 4u64
+}
+
+test "GNB_SLOTS override parses disable, bounds, and rejects junk" {
+    assert parse_slots_override(.None) is .None
+    assert parse_slots_override(.Some("")) is .None
+    assert parse_slots_override(.Some("abc")) is .None
+    assert parse_slots_override(.Some("0")) == .Some(0u64)
+    assert parse_slots_override(.Some("2")) == .Some(2u64)
+    assert parse_slots_override(.Some("99")) == .Some(16u64)
+}
+
+test "with_blood_jobs respects existing env and Windows" {
+    assert std.text.join(with_blood_jobs(["blood", "test"], 4u64, false, false), " ") == "env BLOOD_JOBS=4 blood test"
+    assert std.text.join(with_blood_jobs(["blood", "test"], 4u64, true, false), " ") == "blood test"
+    assert std.text.join(with_blood_jobs(["blood", "test"], 4u64, false, true), " ") == "blood test"
+}
+
+test "views_dir_for isolates linked git worktrees automatically" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-wt")?
+        defer dir.close()?
+        let main_repo = dir.join("game-node-desktop")?
+        make_folder("$main_repo/.git")?
+        let linked = dir.join("t3-abc123")?
+        save("$linked/.git", std.bytes.of_str("gitdir: /somewhere/.git/worktrees/t3-abc123\n"))?
+
+        assert !is_linked_worktree(main_repo)
+        assert is_linked_worktree(linked)
+        assert views_dir_for(main_repo, "/home/u", .None) == "/home/u/.cache/gamenode-blood/views"
+        assert views_dir_for(linked, "/home/u", .None) == "/home/u/.cache/gamenode-blood/views-t3-abc123"
+        assert views_dir_for(linked, "/home/u", .Some("/custom/views")) == "/custom/views"
+        assert views_dir_for(linked, "/home/u", .Some("")) == "/home/u/.cache/gamenode-blood/views-t3-abc123"
+    }
+}
+
+test "acquire_slot acquires distinct slots and supports disable" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-slots")?
+        defer dir.close()?
+        let sdir = dir.join("slots")?
+
+        let disabled = acquire_slot(sdir, 0u64)?
+        assert disabled.is_none()
+        release_slot(move disabled)
+
+        let first = acquire_slot(sdir, 2u64)?
+        defer release_slot(move first)
+        assert first.is_some()
+        let second = acquire_slot(sdir, 2u64)?
+        defer release_slot(move second)
+        assert second.is_some()
+        // Both slot sentinels exist and are held exclusively; a third probe sees both busy.
+        assert there("$sdir/.slot-0.lock") && there("$sdir/.slot-1.lock")
+        let busy0 = std.sys.Fs.try_lock_path("$sdir/slot-0", .Exclusive)?
+        assert busy0.is_none()
+        release_slot(move busy0)
+        let busy1 = std.sys.Fs.try_lock_path("$sdir/slot-1", .Exclusive)?
+        assert busy1.is_none()
+        release_slot(move busy1)
+    }
+}

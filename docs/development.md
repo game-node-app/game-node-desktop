@@ -110,10 +110,16 @@ sizes. A worktree with its own views sets
 
 ```sh
 scripts/gnb check gn.engine
-scripts/gnb test gn.engine
+scripts/gnb test gn.engine -k "<name>"       # fast inner loop for one test
+scripts/gnb test gn.engine                   # full package suite once ready
 scripts/gnb build gn.demo --dev              # every screen with fictional data
 scripts/gnb plugin-test                      # the engine with real plugin programs, a made-up account and a lost connection
 ```
+
+When running multiple agents or parallel builds on one machine, cap Blood's per-process worker count
+with `BLOOD_JOBS` (for example `BLOOD_JOBS=4`), isolate each linked worktree with its own
+`GNB_VIEWS`, and periodically run `scripts/gnb gc` (and `blood cache prune --max-gb 5` for shared
+objects) to keep `~/.cache/blood` bounded.
 
 Packages that link the UI need `LD_LIBRARY_PATH=$PWD/dist/dev/lib` for their tests. `blood test` cannot
 run on Windows; `gn.fieldlab` is a program that checks the Windows services there, and

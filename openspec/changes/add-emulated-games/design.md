@@ -112,8 +112,8 @@ There are two ways, in this order:
    already has. When the call fails, only the first way is left.
 
 The second way also finds a run again after a restart of GameNode. Until phase 3 such a run ends at its last checkpoint.
-The arguments stay in the worker: it gets the list of paths and answers with the entry, so they reach neither the state nor
-the log. An emulated run closes ten seconds after its last process, as a DRM-free one.
+The arguments of a process are read once. They stay in the worker: it gets the list of paths and answers with the entry, so
+they reach neither the state nor the log. An emulated run closes ten seconds after its last process, as a DRM-free one.
 
 Rejected: a mark in the environment of the started program. It works on Linux only, and does not help for other launchers.
 
@@ -217,7 +217,9 @@ the whole collection).
 The queue in `achievements.blood` gets a source `emulated` whose question goes to the GameNode API and not to a plugin. It
 has no import and no reconciliation, and asks for one game at a time. The id in the queue is the RetroAchievements id, so
 two files of one game share a list. The owner of the cache is the GameNode account; the answer names the
-RetroAchievements account, and another name deletes the lists.
+RetroAchievements account (`accounts.retroachievements_account`), and another name deletes the lists. After a session the
+question goes out twice, the second time 70 seconds later, because the server keeps an answer for a minute. After the user
+opened the connections page, the app looks for the connection again for 15 minutes. Each achievement has its points.
 
 The name and the image host of RetroAchievements, the category 1003 and the address of a game page are in
 `packages/emulation` as data. The rule "no store in the engine" stays true in its sense: this is a source of the provider
@@ -226,7 +228,7 @@ that the app has itself.
 ### D16. Play time that RetroArch wrote down
 
 RetroArch saves the played time of each game in `.lrtl` files (JSON with `runtime`), and this is on by default. The
-definition says where they are. When RetroArch starts without a known game, a worker notes the values; after the exit it
+definition names the settings file, and that file says where the records are. When RetroArch starts without a known game, a worker notes the values; after the exit it
 reads them again. What grew becomes a session that ends at the exit. The sum is cut at the length of the run.
 
 The files have only the name of the game file, without its folder. When two games in the library have this name, nothing is
@@ -267,6 +269,11 @@ A definition has places for saves, each for a game (`{name}`) or for the emulato
 | DuckStation, PCSX2 | the emulator: the memory cards |
 | PPSSPP, Dolphin, Ryujinx, Eden, Citron | the emulator: its folder for saves |
 
+The backup program gets every known place of an emulator, and those that exist count. `{documents}` goes to it as a mark, because
+only the system knows that folder. The folders can move with the emulator or its settings, so the rule is made again before each
+copy; its history and the choices of the user stay. A place that the user chose is never replaced. RetroArch has a list of the
+ends of its save files, so that no save state is copied when both are in one folder.
+
 The owner id of a backup is the entry key or `emulator:<id>`. The present jobs, history and recovery stay as they are; the
 check "is it running" asks for the processes of the emulator, not for programs in the folder of the game.
 
@@ -278,6 +285,10 @@ file. That is a later step, and the shared backup loses nothing.
 An import never makes entries by itself. RetroArch playlists (`.lpl`) and the settings of ES-DE and EmuDeck give folders,
 consoles, names and cores, and all go through the same dialog as a folder that the user chose. So there is one way in which
 a game comes into the library, and one way to repair it.
+
+A playlist gives the folder that has all its games. Its core becomes the choice for the console when the user has none, and its
+names become titles, without their marks for region and revision. The page says which playlists stay out and why. A closed offer
+is kept in `closed_offers`, and comes back only when the program uses another folder.
 
 ### D20. Arcade
 
@@ -310,6 +321,12 @@ padding made from a seed. A Wii disc is harder: the file has its partitions decr
 RetroAchievements reads up to 1,024 encrypted clusters of each partition. The reader makes the SHA-1 blocks again, applies
 the exceptions in the file and encrypts with the partition key that the file has. No other key is needed. At most
 32 MiB of a partition are made in this way.
+
+**The cue, gdi and ccd readers are ours too.** The ones of rcheevos trust the text and can read past the end of a
+damaged list. `disc.c` reads the lists with the same rules, and rcheevos gets tracks only.
+
+**What the program answers.** One line of JSON for each file: `{"hash": "…"}`, or `{"unreadable": true}`. A question without a file
+asks whether the program is ready, so a program that cannot start is not taken for a damaged file.
 
 The code of Dolphin is GPL, so it is not copied; the readers come from the description of the format. Rejected: the library `nod`,
 which has all these formats but would bring Rust into the build; and calling `dolphin-tool`, which not every installation has.

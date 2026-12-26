@@ -74,60 +74,60 @@ These tasks are part of applying this change. They are done in the other reposit
 - [ ] 8.3 Do the same on Linux, with at least one Flatpak and one AppImage, in `docs/linux-verification.md`
 - [ ] 8.4 Measure the memory with 5,000 emulated games in the tray and in the window, and add it to the table in `docs/development.md`; without emulated games it is as before
 - [ ] 8.5 Check that the pull request of 1.8 is merged and deployed; do not release phase 1 before
-- [ ] 8.6 Add the note in `.changeset` in English and Portuguese, and update the scope in `openspec/config.yaml` and `docs/development.md`; `scripts/gnb change-check` passes
+- [x] 8.6 Add the note in `.changeset` in English and Portuguese, and update the scope in `openspec/config.yaml` and `docs/development.md`; `scripts/gnb change-check` passes
 
 ## 9. Phase 2: recognise games
 
-- [ ] 9.1 Take the hash part of rcheevos, libchdr and bzip2 into `packages/romhash/third_party` at fixed versions with their licenses; verify the build on Linux and the cross-build for Windows
-- [ ] 9.2 Make `gamenode-romhash` with the lines of design D13; tests with small images made by the test for a cartridge, a disc, `.chd`, arcade, a cut file and a wrong file type
-- [ ] 9.3 Add the readers for `.zip`, `.7z`, `.cso`, `.zso`, `.ciso`, `.gz`, `.ecm`, `.pbp` of PlayStation and the track lists; a test for each that the hash is that of the plain image, and one with a damaged file
-- [ ] 9.4 Add the readers for `.gcz`, `.wbfs`, `.wia` and `.rvz` for GameCube; tests for each compression, small chunks, the padding from a seed and a damaged file, each against the plain image
-- [ ] 9.5 Add Wii partitions to `.wia` and `.rvz`: hash blocks, exceptions and encryption; tests with a made-up disc and key that compare each byte with the plain image
-- [ ] 9.6 Let `scripts/gnb emulators --check` read the list of formats from the program sources; verify that a format without a reader fails
-- [ ] 9.7 Put the program into `scripts/gnb stage`, the setup program and the AppImage; verify that the staged app finds it
-- [ ] 9.8 Queue, two-minute limit, pause during a game and restart after a fault in the engine; tests with a program that hangs and one that ends
-- [ ] 9.9 Download, keep and look up the tables; tests for 304, offline with and without a table, and that no request has a hash
-- [ ] 9.10 Migration for the hash, the time of the file and the id; add the hash to the repair of renamed files; tests for both
-- [ ] 9.11 Console Arcade with the titles of the table; tests for a known and an unknown code, and that no title search is made for the second
+- [x] 9.1 Take the hash part of rcheevos, libchdr and bzip2 into `packages/romhash/third_party` at fixed versions with their licenses; verify the build on Linux and the cross-build for Windows
+- [x] 9.2 Make `gamenode-romhash` with the lines of design D13; tests with small images made by the test for a cartridge, a disc, `.chd`, arcade, a cut file and a wrong file type
+- [x] 9.3 Add the readers for `.zip`, `.7z`, `.cso`, `.zso`, `.ciso`, `.gz`, `.ecm`, `.pbp` of PlayStation and the track lists; a test for each that the hash is that of the plain image, and one with a damaged file
+- [x] 9.4 Add the readers for `.gcz`, `.wbfs`, `.wia` and `.rvz` for GameCube; tests for each compression, small chunks, the padding from a seed and a damaged file, each against the plain image
+- [x] 9.5 Add Wii partitions to `.wia` and `.rvz`: hash blocks, exceptions and encryption; tests with a made-up disc and key that compare each byte with the plain image
+- [x] 9.6 Let `scripts/gnb emulators --check` read the list of formats from the program sources; verify that a format without a reader fails
+- [x] 9.7 Put the program into `scripts/gnb stage`, the setup program and the AppImage; verify that the staged app finds it
+- [x] 9.8 Queue, two-minute limit, pause during a game and restart after a fault in the engine; tests with a program that hangs and one that ends
+- [x] 9.9 Download, keep and look up the tables; tests for 304, offline with and without a table, and that no request has a hash
+- [x] 9.10 Migration for the hash, the time of the file and the id; add the hash to the repair of renamed files; tests for both
+- [x] 9.11 Console Arcade with the titles of the table; tests for a known and an unknown code, and that no title search is made for the second
 
 ## 10. Phase 2: match and achievements
 
-- [ ] 10.1 Match by category 1003 before the title; tests for each scenario of "Match emulated games by RetroAchievements id"
-- [ ] 10.2 Read the progress in `packages/account`; tests with a local server for each status of the contract
-- [ ] 10.3 Add the source `emulated` to `packages/engine/achievements.blood`; tests for select, exit, no background reads, 429, another account, sign-out, and the present tests of the stores
+- [x] 10.1 Match by category 1003 before the title; tests for each scenario of "Match emulated games by RetroAchievements id"
+- [x] 10.2 Read the progress in `packages/account`; tests with a local server for each status of the contract
+- [x] 10.3 Add the source `emulated` to `packages/engine/achievements.blood`; tests for select, exit, no background reads, 429, another account, sign-out, and the present tests of the stores
 
 ## 11. Phase 2: screens
 
-- [ ] 11.1 Achievements in the details, the full list and the recap for emulated games, with not connected, guest and unknown; screen tests and data in `gn.mock`
-- [ ] 11.2 Open the page of the game and the connections page of GameNode; tests for the addresses
-- [ ] 11.3 Number of files that are not compared yet on the page "Emulators"; screen test
-- [ ] 11.4 Texts in English and Portuguese; `scripts/gnb texts --check` passes
+- [x] 11.1 Achievements in the details, the full list and the recap for emulated games, with not connected, guest and unknown; screen tests and data in `gn.mock`
+- [x] 11.2 Open the page of the game and the connections page of GameNode; tests for the addresses
+- [x] 11.3 Number of files that are not compared yet on the page "Emulators"; screen test
+- [x] 11.4 Texts in English and Portuguese; `scripts/gnb texts --check` passes
 
 ## 12. Phase 2: check and release
 
 - [ ] 12.1 Compare the hashes of real files of each supported console with those that RetroArch or the emulator shows, and one GameCube and one Wii game as `.iso` and as `.rvz` with Dolphin; record the list in the verification guides
 - [ ] 12.2 With a real account: unlock an achievement in two emulators, see it in the recap, and see the time once on the profile; record it
-- [ ] 12.3 Measure the memory of the app while and after 1,000 files are read; it goes back to the value before
+- [x] 12.3 Measure the memory of the app while and after 1,000 files are read; it goes back to the value before
 - [ ] 12.4 Run the checks of 8.1 and add the note in `.changeset`; all pass
 
 ## 13. Phase 3: games opened outside GameNode
 
-- [ ] 13.1 Give the entry for the arguments of emulator processes in `packages/os` on Linux and Windows; tests with a program that gets a path with spaces and other alphabets, and `gn.fieldlab` on Windows
-- [ ] 13.2 Use it in `attribute` after the start; tests for each scenario of "Emulated games opened outside GameNode", and that no argument reaches the log or a report
-- [ ] 13.3 Read the time records of RetroArch before and after a run; tests for one game, two games, two files with one name, a record that is off, and a time longer than the run
-- [ ] 13.4 Update the text on how time counts, and `docs/emulators.md`; the screen test of 7.4 fits
+- [x] 13.1 Give the entry for the arguments of emulator processes in `packages/os` on Linux and Windows; tests with a program that gets a path with spaces and other alphabets, and `gn.fieldlab` on Windows
+- [x] 13.2 Use it in `attribute` after the start; tests for each scenario of "Emulated games opened outside GameNode", and that no argument reaches the log or a report
+- [x] 13.3 Read the time records of RetroArch before and after a run; tests for one game, two games, two files with one name, a record that is off, and a time longer than the run
+- [x] 13.4 Update the text on how time counts, and `docs/emulators.md`; the screen test of 7.4 fits
 
 ## 14. Phase 3: import
 
-- [ ] 14.1 Read `.lpl` files, also with a game inside an archive and with files that are gone; tests with made-up playlists
-- [ ] 14.2 Read the game folder from the settings of ES-DE and EmuDeck on both systems; tests with made-up settings and with none
-- [ ] 14.3 Offer both on the page "Emulators" with the dialog of 7.3, and save a closed offer; screen and engine tests, also that no foreign file changes
+- [x] 14.1 Read `.lpl` files, also with a game inside an archive and with files that are gone; tests with made-up playlists
+- [x] 14.2 Read the game folder from the settings of ES-DE and EmuDeck on both systems; tests with made-up settings and with none
+- [x] 14.3 Offer both on the page "Emulators" with the dialog of 7.3, and save a closed offer; screen and engine tests, also that no foreign file changes
 
 ## 15. Phase 3: saves
 
-- [ ] 15.1 Add the places for saves to the definitions, with the folder from `retroarch.cfg`; tests for each emulator with temporary folders
-- [ ] 15.2 Owners `emulated:<id>` and `emulator:<id>` in the backup engine, and the check for running processes of the emulator; tests for each scenario of `desktop-save-backups`, and the present backup tests
-- [ ] 15.3 Dialog texts for shared saves and the preview of a restore, in both languages; screen tests
+- [x] 15.1 Add the places for saves to the definitions, with the folder from `retroarch.cfg`; tests for each emulator with temporary folders
+- [x] 15.2 Owners `emulated:<id>` and `emulator:<id>` in the backup engine, and the check for running processes of the emulator; tests for each scenario of `desktop-save-backups`, and the present backup tests
+- [x] 15.3 Dialog texts for shared saves and the preview of a restore, in both languages; screen tests
 
 ## 16. Phase 3: check and release
 

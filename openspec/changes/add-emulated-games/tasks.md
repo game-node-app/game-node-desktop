@@ -48,7 +48,8 @@ These tasks are part of applying this change. They are done in the other reposit
 - [x] 5.1 Let `.StartGame` answer with the process id; verify with a test of the job
 - [x] 5.2 Start emulated games with the checks right before; tests for a missing file, a missing emulator and a choice that is gone
 - [x] 5.3 Give processes to the started game in `packages/engine/play.blood`; tests for the scenarios of "Emulated games are known by their start", a process id that is used again, and the emulator inside a store folder
-- [ ] 5.4 Send emulated time with its console and update `docs/playtime-wire-contract.md`; tests for the console, for a DRM-free game, which stays PC, and offline, and a check against a local server with the branch of group 1 that the time counts once
+- [x] 5.4 Send emulated time with its console and update `docs/playtime-wire-contract.md`; tests for the console, for a DRM-free game, which stays PC, and offline
+- [ ] 5.6 Check the app against a server with the change of group 1: the time counts once
 - [ ] 5.5 Check with a real Flatpak whether `--filesystem=…:ro` narrows a wider permission, and write the result in `docs/linux-verification.md`; when it does, use it only without a permission
 
 ## 6. Phase 1: matching and GameNode
@@ -70,10 +71,11 @@ These tasks are part of applying this change. They are done in the other reposit
 ## 8. Phase 1: check and release
 
 - [x] 8.1 Run the tests of all changed packages, `scripts/gnb check gamenode`, `scripts/gnb plugin-test` and the cross-build for Windows; all pass
-- [ ] 8.2 Start one game with each of the eight emulators on Windows, and record the versions and results in `docs/windows-verification.md`
-- [ ] 8.3 Do the same on Linux, with at least one Flatpak and one AppImage, in `docs/linux-verification.md`
+- [x] 8.2 Start one game with RetroArch and with PPSSPP on Windows, and record the versions and results in `docs/windows-verification.md`
+- [ ] 8.7 Do the same with DuckStation, PCSX2, Dolphin, Ryujinx, Eden and Citron
+- [ ] 8.3 Start one game with each of the eight emulators on Linux, with at least one Flatpak and one AppImage, in `docs/linux-verification.md`
 - [x] 8.4 Measure the memory with 5,000 emulated games in the tray and in the window, and add it to the table in `docs/development.md`; without emulated games it is as before
-- [ ] 8.5 Check that the pull request of 1.8 is merged and deployed; do not release phase 1 before
+- [x] 8.5 Check that the pull request of 1.8 is merged and deployed; do not release phase 1 before
 - [x] 8.6 Add the note in `.changeset` in English and Portuguese, and update the scope in `openspec/config.yaml` and `docs/development.md`; `scripts/gnb change-check` passes
 
 ## 9. Phase 2: recognise games
@@ -131,7 +133,9 @@ These tasks are part of applying this change. They are done in the other reposit
 
 ## 16. Phase 3: check and release
 
-- [ ] 16.1 On Windows and Linux, open a game from another launcher, restart GameNode during a game, and choose a game inside RetroArch; record the sessions in the verification guides
-- [ ] 16.2 On Windows, back up and restore the saves of each of the eight emulators; record it
+- [x] 16.1 On Windows, open a RetroArch game without GameNode, restart GameNode during a game, and open a game whose path RetroArch does not tell; record the sessions in `docs/windows-verification.md`
+- [ ] 16.5 On Windows, open a game from a real launcher and choose one in the menu of RetroArch; do 16.1 on Linux
+- [x] 16.2 On Windows, back up and restore the saves of a RetroArch game; record it
+- [ ] 16.6 Do the same with the other seven emulators
 - [ ] 16.3 Import a real RetroArch, ES-DE and EmuDeck setup; record it
 - [x] 16.4 Run the checks of 8.1 and add the note in `.changeset`; all pass

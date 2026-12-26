@@ -303,4 +303,4 @@ another folder that stood for `Program Files`.
 
 Not verified: DuckStation, PCSX2, Dolphin, Ryujinx, Eden and Citron (start, time, saves), a save of a PSP game, a real setup of
 RetroArch, ES-DE or EmuDeck, a real launcher as the other program, `gamenode-romhash` with other consoles, and a real account at
-RetroAchievements (tasks 8.2, 12.1, 12.2 and 16.1 to 16.3 of `add-emulated-games`).
+RetroAchievements (tasks 5.6, 8.7, 12.1, 12.2, 16.3, 16.5 and 16.6 of `add-emulated-games`).

@@ -72,7 +72,7 @@ These tasks are part of applying this change. They are done in the other reposit
 - [x] 8.1 Run the tests of all changed packages, `scripts/gnb check gamenode`, `scripts/gnb plugin-test` and the cross-build for Windows; all pass
 - [ ] 8.2 Start one game with each of the eight emulators on Windows, and record the versions and results in `docs/windows-verification.md`
 - [ ] 8.3 Do the same on Linux, with at least one Flatpak and one AppImage, in `docs/linux-verification.md`
-- [ ] 8.4 Measure the memory with 5,000 emulated games in the tray and in the window, and add it to the table in `docs/development.md`; without emulated games it is as before
+- [x] 8.4 Measure the memory with 5,000 emulated games in the tray and in the window, and add it to the table in `docs/development.md`; without emulated games it is as before
 - [ ] 8.5 Check that the pull request of 1.8 is merged and deployed; do not release phase 1 before
 - [x] 8.6 Add the note in `.changeset` in English and Portuguese, and update the scope in `openspec/config.yaml` and `docs/development.md`; `scripts/gnb change-check` passes
 

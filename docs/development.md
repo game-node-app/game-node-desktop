@@ -198,8 +198,18 @@ much more processor time.
 Reading game files for their hash is the work of `gamenode-romhash`, which ends after it. On WSL2 with 1,000 made-up files of
 1 MB, the private memory of the app was 209 MB before, 221 MB during the 3 s of the work, and 209–210 MB after it. A library of
 5,000 emulated games needed 40 to 60 MB more than one without them, about 10 KB for each game.
-The level itself says nothing about Windows, because the graphics driver of WSL2 needs most of it. Neither was
-measured on Windows.
+The level itself says nothing about Windows, because the graphics driver of WSL2 needs most of it.
+
+On Windows, release build of 2026-12-26 without plugins and without a connection, window of 1920×1200, with a library of only
+emulated games:
+
+| State | No games | 5,000 emulated games |
+|---|---|---|
+| Started with `--background` (tray only) | 5 MB | 28 MB |
+| Window open, first page | 35 MB | 80 MB |
+| Window open, list of the emulated games and details | not measured | 91 MB |
+
+The memory while the files are read was not measured on Windows.
 
 What keeps it low: workers, picture readers and the database exist only while there is work; the library view
 is dropped while no window shows it (`Command.Watch`); achievement lists are read on demand; at most 96

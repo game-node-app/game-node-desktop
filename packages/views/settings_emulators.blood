@@ -1,0 +1,199 @@
+/// The settings page about emulators, and what the details show of an emulated game.
+namespace gn.views
+
+/// The engine fills the page only while it is open.
+fn watch_emulators(mut a: App) {
+    let on = a.showing(.Settings) && a.topic is .Emulators
+    if on == a.watching { return }
+    a.watching = on
+    if on { send(mut a, .Emulation(.DismissProblem)) }
+    send(mut a, .Emulation(.Watch(on)))
+}
+
+/// The engine asks with a list of folders or with a form, and both are windows.
+fn emulation_changes(mut a: App, s: gn.contract.Snapshot) {
+    let (old, new) = (a.snap.emulation.clone(), s.emulation.clone())
+    if new.offers != old.offers {
+        a.dialogs.retain(|d| !(d is .FolderOffers))
+        for x in old.offers { let _ = a.values.remove("offer-console:${x.id}"); let _ = a.values.remove("offer:${x.id}") }
+        if !new.offers.is_empty() { a.dialogs.push(.FolderOffers) }
+    }
+    if new.draft != old.draft && new.draft is .Some(f) {
+        fill_emulator(mut a, f)
+        if !a.showing(.EmulatorForm) { a.dialogs.push(.EmulatorForm) }
+    }
+    if new.saved != old.saved { a.dialogs.retain(|d| !(d is .EmulatorForm)) }
+}
+
+fn emulation_problem(a: App, p: gn.contract.EmulationProblem) -> str {
+    a.t(match p {
+        .PickerFailed => "drmFree.problemPickerFailed"
+        .BadFolder => "settings.emulators.problem.badFolder"
+        .FolderKnown => "settings.emulators.problem.folderKnown"
+        .BadProgram => "settings.emulators.problem.badProgram"
+        .NameMissing => "settings.emulators.problem.nameMissing"
+        .ConsoleMissing => "settings.emulators.problem.consoleMissing"
+        .ExtensionsMissing => "settings.emulators.problem.extensionsMissing"
+        .GameMissing => "settings.emulators.problem.gameMissing"
+    })
+}
+
+fn emulators_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    let e = a.snap.emulation.clone()
+    if e.problem is .Some(p) && !a.showing(.EmulatorForm) { gn.uikit.callout(mut v, "problem", .Warning, .AlertTriangle, "", emulation_problem(a, p), w) }
+    let add = gn.uikit.Btn { h: 32.0, icon: .Some(.Plus) }
+    group(mut v, "emulators", a.t("settings.emulators.list"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.emulators.chooseProgram"), add, .Do(.Emulation(.PickProgram(.None))))), |mut v, w| {
+        if e.emulators.is_empty() { note_line(mut v, "none", a.t(if e.searching { "settings.emulators.searching" } else { "settings.emulators.noneFound" }), w) }
+        for x in e.emulators { emulator_line(a, mut v, x, w) }
+    })
+    if !e.imports.is_empty() {
+        group(mut v, "imports", a.t("settings.emulators.imports"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+            for x in e.imports { import_line(a, mut v, x, w) }
+        })
+    }
+    let first = gn.uikit.Btn { h: 32.0, icon: .Some(.Plus), kind: .Primary }
+    group(mut v, "folders", a.t("settings.emulators.folders"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.emulators.addFolder"), first, .Do(.Emulation(.PickFolder)))), |mut v, w| {
+        if e.folders.is_empty() { note_line(mut v, "none", a.t("settings.emulators.noFolders"), w) }
+        for x in e.folders { game_folder_line(a, mut v, x, w) }
+        if e.unread > 0u64 { note_line(mut v, "unread", a.count("settings.emulators.unread", e.unread), w) }
+    })
+    if !e.consoles.is_empty() {
+        group(mut v, "consoles", a.t("settings.emulators.consoles"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+            for x in e.consoles { console_line(a, mut v, x, w) }
+        })
+    }
+}
+
+fn more_button(a: App, mut v: ui.View<Msg>, menu: str) {
+    gn.uikit.icon_button(mut v, "m", .Dots, a.t("Detail::More actions"), gn.uikit.IconBtn { kind: .Outlined, size: 30.0 }, .None)
+    opens(mut v, .Select(menu.clone()))
+}
+
+fn emulator_line(a: App, mut v: ui.View<Msg>, x: gn.contract.EmulatorView, w: f32) {
+    let state = a.t(if x.available { "settings.emulators.available" } else { "settings.emulators.notAvailable" })
+    let place = if x.flatpak { "Flatpak · ${x.place}" } else { x.place.clone() }
+    let help = if x.cores > 0u64 { "${a.count("settings.emulators.cores", x.cores)} · $place" } else { place }
+    let more = x.removable || !x.known
+    let side = pill_w(mut v, state) + (if more { 40.0 } else { 0.0 })
+    line(a, mut v, x.id, w, SettingLine { low: true, icon: .Some(.DeviceGamepad), warn: !x.available, label: x.name.clone(), help, side }, |mut v| {
+        v.row("c", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+            gn.uikit.pill(mut v, "p", state, if x.available { .Success } else { .Warning }, .Some(if x.available { .Check } else { .AlertTriangle }))
+            if more { more_button(a, mut v, "emulator:${x.id}") }
+        })
+    })
+}
+
+fn emulator_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let out: Vec<gn.uikit.MenuItem<Msg>> = []
+    for x in a.snap.emulation.emulators {
+        if x.id != id { continue }
+        if !x.known { out.push(gn.uikit.item(a.t("settings.emulators.edit"), .Pencil, .EditEmulator(id.clone()))) }
+        if x.removable { out.push(gn.uikit.MenuItem { label: a.t("settings.emulators.remove"), icon: .Some(.Trash), danger: true, msg: .Some(.Do(.Emulation(.RemoveEmulator(id.clone())))) }) }
+    }
+    out
+}
+
+fn import_line(a: App, mut v: ui.View<Msg>, x: gn.contract.ImportView, w: f32) {
+    line(a, mut v, x.id, w, SettingLine { low: true, icon: .Some(.Folder), label: x.name.clone(), help: a.count("settings.emulators.importFolders", x.folders), side: 160.0 }, |mut v| {
+        v.row("c", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.button(mut v, "take", a.t("settings.emulators.import"), gn.uikit.Btn { h: 30.0 }, .Do(.Emulation(.OpenImport(x.id.clone()))))
+            gn.uikit.icon_button(mut v, "close", .X, a.t("settings.emulators.importClose"), gn.uikit.IconBtn { size: 30.0 }, .Do(.Emulation(.CloseImport(x.id.clone()))))
+        })
+    })
+}
+
+fn skip_reason(a: App, why: gn.contract.ListTrouble) -> str {
+    a.t(match why {
+        .NoConsole => "settings.emulators.skip.noConsole"
+        .FilesGone => "settings.emulators.skip.filesGone"
+        .Unreadable => "settings.emulators.skip.unreadable"
+        .FolderTaken => "settings.emulators.skip.folderTaken"
+    })
+}
+
+fn game_folder_line(a: App, mut v: ui.View<Msg>, x: gn.contract.GameFolderView, w: f32) {
+    let off = x.state is .Unavailable
+    let parts: Vec<str> = []
+    if off { parts.push(a.t("settings.emulators.notAvailable")) }
+    parts.push(a.count("settings.emulators.games", x.games))
+    match x.state {
+        .Reading => parts.push(a.t("settings.emulators.reading"))
+        .Partial => parts.push(a.t("settings.emulators.partial"))
+        .Idle => { if x.read_at is .Some(at) { parts.push(ago(a, at)) } }
+        .Unavailable => {}
+    }
+    line(a, mut v, x.id, w, SettingLine { low: true, small: true, icon: .Some(if off { .AlertTriangle } else { .Folder }), warn: off, label: x.path.clone(), help: std.text.join(parts, " · "), side: 220.0 }, |mut v| {
+        v.row("c", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+            picker(a, mut v, "c", "folder-console:${x.id}", x.console_name, false, true, 180.0)
+            more_button(a, mut v, "game-folder:${x.id}")
+        })
+    })
+}
+
+fn folder_console_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let now = ""
+    for x in a.snap.emulation.folders { if x.id == id { now = x.console.clone() } }
+    [choice_item(c.name, c.id == now, .Do(.Emulation(.SetFolderConsole { id: id.clone(), console: c.id.clone() }))) for c in a.snap.emulation.names]
+}
+
+fn game_folder_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let out: Vec<gn.uikit.MenuItem<Msg>> = []
+    for x in a.snap.emulation.folders { if x.id == id && x.removed > 0u64 { out.push(gn.uikit.item(a.count("settings.emulators.restore", x.removed), .ArrowBackUp, .Do(.Emulation(.RestoreGames(id.clone()))))) } }
+    out.push(gn.uikit.MenuItem { label: a.t("settings.emulators.stopUsing"), icon: .Some(.X), danger: true, msg: .Some(.Show(.RemoveGameFolder(id.clone()))) })
+    out
+}
+
+fn console_line(a: App, mut v: ui.View<Msg>, x: gn.contract.ConsoleView, w: f32) {
+    let games = a.count("settings.emulators.games", x.games)
+    let help = if x.missing { "$games · ${a.t1("Detail::{} is not available on this computer.", x.uses)}" } else if x.uses.is_empty() { "$games · ${a.t("Detail::No emulator on this computer plays this console.")}" } else { games }
+    let label = if x.uses.is_empty() { a.t("settings.emulators.noEmulator") } else if x.choice is .Some(_) { x.uses.clone() } else { a.t1("settings.emulators.automatic", x.uses) }
+    line(a, mut v, x.id, w, SettingLine { low: true, label: x.name.clone(), help, icon: if x.missing || x.uses.is_empty() { .Some(.AlertTriangle) } else { .None }, warn: true, side: 240.0 }, |mut v| {
+        picker(a, mut v, "c", "console-emulator:${x.id}", label, x.options.is_empty() && x.choice is .None, true, 240.0)
+    })
+}
+
+/// The emulators to choose from; the first item takes the choice back.
+fn emulator_choices(a: App, all: str, options: Vec<gn.contract.EmulatorOption>, now: Option<gn.contract.EmulatorChoice>, choose: |Option<gn.contract.EmulatorChoice>| -> gn.contract.EmulationInput) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let out: Vec<gn.uikit.MenuItem<Msg>> = [choice_item(a.t(all), now is .None, .Do(.Emulation(choose(.None))))]
+    for o in options { out.push(choice_item(o.name, now is .Some(n) && n == o.choice, .Do(.Emulation(choose(.Some(o.choice.clone())))))) }
+    out
+}
+
+fn console_emulator_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    for x in a.snap.emulation.consoles { if x.id == id { return emulator_choices(a, "settings.emulators.firstAvailable", x.options.clone(), x.choice.clone(), |c| .ChooseForConsole { console: id.clone(), choice: c.clone() }) } }
+    []
+}
+
+// ---- The details of a game ----------------------------------------------------------------------
+
+fn game_emulator_menu(a: App, key: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    if a.snap.library is .Some(l) && l.detail is .Some(d) && d.row.key == key && d.emulated is .Some(e) {
+        return emulator_choices(a, "Detail::As for the console", e.options.clone(), e.choice.clone(), |c| .ChooseForGame { key: key.clone(), choice: c.clone() })
+    }
+    []
+}
+
+fn emulated_part(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract.EmulatedDetail, room: f32) {
+    section_head(mut v, a.t("Detail::Emulator"), a.t("Detail::Emulators…"), false, .Settings(.Emulators))
+    let none = a.t("Detail::None")
+    v.col("rows", ui.Box { h: .Hug }, |mut v| {
+        v.row("em", ui.Box { h: .Fixed { pt: 38.0 }, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.txt(mut v, "l", a.t("Detail::Opens with"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+            gn.uikit.flex(mut v, "f")
+            let label = if e.emulator.is_empty() { a.t("settings.emulators.noEmulator") } else { e.emulator.clone() }
+            picker(a, mut v, "c", "game-emulator:${r.key}", label, e.options.is_empty() && e.choice is .None, true, std.num.min<f32>(220.0, room - 90.0))
+        })
+        gn.uikit.hr(mut v, "h")
+        fact(mut v, "file", a.t("Detail::File"), e.file, "", e.area.is_empty() && e.revision.is_empty(), .None, .None, room - 70.0)
+        if !e.area.is_empty() { fact(mut v, "area", a.t("Detail::Region"), e.area, none, e.revision.is_empty(), .None, .None, room - 90.0) }
+        if !e.revision.is_empty() { fact(mut v, "rev", a.t("Detail::Revision"), e.revision, none, true, .None, .None, room - 90.0) }
+    })
+    let inside = if e.keeps_time.is_empty() { a.t("Detail::A game that you choose inside the emulator does not count.") } else { a.t1("Detail::For a game that you choose inside {}, the time comes from its own record.", e.keeps_time) }
+    gn.uikit.para(mut v, "time", "${a.t("Detail::When the emulator opens with this game, the time counts until it closes, also when you change the game inside it.")} $inside", room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+}
+
+/// What helps when an emulated game cannot start.
+fn trouble_action(a: App, mut v: ui.View<Msg>, t: gn.contract.PlayTrouble) {
+    if t is .FileMissing { gn.uikit.button(mut v, "fix", a.t("Library::Rescan"), gn.uikit.Btn { h: 32.0, icon: .Some(.Refresh), fill: true }, .Lib(.Scan)) }
+    else { gn.uikit.button(mut v, "fix", a.t("Detail::Choose an emulator…"), gn.uikit.Btn { h: 32.0, icon: .Some(.DeviceGamepad), fill: true }, .Settings(.Emulators)) }
+}

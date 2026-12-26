@@ -78,8 +78,12 @@ fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: st
     // In an AppImage, `exe` is the file of the user, and the other programs are beside this one.
     let own = gn.os.own_path()
     let helper = gn.os.join(gn.contract.folder_of(own), "gamenode-login")
-    if info.windows { helper.push(".exe") }
-    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, hidden: start.background, info: info.clone(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), image: exe != own, extracted: exe != own && gn.os.extracted(own), home: home.clone(), apps: gn.os.applications_dir(std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "", home), api: api.clone(), web: web.clone(), updates: updates.clone(), update_keys: [UPDATE_KEYS[0].clone(), UPDATE_KEYS[1].clone()], login_helper: helper, official_dir: plugins.clone(), texts_en: host_texts(.En), texts_pt: host_texts(.PtBr), save_tool: gn.engine.SaveTool.beside(gn.contract.folder_of(own), paths.data_dir()) }
+    let hasher = gn.os.join(gn.contract.folder_of(own), "gamenode-romhash")
+    if info.windows { helper.push(".exe"); hasher.push(".exe") }
+    // The search for emulators also looks in the folders of `PATH`.
+    let names = gn.engine.system_places()
+    if std.sys.Env.var_non_empty("PATH") is .Some(p) { names.insert("PATH", p.clone()) }
+    let setup = gn.engine.Setup { paths: paths.clone(), windows: info.windows, hidden: start.background, info: info.clone(), storage: if info.windows { .WindowsCredentialManager } else { .SecretService }, exe: exe.clone(), image: exe != own, extracted: exe != own && gn.os.extracted(own), home: home.clone(), apps: gn.os.applications_dir(std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "", home), api: api.clone(), web: web.clone(), updates: updates.clone(), update_keys: [UPDATE_KEYS[0].clone(), UPDATE_KEYS[1].clone()], login_helper: helper, hash_program: hasher, official_dir: plugins.clone(), texts_en: host_texts(.En), texts_pt: host_texts(.PtBr), save_tool: gn.engine.SaveTool.beside(gn.contract.folder_of(own), paths.data_dir()), places: names.clone() }
     // Until the tray answers, a start without a window must not open one.
     if start.background { setup.info.background_supported = true }
     icon(assets, if info.system_pt_br { setup.texts_pt } else { setup.texts_en })
@@ -88,7 +92,6 @@ fn run(start: Start, paths: gn.os.DataPaths, assets: str, plugins: str, home: st
     let msgs = gn.engine.messages()
     let ended = gn.engine.ending()
     if !start.address.is_empty() { let _ = std.sync.Channel.send(msgs, gn.engine.Msg.Outside(start.address.clone())) }
-    let names = gn.engine.system_places()
     let code: u8 = 0
     scope {
         let engine = fork { gn.engine.run_engine(setup, names, board, msgs, ended) }

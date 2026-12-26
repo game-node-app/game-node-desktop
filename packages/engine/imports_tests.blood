@@ -1,0 +1,98 @@
+/// Games from the playlists of RetroArch and the folders of front ends, with made-up files.
+namespace gn.engine
+
+fn lpl(items: Vec<(str, str, str)>, core: str = "") -> str {
+    "{\"version\":\"1.5\",\"default_core_path\":${std.json.encode(core)},\"items\":[${std.text.join(["{\"path\":${std.json.encode(x.0)},\"label\":${std.json.encode(x.1)},\"core_path\":${std.json.encode(x.2)},\"crc32\":\"00000000|crc\",\"db_name\":\"x.lpl\"}" for x in items], ",")}]}"
+}
+
+fn imports_shown(c: Core) -> Vec<(str, u64)> { [(i.name.clone(), i.folders) for i in c.snap.emulation.imports] }
+
+test "the playlists of RetroArch bring folders, names and cores" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-playlists")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            let ra = "$dir/home/.config/retroarch"
+            put("$dir/bin/retroarch", "x", true)
+            put("$ra/retroarch.cfg", "playlist_directory = \"~/lists\"\n", false)
+            for k in ["snes9x", "bsnes", "mednafen_psx"] { put("$ra/cores/${k}_libretro.so", "x", false) }
+            let list = "$dir/home/lists"
+            for f in ["games/a/smw.sfc", "games/a/zelda.zip", "games/b/Mixed.sfc", "games/b/One.gba", "games/b/Two.gba", "psx/Ico (USA)/Ico.cue", "psx/Rez/Rez.cue", "more/x/1.pce", "more/y/2.pce", "more/z/3.pce"] { put("$dir/$f", "x", false) }
+            put("$list/Nintendo - Super Nintendo Entertainment System.lpl", lpl([("$dir/games/a/smw.sfc", "Super Mario World (USA)", "$ra/cores/bsnes_libretro.so"), ("$dir/games/a/zelda.zip#zelda.sfc", "Legend of Zelda, The (USA)", "DETECT"), ("$dir/games/a/gone.sfc", "Gone", "DETECT"), ("$dir/games/b/Mixed.sfc", "Mixed", "DETECT")], "$ra/cores/snes9x_libretro.so"), false)
+            put("$list/Nintendo - Game Boy Advance.lpl", lpl([("$dir/games/b/One.gba", "One", ""), ("$dir/games/b/Two.gba", "Two", "")]), false)
+            put("$list/Sony - PlayStation.lpl", lpl([("$dir/psx/Ico (USA)/Ico.cue", "Ico", "/else/unknown_libretro.so"), ("$dir/psx/Rez/Rez.cue", "Rez", "")]), false)
+            put("$list/NEC - PC Engine - TurboGrafx 16.lpl", lpl([("$dir/more/x/1.pce", "1", ""), ("$dir/more/y/2.pce", "2", ""), ("$dir/more/z/3.pce", "3", "")]), false)
+            put("$list/Nintendo - Nintendo 64.lpl", lpl([("$dir/n64/a.z64", "A", "")]), false)
+            put("$list/Nintendo - Game Boy.lpl", lpl([("$dir/games/b/One.gba", "One", "")]), false)
+            put("$list/Favorites.lpl", lpl([("$dir/games/a/smw.sfc", "x", "")]), false)
+            put("$list/Sega - Saturn.lpl", "/old/form.cue\nName\nDETECT\n", false)
+            put("$list/Atari - 2600.lpl", lpl([]), false)
+            let before = std.sys.Fs.read_text("$list/Nintendo - Super Nintendo Entertainment System.lpl")?
+            let c = begin(dir, lab)
+            assert imports_shown(c) == [("RetroArch", 4u64)] && c.snap.emulation.offers.is_empty() && emulated_rows(c).is_empty()
+            let id = c.snap.emulation.imports[0].id.clone()
+            send(mut c, lab, .OpenImport(id.clone()))
+            let offers = c.snap.emulation.offers.clone()
+            offers.sort_by(|a, b| a.path.cmp(b.path))
+            assert [(o.path.clone(), o.console.clone()) for o in offers] == [("$dir/games/a", "snes"), ("$dir/games/b", "gba"), ("$dir/more", "pcengine"), ("$dir/psx", "psx")]
+            let skipped = ["${x.name}: ${x.why}" for x in c.snap.emulation.skipped]
+            assert skipped == ["Favorites: ListTrouble.NoConsole", "Nintendo - Nintendo 64: ListTrouble.FilesGone", "Sega - Saturn: ListTrouble.Unreadable", "Nintendo - Game Boy: ListTrouble.FolderTaken"]
+            // Without a confirmation nothing is added, and the offer stays.
+            send(mut c, lab, .AddFolders([]))
+            assert emulated_rows(c).is_empty() && c.snap.emulation.folders.is_empty() && c.snap.emulation.imports.len() == 1u64 && c.snap.emulation.skipped.is_empty()
+            send(mut c, lab, .OpenImport(id))
+            send(mut c, lab, .AddFolders(offers.filter(|o| o.console != "pcengine")))
+            assert names_shown(c) == ["Ico", "One", "Rez", "Super Mario World", "The Legend of Zelda", "Two"]
+            let (mario, zelda) = (gn.contract.store_id_of(emulated_row(c, "Super Mario World").key), gn.contract.store_id_of(emulated_row(c, "The Legend of Zelda").key))
+            assert c.emulation.picks.lookup(mario) is .Some(p) && p.core == "bsnes" && c.emulation.picks.lookup(zelda) is .None && c.emulation.picks.len() == 1u64
+            assert c.emulation.consoles.lookup("snes") is .Some(p) && p.core == "snes9x" && c.emulation.consoles.len() == 1u64
+            assert c.snap.emulation.imports.is_empty() && std.sys.Fs.read_text("$list/Nintendo - Super Nintendo Entertainment System.lpl")? == before
+            // Only what was left out is offered later, until the user closes it.
+            let again = begin(dir, lab)
+            assert imports_shown(again) == [("RetroArch", 1u64)] && names_shown(again).contains("Super Mario World")
+            let id = again.snap.emulation.imports[0].id.clone()
+            send(mut again, lab, .CloseImport(id))
+            assert again.snap.emulation.imports.is_empty() && begin(dir, lab).snap.emulation.imports.is_empty()
+        }
+    }
+}
+
+test "a front end names a folder, and only its consoles with games are offered" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-frontends")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            assert begin(dir, lab).snap.emulation.imports.is_empty()
+            // Both programs name one folder. EmuDeck makes a folder for each console, also without games.
+            for f in ["snes/A.sfc", "psx/deep/er/B.chd", "snes/systeminfo.txt", "gba/systeminfo.txt", "downloads/C.sfc"] { put("$dir/Emulation/roms/$f", "x", false) }
+            let sh = "$dir/home/.config/EmuDeck/settings.sh"
+            put(sh, "#!/bin/bash\nromsPath=\"$dir/Emulation/roms\"\n", false)
+            put("$dir/home/ES-DE/settings/es_settings.xml", "<?xml version=\"1.0\"?>\n<string name=\"ROMDirectory\" value=\"$dir/Emulation/roms/\" />\n", false)
+            let c = begin(dir, lab)
+            assert imports_shown(c) == [("ES-DE", 2u64)]
+            let id = c.snap.emulation.imports[0].id.clone()
+            send(mut c, lab, .OpenImport(id.clone()))
+            assert [(o.path.clone(), o.console.clone()) for o in c.snap.emulation.offers] == [("$dir/Emulation/roms/psx", "psx"), ("$dir/Emulation/roms/snes", "snes")] && c.snap.emulation.folders.is_empty()
+            send(mut c, lab, .AddFolders([]))
+            send(mut c, lab, .CloseImport(id))
+            let again = begin(dir, lab)
+            assert again.snap.emulation.imports.is_empty()
+            // By hand the folder still works.
+            take_folder(mut again, lab, "$dir/Emulation/roms")
+            assert names_shown(again) == ["A", "B"] && std.sys.Fs.read_text(sh)? == "#!/bin/bash\nromsPath=\"$dir/Emulation/roms\"\n"
+            // The usual folder of a front end counts only when its settings are there.
+            put("$dir/other/home/ROMs/snes/A.sfc", "x", false)
+            assert begin("$dir/other", lab).snap.emulation.imports.is_empty()
+            put("$dir/other/home/ES-DE/settings/es_settings.xml", "<string name=\"ROMDirectory\" value=\"\" />", false)
+            assert imports_shown(begin("$dir/other", lab)) == [("ES-DE", 1u64)]
+        }
+    }
+}

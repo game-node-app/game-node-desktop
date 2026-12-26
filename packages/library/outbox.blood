@@ -17,6 +17,8 @@ pub struct Change {
     pub create: Option<gn.contract.EntryStatus> = .None
     /// The collections of the new entry.
     pub create_in: Vec<str> = []
+    /// The platforms of the new entry, as ids of GameNode. Without one it is PC.
+    pub platforms: Vec<u64> = []
     /// The status that the user chose for an entry.
     pub status: Option<gn.contract.EntryStatus> = .None
     pub add: Vec<str> = []
@@ -36,7 +38,7 @@ enum Step {
     Present
     /// The entry is gone, or it has no status that can be kept.
     Impossible
-    Create { status: gn.contract.EntryStatus, ids: Vec<str> }
+    Create { status: gn.contract.EntryStatus, ids: Vec<str>, platforms: Vec<u64> }
     Update { status: gn.contract.EntryStatus, ids: Vec<str>, existing: AccountEntry }
 }
 
@@ -53,7 +55,7 @@ fn moved(ids: Vec<str>, c: Change) -> Vec<str> {
 fn rebase(c: Change, entry: Option<AccountEntry>) -> Step {
     let .Some(e) = entry else {
         let .Some(first) = c.create else { return .Impossible }
-        return .Create { status: c.status ?? first, ids: moved(c.create_in, c) }
+        return .Create { status: c.status ?? first, ids: moved(c.create_in, c), platforms: c.platforms.clone() }
     }
     if only_adds(c) { return .Present }
     let .Some(status) = (if c.status is .Some(s) { Option.Some(s) } else { e.status }) else { return .Impossible }
@@ -67,7 +69,7 @@ pub fn Machine.entry_of(m: Machine, id: u64) -> Option<AccountEntry> {
     let known = m.account_entries.lookup(id)
     let .Some(c) = m.changes.get_view(id) else { return known }
     match rebase(c, known) {
-        .Create { status, ids } => .Some(AccountEntry { id: "", game_id: id, status: .Some(status), collection_ids: ids })
+        .Create { status, ids, platforms } => .Some(AccountEntry { id: "", game_id: id, status: .Some(status), collection_ids: ids, platform_ids: platforms })
         .Update { status, ids, existing } => .Some(AccountEntry { status: .Some(status), collection_ids: ids, ..existing })
         _ => known
     }
@@ -80,7 +82,7 @@ fn wish(mut m: Machine, next: Change) {
     if is_empty_change(next) { return }
     let id = next.game_id
     let c = m.changes.lookup(id) ?? Change { game_id: id, made_at: m.now }
-    if next.create is .Some(_) { c.create = next.create; c.create_in = next.create_in.clone() }
+    if next.create is .Some(_) { c.create = next.create; c.create_in = next.create_in.clone(); c.platforms = next.platforms.clone() }
     if next.status is .Some(_) { c.status = next.status }
     c.add.retain(|x| !next.remove.contains(x))
     c.remove.retain(|x| !next.add.contains(x))

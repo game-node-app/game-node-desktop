@@ -184,7 +184,7 @@ fn load_plugins(tx: sql.Tx) -> PluginDocs needs { sql.Db } fails { sql.Error } {
 /// What the app needs before an account is open. It reads one state of the database.
 pub fn load_start() -> Start needs { sql.Db } fails { sql.Error } {
     sql.tx(|mut tx| {
-        let out = Start { settings: load_settings(tx)?, tools: load_tools(tx)?, plugins: load_plugins(tx)?, local: load_local(tx)?, disabled: texts_of(tx, sql"SELECT plugin_id AS value FROM disabled_plugins ORDER BY plugin_id")? }
+        let out = Start { settings: load_settings(tx)?, tools: load_tools(tx)?, plugins: load_plugins(tx)?, local: load_local(tx)?, emulation: load_emulation(tx)?, disabled: texts_of(tx, sql"SELECT plugin_id AS value FROM disabled_plugins ORDER BY plugin_id")? }
         if tx.query_opt<UserRow>(sql"SELECT id, name, email, image FROM accounts WHERE is_current = 1")? is .Some(u) { out.user = .Some(gn.contract.User { id: u.id.clone(), name: u.name.clone(), email: u.email.clone(), image: u.image.clone() }) }
         out.device = tx.scalar_opt<str>(sql"SELECT name FROM device")? ?? ""
         out.restored = tx.scalar_opt<bool>(sql"SELECT restored FROM device")? ?? false

@@ -23,7 +23,8 @@ pub enum Msg {
     Lib(gn.library.Event)
     Auth(gn.account.AuthEvent)
     Store(StoreEvent)
-    Launched { seq: u64, error: Option<gn.contract.LaunchError> }
+    /// `pid` is the process that was started, or 0.
+    Launched { seq: u64, error: Option<gn.contract.LaunchError>, pid: u32 }
     Mural(Vec<str>)
     Processes(Option<Vec<gn.os.Process>>)
     Counters { gen: u64, list: Vec<(str, StoreCounters)> }
@@ -64,6 +65,7 @@ pub enum Msg {
     /// Addresses of pictures and their files, `.None` for one that did not come.
     Icons(Vec<(str, Option<str>)>)
     Local(LocalEvent)
+    Emulation(EmulationEvent)
     Tool(ToolEvent)
     Update(UpdateEvent)
     /// A line of the tray or of a second process.
@@ -140,6 +142,7 @@ pub enum Job {
     ReadLog(str)
     ReadReport { dir: str, hide: Personal, titles: bool }
     Local(LocalJob)
+    Emulation(EmulationJob)
     Tool(ToolJob)
     Update(UpdateJob)
     Plugin(PluginJob)

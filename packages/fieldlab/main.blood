@@ -140,14 +140,30 @@ fn limits(mut n: Count) needs { gn.os.Desk, std.sys.Clock, std.sys.Stdio } {
     say(mut n, "a program without a limit ends by itself", free == 4 && took2 >= 3_000u64, "code=$free ms=$took2")
 }
 
+/// The arguments of a running program, with names that the console of Windows does not have.
+fn arguments(mut n: Count) needs { gn.os.Desk, gn.os.Native, std.sys.Stdio, std.tasks.Tasks } {
+    let given: Vec<str> = [gn.os.own_path(), "--wait", "D:\\Jogos\\Pokémon - Edição (Ouro).gbc", "D:\\ゲーム\\ゼルダ の 伝説.sfc", "--exec=D:\\a b\\"]
+    let got: Vec<str> = []
+    try {
+        let pid = gn.os.Desk.spawn("", given.clone())?
+        std.tasks.sleep(std.time.millis(500))?
+        got = gn.os.Desk.arguments(pid) ?? []
+        gn.os.Desk.stop(pid)?
+    } catch { _ => {} }
+    say(mut n, "the arguments of a program come back as they were given", got.len() == given.len() && got[1u64..got.len()].to_vec() == given[1u64..given.len()].to_vec(), std.text.join(got, " | "))
+    say(mut n, "a process that is not there gives no arguments", (gn.os.Desk.arguments(4_000_000_001u32) ?? []).is_empty(), "")
+}
+
 fn run_code(args: Vec<str>, seconds: u64) -> i64 needs { gn.os.Desk } fails { gn.os.DeskError } { gn.os.Desk.run("", args, seconds)?.0 }
 
 pub fn main() -> u8 {
     provide { gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
-        if args.len() == 1u64 && args[0] == "--limits" {
+        // This program itself is the one that `--arguments` looks at.
+        if !args.is_empty() && args[0] == "--wait" { try { std.tasks.sleep(std.time.millis(10_000))? } catch { _ => {} }; return 0u8 }
+        if args.len() == 1u64 && (args[0] == "--limits" || args[0] == "--arguments") {
             let n = Count {}
-            provide { gn.os.Desk.Live("", gn.os.SECRET_SERVICE) } { limits(mut n) }
+            provide { gn.os.Desk.Live("", gn.os.SECRET_SERVICE) } { if args[0] == "--limits" { limits(mut n) } else { arguments(mut n) } }
             std.sys.Stdio.eprintln("${n.good} good, ${n.bad} bad")
             return if n.bad == 0u64 { 0u8 } else { 1u8 }
         }

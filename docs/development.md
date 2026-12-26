@@ -125,6 +125,8 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `gn.engine` | The state (`Core`, without I/O), and the workers that do the I/O |
 | `gn.mock`, `gn.demo` | The same service with fictional data, to look at the screens without an account |
 | `gn.views`, `gn.uikit`, `gn.app` | Screens, controls, window |
+| `gn.emulation` | The known consoles and emulators as data, and their rules: titles, discs, the choice of the emulator ([emulators.md](emulators.md)) |
+| `gn.romhash` | `gamenode-romhash`: reads game files and makes the hash of RetroAchievements, in its own process (rcheevos, libchdr, zstd, LZMA, bzip2 and miniz in `third_party`) |
 | `gn.library` | Rules for the library: sorting, filters, merging |
 | `gn.plugin` | What the app and a plugin share: `plugin.json`, permissions, messages |
 | `gn.plugin_host` | Starts a plugin and talks to it |
@@ -148,6 +150,12 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 
 The database is what the screens show, and a change is saved before it is sent. [offline.md](offline.md) has the
 rules, and how to add a new kind of change.
+
+## A picture of a screen
+
+`gn.demo --shot FILE` writes a picture of a screen without a display, with the same `--library`, `--go` and `--pt` as the
+window: `gn.demo --library emulated --go settings:emulators --shot page.png`. With this library, `--go game-import:playlists` opens
+an import, `--no-progress` is an account without RetroAchievements, and `--go saves:emulated:tidal` shows saves that games share.
 
 ## The pictures of a session, a month and a year
 
@@ -186,6 +194,22 @@ The first start of a new build is 6–10 MB higher. The limits below were measur
 
 So 10 MB is possible only without a window. Blood's CPU mode (`BLOOD_UI_PREFER_WARP=1`) used 69 MB and
 much more processor time.
+
+Reading game files for their hash is the work of `gamenode-romhash`, which ends after it. On WSL2 with 1,000 made-up files of
+1 MB, the private memory of the app was 209 MB before, 221 MB during the 3 s of the work, and 209–210 MB after it. A library of
+5,000 emulated games needed 40 to 60 MB more than one without them, about 10 KB for each game.
+The level itself says nothing about Windows, because the graphics driver of WSL2 needs most of it.
+
+On Windows, release build of 2026-12-26 without plugins and without a connection, window of 1920×1200, with a library of only
+emulated games:
+
+| State | No games | 5,000 emulated games |
+|---|---|---|
+| Started with `--background` (tray only) | 5 MB | 28 MB |
+| Window open, first page | 35 MB | 80 MB |
+| Window open, list of the emulated games and details | not measured | 91 MB |
+
+The memory while the files are read was not measured on Windows.
 
 What keeps it low: workers, picture readers and the database exist only while there is work; the library view
 is dropped while no window shows it (`Command.Watch`); achievement lists are read on demand; at most 96

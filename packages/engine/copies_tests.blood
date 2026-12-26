@@ -87,9 +87,7 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
     provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
         gn.store.prepare()?
         // As a version before the last migration left it.
-        let _ = sql"DROP TABLE waiting_entry_collections".exec()?
-        let _ = sql"DROP TABLE waiting_entry_changes".exec()?
-        let _ = sql"DROP TABLE waiting_ratings".exec()?
+        let _ = sql"DROP TABLE closed_offers".exec()?
         let _ = sql"DELETE FROM schema_migrations WHERE version = ${gn.store.shape()}".exec()?
     }
 }

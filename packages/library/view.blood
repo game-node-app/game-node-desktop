@@ -6,6 +6,7 @@ fn rule(allowed: bool, missing: gn.contract.Reason) -> gn.contract.Availability 
 /// Whether the app can start `e` now.
 pub fn Machine.play_of(m: Machine, e: Entry) -> gn.contract.Availability {
     if m.running.contains(e.key) { return .Disabled(.Running) }
+    if trouble_of(e) is .Some(_) { return .Disabled(.TargetUnavailable) }
     match e.target {
         .Some(t) => if !t.available { .Disabled(.TargetUnavailable) } else if !t.approved { .Disabled(.TargetNeedsApproval) } else { .Available }
         .None => rule(match m.provider(e.provider) { .Some(x) => x.can_launch, .None => false }, .NoLaunchRule)
@@ -234,7 +235,7 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
     let found: Option<u64> = .None
     for p in m.scan_progress { if p.provider == gn.contract.MANUAL_PROVIDER { found = p.found } }
     v.scan_progress.push(gn.contract.ScanProgress { provider: gn.contract.FOLDER_SCAN.clone(), name: "DRM-free folders", state: if m.discovery_scanning { .Scanning } else { .Done }, found })
-    for r in m.rows { if !r.hidden { v.palette.push(gn.contract.PaletteEntry { key: r.key.clone(), title: r.title.clone(), provider_name: r.provider_name.clone(), installed: r.installed, seconds: r.playtime.seconds }) } }
+    for r in m.rows { if !r.hidden { v.palette.push(gn.contract.PaletteEntry { key: r.key.clone(), title: r.title.clone(), provider_name: r.provider_name.clone(), console: r.console.clone(), installed: r.installed, seconds: r.playtime.seconds }) } }
     for p in m.providers { if m.scans.get_view(p.id) is .Some(s) { if s.last_error is .Some(_) { v.failed_providers.push(p.name.clone()) } } }
     if !m.focus.is_empty() && v.rows.any(|r| r.key == m.focus) { v.focused = .Some(m.focus.clone()) }
     if v.selected.len() == 1u64 { for r in v.rows { if r.key == v.selected[0] { v.detail = .Some(detail_of(m, r)) } } }

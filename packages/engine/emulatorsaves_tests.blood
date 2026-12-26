@@ -1,0 +1,224 @@
+/// The saves of emulated games. `fake_ludusavi` makes the copies, and no emulator runs.
+namespace gn.engine
+
+/// The rule of an emulator on a Windows computer, as (place, name) without the marks of the file.
+fn rule_of(definition: str, program: str, file: str, settings: str = "") -> Vec<str> {
+    let names: Map<str, str> = Map.new()
+    names.insert("APPDATA", "C:\\Users\\a\\AppData\\Roaming")
+    names.insert("LOCALAPPDATA", "C:\\Users\\a\\AppData\\Local")
+    let text = place_rules(EmulatorPlace { places: Places { windows: true, home: "C:\\Users\\a", names }, definition: definition.clone(), program: program.clone(), file: file.clone() }, settings)
+    assert text.starts_with("files:\n")
+    [l.trim()[1u64..l.trim().len() - 5u64].clone() for l in text.split("\n") if l.starts_with("  ")]
+}
+
+test "each emulator has its places for saves, in its own folder and in the ones of the user" {
+    let (roaming, local) = ("C:/Users/a/AppData/Roaming", "C:/Users/a/AppData/Local")
+    assert rule_of("duckstation", "D:\\Duck [1]\\duckstation-qt-x64.exe", "") == ["D:/Duck [[]1[]]/memcards/**", "<winDocuments>/DuckStation/memcards/**", "$local/DuckStation/memcards/**"]
+    assert rule_of("pcsx2", "D:\\P\\pcsx2-qt.exe", "") == ["D:/P/memcards/**", "<winDocuments>/PCSX2/memcards/**"]
+    assert rule_of("ppsspp", "D:\\P\\PPSSPPWindows64.exe", "") == ["D:/P/memstick/PSP/SAVEDATA/**", "<winDocuments>/PPSSPP/PSP/SAVEDATA/**"]
+    let dolphin = rule_of("dolphin", "D:\\D\\Dolphin.exe", "")
+    assert dolphin.len() == 6u64 && dolphin[0] == "D:/D/User/GC/**" && dolphin[3] == "<winDocuments>/Dolphin Emulator/Wii/title/*/*/data/**" && dolphin[4] == "$roaming/Dolphin Emulator/GC/**"
+    assert rule_of("ryujinx", "D:\\R\\Ryujinx.exe", "") == ["D:/R/portable/bis/user/save/**", "$roaming/Ryujinx/bis/user/save/**"]
+    assert rule_of("eden", "D:\\E\\eden.exe", "") == ["D:/E/user/nand/user/save/**", "$roaming/eden/nand/user/save/**"]
+    assert rule_of("citron", "D:\\C\\citron.exe", "") == ["D:/C/user/nand/user/save/**", "$roaming/citron/nand/user/save/**"]
+}
+
+test "RetroArch has files for each game, in the folder of its settings, and no save states" {
+    let (program, file) = ("D:\\RA\\retroarch.exe", "E:\\Roms\\snes\\Castle [!] (USA).v1.sfc")
+    let usual = rule_of("retroarch", program, file)
+    assert usual.contains("D:/RA/saves/**/Castle [[]![]] (USA).v1.srm") && !usual.any(|x| x.contains(".state") || x.ends_with("*"))
+    assert usual.all(|x| x.starts_with("D:/RA/saves/**/Castle "))
+    for (settings, first) in [
+        ("savefile_directory = \":\\saves\"\n", "D:/RA/saves/**/")
+        ("savefile_directory = \"default\"\n", "D:/RA/saves/**/")
+        ("savefile_directory = \"F:\\My saves\"\n", "F:/My saves/**/")
+        ("savefile_directory = \"~\\Saves\"\n", "C:/Users/a/Saves/**/")
+        ("savefile_directory = \"F:\\My saves\"\nsavefiles_in_content_dir = \"true\"\n", "E:/Roms/snes/**/")
+    ] {
+        let list = rule_of("retroarch", program, file, settings)
+        assert list.len() == usual.len() && list.all(|x| x.starts_with(first))
+    }
+    let both = rule_of("retroarch", program, file, "savefile_directory = \"\"\n")
+    assert both.len() == usual.len() * 2u64 && both.any(|x| x.starts_with("E:/Roms/snes/**/")) && both.any(|x| x.starts_with("D:/RA/saves/**/"))
+}
+
+fn saves_home(dir: str) -> Setup { Setup { windows: true, save_tool: SaveTool { helper: "$dir/fake-ludusavi", manifest: "$dir/manifest.yaml", data: "$dir/data" }, ..setup("$dir/data") } }
+
+/// RetroArch, PCSX2 and an emulator of the user, and games for each.
+fn with_emulators(mut c: Core, dir: str) {
+    c.local.settings.destination = "$dir/copies"
+    c.emulation.looked = true
+    c.emulation.emulators = [
+        Emulator { row: gn.store.Emulator { id: "ra", definition: "retroarch", name: "RetroArch", program: "/emu/ra/retroarch.exe", chosen: true }, cores: [("snes9x", "/emu/ra/cores/snes9x_libretro.dll")] }
+        Emulator { row: gn.store.Emulator { id: "ps", definition: "pcsx2", name: "PCSX2", program: "/emu/ps/pcsx2-qt.exe", chosen: true } }
+        Emulator { row: gn.store.Emulator { id: "own", name: "Mine", program: "/emu/own/mine.exe", chosen: true, consoles: ["saturn"], extensions: ["iso"], arguments: ["{game}"] } }
+    ]
+    for (id, console, file) in [("castle", "snes", "Castle.sfc"), ("rez", "ps2", "Rez.iso"), ("ico", "ps2", "Ico.iso"), ("moon", "saturn", "Moon.iso")] {
+        put_folder(mut c, gn.store.GameFolder { id: "f-$id", path: "/roms/$id", console: console.clone() })
+        put_games(mut c, [gn.store.EmulatedGame { id: id.clone(), folder: "f-$id", path: file.clone(), title: gn.emulation.without_extension(file), console: console.clone() }])
+        c.m.entries.insert("emulated:$id", gn.library.Entry { key: "emulated:$id", provider: EMULATED.clone(), store_id: id.clone(), name: .Some(gn.emulation.without_extension(file)), installed: true, install_dir: "/roms" })
+    }
+}
+
+/// The state of the copies of an owner, the oldest one first.
+fn copies_of(c: Core, owner: str) -> Vec<gn.contract.JobState> { [w.j.state for w in c.local.works if w.j.installation == owner] }
+fn run_since(at: i64) -> Run { Run { started: at, last_seen: at, session: "s", first: at, since: at } }
+
+test "the saves belong to the game or to its emulator, and only on Windows" {
+    let c = Core.new(saves_home("/nowhere"), 1000)
+    with_emulators(mut c, "/nowhere")
+    assert saves_owner(c, "emulated:castle") == "emulated:castle" && saves_owner(c, "emulated:rez") == "emulator:ps" && saves_owner(c, "emulated:ico") == "emulator:ps" && saves_owner(c, "emulated:moon") == "emulator:own"
+    assert saves_owner(c, "shop:1") == "shop:1" && saves_owner(c, "manual:g") == "g" && saves_owner(c, "emulated:other").is_empty()
+    assert owner_game(c, "emulator:ps") is .Some(g) && g.r.title == "PCSX2" && g.r.gameplay == ["/emu/ps/pcsx2-qt.exe"]
+    assert emulator_place(c, "emulated:castle") is .Some(x) && x.definition == "retroarch" && x.file.ends_with("Castle.sfc")
+    assert emulator_place(c, "emulator:own") is .None && owner_game(c, "emulator:own") is .Some(_)
+    // The game opens with another emulator now: its own history waits.
+    assert owner_game(c, "emulated:rez") is .None
+    for key in ["emulated:castle", "emulated:rez", "emulated:moon"] { c.local.saves_shown = key.clone(); c.publish(); assert c.snap.local.emulated_saves.any(|x| x.entry_key == key && x.shared == (key != "emulated:castle") && x.known == (key != "emulated:moon")) }
+    c.setup.windows = false
+    assert saves_owner(c, "emulated:castle").is_empty() && owner_game(c, "emulated:castle") is .None
+    c.publish()
+    assert c.snap.local.emulated_saves.is_empty()
+}
+
+test "saves are copied after the last game of the emulator, once, and the place can move" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-emulator-saves")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Saves(lab) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/cards/one.ps2", "old!", false)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/cards/one.ps2" })
+            let c = Core.new(saves_home(dir), 1000)
+            settle_all(mut c, lab)
+            with_emulators(mut c, dir)
+            // The first game ends while the second one runs.
+            c.play.runs.insert("emulated:ico", run_since(900))
+            local_stopped(mut c, "emulated:rez", "p1", c.now, 600)
+            settle_all(mut c, lab)
+            assert c.local.saves.len() == 1u64 && c.local.saves[0].p.installation == "emulator:ps" && c.local.saves[0].p.support is .Supported
+            assert copies_of(c, "emulator:ps") == [.Queued]
+            c.now += 60
+            drive_backups(mut c)
+            settle_all(mut c, lab)
+            assert copies_of(c, "emulator:ps") == [.Queued]
+            let _ = c.play.runs.remove("emulated:ico")
+            local_stopped(mut c, "emulated:ico", "p2", c.now, 600)
+            drive_backups(mut c)
+            settle_all(mut c, lab)
+            assert copies_of(c, "emulator:ps") == [.Cancelled, .Queued]
+            c.now += 14
+            drive_backups(mut c)
+            settle_all(mut c, lab)
+            assert copies_of(c, "emulator:ps") == [.Cancelled, .Successful]
+            // Both games show it.
+            for key in ["emulated:rez", "emulated:ico"] {
+                c.handle(.Command(.Local(.LoadHistory(key.clone()))))
+                settle_all(mut c, lab)
+                assert c.snap.local.versions.len() == 1u64 && c.snap.local.versions[0].installation == "emulator:ps"
+            }
+            // The user turned the copies off, and the emulator moved: the rule follows and the choice stays.
+            c.handle(.Command(.Local(.SetSaveProfile { profile: c.local.saves[0].p.id.clone(), automatic: .Some(false), retention: .Some(5u64) })))
+            local_stopped(mut c, "emulated:ico", "p3", c.now, 600)
+            settle_all(mut c, lab)
+            assert copies_of(c, "emulator:ps").len() == 2u64
+            let before = c.local.saves[0].clone()
+            c.emulation.emulators[1].row.program = "/new/pcsx2-qt.exe"
+            c.handle(.Command(.Local(.BackUp("emulator:ps"))))
+            settle_all(mut c, lab)
+            assert c.local.saves.len() == 1u64 && c.local.saves[0].p.id == before.p.id && c.local.saves[0].p.revision == before.p.revision + 1u64 && c.local.saves[0].definition.contains("/new/memcards")
+            assert c.local.saves[0].p.automatic == Option.Some(false) && c.local.saves[0].p.retention == Option.Some(5u64)
+            assert copies_of(c, "emulator:ps").len() == 3u64 && copies_of(c, "emulator:ps")[2] is .Successful && c.snap.local.error is .None
+        } }
+    }
+}
+
+test "a game of RetroArch has a history of its own, and an unknown emulator asks for its place" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-emulator-own")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Saves(lab) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/saves/Castle.srm", "old!", false)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/saves/Castle.srm" })
+            let c = Core.new(saves_home(dir), 1000)
+            settle_all(mut c, lab)
+            with_emulators(mut c, dir)
+            local_stopped(mut c, "emulated:castle", "p1", c.now, 600)
+            settle_all(mut c, lab)
+            c.now += 14
+            drive_backups(mut c)
+            settle_all(mut c, lab)
+            assert copies_of(c, "emulated:castle") == [.Successful] && c.local.saves.len() == 1u64 && c.local.saves[0].p.title == "Castle"
+            // The emulator of the user: nothing by itself, and the reason when the user asks.
+            local_stopped(mut c, "emulated:moon", "p1", c.now, 600)
+            settle_all(mut c, lab)
+            assert copies_of(c, "emulator:own").is_empty() && c.local.saves.len() == 1u64
+            c.handle(.Command(.Local(.BackUp("emulator:own"))))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .Some(e) && gn.contract.LocalProblem.of(e) == .Some(.NeedsPlace)
+            put("$dir/mine/moon.bkr", "old!", false)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/mine/moon.bkr" })
+            c.handle(.Command(.Local(.SetSaveLocation { installation: "emulator:own", path: "$dir/mine" })))
+            settle_all(mut c, lab)
+            local_stopped(mut c, "emulated:moon", "p2", c.now, 600)
+            c.now += 14
+            drive_backups(mut c)
+            settle_all(mut c, lab)
+            assert copies_of(c, "emulator:own") == [.Successful]
+        } }
+    }
+}
+
+test "the saves of an emulator come back only while it is closed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-emulator-restore")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Saves(lab) } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            put("$dir/cards/one.ps2", "old!", false)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/cards/one.ps2" })
+            let c = Core.new(saves_home(dir), 1000)
+            settle_all(mut c, lab)
+            with_emulators(mut c, dir)
+            c.handle(.Command(.Local(.BackUp("emulator:ps"))))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Local(.LoadHistory("emulated:rez"))))
+            settle_all(mut c, lab)
+            assert c.snap.local.versions.len() == 1u64
+            put("$dir/cards/one.ps2", "new!", false)
+            let ask = gn.contract.LocalInput.PreviewRestore { installation: "emulator:ps", backup: c.snap.local.versions[0].id.clone() }
+            // A game of the emulator runs, although another game asked.
+            c.handle(.Command(.Local(ask.clone())))
+            settle_all(mut c, lab)
+            assert c.snap.local.restore is .Some(p) && p.installation == "emulator:ps" && p.targets.len() == 1u64
+            c.play.runs.insert("emulated:ico", run_since(900))
+            c.handle(.Command(.Local(.ConfirmRestore)))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .Some(e) && gn.contract.LocalProblem.of(e) == .Some(.EmulatorRunning) && read("$dir/cards/one.ps2") == "new!"
+            let _ = c.play.runs.remove("emulated:ico")
+            // The emulator is open without a game that the app knows. The test itself stands for its process.
+            c.emulation.emulators[1].row.program = std.sys.Fs.resolve("/proc/self/exe")?
+            c.handle(.Command(.Local(ask.clone())))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Local(.ConfirmRestore)))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .Some(e) && gn.contract.LocalProblem.of(e) == .Some(.EmulatorRunning) && read("$dir/cards/one.ps2") == "new!"
+            c.emulation.emulators[1].row.program = "/emu/ps/pcsx2-qt.exe"
+            c.handle(.Command(.Local(ask.clone())))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Local(.ConfirmRestore)))
+            settle_all(mut c, lab)
+            assert c.snap.local.error is .None && read("$dir/cards/one.ps2") == "back"
+        } }
+    }
+}

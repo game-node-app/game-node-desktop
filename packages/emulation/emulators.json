@@ -1,0 +1,329 @@
+{
+  "places": {
+    "windows": [],
+    "linux": ["{path}", "{home}/Applications", "{home}/AppImages", "{home}/.local/share/applications", "{home}/.local/bin", "{home}/bin"]
+  },
+  "emulators": [
+    {
+      "id": "retroarch",
+      "name": "RetroArch",
+      "consoles": {
+        "nes": ["nes", "unf", "unif", "zip", "7z"],
+        "fds": ["fds", "zip", "7z"],
+        "snes": ["sfc", "smc", "swc", "fig", "bs", "st", "zip", "7z"],
+        "n64": ["n64", "z64", "v64", "zip", "7z"],
+        "gc": ["iso", "gcm", "ciso", "gcz", "rvz", "wia", "m3u"],
+        "wii": ["iso", "wbfs", "ciso", "gcz", "rvz", "wia", "wad"],
+        "gb": ["gb", "dmg", "zip", "7z"],
+        "gbc": ["gbc", "cgb", "zip", "7z"],
+        "gba": ["gba", "agb", "zip", "7z"],
+        "nds": ["nds", "zip", "7z"],
+        "3ds": ["3ds", "cci", "cxi", "3dsx"],
+        "virtualboy": ["vb", "vboy", "zip", "7z"],
+        "pokemini": ["min", "zip", "7z"],
+        "sg1000": ["sg", "zip", "7z"],
+        "mastersystem": ["sms", "zip", "7z"],
+        "megadrive": ["md", "gen", "smd", "bin", "68k", "zip", "7z"],
+        "segacd": ["chd", "cue", "iso", "m3u"],
+        "sega32x": ["32x", "zip", "7z"],
+        "saturn": ["chd", "cue", "ccd", "mds", "m3u"],
+        "dreamcast": ["chd", "gdi", "cue", "m3u"],
+        "gamegear": ["gg", "zip", "7z"],
+        "psx": ["chd", "cue", "ccd", "mds", "pbp", "iso", "img", "ecm", "m3u"],
+        "ps2": ["chd", "iso", "cso"],
+        "psp": ["iso", "cso", "chd", "pbp"],
+        "pcengine": ["pce", "sgx", "zip", "7z"],
+        "pcenginecd": ["chd", "cue", "ccd", "m3u"],
+        "pcfx": ["chd", "cue", "ccd", "m3u"],
+        "neogeocd": ["chd", "cue"],
+        "arcade": ["zip", "7z"],
+        "ngp": ["ngp", "ngc", "ngpc", "npc", "zip", "7z"],
+        "wonderswan": ["ws", "wsc", "pc2", "zip", "7z"],
+        "atari2600": ["a26", "bin", "zip", "7z"],
+        "atari5200": ["a52", "bin", "zip", "7z"],
+        "atari7800": ["a78", "zip", "7z"],
+        "lynx": ["lnx", "lyx", "zip", "7z"],
+        "jaguar": ["j64", "jag", "rom", "zip", "7z"],
+        "3do": ["chd", "cue", "iso"],
+        "colecovision": ["col", "zip", "7z"],
+        "intellivision": ["int", "bin", "rom", "zip", "7z"],
+        "vectrex": ["vec", "bin", "zip", "7z"],
+        "odyssey2": ["bin", "zip", "7z"],
+        "channelf": ["chf", "bin", "zip", "7z"],
+        "supervision": ["sv", "zip", "7z"],
+        "megaduck": ["bin", "zip", "7z"],
+        "arduboy": ["hex", "zip", "7z"],
+        "uzebox": ["uze", "zip", "7z"],
+        "msx": ["rom", "mx1", "mx2", "dsk", "zip", "7z", "m3u"],
+        "amstradcpc": ["dsk", "zip", "7z", "m3u"]
+      },
+      "windows": {
+        "programs": ["retroarch.exe"],
+        "places": [
+          "C:/RetroArch-Win64",
+          "C:/RetroArch",
+          "{appdata}/RetroArch",
+          "{programfiles}/RetroArch-Win64",
+          "{programfiles}/RetroArch",
+          "{programfiles86}/RetroArch",
+          "{programfiles86}/Steam/steamapps/common/RetroArch",
+          "{appdata}/emudeck/Emulators/RetroArch",
+          "{home}/emudeck/Emulators/RetroArch"
+        ],
+        "arguments": ["-L", "{core}", "{game}"],
+        "core_folders": ["{program}/cores"],
+        "settings": ["{program}/retroarch.cfg"],
+        "saves": ["{program}/saves"],
+        "save_files": [
+          "srm", "sav", "sram", "ram", "rtc", "eep", "sra", "fla", "mpk", "dsv", "nv", "hi", "mcr", "mcd", "0.mcr", "1.mcr", "bkr", "bcr", "smpc", "brm",
+          "A1.bin", "B1.bin", "C1.bin", "D1.bin"
+        ]
+      },
+      "linux": {
+        "programs": ["retroarch", "RetroArch*.AppImage"],
+        "places": [],
+        "flatpak": ["org.libretro.RetroArch"],
+        "arguments": ["-L", "{core}", "{game}"],
+        "core_folders": [
+          "{config}/retroarch/cores",
+          "{home}/snap/retroarch/current/.config/retroarch/cores",
+          "/usr/lib/x86_64-linux-gnu/libretro",
+          "/usr/lib64/libretro",
+          "/usr/lib/libretro",
+          "/run/current-system/sw/lib/retroarch/cores"
+        ],
+        "flatpak_core_folders": ["{home}/.var/app/org.libretro.RetroArch/config/retroarch/cores"],
+        "settings": [
+          "{config}/retroarch/retroarch.cfg",
+          "{home}/snap/retroarch/current/.config/retroarch/retroarch.cfg"
+        ],
+        "flatpak_settings": ["{home}/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg"]
+      },
+      "cores": [
+        {"file": "snes9x", "name": "Snes9x", "consoles": ["snes"]},
+        {"file": "bsnes", "name": "bsnes", "consoles": ["snes"]},
+        {"file": "mesen-s", "name": "Mesen-S", "consoles": ["snes"]},
+        {"file": "mednafen_supafaust", "name": "Beetle Supafaust", "consoles": ["snes"]},
+        {"file": "mesen", "name": "Mesen", "consoles": ["nes", "fds"]},
+        {"file": "nestopia", "name": "Nestopia UE", "consoles": ["nes", "fds"]},
+        {"file": "fceumm", "name": "FCEUmm", "consoles": ["nes", "fds"]},
+        {"file": "mupen64plus_next", "name": "Mupen64Plus-Next", "consoles": ["n64"]},
+        {"file": "parallel_n64", "name": "ParaLLEl N64", "consoles": ["n64"]},
+        {"file": "gambatte", "name": "Gambatte", "consoles": ["gb", "gbc"]},
+        {"file": "sameboy", "name": "SameBoy", "consoles": ["gb", "gbc"]},
+        {"file": "gearboy", "name": "Gearboy", "consoles": ["gb", "gbc"]},
+        {"file": "mgba", "name": "mGBA", "consoles": ["gba", "gb", "gbc"]},
+        {"file": "vbam", "name": "VBA-M", "consoles": ["gba"]},
+        {"file": "gpsp", "name": "gpSP", "consoles": ["gba"]},
+        {"file": "melondsds", "name": "melonDS DS", "consoles": ["nds"]},
+        {"file": "melonds", "name": "melonDS", "consoles": ["nds"]},
+        {"file": "desmume", "name": "DeSmuME", "consoles": ["nds"]},
+        {"file": "azahar", "name": "Azahar", "consoles": ["3ds"]},
+        {"file": "citra", "name": "Citra", "consoles": ["3ds"]},
+        {"file": "mednafen_vb", "name": "Beetle VB", "consoles": ["virtualboy"]},
+        {"file": "pokemini", "name": "PokeMini", "consoles": ["pokemini"]},
+        {"file": "dolphin", "name": "Dolphin", "consoles": ["gc", "wii"]},
+        {"file": "genesis_plus_gx", "name": "Genesis Plus GX", "consoles": ["megadrive", "segacd", "mastersystem", "gamegear", "sg1000"]},
+        {"file": "genesis_plus_gx_wide", "name": "Genesis Plus GX Wide", "consoles": ["megadrive", "segacd", "mastersystem", "gamegear", "sg1000"]},
+        {"file": "picodrive", "name": "PicoDrive", "consoles": ["sega32x", "megadrive", "segacd", "mastersystem", "gamegear"]},
+        {"file": "blastem", "name": "BlastEm", "consoles": ["megadrive"]},
+        {"file": "gearsystem", "name": "Gearsystem", "consoles": ["mastersystem", "gamegear", "sg1000"]},
+        {"file": "mednafen_saturn", "name": "Beetle Saturn", "consoles": ["saturn"]},
+        {"file": "kronos", "name": "Kronos", "consoles": ["saturn"]},
+        {"file": "yabasanshiro", "name": "YabaSanshiro", "consoles": ["saturn"]},
+        {"file": "flycast", "name": "Flycast", "consoles": ["dreamcast"]},
+        {"file": "mednafen_psx_hw", "name": "Beetle PSX HW", "consoles": ["psx"]},
+        {"file": "mednafen_psx", "name": "Beetle PSX", "consoles": ["psx"]},
+        {"file": "swanstation", "name": "SwanStation", "consoles": ["psx"]},
+        {"file": "pcsx_rearmed", "name": "PCSX ReARMed", "consoles": ["psx"]},
+        {"file": "pcsx2", "name": "LRPS2", "consoles": ["ps2"]},
+        {"file": "ppsspp", "name": "PPSSPP", "consoles": ["psp"]},
+        {"file": "mednafen_pce", "name": "Beetle PCE", "consoles": ["pcengine", "pcenginecd"]},
+        {"file": "mednafen_pce_fast", "name": "Beetle PCE FAST", "consoles": ["pcengine", "pcenginecd"]},
+        {"file": "mednafen_supergrafx", "name": "Beetle SuperGrafx", "consoles": ["pcengine", "pcenginecd"]},
+        {"file": "mednafen_pcfx", "name": "Beetle PC-FX", "consoles": ["pcfx"]},
+        {"file": "neocd", "name": "NeoCD", "consoles": ["neogeocd"]},
+        {"file": "fbneo", "name": "FinalBurn Neo", "consoles": ["arcade"]},
+        {"file": "mame", "name": "MAME", "consoles": ["arcade"]},
+        {"file": "mame2003_plus", "name": "MAME 2003-Plus", "consoles": ["arcade"]},
+        {"file": "mednafen_ngp", "name": "Beetle NeoPop", "consoles": ["ngp"]},
+        {"file": "race", "name": "RACE", "consoles": ["ngp"]},
+        {"file": "mednafen_wswan", "name": "Beetle WonderSwan", "consoles": ["wonderswan"]},
+        {"file": "stella", "name": "Stella", "consoles": ["atari2600"]},
+        {"file": "stella2014", "name": "Stella 2014", "consoles": ["atari2600"]},
+        {"file": "a5200", "name": "a5200", "consoles": ["atari5200"]},
+        {"file": "atari800", "name": "Atari800", "consoles": ["atari5200"]},
+        {"file": "prosystem", "name": "ProSystem", "consoles": ["atari7800"]},
+        {"file": "handy", "name": "Handy", "consoles": ["lynx"]},
+        {"file": "mednafen_lynx", "name": "Beetle Lynx", "consoles": ["lynx"]},
+        {"file": "virtualjaguar", "name": "Virtual Jaguar", "consoles": ["jaguar"]},
+        {"file": "opera", "name": "Opera", "consoles": ["3do"]},
+        {"file": "gearcoleco", "name": "Gearcoleco", "consoles": ["colecovision"]},
+        {"file": "bluemsx", "name": "blueMSX", "consoles": ["msx", "colecovision"]},
+        {"file": "fmsx", "name": "fMSX", "consoles": ["msx"]},
+        {"file": "freeintv", "name": "FreeIntv", "consoles": ["intellivision"]},
+        {"file": "vecx", "name": "vecx", "consoles": ["vectrex"]},
+        {"file": "o2em", "name": "O2EM", "consoles": ["odyssey2"]},
+        {"file": "freechaf", "name": "FreeChaF", "consoles": ["channelf"]},
+        {"file": "potator", "name": "Potator", "consoles": ["supervision"]},
+        {"file": "sameduck", "name": "SameDuck", "consoles": ["megaduck"]},
+        {"file": "arduous", "name": "Arduous", "consoles": ["arduboy"]},
+        {"file": "ardens", "name": "Ardens", "consoles": ["arduboy"]},
+        {"file": "uzem", "name": "Uzem", "consoles": ["uzebox"]},
+        {"file": "cap32", "name": "Caprice32", "consoles": ["amstradcpc"]},
+        {"file": "crocods", "name": "CrocoDS", "consoles": ["amstradcpc"]}
+      ]
+    },
+    {
+      "id": "duckstation",
+      "name": "DuckStation",
+      "consoles": {"psx": ["chd", "cue", "ccd", "mds", "pbp", "iso", "img", "ecm", "bin", "m3u"]},
+      "windows": {
+        "programs": ["duckstation-qt-*.exe", "duckstation-nogui-*.exe"],
+        "places": [
+          "{programfiles}/DuckStation",
+          "{localappdata}/Programs/DuckStation",
+          "{appdata}/emudeck/Emulators/duckstation",
+          "{home}/emudeck/Emulators/duckstation"
+        ],
+        "arguments": ["-batch", "-fullscreen", "{game}"],
+        "saves": ["{program}/memcards", "{documents}/DuckStation/memcards", "{localappdata}/DuckStation/memcards"]
+      },
+      "linux": {
+        "programs": ["duckstation-qt", "duckstation", "duckstation-nogui", "DuckStation*.AppImage"],
+        "places": [],
+        "flatpak": ["org.duckstation.DuckStation"],
+        "arguments": ["-batch", "-fullscreen", "{game}"]
+      }
+    },
+    {
+      "id": "pcsx2",
+      "name": "PCSX2",
+      "consoles": {"ps2": ["chd", "iso", "cso", "zso", "gz", "bin", "img", "mdf"]},
+      "windows": {
+        "programs": ["pcsx2-qt*.exe"],
+        "places": [
+          "{programfiles}/PCSX2",
+          "{localappdata}/Programs/PCSX2",
+          "{appdata}/emudeck/Emulators/PCSX2-Qt",
+          "{home}/emudeck/Emulators/PCSX2-Qt",
+          "{appdata}/emudeck/Emulators/PCSX2",
+          "{home}/emudeck/Emulators/PCSX2"
+        ],
+        "arguments": ["-batch", "-fullscreen", "{game}"],
+        "saves": ["{program}/memcards", "{documents}/PCSX2/memcards"]
+      },
+      "linux": {
+        "programs": ["pcsx2-qt", "pcsx2", "pcsx2-v*.AppImage", "pcsx2-Qt*.AppImage"],
+        "places": [],
+        "flatpak": ["net.pcsx2.PCSX2"],
+        "arguments": ["-batch", "-fullscreen", "{game}"]
+      }
+    },
+    {
+      "id": "ppsspp",
+      "name": "PPSSPP",
+      "consoles": {"psp": ["iso", "cso", "chd", "pbp"]},
+      "windows": {
+        "programs": ["PPSSPPWindows64.exe", "PPSSPPWindows.exe"],
+        "places": ["{programfiles}/PPSSPP", "{appdata}/emudeck/Emulators/PPSSPP", "{home}/emudeck/Emulators/PPSSPP"],
+        "arguments": ["--fullscreen", "{game}"],
+        "saves": ["{program}/memstick/PSP/SAVEDATA", "{documents}/PPSSPP/PSP/SAVEDATA"]
+      },
+      "linux": {
+        "programs": ["ppsspp", "PPSSPPSDL", "PPSSPPQt", "ppsspp-sdl", "ppsspp-qt", "PPSSPP*.AppImage"],
+        "places": [],
+        "flatpak": ["org.ppsspp.PPSSPP"],
+        "arguments": ["--fullscreen", "{game}"]
+      }
+    },
+    {
+      "id": "dolphin",
+      "name": "Dolphin",
+      "consoles": {"gc": ["iso", "gcm", "ciso", "gcz", "rvz", "wia", "m3u"], "wii": ["iso", "wbfs", "ciso", "gcz", "rvz", "wia", "wad"]},
+      "windows": {
+        "programs": ["Dolphin.exe"],
+        "places": [
+          "{programfiles}/Dolphin",
+          "{programfiles}/Dolphin-x64",
+          "{localappdata}/Programs/Dolphin",
+          "{appdata}/emudeck/Emulators/Dolphin-x64",
+          "{home}/emudeck/Emulators/Dolphin-x64"
+        ],
+        "arguments": ["-b", "-e", "{game}"],
+        "saves": ["{program}/User/GC", "{program}/User/Wii/title/*/*/data", "{documents}/Dolphin Emulator/GC", "{documents}/Dolphin Emulator/Wii/title/*/*/data", "{appdata}/Dolphin Emulator/GC", "{appdata}/Dolphin Emulator/Wii/title/*/*/data"]
+      },
+      "linux": {
+        "programs": ["dolphin-emu", "Dolphin_Emulator*.AppImage"],
+        "places": [],
+        "flatpak": ["org.DolphinEmu.dolphin-emu"],
+        "arguments": ["-b", "-e", "{game}"]
+      }
+    },
+    {
+      "id": "ryujinx",
+      "name": "Ryujinx",
+      "consoles": {"switch": ["xci", "nsp", "nca", "nro", "nso"]},
+      "windows": {
+        "programs": ["Ryujinx.exe", "Ryujinx.Ava.exe"],
+        "places": [
+          "{programfiles}/Ryujinx",
+          "{localappdata}/Programs/Ryujinx",
+          "{appdata}/emudeck/Emulators/Ryujinx/publish",
+          "{home}/emudeck/Emulators/Ryujinx/publish",
+          "{appdata}/emudeck/Emulators/Ryujinx",
+          "{home}/emudeck/Emulators/Ryujinx"
+        ],
+        "arguments": ["--fullscreen", "{game}"],
+        "saves": ["{program}/portable/bis/user/save", "{appdata}/Ryujinx/bis/user/save"]
+      },
+      "linux": {
+        "programs": ["Ryujinx", "ryujinx", "Ryujinx.Ava", "Ryujinx*.AppImage"],
+        "places": ["{home}/Applications/publish", "{home}/.local/bin/publish"],
+        "flatpak": ["io.github.ryubing.Ryujinx", "org.ryujinx.Ryujinx"],
+        "arguments": ["--fullscreen", "{game}"]
+      }
+    },
+    {
+      "id": "eden",
+      "name": "Eden",
+      "consoles": {"switch": ["xci", "nsp", "nca", "nro", "nso", "xcz", "nsz"]},
+      "windows": {
+        "programs": ["eden.exe"],
+        "places": ["{programfiles}/Eden", "{localappdata}/Programs/Eden", "{appdata}/emudeck/Emulators/eden", "{home}/emudeck/Emulators/eden"],
+        "arguments": ["-f", "-g", "{game}"],
+        "saves": ["{program}/user/nand/user/save", "{appdata}/eden/nand/user/save"]
+      },
+      "linux": {"programs": ["eden", "Eden*.AppImage"], "places": [], "flatpak": ["dev.eden_emu.eden"], "arguments": ["-f", "-g", "{game}"]}
+    },
+    {
+      "id": "citron",
+      "name": "Citron",
+      "consoles": {"switch": ["xci", "nsp", "nca", "nro", "nso"]},
+      "windows": {
+        "programs": ["citron.exe"],
+        "places": ["{programfiles}/Citron", "{localappdata}/Programs/Citron", "{appdata}/emudeck/Emulators/citron", "{home}/emudeck/Emulators/citron"],
+        "arguments": ["{game}"],
+        "saves": ["{program}/user/nand/user/save", "{appdata}/citron/nand/user/save"]
+      },
+      "linux": {"programs": ["citron", "Citron*.AppImage"], "places": [], "flatpak": ["org.citron_emu.citron"], "arguments": ["{game}"]}
+    }
+  ],
+  "frontends": [
+    {
+      "id": "es-de",
+      "name": "ES-DE",
+      "setting": "ROMDirectory",
+      "usual": "{home}/ROMs",
+      "windows": ["{home}/ES-DE/settings/es_settings.xml", "{appdata}/EmuDeck/EmulationStation-DE/ES-DE/settings/es_settings.xml"],
+      "linux": ["{home}/ES-DE/settings/es_settings.xml", "{home}/.emulationstation/es_settings.xml"]
+    },
+    {
+      "id": "emudeck",
+      "name": "EmuDeck",
+      "setting": "romsPath",
+      "windows": ["{appdata}/EmuDeck/settings.ps1", "{home}/EmuDeck/settings.ps1"],
+      "linux": ["{config}/EmuDeck/settings.sh", "{home}/emudeck/settings.sh"]
+    }
+  ]
+}

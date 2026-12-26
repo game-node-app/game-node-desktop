@@ -37,11 +37,12 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ClearLogins(paths) => { let _ = try { std.sys.Fs.remove_tree(paths.login_dir())?; true } catch { _ => false } }
         .OpenGame { seq, address } => {
             let error: Option<gn.contract.LaunchError> = try { gn.os.Desk.open(address)?; .None } catch { gn.os.DeskError.NoHandler => .Some(.NoHandler), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
-            Inbox.put(.Launched { seq, error })
+            Inbox.put(.Launched { seq, error, pid: 0u32 })
         }
         .StartGame { seq, dir, args } => {
-            let error: Option<gn.contract.LaunchError> = try { let _ = gn.os.Desk.spawn(dir, args)?; .None } catch { gn.os.DeskError.NotFound => .Some(.Incomplete), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
-            Inbox.put(.Launched { seq, error })
+            let pid = 0u32
+            let error: Option<gn.contract.LaunchError> = try { pid = gn.os.Desk.spawn(dir, args)?; .None } catch { gn.os.DeskError.NotFound => .Some(.Incomplete), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
+            Inbox.put(.Launched { seq, error, pid })
         }
         .ClaimScheme { exe, extract, apps } => { let (before, trouble) = gn.os.claim_scheme(gn.account.SCHEME, exe, extract, apps); Inbox.put(.SchemeClaimed { before, trouble }) }
         .ReleaseScheme(before) => gn.os.release_scheme(gn.account.SCHEME, before)
@@ -105,6 +106,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ReadLog(dir) => Inbox.put(.LogLines(log_tail(dir)))
         .ReadReport { dir, hide, titles } => Inbox.put(.ReportLines { titles, lines: report_log(dir, hide) })
         .Local(j) => local_job(j)
+        .Emulation(j) => emulation_job(j)
         .Tool(j) => tool_job(j)
         .Update(j) => update_job(j)
         .Plugin(j) => plugin_job(move j)
@@ -185,8 +187,8 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
             try { entry = api.entry(game_id)? } catch { e => { error = .Some(e) } }
             event(.EntryRead { op, game_id, entry, error })
         }
-        .CreateEntry { op, game_id, status, collection_ids } => {
-            try { api.create_entry(game_id, status, collection_ids)? } catch { e => { error = .Some(e) } }
+        .CreateEntry { op, game_id, status, collection_ids, platforms } => {
+            try { api.create_entry(game_id, status, collection_ids, platforms)? } catch { e => { error = .Some(e) } }
             event(.EntryWritten { op, game_id, error })
         }
         .UpdateEntry { op, game_id, status, collection_ids, existing } => {

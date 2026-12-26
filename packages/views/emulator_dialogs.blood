@@ -1,0 +1,179 @@
+/// The windows about emulated games: new folders, the form of an emulator, a new title, and what goes away.
+namespace gn.views
+
+// ---- New folders --------------------------------------------------------------------------------
+
+/// The console of an offered folder: what the user chose, else what its name says.
+fn offer_console(a: App, id: str) -> str {
+    let x = a.value("offer-console:$id")
+    if !x.is_empty() { return x }
+    for o in a.snap.emulation.offers { if o.id == id { return o.console.clone() } }
+    ""
+}
+
+/// A folder whose name says no console starts without the mark; it gets the mark with its console.
+fn offer_on(a: App, id: str) -> bool {
+    match a.value("offer:$id") { "0" => false, "1" => true, _ => !offer_console(a, id).is_empty() }
+}
+
+fn offered(a: App) -> Vec<gn.contract.FolderOffer> { [gn.contract.FolderOffer { console: offer_console(a, x.id), ..x.clone() } for x in a.snap.emulation.offers if offer_on(a, x.id)] }
+
+fn console_label(a: App, id: str) -> str { for c in a.snap.emulation.names { if c.id == id { return c.name.clone() } }; a.t("settings.emulators.chooseConsole") }
+
+fn folder_offers(a: App, mut v: ui.View<Msg>) {
+    let list = a.snap.emulation.offers.clone()
+    let out = a.snap.emulation.skipped.clone()
+    let spec = gn.uikit.ModalSpec { title: a.t("settings.emulators.newFolders"), subtitle: a.t("settings.emulators.newFoldersHelp"), w: 640.0, h: std.num.min<f32>(520.0, 190.0 + list.len().to_f32() * 57.0 + (if out.is_empty() { 0.0 } else { 40.0 + out.len().to_f32() * 40.0 })), at: a.float("offers"), footer: true, close_label: a.t("Close") }
+    let m = gn.uikit.modal(mut v, "offers", spec, Msg.Hide, |e| drag("offers", e))
+    v.scroll("b", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 8.0) }, |mut v| {
+        for n in 0..list.len() {
+            let x = list[n].clone()
+            let on = offer_on(a, x.id)
+            v.col_ix(n, ui.Box { h: .Hug }, |mut v| {
+                if n > 0u64 { gn.uikit.hr(mut v, "h") }
+                v.row("r", ui.Box { h: .Fixed { pt: 56.0 }, gap: 12.0, align: .Center }, |mut v| {
+                    gn.uikit.checkbox(mut v, "c", "", if on { .On } else { .Off }, false, .Set { name: "offer:${x.id}", value: if on { "0" } else { "1" } })
+                    v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "n", gn.contract.leaf_of(x.path), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                        gn.uikit.txt_fill(mut v, "p", x.path, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                    })
+                    picker(a, mut v, "k", "offer-console:${x.id}", console_label(a, offer_console(a, x.id)), false, true, 210.0)
+                })
+            })
+        }
+        if !out.is_empty() {
+            v.col("out", ui.Box { h: .Hug, pad: ui.Insets { top: 14.0, bottom: 8.0 } }, |mut v| {
+                gn.uikit.txt(mut v, "t", a.t("settings.emulators.skipped"), gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                for n in 0..out.len() {
+                    v.col_ix(n, ui.Box { h: .Fixed { pt: 40.0 }, gap: 2.0, justify: .Center }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "n", out[n].name, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                        gn.uikit.txt_fill(mut v, "w", skip_reason(a, out[n].why), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                    })
+                }
+            })
+        }
+    })
+    let picks = offered(a)
+    let ready = !picks.is_empty() && !picks.any(|x| x.console.is_empty())
+    gn.uikit.modal_end(mut v, move m, |e| drag("offers", e), |mut v| {
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "a", if picks.len() < 2u64 { a.t("settings.emulators.add.one") } else { a.count("settings.emulators.add", picks.len()) }, gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Plus), disabled: !ready }, .Do(.Emulation(.AddFolders(picks.clone()))))
+    })
+}
+
+// ---- The form of an emulator --------------------------------------------------------------------
+
+fn fill_emulator(mut a: App, f: gn.contract.EmulatorForm) {
+    a.values.insert("em-id", f.id.clone())
+    a.values.insert("em-consoles", std.text.join(f.consoles, ","))
+    a.set_text("em-name", f.name)
+    a.set_text("em-program", f.program)
+    a.set_text("em-extensions", f.extensions)
+    a.set_text("em-arguments", f.arguments)
+}
+
+fn edit_emulator(mut a: App, id: str) {
+    for x in a.snap.emulation.emulators.clone() { if x.id == id { fill_emulator(mut a, x.form); a.dialogs.push(.EmulatorForm); send(mut a, .Emulation(.DismissProblem)) } }
+}
+
+fn form_consoles(a: App) -> Vec<str> { a.value("em-consoles").split(",").filter(|x| !x.is_empty()) }
+
+fn typed_emulator(a: App) -> gn.contract.EmulatorForm {
+    gn.contract.EmulatorForm { id: a.value("em-id"), name: a.text("em-name"), program: a.text("em-program").trim().clone(), consoles: form_consoles(a), extensions: a.text("em-extensions"), arguments: a.text("em-arguments") }
+}
+
+/// A field with the reason under it when the last try refused it.
+fn form_line(a: App, mut v: ui.View<Msg>, name: str, label: str, hint: str, refused: gn.contract.EmulationProblem, w: f32) {
+    let bad = a.snap.emulation.problem is .Some(p) && p == refused
+    gn.uikit.field(mut v, name, a.t(label), if bad { emulation_problem(a, refused) } else if hint.is_empty() { "" } else { a.t(hint) }, bad, w, |mut v| { field_input(a, mut v, "i", name, a.t(label), "", gn.uikit.Input {}) })
+}
+
+fn console_chips(a: App, mut v: ui.View<Msg>, w: f32) {
+    let picked = form_consoles(a)
+    let names = a.snap.emulation.names.clone()
+    let widths: Vec<f32> = [gn.uikit.measure(mut v, c.name, gn.uikit.Ink { size: 12.0, weight: .SemiBold }) + 23.0 for c in names]
+    let starts = wrap(widths, 6.0, w)
+    v.col("chips", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+        for r in 0..starts.len() {
+            let end = if r + 1u64 < starts.len() { starts[r + 1u64] } else { names.len() }
+            v.row_ix(r, ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
+                for n in starts[r]..end {
+                    let id = names[n].id.clone()
+                    let on = picked.contains(id)
+                    let next = picked.filter(|x| x != id)
+                    if !on { next.push(id.clone()) }
+                    gn.uikit.choice_chip(mut v, id, names[n].name, .None, on, false, .Set { name: "em-consoles", value: std.text.join(next, ",") })
+                }
+            })
+        }
+    })
+}
+
+fn emulator_form(a: App, mut v: ui.View<Msg>) {
+    let spec = gn.uikit.ModalSpec { title: a.t("settings.emulators.form"), subtitle: a.t("settings.emulators.formHelp"), w: 640.0, h: 640.0, at: a.float("emulator"), footer: true, close_label: a.t("Close") }
+    let m = gn.uikit.modal(mut v, "emulator", spec, Msg.Hide, |e| drag("emulator", e))
+    let w = m.w - 40.0
+    v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        if a.snap.emulation.problem is .Some(p) && p is .PickerFailed { gn.uikit.callout(mut v, "problem", .Warning, .AlertTriangle, "", emulation_problem(a, p), w) }
+        form_line(a, mut v, "em-name", "settings.emulators.form.name", "", .NameMissing, w)
+        v.row("pr", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
+            let label = a.t("settings.emulators.chooseProgram")
+            let bw = btn_w(mut v, label, false)
+            form_line(a, mut v, "em-program", "settings.emulators.form.program", "", .BadProgram, w - 8.0 - bw)
+            // As high as the label of the field beside it.
+            v.col("b", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 0.0, top: 22.5, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { gn.uikit.button(mut v, "b", label, gn.uikit.Btn { h: 34.0 }, .Do(.Emulation(.PickProgram(.Some(typed_emulator(a)))))) })
+        })
+        let bad = a.snap.emulation.problem is .Some(p) && p is .ConsoleMissing
+        gn.uikit.field(mut v, "consoles", a.t("settings.emulators.form.consoles"), if bad { emulation_problem(a, .ConsoleMissing) } else { "" }, bad, w, |mut v| { console_chips(a, mut v, w) })
+        form_line(a, mut v, "em-extensions", "settings.emulators.form.extensions", "settings.emulators.form.extensionsHelp", .ExtensionsMissing, w)
+        form_line(a, mut v, "em-arguments", "settings.emulators.form.arguments", "settings.emulators.form.argumentsHelp", .GameMissing, w)
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("emulator", e), |mut v| {
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "s", a.t("settings.unsaved.save"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.Check) }, .Do(.Emulation(.SaveEmulator(typed_emulator(a)))))
+    })
+}
+
+// ---- What goes away -----------------------------------------------------------------------------
+
+fn remove_game_folder(a: App, mut v: ui.View<Msg>, id: str) {
+    let path = ""
+    for x in a.snap.emulation.folders { if x.id == id { path = x.path.clone() } }
+    let p = gn.uikit.confirm(mut v, "stop-folder", .Danger, .Folder, a.t("settings.emulators.stopTitle"), "$path\n${a.t("settings.emulators.stopHelp")}", Msg.Hide)
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "r", a.t("settings.emulators.stopUsing"), gn.uikit.Btn { kind: .Danger, h: 32.0 }, .All([.Hide, .Do(.Emulation(.RemoveFolder(id.clone())))]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+fn remove_game(a: App, mut v: ui.View<Msg>, key: str) {
+    let p = gn.uikit.confirm(mut v, "remove-game", .Danger, .Trash, a.tp("drmFree.removeGameTitle", [("game", emulated_title(a, key))]), a.t("settings.emulators.removeGameHelp"), Msg.Hide)
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "r", a.t("drmFree.remove"), gn.uikit.Btn { kind: .Danger, h: 32.0, icon: .Some(.Trash) }, .All([.Hide, .Lib(.RemoveEntry { key: key.clone(), allow_rediscovery: false })]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+// ---- The title ----------------------------------------------------------------------------------
+
+fn emulated_title(a: App, key: str) -> str {
+    let .Some(l) = a.snap.library else { return "" }
+    if l.detail is .Some(d) && d.row.key == key && d.emulated is .Some(e) { return e.title.clone() }
+    for r in l.rows { if r.key == key { return r.detected_name.clone() } }
+    ""
+}
+
+fn game_title_dialog(a: App, mut v: ui.View<Msg>, key: str) {
+    let p = gn.uikit.confirm(mut v, "title", .Neutral, .Pencil, a.t("Library::Change title"), a.t("Library::GameNode looks for the game with this title. An empty title takes the name of the file again."), Msg.Hide)
+    let save: Msg = .All([.Hide, .Do(.Emulation(.SetTitle { key: key.clone(), title: a.text("game-title") }))])
+    field_input_key(a, mut v, "f", "game-title", a.t("drmFree.title"), "", gn.uikit.Input {}, |k| if k is .Enter { .Send(save.clone()) } else { .Pass })
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "s", a.t("settings.unsaved.save"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, save.clone())
+    })
+    gn.uikit.panel_end(mut v, move p)
+}

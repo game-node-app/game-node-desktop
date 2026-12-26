@@ -7,7 +7,7 @@ pub enum SelectMode { Replace, Toggle, Range }
 @derive(Copy, Eq, Show)
 pub enum Direction { Up, Down, Left, Right, Home, End }
 @derive(Copy, Eq, Show)
-pub enum WebPage { Library, Website, Terms, Privacy, ReportIssue, Profile, Captures, Game(u64) }
+pub enum WebPage { Library, Website, Terms, Privacy, ReportIssue, Profile, Captures, Connections, Game(u64) }
 
 pub enum AuthInput { StartSignIn(Provider), CancelSignIn, ReopenBrowser, RetryRestore, SignOut, DismissNotice }
 
@@ -185,6 +185,7 @@ pub enum Command {
     Auth(AuthInput)
     Library(LibraryInput)
     Local(LocalInput)
+    Emulation(EmulationInput)
     Tool(ToolInput)
     Update(UpdateInput)
     Account(AccountInput)

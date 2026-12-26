@@ -45,6 +45,11 @@ fn launch_mark(s: gn.contract.Snapshot) -> str {
     if s.launch is .Some(x) && x.failed is .Some(e) { "${x.entry_key} ${if e is .Incomplete { "part" } else { "none" }}" } else { "" }
 }
 
+fn launched_name(l: gn.contract.LibraryView, key: str) -> str {
+    for p in l.palette { if p.key == key { return p.title.clone() } }
+    key.clone()
+}
+
 /// Says that a store is connected, after its first list of games came.
 fn store_notices(mut a: App, s: gn.contract.Snapshot) {
     for x in s.store_accounts {
@@ -177,10 +182,15 @@ pub fn notices(mut a: App, s: gn.contract.Snapshot) {
     }
     if mark != a.seen.launch {
         a.seen.launch = mark.clone()
+        if s.launch is .Some(x) && x.failed is .Some(e) && gn.contract.is_emulated_key(x.entry_key) {
+            // A start from the home page or the search has no other place that shows it.
+            let title = a.t1("Notify::Couldn't start {}", launched_name(l, x.entry_key))
+            let body = launch_problem(a, e, true)
+            let actions: Vec<(str, Msg)> = if e is .FileMissing { [(a.t("Library::Rescan"), .Lib(.Scan))] } else { [(a.t("Detail::Emulators…"), .Settings(.Emulators))] }
+            a.toast(Toast { id: "launch", tone: .Danger, title, body, actions: move actions })
+        }
         if s.launch is .Some(x) && x.failed is .Some(e) && e is .Incomplete && gn.contract.is_manual_key(x.entry_key) {
-            let name = x.entry_key.clone()
-            for p in l.palette { if p.key == x.entry_key { name = p.title.clone() } }
-            let title = a.t1("Notify::Couldn't start {}", name)
+            let title = a.t1("Notify::Couldn't start {}", launched_name(l, x.entry_key))
             let body = a.t("Notify::The executable was not found.")
             let locate = a.t("Notify::Locate executable")
             let log = a.t("Notify::View log")
@@ -201,7 +211,7 @@ pub fn local_error(a: App, text: str) -> str {
         .NotHere => "drmFree.problemNotHere", .BadTarget => "drmFree.problemBadTarget", .Changed => "drmFree.problemChanged"
         .PickerFailed => "drmFree.problemPickerFailed", .GameListMissing => "drmFree.problemGameListMissing", .FolderUnreadable => "drmFree.problemFolderUnreadable"
         .Overlap => "drmFree.problemOverlap", .DiskFailed => "drmFree.problemDiskFailed", .LinkInBackup => "drmFree.problemLinkInBackup"
-        .StopUnknown => "drmFree.problemStopUnknown", .GameRunning => "drmFree.problemGameRunning", .NeedsPlace => "drmFree.problemNeedsPlace"
+        .StopUnknown => "drmFree.problemStopUnknown", .GameRunning => "drmFree.problemGameRunning", .EmulatorRunning => "drmFree.problemEmulatorRunning", .NeedsPlace => "drmFree.problemNeedsPlace"
         .HelperMissing => "drmFree.problemHelperMissing", .HelperFailed => "drmFree.problemHelperFailed", .ChooseProfile => "drmFree.problemChooseProfile"
         .PreviewFailed => "drmFree.problemPreviewFailed", .VersionMissing => "drmFree.problemVersionMissing", .RestorePreviewFailed => "drmFree.problemRestorePreviewFailed"
         .RecoveryFailed => "drmFree.problemRecoveryFailed", .RestorePartial => "drmFree.problemRestorePartial", .Busy => "drmFree.problemBusy"

@@ -36,6 +36,8 @@ pub struct Scenario {
     pub rating: str = ""
     /// The game whose session just ended.
     pub recap: str = ""
+    /// The account of GameNode has no RetroAchievements account.
+    pub no_progress: bool = false
     /// The first page offers the summary of the last month.
     pub summary: bool = false
 }
@@ -62,6 +64,7 @@ fn providers(s: Scenario) -> Vec<gn.library.ProviderRef> {
         out.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", icon: "folder", can_install: false })
         out.push(gn.library.ProviderRef { id: "dolphin", name: "Dolphin", can_install: false })
     }
+    if s.library == "emulated" { out.push(gn.library.ProviderRef { id: EMULATED.clone(), name: if s.pt_br { "Emulado" } else { "Emulated" }, icon: "device-gamepad", can_install: false }) }
     out
 }
 
@@ -69,7 +72,7 @@ struct Made { cache: gn.library.Cache, covers: Vec<(str, str)> = [], playtime: M
 
 fn put(mut c: Made, move e: gn.library.Entry, cover_n: u64, seconds: Option<i64>, last: Option<i64>) {
     c.covers.push((e.key.clone(), cover(cover_n)))
-    c.playtime.insert(e.key.clone(), gn.contract.PlaytimeView { seconds, source: .Store, last_played_at: last })
+    c.playtime.insert(e.key.clone(), gn.contract.PlaytimeView { seconds, source: if e.provider == EMULATED { .Internal } else { .Store }, last_played_at: last })
     c.cache.entries.push(move e)
 }
 
@@ -133,6 +136,7 @@ fn world(s: Scenario, now: i64) -> Made {
         payload: gn.contract.SavedViewPayload { filters: gn.contract.LibraryFilters { stores: ["steam"], playtime: .AtLeast10h }, sort: gn.contract.Sort { key: .Playtime, direction: .Descending }, group: .Store }
     }]
     if s.library == "variants" { variants(mut c, now) }
+    if s.library == "emulated" { put_emulated(mut c, now) }
     // Games that nobody played here yet.
     if s.library == "fresh" { c.playtime = Map.new(); c.running = Map.new() }
     c
@@ -230,6 +234,14 @@ fn achievements(now: i64) -> Vec<gn.contract.AchievementRecord> {
         })
     }
     out
+}
+
+const EMULATED_UNLOCKED: u64 = 24
+const EMULATED_ALL: u64 = 41
+
+/// The achievements of an emulated game: they have points, and none is hidden.
+fn emulated_achievements(now: i64) -> Vec<gn.contract.AchievementRecord> {
+    [gn.contract.AchievementRecord { hidden: false, name: "Achievement ${a.position + 1u64}", description: "Fictional milestone ${a.position + 1u64}.", points: .Some(if a.position % 4u64 == 3u64 { 25u64 } else { 5u64 }), ..a.clone() } for a in achievements(now) if a.position < 24u64 || a.position > 40u64]
 }
 
 fn allowed(id: str, reason: str) -> gn.contract.PluginPermission { gn.contract.PluginPermission { id: id.clone(), granted: true, required: true, reason: reason.clone() } }

@@ -82,6 +82,21 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .DropBackup(id) => { run(tx, sql"DELETE FROM backup_jobs WHERE id = ${id}")? }
         .BackupVersion(m) => { run(tx, sql"INSERT OR REPLACE INTO backup_versions (owner, profile, backup_id, reason, play_seconds, created_at) VALUES (${m.installation}, ${m.profile}, ${m.backup}, ${word(m.reason)}, ${m.seconds}, ${m.created})")? }
 
+        .Emulator(e) => save_emulator(tx, e)?
+        .DropEmulator(id) => { run(tx, sql"DELETE FROM emulators WHERE id = ${id}")? }
+        .ConsoleEmulator { console, pick } => save_console_pick(tx, console, pick)?
+        .GameEmulator { game, pick } => save_game_pick(tx, game, pick)?
+        .GameFolder(f) => save_game_folder(tx, f)?
+        .EmulatedGames(list) => save_emulated_games(tx, list)?
+        .DropEmulatedGame(id) => { run(tx, sql"DELETE FROM emulated_games WHERE id = ${id}")? }
+        .CloseOffer(id) => run(tx, sql"INSERT OR IGNORE INTO closed_offers (id) VALUES (${id})")?
+        .EmulatedMatches { account, list } => save_emulated_matches(tx, account, list)?
+        .ProgressAccount { account, name } => {
+            need_account(tx, account)?
+            let id: Option<str> = if name.is_empty() { .None } else { .Some(name.clone()) }
+            run(tx, sql"UPDATE accounts SET retroachievements_account = ${id} WHERE id = ${account}")?
+        }
+
         .Tools(t) => save_tools(tx, t)?
 
         .PluginOn { id, on } => { if on { run(tx, sql"DELETE FROM disabled_plugins WHERE plugin_id = ${id}")? } else { run(tx, sql"INSERT OR IGNORE INTO disabled_plugins (plugin_id) VALUES (${id})")? } }

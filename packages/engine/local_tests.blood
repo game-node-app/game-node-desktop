@@ -476,6 +476,7 @@ layer gn.os.Desk.Saves(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk ne
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
     fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
     fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes(rules)? }
+    fn arguments(pid: u32) -> Vec<str> fails { gn.os.DeskError } { gn.os.Desk.arguments(pid)? }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
     fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { gn.os.Desk.programs(folder)? }

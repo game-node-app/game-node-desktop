@@ -54,6 +54,9 @@ pub shareable service Desk {
     fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { DeskError }
     /// Every running program. Only Linux uses `rules`.
     fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError }
+    /// The arguments of a running program; the first one is the program. They can have secrets of the user: never
+    /// log or keep them.
+    fn arguments(pid: u32) -> Vec<str> fails { DeskError } { fail DeskError.Unsupported }
     fn inspect(path: str) -> FileFacts fails { DeskError }
     /// The full path of a folder, without links.
     fn folder(path: str) -> str fails { DeskError }
@@ -230,6 +233,12 @@ pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.ta
         for r in rules { parts.push(rule_text(r)?) }
         // An empty list would say that every game ended.
         read_processes(std.text.from_utf8(work(6i32, parts)?) ?? fail DeskError.Failed)
+    }
+    fn arguments(pid: u32) -> Vec<str> fails { DeskError } {
+        let text = work_text(17i32, ["$pid"])?
+        let list = text.split("\0")
+        // Each one ends with the sign, so the last part is empty.
+        [list[n].clone() for n in 0..list.len() if n + 1u64 < list.len()]
     }
     fn inspect(path: str) -> FileFacts fails { DeskError } { read_facts(work_text(10i32, [path.clone()])?) ?? fail DeskError.Failed }
     fn folder(path: str) -> str fails { DeskError } { work_text(11i32, [path.clone()])? }

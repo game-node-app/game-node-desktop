@@ -84,3 +84,24 @@ test "the mock has months and years, and offers the last month once" {
     w.send(.Summary(.Close))
     assert w.snap.summary is .None
 }
+
+test "the emulated games of the mock have every kind of trouble, and a watched page" {
+    let w = World.new(Scenario { library: "emulated" }, 1_763_000_000)
+    let .Some(l) = w.snap.library.clone() else { assert false; return }
+    let rows = l.rows.filter(|r| gn.contract.is_emulated_key(r.key))
+    assert rows.any(|r| r.trouble is .None) && rows.any(|r| r.trouble is .Some(t) && t is .FileMissing) && rows.any(|r| r.trouble is .Some(t) && t is .EmulatorMissing(_)) && rows.any(|r| r.trouble is .Some(t) && t is .NoEmulator)
+    let consoles: Vec<str> = []
+    for r in rows { if !consoles.contains(r.console) { consoles.push(r.console.clone()) } }
+    assert consoles.len() >= 3u64
+    assert w.snap.emulation.emulators.is_empty()
+    w.send(.Emulation(.Watch(true)))
+    assert w.snap.emulation.emulators.len() == 4u64 && w.snap.emulation.consoles.any(|x| x.missing)
+}
+
+test "an emulated game has the same counts in its details and in its list" {
+    let w = World.new(Scenario { library: "emulated" }, 1_800_000_000)
+    let key = gn.contract.entry_key(EMULATED, "castle")
+    w.send(.Library(.Select { key: key.clone(), mode: .Replace }))
+    w.send(.LoadAchievements(key))
+    assert w.snap.library is .Some(l) && l.detail is .Some(d) && d.achievements is .Some(s) && w.snap.achievements is .Some(a) && a.all == s.total && a.unlocked == s.unlocked && a.all == a.achievements.len()
+}

@@ -32,6 +32,7 @@ jobs:
           name: generated
       - run: scripts/gnb texts --check
       - run: scripts/gnb icons --check
+      - run: scripts/gnb emulators --check
       - name: Look for a note of the change
         if: github.event_name == 'pull_request'
         env:

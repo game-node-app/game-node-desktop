@@ -307,7 +307,7 @@ pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
     if !valid_version(m.version) { fail no("version", m.version) }
     if !valid_version(m.api.min) || !valid_version(m.api.max) || compare(m.api.min, m.api.max) > 0 { fail no("api", "${m.api.min}-${m.api.max}") }
     match m.provider_id {
-        .Some(p) => { if !(m.kind is .Provider) || !all_in(p, "-_") || p.len() > 48u64 || (!official && one_of(p, ["manual", "drm-free"])) { fail no("provider_id", p) } }
+        .Some(p) => { if !(m.kind is .Provider) || !all_in(p, "-_") || p.len() > 48u64 || (!official && one_of(p, ["manual", "drm-free", "emulated"])) { fail no("provider_id", p) } }
         .None => { if m.kind is .Provider { fail no("provider_id", "") } }
     }
     if m.targets.is_empty() || m.targets.len() > 16u64 { fail no("targets", "") }

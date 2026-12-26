@@ -1,0 +1,403 @@
+/// The screens of emulated games: the settings page, its windows, the library and the details.
+namespace gn.views
+
+fn emulators_pane(r: Rig) -> str { "settings/at/win/c/body/b/pane/p${r.a.visit}" }
+
+fn emulation_view() -> gn.contract.EmulationView {
+    let own = gn.contract.EmulatorForm { id: "own", name: "Own", program: "/emu/own", consoles: ["ps2"], extensions: "iso", arguments: "{game}" }
+    gn.contract.EmulationView {
+        open: true
+        emulators: [
+            gn.contract.EmulatorView { id: "ra", name: "RetroArch", place: "/bin/retroarch", cores: 2u64 }
+            gn.contract.EmulatorView { id: "ps", name: "PCSX2", place: "net.pcsx2.PCSX2", flatpak: true, available: false, removable: true }
+            gn.contract.EmulatorView { id: "own", name: "Own", place: "/emu/own", known: false, removable: true, form: own }
+        ]
+        folders: [
+            gn.contract.GameFolderView { id: "f1", path: "/roms/snes", console: "snes", console_name: "Super Nintendo", games: 2u64, read_at: .Some(100) }
+            gn.contract.GameFolderView { id: "f2", path: "/away/ps2", console: "ps2", console_name: "PlayStation 2", games: 1u64, removed: 1u64, state: .Unavailable }
+        ]
+        consoles: [
+            gn.contract.ConsoleView { id: "snes", name: "Super Nintendo", games: 2u64, uses: "RetroArch · Snes9x", options: [emulator_option("ra", "snes9x", "RetroArch · Snes9x"), emulator_option("ra", "bsnes", "RetroArch · bsnes")] }
+            gn.contract.ConsoleView { id: "ps2", name: "PlayStation 2", games: 1u64, uses: "PCSX2", missing: true, choice: .Some(gn.contract.EmulatorChoice { emulator: "ps" }), options: [emulator_option("own", "", "Own")] }
+            gn.contract.ConsoleView { id: "saturn", name: "Saturn", games: 1u64 }
+        ]
+        names: [gn.contract.ConsoleName { id: "ps2", name: "PlayStation 2" }, gn.contract.ConsoleName { id: "saturn", name: "Saturn" }, gn.contract.ConsoleName { id: "snes", name: "Super Nintendo" }]
+    }
+}
+
+fn emulator_option(emulator: str, core: str, name: str) -> gn.contract.EmulatorOption { gn.contract.EmulatorOption { choice: gn.contract.EmulatorChoice { emulator: emulator.clone(), core: core.clone() }, name: name.clone() } }
+
+fn emulation_snapshot(e: gn.contract.EmulationView) -> gn.contract.Snapshot { gn.contract.Snapshot { emulation: e.clone(), ..home_snapshot(someone()) } }
+
+/// The page "Emulators", in a window that is high enough for all of it.
+fn emulators_rig(e: gn.contract.EmulationView) -> Rig {
+    let a = App {}
+    a.show(emulation_snapshot(e))
+    let r = rig(move a)
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.send_msg(.Settings(.Emulators))
+    r
+}
+
+fn Rig.shows(mut r: Rig, e: gn.contract.EmulationView) { r.a.show(emulation_snapshot(e)); r.again() }
+
+fn asked(r: Rig, what: (gn.contract.EmulationInput) -> bool) -> bool { r.a.out.any(|c| c is .Emulation(x) && what(x)) }
+
+test "the engine watches the emulators only while their page is open" {
+    let a = App {}
+    a.show(emulation_snapshot(gn.contract.EmulationView {}))
+    watch_emulators(mut a)
+    assert a.out.is_empty()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut a, .Settings(.Emulators), mut cmds)
+    watch_emulators(mut a)
+    watch_emulators(mut a)
+    assert a.out.filter(|c| c is .Emulation(x) && x is .Watch(true)).len() == 1u64
+    update(mut a, .Settings(.General), mut cmds)
+    watch_emulators(mut a)
+    assert a.out.filter(|c| c is .Emulation(x) && x is .Watch(false)).len() == 1u64
+}
+
+test "the page shows emulators, folders and what opens each console" {
+    let r = emulators_rig(emulation_view())
+    let pane = emulators_pane(r)
+    for x in ["emulators/ra", "emulators/ps", "emulators/own", "folders/f1", "folders/f2", "consoles/snes", "consoles/ps2", "consoles/saturn"] { assert r.has("$pane/$x") }
+    r.click("$pane/emulators/h/b")
+    assert asked(r, |x| x is .PickProgram(p) && p is .None)
+    r.click("$pane/folders/h/b")
+    assert asked(r, |x| x is .PickFolder)
+    // An empty page still has both ways to start, and no list of consoles.
+    let none = emulators_rig(gn.contract.EmulationView { open: true })
+    let pane = emulators_pane(none)
+    assert none.has("$pane/emulators/h/b") && none.has("$pane/folders/h/b") && !none.has("$pane/consoles")
+}
+
+test "each console and each folder has its choices" {
+    let r = emulators_rig(emulation_view())
+    // The first item gives the choice back to the app.
+    let items = console_emulator_menu(r.a, "snes")
+    assert items.len() == 3u64 && items[0].checked == Option.Some(true)
+    assert items[2].msg is .Some(m) && m is .Do(c) && c is .Emulation(x) && x is .ChooseForConsole { console, choice } && console == "snes" && choice == Option.Some(gn.contract.EmulatorChoice { emulator: "ra", core: "bsnes" })
+    let ps2 = console_emulator_menu(r.a, "ps2")
+    assert ps2[0].checked == Option.Some(false) && ps2[0].msg is .Some(m) && m is .Do(c) && c is .Emulation(x) && x is .ChooseForConsole { choice, .. } && choice is .None
+    let consoles = folder_console_menu(r.a, "f1")
+    assert [i.checked for i in consoles] == [Option.Some(false), .Some(false), .Some(true)]
+    // Only a folder with removed games offers them again, and to stop with a folder asks first.
+    assert game_folder_menu(r.a, "f1").len() == 1u64 && game_folder_menu(r.a, "f2").len() == 2u64
+    r.send_msg(.Show(.RemoveGameFolder("f2")))
+    assert !asked(r, |x| x is .RemoveFolder(_))
+    r.key(.Escape)
+    assert !r.a.showing(.RemoveGameFolder("f2")) && r.a.showing(.Settings) && !asked(r, |x| x is .RemoveFolder(_))
+    // An emulator that a search finds has no menu; an own one can also be changed.
+    assert emulator_menu(r.a, "ra").is_empty() && emulator_menu(r.a, "ps").len() == 1u64 && emulator_menu(r.a, "own").len() == 2u64
+}
+
+test "offered folders wait for a console, and Escape adds nothing" {
+    let e = emulation_view()
+    e.offers = [gn.contract.FolderOffer { id: "o1", path: "/roms/snes", console: "snes" }, gn.contract.FolderOffer { id: "o2", path: "/roms/other" }]
+    let r = emulators_rig(emulation_view())
+    r.shows(e)
+    assert r.a.showing(.FolderOffers)
+    // Only the folder with a known console has the mark.
+    r.click("offers/at/win/c/foot/a")
+    assert asked(r, |x| x is .AddFolders(l) && l.len() == 1u64 && l[0].id == "o1" && l[0].console == "snes")
+    // The mark without a console cannot go on; the console makes it ready.
+    r.a.out = []
+    r.send_msg(.Set { name: "offer:o2", value: "1" })
+    r.click("offers/at/win/c/foot/a")
+    assert !asked(r, |x| x is .AddFolders(_))
+    r.send_msg(.Set { name: "offer-console:o2", value: "ps2" })
+    r.click("offers/at/win/c/foot/a")
+    assert asked(r, |x| x is .AddFolders(l) && l.len() == 2u64 && l[1].console == "ps2")
+    r.a.out = []
+    r.key(.Escape)
+    assert !r.a.showing(.FolderOffers) && r.a.showing(.Settings)
+    assert asked(r, |x| x is .AddFolders(l) && l.is_empty())
+    // The engine took them away, so a later offer starts new.
+    r.shows(emulation_view())
+    r.shows(e)
+    assert r.a.showing(.FolderOffers) && !offer_on(r.a, "o2")
+}
+
+test "the form of an emulator says what is missing, and closes when it is saved" {
+    let r = emulators_rig(emulation_view())
+    let e = emulation_view()
+    e.draft = .Some(gn.contract.EmulatorForm { id: "new", program: "/emu/new" })
+    r.shows(e)
+    assert r.a.showing(.EmulatorForm) && r.a.text("em-program") == "/emu/new" && r.a.text("em-arguments") == "{game}"
+    r.send_msg(.Set { name: "em-consoles", value: "ps2" })
+    r.a.set_text("em-name", "Mine")
+    r.again()
+    r.click("emulator/at/win/c/foot/s")
+    assert asked(r, |x| x is .SaveEmulator(f) && f.id == "new" && f.name == "Mine" && f.consoles == ["ps2"] && f.program == "/emu/new")
+    // Each answer is under its own field, and what the user typed stays.
+    let body = "emulator/at/win/c/body/b"
+    for (why, at) in [
+        (gn.contract.EmulationProblem.NameMissing, "$body/em-name"), (gn.contract.EmulationProblem.BadProgram, "$body/pr/em-program"), (.ConsoleMissing, "$body/consoles")
+        (.ExtensionsMissing, "$body/em-extensions"), (.GameMissing, "$body/em-arguments")
+    ] {
+        e.problem = .Some(why)
+        r.shows(e)
+        assert r.has("$at/n") && r.a.text("em-name") == "Mine" && r.a.showing(.EmulatorForm)
+    }
+    e.problem = .None
+    r.shows(e)
+    assert !r.has("$body/em-name/n") && !r.has("$body/pr/em-program/n") && !r.has("$body/consoles/n")
+    e.draft = .None
+    e.saved = 1u64
+    r.shows(e)
+    assert !r.a.showing(.EmulatorForm) && r.a.showing(.Settings)
+}
+
+test "Escape closes the form of an emulator and gives the draft back" {
+    let r = emulators_rig(emulation_view())
+    r.send_msg(.EditEmulator("own"))
+    assert r.a.showing(.EmulatorForm) && r.a.text("em-name") == "Own" && form_consoles(r.a) == ["ps2"]
+    r.a.out = []
+    r.key(.Escape)
+    assert !r.a.showing(.EmulatorForm) && r.a.showing(.Settings)
+    assert asked(r, |x| x is .DiscardDraft) && !asked(r, |x| x is .SaveEmulator(_))
+}
+
+test "an import opens the same window, tells what stays out, and can be closed" {
+    let e = emulation_view()
+    e.imports = [gn.contract.ImportView { id: "x", name: "RetroArch", folders: 2u64 }]
+    let r = emulators_rig(e)
+    let pane = emulators_pane(r)
+    r.click("$pane/imports/x/s/r/c/c/take")
+    assert asked(r, |x| x is .OpenImport(id) && id == "x")
+    r.click("$pane/imports/x/s/r/c/c/close")
+    assert asked(r, |x| x is .CloseImport(id) && id == "x")
+    e.offers = [gn.contract.FolderOffer { id: "o1", path: "/roms/snes", console: "snes" }]
+    e.skipped = [gn.contract.SkippedList { name: "Favorites", why: .NoConsole }]
+    r.shows(e)
+    assert r.has("offers/at/win/c/body/b/out/t") && r.has("offers/at/win/c/foot/a")
+    // Without games to take over there is no part for them.
+    let none = emulators_rig(emulation_view())
+    assert !none.has("${emulators_pane(none)}/imports")
+}
+
+// ---- The library and the details -----------------------------------------------------------------
+
+const ROM: str = "emulated:g1"
+
+fn emulated_snapshot(trouble: Option<gn.contract.PlayTrouble>) -> gn.contract.Snapshot {
+    let s = home_snapshot(someone())
+    let row = gn.contract.Row { key: ROM, title: "Castle", detected_name: "Castle", provider: gn.contract.EMULATED_PROVIDER, provider_name: "Emulated", installed: true, console: "Super Nintendo", trouble: trouble.clone(), status: .Matched { game_id: 7u64, source: .Automatic } }
+    let e = gn.contract.EmulatedDetail { console: "Super Nintendo", file: "Castle (USA).sfc", area: "USA", title: "Castle", emulator: "RetroArch · Snes9x", options: [emulator_option("ra", "snes9x", "RetroArch · Snes9x"), emulator_option("ra", "bsnes", "RetroArch · bsnes")] }
+    let off = gn.contract.Availability.Disabled(.NoInstallRule)
+    if s.library.clone() is .Some(l) {
+        s.library = .Some(gn.contract.LibraryView {
+            rows: [row.clone()], selected: [ROM], palette: [gn.contract.PaletteEntry { key: ROM, title: "Castle", provider_name: "Emulated", console: "Super Nintendo", installed: true }]
+            detail: .Some(gn.contract.DetailView { row, install_dir: "/roms/snes", emulated: .Some(e) })
+            actions: gn.contract.Actions { play: if trouble is .Some(_) { .Disabled(.TargetUnavailable) } else { .Available }, install: off, uninstall: .Disabled(.NoUninstallRule) }
+            ..l
+        })
+    }
+    s
+}
+
+fn emulated_rig(trouble: Option<gn.contract.PlayTrouble> = .None) -> Rig {
+    let a = App {}
+    a.show(emulated_snapshot(trouble))
+    a.page = .Library
+    let r = rig(move a)
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1800.0)
+    r.draws()
+    r.again()
+    r
+}
+
+const DETAIL: str = "shell/body/detail/in/one/body"
+
+test "the details of an emulated game have its emulator and nothing of a store" {
+    let r = emulated_rig()
+    assert r.has("$DETAIL/em/rows/em/c")
+    assert !r.has("$DETAIL/pc/rows/tools")
+    let items = game_emulator_menu(r.a, ROM)
+    assert items.len() == 3u64 && items[0].checked == Option.Some(true)
+    assert items[2].msg is .Some(m) && m is .Do(c) && c is .Emulation(x) && x is .ChooseForGame { key, choice } && key == ROM && choice is .Some(n) && n.core == "bsnes"
+}
+
+/// The details of a game that RetroAchievements knows.
+fn progress_rig(link: gn.contract.ProgressLink, had: Option<gn.contract.AchievementSummary>) -> Rig {
+    let r = emulated_rig()
+    let s = emulated_snapshot(.None)
+    if s.library.clone() is .Some(l) { if l.detail is .Some(d) { if d.emulated is .Some(e) {
+        let e = gn.contract.EmulatedDetail { progress: .Some(gn.contract.ProgressView { name: "RetroAchievements", link }), ..e.clone() }
+        s.library = .Some(gn.contract.LibraryView { detail: .Some(gn.contract.DetailView { achievement_backend: true, achievements: had.clone(), emulated: .Some(e), ..d.clone() }), ..l.clone() })
+    } } }
+    r.a.show(s)
+    r.again()
+    r
+}
+
+test "the achievements of an emulated game say what is missing" {
+    // A game that nobody knows has no part about them.
+    let r = emulated_rig()
+    assert !r.has("$DETAIL/ac") && !r.has("$DETAIL/stats/c")
+    let part = "$DETAIL/ac/b"
+    let r = progress_rig(.NotConnected, .None)
+    assert r.has("$part/connect") && !r.has("$part/in") && !r.has("$DETAIL/ac/sh/a") && r.has("$DETAIL/stats/c")
+    r.click("$part/connect")
+    assert r.a.out.any(|c| c is .OpenWeb(p) && p is .Connections)
+    let r = progress_rig(.SignedOut, .None)
+    assert r.has("$part/in") && !r.has("$part/connect")
+    r.click("$part/in")
+    assert r.a.page is .SignIn
+    for link in [gn.contract.ProgressLink.Ready, .Unreachable] { let r = progress_rig(link, .None); assert r.has("$part/t") && !r.has("$part/in") && !r.has("$part/connect") && r.has("$DETAIL/ac/sh/a") }
+    // The messages name RetroAchievements, and not "Emulated".
+    for link in [gn.contract.ProgressLink.NotConnected, .SignedOut] { for pt in [false, true] {
+        let a = App { loc: if pt { .PtBr } else { .En } }
+        assert progress_needs(a, "RetroAchievements", link).contains("RetroAchievements")
+        assert ach_note(a, gn.contract.AchievementListView { link, provider_name: "RetroAchievements" }, 0u64) == progress_needs(a, "RetroAchievements", link)
+    } }
+    assert ach_note(App {}, gn.contract.AchievementListView { link: .Unreachable }, 0u64) == "Achievements could not be loaded."
+    // A saved list stays when a new one cannot be read.
+    let r = progress_rig(.Unreachable, .Some(gn.contract.AchievementSummary { state: .Ready, unlocked: 1u64, total: 2u64, last_success_at: .Some(50), failure: .Some(.Unreachable) }))
+    assert r.has("$part/bar/f") && r.has("$part/e") && r.has("$part/at")
+    r.click("$DETAIL/ac/sh/a")
+    assert r.a.out.any(|c| c is .LoadAchievements(k) && k == ROM)
+}
+
+test "the full list of an emulated game has points, or a way to connect" {
+    let r = emulated_rig()
+    let s = emulated_snapshot(.None)
+    let list = gn.contract.AchievementListView { entry_key: ROM, provider_name: "RetroAchievements", has_provider_page: true }
+    s.achievements = .Some(gn.contract.AchievementListView { link: .NotConnected, ..list.clone() })
+    r.a.show(s.clone())
+    r.again()
+    r.click("achievements/at/win/c/body/b/no/connect")
+    assert r.a.out.any(|c| c is .OpenWeb(p) && p is .Connections)
+    s.achievements = .Some(gn.contract.AchievementListView { state: .Some(.Ready), all: 1u64, unlocked: 1u64, achievements: [gn.contract.AchievementRecord { id: "1", name: "Won", unlocked: true, points: .Some(5u64) }], ..list })
+    r.a.show(s)
+    r.again()
+    assert !r.has("achievements/at/win/c/body/b/no")
+    r.click("achievements/at/win/c/foot/o")
+    assert r.a.out.any(|c| c is .OpenAchievementPage(k) && k == ROM)
+}
+
+test "the page tells how many games were not checked for achievements" {
+    let r = emulators_rig(emulation_view())
+    let at = "${emulators_pane(r)}/folders"
+    assert !r.has("$at/unread")
+    r.shows(gn.contract.EmulationView { unread: 2u64, ..emulation_view() })
+    assert r.has("$at/unread")
+}
+
+test "what an emulated game needs is said beside Play" {
+    for (t, text) in [
+        (gn.contract.PlayTrouble.FileMissing, "file"), (gn.contract.PlayTrouble.EmulatorMissing("PCSX2"), "PCSX2"), (gn.contract.PlayTrouble.NoEmulator, "emulator")
+    ] {
+        let r = emulated_rig(.Some(t.clone()))
+        assert play_trouble(r.a, t).contains(text)
+        assert r.has("$DETAIL/act/why") && r.has("$DETAIL/act/fix")
+        // Enter and a double click do not start it.
+        r.a.out = []
+        r.send_msg(.Activate)
+        assert !r.a.out.any(|c| c is .Launch { .. })
+    }
+}
+
+test "the menus of an emulated game offer only what works" {
+    for (menu, name) in [(Menu.Game, "game-menu"), (Menu.More, "more-menu")] {
+        let at = ui.Rect { x: 300.0, y: 100.0, w: 30.0, h: 30.0 }
+        let r = emulated_rig()
+        r.send_msg(.Open { menu: menu.clone(), at })
+        let total = menu_rows(r, name)
+        assert total > 8u64
+        let (plays, titles, removes) = (false, false, false)
+        for n in 0..total {
+            let r = emulated_rig()
+            r.send_msg(.Open { menu: menu.clone(), at })
+            r.a.out = []
+            let .Some(b) = r.w.rect_of(place("$name/at/m").index(n)) else { continue }
+            r.send(.Down { x: b.x + 20.0, y: b.y + b.h / 2.0 })
+            r.send(.Up { x: b.x + 20.0, y: b.y + b.h / 2.0 })
+            assert !r.a.out.any(|c| c is .Launch { kind, .. } && kind is .Install | .Uninstall)
+            assert !r.a.out.any(|c| c is .Tool(_) | .LoadAchievements(_))
+            // Save protection is a page of the settings.
+            assert !r.a.showing(.Settings)
+            if r.a.out.any(|c| c is .Launch { kind, .. } && kind is .Play) { plays = true }
+            if r.a.showing(.GameTitle(ROM)) { titles = true }
+            if r.a.showing(.RemoveLocal(ROM)) { removes = true }
+        }
+        assert plays && titles && removes
+    }
+}
+
+test "a new title goes to the engine with Enter, and Escape keeps the old one" {
+    let r = emulated_rig()
+    r.send_msg(.Show(.GameTitle(ROM)))
+    assert r.a.text("game-title") == "Castle"
+    r.key(.Escape)
+    assert !r.a.showing(.GameTitle(ROM)) && !asked(r, |x| x is .SetTitle { .. })
+    r.send_msg(.Show(.GameTitle(ROM)))
+    r.a.set_text("game-title", "Castle II")
+    r.again()
+    r.focus("title/at/d/f/f/in")
+    r.key(.Enter)
+    assert !r.a.showing(.GameTitle(ROM)) && asked(r, |x| x is .SetTitle { key, title } && key == ROM && title == "Castle II")
+}
+
+test "the search in the palette tells games of two consoles apart" {
+    let r = emulated_rig()
+    r.a.set_text("palette", "castle")
+    assert hits(r.a).any(|h| h.label == "Castle" && h.found is .Game { note, .. } && note.contains("Super Nintendo"))
+}
+
+test "a start that failed is told on every page, once" {
+    let a = App {}
+    a.show(emulated_snapshot(.None))
+    for (e, rescans) in [(gn.contract.LaunchError.FileMissing, true), (gn.contract.LaunchError.EmulatorMissing, false), (gn.contract.LaunchError.Failed, false)] {
+        a.show(gn.contract.Snapshot { launch: .Some(gn.contract.LaunchStatus { entry_key: ROM, kind: .Play }), ..emulated_snapshot(.None) })
+        assert a.toasts.is_empty()
+        let bad = gn.contract.Snapshot { launch: .Some(gn.contract.LaunchStatus { entry_key: ROM, kind: .Play, failed: .Some(e) }), ..emulated_snapshot(.None) }
+        a.show(bad.clone())
+        assert a.toasts.len() == 1u64 && a.toasts[0].title.contains("Castle") && a.toasts[0].body == launch_problem(a, e, true)
+        assert (a.toasts[0].actions[0].1 is .Lib(_)) == rescans
+        a.toasts = []
+        a.show(bad)
+        assert a.toasts.is_empty()
+    }
+}
+
+/// Shows an emulated game with these saves: with a copy when there is a profile, and with a restore to confirm.
+fn show_saves(mut r: Rig, x: gn.contract.EmulatedSaves, profile: bool, restore: bool) {
+    let s = emulated_snapshot(.None)
+    s.info.windows = true
+    s.local.emulated_saves = [x.clone()]
+    if profile {
+        s.local.profiles = [gn.contract.SaveProfile { id: "p", installation: x.owner.clone(), title: "PCSX2", files: ["/emu/memcards/one.ps2"], support: .Supported }]
+        s.local.versions = [gn.contract.BackupVersion { installation: x.owner.clone(), profile: "p", id: "b1", label: "b1", created_at: .Some(10) }]
+    }
+    if restore { s.local.restore = .Some(gn.contract.RestorePlan { installation: x.owner.clone(), profile: "p", backup: "b1", targets: ["/emu/memcards/one.ps2"] }) }
+    r.a.show(s)
+    r.send_msg(.None)
+}
+
+test "the saves of an emulated game name its emulator, and a restore says what it replaces" {
+    let r = emulated_rig()
+    let own = gn.contract.EmulatedSaves { entry_key: ROM, owner: ROM, emulator: "RetroArch" }
+    let shared = gn.contract.EmulatedSaves { entry_key: ROM, owner: "emulator:ps", emulator: "PCSX2", shared: true }
+    let body = "saves/at/win/c/body/b"
+    show_saves(mut r, own, true, false)
+    r.send_msg(open_saves(ROM))
+    assert r.has("$body/on") && !r.has("$body/all") && !r.has("$body/where") && r.has("$body/list")
+    assert r.a.out.any(|c| c is .Local(.LoadHistory(id)) && id == ROM)
+    show_saves(mut r, shared, true, false)
+    assert r.has("$body/all") && !r.has("$body/where")
+    r.a.out = []
+    r.click("saves/at/win/c/foot/now")
+    assert r.a.out.any(|c| c is .Local(.BackUp(id)) && id == "emulator:ps")
+    show_saves(mut r, shared, true, true)
+    assert r.has("$body/plan") && r.has("$body/all") && !r.has("$body/cloud")
+    show_saves(mut r, own, true, true)
+    assert r.has("$body/plan") && !r.has("$body/all") && !r.has("$body/cloud")
+    // An emulator of the user: first its place.
+    show_saves(mut r, gn.contract.EmulatedSaves { known: false, ..shared.clone() }, false, false)
+    assert r.has("$body/where") && !r.has("$body/first") && !r.has("$body/all")
+    r.a.out = []
+    r.click("saves/at/win/c/foot/now")
+    assert r.a.out.is_empty()
+}

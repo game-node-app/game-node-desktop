@@ -35,6 +35,8 @@ pub struct MeasuredSent {
     pub confirmed: bool = false
     pub refused_game: Option<u64> = .None
     pub refused_at: Option<i64> = .None
+    /// The platform that GameNode has for this counter; 6 is PC.
+    pub platform: u64 = 6
 }
 
 /// The play time of a game that another computer of the account measured.
@@ -55,6 +57,9 @@ pub struct PlayDocs {
     pub sent: Vec<Sent> = []
     pub summary: Option<gn.contract.SyncSummary> = .None
     pub names: Vec<(str, Inferred)> = []
+    pub emulated: Vec<EmulatedMatch> = []
+    /// The account of RetroAchievements whose progress is saved; empty for none.
+    pub progress_account: str = ""
     pub measured: Vec<MeasuredSent> = []
     pub elsewhere: Vec<Elsewhere> = []
     pub ratings: Vec<WaitingRating> = []
@@ -127,6 +132,73 @@ pub struct LocalDocs {
     pub checked: Option<i64> = .None
 }
 
+// --- emulated games ----------------------------------------------------------------------------
+
+/// An emulator that was found, or that the user chose or described.
+@derive(Eq, std.Json)
+pub struct Emulator {
+    pub id: str
+    /// Its id in the data of `gn.emulation`; empty when the user described it.
+    pub definition: str = ""
+    pub name: str
+    /// A path, or the id of a Flatpak.
+    pub program: str
+    pub flatpak: bool = false
+    /// The user chose it, so a search never drops it.
+    pub chosen: bool = false
+    /// The last three are only for one without a definition.
+    pub consoles: Vec<str> = []
+    pub extensions: Vec<str> = []
+    pub arguments: Vec<str> = []
+}
+
+@derive(Eq, std.Json)
+pub struct GameFolder { pub id: str, pub path: str, pub console: str, pub removed: bool = false, pub read_at: Option<i64> = .None }
+
+@derive(Eq, std.Json)
+pub struct EmulatedGame {
+    pub id: str
+    pub folder: str
+    /// From the folder, with `/` between its parts.
+    pub path: str
+    pub size: u64 = 0
+    /// The title that the name of the file gives, and the one of the user.
+    pub title: str
+    pub given: Option<str> = .None
+    pub console: str
+    pub removed: bool = false
+    pub missing: Option<i64> = .None
+    /// The time of the file, in nanoseconds. With another size or time the hash is made again.
+    pub modified: i64 = 0
+    /// The hash of RetroAchievements; empty when the file gives none, and nothing when it was not read yet.
+    pub hash: Option<str> = .None
+    /// The game on RetroAchievements that has this hash.
+    pub achievements: Option<u64> = .None
+}
+pub fn EmulatedGame.key(g: EmulatedGame) -> str { gn.contract.entry_key(gn.contract.EMULATED_PROVIDER, g.id) }
+
+/// The catalog game for a title on a console. No game means that none fits.
+@derive(std.Json)
+pub struct EmulatedMatch {
+    pub id: str
+    pub title: str
+    pub console: str
+    pub game: Option<gn.library.Game> = .None
+    /// The answer is for this id of RetroAchievements, and not for the title.
+    pub achievements: Option<u64> = .None
+}
+
+pub struct EmulationDocs {
+    pub emulators: Vec<Emulator> = []
+    /// The choice for each console, and for each game.
+    pub consoles: Vec<(str, gn.emulation.Pick)> = []
+    pub picks: Vec<(str, gn.emulation.Pick)> = []
+    pub folders: Vec<GameFolder> = []
+    pub games: Vec<EmulatedGame> = []
+    /// The offers to take over games that the user closed.
+    pub closed: Vec<str> = []
+}
+
 // --- plugins -----------------------------------------------------------------------------------
 
 /// One version of a plugin on the disk. Its folder is `packages/<plugin>/<dir>`.
@@ -197,6 +269,7 @@ pub struct Start {
     pub later: str = ""
     pub later_until: i64 = 0
     pub local: LocalDocs = LocalDocs {}
+    pub emulation: EmulationDocs = EmulationDocs {}
     pub tools: Vec<ToolList> = []
     pub plugins: PluginDocs = PluginDocs {}
 }
@@ -273,6 +346,20 @@ pub enum Change {
     Backup(Work)
     DropBackup(str)
     BackupVersion(Meta)
+
+    Emulator(Emulator)
+    /// With every choice of it.
+    DropEmulator(str)
+    /// The emulator for a console, and for one game.
+    ConsoleEmulator { console: str, pick: Option<gn.emulation.Pick> }
+    GameEmulator { game: str, pick: Option<gn.emulation.Pick> }
+    GameFolder(GameFolder)
+    EmulatedGames(Vec<EmulatedGame>)
+    /// A new file was an older game, so its own row goes.
+    DropEmulatedGame(str)
+    EmulatedMatches { account: str, list: Vec<EmulatedMatch> }
+    ProgressAccount { account: str, name: str }
+    CloseOffer(str)
 
     Tools(ToolList)
 

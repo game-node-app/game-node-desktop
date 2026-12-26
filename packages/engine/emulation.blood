@@ -1,0 +1,673 @@
+/// Emulated games: the emulators of this computer, the game folders, and the games in them. The disk work is in
+/// `emulationwork.blood`, and the rules are in `gn.emulation`.
+namespace gn.engine
+
+pub const EMULATED: str = gn.contract.EMULATED_PROVIDER
+
+/// An emulator with what the last search saw.
+struct Emulator { row: gn.store.Emulator, available: bool = true, cores: Vec<(str, str)> = [] }
+
+pub struct Emulation {
+    emulators: Vec<Emulator> = []
+    /// The choices of the user for each console, and for each game.
+    consoles: Map<str, gn.emulation.Pick> = Map.new()
+    picks: Map<str, gn.emulation.Pick> = Map.new()
+    folders: Vec<gn.store.GameFolder> = []
+    /// What the last search said about a folder; nothing for a whole one.
+    trouble: Map<str, FolderResult> = Map.new()
+    games: Map<str, gn.store.EmulatedGame> = Map.new()
+    /// The answers of the catalog for the account.
+    matches: Map<str, gn.store.EmulatedMatch> = Map.new()
+    /// The games that wait for the catalog.
+    unasked: Vec<str> = []
+    asking: bool = false
+    rec: Recognition = Recognition {}
+    /// When the games without an answer are looked for again.
+    next_plan: i64 = 0
+    next_match: i64 = 0
+    /// The emulators of this run are known.
+    looked: bool = false
+    searching: bool = false
+    search_again: bool = false
+    reading: bool = false
+    /// A start that waits for the search of the emulators.
+    waiting: Option<(u64, str)> = .None
+    /// The games of starts that have no answer yet.
+    starting: Map<u64, str> = Map.new()
+    // The page.
+    open: bool = false
+    offers: Vec<gn.contract.FolderOffer> = []
+    draft: Option<gn.contract.EmulatorForm> = .None
+    problem: Option<gn.contract.EmulationProblem> = .None
+    imports: Vec<Import> = []
+    /// The import whose folders wait in `offers`.
+    importing: Option<Import> = .None
+    naming: Option<Naming> = .None
+    closed: Vec<str> = []
+    saved: u64 = 0
+}
+
+fn put_emulator(mut c: Core, e: gn.store.Emulator) {
+    match c.emulation.emulators.find_index(|x| x.row.id == e.id) {
+        .Some(n) => { c.emulation.emulators[n].row = e.clone() }
+        .None => c.emulation.emulators.push(Emulator { row: e.clone() })
+    }
+    c.writes.push(.Write([.Emulator(e.clone())]))
+}
+
+fn put_folder(mut c: Core, f: gn.store.GameFolder) {
+    match c.emulation.folders.find_index(|x| x.id == f.id) { .Some(n) => { c.emulation.folders[n] = f.clone() }, .None => c.emulation.folders.push(f.clone()) }
+    c.writes.push(.Write([.GameFolder(f.clone())]))
+}
+
+fn put_games(mut c: Core, list: Vec<gn.store.EmulatedGame>) {
+    if list.is_empty() { return }
+    for g in list { c.emulation.games.insert(g.id.clone(), g.clone()) }
+    c.writes.push(.Write([.EmulatedGames(list.clone())]))
+    progress_counts(mut c)
+}
+
+/// A game folder that the user still has.
+fn game_folder(c: Core, id: str) -> Option<gn.store.GameFolder> { for f in c.emulation.folders { if f.id == id && !f.removed { return .Some(f.clone()) } }; .None }
+
+fn emulated_game(c: Core, id: str) -> Option<gn.store.EmulatedGame> {
+    let g = c.emulation.games.lookup(id) ?? return .None
+    if g.removed || game_folder(c, g.folder) is .None { .None } else { .Some(g) }
+}
+
+fn shown_title(g: gn.store.EmulatedGame) -> str { g.given.clone() ?? g.title.clone() }
+
+/// The path of a part of a game folder, as programs of this system expect it.
+fn native_path(c: Core, folder: str, below: str) -> str {
+    let full = gn.os.join(folder, below)
+    if c.setup.windows && std.os.windows() { std.text.replace(full, "/", "\\") } else { full }
+}
+
+fn game_file(c: Core, g: gn.store.EmulatedGame) -> str { match game_folder(c, g.folder) { .Some(f) => native_path(c, f.path, g.path), .None => "" } }
+
+// --- start -------------------------------------------------------------------------------------
+
+fn emulation_boot(mut c: Core, d: gn.store.EmulationDocs) {
+    c.emulation.emulators = [Emulator { row: e.clone() } for e in d.emulators]
+    for x in d.consoles { c.emulation.consoles.insert(x.0.clone(), x.1.clone()) }
+    for x in d.picks { c.emulation.picks.insert(x.0.clone(), x.1.clone()) }
+    c.emulation.folders = d.folders.clone()
+    c.emulation.closed = d.closed.clone()
+    for g in d.games { c.emulation.games.insert(g.id.clone(), g.clone()) }
+    sort_emulators(mut c)
+    find_emulators(mut c)
+    plan_hashes(mut c)
+}
+
+/// The library of an account opened.
+fn emulated_loaded(mut c: Core, list: Vec<gn.store.EmulatedMatch>, member: str) {
+    c.emulation.matches = Map.new()
+    c.emulation.asking = false
+    c.emulation.next_match = 0
+    for x in list { c.emulation.matches.insert(x.id.clone(), x.clone()) }
+    progress_account(mut c, member)
+}
+
+fn emulated_shown(mut c: Core) {
+    let known: Vec<(str, Option<gn.library.Game>)> = []
+    for x in c.emulation.matches.values_view() {
+        if x.game is .None { continue }
+        if emulated_game(c, x.id) is .Some(g) && holds_for(x, g) { known.push((g.key(), x.game.clone())) }
+    }
+    c.m.set_inferred_all(known)
+    plan_matches(mut c)
+}
+
+fn emulation_tick(mut c: Core) {
+    // An id that GameNode did not know can have a game by now.
+    if c.now >= c.emulation.next_plan { c.emulation.next_plan = c.now + ID_RETRY / 4; plan_matches(mut c) } else { ask_match(mut c) }
+    hash_next(mut c)
+    recognise_next(mut c)
+}
+
+// --- emulators ---------------------------------------------------------------------------------
+
+fn computer_places(c: Core) -> Places { Places { windows: c.setup.windows, home: c.setup.home.clone(), names: c.setup.places.clone() } }
+
+fn find_emulators(mut c: Core) {
+    if c.emulation.searching { c.emulation.search_again = true; return }
+    c.emulation.searching = true
+    let known = [KnownEmulator { id: e.row.id.clone(), definition: e.row.definition.clone(), program: e.row.program.clone(), flatpak: e.row.flatpak } for e in c.emulation.emulators]
+    c.jobs.push(.Emulation(.Search { places: computer_places(c), known }))
+}
+
+/// The order of the data, and the emulators of the user at the end.
+fn sort_emulators(mut c: Core) {
+    let order: Map<str, u64> = Map.new()
+    for d in gn.emulation.definitions() { let _ = order.insert(d.id.clone(), order.len()) }
+    let last = order.len()
+    c.emulation.emulators.sort_by(|a, b| (order.lookup(a.row.definition) ?? last).cmp(order.lookup(b.row.definition) ?? last))
+}
+
+fn emulators_found(mut c: Core, found: Vec<FoundEmulator>, there: Vec<(str, bool, Vec<(str, str)>)>) {
+    c.emulation.searching = false
+    c.emulation.looked = true
+    for x in there { for e in mut c.emulation.emulators { if e.row.id == x.0 { e.available = x.1; e.cores = x.2.clone() } } }
+    let first: Vec<Emulator> = []
+    for x in found {
+        let old = c.emulation.emulators.find_index(|e| e.row.definition == x.definition && e.row.flatpak == x.flatpak && folder_text(e.row.program) == folder_text(x.program))
+        match old {
+            .Some(n) => { let e = c.emulation.emulators[n].clone(); e.available = true; e.cores = x.cores.clone(); first.push(e) }
+            .None => {
+                let name = match gn.emulation.definition(x.definition) { .Some(d) => d.name.clone(), .None => continue }
+                let row = gn.store.Emulator { id: x.id.clone(), definition: x.definition.clone(), name, program: x.program.clone(), flatpak: x.flatpak }
+                c.writes.push(.Write([.Emulator(row.clone())]))
+                first.push(Emulator { row, cores: x.cores.clone() })
+            }
+        }
+    }
+    // The copies that were found come in the order of their places.
+    for e in c.emulation.emulators { if !first.any(|f| f.row.id == e.row.id) { first.push(e.clone()) } }
+    c.emulation.emulators = first
+    sort_emulators(mut c)
+    if c.emulation.search_again { c.emulation.search_again = false; find_emulators(mut c) }
+    show_emulated(mut c)
+    ask_imports(mut c)
+    if c.emulation.waiting.clone() is .Some((seq, id)) { c.emulation.waiting = .None; emulated_launch(mut c, seq, id) }
+}
+
+fn known_emulators(c: Core) -> Vec<gn.emulation.Installed> {
+    // Before the first search nobody knows what is there.
+    [gn.emulation.Installed {
+        id: e.row.id.clone(), definition: e.row.definition.clone(), name: e.row.name.clone(), program: e.row.program.clone(), flatpak: e.row.flatpak, available: e.available, cores: e.cores.clone()
+        consoles: e.row.consoles.clone(), extensions: e.row.extensions.clone(), arguments: e.row.arguments.clone()
+    } for e in c.emulation.emulators]
+}
+
+fn choice_for(c: Core, list: Vec<gn.emulation.Installed>, g: gn.store.EmulatedGame) -> gn.emulation.Choice {
+    gn.emulation.choose(list, g.console, gn.emulation.extension(g.path), c.emulation.picks.lookup(g.id), c.emulation.consoles.lookup(g.console))
+}
+
+/// The name of an emulator, with its core.
+fn pick_name(list: Vec<gn.emulation.Installed>, p: gn.emulation.Pick) -> str {
+    for e in list {
+        if e.id != p.emulator { continue }
+        for k in gn.emulation.cores_of(e.definition) { if k.file == p.core { return "${e.name} · ${k.name}" } }
+        return e.name.clone()
+    }
+    ""
+}
+
+/// What can start a file, with names that tell two copies of one emulator apart.
+fn options_for(list: Vec<gn.emulation.Installed>, console: str, format: str) -> Vec<gn.contract.EmulatorOption> {
+    let picks = gn.emulation.options(list, console, format)
+    let names = [pick_name(list, p) for p in picks]
+    let out: Vec<gn.contract.EmulatorOption> = []
+    for n in 0..picks.len() {
+        let name = names[n].clone()
+        if names.filter(|x| x == name).len() > 1u64 { for e in list { if e.id == picks[n].emulator { name = "$name (${if e.flatpak { "Flatpak" } else { gn.contract.folder_of(e.program) }})" } } }
+        out.push(gn.contract.EmulatorOption { choice: choice_view(picks[n]), name })
+    }
+    out
+}
+
+fn choice_view(p: gn.emulation.Pick) -> gn.contract.EmulatorChoice { gn.contract.EmulatorChoice { emulator: p.emulator.clone(), core: p.core.clone() } }
+fn some_choice(p: Option<gn.emulation.Pick>) -> Option<gn.contract.EmulatorChoice> { match p { .Some(x) => .Some(choice_view(x)), .None => .None } }
+
+fn program_picked(mut c: Core, id: str, path: str, form: Option<gn.contract.EmulatorForm>, problem: Option<gn.contract.EmulationProblem>) {
+    c.emulation.problem = problem
+    if path.is_empty() { return }
+    if form is .Some(f) {
+        c.emulation.draft = .Some(gn.contract.EmulatorForm { id: if f.id.is_empty() { id.clone() } else { f.id.clone() }, program: path.clone(), ..f.clone() })
+        return
+    }
+    let .Some(definition) = gn.emulation.known_program(gn.contract.leaf_of(path), c.setup.windows) else {
+        c.emulation.draft = .Some(gn.contract.EmulatorForm { id: id.clone(), program: path.clone() })
+        return
+    }
+    let name = match gn.emulation.definition(definition) { .Some(d) => d.name.clone(), .None => "" }
+    let row = gn.store.Emulator { id: id.clone(), definition: definition.clone(), name, program: path.clone(), chosen: true }
+    for e in c.emulation.emulators { if e.row.definition == definition && !e.row.flatpak && folder_text(e.row.program) == folder_text(path) { row.id = e.row.id.clone() } }
+    put_emulator(mut c, row)
+    sort_emulators(mut c)
+    find_emulators(mut c)
+}
+
+/// `iso, .chd` is `iso` and `chd`.
+fn extension_list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let plain = std.text.replace(std.text.replace(std.text.replace(std.text.replace(gn.text.lower(text), ",", " "), ";", " "), ".", " "), "*", " ")
+    for x in plain.split(" ") { if !x.trim().is_empty() && !out.contains(x.trim()) { out.push(x.trim().clone()) } }
+    out
+}
+
+fn save_emulator(mut c: Core, f: gn.contract.EmulatorForm) {
+    let extensions = extension_list(f.extensions)
+    let arguments = gn.emulation.split_arguments(f.arguments)
+    let consoles = f.consoles.filter(|x| gn.emulation.console(x) is .Some(_))
+    c.emulation.problem = if f.name.trim().is_empty() { .Some(.NameMissing) }
+        else if f.program.is_empty() || f.id.is_empty() { .Some(.BadProgram) }
+        else if consoles.is_empty() { .Some(.ConsoleMissing) }
+        else if extensions.is_empty() { .Some(.ExtensionsMissing) }
+        else if gn.emulation.game_places(arguments) != 1u64 { .Some(.GameMissing) }
+        else { .None }
+    if c.emulation.problem is .Some(_) { return }
+    put_emulator(mut c, gn.store.Emulator { id: f.id.clone(), name: f.name.trim().clone(), program: f.program.clone(), chosen: true, consoles, extensions, arguments })
+    c.emulation.draft = .None
+    c.emulation.saved += 1u64
+    find_emulators(mut c)
+    // Its formats can make more files into games.
+    c.m.request_scan()
+}
+
+fn removable(e: Emulator) -> bool { e.row.chosen || !e.available }
+
+fn remove_emulator(mut c: Core, id: str) {
+    if !c.emulation.emulators.any(|e| e.row.id == id && removable(e)) { return }
+    c.emulation.emulators.retain(|e| e.row.id != id)
+    for k in c.emulation.consoles.keys() { if c.emulation.consoles.lookup(k) is .Some(p) && p.emulator == id { let _ = c.emulation.consoles.remove(k) } }
+    for k in c.emulation.picks.keys() { if c.emulation.picks.lookup(k) is .Some(p) && p.emulator == id { let _ = c.emulation.picks.remove(k) } }
+    // The choices go with it in the database.
+    c.writes.push(.Write([.DropEmulator(id.clone())]))
+    // One that was chosen can also be in a usual place.
+    find_emulators(mut c)
+    show_emulated(mut c)
+}
+
+// --- folders and games -------------------------------------------------------------------------
+
+/// The file formats of a console, with those of the emulators of the user.
+fn formats_for(c: Core, console: str) -> Vec<str> {
+    let out = gn.emulation.formats(console)
+    for e in c.emulation.emulators { if e.row.definition.is_empty() && e.row.consoles.contains(console) { for x in e.row.extensions { if !out.contains(x) { out.push(x.clone()) } } } }
+    out
+}
+
+fn emulated_scan(mut c: Core, op: u64) {
+    let folders = [FolderAsk { id: f.id.clone(), path: f.path.clone(), formats: formats_for(c, f.console) } for f in c.emulation.folders if !f.removed]
+    if folders.is_empty() { c.m.event(.Scanned { op, provider: EMULATED.clone(), records: emulated_records(c), error: .None }); return }
+    c.emulation.reading = true
+    c.long.push(.Emulation(.Read { op, folders }))
+}
+
+/// What the library shows of the emulated games.
+fn emulated_records(c: Core) -> Vec<gn.library.Record> {
+    let out: Vec<gn.library.Record> = []
+    let list = known_emulators(c)
+    let folders: Map<str, gn.store.GameFolder> = Map.new()
+    for f in c.emulation.folders { if !f.removed { folders.insert(f.id.clone(), f.clone()) } }
+    for g in c.emulation.games.values_view() {
+        if g.removed { continue }
+        let .Some(f) = folders.get_view(g.folder) else { continue }
+        let r = gn.library.Record { id: g.id.clone(), name: .Some(shown_title(g)), install_dir: gn.contract.folder_of(gn.os.join(f.path, g.path)), size_bytes: .Some(g.size) }
+        r.fields.insert("console", g.console.clone())
+        let gone = g.missing is .Some(_) || c.emulation.trouble.lookup(g.folder) is .Some(.Gone | .Unreadable)
+        let trouble = if gone { "file" } else if !c.emulation.looked { "" } else {
+            match choice_for(c, list, g) { .Ready(_) => "", .Nothing => "none", .Missing(p) => "emulator:${pick_name(list, p)}" }
+        }
+        if !trouble.is_empty() { r.fields.insert("trouble", trouble) }
+        out.push(move r)
+    }
+    out
+}
+
+/// Shows a change of the games, the folders or the emulators without another search.
+fn show_emulated(mut c: Core) {
+    // A scan that runs brings the records itself.
+    if c.m.account.is_empty() || !c.m.scan_waiting.is_empty() { return }
+    c.m.take_records(EMULATED.clone(), emulated_records(c))
+}
+
+/// How a lost game and a new file are compared.
+fn repair_key(console: str, path: str, size: u64) -> str { "$console\n$size\n${gn.emulation.file_name(path)}" }
+
+/// Takes what a search found. A game that is not in its folder any more stays as missing, and a new file that can
+/// only be this game takes its place. Only a whole search makes a game missing.
+fn folders_read(mut c: Core, op: u64, reports: Vec<FolderReport>) {
+    c.emulation.reading = false
+    let known: Map<str, str> = Map.new()
+    for g in c.emulation.games.values_view() { known.insert("${g.folder}\n${g.path}", g.id.clone()) }
+    let changed: Vec<gn.store.EmulatedGame> = []
+    let fresh: Vec<(gn.store.GameFolder, FoundGame)> = []
+    let seen: Set<str> = Set.new()
+    let whole: Set<str> = Set.new()
+    for r in reports {
+        // The user changed this folder while the search ran; another search follows.
+        let .Some(f) = game_folder(c, r.id) else { continue }
+        if f.path != r.path { continue }
+        if r.result is .Whole { let _ = c.emulation.trouble.remove(f.id) } else { c.emulation.trouble.insert(f.id.clone(), r.result) }
+        if r.result is .Whole | .Gone { let _ = whole.insert(f.id.clone()) }
+        if r.result is .Whole { put_folder(mut c, gn.store.GameFolder { read_at: .Some(c.now), ..f.clone() }) }
+        for x in r.games {
+            let .Some(id) = known.lookup("${f.id}\n${x.path}") else { fresh.push((f.clone(), x.clone())); continue }
+            let _ = seen.insert(id.clone())
+            let .Some(g) = c.emulation.games.lookup(id) else { continue }
+            let next = with_file(g, f, x)
+            if next != g { changed.push(next) }
+        }
+    }
+    // The games whose file is gone, by what is known of them.
+    let lost: Map<str, Vec<str>> = Map.new()
+    let by_path: Map<str, str> = Map.new()
+    let gone: Vec<str> = []
+    for g in c.emulation.games.values_view() {
+        if seen.contains(g.id) || !(whole.contains(g.folder) || g.missing is .Some(_)) { continue }
+        lost.push_entry(repair_key(g.console, g.path, g.size), g.id.clone())
+        if whole.contains(g.folder) {
+            if game_folder(c, g.folder) is .Some(f) { by_path.insert(folder_text(gn.os.join(f.path, g.path)), g.id.clone()) }
+            if g.missing is .None { gone.push(g.id.clone()) }
+        }
+    }
+    let twins: Map<str, u64> = Map.new()
+    for x in fresh { let key = repair_key(x.0.console, x.1.path, x.1.size); twins.insert(key.clone(), (twins.lookup(key) ?? 0u64) + 1u64) }
+    let moved: Set<str> = Set.new()
+    for x in fresh {
+        let (f, file) = x
+        let key = repair_key(f.console, file.path, file.size)
+        // The same file can belong to another folder now, when that folder lies inside the first one.
+        let old = by_path.lookup(folder_text(gn.os.join(f.path, file.path)))
+        if old is .None && twins.lookup(key) == Option.Some(1u64) { if lost.lookup(key) is .Some(ids) { if ids.len() == 1u64 { old = .Some(ids[0].clone()) } } }
+        let was: Option<gn.store.EmulatedGame> = .None
+        if old is .Some(id) { if moved.insert(id.clone()) { was = c.emulation.games.lookup(id) } }
+        let title = title_of_file(file.path)
+        changed.push(match was {
+            .Some(g) => with_file(g, f, file)
+            .None => gn.store.EmulatedGame { id: file.id.clone(), folder: f.id.clone(), path: file.path.clone(), size: file.size, modified: file.modified, title, console: f.console.clone() }
+        })
+    }
+    for id in gone { if !moved.contains(id) { if c.emulation.games.lookup(id) is .Some(g) { changed.push(gn.store.EmulatedGame { missing: .Some(c.now), ..g.clone() }) } } }
+    put_games(mut c, changed)
+    name_imported(mut c, [r.id.clone() for r in reports])
+    c.m.event(.Scanned { op, provider: EMULATED.clone(), records: emulated_records(c), error: .None })
+    c.emulation.rec.skipped = Set.new()
+    plan_hashes(mut c)
+    recognise_next(mut c)
+    plan_matches(mut c)
+}
+
+/// A game with the file that a search found for it. What was read from the file stays only while the file is the same.
+fn with_file(g: gn.store.EmulatedGame, f: gn.store.GameFolder, x: FoundGame) -> gn.store.EmulatedGame {
+    let next = gn.store.EmulatedGame { folder: f.id.clone(), path: x.path.clone(), size: x.size, modified: x.modified, console: f.console.clone(), missing: .None, ..g.clone() }
+    if g.size != x.size || g.modified != x.modified || g.console != f.console || (g.path != x.path && has_codes(f.console)) { next.hash = .None; next.achievements = .None }
+    if !(has_codes(f.console) && next.achievements is .Some(_)) { next.title = title_of_file(x.path) }
+    next
+}
+
+/// The hash of an arcade game is made from its name.
+fn has_codes(console: str) -> bool { gn.emulation.console(console) is .Some(k) && k.codes }
+
+fn title_of_file(path: str) -> str {
+    let name = gn.emulation.given_name(path)
+    let title = gn.emulation.naming(name).title
+    if title.is_empty() { name } else { title }
+}
+
+/// Takes the folders that the user confirmed. A folder that comes back has its games again.
+fn add_folders(mut c: Core, list: Vec<gn.contract.FolderOffer>) {
+    c.emulation.offers = []
+    let taken: Vec<gn.store.GameFolder> = []
+    for x in list {
+        if gn.emulation.console(x.console) is .None { continue }
+        let f = gn.store.GameFolder { id: x.id.clone(), path: x.path.clone(), console: x.console.clone() }
+        for old in c.emulation.folders { if folder_text(old.path) == folder_text(x.path) { f.id = old.id.clone(); f.read_at = old.read_at } }
+        put_folder(mut c, f)
+        taken.push(f.clone())
+    }
+    import_answered(mut c, taken)
+    if taken.is_empty() { return }
+    show_emulated(mut c)
+    c.m.request_scan()
+}
+
+fn set_folder_console(mut c: Core, id: str, console: str) {
+    let .Some(f) = game_folder(c, id) else { return }
+    if f.console == console || gn.emulation.console(console) is .None { return }
+    put_folder(mut c, gn.store.GameFolder { console: console.clone(), ..f.clone() })
+    let list: Vec<gn.store.EmulatedGame> = []
+    for g in c.emulation.games.values_view() { if g.folder == id { list.push(gn.store.EmulatedGame { console: console.clone(), title: title_of_file(g.path), hash: .None, achievements: .None, ..g.clone() }) } }
+    put_games(mut c, list)
+    plan_hashes(mut c)
+    show_emulated(mut c)
+    emulated_shown(mut c)
+    c.m.request_scan()
+}
+
+fn remove_folder(mut c: Core, id: str) {
+    let .Some(f) = game_folder(c, id) else { return }
+    put_folder(mut c, gn.store.GameFolder { removed: true, ..f.clone() })
+    let _ = c.emulation.trouble.remove(id)
+    show_emulated(mut c)
+    // Its files can belong to a folder around it.
+    if c.emulation.folders.any(|x| !x.removed && gn.contract.path_holds(folder_text(x.path), folder_text(f.path))) { c.m.request_scan() }
+}
+
+fn remove_emulated(mut c: Core, id: str) {
+    let .Some(g) = emulated_game(c, id) else { return }
+    put_games(mut c, [gn.store.EmulatedGame { removed: true, ..g.clone() }])
+    show_emulated(mut c)
+}
+
+fn restore_games(mut c: Core, folder: str) {
+    let list: Vec<gn.store.EmulatedGame> = []
+    for g in c.emulation.games.values_view() { if g.folder == folder && g.removed { list.push(gn.store.EmulatedGame { removed: false, ..g.clone() }) } }
+    put_games(mut c, list)
+    plan_hashes(mut c)
+    show_emulated(mut c)
+    emulated_shown(mut c)
+}
+
+fn set_title(mut c: Core, id: str, title: str) {
+    let .Some(g) = emulated_game(c, id) else { return }
+    let name = title.trim().clone()
+    put_games(mut c, [gn.store.EmulatedGame { given: if name.is_empty() || name == g.title { .None } else { .Some(name) }, ..g.clone() }])
+    // The old answer was for another title.
+    c.m.set_inferred_all([(g.key(), .None)])
+    show_emulated(mut c)
+    emulated_shown(mut c)
+}
+
+fn emulation_input(mut c: Core, i: gn.contract.EmulationInput) {
+    match i {
+        .Watch(on) => { c.emulation.open = on; if !on { c.emulation.imports = [] }; if on && !c.emulation.searching { find_emulators(mut c) } }
+        .Search => find_emulators(mut c)
+        .PickProgram(form) => c.jobs.push(.Emulation(.PickProgram { title: host_texts(c).pick_emulator, kind: host_texts(c).kind_target, form: form.clone() }))
+        .SaveEmulator(f) => save_emulator(mut c, f)
+        .RemoveEmulator(id) => remove_emulator(mut c, id)
+        .DiscardDraft => { c.emulation.draft = .None; c.emulation.problem = .None }
+        .ChooseForConsole { console, choice } => {
+            let pick = pick_of(c, choice)
+            match pick { .Some(p) => { c.emulation.consoles.insert(console.clone(), p.clone()) }, .None => { let _ = c.emulation.consoles.remove(console) } }
+            c.writes.push(.Write([.ConsoleEmulator { console: console.clone(), pick }]))
+            show_emulated(mut c)
+        }
+        .ChooseForGame { key, choice } => {
+            let id = gn.contract.store_id_of(key)
+            if !gn.contract.is_emulated_key(key) || emulated_game(c, id) is .None { return }
+            let pick = pick_of(c, choice)
+            match pick { .Some(p) => { c.emulation.picks.insert(id.clone(), p.clone()) }, .None => { let _ = c.emulation.picks.remove(id) } }
+            c.writes.push(.Write([.GameEmulator { game: id, pick }]))
+            show_emulated(mut c)
+        }
+        .PickFolder => c.jobs.push(.Emulation(.PickFolder { title: host_texts(c).pick_games, known: [f.path.clone() for f in c.emulation.folders if !f.removed] }))
+        .AddFolders(list) => add_folders(mut c, list)
+        .OpenImport(id) => open_import(mut c, id)
+        .CloseImport(id) => close_import(mut c, id)
+        .SetFolderConsole { id, console } => set_folder_console(mut c, id, console)
+        .RemoveFolder(id) => remove_folder(mut c, id)
+        .RestoreGames(id) => restore_games(mut c, id)
+        .SetTitle { key, title } => { if gn.contract.is_emulated_key(key) { set_title(mut c, gn.contract.store_id_of(key), title) } }
+        .DismissProblem => { c.emulation.problem = .None }
+    }
+}
+
+/// A choice of an emulator that the app has.
+fn pick_of(c: Core, x: Option<gn.contract.EmulatorChoice>) -> Option<gn.emulation.Pick> {
+    match x { .Some(p) => if c.emulation.emulators.any(|e| e.row.id == p.emulator) { .Some(gn.emulation.Pick { emulator: p.emulator.clone(), core: p.core.clone() }) } else { .None }, .None => .None }
+}
+
+// --- which game it is --------------------------------------------------------------------------
+
+/// A saved answer is for this file and its present name.
+fn holds_for(x: gn.store.EmulatedMatch, g: gn.store.EmulatedGame) -> bool { x.console == g.console && (match x.achievements { .Some(id) => g.achievements == Option.Some(id), .None => x.title == shown_title(g) }) }
+
+/// Nothing is left to ask about the game. An answer for its title does not count while its id can still tell more.
+fn answered(c: Core, g: gn.store.EmulatedGame) -> bool { c.emulation.matches.get_view(g.id) is .Some(x) && holds_for(x, g) && (x.achievements is .Some(_) || !asks_id(c, g)) }
+
+/// Puts the games without an answer into the queue.
+fn plan_matches(mut c: Core) {
+    let list: Vec<str> = []
+    if !c.m.account.is_empty() {
+        for g in c.emulation.games.values_view() {
+            if g.missing is .Some(_) || answered(c, g) || emulated_game(c, g.id) is .None || c.m.chosen.contains(g.key()) || has_code(g) { continue }
+            list.push(g.id.clone())
+        }
+    }
+    c.emulation.unasked = list
+    ask_match(mut c)
+}
+
+/// Asks about many ids at once, and then about one title at a time.
+fn ask_match(mut c: Core) {
+    if c.emulation.asking || c.emulation.unasked.is_empty() || c.now < c.emulation.next_match || c.m.account.is_empty() { return }
+    if c.link.offline || !(c.m.access is .Guest || c.auth.verified() is .Some(_)) { return }
+    if ask_ids(mut c) { return }
+    let later = false
+    for id in c.emulation.unasked {
+        let .Some(g) = emulated_game(c, id) else { continue }
+        if answered(c, g) { continue }
+        if waits_for_id(c, g) { later = true; continue }
+        c.emulation.asking = true
+        c.jobs.push(.Emulation(.Match { api: api_of(c), account: c.m.account.clone(), title: shown_title(g), console: g.console.clone() }))
+        return
+    }
+    if !later { c.emulation.unasked = [] }
+}
+
+fn emulated_matched(mut c: Core, account: str, title: str, console: str, game: Option<gn.library.Game>, failed: bool) {
+    // `emulated_loaded` lets the next account ask.
+    if account != c.m.account { return }
+    c.emulation.asking = false
+    if failed { c.emulation.next_match = c.now + MEASURED_RETRY; return }
+    let list: Vec<gn.store.EmulatedMatch> = []
+    // Two files of one game have the same answer.
+    for id in c.emulation.unasked {
+        let .Some(g) = emulated_game(c, id) else { continue }
+        if shown_title(g) != title || g.console != console { continue }
+        // The answer for the id came first.
+        if c.emulation.matches.get_view(id) is .Some(x) && x.achievements is .Some(_) && holds_for(x, g) { continue }
+        list.push(gn.store.EmulatedMatch { id: id.clone(), title: title.clone(), console: console.clone(), game: game.clone() })
+    }
+    keep_matches(mut c, list)
+    ask_match(mut c)
+}
+
+fn keep_matches(mut c: Core, list: Vec<gn.store.EmulatedMatch>) {
+    if list.is_empty() { return }
+    let known: Vec<(str, Option<gn.library.Game>)> = []
+    let ids: Set<str> = Set.new()
+    for x in list {
+        let _ = ids.insert(x.id.clone())
+        c.emulation.matches.insert(x.id.clone(), x.clone())
+        known.push((gn.contract.entry_key(EMULATED, x.id), x.game.clone()))
+    }
+    c.emulation.unasked.retain(|id| !ids.contains(id))
+    c.writes.push(.Write([.EmulatedMatches { account: c.m.account.clone(), list: list.clone() }]))
+    c.m.set_inferred_all(known)
+    measured_moved(mut c)
+}
+
+// --- play --------------------------------------------------------------------------------------
+
+fn emulated_launch(mut c: Core, seq: u64, id: str) {
+    let .Some(g) = emulated_game(c, id) else { launched(mut c, seq, .Some(.FileMissing), 0u32); return }
+    if !c.emulation.looked { c.emulation.waiting = .Some((seq, id.clone())); return }
+    let list = known_emulators(c)
+    match choice_for(c, list, g) {
+        .Nothing => launched(mut c, seq, .Some(.NoEmulator), 0u32)
+        .Missing(_) => launched(mut c, seq, .Some(.EmulatorMissing), 0u32)
+        .Ready(p) => {
+            for e in list {
+                if e.id != p.emulator { continue }
+                let file = game_file(c, g)
+                let (program, args) = gn.emulation.command(e, p, c.setup.windows, file, gn.contract.folder_of(file))
+                let line: Vec<str> = [program.clone()]
+                for a in args { line.push(a.clone()) }
+                c.emulation.starting.insert(seq, g.key())
+                c.jobs.push(.Emulation(.Start(EmulatedStart { seq, file, program: program.clone(), flatpak: e.flatpak, dir: if e.flatpak { "" } else { gn.contract.folder_of(program) }, args: line })))
+                return
+            }
+        }
+    }
+}
+
+// --- events and the picture --------------------------------------------------------------------
+
+fn emulation_event(mut c: Core, e: EmulationEvent) {
+    match e {
+        .Searched { found, there } => emulators_found(mut c, found, there)
+        .Read { op, reports } => folders_read(mut c, op, reports)
+        .FolderPicked { offers, problem } => { c.emulation.importing = .None; c.emulation.problem = problem; c.emulation.offers = offers.clone() }
+        .ProgramPicked { id, path, form, problem } => program_picked(mut c, id, path, form, problem)
+        .Matched { account, title, console, game, failed } => emulated_matched(mut c, account, title, console, game, failed)
+        .MatchedIds { account, ids, found, failed } => ids_matched(mut c, account, ids, found, failed)
+        .Hashed { list, end } => files_hashed(mut c, list, end)
+        .Progress { account, game, answer } => progress_answered(mut c, account, game, answer.clone())
+        .Which { gen, list } => which_answered(mut c, gen, list)
+        .Imports(list) => { if c.emulation.open { c.emulation.imports = list.clone() } }
+        .Times { gen, run, list } => times_answered(mut c, gen, run, list)
+        .Compared { console, checked, failed, games } => compared(mut c, console, checked, failed, games)
+    }
+}
+
+fn emulation_publish(mut c: Core) {
+    let x = c.emulation
+    if !x.open { c.snap.emulation = gn.contract.EmulationView { saved: x.saved }; return }
+    let v = gn.contract.EmulationView { open: true, searching: x.searching, offers: x.offers.clone(), draft: x.draft.clone(), problem: x.problem, saved: x.saved }
+    for i in x.imports { let n = new_folders(c, i).len(); if n > 0u64 { v.imports.push(gn.contract.ImportView { id: i.id.clone(), name: i.name.clone(), folders: n }) } }
+    if x.importing is .Some(i) { v.skipped = i.skipped.clone() }
+    v.names = [gn.contract.ConsoleName { id: k.id.clone(), name: k.name.clone() } for k in gn.emulation.consoles()]
+    for e in x.emulators {
+        v.emulators.push(gn.contract.EmulatorView {
+            id: e.row.id.clone(), name: e.row.name.clone(), place: e.row.program.clone(), flatpak: e.row.flatpak, available: e.available, known: !e.row.definition.is_empty(), removable: removable(e), cores: e.cores.len()
+            form: if e.row.definition.is_empty() { gn.contract.EmulatorForm { id: e.row.id.clone(), name: e.row.name.clone(), program: e.row.program.clone(), consoles: e.row.consoles.clone(), extensions: std.text.join(e.row.extensions, ", "), arguments: gn.emulation.join_arguments(e.row.arguments) } } else { gn.contract.EmulatorForm {} }
+        })
+    }
+    if !c.setup.hash_program.is_empty() && !x.rec.broken { for g in x.games.values_view() { if wants_hash(c, g) && !x.rec.skipped.contains(g.id) { v.unread += 1u64 } } }
+    let games: Map<str, u64> = Map.new()
+    let removed: Map<str, u64> = Map.new()
+    for g in x.games.values_view() { if g.removed { removed.insert(g.folder.clone(), (removed.lookup(g.folder) ?? 0u64) + 1u64) } else { games.insert(g.folder.clone(), (games.lookup(g.folder) ?? 0u64) + 1u64) } }
+    let used: Map<str, u64> = Map.new()
+    for f in x.folders {
+        if f.removed { continue }
+        let count = games.lookup(f.id) ?? 0u64
+        used.insert(f.console.clone(), (used.lookup(f.console) ?? 0u64) + count)
+        let state: gn.contract.FolderState = if x.reading { .Reading } else { match x.trouble.lookup(f.id) { .None => .Idle, .Some(.Whole) => .Idle, .Some(.Partial) => .Partial, .Some(_) => .Unavailable } }
+        v.folders.push(gn.contract.GameFolderView { id: f.id.clone(), path: f.path.clone(), console: f.console.clone(), console_name: console_name(f.console), games: count, removed: removed.lookup(f.id) ?? 0u64, state, read_at: f.read_at })
+    }
+    let list = known_emulators(c)
+    for k in gn.emulation.consoles() {
+        let count = used.lookup(k.id) ?? 0u64
+        if count == 0u64 { continue }
+        let choice = x.consoles.lookup(k.id)
+        let row = gn.contract.ConsoleView { id: k.id.clone(), name: k.name.clone(), games: count, options: options_for(list, k.id, ""), choice: some_choice(choice) }
+        match gn.emulation.choose(list, k.id, "", .None, choice) { .Ready(p) => { row.uses = pick_name(list, p) }, .Missing(p) => { row.uses = pick_name(list, p); row.missing = true }, .Nothing => {} }
+        v.consoles.push(move row)
+    }
+    c.snap.emulation = move v
+}
+
+fn console_name(id: str) -> str { match gn.emulation.console(id) { .Some(k) => k.name.clone(), .None => id.clone() } }
+
+/// What the details show of an emulated game.
+fn emulated_detail(c: Core, key: str) -> Option<gn.contract.EmulatedDetail> {
+    if !gn.contract.is_emulated_key(key) { return .None }
+    let .Some(g) = emulated_game(c, gn.contract.store_id_of(key)) else { return .None }
+    let name = gn.emulation.naming(gn.emulation.given_name(g.path))
+    let list = known_emulators(c)
+    let pick = match choice_for(c, list, g) { .Ready(p) => Option.Some(p.clone()), .Missing(p) => Option.Some(p.clone()), .Nothing => Option<gn.emulation.Pick>.None }
+    let (uses, keeps_time) = match pick { .Some(p) => (pick_name(list, p), time_keeper(c, list, p)), .None => ("", "") }
+    .Some(gn.contract.EmulatedDetail {
+        console: console_name(g.console), file: gn.emulation.file_name(g.path), area: name.area.clone(), revision: name.revision.clone(), title: shown_title(g), renamed: g.given is .Some(_)
+        emulator: uses, keeps_time, options: options_for(list, g.console, gn.emulation.extension(g.path)), choice: some_choice(c.emulation.picks.lookup(g.id)), progress: progress_view(c, g)
+    })
+}
+
+/// The titles of the user, which win over the names of the catalog.
+fn emulated_names(c: Core, mut names: Map<str, str>) {
+    for g in c.emulation.games.values_view() { if g.given is .Some(t) && !g.removed { names.insert(g.key(), t.clone()) } }
+}

@@ -11,8 +11,17 @@ const STAT_H: f32 = 80.4
 /// bare id.
 pub fn registration_id(key: str) -> str { if key.contains(":") { gn.contract.save_owner(key) } else { key.clone() } }
 
+/// Who has the saves of an emulated game; nothing for one that the app cannot protect.
+fn emulated_saves(a: App, key: str) -> Option<gn.contract.EmulatedSaves> { for x in a.snap.local.emulated_saves { if x.entry_key == key { return .Some(x.clone()) } }; .None }
+
+/// The owner of the saves of a game: the game itself, or the emulator that keeps the saves of all its games together.
+fn saves_id(a: App, key: str) -> str { match emulated_saves(a, key) { .Some(x) => x.owner.clone(), .None => registration_id(key) } }
+
 /// The app can copy the saves of this game: of a game of a store only while it is installed, on Windows.
-fn has_saves(a: App, r: gn.contract.Row) -> bool { gn.contract.is_manual_key(r.key) || (a.snap.info.windows && r.installed) }
+fn has_saves(a: App, r: gn.contract.Row) -> bool {
+    if gn.contract.is_emulated_key(r.key) { return emulated_saves(a, r.key) is .Some(_) }
+    gn.contract.is_manual_key(r.key) || (a.snap.info.windows && r.installed)
+}
 
 /// DRM-free games and watched folders work only on Windows.
 fn has_local(a: App) -> bool { a.snap.info.windows }
@@ -21,7 +30,10 @@ fn has_background(a: App) -> bool { a.snap.info.windows && a.snap.info.backgroun
 /// Game tools work only on Windows.
 fn has_tools(a: App) -> bool { a.snap.info.windows }
 /// Elsewhere a tool that an earlier version installed can still be removed.
-fn offers_tools(a: App, key: str) -> bool { has_tools(a) || a.snap.tools.installed.any(|t| t.0 == key) }
+fn offers_tools(a: App, key: str) -> bool { !gn.contract.is_emulated_key(key) && (has_tools(a) || a.snap.tools.installed.any(|t| t.0 == key)) }
+
+/// Why Play is off.
+fn why_not_play(a: App, r: gn.contract.Row, x: gn.contract.Availability) -> str { if x is .Disabled(.TargetUnavailable) && r.trouble is .Some(t) { play_trouble(a, t) } else { why_not(a, x) } }
 
 pub fn tool_summary(a: App, key: str) -> str {
     let parts: Vec<str> = []
@@ -69,7 +81,8 @@ fn one(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.D
         v.col("t", ui.Box { h: .Fixed { pt: 196.0 }, gap: 4.0, justify: .End, pad: ui.Insets.all(16.0) }, |mut v| {
             gn.uikit.txt_fill(mut v, "n", r.title, gn.uikit.Ink { size: 20.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 25.0 })
             v.row("m", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-                let line = if d.release_year is .Some(y) { "${r.provider_name} · $y" } else { r.provider_name.clone() }
+                let from = if r.console.is_empty() { r.provider_name.clone() } else { r.console.clone() }
+                let line = if d.release_year is .Some(y) { "$from · $y" } else { from }
                 gn.uikit.txt(mut v, "p", line, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
                 let shared: Option<str> = .None
                 for p in l.providers { if p.id == r.provider { shared = p.shared_label.clone() } }
@@ -85,6 +98,7 @@ fn one(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contract.D
         pills(a, mut v, d, room)
         stats(a, mut v, d, room)
         if r.shared && !r.owned { let from = r.provider_name.clone(); for p in l.providers { if p.id == r.provider && p.shared_label is .Some(s) { from = s.clone() } }; gn.uikit.callout(mut v, "family", .Neutral, .InfoCircle, "", a.t1("Detail::Shared game note", from), room) }
+        if d.emulated is .Some(e) { v.col("em", ui.Box { h: .Hug, gap: 6.0 }, |mut v| { emulated_part(a, mut v, r, e, room) }) }
         v.col("gn", ui.Box { h: .Hug, gap: 8.0 }, |mut v| { on_gamenode(a, mut v, l, d, room) })
         v.col("ma", ui.Box { h: .Hug, gap: 8.0 }, |mut v| { matching(a, mut v, l, d, room) })
         if d.achievement_backend { v.col("ac", ui.Box { h: .Hug, gap: 6.0 }, |mut v| { achievements(a, mut v, d, room) }) }
@@ -119,25 +133,34 @@ fn actions(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contra
         }
         else { gn.uikit.button(mut v, "play", a.t("Detail::Play"), gn.uikit.Btn { kind: .Primary, icon: .Some(.PlayerPlayFilled), fill: true, disabled: !act.play.ok() }, .Do(.Launch { key: r.key.clone(), kind: .Play })) }
         gn.uikit.icon_button(mut v, "fav", if r.is_favorite { .StarFilled } else { .Star }, a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), gn.uikit.IconBtn { kind: .Outlined, size: 36.0, disabled: !matched, color: if r.is_favorite { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_SECONDARY } }, .Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite }))
-        if r.installed && !d.install_dir.is_empty() { gn.uikit.icon_button(mut v, "dir", .FolderOpen, a.t("Library::Open install folder"), gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .Do(.OpenFolder(r.key.clone()))) }
+        if r.installed && !d.install_dir.is_empty() { gn.uikit.icon_button(mut v, "dir", .FolderOpen, a.t(folder_label(r)), gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .Do(.OpenFolder(r.key.clone()))) }
         gn.uikit.icon_button(mut v, "more", .Dots, a.t("Detail::More actions"), gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .None)
         opens(mut v, .More)
     })
     gn.uikit.button(mut v, "diary", a.t("Diary::Game diary"), gn.uikit.Btn { h: 32.0, icon: .Some(.Notebook), fill: true }, .Diary(r.key.clone()))
-    if !running { warn(mut v, "why", if install { why_not(a, act.install) } else { why_not(a, act.play) }, room) }
+    if !running { warn(mut v, "why", if install { why_not(a, act.install) } else { why_not_play(a, r, act.play) }, room) }
+    if !running && r.trouble is .Some(t) { trouble_action(a, mut v, t) }
     if !matched { warn(mut v, "nofav", a.t("Library::Match the game first to use favorites."), room) }
+}
+
+/// Why a game did not start.
+pub fn launch_problem(a: App, e: gn.contract.LaunchError, emulated: bool) -> str {
+    a.t(match e {
+        .NoHandler => "Library::The store application is not installed or cannot be opened."
+        .Unsupported => "Library::This store does not support that action."
+        .RecipeNeedsAttention => "Library::The selected launch recipe needs attention. Review it, choose another recipe, or use the detected default."
+        .FileMissing => "Library::The game file is gone."
+        .EmulatorMissing => "Library::The chosen emulator is not available."
+        .NoEmulator => "Library::No emulator on this computer plays this console."
+        _ => if emulated { "Library::The emulator could not be started." } else { "Library::The link could not be opened." }
+    })
 }
 
 fn launch_note(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     if a.snap.launch is .Some(x) && x.entry_key == d.row.key {
         let text = if x.failed is .Some(e) {
-            a.t(match e {
-                .NoHandler => "Library::The store application is not installed or cannot be opened."
-                .Unsupported => "Library::This store does not support that action."
-                .RecipeNeedsAttention => "Library::The selected launch recipe needs attention. Review it, choose another recipe, or use the detected default."
-                _ => "Library::The link could not be opened."
-            })
-        } else { a.t(match x.kind { .Play => "Library::Opening the game in its store…", .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…", .Uninstall => "Library::Opening the store to uninstall…" }) }
+            launch_problem(a, e, d.emulated is .Some(_))
+        } else { a.t(match x.kind { .Play => if d.emulated is .Some(_) { "Library::Opening the emulator…" } else { "Library::Opening the game in its store…" }, .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…", .Uninstall => "Library::Opening the store to uninstall…" }) }
         let failed = x.failed is .Some(_)
         v.col("launch", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.subtle(if failed { gn.uikit.COLOR_DANGER } else { gn.uikit.COLOR_BRAND })), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
             gn.uikit.para(mut v, "t", text, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
@@ -185,7 +208,7 @@ fn pill_lines(mut v: ui.View<Msg>, all: Vec<PillText>, room: f32) {
 
 fn pills(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     let r = d.row
-    let all: Vec<PillText> = [if r.installed { PillText { text: a.t("Detail::Installed on this PC"), tone: .Success, icon: .Some(.DeviceDesktop) } } else { PillText { text: a.t("Detail::Not installed"), tone: .Neutral, icon: .Some(.Download) } }]
+    let all: Vec<PillText> = [if r.trouble is .Some(_) { PillText { text: a.t("Library::Not available"), tone: .Warning, icon: .Some(.AlertTriangle) } } else if r.installed && d.emulated is .Some(_) { PillText { text: a.t("Detail::On this PC"), tone: .Success, icon: .Some(.DeviceDesktop) } } else if r.installed { PillText { text: a.t("Detail::Installed on this PC"), tone: .Success, icon: .Some(.DeviceDesktop) } } else { PillText { text: a.t("Detail::Not installed"), tone: .Neutral, icon: .Some(.Download) } }]
     if d.membership is .InLibrary { status } {
         if status is .Some(s) {
             let (_, tone) = status_pill(a, status)
@@ -194,7 +217,7 @@ fn pills(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     }
     if gn.contract.is_manual_key(r.key) { all.push(PillText { text: a.t("Detail::DRM-free"), tone: .Neutral, icon: .Some(.Folder) }) }
     if r.shared && !r.owned { all.push(PillText { text: a.t("Library::Family shared"), tone: .Neutral, icon: .Some(.UsersGroup) }) }
-    if protected(a, registration_id(r.key)) { all.push(PillText { text: a.t("Detail::Saves protected"), tone: .Success, icon: .Some(.ShieldCheck) }) }
+    if protected(a, saves_id(a, r.key)) { all.push(PillText { text: a.t("Detail::Saves protected"), tone: .Success, icon: .Some(.ShieldCheck) }) }
     if r.status is .Matched { .. } { all.push(PillText { text: a.t("Detail::Matched"), tone: .Neutral, icon: .Some(.Link) }) }
     if r.hidden { all.push(PillText { text: a.t("Library::Hidden"), tone: .Neutral, icon: .Some(.EyeOff) }) }
     pill_lines(mut v, all, room)
@@ -203,7 +226,9 @@ fn pills(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
 fn stats(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     let r = d.row
     let local = gn.contract.is_manual_key(r.key)
-    let each = (room - 16.0) / 3.0
+    // An emulated game without achievements has no card about them.
+    let two_cards = d.emulated is .Some(_) && !d.achievement_backend
+    let each = if two_cards { (room - 8.0) / 2.0 } else { (room - 16.0) / 3.0 }
     v.row("stats", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
         let source = if !(r.playtime.source is .Store) { a.t("Detail::Internal counter") } else { a.t1("Detail::Store counter", r.provider_name) }
         gn.uikit.stat_card(mut v, "a", a.t(if local { "Detail::Time" } else { "Detail::Playtime" }), long_time(a, r.playtime.seconds), .None, each, source, .Fixed { pt: STAT_H })
@@ -211,6 +236,7 @@ fn stats(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
             let started = r.session_started_at
             gn.uikit.stat_card(mut v, "b", a.t("Detail::Session"), if started is .Some(at) { clock(a.snap.now - at) } else { "—" }, .None, each, if started is .Some(at) { a.t1("Detail::Started {}", time_text(a, at)) } else { "" }, .Fixed { pt: STAT_H })
         } else { gn.uikit.stat_card(mut v, "b", a.t("Detail::Last session"), last_session(a, r.playtime.last_played_at), .None, each, "", .Fixed { pt: STAT_H }) }
+        if two_cards { return }
         let id = registration_id(r.key)
         if local && protected(a, id) {
             let copies: u64 = 0
@@ -352,7 +378,9 @@ pub fn moment(a: App, at: i64) -> str { "${date_text(a, at)}, ${time_text(a, at)
 
 fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     let r = d.row
-    section_head(mut v, a.t("Detail::Achievements"), a.t("Detail::See all"), false, .Do(.LoadAchievements(r.key.clone())))
+    let (source, link) = match d.emulated { .Some(e) => match e.progress { .Some(p) => (p.name.clone(), p.link), .None => (r.provider_name.clone(), gn.contract.ProgressLink.Ready) }, .None => (r.provider_name.clone(), gn.contract.ProgressLink.Ready) }
+    let needs = link is .SignedOut | .NotConnected
+    section_head(mut v, a.t("Detail::Achievements"), if needs { "" } else { a.t("Detail::See all") }, false, .Do(.LoadAchievements(r.key.clone())))
     let dimmed = gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }
     let small = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
     v.col("b", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
@@ -371,12 +399,18 @@ fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f3
                     let when = if u.unlocked_at is .Some(at) { " · ${moment(a, at)}" } else { "" }
                     gn.uikit.para(mut v, "u", "${a.t("Library::Latest unlock")}: ${u.name}$when", room - 24.0, small)
                 }
-                if s.failure is .Some(_) { gn.uikit.para(mut v, "e", if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", r.provider_name) } else { a.t("Library::Achievements could not be updated. Showing the last saved data.") }, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
+                if s.failure is .Some(_) { gn.uikit.para(mut v, "e", if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", source) } else { a.t("Library::Achievements could not be updated. Showing the last saved data.") }, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
                 if s.last_success_at is .Some(at) { gn.uikit.txt_fill(mut v, "at", a.t1("Library::Updated {}", moment(a, at)), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
                 return
             }
-            text = if s.state is .None { a.t("Library::This game has no achievements.") } else if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", r.provider_name) } else { a.t("Library::Achievements could not be loaded.") }
+            text = if s.state is .None { a.t("Library::This game has no achievements.") } else if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", source) } else { a.t("Library::Achievements could not be loaded.") }
         }
+        else if needs {
+            gn.uikit.para(mut v, "t", progress_needs(a, source, link), room - 24.0, dimmed)
+            progress_button(a, mut v, link)
+            return
+        }
+        else if d.emulated is .Some(_) { text = a.t(if link is .Unreachable { "Library::Achievements could not be loaded." } else { "Library::Loading achievements…" }) }
         else {
             let state: gn.contract.StoreAccountState = .NotConnected
             for x in a.snap.store_accounts { if x.provider == r.provider { state = x.state } }
@@ -386,12 +420,19 @@ fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f3
     })
 }
 
+/// What the user must do first to see achievements that come through GameNode.
+fn progress_needs(a: App, source: str, link: gn.contract.ProgressLink) -> str { a.t(if link is .SignedOut { "Library::Sign in to GameNode to see your {store} achievements." } else { "Library::Connect {store} to your GameNode account to see achievements." }).replace("{store}", source) }
+
+fn progress_button(a: App, mut v: ui.View<Msg>, link: gn.contract.ProgressLink) {
+    if link is .SignedOut { small_button(mut v, "in", a.t("Shell::Sign in"), .Go(.SignIn)) } else { small_button(mut v, "connect", a.t("Library::Open connections"), .Do(.OpenWeb(.Connections))) }
+}
+
 fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     let r = d.row
     let tools = tool_summary(a, r.key)
     section_head(mut v, a.t("Detail::On this PC"), "", false, .None)
     v.col("rows", ui.Box { h: .Hug }, |mut v| {
-        if r.installed && !d.install_dir.is_empty() { fact(mut v, "dir", a.t("Detail::Install folder"), d.install_dir, "", false, .None, .Some(.Do(.OpenFolder(r.key.clone()))), room - 150.0) }
+        if r.installed && !d.install_dir.is_empty() { fact(mut v, "dir", a.t(if d.emulated is .Some(_) { "Detail::Folder" } else { "Detail::Install folder" }), d.install_dir, "", false, .None, .Some(.Do(.OpenFolder(r.key.clone()))), room - 150.0) }
         else {
             v.row("no", ui.Box { h: .Fixed { pt: 30.2 }, align: .Center }, |mut v| { gn.uikit.txt(mut v, "t", a.t("Library::Not installed on this PC"), gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
             gn.uikit.hr(mut v, "h")

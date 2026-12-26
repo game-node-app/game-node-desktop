@@ -1,0 +1,231 @@
+/// The achievements of emulated games, with a server in memory.
+namespace gn.engine
+
+fn won_at(id: str, at: str) -> str { "{\"id\":\"$id\",\"name\":\"Name $id\",\"description\":\"Do $id\",\"points\":5,\"iconUrl\":\"https://media.retroachievements.org/Badge/$id.png\",\"globalPercentage\":42.5,\"unlockedAt\":${if at.is_empty() { "null" } else { "\"$at\"" }}}" }
+
+/// What GameNode says about the game `id`, for the account `who` of RetroAchievements.
+fn give_progress(lab: std.sync.Shared<std.sync.Mutex<Lab>>, id: u64, who: str, list: Vec<str>) {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.progress.insert("games/$id/progress", (200u32, "{\"account\":{\"id\":\"$who\",\"name\":\"P\"},\"achievements\":[${std.text.join(list, ",")}]}")) })
+}
+fn refuse_progress(lab: std.sync.Shared<std.sync.Mutex<Lab>>, id: u64, status: u32, text: str) { std.sync.Shared.with_mutex(lab, |mut l| { l.progress.insert("games/$id/progress", (status, text.clone())) }) }
+
+fn show_game(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, key: str) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    c.handle(.Command(.Library(.Select { key: key.clone(), mode: .Replace })))
+    later(mut c, lab, 1)
+}
+
+fn detail(c: Core) -> gn.contract.DetailView { if c.snap.library is .Some(l) { if l.detail is .Some(d) { return d.clone() } }; gn.contract.DetailView { row: gn.contract.Row { key: "", title: "" } } }
+fn link(c: Core) -> Option<gn.contract.ProgressLink> { match detail(c).emulated { .Some(e) => match e.progress { .Some(p) => .Some(p.link), .None => .None }, .None => .None } }
+fn counted(c: Core, key: str) -> (u32, u32) { if row(c, key) is .Some(r) { if r.achievements is .Some(n) { return (n.unlocked, n.total) } }; (0u32, 0u32) }
+fn asked_for(lab: std.sync.Shared<std.sync.Mutex<Lab>>, id: u64) -> u64 { sent_to(lab, "games/$id/progress").len() }
+
+/// Three files: two of the game 10, and one that no table has.
+fn three_games(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    put("$dir/snes/One.sfc", "known", false)
+    put("$dir/snes/Same.smc", "known too", false)
+    put("$dir/snes/Two.sfc", "second", false)
+    put("$dir/snes/Own Work.sfc", "unknown", false)
+    give_table(lab, 3u64, "{\"id\":10,\"title\":\"Portal\",\"hashes\":[\"${sum_of("known")}\",\"${sum_of("known too")}\"]},{\"id\":11,\"title\":\"Two\",\"hashes\":[\"${sum_of("second")}\"]}")
+    let c = begin_reading(dir, lab)
+    take_folder(mut c, lab, "$dir/snes")
+    c
+}
+
+test "the achievements of an emulated game are read when it is selected" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-progress")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            give_progress(lab, 10u64, "one", [won_at("1", "2025-11-15T12:00:00.000Z"), won_at("2", "")])
+            let c = three_games(dir, lab)
+            let (one, same, two, own) = (game_named(c, "One").key(), game_named(c, "Same").key(), game_named(c, "Two").key(), game_named(c, "Own Work").key())
+            // Nothing is asked before a game is selected, and nothing for a game that nobody knows.
+            for _ in 0..5u64 { later(mut c, lab, RECONCILE_EVERY) }
+            assert sent_to(lab, "/progress").is_empty()
+            show_game(mut c, lab, own)
+            assert sent_to(lab, "/progress").is_empty() && !detail(c).achievement_backend && link(c) is .None
+            show_game(mut c, lab, one)
+            assert asked_for(lab, 10u64) == 1u64 && detail(c).achievement_backend && link(c) == Option.Some(gn.contract.ProgressLink.Ready)
+            assert detail(c).achievements is .Some(s) && s.unlocked == 1u64 && s.total == 2u64
+            // The other file of the game shows the same list without another question.
+            assert counted(c, one) == (1u32, 2u32) && counted(c, same) == (1u32, 2u32) && counted(c, two) == (0u32, 0u32)
+            show_game(mut c, lab, same)
+            assert asked_for(lab, 10u64) == 1u64 && detail(c).achievements is .Some(s) && s.unlocked == 1u64
+            c.handle(.Command(.LoadAchievements(same.clone())))
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(a) && a.provider_name == "RetroAchievements" && a.has_provider_page && a.has_rarity && a.all == 2u64 && a.unlocked == 1u64 && a.link is .Ready
+            assert c.snap.achievements is .Some(a) && a.achievements[0].points == Option.Some(5u64) && a.achievements[0].description == "Do 1" && a.achievements[0].unlocked_at == Option.Some(1_763_208_000) && a.achievements[0].icon_file is .Some(_) && a.achievements[1].icon_gray_file is .Some(_)
+            assert sent_to(lab, "Badge/2_lock.png").len() == 1u64 && sent_to(lab, "Badge/2.png").is_empty()
+            c.handle(.Command(.OpenAchievementPage(same.clone())))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.clone()).contains("https://retroachievements.org/game/10")
+            c.handle(.Command(.CloseAchievements))
+            // After an hour it is old. A restart keeps the list.
+            show_game(mut c, lab, own)
+            later(mut c, lab, HOUR)
+            show_game(mut c, lab, one)
+            assert asked_for(lab, 10u64) == 2u64
+            let again = begin_reading(dir, lab)
+            settle_all(mut again, lab)
+            assert counted(again, one) == (1u32, 2u32) && counted(again, same) == (1u32, 2u32)
+            again.handle(.Command(.LoadAchievements(one.clone())))
+            settle_all(mut again, lab)
+            assert again.snap.achievements is .Some(a) && a.achievements.len() == 2u64 && a.achievements[0].points == Option.Some(5u64)
+        }
+    }
+}
+
+test "a wait of GameNode keeps the list, and the question comes again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-progress-wait")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            give_progress(lab, 10u64, "one", [won_at("1", "")])
+            let c = three_games(dir, lab)
+            let (one, two) = (game_named(c, "One").key(), game_named(c, "Two").key())
+            show_game(mut c, lab, one)
+            show_game(mut c, lab, two)
+            // 503 says nothing about the time, so the wait grows. The game that has a list keeps it.
+            assert asked_for(lab, 11u64) == 1u64 && detail(c).achievements is .Some(s) && s.state is .Failed && s.failure == Option.Some(gn.contract.CatalogError.Unreachable)
+            later(mut c, lab, HOUR - 10)
+            let failed = asked_for(lab, 11u64)
+            assert failed == 2u64 && counted(c, one) == (0u32, 1u32)
+            refuse_progress(lab, 10u64, 429u32, "7200")
+            give_progress(lab, 11u64, "one", [won_at("3", "2025-11-15T12:00:00.000Z")])
+            later(mut c, lab, HOUR)
+            assert asked_for(lab, 11u64) == failed + 1u64 && counted(c, two) == (1u32, 1u32)
+            let before = asked_for(lab, 10u64)
+            show_game(mut c, lab, one)
+            assert asked_for(lab, 10u64) == before + 1u64 && detail(c).achievements is .Some(s) && s.state is .Ready && s.total == 1u64 && s.failure == Option.Some(gn.contract.CatalogError.RateLimited) && s.last_success_at is .Some(_)
+            // No question at all in the time that GameNode asked for.
+            give_progress(lab, 10u64, "one", [won_at("1", "2025-11-15T12:00:00.000Z")])
+            show_game(mut c, lab, two)
+            show_game(mut c, lab, one)
+            later(mut c, lab, 7100)
+            assert asked_for(lab, 10u64) == before + 1u64
+            later(mut c, lab, 200)
+            assert asked_for(lab, 10u64) == before + 2u64 && counted(c, one) == (1u32, 1u32) && detail(c).achievements is .Some(s) && s.failure is .None
+            // A game that GameNode does not know is not asked for again at once.
+            refuse_progress(lab, 11u64, 404u32, "{}")
+            later(mut c, lab, HOUR)
+            show_game(mut c, lab, two)
+            let known = asked_for(lab, 11u64)
+            show_game(mut c, lab, one)
+            show_game(mut c, lab, two)
+            later(mut c, lab, 600)
+            assert asked_for(lab, 11u64) == known && counted(c, two) == (1u32, 1u32)
+        }
+    }
+}
+
+test "saved progress belongs to one account of RetroAchievements" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-progress-account")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            for n in [10u64, 11u64] { give_progress(lab, n, "one", [won_at("$n", "2025-11-15T12:00:00.000Z")]) }
+            let c = three_games(dir, lab)
+            let (one, two) = (game_named(c, "One").key(), game_named(c, "Two").key())
+            show_game(mut c, lab, one)
+            show_game(mut c, lab, two)
+            assert counted(c, one) == (1u32, 1u32) && counted(c, two) == (1u32, 1u32)
+            // Another account is connected now, and the app starts again in between.
+            give_progress(lab, 10u64, "other", [won_at("10", ""), won_at("12", "")])
+            let c = begin_reading(dir, lab)
+            c.now += HOUR + 10
+            show_game(mut c, lab, one)
+            assert counted(c, one) == (0u32, 2u32) && counted(c, two) == (0u32, 0u32)
+            assert gn.store.load_achievements(EMULATED, "u1")?.len() == 1u64 && gn.store.load_achievement_list(EMULATED, "u1", "11")?.is_empty()
+            assert gn.store.load_achievement_list(EMULATED, "u1", "10")?.len() == 2u64
+            // Without a connection to the server everything stays.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = true })
+            show_game(mut c, lab, two)
+            later(mut c, lab, HOUR)
+            show_game(mut c, lab, one)
+            assert counted(c, one) == (0u32, 2u32) && gn.store.load_achievements(EMULATED, "u1")?.any(|x| x.0 == "10")
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = false })
+            c.handle(.Command(.Reconnect))
+            settle_all(mut c, lab)
+            // The account is disconnected.
+            for n in [10u64, 11u64] { refuse_progress(lab, n, 409u32, "{\"code\":\"not_connected\"}") }
+            later(mut c, lab, 3 * HOUR)
+            show_game(mut c, lab, two)
+            assert link(c) == Option.Some(gn.contract.ProgressLink.NotConnected) && detail(c).achievements is .None && detail(c).achievement_backend
+            assert counted(c, one) == (0u32, 0u32) && gn.store.load_achievements(EMULATED, "u1")?.is_empty()
+            c.handle(.Command(.LoadAchievements(two.clone())))
+            settle_all(mut c, lab)
+            assert c.snap.achievements is .Some(a) && a.link is .NotConnected && a.state is .None && a.achievements.is_empty()
+            // It is not asked for again by itself, but after the page for it was opened.
+            let asked = asked_for(lab, 11u64)
+            for _ in 0..20u64 { later(mut c, lab, 60) }
+            assert asked_for(lab, 11u64) == asked
+            c.handle(.Command(.OpenWeb(.Connections)))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.opened.clone()).contains("${gn.account.WEB_URL}/preferences/connections")
+            for n in [10u64, 11u64] { give_progress(lab, n, "third", [won_at("$n", "")]) }
+            later(mut c, lab, 60)
+            assert link(c) == Option.Some(gn.contract.ProgressLink.Ready) && counted(c, two) == (0u32, 1u32)
+            assert c.snap.achievements is .Some(a) && a.link is .Ready && a.all == 1u64
+            // A guest is offered to sign in, and the saved lists come back with the account.
+            c.handle(.Command(.Auth(.SignOut)))
+            settle_all(mut c, lab)
+            show_game(mut c, lab, two)
+            assert link(c) == Option.Some(gn.contract.ProgressLink.SignedOut) && counted(c, two) == (0u32, 0u32) && detail(c).achievements is .None
+            let asked = sent_to(lab, "/progress").len()
+            c.handle(.Command(.OpenWeb(.Connections)))
+            enter(mut c, lab)
+            assert counted(c, two) == (0u32, 1u32) && sent_to(lab, "/progress").len() == asked
+        }
+    }
+}
+
+test "the recap of an emulated game shows what it gave" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-progress-recap")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            let exe = "$dir/bin/retroarch"
+            put(exe, "x", true)
+            put("$dir/home/.config/retroarch/cores/snes9x_libretro.so", "x", false)
+            let c = three_games(dir, lab)
+            let key = game_named(c, "One").key()
+            let start = c.now + 100
+            c.now = start
+            play(mut c, lab, key, 40u32)
+            go(mut c, lab, start + 60, [emulator_runs(40u32, start, exe)])
+            assert row(c, key) is .Some(r) && r.running && asked_for(lab, 10u64) == 0u64
+            go(mut c, lab, start + 1800, [emulator_runs(40u32, start, exe)])
+            give_progress(lab, 10u64, "one", [won_at("1", gn.account.iso_date(start - 500)), won_at("2", gn.account.iso_date(start + 300)), won_at("3", gn.account.iso_date(start + 200)), won_at("4", gn.account.iso_date(start + 900)), won_at("5", "")])
+            go(mut c, lab, start + 1830, [])
+            assert c.snap.recap is .Some(r) && r.achievements is .Ready && r.unlocked == 4u64 && r.all == 5u64 && [a.id.clone() for a in r.earned] == ["3", "2", "4"]
+            assert asked_for(lab, 10u64) == 1u64
+            // One more question for what came late, and then no other.
+            give_progress(lab, 10u64, "one", [won_at("1", gn.account.iso_date(start - 500)), won_at("2", gn.account.iso_date(start + 300)), won_at("3", gn.account.iso_date(start + 200)), won_at("4", gn.account.iso_date(start + 900)), won_at("5", gn.account.iso_date(start + 1790))])
+            for _ in 0..20u64 { later(mut c, lab, 30) }
+            assert asked_for(lab, 10u64) == 2u64 && c.snap.recap is .Some(r) && r.earned.len() == 4u64
+            // The diary and the summary have them too.
+            c.handle(.Command(.Diary(.Open(key.clone()))))
+            settle_all(mut c, lab)
+            assert c.snap.diary is .Some(d) && d.earned.len() == 5u64 && d.all == 5u64
+            c.handle(.Command(.Summary(.Open(this_month(c)))))
+            settle_all(mut c, lab)
+            assert c.snap.summary is .Some(v) && v.unlocks > 0u64 && v.rarest is .Some(x) && x.game == "Portal"
+        }
+    }
+}

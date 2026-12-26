@@ -26,7 +26,7 @@ enum Loose { Unlock, Capture, Copy }
 
 /// The copies of the saves of this game.
 fn diary_copies(a: App, key: str) -> Vec<gn.contract.BackupVersion> {
-    let owner = gn.contract.save_owner(key)
+    let owner = saves_id(a, key)
     a.snap.local.versions.filter(|x| x.installation == owner && x.created_at is .Some(_))
 }
 

@@ -1,17 +1,18 @@
 /// `gn.demo`: the whole interface over made-up games, with no account, network or files.
 ///
-///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|empty|no-installed|fresh]
+///     gn.demo [--signed-out] [--first-run] [--pt] [--library large|variants|emulated|empty|no-installed|fresh]
 ///             [--scanning] [--discoveries] [--claim] [--sync-first] [--measured] [--offline] [--linux] [--pending]
 ///             [--plugin review|refused|bundle|folder|launch|form|note]
 ///             [--summary] [--storage newer|unreadable|not-saved] [--recap KEY]
 ///             [--rating loading|unread|unsaved] [--update available|failed|portable|downloading|ready|installing|restart|current|off]
 ///             [--go STEP]...
 ///
+/// `--shot FILE` draws the interface into a PNG file without a window and ends.
 /// `--go` opens a part of the interface at the start, for pictures; see `step`.
 namespace gn.demo
 
 fn settings(name: str) -> gn.views.Topic {
-    match name { "stores" => .Stores, "drm" => .DrmFree, "backups" => .Backups, "general" => .General, "tools" => .Tools, "plugins" => .Plugins, "about" => .About, _ => .Account }
+    match name { "stores" => .Stores, "drm" => .DrmFree, "emulators" => .Emulators, "backups" => .Backups, "general" => .General, "tools" => .Tools, "plugins" => .Plugins, "about" => .About, _ => .Account }
 }
 
 fn at(x: f32, y: f32) -> ui.Rect { ui.Rect { x, y, w: 0.0, h: 0.0 } }
@@ -37,6 +38,11 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "copies-make" => .Do(.Copies(.Make))
         "update-notes" => .Show(.UpdateNotes)
         "discard" => .Show(.DiscardDraft)
+        "game-title" => .Show(.GameTitle(value.clone()))
+        "game-folders" => .Do(.Emulation(.PickFolder))
+        "game-import" => .Do(.Emulation(.OpenImport(value.clone())))
+        "emulator-form" => .EditEmulator(value.clone())
+        "stop-folder" => .Show(.RemoveGameFolder(value.clone()))
         "remove-plugin" => .Show(.RemovePlugin(value.clone()))
         // Makes a window taller, for a picture of a long page.
         "tall" => .Float { name: value.clone(), d: gn.uikit.FloatDrag { kind: .Start, resize: true, dx: 0.0, dy: 3000.0, base: gn.uikit.Float { w: 960.0, h: 720.0 } } }
@@ -100,7 +106,7 @@ fn card(f: Flags) -> u8 needs { ui.WindowHost, std.sys.Fs } {
     if gn.app.write_card("${f.root}/uikit/assets", .Session(c), f.card) { 0u8 } else { 1u8 }
 }
 
-struct Flags { card: str = "", plain: bool = false, month: bool = false, scenario: gn.mock.Scenario, start: Vec<gn.views.Msg> = [], root: str = "packages", w: u32 = 1280u32, h: u32 = 800u32 }
+struct Flags { card: str = "", shot: str = "", plain: bool = false, month: bool = false, scenario: gn.mock.Scenario, start: Vec<gn.views.Msg> = [], root: str = "packages", w: u32 = 1280u32, h: u32 = 800u32 }
 
 fn flags() -> Flags needs { std.sys.Env } {
     let args = std.os.args()
@@ -108,6 +114,7 @@ fn flags() -> Flags needs { std.sys.Env } {
     for n in 0..args.len() {
         let next = if n + 1u64 < args.len() { args[n + 1u64].clone() } else { "" }
         match args[n] {
+            "--no-progress" => { f.scenario.no_progress = true }
             "--signed-out" => { f.scenario.signed_out = true }
             "--first-run" => { f.scenario.first_run = true }
             "--pt" => { f.scenario.pt_br = true }
@@ -128,6 +135,7 @@ fn flags() -> Flags needs { std.sys.Env } {
             "--update" => { f.scenario.update = move next }
             "--plugin" => { f.scenario.plugin = move next }
             "--root" => { f.root = move next }
+            "--shot" => { f.shot = move next }
             "--card" => { f.card = move next }
             "--card-summary" => { f.month = true }
             "--summary" => { f.scenario.summary = true }
@@ -143,10 +151,27 @@ fn flags() -> Flags needs { std.sys.Env } {
     f
 }
 
+/// Runs the messages of `--go` over the fictional world, then draws what the window would show.
+fn shot(move f: Flags) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    let Flags { scenario, start, root, w, h, shot: to, .. } = move f
+    let world = gn.mock.World.new(move scenario, std.sys.Clock.wall().ns / 1_000_000_000)
+    world.snap.info.utc_offset = -3 * 3600
+    let a = gn.views.App { w: w.to_f32(), h: h.to_f32() }
+    a.show(world.snap.clone())
+    for msg in move start {
+        let cmds: ui.Cmds<gn.views.Msg> = ui.Cmds.new()
+        gn.views.on(mut a, move msg, mut cmds)
+        for c in std.mem.take(mut a.out) { world.send(c.clone()) }
+        a.show(world.snap.clone())
+    }
+    if gn.app.write_screen("$root/uikit/assets", mut a, "$root/mock/covers", w, h, to) { 0u8 } else { 1u8 }
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let f = flags()
         if !f.card.is_empty() { return card(f) }
+        if !f.shot.is_empty() { return shot(move f) }
         let Flags { scenario, start, root, w: wide, h: tall } = move f
         let world = gn.mock.shared(move scenario, std.sys.Clock.wall().ns / 1_000_000_000)
         std.sync.Shared.with_mutex(world, |mut w| { w.snap.window = .Some(gn.contract.WindowGeometry { width: wide, height: tall, maximized: false }); w.snap.info.covers_directory = "$root/mock/covers"; w.snap.info.utc_offset = try { std.sys.Clock.zone_offset(std.sys.Clock.wall())? } catch { std.sys.IoError { .. } => 0i64 } })

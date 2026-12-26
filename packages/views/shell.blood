@@ -238,6 +238,8 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
     v.col("stores", col, |mut v| {
         section(a, mut v, "l", a.t("Sidebar::Stores"), small, false)
         for p in l.providers {
+            // Nothing speaks of emulated games before there is one.
+            if p.id == gn.contract.EMULATED_PROVIDER && p.count == 0u64 { continue }
             nav(mut v, "p-${p.id}", provider_name(a, p.id), Item { icon: .DeviceGamepad2, count: .Some(p.count), active: here && scope is .All && stores.len() == 1u64 && stores[0] == p.id, warn: needs_attention(a, p.id, p.name) }, small, .Store(p.id.clone()))
         }
     })

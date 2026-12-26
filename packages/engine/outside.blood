@@ -1,0 +1,273 @@
+/// Emulated games that something else opened: a shortcut, another launcher, or the menu of the emulator.
+///
+/// The arguments of an emulator name its game. They stay in the worker, which gets the files of the library and answers
+/// with an entry, so they reach neither the state nor the log. When the arguments name no game, an emulator that writes
+/// down the time of each game is asked before and after the run (`gn.emulation`, `retroarch.blood`).
+namespace gn.engine
+
+/// What the arguments of one process said: the entry, "" for no game of the library, and nothing when the system did
+/// not give them.
+struct Told { started: i64, exe: str, key: Option<str> }
+
+/// A run of an emulator whose game nobody knows.
+struct Quiet {
+    run: u64
+    definition: str
+    exe: str
+    from: i64
+    last: i64
+    before: Option<Vec<TimeRecord>> = .None
+    answered: bool = false
+    ended: bool = false
+}
+
+pub struct Outside { told: Map<u32, Told> = Map.new(), asking: bool = false, quiet: Vec<Quiet> = [], runs: u64 = 0 }
+
+pub struct WhichAsk { pub pid: u32, pub started: i64, pub exe: str }
+/// One time record of an emulator. `core` is the folder of its core, or empty.
+pub struct TimeRecord { pub core: str, pub name: str, pub seconds: i64, pub modified: i64 = 0 }
+
+// --- the worker --------------------------------------------------------------------------------
+
+/// The one game that the arguments name with its full path, also as `--option=path`.
+fn game_in(arguments: Vec<str>, files: Map<str, str>) -> str {
+    let found = ""
+    for a in arguments {
+        let tries: Vec<str> = [a.clone(), gn.emulation.outer_path(a)]
+        let n = a.find("=") ?? 0u64
+        if a.starts_with("-") && n > 0u64 { tries.push(a[n + 1u64..a.len()].clone()) }
+        for t in tries {
+            if !gn.os.is_absolute(t) { continue }
+            let key = files.lookup(folder_text(t)) ?? continue
+            if !found.is_empty() && found != key { return "" }
+            found = key.clone()
+        }
+    }
+    found
+}
+
+fn which_games(gen: u64, asks: Vec<WhichAsk>, files: Vec<(str, str)>) needs { Inbox, gn.os.Desk } {
+    let keys: Map<str, str> = Map.new()
+    for f in files { keys.insert(folder_text(f.0), f.1.clone()) }
+    let list: Vec<(WhichAsk, Option<str>)> = []
+    for a in asks { list.push((WhichAsk { pid: a.pid, started: a.started, exe: a.exe.clone() }, try { .Some(game_in(gn.os.Desk.arguments(a.pid)?, keys)) } catch { _ => Option<str>.None })) }
+    show(.Which { gen, list })
+}
+
+/// The time records of an emulator, or nothing when it keeps none.
+fn time_records(p: Places, definition: str, exe: str) -> Option<Vec<TimeRecord>> needs { std.sys.Fs } {
+    let (cfg, text) = emulator_settings(p, definition, exe) ?? return .None
+    if (gn.emulation.setting(text, "content_runtime_log") ?? "true") != "true" { return .None }
+    let root = gn.emulation.setting_folder(text, "runtime_log_directory", "", gn.contract.folder_of(exe), p.home)
+    if root.is_empty() { root = gn.os.join(playlist_folder(p, cfg, text, exe), "logs") }
+    let out: Vec<TimeRecord> = []
+    let dirs: Vec<(str, str)> = [("", root.clone())]
+    for e in std.sys.Fs.list(root) ?? [] { if e.kind is .Dir { dirs.push((e.name.clone(), gn.os.join(root, e.name))) } }
+    for d in dirs {
+        for e in std.sys.Fs.list(d.1) ?? [] {
+            if !(e.kind is .File) || !e.name.ends_with(".lrtl") || out.len() >= FILES_MOST { continue }
+            let path = gn.os.join(d.1, e.name)
+            let seconds = gn.emulation.recorded_time(list_text(path) ?? "") ?? continue
+            out.push(TimeRecord { core: d.0.clone(), name: e.name[0u64..e.name.len() - 5u64].clone(), seconds, modified: try { std.sys.Fs.stat(path)?.modified.ns } catch { _ => 0 } })
+        }
+    }
+    .Some(out)
+}
+
+/// The settings file of an emulator, with its text. `exe` is a running program or the one that was found.
+fn emulator_settings(p: Places, definition: str, exe: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    let d = gn.emulation.definition(definition) ?? return .None
+    let s = d.system(p.windows)
+    for place in gn.emulation.parts(if in_flatpak(p, exe) { s.flatpak_settings } else { s.settings }) {
+        for path in places_for(p, place, exe) { if list_text(path) is .Some(text) { return .Some((path.clone(), text)) } }
+    }
+    .None
+}
+
+/// A program in a Flatpak sees itself below `/app`. An emulator that was found has the id of its Flatpak, not a path.
+fn in_flatpak(p: Places, exe: str) -> bool { !p.windows && (exe.starts_with("/app/") || !gn.os.is_absolute(exe)) }
+
+fn playlist_folder(p: Places, cfg: str, text: str, exe: str) -> str { gn.emulation.setting_folder(text, "playlist_directory", gn.os.join(gn.contract.folder_of(cfg), "playlists"), gn.contract.folder_of(exe), p.home) }
+
+// --- the state ---------------------------------------------------------------------------------
+
+/// A game can be open that this app did not start.
+fn outside_possible(c: Core) -> bool {
+    if c.emulation.emulators.is_empty() { return false }
+    for g in c.emulation.games.values_view() { if !g.removed { return true } }
+    false
+}
+
+/// The name of an emulator that writes down the time of each game; "" for the others.
+fn time_keeper(c: Core, list: Vec<gn.emulation.Installed>, p: gn.emulation.Pick) -> str {
+    for e in list { if e.id == p.emulator { if gn.emulation.definition(e.definition) is .Some(d) { if !d.system(c.setup.windows).settings.is_empty() { return e.name.clone() } } } }
+    ""
+}
+
+/// The definition of the emulator that a program is; "" for one that the user described, and nothing for any other
+/// program.
+fn emulator_program(rows: Vec<(str, str, Vec<str>)>, exe: str) -> Option<str> {
+    let at = folder_text(exe)
+    for r in rows { if r.1 == at { return .Some(r.0.clone()) } }
+    let name = gn.contract.leaf_of(exe)
+    for r in rows { if r.2.any(|p| gn.emulation.fits(name, p)) { return .Some(r.0.clone()) } }
+    .None
+}
+
+/// The definition, the path and the file names of each emulator of the user.
+fn emulator_programs(c: Core) -> Vec<(str, str, Vec<str>)> {
+    let out: Vec<(str, str, Vec<str>)> = []
+    for e in c.emulation.emulators {
+        let names: Vec<str> = match gn.emulation.definition(e.row.definition) { .Some(d) => if out.any(|o| o.0 == e.row.definition) { [] } else { gn.emulation.parts(d.system(c.setup.windows).programs) }, .None => [] }
+        out.push((e.row.definition.clone(), if e.row.flatpak { "" } else { folder_text(e.row.program) }, names))
+    }
+    out
+}
+
+/// Forgets the processes that ended, and gives what the arguments said about the others.
+fn outside_told(mut c: Core, list: Vec<gn.os.Process>) -> Map<u32, str> {
+    let out: Map<u32, str> = Map.new()
+    if c.play.outside.told.is_empty() { return out }
+    let left: Map<u32, Told> = Map.new()
+    for p in list {
+        let t = c.play.outside.told.lookup(p.pid) ?? continue
+        if t.started != p.started || t.exe != p.exe { continue }
+        if t.key is .Some(k) { if !k.is_empty() { out.insert(p.pid, k.clone()) } }
+        left.insert(p.pid, t.clone())
+    }
+    c.play.outside.told = left
+    out
+}
+
+fn is_told(c: Core, key: str) -> bool { for t in c.play.outside.told.values_view() { if t.key is .Some(k) { if k == key { return true } } }; false }
+
+/// Asks for the arguments of new emulators, and follows the runs without a known game. `owners` is up to date.
+fn outside_look(mut c: Core, list: Vec<gn.os.Process>) {
+    if !outside_possible(c) { c.play.outside.quiet = []; return }
+    let rows = emulator_programs(c)
+    let asks: Vec<WhichAsk> = []
+    let here: Vec<(str, gn.os.Process)> = []
+    for p in list {
+        let d = emulator_program(rows, p.exe) ?? continue
+        here.push((d, p.clone()))
+        if !c.play.outside.told.contains(p.pid) && !is_owned(c, p.pid) { asks.push(WhichAsk { pid: p.pid, started: p.started, exe: p.exe.clone() }) }
+    }
+    if !asks.is_empty() && !c.play.outside.asking {
+        let files: Vec<(str, str)> = []
+        for g in c.emulation.games.values() { if emulated_game(c, g.id) is .Some(x) { files.push((game_file(c, x), x.key())) } }
+        c.play.outside.asking = true
+        c.jobs.push(.Emulation(.Which { gen: c.play.gen, asks, files }))
+    }
+    for d in gn.emulation.definitions() {
+        if d.system(c.setup.windows).settings.is_empty() { continue }
+        quiet_look(mut c, d.id, [x.1.clone() for x in here if x.0 == d.id])
+    }
+}
+
+/// The process belongs to an emulated game.
+fn is_owned(c: Core, pid: u32) -> bool { match c.play.owners.lookup(pid) { .Some(k) => gn.contract.is_emulated_key(k), .None => false } }
+
+fn quiet_look(mut c: Core, definition: str, list: Vec<gn.os.Process>) {
+    let at = c.play.outside.quiet.find_index(|q| q.definition == definition && !q.ended)
+    if list.is_empty() {
+        let .Some(n) = at else { return }
+        c.play.outside.quiet[n].ended = true
+        let run = c.play.outside.quiet[n].run
+        if c.play.outside.quiet[n].answered { ask_times(mut c, run) }
+        return
+    }
+    // The time of a run with a known game belongs to that game.
+    if list.any(|p| is_owned(c, p.pid)) { c.play.outside.quiet.retain(|q| q.ended || q.definition != definition); return }
+    if at is .Some(n) { c.play.outside.quiet[n].last = c.now; return }
+    let from = c.now
+    for p in list {
+        let t = c.play.outside.told.lookup(p.pid) ?? return
+        if t.key is .None { return }
+        from = std.num.min(from, p.started / 1000)
+    }
+    c.play.outside.runs += 1u64
+    let run = c.play.outside.runs
+    c.play.outside.quiet.push(Quiet { run, definition: definition.clone(), exe: list[0].exe.clone(), from, last: c.now })
+    ask_times(mut c, run)
+}
+
+fn ask_times(mut c: Core, run: u64) {
+    for q in c.play.outside.quiet {
+        if q.run == run { c.jobs.push(.Emulation(.Times { gen: c.play.gen, run, places: computer_places(c), definition: q.definition.clone(), exe: q.exe.clone() })) }
+    }
+}
+
+fn which_answered(mut c: Core, gen: u64, list: Vec<(WhichAsk, Option<str>)>) {
+    if gen != c.play.gen { return }
+    c.play.outside.asking = false
+    for x in list { c.play.outside.told.insert(x.0.pid, Told { started: x.0.started, exe: x.0.exe.clone(), key: x.1.clone() }) }
+    // The next look uses the answer.
+    if !c.play.listing { c.play.next_list = c.now }
+}
+
+fn times_answered(mut c: Core, gen: u64, run: u64, list: Option<Vec<TimeRecord>>) {
+    if gen != c.play.gen { return }
+    let .Some(n) = c.play.outside.quiet.find_index(|q| q.run == run) else { return }
+    let q = c.play.outside.quiet[n].clone()
+    if !q.answered {
+        c.play.outside.quiet[n].answered = true
+        c.play.outside.quiet[n].before = list.clone()
+        if q.ended { ask_times(mut c, run) }
+        return
+    }
+    c.play.outside.quiet.retain(|x| x.run != run)
+    if q.before is .Some(before) { if list is .Some(after) { add_times(mut c, q, before, after) } }
+}
+
+/// The one game of the library that a record means.
+fn game_of_record(c: Core, definition: str, r: TimeRecord) -> Option<str> {
+    let consoles = gn.emulation.consoles_of_core(definition, r.core)
+    let found = ""
+    for g in c.emulation.games.values_view() {
+        if g.removed || gn.emulation.without_extension(gn.emulation.file_name(g.path)) != r.name { continue }
+        if !consoles.is_empty() && !consoles.contains(g.console) { continue }
+        if emulated_game(c, g.id) is .None || c.m.excluded.contains(g.key()) { continue }
+        if !found.is_empty() { return .None }
+        found = g.key()
+    }
+    if found.is_empty() { .None } else { .Some(found) }
+}
+
+/// What the records grew during a run becomes sessions, one before the other, and the last one ends with the run.
+fn add_times(mut c: Core, q: Quiet, before: Vec<TimeRecord>, after: Vec<TimeRecord>) {
+    let old: Map<str, i64> = Map.new()
+    for r in before { old.insert("${r.core}/${r.name}", r.seconds) }
+    let grown: Vec<(str, i64, i64)> = []
+    for r in after {
+        let more = r.seconds - (old.lookup("${r.core}/${r.name}") ?? 0)
+        if more <= 0 { continue }
+        let key = game_of_record(c, q.definition, r) ?? continue
+        match grown.find_index(|g| g.0 == key) {
+            .Some(n) => { grown[n].1 += more; grown[n].2 = std.num.max(grown[n].2, r.modified) }
+            .None => grown.push((key, more, r.modified))
+        }
+    }
+    grown.sort_by(|a, b| b.2.cmp(a.2))
+    let end = q.last
+    for g in grown {
+        let left = std.num.min(g.1, end - q.from)
+        while left > 0 {
+            let part = std.num.min(left, LONGEST_SESSION)
+            put_past_session(mut c, g.0, end - part, end)
+            end -= part
+            left -= part
+        }
+        ach_exited(mut c, g.0)
+        diary_look(mut c, g.0)
+    }
+    if !grown.is_empty() { show_play(mut c); c.dirty = true }
+}
+
+/// A session that is over already.
+fn put_past_session(mut c: Core, key: str, from: i64, to: i64) {
+    c.play.serial += 1u64
+    let game = match c.m.entries.lookup(key) { .Some(e) => c.m.match_status(e).game_id(), .None => Option<u64>.None }
+    let s = gn.store.PlaySession { id: "${c.now}-${c.play.serial}-${std.text.replace(key, ":", "-")}", key: key.clone(), started_at: from, ended_at: .Some(to), checkpoint_at: to, game_id: game }
+    put_session(mut c, s)
+    c.play.sessions.push(move s)
+}

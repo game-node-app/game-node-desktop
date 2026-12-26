@@ -1,0 +1,498 @@
+namespace gn.romhash
+
+fn put(mut to: Vec<u8>, at: u64, bytes: [u8]) { for n in 0..bytes.len() { to[at + n] = bytes[n] } }
+fn put_text(mut to: Vec<u8>, at: u64, s: str) { put(mut to, at, std.bytes.of_str(s)) }
+fn little(mut to: Vec<u8>, v: u64, count: u64) { for n in 0..count { to.push(((v >> (n * 8u64).to_u32()) & 0xffu64).to_u8()) } }
+fn put_little(mut to: Vec<u8>, at: u64, v: u64, count: u64) { let b: Vec<u8> = []; little(mut b, v, count); put(mut to, at, b) }
+fn put_big(mut to: Vec<u8>, at: u64, v: u64, count: u64) { for n in 0..count { to[at + n] = ((v >> ((count - 1u64 - n) * 8u64).to_u32()) & 0xffu64).to_u8() } }
+
+/// Bytes that do not repeat soon, the same ones each time.
+fn noise(count: u64, seed: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let v = (seed * 2654435761u64 + 1u64) & 0x7fffffffu64
+    for _ in 0..count { v = (v * 1103515245u64 + 12345u64) & 0x7fffffffu64; out.push(((v >> 16u32) & 0xffu64).to_u8()) }
+    out
+}
+
+/// A directory entry of an ISO 9660 image.
+fn entry(name: str, sector: u64, size: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.zeroed_u8(33u64)
+    put_little(mut out, 2u64, sector, 4u64)
+    put_little(mut out, 10u64, size, 4u64)
+    out[32u64] = name.len().to_u8()
+    out.push_bytes(std.bytes.of_str(name))
+    if out.len() % 2u64 == 1u64 { out.push(0u8) }
+    out[0u64] = out.len().to_u8()
+    out
+}
+
+/// A disc of 60 sectors whose files are in the first folder. `base` is the number of its first sector.
+fn disc(files: [(str, Vec<u8>)], head: str, base: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.zeroed_u8(60u64 * 2048u64)
+    put_text(mut out, 0u64, head)
+    put_text(mut out, 16u64 * 2048u64, "\u{1}CD001\u{1}")
+    put_little(mut out, 16u64 * 2048u64 + 128u64, 2048u64, 2u64)
+    put(mut out, 16u64 * 2048u64 + 156u64, entry("\0", base + 20u64, 2048u64))
+    let (at, sector) = (20u64 * 2048u64, 21u64)
+    for (name, data) in files {
+        let e = entry("$name;1", base + sector, data.len())
+        put(mut out, at, e)
+        at += e.len()
+        put(mut out, sector * 2048u64, data)
+        sector += (data.len() + 2047u64) / 2048u64
+    }
+    out
+}
+
+/// A disc that is a game of PlayStation, PlayStation 2 and Saturn.
+fn station() -> Vec<u8> {
+    let program: Vec<u8> = Vec.zeroed_u8(32u64)
+    put_text(mut program, 0u64, "PS-X EXE")
+    put_little(mut program, 28u64, 30000u64, 4u64)
+    program.push_bytes(noise(30000u64 + 2016u64, 3u64))
+    disc([("SYSTEM.CNF", std.bytes.of_str("BOOT = cdrom:\\GAME.EXE;1\r\nBOOT2 = cdrom0:\\GAME.EXE;1\r\n")), ("GAME.EXE", program)], "SEGA SEGASATURN a made-up game", 0u64)
+}
+
+fn two_digits(v: u64) -> u8 { (v / 10u64 * 16u64 + v % 10u64).to_u8() }
+
+/// The same disc with whole sectors: a start, the data and a place for the checksums, which stay empty.
+fn whole_sectors(plain: [u8], first: u64, header: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for n in 0..plain.len() / 2048u64 {
+        let s: Vec<u8> = Vec.zeroed_u8(2352u64)
+        for k in 1u64..11u64 { s[k] = 0xffu8 }
+        let at = first + n + 150u64
+        s[12u64] = two_digits(at / 4500u64)
+        s[13u64] = two_digits(at / 75u64 % 60u64)
+        s[14u64] = two_digits(at % 75u64)
+        s[15u64] = if header == 16u64 { 1u8 } else { 2u8 }
+        put(mut s, header, plain[n * 2048u64..n * 2048u64 + 2048u64])
+        out.push_bytes(s)
+    }
+    out
+}
+
+fn blocks(data: [u8], size: u64) -> Vec<Vec<u8>> { [data[n * size..min(data.len(), (n + 1u64) * size)].to_vec() for n in 0..(data.len() + size - 1u64) / size] }
+fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+/// `.cso`, or `.zso` with blocks that are one byte many times or stored.
+fn blocked(data: [u8], zso: bool) -> Vec<u8> {
+    let parts = blocks(data, 2048u64)
+    let out: Vec<u8> = Vec.zeroed_u8(24u64)
+    put_text(mut out, 0u64, if zso { "ZISO" } else { "CISO" })
+    put_little(mut out, 4u64, 24u64, 4u64)
+    put_little(mut out, 8u64, data.len(), 8u64)
+    put_little(mut out, 16u64, 2048u64, 4u64)
+    out[20u64] = 1u8
+    let body: Vec<u8> = []
+    for p in parts {
+        let packed: Vec<u8> = if !zso { std.compress.deflate.deflate(p) } else if !p.any(|b| b != p[0u64]) {
+            // One byte, 2,042 times the byte before, and the last five bytes.
+            let z: Vec<u8> = [0x1fu8, p[0u64], 1u8, 0u8]
+            for _ in 0..7u64 { z.push(255u8) }
+            z.push((2042u64 - 19u64 - 7u64 * 255u64).to_u8())
+            z.push(0x50u8)
+            for _ in 0..5u64 { z.push(p[0u64]) }
+            z
+        } else { p.clone() }
+        let stored = packed.len() >= p.len()
+        little(mut out, 24u64 + (parts.len() + 1u64) * 4u64 + body.len() + (if stored { 0x80000000u64 } else { 0u64 }), 4u64)
+        body.push_bytes(if stored { p } else { packed })
+    }
+    little(mut out, 24u64 + (parts.len() + 1u64) * 4u64 + body.len(), 4u64)
+    out.push_bytes(body)
+    out
+}
+
+/// `.ecm` of whole sectors: the first 16 bytes of each one, and the sector without what can be made again.
+fn without_sums(raw: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0x45u8, 0x43u8, 0x4du8, 0u8]
+    for n in 0..raw.len() / 2352u64 {
+        out.push((15u64 << 2u32).to_u8())
+        out.push_bytes(raw[n * 2352u64..n * 2352u64 + 16u64])
+        out.push(2u8)
+        out.push_bytes(raw[n * 2352u64 + 20u64..n * 2352u64 + 2072u64])
+    }
+    out.push_bytes([0xfcu8, 0xffu8, 0xffu8, 0xffu8, 0x3fu8, 0u8, 0u8, 0u8, 0u8])
+    out
+}
+
+/// `.pbp` of PlayStation. With `list`, the disc is the first of a list of discs.
+fn station_package(raw: [u8], list: bool) -> Vec<u8> {
+    let out: Vec<u8> = Vec.zeroed_u8(4096u64)
+    put_text(mut out, 0u64, "\0PBP")
+    put_little(mut out, 36u64, 4096u64, 4u64)
+    if list {
+        let names: Vec<u8> = Vec.zeroed_u8(0x400u64)
+        put_text(mut names, 0u64, "PSTITLEIMG000000")
+        put_little(mut names, 0x200u64, 0x400u64, 4u64)
+        out.push_bytes(names)
+    }
+    let head: Vec<u8> = Vec.zeroed_u8(0x100000u64)
+    put_text(mut head, 0u64, "PSISOIMG0000")
+    let body: Vec<u8> = []
+    for (n, p) in numbered(blocks(raw, 0x9300u64)) {
+        let block = p.clone()
+        for _ in p.len()..0x9300u64 { block.push(0u8) }
+        let packed = std.compress.deflate.deflate(block)
+        if packed.len() >= block.len() { packed = block }
+        put_little(mut head, 0x4000u64 + n * 32u64, body.len(), 4u64)
+        put_little(mut head, 0x4004u64 + n * 32u64, packed.len(), 2u64)
+        body.push_bytes(packed)
+    }
+    out.push_bytes(head)
+    out.push_bytes(body)
+    out
+}
+fn numbered(list: Vec<Vec<u8>>) -> Vec<(u64, Vec<u8>)> { [(n, list[n].clone()) for n in 0..list.len()] }
+
+/// A disc of GameCube with 4 MiB, most of them empty.
+fn cube() -> Vec<u8> {
+    let out: Vec<u8> = Vec.zeroed_u8(4u64 << 20u32)
+    put_text(mut out, 0u64, "GMDE01")
+    put_big(mut out, 0x1cu64, 0xC2339F3Du64, 4u64)
+    put_big(mut out, 0x420u64, 0x3000u64, 4u64)
+    put_big(mut out, 0x2454u64, 512u64, 4u64)
+    put(mut out, 0x2460u64, noise(512u64, 1u64))
+    put_big(mut out, 0x3000u64, 0x300000u64, 4u64)
+    put_big(mut out, 0x3090u64, 70000u64, 4u64)
+    put(mut out, 0x303000u64, noise(70000u64, 2u64))
+    out
+}
+
+/// `.gcz` with blocks of 32 KiB.
+fn cube_zip(data: [u8]) -> Vec<u8> {
+    let parts = blocks(data, 32768u64)
+    let out: Vec<u8> = Vec.zeroed_u8(32u64)
+    let (table, sums, body): (Vec<u8>, Vec<u8>, Vec<u8>) = ([], [], [])
+    for p in parts {
+        let packed = std.compress.deflate.deflate_zlib(p)
+        let stored = packed.len() >= p.len()
+        if stored { packed = p.clone() }
+        little(mut table, body.len() + (if stored { 1u64 << 63u32 } else { 0u64 }), 8u64)
+        little(mut sums, std.compress.deflate.adler32(packed).to_u64(), 4u64)
+        body.push_bytes(packed)
+    }
+    put_little(mut out, 0u64, 0xB10BC001u64, 4u64)
+    put_little(mut out, 8u64, body.len(), 8u64)
+    put_little(mut out, 16u64, data.len(), 8u64)
+    put_little(mut out, 24u64, 32768u64, 4u64)
+    put_little(mut out, 28u64, parts.len(), 4u64)
+    out.push_bytes(table)
+    out.push_bytes(sums)
+    out.push_bytes(body)
+    out
+}
+
+fn is_empty_part(p: [u8]) -> bool { !p.any(|b| b != 0u8) }
+
+/// `.ciso` of Dolphin with parts of 1 MiB; the empty ones are not there.
+fn cube_parts(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.zeroed_u8(0x8000u64)
+    put_text(mut out, 0u64, "CISO")
+    put_little(mut out, 4u64, 1u64 << 20u32, 4u64)
+    for (n, p) in numbered(blocks(data, 1u64 << 20u32)) { if !is_empty_part(p) { out[8u64 + n] = 1u8; out.push_bytes(p) } }
+    out
+}
+
+/// `.wbfs` with parts of 2 MiB. The parts are in another order than on the disc.
+fn backup(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.zeroed_u8(2u64 << 20u32)
+    put_text(mut out, 0u64, "WBFS")
+    out[8u64] = 9u8
+    out[9u64] = 21u8
+    out[12u64] = 1u8
+    let parts = blocks(data, 2u64 << 20u32)
+    for n in 0..parts.len() {
+        let k = parts.len() - 1u64 - n
+        if is_empty_part(parts[k]) { continue }
+        put_big(mut out, 512u64 + 0x100u64 + k * 2u64, out.len() >> 21u32, 2u64)
+        out.push_bytes(parts[k])
+    }
+    out
+}
+
+struct Desk { dir: str }
+fn Desk.save(d: Desk, name: str, data: [u8]) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write("${d.dir}/$name", data.to_vec())?; "${d.dir}/$name" }
+
+/// All bytes of the image that is in a file, or none when it cannot be read.
+fn plain(console: str, path: str, size: u64) -> Vec<u8> needs { Native } {
+    let out: Vec<u8> = Vec.zeroed_u8(size)
+    let id = (gn.emulation.console(console) ?? return []).retroachievements
+    let n = Native.image(id.to_u32(), c_text(path), c_text(inside(console)), 0u64, mut out)
+    if n == size.to_i64() { out } else { [] }
+}
+
+fn sum(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+/// The files of `fixtures/`, or nothing when the tests do not run in the repository.
+fn packs() -> str needs { std.sys.Env } { "${std.os.env("PWD") ?? "."}/packages/romhash/fixtures" }
+
+test "a cartridge has the hash of its bytes, without the header of a copier" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash")?
+        defer dir.close()?
+        let d = Desk { dir: "${dir.path()}" }
+        assert hash_of("gba", d.save("a.gba", std.bytes.of_str("abc"))?) == .Some("900150983cd24fb0d6963f7d28e17f72")
+        let game = noise(32768u64, 5u64)
+        let copied: Vec<u8> = Vec.zeroed_u8(512u64)
+        copied.push_bytes(game)
+        let hash = hash_of("snes", d.save("Ação ポケモン.sfc", game)?)
+        assert hash is .Some(_) && hash_of("snes", d.save("b.smc", copied)?) == hash
+    }
+}
+
+test "the file in an archive has the hash of the game" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash")?
+        defer dir.close()?
+        let d = Desk { dir: "${dir.path()}" }
+        let game = noise(32768u64, 5u64)
+        let hash = hash_of("snes", d.save("a.sfc", game)?)
+        let a = zip.Archive.new()
+        a.put("readme.txt", std.bytes.of_str("hello"), .Deflated)?
+        a.put("folder/Ação.SFC", game.clone(), .Deflated)?
+        assert hash is .Some(_) && hash_of("snes", d.save("a.zip", a.to_bytes())?) == hash
+        // No game of this console is inside.
+        assert hash_of("gba", "${d.dir}/a.zip") is .None
+        if std.sys.Fs.exists(packs())? {
+            assert hash_of("snes", "${packs()}/game.7z") == .Some("cebacca067fcb70ae108d689bc4240b7")
+            assert sum(plain("snes", "${packs()}/game.7z", 32768u64)) == "1425a8567be5fa36fd8bf5b786b4d6ba371048489b09c832ea36357c499f3268"
+        }
+    }
+}
+
+test "each form of a PlayStation disc has the hash of the plain image" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash")?
+        defer dir.close()?
+        let d = Desk { dir: "${dir.path()}" }
+        let image = station()
+        let raw = whole_sectors(image, 0u64, 24u64)
+        let hash = hash_of("psx", d.save("a.iso", image)?)
+        assert hash is .Some(_)
+        let with_subcode: Vec<u8> = []
+        for s in blocks(raw, 2352u64) { with_subcode.push_bytes(s); with_subcode.push_bytes(Vec.zeroed_u8(96u64)) }
+        let _ = d.save("a.bin", raw)?
+        let _ = d.save("c.img", raw)?
+        let _ = d.save("m.mdf", with_subcode)?
+        let files = [
+            "${d.dir}/a.bin"
+            "${d.dir}/c.img"
+            d.save("a.cue", std.bytes.of_str("FILE \"a.bin\" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n"))?
+            // A list that is wrong about the sectors.
+            d.save("b.cue", std.bytes.of_str("FILE a.bin BINARY\nTRACK 01 MODE1/2048\nINDEX 01 00:00:00"))?
+            d.save("a.m3u", std.bytes.of_str("\u{feff}#EXTM3U\r\n\r\n  a.cue \r\nother.cue\r\n"))?
+            d.save("c.ccd", std.bytes.of_str("[CloneCD]\r\nVersion=3\r\n[Entry 0]\r\nSession=1\r\nPoint=0xa0\r\nControl=0x04\r\nPLBA=4350\r\n[Entry 1]\r\nSession=1\r\nPoint=0x01\r\nControl=0x04\r\nPLBA=0\r\n"))?
+            d.save("m.mds", mds([(0xabu8, 0u64)], 2448u64))?
+            d.save("e.bin.ecm", without_sums(raw))?
+            d.save("p.pbp", station_package(raw, false))?
+            d.save("q.pbp", station_package(raw, true))?
+        ]
+        for f in files { assert (f.clone(), hash_of("psx", f)) == (f.clone(), hash.clone()) }
+        assert plain("psx", "${d.dir}/p.pbp", raw.len()) == raw && plain("psx", "${d.dir}/q.pbp", raw.len()) == raw
+        // The sum of sector 21 comes from another program that makes checksums.
+        // What is made again for `.ecm` are the checksums, which the plain image of this test does not have.
+        let made = plain("psx", "${d.dir}/e.bin.ecm", raw.len())
+        assert made.len() == raw.len()
+        for n in 0..raw.len() / 2352u64 { assert made[n * 2352u64..n * 2352u64 + 2072u64] == raw[n * 2352u64..n * 2352u64 + 2072u64] }
+        assert sum(made[2352u64 * 21u64..2352u64 * 22u64]) == "c179acc12612a0168fe8a57a0248ea5a99f35daeaed5bf5d6b18c12843c69692"
+        // Saturn reads the first sector, PlayStation 2 the files.
+        let saturn = hash_of("saturn", "${d.dir}/a.cue")
+        assert saturn is .Some(_) && saturn != hash
+        for f in ["c.ccd", "m.mds", "a.m3u"] { assert hash_of("saturn", "${d.dir}/$f") == saturn }
+        assert hash_of("ps2", "${d.dir}/m.mdf") == hash
+    }
+}
+
+/// `.mds` for tracks that are one after the other in the `.mdf`: the kind of each one and its first sector.
+fn mds(tracks: [(u8, u64)], step: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.zeroed_u8(0x70u64)
+    put_text(mut out, 0u64, "MEDIA DESCRIPTOR")
+    out[0x14u64] = 1u8
+    put_little(mut out, 0x50u64, 0x58u64, 4u64)
+    out[0x58u64 + 10u64] = (tracks.len() + 1u64).to_u8()
+    put_little(mut out, 0x58u64 + 20u64, 0x70u64, 4u64)
+    let first: Vec<u8> = Vec.zeroed_u8(80u64)
+    first[4u64] = 0xa0u8
+    out.push_bytes(first)
+    for n in 0..tracks.len() {
+        let t: Vec<u8> = Vec.zeroed_u8(80u64)
+        t[0u64] = tracks[n].0
+        t[1u64] = if step == 2448u64 { 8u8 } else { 0u8 }
+        t[4u64] = (n + 1u64).to_u8()
+        put_little(mut t, 0x10u64, step, 2u64)
+        put_little(mut t, 0x24u64, tracks[n].1, 4u64)
+        put_little(mut t, 0x28u64, tracks[n].1 * step, 8u64)
+        out.push_bytes(t)
+    }
+    out
+}
+
+test "packed discs of PlayStation 2 and PSP" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash")?
+        defer dir.close()?
+        let d = Desk { dir: "${dir.path()}" }
+        let image = station()
+        let hash = hash_of("ps2", d.save("a.iso", image)?)
+        assert hash is .Some(_)
+        for f in [d.save("a.cso", blocked(image, false))?, d.save("a.zso", blocked(image, true))?, d.save("a.iso.gz", std.compress.gzip.compress(image))?] {
+            assert (f.clone(), hash_of("ps2", f)) == (f.clone(), hash.clone()) && plain("ps2", f, image.len()) == image
+        }
+        if std.sys.Fs.exists(packs())? {
+            assert hash_of("ps2", "${packs()}/dvd.chd") == .Some("34e8bf764beb0696f0c768f72e9fa8ba")
+            assert sum(plain("ps2", "${packs()}/dvd.chd", 122880u64)) == "56888400b421b4842ddcb4581ed2462a00191af5d5dca9e6b8aa8568fd8e5d68"
+        }
+        // The hash of a PSP game in a `.pbp` is that of the whole file.
+        assert hash_of("psp", d.save("p.pbp", std.bytes.of_str("\0PBPabcdefgh"))?) == .Some("717df1a3fe0cedfd0defcfcf1f8f8522")
+    }
+}
+
+test "discs with more tracks" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash")?
+        defer dir.close()?
+        let d = Desk { dir: "${dir.path()}" }
+        // Sound, the game with a gap before it, and sound.
+        let game: Vec<u8> = Vec.zeroed_u8(60u64 * 2048u64)
+        game[2048u64 + 2u64] = 10u8
+        game[2048u64 + 3u64] = 20u8
+        put_text(mut game, 2048u64 + 32u64, "PC Engine CD-ROM SYSTEM")
+        put_text(mut game, 2048u64 + 106u64, "A MADE-UP GAME        ")
+        put(mut game, 10u64 * 2048u64, noise(20u64 * 2048u64, 9u64))
+        let (sound, raw) = (noise(2352u64 * 80u64, 7u64), whole_sectors(game, 80u64, 16u64))
+        let all = sound.clone()
+        all.push_bytes(raw)
+        all.push_bytes(sound)
+        let _ = d.save("a.bin", all)?
+        let _ = d.save("a.img", all)?
+        let _ = d.save("s.wav", sound)?
+        let gap: Vec<u8> = Vec.zeroed_u8(150u64 * 2048u64)
+        gap.push_bytes(game)
+        let _ = d.save("g.iso", gap)?
+        let hash = hash_of("pcenginecd", d.save("a.cue", std.bytes.of_str("FILE \"a.bin\" BINARY\n TRACK 01 AUDIO\n  INDEX 01 00:00:00\n TRACK 02 MODE1/2352\n  INDEX 01 00:01:05\n TRACK 03 AUDIO\n  INDEX 00 00:01:65\n  INDEX 01 00:01:70\n"))?)
+        assert hash is .Some(_)
+        let entries = "[Entry 0]\nPoint=0x01\nControl=0x00\nPLBA=0\n[Entry 1]\nPoint=0x02\nControl=0x04\nPLBA=80\n[Entry 2]\nPoint=0x03\nControl=0x00\nPLBA=140\n"
+        for f in [
+            d.save("two.cue", std.bytes.of_str("FILE s.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nFILE g.iso BINARY\nTRACK 02 MODE1/2048\nINDEX 00 00:00:00\nINDEX 01 00:02:00\n"))?
+            d.save("a.ccd", std.bytes.of_str(entries))?
+        ] { assert (f.clone(), hash_of("pcenginecd", f), hash_of("pcfx", f)) == (f.clone(), hash.clone(), hash.clone()) }
+        // A GD-ROM: the game is in track 3, and its files count from the start of the disc.
+        let dream = disc([("1ST_READ.BIN", noise(50000u64, 4u64))], "SEGA SEGAKATANA ", 45000u64)
+        put_text(mut dream, 96u64, "1ST_READ.BIN    ")
+        let _ = d.save("track 3.bin", whole_sectors(dream, 45000u64, 24u64))?
+        assert hash_of("dreamcast", d.save("a.gdi", std.bytes.of_str("3\n1 0 4 2352 a.bin 0\n2 600 0 2352 s.wav 0\n3 45000 4 2352 \"track 3.bin\" 0\n"))?) is .Some(_)
+        if std.sys.Fs.exists(packs())? {
+            assert hash_of("psx", "${packs()}/cd.chd") == .Some("34e8bf764beb0696f0c768f72e9fa8ba")
+            assert hash_of("dreamcast", "${packs()}/gd.chd") == .Some("49946a8271f375b8bb69a656881fb074")
+        }
+    }
+}
+
+test "each form of a GameCube and a Wii disc is the plain image" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash")?
+        defer dir.close()?
+        let d = Desk { dir: "${dir.path()}" }
+        let image = cube()
+        let hash = hash_of("gc", d.save("a.iso", image)?)
+        assert hash is .Some(_)
+        for f in [d.save("a.gcz", cube_zip(image))?, d.save("a.ciso", cube_parts(image))?, d.save("a.gcm", image)?, d.save("a.m3u", std.bytes.of_str("a.gcz"))?] {
+            assert (f.clone(), hash_of("gc", f)) == (f.clone(), hash.clone()) && (f.ends_with("m3u") || plain("gc", f, image.len()) == image)
+        }
+        // This format is for Wii only, but its reader does not look at the disc.
+        assert plain("wii", d.save("a.wbfs", backup(image))?, image.len()) == image
+        // A large game is in two files.
+        let whole = backup(image)
+        let _ = d.save("b.wbfs", whole[0u64..5_000_000u64])?
+        let _ = d.save("b.wbf1", whole[5_000_000u64..whole.len()])?
+        assert plain("wii", "${d.dir}/b.wbfs", image.len()) == image
+    }
+}
+
+/// The discs of `fixtures/README.md`: the files with each one, its console, its size, the sum of its bytes and its hash.
+const PACKED: [(str, str, u64, str, str); 4] = [
+    ("gc-bzip2.rvz gc-lzma.rvz gc-zstd.rvz", "gc", 5636096u64, "97ef9111d2164383eeead14902a9dc7a9762e3df6874a1cafeeb523ef6b6cefa", "9bc3a2264adbdf460861edfafcb45f28")
+    ("gc-lzma2.wia gc-purge.wia", "gc", 5636096u64, "cc04ca1ab69cfa6944ea696cd6afb54728f8acbdedd61377f3e9f8003bb10708", "9bc3a2264adbdf460861edfafcb45f28")
+    ("wii-none.rvz wii-bzip2.rvz wii-lzma.rvz wii-zstd.rvz", "wii", 2981888u64, "461d6d80709fe859636d064cae22663f0ed340fb6a4a997615eb952b66d6f3bb", "1cdf78131ad454a6448753d2aff36feb")
+    ("wii-bzip2.wia wii-lzma.wia wii-lzma2.wia wii-purge.wia", "wii", 2981888u64, "de1e1a9bbd26367dd5102e7b83c415f440a68e1a52ee388e5a9405b61a41db03", "2782dbc541054e6b7d9d54a432fa168d")
+]
+
+test "each byte of a disc comes back from .rvz and .wia, also with an encrypted partition" {
+    provide { Native, std.sys.Host } {
+        if !(std.sys.Fs.exists(packs())?) { return }
+        for (files, console, size, bytes, hash) in PACKED {
+            for f in files.split(" ") { assert (f.clone(), sum(plain(console, "${packs()}/$f", size)), hash_of(console, "${packs()}/$f")) == (f.clone(), bytes.clone(), .Some(hash.clone())) }
+        }
+    }
+}
+
+test "a damaged or cut file has no hash, and the program goes on" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash")?
+        defer dir.close()?
+        let d = Desk { dir: "${dir.path()}" }
+        let image = station()
+        let raw = whole_sectors(image, 0u64, 24u64)
+        let game = cube()
+        let a = zip.Archive.new()
+        a.put("a.sfc", noise(32768u64, 5u64), .Deflated)?
+        let whole: Vec<(str, str, Vec<u8>)> = [
+            ("snes", "a.zip", a.to_bytes()), ("ps2", "a.cso", blocked(image, false)), ("ps2", "a.zso", blocked(image, true)), ("ps2", "a.gz", std.compress.gzip.compress(image))
+            ("psx", "a.ecm", without_sums(raw)), ("psx", "a.pbp", station_package(raw, false)), ("gc", "a.gcz", cube_zip(game)), ("gc", "a.ciso", cube_parts(game)), ("wii", "a.wbfs", backup(game))
+        ]
+        if std.sys.Fs.exists(packs())? { for (console, name) in [("snes", "game.7z"), ("psx", "cd.chd"), ("ps2", "dvd.chd"), ("gc", "gc-zstd.rvz"), ("gc", "gc-purge.wia"), ("wii", "wii-lzma.rvz"), ("wii", "wii-lzma2.wia")] { whole.push((console.clone(), name.clone(), std.sys.Fs.read("${packs()}/$name")?)) } }
+        for (console, name, data) in whole {
+            let path = d.save(name, data)?
+            let good = hash_of(console, path)
+            // The image of Wii in `a.wbfs` is a disc of GameCube, so it has no hash also when it is whole.
+            assert (name.clone(), good is .Some(_)) == (name.clone(), name != "a.wbfs")
+            for part in [7u64, 100u64, data.len() / 3u64] { assert (name.clone(), hash_of(console, d.save(name, data[0u64..part])?)) == (name.clone(), Option<str>.None) }
+            // One wrong byte in the middle of the start: another hash or none, but never a crash.
+            let wrong = data.clone()
+            wrong[40u64] = wrong[40u64] ^ 0xffu8
+            let _ = hash_of(console, d.save(name, wrong)?)
+        }
+        // Lists that name nothing good.
+        for text in ["", "FILE", "FILE \"a.bin", "TRACK 01 MODE1/2352\nINDEX 01 00:00:00", "FILE \"none.bin\" BINARY\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00", "FILE \"a.cso\" BINARY\nTRACK 99999999999 MODE\nINDEX 01 99999:99:99"] {
+            assert hash_of("psx", d.save("x.cue", std.bytes.of_str(text))?) is .None
+        }
+        for text in ["", "3", "1\n1 0 4 11111111111111111111111 a.bin 0", "1\n1 0 4 2352 \"none.bin\" 0"] { assert hash_of("dreamcast", d.save("x.gdi", std.bytes.of_str(text))?) is .None }
+        for text in ["", "#only a comment", "none.cue", "x.m3u"] { assert hash_of("psx", d.save("x.m3u", std.bytes.of_str(text))?) is .None }
+        for f in ["c.ccd", "m.mds"] { assert hash_of("psx", d.save(f, std.bytes.of_str("[Entry 0]\nPoint=1\nPLBA=0\n"))?) is .None }
+    }
+}
+
+test "a file that is not what its name says has no hash" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash")?
+        defer dir.close()?
+        let d = Desk { dir: "${dir.path()}" }
+        for (console, name) in [("psx", "a.chd"), ("psx", "a.cue"), ("gc", "a.rvz"), ("wii", "a.wbfs"), ("snes", "a.zip"), ("snes", "a.7z"), ("ps2", "a.cso"), ("dreamcast", "a.gdi")] { assert (name.clone(), hash_of(console, d.save(name, std.bytes.of_str("this is a text and not a game, whatever its name says"))?)) == (name.clone(), Option<str>.None) }
+        // Not a game of its console, a console without rules, and no file.
+        assert hash_of("gba", d.save("a.gdi", [1u8])?) is .None && hash_of("switch", d.save("a.nsp", [1u8])?) is .None && hash_of("none", "${d.dir}/a.nsp") is .None
+        assert hash_of("gba", "${d.dir}/none.gba") is .None && hash_of("gba", "${d.dir}") is .None && hash_of("gba", "a\0.gba") is .None
+    }
+}
+
+test "a line has its answer" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash")?
+        defer dir.close()?
+        let path = Desk { dir: "${dir.path()}" }.save("a \"b\".gba", std.bytes.of_str("abc"))?
+        assert answered(std.json.encode(gn.emulation.HashQuestion { console: "gba", path: path.clone() })) == "{\"hash\":\"900150983cd24fb0d6963f7d28e17f72\",\"unreadable\":false}"
+        assert answered("not JSON").contains("true") && answered("{\"console\":\"gba\"}").contains("true")
+    }
+}
+
+test "an arcade game is known by its name, and its archive is not opened" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash")?
+        defer dir.close()?
+        let d = Desk { dir: "${dir.path()}" }
+        let sum = Option.Some(std.enc.hex_str(std.crypto.md5(std.bytes.of_str("sf2ce"))))
+        assert hash_of("arcade", d.save("sf2ce.zip", [1u8])?) == sum && hash_of("arcade", d.save("sf2ce.7z", [2u8])?) == sum
+        assert hash_of("arcade", "${d.dir}/mslug.zip") is .None
+    }
+}

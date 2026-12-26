@@ -1,0 +1,159 @@
+/// The disk work of `recognise.blood`: it runs `gamenode-romhash`, and keeps the tables of GameNode as files.
+namespace gn.engine
+
+pub struct HashAsk { pub id: str, pub console: str, pub file: str }
+/// `hash` is empty when the file gives none, and nothing when the file is not there.
+pub struct HashResult { pub id: str, pub console: str, pub file: str, pub hash: Option<str> }
+@derive(Copy, Eq, Show)
+pub enum HashEnd { All, Stopped, Broken }
+/// A game with the id that the table has for its hash; 0 without one.
+pub struct Compared { pub id: str, pub hash: str, pub game: u64, pub title: str }
+
+/// How long one file may take, in nanoseconds.
+const HASH_TIME: u64 = 120_000_000_000
+const HASH_SLICE: u64 = 500_000_000
+const HASH_LEAVE: u64 = 2_000_000_000
+/// Between two reports of a long list.
+const HASH_REPORT: u64 = 1_000_000_000
+
+enum Talked { Answer(str), Fault, Closed }
+
+fn hash_closed(ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> bool { std.sync.Shared.with_mutex(ex, |mut x| x.closed) }
+fn hash_waits(ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> bool { std.sync.Shared.with_mutex(ex, |mut x| x.closed || x.hash_hold) }
+
+/// Asks for one hash. The program is of no use any more after a fault.
+fn talk_hash(mut child: std.sys.IoChild, mut lines: gn.plugin.Lines, q: gn.emulation.HashQuestion, longest: u64, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) -> Talked needs { std.sys.Clock } {
+    if !(try { std.sys.IoChild.write_all(mut child, std.bytes.of_str("${std.json.encode(q)}\n"))?; true } catch { _ => false }) { return .Fault }
+    let until = std.sys.Clock.now() + longest
+    loop {
+        if lines.next() is .Some(line) {
+            let a = try { std.json.decode<gn.emulation.HashAnswer>(std.text.from_utf8(line) ?? "")? } catch { std.json.Bad { .. } => return .Fault }
+            let good = !a.unreadable && a.hash.len() == 32u64 && !std.bytes.of_str(a.hash).any(|b| !std.text.is_ascii_digit(b) && !(b >= 'a' && b <= 'f'))
+            return .Answer(if good { a.hash } else { "" })
+        }
+        let now = std.sys.Clock.now()
+        if now >= until || lines.too_long() { return .Fault }
+        if hash_closed(ex) { return .Closed }
+        let bytes = std.bytes.Bytes.new()
+        let got = try { Option.Some(std.sys.IoChild.read_stdout_within(mut child, mut bytes, std.num.min(until - now, HASH_SLICE))?) } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { Option<u64>.None } else { Option.Some(0u64) } }
+        if got is .Some(n) { if n == 0u64 { return .Fault }; lines.add(bytes.view_of()) }
+    }
+}
+
+/// Reads files one after the other. A file that ends the program or takes too long has no hash, and a new program
+/// goes on with the next one.
+fn hash_files(program: str, asks: Vec<HashAsk>, longest: u64, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let out: Vec<HashResult> = []
+    let end = HashEnd.All
+    let told = std.sys.Clock.now()
+    let n: u64 = 0
+    while n < asks.len() && end is .All {
+        if hash_waits(ex) { end = .Stopped; break }
+        let cmd = std.sys.command(program)
+        cmd.cwd = gn.contract.folder_of(program)
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stderr: .Null, ..std.sys.SpawnOptions.piped() }) catch { std.sys.IoError { .. } => { end = .Broken; break } }
+        let lines = gn.plugin.Lines {}
+        // A question without a file: a program that cannot even answer this says nothing about a file.
+        let good = talk_hash(mut child, mut lines, gn.emulation.HashQuestion { console: "", path: "" }, longest, ex) is .Answer(_)
+        if !good { end = if hash_closed(ex) { .Stopped } else { .Broken } }
+        while good && n < asks.len() {
+            if hash_waits(ex) { end = .Stopped; break }
+            let a = asks[n].clone()
+            let hash: Option<str> = .None
+            if is_file(a.file) {
+                match talk_hash(mut child, mut lines, gn.emulation.HashQuestion { console: a.console.clone(), path: a.file.clone() }, longest, ex) {
+                    .Answer(h) => { hash = .Some(h.clone()) }
+                    .Fault => { hash = .Some(""); good = false }
+                    .Closed => { good = false; end = .Stopped; break }
+                }
+            }
+            out.push(HashResult { id: a.id.clone(), console: a.console.clone(), file: a.file.clone(), hash })
+            n += 1u64
+            if std.sys.Clock.now() - told >= HASH_REPORT && n < asks.len() { told = std.sys.Clock.now(); show(.Hashed { list: std.mem.take(mut out), end: .None }) }
+        }
+        std.sys.IoChild.close_stdin(mut child)
+        let gone = good && try { std.sys.IoChild.wait_within(mut child, HASH_LEAVE)? is .Some(_) } catch { _ => false }
+        if gone { let _ = try { let _ = std.sys.IoChild.close_exit(move child)?; true } catch { _ => false } } else { std.sys.IoChild.abort(move child) }
+    }
+    show(.Hashed { list: out, end: .Some(end) })
+}
+
+// --- tables ------------------------------------------------------------------------------------
+
+/// The first line of a table file. Its second one is the mark of GameNode for this table, and each other one is a hash,
+/// the id of its game and the title. The time of the file is that of the last question.
+const TABLE_FORM: str = "gamenode hash table 1"
+
+fn one_line(s: str) -> str { std.text.replace(std.text.replace(s, "\n", " "), "\r", " ") }
+
+fn table_text(mark: str, games: Vec<gn.account.HashedGame>) -> str {
+    let out = "$TABLE_FORM\n${one_line(mark)}\n"
+    for g in games { for h in g.hashes { out.push("$h ${g.id} ${one_line(g.title)}\n") } }
+    out
+}
+
+/// The mark of a table, or nothing when the text is not a table.
+fn table_mark(text: str) -> Option<str> {
+    if !text.starts_with("$TABLE_FORM\n") { return .None }
+    let from = TABLE_FORM.len() + 1u64
+    let end = text[from..text.len()].find("\n") ?? return .None
+    .Some(text[from..from + end].clone())
+}
+
+/// Looks up the hashes. Only the lines of `games` stay in memory.
+fn look_up(text: str, games: Vec<(str, str)>) -> Vec<Compared> {
+    let wanted: Map<str, (u64, str)> = Map.new()
+    for g in games { wanted.insert(g.1.clone(), (0u64, "")) }
+    if !games.is_empty() {
+        for line in text.split("\n") {
+            if line.len() < 34u64 || line.byte(32u64) != ' ' || !wanted.contains(line[0u64..32u64]) { continue }
+            let rest = line[33u64..line.len()].clone()
+            let n = rest.find(" ") ?? continue
+            let id = try { std.num.parse_u64(rest[0u64..n])? } catch { _ => continue }
+            wanted.insert(line[0u64..32u64].clone(), (id, rest[n + 1u64..rest.len()].clone()))
+        }
+    }
+    [{ let found = wanted.lookup(g.1) ?? (0u64, ""); Compared { id: g.0.clone(), hash: g.1.clone(), game: found.0, title: found.1.clone() } } for g in games]
+}
+
+/// Compares hashes with the table of a console, after a question for a newer one when the table is old.
+fn compare_job(api: gn.account.Api, console: str, remote: u64, dir: str, ask: bool, now: i64, games: Vec<(str, str)>) needs { Inbox, gn.net.Http, std.sys.Fs } {
+    let path = gn.os.join(dir, "$remote.txt")
+    let text = std.sys.Fs.read_text(path) ?? ""
+    let mark = table_mark(text)
+    let checked: Option<i64> = if mark is .None { .None } else { try { .Some(std.sys.Fs.stat(path)?.modified.ns / 1_000_000_000) } catch { _ => .None } }
+    let failed = false
+    // A clock that went back must not keep an old table for years.
+    if ask && (checked is .None || now - (checked ?? 0) >= TABLE_AGE || (checked ?? 0) > now + TABLE_RETRY) {
+        try {
+            match api.hash_table(remote, if checked is .None { "" } else { mark ?? "" })? {
+                .Same => {}
+                .Table { mark: m, games: list } => { text = table_text(m, list) }
+            }
+            // The new time says when GameNode was asked, also when the table is the same.
+            try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write("$path.new", std.bytes.of_str(text))?; std.sys.Fs.rename("$path.new", path)? } catch { _ => {} }
+            checked = .Some(now)
+        } catch {
+            gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected(api.session_no))); failed = true }
+            _ => { failed = true }
+        }
+    }
+    show(.Compared { console: console.clone(), checked, failed, games: if checked is .None { [] } else { look_up(text, games) } })
+}
+
+fn match_ids_job(api: gn.account.Api, account: str, ids: Vec<u64>) needs { Inbox, gn.net.Http } {
+    let found: Vec<(u64, gn.library.Game)> = []
+    let bad = false
+    try {
+        let rows = api.lookup(gn.emulation.PROGRESS_CATEGORY, ["$n" for n in ids])?
+        // An id that leads to two games says nothing.
+        for id in ids {
+            let mine = rows.filter(|r| r.0 == "$id")
+            if mine.len() == 1u64 { found.push((id, mine[0].1.clone())) }
+        }
+    } catch {
+        gn.contract.ApiError.Rejected => { Inbox.put(.Auth(.Rejected(api.session_no))); bad = true }
+        _ => { bad = true }
+    }
+    show(.MatchedIds { account: account.clone(), ids: ids.clone(), found, failed: bad })
+}

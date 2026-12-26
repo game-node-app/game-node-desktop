@@ -1,0 +1,33 @@
+/// `gamenode-romhash`: makes the hashes of RetroAchievements in a process of its own. The files come from anywhere and
+/// their readers are in C, so they must not run in the app, which has the sign-in.
+///
+/// third_party/README.md has the versions of the libraries.
+Package {
+    name: "gn.romhash"
+    entry: "gn.romhash.main"
+    deps: [
+        Dep { name: "gn.emulation" }
+        Dep { name: "gn.plugin" }
+        Dep { name: "zip", source: .Blood }
+    ]
+    test_caps: [.Env, .Fs]
+    ffi: Ffi {
+        symbols: ["gnromhash_*"]
+        common: Link {
+            include_dirs: [".", "shim", "third_party", "third_party/rcheevos/include"]
+            c_sources: [
+                "shim/archive.c", "shim/bzip2.c", "shim/chd.c", "shim/crypt.c", "shim/disc.c", "shim/dolphin.c", "shim/image.c", "shim/packed.c", "shim/romhash.c"
+                "third_party/rcheevos/src/rc_compat.c", "third_party/rcheevos/src/rhash/cdreader.c", "third_party/rcheevos/src/rhash/hash.c", "third_party/rcheevos/src/rhash/hash_disc.c", "third_party/rcheevos/src/rhash/hash_rom.c", "third_party/rcheevos/src/rhash/md5.c"
+                "third_party/bzip2/blocksort.c", "third_party/bzip2/bzlib.c", "third_party/bzip2/compress.c", "third_party/bzip2/crctable.c", "third_party/bzip2/decompress.c", "third_party/bzip2/huffman.c", "third_party/bzip2/randtable.c"
+                "third_party/lzma/7zAlloc.c", "third_party/lzma/7zArcIn.c", "third_party/lzma/7zBuf.c", "third_party/lzma/7zCrc.c", "third_party/lzma/7zCrcOpt.c", "third_party/lzma/7zDec.c", "third_party/lzma/7zStream.c", "third_party/lzma/Bcj2.c", "third_party/lzma/Bra.c", "third_party/lzma/Bra86.c", "third_party/lzma/BraIA64.c", "third_party/lzma/CpuArch.c", "third_party/lzma/Delta.c", "third_party/lzma/Lzma2Dec.c", "third_party/lzma/LzmaDec.c"
+                "third_party/libchdr/src/libchdr_bitstream.c", "third_party/libchdr/src/libchdr_cdrom.c", "third_party/libchdr/src/libchdr_chd.c", "third_party/libchdr/src/libchdr_codec_cdfl.c", "third_party/libchdr/src/libchdr_codec_cdlz.c", "third_party/libchdr/src/libchdr_codec_cdzl.c", "third_party/libchdr/src/libchdr_codec_cdzs.c", "third_party/libchdr/src/libchdr_codec_flac.c", "third_party/libchdr/src/libchdr_codec_huff.c", "third_party/libchdr/src/libchdr_codec_lzma.c", "third_party/libchdr/src/libchdr_codec_zlib.c", "third_party/libchdr/src/libchdr_codec_zstd.c", "third_party/libchdr/src/libchdr_flac.c", "third_party/libchdr/src/libchdr_huffman.c", "third_party/libchdr/deps/miniz-3.1.1/miniz.c", "third_party/libchdr/deps/zstd-1.5.7/zstddeclib.c", "third_party/libchdr/deps/lzma-25.01/src/LzmaDec.c"
+            ]
+        }
+        linux: Link {
+            c_flags: ["-std=c11", "-D_GNU_SOURCE", "-w", "-DRC_HASH_NO_ENCRYPTED", "-DRC_HASH_NO_ZIP", "-DRC_NO_THREADS", "-DBZ_NO_STDIO", "-DMINIZ_NO_STDIO", "-DMINIZ_NO_TIME", "-DMINIZ_NO_ARCHIVE_WRITING_APIS"]
+        }
+        windows: Link {
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-D_CRT_SECURE_NO_WARNINGS", "-D_CRT_NONSTDC_NO_WARNINGS", "-DDR_FLAC_NO_SIMD", "-DZSTD_NO_INTRINSICS", "-DSTATIC_BMI2=0", "-w", "-DRC_HASH_NO_ENCRYPTED", "-DRC_HASH_NO_ZIP", "-DRC_NO_THREADS", "-DBZ_NO_STDIO", "-DMINIZ_NO_STDIO", "-DMINIZ_NO_TIME", "-DMINIZ_NO_ARCHIVE_WRITING_APIS"]
+        }
+    }
+}

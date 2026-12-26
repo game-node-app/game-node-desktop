@@ -74,6 +74,10 @@ pub struct Row {
     pub traits: GameTraits = GameTraits {}
     /// `.None` when the game has no achievements, or when they were not read yet.
     pub achievements: Option<AchievementCount> = .None
+    /// The name of the console of an emulated game, else empty.
+    pub console: str = ""
+    /// Why an emulated game cannot start.
+    pub trouble: Option<PlayTrouble> = .None
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -156,6 +160,8 @@ pub struct AchievementRecord {
     pub unlocked_at: Option<i64> = .None
     /// Percent in hundredths, so the type stays comparable: `1234` is 12.34%.
     pub global_centi: Option<u64> = .None
+    /// What RetroAchievements gives for it; a store has no points.
+    pub points: Option<u64> = .None
     pub position: u64 = 0
 }
 
@@ -178,6 +184,8 @@ pub struct AchievementListView {
     /// The saved list could not be read, and the counts are those of the summary.
     pub unreadable: bool = false
     pub provider_name: str = ""
+    /// Always `Ready` for a store.
+    pub link: ProgressLink = .Ready
     pub has_provider_page: bool = false
     pub achievements: Vec<AchievementRecord> = []
 }
@@ -216,6 +224,7 @@ pub struct DetailView {
     pub detected_target: Option<DetectedTargetView> = .None
     pub suggestions: Vec<SuggestionView> = []
     pub rating: RatingView = RatingView {}
+    pub emulated: Option<EmulatedDetail> = .None
 }
 
 @derive(Eq)
@@ -657,6 +666,7 @@ pub struct PaletteEntry {
     pub key: str
     pub title: str
     pub provider_name: str
+    pub console: str = ""
     pub installed: bool = false
     pub seconds: Option<i64> = .None
 }
@@ -664,7 +674,7 @@ pub struct PaletteEntry {
 @derive(Copy, Eq, Show)
 pub enum LaunchKind { Play, Install, Details, Uninstall }
 @derive(Copy, Eq, Show)
-pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed }
+pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed, FileMissing, EmulatorMissing, NoEmulator }
 
 @derive(Eq)
 pub struct LaunchStatus {

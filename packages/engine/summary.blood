@@ -186,9 +186,16 @@ fn summary_ask(mut c: Core) {
 fn summary_read(mut c: Core, period: gn.contract.Period, days: SummaryDays, unlocked: Vec<gn.store.Unlocked>) {
     if c.summary.open != .Some(period) { return }
     c.summary.days = .Some(days.clone())
-    c.summary.unlocked = unlocked.clone()
+    c.summary.unlocked = [gn.store.Unlocked { key: shown_key(c, x.key), ..x.clone() } for x in unlocked]
     if rarest(c) is .Some(x) && x.icon is .Some(_) { ach_ask_icons(mut c, gn.contract.provider_of(x.key), [gn.contract.AchievementRecord { id: "", name: x.name.clone(), icon_file: x.icon.clone(), unlocked: true }]) }
     c.dirty = true
+}
+
+/// The cache has the achievements of an emulated game by another id. A visible file of the game stands for all of them.
+fn shown_key(c: Core, key: str) -> str {
+    let keys = ach_keys(c, gn.contract.provider_of(key), gn.contract.store_id_of(key))
+    for k in keys { if visible(c, k) { return k.clone() } }
+    key.clone()
 }
 
 /// Another account opens: its sessions come later.

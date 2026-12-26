@@ -1,0 +1,70 @@
+/// The tables and the progress of RetroAchievements, which GameNode asks for. docs/retroachievements-wire-contract.md
+/// has the form of the answers.
+namespace gn.account
+
+pub struct HashedGame { pub id: u64, pub title: str, pub hashes: Vec<str> }
+pub enum HashTable { Same, Table { mark: str, games: Vec<HashedGame> } }
+
+fn hashed_games(body: [u8]) -> Vec<HashedGame> fails { std.json.Bad, std.Malformed } {
+    let out: Vec<HashedGame> = []
+    let at = std.json.Cursor.new(body).field("games")?
+    while at.next_elem()? is .Some(x) {
+        let hashes: Vec<str> = []
+        let list = x.field("hashes")?
+        while list.next_elem()? is .Some(h) { let s = h.as_str()?; if s.len() == 32u64 { hashes.push(s) } }
+        out.push(HashedGame { id: id_of(x, "id")?, title: x.opt_str("title")? ?? "", hashes })
+    }
+    out
+}
+
+/// The hashes of all games of a console, or `.Same` when the table with this mark is still right.
+pub fn Api.hash_table(api: Api, console: u64, mark: str) -> HashTable needs { gn.net.Http } fails { gn.contract.ApiError } {
+    let r = try { send_with(api, "GET", "retroachievements/consoles/$console/hashes", "", if mark.is_empty() { [] } else { [("if-none-match", mark.clone())] })? } catch { gn.net.NetError { .. } => fail gn.contract.ApiError.Unavailable }
+    if r.status == 304u32 && !mark.is_empty() { return .Same }
+    if r.status == 401u32 { fail gn.contract.ApiError.Rejected }
+    if !r.ok() { fail if come_back(r.status) { gn.contract.ApiError.Unavailable } else { gn.contract.ApiError.Failed } }
+    let games = try { hashed_games(r.body)? } catch { _ => fail gn.contract.ApiError.Failed }
+    .Table { mark: r.header("etag") ?? "", games }
+}
+
+/// What the connected account did in one game.
+pub struct Progress { pub account: str, pub achievements: Vec<gn.contract.AchievementRecord> }
+
+/// `Wait` has the seconds that the server asks for; 0 when it does not say.
+@derive(Copy, Eq, Show)
+pub enum ProgressError { Rejected, NotConnected, Unknown, Wait(i64), Unavailable, Failed }
+
+fn percent_of(x: std.json.Cursor, key: str) -> Option<u64> fails { std.json.Bad, std.Malformed } {
+    let .Some(f) = x.opt_field(key)? else { return .None }
+    if f.kind()? is .Null { return .None }
+    let n = f.as_f64()?
+    if n >= 0.0 && n <= 100.0 { .Some((n * 100.0 + 0.5).to_u64()) } else { .None }
+}
+
+fn progress_rows(body: [u8]) -> Progress fails { std.json.Bad, std.Malformed } {
+    let root = std.json.Cursor.new(body)
+    let out = Progress { account: root.field("account")?.field("id")?.as_str()?, achievements: [] }
+    if out.account.is_empty() { fail std.Malformed { at: 0 } }
+    let at = root.field("achievements")?
+    while at.next_elem()? is .Some(x) {
+        let won = date_of(x, "unlockedAt")?
+        out.achievements.push(gn.contract.AchievementRecord {
+            id: x.field("id")?.as_str()?, name: x.field("name")?.as_str()?, description: x.opt_str("description")? ?? "", icon_file: x.opt_str("iconUrl")?
+            unlocked: won is .Some(_), unlocked_at: won, global_centi: percent_of(x, "globalPercentage")?, points: x.opt_u64("points")?, position: out.achievements.len()
+        })
+    }
+    out
+}
+
+/// The achievements of a game of RetroAchievements, as the account that is connected to GameNode has them.
+pub fn Api.progress(api: Api, game: u64) -> Progress needs { gn.net.Http } fails { ProgressError } {
+    let r = try { send(api, "GET", "retroachievements/games/$game/progress", "")? } catch { gn.net.NetError { .. } => fail ProgressError.Unavailable }
+    if r.ok() { return try { progress_rows(r.body)? } catch { _ => fail ProgressError.Failed } }
+    match r.status {
+        401u32 => fail ProgressError.Rejected
+        404u32 => fail ProgressError.Unknown
+        409u32 => fail if (try { std.json.Cursor.new(r.body).opt_str("code")? ?? "" } catch { _ => "" }) == "not_connected" { ProgressError.NotConnected } else { ProgressError.Failed }
+        429u32 => fail ProgressError.Wait(std.num.clamp<i64>(std.num.parse_i64((r.header("retry-after") ?? "").trim()) ?? 0, 0, 86_400))
+        _ => fail if come_back(r.status) { ProgressError.Unavailable } else { ProgressError.Failed }
+    }
+}

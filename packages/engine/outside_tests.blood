@@ -1,0 +1,166 @@
+/// Emulated games that something else opened. No real emulator runs: the test gives the processes and their arguments.
+namespace gn.engine
+
+fn say_arguments(lab: std.sync.Shared<std.sync.Mutex<Lab>>, pid: u32, list: Vec<str>) { std.sync.Shared.with_mutex(lab, |mut l| { let _ = l.arguments.insert(pid, list.clone()) }) }
+
+/// Every text of the log files of the app.
+fn all_logs(dir: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    for e in std.sys.Fs.list("$dir/data/logs") ?? [] { out.push(std.sys.Fs.read_text("$dir/data/logs/${e.name}") ?? "") }
+    out
+}
+
+test "the arguments of an emulator name the game that something else opened" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-outside")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            let exe = "$dir/bin/pcsx2-qt"
+            put(exe, "x", true)
+            put("$dir/ps2/Ico é.iso", "x", false)
+            put("$dir/ps2/Rez.iso", "x", false)
+            let c = begin(dir, lab)
+            c.handle(.Command(.SetPlaytimeSource(.Internal)))
+            take_folder(mut c, lab, "$dir/ps2")
+            let (ico, rez) = (emulated_row(c, "Ico é").key, emulated_row(c, "Rez").key)
+            // Another launcher starts the emulator with the file. Other programs are never asked.
+            say_arguments(lab, 30u32, [exe.clone(), "--token=secret-word", "-batch", "$dir/ps2/Ico é.iso"])
+            go(mut c, lab, 1050, [])
+            go(mut c, lab, 1100, [emulator_runs(30u32, 1050, exe), emulator_runs(31u32, 1050, "$dir/bin/browser")])
+            assert sessions_of(c, ico) == [(1050, .None)] && row(c, ico) is .Some(r) && r.running
+            go(mut c, lab, 1200, [emulator_runs(30u32, 1050, exe), emulator_runs(31u32, 1050, "$dir/bin/browser")])
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.asked_arguments.clone()) == [30u32]
+            go(mut c, lab, 1300, [])
+            assert sessions_of(c, ico) == [(1050, .Some(1200))]
+            // The number belongs to another process now, and its option has the file after a sign.
+            say_arguments(lab, 30u32, [exe.clone(), "--exec=$dir/ps2/Rez.iso"])
+            go(mut c, lab, 1350, [])
+            go(mut c, lab, 1400, [emulator_runs(30u32, 1350, exe)])
+            assert sessions_of(c, rez) == [(1350, .None)] && sessions_of(c, ico).len() == 1u64
+            go(mut c, lab, 1500, [])
+            // No game, a file that is not in the library, two games, and arguments that nobody can read.
+            say_arguments(lab, 41u32, [exe.clone()])
+            say_arguments(lab, 42u32, [exe.clone(), "$dir/ps2/Other.iso"])
+            say_arguments(lab, 43u32, [exe.clone(), "$dir/ps2/Rez.iso", "$dir/ps2/Ico é.iso"])
+            say_arguments(lab, 44u32, [exe.clone(), "Rez.iso"])
+            go(mut c, lab, 1600, [emulator_runs(n, 1550, exe) for n in [41u32, 42u32, 43u32, 44u32, 45u32]])
+            assert sessions_of(c, rez).len() == 1u64 && sessions_of(c, ico).len() == 1u64 && c.play.runs.is_empty()
+            // A game that this app starts still counts there.
+            play(mut c, lab, ico, 50u32)
+            go(mut c, lab, 1700, [emulator_runs(50u32, 1600, exe)])
+            assert sessions_of(c, ico).len() == 2u64 && sessions_of(c, ico)[1].0 == 1600
+            assert !all_logs(dir).contains("secret-word") && !all_logs(dir).contains("Ico é.iso") && !std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone()).any(|x| x.contains("secret-word"))
+        }
+    }
+}
+
+test "after a restart of the app the open game goes on in a new session" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-outside-again")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            let exe = "$dir/bin/pcsx2-qt"
+            put(exe, "x", true)
+            put("$dir/ps2/Ico.iso", "x", false)
+            let c = begin(dir, lab)
+            c.handle(.Command(.SetPlaytimeSource(.Internal)))
+            take_folder(mut c, lab, "$dir/ps2")
+            let ico = emulated_row(c, "Ico").key
+            play(mut c, lab, ico, 40u32)
+            say_arguments(lab, 40u32, [exe.clone(), "-batch", "$dir/ps2/Ico.iso"])
+            go(mut c, lab, 1300, [emulator_runs(40u32, 1005, exe)])
+            let first = sessions_of(c, ico)
+            assert first.len() == 1u64 && first[0].1 is .None
+            let again = Core.new(emulator_home(dir), 1400)
+            enter(mut again, lab)
+            again.now = 1400
+            go(mut again, lab, 1430, [emulator_runs(40u32, 1005, exe)])
+            let list = sessions_of(again, ico)
+            assert list.len() == 2u64 && list[0].0 == first[0].0
+            assert list[0].1 is .Some(cut) && cut <= 1300 && cut >= 1240 && list[1].0 >= cut && list[1].1 is .None
+        }
+    }
+}
+
+fn record(dir: str, core: str, name: str, time: str) needs { std.sys.Fs, gn.os.Native } { put(if core.is_empty() { "$dir/$name.lrtl" } else { "$dir/$core/$name.lrtl" }, "{\"version\":\"1.0\",\"runtime\":\"$time\",\"last_played\":\"2026-12-20 10:00:00\"}", false) }
+
+test "the time that RetroArch wrote down becomes sessions" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-records")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            let exe = "$dir/bin/retroarch"
+            let logs = "$dir/home/.config/retroarch/playlists/logs"
+            let cfg = "$dir/home/.config/retroarch/retroarch.cfg"
+            put(exe, "x", true)
+            put(cfg, "playlist_directory = \"~/.config/retroarch/playlists\"\n", false)
+            for f in ["snes/One.sfc", "snes/Two.sfc", "snes/Same.sfc", "gba/Same.gba", "gbc/Twin.gbc", "gb/Twin.gb"] { put("$dir/roms/$f", "x", false) }
+            record(logs, "Snes9x", "One", "1:00:00")
+            let c = begin(dir, lab)
+            c.handle(.Command(.SetPlaytimeSource(.Internal)))
+            take_folder(mut c, lab, "$dir/roms")
+            let (one, two) = (emulated_row(c, "One").key, emulated_row(c, "Two").key)
+            say_arguments(lab, 30u32, [exe.clone()])
+            // One game for 30 minutes.
+            go(mut c, lab, 1050, [])
+            go(mut c, lab, 1100, [emulator_runs(30u32, 1050, exe)])
+            assert c.play.outside.quiet.len() == 1u64 && c.play.runs.is_empty()
+            c.now = 3500
+            go(mut c, lab, 3500, [emulator_runs(30u32, 1050, exe)])
+            go(mut c, lab, 3510, [emulator_runs(30u32, 1050, exe)])
+            record(logs, "Snes9x", "One", "1:30:00")
+            go(mut c, lab, 3600, [])
+            assert sessions_of(c, one) == [(1710, .Some(3510))] && c.play.outside.quiet.is_empty() && c.recaps.count == 0u64
+            // Two games in one run, and more time than the run was long: the first game is cut.
+            say_arguments(lab, 31u32, [exe.clone()])
+            go(mut c, lab, 4000, [])
+            go(mut c, lab, 4100, [emulator_runs(31u32, 4000, exe)])
+            c.now = 5000
+            go(mut c, lab, 5010, [emulator_runs(31u32, 4000, exe)])
+            record(logs, "Snes9x", "One", "1:50:00")
+            std.tasks.sleep(std.time.millis(20))?
+            record(logs, "Snes9x", "Two", "0:10:00")
+            go(mut c, lab, 5100, [])
+            assert sessions_of(c, two) == [(4410, .Some(5010))] && sessions_of(c, one)[1] == (4000, .Some(4410))
+            // Two files with one name: the core tells which one, unless both games have it.
+            say_arguments(lab, 32u32, [exe.clone()])
+            go(mut c, lab, 6000, [])
+            go(mut c, lab, 6100, [emulator_runs(32u32, 6000, exe)])
+            record(logs, "mGBA", "Same", "0:01:00")
+            record(logs, "Gambatte", "Twin", "0:01:00")
+            record(logs, "Snes9x", "Not in the library", "0:01:00")
+            go(mut c, lab, 6200, [])
+            assert [s.key.clone() for s in c.play.sessions].len() == 4u64
+            let same = [r.key.clone() for r in emulated_rows(c) if r.detected_name == "Same" && sessions_of(c, r.key).len() == 1u64]
+            assert same.len() == 1u64 && emulated_rows(c).all(|r| r.detected_name != "Twin" || sessions_of(c, r.key).is_empty())
+            // The record is off.
+            put(cfg, "content_runtime_log = \"false\"\n", false)
+            say_arguments(lab, 33u32, [exe.clone()])
+            go(mut c, lab, 7000, [])
+            go(mut c, lab, 7100, [emulator_runs(33u32, 7000, exe)])
+            record(logs, "Snes9x", "Two", "0:20:00")
+            go(mut c, lab, 7200, [])
+            assert c.play.sessions.len() == 4u64
+            // A run with a known game counts for that game only.
+            put(cfg, "\n", false)
+            say_arguments(lab, 34u32, [exe.clone(), "-L", "core", "$dir/roms/snes/One.sfc"])
+            go(mut c, lab, 8000, [])
+            go(mut c, lab, 8100, [emulator_runs(34u32, 8000, exe)])
+            record(logs, "Snes9x", "Two", "0:30:00")
+            go(mut c, lab, 8200, [])
+            assert sessions_of(c, two).len() == 1u64 && sessions_of(c, one)[2] == (8000, .Some(8100))
+        }
+    }
+}

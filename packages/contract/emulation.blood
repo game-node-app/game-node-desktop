@@ -1,0 +1,195 @@
+namespace gn.contract
+
+// Emulators, game folders and emulated games.
+
+/// An emulator, with its core when it has cores.
+@derive(Eq, Show)
+pub struct EmulatorChoice { pub emulator: str, pub core: str = "" }
+
+@derive(Eq)
+pub struct EmulatorOption { pub choice: EmulatorChoice, pub name: str }
+
+@derive(Eq)
+pub struct EmulatorView {
+    pub id: str
+    pub name: str
+    /// The path of the program, or the id of a Flatpak.
+    pub place: str
+    pub flatpak: bool = false
+    pub available: bool = true
+    /// The app has a definition for it; without one, `form` has what the user wrote.
+    pub known: bool = true
+    /// A search would not find it again, so the user can take it out of the list.
+    pub removable: bool = false
+    pub cores: u64 = 0
+    pub form: EmulatorForm = EmulatorForm {}
+}
+
+/// An emulator that the user describes. `id` is empty for a new one.
+@derive(Eq)
+pub struct EmulatorForm {
+    pub id: str = ""
+    pub name: str = ""
+    pub program: str = ""
+    pub consoles: Vec<str> = []
+    pub extensions: str = ""
+    pub arguments: str = "{game}"
+}
+
+@derive(Copy, Eq, Show)
+pub enum FolderState { Idle, Reading, Unavailable, Partial }
+
+@derive(Eq)
+pub struct GameFolderView {
+    pub id: str
+    pub path: str
+    pub console: str
+    pub console_name: str
+    pub games: u64 = 0
+    /// The games of this folder that the user removed from the library.
+    pub removed: u64 = 0
+    pub state: FolderState = .Idle
+    pub read_at: Option<i64> = .None
+}
+
+/// A console with games: what can start them, and what does.
+@derive(Eq)
+pub struct ConsoleView {
+    pub id: str
+    pub name: str
+    pub games: u64 = 0
+    pub options: Vec<EmulatorOption> = []
+    /// The choice of the user, also when it is not available.
+    pub choice: Option<EmulatorChoice> = .None
+    /// The name of what starts a game now, or of the choice that is missing; empty without an emulator.
+    pub uses: str = ""
+    pub missing: bool = false
+}
+
+@derive(Eq)
+pub struct ConsoleName { pub id: str, pub name: str }
+
+/// A folder that becomes a game folder when the user confirms. `console` is empty when nothing tells it.
+@derive(Eq)
+pub struct FolderOffer { pub id: str, pub path: str, pub console: str = "" }
+
+@derive(Copy, Eq, Show)
+pub enum ListTrouble {
+    /// No console has the name of the list.
+    NoConsole
+    /// None of its files is there.
+    FilesGone
+    Unreadable
+    /// Its folder has more games of another console.
+    FolderTaken
+}
+/// A list of another program that is not imported.
+@derive(Eq)
+pub struct SkippedList { pub name: str, pub why: ListTrouble }
+/// Another program on this computer has games to take over.
+@derive(Eq)
+pub struct ImportView { pub id: str, pub name: str, pub folders: u64 }
+@derive(Copy, Eq, Show)
+pub enum EmulationProblem {
+    PickerFailed
+    BadFolder
+    /// The folder is a game folder already.
+    FolderKnown
+    BadProgram
+    NameMissing
+    ConsoleMissing
+    ExtensionsMissing
+    /// The arguments do not have `{game}` exactly once.
+    GameMissing
+}
+
+/// The page of the emulators. It is empty while the page is closed.
+@derive(Eq)
+pub struct EmulationView {
+    pub open: bool = false
+    pub searching: bool = false
+    pub emulators: Vec<EmulatorView> = []
+    pub folders: Vec<GameFolderView> = []
+    pub consoles: Vec<ConsoleView> = []
+    /// Every console that a folder can have.
+    pub names: Vec<ConsoleName> = []
+    /// The folders that wait for the user.
+    pub offers: Vec<FolderOffer> = []
+    /// A program that no definition fits, for the form.
+    pub draft: Option<EmulatorForm> = .None
+    pub imports: Vec<ImportView> = []
+    /// The lists of the import behind `offers` that stay out.
+    pub skipped: Vec<SkippedList> = []
+    pub problem: Option<EmulationProblem> = .None
+    /// The games whose files were not read for their achievements yet.
+    pub unread: u64 = 0
+    /// Grows with every form that was saved, so that its dialog closes.
+    pub saved: u64 = 0
+}
+
+/// Why an emulated game cannot start.
+@derive(Eq, Show)
+pub enum PlayTrouble {
+    FileMissing
+    /// The emulator with this name was chosen, and it is not available.
+    EmulatorMissing(str)
+    NoEmulator
+}
+
+/// Whether GameNode can tell the progress of the user in emulated games.
+@derive(Copy, Eq, Show)
+pub enum ProgressLink { Ready, SignedOut, NotConnected, Unreachable }
+
+/// Where the achievements of an emulated game come from.
+@derive(Eq)
+pub struct ProgressView { pub name: str, pub link: ProgressLink = .Ready }
+
+/// What only an emulated game has in its details.
+@derive(Eq)
+pub struct EmulatedDetail {
+    pub console: str
+    pub file: str
+    /// The region and the revision in the file name.
+    pub area: str = ""
+    pub revision: str = ""
+    pub title: str = ""
+    /// The title comes from the user and not from the file.
+    pub renamed: bool = false
+    /// The name of the emulator that starts the game.
+    pub emulator: str = ""
+    /// The name of that emulator when it writes down the time of each game.
+    pub keeps_time: str = ""
+    pub options: Vec<EmulatorOption> = []
+    /// The choice for this game alone.
+    pub choice: Option<EmulatorChoice> = .None
+    /// `.None` for a game that nobody has achievements for.
+    pub progress: Option<ProgressView> = .None
+}
+
+pub enum EmulationInput {
+    /// The page is open; only then `EmulationView` is filled.
+    Watch(bool)
+    /// Looks for the emulators again.
+    Search
+    /// Opens the file window. With a form, the program goes into that form.
+    PickProgram(Option<EmulatorForm>)
+    SaveEmulator(EmulatorForm)
+    RemoveEmulator(str)
+    DiscardDraft
+    ChooseForConsole { console: str, choice: Option<EmulatorChoice> }
+    ChooseForGame { key: str, choice: Option<EmulatorChoice> }
+    PickFolder
+    /// Takes these folders. An empty list closes the offer.
+    AddFolders(Vec<FolderOffer>)
+    /// Asks for the folders of an import, as after `PickFolder`.
+    OpenImport(str)
+    /// This import is not offered again.
+    CloseImport(str)
+    SetFolderConsole { id: str, console: str }
+    RemoveFolder(str)
+    /// Brings back the games of a folder that the user removed.
+    RestoreGames(str)
+    /// An empty title is the one of the file.
+    SetTitle { key: str, title: str }
+    DismissProblem
+}

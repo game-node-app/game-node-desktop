@@ -1,0 +1,6 @@
+Package {
+    name: "gn.emulation"
+    deps: [
+        Dep { name: "gn.text" }
+    ]
+}

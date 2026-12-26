@@ -1,7 +1,7 @@
 # Measured play time wire contract
 
-The desktop app measures the play time of games whose store has no play time counter: DRM-free games, packages
-of a Linux distribution, and games of community plugins. This document records how the app sends these totals to
+The desktop app measures the play time of games whose store has no play time counter: DRM-free games, emulated
+games, packages of a Linux distribution, and games of community plugins. This document records how the app sends these totals to
 GameNode, and how it reads those of the other computers of the account. The totals of stores with a counter use
 `POST /v1/playtime` and are not part of this contract. A game with the field `local_only`
 ([plugins.md](plugins.md)) is not part of it either.
@@ -33,7 +33,8 @@ GameNode, and how it reads those of the other computers of the account. The tota
   same id, so the two computers then overwrite each other's totals. The app does not look for this.
 - `key` (`[a-z0-9_-]{1,64}`) names a library entry of that data folder: the SHA-256 of the device id and the key of
   the entry, in hexadecimal. It tells neither the store nor the game.
-- `platformId` is always 6, PC.
+- `platformId` is the console of an emulated game (`packages/emulation/consoles.json`), and 6, PC, for every other
+  game. The console can change when the user gives another one to the folder; the same `key` then moves the time.
 - `totalPlaytimeSeconds` (0 to 2147483647) is the sum of all ended sessions, not a difference. The same request can
   come again without harm. A lower total corrects, another `gameId` moves the time, and 0 withdraws the counter.
 - The dates are the start of the first session and the end of the last one, or `null`.
@@ -58,6 +59,13 @@ the server keeps what it had for the key.
 ```
 
 The app leaves out its own `deviceId`, and never sends the time of other computers.
+
+## Time that RetroAchievements measured too
+
+A user can have a RetroAchievements connection on GameNode, which imports a total for the same game and console. The
+server counts only the larger one of the two totals. It settles this when it writes a total, so every list, summary and
+profile is right without a rule of its own. The app sends the time of every emulated game and does not look whether a
+connection exists. Time on two consoles is time of two games, and both count.
 
 ## Other answers
 

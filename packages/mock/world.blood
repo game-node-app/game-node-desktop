@@ -17,6 +17,8 @@ pub struct World {
     ach: str = ""
     /// The session of a diary that was deleted last.
     dropped: Option<gn.contract.DiarySession> = .None
+    /// The page of the emulators, also while it is closed.
+    emulation: gn.contract.EmulationView = gn.contract.EmulationView {}
     /// The period that the first page offers.
     ready: Option<gn.contract.Period> = .None
 }
@@ -28,6 +30,7 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     w.snap.storage = if w.s.linux { .SecretService } else { .WindowsCredentialManager }
     w.snap.local.discovery_last_checked_at = .Some(now - 720)
     if w.s.library == "variants" { w.snap.local = local_games(now) }
+    if w.s.library == "emulated" && !w.s.linux { put_emulated_saves(mut w.snap.local, now) }
     if w.s.discoveries {
         w.snap.local.candidates = discoveries()
         w.snap.local.discovery_completed = true
@@ -160,9 +163,9 @@ fn answer(mut w: World, f: gn.library.Effect) {
         // Every third game of a kind, and lengths from 4 to 60 hours.
         .ReadFacts { op, ids } => w.m.event(.FactsRead { op, ids: ids.clone(), list: [gn.library.GameFacts { id, relax: id % 3u64 == 0u64, story: id % 2u64 == 1u64, challenge: id % 5u64 < 2u64, action: id % 4u64 != 0u64, main_seconds: .Some((id.to_i64() * 7 % 57 + 4) * 3600) } for id in ids], error: wall(w) })
         .ReadEntry { op, game_id } => w.m.event(.EntryRead { op, game_id, entry: w.entries.lookup(game_id), error: wall(w) })
-        .CreateEntry { op, game_id, status, collection_ids } => {
+        .CreateEntry { op, game_id, status, collection_ids, platforms } => {
             w.next += 1u64
-            w.entries.insert(game_id, gn.library.AccountEntry { id: "entry-new-${w.next}", game_id, status: .Some(status), collection_ids: collection_ids.clone() })
+            w.entries.insert(game_id, gn.library.AccountEntry { id: "entry-new-${w.next}", game_id, status: .Some(status), collection_ids: collection_ids.clone(), platform_ids: platforms.clone() })
             w.m.event(.EntryWritten { op, game_id, error: wall(w) })
         }
         .UpdateEntry { op, game_id, status, collection_ids, existing } => {
@@ -237,8 +240,12 @@ fn publish(mut w: World) {
         for p in mut next.providers { p.can_install = w.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = w.m.provider(p.id) is .Some(y) && y.can_uninstall }
         if next.detail is .Some(d) {
             let steam = d.row.provider == "steam"
+            let link = progress_link(w)
+            let emulated = emulated_view(d.row.key, link)
+            let known = emulated is .Some(e) && e.progress is .Some(_)
             let counts = gn.contract.AchievementSummary { state: .Ready, unlocked: 31u64, total: 58u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "ACH_0", name: "Achievement 1", unlocked_at: .Some(w.snap.now - 300) }), last_success_at: .Some(w.snap.now - 60) }
-            next.detail = .Some(gn.contract.DetailView { achievement_backend: steam, achievements: if steam { .Some(move counts) } else { .None }, rating: rating(w, d.row), ..d.clone() })
+            if known { counts.unlocked = EMULATED_UNLOCKED; counts.total = EMULATED_ALL }
+            next.detail = .Some(gn.contract.DetailView { achievement_backend: steam || known, achievements: if steam || has_progress(w, d.row.key) { .Some(move counts) } else { .None }, rating: rating(w, d.row), emulated, ..d.clone() })
         }
         w.snap.library = .Some(move next)
     }
@@ -279,6 +286,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Library(input) => { if input.is_text_edit() { w.snap.edits += 1u64 }; w.m.apply(input); drain(mut w) }
         .Auth(a) => auth(mut w, a)
         .Local(i) => local(mut w, i)
+        .Emulation(i) => emulation(mut w, i)
         .Tool(i) => tool(mut w, i)
         .Update(i) => update(mut w, i)
         .Account(a) => store(mut w, a)
@@ -301,6 +309,17 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Share(x) => share_input(mut w, x)
         .ApproveTarget { key, revision } => { let _ = w.m.approve_target(key, revision) }
         .LoadAchievements(key) | .RefreshAchievements(key) => {
+            if gn.contract.is_emulated_key(key) {
+                let link = progress_link(w)
+                let v = gn.contract.AchievementListView { entry_key: key.clone(), connected: link is .Ready, provider_name: gn.emulation.PROGRESS_NAME.clone(), link, has_provider_page: true }
+                if has_progress(w, key) {
+                    v.state = .Some(.Ready); v.last_success_at = .Some(w.snap.now - 60); v.has_rarity = true
+                    v.achievements = emulated_achievements(w.snap.now)
+                    v.all = v.achievements.len(); v.unlocked = v.achievements.filter(|x| x.unlocked).len(); v.locked = v.all - v.unlocked
+                }
+                w.snap.achievements = .Some(move v)
+                return
+            }
             w.snap.achievements = .Some(gn.contract.AchievementListView { entry_key: key.clone(), connected: true, state: .Some(.Ready), last_success_at: .Some(w.snap.now - 60), all: 58u64, unlocked: 31u64, locked: 27u64, has_rarity: true, provider_name: "Steam", has_provider_page: true, achievements: achievements(w.snap.now) })
         }
         .CloseAchievements => { w.snap.achievements = .None }
@@ -331,7 +350,7 @@ fn recap(mut w: World, key: str) {
     let id = if w.snap.recap is .Some(old) { old.id + 1u64 } else { 1u64 }
     let steam = row.provider == "steam"
     let r = gn.contract.RecapView { id, entry_key: key.clone(), game_id: row.status.game_id(), title: row.title.clone(), cover_file: row.cover_file.clone(), started_at: w.snap.now - 6120, ended_at: w.snap.now, total_seconds: .Some(6120 + (row.playtime.seconds ?? 0)) }
-    if steam { r.achievements = .Ready; r.earned = [achievements(w.snap.now)[1].clone(), achievements(w.snap.now)[0].clone()]; r.unlocked = 31u64; r.all = 58u64 }
+    if steam || has_progress(w, key) { r.achievements = .Ready; r.earned = [achievements(w.snap.now)[1].clone(), achievements(w.snap.now)[0].clone()]; r.unlocked = if steam { 31u64 } else { EMULATED_UNLOCKED }; r.all = if steam { 58u64 } else { EMULATED_ALL } }
     r.blocked = if w.m.write_block() is .Some(why) { .Some(why) } else if r.game_id is .None { .Some(.NotMatched) } else { .None }
     r.rating = rating(w, row).value
     w.snap.recap = .Some(move r)

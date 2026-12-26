@@ -24,6 +24,7 @@ fn topics(a: App) -> Vec<(str, Vec<TopicInfo>)> {
         ("settings.shell.navGroup.library", [
             TopicInfo { topic: .Stores, icon: .DeviceGamepad2, title: "settings.nav.stores", note: "settings.stores.description", rows: ["settings.stores.includeShared", "settings.stores.credentials", "settings.stores.detected", "settings.stores.rescan", "settings.stores.showHidden"] }
             TopicInfo { topic: .DrmFree, icon: .Folder, title: "settings.nav.drmFree", note: "settings.drmFree.description", rows: rows_if(a, .Local, ["settings.drmFree.checkAll", "settings.drmFree.watchedFolders", "settings.drmFree.addFolder", "settings.drmFree.discovery.onStart", "settings.drmFree.discovery.realtime", "settings.drmFree.ignored", "settings.drmFree.addFromExecutable"]) }
+            TopicInfo { topic: .Emulators, icon: .DeviceGamepad, title: "settings.nav.emulators", note: "settings.emulators.description", rows: ["settings.emulators.list", "settings.emulators.chooseProgram", "settings.emulators.folders", "settings.emulators.addFolder", "settings.emulators.consoles"] }
             TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: joined([rows_if(a, .Local, ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"]), ["copies.lastLabel", "copies.restoreLabel", "copies.folderLabel"]]) }
         ])
         ("settings.shell.navGroup.app", [
@@ -260,20 +261,23 @@ fn page(a: App, mut v: ui.View<Msg>, w: f32) {
     let checking = a.snap.local.discovery_scanning
     let all = a.topic is .Plugins && !a.snap.plugins.is_empty()
     let check = a.topic is .DrmFree && has_local(a)
+    let look = a.topic is .Emulators
     v.row("head", ui.Box { h: .Hug, gap: 12.0, align: .End }, |mut v| {
-        let room = w - (if check { btn_w(mut v, a.t("settings.drmFree.checkAll"), true) + 12.0 } else if all { let names = plugin_filters(a); segment_w(mut v, names) + 16.0 } else { 0.0 })
+        let room = w - (if check { btn_w(mut v, a.t("settings.drmFree.checkAll"), true) + 12.0 } else if look { btn_w(mut v, a.t("settings.emulators.searchAgain"), true) + 12.0 } else if all { let names = plugin_filters(a); segment_w(mut v, names) + 16.0 } else { 0.0 })
         v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 4.0 }, |mut v| {
             gn.uikit.txt_fill(mut v, "t", title, gn.uikit.Ink { size: 22.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY, lh: 26.0 })
             gn.uikit.para(mut v, "n", note, room, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 })
         })
-        if !check { gn.uikit.flex(mut v, "f") }
+        if all { gn.uikit.flex(mut v, "f") }
         if check { act(mut v, "c", a.t("settings.drmFree.checkAll"), gn.uikit.Btn { icon: .Some(.Refresh), loading: checking, disabled: a.snap.local.busy || checking }, .Do(.Local(.CheckWatches))) }
+        if look { act(mut v, "look", a.t("settings.emulators.searchAgain"), gn.uikit.Btn { icon: .Some(.Refresh), loading: a.snap.emulation.searching, disabled: a.snap.emulation.searching }, .Do(.Emulation(.Search))) }
         if all { plugin_filter(a, mut v) }
     })
     match a.topic {
         .Account => account_page(a, mut v, w)
         .Stores => stores_page(a, mut v, w)
         .DrmFree => local_page(a, mut v, w)
+        .Emulators => emulators_page(a, mut v, w)
         .Backups => backups_page(a, mut v, w)
         .General => general_page(a, mut v, w)
         .Tools => tools_page(a, mut v, w)
@@ -442,13 +446,17 @@ fn choice_item(label: str, on: bool, move msg: Msg) -> gn.uikit.MenuItem<Msg> { 
 fn chooser_menu(a: App, mut v: ui.View<Msg>, name: str) {
     let items: Vec<gn.uikit.MenuItem<Msg>> = []
     let (kind, id) = menu_parts(name)
-    let wide = kind == "store" || kind == "tool"
+    let wide = kind == "store" || kind == "tool" || kind == "game-folder" || kind == "emulator"
     match kind {
         "scope" => { for s in SCOPES { items.push(choice_item(a.t("settings.general.scope.${s.1}"), s.0 == a.snap.preferences.start_scope, .Do(.Preference(.StartScope(s.0))))) } }
         "locale" => { for s in LOCALES { items.push(choice_item(a.t("settings.general.language.${s.1}"), s.0 == a.snap.preferences.locale, .Do(.Preference(.Locale(s.0))))) } }
         "retention" => { for n in COPIES { items.push(choice_item(a.tp("settings.backups.copies", [("n", "$n")]), n == a.draft().retention, .Set { name: "draft-retention", value: "$n" })) } }
         "store" => items = store_menu(a, id)
         "tool" => items = tool_games_menu(a, id)
+        "folder-console" => items = folder_console_menu(a, id)
+        "game-folder" => items = game_folder_menu(a, id)
+        "emulator" => items = emulator_menu(a, id)
+        "console-emulator" => items = console_emulator_menu(a, id)
         _ => {}
     }
     if !items.is_empty() { gn.uikit.menu(mut v, "chooser", a.at, if wide { 220.0 } else { a.at.w }, wide, items, .CloseMenu) }

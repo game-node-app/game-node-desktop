@@ -37,21 +37,22 @@ fn diary_open(mut c: Core, key: str) {
     if c.m.entries.get_view(key) is .None { return }
     c.diary = Diary { key: key.clone(), searches: c.diary.searches, serial: c.diary.serial }
     let store = gn.contract.provider_of(key)
-    diary_unlocks(mut c, store, gn.contract.store_id_of(key))
-    ach_want(mut c, store, [gn.contract.store_id_of(key)], .Selected)
+    let (_, id) = ach_place(c, key)
+    diary_unlocks(mut c, store, id)
+    ach_want_key(mut c, key, .Selected)
     diary_look(mut c, key)
-    if c.setup.windows { load_history(mut c, gn.contract.save_owner(key)) }
+    if c.setup.windows { load_history(mut c, saves_owner(c, key)) }
 }
 
 /// Reads the saved unlocks of a game, when its diary is open.
 fn diary_unlocks(mut c: Core, store: str, id: str) {
-    if c.diary.key.is_empty() || c.diary.key != gn.contract.entry_key(store, id) { return }
+    if !shows_place(c, c.diary.key, store, id) { return }
     if ach_at(c, store) is .Some(k) && !c.ach.stores[k].owner.is_empty() { c.writes.push(.ReadAchievements { store: store.clone(), account: c.ach.stores[k].owner.clone(), id: id.clone() }) }
 }
 
 /// Without a list the read failed, and the unlocks on the screen stay.
 fn diary_listed(mut c: Core, store: str, id: str, found: Option<Vec<gn.contract.AchievementRecord>>) {
-    if c.diary.key != gn.contract.entry_key(store, id) { return }
+    if !shows_place(c, c.diary.key, store, id) { return }
     let .Some(list) = found else { return }
     c.diary.list = [a.clone() for a in list if a.unlocked && a.unlocked_at is .Some(_)]
     if !c.diary.list.is_empty() { ach_ask_icons(mut c, store, c.diary.list.clone()) }
@@ -162,7 +163,7 @@ fn diary_publish(mut c: Core) {
     let .Some(row) = c.m.row(key) else { return }
     let v = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: seen_running(c, key), total_seconds: match row.playtime.seconds { .Some(s) => .Some(s - row.playtime.elsewhere), .None => .None }, total_from_store: row.playtime.source is .Store, looking: c.diary.looking != 0u64, captures: c.diary.captures.clone(), share_blocked: share_block(c, key) }
     for x in mut v.captures { x.sent = c.play.shared.contains(x.file) }
-    v.can_protect = c.setup.windows && owner_game(c, gn.contract.save_owner(key)) is .Some(_)
+    v.can_protect = c.setup.windows && owner_game(c, saves_owner(c, key)) is .Some(_)
     // One pass for the next start of each session: a long history has thousands of them.
     let starts = [s.started_at for s in c.play.sessions if s.key == key]
     starts.sort()

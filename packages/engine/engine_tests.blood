@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false }
+struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [] }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -14,19 +14,32 @@ layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
         if std.sync.Shared.with_mutex(lab, |mut l| l.no_network) { fail gn.net.NetError { why: .Connect } }
         if refuse { return gn.net.Response { status: 401u32 } }
         if path.contains("playtime/desktop") { return std.sync.Shared.with_mutex(lab, |mut l| l.desktop.answer(request.method, body)) }
+        if path.ends_with("/hashes") {
+            // Each table has itself as its mark.
+            let table = std.sync.Shared.with_mutex(lab, |mut l| l.hashes.clone()).lookup(path[path.rfind("consoles/") ?? 0u64..path.len()]) ?? return gn.net.Response { status: 503u32 }
+            let mark = "W/\"${std.enc.hex_str(std.crypto.md5(std.bytes.of_str(table)))}\""
+            if request.headers.any(|h| h.0 == "if-none-match" && h.1 == mark) { return gn.net.Response { status: 304u32 } }
+            return gn.net.Response { status: 200u32, headers: [("etag", mark)], body: std.bytes.of_str(table) }
+        }
+        if path.ends_with("/progress") {
+            let (status, text) = std.sync.Shared.with_mutex(lab, |mut l| l.progress.clone()).lookup(path[path.rfind("games/") ?? 0u64..path.len()]) ?? return gn.net.Response { status: 503u32 }
+            // With 429 the text is the time to wait.
+            return gn.net.Response { status, headers: if status == 429u32 { [("retry-after", text.clone())] } else { [] }, body: std.bytes.of_str(text) }
+        }
         let out = "{}"
         if path.contains("auth/sign-in/social") { out = "{\"url\":\"https://accounts.example/x\"}" }
         else if path.contains("auth/get-session") { out = "{\"user\":{\"id\":\"u1\",\"name\":\"Ana\"}}" }
         else if path.contains("game/external") { out = "{\"data\":[{\"uid\":\"10\",\"gameId\":7,\"game\":{\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\",\"cover\":{\"url\":\"//images.igdb.com/igdb/image/upload/t_thumb/co1.jpg\"}}}]}" }
-        else if path.contains("search/games") { out = "{\"data\":{\"items\":[{\"id\":7,\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\"}],\"hasNextPage\":false}}" }
+        else if path.contains("search/games") { out = "{\"data\":{\"items\":[{\"id\":7,\"name\":\"Portal\",\"firstReleaseDate\":\"2007-10-10\"}],\"hasNextPage\":false}}"; let mine = std.sync.Shared.with_mutex(lab, |mut l| l.search.clone()); if !mine.is_empty() { out = mine } }
         else if path.contains("game/repository") { out = "[{\"id\":7,\"name\":\"Portal\",\"genres\":[{\"id\":31}],\"themes\":[{\"id\":1}]}]" }
         else if path.contains("playtime/ttb") { out = "[{\"gameId\":7,\"main\":10800}]" }
         else if path.contains("collections/library") { out = "[]" }
+        else if path.ends_with("collections-entries/game/2") { return gn.net.Response { status: 404u32 } }
         else if path.contains("collections-entries/game/") { out = "{\"id\":\"e7\",\"status\":\"playing\",\"collections\":[{\"id\":\"c1\"}],\"ownedPlatforms\":[{\"id\":6}],\"finishedAt\":null}" }
         else if path.contains("collections-entries") && std.sync.Shared.with_mutex(lab, |mut l| l.list_fails) { return gn.net.Response { status: 500u32 } }
         else if path.contains("collections-entries") { out = "{\"data\":${std.sync.Shared.with_mutex(lab, |mut l| l.entries.clone())}}" }
         else if path.contains("/reviews") { out = std.sync.Shared.with_mutex(lab, |mut l| l.review.clone()) }
-        else if path.contains("media.shop.example") { return gn.net.Response { status: 200u32, headers: [("content-type", "image/jpeg")], body: [0xffu8, 0xd8u8, 0xffu8, 0u8] } }
+        else if path.contains("media.shop.example") || path.contains("media.retroachievements.org") { return gn.net.Response { status: 200u32, headers: [("content-type", "image/jpeg")], body: [0xffu8, 0xd8u8, 0xffu8, 0u8] } }
         else if path.contains("igdb") { return gn.net.Response { status: 200u32, body: [0xffu8, 0xd8u8, 0xffu8, 0u8] } }
         gn.net.Response { status: 200u32, body: std.bytes.of_str(out) }
     }
@@ -43,6 +56,7 @@ layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk {
     fn folder(path: str) -> str fails { gn.os.DeskError } { path.clone() }
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { (std.sync.Shared.with_mutex(lab, |mut l| l.files.clone()).filter(|f| f.path.starts_with("$folder/")), false) }
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { fail gn.os.DeskError.NotFound }
+    fn arguments(pid: u32) -> Vec<str> fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| { l.asked_arguments.push(pid); l.arguments.clone() }).lookup(pid) ?? fail gn.os.DeskError.Denied }
     fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { let (list, blind) = std.sync.Shared.with_mutex(lab, |mut l| { l.rules = rules.clone(); (l.procs.clone(), l.blind) }); if blind { fail gn.os.DeskError.Failed }; list }
     fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } {
         if args.len() == 4u64 && args[0] == "xdg-mime" {
@@ -54,7 +68,7 @@ layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk {
         if late { fail gn.os.DeskError.TimedOut }
         (if made.is_empty() { 1 } else { 0 }, made)
     }
-    fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.spawned.push(args.clone())); 1u32 }
+    fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| { l.spawned.push(args.clone()); l.pid }) }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } {}
     fn open(target: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.opened.push(target.clone())) }
     fn copy_text(text: str) -> () fails { gn.os.DeskError } { if std.sync.Shared.with_mutex(lab, |mut l| { if !l.no_clipboard { l.copied.push(text.clone()) }; l.no_clipboard }) { fail gn.os.DeskError.Unsupported } }
@@ -73,6 +87,7 @@ layer gn.os.Desk.Indoors: gn.os.Desk needs { gn.os.Desk } {
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { gn.os.Desk.pick_folder(title)? }
     fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { gn.os.Desk.pick_save(title, kind, patterns, name)? }
     fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes(rules)? }
+    fn arguments(pid: u32) -> Vec<str> fails { gn.os.DeskError } { gn.os.Desk.arguments(pid)? }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
     fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
     fn programs(folder: str) -> (Vec<gn.os.FileFacts>, bool) fails { gn.os.DeskError } { gn.os.Desk.programs(folder)? }
@@ -117,7 +132,13 @@ fn settle_all(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { In
     for _ in 0..200u64 {
         for w in std.mem.take(mut c.writes) { run_store(w, mut saving) }
         for j in std.mem.take(mut c.jobs) { run_job(j.clone()) }
-        for j in std.mem.take(mut c.long) { run_job(j.clone()) }
+        for j in std.mem.take(mut c.long) {
+            if j is .Emulation(.Hash { program, asks }) {
+                let ex = exchange()
+                hash_files(program, asks, HASH_TIME, ex)
+                release_exchange(move ex)
+            } else { run_job(j.clone()) }
+        }
         let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
         if got.is_empty() && c.jobs.is_empty() && c.writes.is_empty() && c.long.is_empty() { break }
         for m in got { c.nonce = "abc"; c.handle(m.clone()) }

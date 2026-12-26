@@ -1,0 +1,544 @@
+/// Emulators, game folders and emulated games, with real folders and no real emulator.
+namespace gn.engine
+
+fn emulator_home(dir: str) -> Setup { Setup { home: "$dir/home", places: { let p: Map<str, str> = Map.new(); p.insert("PATH", "$dir/bin:$dir/bin2:$dir/none"); p }, ..setup("$dir/data") } }
+
+fn send(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, move i: gn.contract.EmulationInput) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    c.handle(.Command(.Emulation(move i)))
+    settle_all(mut c, lab)
+}
+
+fn rescan(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    c.now += 5
+    c.handle(.Command(.Library(.Scan)))
+    settle_all(mut c, lab)
+}
+
+fn emulated_rows(c: Core) -> Vec<gn.contract.Row> {
+    let out: Vec<gn.contract.Row> = []
+    if c.snap.library is .Some(l) { for r in l.rows { if r.provider == EMULATED { out.push(r.clone()) } } }
+    out.sort_by(|a, b| a.detected_name.cmp(b.detected_name))
+    out
+}
+fn emulated_row(c: Core, name: str) -> gn.contract.Row { for r in emulated_rows(c) { if r.detected_name == name { return r.clone() } }; gn.contract.Row { key: "", title: "" } }
+fn names_shown(c: Core) -> Vec<str> { [r.detected_name.clone() for r in emulated_rows(c)] }
+
+/// Adds the folder that the window of the system gives, with the consoles that the app proposes.
+fn take_folder(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, path: str) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.picked = path.clone() })
+    send(mut c, lab, .PickFolder)
+    let offers = c.snap.emulation.offers.clone()
+    send(mut c, lab, .AddFolders(offers))
+}
+
+fn begin(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = Core.new(emulator_home(dir), 1000)
+    enter(mut c, lab)
+    send(mut c, lab, .Watch(true))
+    c
+}
+
+test "emulators are found in PATH, as an AppImage and as a Flatpak, and nothing is started" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-emulators")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            put("$dir/bin/retroarch", "#!/bin/sh\ntouch $dir/started\n", true)
+            // The same program under a second name is one emulator.
+            std.sys.Fs.make_dir_all("$dir/bin2")?
+            std.sys.Fs.symlink("$dir/bin/retroarch", "$dir/bin2/retroarch")?
+            put("$dir/bin2/duckstation-qt", "x", true)
+            put("$dir/home/Applications/DuckStation-x64.AppImage", "x", true)
+            put("$dir/home/.config/retroarch/cores/snes9x_libretro.so", "x", false)
+            put("$dir/home/.config/retroarch/cores/bsnes_libretro.so", "x", false)
+            std.sys.Fs.make_dir_all("$dir/home/.local/share/flatpak/app/net.pcsx2.PCSX2")?
+            let c = begin(dir, lab)
+            let list = ["${e.name} ${e.place} ${e.flatpak} ${e.available} ${e.cores}" for e in c.snap.emulation.emulators]
+            assert list == [
+                "RetroArch $dir/bin/retroarch false true 2", "DuckStation $dir/bin2/duckstation-qt false true 0"
+                "DuckStation $dir/home/Applications/DuckStation-x64.AppImage false true 0", "PCSX2 net.pcsx2.PCSX2 true true 0"
+            ]
+            assert !c.snap.emulation.emulators[0].removable
+            // An emulator that goes away stays in the list, and the second copy is the first that works.
+            std.sys.Fs.remove("$dir/bin2/duckstation-qt")?
+            send(mut c, lab, .Search)
+            let gone = c.snap.emulation.emulators.filter(|e| !e.available)
+            assert gone.len() == 1u64 && gone[0].place == "$dir/bin2/duckstation-qt" && gone[0].removable
+            send(mut c, lab, .RemoveEmulator(gone[0].id.clone()))
+            assert c.snap.emulation.emulators.len() == 3u64
+            // They come back after a restart with the same ids.
+            let ids = [e.id.clone() for e in c.snap.emulation.emulators]
+            let again = begin(dir, lab)
+            assert [e.id.clone() for e in again.snap.emulation.emulators] == ids
+            assert !(std.sys.Fs.exists("$dir/started")?) && std.sync.Shared.with_mutex(lab, |mut l| l.spawned.is_empty())
+        }
+    }
+}
+
+test "the places of Windows are made from the folders of the system" {
+    let names: Map<str, str> = Map.new()
+    names.insert("APPDATA", "C:\\Users\\ana\\AppData\\Roaming")
+    names.insert("ProgramFiles", "C:\\Program Files")
+    let p = Places { windows: true, home: "C:\\Users\\ana", names }
+    assert places_for(p, "{appdata}/RetroArch", "") == ["C:\\Users\\ana\\AppData\\Roaming\\RetroArch"]
+    assert places_for(p, "{programfiles}/PCSX2", "") == ["C:\\Program Files\\PCSX2"]
+    assert places_for(p, "{programfiles86}/PCSX2", "").is_empty()
+    assert places_for(p, "{program}/cores", "D:\\Emu\\RetroArch\\retroarch.exe") == ["D:\\Emu\\RetroArch\\cores"]
+}
+
+test "a chosen program is known by its name, and another one needs the form" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-emulator-form")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            put("$dir/emu/DuckStation-portable.AppImage", "x", true)
+            put("$dir/emu/own-emulator", "x", true)
+            put("$dir/ps2/Ico.iso", "x", false)
+            put("$dir/ps2/Rez.xyz", "x", false)
+            let c = begin(dir, lab)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.picked = "$dir/emu/DuckStation-portable.AppImage" })
+            send(mut c, lab, .PickProgram(.None))
+            assert c.snap.emulation.emulators.len() == 1u64 && c.snap.emulation.emulators[0].name == "DuckStation" && c.snap.emulation.emulators[0].removable
+            send(mut c, lab, .Search)
+            assert c.snap.emulation.emulators.len() == 1u64 && c.snap.emulation.emulators[0].available
+            std.sync.Shared.with_mutex(lab, |mut l| { l.picked = "$dir/emu/own-emulator" })
+            send(mut c, lab, .PickProgram(.None))
+            let .Some(form) = c.snap.emulation.draft.clone() else { assert false; return }
+            assert form.program == "$dir/emu/own-emulator" && !form.id.is_empty()
+            take_folder(mut c, lab, "$dir/ps2")
+            assert names_shown(c) == ["Ico"] && emulated_row(c, "Ico").trouble == Option.Some(gn.contract.PlayTrouble.NoEmulator)
+            // Each part of the form that is missing has its own answer, and nothing is saved.
+            let full = gn.contract.EmulatorForm { name: "Mine", consoles: ["ps2"], extensions: ".iso, xyz", arguments: "--rom={game} \"a b\"", ..form.clone() }
+            for (bad, why) in [
+                (gn.contract.EmulatorForm { name: " ", ..full.clone() }, gn.contract.EmulationProblem.NameMissing), (gn.contract.EmulatorForm { consoles: [], ..full.clone() }, .ConsoleMissing)
+                (gn.contract.EmulatorForm { extensions: " , ", ..full.clone() }, .ExtensionsMissing), (gn.contract.EmulatorForm { arguments: "-x", ..full.clone() }, .GameMissing)
+                (gn.contract.EmulatorForm { arguments: "{game} {game}", ..full.clone() }, .GameMissing), (gn.contract.EmulatorForm { program: "", ..full.clone() }, .BadProgram)
+            ] {
+                send(mut c, lab, .SaveEmulator(bad.clone()))
+                assert c.snap.emulation.problem == Option.Some(why) && c.snap.emulation.saved == 0u64 && c.snap.emulation.emulators.len() == 1u64
+            }
+            send(mut c, lab, .SaveEmulator(full.clone()))
+            assert c.snap.emulation.saved == 1u64 && c.snap.emulation.problem is .None && c.snap.emulation.draft is .None
+            // Its own format makes one more file a game.
+            assert names_shown(c) == ["Ico", "Rez"] && emulated_row(c, "Rez").trouble is .None
+            let mine = c.snap.emulation.emulators[1].clone()
+            assert !mine.known && mine.form.arguments == "--rom={game} \"a b\"" && mine.form.extensions == "iso, xyz"
+            c.handle(.Command(.Launch { key: emulated_row(c, "Rez").key, kind: .Play }))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone()) == [["$dir/emu/own-emulator", "--rom=$dir/ps2/Rez.xyz", "a b"]]
+            // Without it the games stay.
+            send(mut c, lab, .ChooseForConsole { console: "ps2", choice: .Some(gn.contract.EmulatorChoice { emulator: mine.id.clone() }) })
+            send(mut c, lab, .RemoveEmulator(mine.id.clone()))
+            assert c.snap.emulation.consoles.len() == 1u64 && c.snap.emulation.consoles[0].choice is .None
+            assert emulated_row(c, "Ico").trouble == Option.Some(gn.contract.PlayTrouble.NoEmulator)
+        }
+    }
+}
+
+test "game folders are read inside their limits" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-folders")?
+        defer temp.close()?
+        provide { gn.os.Native } {
+            let dir = temp.path()
+            put("$dir/psx/Game.cue", "FILE \"Game (Track 1).bin\" BINARY\nFILE \"Game (Track 2).bin\" BINARY\n", false)
+            put("$dir/psx/Game (Track 1).bin", "1", false)
+            put("$dir/psx/Game (Track 2).bin", "2", false)
+            put("$dir/psx/Long (Disc 1).chd", "1234", false)
+            put("$dir/psx/Long (Disc 2).chd", "1", false)
+            put("$dir/psx/sub/Other.chd", "1", false)
+            put("$dir/psx/inner/Mine.chd", "1", false)
+            put("$dir/psx/notes.txt", "1", false)
+            put("$dir/psx/.hidden/No.chd", "1", false)
+            put("$dir/outside/Far.chd", "1", false)
+            if !std.os.windows() { std.sys.Fs.symlink("$dir/outside", "$dir/psx/link")? }
+            let formats = gn.emulation.formats("psx")
+            let ask = FolderAsk { id: "f", path: "$dir/psx", formats: formats.clone() }
+            let r = read_folder(ask, ["$dir/psx", "$dir/psx/inner"])
+            assert r.result is .Whole && [(g.path.clone(), g.size) for g in r.games] == [("Game.cue", 66u64), ("Long (Disc 1).chd", 4u64), ("sub/Other.chd", 1u64)]
+            // Too deep: what was found stays, and the search says that it is not whole.
+            put("$dir/deep/1/2/3/4/5/6/7/8/Far.chd", "1", false)
+            put("$dir/deep/Near.chd", "1", false)
+            let deep = read_folder(FolderAsk { id: "d", path: "$dir/deep", formats: formats.clone() }, [])
+            assert deep.result is .Partial && deep.games.len() == 1u64
+            // A folder that is gone, and one whose disk is not there.
+            assert read_folder(FolderAsk { id: "g", path: "$dir/no", formats: formats.clone() }, []).result is .Gone
+            assert read_folder(FolderAsk { id: "g", path: "$dir/disk/no", formats }, []).result is .Unreadable
+        }
+    }
+}
+
+test "game folders bring their games, and keep them while the disk is away" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-games")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            put("$dir/bin/pcsx2-qt", "x", true)
+            put("$dir/disk/roms/ps2/Ico (Europe) (Rev 1).iso", "12", false)
+            put("$dir/disk/roms/gc/Pikmin.rvz", "1", false)
+            put("$dir/disk/roms/notes/a.iso", "1", false)
+            let c = begin(dir, lab)
+            assert c.snap.emulation.folders.is_empty() && emulated_rows(c).is_empty()
+            // The names of the folders inside it are consoles.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.picked = "$dir/disk/roms" })
+            send(mut c, lab, .PickFolder)
+            assert [(o.path.clone(), o.console.clone()) for o in c.snap.emulation.offers] == [("$dir/disk/roms/gc", "gc"), ("$dir/disk/roms/ps2", "ps2")]
+            assert c.snap.emulation.folders.is_empty()
+            let offers = c.snap.emulation.offers.clone()
+            send(mut c, lab, .AddFolders(offers))
+            assert c.snap.emulation.offers.is_empty() && names_shown(c) == ["Ico", "Pikmin"]
+            send(mut c, lab, .PickFolder)
+            assert c.snap.emulation.offers.is_empty() && c.snap.emulation.problem == Option.Some(gn.contract.EmulationProblem.FolderKnown)
+            let ico = emulated_row(c, "Ico")
+            assert ico.console == "PlayStation 2" && ico.installed && ico.trouble is .None && ico.size_bytes == Option.Some(2u64)
+            assert emulated_row(c, "Pikmin").trouble == Option.Some(gn.contract.PlayTrouble.NoEmulator)
+            c.handle(.Command(.Library(.Select { key: ico.key.clone(), mode: .Replace })))
+            c.publish()
+            assert c.snap.library is .Some(l) && l.detail is .Some(d) && d.emulated is .Some(e) && e.area == "Europe" && e.revision == "Rev 1" && e.emulator == "PCSX2" && e.file == "Ico (Europe) (Rev 1).iso"
+            // The title of the user stays after a scan.
+            send(mut c, lab, .SetTitle { key: ico.key.clone(), title: "ICO HD" })
+            rescan(mut c, lab)
+            assert names_shown(c) == ["ICO HD", "Pikmin"] && row(c, ico.key) is .Some(r) && r.title == "ICO HD"
+            send(mut c, lab, .SetTitle { key: ico.key.clone(), title: "" })
+            assert names_shown(c) == ["Ico", "Pikmin"]
+            // The disk goes away and comes back.
+            std.sys.Fs.rename("$dir/disk", "$dir/away")?
+            rescan(mut c, lab)
+            assert emulated_row(c, "Ico").key == ico.key && emulated_row(c, "Ico").trouble == Option.Some(gn.contract.PlayTrouble.FileMissing)
+            assert c.snap.emulation.folders.all(|f| f.state is .Unavailable && f.games == 1u64)
+            std.sys.Fs.rename("$dir/away", "$dir/disk")?
+            rescan(mut c, lab)
+            assert emulated_row(c, "Ico").key == ico.key && emulated_row(c, "Ico").trouble is .None && c.snap.emulation.folders.all(|f| f.state is .Idle)
+            // A removed game stays away until the user brings it back.
+            c.handle(.Command(.Library(.RemoveEntry { key: ico.key.clone(), allow_rediscovery: false })))
+            settle_all(mut c, lab)
+            rescan(mut c, lab)
+            assert names_shown(c) == ["Pikmin"] && std.sys.Fs.exists("$dir/disk/roms/ps2/Ico (Europe) (Rev 1).iso")?
+            let ps2 = c.snap.emulation.folders.filter(|f| f.console == "ps2")[0].clone()
+            assert ps2.removed == 1u64
+            send(mut c, lab, .RestoreGames(ps2.id.clone()))
+            assert emulated_row(c, "Ico").key == ico.key
+            // So does a folder, with all its games.
+            send(mut c, lab, .RemoveFolder(ps2.id.clone()))
+            assert names_shown(c) == ["Pikmin"] && c.snap.emulation.folders.len() == 1u64
+            take_folder(mut c, lab, "$dir/disk/roms/ps2")
+            assert emulated_row(c, "Ico").key == ico.key
+            // After a restart everything is there, also with no folder window.
+            let again = begin(dir, lab)
+            assert emulated_row(again, "Ico").key == ico.key && again.snap.emulation.folders.len() == 2u64
+        }
+    }
+}
+
+test "a moved file is the same game only when nothing else can be it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-moved")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            put("$dir/a/snes/One.sfc", "1", false)
+            put("$dir/a/snes/Two.sfc", "22", false)
+            put("$dir/b/snes/Three.sfc", "333", false)
+            let c = begin(dir, lab)
+            take_folder(mut c, lab, "$dir/a/snes")
+            take_folder(mut c, lab, "$dir/b/snes")
+            let (one, two) = (emulated_row(c, "One").key, emulated_row(c, "Two").key)
+            std.sys.Fs.rename("$dir/a/snes/One.sfc", "$dir/b/snes/One.sfc")?
+            rescan(mut c, lab)
+            assert emulated_row(c, "One").key == one && emulated_row(c, "One").trouble != Option.Some(gn.contract.PlayTrouble.FileMissing) && emulated_rows(c).len() == 3u64
+            // Two candidates: nobody knows which, so the old one stays as missing.
+            put("$dir/b/snes/x/Two.sfc", "22", false)
+            put("$dir/b/snes/y/Two.sfc", "22", false)
+            std.sys.Fs.remove("$dir/a/snes/Two.sfc")?
+            rescan(mut c, lab)
+            assert emulated_rows(c).len() == 5u64
+            assert row(c, two) is .Some(r) && r.trouble == Option.Some(gn.contract.PlayTrouble.FileMissing)
+            // Another size is another game.
+            std.sys.Fs.remove("$dir/b/snes/Three.sfc")?
+            put("$dir/a/snes/Three.sfc", "4444", false)
+            rescan(mut c, lab)
+            assert emulated_rows(c).filter(|r| r.detected_name == "Three").len() == 2u64
+            // A folder inside another one takes its files with their history, also for another console.
+            put("$dir/a/snes/gb/Tetris.gb", "1", false)
+            put("$dir/a/snes/deep/Four.zip", "55555", false)
+            rescan(mut c, lab)
+            let four = emulated_row(c, "Four").key
+            std.sync.Shared.with_mutex(lab, |mut l| { l.picked = "$dir/a/snes/deep" })
+            send(mut c, lab, .PickFolder)
+            assert c.snap.emulation.offers.len() == 1u64 && c.snap.emulation.offers[0].console.is_empty()
+            send(mut c, lab, .AddFolders([gn.contract.FolderOffer { console: "megadrive", ..c.snap.emulation.offers[0].clone() }]))
+            assert emulated_row(c, "Four").key == four && emulated_row(c, "Four").console == "Sega Mega Drive" && emulated_row(c, "Four").trouble != Option.Some(gn.contract.PlayTrouble.FileMissing)
+        }
+    }
+}
+
+/// An emulator that runs since `at`, as `pid`, and what it started.
+fn emulator_runs(pid: u32, at: i64, exe: str) -> gn.os.Process { gn.os.Process { pid, parent: 1u32, started: at * 1000, exe: exe.clone() } }
+
+fn sessions_of(c: Core, key: str) -> Vec<(i64, Option<i64>)> { [(s.started_at, s.ended_at) for s in c.play.sessions if s.key == key] }
+
+/// Starts a game, and gives its emulator this process id.
+fn play(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, key: str, pid: u32) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.pid = pid; l.spawned = [] })
+    c.handle(.Command(.Launch { key: key.clone(), kind: .Play }))
+    settle_all(mut c, lab)
+}
+
+fn start_failure(c: Core) -> Option<gn.contract.LaunchError> { match c.snap.launch { .Some(l) => l.failed, .None => .None } }
+
+test "a game starts with its emulator, and what is missing is told right before" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-start")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            let special = "Tom & Jerry \"50%\" $$HOME"
+            put("$dir/bin/retroarch", "x", true)
+            put("$dir/home/.config/retroarch/cores/snes9x_libretro.so", "x", false)
+            put("$dir/home/.config/retroarch/cores/bsnes_libretro.so", "x", false)
+            put("$dir/snes/$special.sfc", "1", false)
+            put("$dir/snes/Two.sfc", "1", false)
+            std.sys.Fs.make_dir_all("$dir/home/.local/share/flatpak/app/net.pcsx2.PCSX2")?
+            put("$dir/ps2/Ico.iso", "x", false)
+            let c = begin(dir, lab)
+            take_folder(mut c, lab, "$dir/snes")
+            take_folder(mut c, lab, "$dir/ps2")
+            let core = "$dir/home/.config/retroarch/cores"
+            let (odd, two, ico) = (emulated_row(c, special).key, emulated_row(c, "Two").key, emulated_row(c, "Ico").key)
+            play(mut c, lab, odd, 40u32)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone()) == [["$dir/bin/retroarch", "-L", "$core/snes9x_libretro.so", "$dir/snes/$special.sfc"]] && c.snap.launch is .None
+            // The Flatpak may read the folder of the game, in this run only.
+            play(mut c, lab, ico, 41u32)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone()) == [["flatpak", "run", "--filesystem=$dir/ps2:ro", "net.pcsx2.PCSX2", "-batch", "-fullscreen", "$dir/ps2/Ico.iso"]]
+            // A choice for one game is only for that game.
+            let snes = c.snap.emulation.consoles.filter(|x| x.id == "snes")[0].clone()
+            assert snes.options.len() == 2u64 && snes.uses == "RetroArch · Snes9x"
+            send(mut c, lab, .ChooseForGame { key: two.clone(), choice: .Some(snes.options[1].choice.clone()) })
+            play(mut c, lab, two, 42u32)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned[0][2].clone()) == "$core/bsnes_libretro.so"
+            // The core of the choice goes away: nothing else takes its place.
+            go(mut c, lab, 1100, [])
+            std.sys.Fs.remove("$core/bsnes_libretro.so")?
+            send(mut c, lab, .Search)
+            assert row(c, two) is .Some(r) && r.trouble == Option.Some(gn.contract.PlayTrouble.EmulatorMissing("RetroArch · bsnes"))
+            play(mut c, lab, two, 43u32)
+            assert start_failure(c) == Option.Some(gn.contract.LaunchError.EmulatorMissing) && std.sync.Shared.with_mutex(lab, |mut l| l.spawned.is_empty())
+            send(mut c, lab, .ChooseForGame { key: two.clone(), choice: .None })
+            assert row(c, two) is .Some(r) && r.trouble is .None
+            // The file went away after the last search, and then the emulator.
+            std.sys.Fs.remove("$dir/snes/Two.sfc")?
+            play(mut c, lab, two, 44u32)
+            assert start_failure(c) == Option.Some(gn.contract.LaunchError.FileMissing) && std.sync.Shared.with_mutex(lab, |mut l| l.spawned.is_empty())
+            std.sys.Fs.remove("$dir/bin/retroarch")?
+            play(mut c, lab, odd, 45u32)
+            assert start_failure(c) == Option.Some(gn.contract.LaunchError.EmulatorMissing) && std.sync.Shared.with_mutex(lab, |mut l| l.spawned.is_empty())
+        }
+    }
+}
+
+test "the time of an emulator is the time of the game that it was started with" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-emulated-play")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            let exe = "$dir/bin/pcsx2-qt"
+            put(exe, "x", true)
+            put("$dir/ps2/Ico.iso", "x", false)
+            put("$dir/ps2/Rez.iso", "x", false)
+            let c = begin(dir, lab)
+            c.handle(.Command(.SetPlaytimeSource(.Internal)))
+            take_folder(mut c, lab, "$dir/ps2")
+            // The emulator lies in the folder of a game of a store.
+            c.m.entries.insert("other:77", gn.library.Entry { key: "other:77", provider: "other", store_id: "77", name: .Some("PCSX2"), install_dir: "$dir/bin", installed: true })
+            let (ico, rez) = (emulated_row(c, "Ico").key, emulated_row(c, "Rez").key)
+            // An emulator that the app did not start is not an emulated game.
+            go(mut c, lab, 1100, [emulator_runs(30u32, 1050, exe)])
+            assert sessions_of(c, ico).is_empty() && sessions_of(c, "other:77").len() == 1u64
+            go(mut c, lab, 1200, [])
+            play(mut c, lab, ico, 40u32)
+            go(mut c, lab, 1300, [emulator_runs(40u32, 1200, exe)])
+            assert sessions_of(c, ico) == [(1200, .None)] && row(c, ico) is .Some(r) && r.running && sessions_of(c, "other:77").len() == 1u64
+            // A second game with the same emulator.
+            play(mut c, lab, rez, 50u32)
+            let child = gn.os.Process { pid: 51u32, parent: 50u32, started: 1_301_000, exe: exe.clone() }
+            go(mut c, lab, 1400, [emulator_runs(40u32, 1200, exe), emulator_runs(50u32, 1300, exe), child.clone()])
+            assert sessions_of(c, rez) == [(1300, .None)] && sessions_of(c, ico).len() == 1u64
+            // The first process ends and its child goes on.
+            go(mut c, lab, 1500, [emulator_runs(40u32, 1200, exe), gn.os.Process { parent: 1u32, ..child.clone() }])
+            assert sessions_of(c, rez) == [(1300, .None)]
+            go(mut c, lab, 1530, [])
+            assert sessions_of(c, rez) == [(1300, .Some(1500))] && sessions_of(c, ico) == [(1200, .Some(1500))]
+            // The number of a process that ended belongs to another program now.
+            go(mut c, lab, 1700, [emulator_runs(40u32, 1650, "$dir/other")])
+            assert sessions_of(c, ico).len() == 1u64 && sessions_of(c, "other:77").len() == 1u64
+            // A start whose process is never seen is forgotten.
+            play(mut c, lab, ico, 60u32)
+            go(mut c, lab, 1760, [])
+            assert c.play.began.is_empty() && !has_watched(Core.new(emulator_home(dir), 1)) && sessions_of(c, ico).len() == 1u64
+        }
+    }
+}
+
+fn catalog(list: Vec<(u64, str, str)>, more: bool = false) -> str {
+    let rows = ["{\"id\":${x.0},\"name\":${std.json.encode(x.1)},\"platformsAbbreviations\":${std.json.encode(x.2)}}" for x in list]
+    "{\"data\":{\"items\":[${std.text.join(rows, ",")}],\"hasNextPage\":$more}}"
+}
+
+fn searches(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Vec<str> { std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone()).filter(|x| x.contains("search/games")) }
+
+test "emulated games are matched by title and console, one after the other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-emulated-match")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            put("$dir/bin/retroarch", "x", true)
+            put("$dir/secret/snes/Doom - Two (USA).sfc", "1", false)
+            put("$dir/secret/snes/Doom - Two (Europe).smc", "12", false)
+            put("$dir/secret/snes/Other.sfc", "1", false)
+            let c = begin(dir, lab)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.sent = []; l.no_network = true })
+            take_folder(mut c, lab, "$dir/secret/snes")
+            // Without an answer the games are there, and the question waits.
+            assert emulated_rows(c).len() == 3u64 && searches(lab).len() == 1u64
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = false; l.search = catalog([(1u64, "Doom: Two", "PC"), (2u64, "Doom: Two", "SNES, SFAM"), (3u64, "Doom Two+", "SNES")]) })
+            wake(mut c, lab, c.now + 100)
+            assert searches(lab).len() == 1u64
+            wake(mut c, lab, c.now + 300)
+            wake(mut c, lab, c.now + 400)
+            // One question for the two files, and one for the other title, which nothing fits.
+            assert searches(lab).len() == 3u64
+            for r in emulated_rows(c) { assert r.status.game_id() == if r.detected_name == "Doom - Two" { Option.Some(2u64) } else { .None } }
+            // Only the title goes there.
+            for x in searches(lab) { assert !x.contains("secret") && !x.contains("sfc") && !x.contains("USA") && !x.contains("etro") && !x.contains("snes") }
+            // The answers, also "none fits", stay after a restart.
+            let again = begin(dir, lab)
+            assert searches(lab).len() == 3u64 && emulated_row(again, "Doom - Two").status.game_id() == Option.Some(2u64)
+            // Another title is another question.
+            let named = emulated_row(again, "Other").key
+            send(mut again, lab, .SetTitle { key: named.clone(), title: "Doom - Two" })
+            assert searches(lab).len() == 4u64 && row(again, named) is .Some(r) && r.status.game_id() == Option.Some(2u64)
+            // An addition waits without a connection, also over a restart, and has the console.
+            net(lab, false)
+            again.handle(.NoAnswer)
+            at(mut again, again.now + 1)
+            settle_all(mut again, lab)
+            again.handle(.Command(.Library(.Select { key: named.clone(), mode: .Replace })))
+            again.handle(.Command(.Library(.OpenAdd)))
+            again.handle(.Command(.Library(.SetAddStatus(.Playing))))
+            again.handle(.Command(.Library(.ConfirmAdd)))
+            settle_all(mut again, lab)
+            assert again.snap.connection.waiting == 1u64
+            let later = Core.new(emulator_home(dir), again.now)
+            settle_all(mut later, lab)
+            assert later.snap.connection.waiting == 1u64
+            net(lab, true)
+            at(mut later, later.now + 20)
+            settle_all(mut later, lab)
+            assert sent(lab, "POST").any(|p| p.contains("/collections-entries ") && p.contains("\"gameId\":2") && p.contains("\"platformIds\":[19]"))
+            at(mut again, again.now + 20)
+            settle_all(mut again, lab)
+            // The time goes with the console.
+            serve_as(lab, 200u32)
+            allow(mut again, true)
+            session(mut again, named, 2000, 2600)
+            wake(mut again, lab, again.now + 9000)
+            assert held(lab).bodies.len() == 1u64 && held(lab).bodies[0].contains("\"platformId\":19") && !held(lab).bodies[0].contains("etro")
+            // Another console moves the time, and the game is looked for again.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.search = catalog([(5u64, "Doom: Two", "Genesis/MegaDrive")]) })
+            send(mut again, lab, .SetFolderConsole { id: again.snap.emulation.folders[0].id.clone(), console: "megadrive" })
+            wake(mut again, lab, again.now + 100)
+            assert held(lab).bodies.len() == 2u64 && held(lab).bodies[1].contains("\"platformId\":29") && held(lab).bodies[1].contains("\"gameId\":5")
+        }
+    }
+}
+
+fn known(id: u64, name: str, on: str) -> gn.library.Game { gn.library.Game { id, name: name.clone(), platforms: [on.clone()] } }
+
+test "a title is matched only when it is clear" {
+    let other = known(90u64, "Something else", "SNES")
+    assert title_match("Chrono", "snes", [known(1u64, "Chrono", "SNES"), known(2u64, "Chrono", "NDS")], true) is .Some(x) && x.id == 1u64
+    // An original and a remake on one console, or no game on it.
+    assert title_match("Chrono", "snes", [known(1u64, "Chrono", "SNES"), known(2u64, "Chrono", "SNES")], true) is .None
+    assert title_match("Chrono", "snes", [known(2u64, "Chrono", "NDS")], true) is .None
+    // Signs that a file name cannot have decide only when nothing is nearer.
+    assert title_match("Zelda - Link", "snes", [known(1u64, "Zelda: Link", "SNES"), known(2u64, "Zelda Link+", "SNES")], true) is .Some(x) && x.id == 1u64
+    assert title_match("What is it", "snes", [known(1u64, "What Is It?", "SNES")], true) is .Some(x) && x.id == 1u64
+    // An answer that is cut is enough when it goes on with other titles.
+    assert title_match("Chrono", "snes", [known(1u64, "Chrono", "SNES"), other.clone()], false) is .Some(_)
+    assert title_match("Chrono", "snes", [other.clone(), known(1u64, "Chrono", "SNES")], false) is .None
+    assert title_match("Chrono 2", "snes", [known(1u64, "Chrono", "SNES")], true) is .None && title_match("", "snes", [], true) is .None
+}
+
+test "no package can bring the provider of the emulated games" {
+    provide { std.sys.Host } {
+        let text = SHOP.replace("org.example.shop", "org.example.mine").replace("\"provider_id\":\"shop\"", "\"provider_id\":\"emulated\"")
+        let c = Core.new(setup("/none"), 1000)
+        // An official manifest passes the first check, so the core has its own.
+        let m = gn.plugin.Manifest.read(std.bytes.of_str(text), true)?
+        assert refusal(c, PackageOffer { file: "a", sha256: "b", packs: [OfferedPack { manifest: m, digest: "d", development: false }] }) == "provider_taken"
+    }
+}
+
+test "a started program answers with its process id" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-pid")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { pid: 77u32 })
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            run_job(.StartGame { seq: 5u64, dir: "/", args: ["/x"] })
+            let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+            assert got.len() == 1u64 && got[0] is .Launched { seq, error, pid } && seq == 5u64 && error is .None && pid == 77u32
+        }
+    }
+}
+
+test "an emulated game has no tools, no save protection, and nothing to install" {
+    let c = Core.new(Setup { windows: true, ..setup("/nowhere") }, 1000)
+    let e = gn.library.Entry { key: "", provider: "", store_id: "g1", name: .Some("Castle"), installed: true, install_dir: "/roms/snes" }
+    for (key, provider) in [("emulated:g1", EMULATED.clone()), ("shop:g1", "shop")] {
+        let store = provider == "shop"
+        c.m.entries.insert(key.clone(), gn.library.Entry { key: key.clone(), provider: provider.clone(), ..e.clone() })
+        assert (owner_game(c, key) is .Some(_)) == store
+        // The search after a session, which the app begins by itself.
+        c.jobs = []
+        c.long = []
+        find_saves(mut c, key, "", 0)
+        assert (c.jobs.len() + c.long.len() > 0u64) == store
+        c.tools.modal = .None
+        c.handle(.Command(.Tool(.Open(key.clone()))))
+        assert (c.tools.modal is .Some(_)) == store
+    }
+    for kind in [gn.contract.LaunchKind.Install, .Uninstall] {
+        c.jobs = []
+        c.long = []
+        c.handle(.Command(.Launch { key: "emulated:g1", kind }))
+        assert !c.jobs.any(|j| j is .Emulation(_)) && start_failure(c) is .Some(_) && c.m.entries.contains("emulated:g1")
+    }
+}

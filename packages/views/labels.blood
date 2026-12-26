@@ -26,9 +26,21 @@ pub fn provider_icon(a: App, id: str) -> gn.uikit.IconName {
     .DeviceGamepad2
 }
 
+/// Where a game is from, on its card and in its row: the console of an emulated one, else the store.
+pub fn origin_name(a: App, r: gn.contract.Row) -> str { if r.console.is_empty() { provider_name(a, r.provider) } else { r.console.clone() } }
+
+/// Why an emulated game cannot start.
+pub fn play_trouble(a: App, t: gn.contract.PlayTrouble) -> str {
+    match t {
+        .FileMissing => a.t("Detail::The game file is not available. Connect its disk or look for it again.")
+        .EmulatorMissing(name) => a.t1("Detail::{} is not available on this computer.", name)
+        .NoEmulator => a.t("Detail::No emulator on this computer plays this console.")
+    }
+}
+
 /// What a double click, Enter or the round button of a tile does.
 pub fn primary_action(a: App, r: gn.contract.Row) -> Option<gn.contract.LaunchKind> {
-    if r.running { .None } else if r.installed { .Some(.Play) }
+    if r.running || r.trouble is .Some(_) { .None } else if r.installed { .Some(.Play) }
     else if (r.owned || r.shared) && can_install(a, r.provider) { .Some(.Install) }
     else { .None }
 }

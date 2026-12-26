@@ -3,6 +3,8 @@ namespace gn.contract
 
 /// The provider of the DRM-free games. No store has it.
 pub const MANUAL_PROVIDER: str = "manual"
+/// The provider of the games that an emulator plays. No store has it.
+pub const EMULATED_PROVIDER: str = "emulated"
 /// The check of the watched folders in `LibraryView.scan_progress`. No provider has this name.
 pub const FOLDER_SCAN: str = "drm-free"
 
@@ -35,3 +37,6 @@ pub fn store_id_of(key: str) -> str { let at = key.find(":") ?? return ""; key[a
 
 /// The key belongs to a DRM-free game.
 pub fn is_manual_key(key: str) -> bool { key.starts_with("manual:") }
+
+/// The key belongs to a game that an emulator plays.
+pub fn is_emulated_key(key: str) -> bool { key.starts_with("emulated:") }

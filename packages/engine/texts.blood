@@ -31,6 +31,9 @@ pub struct HostTexts {
     pub kind_plugin: str
     pub pick_plugin_folder: str
     pub pick_plugin_program: str
+    pub emulated: str
+    pub pick_games: str
+    pub pick_emulator: str
 }
 
 /// For programs that show no windows, such as the tests.
@@ -38,6 +41,7 @@ pub fn HostTexts.none() -> HostTexts {
     HostTexts {
         tray_open: "", tray_quit: "", tray_running: "", drm_free: "", recap_title: "", recap_text: "", hours: "", hours_minutes: "", minutes: "", pick_watch: "", pick_game: "", kind_game: "", pick_cover: "", kind_cover: "", pick_image: "", pick_save_folder: "", pick_save_file: ""
         pick_backups: "", pick_target: "", kind_target: "", pick_plugin: "", kind_plugin: "", pick_plugin_folder: "", pick_plugin_program: ""
+        emulated: "", pick_games: "", pick_emulator: ""
     }
 }
 

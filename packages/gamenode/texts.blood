@@ -27,5 +27,8 @@ fn host_texts(l: gn.i18n.Locale) -> gn.engine.HostTexts {
         kind_plugin: gn.i18n.tr(l, "Picker::GameNode plugins")
         pick_plugin_folder: gn.i18n.tr(l, "Picker::Choose a folder")
         pick_plugin_program: gn.i18n.tr(l, "Picker::Choose a program")
+        emulated: gn.i18n.tr(l, "Detail::Emulated")
+        pick_games: gn.i18n.tr(l, "Picker::Choose a folder with games")
+        pick_emulator: gn.i18n.tr(l, "Picker::Choose an emulator")
     }
 }

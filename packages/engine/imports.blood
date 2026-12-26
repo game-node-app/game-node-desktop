@@ -1,0 +1,231 @@
+/// Taking over the games of other programs: the playlists of RetroArch, and the game folder of a front end such as
+/// ES-DE. An import only proposes folders; they go through the same dialog as a folder that the user chose. The files
+/// of the other programs are read and never changed.
+namespace gn.engine
+
+const PLAYLIST_MOST: u64 = 67_108_864
+/// A folder is looked at this far for a first game.
+const LOOK_MOST: u64 = 5000
+
+/// A game of a playlist: `path` is as `folder_text` gives it.
+pub struct ImportGame { pub path: str, pub label: str, pub core: str = "" }
+
+pub struct Import {
+    /// The program and its folder, for an offer that the user closed.
+    pub id: str
+    pub name: str
+    /// The emulator whose cores the games name.
+    pub emulator: str = ""
+    pub folders: Vec<gn.contract.FolderOffer> = []
+    pub skipped: Vec<gn.contract.SkippedList> = []
+    pub games: Vec<ImportGame> = []
+    /// The core of a playlist for its console.
+    pub cores: Vec<(str, str)> = []
+}
+
+/// An emulator that keeps playlists.
+pub struct Keeper { pub id: str, pub definition: str, pub name: str, pub program: str }
+
+/// What the scan of the new folders still has to name.
+pub struct Naming { folders: Vec<str>, emulator: str, games: Map<str, (str, str)> }
+
+// --- the worker --------------------------------------------------------------------------------
+
+/// A folder with games of one console, and how many a playlist has there.
+struct Spot { dir: str, console: str, games: u64 }
+
+fn is_named(dir: str, console: str) -> bool { gn.emulation.guess_console(gn.contract.leaf_of(dir)) is .Some(x) && x == console }
+fn is_top(dir: str, home: str) -> bool { let up = gn.contract.folder_of(dir); up.is_empty() || up == dir || folder_text(dir) == folder_text(home) }
+
+/// Joins folders of one console: a game in a folder of its own belongs to the folder around it, when that one has the
+/// name of the console, or several such folders and no other console.
+fn joined_spots(spots: Vec<Spot>, home: str) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for s in spots {
+        let up = gn.contract.folder_of(s.dir)
+        let own = is_named(s.dir, s.console)
+        let around = is_named(up, s.console)
+        let beside = [x.dir.clone() for x in spots if x.console == s.console && gn.contract.folder_of(x.dir) == up].len()
+        let mixed = spots.any(|x| x.console != s.console && (x.dir == up || gn.contract.path_holds(up, x.dir)))
+        let dir = if !own && !is_top(up, home) && (around || (beside > 2u64 && !mixed)) { up } else { s.dir.clone() }
+        match out.find_index(|x| x.dir == dir && x.console == s.console) { .Some(n) => { out[n].games += s.games }, .None => out.push(Spot { dir, console: s.console.clone(), games: s.games }) }
+    }
+    // A search of a folder reads the folders inside it too.
+    let all = [(x.dir.clone(), x.console.clone()) for x in out]
+    out.filter(|x| !all.any(|y| y.1 == x.console && y.0 != x.dir && gn.contract.path_holds(y.0, x.dir)))
+}
+
+fn playlists_of(p: Places, k: Keeper, known: Vec<(str, str)>) -> Option<Import> needs { std.sys.Fs, std.sys.Random } {
+    let (cfg, text) = emulator_settings(p, k.definition, k.program) ?? return .None
+    let root = playlist_folder(p, cfg, text, k.program)
+    let out = Import { id: "playlists:${folder_text(root)}", name: k.name.clone(), emulator: k.id.clone() }
+    let files = [e.name.clone() for e in (std.sys.Fs.list(root) ?? []) if !(e.kind is .Dir) && gn.emulation.extension(e.name) == "lpl"]
+    files.sort()
+    let spots: Vec<Spot> = []
+    let lists: Vec<(str, Vec<str>)> = []
+    for f in files {
+        let name = gn.emulation.without_extension(f)
+        let list = gn.emulation.playlist(k.definition, text_below(gn.os.join(root, f), PLAYLIST_MOST) ?? "") ?? { out.skipped.push(gn.contract.SkippedList { name, why: .Unreadable }); continue }
+        if list.games.is_empty() { continue }
+        let console = gn.emulation.guess_console(name) ?? { out.skipped.push(gn.contract.SkippedList { name, why: .NoConsole }); continue }
+        let dirs: Vec<str> = []
+        for g in list.games {
+            let path = gn.emulation.expanded(g.path, gn.contract.folder_of(k.program), p.home)
+            if !gn.os.is_absolute(path) || !is_file(path) { continue }
+            let dir = gn.contract.folder_of(path)
+            if !dirs.contains(dir) { dirs.push(dir.clone()) }
+            match spots.find_index(|s| s.dir == dir && s.console == console) { .Some(n) => { spots[n].games += 1u64 }, .None => spots.push(Spot { dir, console: console.clone(), games: 1u64 }) }
+            out.games.push(ImportGame { path: folder_text(path), label: g.label.clone(), core: g.core.clone() })
+        }
+        if dirs.is_empty() { out.skipped.push(gn.contract.SkippedList { name, why: .FilesGone }); continue }
+        lists.push((name, dirs))
+        if !list.core.is_empty() && !out.cores.any(|x| x.0 == console) { out.cores.push((console, list.core.clone())) }
+    }
+    // A folder has one console, so the playlist with the most games there has it.
+    let clear = spots.filter(|s| !spots.any(|x| x.dir == s.dir && x.console != s.console && (x.games > s.games || (x.games == s.games && x.console < s.console))))
+    for l in lists {
+        let console = gn.emulation.guess_console(l.0) ?? ""
+        if !l.1.any(|d| clear.any(|s| s.dir == d && s.console == console)) { out.skipped.push(gn.contract.SkippedList { name: l.0.clone(), why: .FolderTaken }) }
+    }
+    for s in joined_spots(clear, p.home) {
+        if known.any(|x| folder_text(x.0) == folder_text(s.dir) || (x.1 == s.console && gn.contract.path_holds(folder_text(x.0), folder_text(s.dir)))) { continue }
+        out.folders.push(gn.contract.FolderOffer { id: random_text(16u64), path: s.dir.clone(), console: s.console.clone() })
+    }
+    if out.folders.is_empty() { .None } else { .Some(out) }
+}
+
+/// Whether a folder has a file with one of these formats.
+fn has_games(root: str, formats: Vec<str>) -> bool needs { std.sys.Fs } {
+    let left: Vec<(str, u64)> = [(root.clone(), 0u64)]
+    let seen: u64 = 0
+    while !left.is_empty() {
+        let (dir, level) = left.pop() ?? ("", 0u64)
+        for e in std.sys.Fs.list(dir) ?? [] {
+            seen += 1u64
+            if seen > LOOK_MOST { return false }
+            if e.name.starts_with(".") { continue }
+            if e.kind is .File && gn.emulation.has(formats, gn.emulation.extension(e.name)) { return true }
+            if e.kind is .Dir && level < 3u64 { left.push((gn.os.join(dir, e.name), level + 1u64)) }
+        }
+    }
+    false
+}
+
+/// The game folder that the settings of a front end name.
+fn frontend_root(p: Places, f: gn.emulation.Frontend) -> Option<str> needs { gn.os.Desk, std.sys.Fs } {
+    for place in gn.emulation.parts(if p.windows { f.windows } else { f.linux }) {
+        for path in places_for(p, place, "") {
+            let text = script_text(path) ?? continue
+            let v = gn.emulation.frontend_setting(text, f.setting) ?? ""
+            if v.contains("%") { continue }
+            let at = if !v.is_empty() { gn.emulation.expanded(v, "", p.home) } else if f.usual.is_empty() { continue } else { let usual = places_for(p, f.usual, ""); if usual.is_empty() { continue }; usual[0].clone() }
+            if gn.os.is_absolute(at) { if real_folder(at) is .Some(root) { return .Some(root) } }
+        }
+    }
+    .None
+}
+
+/// The text of a settings file. PowerShell writes some of them with two bytes for each sign.
+fn script_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = try { std.sys.Fs.read(path)? } catch { _ => return .None }
+    if bytes.len() > LIST_FILE_MOST { return .None }
+    if bytes.len() < 2u64 || bytes[0] != 255u8 || bytes[1] != 254u8 { return .Some(std.text.from_utf8(bytes) ?? "") }
+    let out = ""
+    for n in 1u64..bytes.len() / 2u64 { out.push_scalar(bytes[n * 2u64].to_u32() + bytes[n * 2u64 + 1u64].to_u32() * 256u32) }
+    .Some(out)
+}
+
+fn find_imports(p: Places, keepers: Vec<Keeper>, known: Vec<(str, str)>, closed: Vec<str>) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let out: Vec<Import> = []
+    for k in keepers { if playlists_of(p, k, known) is .Some(x) { if !closed.contains(x.id) && !out.any(|o| o.id == x.id) { out.push(x) } } }
+    let roots: Vec<str> = []
+    for f in gn.emulation.frontends() {
+        let root = frontend_root(p, f) ?? continue
+        let at = folder_text(root)
+        if roots.contains(at) { continue }
+        roots.push(at.clone())
+        if closed.contains("${f.id}:$at") { continue }
+        let (offers, _) = offers_for(root, [k.0.clone() for k in known])
+        let folders = offers.filter(|o| !o.console.is_empty() && has_games(o.path, gn.emulation.formats(o.console)))
+        if !folders.is_empty() { out.push(Import { id: "${f.id}:$at", name: f.name.clone(), folders }) }
+    }
+    show(.Imports(out))
+}
+
+// --- the state ---------------------------------------------------------------------------------
+
+fn ask_imports(mut c: Core) {
+    if !c.emulation.open { return }
+    let keepers: Vec<Keeper> = []
+    for e in c.emulation.emulators {
+        let d = gn.emulation.definition(e.row.definition) ?? continue
+        if e.available && !d.system(c.setup.windows).settings.is_empty() { keepers.push(Keeper { id: e.row.id.clone(), definition: d.id.clone(), name: e.row.name.clone(), program: e.row.program.clone() }) }
+    }
+    c.jobs.push(.Emulation(.FindImports { places: computer_places(c), keepers, known: [(f.path.clone(), f.console.clone()) for f in c.emulation.folders if !f.removed], closed: c.emulation.closed.clone() }))
+}
+
+/// The folders of an import that are no game folders yet.
+fn new_folders(c: Core, i: Import) -> Vec<gn.contract.FolderOffer> { i.folders.filter(|x| !c.emulation.folders.any(|f| !f.removed && folder_text(f.path) == folder_text(x.path))) }
+
+fn open_import(mut c: Core, id: str) {
+    let n = c.emulation.imports.find_index(|x| x.id == id) ?? return
+    let i = c.emulation.imports[n].clone()
+    c.emulation.problem = .None
+    c.emulation.offers = new_folders(c, i)
+    c.emulation.importing = .Some(i)
+}
+
+fn close_import(mut c: Core, id: str) {
+    c.emulation.imports.retain(|x| x.id != id)
+    if c.emulation.closed.contains(id) { return }
+    c.emulation.closed.push(id.clone())
+    c.writes.push(.Write([.CloseOffer(id.clone())]))
+}
+
+/// The user answered the dialog. `folders` are the ones that were added.
+fn import_answered(mut c: Core, folders: Vec<gn.store.GameFolder>) {
+    let i = c.emulation.importing.clone() ?? return
+    c.emulation.importing = .None
+    if folders.is_empty() { return }
+    c.emulation.imports.retain(|x| x.id != i.id)
+    if i.games.is_empty() { return }
+    let n = Naming { folders: [f.id.clone() for f in folders], emulator: i.emulator.clone(), games: Map.new() }
+    for g in i.games { n.games.insert(g.path.clone(), (g.label.clone(), g.core.clone())) }
+    c.emulation.naming = .Some(n)
+    let list = known_emulators(c)
+    for x in i.cores {
+        if !folders.any(|f| f.console == x.0) || c.emulation.consoles.contains(x.0) || !can_pick(list, i.emulator, x.1, x.0) { continue }
+        let pick = gn.emulation.Pick { emulator: i.emulator.clone(), core: x.1.clone() }
+        c.emulation.consoles.insert(x.0.clone(), pick.clone())
+        c.writes.push(.Write([.ConsoleEmulator { console: x.0.clone(), pick: .Some(pick) }]))
+    }
+}
+
+/// The emulator has this core and it plays the console.
+fn can_pick(list: Vec<gn.emulation.Installed>, emulator: str, core: str, console: str) -> bool {
+    for e in list { if e.id == emulator { return e.picks(console).any(|p| p.core == core) } }
+    false
+}
+
+/// Gives the names and the cores of a playlist to the games that a search found. A name of the user stays.
+fn name_imported(mut c: Core, read: Vec<str>) {
+    let n = c.emulation.naming.clone() ?? return
+    if !n.folders.all(|id| read.contains(id)) { return }
+    c.emulation.naming = .None
+    let list = known_emulators(c)
+    let named: Vec<gn.store.EmulatedGame> = []
+    let picks: Vec<(str, gn.emulation.Pick)> = []
+    for g in c.emulation.games.values() {
+        if g.removed || !n.folders.contains(g.folder) { continue }
+        let f = game_folder(c, g.folder) ?? continue
+        let (label, core) = n.games.lookup(folder_text(gn.os.join(f.path, g.path))) ?? continue
+        let title = if label.is_empty() { "" } else { gn.emulation.naming(label).title }
+        if g.given is .None && !title.is_empty() && title != g.title { named.push(gn.store.EmulatedGame { given: .Some(title), ..g.clone() }) }
+        if !core.is_empty() && !c.emulation.picks.contains(g.id) && can_pick(list, n.emulator, core, g.console) { picks.push((g.id.clone(), gn.emulation.Pick { emulator: n.emulator.clone(), core })) }
+    }
+    put_games(mut c, named)
+    for p in picks {
+        c.emulation.picks.insert(p.0.clone(), p.1.clone())
+        c.writes.push(.Write([.GameEmulator { game: p.0.clone(), pick: .Some(p.1.clone()) }]))
+    }
+}

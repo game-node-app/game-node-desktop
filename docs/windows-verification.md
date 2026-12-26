@@ -264,3 +264,43 @@ folder below `%TEMP%`, which was removed after the run.
   the start, offline: 7.3 MB.
 
 Not verified: the window and its new texts on Windows, a real account, a real loss of the network, and sleep.
+
+## Emulators — 2026-12-25
+
+Development build of `feat/emulator-retroachievements-support`, cross-built on WSL2, ran natively on Windows 11 Pro 26H2 (build
+26300) in new folders below `%TEMP%`, which were removed after the run.
+
+- `gn.fieldlab --arguments`: 2 good, 0 bad. The arguments of another process come back whole, with a space, quotation marks
+  and other alphabets, and a process that ended gives none.
+- The `ludusavi.exe` of the app, with `backup --preview` and made-up files, finds the save of a game in the folder for saves and
+  in a folder of a core, also with `[!]`, `{a,b}` and `é` in the name. It leaves out save states and other games. For the
+  layout of Dolphin it finds `Wii/title/*/*/data` and leaves out the contents.
+
+### Real emulators — 2026-12-26
+
+A throwaway program with the whole engine, a made-up GameNode server and its own data folder ran natively on the same computer
+with free homebrew games, in folders with spaces and `é`: 29 good, 0 bad. The emulators were in
+another folder that stood for `Program Files`.
+
+| Emulator | Start from GameNode | Time | Saves |
+|---|---|---|---|
+| RetroArch 1.22.2, Gambatte 0.5.0 | yes | 11 s for a session of about 10 s | copied and restored, `saves\Gambatte\*.srm` |
+| PPSSPP 2.0.2 | yes | 9 s for about 8 s | belong to the emulator; the game wrote none, so no copy |
+| mGBA 0.11.0, described by the user | yes | 7 s for about 6 s | not checked |
+
+- `gamenode-romhash` gave the hash of a real Game Boy file, and the table and the progress of the made-up server gave its
+  achievements. RetroAchievements itself knows the MD5 of two of the games (13411 and 10582). No request had a hash or a path.
+- A restore is refused while RetroArch is open, and brings the old file back after it closed.
+- A game that another program started in RetroArch counts, once. A game without its full path in the arguments, as when the user
+  chooses it in the menu, gets the time of the `.lrtl` file.
+- `gamenode.exe` was stopped by force during a game and started again: it saw the running game, and the session ended with
+  RetroArch. The stopped part has no time after its last save, which is at most one minute old.
+- The window shows the library, the details and the page "Emulators" with 5,000 games. The memory is in
+  [development.md](development.md).
+- `scripts/gnb install --no-build` of the release build over version 0.2.0 with real data, with the app open: the app closed
+  and started again with its signed-in session. The database went from 11 to 14 migrations, passed
+  `PRAGMA integrity_check` and `foreign_key_check`, and kept the rows of every table.
+
+Not verified: DuckStation, PCSX2, Dolphin, Ryujinx, Eden and Citron (start, time, saves), a save of a PSP game, a real setup of
+RetroArch, ES-DE or EmuDeck, a real launcher as the other program, `gamenode-romhash` with other consoles, and a real account at
+RetroAchievements (tasks 5.6, 8.7, 12.1, 12.2, 16.3, 16.5 and 16.6 of `add-emulated-games`).

@@ -159,13 +159,14 @@ fn recap_change(mut c: Core, key: str, change: |mut Recap, i64| -> ()) {
 /// The store answered about a game; `list` is none when it could not. `last` is false while a later question
 /// still waits: a list ends the wait at once, and that question adds what the store learned late.
 fn recap_unlocks(mut c: Core, store: str, id: str, list: Option<Vec<gn.contract.AchievementRecord>>, last: bool) {
-    let key = gn.contract.entry_key(store, id)
     let icons: Vec<gn.contract.AchievementRecord> = []
-    for r in [c.recaps.now.clone(), c.recaps.next.clone()] { if r is .Some(x) && x.key == key && list is .Some(all) { for a in earned_in(all, x.started, x.ended) { icons.push(a.clone()) } } }
-    recap_change(mut c, key, |mut r, now| {
-        if list is .Some(all) { r.listed = true; r.earned = earned_in(all, r.started, r.ended) }
-        if last || list is .Some(_) { r.checked = true }
-    })
+    for key in ach_keys(c, store, id) {
+        for r in [c.recaps.now.clone(), c.recaps.next.clone()] { if r is .Some(x) && x.key == key && list is .Some(all) { for a in earned_in(all, x.started, x.ended) { icons.push(a.clone()) } } }
+        recap_change(mut c, key, |mut r, now| {
+            if list is .Some(all) { r.listed = true; r.earned = earned_in(all, r.started, r.ended) }
+            if last || list is .Some(_) { r.checked = true }
+        })
+    }
     if !icons.is_empty() { ach_ask_icons(mut c, store, icons) }
 }
 
@@ -194,7 +195,8 @@ fn recap_publish(mut c: Core) {
     // The counter of a store learns of the session only later.
     if row.playtime.seconds is .Some(all) && all >= v.seconds() { v.total_seconds = .Some(all) }
     let store = gn.contract.provider_of(r.key)
-    let asked = ach_supported(c, store) && ach_at(c, store) is .Some(k) && !c.ach.stores[k].stopped && account_at(c, store) is .Some(n) && c.stores[n].state is .Connected | .Checking
+    let asked = if store == EMULATED { ach_offered(c, r.key) && progress_link(c) is .Ready }
+        else { ach_supported(c, store) && ach_at(c, store) is .Some(k) && !c.ach.stores[k].stopped && account_at(c, store) is .Some(n) && c.stores[n].state is .Connected | .Checking }
     if asked && !(r.checked && !r.listed) {
         v.achievements = if r.checked { .Ready } else { .Checking }
         v.earned = r.earned.clone()

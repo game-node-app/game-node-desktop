@@ -1,0 +1,201 @@
+/// Which pictures are read, uploaded and freed. Nothing here needs a window: the main loop does the uploads.
+///
+/// The list for the readers holds only what the screen wants now. Each change of the screen replaces it, so pictures
+/// that went by before a reader took them are never read.
+namespace gn.app
+
+/// How many pictures stay on the GPU. The renderer has 256 places; pictures on the screen always stay.
+pub const KEEP: u64 = 96
+/// How many threads read pictures.
+pub const READERS: u64 = 2
+/// How many pictures one turn uploads, to keep the turn short.
+pub const UPLOADS: u64 = 6
+/// Seconds until a picture that failed is asked for again.
+const PAUSE: i64 = 60
+
+/// How long a turn waits while a picture for the screen is on its way.
+pub const QUICK_MS: u64 = 16
+/// How many turns in a row wait so briefly without a picture from the readers. A slow disk does not keep the loop busy.
+const QUICK_TURNS: u64 = 60
+
+struct Slot { id: ui.ImageId = ui.ImageId.none(), asked: bool = false, used: u64 = 0, failed_at: i64 = 0 }
+
+/// What the readers have to do. The lock is held only to move entries.
+pub struct Todo {
+    /// The next one is the last one.
+    pictures: Vec<Job> = []
+    text: Option<Job> = .None
+    readers: u64 = 0
+}
+
+/// The two ends that the main loop and the readers share.
+pub linear struct Desk {
+    todo: std.sync.Shared<std.sync.Mutex<Todo>>
+    /// Wakes a reader that rests.
+    bell: std.sync.Channel<bool>
+    done: std.sync.Channel<Picture>
+}
+
+pub fn Desk.new() -> Desk { Desk { todo: std.sync.Shared.new_mutex(Todo {}), bell: std.sync.Channel.new<bool>(READERS), done: std.sync.Channel.new<Picture>(8u64) } }
+
+/// Ends the readers after the picture that they have now.
+pub fn Desk.close(d: Desk) { std.sync.Channel.close(d.bell); std.sync.Channel.close(d.done) }
+
+pub fn Desk.release(move d: Desk) {
+    let Desk { todo, bell, done } = move d
+    std.sync.Shared.release_mutex(move todo)
+    std.sync.Channel.release(move bell)
+    std.sync.Channel.release(move done)
+}
+
+/// The next work of a reader; the text goes first, because the user waits in front of an empty window.
+fn take(todo: std.sync.Shared<std.sync.Mutex<Todo>>) -> Option<Job> {
+    std.sync.Shared.with_mutex(todo, |mut t| {
+        if std.mem.take(mut t.text) is .Some(j) { return .Some(j.clone()) }
+        try { .Some(t.pictures.pop()?) } catch { std.NotFound { .. } => .None }
+    })
+}
+
+/// Asks for the file of the notices.
+pub fn Desk.ask_text(d: Desk, path: str) {
+    std.sync.Shared.with_mutex(d.todo, |mut t| { t.text = .Some(Job { file: "", path: path.clone(), w: 0u32, h: 0u32, text: true }) })
+    let _ = d.bell.try_send(true)
+}
+
+/// The number of readers before a new one starts, or none when no new one is needed. The caller starts `work`.
+pub fn Desk.new_reader(d: Desk) -> Option<u64> {
+    std.sync.Shared.with_mutex(d.todo, |mut t| {
+        if t.readers >= READERS || (t.pictures.is_empty() && t.text is .None) { return .None }
+        t.readers += 1u64
+        .Some(t.readers - 1u64)
+    })
+}
+
+/// A reader that found no work leaves, except when work came in the meantime.
+fn leave(todo: std.sync.Shared<std.sync.Mutex<Todo>>) -> bool {
+    std.sync.Shared.with_mutex(todo, |mut t| {
+        if !t.pictures.is_empty() || t.text is .Some(_) { return false }
+        t.readers -= 1u64
+        true
+    })
+}
+
+/// What the main loop knows about the pictures.
+pub struct Loader {
+    slots: Map<str, Slot> = Map.new()
+    /// The number of the last `want`; a slot with this `used` is wanted now.
+    round: u64 = 0
+    /// How many pictures the screen waits for.
+    missing: u64 = 0
+    /// How many pictures are on the GPU.
+    held: u64 = 0
+    quick: u64 = 0
+}
+
+/// Where the file of `want` is; see `gn.views.Want`.
+fn place_of(want: gn.views.Want, signin: str, covers: str) -> str {
+    if want.path.starts_with("@") { let name: str = want.path[1..want.path.len()].clone(); return join(signin, name) }
+    if want.path.starts_with("=") { return want.path[1..want.path.len()].clone() }
+    join(covers, want.path)
+}
+
+/// The screen changed and needs `wants`, the most important first. Work for other pictures that no reader took yet is dropped.
+pub fn Loader.want(mut l: Loader, d: Desk, wants: Vec<gn.views.Want>, signin: str, covers: str, now: i64) {
+    l.round += 1u64
+    let old = std.sync.Shared.with_mutex(d.todo, |mut t| std.mem.take(mut t.pictures))
+    for j in old { if l.slots.lookup(j.file) is .Some(x) { let s = x; s.asked = false; l.slots.insert(j.file.clone(), s) } }
+    let was = l.missing
+    l.missing = 0u64
+    let next: Vec<Job> = []
+    for want in wants {
+        let s = l.slots.lookup(want.file) ?? Slot {}
+        if s.used == l.round { continue }
+        s.used = l.round
+        if s.id.is_none() && !s.asked && (s.failed_at == 0 || now - s.failed_at > PAUSE) {
+            s.asked = true
+            next.push(Job { file: want.file.clone(), path: place_of(want, signin, covers), w: want.w, h: want.h })
+        }
+        if s.asked { l.missing += 1u64 }
+        l.slots.insert(want.file.clone(), s)
+    }
+    // What went by without a picture needs no place here.
+    for j in old { if l.slots.lookup(j.file) is .Some(s) && !s.asked && s.id.is_none() && s.failed_at == 0 { let _ = l.slots.remove(j.file) } }
+    if was == 0u64 { l.quick = QUICK_TURNS }
+    let count = next.len()
+    if count == 0u64 { return }
+    next.reverse()
+    std.sync.Shared.with_mutex(d.todo, |mut t| { t.pictures = std.mem.take(mut next) })
+    for _ in 0..std.num.min<u64>(count, READERS) { let _ = d.bell.try_send(true) }
+}
+
+/// What the readers finished: at most `UPLOADS` pictures that the screen still wants, and the text.
+/// Each picture needs an answer with `placed`.
+pub fn Loader.finished(mut l: Loader, d: Desk, now: i64) -> Vec<Picture> {
+    let out: Vec<Picture> = []
+    let n: u64 = 0
+    // The second limit ends the turn also when the readers are faster than this loop.
+    for _ in 0..UPLOADS * 4u64 {
+        if n == UPLOADS { break }
+        let .Ok(p) = d.done.try_recv() else { break }
+        l.quick = QUICK_TURNS
+        if p.file.is_empty() { out.push(move p); continue }
+        // No slot, or not asked: the window was closed since then, or the picture came twice.
+        let .Some(found) = l.slots.lookup(p.file) else { continue }
+        let s = found
+        if !s.asked { continue }
+        s.asked = false
+        let wanted = s.used == l.round
+        if wanted { l.missing -= 1u64 }
+        if p.w == 0u32 { s.failed_at = now }
+        // It went by while a reader had it: an upload would push out a picture that is of use.
+        else if !wanted { let _ = l.slots.remove(p.file); continue }
+        l.slots.insert(p.file.clone(), s)
+        if p.w > 0u32 { n += 1u64; out.push(move p) }
+    }
+    out
+}
+
+/// The answer to a picture of `finished`: its place on the GPU, or none when there was no place.
+pub fn Loader.placed(mut l: Loader, file: str, id: ui.ImageId, now: i64) {
+    let s = l.slots.lookup(file) ?? Slot {}
+    s.id = id
+    s.failed_at = if id.is_none() { now } else { 0 }
+    if !id.is_none() { l.held += 1u64 }
+    l.slots.insert(file.clone(), s)
+}
+
+/// Forgets the pictures that were not on the screen for the longest time and answers them; the caller frees them.
+pub fn Loader.old(mut l: Loader) -> Vec<(str, ui.ImageId)> {
+    let out: Vec<(str, ui.ImageId)> = []
+    while l.held > KEEP {
+        let oldest = ""
+        let id = ui.ImageId.none()
+        let used = l.round
+        for (file, s) in l.slots.entries() { if !s.id.is_none() && s.used < used { oldest = file.clone(); id = s.id; used = s.used } }
+        if id.is_none() { break }
+        let _ = l.slots.remove(oldest)
+        l.held -= 1u64
+        out.push((move oldest, id))
+    }
+    out
+}
+
+/// Forgets every picture and the work for them, and answers what to free. They load again with the next window.
+pub fn Loader.clear(mut l: Loader, d: Desk) -> Vec<ui.ImageId> {
+    if l.slots.is_empty() { return [] }
+    std.sync.Shared.with_mutex(d.todo, |mut t| { t.pictures = [] })
+    let out: Vec<ui.ImageId> = []
+    for (_file, s) in l.slots.entries() { if !s.id.is_none() { out.push(s.id) } }
+    l.slots = Map.new()
+    l.missing = 0u64
+    l.held = 0u64
+    out
+}
+
+/// Once in each turn: true when the next turn should come soon, because the screen waits for a picture. The readers
+/// cannot wake the loop.
+pub fn Loader.hurry(mut l: Loader) -> bool {
+    if l.missing == 0u64 || l.quick == 0u64 { return false }
+    l.quick -= 1u64
+    true
+}

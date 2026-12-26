@@ -9,7 +9,7 @@ pub const PRODUCT: str = "\"app.gamenode.desktop.blood\""
 pub const PROGRAM: str = "gamenode.exe"
 pub const UNINSTALLER: str = "uninstall.exe"
 /// Everything that an installation puts in the folder, also what older ones did. Only this is ever removed.
-const NAMES: [str; 11] = ["gamenode.exe", "gamenode-login.exe", "WebView2Loader.dll", "plugins", "assets", "backup-assets", "LICENSE.txt", "install.ps1", "uninstall.ps1", "uninstall.exe", ".gamenode-desktop-install.json"]
+const NAMES: [str; 12] = ["gamenode.exe", "gamenode-login.exe", "gamenode-romhash.exe", "WebView2Loader.dll", "plugins", "assets", "backup-assets", "LICENSE.txt", "install.ps1", "uninstall.ps1", "uninstall.exe", ".gamenode-desktop-install.json"]
 /// The last bytes of an installer that has a package: its length in 8 bytes, and this.
 const TAIL: str = "GNSETUP1"
 /// The folder in the package.

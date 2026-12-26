@@ -22,6 +22,7 @@ fn programs(top: str, system: str, end: str) -> Vec<Program> needs { std.sys.Fs 
     let out: Vec<Program> = [
         Program { package: "gamenode", place: "gamenode$end", title: "GameNode Desktop" }
         Program { package: "gn.login", place: "gamenode-login$end", title: "GameNode Desktop sign-in" }
+        Program { package: "gn.romhash", place: "gamenode-romhash$end", title: "GameNode Desktop file reader", icon: false }
     ]
     let names: Vec<str> = [e.name.clone() for e in (std.sys.Fs.list("$top/packages") ?? []) if e.name.starts_with("plugin_")]
     names.sort()
@@ -304,7 +305,7 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     copy_if_changed("$top/packages/gamenode/assets/tray.rgba", "$out/assets/tray.rgba")?
     let notices = load("$top/packages/gamenode/assets/notices.txt")?
     notices.push_bytes(load("$top/licenses/THIRD-PARTY-NOTICES.txt")?)
-    for f in ["Playnite-MIT.txt", "ES-DE-MIT.txt"] { notices.push_bytes(std.bytes.of_str("\n\n")); notices.push_bytes(load("$top/licenses/$f")?) }
+    for f in ["Playnite-MIT.txt", "ES-DE-MIT.txt", "romhash-libraries.txt"] { notices.push_bytes(std.bytes.of_str("\n\n")); notices.push_bytes(load("$top/licenses/$f")?) }
     save("$out/assets/licenses.txt", notices)?
     copy_if_changed("$top/LICENSE", "$out/LICENSE.txt")?
     save("$out/assets/version.txt", std.bytes.of_str("$VERSION\n${today()}\n"))?

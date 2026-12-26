@@ -1,0 +1,7 @@
+- Seus jogos emulados agora ficam na biblioteca. Adicione a pasta de um console em Configurações → Emuladores e jogue com um clique.
+- O GameNode encontra RetroArch, DuckStation, PCSX2, PPSSPP, Dolphin, Ryujinx, Eden e Citron, e você pode adicionar outros emuladores.
+- O tempo que você joga em um emulador vai para o seu perfil no GameNode com o console certo e conta uma vez só quando o RetroAchievements também tem esse tempo.
+- Jogos emulados mostram as conquistas do RetroAchievements quando essa conta está conectada ao seu perfil no GameNode.
+- O tempo de um jogo também conta quando outro programa o abre em um emulador.
+- Se você usa RetroArch, ES-DE ou EmuDeck, pode trazer as pastas de jogos de lá em Configurações → Emuladores.
+- No Windows, o GameNode também faz cópias dos saves dos seus jogos emulados.

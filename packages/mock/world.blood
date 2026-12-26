@@ -150,7 +150,7 @@ fn answer(mut w: World, f: gn.library.Effect) {
             if w.s.scanning { w.held.push(move ev) } else { w.m.event(move ev) }
         }
         .SyncCatalog { op, provider } => w.m.event(.CatalogSynced { op, provider: provider.clone(), owned: .Skipped, shared: .Skipped })
-        .SyncAccount(op) => w.m.event(.AccountSynced { op, entries: w.entries.values(), collections: collections(w), error: wall(w) })
+        .SyncAccount(op) => w.m.event(.AccountSynced { op, entries: w.entries.values(), collections: collections(w), error: wall(w), wait: 0 })
         .SyncFavorites(op) => {
             let ids: Vec<u64> = []
             for id in w.m.favorites.keys_view() { if w.m.favorites.lookup(id) is .Some(f) { if f.on { ids.push(id) } } }

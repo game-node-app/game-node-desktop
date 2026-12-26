@@ -186,8 +186,9 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
         .SyncAccount(op) => {
             let entries: Vec<gn.library.AccountEntry> = []
             let collections: Vec<gn.library.Collection> = []
-            try { entries = api.entries()?; collections = api.collections()? } catch { e => { error = .Some(e) } }
-            event(.AccountSynced { op, entries, collections, error })
+            let wait: i64 = 0
+            try { let (e, c) = api.account_library()?; entries = e; collections = c } catch { gn.library.Refusal { why, wait: w } => { error = .Some(why); wait = w } }
+            event(.AccountSynced { op, entries, collections, error, wait })
         }
         .SyncFavorites(op) => {
             let ids: Vec<u64> = []

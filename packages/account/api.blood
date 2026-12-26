@@ -268,9 +268,13 @@ fn collection_rows(body: [u8]) -> Vec<gn.library.Collection> fails { std.json.Ba
 }
 
 pub fn Api.collections(api: Api) -> Vec<gn.library.Collection> needs { gn.net.Http } fails { gn.contract.ApiError } {
-    if !safe_id(api.user) { fail gn.contract.ApiError.Failed }
-    let body = ask(api, "GET", "collections/library/${api.user}", "", false)?
-    try { collection_rows(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+    try { collections_when(api)? } catch { gn.library.Refusal { why, .. } => fail why }
+}
+
+fn collections_when(api: Api) -> Vec<gn.library.Collection> needs { gn.net.Http } fails { gn.library.Refusal } {
+    if !safe_id(api.user) { fail gn.library.Refusal { why: .Failed } }
+    let body = ask_when(api, "GET", "collections/library/${api.user}", "", false)?
+    try { collection_rows(body)? } catch { _ => fail gn.library.Refusal { why: .Failed } }
 }
 
 pub fn Api.create_collection(api: Api, name: str) -> () needs { gn.net.Http } fails { gn.contract.NewCollectionError } {
@@ -293,18 +297,23 @@ fn account_rows(body: [u8], mut out: Vec<gn.library.AccountEntry>) -> (u64, Opti
     (count, more_pages(root)?)
 }
 
-/// Every entry of the account's library, or a failure: a partial list is never returned.
-pub fn Api.entries(api: Api) -> Vec<gn.library.AccountEntry> needs { gn.net.Http } fails { gn.contract.ApiError } {
-    if !safe_id(api.user) { fail gn.contract.ApiError.Failed }
+/// Every entry of the account's library and its collections, or a failure: a partial list is never returned.
+pub fn Api.account_library(api: Api) -> (Vec<gn.library.AccountEntry>, Vec<gn.library.Collection>) needs { gn.net.Http } fails { gn.library.Refusal } {
+    let list = entries(api)?
+    (list, collections_when(api)?)
+}
+
+fn entries(api: Api) -> Vec<gn.library.AccountEntry> needs { gn.net.Http } fails { gn.library.Refusal } {
+    if !safe_id(api.user) { fail gn.library.Refusal { why: .Failed } }
     let out: Vec<gn.library.AccountEntry> = []
     for page in 0..100u64 {
         let pairs: Vec<(str, str)> = [("offset", "${page * PAGE}"), ("limit", "$PAGE")]
         for category in 0..15u64 { pairs.push(("gameFilters[category][]", "$category")) }
-        let body = ask(api, "GET", "collections-entries/library/${api.user}?${gn.net.encode_query_pairs(pairs)}", "", false)?
-        let (count, more) = try { account_rows(body, mut out)? } catch { _ => fail gn.contract.ApiError.Failed }
+        let body = ask_when(api, "GET", "collections-entries/library/${api.user}?${gn.net.encode_query_pairs(pairs)}", "", false)?
+        let (count, more) = try { account_rows(body, mut out)? } catch { _ => fail gn.library.Refusal { why: .Failed } }
         if count < PAGE || more == .Some(false) { return out }
     }
-    fail gn.contract.ApiError.Failed
+    fail gn.library.Refusal { why: .Failed }
 }
 
 fn entry_row(body: [u8], game_id: u64) -> gn.library.AccountEntry fails { std.json.Bad, std.Malformed } {

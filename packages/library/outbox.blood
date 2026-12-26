@@ -157,6 +157,7 @@ fn put_off(mut m: Machine, id: u64) {
 /// Sends what waits, when GameNode can be reached and no other run already has it.
 pub fn Machine.send_waiting(mut m: Machine) {
     start_lookups(mut m)
+    if m.account_due && m.account_pause.over(m.now) { sync_account(mut m) }
     if m.favorites_retry != 0 && m.now >= m.favorites_retry { m.favorites_retry = 0; plan_favorites(mut m) }
     if m.changes.is_empty() || !online(m) || m.runs.any(|r| r.kind is .Late) { return }
     let due: Vec<Change> = []

@@ -196,7 +196,8 @@ pub enum Event {
     Scanned { op: u64, provider: str, records: Vec<Record>, error: Option<str> }
     CatalogSynced { op: u64, provider: str, owned: CatalogResult, shared: CatalogResult }
     CatalogCleared(str)
-    AccountSynced { op: u64, entries: Vec<AccountEntry>, collections: Vec<Collection>, error: Option<gn.contract.ApiError> }
+    /// `wait` as in `LookedUp`.
+    AccountSynced { op: u64, entries: Vec<AccountEntry>, collections: Vec<Collection>, error: Option<gn.contract.ApiError>, wait: i64 }
     FavoritesSynced { op: u64, ids: Vec<u64>, error: Option<gn.contract.ApiError> }
     FavoritePushed { op: u64, game_id: u64, favorite: bool, error: Option<FavoriteError> }
     /// `wait`: the seconds that GameNode asked for before the next question; 0 when it named no time.

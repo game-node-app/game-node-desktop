@@ -127,7 +127,7 @@ test "a bulk status skips games outside the library" {
     let m = t_library(3u64)
     t_match_all(mut m, 3u64)
     m.account_op = 77u64
-    m.event(.AccountSynced { op: 77u64, entries: [AccountEntry { id: "e", game_id: 101u64, status: .Some(.Playing) }], collections: [], error: .None })
+    m.event(.AccountSynced { op: 77u64, entries: [AccountEntry { id: "e", game_id: 101u64, status: .Some(.Playing) }], collections: [], error: .None, wait: 0 })
     m.apply(.SetStatus { keys: ["steam:0", "steam:1", "steam:2"], status: .Finished })
     let e = AccountEntry { id: "e", game_id: 101u64, status: .Some(.Playing) }
     m.event(.EntryRead { op: t_read_op(m), game_id: 101u64, entry: .Some(e.clone()), error: .None })
@@ -304,7 +304,7 @@ fn t_account(mut s: TServer) -> Machine {
     let list: Vec<AccountEntry> = [AccountEntry { id: "e100", game_id: 100u64, status: .Some(.Playing), collection_ids: ["c1"] }, AccountEntry { id: "e101", game_id: 101u64, status: .Some(.Playing) }]
     for e in list { s.entries.insert(e.game_id, e.clone()) }
     m.account_op = 77u64
-    m.event(.AccountSynced { op: 77u64, entries: list, collections: [Collection { id: "c1", name: "Backlog" }, Collection { id: "c2", name: "Best" }], error: .None })
+    m.event(.AccountSynced { op: 77u64, entries: list, collections: [Collection { id: "c1", name: "Backlog" }, Collection { id: "c2", name: "Best" }], error: .None, wait: 0 })
     s.done = m.fx.len()
     m
 }
@@ -800,4 +800,40 @@ test "covers leave room for the questions about store ids" {
     let done: u64 = 0
     while !m.cover_running.is_empty() { done += 1u64; let id = m.cover_running[0]; m.event(.CoverDone { game_id: id, file: .Some("$id.jpg") }) }
     assert done == 1400u64
+}
+
+test "a read of the account library without an answer comes again soon, and loses nothing" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    let list: Vec<AccountEntry> = [AccountEntry { id: "e101", game_id: 101u64, status: .Some(.Finished) }]
+    m.apply(.Scan)
+    let first = m.account_op
+    m.event(.AccountSynced { op: first, entries: [], collections: [], error: .Some(.Unavailable), wait: 0 })
+    assert m.account_op == 0u64 && m.account_entries.len() == 2u64
+    for _ in 0..4u64 { m.now += 1; m.send_waiting() }
+    assert m.account_op == 0u64
+    for _ in 0..4u64 { m.now += 1; m.send_waiting() }
+    let second = m.account_op
+    assert second != 0u64
+    // GameNode names a time. Not even a scan asks before it.
+    m.event(.AccountSynced { op: second, entries: [], collections: [], error: .Some(.Unavailable), wait: 60 })
+    m.scan_waiting = []
+    m.now += 50
+    m.apply(.Scan)
+    m.send_waiting()
+    assert m.account_op == 0u64
+    m.now += 30
+    m.send_waiting()
+    let third = m.account_op
+    assert third != 0u64
+    // What the user writes while the list is on its way is newer than the list.
+    put_account_entry(mut m, AccountEntry { id: "e100", game_id: 100u64, status: .Some(.Dropped) })
+    m.event(.AccountSynced { op: third, entries: list, collections: [], error: .None, wait: 0 })
+    assert t_shown(m, 100u64) == "Dropped " && t_shown(m, 101u64) == "Finished "
+    // A refusal waits for the next scan.
+    m.scan_waiting = []
+    m.apply(.Scan)
+    m.event(.AccountSynced { op: m.account_op, entries: [], collections: [], error: .Some(.Failed), wait: 0 })
+    for _ in 0..1000u64 { m.now += 1; m.send_waiting() }
+    assert m.account_op == 0u64 && m.account_entries.len() == 2u64
 }

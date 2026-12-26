@@ -115,6 +115,9 @@ pub struct Machine {
     pub account_entries: Map<u64, AccountEntry> = Map.new()
     pub collections: Vec<Collection> = []
     pub account_op: u64 = 0
+    /// The last read had no answer, and another one comes after the pause.
+    account_due: bool = false
+    account_pause: Pause = Pause {}
     pub account_writes: Set<u64> = Set.new()
     /// What GameNode does not have yet, one change for each game.
     pub changes: Map<u64, Change> = Map.new()
@@ -540,6 +543,8 @@ pub fn Machine.request_catalog(mut m: Machine) {
 
 fn sync_account(mut m: Machine) {
     if !online(m) { return }
+    m.account_due = !m.account_pause.back(0u64).over(m.now)
+    if m.account_due { return }
     let op = m.next_op()
     m.account_op = op
     m.account_writes = Set.new()
@@ -705,6 +710,7 @@ pub fn Machine.set_access(mut m: Machine, access: gn.contract.Access, offline: b
         // What failed without a connection says nothing about the picture or the change.
         m.change_waits = Map.new()
         m.lookup_pause = m.lookup_pause.back(m.op)
+        m.account_pause = m.account_pause.back(0u64)
         for id in m.artwork_known.keys() { if m.artwork_known.lookup(id) == .Some(false) { let _ = m.artwork_known.remove(id) } }
     }
     plan_lookups(mut m)
@@ -715,10 +721,15 @@ pub fn Machine.set_access(mut m: Machine, access: gn.contract.Access, offline: b
     settle(mut m)
 }
 
-fn account_synced(mut m: Machine, op: u64, entries: Vec<AccountEntry>, collections: Vec<Collection>, error: Option<gn.contract.ApiError>) {
+fn account_synced(mut m: Machine, op: u64, entries: Vec<AccountEntry>, collections: Vec<Collection>, error: Option<gn.contract.ApiError>, wait: i64) {
     if op != m.account_op { return }
     m.account_op = 0u64
-    if error is .Some(_) { return }
+    if error is .Some(why) {
+        // A refusal, or a list that cannot be read, is the same a moment later: the next scan asks again.
+        if why is .Unavailable { m.account_due = true; m.account_pause = m.account_pause.longer(m.now, op, op, wait, m.share) }
+        return
+    }
+    m.account_pause = Pause {}
     let next: Map<u64, AccountEntry> = Map.new()
     for e in entries { next.insert(e.game_id, e.clone()) }
     // Changes made while the list was on its way are newer than the list.
@@ -1262,7 +1273,7 @@ pub fn Machine.event(mut m: Machine, move ev: Event) {
         .Scanned { op, provider, records, error } => scanned(mut m, op, provider, records, error)
         .CatalogSynced { op, provider, owned, shared } => catalog_synced(mut m, op, provider, owned, shared)
         .CatalogCleared(provider) => clear_catalog(mut m, provider)
-        .AccountSynced { op, entries, collections, error } => account_synced(mut m, op, entries, collections, error)
+        .AccountSynced { op, entries, collections, error, wait } => account_synced(mut m, op, entries, collections, error, wait)
         .FavoritesSynced { op, ids, error } => favorites_synced(mut m, op, ids, error)
         .FavoritePushed { op, game_id, favorite, error } => favorite_pushed(mut m, op, game_id, favorite, error)
         .LookedUp { op, category, found, error, wait } => looked_up(mut m, op, category, found, error, wait)

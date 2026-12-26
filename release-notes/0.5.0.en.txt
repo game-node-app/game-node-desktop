@@ -1,0 +1,2 @@
+- Duplicate games owned across multiple stores or platforms now combine into one entry with a store/platform switcher in the detail pane.
+- Linux now supports close-to-tray, XDG autostart, DRM-free games and watched folders, Ludusavi save backups (including emulators), recap and summary image clipboard copy, native Epic Games Launcher AppImage discovery and handler registration, and Steam Linux compatibility tool visibility and editing.

@@ -1,0 +1,2 @@
+- Jogos duplicados em várias lojas ou plataformas agora são agrupados em uma única entrada, com seletor de loja/plataforma no painel de detalhes.
+- O Linux agora tem suporte a minimizar para a bandeja, início automático XDG, jogos DRM-free e pastas monitoradas, backups de saves com Ludusavi (incluindo emuladores), cópia de imagens do resumo/recap para a área de transferência, suporte ao Epic Games Launcher nativo em AppImage e controle de ferramentas de compatibilidade do Steam.

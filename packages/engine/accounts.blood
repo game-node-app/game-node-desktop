@@ -20,6 +20,10 @@ pub struct StoreAccount {
     /// Ask for the games when the running check ends.
     again: bool = false
     pub enabled: bool = true
+    /// The keyring did not tell the saved sign-in yet.
+    unread: bool = false
+    /// What it told while a sign-in window was open. It counts only when no new sign-in comes out of that window.
+    late: Option<SecretLoad> = .None
 }
 
 const SECRET_PREFIX: str = "store/"
@@ -36,10 +40,33 @@ fn boot_accounts(mut c: Core, b: Boot) {
     for a in mut c.stores {
         a.enabled = !b.data.disabled.contains(a.info.plugin_id)
         for s in b.data.accounts { if s.0 == a.info.id { a.saved = .Some(s.1.clone()) } }
-        for s in b.secrets { if s.0 == a.info.id { match s.1 { .None => {}, .Unreadable => { a.state = .CredentialError }, .Found(text) => { a.credential = text.clone(); a.state = .Checking } } } }
+        a.unread = true
+        if a.saved is .Some(_) { a.state = .Checking }
     }
-    for n in 0..c.stores.len() { if c.stores[n].state is .Checking { ask_check(mut c, n) } }
 }
+
+/// The keyring told the saved sign-in of a store. A sign-in or a sign-out that came before it wins.
+fn secret_read(mut c: Core, store: str, found: SecretLoad) {
+    let .Some(n) = account_at(c, store) else { return }
+    if !c.stores[n].unread { return }
+    if c.stores[n].state is .SigningIn { c.stores[n].late = .Some(found.clone()); return }
+    c.stores[n].unread = false
+    match found {
+        .None => { c.stores[n].state = .NotConnected }
+        .Unreadable => { c.stores[n].state = .CredentialError }
+        .Found(text) => { c.stores[n].credential = text.clone(); c.stores[n].state = .Checking; ask_check(mut c, n) }
+    }
+    go_on(mut c, n)
+}
+
+/// The sign-in window ended without a sign-in.
+fn sign_in_over(mut c: Core, n: u64) {
+    c.stores[n].state = c.stores[n].before
+    if std.mem.take(mut c.stores[n].late) is .Some(found) { secret_read(mut c, c.stores[n].info.id.clone(), found) }
+}
+
+/// What the user did just now takes the place of the saved sign-in.
+fn forget_late(mut c: Core, n: u64) { c.stores[n].unread = false; c.stores[n].late = .None }
 
 fn ask_check(mut c: Core, n: u64) {
     if !c.stores[n].enabled || c.stores[n].syncing { return }
@@ -94,6 +121,7 @@ fn sync_store(mut c: Core, op: u64, store: str) {
     let skip = gn.library.Event.CatalogSynced { op, provider: store.clone(), owned: .Skipped, shared: .Skipped }
     let .Some(n) = account_at(c, store) else { c.m.event(move skip); return }
     let a = c.stores[n].clone()
+    if a.enabled && a.info.has_catalog && a.unread { c.stores[n].waiting = .Some(op); return }
     if !a.enabled || !a.info.has_catalog || a.credential.is_empty() { c.m.event(move skip); return }
     if a.state is .Checking | .SigningIn || a.syncing { c.stores[n].waiting = .Some(op); return }
     let .Some(start) = start_of(c, a.info.plugin_id) else { c.m.event(move skip); return }
@@ -153,6 +181,7 @@ fn store_event(mut c: Core, e: StoreEvent) {
             if c.stores[n].gen != gen || !(c.stores[n].state is .SigningIn) { return }
             match end {
                 .Session(s) => {
+                    forget_late(mut c, n)
                     c.stores[n].gen += 1u64
                     c.stores[n].persist_failed = true
                     c.stores[n].catalog_error = .None
@@ -164,19 +193,24 @@ fn store_event(mut c: Core, e: StoreEvent) {
                 .Refused { credential, why } => {
                     c.stores[n].gen += 1u64
                     // A code that works once is of no use later.
-                    if credential.is_empty() { c.stores[n].state = c.stores[n].before; c.stores[n].catalog_error = .Some(why); go_on(mut c, n); return }
+                    if credential.is_empty() { c.stores[n].catalog_error = .Some(why); sign_in_over(mut c, n); go_on(mut c, n); return }
+                    forget_late(mut c, n)
                     c.stores[n].credential = credential.clone()
                     if !(why is .Expired | .InvalidCookies | .InvalidCredential) { c.writes.push(.SaveSecret { store: store.clone(), gen: c.stores[n].gen, value: credential.clone() }) }
                     refused(mut c, n, why)
                 }
-                .Closed | .TimedOut | .Failed => { c.stores[n].state = c.stores[n].before }
+                .Closed | .TimedOut | .Failed => sign_in_over(mut c, n)
             }
             go_on(mut c, n)
         }
         .Saved { store, gen, ok } => { if account_at(c, store) is .Some(n) { if c.stores[n].gen == gen { c.stores[n].persist_failed = !ok } } }
         .Forgotten { store, gen, ok } => {
             let .Some(n) = account_at(c, store) else { return }
-            if c.stores[n].gen != gen { return }
+            if c.stores[n].gen != gen {
+                // A new sign-in came meanwhile, and the removal took its name out of the database too.
+                if ok && c.stores[n].state is .Connected { save_account(mut c, n) }
+                return
+            }
             if !ok { c.stores[n].persist_failed = true; return }
             let info = c.stores[n].info.clone()
             c.stores[n] = StoreAccount { info, gen: gen + 1u64, enabled: c.stores[n].enabled }
@@ -206,7 +240,7 @@ fn account_input(mut c: Core, input: gn.contract.AccountInput) {
             if !(state is .SigningIn) { return }
             c.jobs.push(.LoginControl { store, gen: c.stores[n].gen, word: "close", paths: c.setup.paths.clone() })
             c.stores[n].gen += 1u64
-            c.stores[n].state = c.stores[n].before
+            sign_in_over(mut c, n)
         }
         .Check(_) => {
             if state is .SigningIn | .Checking { return }
@@ -218,6 +252,7 @@ fn account_input(mut c: Core, input: gn.contract.AccountInput) {
             if state is .NotConnected { return }
             if c.stores[n].info.login is .Some(l) && l.sign_out && c.stores[n].session is .Some(s) { if start_of(c, c.stores[n].info.plugin_id) is .Some(start) { c.jobs.push(.EndSession { start, session: s.clone() }) } }
             if state is .SigningIn { c.jobs.push(.LoginControl { store: store.clone(), gen: c.stores[n].gen, word: "close", paths: c.setup.paths.clone() }) }
+            forget_late(mut c, n)
             c.stores[n].gen += 1u64
             c.stores[n].state = if state is .SigningIn { c.stores[n].before } else { state }
             c.stores[n].session = .None

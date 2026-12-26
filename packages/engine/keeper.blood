@@ -1,4 +1,4 @@
-/// The one task that owns the database and the secrets. Its jobs run in the order they came.
+/// What the keeper does for the core: jobs of the database, and jobs of the secrets.
 namespace gn.engine
 
 const SESSION_SECRET: str = "session"
@@ -47,12 +47,48 @@ fn log_job(job: StoreJob) needs { std.sys.Fs } { if job is .Log { dir, name, lin
 /// Local time minus UTC at a second.
 fn zone_at(at: i64, usual: i64) -> i64 needs { std.sys.Clock } { try { std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1_000_000_000 })? } catch { std.sys.IoError { .. } => usual } }
 
-/// Does one job. `saving` says whether the database may change.
-pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs, std.sys.Clock } {
+/// The jobs that ask the keyring. It can wait for a password for minutes, so they never hold the database back.
+pub fn is_secret(job: StoreJob) -> bool { reads_secret(job) || job is .SaveSession { .. } | .DeleteSession | .SignOut { .. } | .SaveSecret { .. } | .DeleteSecret { .. } }
+
+/// Without its answer nothing is lost: the end of the program does not wait for these.
+fn reads_secret(job: StoreJob) -> bool { job is .LoadSession(_) | .LoadSecret(_) }
+
+/// Does one job of `is_secret`, and gives the job that must follow in the database.
+pub fn run_secret(job: StoreJob) -> Option<StoreJob> needs { Inbox, gn.os.Desk, gn.net.Http } {
     match job {
-        .Boot(stores) => {
+        .LoadSession(op) => {
+            let found: gn.account.Loaded = match secret(SESSION_SECRET) { .None => .None, .Unreadable => .Unreadable, .Found(t) => match gn.account.SessionCredential.new(t.clone()) { .Some(k) => .Found(k), .None => .None } }
+            Inbox.put(.Auth(.Loaded { op, found }))
+        }
+        .LoadSecret(store) => Inbox.put(.Secret { store: store.clone(), found: secret("$SECRET_PREFIX$store") })
+        .SaveSession { op, value } => Inbox.put(.Auth(.Stored { op, ok: set_secret(SESSION_SECRET, value) }))
+        .DeleteSession => Inbox.put(.Auth(.Deleted(drop_secret(SESSION_SECRET))))
+        .SignOut { op, api, remote } => {
+            let to = api.clone()
+            let known = remote
+            // A sign-out before the core knew the session: the server must hear of it too.
+            if !known { if secret(SESSION_SECRET) is .Found(t) { to.token = t.clone(); known = true } }
+            let deleted = drop_secret(SESSION_SECRET)
+            Inbox.put(.Auth(.SignedOut { op, confirmed: !known || to.sign_out(), deleted }))
+        }
+        .SaveSecret { store, gen, value } => Inbox.put(.Store(.Saved { store: store.clone(), gen, ok: set_secret("$SECRET_PREFIX$store", value) }))
+        .DeleteSecret { store, gen, account } => {
+            let ok = drop_secret("$SECRET_PREFIX$store")
+            if account.is_empty() { return .None }
+            if ok { return .Some(.Forget { store: store.clone(), gen, account: account.clone() }) }
+            Inbox.put(.Store(.Forgotten { store: store.clone(), gen, ok }))
+        }
+        _ => {}
+    }
+    .None
+}
+
+/// Does one job of the database. `saving` says whether it may change.
+pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, std.sys.Fs, std.sys.Clock } {
+    match job {
+        .Boot => {
             let data = try { read_boot(saving)? } catch { e => { unread(e, mut saving); gn.store.Start {} } }
-            Inbox.put(.Boot(Boot { data: move data, secrets: [(id.clone(), secret("$SECRET_PREFIX$id")) for id in stores] }))
+            Inbox.put(.Boot(Boot { data: move data }))
         }
         .Library { op, account } => {
             let gn.store.Library { cache, layout, play } = try { read_library(account, saving)? } catch { e => { unread(e, mut saving); gn.store.Library {} } }
@@ -61,21 +97,8 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os
         .Write(changes) => { let _ = saved(changes, saving) }
         .View { op, id, change } => event(.ViewSaved { op, id: if saved([change.clone()], saving) { .Some(id) } else { .None } })
         .Settings { settings, before } => { if !saved([.Settings(settings.clone())], saving) { Inbox.put(.SettingFailed(before.clone())) } }
-        .LoadSession(op) => {
-            let found: gn.account.Loaded = match secret(SESSION_SECRET) { .None => .None, .Unreadable => .Unreadable, .Found(t) => match gn.account.SessionCredential.new(t.clone()) { .Some(k) => .Found(k), .None => .None } }
-            Inbox.put(.Auth(.Loaded { op, found }))
-        }
-        .SaveSession { op, value } => Inbox.put(.Auth(.Stored { op, ok: set_secret(SESSION_SECRET, value) }))
-        .DeleteSession => Inbox.put(.Auth(.Deleted(drop_secret(SESSION_SECRET))))
-        .SignOut { op, api, remote } => {
-            let deleted = drop_secret(SESSION_SECRET)
-            Inbox.put(.Auth(.SignedOut { op, confirmed: !remote || api.sign_out(), deleted }))
-        }
-        .SaveSecret { store, gen, value } => Inbox.put(.Store(.Saved { store: store.clone(), gen, ok: set_secret("$SECRET_PREFIX$store", value) }))
-        .DeleteSecret { store, gen, account } => {
-            let ok = drop_secret("$SECRET_PREFIX$store")
-            if account.is_empty() { return }
-            if ok { ok = saved([.StoreAccount { store: store.clone(), saved: .None }, .DropAchievements { store: store.clone(), account: account.clone() }], saving) }
+        .Forget { store, gen, account } => {
+            let ok = saved([.StoreAccount { store: store.clone(), saved: .None }, .DropAchievements { store: store.clone(), account: account.clone() }], saving)
             Inbox.put(.Store(.Forgotten { store: store.clone(), gen, ok }))
         }
         .LoadAchievements { store, account } => {
@@ -97,7 +120,7 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os
             Inbox.put(.Summary { period, days, unlocked })
         }
         .Log { dir, name, lines } => write_log(dir, name, lines)
-        // `closed_job` does these.
-        .ListCopies | .DailyCopy | .MakeCopy | .ReplaceData(_) => {}
+        // `closed_job` and `run_secret` do the others.
+        _ => {}
     }
 }

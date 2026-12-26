@@ -1,0 +1,229 @@
+/// The start while the keyring did not answer yet: it can wait for a password for minutes.
+namespace gn.engine
+
+/// Runs everything but the secrets, as when the keyring waits, and gives the jobs that wait for it.
+fn settle_but_secrets(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Vec<StoreJob> needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    std.sync.Shared.with_mutex(lab, |mut l| { l.holds = true })
+    settle_all(mut c, lab)
+    std.sync.Shared.with_mutex(lab, |mut l| { l.holds = false; std.mem.take(mut l.held) })
+}
+
+fn answer_secrets(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, held: Vec<StoreJob>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let mine = std.mem.take(mut c.writes)
+    for j in held { c.writes.push(j.clone()) }
+    for j in move mine { c.writes.push(move j) }
+    settle_all(mut c, lab)
+}
+
+/// Whose library is on the screen.
+fn whose(c: Core) -> str { if c.snap.library is .Some(_) { c.m.account.clone() } else { "" } }
+fn t_secret(lab: std.sync.Shared<std.sync.Mutex<Lab>>, name: str) -> Option<str> { std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup(name)) }
+fn t_session(id: str) -> gn.store.PlaySession { gn.store.PlaySession { id: id.clone(), key: PORTAL.clone(), started_at: 10, ended_at: .Some(400), checkpoint_at: 400 } }
+
+test "the library of the last account shows before the keyring answers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-early")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let ana = at_home(dir.path(), lab).m.account.clone()
+            let c = Core.new(setup(dir.path()), 5000)
+            let held = settle_but_secrets(mut c, lab)
+
+            assert held.len() == 2u64 && held[0] is .LoadSession(_) && held[1] is .LoadSecret(_)
+            assert c.snap.ready && whose(c) == ana && c.snap.auth is .SignedIn(_) && c.m.access is .Unverified
+            assert row(c, PORTAL) is .Some(_) && state_of(c) is .Checking
+            // Nothing went to GameNode without a session.
+            assert !c.writes.any(|w| w is .Write(_))
+            let generation = c.play.gen
+            answer_secrets(mut c, lab, held)
+            assert whose(c) == ana && c.m.access is .Verified && state_of(c) is .Connected
+            // The session opened nothing again, and the games of the store came after all.
+            assert c.play.gen == generation && c.snap.store_accounts[0].owned_count > 0u64
+        }
+    }
+}
+
+test "data of the guest moves only when the session is found" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-early")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let ana = at_home(dir.path(), lab).m.account.clone()
+            gn.store.write([.Session { account: gn.store.GUEST, session: t_session("guest") }])?
+            let c = Core.new(setup(dir.path()), 5000)
+            let held = settle_but_secrets(mut c, lab)
+            assert c.snap.ready && whose(c) == "" && c.m.account.is_empty()
+            assert gn.store.load_library(gn.store.GUEST)?.play.sessions.len() == 1u64
+            answer_secrets(mut c, lab, held)
+            assert whose(c) == ana && gn.store.load_library(gn.store.GUEST)?.play.sessions.is_empty()
+            assert gn.store.load_library(ana)?.play.sessions.any(|s| s.id == "guest")
+            // The next start has nothing to move and does not wait.
+            let d = Core.new(setup(dir.path()), 6000)
+            let _ = settle_but_secrets(mut d, lab)
+            assert whose(d) == ana
+        }
+    }
+}
+
+test "without a session the data of the last account goes away and the guest gets nothing of it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-early")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let ana = at_home(dir.path(), lab).m.account.clone()
+            gn.store.write([.Session { account: ana.clone(), session: t_session("private") }])?
+            std.sync.Shared.with_mutex(lab, |mut l| { let _ = l.secrets.remove("session") })
+            let c = Core.new(setup(dir.path()), 5000)
+            let held = settle_but_secrets(mut c, lab)
+            assert whose(c) == ana && c.play.sessions.any(|s| s.id == "private")
+            answer_secrets(mut c, lab, held)
+            assert c.snap.auth is .SignedOut && whose(c) == gn.store.GUEST && c.user is .None && c.m.access is .Guest
+            assert !c.play.sessions.any(|s| s.id == "private") && gn.store.load_library(gn.store.GUEST)?.play.sessions.is_empty()
+            assert gn.store.load_library(ana)?.play.sessions.any(|s| s.id == "private")
+            // The next start waits for the keyring, as for everybody who is not signed in.
+            let d = Core.new(setup(dir.path()), 6000)
+            let later = settle_but_secrets(mut d, lab)
+            assert whose(d) == "" && d.snap.auth is .Starting
+            answer_secrets(mut d, lab, later)
+            assert whose(d) == gn.store.GUEST
+        }
+    }
+}
+
+test "a keyring that stays locked is told, and hides the account" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-early")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let ana = at_home(dir.path(), lab).m.account.clone()
+            let c = Core.new(setup(dir.path()), 5000)
+            let held = settle_but_secrets(mut c, lab)
+
+            std.sync.Shared.with_mutex(lab, |mut l| { l.locked = true })
+            answer_secrets(mut c, lab, held)
+            assert c.snap.auth is .SignedOut && c.snap.notice is .Some(.CredentialUnreadable) && whose(c) == gn.store.GUEST
+            assert state_of(c) is .CredentialError && c.snap.store_accounts[0].can_sign_in && c.snap.store_accounts[0].can_remove_credential
+            assert c.lines.any(|l| l.contains("could not read the saved shop credential")) && c.lines.any(|l| l.contains("could not read the saved session"))
+            assert t_secret(lab, "session") is .Some(_) && t_secret(lab, "store/shop") is .Some(_)
+        }
+    }
+}
+
+test "a store sign-in before the keyring answers wins, and a closed window changes nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-early")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            settle_all(mut Core.new(setup(dir.path()), 900), lab)
+            for signs_in in [true, false] {
+                for answers_first in [true, false] {
+                    std.sync.Shared.with_mutex(lab, |mut l| { l.secrets.insert("store/shop", "old"); l.login = if signs_in { "new" } else { "" } })
+                    gn.store.write([.StoreAccount { store: "shop", saved: .None }])?
+                    let c = Core.new(setup(dir.path()), 1000)
+                    let held = settle_but_secrets(mut c, lab)
+                    assert state_of(c) is .NotConnected
+                    c.handle(.Command(.Account(.Connect("shop"))))
+                    assert c.stores[0].state is .SigningIn
+                    if answers_first {
+                        // The answer comes while the window is open.
+                        let window = std.mem.take(mut c.long)
+                        answer_secrets(mut c, lab, held)
+                        assert c.stores[0].state is .SigningIn && c.stores[0].credential.is_empty()
+                        c.long = move window
+                        settle_all(mut c, lab)
+                    } else {
+                        let more = settle_but_secrets(mut c, lab)
+                        for m in more { held.push(m.clone()) }
+                        answer_secrets(mut c, lab, held)
+                    }
+                    let want = if signs_in { "new+" } else { "old+" }
+                    assert state_of(c) is .Connected && c.stores[0].credential == want && t_secret(lab, "store/shop") == .Some(want)
+                }
+            }
+        }
+    }
+}
+
+test "a sign-out before the keyring answers ends the session here and at the server" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-early")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let ana = at_home(dir.path(), lab).m.account.clone()
+            let c = Core.new(setup(dir.path()), 5000)
+            let held = settle_but_secrets(mut c, lab)
+
+            c.handle(.Command(.Auth(.SignOut)))
+            let more = settle_but_secrets(mut c, lab)
+            assert whose(c) != ana && more.len() == 1u64 && more[0] is .SignOut { .. }
+            std.sync.Shared.with_mutex(lab, |mut l| { l.sent = [] })
+            for m in more { held.push(m.clone()) }
+            answer_secrets(mut c, lab, held)
+            assert c.snap.auth is .SignedOut && whose(c) == gn.store.GUEST && t_secret(lab, "session") is .None
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|s| s.contains("sign-out")))
+        }
+    }
+}
+
+/// Waits at most 10 seconds.
+fn t_until(ok: () -> bool) -> bool needs { std.tasks.Tasks } {
+    for _ in 0..1000u64 { if ok() { return true }; let _ = try { std.tasks.sleep(std.time.millis(10))?; true } catch { _ => false } }
+    false
+}
+
+test "a keyring that waits for its password holds neither the database nor the end back, and loses no change" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for change in [false, true] {
+            let dir = std.r#test.TempDir.with_prefix("gn-keyring")?
+            defer dir.close()?
+            let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { waits: true })
+            defer std.sync.Shared.release_mutex(move lab)
+            gn.os.DataPaths.at(dir.path()).ensure_data_dir()?
+            let file = gn.os.DataPaths.at(dir.path()).database_file()
+            let (jobs, msgs, kept) = (std.sync.Channel.new<StoreJob>(100u64), messages(), std.sync.Channel.new<bool>(1u64))
+            provide { gn.os.Native, gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } {
+                scope {
+                    let keeper = fork { keep_task(file, jobs, msgs, kept) }
+                    for j in [StoreJob.LoadSession(1u64), .LoadSecret("shop"), .Boot, .Library { op: 7u64, account: "u" }] { let _ = std.sync.Channel.send(jobs, j.clone()) }
+                    if change { let _ = std.sync.Channel.send(jobs, .SaveSession { op: 2u64, value: "new" }) }
+                    // The database answers while the keyring waits.
+                    assert std.sync.Channel.recv_timeout(msgs, LONG) is .Ok(.Boot(_))
+                    assert std.sync.Channel.recv_timeout(msgs, LONG) is .Ok(.Library { .. })
+                    assert t_until(|| std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone()) == ["secret session"])
+                    std.sync.Channel.close(jobs)
+                    if change {
+                        // A sign-in that is not saved yet is worth the wait.
+                        assert std.sync.Channel.recv_timeout(kept, 200_000_000u64) is .Err(_) && std.sync.Channel.recv_timeout(kept, 1u64) is .Err(e) && !(e is .Closed)
+                        std.sync.Shared.with_mutex(lab, |mut l| { l.waits = false })
+                        assert std.sync.Channel.recv_timeout(kept, LONG) is .Err(.Closed)
+                        assert t_secret(lab, "session") == .Some("new")
+                        // The read that came first had the old answer.
+                        assert std.sync.Channel.recv_timeout(msgs, LONG) is .Ok(.Auth(.Loaded { found: .None, .. }))
+                        assert std.sync.Channel.recv_timeout(msgs, LONG) is .Ok(.Auth(.Stored { ok: true, .. }))
+                    } else {
+                        assert std.sync.Channel.recv_timeout(kept, LONG) is .Err(.Closed)
+                        std.sync.Shared.with_mutex(lab, |mut l| { l.waits = false })
+                    }
+                    std.tasks.Task.join_ok(move keeper)
+                    // Nobody needs the other secret any more.
+                    assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone()) == ["secret session"]
+                }
+            }
+            std.sync.Channel.release(move jobs)
+            std.sync.Channel.release(move msgs)
+            std.sync.Channel.release(move kept)
+        }
+    }
+}

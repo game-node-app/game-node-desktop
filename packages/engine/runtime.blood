@@ -39,6 +39,8 @@ pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std
     let slow = std.sync.Channel.new<Job>(1000u64)
     let stays = std.sync.Channel.new<Job>(1000u64)
     let keep = std.sync.Channel.new<StoreJob>(4000u64)
+    // Closed when all changes are saved.
+    let kept = std.sync.Channel.new<bool>(1u64)
     let ex = exchange()
     // The workers that exist now.
     let busy = std.sync.Shared.new_atomic<u64>(0u64)
@@ -46,18 +48,19 @@ pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std
     scope {
         // This task reads the plugins of the app before the core starts; the interface does not wait for it.
         let core = fork { core_task(with_official(setup), board, msgs, quick, slow, stays, keep, ex) }
-        let store = fork { keep_task(setup.paths.database_file(), keep, msgs) }
+        let store = fork { keep_task(setup.paths.database_file(), keep, msgs, kept) }
         let short = fork { crew(quick, msgs, QUICK, busy, ex, root, names) }
         let long = fork { crew(slow, msgs, SLOW, busy, ex, root, names) }
         let open = fork { crew(stays, msgs, STAYS, busy, ex, root, names) }
         std.tasks.Task.join_ok(move core)
-        std.tasks.Task.join_ok(move store)
+        let _ = try { std.sync.Channel.recv(kept)? } catch { std.sync.ChannelClosed { .. } => false }
         // Everything is saved. Jobs that still run get a moment to end.
         for _ in 0..PATIENCE {
             if std.sync.Shared.with(busy, |a| a.load(.SeqCst)) == 0u64 { break }
             try { std.tasks.sleep(std.time.millis(50))? } catch { _ => break }
         }
         std.sync.Channel.close(ended)
+        std.tasks.Task.join_ok(move store)
         std.tasks.Task.join_ok(move short)
         std.tasks.Task.join_ok(move long)
         std.tasks.Task.join_ok(move open)
@@ -66,6 +69,7 @@ pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std
     std.sync.Channel.release(move slow)
     std.sync.Channel.release(move stays)
     std.sync.Channel.release(move keep)
+    std.sync.Channel.release(move kept)
     std.sync.Shared.release_atomic(move busy)
     release_exchange(move ex)
 }

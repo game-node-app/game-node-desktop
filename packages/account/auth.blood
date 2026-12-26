@@ -125,7 +125,8 @@ pub fn Auth.apply(mut a: Auth, input: gn.contract.AuthInput, nonce: str) {
             a.fx.push(.Verify { op, credential })
         }
         .SignOut => {
-            if a.state is .Starting | .SignedOut | .SigningOut { return }
+            // Before `start` there is nothing to end; after it the session may still be in the keyring.
+            if a.state is .SignedOut | .SigningOut || a.op == 0u64 { return }
             let credential = std.mem.take(mut a.credential)
             a.nonce = ""
             a.notice = .None

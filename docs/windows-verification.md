@@ -264,3 +264,17 @@ folder below `%TEMP%`, which was removed after the run.
   the start, offline: 7.3 MB.
 
 Not verified: the window and its new texts on Windows, a real account, a real loss of the network, and sleep.
+
+## Emulators — 2026-12-25
+
+Development build of `feat/emulator-retroachievements-support`, cross-built on WSL2, ran natively on Windows 11 Pro 26H2 (build
+26300) in new folders below `%TEMP%`, which were removed after the run.
+
+- `gn.fieldlab --arguments`: 2 good, 0 bad. The arguments of another process come back whole, with a space, quotation marks
+  and other alphabets, and a process that ended gives none.
+- The `ludusavi.exe` of the app, with `backup --preview` and made-up files, finds the save of a game in the folder for saves and
+  in a folder of a core, also with `[!]`, `{a,b}` and `é` in the name. It leaves out save states and other games. For the
+  layout of Dolphin it finds `Wii/title/*/*/data` and leaves out the contents.
+
+Not verified: every real emulator (start, time, saves), a real setup of RetroArch, ES-DE or EmuDeck, `gamenode-romhash` with
+real games, and a real account at RetroAchievements (tasks 8.2, 12.1, 12.2 and 16.1 to 16.3 of `add-emulated-games`).

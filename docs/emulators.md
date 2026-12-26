@@ -27,6 +27,7 @@ The program contains `data.blood`. It does not read the JSON files when it runs.
 | `catalog` | The names and the abbreviations of the platform in the catalog search. A game matches when the search gives one of them |
 | `retroachievements` | The id of the console on RetroAchievements. Leave it out when there is none |
 | `cartridges` | The file formats that are a plain copy of a cartridge or a disk |
+| `codes` | `true` when the files have codes for names, as in Arcade. The title then comes from RetroAchievements |
 
 Some consoles share one platform here because RetroAchievements has one console for them, for example Neo Geo Pocket and
 Neo Geo Pocket Color. So their play time counts once.
@@ -53,6 +54,8 @@ Neo Geo Pocket Color. So their play time counts once.
 | `arguments` | One text for each argument. `{game}` must be there exactly once |
 | `cores` | Only for an emulator with cores: `file` (the start of the file name, before `_libretro`), `name` and `consoles`. The first installed core is the default. The arguments then need `{core}` |
 | `core_folders`, `flatpak_core_folders` | Folders with the cores |
+| `settings`, `flatpak_settings` | The settings file of RetroArch, or of an emulator that keeps the same files. See "Play time" |
+| `saves`, `save_files` | Where the saves are, only for Windows. See "Saves" |
 
 The order of the emulators in the file is the order in which the app tries them.
 
@@ -65,13 +68,37 @@ A place can start with one of these names:
 | `{config}` | `XDG_CONFIG_HOME`, or `~/.config` |
 | `{appdata}`, `{localappdata}` | The two folders for programs of the user on Windows |
 | `{programfiles}`, `{programfiles86}` | The folders for programs on Windows |
-| `{program}` | The folder of the emulator that was found, only for `core_folders` |
+| `{program}` | The folder of the emulator that was found, only for `core_folders`, `settings` and `saves` |
+| `{documents}` | The Documents folder of the user, only for `saves` |
+
+## A program that shows games: `frontends`
+
+ES-DE and EmuDeck know the folder of the games. The page "Emulators" offers the console folders in it. `windows` and `linux`
+are the places of the settings file, `setting` is the name of the folder in it, and `usual` is the folder without a setting.
+GameNode only reads these files. The playlists of RetroArch need no entry here: they are beside its `settings`.
+
+## Play time
+
+- A game that GameNode started counts until its emulator closes.
+- An emulator that something else started counts when one of its arguments is the full path of a game in the library.
+- When an emulator with `settings` ran without such a game, its own record of the time (`.lrtl`) counts. The other emulators
+  have no such record, so a game that the user chooses inside them does not count.
+
+## Saves
+
+Each text of `saves` is a folder below `{program}`, `{documents}`, `{appdata}`, `{localappdata}` or `{home}`. The rest can
+have `*` for any one folder. Name every folder that the emulator can use: only those that exist count. Leave out the folder
+with save states.
+
+Without `save_files`, all games of the emulator keep their saves together, and the copy belongs to the emulator. With it, each
+game has files with its own name and one of these ends, in the folder or below it, and the copy belongs to the game. When the
+emulator also has `settings`, their folder for saves counts before `saves`.
 
 ## File formats
 
 When a console has a RetroAchievements id, `gamenode-romhash` must be able to read each listed format, so that a game gets
 its achievements with every emulator. `scripts/gnb emulators` stops when it finds another format. The formats for discs and
-archives are in `READABLE` in `packages/devtool/emulators.blood`. Add one there only together with its reader.
+archives are in `READABLE` in `packages/romhash/formats.blood`. Add one there only together with its reader.
 
 ## Before a new emulator is done
 

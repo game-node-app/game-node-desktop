@@ -309,3 +309,23 @@ test "a keyring that cannot make its default collection keeps nothing, also not 
         }
     }
 }
+
+test "the arguments of a program come back as they were given" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        provide { Desk.Live("/nowhere", "gn-test") } {
+            let more: Vec<str> = ["/jogos/Pokémon - Edição (Ouro).gbc", "/ゲーム/ゼルダ \"の\" 伝説.sfc", "", "--exec=/a b/c.iso"]
+            let args: Vec<str> = ["sleep", "20"]
+            let shell: Vec<str> = ["sh", "-c", "sleep 20; :", "x"]
+            for a in more { shell.push(a.clone()) }
+            let (pid, plain) = (Desk.spawn("/", shell)?, Desk.spawn("/", args)?)
+            let got: Vec<str> = []
+            for _ in 0..200u64 { got = Desk.arguments(pid) ?? []; if got.len() == shell.len() { break }; std.tasks.sleep(std.time.millis(10))? }
+            let short: Vec<str> = []
+            for _ in 0..200u64 { short = Desk.arguments(plain) ?? []; if short.len() == 2u64 { break }; std.tasks.sleep(std.time.millis(10))? }
+            for p in Desk.processes([])? { if p.pid == pid || p.pid == plain || p.parent == pid { let _ = try { Desk.stop(p.pid)?; true } catch { _ => false } } }
+            assert got == shell && short == args
+            assert (try { let _ = Desk.arguments(4_000_000_000u32)?; false } catch { DeskError.NotFound => true, _ => false })
+        }
+    }
+}

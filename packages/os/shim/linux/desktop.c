@@ -538,6 +538,16 @@ static int32_t processes(char **arg, int count, GnosBuffer *out) {
     return GNOS_OK;
 }
 
+/* The arguments of one process, each with a NUL behind it. One that is not text is left out. */
+static int32_t arguments(const char *pid, GnosBuffer *out) {
+    static _Thread_local char line[262144];
+    size_t size = read_proc(atoi(pid), "cmdline", line, sizeof line);
+    if (size == 0) return GNOS_ERR_NOT_FOUND;
+    for (size_t at = 0; at < size; at += strlen(line + at) + 1)
+        if (g_utf8_validate(line + at, -1, NULL)) gnos_buffer_add(out, line + at, strlen(line + at) + 1);
+    return GNOS_OK;
+}
+
 /* Runs a program without a window. The first line of the answer is its exit code. */
 /* The program gets a process group of its own, so that the limit stops its children too. */
 static void own_group(gpointer data) {
@@ -741,6 +751,7 @@ static int32_t with_bus(int32_t op, char **arg, int count, GnosBuffer *out) {
 int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
     if (op == GNOS_OP_PROCESSES) return processes(arg, count, out);
     if (count < 1) return GNOS_ERR_FAILED;
+    if (op == GNOS_OP_ARGUMENTS && count == 1) return arguments(arg[0], out);
     if (op == GNOS_OP_INSPECT && count == 1) return gnos_inspect(arg[0], out);
     if (op == GNOS_OP_FOLDER && count == 1) return gnos_folder(arg[0], out);
     if (op == GNOS_OP_PROGRAMS && count == 1) return gnos_programs(arg[0], out);

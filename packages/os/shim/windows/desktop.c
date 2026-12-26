@@ -203,6 +203,39 @@ static int32_t processes(GnosBuffer *out) {
     return GNOS_OK;
 }
 
+/* The arguments of one process, each with a NUL behind it. `QueryFullProcessImageName` needs the same right, so this
+ * works for each process that the list has. Windows has this question since version 8.1. */
+static int32_t arguments(const char *pid, GnosBuffer *out) {
+    typedef LONG(WINAPI * Query)(HANDLE, int, void *, ULONG, ULONG *);
+    typedef struct {
+        USHORT size, room;
+        wchar_t *text;
+    } Text;
+    HMODULE system = GetModuleHandleW(L"ntdll.dll");
+    Query query = system != NULL ? (Query)(void *)GetProcAddress(system, "NtQueryInformationProcess") : NULL;
+    if (query == NULL) return GNOS_ERR_UNSUPPORTED;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)strtoul(pid, NULL, 10));
+    if (process == NULL) return GNOS_ERR_NOT_FOUND;
+    /* The longest line of a program has 32767 signs. */
+    ULONG room = sizeof(Text) + 65536 + 16, used = 0;
+    Text *line = calloc(1, room);
+    int32_t status = GNOS_ERR_FAILED;
+    if (line != NULL && query(process, 60, line, room - sizeof(wchar_t), &used) >= 0 && line->text != NULL && line->size > 0) {
+        line->text[line->size / sizeof(wchar_t)] = 0;
+        int count = 0;
+        wchar_t **list = CommandLineToArgvW(line->text, &count);
+        for (int n = 0; list != NULL && n < count; n++) {
+            add_wide(out, list[n]);
+            gnos_buffer_add(out, "", 1);
+        }
+        if (list != NULL) status = GNOS_OK;
+        LocalFree(list);
+    }
+    free(line);
+    CloseHandle(process);
+    return status;
+}
+
 /* Quotes one argument the way the Microsoft C runtime reads it back. */
 static void add_argument(GnosBuffer *line, const char *text) {
     if (line->len > 0) gnos_buffer_text(line, " ");
@@ -419,6 +452,7 @@ int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait);
 
 int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out) {
     if (op == GNOS_OP_PROCESSES) return processes(out);
+    if (op == GNOS_OP_ARGUMENTS && count == 1) return arguments(arg[0], out);
     if (op == GNOS_OP_SECRET_GET && count == 2) return secret_get(arg[0], arg[1], out);
     if (op == GNOS_OP_SECRET_SET && count == 3) return secret_set(arg[0], arg[1], arg[2]);
     if (op == GNOS_OP_SECRET_DELETE && count == 2) return secret_delete(arg[0], arg[1]);

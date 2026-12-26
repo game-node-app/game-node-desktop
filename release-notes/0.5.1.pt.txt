@@ -1,0 +1,2 @@
+- Os jogos não se movem mais quando o app verifica as suas lojas. O topo da janela mostra a verificação, e você pode clicar nele para ver cada loja.
+- Mensagens, como uma versão nova ou uma conexão perdida, agora flutuam na parte de baixo da página e não empurram o conteúdo.

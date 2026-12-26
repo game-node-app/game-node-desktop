@@ -108,7 +108,7 @@ These tasks are part of applying this change. They are done in the other reposit
 - [ ] 12.1 Compare the hashes of real files of each supported console with those that RetroArch or the emulator shows, and one GameCube and one Wii game as `.iso` and as `.rvz` with Dolphin; record the list in the verification guides
 - [ ] 12.2 With a real account: unlock an achievement in two emulators, see it in the recap, and see the time once on the profile; record it
 - [x] 12.3 Measure the memory of the app while and after 1,000 files are read; it goes back to the value before
-- [ ] 12.4 Run the checks of 8.1 and add the note in `.changeset`; all pass
+- [x] 12.4 Run the checks of 8.1 and add the note in `.changeset`; all pass
 
 ## 13. Phase 3: games opened outside GameNode
 
@@ -134,4 +134,4 @@ These tasks are part of applying this change. They are done in the other reposit
 - [ ] 16.1 On Windows and Linux, open a game from another launcher, restart GameNode during a game, and choose a game inside RetroArch; record the sessions in the verification guides
 - [ ] 16.2 On Windows, back up and restore the saves of each of the eight emulators; record it
 - [ ] 16.3 Import a real RetroArch, ES-DE and EmuDeck setup; record it
-- [ ] 16.4 Run the checks of 8.1 and add the note in `.changeset`; all pass
+- [x] 16.4 Run the checks of 8.1 and add the note in `.changeset`; all pass

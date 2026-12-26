@@ -1,0 +1,2 @@
+- Sem conexão, agora você pode adicionar jogos ao GameNode, mudar status e coleções e dar notas. As mudanças ficam salvas neste computador, mesmo se você fechar o app, e vão para o GameNode quando ele puder ser acessado.
+- O app mostra quando está offline e quantas mudanças estão pendentes. Ele tenta de novo sozinho, e "Tentar agora" tenta na hora.

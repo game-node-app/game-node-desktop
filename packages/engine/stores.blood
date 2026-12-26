@@ -34,6 +34,8 @@ pub struct StoreInfo {
     pub save_list: str = ""
     /// With these, a game of this store is known on Linux only by the id its processes carry.
     pub process_rules: Option<gn.plugin.ProcessRules> = .None
+    /// The launcher of this store that runs as an AppImage on Linux.
+    pub linux_appimage: Option<gn.plugin.LinuxAppImage> = .None
     pub icon_hosts: Vec<str> = []
     pub login: Option<gn.plugin.Login> = .None
 }
@@ -46,7 +48,7 @@ pub fn StoreInfo.of(m: gn.plugin.Manifest) -> Option<StoreInfo> {
         launch: p.launch.clone(), install: p.install.clone(), uninstall: p.uninstall.clone(), details: p.details.clone(), achievements_page: p.achievements_page.clone(), captures: p.captures.clone()
         playtime_source: match p.playtime { .Some(t) => t.source.clone(), .None => "" }, counter_account: match p.playtime { .Some(t) => t.needs_account, .None => false }
         has_counter: m.has("playtime.counter"), has_catalog: m.has("library.catalog"), has_shared: p.shared_label is .Some(_), has_achievements: m.has("achievements.read")
-        save_list: p.save_list.clone(), process_rules: p.process_rules.clone(), icon_hosts: p.icon_hosts.clone(), login: p.login.clone()
+        save_list: p.save_list.clone(), process_rules: p.process_rules.clone(), linux_appimage: p.linux_appimage.clone(), icon_hosts: p.icon_hosts.clone(), login: p.login.clone()
     })
 }
 

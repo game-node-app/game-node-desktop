@@ -30,7 +30,7 @@ test "only an official provider describes a sign-in window and addresses" {
 }
 
 test "only an official provider describes the ids of a store and its shared games" {
-    for field in ["\"category\":1", "\"uid_field\":\"namespace\"", "\"uid_field\":\"\"", "\"uid_field\":\"uid\",\"category_field\":\"category\"", "\"shared_label\":\"Shop Family\"", "\"playtime\":{\"source\":\"shop\"}", "\"process_rules\":{\"programs\":[\"run\"],\"variables\":[\"SHOP_ID\"]}", "\"icon_hosts\":[\"shop.example\"]", "\"captures\":\"shots/{id}\"", "\"uninstall\":\"shop://remove/{id}\""] {
+    for field in ["\"category\":1", "\"uid_field\":\"namespace\"", "\"uid_field\":\"\"", "\"uid_field\":\"uid\",\"category_field\":\"category\"", "\"shared_label\":\"Shop Family\"", "\"playtime\":{\"source\":\"shop\"}", "\"process_rules\":{\"programs\":[\"run\"],\"variables\":[\"SHOP_ID\"]}", "\"linux_appimage\":{\"scheme\":\"com.example.launcher\",\"process\":\"Launcher\",\"name\":\"Launcher\"}", "\"icon_hosts\":[\"shop.example\"]", "\"captures\":\"shots/{id}\"", "\"uninstall\":\"shop://remove/{id}\""] {
         let store = with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"shop\",\"provider\":{$field}")
         store = std.text.replace(store, "library.read", "library.discovery")
         assert why(store, false) == "provider_official"
@@ -63,6 +63,22 @@ test "a manifest says how the processes of a game are known" {
     let named = Manifest.read(std.bytes.of_str(provider_with("\"process_rules\":{\"paths\":[\"/\"],\"name_variables\":[\"TITLE\"],\"priority\":10}")), true)?
     assert named.provider.process_rules is .Some(n) && n.name_variables == ["TITLE"] && n.priority == 10u64
     assert why(provider_with("\"process_rules\":{\"other\":1}"), true) == "json"
+}
+
+test "a provider names the AppImage launcher it ships on Linux" {
+    let m = Manifest.read(std.bytes.of_str(provider_with("\"linux_appimage\":{\"scheme\":\"com.example.launcher\",\"process\":\"ExampleLauncher\",\"name\":\"Example Launcher\",\"icon\":\"ExampleLauncher\"}")), true)?
+    let .Some(a) = m.provider.linux_appimage else { assert false; return }
+    assert a.scheme == "com.example.launcher" && a.process == "ExampleLauncher" && a.name == "Example Launcher" && a.icon == "ExampleLauncher"
+    assert Manifest.read(std.bytes.of_str(provider_with("\"linux_appimage\":{\"scheme\":\"com.example.launcher\",\"process\":\"ExampleLauncher\",\"name\":\"Example Launcher\"}")), true)?.provider.linux_appimage is .Some(b) && b.icon == ""
+    for bad in [
+        "\"scheme\":\"1bad\",\"process\":\"Launcher\",\"name\":\"Launcher\""
+        "\"scheme\":\"com.example launcher\",\"process\":\"Launcher\",\"name\":\"Launcher\""
+        "\"scheme\":\"com.example.launcher\",\"process\":\"bin/Launcher\",\"name\":\"Launcher\""
+        "\"scheme\":\"com.example.launcher\",\"process\":\"\",\"name\":\"Launcher\""
+        "\"scheme\":\"com.example.launcher\",\"process\":\"Launcher\",\"name\":\"\""
+        "\"scheme\":\"com.example.launcher\",\"process\":\"Launcher\",\"name\":\"Launcher\",\"icon\":\"a\\u0001b\""
+    ] { assert why(provider_with("\"linux_appimage\":{$bad}"), true) == "linux_appimage" }
+    assert why(provider_with("\"linux_appimage\":{\"scheme\":\"com.example.launcher\",\"process\":\"Launcher\",\"name\":\"Launcher\",\"other\":1}"), true) == "json"
 }
 
 test "a store names its part of the list of save folders" {

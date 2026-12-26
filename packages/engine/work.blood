@@ -35,9 +35,45 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .SignIn { store, start, gen, policy, helper, paths } => Inbox.put(.Store(.SignedIn { store: store.clone(), gen, end: sign_in(store, start, gen, policy, helper, paths) }))
         .LoginControl { store, gen, word, paths } => login_control(store, gen, word, paths)
         .ClearLogins(paths) => { let _ = try { std.sys.Fs.remove_tree(paths.login_dir())?; true } catch { _ => false } }
-        .OpenGame { seq, address } => {
-            let error: Option<gn.contract.LaunchError> = try { gn.os.Desk.open(address)?; .None } catch { gn.os.DeskError.NoHandler => .Some(.NoHandler), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
-            Inbox.put(.Launched { seq, error })
+        .OpenGame { seq, address, provider, appimage, apps, desktop_dirs, home } => {
+            let error: Option<gn.contract.LaunchError> = .None
+            let offer: Option<gn.contract.HandlerOffer> = .None
+            if std.os.windows() {
+                error = open_address(address)
+            } else {
+                let scheme = uri_scheme(address)
+                if scheme.is_empty() {
+                    error = open_address(address)
+                } else {
+                    match gn.os.scheme_handler(scheme) {
+                        .Unknown => { error = open_address(address) }
+                        .Nobody => {
+                            if appimage is .Some(spec) {
+                                let found = candidate_appimage(spec.clone(), apps.clone(), desktop_dirs.clone(), home.clone())
+                                if !found.is_empty() { offer = .Some(handler_offer(provider.clone(), spec, found, "")) }
+                            }
+                            if offer is .None { error = .Some(.NoHandler) }
+                        }
+                        .Named(id) => {
+                            if appimage is .Some(spec) {
+                                let found = candidate_appimage(spec.clone(), apps.clone(), desktop_dirs.clone(), home.clone())
+                                if !found.is_empty() && !gn.os.handler_names(id.clone(), found.clone(), apps.clone(), desktop_dirs.clone()) {
+                                    offer = .Some(handler_offer(provider.clone(), spec, found, id))
+                                }
+                            }
+                            if offer is .None { error = open_address(address) }
+                        }
+                    }
+                }
+            }
+            if offer is .Some(o) { Inbox.put(.HandlerBlocked { seq, offer: o }) } else { Inbox.put(.Launched { seq, error }) }
+        }
+        .FixHandler { seq, address, offer, apps, desktop_dirs } => {
+            let trouble: Option<gn.contract.HandlerTrouble> = try { gn.os.register_appimage_handler(offer.provider, offer.scheme, offer.appimage, offer.name, offer.icon, apps, desktop_dirs)?; .None } catch {
+                gn.os.HandlerTrouble.NoTool => .Some(.NoTool), gn.os.HandlerTrouble.NotWritten => .Some(.NotWritten), gn.os.HandlerTrouble.NotSet => .Some(.NotSet), gn.os.HandlerTrouble.Missing => .Some(.Missing)
+            }
+            let error: Option<gn.contract.LaunchError> = if trouble is .None { open_address(address) } else { .None }
+            Inbox.put(.HandlerResult { seq, trouble, error })
         }
         .StartGame { seq, dir, args } => {
             let error: Option<gn.contract.LaunchError> = try { let _ = gn.os.Desk.spawn(dir, args)?; .None } catch { gn.os.DeskError.NotFound => .Some(.Incomplete), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
@@ -109,6 +145,58 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .Update(j) => update_job(j)
         .Plugin(j) => plugin_job(move j)
     }
+}
+
+/// The scheme of an address, such as `com.epicgames.launcher`; "" for a path or a bad one.
+fn uri_scheme(address: str) -> str {
+    let at = address.find(":") ?? return ""
+    if at == 0u64 || at > 64u64 { return "" }
+    let s = address[0..at].clone()
+    if !std.text.is_ascii_alpha(s.byte(0u64)) { return "" }
+    for n in 1..s.len() {
+        let c = s.byte(n)
+        if !(std.text.is_ascii_alnum(c) || c == '+' || c == '-' || c == '.') { return "" }
+    }
+    s
+}
+
+fn open_address(address: str) -> Option<gn.contract.LaunchError> needs { gn.os.Desk } {
+    try { gn.os.Desk.open(address)?; .None } catch { gn.os.DeskError.NoHandler => .Some(.NoHandler), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
+}
+
+/// The exact path of a running AppImage that matches the provider's launcher, when it still exists and is executable.
+fn running_appimage(spec: gn.plugin.LinuxAppImage) -> str needs { gn.os.Desk } {
+    let list = try { gn.os.Desk.processes([])? } catch { _ => return "" }
+    for exe in gn.os.appimage_candidates(list, spec.process) {
+        let ok = try { gn.os.Desk.inspect(exe.clone())?.program } catch { _ => false }
+        if ok { return exe.clone() }
+    }
+    ""
+}
+
+/// The AppImage to suggest: the running one, else one named by an existing desktop entry or found in the user's
+/// common folders. Only a file that exists and can be run is suggested.
+fn candidate_appimage(spec: gn.plugin.LinuxAppImage, apps: str, desktop_dirs: Vec<str>, home: str) -> str needs { gn.os.Desk, std.sys.Fs } {
+    let running = running_appimage(spec.clone())
+    if !running.is_empty() { return running }
+    let found = gn.os.desktop_appimages(apps, desktop_dirs, spec.process.clone())
+    let folders: Vec<str> = []
+    if !home.is_empty() {
+        for rel in ["", "Downloads", "Applications", "AppImages", "Desktop", ".local/bin", "bin", "Games"] {
+            let dir = if rel.is_empty() { home.clone() } else { gn.os.join(home.clone(), rel.clone()) }
+            if !folders.contains(dir.clone()) { folders.push(dir) }
+        }
+    }
+    for path in gn.os.appimage_files(folders, spec.process) { if !found.contains(path.clone()) { found.push(path.clone()) } }
+    for exe in found {
+        let ok = try { gn.os.Desk.inspect(exe.clone())?.program } catch { _ => false }
+        if ok { return exe.clone() }
+    }
+    ""
+}
+
+fn handler_offer(provider: str, spec: gn.plugin.LinuxAppImage, appimage: str, current: str) -> gn.contract.HandlerOffer {
+    gn.contract.HandlerOffer { provider: provider.clone(), scheme: spec.scheme.clone(), appimage: appimage.clone(), name: spec.name.clone(), icon: spec.icon.clone(), current: current.clone() }
 }
 
 fn auth_job(api: gn.account.Api, effect: gn.account.AuthEffect) needs { Inbox, gn.net.Http, gn.os.Desk, std.sys.Fs } {

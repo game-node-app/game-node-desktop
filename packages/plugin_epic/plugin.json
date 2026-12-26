@@ -16,6 +16,12 @@
       "arch": "x86_64",
       "abi": "msvc",
       "entrypoint": "gamenode-plugin-epic.exe"
+    },
+    {
+      "os": "linux",
+      "arch": "x86_64",
+      "abi": "gnu",
+      "entrypoint": "gamenode-plugin-epic"
     }
   ],
   "publisher": {
@@ -62,6 +68,22 @@
       "source": "epicgames",
       "needs_account": true
     },
+    "process_rules": {
+      "paths": [
+        "/com.epicgames.eglv2/compat/runtime/"
+      ],
+      "path_variables": [
+        "STEAM_COMPAT_DATA_PATH"
+      ],
+      "digits": 0,
+      "priority": 10
+    },
+    "linux_appimage": {
+      "scheme": "com.epicgames.launcher",
+      "process": "EpicGamesLauncher",
+      "name": "Epic Games Launcher",
+      "icon": "EpicGamesLauncher"
+    },
     "protected_ids": [
       "Fortnite"
     ],
@@ -74,6 +96,11 @@
         {
           "path": "%ProgramData%\\Epic\\EpicGamesLauncher\\Data"
         }
+      ],
+      "linux": [
+        {
+          "path": "~/.local/share/com.epicgames.eglv2"
+        }
       ]
     },
     "login": {
@@ -83,7 +110,37 @@
         "epicgames.com",
         "epicgames.dev",
         "unrealengine.com",
-        "hcaptcha.com"
+        "hcaptcha.com",
+        "recaptcha.net",
+        "cloudflare.com",
+        "sony.com",
+        "sonyentertainmentnetwork.com",
+        "playstation.com",
+        "playstation.net",
+        "playstationnetwork.com",
+        "microsoft.com",
+        "microsoftonline.com",
+        "live.com",
+        "xbox.com",
+        "xboxlive.com",
+        "msftauth.net",
+        "msauth.net",
+        "nintendo.com",
+        "nintendo.net",
+        "nintendo.co.jp",
+        "google.com",
+        "googleusercontent.com",
+        "gstatic.com",
+        "googleapis.com",
+        "steampowered.com",
+        "steamcommunity.com",
+        "facebook.com",
+        "facebook.net",
+        "fbcdn.net",
+        "apple.com",
+        "icloud.com",
+        "mzstatic.com",
+        "lego.com"
       ],
       "origin": "https://www.epicgames.com",
       "script": "(() => {\n  if (window.location.origin !== 'https://www.epicgames.com') return null;\n  if (window.location.pathname !== '/id/api/redirect') return null;\n  try {\n    const body = JSON.parse(document.body ? document.body.innerText : '');\n    if (!body || typeof body.authorizationCode !== 'string' || body.authorizationCode.length === 0) return null;\n    return { authorization_code: body.authorizationCode };\n  } catch (_) {\n    return null;\n  }\n})()",

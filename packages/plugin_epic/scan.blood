@@ -1,4 +1,5 @@
-/// The installed games: one `Manifests/*.item` file for each, in JSON.
+/// The installed games: one `Manifests/*.item` file for each on Windows, and the launcher's
+/// `installations.jsonl` on Linux.
 namespace gn.epic
 
 @derive(std.Json)
@@ -49,25 +50,162 @@ fn game(bytes: Vec<u8>) -> Option<gn.plugin.Record> {
 /// Reads the first data folder that exists. No launcher gives no games; a folder that cannot be read
 /// is a failure, so that the app keeps what it knew.
 pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    scan_with_names(roots, Map.new())?
+}
+
+/// The same, with the names of the account's games that the plugin kept for their ids.
+pub fn scan_with_names(roots: Vec<str>, names: Map<str, str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
     for place in roots {
         let root = gn.plugin_sdk.real_folder(place)
         if root.is_empty() { continue }
-        let out = gn.plugin.ScanAnswer { root: .Some(root.clone()) }
-        let dir = gn.plugin_sdk.real_folder(std.path.join(root, "Manifests"))
-        if dir.is_empty() { return out }
-        let names = try { [e.name.clone() for e in std.sys.Fs.list(dir)? if std.text.lower(e.name).ends_with(".item")] } catch { _ => fail gn.plugin.fault("unreadable", "the folder of the launcher could not be read") }
-        names.sort()
-        let seen: Set<str> = Set.new()
-        for n in names {
-            let bytes = try { std.sys.Fs.read(std.path.join(dir, n))? } catch { _ => continue }
-            let .Some(r) = game(bytes) else { continue }
-            if !seen.insert(r.id.clone()) { continue }
-            // Windows reports a running program with its real path. A folder that is not there now keeps its path.
-            let real = gn.plugin_sdk.real_folder(r.install_dir)
-            if !real.is_empty() { r.install_dir = real }
-            out.records.push(r)
+        // A Windows folder keeps its manifests below `Manifests`; the native launcher has neither that folder nor
+        // `installations.jsonl` in the same place.
+        let manifests = gn.plugin_sdk.real_folder(std.path.join(root, "Manifests"))
+        if std.os.windows() || !manifests.is_empty() {
+            return scan_windows(root, manifests)?
         }
-        return out
+        return scan_linux(root, names)?
     }
     gn.plugin.ScanAnswer {}
+}
+
+fn scan_windows(root: str, dir: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let out = gn.plugin.ScanAnswer { root: .Some(root.clone()) }
+    if dir.is_empty() { return out }
+    let names = try { [e.name.clone() for e in std.sys.Fs.list(dir)? if std.text.lower(e.name).ends_with(".item")] } catch { _ => fail gn.plugin.fault("unreadable", "the folder of the launcher could not be read") }
+    names.sort()
+    let seen: Set<str> = Set.new()
+    for n in names {
+        let bytes = try { std.sys.Fs.read(std.path.join(dir, n))? } catch { _ => continue }
+        let .Some(r) = game(bytes) else { continue }
+        if !seen.insert(r.id.clone()) { continue }
+        // Windows reports a running program with its real path. A folder that is not there now keeps its path.
+        let real = gn.plugin_sdk.real_folder(r.install_dir)
+        if !real.is_empty() { r.install_dir = real }
+        out.records.push(r)
+    }
+    out
+}
+
+// --- Linux: `installations.jsonl` -----------------------------------------------------------------
+
+const RECORD_BYTES: u64 = 8_388_608
+const RECORD_COUNT: u64 = 10_000
+const PATH_BYTES: u64 = 4_096
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Header { version: Option<u64> = .None }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Install {
+    installation_id: Option<str> = .None
+    complete: bool = false
+    dir: Option<str> = .None
+    @std.Json(rename: "namespace")
+    space: Option<str> = .None
+    item_id: Option<str> = .None
+    artifact_id: Option<str> = .None
+    parent_installation_id: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct CacheItem { app_id: Option<CacheId> = .None, title: Option<str> = .None }
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct CacheId { app_name: Option<str> = .None }
+@derive(std.Json)
+struct Cache { items: Vec<CacheItem> = [] }
+
+/// The titles of the launcher's library cache. A missing, large or changed file gives nothing. The account
+/// folder is only a folder name here and never goes into a message.
+fn cache_titles(root: str) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    let base = std.path.join(std.path.join(std.path.join(root, "cache"), "prod"), "account")
+    for e in (std.sys.Fs.list(base) ?? []) {
+        if !(e.kind is .Dir) { continue }
+        let path = std.path.join(std.path.join(base, e.name), "library-cache.json")
+        let bytes = try {
+            if !(std.sys.Fs.exists(path)?) { continue }
+            if std.sys.Fs.stat(path)?.len > RECORD_BYTES { continue }
+            std.sys.Fs.read(path)?
+        } catch { _ => continue }
+        let parsed = try { std.json.Cursor.new(bytes).decode<Cache>()? } catch { _ => continue }
+        for item in parsed.items {
+            let .Some(app) = item.app_id else { continue }
+            let id = text(app.app_name)
+            let title = text(item.title)
+            if id.is_empty() || title.is_empty() || out.contains(id) { continue }
+            out.insert(id, title)
+        }
+    }
+    out
+}
+
+fn folder_name(dir: str) -> str {
+    let end = dir.len()
+    while end > 0u64 && (dir.byte(end - 1u64) == '/' || dir.byte(end - 1u64) == '\\') { end -= 1u64 }
+    let from: u64 = 0
+    for n in 0..end { if dir.byte(n) == '/' || dir.byte(n) == '\\' { from = n + 1u64 } }
+    dir[from..end].clone()
+}
+
+fn chosen_name(id: str, dir: str, kept: Map<str, str>, cache: Map<str, str>) -> str {
+    let name = kept.lookup(id) ?? ""
+    if name.is_empty() { name = cache.lookup(id) ?? "" }
+    if name.is_empty() { name = folder_name(dir) }
+    if name.is_empty() || name == id { "Epic game" } else { name }
+}
+
+fn scan_linux(root: str, kept: Map<str, str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let out = gn.plugin.ScanAnswer { root: .Some(root.clone()) }
+    let path = std.path.join(root, "installations.jsonl")
+    if !(std.sys.Fs.exists(path) ?? false) { return out }
+    let bytes = try {
+        if std.sys.Fs.stat(path)?.len > RECORD_BYTES { fail gn.plugin.fault("changed", "the install records are too large") }
+        std.sys.Fs.read(path)?
+    } catch { gn.plugin.Fault { .. } => fail gn.plugin.fault("changed", "the install records are too large"), _ => fail gn.plugin.fault("unreadable", "the install records could not be read") }
+    let all = std.text.from_utf8(bytes) ?? fail gn.plugin.fault("changed", "the install records are not text")
+    // A last line without its line end may still be written: the lines before it count.
+    let cut: u64 = if all.ends_with("\n") { all.len() } else {
+        let at: u64 = 0
+        for n in 0..all.len() { if all.byte(n) == '\n' { at = n + 1u64 } }
+        at
+    }
+    let body = all[0..cut].clone()
+    let lines: Vec<str> = []
+    for raw in body.split("\n") { let line = raw.trim(); if !line.is_empty() { lines.push(line.clone()) } }
+    if lines.is_empty() { return out }
+    let head = try { std.json.Cursor.new(std.bytes.of_str(lines[0].clone())).decode<Header>()? } catch { _ => fail gn.plugin.fault("changed", "the install records have an unknown layout") }
+    if head.version != Option.Some(1u64) { fail gn.plugin.fault("changed", "the install records have an unknown layout") }
+    let last: Map<str, Install> = Map.new()
+    let order: Vec<str> = []
+    for n in 1..lines.len() {
+        if n > RECORD_COUNT { fail gn.plugin.fault("changed", "the install records have too many entries") }
+        let rec = try { std.json.Cursor.new(std.bytes.of_str(lines[n].clone())).decode<Install>()? } catch { _ => fail gn.plugin.fault("changed", "the install records have an unknown layout") }
+        let key = text(rec.installation_id)
+        if key.is_empty() { fail gn.plugin.fault("changed", "the install records have an unknown layout") }
+        if !last.contains(key) { order.push(key.clone()) }
+        last.insert(key, rec)
+    }
+    let cache = cache_titles(root)
+    for key in order {
+        let .Some(rec) = last.lookup(key) else { continue }
+        let id = text(rec.artifact_id)
+        let dir = text(rec.dir)
+        if id.is_empty() || dir.is_empty() || !rec.complete || !text(rec.parent_installation_id).is_empty() { continue }
+        let space = text(rec.space)
+        if std.text.lower(space) == "ue" { continue }
+        if dir.len() > PATH_BYTES { fail gn.plugin.fault("changed", "an install path is too long") }
+        let real = gn.plugin_sdk.real_folder(dir)
+        if real.is_empty() { continue }
+        let r = gn.plugin.Record { id: id.clone(), name: .Some(chosen_name(id.clone(), real.clone(), kept, cache)), install_dir: real }
+        if !space.is_empty() { r.fields.insert("namespace", space) }
+        let item = text(rec.item_id)
+        if !item.is_empty() { r.fields.insert("catalog_item_id", item) }
+        out.records.push(r)
+    }
+    out
 }

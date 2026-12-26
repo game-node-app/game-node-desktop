@@ -32,6 +32,10 @@ pub shareable extern service Native {
     @target(os = "linux", os = "windows")
     fn open(target: [u8], wait: i32) -> i32 = "gnos_open"
 
+    /// The same with another program in place of `xdg-open`; tests use it to try the wait limit.
+    @target(os = "linux", os = "windows")
+    fn open_with(program: [u8], target: [u8], wait: i32) -> i32 = "gnos_open_with"
+
     /// Tightens a directory's mode to `mode` (0700 = 448). Linux only; Windows files carry ACLs.
     @target(os = "linux", os = "windows")
     fn chmod(path: [u8], mode: u32) -> i32 = "gnos_chmod"

@@ -128,21 +128,52 @@ fn actions(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contra
     if !matched { warn(mut v, "nofav", a.t("Library::Match the game first to use favorites."), room) }
 }
 
+fn handler_trouble(a: App, t: gn.contract.HandlerTrouble) -> str {
+    a.t(match t {
+        .NoTool => "Library::xdg-mime is not installed. Install xdg-utils and try again."
+        .NotWritten => "Library::The desktop entry could not be written."
+        .NotSet => "Library::Another program still opens these links."
+        .Missing => "Library::The AppImage is no longer there or cannot be run."
+    })
+}
+
+fn handler_offer(a: App, mut v: ui.View<Msg>, key: str, o: gn.contract.HandlerOffer, room: f32) {
+    v.col("offer", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.subtle(gn.uikit.COLOR_WARNING)), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
+        v.row("h", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.icon(mut v, "i", .AlertTriangle, 16.0, gn.uikit.rgb(gn.uikit.COLOR_WARNING), 2.0)
+            gn.uikit.txt_fill(mut v, "t", a.t1("Library::{} does not open store links yet", o.name.clone()), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
+        })
+        gn.uikit.para(mut v, "path", o.appimage, room - 26.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+        let body = if o.current.is_empty() { a.t("Library::No program opens these links. Configure the running AppImage as the handler?") } else { a.t1("Library::The current handler ({}) does not start this AppImage. Configure the running AppImage as the handler?", o.current.clone()) }
+        gn.uikit.para(mut v, "b", body, room - 26.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+        gn.uikit.para(mut v, "n", a.t("Library::GameNode writes a desktop entry for this AppImage and sets it as the handler. It does not start the launcher or Proton."), room - 26.0, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+        if o.trouble is .Some(t) { gn.uikit.para(mut v, "e", handler_trouble(a, t), room - 26.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_DANGER }) }
+        v.row("a", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.button(mut v, "ok", if o.busy { a.t("Library::Configuring…") } else { a.t("Library::Configure handler") }, gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: o.busy }, .Do(.FixHandler { key: key.clone() }))
+            if !o.current.is_empty() { gn.uikit.button(mut v, "use", a.t("Library::Open with the current handler"), gn.uikit.Btn { h: 32.0, disabled: o.busy }, .Do(.UseHandler { key: key.clone() })) }
+            small_button(mut v, "x", a.t("Library::Cancel"), .Do(.DismissLaunch))
+        })
+    })
+}
+
 fn launch_note(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     if a.snap.launch is .Some(x) && x.entry_key == d.row.key {
-        let text = if x.failed is .Some(e) {
-            a.t(match e {
-                .NoHandler => "Library::The store application is not installed or cannot be opened."
-                .Unsupported => "Library::This store does not support that action."
-                .RecipeNeedsAttention => "Library::The selected launch recipe needs attention. Review it, choose another recipe, or use the detected default."
-                _ => "Library::The link could not be opened."
+        if x.offer is .Some(o) { handler_offer(a, mut v, d.row.key.clone(), o, room) }
+        else {
+            let text = if x.failed is .Some(e) {
+                a.t(match e {
+                    .NoHandler => "Library::The store application is not installed or cannot be opened."
+                    .Unsupported => "Library::This store does not support that action."
+                    .RecipeNeedsAttention => "Library::The selected launch recipe needs attention. Review it, choose another recipe, or use the detected default."
+                    _ => "Library::The link could not be opened."
+                })
+            } else { a.t(match x.kind { .Play => "Library::Opening the game in its store…", .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…", .Uninstall => "Library::Opening the store to uninstall…" }) }
+            let failed = x.failed is .Some(_)
+            v.col("launch", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.subtle(if failed { gn.uikit.COLOR_DANGER } else { gn.uikit.COLOR_BRAND })), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
+                gn.uikit.para(mut v, "t", text, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                if failed { small_button(mut v, "x", a.t("Library::Dismiss"), .Do(.DismissLaunch)) }
             })
-        } else { a.t(match x.kind { .Play => "Library::Opening the game in its store…", .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…", .Uninstall => "Library::Opening the store to uninstall…" }) }
-        let failed = x.failed is .Some(_)
-        v.col("launch", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.subtle(if failed { gn.uikit.COLOR_DANGER } else { gn.uikit.COLOR_BRAND })), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
-            gn.uikit.para(mut v, "t", text, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
-            if failed { small_button(mut v, "x", a.t("Library::Dismiss"), .Do(.DismissLaunch)) }
-        })
+        }
     }
     if d.detected_target is .Some(t) {
         v.col("target", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0), ..gn.uikit.surface(gn.uikit.rgb(gn.uikit.COLOR_RAISED), gn.uikit.RADIUS_SM, .Some(gn.uikit.rgb(gn.uikit.COLOR_BORDER_SUBTLE))) }) }, |mut v| {

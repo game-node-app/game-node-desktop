@@ -1,4 +1,4 @@
-/// The games that the package manager of Linux installed. A program of its own.
+/// The games that the Linux package manager installed. A program of its own.
 Package {
     name: "gn.packages"
     entry: "gn.packages.main"

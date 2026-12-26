@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "id": "org.gamenode.plugin.packagekit-discovery",
+  "id": "org.gamenode.plugin.linux-package-manager",
   "kind": "provider",
   "provider_id": "packagekit",
-  "name": "Linux packages",
+  "name": "Linux package manager",
   "version": "1.0.0",
-  "description": "Games that the package manager of Linux installed.",
+  "description": "Games that the Linux package manager installed.",
   "api": {
     "min": "2.0.0",
     "max": "2.0.0"

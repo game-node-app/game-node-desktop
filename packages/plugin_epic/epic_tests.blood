@@ -15,6 +15,11 @@ const TOKEN: str = "{\"access_token\":\"now\",\"refresh_token\":\"next\",\"accou
 
 fn t_code<T>(r: Result<T, gn.plugin.Fault>) -> str { match r { .Ok(_) => "", .Err(f) => f.code.clone() } }
 
+fn scan_error(roots: Vec<str>) -> str needs { std.sys.Fs } {
+    let r: Result<gn.plugin.ScanAnswer, gn.plugin.Fault> = try { .Ok(scan(roots)?) } catch { gn.plugin.Fault { code, message } => .Err(gn.plugin.Fault { code, message }) }
+    t_code(r)
+}
+
 test "the files of the launcher give the installed games" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("epic")?
@@ -83,6 +88,109 @@ test "the account gives its games and their play time" {
         t.sort_by(|a, b| a.id.cmp(b.id))
         assert t.len() == 2u64 && t[0].id == "Fir" && t[0].seconds == 120 && t[1].seconds == 7
         assert std.sync.Shared.with_mutex(asked, |mut l| l.all(|r| r.headers.any(|h| h.1 == "Bearer now")))
+    }
+}
+
+test "the Linux install records give the installed games" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("epic-linux")?
+        defer dir.close()?
+        let root = dir.path()
+        for d in ["games/Torchlight2", "games/eurekaPublic", "games/FolderOnly", "games/Blobfish", "games/SameId"] { std.sys.Fs.make_dir_all("$root/$d")? }
+        let real = gn.plugin_sdk.real_folder(root)
+        let lines: Vec<str> = [
+            "{\"version\":1,\"writtenAt\":\"2026-12-25T00:00:00Z\",\"entries\":7}"
+            "{\"installationId\":\"I1\",\"complete\":false,\"dir\":\"$real/games/Torchlight2\",\"artifactId\":\"8e425d507bd6473dbb927f0fea8ef4f6\"}"
+            "{\"installationId\":\"I1\",\"complete\":true,\"dir\":\"$real/games/Torchlight2\",\"namespace\":\"8432511ef63b489b843d21ff486a0355\",\"itemId\":\"6e797b10bc2d4bbb808d14655a30afa1\",\"artifactId\":\"8e425d507bd6473dbb927f0fea8ef4f6\"}"
+            "{\"installationId\":\"I2\",\"complete\":true,\"dir\":\"$real/games/eurekaPublic\",\"namespace\":\"3ffb410dab2d409aacd39a1abc6fcbba\",\"itemId\":\"2562e55bc1f74683ba6b5180103775e1\",\"artifactId\":\"668ffa8fce0847ef9f1c005995cee6df\"}"
+            "{\"installationId\":\"I3\",\"complete\":true,\"dir\":\"$real/games/Torchlight2\",\"artifactId\":\"ADDON\",\"parentInstallationId\":\"I1\"}"
+            "{\"installationId\":\"I4\",\"complete\":true,\"dir\":\"$real/games/UE\",\"namespace\":\"ue\",\"artifactId\":\"ENGINE\"}"
+            "{\"installationId\":\"I5\",\"complete\":true,\"dir\":\"$real/games/FolderOnly\",\"artifactId\":\"FolderArtifact\"}"
+            "{\"installationId\":\"I6\",\"complete\":true,\"dir\":\"$real/games/Blobfish\",\"artifactId\":\"Blobfish\"}"
+            "{\"installationId\":\"I7\",\"complete\":true,\"dir\":\"$real/games/SameId\",\"artifactId\":\"SameId\"}"
+        ]
+        // The last line has no line end: it may still be written.
+        std.sys.Fs.write("$root/installations.jsonl", std.bytes.of_str("${std.text.join(lines, "\n")}\n{\"installationId\":\"HALF\""))?
+        let cache = "$root/cache/prod/account/acc1"
+        std.sys.Fs.make_dir_all(cache)?
+        std.sys.Fs.write("$cache/library-cache.json", std.bytes.of_str("{\"items\":[{\"appId\":{\"appName\":\"668ffa8fce0847ef9f1c005995cee6df\"},\"title\":\"Prison Architect\"},{\"appId\":{\"appName\":\"Blobfish\"},\"title\":\"Into the Breach\"}]}"))?
+        let kept: Map<str, str> = Map.new()
+        kept.insert("8e425d507bd6473dbb927f0fea8ef4f6", "Torchlight II")
+        let a = scan_with_names([root.clone()], kept)?
+        assert a.root == Option.Some(real.clone())
+        assert a.records.len() == 5u64
+        let g = a.records[0].clone()
+        assert g.id == "8e425d507bd6473dbb927f0fea8ef4f6" && g.name == Option.Some("Torchlight II")
+        assert g.install_dir == "$real/games/Torchlight2"
+        assert g.fields.lookup("namespace") == Option.Some("8432511ef63b489b843d21ff486a0355")
+        assert g.fields.lookup("catalog_item_id") == Option.Some("6e797b10bc2d4bbb808d14655a30afa1")
+        // The cache names a game without a kept name; the folder names the rest; never the id.
+        assert a.records.any(|r| r.id == "668ffa8fce0847ef9f1c005995cee6df" && r.name == Option.Some("Prison Architect"))
+        assert a.records.any(|r| r.id == "FolderArtifact" && r.name == Option.Some("FolderOnly"))
+        assert a.records.any(|r| r.id == "Blobfish" && r.name == Option.Some("Into the Breach"))
+        assert a.records.any(|r| r.id == "SameId" && r.name == Option.Some("Epic game"))
+        // A changed cache only leaves the folder name.
+        std.sys.Fs.write("$cache/library-cache.json", std.bytes.of_str("not json"))?
+        let b = scan_with_names([root], Map.new())?
+        assert b.records.any(|r| r.id == "668ffa8fce0847ef9f1c005995cee6df" && r.name == Option.Some("eurekaPublic"))
+        assert b.records.any(|r| r.id == "FolderArtifact" && r.name == Option.Some("FolderOnly"))
+    }
+}
+
+test "the Linux records fail closed on a changed layout, and a missing launcher is empty" {
+    if std.os.windows() { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("epic-linux-bad")?
+        defer dir.close()?
+        let root = dir.path()
+        assert scan([std.path.join(root, "missing")])?.records.is_empty()
+        let empty = "$root/empty"
+        std.sys.Fs.make_dir_all(empty)?
+        assert scan([empty])?.records.is_empty()
+        std.sys.Fs.write("$root/installations.jsonl", std.bytes.of_str("{\"version\":2,\"entries\":0}\n"))?
+        assert scan_error([root.clone()]) == "changed"
+        std.sys.Fs.write("$root/installations.jsonl", std.bytes.of_str("{\"version\":1,\"entries\":0}\nnot json\n"))?
+        assert scan_error([root.clone()]) == "changed"
+        std.sys.Fs.write("$root/installations.jsonl", std.bytes.of_str("{\"version\":1,\"entries\":0}\n{\"complete\":true}\n"))?
+        assert scan_error([root.clone()]) == "changed"
+        // A path that cannot be the name of a game is refused, and an oversized file is refused.
+        std.sys.Fs.write("$root/installations.jsonl", std.bytes.of_str("{\"version\":1,\"entries\":0}\n{\"installationId\":\"I\",\"complete\":true,\"dir\":\"/${std.text.repeat("a", 4096u64)}\",\"artifactId\":\"A\"}\n"))?
+        assert scan_error([root.clone()]) == "changed"
+        std.sys.Fs.write("$root/installations.jsonl", std.bytes.of_str(std.text.repeat("x", 8_388_609u64)))? 
+        assert scan_error([root]) == "changed"
+    }
+}
+
+test "the names of the owned games are those of their ids" {
+    let list: Vec<gn.plugin.Owned> = [gn.plugin.Owned { id: "A1", name: "Fir Tale" }, gn.plugin.Owned { id: "A2", name: "" }]
+    let names = names_of(list)
+    assert names.len() == 1u64 && names.lookup("A1") == Option.Some("Fir Tale")
+}
+
+test "the manifest names the console sign-in hosts" {
+    provide { std.sys.Host } {
+        let path = "${std.os.env("PWD") ?? "."}/packages/plugin_epic/plugin.json"
+        let m = gn.plugin.Manifest.read(std.sys.Fs.read(path)?, true)?
+        let .Some(login) = m.provider.login else { assert false; return }
+        for host in ["live.com", "microsoft.com", "xboxlive.com", "playstation.com", "sonyentertainmentnetwork.com", "nintendo.com", "google.com", "steampowered.com", "facebook.com", "apple.com"] {
+            assert login.hosts.contains(host)
+        }
+    }
+}
+
+test "a known name does not ask the catalog again" {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<gn.net.Request>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move asked)
+    let answers: Map<str, (u32, str)> = Map.new()
+    answers.insert("https://l/library/api/public/items?includeMetadata=true", (200u32, "{\"responseMetadata\":{},\"records\":[{\"appName\":\"Fir\",\"namespace\":\"n\",\"catalogItemId\":\"1\",\"artifactId\":\"A1\"}]}"))
+    let known: Map<str, str> = Map.new()
+    known.insert("Fir", "Fir Tale")
+    provide { gn.net.Http.Fake(answers, asked) } {
+        let g = owned_games_known(t_hosts(), "now", known)?
+        assert g.list.len() == 1u64 && g.list[0].name == "Fir Tale" && g.list[0].fields.lookup("namespace") == Option.Some("n")
+        let sent = std.sync.Shared.with_mutex(asked, |mut l| l.clone())
+        assert sent.len() == 1u64 && sent[0].url.contains("/library/api/public/items")
     }
 }
 

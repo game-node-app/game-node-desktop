@@ -222,7 +222,7 @@ scan.
 
 `exclude_ids` names ids that are no games. The app leaves them out of the list of the account and out of each scan. An
 entry that an earlier scan made for such an id is not installed after the next scan, and its sessions stay. The plugin of
-the Linux packages uses it for the packages of Steam, Heroic and Lutris, whose desktop entries have the category Game.
+the Linux package manager uses it for the packages of Steam, Heroic and Lutris, whose desktop entries have the category Game.
 
 Only the plugins that come with the app may have a sign-in window (`login`), store addresses (`launch`,
 `install`, `uninstall`, `details`, `achievements_page`), `icon_hosts`, `playtime`, or these fields of `provider`. All of them
@@ -241,6 +241,7 @@ characters. With another value, or without the field, the address does not open.
 | `save_list` | text, empty by default | The part of the public list of save folders that has the ids of this store, such as `steam`. Needs `category`; at most 48 small letters, digits, `-` and `_` |
 | `captures` | text, empty by default | Where the store keeps pictures of the screen, below its own folder, such as `shots/*/{id}`. `*` is any folder and `{id}` is the game. The session recap and the diary of the game show them |
 | `process_rules` | object | How the processes of a game tell its id on Linux; see below |
+| `linux_appimage` | object | The store launcher that runs as an AppImage on Linux; see below |
 
 ### `process_rules`
 
@@ -263,6 +264,35 @@ while a game of that store is installed.
 The rules need at least one of `programs` and `paths`, and at least one of `variables`, `path_variables`,
 `argument` and `name_variables`. Each list has at most 16 values. `packages/plugin_steam/plugin.json` is a complete
 example.
+
+### `linux_appimage`
+
+A provider may name the launcher that it ships as an AppImage on Linux. The app uses it only on Linux, and only an
+official plugin may have it. It does not start the AppImage or Proton: Play and Install keep their URI handoff.
+
+| Field | Contents |
+|---|---|
+| `scheme` | The URI scheme that the launcher handles, such as `com.epicgames.launcher` |
+| `process` | Part of the base name of the running AppImage, without regard to case, such as `EpicGamesLauncher` |
+| `name` | The name that the user sees and of the desktop entry |
+| `icon` | The icon name of the desktop entry; empty for none |
+
+When Play or Install finds no handler of `scheme`, or a desktop `Exec` that does not name the running AppImage, the
+app shows the detected path and asks the user before writing `gamenode-<provider>.desktop` below
+`$XDG_DATA_HOME/applications` (or `~/.local/share/applications`) and registering it with `xdg-mime default`. Cancel
+changes nothing. When a handler exists but names another program, the user can also open the address with it. The AppImage is suggested from the process table when it is running, or else from an existing desktop entry or a
+matching file directly in the user's home, Downloads, Applications, AppImages, Desktop, `.local/bin`, `bin` or Games
+folder. It must still exist and be executable; the user confirms before anything is written. Without a candidate the
+action fails with guidance. `packages/plugin_epic/plugin.json` is an example.
+
+### Linux package manager
+
+The Linux package manager plugin finds games through the desktop entries of the category `Game` and the package
+manager of the distribution: pacman, apt (`dpkg-query`), dnf, yum and zypper (the last three through the rpm
+database). It records the package and the desktop entry, and gives each game a `target` with the program and
+arguments of the entry's `Exec` line, with field codes such as `%U` expanded or left out. Play asks the user to
+approve that target and starts it without a shell; Install and Uninstall stay in the package manager. The
+provider id `packagekit` stays for saved entries.
 
 ### Heroic and Lutris
 

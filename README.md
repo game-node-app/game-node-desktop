@@ -20,7 +20,7 @@ It is written in [Blood](https://github.com/anomalyco/blood). The version is 0.1
 | | Windows x86-64 | Linux x86-64 |
 |---|---|---|
 | Steam | Yes | Yes |
-| Epic Games | Yes | No |
+| Epic Games | Yes | Yes |
 | GOG | Yes | No |
 | Xbox app, installed games | Yes | No |
 | Games of Heroic and Lutris | No | Yes |

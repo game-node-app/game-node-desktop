@@ -31,6 +31,46 @@ pub struct ProcessRule {
 @derive(Eq)
 pub struct Process { pub pid: u32, pub parent: u32, pub started: i64, pub apps: Vec<str> = [], pub exe: str }
 
+fn path_base(path: str) -> str {
+    let at: u64 = 0
+    for n in 0..path.len() { if path.byte(n) == '/' || path.byte(n) == '\\' { at = n + 1u64 } }
+    path[at..path.len()].clone()
+}
+
+/// Whether `exe` is an AppImage file whose base name contains `process`, without regard to case. A path below
+/// the temporary mount of an AppImage is never one.
+pub fn appimage_matches(exe: str, process: str) -> bool {
+    if !exe.starts_with("/") || exe.starts_with("/tmp/.mount_") || process.is_empty() { return false }
+    let base = std.text.lower(path_base(exe))
+    base.ends_with(".appimage") && base.contains(std.text.lower(process))
+}
+
+/// The AppImage files among the running programs, without repeats, in a stable order.
+pub fn appimage_candidates(list: Vec<Process>, process: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in list { if appimage_matches(p.exe, process) && !out.contains(p.exe.clone()) { out.push(p.exe.clone()) } }
+    out.sort()
+    out
+}
+
+/// Matching AppImage files directly inside these folders, without repeats, in a stable order.
+pub fn appimage_files(folders: Vec<str>, process: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for dir in folders {
+        let entries = std.sys.Fs.list(dir.clone()) ?? []
+        let n: u64 = 0
+        for e in entries {
+            if n >= 4096u64 { break }
+            n += 1u64
+            if !(e.kind is .File) { continue }
+            let path = join(dir.clone(), e.name.clone())
+            if appimage_matches(path.clone(), process.clone()) && !out.contains(path.clone()) { out.push(path) }
+        }
+    }
+    out.sort()
+    out
+}
+
 /// What the system knows about one file, without running it. `identity` stays the same when the file moves
 /// inside its disk.
 @derive(Eq)

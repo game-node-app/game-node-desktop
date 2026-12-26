@@ -3,7 +3,7 @@ namespace gn.views
 
 // ---- Stores -------------------------------------------------------------------------------------
 
-struct StoreAct { label: str, icon: gn.uikit.IconName, msg: Msg }
+struct StoreAct { label: str, icon: gn.uikit.IconName, msg: Msg, disabled: bool = false }
 
 fn store_acts(x: gn.contract.StoreAccountView) -> Vec<StoreAct> {
     let id = x.provider
@@ -19,7 +19,7 @@ fn store_acts(x: gn.contract.StoreAccountView) -> Vec<StoreAct> {
             if x.can_cancel_sign_in { out.push(StoreAct { label: "settings.stores.action.cancelSignIn", icon: .X, msg: .Do(.Account(.Cancel(id.clone()))) }) }
         }
         .Connected => {
-            if x.can_check { out.push(StoreAct { label: "settings.stores.action.syncNow", icon: .Refresh, msg: .Do(.Account(.Check(id.clone()))) }) }
+            if x.can_check { out.push(StoreAct { label: "settings.stores.action.syncNow", icon: .Refresh, msg: .Do(.Account(.Check(id.clone()))), disabled: x.syncing }) }
             if x.can_sign_out { out.push(move leave) }
         }
         .Expired => {
@@ -45,7 +45,7 @@ fn store_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
     for x in a.snap.store_accounts {
         if x.provider != id { continue }
         let n: u64 = 0
-        for one_act in move store_acts(x) { let StoreAct { label, icon, msg } = move one_act; if n > 0u64 { out.push(gn.uikit.item(a.t(label), icon, move msg)) }; n += 1u64 }
+        for one_act in move store_acts(x) { let StoreAct { label, icon, msg, disabled } = move one_act; let _ = disabled; if n > 0u64 { out.push(gn.uikit.item(a.t(label), icon, move msg)) }; n += 1u64 }
     }
     out
 }
@@ -55,7 +55,7 @@ fn store_pill(a: App, x: gn.contract.StoreAccountView, name: str) -> (gn.uikit.T
         .NotConnected => (.Neutral, a.t("settings.stores.state.notConnected"), .CircleX, false)
         .Checking => (.Brand, a.t("settings.stores.state.checking"), .Loader2, true)
         .SigningIn => (.Brand, a.t("settings.stores.state.signingIn"), .Loader2, true)
-        .Connected => if x.persist_failed { (.Warning, a.t("settings.stores.state.connected"), .AlertTriangle, false) } else { (.Success, a.t("settings.stores.state.connected"), .CircleCheck, false) }
+        .Connected => if x.syncing { (.Brand, a.t("settings.stores.state.syncing"), .Loader2, true) } else if x.persist_failed { (.Warning, a.t("settings.stores.state.connected"), .AlertTriangle, false) } else { (.Success, a.t("settings.stores.state.connected"), .CircleCheck, false) }
         .Expired => (.Warning, a.t("settings.stores.state.expired"), .AlertTriangle, false)
         .Unreachable => (.Warning, a.tp("settings.storeStatusUnreachable", [("provider", name.clone())]), .AlertTriangle, false)
         .CredentialError => (.Danger, a.t("settings.stores.state.credentialError"), .AlertTriangle, false)
@@ -66,6 +66,7 @@ fn store_line(a: App, x: gn.contract.StoreAccountView, name: str) -> str {
     let p: [(str, str); 1] = [("provider", name.clone())]
     match x.state {
         .Connected => {
+            if x.syncing { return a.tp("settings.storeDescriptionSyncing", p) }
             let who = x.account_name.clone() ?? (x.account_id.clone() ?? "")
             let at = x.last_synced_at ?? (x.last_checked_at ?? 0)
             if who.is_empty() { a.tp("settings.storeDescriptionConnected", p) }
@@ -113,8 +114,8 @@ fn store_card(a: App, mut v: ui.View<Msg>, x: gn.contract.StoreAccountView, w: f
         let many = acts.len() > 1u64
         let n: u64 = 0
         for one_act in move acts {
-            let StoreAct { label: text, icon, msg } = move one_act
-            if n == 0u64 { act(mut v, "b", a.t(text), gn.uikit.Btn { kind: if x.state is .NotConnected | .Expired | .CredentialError { .Primary } else { .Secondary }, icon: .Some(icon) }, move msg) }
+            let StoreAct { label: text, icon, msg, disabled } = move one_act
+            if n == 0u64 { act(mut v, "b", a.t(text), gn.uikit.Btn { kind: if x.state is .NotConnected | .Expired | .CredentialError { .Primary } else { .Secondary }, icon: .Some(icon), disabled }, move msg) }
             n += 1u64
         }
         if many {

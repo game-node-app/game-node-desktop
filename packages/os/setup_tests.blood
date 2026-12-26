@@ -5,7 +5,7 @@ namespace gn.os
 /// its own handler.
 struct Mime { handler: str = "", missing: bool = false, broken: bool = false, stubborn: bool = false }
 
-layer Desk.Mime(lab: std.sync.Shared<std.sync.Mutex<Mime>>): Desk {
+layer Desk.Mime(lab: std.sync.Shared<std.sync.Mutex<Mime>>): Desk needs { std.sys.Fs } {
     fn secret_get(name: str) -> str fails { DeskError } { fail DeskError.NotFound }
     fn secret_set(name: str, value: str) -> () fails { DeskError } {}
     fn secret_delete(name: str) -> () fails { DeskError } {}
@@ -13,12 +13,15 @@ layer Desk.Mime(lab: std.sync.Shared<std.sync.Mutex<Mime>>): Desk {
     fn pick_folder(title: str) -> str fails { DeskError } { fail DeskError.Cancelled }
     fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { DeskError } { fail DeskError.Cancelled }
     fn processes(rules: Vec<ProcessRule>) -> Vec<Process> fails { DeskError } { [] }
-    fn inspect(path: str) -> FileFacts fails { DeskError } { fail DeskError.NotFound }
+    fn inspect(path: str) -> FileFacts fails { DeskError } {
+        if !(std.sys.Fs.exists(path) ?? false) { fail DeskError.NotFound }
+        FileFacts { path: path.clone(), identity: "", program: true }
+    }
     fn folder(path: str) -> str fails { DeskError } { path.clone() }
     fn programs(folder: str) -> (Vec<FileFacts>, bool) fails { DeskError } { ([], false) }
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<Packed> fails { DeskError, BadPackage } { fail DeskError.NotFound }
     fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { DeskError } {
-        if args.len() < 4u64 || args[0] != "xdg-mime" || args[3] != "x-scheme-handler/app.gamenode" && args[2] != "x-scheme-handler/app.gamenode" { fail DeskError.Failed }
+        if args.len() < 4u64 || args[0] != "xdg-mime" || !(args[1] == "query" || args[1] == "default") { fail DeskError.Failed }
         let (missing, code, out): (bool, i64, str) = std.sync.Shared.with_mutex(lab, |mut m| {
             if m.missing { return (true, 0i64, "") }
             if m.broken { return (false, 2, "") }
@@ -171,4 +174,60 @@ test "an AppImage is known by its folder, and another one that started this prog
 test "the entry of an AppImage without FUSE starts it without FUSE" {
     assert exec_line("/a/G N.AppImage", true) == "Exec=\"/a/G N.AppImage\" --appimage-extract-and-run %u"
     assert exec_line("/a/gamenode", false) == "Exec=\"/a/gamenode\" %u"
+}
+
+test "an AppImage handler names the exact program, also with spaces" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-appimage")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Mime>> = std.sync.Shared.new_mutex(Mime {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { Desk.Mime(lab) } {
+            let apps = "${temp.path()}/data/applications"
+            let appimage = "${temp.path()}/My Apps/Epic Games Launcher-x86_64.AppImage"
+            std.sys.Fs.make_dir_all(std.path.parent(appimage) ?? temp.path())?
+            std.sys.Fs.write(appimage, std.bytes.of_str("x"))?
+            std.sys.Fs.make_dir_all(apps)?
+            std.sys.Fs.write("$apps/other.desktop", std.bytes.of_str("[Desktop Entry]\nExec=\"/other/EpicGamesLauncher-x86_64.AppImage\" %u\nMimeType=x-scheme-handler/com.epicgames.launcher;\n"))?
+            assert handler_program("other.desktop", apps, []) == "/other/EpicGamesLauncher-x86_64.AppImage"
+            assert !handler_names("other.desktop", appimage.clone(), apps.clone(), [])
+            assert !handler_names("missing.desktop", appimage.clone(), apps.clone(), [])
+            // Registering writes the quoted path and makes it the handler.
+            register_appimage_handler("epic", "com.epicgames.launcher", appimage.clone(), "Epic Games Launcher", "EpicGamesLauncher", apps.clone(), [])?
+            let own = "$apps/gamenode-epic.desktop"
+            let text = text_of(own)
+            assert text.contains("\nName=Epic Games Launcher\n") && text.contains("\nExec=\"$appimage\" %u\n")
+            assert text.contains("\nIcon=EpicGamesLauncher\n") && text.contains("\nMimeType=x-scheme-handler/com.epicgames.launcher;\n")
+            assert handler_of(lab) == "gamenode-epic.desktop" && scheme_handler("com.epicgames.launcher") == .Named("gamenode-epic.desktop")
+            assert handler_names("gamenode-epic.desktop", appimage.clone(), apps.clone(), [])
+            // A vanished AppImage is refused, and nothing else changes.
+            let gone = "${temp.path()}/gone.AppImage"
+            assert (try { register_appimage_handler("epic", "com.epicgames.launcher", gone, "Epic Games Launcher", "", apps.clone(), [])?; Option<HandlerTrouble>.None } catch { t => .Some(t) }) == .Some(.Missing)
+            assert handler_of(lab) == "gamenode-epic.desktop"
+        }
+    }
+}
+
+test "the other folders of desktop entries come from XDG_DATA_DIRS" {
+    assert desktop_applications("") == ["/usr/local/share/applications", "/usr/share/applications"]
+    assert desktop_applications("/opt/a/share:relative:/usr/share") == ["/opt/a/share/applications", "/usr/share/applications"]
+}
+
+test "an AppImage named by an existing desktop entry is suggested" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-desktop-appimage")?
+        defer temp.close()?
+        let apps = "${temp.path()}/applications"
+        let extra = "${temp.path()}/extra"
+        for dir in [apps.clone(), extra.clone()] { std.sys.Fs.make_dir_all(dir)? }
+        let one = "/home/a/Apps/EpicGamesLauncher-x86_64.AppImage"
+        let two = "/opt/other/EpicGamesLauncher.AppImage"
+        std.sys.Fs.write("$apps/one.desktop", std.bytes.of_str("[Desktop Entry]\nExec=\"$one\" %u\n"))?
+        std.sys.Fs.write("$extra/two.desktop", std.bytes.of_str("[Desktop Entry]\nExec=\"$two\" %u\n"))?
+        std.sys.Fs.write("$extra/other.desktop", std.bytes.of_str("[Desktop Entry]\nExec=/opt/Other.AppImage %u\n"))?
+        assert desktop_appimages(apps, [extra], "EpicGamesLauncher") == [one, two]
+        assert desktop_appimages(apps, [], "OtherLauncher").is_empty()
+    }
 }

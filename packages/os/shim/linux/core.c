@@ -10,6 +10,7 @@
 #include <sys/statvfs.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/utsname.h>
 
@@ -30,19 +31,23 @@ static int copy_path(const uint8_t *text, size_t len, char out[GNOS_PATH_MAX]) {
 int32_t gnos_abi_version(void) { return 1; }
 
 /* Runs `argv[0]` with the remaining arguments, either waiting for it to be accepted (a missing
- * handler then reports NoHandler) or detaching it into its own session with null stdio. */
-int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait) {
-    char path[GNOS_PATH_MAX];
-    if (copy_path(target, len, path) != GNOS_OK) {
-        return GNOS_ERR_FAILED;
-    }
+ * handler then reports NoHandler) or detaching it into its own session with null stdio. A waiter
+ * starts `xdg-open` in a session of its own and waits at most five seconds: after that the address
+ * counts as handed over and the program goes on. */
+static long long monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + (long long)ts.tv_nsec / 1000000LL;
+}
+
+static int32_t open_program(const char *program, const char *path, int32_t wait) {
     pid_t pid = fork();
     if (pid < 0) {
         return GNOS_ERR_FAILED;
     }
     if (pid == 0) {
+        setsid();
         if (!wait) {
-            setsid();
             pid_t grand = fork();
             if (grand < 0) _exit(127);
             if (grand > 0) _exit(0);
@@ -56,7 +61,7 @@ int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait) {
                 }
             }
         }
-        execlp("xdg-open", "xdg-open", path, (char *)NULL);
+        execlp(program, program, path, (char *)NULL);
         _exit(127);
     }
     if (!wait) {
@@ -65,22 +70,48 @@ int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait) {
         return GNOS_OK;
     }
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) {
+    long long until = monotonic_ms() + 5000LL;
+    for (;;) {
+        pid_t got = waitpid(pid, &status, WNOHANG);
+        if (got == pid) {
+            if (WIFEXITED(status)) {
+                int code = WEXITSTATUS(status);
+                if (code == 127) {
+                    return GNOS_ERR_NO_HANDLER;
+                }
+                if (code != 0) {
+                    return GNOS_ERR_FAILED;
+                }
+                return GNOS_OK;
+            }
             return GNOS_ERR_FAILED;
         }
-    }
-    if (WIFEXITED(status)) {
-        int code = WEXITSTATUS(status);
-        if (code == 127) {
-            return GNOS_ERR_NO_HANDLER;
-        }
-        if (code != 0) {
+        if (got < 0 && errno != EINTR) {
             return GNOS_ERR_FAILED;
         }
-        return GNOS_OK;
+        if (monotonic_ms() >= until) {
+            /* It was handed over. The program stays in its own session and nothing is stopped. */
+            return GNOS_OK;
+        }
+        struct timespec pause = {0, 20 * 1000 * 1000};
+        nanosleep(&pause, NULL);
     }
-    return GNOS_ERR_FAILED;
+}
+
+int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait) {
+    char path[GNOS_PATH_MAX];
+    if (copy_path(target, len, path) != GNOS_OK) {
+        return GNOS_ERR_FAILED;
+    }
+    return open_program("xdg-open", path, wait);
+}
+
+int32_t gnos_open_with(const uint8_t *program, size_t program_len, const uint8_t *target, size_t len, int32_t wait) {
+    char prog[GNOS_PATH_MAX], path[GNOS_PATH_MAX];
+    if (copy_path(program, program_len, prog) != GNOS_OK || copy_path(target, len, path) != GNOS_OK) {
+        return GNOS_ERR_FAILED;
+    }
+    return open_program(prog, path, wait);
 }
 
 int32_t gnos_chmod(const uint8_t *path, size_t len, uint32_t mode) {

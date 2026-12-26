@@ -95,6 +95,99 @@ test "a process with a name that is not text does not hide the others" {
     }
 }
 
+test "the Epic Proton rule finds a readable 32-letter id" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-epic-rule")?
+        defer dir.close()?
+        provide { Desk.Live(dir.join("private")?, "GameNode Desktop tests") } {
+            let root = Desk.folder(dir.path())?
+            let place = "$root/com.epicgames.eglv2/compat/runtime/GE-Proton/files/bin"
+            std.sys.Fs.make_dir_all(place)?
+            let shell = std.sys.Fs.read("/bin/sh")?
+            let game = "$place/wine-preloader"
+            std.sys.Fs.write(game, shell)?
+            let _ = Native.chmod(game, 448u32)
+            let id = "8e425d507bd6473dbb927f0fea8ef4f6"
+            let pid = Desk.spawn("/", ["env", "STEAM_COMPAT_DATA_PATH=$root/com.epicgames.eglv2/compat/compatdata/$id", game, "-c", "sleep 20; :", "x"])?
+            let other = Desk.spawn("/", ["env", "STEAM_COMPAT_DATA_PATH=$root/com.epicgames.eglv2/compat/compatdata/$id", "sh", "-c", "sleep 20; :", "x"])?
+            let rule = ProcessRule { name: "epic", paths: ["/com.epicgames.eglv2/compat/runtime/"], path_variables: ["STEAM_COMPAT_DATA_PATH"], digits: 0u64 }
+            let list: Vec<Process> = []
+            for _ in 0..200u64 {
+                list = Desk.processes([rule.clone()])?.filter(|p| p.pid == pid || p.pid == other)
+                if list.len() == 2u64 { break }
+                std.tasks.sleep(std.time.millis(10))?
+            }
+            let _ = try { Desk.stop(pid)?; true } catch { _ => false }
+            let _ = try { Desk.stop(other)?; true } catch { _ => false }
+            assert list.len() == 2u64
+            let mine = list.filter(|p| p.pid == pid)
+            let theirs = list.filter(|p| p.pid == other)
+            assert mine.len() == 1u64 && std.text.join(mine[0].apps, " ") == "epic:$id"
+            // A program outside the launcher's Proton starts no Epic session.
+            assert theirs.len() == 1u64 && theirs[0].apps.is_empty()
+        }
+    }
+}
+
+test "an AppImage is known by its base name, and the temporary mount is not one" {
+    assert appimage_matches("/home/a/EpicGamesLauncher-x86_64.appimage", "EpicGamesLauncher")
+    assert appimage_matches("/home/a/EpicGamesLauncher-x86_64.APPIMAGE", "EpicGamesLauncher")
+    assert !appimage_matches("/home/a/Other.appimage", "EpicGamesLauncher")
+    assert !appimage_matches("/tmp/.mount_Epic/usr/bin/EpicGamesLauncher.appimage", "EpicGamesLauncher")
+    assert !appimage_matches("EpicGamesLauncher.appimage", "EpicGamesLauncher")
+    assert !appimage_matches("/home/a/EpicGamesLauncher.AppImage", "")
+    let list: Vec<Process> = [
+        Process { pid: 1u32, parent: 0u32, started: 1, exe: "/b/EpicGamesLauncher.AppImage" }
+        Process { pid: 2u32, parent: 0u32, started: 1, exe: "/a/EpicGamesLauncher.AppImage" }
+        Process { pid: 3u32, parent: 0u32, started: 1, exe: "/a/EpicGamesLauncher.AppImage" }
+        Process { pid: 4u32, parent: 0u32, started: 1, exe: "/usr/bin/other" }
+    ]
+    assert appimage_candidates(list, "epicgameslauncher") == ["/a/EpicGamesLauncher.AppImage", "/b/EpicGamesLauncher.AppImage"]
+}
+
+test "matching AppImages are found directly inside the common folders" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-appimage-files")?
+        defer temp.close()?
+        let dl = "${temp.path()}/Downloads"
+        std.sys.Fs.make_dir_all(dl)?
+        std.sys.Fs.write("$dl/EpicGamesLauncher-x86_64.AppImage", std.bytes.of_str("x"))?
+        std.sys.Fs.write("$dl/Other.AppImage", std.bytes.of_str("x"))?
+        std.sys.Fs.write("$dl/notes.txt", std.bytes.of_str("x"))?
+        assert appimage_files([dl.clone(), "${temp.path()}/missing"], "EpicGamesLauncher") == ["$dl/EpicGamesLauncher-x86_64.AppImage"]
+        assert appimage_files([dl.clone()], "Other").len() == 1u64
+        assert appimage_files([dl], "Gone").is_empty()
+    }
+}
+
+test "opening waits at most five seconds, and the program goes on" {
+    provide { Native, std.sys.Host } {
+        if std.os.windows() { return }
+        let dir = std.r#test.TempDir.with_prefix("gn-open")?
+        defer dir.close()?
+        let ok = "${dir.path()}/xdg-ok"
+        std.sys.Fs.write(ok, std.bytes.of_str("#!/bin/sh\nexit 0\n"))?
+        let _ = Native.chmod(ok.clone(), 448u32)
+        assert Native.open_with(ok, "test://x", 1) == NATIVE_OK
+        let bad = "${dir.path()}/xdg-bad"
+        std.sys.Fs.write(bad, std.bytes.of_str("#!/bin/sh\nexit 3\n"))?
+        let _ = Native.chmod(bad.clone(), 448u32)
+        assert Native.open_with(bad, "test://x", 1) == NATIVE_FAILED
+        let pidfile = "${dir.path()}/pid"
+        let slow = "${dir.path()}/xdg-slow"
+        std.sys.Fs.write(slow, std.bytes.of_str("#!/bin/sh\necho $$$$ > '$pidfile'\nexec sleep 20\n"))?
+        let _ = Native.chmod(slow.clone(), 448u32)
+        let start = std.sys.Clock.now()
+        assert Native.open_with(slow, "test://x", 1) == NATIVE_OK
+        let took = std.sys.Clock.now() - start
+        assert took >= 4_000_000_000u64 && took < 7_000_000_000u64
+        let pid = std.num.parse_u64((std.sys.Fs.read_text(pidfile) ?? "").trim())?.to_u32()
+        assert pid > 0u32 && Native.kill(pid) == NATIVE_OK
+    }
+}
+
 test "the bits of the system give the letters of the drives" {
     assert drive_names(0u32).is_empty()
     assert drive_names(0x0200000Cu32) == ["C:", "D:", "Z:"]

@@ -32,7 +32,7 @@ fn sync_status(a: App) -> (str, gn.uikit.IconName, u32) {
     if !a.signed_in() { return ("", .CloudOff, 0u32) }
     if a.snap.connection.offline { return (a.t("Shell::Offline"), .CloudOff, gn.uikit.COLOR_WARNING) }
     if !a.snap.sync.enabled { return (a.t("Shell::Sync off"), .CloudOff, gn.uikit.COLOR_TEXT_DIMMED) }
-    let busy = a.snap.store_accounts.any(|x| x.state is .Checking | .SigningIn)
+    let busy = a.snap.store_accounts.any(|x| x.state is .Checking | .SigningIn || x.syncing)
     let access: gn.contract.Access = .Unverified
     if a.snap.library is .Some(l) { access = l.access; if l.scanning { busy = true } }
     if access is .Unverified || busy { return (a.t("Shell::Syncing…"), .Loader2, gn.uikit.COLOR_TEXT_SECONDARY) }
@@ -275,6 +275,7 @@ pub fn saved_view_menu(a: App, mut v: ui.View<Msg>, id: u64) {
 fn store_status(a: App, x: gn.contract.StoreAccountView) -> (str, gn.uikit.IconName, u32) {
     let name = provider_name(a, x.provider)
     if x.state is .Checking | .SigningIn { return (a.t1("StatusBar::{} · checking…", name), .Loader2, gn.uikit.COLOR_TEXT_DIMMED) }
+    if x.state is .Connected && x.syncing { return (a.t1("StatusBar::{} · syncing…", name), .Loader2, gn.uikit.COLOR_TEXT_SECONDARY) }
     if x.state is .Expired | .CredentialError || is_expired(x.catalog_error) { return (a.t1("StatusBar::{} · session expired", name), .AlertTriangle, gn.uikit.COLOR_WARNING) }
     if x.state is .Unreachable || is_unreachable(x.catalog_error) { return (a.t1("StatusBar::{} · unreachable", name), .AlertTriangle, gn.uikit.COLOR_WARNING) }
     if x.last_synced_at is .Some(at) { return (a.t2("StatusBar::{} · synced {}", name, ago(a, at)), .CircleCheck, gn.uikit.COLOR_SUCCESS) }

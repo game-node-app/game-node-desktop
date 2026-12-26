@@ -9,7 +9,7 @@ O que ele faz
 
 Lojas
 - Windows: Steam, Epic Games, GOG e os jogos instalados do app Xbox.
-- Linux: Steam, os jogos do Heroic e do Lutris, e os jogos dos pacotes da sua distribuição.
+- Linux: Steam, Epic Games (pelo AppImage do Epic Games Launcher), os jogos do Heroic e do Lutris, e os jogos dos pacotes da sua distribuição.
 
 Só no Windows
 - Jogos sem DRM e verificação de pastas, backups de saves, ferramentas de jogos, e a cópia da imagem de uma sessão, de um mês ou de um ano.
@@ -28,3 +28,4 @@ Limites conhecidos
 - A versão para Linux foi compilada e testada só no Ubuntu 26.04, x86-64.
 - Algumas partes ainda não foram testadas com contas reais: adicionar jogos ao GameNode e a sincronização, o tempo de jogo que o app mede no servidor do GameNode, o envio de uma captura de tela, abrir e instalar jogos da Steam, bibliotecas reais do Heroic e do Lutris, e o plugin do Xbox com um jogo real.
 - No Windows com escala de 150 %, a capa provisória pode mostrar três pixels escuros.
+- O contador de tempo de jogo da Epic pode ser curto demais para um jogo com launcher da própria publicadora; o tempo medido aparece com a preferência de tempo de jogo Interno.

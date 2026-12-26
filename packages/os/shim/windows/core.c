@@ -68,6 +68,15 @@ int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait) {
     return GNOS_ERR_FAILED;
 }
 
+int32_t gnos_open_with(const uint8_t *program, size_t program_len, const uint8_t *target, size_t len, int32_t wait) {
+    (void)program;
+    (void)program_len;
+    (void)target;
+    (void)len;
+    (void)wait;
+    return GNOS_ERR_UNSUPPORTED;
+}
+
 int32_t gnos_chmod(const uint8_t *path, size_t len, uint32_t mode) {
     (void)path;
     (void)len;

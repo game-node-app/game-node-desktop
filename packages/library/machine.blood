@@ -458,6 +458,7 @@ pub fn Machine.set_account(mut m: Machine, id: str) {
     m = move kept
     if id.is_empty() { return }
     m.phase = .Loading
+    m.scan_progress = scans_ahead(m)
     let op = m.next_op()
     m.fx.push(.LoadCache { op, account_id: id.clone() })
 }
@@ -496,15 +497,16 @@ fn cache_loaded(mut m: Machine, op: u64, move cache: Cache) {
     plan_favorites(mut m)
 }
 
+fn scans_ahead(m: Machine) -> Vec<gn.contract.ScanProgress> { [gn.contract.ScanProgress { provider: p.id.clone(), name: p.name.clone(), state: .Waiting } for p in m.providers] }
+
 fn start_scan(mut m: Machine) {
     let op = m.next_op()
     m.scan_again = false
     m.scan_op = op
-    m.scan_progress = []
+    m.scan_progress = scans_ahead(m)
     m.scan_waiting = []
     for p in m.providers {
         m.scan_waiting.push(p.id.clone())
-        m.scan_progress.push(gn.contract.ScanProgress { provider: p.id.clone(), name: p.name.clone(), state: .Waiting })
         m.fx.push(.Scan { op, provider: p.id.clone() })
     }
     m.request_catalog()

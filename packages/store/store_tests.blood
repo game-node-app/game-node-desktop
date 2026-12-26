@@ -106,9 +106,27 @@ fn quiet_scan() needs { sql.Db } fails { sql.Error } {
     sql"CREATE TRIGGER t AFTER INSERT ON library_entries BEGIN INSERT INTO touched VALUES (new.entry_key); END".exec()?
     write([.StoreEntries { account: "u", store: "shop", entries: list.clone(), scan: .None }])?
     assert count(sql"SELECT count(*) FROM touched")? == 0
+    // Each scan tells a new time for each target. That alone is no change.
+    for e in mut list { if e.target is .Some(t) { e.target = .Some(gn.library.Target { reported_at: t.reported_at + 1800, ..t.clone() }) } }
+    write([.StoreEntries { account: "u", store: "shop", entries: list.clone(), scan: .Some(gn.library.Scan { provider: "shop", last_success_at: .Some(1809) }) }])?
+    assert count(sql"SELECT count(*) FROM touched")? == 0
+    assert load_library("u")?.cache.scans[0].last_success_at == .Some(1809)
+    // Each other part of a target is one, and goes to the file with the time of its scan.
+    let first = list[0].target ?? gn.library.Target { spec: .Uri("") }
+    let changed: Vec<gn.library.Target> = [
+        gn.library.Target { spec: .Uri("shop://other/1"), ..first.clone() }, gn.library.Target { available: false, ..first.clone() }
+        gn.library.Target { approved: false, ..first.clone() }, gn.library.Target { revision: first.revision + 1u64, ..first.clone() }
+    ]
+    for t in changed {
+        list[0].target = .Some(t.clone())
+        write([.StoreEntries { account: "u", store: "shop", entries: list.clone(), scan: .None }])?
+        let saved = load_library("u")?.cache.entries.filter(|e| e.key == "shop:1")
+        assert saved.len() == 1u64 && same_entry(saved[0], list[0]) && count(sql"SELECT reported_at FROM library_entry_targets WHERE entry_key = 'shop:1'")? == 1809
+    }
+    assert count(sql"SELECT count(*) FROM touched WHERE key = 'shop:1'")? == 4 && count(sql"SELECT count(*) FROM touched")? == 4
     list[1].install_dir = "/moved"
     write([.StoreEntries { account: "u", store: "shop", entries: list, scan: .None }])?
-    assert count(sql"SELECT count(*) FROM touched WHERE key = 'shop:2'")? == 1 && count(sql"SELECT count(*) FROM touched")? == 1
+    assert count(sql"SELECT count(*) FROM touched WHERE key = 'shop:2'")? == 1 && count(sql"SELECT count(*) FROM touched")? == 5
 }
 test "a scan writes only the games that changed" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { quiet_scan()? } }
 
@@ -503,7 +521,11 @@ fn adoption() needs { sql.Db } fails { sql.Error } {
     ])?
     let guest = load_library(GUEST)?
     assert guest.cache.facts == [fact]
+    // A trigger counts the games that the account gets: only the one that it did not have.
+    sql"CREATE TABLE got (key TEXT)".exec()?
+    sql"CREATE TRIGGER g AFTER INSERT ON library_entries BEGIN INSERT INTO got VALUES (new.entry_key); END".exec()?
     for _ in 0..2 { write([.Adopt("u")])? }
+    assert count(sql"SELECT count(*) FROM got")? == 1 && count(sql"SELECT count(*) FROM got WHERE key = 'shop:1'")? == 1
     let l = load_library("u")?
     assert l.play.sessions.len() == 1u64 && l.play.sessions[0].ended_at == .Some(400) && l.play.notes.len() == 1u64
     assert l.cache.entries.len() == 2u64 && l.cache.entries.any(|e| e.key == "shop:2" && e.install_dir == "/theirs")

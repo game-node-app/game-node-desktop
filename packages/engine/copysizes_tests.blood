@@ -1,0 +1,172 @@
+/// The sizes in the history of save copies: from the record of Ludusavi when it is certain, else from its plan.
+namespace gn.engine
+
+fn file_line(key: str, size: u64) -> str { "      $key:\n        hash: aa\n        size: $size\n" }
+
+fn copies_file(copies: Vec<str>) -> str { "---\nname: \"Odd: Game's #1\"\ndrives:\n  drive-0: \"\"\nbackups:\n${std.text.join(copies, "")}" }
+
+test "the record of Ludusavi gives the size of whole copies" {
+    let text = copies_file([
+        recorded("backup-1", [file_line("\"/s/a: b #c.sav\"", 5u64), file_line("/s/ação 日本.sav", 0u64), file_line("/s/same", 7u64), file_line("/s/same2", 7u64)])
+        recorded("backup-2.zip", [file_line("\"C:/Users/me/one [1].sav\"", 11u64)])
+        recorded("backup-3", [])
+    ])
+    let sizes = copy_sizes(text)
+    assert sizes.lookup("backup-1") == .Some(19u64) && sizes.lookup("backup-2.zip") == .Some(11u64)
+    // Without files there may be keys of the registry, and only the helper reads these.
+    assert sizes.lookup("backup-3") is .None && sizes.len() == 2u64
+    // The keys of the registry have no size, the files beside them do.
+    assert copy_sizes(text.replace("hash: ~", "hash: 0123")).lookup("backup-1") == .Some(19u64)
+}
+
+test "a copy whose size the record cannot prove is left to the helper" {
+    let good = recorded("backup-9", [file_line("/s/good", 3u64)])
+    let cases: Vec<Vec<str>> = [["/s/a/../b"], ["/s//a"], ["\"/s/end \""], ["/s/end\u{a0}"], ["\"/s/back\\\\slash\""], ["/s/<user>"], ["\"\\\\\\\\server\\\\share/a\""], ["relative"], ["c:/a"], ["'/s/a'"], ["/s/b", "/s/a"], ["/s/a", "/s/a"], ["/s//a", "/s/b"]]
+    for keys in cases {
+        let sizes = copy_sizes(copies_file([recorded("backup-1", [file_line(k, 0u64) for k in keys]), good.clone()]))
+        assert sizes.lookup("backup-1") is .None && sizes.lookup("backup-9") == .Some(3u64)
+    }
+    let huge = copy_sizes(copies_file([recorded("backup-1", [file_line("/s/a", std.u64.MAX), file_line("/s/b", 1u64)])]))
+    assert huge.is_empty()
+}
+
+test "a record in a layout that is not known gives no size" {
+    let one = recorded("backup-1", [file_line("/s/a", 3u64)])
+    let text = copies_file([one.clone()])
+    assert copy_sizes(text).len() == 1u64
+    // A copy of only the differences belongs to a whole copy.
+    assert copy_sizes(text.replace("    children: []", "    children:\n      - name: backup-1-diff")).is_empty()
+    assert copy_sizes(text.replace("    os: linux", "    comment: |-\n      files")).is_empty()
+    assert copy_sizes(text.replace("size: 3", "size: -3")).is_empty()
+    assert copy_sizes(text.replace("        hash: aa\n", "")).is_empty()
+    assert copy_sizes(copies_file([one.clone(), one.clone()])).is_empty()
+    assert copy_sizes(text.replace("\n", "\r\n")).is_empty()
+    assert copy_sizes("").is_empty() && copy_sizes("---\nname: x\nbackups: []\n").is_empty()
+    // The end of the file is missing.
+    assert copy_sizes(text[0u64..text.len() - 20u64].clone()).is_empty()
+}
+
+/// What the helper was asked since the last look.
+fn questions(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Vec<str> { std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.asked)) }
+
+test "the history asks the helper once and checks its version once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("gn-history")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
+            if std.os.windows() { return }
+            let dir = gn.os.Desk.folder(temp.path())?
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = "$dir/Portal/save.sav" })
+            put("$dir/fake-ludusavi", "one", true)
+            let x = saves_exec(dir)
+            for n in 0u64..3u64 {
+                put("$dir/Portal/save.sav", "save${"!".repeat(n)}", false)
+                assert execute(x, .Copy, "")?.state is .Successful
+            }
+            // The copy made before a restore has a folder of its own.
+            copy_tree("$dir/copies/manual/g1/p1", "$dir/copies/manual/g1/p1_recovery_ab")?
+            let _ = questions(lab)
+            let versions = history([x.clone()], [])?
+            assert versions.len() == 6u64 && versions.filter(|v| v.profile == "p1").map(|v| v.bytes) == [6u64, 5u64, 4u64]
+            assert questions(lab) == ["version", "list", "list"]
+            // Without the record each size comes from the plan, as before.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.helper_mode = "no record" })
+            assert history([x.clone()], [])?.all(|v| v.bytes == 4u64)
+            assert questions(lab) == ["version", "list", "plan", "plan", "plan", "list", "plan", "plan", "plan"]
+            // A helper that changed is checked again, and so is a file that cannot be read.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.helper_mode = "" })
+            let last = Checked {}
+            check_once(x, mut last)?
+            check_once(x, mut last)?
+            assert questions(lab) == ["version"]
+            std.sys.Fs.write("$dir/fake-ludusavi", std.bytes.of_str("two"))?
+            check_once(x, mut last)?
+            assert questions(lab) == ["version"]
+            std.sys.Fs.remove("$dir/fake-ludusavi")?
+            check_once(x, mut last)?
+            check_once(x, mut last)?
+            assert questions(lab) == ["version", "version"]
+        } }
+    }
+}
+
+/// The sizes in the history are the ones that the restore plan of the helper says; the ids that needed a plan.
+fn same_as_plan(x: Exec) -> Vec<str> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    let asked: Vec<str> = []
+    let list = history([x.clone()], [])?
+    assert !list.is_empty()
+    for v in list {
+        let y = Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: v.profile.clone(), ..x.save.p.clone() }, ..x.save.clone() }, ..x.clone() }
+        let plan = execute(y, .PlanRestore(v.id.clone()), "")?
+        assert v.bytes == number_of(part(part(plan.value, "overall"), "totalBytes"))
+        let place = text_of(part(part(part(execute(y, .History, "")?.value, "games"), x.save.p.title), "backupPath"))
+        if copy_sizes(std.sys.Fs.read_text(gn.os.join(place, "mapping.yaml")) ?? "").lookup(v.id) is .None { asked.push(v.id.clone()) }
+    }
+    asked
+}
+
+/// `GN_TEST_LUDUSAVI` names a Ludusavi 0.31.0 program; without it there is nothing to run.
+test "the sizes in the history are the ones of the restore plan" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let program = std.os.env("GN_TEST_LUDUSAVI") ?? ""
+        if program.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-real-sizes")?
+        defer temp.close()?
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests") } { provide { gn.os.Desk.Indoors } {
+            let dir = gn.os.Desk.folder(temp.path())?
+            let x = saves_exec(dir)
+            x.tool.helper = program.clone()
+            x.save.p.title = "Odd: Game's #1"
+            x.save.definition = "files:\n  \"<base>/saves\": {}\n"
+            let copies: u64 = 0
+            // Each round of files is added to the ones before, so each copy has a size of its own.
+            let rounds: Vec<Vec<str>> = [["empty.sav"], ["same1", "same2", "deep/er/one [1].sav"], ["a: b #c.sav", "ação 日本 😀.sav", "- dash", "? q", "{x}", "${"long".repeat(40u64)}.sav"], ["it's \"q\".sav", "tab\there", "セーブ"]]
+            for names in rounds {
+                for n in names { put("$dir/Portal/saves/$n", if n == "empty.sav" { "" } else if n.starts_with("same") { "same" } else { n }, false) }
+                // The helper names a copy by its second.
+                std.tasks.sleep(std.time.millis(1100))?
+                assert execute(x, .Copy, "")?.state is .Successful
+                copies += 1u64
+                // The names with escapes in the last round are for the helper; the rest comes from the record.
+                assert same_as_plan(x)?.len() == (if copies == 4u64 { 1u64 } else { 0u64 })
+            }
+            let list = history([x.clone()], [])?
+            assert list.len() == 4u64 && list[3].bytes == 0u64 && list[2].bytes == 27u64
+            put("$dir/Portal/saves/same1", "changed", false)
+            // A restore first keeps the present saves in a copy of its own.
+            std.tasks.sleep(std.time.millis(1100))?
+            assert execute(x, .Restore(list[1].id.clone()), "")?.state is .Successful
+            let _ = same_as_plan(x)?
+            assert history([x.clone()], [])?.len() == 5u64
+            // Damaged and missing files of copies change neither answer.
+            let active = copies_at(x.dest, x.game.r.id, x.save.p.id)?
+            let place = text_of(part(part(part(execute(x, .History, "")?.value, "games"), x.save.p.title), "backupPath"))
+            assert place.starts_with(active)
+            std.sys.Fs.remove_tree(gn.os.join(place, list[1].id))?
+            put("$place/${list[2].id}/drive-0$dir/Portal/saves/same1", "damaged and longer", false)
+            assert same_as_plan(x)?.len() == 1u64
+            // Older or strange records: a zip name, keys of the registry, a copy of differences.
+            let record = gn.os.join(place, "mapping.yaml")
+            let text = std.sys.Fs.read_text(record)?
+            put(record, text.replace(list[2].id, "${list[2].id}.zip").replace("hash: ~", "hash: 0123"), false)
+            assert same_as_plan(x)?.len() == 1u64
+            let whole = "  - name: backup-1\n    when: \"2026-01-01T00:00:01Z\"\n    files:\n      /s/a:\n        hash: aa\n        size: 3\n      /s/b:\n        hash: bb\n        size: 4\n    registry:\n      hash: ~\n    children:\n      - name: backup-1-diff\n        when: \"2026-01-01T00:00:02Z\"\n        files:\n          /s/a: ~\n          /s/c:\n            hash: cc\n            size: 9\n        registry: ~\n"
+            put(record, "---\nname: \"Odd: Game's #1\"\ndrives:\n  drive-0: \"\"\nbackups:\n$whole", false)
+            assert same_as_plan(x)?.len() == 2u64
+            assert history([x.clone()], [])?.any(|v| v.id == "backup-1-diff" && v.bytes == 13u64)
+            // Two paths that the helper reads as one place.
+            put(record, copies_file([recorded("backup-1", [file_line("/s/a", 3u64), file_line("/s//b", 4u64), file_line("/s/b", 5u64)])]), false)
+            assert same_as_plan(x)?.len() == 1u64
+            put(record, copies_file([recorded("backup-1", [file_line("/s/end", 3u64), file_line("\"/s/end \"", 4u64), file_line("/s/end\u{a0}", 5u64)])]), false)
+            assert same_as_plan(x)?.len() == 1u64
+            // A record that is broken or gone hides the copies, as before; the one from before the restore has its own record.
+            for bad in ["backups: [", ""] {
+                put(record, bad, false)
+                let now = try { history([x.clone()], [])?.len() } catch { _ => 0u64 }
+                assert now <= 1u64
+            }
+        } }
+    }
+}

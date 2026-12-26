@@ -166,11 +166,33 @@ fn ask_helper(x: Exec, args: Vec<str>, seconds: u64) -> (std.json.Value, str) ne
     (v, text)
 }
 
-fn execute(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
-    let title = x.save.p.title.clone()
-    if title.trim().is_empty() { fail LocalError { text: bad_target() } }
+fn check_version(x: Exec) -> () needs { gn.os.Desk } fails { LocalError } {
     let (code, version) = helper(x, ["--version"], gn.os.SHORT_RUN)?
     if code != 0 || version.trim() != HELPER_VERSION { fail bad(.HelperFailed, "incompatible backup helper version") }
+}
+
+/// The helper file whose version was checked last, for questions that follow each other.
+struct Checked { path: str = "", file: Option<std.sys.Stat> = .None }
+
+/// Checks the version, but not again for the file that was just checked. A file that changed, that is a link or
+/// that cannot be read is checked each time. The file is looked at first, so a change during the check shows up later.
+fn check_once(x: Exec, mut last: Checked) -> () needs { gn.os.Desk, std.sys.Fs } fails { LocalError } {
+    let now: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(x.tool.helper)?) } catch { _ => .None }
+    if now is .Some(a) && a.kind is .File && last.file is .Some(b) && a == b && last.path == x.tool.helper { return }
+    last = Checked {}
+    check_version(x)?
+    last = Checked { path: x.tool.helper.clone(), file: now }
+}
+
+fn execute(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    check_version(x)?
+    execute_checked(x, op, job)?
+}
+
+/// `execute` after the check of the helper's version.
+fn execute_checked(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    let title = x.save.p.title.clone()
+    if title.trim().is_empty() { fail LocalError { text: bad_target() } }
     let active = copies_at(x.dest, x.game.r.id, x.save.p.id)?
     if op is .History && !there(active) { return Report { state: .Successful, value: .Null, text: "{\"games\":{}}" } }
     mend(active)?
@@ -373,13 +395,21 @@ pub fn copy_time(t: str) -> Option<i64> {
     .Some(days * 86_400 + n[3] * 3_600 + n[4] * 60 + n[5])
 }
 
-fn read_versions(x: Exec, metas: Vec<gn.store.Meta>, mut out: Vec<gn.contract.BackupVersion>) -> () needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
-    let r = execute(x, .History, "")?
-    if part(part(part(r.value, "games"), x.save.p.title), "backups") is .List { items } {
+fn read_versions(x: Exec, metas: Vec<gn.store.Meta>, mut last: Checked, mut out: Vec<gn.contract.BackupVersion>) -> () needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    check_once(x, mut last)?
+    let r = execute_checked(x, .History, "")?
+    let game = part(part(r.value, "games"), x.save.p.title)
+    if part(game, "backups") is .List { items } {
+        // The helper may bring the record up to date while it lists the copies, so the record is read after it.
+        let at = text_of(part(game, "backupPath"))
+        let sizes = if is_full_path(at) { copy_sizes(std.sys.Fs.read_text(gn.os.join(at, "mapping.yaml")) ?? "") } else { Map.new<str, u64>() }
         for n in 0..items.len() {
             let id = text_of(part(items[n], "name"))
             if id.is_empty() { continue }
-            let size = number_of(part(part(execute(x, .PlanRestore(id.clone()), "")?.value, "overall"), "totalBytes"))
+            let size = match sizes.lookup(id) {
+                .Some(known) => known
+                .None => { check_once(x, mut last)?; number_of(part(part(execute_checked(x, .PlanRestore(id.clone()), "")?.value, "overall"), "totalBytes")) }
+            }
             let when = text_of(part(items[n], "when"))
             let v = gn.contract.BackupVersion { installation: x.game.r.id.clone(), profile: x.save.p.id.clone(), destination: x.dest.clone(), id: id.clone(), label: if when.is_empty() { id.clone() } else { when.clone() }, bytes: size, created_at: copy_time(when) }
             for m in metas { if m.profile == x.save.p.id && m.backup == id { v.reason = .Some(m.reason); v.play_seconds = m.seconds; if v.created_at is .None { v.created_at = .Some(m.created) } } }
@@ -390,12 +420,13 @@ fn read_versions(x: Exec, metas: Vec<gn.store.Meta>, mut out: Vec<gn.contract.Ba
 
 fn history(list: Vec<Exec>, metas: Vec<gn.store.Meta>) -> Vec<gn.contract.BackupVersion> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
     let out: Vec<gn.contract.BackupVersion> = []
+    let last = Checked {}
     for x in list {
-        read_versions(x, metas, mut out)?
+        read_versions(x, metas, mut last, mut out)?
         // The copies made before a restore stand beside the rule they came from.
         let dir = copies_home(x.dest, x.game.r.id)
         for e in (std.sys.Fs.list(dir) ?? []) {
-            if e.kind is .Dir && e.name.starts_with("${x.save.p.id}_recovery_") && plain_id(e.name) { read_versions(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: e.name.clone(), ..x.save.p.clone() }, ..x.save.clone() }, ..x.clone() }, metas, mut out)? }
+            if e.kind is .Dir && e.name.starts_with("${x.save.p.id}_recovery_") && plain_id(e.name) { read_versions(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: e.name.clone(), ..x.save.p.clone() }, ..x.save.clone() }, ..x.clone() }, metas, mut last, mut out)? }
         }
     }
     out.sort_by(|a, b| { let c = (b.created_at ?? 0).cmp(a.created_at ?? 0); if c != Ordering.Equal { c } else { b.label.cmp(a.label) } })

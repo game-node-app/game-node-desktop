@@ -436,7 +436,7 @@ test "every Save of the game editor gets an answer" {
     }
 }
 /// A backup helper in the place of Ludusavi 0.31.0, for one game with one save file. `mode` makes it fail on purpose:
-/// "cut restore" ends in the middle of a restore, "bad plan" fails the restore preview, "late copy" is a copy that
+/// "no record" says nothing of the place of the copies, "cut restore" ends in the middle of a restore, "bad plan" fails the restore preview, "late copy" is a copy that
 /// reaches its limit.
 fn fake_ludusavi(args: Vec<str>, mode: str, file: str) -> (i64, str) needs { std.sys.Fs } fails { gn.os.DeskError } {
     if args.contains("--version") { return (0, "ludusavi 0.31.0\n") }
@@ -450,7 +450,8 @@ fn fake_ludusavi(args: Vec<str>, mode: str, file: str) -> (i64, str) needs { std
         if args.contains("backups") {
             let list: Vec<str> = []
             for n in names { list.push("{\"name\":${std.json.encode(n)},\"when\":\"2026-01-01T00:00:0${n[n.len() - 1u64..n.len()]}Z\"}") }
-            return (0, "{\"games\":{${std.json.encode(title)}:{\"backups\":[${std.text.join(list, ",")}]}}}")
+            let place = if mode == "no record" { "" } else { "\"backupPath\":${std.json.encode(copies)}," }
+            return (0, "{\"games\":{${std.json.encode(title)}:{$place\"backups\":[${std.text.join(list, ",")}]}}}")
         }
         if args.contains("backup") {
             if args.contains("--preview") { return (0, report) }
@@ -458,6 +459,9 @@ fn fake_ludusavi(args: Vec<str>, mode: str, file: str) -> (i64, str) needs { std
             let one = gn.os.join(copies, "backup-${names.len() + 1u64}")
             std.sys.Fs.make_dir_all(one)?
             std.sys.Fs.write(gn.os.join(one, "save.sav"), std.sys.Fs.read(file)?)?
+            let record = gn.os.join(copies, "mapping.yaml")
+            let known = std.sys.Fs.read_text(record) ?? "---\nname: $title\ndrives:\n  drive-0: \"\"\nbackups:\n"
+            std.sys.Fs.write(record, std.bytes.of_str("$known${recorded("backup-${names.len() + 1u64}", ["      $file:\n        hash: aa\n        size: ${std.sys.Fs.stat(file)?.len}\n"])}"))?
             return (0, report)
         }
         if args.contains("restore") {
@@ -468,6 +472,9 @@ fn fake_ludusavi(args: Vec<str>, mode: str, file: str) -> (i64, str) needs { std
     } catch { std.sys.IoError { .. } => fail gn.os.DeskError.Failed, e => fail e }
     fail gn.os.DeskError.Failed
 }
+
+/// One copy in the record of Ludusavi; `files` are its lines.
+fn recorded(id: str, files: Vec<str>) -> str { "  - name: $id\n    when: \"2026-01-01T00:00:01Z\"\n    os: linux\n    files:${if files.is_empty() { " {}\n" } else { "\n${std.text.join(files, "")}" }}    registry:\n      hash: ~\n    children: []\n" }
 
 /// The computer of `Desk.Indoors`, with `fake_ludusavi` as the backup helper.
 layer gn.os.Desk.Saves(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk needs { gn.os.Desk, std.sys.Fs } {
@@ -485,7 +492,7 @@ layer gn.os.Desk.Saves(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk ne
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { gn.os.Desk.unpack(archive, dest, limit)? }
     fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } {
         if args.is_empty() || !args[0].ends_with("fake-ludusavi") { fail gn.os.DeskError.NotFound }
-        let (mode, file) = std.sync.Shared.with_mutex(lab, |mut l| { l.limits.push(seconds); (l.helper_mode.clone(), l.save_file.clone()) })
+        let (mode, file) = std.sync.Shared.with_mutex(lab, |mut l| { l.limits.push(seconds); l.asked.push(if args.contains("--version") { "version" } else if args.contains("backups") { "list" } else if args.contains("--preview") { "plan" } else { "write" }); (l.helper_mode.clone(), l.save_file.clone()) })
         fake_ludusavi(args, mode, file)?
     }
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }

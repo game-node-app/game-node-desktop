@@ -72,7 +72,7 @@ fn times(list: [str], x: str) -> u64 { let n = 0u64; for y in list { if y == x {
 fn console_of(consoles: [ConsoleData], id: str) -> Option<ConsoleData> { for c in consoles { if c.id == id { return .Some(c.clone()) } }; .None }
 
 /// What a place for saves starts with. It names a folder below it, so that a copy never has the whole of one.
-const SAVE_ROOTS: [str; 5] = ["{program}", "{documents}", "{appdata}", "{localappdata}", "{home}"]
+const SAVE_ROOTS: [str; 7] = ["{program}", "{documents}", "{appdata}", "{localappdata}", "{home}", "{config}", "{data}"]
 
 fn system_problems(at: str, s: SystemData, cores: bool, mut out: Vec<str>) {
     if s.programs.is_empty() { out.push("$at has no program") }

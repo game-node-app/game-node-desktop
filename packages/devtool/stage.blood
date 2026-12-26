@@ -285,15 +285,18 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     if windows {
         let _ = sign_programs(["$out/${p.place}" for p in list], top)?
         copy_if_changed("$top/vendor/webview2/x64/WebView2Loader.dll", "$out/WebView2Loader.dll")?
-        let cache = "$top/dist/backup-assets"
-        backup_assets(cache)?
-        for f in files_in(cache)? {
-            if f != "build-inputs.json" && !f.starts_with(".zip-cache/") { copy_if_changed("$cache/$f", "$out/backup-assets/$f")? }
-        }
     } else {
         copy_if_changed("$top/vendor/ui/linux/third_party/wgpu/lib/libwgpu_native.so", "$out/lib/libwgpu_native.so")?
         copy_if_changed("$top/packages/gamenode/assets/gamenode.png", "$out/gamenode.png")?
         copy_if_changed("$top/packaging/linux/gamenode.desktop", "$out/gamenode.desktop")?
+    }
+    let cache = "$top/dist/backup-assets-$system"
+    backup_assets(cache, windows)?
+    for f in files_in(cache)? {
+        if f != "build-inputs.json" && !f.starts_with(".zip-cache/") {
+            copy_if_changed("$cache/$f", "$out/backup-assets/$f")?
+            if !windows && f == "ludusavi" { let _ = run(["chmod", "755", "$out/backup-assets/$f"], top)? }
+        }
     }
     let art = "$top/packages/uikit/assets"
     for f in files_in(art)? {

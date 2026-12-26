@@ -837,3 +837,30 @@ test "a read of the account library without an answer comes again soon, and lose
     for _ in 0..1000u64 { m.now += 1; m.send_waiting() }
     assert m.account_op == 0u64 && m.account_entries.len() == 2u64
 }
+
+/// Answers one question as `t_answer` does, with a cover in between.
+fn t_answer_and_cover(mut m: Machine, n: u64) {
+    t_answer(mut m, t_open(m)[0], n)
+    if !m.cover_running.is_empty() { let id = m.cover_running[0]; m.event(.CoverDone { game_id: id, file: .Some("$id.jpg") }) }
+}
+
+test "the answers of a first match make the rows once for each picture, and the last one settles" {
+    let m = t_library(1400u64)
+    let _ = t_view(mut m)
+    let made = m.generation
+    while m.lookup_waiting.len() > 0u64 { t_answer_and_cover(mut m, 1400u64) }
+    assert m.generation == made
+    // What the user sees is up to date all the same.
+    let v = t_view(mut m)
+    assert m.generation == made + 1u64 && v.rows.filter(|r| r.status.game_id() is .Some(_)).len() == m.autos.len()
+    // A selection still hears of its match at once.
+    let last = m.lookups.lookup(t_open(m)[0]) ?? Lookup {}
+    m.apply(.Select { key: "steam:${last.uids[0]}", mode: .Replace })
+    m.fx.clear()
+    t_answer(mut m, t_open(m)[0], 1400u64)
+    assert !m.lookups.is_empty() && t_read_op(m) != 0u64
+    // The answer that ends the match settles, also when it is a failure.
+    m.apply(.ClearSelection)
+    while !m.lookups.is_empty() { t_no_answer(mut m, t_open(m)[0], .Unavailable, 0) }
+    assert !m.rows_stale
+}

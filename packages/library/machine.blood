@@ -1259,6 +1259,7 @@ fn dispatch(mut m: Machine, input: gn.contract.LibraryInput) {
 }
 
 pub fn Machine.event(mut m: Machine, move ev: Event) {
+    let matching = ev is .LookedUp { .. } | .CoverDone { .. }
     match move ev {
         .CacheLoaded { op, cache } => cache_loaded(mut m, op, move cache)
         .ScanStarted { op, provider } => { if op == m.scan_op && m.scan_waiting.contains(provider) { set_progress(mut m, provider, .Scanning, .None) } }
@@ -1294,5 +1295,8 @@ pub fn Machine.event(mut m: Machine, move ev: Event) {
         }
         .ViewSaved { op, id } => view_saved(mut m, op, id)
     }
+    // `settle` makes all rows again. The first match has hundreds of answers and nothing is selected, so the last
+    // answer settles for all of them. The next picture makes its rows itself.
+    if matching && !m.lookups.is_empty() && m.selected.len() == 0u64 { return }
     settle(mut m)
 }

@@ -29,7 +29,11 @@ SHALL NOT be needed to list the games installed on this PC.
 
 #### Scenario: Epic Games on Linux
 - **WHEN** the application runs on Linux
-- **THEN** the Epic provider is not loaded, so no Epic account card exists
+- **THEN** the Epic provider is loaded, and its account card offers sign-in as on Windows
+
+#### Scenario: GOG on Linux
+- **WHEN** the application runs on Linux
+- **THEN** the GOG provider is not loaded, so no GOG account card exists
 
 ### Requirement: Isolated web sign-in window
 

@@ -627,3 +627,34 @@ O modal SHALL usar apenas os tokens de estilo compartilhados do aplicativo. Isso
 #### Scenario: Funcionalidade web ausente
 - **WHEN** o modal é inspecionado
 - **THEN** não há Premium, edição de perfil, notificações, limite de espaço de backups nem MCP, e nenhuma etiqueta "NOVO"
+
+### Requirement: Mensagem só depois do resultado
+Salvar as configurações de backup e sair de uma loja SHALL mostrar a mensagem de sucesso só depois do resultado. Se a gravação for recusada, os valores digitados SHALL continuar pendentes e o motivo SHALL aparecer. Um interruptor que aplica na hora SHALL NOT mostrar mensagem de sucesso.
+
+#### Scenario: Pasta de backup recusada
+- **WHEN** o usuário salva uma pasta de destino que o aplicativo recusa
+- **THEN** só o erro aparece, e a barra de alterações continua com o valor digitado
+
+#### Scenario: Credencial que não pôde ser apagada
+- **WHEN** o usuário sai de uma loja e os dados de acesso não podem ser apagados
+- **THEN** uma mensagem de erro diz isso, sem mensagem de sucesso
+
+#### Scenario: Interruptor de sincronização
+- **WHEN** o usuário liga a sincronização com o GameNode
+- **THEN** o interruptor mostra o novo estado e nenhum toast aparece
+
+### Requirement: A failed preference goes back alone
+When saving a preference fails, or the system refuses to apply it, the application SHALL put back only that preference, on the screen and in the saved data, and SHALL keep every other setting changed since. If the user has already chosen another value for it, that value SHALL stay. After a failure, the start entry of Windows SHALL be written again to agree with the saved preference. Correcting a failure SHALL NOT start another correction.
+
+#### Scenario: Windows refuses the start entry
+- **WHEN** the user turns "Start with Windows" on, then turns the status bar off, and the start entry cannot be written
+- **THEN** "Start with Windows" goes back to off with a message, and the status bar stays off
+- **AND** both values are the same after a restart
+
+#### Scenario: Another choice in the meantime
+- **WHEN** the change to one language fails after the user chose a second language
+- **THEN** the second language stays
+
+#### Scenario: Only the saved data fails
+- **WHEN** the start entry was written but the preference could not be saved
+- **THEN** the preference goes back and the application writes the start entry again with the old value

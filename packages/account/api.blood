@@ -21,10 +21,13 @@ pub struct Api {
     pub session_no: u64 = 0
 }
 
-fn send(api: Api, method: str, path: str, body: str) -> gn.net.Response needs { gn.net.Http } fails { gn.net.NetError } {
+fn send(api: Api, method: str, path: str, body: str) -> gn.net.Response needs { gn.net.Http } fails { gn.net.NetError } { send_with(api, method, path, body, [])? }
+
+fn send_with(api: Api, method: str, path: str, body: str, more: Vec<(str, str)>) -> gn.net.Response needs { gn.net.Http } fails { gn.net.NetError } {
     let headers: Vec<(str, str)> = [("capacitor-origin", NATIVE_ORIGIN.clone())]
     if !api.token.is_empty() { headers.push(("authorization", "Bearer ${api.token}")) }
     if !body.is_empty() { headers.push(("content-type", "application/json")) }
+    for h in more { headers.push(h.clone()) }
     gn.net.Http.send(gn.net.Request { url: "${api.base}/v1/$path", method: method.clone(), headers, body: std.bytes.of_str(body), agent: api.agent.clone(), total_ms: 20_000, max_bytes: 16_777_216 })?
 }
 

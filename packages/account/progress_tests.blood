@@ -1,0 +1,65 @@
+/// The tables and the progress of RetroAchievements against a small HTTP server on this computer.
+namespace gn.account
+
+const TABLE: str = "{\"games\":[{\"id\":319,\"title\":\"Chrono Trigger\",\"hashes\":[\"a2bc447961e52fd2227baed164f729dc\",\"short\"]},{\"id\":\"7\",\"title\":\"Other\",\"hashes\":[]}]}"
+const WON: str = "{\"account\":{\"id\":\"01PLAYER\",\"name\":\"Player\"},\"achievements\":[{\"id\":\"9\",\"name\":\"Rare\",\"description\":\"Collect\",\"points\":5,\"iconUrl\":\"https://media.retroachievements.org/Badge/1.png\",\"globalPercentage\":42.5,\"unlockedAt\":\"2025-11-15T12:00:00.000Z\"},{\"id\":\"10\",\"name\":\"Next\",\"description\":\"\",\"points\":10,\"iconUrl\":null,\"globalPercentage\":null,\"unlockedAt\":null}]}"
+
+/// Answers one request for each of `answers`: the status, more headers and the body.
+fn progress_server(l: std.os.Fd, answers: Vec<(u32, str, str)>, log: std.sync.Shared<std.sync.Mutex<Vec<str>>>) needs { std.sys.Net } {
+    for a in answers {
+        let c = try { std.sys.Net.accept(l)? } catch { _ => return }
+        let more = try {
+            let all = heard(c)?
+            if !all.is_empty() {
+                std.sync.Shared.with_mutex(log, |mut x| x.push(all.clone()))
+                std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 ${a.0} X\r\nContent-Type: application/json\r\n${a.1}Content-Length: ${a.2.len()}\r\nConnection: close\r\n\r\n${a.2}"))?
+            }
+            !all.is_empty()
+        } catch { _ => true }
+        std.sys.Net.close_quiet(move c)
+        if !more { return }
+    }
+}
+
+fn progress_fails(api: Api) -> ProgressError needs { gn.net.Http } { try { let _ = api.progress(319u64)?; ProgressError.Rejected } catch { e => e } }
+fn table_fails(api: Api) -> gn.contract.ApiError needs { gn.net.Http } { try { let _ = api.hash_table(7u64, "")?; gn.contract.ApiError.Rejected } catch { e => e } }
+
+test "tables and progress come from a server, and each status has its meaning" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { gn.net.Http.Live } { provide { Hasty } {
+        let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move l)
+        let log = std.sync.Shared.new_mutex<Vec<str>>([])
+        defer std.sync.Shared.release_mutex(move log)
+        let api = Api { base: "http://127.0.0.1:${std.sys.Net.local_port(l)?}", token: "t", user: "u1" }
+        let answers: Vec<(u32, str, str)> = [
+            (200u32, "ETag: \"one\"\r\n", TABLE.clone()), (304u32, "", ""), (401u32, "", ""), (404u32, "", "{}"), (503u32, "", "{}"), (200u32, "", "<html>")
+            (200u32, "", WON.clone()), (200u32, "", "{\"account\":{\"id\":\"01PLAYER\",\"name\":\"Player\"},\"achievements\":[]}")
+            (401u32, "", ""), (404u32, "", "{}"), (409u32, "", "{\"code\":\"not_connected\"}"), (409u32, "", "{}")
+            (429u32, "Retry-After: 45\r\n", "{}"), (429u32, "", "{}"), (503u32, "", "{}"), (400u32, "", "{}"), (200u32, "", "{\"achievements\":[]}")
+        ]
+        let count = answers.len()
+        scope {
+            let server = fork { progress_server(l, answers, log) }
+            defer { stop(l); server.join_ok() }
+            let .Table { mark, games } = api.hash_table(3u64, "")? else { assert false; return }
+            assert mark == "\"one\"" && games.len() == 2u64 && games[0].id == 319u64 && games[0].title == "Chrono Trigger" && games[0].hashes == ["a2bc447961e52fd2227baed164f729dc"] && games[1].id == 7u64
+            assert api.hash_table(3u64, mark)? is .Same
+            assert table_fails(api) is .Rejected
+            assert table_fails(api) is .Failed
+            assert table_fails(api) is .Unavailable
+            assert table_fails(api) is .Failed
+            let p = api.progress(319u64)?
+            assert p.account == "01PLAYER" && p.achievements.len() == 2u64
+            assert p.achievements[0] == gn.contract.AchievementRecord { id: "9", name: "Rare", description: "Collect", icon_file: .Some("https://media.retroachievements.org/Badge/1.png"), unlocked: true, unlocked_at: .Some(1_763_208_000), global_centi: .Some(4250u64), points: .Some(5u64) }
+            assert p.achievements[1] == gn.contract.AchievementRecord { id: "10", name: "Next", points: .Some(10u64), position: 1u64 }
+            assert api.progress(319u64)?.achievements.is_empty()
+            for want in [ProgressError.Rejected, .Unknown, .NotConnected, .Failed, .Wait(45), .Wait(0), .Unavailable, .Failed, .Failed, .Unavailable] { assert progress_fails(api) == want }
+        }
+        std.sync.Shared.with_mutex(log, |mut x| {
+            assert x.len() == count
+            assert x[0].starts_with("GET /v1/retroachievements/consoles/3/hashes HTTP/1.1\r\n") && !std.text.lower(x[0]).contains("if-none-match")
+            assert std.text.lower(x[1]).contains("if-none-match: \"one\"\r\n")
+            assert x[6].starts_with("GET /v1/retroachievements/games/319/progress HTTP/1.1\r\n") && std.text.lower(x[6]).contains("authorization: bearer t\r\n")
+        })
+    } } }
+}

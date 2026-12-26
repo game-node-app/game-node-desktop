@@ -1,0 +1,147 @@
+/// Answers that change a few rows: the rows and the query must stay the same as after a full rebuild.
+namespace gn.library
+
+const T_SHOPS: [str; 3] = ["steam", "epic", "gog"]
+
+/// `n` entries in three stores. Two entries at a distance of `n / 2` are copies of one game, and each eleventh has no game.
+fn t_answers(n: u64) -> Machine {
+    let m = Machine { now: 1_700_000_000, access: .Verified, favorites_active: true }
+    m.set_providers([ProviderRef { id: s.clone(), name: s.clone(), has_catalog: true } for s in T_SHOPS])
+    m.set_account("ana")
+    let c = Cache {}
+    for i in 0..n {
+        let key = t_answer_key(i)
+        c.entries.push(Entry { key: key.clone(), provider: T_SHOPS[i % 3u64].clone(), store_id: "$i", name: .Some("Game ${i * 7u64 % n}"), installed: i % 2u64 == 0u64, owned: i % 5u64 != 0u64, first_seen: 1_699_000_000 + i.to_i64() })
+        if i % 11u64 != 10u64 { c.chosen.push(Chosen { entry_key: key, game_id: .Some(t_answer_game(n, i)), chosen_at: 1 }) }
+    }
+    for g in 0..n / 2u64 { c.games.push(Game { id: 100u64 + g, name: "Match ${g * 5u64 % n}", release_year: .Some(1985 + g.to_i64()), cover_url: .Some("//images.igdb.com/igdb/image/upload/t_thumb/co$g.jpg") }) }
+    m.event(.CacheLoaded { op: m.op, cache: move c })
+    for f in m.fx.clone() { if f is .SyncFavorites(op) { m.event(.FavoritesSynced { op, ids: [], error: .None }) } }
+    m.fx.clear()
+    m
+}
+fn t_answer_key(i: u64) -> str { entry_key(T_SHOPS[i % 3u64], "$i") }
+fn t_answer_game(n: u64, i: u64) -> u64 { 100u64 + i % (n / 2u64) }
+
+/// The shown library is the one that a machine without rows makes from the same facts.
+fn t_same_as_rebuilt(mut m: Machine) -> bool {
+    let full = m.clone()
+    full.drop_rows()
+    let (a, b) = (t_view(mut m), t_view(mut full))
+    a.generation = 0u64
+    b.generation = 0u64
+    m.rows == full.rows && a == b
+}
+
+/// The cover that the row of an entry shows, and the one of its game.
+fn t_covers(m: Machine, key: str) -> (str, str) {
+    for r in m.rows { if r.key == key { return (r.cover_file.clone() ?? "", r.game_cover_file.clone() ?? "") } }
+    ("no row", "")
+}
+
+test "a cover that arrives changes only the rows of its game" {
+    let m = t_answers(24u64)
+    m.set_cover("steam:0", .Some("mine.webp"))
+    let _ = t_view(mut m)
+    let made = m.generation
+    // Entries 0 and 12 are one game.
+    m.event(.CoverDone { game_id: 100u64, file: .Some("a.jpg") })
+    // The cover that the user chose stays, and the other copy shows the cover of the game.
+    assert t_covers(m, "steam:0") == ("mine.webp", "a.jpg")
+    assert t_covers(m, "steam:12") == ("a.jpg", "a.jpg")
+    // A download that fails keeps the cover before it.
+    m.event(.CoverDone { game_id: 100u64, file: .None })
+    assert t_covers(m, "steam:12") == ("a.jpg", "a.jpg")
+    // A game that is not in the library, and one that nobody knows.
+    m.event(.CoverDone { game_id: 9999u64, file: .Some("b.jpg") })
+    assert t_same_as_rebuilt(mut m)
+    assert m.generation == made
+    // Without the chosen cover the entry shows the one that came in the meantime.
+    m.set_cover("steam:0", .None)
+    let _ = t_view(mut m)
+    assert t_covers(m, "steam:0") == ("a.jpg", "a.jpg")
+}
+
+test "the copy of a game that the list, the details and the first page show gets the cover" {
+    let m = t_answers(20u64)
+    // Entries 2 and 12 are copies of one game in two stores.
+    let play: Map<str, gn.contract.PlaytimeView> = Map.new()
+    play.insert("gog:2", gn.contract.PlaytimeView { source: .Internal, seconds: .Some(60), last_played_at: .Some(1_699_999_000) })
+    m.set_playtime(move play)
+    m.apply(.SetDetailOpen(true))
+    for key in ["gog:2", "steam:12"] {
+        m.apply(.SelectCopy { game_id: 102u64, key: key.clone() })
+        let _ = t_view(mut m)
+        let made = m.generation
+        m.event(.CoverDone { game_id: 102u64, file: .Some("$key.jpg") })
+        let v = t_view(mut m)
+        let file = Option.Some("$key.jpg")
+        assert m.generation == made
+        assert v.rows.any(|r| r.key == key && r.cover_file == file && r.copies.len() == 2u64)
+        assert v.detail is .Some(d) && d.row.key == key && d.row.cover_file == file
+        assert v.home.last is .Some(g) && g.cover_file == file
+        assert t_same_as_rebuilt(mut m)
+    }
+}
+
+test "the answer for a favorite makes no new rows, and another choice does" {
+    let m = t_answers(24u64)
+    m.apply(.SetScope(.Favorites))
+    for key in ["steam:0", "epic:1"] {
+        m.fx.clear()
+        m.apply(.SetFavorites { keys: [key.clone()], favorite: true })
+        let _ = t_view(mut m)
+        let made = m.generation
+        for f in m.fx.clone() { if f is .PushFavorite { op, game_id, favorite } { m.event(.FavoritePushed { op, game_id, favorite, error: .None }) } }
+        assert t_same_as_rebuilt(mut m)
+        assert m.generation == made
+    }
+    assert t_view(mut m).rows.len() == 2u64
+    assert m.favorites.lookup(100u64) is .Some(f) && f.on && !f.pending
+    // GameNode says that one of them is no favorite any more, and that another game is one.
+    m.fx.clear()
+    m.request_favorites()
+    for f in m.fx.clone() { if f is .SyncFavorites(op) { m.event(.FavoritesSynced { op, ids: [101u64, 105u64], error: .None }) } }
+    let v = t_view(mut m)
+    assert v.rows.len() == 2u64 && !v.rows.any(|r| r.status.game_id() == Option.Some(100u64)) && v.rows.any(|r| r.status.game_id() == Option.Some(105u64))
+    assert t_same_as_rebuilt(mut m)
+}
+
+fn t_next(mut seed: u64, most: u64) -> u64 {
+    seed = (seed * 1_103_515_245u64 + 12_345u64) % 2_147_483_648u64
+    seed / 65_536u64 % most
+}
+
+test "after any mix of answers and actions the library is the one of a full rebuild" {
+    for run in 0..12u64 {
+        let seed = run * 7_919u64 + 17u64
+        let n = 12u64 + t_next(mut seed, 40u64)
+        let m = t_answers(n)
+        for step in 0..60u64 {
+            let i = t_next(mut seed, n)
+            let key = t_answer_key(i)
+            let game_id = t_answer_game(n, i)
+            match t_next(mut seed, 16u64) {
+                0u64 | 1u64 | 2u64 | 3u64 => m.event(.CoverDone { game_id, file: .Some("c$step.jpg") })
+                4u64 => m.event(.CoverDone { game_id, file: .None })
+                5u64 => m.set_cover(key, if step % 3u64 == 0u64 { .None } else { .Some("own$step.webp") })
+                6u64 => m.apply(.SetFavorites { keys: [key, t_answer_key((i + 5u64) % n)], favorite: step % 3u64 != 0u64 })
+                7u64 | 8u64 => {
+                    for f in std.mem.take(mut m.fx) {
+                        if f is .PushFavorite { op, game_id: id, favorite } { m.event(.FavoritePushed { op, game_id: id, favorite, error: if t_next(mut seed, 4u64) == 0u64 { .Some(.Unavailable) } else { .None } }) }
+                    }
+                }
+                9u64 => m.apply(.SetHidden { keys: [key], hidden: step % 2u64 == 0u64 })
+                10u64 => m.apply(.Select { key, mode: .Replace })
+                11u64 => m.apply(.SelectCopy { game_id, key })
+                12u64 => m.apply(.SetScope(if step % 2u64 == 0u64 { .Favorites } else { .All }))
+                13u64 => m.apply(.SetCombineDuplicates(step % 2u64 == 0u64))
+                14u64 => choose(mut m, key, if step % 4u64 == 0u64 { .None } else { .Some(t_answer_game(n, i + 1u64)) }, false)
+                _ => if step % 2u64 == 0u64 { m.drop_rows() } else { m.apply(.SetDetailOpen(step % 4u64 == 1u64)) }
+            }
+            // Sometimes several answers come before the next picture.
+            if t_next(mut seed, 3u64) != 0u64 { assert t_same_as_rebuilt(mut m) }
+        }
+        assert t_same_as_rebuilt(mut m)
+    }
+}

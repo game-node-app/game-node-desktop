@@ -183,6 +183,14 @@ test "sign-in, scan, matching, the store account and play time work together" {
             assert row(c, "shop:30") is .Some(p) && p.shared
             assert c.snap.library is .Some(l) && l.providers.any(|p| p.id == "shop" && p.can_install) && l.providers.any(|p| p.id == MANUAL && !p.can_install)
             assert c.snap.store_accounts[0].owned_count == 2u64 && c.snap.store_accounts[0].shared_count == 1u64
+            // A choice that cannot be saved goes back, and the list with it.
+            let kept = c.settings.clone()
+            c.handle(.Command(.Preference(.SharedExcluded(["shop"]))))
+            settle_all(mut c, lab)
+            assert row(c, "shop:30") is .None
+            c.handle(.SettingFailed(kept))
+            settle_all(mut c, lab)
+            assert row(c, "shop:30") is .Some(_)
 
             // Nothing is sent before the user read the explanation.
             assert !std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|s| s.contains("/playtime {")))

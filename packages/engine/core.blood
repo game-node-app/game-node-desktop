@@ -198,7 +198,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .ImageSaved(done) => { c.summary.saving = false; if done is .Some(ok) { if ok { c.snap.images_saved += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true } }
         .Summary { period, days, unlocked } => summary_read(mut c, period, days, unlocked)
         .Copied(ok) => { if !ok { c.snap.copy_errors += 1u64; c.dirty = true } }
-        .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.dirty = true }
+        .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; if c.m.shared_excluded != c.settings.preferences.shared_excluded { c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.m.rows_stale = true }; c.dirty = true }
         .LogLines(lines) => { match lines { .Some(l) => { c.snap.log = l.clone(); c.snap.log_state = .Ready }, .None => { c.snap.log_state = .Failed } }; c.dirty = true }
         .ReportLines { titles, lines } => report_read(mut c, titles, lines)
         .Icons { list, silent } => ach_icons(mut c, list, silent)

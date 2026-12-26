@@ -916,7 +916,7 @@ fn cover_done(mut m: Machine, game_id: u64, file: Option<str>) {
         if file is .Some(_) { next.cover_file = file.clone(); next.cover_failed_at = .None } else { next.cover_failed_at = .Some(m.now) }
         m.games.insert(game_id, move next)
         m.fx.push(.SaveGames([game_id]))
-        m.rows_stale = true
+        if file is .Some(_) { show_cover(mut m, game_id, file) }
     }
     start_lookups(mut m)
     start_covers(mut m)
@@ -975,8 +975,9 @@ fn plan_favorites(mut m: Machine) {
 }
 
 fn put_favorite(mut m: Machine, id: u64, on: bool, pending: bool) {
+    // An answer of GameNode mostly clears only `pending`, which no row shows.
+    if (m.favorites.lookup(id) ?? Favorite {}).on != on { m.rows_stale = true }
     m.favorites.insert(id, Favorite { on, pending })
-    m.rows_stale = true
     m.fx.push(.SaveFavorite(id))
 }
 

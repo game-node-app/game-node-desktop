@@ -1,8 +1,8 @@
 /// Reads and scales pictures on worker threads. The UI thread only uploads finished pixels.
 namespace gn.app
 
-/// With `text`, the file is the license notices instead of a picture.
-pub struct Job { file: str, path: str, w: u32, h: u32, text: bool = false }
+/// With `text`, the file is the license notices instead of a picture. A `capture` can be much larger than its place on the screen.
+pub struct Job { file: str, path: str, w: u32, h: u32, text: bool = false, capture: bool = false }
 
 /// `w` is 0 when the picture could not be read.
 pub struct Picture { file: str, pixels: Vec<u8>, w: u32, h: u32, lines: Vec<str> = [] }
@@ -36,6 +36,28 @@ pub fn load_picture(path: str, w: u32, h: u32) -> image.Image needs { std.sys.Fs
     fit(image.decode(bytes, image.Caps.default())?, w, h)?
 }
 
+/// The part, in eighths, of a JPEG file of `head_w`x`head_h` that is enough for a picture of `w`x`h`. The reduced picture is at least
+/// 1.5 times larger in both directions, so it covers the shape after the cut and thin lines stay as they are; with less it looks soft.
+/// 4 is never the answer, because the decoder is slower there than with the whole picture.
+fn eighths(head_w: u32, head_h: u32, w: u32, h: u32) -> u32 {
+    for n in [1u32, 2u32] {
+        if head_w.to_u64() * n.to_u64() >= w.to_u64() * 12u64 && head_h.to_u64() * n.to_u64() >= h.to_u64() * 12u64 { return n }
+    }
+    8u32
+}
+
+/// As `load_picture`, for a picture of the screen: a large JPEG file is decoded near the wanted size, because all pixels of
+/// a 4K capture need 32 MiB. The pixels differ a little from those of `load_picture`, so covers do not use this.
+pub fn load_capture(path: str, w: u32, h: u32) -> image.Image needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    let caps = image.Caps.default()
+    let head = image.inspect(bytes, caps)?
+    let scale = if head.format is .Jpeg { eighths(head.w, head.h, w, h) } else { 8u32 }
+    // What fails there gets the full decode, so that a file loads or fails exactly as with `load_picture`.
+    let picture = if scale == 8u32 { image.decode(bytes, caps)? } else { try { image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale })? } catch { _ => image.decode(bytes, caps)? } }
+    fit(move picture, w, h)?
+}
+
 /// How long a reader waits for the next picture before it ends.
 const REST: u64 = 2_000_000_000
 
@@ -47,7 +69,7 @@ fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Picture>) needs { st
             if done.send(Picture { file: "", pixels: [], w: 0u32, h: 0u32, lines: gn.views.notice_lines(text) }) is .Err(_) { return }
             continue
         }
-        let made = try { load_picture(job.path, job.w, job.h)? } catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
+        let made = try { if job.capture { load_capture(job.path, job.w, job.h)? } else { load_picture(job.path, job.w, job.h)? } } catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
         let image.Image { w, h, pixels } = move made
         if done.send(Picture { file: job.file.clone(), pixels: move pixels, w, h }) is .Err(_) { return }
     }

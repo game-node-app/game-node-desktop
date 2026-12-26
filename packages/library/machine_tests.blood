@@ -32,6 +32,11 @@ fn t_match_all(mut m: Machine, n: u64) {
     for i in 0..n { found.push(("$i", Game { id: 100u64 + i, name: "Match ${i + 10u64}" })) }
     m.event(.LookedUp { op: t_lookup_op(m), category: 1u64, found, error: .None })
 }
+fn t_platforms(m: Machine, game: u64) -> Vec<u64> {
+    let one: Set<u64> = Set.new()
+    let _ = one.insert(game)
+    platforms_of(m, one).lookup(game) ?? []
+}
 fn t_view(mut m: Machine) -> gn.contract.LibraryView { match m.view() { .Some(v) => v.clone(), .None => gn.contract.LibraryView {} } }
 
 test "a scan fills the library and starts a lookup" {
@@ -572,13 +577,13 @@ test "a game of a console searches only among the games of that console, and a n
     confirm_match(mut m)
 
     // One console, two of them, and PC with a console.
-    assert platforms_of(m, 2u64) == [119u64]
+    assert t_platforms(m, 2u64) == [119u64]
     choose(mut m, "emulated:b", .Some(2u64), false)
-    assert platforms_of(m, 2u64).len() == 2u64 && !platforms_of(m, 2u64).contains(PC)
+    assert t_platforms(m, 2u64).len() == 2u64 && !t_platforms(m, 2u64).contains(PC)
     choose(mut m, "manual:c", .Some(2u64), false)
-    assert platforms_of(m, 2u64).len() == 3u64 && platforms_of(m, 2u64)[0] == PC
+    assert t_platforms(m, 2u64).len() == 3u64 && t_platforms(m, 2u64)[0] == PC
     choose(mut m, "manual:c", .Some(3u64), false)
-    assert platforms_of(m, 3u64).is_empty()
+    assert t_platforms(m, 3u64).is_empty()
 }
 
 test "a guest without a connection does not look up store ids" {

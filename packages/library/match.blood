@@ -13,16 +13,25 @@ pub fn Game.is_for(g: Game, c: gn.emulation.Console) -> bool { g.platforms.any(|
 /// PC on GameNode.
 pub const PC: u64 = 6
 
-/// The platforms of a new entry for a game: those of the games on this computer that match it. Empty for PC alone.
-fn platforms_of(m: Machine, game: u64) -> Vec<u64> {
-    let out: Vec<u64> = []
+/// The platforms of new entries for these games: those of the games on this computer that match them. PC alone is
+/// left out. A user can add a whole library at once, so one pass over it answers for all games.
+fn platforms_of(m: Machine, games: Set<u64>) -> Map<u64, Vec<u64>> {
+    let found: Map<u64, Vec<u64>> = Map.new()
     for e in m.entries.values_view() {
-        if !e.visible() || m.excluded.contains(e.key) || m.match_status(e).game_id() != .Some(game) { continue }
+        if !e.visible() || m.excluded.contains(e.key) { continue }
+        let .Some(game) = m.match_status(e).game_id() else { continue }
+        if !games.contains(game) { continue }
         let id = if gn.contract.is_emulated_key(e.key) { match gn.emulation.console(e.field("console")) { .Some(c) => c.platform, .None => continue } } else { PC }
-        if !out.contains(id) { out.push(id) }
+        let known = match found.get_view(game) { .Some(list) => list.contains(id), .None => false }
+        if !known { found.push_entry(game, id) }
     }
-    if out == [PC] { return [] }
-    out.sort_by(|a, b| a.cmp(b))
+    let out: Map<u64, Vec<u64>> = Map.new()
+    for game in found.keys_view() {
+        let list = found.lookup(game) ?? []
+        if list == [PC] { continue }
+        list.sort()
+        out.insert(game, move list)
+    }
     out
 }
 

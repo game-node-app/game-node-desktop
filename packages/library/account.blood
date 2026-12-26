@@ -241,7 +241,10 @@ fn confirm_add(mut m: Machine) {
     let picked: Vec<str> = []
     if m.add.state is .Loaded { for c in m.add.list { if m.add.picked.contains(c.id) { picked.push(c.id.clone()) } } }
     let status = applied_status(m.add).0
-    for i in items { if i.game != 0u64 { wish(mut m, chosen_change(m, i.game, status, picked)) } }
+    let games: Set<u64> = Set.new()
+    for i in items { if i.game != 0u64 { let _ = games.insert(i.game) } }
+    let platforms = platforms_of(m, games)
+    for i in items { if i.game != 0u64 { wish(mut m, chosen_change(m, i.game, status, picked, platforms.lookup(i.game) ?? [])) } }
     m.last_editing = m.add.editing_existing
     let id = m.next_op()
     m.add.error = .None
@@ -255,8 +258,8 @@ fn confirm_add(mut m: Machine) {
 
 /// What the dialog says about one game. For an entry that is there, only the difference counts, so that a
 /// collection that the game got on the website in the meantime stays.
-fn chosen_change(m: Machine, game: u64, status: gn.contract.EntryStatus, picked: Vec<str>) -> Change {
-    let c = Change { game_id: game, create: .Some(status), create_in: picked.clone(), platforms: platforms_of(m, game) }
+fn chosen_change(m: Machine, game: u64, status: gn.contract.EntryStatus, picked: Vec<str>, move platforms: Vec<u64>) -> Change {
+    let c = Change { game_id: game, create: .Some(status), create_in: picked.clone(), platforms: move platforms }
     if m.add.base is .Some(e) {
         if e.status != .Some(status) { c.status = .Some(status) }
         c.add = [id.clone() for id in picked if !e.collection_ids.contains(id)]
@@ -273,12 +276,11 @@ fn bulk(mut m: Machine, kind: RunKind, keys: Vec<str>, status: gn.contract.Entry
     for c in m.collections { if c.id == collection_id { name = c.name.clone() } }
     let id = m.next_op()
     let r = Run { id, kind, status, collection_name: move name, batch: true }
-    let seen: Vec<u64> = []
+    let seen: Set<u64> = Set.new()
     for key in keys {
         let game = status_of_key(m, key).game_id().unwrap_or(0u64)
         if game == 0u64 { r.skipped += 1u64; continue }
-        if seen.contains(game) { continue }
-        seen.push(game)
+        if !seen.insert(game) { continue }
         if takes(m, game, kind, collection_id) {
             r.items.push(RunItem { target: .Row(key.clone()), game })
             wish(mut m, if kind is .Status { Change { game_id: game, status: .Some(status) } } else { Change { game_id: game, add: [collection_id.clone()] } })

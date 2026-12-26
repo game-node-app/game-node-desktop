@@ -1,0 +1,16 @@
+/// RetroAchievements as data: the app gets everything from there through GameNode.
+namespace gn.emulation
+
+pub const PROGRESS_NAME: str = "RetroAchievements"
+/// Its ids in the catalog of GameNode.
+pub const PROGRESS_CATEGORY: u64 = 1003
+pub const PROGRESS_ICON_HOST: str = "media.retroachievements.org"
+
+/// The picture of an achievement that is still locked lies beside the one of an unlocked achievement.
+pub fn locked_icon(icon: Option<str>) -> Option<str> {
+    let url = icon.clone() ?? return .None
+    if url.ends_with(".png") { .Some("${url[0u64..url.len() - 4u64]}_lock.png") } else { .None }
+}
+
+/// The page of a game there.
+pub fn progress_page(id: u64) -> str { "https://retroachievements.org/game/$id" }

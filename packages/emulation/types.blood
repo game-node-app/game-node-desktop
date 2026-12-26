@@ -14,6 +14,8 @@ pub struct Console {
     pub catalog: str
     /// The console on RetroAchievements; 0 without one.
     pub retroachievements: u64
+    /// The files have codes for names, such as `sf2ce`. The title comes from RetroAchievements.
+    pub codes: bool
 }
 
 pub struct System {
@@ -23,6 +25,13 @@ pub struct System {
     pub arguments: str
     pub core_folders: str
     pub flatpak_core_folders: str
+    /// The places of the settings file that `retroarch.blood` reads. Empty for an emulator with other settings.
+    pub settings: str
+    pub flatpak_settings: str
+    /// The folders with the saves. Without `save_files` all games of the emulator keep them together there; with it,
+    /// each game has files with its own name and one of these ends.
+    pub saves: str
+    pub save_files: str
 }
 
 pub struct Definition { pub id: str, pub name: str, pub windows: System, pub linux: System }
@@ -78,7 +87,21 @@ pub fn guess_console(folder: str) -> Option<str> {
     for c in CONSOLES {
         if name == squeezed(c.id) || name == squeezed(c.name) || parts(c.folders).any(|f| squeezed(f) == name) || parts(c.catalog).any(|n| squeezed(n) == name) { return .Some(c.id.clone()) }
     }
-    // "Nintendo - Super Nintendo Entertainment System", the form of dump collections and playlists.
+    // "Nintendo - Super Nintendo Entertainment System", the form of dump collections and playlists. The last names can
+    // be the ones of another country, or say what the games are: "Sega - Master System - Mark III".
     let n = folder.find(" - ") ?? return .None
-    guess_console(folder[n + 3u64..folder.len()].clone())
+    match guess_console(folder[n + 3u64..folder.len()].clone()) { .Some(id) => .Some(id), .None => guess_console(folder[0u64..n].clone()) }
 }
+
+/// A program that shows games and knows their folder. `setting` is the name of that folder in its settings, whose
+/// places are in `windows` and `linux`; `usual` is the folder without a setting, or empty.
+pub struct Frontend { pub id: str, pub name: str, pub setting: str, pub usual: str, pub windows: str, pub linux: str }
+pub fn frontends() -> Vec<Frontend> { [f.clone() for f in FRONTENDS] }
+
+/// One line to `gamenode-romhash`: a file and the id of its console.
+@derive(std.Json)
+pub struct HashQuestion { pub console: str, pub path: str }
+
+/// The line that comes back: the hash, or that the file has none.
+@derive(std.Json)
+pub struct HashAnswer { pub hash: str = "", pub unreadable: bool = false }

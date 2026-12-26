@@ -11,6 +11,7 @@ pub struct ConsoleData {
     pub catalog: Vec<str>
     pub retroachievements: Option<u64> = .None
     pub cartridges: Vec<str> = []
+    pub codes: bool = false
 }
 
 @derive(std.Json)
@@ -21,6 +22,10 @@ pub struct SystemData {
     pub arguments: Vec<str>
     pub core_folders: Vec<str> = []
     pub flatpak_core_folders: Vec<str> = []
+    pub settings: Vec<str> = []
+    pub flatpak_settings: Vec<str> = []
+    pub saves: Vec<str> = []
+    pub save_files: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -40,10 +45,22 @@ pub struct EmulatorData {
 pub struct PlacesData { pub windows: Vec<str>, pub linux: Vec<str> }
 
 @derive(std.Json)
-pub struct EmulatorsData { pub places: PlacesData, pub emulators: Vec<EmulatorData> }
+pub struct FrontendData { pub id: str, pub name: str, pub setting: str, pub usual: str = "", pub windows: Vec<str>, pub linux: Vec<str> }
 
-/// The formats that `gamenode-romhash` reads for every console, besides the plain cartridge files.
-const READABLE: [str; 24] = ["7z", "bin", "ccd", "chd", "ciso", "cso", "cue", "ecm", "gcm", "gcz", "gdi", "gz", "img", "iso", "m3u", "mdf", "mds", "pbp", "rvz", "wad", "wbfs", "wia", "zip", "zso"]
+@derive(std.Json)
+pub struct EmulatorsData { pub places: PlacesData, pub emulators: Vec<EmulatorData>, pub frontends: Vec<FrontendData> = [] }
+
+/// The formats that `gamenode-romhash` reads, from the list in its source.
+pub fn readable_formats(source: str) -> Option<Vec<str>> {
+    let mark = "const READABLE: [str; "
+    let at = source.find(mark) ?? return .None
+    let rest = source[at..source.len()].clone()
+    let line = rest[0u64..rest.find("
+") ?? rest.len()].clone()
+    let from = line.find("= [") ?? return .None
+    let list = try { std.json.decode<Vec<str>>(line[from + 2u64..line.len()].clone())? } catch { std.json.Bad { .. } => return .None }
+    if list.is_empty() { .None } else { .Some(list) }
+}
 
 fn is_extension(s: str) -> bool { !s.is_empty() && !std.bytes.of_str(s).any(|c| !is_digit(c) && !(c >= 'a' && c <= 'z')) }
 
@@ -54,16 +71,22 @@ fn times(list: [str], x: str) -> u64 { let n = 0u64; for y in list { if y == x {
 
 fn console_of(consoles: [ConsoleData], id: str) -> Option<ConsoleData> { for c in consoles { if c.id == id { return .Some(c.clone()) } }; .None }
 
+/// What a place for saves starts with. It names a folder below it, so that a copy never has the whole of one.
+const SAVE_ROOTS: [str; 5] = ["{program}", "{documents}", "{appdata}", "{localappdata}", "{home}"]
+
 fn system_problems(at: str, s: SystemData, cores: bool, mut out: Vec<str>) {
     if s.programs.is_empty() { out.push("$at has no program") }
     if times(s.arguments, "{game}") != 1u64 { out.push("$at needs the argument {game} exactly once") }
     if times(s.arguments, "{core}") != (if cores { 1u64 } else { 0u64 }) { out.push(if cores { "$at needs the argument {core} exactly once" } else { "$at has {core} without cores" }) }
     if cores && s.core_folders.is_empty() { out.push("$at has no folder for cores") }
-    if !joins(s.programs) || !joins(s.places) || !joins(s.flatpak) || !joins(s.arguments) || !joins(s.core_folders) || !joins(s.flatpak_core_folders) { out.push("$at has an empty text or the sign |") }
+    if s.flatpak.is_empty() && !s.flatpak_settings.is_empty() { out.push("$at has settings of a Flatpak that it does not have") }
+    if s.saves.is_empty() && !s.save_files.is_empty() { out.push("$at has names of save files without a folder for them") }
+    for p in s.saves { if !SAVE_ROOTS.any(|r| p.starts_with("$r/") && p.len() > r.len() + 1u64) || p.contains("..") { out.push("$at has the bad place for saves \"$p\"") } }
+    if !joins(s.programs) || !joins(s.places) || !joins(s.flatpak) || !joins(s.arguments) || !joins(s.core_folders) || !joins(s.flatpak_core_folders) || !joins(s.settings) || !joins(s.flatpak_settings) || !joins(s.saves) || !joins(s.save_files) { out.push("$at has an empty text or the sign |") }
 }
 
 /// Everything that is wrong in the two files.
-pub fn emulator_problems(consoles: [ConsoleData], data: EmulatorsData) -> Vec<str> {
+pub fn emulator_problems(consoles: [ConsoleData], data: EmulatorsData, readable: [str]) -> Vec<str> {
     let out: Vec<str> = []
     let ids: Vec<str> = []
     let folders: Vec<str> = []
@@ -87,7 +110,7 @@ pub fn emulator_problems(consoles: [ConsoleData], data: EmulatorsData) -> Vec<st
             if list.is_empty() { out.push("${e.id} has no file format for $id") }
             for x in list {
                 if !is_extension(x) { out.push("${e.id} has the bad file format \"$x\" for $id") }
-                if c.retroachievements is .Some(_) && !has(c.cartridges, x) && !has(READABLE, x) { out.push("${e.id} opens .$x for $id, but gamenode-romhash cannot read it") }
+                if c.retroachievements is .Some(_) && !has(c.cartridges, x) && !has(readable, x) { out.push("${e.id} opens .$x for $id, but gamenode-romhash cannot read it") }
             }
             if !e.cores.is_empty() && !e.cores.any(|k| has(k.consoles, id)) { out.push("${e.id} has no core for $id") }
         }
@@ -101,17 +124,23 @@ pub fn emulator_problems(consoles: [ConsoleData], data: EmulatorsData) -> Vec<st
         system_problems("${e.id} on Windows", e.windows, !e.cores.is_empty(), mut out)
         system_problems("${e.id} on Linux", e.linux, !e.cores.is_empty(), mut out)
     }
+    for f in data.frontends {
+        if has(known, f.id) { out.push("the program ${f.id} is there twice") }
+        known.push(f.id.clone())
+        if f.id.is_empty() || f.name.is_empty() || f.setting.is_empty() || f.windows.is_empty() || f.linux.is_empty() { out.push("the program ${f.id} needs an id, a name, a setting and places on both systems") }
+        if !joins(f.windows) || !joins(f.linux) { out.push("the program ${f.id} has an empty text or the sign |") }
+    }
     out
 }
 
 fn joined(list: [str]) -> str { source_text(std.text.join(list.to_vec(), "|")) }
 
-fn system_source(s: SystemData) -> str { "System { programs: ${joined(s.programs)}, places: ${joined(s.places)}, flatpak: ${joined(s.flatpak)}, arguments: ${joined(s.arguments)}, core_folders: ${joined(s.core_folders)}, flatpak_core_folders: ${joined(s.flatpak_core_folders)} }" }
+fn system_source(s: SystemData) -> str { "System { programs: ${joined(s.programs)}, places: ${joined(s.places)}, flatpak: ${joined(s.flatpak)}, arguments: ${joined(s.arguments)}, core_folders: ${joined(s.core_folders)}, flatpak_core_folders: ${joined(s.flatpak_core_folders)}, settings: ${joined(s.settings)}, flatpak_settings: ${joined(s.flatpak_settings)}, saves: ${joined(s.saves)}, save_files: ${joined(s.save_files)} }" }
 
 /// The source of the tables. A list is one text with `|` between its parts, because a constant has no `Vec`.
 pub fn emulator_source(consoles: [ConsoleData], data: EmulatorsData) -> str {
     let (rows, emulators, formats, cores): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
-    for c in consoles { rows.push("    Console { id: ${source_text(c.id)}, name: ${source_text(c.name)}, folders: ${joined(c.folders)}, platform: ${c.platform}, catalog: ${joined(c.catalog)}, retroachievements: ${c.retroachievements ?? 0u64} }") }
+    for c in consoles { rows.push("    Console { id: ${source_text(c.id)}, name: ${source_text(c.name)}, folders: ${joined(c.folders)}, platform: ${c.platform}, catalog: ${joined(c.catalog)}, retroachievements: ${c.retroachievements ?? 0u64}, codes: ${c.codes} }") }
     for e in data.emulators {
         emulators.push("    Definition { id: ${source_text(e.id)}, name: ${source_text(e.name)}, windows: ${system_source(e.windows)}, linux: ${system_source(e.linux)} }")
         for c in consoles { if e.consoles.lookup(c.id) is .Some(list) { formats.push("    Formats { emulator: ${source_text(e.id)}, console: ${source_text(c.id)}, extensions: ${joined(list)} }") } }
@@ -123,6 +152,7 @@ pub fn emulator_source(consoles: [ConsoleData], data: EmulatorsData) -> str {
     out.push(table("DEFINITIONS", "Definition", emulators))
     out.push(table("FORMATS", "Formats", formats))
     out.push(table("CORES", "Core", cores))
+    out.push(table("FRONTENDS", "Frontend", ["    Frontend { id: ${source_text(f.id)}, name: ${source_text(f.name)}, setting: ${source_text(f.setting)}, usual: ${source_text(f.usual)}, windows: ${joined(f.windows)}, linux: ${joined(f.linux)} }" for f in data.frontends]))
     out[0u64..out.len() - 1u64].clone()
 }
 
@@ -131,7 +161,8 @@ fn emulators(check: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
     let (first, second) = (text_of("$dir/consoles.json")?, text_of("$dir/emulators.json")?)
     let consoles = try { std.json.decode<Vec<ConsoleData>>(first)? } catch { std.json.Bad { .. } => fail stop("consoles.json is not a list of consoles") }
     let data = try { std.json.decode<EmulatorsData>(second)? } catch { std.json.Bad { .. } => fail stop("emulators.json is not a list of emulators") }
-    let wrong = emulator_problems(consoles, data)
+    let .Some(readable) = readable_formats(text_of("${root()}/packages/romhash/formats.blood")?) else { fail stop("packages/romhash/formats.blood has no list READABLE") }
+    let wrong = emulator_problems(consoles, data, readable)
     if !wrong.is_empty() { fail stop("the definitions of the emulators have mistakes:\n  ${lines(wrong)}") }
     generated("packages/emulation/data.blood", emulator_source(consoles, data), check, "emulators", "${consoles.len()} consoles, ${data.emulators.len()} emulators")?
 }

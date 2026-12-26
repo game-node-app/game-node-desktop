@@ -1,0 +1,44 @@
+/// Reads a question from each line of the standard input and answers with a line: the hash of a game file, or that it has
+/// none. It ends when the input ends. It opens no other file and has no network.
+namespace gn.romhash
+
+shareable extern service Native {
+    @target(os = "linux", os = "windows")
+    fn hash(console: u32, path: [u8], extensions: [u8], mut out: [u8]) -> i32 = "gnromhash_hash"
+    /// Bytes of the plain image, for the tests.
+    @target(os = "linux", os = "windows")
+    fn image(console: u32, path: [u8], extensions: [u8], at: u64, mut out: [u8]) -> i64 = "gnromhash_read"
+}
+
+fn c_text(s: str) -> Vec<u8> { std.bytes.of_str("$s\0") }
+
+/// The hash of a file with the rules of its console, when the console and the kind of file have rules.
+pub fn hash_of(console: str, path: str) -> Option<str> needs { Native } {
+    if path.contains("\0") { return .None }
+    let .Some(c) = gn.emulation.console(console) else { return .None }
+    if c.retroachievements == 0u64 || !gn.emulation.has(gn.emulation.formats(console), gn.emulation.extension(path)) { return .None }
+    let out: Vec<u8> = Vec.zeroed_u8(33u64)
+    if Native.hash(c.retroachievements.to_u32(), c_text(path), c_text(inside(console)), mut out) != 0i32 { return .None }
+    .Some(std.text.from_utf8_lossy(out[0u64..32u64]))
+}
+
+/// The answer to one line, without the line end.
+fn answered(line: str) -> str needs { Native } {
+    let q = try { std.json.decode<gn.emulation.HashQuestion>(line)? } catch { std.json.Bad { .. } => return std.json.encode(gn.emulation.HashAnswer { unreadable: true }) }
+    std.json.encode(match hash_of(q.console, q.path) { .Some(h) => gn.emulation.HashAnswer { hash: h }, .None => gn.emulation.HashAnswer { unreadable: true } })
+}
+
+pub fn main() -> u8 {
+    provide { Native, std.sys.SystemStdio } {
+        let lines = gn.plugin.Lines {}
+        loop {
+            while lines.next() is .Some(line) {
+                if !(try { std.sys.Stdio.write_out(std.bytes.of_str("${answered(std.text.from_utf8(line) ?? "")}\n"))?; true } catch { _ => false }) { return 1u8 }
+            }
+            if lines.too_long() { return 2u8 }
+            let bytes = std.bytes.Bytes.new()
+            if (std.sys.Stdio.read_in(mut bytes) ?? 0u64) == 0u64 { return 0u8 }
+            lines.add(bytes.view_of())
+        }
+    }
+}

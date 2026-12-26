@@ -4,74 +4,75 @@ namespace gn.emulation
 const WINDOWS_PLACES: str = ""
 const LINUX_PLACES: str = "{path}|{home}/Applications|{home}/AppImages|{home}/.local/share/applications|{home}/.local/bin|{home}/bin"
 
-const CONSOLES: [Console; 48] = [
-    Console { id: "nes", name: "Nintendo Entertainment System", folders: "nes|famicom|fc", platform: 18, catalog: "Nintendo Entertainment System|NES|Family Computer|famicom", retroachievements: 7 }
-    Console { id: "fds", name: "Famicom Disk System", folders: "fds", platform: 51, catalog: "Family Computer Disk System|fds", retroachievements: 81 }
-    Console { id: "snes", name: "Super Nintendo", folders: "snes|snesna|sfc|superfamicom|supernintendo", platform: 19, catalog: "Super Nintendo Entertainment System|SNES|Super Famicom|SFAM", retroachievements: 3 }
-    Console { id: "n64", name: "Nintendo 64", folders: "n64", platform: 4, catalog: "Nintendo 64|N64", retroachievements: 2 }
-    Console { id: "gc", name: "Nintendo GameCube", folders: "gc|gamecube|ngc|gcn", platform: 21, catalog: "Nintendo GameCube|NGC", retroachievements: 16 }
-    Console { id: "wii", name: "Nintendo Wii", folders: "wii", platform: 5, catalog: "Wii", retroachievements: 19 }
-    Console { id: "switch", name: "Nintendo Switch", folders: "switch|nsw|nx", platform: 130, catalog: "Nintendo Switch|Switch", retroachievements: 0 }
-    Console { id: "gb", name: "Game Boy", folders: "gb|gameboy", platform: 33, catalog: "Game Boy", retroachievements: 4 }
-    Console { id: "gbc", name: "Game Boy Color", folders: "gbc|gameboycolor", platform: 22, catalog: "Game Boy Color|GBC", retroachievements: 6 }
-    Console { id: "gba", name: "Game Boy Advance", folders: "gba|gameboyadvance", platform: 24, catalog: "Game Boy Advance|GBA", retroachievements: 5 }
-    Console { id: "nds", name: "Nintendo DS", folders: "nds|ds", platform: 20, catalog: "Nintendo DS|NDS", retroachievements: 18 }
-    Console { id: "3ds", name: "Nintendo 3DS", folders: "3ds|n3ds", platform: 37, catalog: "Nintendo 3DS|3DS|New Nintendo 3DS|New 3DS", retroachievements: 0 }
-    Console { id: "virtualboy", name: "Virtual Boy", folders: "virtualboy|vb", platform: 87, catalog: "Virtual Boy|virtualboy", retroachievements: 28 }
-    Console { id: "pokemini", name: "Pokémon mini", folders: "pokemini|pokemonmini", platform: 166, catalog: "Pokémon mini", retroachievements: 24 }
-    Console { id: "sg1000", name: "Sega SG-1000", folders: "sg-1000|sg1000", platform: 84, catalog: "SG-1000|sg1000", retroachievements: 33 }
-    Console { id: "mastersystem", name: "Sega Master System", folders: "mastersystem|sms|mark3", platform: 64, catalog: "Sega Master System/Mark III|SMS", retroachievements: 11 }
-    Console { id: "megadrive", name: "Sega Mega Drive", folders: "megadrive|genesis|megadrivejp|md", platform: 29, catalog: "Sega Mega Drive/Genesis|Genesis/MegaDrive", retroachievements: 1 }
-    Console { id: "segacd", name: "Sega CD", folders: "segacd|megacd|megacdjp", platform: 78, catalog: "Sega CD", retroachievements: 9 }
-    Console { id: "sega32x", name: "Sega 32X", folders: "sega32x|sega32xjp|sega32xna|32x", platform: 30, catalog: "Sega 32X|Sega32", retroachievements: 10 }
-    Console { id: "saturn", name: "Sega Saturn", folders: "saturn|saturnjp", platform: 32, catalog: "Sega Saturn|Saturn", retroachievements: 39 }
-    Console { id: "dreamcast", name: "Dreamcast", folders: "dreamcast|dc", platform: 23, catalog: "Dreamcast|DC", retroachievements: 40 }
-    Console { id: "gamegear", name: "Game Gear", folders: "gamegear|gg", platform: 35, catalog: "Sega Game Gear|Game Gear", retroachievements: 15 }
-    Console { id: "psx", name: "PlayStation", folders: "psx|ps1|playstation", platform: 7, catalog: "PlayStation|PS1", retroachievements: 12 }
-    Console { id: "ps2", name: "PlayStation 2", folders: "ps2|playstation2", platform: 8, catalog: "PlayStation 2|PS2", retroachievements: 21 }
-    Console { id: "psp", name: "PlayStation Portable", folders: "psp", platform: 38, catalog: "PlayStation Portable|PSP", retroachievements: 41 }
-    Console { id: "pcengine", name: "PC Engine / TurboGrafx-16", folders: "pcengine|tg16|supergrafx|turbografx16", platform: 86, catalog: "TurboGrafx-16/PC Engine|turbografx16|PC Engine SuperGrafx|supergrafx", retroachievements: 8 }
-    Console { id: "pcenginecd", name: "PC Engine CD / TurboGrafx-CD", folders: "pcenginecd|tg-cd|tgcd|turbografxcd", platform: 150, catalog: "Turbografx-16/PC Engine CD|TurboGrafx-16/PC Engine CD|TurboGrafx-CD", retroachievements: 76 }
-    Console { id: "pcfx", name: "PC-FX", folders: "pcfx", platform: 274, catalog: "PC-FX", retroachievements: 49 }
-    Console { id: "neogeocd", name: "Neo Geo CD", folders: "neogeocd|neogeocdjp", platform: 136, catalog: "Neo Geo CD", retroachievements: 56 }
-    Console { id: "ngp", name: "Neo Geo Pocket", folders: "ngp|ngpc|neogeopocket|neogeopocketcolor", platform: 119, catalog: "Neo Geo Pocket|Neo Geo Pocket Color", retroachievements: 14 }
-    Console { id: "wonderswan", name: "WonderSwan", folders: "wonderswan|wonderswancolor|ws|wsc", platform: 57, catalog: "WonderSwan|WonderSwan Color", retroachievements: 53 }
-    Console { id: "atari2600", name: "Atari 2600", folders: "atari2600|a2600", platform: 59, catalog: "Atari 2600|Atari2600", retroachievements: 25 }
-    Console { id: "atari5200", name: "Atari 5200", folders: "atari5200|a5200", platform: 66, catalog: "Atari 5200|Atari5200", retroachievements: 0 }
-    Console { id: "atari7800", name: "Atari 7800", folders: "atari7800|a7800", platform: 60, catalog: "Atari 7800|Atari7800", retroachievements: 51 }
-    Console { id: "lynx", name: "Atari Lynx", folders: "atarilynx|lynx", platform: 61, catalog: "Atari Lynx|Lynx", retroachievements: 13 }
-    Console { id: "jaguar", name: "Atari Jaguar", folders: "atarijaguar|jaguar", platform: 62, catalog: "Atari Jaguar|Jaguar", retroachievements: 17 }
-    Console { id: "3do", name: "3DO", folders: "3do", platform: 50, catalog: "3DO Interactive Multiplayer|3DO", retroachievements: 43 }
-    Console { id: "colecovision", name: "ColecoVision", folders: "colecovision|coleco", platform: 68, catalog: "ColecoVision", retroachievements: 44 }
-    Console { id: "intellivision", name: "Intellivision", folders: "intellivision", platform: 67, catalog: "Intellivision", retroachievements: 45 }
-    Console { id: "vectrex", name: "Vectrex", folders: "vectrex", platform: 70, catalog: "Vectrex", retroachievements: 46 }
-    Console { id: "odyssey2", name: "Odyssey 2 / Videopac", folders: "odyssey2|videopac", platform: 133, catalog: "Odyssey 2 / Videopac G7000", retroachievements: 23 }
-    Console { id: "channelf", name: "Channel F", folders: "channelf", platform: 127, catalog: "Fairchild Channel F", retroachievements: 57 }
-    Console { id: "supervision", name: "Watara Supervision", folders: "supervision", platform: 415, catalog: "Watara/QuickShot Supervision|Watara Supervision", retroachievements: 63 }
-    Console { id: "megaduck", name: "Mega Duck", folders: "megaduck", platform: 408, catalog: "Mega Duck/Cougar Boy|Mega Duck", retroachievements: 69 }
-    Console { id: "arduboy", name: "Arduboy", folders: "arduboy", platform: 438, catalog: "Arduboy", retroachievements: 71 }
-    Console { id: "uzebox", name: "Uzebox", folders: "uzebox", platform: 504, catalog: "Uzebox", retroachievements: 80 }
-    Console { id: "msx", name: "MSX", folders: "msx|msx1|msx2|msxturbor", platform: 27, catalog: "MSX|MSX2", retroachievements: 29 }
-    Console { id: "amstradcpc", name: "Amstrad CPC", folders: "amstradcpc|cpc", platform: 25, catalog: "Amstrad CPC|ACPC", retroachievements: 37 }
+const CONSOLES: [Console; 49] = [
+    Console { id: "nes", name: "Nintendo Entertainment System", folders: "nes|famicom|fc", platform: 18, catalog: "Nintendo Entertainment System|NES|Family Computer|famicom", retroachievements: 7, codes: false }
+    Console { id: "fds", name: "Famicom Disk System", folders: "fds", platform: 51, catalog: "Family Computer Disk System|fds", retroachievements: 81, codes: false }
+    Console { id: "snes", name: "Super Nintendo", folders: "snes|snesna|sfc|superfamicom|supernintendo", platform: 19, catalog: "Super Nintendo Entertainment System|SNES|Super Famicom|SFAM", retroachievements: 3, codes: false }
+    Console { id: "n64", name: "Nintendo 64", folders: "n64", platform: 4, catalog: "Nintendo 64|N64", retroachievements: 2, codes: false }
+    Console { id: "gc", name: "Nintendo GameCube", folders: "gc|gamecube|ngc|gcn", platform: 21, catalog: "Nintendo GameCube|NGC", retroachievements: 16, codes: false }
+    Console { id: "wii", name: "Nintendo Wii", folders: "wii", platform: 5, catalog: "Wii", retroachievements: 19, codes: false }
+    Console { id: "switch", name: "Nintendo Switch", folders: "switch|nsw|nx", platform: 130, catalog: "Nintendo Switch|Switch", retroachievements: 0, codes: false }
+    Console { id: "gb", name: "Game Boy", folders: "gb|gameboy", platform: 33, catalog: "Game Boy", retroachievements: 4, codes: false }
+    Console { id: "gbc", name: "Game Boy Color", folders: "gbc|gameboycolor", platform: 22, catalog: "Game Boy Color|GBC", retroachievements: 6, codes: false }
+    Console { id: "gba", name: "Game Boy Advance", folders: "gba|gameboyadvance", platform: 24, catalog: "Game Boy Advance|GBA", retroachievements: 5, codes: false }
+    Console { id: "nds", name: "Nintendo DS", folders: "nds|ds", platform: 20, catalog: "Nintendo DS|NDS", retroachievements: 18, codes: false }
+    Console { id: "3ds", name: "Nintendo 3DS", folders: "3ds|n3ds", platform: 37, catalog: "Nintendo 3DS|3DS|New Nintendo 3DS|New 3DS", retroachievements: 0, codes: false }
+    Console { id: "virtualboy", name: "Virtual Boy", folders: "virtualboy|vb", platform: 87, catalog: "Virtual Boy|virtualboy", retroachievements: 28, codes: false }
+    Console { id: "pokemini", name: "Pokémon mini", folders: "pokemini|pokemonmini", platform: 166, catalog: "Pokémon mini", retroachievements: 24, codes: false }
+    Console { id: "sg1000", name: "Sega SG-1000", folders: "sg-1000|sg1000", platform: 84, catalog: "SG-1000|sg1000", retroachievements: 33, codes: false }
+    Console { id: "mastersystem", name: "Sega Master System", folders: "mastersystem|sms|mark3", platform: 64, catalog: "Sega Master System/Mark III|SMS", retroachievements: 11, codes: false }
+    Console { id: "megadrive", name: "Sega Mega Drive", folders: "megadrive|genesis|megadrivejp|md", platform: 29, catalog: "Sega Mega Drive/Genesis|Genesis/MegaDrive", retroachievements: 1, codes: false }
+    Console { id: "segacd", name: "Sega CD", folders: "segacd|megacd|megacdjp", platform: 78, catalog: "Sega CD", retroachievements: 9, codes: false }
+    Console { id: "sega32x", name: "Sega 32X", folders: "sega32x|sega32xjp|sega32xna|32x", platform: 30, catalog: "Sega 32X|Sega32", retroachievements: 10, codes: false }
+    Console { id: "saturn", name: "Sega Saturn", folders: "saturn|saturnjp", platform: 32, catalog: "Sega Saturn|Saturn", retroachievements: 39, codes: false }
+    Console { id: "dreamcast", name: "Dreamcast", folders: "dreamcast|dc", platform: 23, catalog: "Dreamcast|DC", retroachievements: 40, codes: false }
+    Console { id: "gamegear", name: "Game Gear", folders: "gamegear|gg", platform: 35, catalog: "Sega Game Gear|Game Gear", retroachievements: 15, codes: false }
+    Console { id: "psx", name: "PlayStation", folders: "psx|ps1|playstation", platform: 7, catalog: "PlayStation|PS1", retroachievements: 12, codes: false }
+    Console { id: "ps2", name: "PlayStation 2", folders: "ps2|playstation2", platform: 8, catalog: "PlayStation 2|PS2", retroachievements: 21, codes: false }
+    Console { id: "psp", name: "PlayStation Portable", folders: "psp", platform: 38, catalog: "PlayStation Portable|PSP", retroachievements: 41, codes: false }
+    Console { id: "pcengine", name: "PC Engine / TurboGrafx-16", folders: "pcengine|tg16|supergrafx|turbografx16", platform: 86, catalog: "TurboGrafx-16/PC Engine|turbografx16|PC Engine SuperGrafx|supergrafx", retroachievements: 8, codes: false }
+    Console { id: "pcenginecd", name: "PC Engine CD / TurboGrafx-CD", folders: "pcenginecd|tg-cd|tgcd|turbografxcd", platform: 150, catalog: "Turbografx-16/PC Engine CD|TurboGrafx-16/PC Engine CD|TurboGrafx-CD", retroachievements: 76, codes: false }
+    Console { id: "pcfx", name: "PC-FX", folders: "pcfx", platform: 274, catalog: "PC-FX", retroachievements: 49, codes: false }
+    Console { id: "neogeocd", name: "Neo Geo CD", folders: "neogeocd|neogeocdjp", platform: 136, catalog: "Neo Geo CD", retroachievements: 56, codes: false }
+    Console { id: "ngp", name: "Neo Geo Pocket", folders: "ngp|ngpc|neogeopocket|neogeopocketcolor", platform: 119, catalog: "Neo Geo Pocket|Neo Geo Pocket Color", retroachievements: 14, codes: false }
+    Console { id: "wonderswan", name: "WonderSwan", folders: "wonderswan|wonderswancolor|ws|wsc", platform: 57, catalog: "WonderSwan|WonderSwan Color", retroachievements: 53, codes: false }
+    Console { id: "atari2600", name: "Atari 2600", folders: "atari2600|a2600", platform: 59, catalog: "Atari 2600|Atari2600", retroachievements: 25, codes: false }
+    Console { id: "atari5200", name: "Atari 5200", folders: "atari5200|a5200", platform: 66, catalog: "Atari 5200|Atari5200", retroachievements: 0, codes: false }
+    Console { id: "atari7800", name: "Atari 7800", folders: "atari7800|a7800", platform: 60, catalog: "Atari 7800|Atari7800", retroachievements: 51, codes: false }
+    Console { id: "lynx", name: "Atari Lynx", folders: "atarilynx|lynx", platform: 61, catalog: "Atari Lynx|Lynx", retroachievements: 13, codes: false }
+    Console { id: "jaguar", name: "Atari Jaguar", folders: "atarijaguar|jaguar", platform: 62, catalog: "Atari Jaguar|Jaguar", retroachievements: 17, codes: false }
+    Console { id: "3do", name: "3DO", folders: "3do", platform: 50, catalog: "3DO Interactive Multiplayer|3DO", retroachievements: 43, codes: false }
+    Console { id: "colecovision", name: "ColecoVision", folders: "colecovision|coleco", platform: 68, catalog: "ColecoVision", retroachievements: 44, codes: false }
+    Console { id: "intellivision", name: "Intellivision", folders: "intellivision", platform: 67, catalog: "Intellivision", retroachievements: 45, codes: false }
+    Console { id: "vectrex", name: "Vectrex", folders: "vectrex", platform: 70, catalog: "Vectrex", retroachievements: 46, codes: false }
+    Console { id: "odyssey2", name: "Odyssey 2 / Videopac", folders: "odyssey2|videopac", platform: 133, catalog: "Odyssey 2 / Videopac G7000", retroachievements: 23, codes: false }
+    Console { id: "channelf", name: "Channel F", folders: "channelf", platform: 127, catalog: "Fairchild Channel F", retroachievements: 57, codes: false }
+    Console { id: "supervision", name: "Watara Supervision", folders: "supervision", platform: 415, catalog: "Watara/QuickShot Supervision|Watara Supervision", retroachievements: 63, codes: false }
+    Console { id: "megaduck", name: "Mega Duck", folders: "megaduck", platform: 408, catalog: "Mega Duck/Cougar Boy|Mega Duck", retroachievements: 69, codes: false }
+    Console { id: "arduboy", name: "Arduboy", folders: "arduboy", platform: 438, catalog: "Arduboy", retroachievements: 71, codes: false }
+    Console { id: "uzebox", name: "Uzebox", folders: "uzebox", platform: 504, catalog: "Uzebox", retroachievements: 80, codes: false }
+    Console { id: "msx", name: "MSX", folders: "msx|msx1|msx2|msxturbor", platform: 27, catalog: "MSX|MSX2", retroachievements: 29, codes: false }
+    Console { id: "amstradcpc", name: "Amstrad CPC", folders: "amstradcpc|cpc", platform: 25, catalog: "Amstrad CPC|ACPC", retroachievements: 37, codes: false }
+    Console { id: "arcade", name: "Arcade", folders: "arcade|mame|fbneo|fba|mame2000|mame2003|mame2003plus|mame2010|mame2015|mame2016|cps|cps1|cps2|cps3|neogeo", platform: 52, catalog: "Arcade", retroachievements: 27, codes: true }
 ]
 
 const DEFINITIONS: [Definition; 8] = [
-    Definition { id: "retroarch", name: "RetroArch", windows: System { programs: "retroarch.exe", places: "C:/RetroArch-Win64|C:/RetroArch|{appdata}/RetroArch|{programfiles}/RetroArch-Win64|{programfiles}/RetroArch|{programfiles86}/RetroArch|{programfiles86}/Steam/steamapps/common/RetroArch|{appdata}/emudeck/Emulators/RetroArch|{home}/emudeck/Emulators/RetroArch", flatpak: "", arguments: "-L|{core}|{game}", core_folders: "{program}/cores", flatpak_core_folders: "" }, linux: System { programs: "retroarch|RetroArch*.AppImage", places: "", flatpak: "org.libretro.RetroArch", arguments: "-L|{core}|{game}", core_folders: "{config}/retroarch/cores|{home}/snap/retroarch/current/.config/retroarch/cores|/usr/lib/x86_64-linux-gnu/libretro|/usr/lib64/libretro|/usr/lib/libretro|/run/current-system/sw/lib/retroarch/cores", flatpak_core_folders: "{home}/.var/app/org.libretro.RetroArch/config/retroarch/cores" } }
-    Definition { id: "duckstation", name: "DuckStation", windows: System { programs: "duckstation-qt-*.exe|duckstation-nogui-*.exe", places: "{programfiles}/DuckStation|{localappdata}/Programs/DuckStation|{appdata}/emudeck/Emulators/duckstation|{home}/emudeck/Emulators/duckstation", flatpak: "", arguments: "-batch|-fullscreen|{game}", core_folders: "", flatpak_core_folders: "" }, linux: System { programs: "duckstation-qt|duckstation|duckstation-nogui|DuckStation*.AppImage", places: "", flatpak: "org.duckstation.DuckStation", arguments: "-batch|-fullscreen|{game}", core_folders: "", flatpak_core_folders: "" } }
-    Definition { id: "pcsx2", name: "PCSX2", windows: System { programs: "pcsx2-qt*.exe", places: "{programfiles}/PCSX2|{localappdata}/Programs/PCSX2|{appdata}/emudeck/Emulators/PCSX2-Qt|{home}/emudeck/Emulators/PCSX2-Qt|{appdata}/emudeck/Emulators/PCSX2|{home}/emudeck/Emulators/PCSX2", flatpak: "", arguments: "-batch|-fullscreen|{game}", core_folders: "", flatpak_core_folders: "" }, linux: System { programs: "pcsx2-qt|pcsx2|pcsx2-v*.AppImage|pcsx2-Qt*.AppImage", places: "", flatpak: "net.pcsx2.PCSX2", arguments: "-batch|-fullscreen|{game}", core_folders: "", flatpak_core_folders: "" } }
-    Definition { id: "ppsspp", name: "PPSSPP", windows: System { programs: "PPSSPPWindows64.exe|PPSSPPWindows.exe", places: "{programfiles}/PPSSPP|{appdata}/emudeck/Emulators/PPSSPP|{home}/emudeck/Emulators/PPSSPP", flatpak: "", arguments: "--fullscreen|{game}", core_folders: "", flatpak_core_folders: "" }, linux: System { programs: "ppsspp|PPSSPPSDL|PPSSPPQt|ppsspp-sdl|ppsspp-qt|PPSSPP*.AppImage", places: "", flatpak: "org.ppsspp.PPSSPP", arguments: "--fullscreen|{game}", core_folders: "", flatpak_core_folders: "" } }
-    Definition { id: "dolphin", name: "Dolphin", windows: System { programs: "Dolphin.exe", places: "{programfiles}/Dolphin|{programfiles}/Dolphin-x64|{localappdata}/Programs/Dolphin|{appdata}/emudeck/Emulators/Dolphin-x64|{home}/emudeck/Emulators/Dolphin-x64", flatpak: "", arguments: "-b|-e|{game}", core_folders: "", flatpak_core_folders: "" }, linux: System { programs: "dolphin-emu|Dolphin_Emulator*.AppImage", places: "", flatpak: "org.DolphinEmu.dolphin-emu", arguments: "-b|-e|{game}", core_folders: "", flatpak_core_folders: "" } }
-    Definition { id: "ryujinx", name: "Ryujinx", windows: System { programs: "Ryujinx.exe|Ryujinx.Ava.exe", places: "{programfiles}/Ryujinx|{localappdata}/Programs/Ryujinx|{appdata}/emudeck/Emulators/Ryujinx/publish|{home}/emudeck/Emulators/Ryujinx/publish|{appdata}/emudeck/Emulators/Ryujinx|{home}/emudeck/Emulators/Ryujinx", flatpak: "", arguments: "--fullscreen|{game}", core_folders: "", flatpak_core_folders: "" }, linux: System { programs: "Ryujinx|ryujinx|Ryujinx.Ava|Ryujinx*.AppImage", places: "{home}/Applications/publish|{home}/.local/bin/publish", flatpak: "io.github.ryubing.Ryujinx|org.ryujinx.Ryujinx", arguments: "--fullscreen|{game}", core_folders: "", flatpak_core_folders: "" } }
-    Definition { id: "eden", name: "Eden", windows: System { programs: "eden.exe", places: "{programfiles}/Eden|{localappdata}/Programs/Eden|{appdata}/emudeck/Emulators/eden|{home}/emudeck/Emulators/eden", flatpak: "", arguments: "-f|-g|{game}", core_folders: "", flatpak_core_folders: "" }, linux: System { programs: "eden|Eden*.AppImage", places: "", flatpak: "dev.eden_emu.eden", arguments: "-f|-g|{game}", core_folders: "", flatpak_core_folders: "" } }
-    Definition { id: "citron", name: "Citron", windows: System { programs: "citron.exe", places: "{programfiles}/Citron|{localappdata}/Programs/Citron|{appdata}/emudeck/Emulators/citron|{home}/emudeck/Emulators/citron", flatpak: "", arguments: "{game}", core_folders: "", flatpak_core_folders: "" }, linux: System { programs: "citron|Citron*.AppImage", places: "", flatpak: "org.citron_emu.citron", arguments: "{game}", core_folders: "", flatpak_core_folders: "" } }
+    Definition { id: "retroarch", name: "RetroArch", windows: System { programs: "retroarch.exe", places: "C:/RetroArch-Win64|C:/RetroArch|{appdata}/RetroArch|{programfiles}/RetroArch-Win64|{programfiles}/RetroArch|{programfiles86}/RetroArch|{programfiles86}/Steam/steamapps/common/RetroArch|{appdata}/emudeck/Emulators/RetroArch|{home}/emudeck/Emulators/RetroArch", flatpak: "", arguments: "-L|{core}|{game}", core_folders: "{program}/cores", flatpak_core_folders: "", settings: "{program}/retroarch.cfg", flatpak_settings: "", saves: "{program}/saves", save_files: "srm|sav|sram|ram|rtc|eep|sra|fla|mpk|dsv|nv|hi|mcr|mcd|0.mcr|1.mcr|bkr|bcr|smpc|brm|A1.bin|B1.bin|C1.bin|D1.bin" }, linux: System { programs: "retroarch|RetroArch*.AppImage", places: "", flatpak: "org.libretro.RetroArch", arguments: "-L|{core}|{game}", core_folders: "{config}/retroarch/cores|{home}/snap/retroarch/current/.config/retroarch/cores|/usr/lib/x86_64-linux-gnu/libretro|/usr/lib64/libretro|/usr/lib/libretro|/run/current-system/sw/lib/retroarch/cores", flatpak_core_folders: "{home}/.var/app/org.libretro.RetroArch/config/retroarch/cores", settings: "{config}/retroarch/retroarch.cfg|{home}/snap/retroarch/current/.config/retroarch/retroarch.cfg", flatpak_settings: "{home}/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg", saves: "", save_files: "" } }
+    Definition { id: "duckstation", name: "DuckStation", windows: System { programs: "duckstation-qt-*.exe|duckstation-nogui-*.exe", places: "{programfiles}/DuckStation|{localappdata}/Programs/DuckStation|{appdata}/emudeck/Emulators/duckstation|{home}/emudeck/Emulators/duckstation", flatpak: "", arguments: "-batch|-fullscreen|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "{program}/memcards|{documents}/DuckStation/memcards|{localappdata}/DuckStation/memcards", save_files: "" }, linux: System { programs: "duckstation-qt|duckstation|duckstation-nogui|DuckStation*.AppImage", places: "", flatpak: "org.duckstation.DuckStation", arguments: "-batch|-fullscreen|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "", save_files: "" } }
+    Definition { id: "pcsx2", name: "PCSX2", windows: System { programs: "pcsx2-qt*.exe", places: "{programfiles}/PCSX2|{localappdata}/Programs/PCSX2|{appdata}/emudeck/Emulators/PCSX2-Qt|{home}/emudeck/Emulators/PCSX2-Qt|{appdata}/emudeck/Emulators/PCSX2|{home}/emudeck/Emulators/PCSX2", flatpak: "", arguments: "-batch|-fullscreen|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "{program}/memcards|{documents}/PCSX2/memcards", save_files: "" }, linux: System { programs: "pcsx2-qt|pcsx2|pcsx2-v*.AppImage|pcsx2-Qt*.AppImage", places: "", flatpak: "net.pcsx2.PCSX2", arguments: "-batch|-fullscreen|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "", save_files: "" } }
+    Definition { id: "ppsspp", name: "PPSSPP", windows: System { programs: "PPSSPPWindows64.exe|PPSSPPWindows.exe", places: "{programfiles}/PPSSPP|{appdata}/emudeck/Emulators/PPSSPP|{home}/emudeck/Emulators/PPSSPP", flatpak: "", arguments: "--fullscreen|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "{program}/memstick/PSP/SAVEDATA|{documents}/PPSSPP/PSP/SAVEDATA", save_files: "" }, linux: System { programs: "ppsspp|PPSSPPSDL|PPSSPPQt|ppsspp-sdl|ppsspp-qt|PPSSPP*.AppImage", places: "", flatpak: "org.ppsspp.PPSSPP", arguments: "--fullscreen|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "", save_files: "" } }
+    Definition { id: "dolphin", name: "Dolphin", windows: System { programs: "Dolphin.exe", places: "{programfiles}/Dolphin|{programfiles}/Dolphin-x64|{localappdata}/Programs/Dolphin|{appdata}/emudeck/Emulators/Dolphin-x64|{home}/emudeck/Emulators/Dolphin-x64", flatpak: "", arguments: "-b|-e|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "{program}/User/GC|{program}/User/Wii/title/*/*/data|{documents}/Dolphin Emulator/GC|{documents}/Dolphin Emulator/Wii/title/*/*/data|{appdata}/Dolphin Emulator/GC|{appdata}/Dolphin Emulator/Wii/title/*/*/data", save_files: "" }, linux: System { programs: "dolphin-emu|Dolphin_Emulator*.AppImage", places: "", flatpak: "org.DolphinEmu.dolphin-emu", arguments: "-b|-e|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "", save_files: "" } }
+    Definition { id: "ryujinx", name: "Ryujinx", windows: System { programs: "Ryujinx.exe|Ryujinx.Ava.exe", places: "{programfiles}/Ryujinx|{localappdata}/Programs/Ryujinx|{appdata}/emudeck/Emulators/Ryujinx/publish|{home}/emudeck/Emulators/Ryujinx/publish|{appdata}/emudeck/Emulators/Ryujinx|{home}/emudeck/Emulators/Ryujinx", flatpak: "", arguments: "--fullscreen|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "{program}/portable/bis/user/save|{appdata}/Ryujinx/bis/user/save", save_files: "" }, linux: System { programs: "Ryujinx|ryujinx|Ryujinx.Ava|Ryujinx*.AppImage", places: "{home}/Applications/publish|{home}/.local/bin/publish", flatpak: "io.github.ryubing.Ryujinx|org.ryujinx.Ryujinx", arguments: "--fullscreen|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "", save_files: "" } }
+    Definition { id: "eden", name: "Eden", windows: System { programs: "eden.exe", places: "{programfiles}/Eden|{localappdata}/Programs/Eden|{appdata}/emudeck/Emulators/eden|{home}/emudeck/Emulators/eden", flatpak: "", arguments: "-f|-g|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "{program}/user/nand/user/save|{appdata}/eden/nand/user/save", save_files: "" }, linux: System { programs: "eden|Eden*.AppImage", places: "", flatpak: "dev.eden_emu.eden", arguments: "-f|-g|{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "", save_files: "" } }
+    Definition { id: "citron", name: "Citron", windows: System { programs: "citron.exe", places: "{programfiles}/Citron|{localappdata}/Programs/Citron|{appdata}/emudeck/Emulators/citron|{home}/emudeck/Emulators/citron", flatpak: "", arguments: "{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "{program}/user/nand/user/save|{appdata}/citron/nand/user/save", save_files: "" }, linux: System { programs: "citron|Citron*.AppImage", places: "", flatpak: "org.citron_emu.citron", arguments: "{game}", core_folders: "", flatpak_core_folders: "", settings: "", flatpak_settings: "", saves: "", save_files: "" } }
 ]
 
-const FORMATS: [Formats; 55] = [
+const FORMATS: [Formats; 56] = [
     Formats { emulator: "retroarch", console: "nes", extensions: "nes|unf|unif|zip|7z" }
     Formats { emulator: "retroarch", console: "fds", extensions: "fds|zip|7z" }
     Formats { emulator: "retroarch", console: "snes", extensions: "sfc|smc|swc|fig|bs|st|zip|7z" }
     Formats { emulator: "retroarch", console: "n64", extensions: "n64|z64|v64|zip|7z" }
-    Formats { emulator: "retroarch", console: "gc", extensions: "iso|gcm|ciso|gcz|rvz|m3u" }
+    Formats { emulator: "retroarch", console: "gc", extensions: "iso|gcm|ciso|gcz|rvz|wia|m3u" }
     Formats { emulator: "retroarch", console: "wii", extensions: "iso|wbfs|ciso|gcz|rvz|wia|wad" }
     Formats { emulator: "retroarch", console: "gb", extensions: "gb|dmg|zip|7z" }
     Formats { emulator: "retroarch", console: "gbc", extensions: "gbc|cgb|zip|7z" }
@@ -114,17 +115,18 @@ const FORMATS: [Formats; 55] = [
     Formats { emulator: "retroarch", console: "uzebox", extensions: "uze|zip|7z" }
     Formats { emulator: "retroarch", console: "msx", extensions: "rom|mx1|mx2|dsk|zip|7z|m3u" }
     Formats { emulator: "retroarch", console: "amstradcpc", extensions: "dsk|zip|7z|m3u" }
+    Formats { emulator: "retroarch", console: "arcade", extensions: "zip|7z" }
     Formats { emulator: "duckstation", console: "psx", extensions: "chd|cue|ccd|mds|pbp|iso|img|ecm|bin|m3u" }
     Formats { emulator: "pcsx2", console: "ps2", extensions: "chd|iso|cso|zso|gz|bin|img|mdf" }
     Formats { emulator: "ppsspp", console: "psp", extensions: "iso|cso|chd|pbp" }
-    Formats { emulator: "dolphin", console: "gc", extensions: "iso|gcm|ciso|gcz|rvz|m3u" }
+    Formats { emulator: "dolphin", console: "gc", extensions: "iso|gcm|ciso|gcz|rvz|wia|m3u" }
     Formats { emulator: "dolphin", console: "wii", extensions: "iso|wbfs|ciso|gcz|rvz|wia|wad" }
     Formats { emulator: "ryujinx", console: "switch", extensions: "xci|nsp|nca|nro|nso" }
     Formats { emulator: "eden", console: "switch", extensions: "xci|nsp|nca|nro|nso|xcz|nsz" }
     Formats { emulator: "citron", console: "switch", extensions: "xci|nsp|nca|nro|nso" }
 ]
 
-const CORES: [Core; 69] = [
+const CORES: [Core; 72] = [
     Core { emulator: "retroarch", file: "snes9x", name: "Snes9x", consoles: "snes" }
     Core { emulator: "retroarch", file: "bsnes", name: "bsnes", consoles: "snes" }
     Core { emulator: "retroarch", file: "mesen-s", name: "Mesen-S", consoles: "snes" }
@@ -168,6 +170,9 @@ const CORES: [Core; 69] = [
     Core { emulator: "retroarch", file: "mednafen_supergrafx", name: "Beetle SuperGrafx", consoles: "pcengine|pcenginecd" }
     Core { emulator: "retroarch", file: "mednafen_pcfx", name: "Beetle PC-FX", consoles: "pcfx" }
     Core { emulator: "retroarch", file: "neocd", name: "NeoCD", consoles: "neogeocd" }
+    Core { emulator: "retroarch", file: "fbneo", name: "FinalBurn Neo", consoles: "arcade" }
+    Core { emulator: "retroarch", file: "mame", name: "MAME", consoles: "arcade" }
+    Core { emulator: "retroarch", file: "mame2003_plus", name: "MAME 2003-Plus", consoles: "arcade" }
     Core { emulator: "retroarch", file: "mednafen_ngp", name: "Beetle NeoPop", consoles: "ngp" }
     Core { emulator: "retroarch", file: "race", name: "RACE", consoles: "ngp" }
     Core { emulator: "retroarch", file: "mednafen_wswan", name: "Beetle WonderSwan", consoles: "wonderswan" }
@@ -194,4 +199,9 @@ const CORES: [Core; 69] = [
     Core { emulator: "retroarch", file: "uzem", name: "Uzem", consoles: "uzebox" }
     Core { emulator: "retroarch", file: "cap32", name: "Caprice32", consoles: "amstradcpc" }
     Core { emulator: "retroarch", file: "crocods", name: "CrocoDS", consoles: "amstradcpc" }
+]
+
+const FRONTENDS: [Frontend; 2] = [
+    Frontend { id: "es-de", name: "ES-DE", setting: "ROMDirectory", usual: "{home}/ROMs", windows: "{home}/ES-DE/settings/es_settings.xml|{appdata}/EmuDeck/EmulationStation-DE/ES-DE/settings/es_settings.xml", linux: "{home}/ES-DE/settings/es_settings.xml|{home}/.emulationstation/es_settings.xml" }
+    Frontend { id: "emudeck", name: "EmuDeck", setting: "romsPath", usual: "", windows: "{appdata}/EmuDeck/settings.ps1|{home}/EmuDeck/settings.ps1", linux: "{config}/EmuDeck/settings.sh|{home}/emudeck/settings.sh" }
 ]

@@ -12,7 +12,7 @@
         "fds": ["fds", "zip", "7z"],
         "snes": ["sfc", "smc", "swc", "fig", "bs", "st", "zip", "7z"],
         "n64": ["n64", "z64", "v64", "zip", "7z"],
-        "gc": ["iso", "gcm", "ciso", "gcz", "rvz", "m3u"],
+        "gc": ["iso", "gcm", "ciso", "gcz", "rvz", "wia", "m3u"],
         "wii": ["iso", "wbfs", "ciso", "gcz", "rvz", "wia", "wad"],
         "gb": ["gb", "dmg", "zip", "7z"],
         "gbc": ["gbc", "cgb", "zip", "7z"],
@@ -36,6 +36,7 @@
         "pcenginecd": ["chd", "cue", "ccd", "m3u"],
         "pcfx": ["chd", "cue", "ccd", "m3u"],
         "neogeocd": ["chd", "cue"],
+        "arcade": ["zip", "7z"],
         "ngp": ["ngp", "ngc", "ngpc", "npc", "zip", "7z"],
         "wonderswan": ["ws", "wsc", "pc2", "zip", "7z"],
         "atari2600": ["a26", "bin", "zip", "7z"],
@@ -70,7 +71,13 @@
           "{home}/emudeck/Emulators/RetroArch"
         ],
         "arguments": ["-L", "{core}", "{game}"],
-        "core_folders": ["{program}/cores"]
+        "core_folders": ["{program}/cores"],
+        "settings": ["{program}/retroarch.cfg"],
+        "saves": ["{program}/saves"],
+        "save_files": [
+          "srm", "sav", "sram", "ram", "rtc", "eep", "sra", "fla", "mpk", "dsv", "nv", "hi", "mcr", "mcd", "0.mcr", "1.mcr", "bkr", "bcr", "smpc", "brm",
+          "A1.bin", "B1.bin", "C1.bin", "D1.bin"
+        ]
       },
       "linux": {
         "programs": ["retroarch", "RetroArch*.AppImage"],
@@ -85,7 +92,12 @@
           "/usr/lib/libretro",
           "/run/current-system/sw/lib/retroarch/cores"
         ],
-        "flatpak_core_folders": ["{home}/.var/app/org.libretro.RetroArch/config/retroarch/cores"]
+        "flatpak_core_folders": ["{home}/.var/app/org.libretro.RetroArch/config/retroarch/cores"],
+        "settings": [
+          "{config}/retroarch/retroarch.cfg",
+          "{home}/snap/retroarch/current/.config/retroarch/retroarch.cfg"
+        ],
+        "flatpak_settings": ["{home}/.var/app/org.libretro.RetroArch/config/retroarch/retroarch.cfg"]
       },
       "cores": [
         {"file": "snes9x", "name": "Snes9x", "consoles": ["snes"]},
@@ -131,6 +143,9 @@
         {"file": "mednafen_supergrafx", "name": "Beetle SuperGrafx", "consoles": ["pcengine", "pcenginecd"]},
         {"file": "mednafen_pcfx", "name": "Beetle PC-FX", "consoles": ["pcfx"]},
         {"file": "neocd", "name": "NeoCD", "consoles": ["neogeocd"]},
+        {"file": "fbneo", "name": "FinalBurn Neo", "consoles": ["arcade"]},
+        {"file": "mame", "name": "MAME", "consoles": ["arcade"]},
+        {"file": "mame2003_plus", "name": "MAME 2003-Plus", "consoles": ["arcade"]},
         {"file": "mednafen_ngp", "name": "Beetle NeoPop", "consoles": ["ngp"]},
         {"file": "race", "name": "RACE", "consoles": ["ngp"]},
         {"file": "mednafen_wswan", "name": "Beetle WonderSwan", "consoles": ["wonderswan"]},
@@ -171,7 +186,8 @@
           "{appdata}/emudeck/Emulators/duckstation",
           "{home}/emudeck/Emulators/duckstation"
         ],
-        "arguments": ["-batch", "-fullscreen", "{game}"]
+        "arguments": ["-batch", "-fullscreen", "{game}"],
+        "saves": ["{program}/memcards", "{documents}/DuckStation/memcards", "{localappdata}/DuckStation/memcards"]
       },
       "linux": {
         "programs": ["duckstation-qt", "duckstation", "duckstation-nogui", "DuckStation*.AppImage"],
@@ -194,7 +210,8 @@
           "{appdata}/emudeck/Emulators/PCSX2",
           "{home}/emudeck/Emulators/PCSX2"
         ],
-        "arguments": ["-batch", "-fullscreen", "{game}"]
+        "arguments": ["-batch", "-fullscreen", "{game}"],
+        "saves": ["{program}/memcards", "{documents}/PCSX2/memcards"]
       },
       "linux": {
         "programs": ["pcsx2-qt", "pcsx2", "pcsx2-v*.AppImage", "pcsx2-Qt*.AppImage"],
@@ -210,7 +227,8 @@
       "windows": {
         "programs": ["PPSSPPWindows64.exe", "PPSSPPWindows.exe"],
         "places": ["{programfiles}/PPSSPP", "{appdata}/emudeck/Emulators/PPSSPP", "{home}/emudeck/Emulators/PPSSPP"],
-        "arguments": ["--fullscreen", "{game}"]
+        "arguments": ["--fullscreen", "{game}"],
+        "saves": ["{program}/memstick/PSP/SAVEDATA", "{documents}/PPSSPP/PSP/SAVEDATA"]
       },
       "linux": {
         "programs": ["ppsspp", "PPSSPPSDL", "PPSSPPQt", "ppsspp-sdl", "ppsspp-qt", "PPSSPP*.AppImage"],
@@ -222,7 +240,7 @@
     {
       "id": "dolphin",
       "name": "Dolphin",
-      "consoles": {"gc": ["iso", "gcm", "ciso", "gcz", "rvz", "m3u"], "wii": ["iso", "wbfs", "ciso", "gcz", "rvz", "wia", "wad"]},
+      "consoles": {"gc": ["iso", "gcm", "ciso", "gcz", "rvz", "wia", "m3u"], "wii": ["iso", "wbfs", "ciso", "gcz", "rvz", "wia", "wad"]},
       "windows": {
         "programs": ["Dolphin.exe"],
         "places": [
@@ -232,7 +250,8 @@
           "{appdata}/emudeck/Emulators/Dolphin-x64",
           "{home}/emudeck/Emulators/Dolphin-x64"
         ],
-        "arguments": ["-b", "-e", "{game}"]
+        "arguments": ["-b", "-e", "{game}"],
+        "saves": ["{program}/User/GC", "{program}/User/Wii/title/*/*/data", "{documents}/Dolphin Emulator/GC", "{documents}/Dolphin Emulator/Wii/title/*/*/data", "{appdata}/Dolphin Emulator/GC", "{appdata}/Dolphin Emulator/Wii/title/*/*/data"]
       },
       "linux": {
         "programs": ["dolphin-emu", "Dolphin_Emulator*.AppImage"],
@@ -255,7 +274,8 @@
           "{appdata}/emudeck/Emulators/Ryujinx",
           "{home}/emudeck/Emulators/Ryujinx"
         ],
-        "arguments": ["--fullscreen", "{game}"]
+        "arguments": ["--fullscreen", "{game}"],
+        "saves": ["{program}/portable/bis/user/save", "{appdata}/Ryujinx/bis/user/save"]
       },
       "linux": {
         "programs": ["Ryujinx", "ryujinx", "Ryujinx.Ava", "Ryujinx*.AppImage"],
@@ -271,7 +291,8 @@
       "windows": {
         "programs": ["eden.exe"],
         "places": ["{programfiles}/Eden", "{localappdata}/Programs/Eden", "{appdata}/emudeck/Emulators/eden", "{home}/emudeck/Emulators/eden"],
-        "arguments": ["-f", "-g", "{game}"]
+        "arguments": ["-f", "-g", "{game}"],
+        "saves": ["{program}/user/nand/user/save", "{appdata}/eden/nand/user/save"]
       },
       "linux": {"programs": ["eden", "Eden*.AppImage"], "places": [], "flatpak": ["dev.eden_emu.eden"], "arguments": ["-f", "-g", "{game}"]}
     },
@@ -282,9 +303,27 @@
       "windows": {
         "programs": ["citron.exe"],
         "places": ["{programfiles}/Citron", "{localappdata}/Programs/Citron", "{appdata}/emudeck/Emulators/citron", "{home}/emudeck/Emulators/citron"],
-        "arguments": ["{game}"]
+        "arguments": ["{game}"],
+        "saves": ["{program}/user/nand/user/save", "{appdata}/citron/nand/user/save"]
       },
       "linux": {"programs": ["citron", "Citron*.AppImage"], "places": [], "flatpak": ["org.citron_emu.citron"], "arguments": ["{game}"]}
+    }
+  ],
+  "frontends": [
+    {
+      "id": "es-de",
+      "name": "ES-DE",
+      "setting": "ROMDirectory",
+      "usual": "{home}/ROMs",
+      "windows": ["{home}/ES-DE/settings/es_settings.xml", "{appdata}/EmuDeck/EmulationStation-DE/ES-DE/settings/es_settings.xml"],
+      "linux": ["{home}/ES-DE/settings/es_settings.xml", "{home}/.emulationstation/es_settings.xml"]
+    },
+    {
+      "id": "emudeck",
+      "name": "EmuDeck",
+      "setting": "romsPath",
+      "windows": ["{appdata}/EmuDeck/settings.ps1", "{home}/EmuDeck/settings.ps1"],
+      "linux": ["{config}/EmuDeck/settings.sh", "{home}/emudeck/settings.sh"]
     }
   ]
 }

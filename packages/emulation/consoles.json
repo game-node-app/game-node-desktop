@@ -46,5 +46,6 @@
   {"id": "arduboy", "name": "Arduboy", "folders": ["arduboy"], "platform": 438, "catalog": ["Arduboy"], "retroachievements": 71, "cartridges": ["hex"]},
   {"id": "uzebox", "name": "Uzebox", "folders": ["uzebox"], "platform": 504, "catalog": ["Uzebox"], "retroachievements": 80, "cartridges": ["uze"]},
   {"id": "msx", "name": "MSX", "folders": ["msx", "msx1", "msx2", "msxturbor"], "platform": 27, "catalog": ["MSX", "MSX2"], "retroachievements": 29, "cartridges": ["rom", "mx1", "mx2", "dsk"]},
-  {"id": "amstradcpc", "name": "Amstrad CPC", "folders": ["amstradcpc", "cpc"], "platform": 25, "catalog": ["Amstrad CPC", "ACPC"], "retroachievements": 37, "cartridges": ["dsk"]}
+  {"id": "amstradcpc", "name": "Amstrad CPC", "folders": ["amstradcpc", "cpc"], "platform": 25, "catalog": ["Amstrad CPC", "ACPC"], "retroachievements": 37, "cartridges": ["dsk"]},
+  {"id": "arcade", "name": "Arcade", "folders": ["arcade", "mame", "fbneo", "fba", "mame2000", "mame2003", "mame2003plus", "mame2010", "mame2015", "mame2016", "cps", "cps1", "cps2", "cps3", "neogeo"], "platform": 52, "catalog": ["Arcade"], "retroachievements": 27, "codes": true}
 ]

@@ -10,7 +10,7 @@ fn e_emulator(id: str, console: str, formats: Vec<str>) -> EmulatorData {
     EmulatorData { id: id.clone(), name: "E", consoles, windows: e_system(), linux: e_system() }
 }
 
-fn e_wrong(consoles: Vec<ConsoleData>, list: Vec<EmulatorData>) -> str { std.text.join(emulator_problems(consoles, EmulatorsData { places: PlacesData { windows: [], linux: [] }, emulators: list.clone() }), "|") }
+fn e_wrong(consoles: Vec<ConsoleData>, list: Vec<EmulatorData>) -> str { std.text.join(emulator_problems(consoles, EmulatorsData { places: PlacesData { windows: [], linux: [] }, emulators: list.clone() }, ["chd", "zip"]), "|") }
 
 test "good definitions have no mistakes" { assert e_wrong([e_console("snes")], [e_emulator("a", "snes", ["sfc", "chd"])]) == "" }
 
@@ -43,4 +43,21 @@ test "cores need their files, consoles and folders" {
     assert words.contains("the core c of a plays nes, which has no file formats")
     assert words.contains("a on Windows needs the argument {core} exactly once")
     assert words.contains("a on Linux has no folder for cores")
+}
+
+test "the readable formats come from the source of the program" {
+    assert readable_formats("/// Text\npub const READABLE: [str; 2] = [\"chd\", \"zip\"]\nfn other() {}\n") == .Some(["chd", "zip"])
+    assert readable_formats("const READABLE: [str; 1] = [chd]\n") is .None
+    assert readable_formats("nothing") is .None
+}
+
+test "a place for saves is a folder below a known one" {
+    for (place, words) in [("{program}/saves", ""), ("{documents}/A/memcards", ""), ("{documents}/", "a on Windows has the bad place for saves \"{documents}/\""), ("{program}", "a on Windows has the bad place for saves \"{program}\""), ("C:/Saves", "a on Windows has the bad place for saves \"C:/Saves\""), ("{program}/../x", "a on Windows has the bad place for saves \"{program}/../x\"")] {
+        let e = e_emulator("a", "snes", ["sfc"])
+        e.windows.saves = [place.clone()]
+        assert e_wrong([e_console("snes")], [e]) == words
+    }
+    let e = e_emulator("a", "snes", ["sfc"])
+    e.windows.save_files = ["srm"]
+    assert e_wrong([e_console("snes")], [e]) == "a on Windows has names of save files without a folder for them"
 }

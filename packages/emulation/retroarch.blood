@@ -1,0 +1,122 @@
+/// The files of other programs: the settings of RetroArch, the time that it writes down for each game and its
+/// playlists, and the game folder in the settings of a front end. An emulator whose definition names `settings` keeps
+/// the files of RetroArch.
+namespace gn.emulation
+
+/// The value of a line `name = "value"` of the settings.
+pub fn setting(text: str, name: str) -> Option<str> {
+    for line in text.split("\n") {
+        let at = line.find("=") ?? continue
+        if line[0u64..at].trim() != name { continue }
+        let v = line[at + 1u64..line.len()].trim()
+        return .Some(if v.len() >= 2u64 && v.starts_with("\"") && v.ends_with("\"") { v[1u64..v.len() - 1u64].clone() } else { v.clone() })
+    }
+    .None
+}
+
+/// A path as RetroArch writes it: `:` is the folder of the program and `~` the home.
+pub fn expanded(v: str, program: str, home: str) -> str {
+    let rest = if v.len() > 1u64 { v[1u64..v.len()].clone() } else { "" }
+    if v.starts_with(":") && (rest.is_empty() || rest.starts_with("/") || rest.starts_with("\\")) { return "$program$rest" }
+    if v.starts_with("~") && !home.is_empty() { return "$home$rest" }
+    v.clone()
+}
+
+/// A folder of the settings. `usual` stands for an empty one.
+pub fn setting_folder(text: str, name: str, usual: str, program: str, home: str) -> str {
+    let v = setting(text, name) ?? ""
+    if v.is_empty() || v == "default" { usual.clone() } else { expanded(v, program, home) }
+}
+
+@derive(std.Json)
+struct RecordFile { pub runtime: str = "" }
+
+/// The seconds in a `.lrtl` file, which writes them as `hours:minutes:seconds`.
+pub fn recorded_time(text: str) -> Option<i64> {
+    let file = try { std.json.decode<RecordFile>(text)? } catch { std.json.Bad { .. } => return .None }
+    let p = file.runtime.trim().split(":")
+    if p.len() != 3u64 { return .None }
+    let sum: i64 = 0
+    for x in p {
+        let n = std.num.parse_i64(x) ?? return .None
+        if n < 0 || n > 1_000_000 { return .None }
+        sum = sum * 60 + n
+    }
+    .Some(sum)
+}
+
+/// The consoles of a core from the name of its folder of records: the shown name, or the name of its file.
+pub fn consoles_of_core(emulator: str, folder: str) -> Vec<str> {
+    let name = gn.text.lower(folder)
+    for c in CORES { if c.emulator == emulator && (gn.text.lower(c.name) == name || c.file == name || "${c.file}_libretro" == name) { return parts(c.consoles) } }
+    []
+}
+
+@derive(std.Json)
+struct PlaylistItem { pub path: str = "", pub label: str = "", pub core_path: str = "" }
+@derive(std.Json)
+struct PlaylistFile { pub default_core_path: str = "", pub items: Vec<PlaylistItem> = [] }
+
+/// A game of a playlist. `core` is the file of the definition, or empty when the playlist has none that is known.
+@derive(Eq, Show)
+pub struct Listed { pub path: str, pub label: str = "", pub core: str = "" }
+@derive(Eq, Show)
+pub struct Playlist { pub core: str = "", pub games: Vec<Listed> = [] }
+
+/// The core of a path such as `/cores/snes9x_libretro.so`.
+fn core_of_path(emulator: str, path: str) -> str {
+    let name = gn.text.lower(file_name(std.text.replace(path, "\\", "/")))
+    let at = name.find("_libretro") ?? return ""
+    let file = name[0u64..at].clone()
+    if CORES.any(|c| c.emulator == emulator && c.file == file) { file } else { "" }
+}
+
+/// The games of a playlist and the core that it has for all of them; nothing when the text is not a playlist. A game
+/// inside an archive has the path of the archive.
+pub fn playlist(emulator: str, text: str) -> Option<Playlist> {
+    let file = try { std.json.decode<PlaylistFile>(text)? } catch { std.json.Bad { .. } => return .None }
+    .Some(Playlist {
+        core: core_of_path(emulator, file.default_core_path)
+        games: [Listed { path: outer_path(x.path), label: x.label.trim().clone(), core: core_of_path(emulator, x.core_path) } for x in file.items if !x.path.is_empty()]
+    })
+}
+
+/// The archive of a path such as `/games/a.zip#a.sfc`. A name can have the sign too, so only an archive counts.
+pub fn outer_path(path: str) -> str {
+    for end in [".zip#", ".7z#", ".zst#"] { let n = gn.text.lower(path).find(end) ?? continue; return path[0u64..n + end.len() - 1u64].clone() }
+    path.clone()
+}
+
+/// A text of XML with its signs back.
+fn plain_xml(s: str) -> str {
+    let out = s.clone()
+    for x in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"), ("&amp;", "&")] { out = std.text.replace(out, x.0, x.1) }
+    out
+}
+
+/// The value of a setting of a front end: `<string name="X" value="…" />`, or a line of a script, `X="…"` or
+/// `$X="…"`. Nothing without the setting, or when only the script can tell the value.
+pub fn frontend_setting(text: str, name: str) -> Option<str> {
+    let mark = "name=\"$name\""
+    let at = text.find(mark) ?? text.len()
+    if at < text.len() { return xml_value(text[at + mark.len()..text.len()].clone()) }
+    for line in text.split("\n") {
+        let clean = std.text.replace(line, "\u{feff}", "").trim()
+        let l = if clean.starts_with("$$") { clean[1u64..clean.len()].clone() } else { clean.clone() }
+        if !l.starts_with(name) { continue }
+        let v = setting(l, name) ?? continue
+        if v.len() >= 2u64 && v.starts_with("'") && v.ends_with("'") { return .Some(v[1u64..v.len() - 1u64].clone()) }
+        if v.starts_with("$$HOME/") { return .Some("~${v[5u64..v.len()]}") }
+        return if v.contains("$$") { .None } else { .Some(v) }
+    }
+    .None
+}
+
+fn xml_value(rest: str) -> Option<str> {
+    let end = rest.find(">") ?? return .None
+    let tag = rest[0u64..end].clone()
+    let from = tag.find("value=\"") ?? return .None
+    let v = tag[from + 7u64..tag.len()].clone()
+    let close = v.find("\"") ?? return .None
+    .Some(plain_xml(v[0u64..close].clone()))
+}

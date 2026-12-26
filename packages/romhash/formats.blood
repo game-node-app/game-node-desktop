@@ -1,0 +1,8 @@
+namespace gn.romhash
+
+/// The formats with a reader in `shim/`, besides the plain cartridge files. `scripts/gnb emulators --check` reads this list:
+/// a console with an id of RetroAchievements must not have another one.
+pub const READABLE: [str; 24] = ["7z", "bin", "ccd", "chd", "ciso", "cso", "cue", "ecm", "gcm", "gcz", "gdi", "gz", "img", "iso", "m3u", "mdf", "mds", "pbp", "rvz", "wad", "wbfs", "wia", "zip", "zso"]
+
+/// The kinds of files that a game of a console can have inside an archive, for the C part.
+fn inside(console: str) -> str { std.text.join([f.clone() for f in gn.emulation.formats(console) if f != "zip" && f != "7z"], "|") }

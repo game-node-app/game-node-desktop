@@ -53,6 +53,14 @@ fn simple_platforms(m: Machine, game: u64) -> Vec<u64> {
     out
 }
 
+/// The size of the selection, with a search in the list of the selected keys for each row.
+fn simple_size(mut m: Machine) -> gn.contract.SizeTotal {
+    let keys = m.selected_keys()
+    let out = gn.contract.SizeTotal {}
+    for r in m.rows { if m.selected.contains(r.key) && keys.contains(r.key) { out.add(r) } }
+    out
+}
+
 test "the platforms of many games are those of each game alone" {
     let (several, none): (u64, u64) = (0u64, 0u64)
     for seed in 1u64..60u64 {
@@ -71,6 +79,21 @@ test "the platforms of many games are those of each game alone" {
     }
     // The random libraries have both cases.
     assert several > 20u64 && none > 20u64
+}
+
+test "the size of the selection counts the selected games that the query shows" {
+    let (partial, sized): (u64, u64) = (0u64, 0u64)
+    for seed in 1u64..60u64 {
+        let d = Dice { state: seed }
+        let m = random_library(mut d, d.roll(60u64))
+        for key in m.entries.keys_view() { if d.roll(3u64) != 0u64 { m.selected.insert(key.clone()) } }
+        let want = simple_size(mut m)
+        let v = t_view(mut m)
+        assert v.selected_size == want
+        if v.selected.len() < m.selected.len() { partial += 1u64 }
+        if want.bytes > 0u64 && want.unknown > 0u64 { sized += 1u64 }
+    }
+    assert partial > 10u64 && sized > 10u64
 }
 
 /// The memory requests of "add all": they count the work without a clock.

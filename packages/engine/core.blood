@@ -383,11 +383,23 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
         .SyncAccount(_) | .SyncFavorites(_) | .PushFavorite { .. } | .PushFavorites { .. } | .Lookup { .. } | .Search { .. } | .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. } | .ReadEntries { .. } | .ChangeEntries { .. }
         | .ListCollections(_) | .CreateCollection { .. } | .FetchCover { .. } | .FetchArtwork { .. } | .ReadFacts { .. } => c.jobs.push(.Lib { api: api_of(c), covers: c.setup.paths.covers_dir(), effect: move e })
         _ => {
-            if gn.store.library_change(c.m, e) is .Some(x) { c.writes.push(.Write([x])) }
+            if gn.store.library_change(c.m, e) is .Some(x) { save_small(mut c, move x) }
             if e is .SaveChoice(_) | .ForgetChoice(_) { read_counters(mut c) }
             if e is .SaveChoice(_) | .ForgetChoice(_) | .SaveMatches { .. } | .SaveHidden { .. } | .SaveExcluded | .SaveProvider(_) { measured_moved(mut c) }
         }
     }
+}
+
+/// At most this many changes go together, so that one write stays short.
+const TOGETHER: u64 = 256
+
+/// Puts a change of the library behind the ones that wait already. A sync can bring thousands at once, and each job has
+/// a large place in the queue of the keeper, which never gets smaller. Only the last job takes more, so the order stays.
+fn save_small(mut c: Core, move x: gn.store.Change) {
+    let n = c.writes.len()
+    if n == 0u64 || !(c.writes[n - 1u64] is .Each(list) && list.len() < TOGETHER) { c.writes.push(.Each([x])); return }
+    let last = try { c.writes.pop()? } catch { std.NotFound { .. } => return }
+    if move last is .Each(list) { let more = move list; more.push(move x); c.writes.push(.Each(move more)) }
 }
 
 // --- commands ----------------------------------------------------------------------------------

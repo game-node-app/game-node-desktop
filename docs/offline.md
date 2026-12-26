@@ -33,11 +33,27 @@ system, because a computer with a network can still be unable to reach GameNode.
 
 A start without a connection shows the last account and its library. The first good answer then checks the session.
 
+## Questions that had no answer
+
+Matching asks GameNode for 80 store ids at a time, at most 3 questions at once (`plan_lookups` in
+`packages/library/machine.blood`).
+
+- Each answer is kept and saved when it arrives. A question that fails loses only itself.
+- After a failure nothing starts for 5, 10, 20 seconds and so on, up to 5 minutes, a little different on each computer. Then
+  one question goes alone. With its answer the others go on.
+- When GameNode is back after an offline time, the questions go on at once.
+- GameNode can name a time to wait (`Retry-After`; 429 without one counts as a minute). Nothing comes before that time, not even a scan
+  or a connection that is back.
+- A question that GameNode refuses goes behind the others, and after 3 tries it waits for the next scan.
+- While these questions run, covers have fewer places. Together they take at most 5 of the 6 workers for short jobs, so the
+  actions of the user still find one.
+
 ## Where it is
 
 | Part | File |
 |---|---|
 | The wish of a game, its join with the server's entry, the retries | `packages/library/outbox.blood` |
+| The waits of a question without an answer | `Pause` in `packages/library/outbox.blood` |
 | The connection | `packages/engine/connection.blood` |
 | Ratings | `packages/engine/rating.blood` |
 | Tables `waiting_entry_changes`, `waiting_entry_collections`, `waiting_ratings` | `packages/store/schema.blood` |

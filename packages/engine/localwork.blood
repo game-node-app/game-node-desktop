@@ -94,7 +94,7 @@ pub fn local_job(j: LocalJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Nati
             event(.Scanned { op, provider: MANUAL.clone(), records, error: .None })
         }
         .PickGame { replace, title, kind } => {
-            let (path, error) = ask_file(title, kind, "*.exe")
+            let (path, error) = ask_file(title, kind, if std.os.windows() { "*.exe" } else { "" })
             let game: Option<gn.store.LocalGame> = .None
             if !path.is_empty() { match program(path) { .Some(f) => { game = .Some(new_game(f)) }, .None => { error = bad_target() } } }
             tell(.Picked { replace: replace.clone(), game, error })

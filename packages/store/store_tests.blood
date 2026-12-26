@@ -36,8 +36,8 @@ fn library_round_trip() needs { sql.Db } fails { sql.Error } {
     m.excluded.insert("shop:9")
     m.account_entries.insert(7u64, gn.library.AccountEntry { id: "e", game_id: 7u64, status: .Some(.Playing), collection_ids: ["c2", "c1"], platform_ids: [6u64, 5u64], finished_at: .Some("2020-01-01") })
     m.collections = [gn.library.Collection { id: "c2", name: "Z", default_status: .Some(.Ongoing) }, gn.library.Collection { id: "c1", name: "A" }]
-    m.layout = gn.contract.LibraryLayout { view: .List, cover_size: .Large, scope: .Collection("c1"), sort: gn.contract.Sort { key: .Playtime, direction: .Descending }, filters: all_filters(), group: .ReleaseDecade, collapsed_groups: [gn.contract.CollapsedGroup { by: .Store, id: "shop" }, gn.contract.CollapsedGroup { by: .MatchState, id: "x" }], sidebar_width: 200u64, detail_width: 300u64, detail_open: false, sidebar_collapsed: true }
-    let effects: Vec<gn.library.Effect> = [.SaveLayout, .SaveProvider("shop"), .SaveGames([7u64]), .SaveMatches { category: 1u64, uids: ["1", "2"] }, .SaveChoice("shop:1"), .SaveFavorite(7u64), .SaveFavorite(8u64), .SaveHidden { keys: ["shop:1", "shop:2"], hidden: true }, .SaveHidden { keys: ["shop:2"], hidden: false }, .SaveExcluded, .SaveAccount]
+    m.layout = gn.contract.LibraryLayout { view: .List, cover_size: .Large, scope: .Collection("c1"), sort: gn.contract.Sort { key: .Playtime, direction: .Descending }, filters: all_filters(), group: .ReleaseDecade, collapsed_groups: [gn.contract.CollapsedGroup { by: .Store, id: "shop" }, gn.contract.CollapsedGroup { by: .MatchState, id: "x" }], sidebar_width: 200u64, detail_width: 300u64, detail_open: false, sidebar_collapsed: true, combine_duplicates: false }
+    let effects: Vec<gn.library.Effect> = [.SaveLayout, .SavePreferred { game_id: 7u64, key: "shop:2" }, .SaveProvider("shop"), .SaveGames([7u64]), .SaveMatches { category: 1u64, uids: ["1", "2"] }, .SaveChoice("shop:1"), .SaveFavorite(7u64), .SaveFavorite(8u64), .SaveHidden { keys: ["shop:1", "shop:2"], hidden: true }, .SaveHidden { keys: ["shop:2"], hidden: false }, .SaveExcluded, .SaveAccount]
     // Twice, because every change must also replace itself.
     for _ in 0..2 { for f in effects { match library_change(m, f) { .Some(c) => write([c])?, .None => assert false } } }
     let view = gn.contract.SavedView { id: 3u64, name: "V", position: 1u64, created_at: 8, payload: gn.contract.SavedViewPayload { scope: .SavedView(2u64), filters: gn.contract.LibraryFilters { release: .Unknown } } }
@@ -52,6 +52,7 @@ fn library_round_trip() needs { sql.Db } fails { sql.Error } {
     assert l.cache.auto_matches[0].game_ids == [7u64, 8u64] && l.cache.auto_matches[1].game_ids.is_empty()
     assert l.cache.chosen[0].by_plugin && l.cache.chosen[0].game_id is .None
     assert l.cache.hidden == ["shop:1"] && l.cache.excluded == ["shop:9"]
+    assert l.cache.preferred == [(7u64, "shop:2")]
     assert l.cache.account_read_at == .Some(90)
     assert json(l.cache.account_entries[0]) == json(m.account_entries.lookup(7u64))
     assert json(l.cache.collections) == json(m.collections)

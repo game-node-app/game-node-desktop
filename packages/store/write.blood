@@ -39,6 +39,10 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
             set_aside(tx, account, keys, "removed")?
         }
         .Layout { account, layout } => save_layout(tx, account, layout)?
+        .PreferredEntry { account, game_id, key } => {
+            need_account(tx, account)?
+            run(tx, sql"INSERT OR REPLACE INTO preferred_entries (account_id, game_id, entry_key) VALUES (${account}, ${game_id}, ${key})")?
+        }
         .View { account, view } => save_view(tx, account, view)?
         .DropView { account, id } => { run(tx, sql"DELETE FROM library_views WHERE account_id = ${account} AND id = ${id} AND name IS NOT NULL")? }
         .Account { account, read_at, entries, collections } => save_account(tx, account, read_at, entries, collections)?

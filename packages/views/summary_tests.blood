@@ -117,7 +117,7 @@ test "leaving the page lets the engine forget the summary" {
     assert closed == 1u64
 }
 
-test "a period without play has no picture, and Linux cannot copy one" {
+test "a period without play has no picture, and Windows and Linux can copy one" {
     let a = App {}
     a.show(summary_snapshot(.Some(november())))
     let r = rig(move a)
@@ -130,7 +130,7 @@ test "a period without play has no picture, and Linux cannot copy one" {
     s.info.windows = false
     r.a.show(s)
     r.again()
-    assert !r.has("$SUM/top/copy") && r.has("$SUM/top/save")
+    assert r.has("$SUM/top/copy") && r.has("$SUM/top/save")
     r.a.show(summary_snapshot(.Some(gn.contract.SummaryView { period: NOV, seconds: 30 })))
     r.again()
     assert r.has("$SUM/empty") && !r.has("$SUM/top/save") && !r.has("$SUM/time")

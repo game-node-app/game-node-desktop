@@ -276,6 +276,8 @@ pub fn group_menu(a: App, mut v: ui.View<Msg>) {
     }
     let off = l.layout.group is .None
     items.push(gn.uikit.divider())
+    items.push(gn.uikit.MenuItem { label: a.t("Library::Combine duplicate games"), checked: .Some(l.layout.combine_duplicates), disabled: l.layout.group is .Store, msg: .Some(.Lib(.SetCombineDuplicates(!l.layout.combine_duplicates))) })
+    items.push(gn.uikit.divider())
     items.push(gn.uikit.MenuItem { label: a.t("Library::Collapse all groups"), icon: .Some(.Minus), disabled: off, msg: .Some(.Lib(.SetAllGroupsCollapsed(true))) })
     items.push(gn.uikit.MenuItem { label: a.t("Library::Expand all groups"), icon: .Some(.Plus), disabled: off, msg: .Some(.Lib(.SetAllGroupsCollapsed(false))) })
     gn.uikit.menu(mut v, "group-menu", a.at, 240.0, false, items, Msg.CloseMenu)
@@ -479,7 +481,7 @@ fn badge(mut v: ui.View<Msg>, key: str, name: gn.uikit.IconName, label: str, run
 }
 
 pub fn execution_badge(a: App, mut v: ui.View<Msg>, key: str, e: gn.contract.ExecutionView, compact: bool) {
-    let color = if e.mode is .Native { gn.uikit.COLOR_SUCCESS } else { gn.uikit.COLOR_BRAND }
+    let color = match e.mode { .Native => gn.uikit.COLOR_SUCCESS, .Proton => gn.uikit.COLOR_BRAND, .Compat => gn.uikit.COLOR_WARNING }
     let style = v.style(ui.Style { bg: .Some(if compact { gn.uikit.rgba(gn.uikit.COLOR_BACKGROUND, 0.8) } else { ui.Color.clear() }), radius: gn.uikit.radius_round(17.0), border_w: 1.0, border: .Some(gn.uikit.rgba(color, if e.mode is .Native { 0.3 } else { 0.4 })), pad: ui.Insets.xy(7.0, 0.0) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 17.0 }, gap: 5.0, align: .Center, style }, |mut v| {
         dot(mut v, "d", 5.0, color)
@@ -532,7 +534,9 @@ fn tile(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.contract.
                 let i = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
                 dot(mut v, "d", 6.0, match_dot(r.status))
                 gn.uikit.icon(mut v, "i", provider_icon(a, r.provider), 12.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_DIMMED), 2.0)
-                gn.uikit.txt_fill(mut v, "p", origin_name(a, r), i)
+                let orig = origin_name(a, r)
+                let shown_origin = if l.layout.combine_duplicates && !(l.layout.group is .Store) && r.copies.len() > 1u64 { "$orig +${r.copies.len() - 1u64}" } else { orig }
+                gn.uikit.txt_fill(mut v, "p", shown_origin, i)
                 let fact = match sort_fact(a, r, l.layout.sort.key) {
                     .Some(t) => t
                     .None => if l.layout.sort.key is .Achievements | .TimeToFinish | .SizeOnDisk { a.t("Library::Unknown") } else { short_time(a, r.playtime.seconds) }
@@ -651,7 +655,9 @@ fn table_row(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, r: gn.cont
         })
         v.row("s", ui.Box { w: .Fixed { pt: 130.0 }, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
             gn.uikit.icon(mut v, "i", provider_icon(a, r.provider), 14.0, gn.uikit.rgb(dimmed), 2.0)
-            gn.uikit.txt_fill(mut v, "t", origin_name(a, r), body)
+            let orig = origin_name(a, r)
+            let shown_origin = if l.layout.combine_duplicates && !(l.layout.group is .Store) && r.copies.len() > 1u64 { "$orig +${r.copies.len() - 1u64}" } else { orig }
+            gn.uikit.txt_fill(mut v, "t", shown_origin, body)
         })
         v.row("g", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug, align: .Center }, |mut v| {
             if r.gamenode is .Some(g) { let (label, tone) = status_pill(a, g.status); gn.uikit.pill(mut v, "p", label, tone) }

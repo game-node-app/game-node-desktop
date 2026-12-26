@@ -33,7 +33,9 @@ struct ViewRow {
 @derive(sql.Row)
 struct FilterRow { owner: str, value: str }
 @derive(sql.Row)
-struct LayoutRow { cover_size: str, sidebar_width: u64, detail_width: u64, detail_open: bool, sidebar_collapsed: bool }
+struct LayoutRow { cover_size: str, sidebar_width: u64, detail_width: u64, detail_open: bool, sidebar_collapsed: bool, combine_duplicates: bool }
+@derive(sql.Row)
+struct PreferredRow { game_id: u64, entry_key: str }
 @derive(sql.Row)
 struct CollapsedRow { grouping: str, group_id: str }
 @derive(sql.Row)
@@ -160,6 +162,7 @@ fn adopt(tx: sql.Tx, account: str) needs { sql.Db } fails { sql.Error } {
     run(tx, sql"INSERT OR IGNORE INTO chosen_matches (account_id, entry_key, game_id, chosen_at, by_plugin) SELECT ${account}, entry_key, game_id, chosen_at, by_plugin FROM chosen_matches WHERE account_id = ${GUEST}")?
     run(tx, sql"INSERT OR IGNORE INTO favorites (account_id, game_id, is_favorite, pending) SELECT ${account}, game_id, 1, 1 FROM favorites WHERE account_id = ${GUEST} AND is_favorite = 1")?
     run(tx, sql"INSERT OR IGNORE INTO set_aside_entries (account_id, entry_key, reason) SELECT ${account}, entry_key, reason FROM set_aside_entries WHERE account_id = ${GUEST}")?
+    run(tx, sql"INSERT OR IGNORE INTO preferred_entries (account_id, game_id, entry_key) SELECT ${account}, game_id, entry_key FROM preferred_entries WHERE account_id = ${GUEST}")?
     run(tx, sql"INSERT OR IGNORE INTO account_games (account_id, game_id, cover_file, cover_failed_at) SELECT ${account}, game_id, cover_file, cover_failed_at FROM account_games WHERE account_id = ${GUEST}")?
     run(tx, sql"INSERT OR IGNORE INTO local_game_matches (account_id, local_game_id, revision, game_id) SELECT ${account}, local_game_id, revision, game_id FROM local_game_matches WHERE account_id = ${GUEST}")?
     run(tx, sql"INSERT OR IGNORE INTO emulated_game_matches (account_id, emulated_game_id, title, console, game_id, retroachievements_id) SELECT ${account}, emulated_game_id, title, console, game_id, retroachievements_id FROM emulated_game_matches WHERE account_id = ${GUEST}")?
@@ -259,7 +262,7 @@ fn load_views(tx: sql.Tx, account: str) -> Vec<gn.contract.SavedView> needs { sq
 fn save_layout(tx: sql.Tx, account: str, l: gn.contract.LibraryLayout) needs { sql.Db } fails { sql.Error } {
     save_view(tx, account, gn.contract.SavedView { id: PRESENT, name: "", payload: gn.contract.SavedViewPayload { scope: l.scope.clone(), filters: l.filters.clone(), sort: l.sort, group: l.group, view: l.view } })?
     run(tx, sql"DELETE FROM library_layouts WHERE account_id = ${account}")?
-    run(tx, sql"INSERT INTO library_layouts (account_id, cover_size, sidebar_width, detail_width, detail_open, sidebar_collapsed) VALUES (${account}, ${word(l.cover_size)}, ${l.sidebar_width}, ${l.detail_width}, ${l.detail_open}, ${l.sidebar_collapsed})")?
+    run(tx, sql"INSERT INTO library_layouts (account_id, cover_size, sidebar_width, detail_width, detail_open, sidebar_collapsed, combine_duplicates) VALUES (${account}, ${word(l.cover_size)}, ${l.sidebar_width}, ${l.detail_width}, ${l.detail_open}, ${l.sidebar_collapsed}, ${l.combine_duplicates})")?
     for n in 0..l.collapsed_groups.len() { run(tx, sql"INSERT INTO collapsed_groups (account_id, position, grouping, group_id) VALUES (${account}, ${n}, ${word(l.collapsed_groups[n].by)}, ${l.collapsed_groups[n].id})")? }
 }
 
@@ -363,6 +366,7 @@ fn load_library_of(tx: sql.Tx, account: str) -> Library needs { sql.Db } fails {
         for f in tx.query_as<FavoriteRow>(sql"SELECT * FROM favorites WHERE account_id = ${account} ORDER BY game_id")? { c.favorites.push((f.game_id, gn.library.Favorite { on: f.is_favorite, pending: f.pending })) }
         c.hidden = texts_of(tx, sql"SELECT entry_key AS value FROM set_aside_entries WHERE account_id = ${account} AND reason = 'hidden' ORDER BY entry_key")?
         c.excluded = texts_of(tx, sql"SELECT entry_key AS value FROM set_aside_entries WHERE account_id = ${account} AND reason = 'removed' ORDER BY entry_key")?
+        for x in tx.query_as<PreferredRow>(sql"SELECT game_id, entry_key FROM preferred_entries WHERE account_id = ${account} ORDER BY game_id")? { c.preferred.push((x.game_id, x.entry_key.clone())) }
         for x in tx.query_as<CollectionRow>(sql"SELECT * FROM collections WHERE account_id = ${account} ORDER BY position")? { c.collections.push(gn.library.Collection { id: x.id.clone(), name: x.name.clone(), default_status: unword_of<gn.contract.EntryStatus>(x.default_status.clone())? }) }
         c.account_read_at = tx.scalar_opt<i64>(sql"SELECT library_read_at FROM accounts WHERE id = ${account} AND library_read_at IS NOT NULL")?
         let present: Option<gn.contract.SavedViewPayload> = .None
@@ -372,7 +376,7 @@ fn load_library_of(tx: sql.Tx, account: str) -> Library needs { sql.Db } fails {
             let .Some(p) = present else { fail sql.Error.Decode }
             let groups: Vec<gn.contract.CollapsedGroup> = []
             for g in tx.query_as<CollapsedRow>(sql"SELECT grouping, group_id FROM collapsed_groups WHERE account_id = ${account} ORDER BY position")? { groups.push(gn.contract.CollapsedGroup { by: unword<gn.contract.GroupBy>(g.grouping)?, id: g.group_id.clone() }) }
-            layout = .Some(gn.contract.LibraryLayout { view: p.view, cover_size: unword<gn.contract.CoverSize>(l.cover_size)?, scope: p.scope.clone(), sort: p.sort, filters: p.filters.clone(), group: p.group, collapsed_groups: groups, sidebar_width: l.sidebar_width, detail_width: l.detail_width, detail_open: l.detail_open, sidebar_collapsed: l.sidebar_collapsed })
+            layout = .Some(gn.contract.LibraryLayout { view: p.view, cover_size: unword<gn.contract.CoverSize>(l.cover_size)?, scope: p.scope.clone(), sort: p.sort, filters: p.filters.clone(), group: p.group, collapsed_groups: groups, sidebar_width: l.sidebar_width, detail_width: l.detail_width, detail_open: l.detail_open, sidebar_collapsed: l.sidebar_collapsed, combine_duplicates: l.combine_duplicates })
         }
         Library { cache: move c, layout, play: load_play(tx, account)? }
     }
@@ -386,6 +390,7 @@ pub fn library_change(m: gn.library.Machine, f: gn.library.Effect) -> Option<Cha
     if account.is_empty() { return .None }
     match f {
         .SaveLayout => .Some(.Layout { account, layout: m.layout.clone() })
+        .SavePreferred { game_id, key } => .Some(.PreferredEntry { account, game_id, key: key.clone() })
         .SaveProvider(id) => .Some(store_change(m, id))
         .SaveTarget(key) => match m.entries.get_view(key) { .Some(e) => .Some(store_change(m, e.provider)), .None => .None }
         .SaveGames(ids) => {

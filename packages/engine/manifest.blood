@@ -278,7 +278,7 @@ pub fn own_rules(path: str, folder: bool) -> str { "files:\n  ${quoted(if folder
 @derive(Eq)
 pub struct SaveTool { pub helper: str = "", pub manifest: str = "", pub data: str = "" }
 
-pub fn SaveTool.beside(folder: str, data: str) -> SaveTool { let d = gn.os.join(folder, "backup-assets"); SaveTool { helper: gn.os.join(d, "ludusavi.exe"), manifest: gn.os.join(d, "manifest.yaml"), data: data.clone() } }
+pub fn SaveTool.beside(folder: str, data: str) -> SaveTool { let d = gn.os.join(folder, "backup-assets"); SaveTool { helper: gn.os.join(d, if std.os.windows() { "ludusavi.exe" } else { "ludusavi" }), manifest: gn.os.join(d, "manifest.yaml"), data: data.clone() } }
 fn SaveTool.cached(t: SaveTool) -> str { gn.os.join(gn.os.join(t.data, "manifest"), "manifest.yaml") }
 
 fn read_manifest(path: str) -> Option<Manifest> needs { std.sys.Fs } {

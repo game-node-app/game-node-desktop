@@ -2,6 +2,7 @@
 namespace gn.epic
 
 const COUNTERS: str = "counters"
+const NAMES: str = "names"
 
 @derive(std.Json)
 struct Put { key: str, value: Map<str, str> }
@@ -9,12 +10,18 @@ struct Put { key: str, value: Map<str, str> }
 struct Got { value: Option<Map<str, str>> = .None }
 
 layer gn.plugin_sdk.Store.Epic: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, gn.net.Http, std.sys.Fs } {
-    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { scan(gn.plugin_sdk.Link.context().roots)? }
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } {
+        let saved = try { gn.plugin.decode<Got>(gn.plugin_sdk.Link.call("storage.get", "{\"key\":\"$NAMES\"}")?)?.value ?? Map.new() } catch { _ => Map.new() }
+        scan_with_names(gn.plugin_sdk.Link.context().roots, saved)?
+    }
     fn session(credential: str) -> gn.plugin.Session fails { gn.plugin.Fault } { open_session(Hosts {}, credential)? }
     fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } {
         let g = owned_games(Hosts {}, session.token)?
-        // The play time comes later, in another start of this program.
+        // The play time and Linux display names come later, in another start of this program.
         let _ = try { let _ = gn.plugin_sdk.Link.call("storage.put", gn.plugin.encode(Put { key: COUNTERS, value: g.counters.clone() }))?; true } catch { _ => false }
+        let names: Map<str, str> = Map.new()
+        for x in g.list { if !x.id.is_empty() && !x.name.is_empty() { names.insert(x.id.clone(), x.name.clone()) } }
+        let _ = try { let _ = gn.plugin_sdk.Link.call("storage.put", gn.plugin.encode(Put { key: NAMES, value: names }))?; true } catch { _ => false }
         g.list
     }
     fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [] }

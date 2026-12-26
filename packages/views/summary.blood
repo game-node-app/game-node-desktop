@@ -83,8 +83,7 @@ pub fn summary_page(a: App, mut v: ui.View<Msg>) {
                 gn.uikit.button(mut v, "back", a.t("Diary::Back"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.ChevronLeft) }, .Go(a.before_summary))
                 gn.uikit.flex(mut v, "f")
                 if ready && a.snap.summary is .Some(x) {
-                    // Only Windows keeps a picture after the program that drew it has ended.
-                    if a.snap.info.windows { act(mut v, "copy", a.t("Recap::Copy image"), gn.uikit.Btn { icon: .Some(.Copy), busy: a.value("recap-image") == "1" }, .All([.Set { name: "recap-image", value: "1" }, .Do(.Summary(.CopyImage(summary_card(a, x))))])) }
+                    act(mut v, "copy", a.t("Recap::Copy image"), gn.uikit.Btn { icon: .Some(.Copy), busy: a.value("recap-image") == "1" }, .All([.Set { name: "recap-image", value: "1" }, .Do(.Summary(.CopyImage(summary_card(a, x))))]))
                     act(mut v, "save", a.t("Summary::Save image…"), gn.uikit.Btn { icon: .Some(.Download) }, .Do(.Summary(.SaveImage(summary_card(a, x)))))
                 }
             })

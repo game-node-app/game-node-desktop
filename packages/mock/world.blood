@@ -97,7 +97,6 @@ fn open_library(mut w: World, guest: bool) {
 fn accounts(w: World) -> Vec<gn.contract.StoreAccountView> {
     let out: Vec<gn.contract.StoreAccountView> = []
     for id in ["steam", "epic"] {
-        if id == "epic" && w.s.linux { continue }
         let state: gn.contract.StoreAccountState = if w.s.first_run { .NotConnected } else if id == "steam" { w.s.steam } else { .Connected }
         out.push(account(w, id, state))
     }
@@ -296,11 +295,28 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Reconnect => { w.s.offline = false; w.late = Set.new(); w.m.set_access(if w.snap.auth is .SignedIn(_) { .Verified } else { .Guest }, false); w.m.set_favorites_sync(w.snap.auth is .SignedIn(_)); drain(mut w) }
         .MarkSyncExplained => { w.snap.sync.explained = true; w.snap.sync.measured_notice = false }
         .SyncNow => { w.snap.sync.summary = .Some(gn.contract.SyncSummary { completed_at: w.snap.now, accepted_games: 6u64, stores: 2u64, held: 0u64 }) }
-        .Launch { key, kind } => {
+        .Launch { key, kind } | .RegisterLaunchHandler { key, kind } | .LaunchAnyway { key, kind } => {
             if kind is .Play { let run = w.m.running.clone(); run.insert(key.clone(), w.snap.now); w.m.set_running(move run) }
             else { w.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: key.clone(), kind }) }
         }
         .DismissLaunch => { w.snap.launch = .None }
+        .Execution(input) => match input {
+            .Open(key) => {
+                let title = match w.m.row(key) { .Some(r) => r.title, .None => key.clone() }
+                w.snap.execution_editor = .Some(gn.contract.ExecutionEditorView {
+                    entry_key: key.clone(), title, provider_name: "Steam"
+                    tools: [
+                        gn.contract.CompatToolView { id: "proton_experimental", name: "Proton Experimental", kind: "proton", version: .Some("experimental-9.0") }
+                        gn.contract.CompatToolView { id: "proton_9", name: "Proton 9.0", kind: "proton", version: .Some("proton-9.0-4") }
+                        gn.contract.CompatToolView { id: "GE-Proton9-25", name: "GE-Proton9-25", kind: "proton", custom: true }
+                        gn.contract.CompatToolView { id: "steamlinuxruntime_sniper", name: "Steam Linux Runtime 3.0 (sniper)", kind: "native" }
+                    ]
+                })
+            }
+            .Close => { w.snap.execution_editor = .None }
+            .Select(tool) => { if w.snap.execution_editor.clone() is .Some(ed) { w.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { selected: tool, error: .None, ..ed }) } }
+            .Apply => { w.snap.execution_editor = .None }
+        }
         .StopGame(key) => { let run = w.m.running.clone(); let _ = run.remove(key); w.m.set_running(move run); recap(mut w, key) }
         .Recap(x) => recap_input(mut w, x)
         .Rating(x) => rating_input(mut w, x)

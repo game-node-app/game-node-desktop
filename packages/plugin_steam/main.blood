@@ -7,10 +7,10 @@ fn fault(e: StoreError) -> gn.plugin.Fault {
 
 fn session_of(s: gn.plugin.Session) -> Session { Session { id: s.id.clone(), name: s.name.clone(), token: s.token.clone(), cookie: s.credential.clone() } }
 
-layer gn.plugin_sdk.Store.Steam: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, gn.net.Http, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+layer gn.plugin_sdk.Store.Steam(extra_compat: str): gn.plugin_sdk.Store needs { gn.plugin_sdk.Link, gn.net.Http, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } {
         let kept = last.clone()
-        let s = scan(gn.plugin_sdk.Link.context().roots, !std.os.windows(), mut kept)
+        let s = scan(gn.plugin_sdk.Link.context().roots, !std.os.windows(), mut kept, extra_compat)
         gn.plugin.ScanAnswer {
             records: s.records.clone()
             root: s.root.clone(), folders: if s.root is .Some(_) { .Some(s.folders) } else { .None }
@@ -29,10 +29,19 @@ layer gn.plugin_sdk.Store.Steam: gn.plugin_sdk.Store needs { gn.plugin_sdk.Link,
         let .Some(list) = found else { return gn.plugin.AchievementsAnswer { known: false } }
         gn.plugin.AchievementsAnswer { achievements: list }
     }
+    fn compat_list(id: str) -> gn.plugin.CompatListAnswer fails { gn.plugin.Fault } {
+        compat_list(gn.plugin_sdk.Link.context().roots, id, extra_compat)
+    }
+    fn compat_set(id: str, tool: Option<str>) -> () fails { gn.plugin.Fault } {
+        compat_set(gn.plugin_sdk.Link.context().roots, id, tool)?
+    }
     fn sign_out(session: gn.plugin.Session) -> () { }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { gn.net.Http.Live, gn.plugin_sdk.Link.Pipes } { provide { gn.plugin_sdk.Store.Steam } { provide { gn.plugin_sdk.Plugin.Provider } { gn.plugin_sdk.serve() } } } }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let extra = std.sys.Env.var("STEAM_EXTRA_COMPAT_TOOLS_PATHS") ?? ""
+        provide { gn.net.Http.Live, gn.plugin_sdk.Link.Pipes } { provide { gn.plugin_sdk.Store.Steam(extra) } { provide { gn.plugin_sdk.Plugin.Provider } { gn.plugin_sdk.serve() } } }
+    }
     0u8
 }

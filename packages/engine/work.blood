@@ -35,10 +35,43 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .SignIn { store, start, gen, policy, helper, paths } => Inbox.put(.Store(.SignedIn { store: store.clone(), gen, end: sign_in(store, start, gen, policy, helper, paths) }))
         .LoginControl { store, gen, word, paths } => login_control(store, gen, word, paths)
         .ClearLogins(paths) => { let _ = try { std.sys.Fs.remove_tree(paths.login_dir())?; true } catch { _ => false } }
-        .OpenGame { seq, address } => {
+        .OpenGame { seq, address, provider, appimage, apps, home, force } => {
+            if !std.os.windows() && !force {
+                if appimage is .Some(ai) {
+                    let h = gn.os.scheme_handler(ai.scheme)
+                    let broken = match h {
+                        .Nobody => true
+                        .Named(f) => !gn.os.handler_valid(apps, f)
+                        .Unknown => false
+                    }
+                    if broken {
+                        let existing: Option<str> = match h { .Named(f) => .Some(f), _ => .None }
+                        if gn.os.find_appimage(ai.process, home, apps) is .Some(exe) {
+                            Inbox.put(.LaunchOffered { seq, offer: gn.contract.HandlerOffer { provider, name: ai.name, scheme: ai.scheme, appimage: exe, existing_handler: existing } })
+                            return
+                        }
+                        if existing is .None {
+                            Inbox.put(.Launched { seq, error: .Some(.NoHandler), pid: 0u32 })
+                            return
+                        }
+                    }
+                }
+            }
             let error: Option<gn.contract.LaunchError> = try { gn.os.Desk.open(address)?; .None } catch { gn.os.DeskError.NoHandler => .Some(.NoHandler), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
             Inbox.put(.Launched { seq, error, pid: 0u32 })
         }
+        .RegisterHandler { seq, apps, provider, name, scheme, exe, address } => {
+            let file = "gamenode-store-$provider.desktop"
+            let ok = try { gn.os.register_handler(apps, file, name, exe, false, scheme)?; true } catch { _ => false }
+            if !ok {
+                Inbox.put(.Launched { seq, error: .Some(.Failed), pid: 0u32 })
+                return
+            }
+            let error: Option<gn.contract.LaunchError> = try { gn.os.Desk.open(address)?; .None } catch { gn.os.DeskError.NoHandler => .Some(.NoHandler), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
+            Inbox.put(.Launched { seq, error, pid: 0u32 })
+        }
+        .CompatList { op, start, id } => Inbox.put(.CompatListed { op, result: Stores.compat_list(start, id) })
+        .CompatSet { op, start, id, tool } => Inbox.put(.CompatSetDone { op, error: Stores.compat_set(start, id, tool) })
         .StartGame { seq, dir, args } => {
             let pid = 0u32
             let error: Option<gn.contract.LaunchError> = try { pid = gn.os.Desk.spawn(dir, args)?; .None } catch { gn.os.DeskError.NotFound => .Some(.Incomplete), gn.os.DeskError.Unsupported => .Some(.Unsupported), _ => .Some(.Failed) }
@@ -102,7 +135,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         }
         .MeasureIcons(covers) => Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS")))
         .ClearIcons(covers) => { let _ = try { std.sys.Fs.remove_tree("$covers/$ICONS")?; true } catch { _ => false }; Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS"))) }
-        .Autostart { exe, on, background, before } => { if !(try { gn.os.set_autostart(exe, on, background)?; true } catch { _ => false }) { if before is .Some(b) { Inbox.put(.SettingFailed(b)) } } }
+        .Autostart { exe, extract, dir, on, background, before } => { if !(try { gn.os.set_autostart(exe, on, background, extract, dir)?; true } catch { _ => false }) { if before is .Some(b) { Inbox.put(.SettingFailed(b)) } } }
         .ReadLog(dir) => Inbox.put(.LogLines(log_tail(dir)))
         .ReadReport { dir, hide, titles } => Inbox.put(.ReportLines { titles, lines: report_log(dir, hide) })
         .Local(j) => local_job(j)

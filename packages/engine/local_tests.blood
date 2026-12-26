@@ -31,6 +31,8 @@ test "DRM-free games are added, found in folders, edited, claimed and removed" {
             put("$dir/other/Hades/Hades.exe", "d", true)
             let c = Core.new(Setup { windows: true, save_tool: SaveTool { helper: "$dir/none", manifest: "$dir/tool/manifest.yaml", data: dir.clone() }, ..setup("$dir/data") }, 1000)
             enter(mut c, lab)
+            c.handle(.Command(.Library(.SetCombineDuplicates(false))))
+            settle_all(mut c, lab)
             assert c.snap.auth is .SignedIn(_)
             // A watched folder brings its game into the library.
             c.handle(.Local(.WatchPicked { id: "w1", path: "$dir/watched", error: "" }))
@@ -605,15 +607,14 @@ test "a copy that reaches its limit leaves the old copies and the next copy work
     }
 }
 
-test "a watched folder is refused where DRM-free games are not supported" {
+test "a watched folder is accepted on Linux too" {
     let c = Core.new(setup("/nowhere"), 1000)
     c.jobs = []
     c.writes = []
     c.handle(.Command(.Local(.AddWatch)))
-    assert c.snap.local.error == Option.Some(not_here())
-    assert !c.jobs.any(|j| j is .Local(_))
-    c.snap.local.error = .None
+    assert c.snap.local.error is .None
+    assert c.jobs.any(|j| j is .Local(.PickWatch(_)))
     c.handle(.Local(.WatchPicked { id: "w1", path: "/games", error: "" }))
-    assert c.snap.local.error == Option.Some(not_here())
-    assert c.local.watches.is_empty() && c.writes.is_empty() && c.long.is_empty()
+    assert c.snap.local.error is .None
+    assert c.local.watches.len() == 1u64 && c.local.watches[0].path == "/games"
 }

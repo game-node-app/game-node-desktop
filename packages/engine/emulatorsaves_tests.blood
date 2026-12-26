@@ -64,7 +64,7 @@ fn with_emulators(mut c: Core, dir: str) {
 fn copies_of(c: Core, owner: str) -> Vec<gn.contract.JobState> { [w.j.state for w in c.local.works if w.j.installation == owner] }
 fn run_since(at: i64) -> Run { Run { started: at, last_seen: at, session: "s", first: at, since: at } }
 
-test "the saves belong to the game or to its emulator, and only on Windows" {
+test "the saves belong to the game or to its emulator, on Windows and Linux" {
     let c = Core.new(saves_home("/nowhere"), 1000)
     with_emulators(mut c, "/nowhere")
     assert saves_owner(c, "emulated:castle") == "emulated:castle" && saves_owner(c, "emulated:rez") == "emulator:ps" && saves_owner(c, "emulated:ico") == "emulator:ps" && saves_owner(c, "emulated:moon") == "emulator:own"
@@ -76,9 +76,11 @@ test "the saves belong to the game or to its emulator, and only on Windows" {
     assert owner_game(c, "emulated:rez") is .None
     for key in ["emulated:castle", "emulated:rez", "emulated:moon"] { c.local.saves_shown = key.clone(); c.publish(); assert c.snap.local.emulated_saves.any(|x| x.entry_key == key && x.shared == (key != "emulated:castle") && x.known == (key != "emulated:moon")) }
     c.setup.windows = false
-    assert saves_owner(c, "emulated:castle").is_empty() && owner_game(c, "emulated:castle") is .None
+    assert saves_owner(c, "emulated:castle") == "emulated:castle" && owner_game(c, "emulated:castle") is .Some(_)
+    assert emulator_place(c, "emulated:castle") is .Some(x) && x.definition == "retroarch"
+    c.local.saves_shown = "emulated:castle"
     c.publish()
-    assert c.snap.local.emulated_saves.is_empty()
+    assert c.snap.local.emulated_saves.any(|x| x.entry_key == "emulated:castle" && !x.shared && x.known)
 }
 
 test "saves are copied after the last game of the emulator, once, and the place can move" {

@@ -1,10 +1,20 @@
-/// How a game runs on Linux: its own Linux build or Proton, and with which tool.
+/// How a game runs on Linux: its own Linux build, Proton, or another compatibility tool,
+/// plus listing and safe atomic editing of Steam's per-game `CompatToolMapping`.
 namespace gn.steam
 
 @derive(Copy, Eq)
 pub enum System { Linux, Windows }
 
-struct Named { key: str, name: str = "", systems: Vec<str> = [] }
+struct Named {
+    key: str
+    /// Original-case tool id (for writing back to `config.vdf`).
+    raw_key: str = ""
+    name: str = ""
+    systems: Vec<str> = []
+    version: str = ""
+    custom: bool = false
+    installed: bool = false
+}
 
 pub struct Compat {
     info: AppInfo = AppInfo {}
@@ -13,10 +23,16 @@ pub struct Compat {
     /// The build the user forced per app; an unknown word is kept as `.None`.
     forced: Map<str, Option<System>> = Map.new()
     custom: Vec<Named> = []
+    /// Installed built-in tool versions & presence keyed by lowercase tool key.
+    tool_versions: Map<str, str> = Map.new()
+    installed_tools: Set<str> = Set.new()
     pub degraded: bool = false
 }
 
-const FACT_FIELDS: [str; 5] = ["execution", "execution_tool", "execution_short", "native_build", "windows_build"]
+const FACT_FIELDS: [str; 8] = ["execution", "execution_tool", "execution_short", "execution_source", "execution_version", "execution_pending", "native_build", "windows_build"]
+
+/// StateFlags bits indicating Steam is downloading, staging, or updating depots for an app.
+const STATE_PENDING_MASK: u64 = 2u64 | 256u64 | 1024u64 | 1048576u64
 
 /// The text of a file, `""` when it does not exist. The flag tells about any other trouble.
 fn small_text(path: str, max: u64) -> (str, bool) needs { std.sys.Fs } {
@@ -72,7 +88,83 @@ fn recent_account(root: str) -> str needs { std.sys.Fs } {
     if best.is_empty() { first } else { best }
 }
 
-pub fn Compat.read(root: str, apps: Vec<str>) -> Compat needs { std.sys.Fs } {
+/// Extracts a concise build version from a Proton/tool `version` file (e.g. `1741234567 proton-9.0-4e` -> `proton-9.0-4e`).
+fn parse_tool_version(text: str) -> str {
+    let line = ""
+    for l in text.split("\n") {
+        let t = l.trim()
+        if !t.is_empty() { line = t; break }
+    }
+    if line.is_empty() { return "" }
+    let parts = std.text.split_whitespace(line)
+    if parts.len() >= 2u64 && is_number(parts[0]) { return clean(parts[1]) }
+    clean(line)
+}
+
+/// Reads an installed tool's version from `<tool_dir>/version` or `toolmanifest.vdf`.
+fn read_tool_dir_version(dir: str) -> str needs { std.sys.Fs } {
+    if dir.is_empty() { return "" }
+    let (vtext, _) = small_text(join(dir, "version"), 512u64)
+    let v = parse_tool_version(vtext)
+    if !v.is_empty() { return v }
+    let (m, _) = tree(join(dir, "toolmanifest.vdf"), "manifest")
+    let mv = clean(plain(m, "version"))
+    if !mv.is_empty() && mv != "2" { return mv }
+    ""
+}
+
+fn scan_custom_dir(dir: str, mut seen_dirs: Set<str>, mut seen_keys: Set<str>, mut out: Vec<Named>) needs { std.sys.Fs } {
+    let rdir = real(dir)
+    if rdir.is_empty() || !seen_dirs.insert(rdir.clone()) { return }
+    for name in names_in(rdir) {
+        let at = join(rdir, name)
+        let folder = real(at)
+        let file = if !folder.is_empty() { join(folder, "compatibilitytool.vdf") } else if std.text.lower(name) == "compatibilitytool.vdf" { at } else { continue }
+        let (made, _) = tree(file, "compatibilitytools")
+        for t in list(inner(made, "compat_tools")) {
+            if !is_block(t.1) { continue }
+            let raw = t.0.trim().clone()
+            let key = std.text.lower(raw)
+            if key.is_empty() || !seen_keys.insert(key.clone()) { continue }
+            let install_path = plain(t.1, "install_path")
+            let tool_dir = if !folder.is_empty() {
+                if install_path.is_empty() || install_path == "." { folder.clone() } else if install_path.starts_with("/") { real(install_path) } else { real(join(folder, install_path)) }
+            } else if install_path.starts_with("/") { real(install_path) } else { "" }
+            let version = read_tool_dir_version(tool_dir)
+            out.push(Named { key, raw_key: raw, name: clean(plain(t.1, "display_name")), systems: systems(plain(t.1, "from_oslist")), version, custom: true, installed: true })
+        }
+    }
+}
+
+/// Resolves installed Valve tools from `891390` across Steam libraries (`appmanifest_<appid>.acf` -> `common/<installdir>/version`).
+fn read_installed_valve_tools(tools: Vec<Tool>, libraries: Vec<str>, mut versions: Map<str, str>, mut installed: Set<str>) needs { std.sys.Fs } {
+    let app_dirs: Map<u64, str> = Map.new()
+    let seen_sa: Set<str> = Set.new()
+    for lib in libraries {
+        let sa = real(join(lib, "steamapps"))
+        if sa.is_empty() || !seen_sa.insert(std.text.lower(sa)) { continue }
+        for t in tools {
+            if t.appid == 0u64 || app_dirs.contains(t.appid) { continue }
+            let mf = join(sa, "appmanifest_${t.appid}.acf")
+            if !(std.sys.Fs.exists(mf) ?? false) { continue }
+            let (state, _) = tree(mf, "AppState")
+            let folder = plain(state, "installdir")
+            if folder.is_empty() || folder == "." || folder == ".." || folder.contains("/") || folder.contains("\\") { continue }
+            let dir = real(join(sa, "common/$folder"))
+            if !dir.is_empty() { app_dirs.insert(t.appid, dir) }
+        }
+    }
+    for t in tools {
+        if t.appid == 0u64 { continue }
+        if app_dirs.lookup(t.appid) is .Some(dir) {
+            let _ = installed.insert(t.key.clone())
+            let v = read_tool_dir_version(dir)
+            if !v.is_empty() { versions.insert(t.key.clone(), v) }
+        }
+    }
+}
+
+pub fn Compat.read(root: str, apps: Vec<str>, libraries: Vec<str> = [], extra_paths: str = "") -> Compat needs { std.sys.Fs } {
     let c = Compat {}
     let wanted: Set<u64> = Set.new()
     wanted.insert(STEAMPLAY)
@@ -89,27 +181,71 @@ pub fn Compat.read(root: str, apps: Vec<str>) -> Compat needs { std.sys.Fs } {
         // `src` is the build that is installed; `dest` is this computer.
         for f in list(forced) { if is_number(f.0) { let src = plain(f.1, "src"); c.forced.insert(f.0.clone(), if src == "windows" { .Some(.Windows) } else if src == "linux" { .Some(.Linux) } else { .None }) } }
     }
-    let dir = join(root, "compatibilitytools.d")
-    for name in names_in(dir) {
-        let at = join(dir, name)
-        let folder = real(at)
-        let file = if !folder.is_empty() { join(folder, "compatibilitytool.vdf") } else if std.text.lower(name) == "compatibilitytool.vdf" { at } else { continue }
-        let (made, _) = tree(file, "compatibilitytools")
-        for t in list(inner(made, "compat_tools")) { if is_block(t.1) { c.custom.push(Named { key: std.text.lower(t.0.trim()), name: clean(plain(t.1, "display_name")), systems: systems(plain(t.1, "from_oslist")) }) } }
+    let seen_dirs: Set<str> = Set.new()
+    let seen_keys: Set<str> = Set.new()
+    scan_custom_dir(join(root, "compatibilitytools.d"), mut seen_dirs, mut seen_keys, mut c.custom)
+    if !extra_paths.is_empty() {
+        for part in extra_paths.split(":") {
+            let p = part.trim()
+            if !p.is_empty() { scan_custom_dir(p, mut seen_dirs, mut seen_keys, mut c.custom) }
+        }
     }
+    scan_custom_dir("/usr/local/share/steam/compatibilitytools.d", mut seen_dirs, mut seen_keys, mut c.custom)
+    scan_custom_dir("/usr/share/steam/compatibilitytools.d", mut seen_dirs, mut seen_keys, mut c.custom)
+    let libs: Vec<str> = if libraries.is_empty() { [root.clone()] } else { libraries.clone() }
+    read_installed_valve_tools(c.info.tools, libs, mut c.tool_versions, mut c.installed_tools)
     c
+}
+
+fn known(c: Compat, t: Tool) -> Named {
+    let name = clean(t.name)
+    Named {
+        key: t.key.clone(), raw_key: t.key.clone()
+        name: if name.is_empty() { t.key.clone() } else { name }
+        systems: t.systems.clone(), version: c.tool_versions.lookup(t.key) ?? ""
+        custom: false, installed: c.installed_tools.contains(t.key)
+    }
 }
 
 fn tool_named(c: Compat, name: str) -> Option<Named> {
     let key = std.text.lower(name.trim())
     if key.is_empty() { return .None }
-    for t in c.custom { if t.key == key { return .Some(Named { key: key.clone(), name: if t.name.is_empty() { clean(name) } else { t.name.clone() }, systems: t.systems.clone() }) } }
-    for t in c.info.tools { if t.key == key { return .Some(known(t)) } }
-    for t in c.info.tools { if t.aliases.contains(key) { return .Some(known(t)) } }
+    for t in c.custom { if t.key == key { return .Some(Named { name: if t.name.is_empty() { clean(name) } else { t.name.clone() }, ..t.clone() }) } }
+    for t in c.info.tools { if t.key == key { return .Some(known(c, t)) } }
+    for t in c.info.tools { if t.aliases.contains(key) { return .Some(known(c, t)) } }
     .None
 }
 
-fn known(t: Tool) -> Named { let name = clean(t.name); Named { key: t.key.clone(), name: if name.is_empty() { t.key.clone() } else { name }, systems: t.systems.clone() } }
+/// Fallback when the user explicitly chose a tool id that is not in `891390` or `compatibilitytools.d`.
+fn fallback_tool(name: str) -> Option<Named> {
+    let cleaned = clean(name)
+    let key = std.text.lower(cleaned)
+    if key.is_empty() { return .None }
+    let sys: Vec<str> = if key.contains("proton") || key.contains("wine") { ["windows"] } else if key.contains("linuxruntime") || key.contains("steamrt") { ["linux"] } else { [] }
+    .Some(Named { key, raw_key: cleaned.clone(), name: cleaned, systems: sys, custom: true })
+}
+
+fn is_proton_tool(t: Named) -> bool {
+    let k = std.text.lower(t.key)
+    let n = std.text.lower(t.name)
+    k.contains("proton") || n.contains("proton")
+}
+
+fn is_linux_runtime(t: Named) -> bool {
+    let k = std.text.lower(t.key)
+    let n = std.text.lower(t.name)
+    k.starts_with("steamlinuxruntime") || k.contains("steamrt") || n.contains("steam linux runtime")
+}
+
+/// Classifies the execution mode: `"native"`, `"proton"`, or `"compat"` (non-Proton compat tools like Luxtorpeda/Boxtron).
+fn execution_mode(system: Option<System>, tool: Option<Named>) -> str {
+    if tool is .Some(t) {
+        if is_proton_tool(t) { return "proton" }
+        if is_linux_runtime(t) { return "native" }
+        if t.custom || !t.systems.is_empty() { return "compat" }
+    }
+    match system { .Some(.Linux) => "native", .Some(.Windows) => "proton", .None => "" }
+}
 
 fn word(s: System) -> str { match s { .Linux => "linux", .Windows => "windows" } }
 fn supports(a: App, s: System) -> bool { a.systems.contains(word(s)) || a.launch_systems.contains(word(s)) }
@@ -176,9 +312,13 @@ fn short_runtime(t: Named) -> str {
 }
 
 /// The facts of one game as entry fields. `prefix` is the text of the prefix's version file.
-pub fn Compat.fields(c: Compat, id: str, depots: Vec<str>, prefix: str) -> Map<str, str> {
+pub fn Compat.fields(c: Compat, id: str, depots: Vec<str>, prefix: str, flags: str = "") -> Map<str, str> {
     let app = c.info.apps.lookup(number(id))
-    let mine = match c.chosen.lookup(id) { .Some(name) => tool_named(c, name), .None => Option<Named>.None }
+    let user_override = c.chosen.contains(id)
+    let mine: Option<Named> = match c.chosen.lookup(id) {
+        .Some(name) => match tool_named(c, name) { .Some(t) => .Some(t), .None => fallback_tool(name) }
+        .None => .None
+    }
     let tool_system = match mine { .Some(t) => system_of(t.systems), .None => Option<System>.None }
     let forced = c.forced.lookup(id).unwrap_or(.None)
     if forced is .Some(f) { if stale(c, id, app.clone(), f, depots) { forced = .None } }
@@ -190,17 +330,41 @@ pub fn Compat.fields(c: Compat, id: str, depots: Vec<str>, prefix: str) -> Map<s
     }
     // An old forced build that disagrees with the chosen tool proves nothing.
     if forced is .Some(f) { if tool_system is .Some(t) { if f != t { system = .None } } }
-    let tool: Option<Named> = if system is .Some(_) { mine } else { .None }
-    if tool is .None { if app is .Some(a) { for m in a.mappings { if tool is .None { if tool_named(c, m.tool) is .Some(t) { if fits(t.systems, system) { tool = .Some(t.clone()) } } } } } }
+    let tool: Option<Named> = if system is .Some(_) || mine is .Some(_) { mine } else { .None }
+    if tool is .None {
+        if app is .Some(a) {
+            for m in a.mappings {
+                if !m.platform.is_empty() && m.platform != "linux" { continue }
+                if tool is .None { if tool_named(c, m.tool) is .Some(t) { if fits(t.systems, system) { tool = .Some(t.clone()) } } }
+            }
+        }
+    }
     if tool is .None { if c.info.global.lookup(number(id)) is .Some(g) { if tool_named(c, g) is .Some(t) { if fits(t.systems, system) { tool = .Some(t.clone()) } } } }
     if tool is .None { if system is .Some(s) { tool = match s { .Linux => tool_named(c, "steamlinuxruntime"), .Windows => match c.chosen.lookup("0") { .Some(d) => tool_named(c, d), .None => .None } } } }
     if system is .None { if tool is .Some(t) { system = system_of(t.systems) } }
+    let mode = execution_mode(system, tool.clone())
     let name = match tool { .Some(t) => t.name.clone(), .None => "" }
-    if tool is .None && system == Option.Some(System.Windows) { name = clean(proton_from_prefix(prefix)) }
+    if tool is .None && mode == "proton" { name = clean(proton_from_prefix(prefix)) }
+    let version = match tool { .Some(t) => t.version.clone(), .None => "" }
+    if version.is_empty() && mode == "proton" { version = parse_tool_version(prefix) }
+
+    let pending = false
+    let sf = number(flags)
+    if (sf & STATE_PENDING_MASK) != 0u64 { pending = true }
+    else if user_override && tool_system is .Some(ts) && app is .Some(a) {
+        let (linux, windows) = depot_systems(a, depots)
+        if (linux || windows) && !(match ts { .Linux => linux, .Windows => windows }) { pending = true }
+    }
+
     let out: Map<str, str> = Map.new()
-    if system is .Some(s) { out.insert("execution", match s { .Linux => "native", .Windows => "proton" }) }
+    if !mode.is_empty() {
+        out.insert("execution", mode.clone())
+        out.insert("execution_source", if user_override { "user" } else { "default" })
+    }
     if !name.is_empty() { out.insert("execution_tool", name) }
-    if system == Option.Some(System.Linux) { if tool is .Some(t) { let short = short_runtime(t); if !short.is_empty() { out.insert("execution_short", short) } } }
+    if !version.is_empty() { out.insert("execution_version", version) }
+    if pending && !mode.is_empty() { out.insert("execution_pending", "true") }
+    if mode == "native" { if tool is .Some(t) { let short = short_runtime(t); if !short.is_empty() { out.insert("execution_short", short) } } }
     if app is .Some(a) {
         out.insert("native_build", if supports(a, .Linux) { "available" } else { "unavailable" })
         out.insert("windows_build", if supports(a, .Windows) { "available" } else { "unavailable" })
@@ -210,3 +374,248 @@ pub fn Compat.fields(c: Compat, id: str, depots: Vec<str>, prefix: str) -> Map<s
 
 /// Runtimes, configuration records and add-ons that Steam installs beside games.
 pub fn Compat.is_non_game(c: Compat, id: str) -> bool { match c.info.apps.lookup(number(id)) { .Some(a) => a.kind == "tool" || a.kind == "config" || a.kind == "dlc", .None => false } }
+
+// --- Steam running check, tool listing, and safe atomic config.vdf editing ---------------------
+
+/// Returns true on Linux if `<root>/steam.pid` points to a live Steam process.
+pub fn steam_running(root: str) -> bool needs { std.sys.Fs } {
+    if std.os.windows() { return false }
+    let (pid_text, _) = small_text(join(root, "steam.pid"), 64u64)
+    let pid = number(pid_text.trim())
+    if pid == 0u64 { return false }
+    let (comm, _) = small_text("/proc/$pid/comm", 128u64)
+    if std.text.lower(comm).contains("steam") { return true }
+    let (cmd, _) = small_text("/proc/$pid/cmdline", 1024u64)
+    std.text.lower(cmd).contains("steam")
+}
+
+fn first_root(roots: Vec<str>) -> str needs { std.sys.Fs } {
+    for r in roots { let found = real(r); if !found.is_empty() { return found } }
+    ""
+}
+
+fn all_libraries(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let libs = listed_folders(root)
+    if !libs.contains(root) { libs.push(root.clone()) }
+    libs
+}
+
+pub fn compat_list(roots: Vec<str>, id: str, extra_paths: str = "") -> gn.plugin.CompatListAnswer needs { std.sys.Fs } {
+    let root = first_root(roots)
+    if root.is_empty() { return gn.plugin.CompatListAnswer {} }
+    let libs = all_libraries(root)
+    let c = Compat.read(root, if is_number(id) { [id.clone()] } else { [] }, libs, extra_paths)
+    let current = c.chosen.lookup(id)
+    let cur_low = match current { .Some(x) => std.text.lower(x), .None => "" }
+    let seen: Set<str> = Set.new()
+    let options: Vec<gn.plugin.CompatToolOption> = []
+
+    for t in c.custom {
+        if !seen.insert(t.key.clone()) { continue }
+        let kind = if is_proton_tool(t) { "proton" } else if is_linux_runtime(t) { "native" } else { "compat" }
+        options.push(gn.plugin.CompatToolOption {
+            id: if t.raw_key.is_empty() { t.key.clone() } else { t.raw_key.clone() }
+            name: if t.name.is_empty() { t.raw_key.clone() } else { t.name.clone() }
+            kind, version: if t.version.is_empty() { .None } else { .Some(t.version.clone()) }, custom: true
+        })
+    }
+    for t in c.info.tools {
+        if !t.to_systems.is_empty() && !t.to_systems.contains("linux") { continue }
+        let n = known(c, t)
+        if !n.installed && n.key != cur_low { continue }
+        if !seen.insert(n.key.clone()) { continue }
+        let kind = if is_proton_tool(n) { "proton" } else if is_linux_runtime(n) { "native" } else { "compat" }
+        options.push(gn.plugin.CompatToolOption {
+            id: n.raw_key.clone(), name: n.name.clone(), kind
+            version: if n.version.is_empty() { .None } else { .Some(n.version.clone()) }, custom: false
+        })
+    }
+    if current is .Some(cur) && !cur_low.is_empty() && !seen.contains(cur_low) {
+        if fallback_tool(cur) is .Some(fb) {
+            let kind = if is_proton_tool(fb) { "proton" } else if is_linux_runtime(fb) { "native" } else { "compat" }
+            options.push(gn.plugin.CompatToolOption { id: cur.clone(), name: fb.name, kind, custom: true })
+        }
+    }
+    options.sort_by(|a, b| {
+        let ra = if a.kind == "proton" { 0u64 } else if a.kind == "compat" { 1u64 } else { 2u64 }
+        let rb = if b.kind == "proton" { 0u64 } else if b.kind == "compat" { 1u64 } else { 2u64 }
+        if ra != rb { return ra.cmp(rb) }
+        if a.custom != b.custom { return if a.custom { Ordering.Less } else { Ordering.Greater } }
+        std.text.lower(a.name).cmp(std.text.lower(b.name))
+    })
+    gn.plugin.CompatListAnswer { tools: move options, current, client_running: steam_running(root) }
+}
+
+// --- surgical byte-span VDF scanner for CompatToolMapping --------------------------------------
+
+struct Span { key_start: u64, value_open: u64, value_close: u64 }
+
+struct Scanner { src: Vec<u8>, at: u64 = 0 }
+
+fn scan_skip(mut s: Scanner) {
+    while s.at < s.src.len() {
+        let b = s.src[s.at]
+        if blank(b) { s.at += 1u64; continue }
+        let comment = b == '/' && s.at + 1u64 < s.src.len() && s.src[s.at + 1u64] == '/'
+        if !comment && b != '[' { return }
+        let stop: u8 = if comment { '\n' } else { ']' }
+        while s.at < s.src.len() && s.src[s.at] != stop { s.at += 1u64 }
+        if s.at < s.src.len() { s.at += 1u64 }
+    }
+}
+
+/// Reads next token, returning `(kind, text, start_offset, end_offset)`: kind 0=End, 1=Word, 2=Open, 3=Close.
+fn scan_tok(mut s: Scanner) -> (u8, str, u64, u64) fails { ParseError } {
+    scan_skip(mut s)
+    let start = s.at
+    if s.at >= s.src.len() { return (0u8, "", start, start) }
+    let b = s.src[s.at]
+    if b == '{' { s.at += 1u64; return (2u8, "{", start, s.at) }
+    if b == '}' { s.at += 1u64; return (3u8, "}", start, s.at) }
+    let out: Vec<u8> = []
+    if b != '"' {
+        while s.at < s.src.len() {
+            let c = s.src[s.at]
+            if blank(c) || c == '{' || c == '}' || c == '"' { break }
+            out.push(c)
+            s.at += 1u64
+        }
+        return (1u8, std.text.from_utf8(out) ?? fail ParseError.NotText, start, s.at)
+    }
+    s.at += 1u64
+    loop {
+        if s.at >= s.src.len() { fail ParseError.Unterminated }
+        let c = s.src[s.at]
+        s.at += 1u64
+        if c == '"' { return (1u8, std.text.from_utf8(out) ?? fail ParseError.NotText, start, s.at) }
+        if c == '\\' && s.at < s.src.len() {
+            let e = s.src[s.at]
+            s.at += 1u64
+            let r: u8 = if e == 'n' { '\n' } else if e == 't' { '\t' } else { e }
+            if !(e == 'n' || e == 't' || e == '"' || e == '\\') { out.push(c) }
+            out.push(r)
+        } else { out.push(c) }
+    }
+}
+
+/// Skips the rest of a block whose opening `{` was just consumed; returns the byte offset of its closing `}`.
+fn scan_skip_block(mut s: Scanner, depth: u64) -> u64 fails { ParseError } {
+    if depth > 32u64 { fail ParseError.TooDeep }
+    loop {
+        let (k, _, _, end) = scan_tok(mut s)?
+        if k == 3u8 { return end - 1u64 }
+        if k == 0u8 { fail ParseError.Unclosed }
+        if k == 2u8 { let _ = scan_skip_block(mut s, depth + 1u64)?; continue }
+        let (vk, _, _, _) = scan_tok(mut s)?
+        if vk == 2u8 { let _ = scan_skip_block(mut s, depth + 1u64)? }
+        else if vk != 1u8 { fail ParseError.MissingValue }
+    }
+}
+
+/// Finds the byte span of a nested block path (e.g. `["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"]`).
+fn find_block_span(text: str, path: Vec<str>) -> Option<Span> fails { ParseError } {
+    let s = Scanner { src: std.bytes.of_str(text) }
+    find_in_scope(mut s, path, 0u64, false)?
+}
+
+fn find_in_scope(mut s: Scanner, path: Vec<str>, idx: u64, in_block: bool) -> Option<Span> fails { ParseError } {
+    loop {
+        let (k, word, start, _) = scan_tok(mut s)?
+        if k == 0u8 { if in_block { fail ParseError.Unclosed }; return .None }
+        if k == 3u8 { if !in_block { fail ParseError.UnexpectedClose }; return .None }
+        if k != 1u8 { fail ParseError.UnexpectedClose }
+        let (vk, _, vstart, _) = scan_tok(mut s)?
+        if vk == 2u8 {
+            if idx < path.len() && word.eq_ignore_ascii_case(path[idx]) {
+                if idx + 1u64 == path.len() {
+                    let close = scan_skip_block(mut s, idx + 1u64)?
+                    return .Some(Span { key_start: start, value_open: vstart, value_close: close })
+                }
+                return find_in_scope(mut s, path, idx + 1u64, true)?
+            }
+            let _ = scan_skip_block(mut s, idx + 1u64)?
+        } else if vk != 1u8 {
+            fail ParseError.MissingValue
+        }
+    }
+}
+
+fn line_start_before(bytes: Vec<u8>, pos: u64) -> u64 {
+    let i = pos
+    while i > 0u64 && (bytes[i - 1u64] == ' ' || bytes[i - 1u64] == '\t') { i -= 1u64 }
+    i
+}
+
+fn line_end_after(bytes: Vec<u8>, pos: u64) -> u64 {
+    let i = pos
+    if i < bytes.len() && bytes[i] == '\r' { i += 1u64 }
+    if i < bytes.len() && bytes[i] == '\n' { i += 1u64 }
+    i
+}
+
+fn safe_tool_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 120u64 { return false }
+    for n in 0..s.len() {
+        let b = s.byte(n)
+        if b < 32u8 || b == 127u8 || b == '"' || b == '\\' || b == '{' || b == '}' { return false }
+    }
+    true
+}
+
+/// Surgically edits `CompatToolMapping` for `appid` in a `config.vdf` string, preserving all other lines verbatim.
+pub fn edit_config_vdf(text: str, appid: str, tool: Option<str>) -> str fails { ParseError } {
+    let _ = parse_root(text, "InstallConfigStore")?
+    let chosen: Option<str> = match tool { .Some(t) => if t.trim().is_empty() { .None } else { .Some(t.trim().clone()) }, .None => .None }
+    let bytes = std.bytes.of_str(text)
+    let entry_block = match chosen {
+        .Some(t) => "\t\t\t\t\t\"$appid\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"name\"\t\t\"$t\"\n\t\t\t\t\t\t\"config\"\t\t\"\"\n\t\t\t\t\t\t\"priority\"\t\t\"250\"\n\t\t\t\t\t}\n"
+        .None => ""
+    }
+    if find_block_span(text, ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping", appid.clone()])? is .Some(sp) {
+        let from = line_start_before(bytes, sp.key_start)
+        let to = line_end_after(bytes, sp.value_close + 1u64)
+        return "${text[0u64..from]}$entry_block${text[to..text.len()]}"
+    }
+    if chosen is .None { return text.clone() }
+    if find_block_span(text, ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping"])? is .Some(map_sp) {
+        let insert_at = line_start_before(bytes, map_sp.value_close)
+        let prefix: str = text[0u64..insert_at].clone()
+        let nl = if prefix.is_empty() || prefix.ends_with("\n") { "" } else { "\n" }
+        return "$prefix$nl$entry_block${text[insert_at..text.len()]}"
+    }
+    let .Some(steam_sp) = find_block_span(text, ["InstallConfigStore", "Software", "Valve", "Steam"])? else { fail ParseError.MissingValue }
+    let insert_at = line_start_before(bytes, steam_sp.value_close)
+    let prefix: str = text[0u64..insert_at].clone()
+    let nl = if prefix.is_empty() || prefix.ends_with("\n") { "" } else { "\n" }
+    let new_map = "\t\t\t\t\"CompatToolMapping\"\n\t\t\t\t{\n$entry_block\t\t\t\t}\n"
+    "$prefix$nl$new_map${text[insert_at..text.len()]}"
+}
+
+pub fn compat_set(roots: Vec<str>, id: str, tool: Option<str>) -> () needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    if !is_number(id) { fail gn.plugin.fault("bad_message", "invalid app id") }
+    let chosen: Option<str> = match tool {
+        .Some(t) => {
+            let trimmed = t.trim().clone()
+            if trimmed.is_empty() { .None } else if !safe_tool_id(trimmed) { fail gn.plugin.fault("bad_message", "invalid compatibility tool id") } else { .Some(trimmed) }
+        }
+        .None => .None
+    }
+    let root = first_root(roots)
+    if root.is_empty() { fail gn.plugin.fault("not_found", "Steam folder not found") }
+    if steam_running(root) { fail gn.plugin.fault("client_running", "Close Steam before changing compatibility tools") }
+    let cfg_path = join(root, "config/config.vdf")
+    let (original, bad) = small_text(cfg_path, MAX_CONFIG)
+    if bad || original.is_empty() { fail gn.plugin.fault("unreadable", "Steam config.vdf could not be read") }
+    let updated = try { edit_config_vdf(original, id, chosen.clone())? } catch { _ => fail gn.plugin.fault("unreadable", "Steam config.vdf could not be updated safely") }
+    // Verify the updated VDF parses cleanly and contains the exact expected mapping before writing.
+    let parsed = try { parse_root(updated, "InstallConfigStore")? } catch { _ => fail gn.plugin.fault("unreadable", "updated config.vdf failed verification") }
+    let mapping = deep(parsed, ["Software", "Valve", "Steam", "CompatToolMapping"])
+    let actual = plain(inner(mapping, id), "name")
+    let expected = chosen ?? ""
+    if actual != expected { fail gn.plugin.fault("unreadable", "updated config.vdf did not match expected tool") }
+    if updated == original { return }
+    try {
+        std.sys.Fs.write_atomic("$cfg_path.gamenode.bak", std.bytes.of_str(original))?
+        std.sys.Fs.write_atomic(cfg_path, std.bytes.of_str(updated))?
+    } catch { _ => fail gn.plugin.fault("unreadable", "Steam config.vdf could not be written") }
+}

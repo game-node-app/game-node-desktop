@@ -245,7 +245,7 @@ pub fn App.covered(a: App) -> bool {
     let x = a.snap.plugin_view
     if x.review is .Some(_) || x.question is .Some(_) || x.form is .Some(_) { return true }
     if a.snap.recap is .Some(r) && r.open { return true }
-    if a.snap.tools.modal is .Some(_) || a.snap.achievements is .Some(_) || a.snap.local.pending_claim is .Some(_) { return true }
+    if a.snap.tools.modal is .Some(_) || a.snap.execution_editor is .Some(_) || a.snap.achievements is .Some(_) || a.snap.local.pending_claim is .Some(_) { return true }
     a.snap.library is .Some(l) && (l.match_dialog is .Some(_) || l.add_dialog is .Some(_))
 }
 
@@ -426,8 +426,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             columns(mut a)
         }
         .CloseAsked => {
-            // Only Windows keeps the app in the tray; a Linux desktop may have no tray at all.
-            if !(a.snap.info.windows && a.snap.preferences.close_to_tray && a.snap.info.background_supported) { cmds.quit(); return }
+            if !(a.snap.preferences.close_to_tray && a.snap.info.background_supported) { cmds.quit(); return }
             close_menu(mut a)
             a.hidden = true
         }

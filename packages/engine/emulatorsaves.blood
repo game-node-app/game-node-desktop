@@ -26,7 +26,6 @@ fn saves_each(c: Core, e: gn.store.Emulator) -> bool { gn.emulation.definition(e
 /// The owner of the saves of a library entry; "" when the app does not copy them.
 fn saves_owner(c: Core, key: str) -> str {
     if !gn.contract.is_emulated_key(key) { return gn.contract.save_owner(key) }
-    if !c.setup.windows { return "" }
     let .Some(g) = emulated_game(c, gn.contract.store_id_of(key)) else { return "" }
     let .Some(e) = emulator_of(c, known_emulators(c), g) else { return "" }
     if saves_each(c, e) { key.clone() } else { gn.contract.entry_key("emulator", e.id) }
@@ -35,7 +34,6 @@ fn saves_owner(c: Core, key: str) -> str {
 /// The emulator of an owner, and the file of its game. Nothing when the game now keeps its saves elsewhere.
 fn owner_emulator(c: Core, id: str) -> Option<(gn.store.Emulator, Option<gn.store.EmulatedGame>)> {
     if !gn.contract.is_emulated_key(id) { return match emulator_row(c, gn.contract.store_id_of(id)) { .Some(e) => .Some((e, .None)), .None => .None } }
-    if !c.setup.windows { return .None }
     let .Some(g) = emulated_game(c, gn.contract.store_id_of(id)) else { return .None }
     let .Some(e) = emulator_of(c, known_emulators(c), g) else { return .None }
     if saves_each(c, e) { .Some((e, .Some(g))) } else { .None }

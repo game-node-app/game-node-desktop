@@ -860,8 +860,69 @@ int32_t gnos_portuguese(void) { return -1; }
 
 /* --- this program --- */
 
-/* The clipboard of Linux needs a program that stays and gives the picture; this one ends at once. */
-int32_t gnos_copy_image(const uint8_t *png, size_t png_len, const uint8_t *pixels, size_t pixels_len, uint32_t w, uint32_t h) { return GNOS_ERR_UNSUPPORTED; }
+/* Copies PNG bytes to the Linux clipboard via wl-copy (Wayland) or xclip (X11), spawned in a detached
+ * session with a memfd stdin so the clipboard owner outlives this short-lived card-render process. */
+static int32_t give_bytes(const uint8_t *data, size_t len, char *const argv[]) {
+    int input = memfd_create("gamenode-image", MFD_CLOEXEC);
+    int none = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    size_t at = 0;
+    while (input >= 0 && at < len) {
+        ssize_t put = write(input, data + at, len - at);
+        if (put < 0 && errno == EINTR) continue;
+        if (put <= 0) break;
+        at += (size_t)put;
+    }
+    int32_t status = GNOS_ERR_FAILED;
+    if (input >= 0 && none >= 0 && at == len && lseek(input, 0, SEEK_SET) == 0) {
+        GPid pid = 0;
+        GError *error = NULL;
+        if (g_spawn_async_with_fds(NULL, (gchar **)argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD, own_session,
+                                   NULL, &pid, input, none, none, &error)) {
+            gint64 end = g_get_monotonic_time() + GIVE_MS * 1000;
+            int code = 0;
+            pid_t got;
+            while ((got = waitpid(pid, &code, WNOHANG)) == 0 && g_get_monotonic_time() < end) g_usleep(5000);
+            if (got == 0) {
+                kill(-pid, SIGKILL);
+                waitpid(pid, &code, 0);
+            } else if (got == pid && WIFEXITED(code) && WEXITSTATUS(code) == 0) {
+                status = GNOS_OK;
+            }
+        } else {
+            if (g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_NOENT)) status = GNOS_ERR_NOT_FOUND;
+            g_clear_error(&error);
+        }
+    }
+    if (input >= 0) close(input);
+    if (none >= 0) close(none);
+    return status;
+}
+
+int32_t gnos_copy_image(const uint8_t *png, size_t png_len, const uint8_t *pixels, size_t pixels_len, uint32_t w, uint32_t h) {
+    (void)pixels, (void)pixels_len, (void)w, (void)h;
+    if (png == NULL || png_len == 0 || png_len > 64u * 1024u * 1024u) return GNOS_ERR_FAILED;
+    char *const wl_args[] = {"wl-copy", "--type", "image/png", NULL};
+    char *const x11_args[] = {"xclip", "-selection", "clipboard", "-t", "image/png", "-i", NULL};
+    const char *wl = getenv("WAYLAND_DISPLAY");
+    const char *x11 = getenv("DISPLAY");
+    int has_wl = wl != NULL && wl[0] != 0;
+    int has_x11 = x11 != NULL && x11[0] != 0;
+    char *const *order[2];
+    int count = 0;
+    if (has_wl) order[count++] = wl_args;
+    if (has_x11) order[count++] = x11_args;
+    if (count == 0) {
+        order[count++] = wl_args;
+        order[count++] = x11_args;
+    }
+    int found = 0;
+    for (int i = 0; i < count; i++) {
+        int32_t st = give_bytes(png, png_len, order[i]);
+        if (st == GNOS_OK) return GNOS_OK;
+        if (st != GNOS_ERR_NOT_FOUND) found = 1;
+    }
+    return found ? GNOS_ERR_FAILED : GNOS_ERR_UNSUPPORTED;
+}
 
 uint64_t gnos_exe(uint8_t *out, size_t cap) {
     ssize_t n = readlink("/proc/self/exe", (char *)out, cap);

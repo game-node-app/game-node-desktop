@@ -29,8 +29,9 @@ static int copy_path(const uint8_t *text, size_t len, char out[GNOS_PATH_MAX]) {
 
 int32_t gnos_abi_version(void) { return 1; }
 
-/* Runs `argv[0]` with the remaining arguments, either waiting for it to be accepted (a missing
- * handler then reports NoHandler) or detaching it into its own session with null stdio. */
+/* Runs `xdg-open` with `target`. When `wait` is set, starts it in its own session with null stdio
+ * and waits up to 5 seconds so a missing handler reports NoHandler while a newly-started store
+ * launcher never blocks the caller indefinitely. */
 int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait) {
     char path[GNOS_PATH_MAX];
     if (copy_path(target, len, path) != GNOS_OK) {
@@ -41,19 +42,19 @@ int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait) {
         return GNOS_ERR_FAILED;
     }
     if (pid == 0) {
+        setsid();
         if (!wait) {
-            setsid();
             pid_t grand = fork();
             if (grand < 0) _exit(127);
             if (grand > 0) _exit(0);
-            int devnull = open("/dev/null", O_RDWR);
-            if (devnull >= 0) {
-                dup2(devnull, 0);
-                dup2(devnull, 1);
-                dup2(devnull, 2);
-                if (devnull > 2) {
-                    close(devnull);
-                }
+        }
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            dup2(devnull, 0);
+            dup2(devnull, 1);
+            dup2(devnull, 2);
+            if (devnull > 2) {
+                close(devnull);
             }
         }
         execlp("xdg-open", "xdg-open", path, (char *)NULL);
@@ -65,22 +66,31 @@ int32_t gnos_open(const uint8_t *target, size_t len, int32_t wait) {
         return GNOS_OK;
     }
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) {
+    for (int i = 0; i < 500; i++) {
+        pid_t got = waitpid(pid, &status, WNOHANG);
+        if (got == pid) {
+            if (WIFEXITED(status)) {
+                int code = WEXITSTATUS(status);
+                if (code == 127) {
+                    return GNOS_ERR_NO_HANDLER;
+                }
+                if (code != 0) {
+                    return GNOS_ERR_FAILED;
+                }
+                return GNOS_OK;
+            }
             return GNOS_ERR_FAILED;
         }
-    }
-    if (WIFEXITED(status)) {
-        int code = WEXITSTATUS(status);
-        if (code == 127) {
-            return GNOS_ERR_NO_HANDLER;
-        }
-        if (code != 0) {
+        if (got < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
             return GNOS_ERR_FAILED;
         }
-        return GNOS_OK;
+        usleep(10000);
     }
-    return GNOS_ERR_FAILED;
+    /* Still running after 5 s: the handler launched a foreground client (e.g. an AppImage). */
+    return GNOS_OK;
 }
 
 int32_t gnos_chmod(const uint8_t *path, size_t len, uint32_t mode) {

@@ -309,6 +309,7 @@ pub enum Change {
     /// All entries that the user removed.
     Removed { account: str, keys: Vec<str> }
     Layout { account: str, layout: gn.contract.LibraryLayout }
+    PreferredEntry { account: str, game_id: u64, key: str }
     View { account: str, view: gn.contract.SavedView }
     DropView { account: str, id: u64 }
     /// The whole library at GameNode.

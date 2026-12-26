@@ -31,6 +31,8 @@ pub enum LibraryInput {
     SetStore(str)
     SetScope(LibraryScope)
     SetGroup(GroupBy)
+    SetCombineDuplicates(bool)
+    SelectCopy { game_id: u64, key: str }
     ToggleGroup(str)
     SetAllGroupsCollapsed(bool)
     SetSearch(str)
@@ -181,6 +183,8 @@ pub enum SummaryInput {
 
 pub enum AccountInput { Connect(str), Focus(str), Cancel(str), Check(str), SignOut(str), RemoveCredential(str) }
 
+pub enum ExecutionInput { Open(str), Close, Select(Option<str>), Apply }
+
 pub enum Command {
     Auth(AuthInput)
     Library(LibraryInput)
@@ -202,7 +206,10 @@ pub enum Command {
     /// Asks now whether GameNode can be reached again.
     Reconnect
     Launch { key: str, kind: LaunchKind }
+    RegisterLaunchHandler { key: str, kind: LaunchKind }
+    LaunchAnyway { key: str, kind: LaunchKind }
     DismissLaunch
+    Execution(ExecutionInput)
     StopGame(str)
     ApproveTarget { key: str, revision: u64 }
     OpenFolder(str)

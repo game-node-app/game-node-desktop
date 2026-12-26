@@ -464,11 +464,11 @@ test "the recap gives its texts for a picture, and tells when the picture is rea
     s.image_errors = 1u64
     r.a.show(s.clone())
     assert r.a.toasts.any(|t| t.id == "recap-image" && t.tone is .Danger)
-    // Where the picture would be lost there is no button.
+    // Linux also offers the copy-image button (using wl-copy / xclip).
     s.info.windows = false
     r.a.show(s.clone())
     r.again()
-    assert !r.has("$RECAP/foot/image") && r.has("$RECAP/foot/ok")
+    assert r.has("$RECAP/foot/image") && r.has("$RECAP/foot/ok")
 }
 
 test "the recap shows the pictures of the session" {
@@ -1237,21 +1237,21 @@ fn palette_picks(a: App) -> bool { hits(a).any(|h| h.found is .Act { msg, .. } &
 test "DRM-free games are offered only where they are supported" {
     for windows in [true, false] {
         let a = system_app(system_snapshot(windows))
-        assert picks_game(app_menu_items(a)) == windows
-        assert palette_picks(a) == windows
+        assert picks_game(app_menu_items(a))
+        assert palette_picks(a)
         a.set_text("palette", "DRM")
-        assert palette_picks(a) == windows
+        assert palette_picks(a)
         let r = rig(move a)
-        assert r.has("shell/body/sidebar/in/c/add") == windows
+        assert r.has("shell/body/sidebar/in/c/add")
         let s = system_snapshot(windows)
         if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { home: gn.contract.HomeView { last: .None, ..l.home.clone() }, ..l.clone() }) }
         let first = rig(system_app(move s))
         assert first.has("shell/body/home/s/hello/a/store")
-        assert first.has("shell/body/home/s/hello/a/dir") == windows
+        assert first.has("shell/body/home/s/hello/a/dir")
     }
 }
 
-test "the first-run guide has a folder step only where DRM-free games are supported" {
+test "the first-run guide has all three steps on Windows and Linux" {
     for windows in [true, false] {
         let s = system_snapshot(windows)
         if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { total: 0u64, installed_total: 0u64, empty: .Some(.NoGames { stores: [] }), ..l.clone() }) }
@@ -1260,7 +1260,7 @@ test "the first-run guide has a folder step only where DRM-free games are suppor
         let r = rig(move a)
         let steps = place("shell/body/lib/c/first/steps")
         assert r.w.rect_of(steps.index(0u64)) is .Some(_) && r.w.rect_of(steps.index(1u64)) is .Some(_)
-        assert (r.w.rect_of(steps.index(2u64)) is .Some(_)) == windows
+        assert r.w.rect_of(steps.index(2u64)) is .Some(_)
     }
 }
 
@@ -1368,8 +1368,10 @@ fn found_rows(mut a: App, key: str) -> bool { let text = gn.text.fold(a.t(key));
 test "the search in the settings finds only what the page shows" {
     let linux = system_app(system_snapshot(false))
     assert !found_rows(mut linux, "settings.general.startWithWindows")
-    assert !found_rows(mut linux, "settings.drmFree.addFolder")
-    assert !found_rows(mut linux, "settings.backups.destination")
+    assert found_rows(mut linux, "settings.general.startAtLogin")
+    assert found_rows(mut linux, "settings.general.closeToTray")
+    assert found_rows(mut linux, "settings.drmFree.addFolder")
+    assert found_rows(mut linux, "settings.backups.destination")
     assert found_rows(mut linux, "copies.restoreLabel")
     for t in ["settings.nav.drmFree", "settings.nav.backups", "settings.nav.tools", "settings.nav.general"] { assert found_rows(mut linux, t) }
     let windows = system_app(system_snapshot(true))
@@ -1378,12 +1380,18 @@ test "the search in the settings finds only what the page shows" {
     no_tray.info.background_supported = false
     let quiet = system_app(move no_tray)
     assert !found_rows(mut quiet, "settings.general.startWithWindows") && !found_rows(mut quiet, "settings.general.closeToTray")
-    // The palette offers the same.
-    for (key, text) in [("Backup destination", "backup"), ("Supported tools", "tools")] {
-        linux.set_text("palette", text)
-        windows.set_text("palette", text)
-        assert !hits(linux).any(|h| h.label.contains(linux.t(key))) && hits(windows).any(|h| h.label.contains(windows.t(key)))
-    }
+    // On Linux without a tray, background rows are hidden too.
+    let no_tray_linux = system_snapshot(false)
+    no_tray_linux.info.background_supported = false
+    let quiet_linux = system_app(move no_tray_linux)
+    assert !found_rows(mut quiet_linux, "settings.general.startAtLogin") && !found_rows(mut quiet_linux, "settings.general.closeToTray")
+    // The palette offers backup destination on both platforms, and game tools only on Windows.
+    linux.set_text("palette", "backup")
+    windows.set_text("palette", "backup")
+    assert hits(linux).any(|h| h.label.contains(linux.t("Backup destination"))) && hits(windows).any(|h| h.label.contains(windows.t("Backup destination")))
+    linux.set_text("palette", "tools")
+    windows.set_text("palette", "tools")
+    assert !hits(linux).any(|h| h.label.contains(linux.t("Supported tools"))) && hits(windows).any(|h| h.label.contains(windows.t("Supported tools")))
 }
 
 test "the achievements say why there are no rows" {
@@ -1398,4 +1406,69 @@ test "the achievements say why there are no rows" {
     let full = gn.contract.AchievementListView { state: .Some(.Ready), achievements: [gn.contract.AchievementRecord { id: "A", name: "Won" }], ..list.clone() }
     assert ach_note(a, full, 0u64) == "No achievements match this filter."
     assert ach_note(a, full, 1u64).is_empty()
+}
+
+test "closing the window on Linux minimizes to tray when supported and quits otherwise" {
+    let a = system_app(system_snapshot(false))
+    a.snap.preferences.close_to_tray = true
+    a.snap.info.background_supported = true
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut a, .CloseAsked, mut cmds)
+    assert a.hidden && cmds.is_empty()
+
+    let b = system_app(system_snapshot(false))
+    b.snap.preferences.close_to_tray = true
+    b.snap.info.background_supported = false
+    let cmds2: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut b, .CloseAsked, mut cmds2)
+    assert !b.hidden && !cmds2.is_empty()
+}
+
+test "the detail pane shows the copy switcher and compatibility tool editor" {
+    let s = home_snapshot(someone())
+    let row = gn.contract.Row {
+        key: "steam:10", title: "Hades", provider: "steam", provider_name: "Steam", installed: true
+        status: .Matched { game_id: 42u64, source: .Chosen }
+        execution: .Some(gn.contract.ExecutionView {
+            mode: .Proton, tool: .Some("Proton 9.0"), version: .Some("proton-9.0-4e")
+            custom_choice: .Some(true), pending: true, can_configure: true, native_build: .Some(true)
+        })
+        copies: [
+            gn.contract.RowCopy { key: "steam:10", provider: "steam", provider_name: "Steam", installed: true, owned: true }
+            gn.contract.RowCopy { key: "epic:hades", provider: "epic", provider_name: "Epic Games", owned: true }
+        ]
+    }
+    if s.library.clone() is .Some(l) {
+        s.library = .Some(gn.contract.LibraryView {
+            rows: [row.clone()], selected: ["steam:10"]
+            detail: .Some(gn.contract.DetailView { row })
+            ..l
+        })
+    }
+    let a = App {}
+    a.show(s.clone())
+    a.page = .Library
+    let r = rig(move a)
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1600.0)
+    r.draws()
+    r.again()
+    assert r.has("shell/body/detail/in/one/body/copies")
+    assert r.has("shell/body/detail/in/one/body/ex/b/ver")
+    assert r.has("shell/body/detail/in/one/body/ex/b/pend")
+    r.click("shell/body/detail/in/one/body/ex/sh/a")
+    assert r.a.out.any(|c| c is .Execution(x) && x is .Open(k) && k == "steam:10")
+
+    // When the compatibility editor modal opens, clicking Apply emits Execution.Apply.
+    s.execution_editor = .Some(gn.contract.ExecutionEditorView {
+        entry_key: "steam:10", title: "Hades", provider_name: "Steam"
+        tools: [gn.contract.CompatToolView { id: "proton_9", name: "Proton 9.0", version: .Some("proton-9.0-4e") }]
+        current: .None, selected: .Some("proton_9")
+    })
+    r.a.out.clear()
+    r.a.show(s)
+    r.again()
+    assert r.a.covered()
+    assert r.has("execution/at/win/c/foot/f/ok")
+    r.click("execution/at/win/c/foot/f/ok")
+    assert r.a.out.any(|c| c is .Execution(x) && x is .Apply)
 }

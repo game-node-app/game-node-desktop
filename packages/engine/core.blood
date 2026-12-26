@@ -19,6 +19,8 @@ pub struct Setup {
     pub home: str = ""
     /// The folder of the entries of programs on Linux, for the sign-in address.
     pub apps: str = ""
+    /// The XDG autostart folder on Linux.
+    pub autostart: str = ""
     /// The program that shows a store's sign-in window.
     pub login_helper: str = ""
     /// The program that makes the hashes of emulated games; empty without one.
@@ -74,6 +76,7 @@ pub struct Core {
     settings: gn.contract.Settings = gn.contract.Settings {}
     user: Option<gn.contract.User> = .None
     launch_seq: u64 = 0
+    compat_op: u64 = 0
     scanning: bool = false
     /// A fresh random text for the next sign-in.
     pub nonce: str = ""
@@ -173,6 +176,9 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Probed { op, reached } => link_answer(mut c, op, reached)
         .Store(e) => { store_event(mut c, e); c.dirty = true }
         .Launched { seq, error, pid } => launched(mut c, seq, error, pid)
+        .LaunchOffered { seq, offer } => launch_offered(mut c, seq, offer)
+        .CompatListed { op, result } => compat_listed(mut c, op, result)
+        .CompatSetDone { op, error } => compat_set_done(mut c, op, error)
         .Mural(files) => { c.snap.mural = files.clone(); c.dirty = true }
         .Processes(list) => processes_answer(mut c, list)
         .Counters { gen, list } => counters_read(mut c, gen, list)
@@ -253,7 +259,7 @@ fn start_scope(mut c: Core) {
 
 fn start_at_login(mut c: Core, before: Option<gn.contract.Settings>) {
     let p = c.settings.preferences.clone()
-    c.jobs.push(.Autostart { exe: c.setup.exe.clone(), on: p.start_with_windows, background: p.start_minimized, before: before.clone() })
+    c.jobs.push(.Autostart { exe: c.setup.exe.clone(), extract: c.setup.extracted, dir: c.setup.autostart.clone(), on: p.start_with_windows, background: p.start_minimized, before: before.clone() })
 }
 
 fn boot(mut c: Core, b: Boot) {
@@ -409,8 +415,11 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .MarkSyncExplained => set_sync(mut c, gn.store.SyncPrefs { explained: true, measured: true, ..c.play.prefs })
         .SyncNow => { link_soon(mut c); sync_now(mut c) }
         .Reconnect => link_soon(mut c)
-        .Launch { key, kind } => launch(mut c, key, kind)
+        .Launch { key, kind } => launch(mut c, key, kind, false)
+        .RegisterLaunchHandler { key, kind } => register_launch_handler(mut c, key, kind)
+        .LaunchAnyway { key, kind } => launch(mut c, key, kind, true)
         .DismissLaunch => { c.launch_seq += 1u64; c.snap.launch = .None }
+        .Execution(input) => execution_input(mut c, input)
         .StopGame(key) => { if c.play.runs.lookup(key) is .Some(r) { c.jobs.push(.StopGame(r.pids.clone())) } }
         .ApproveTarget { key, revision } => { let _ = c.m.approve_target(key, revision) }
         .OpenFolder(key) => { if c.m.entries.get_view(key) is .Some(e) { if !e.install_dir.is_empty() { c.jobs.push(.Open(e.install_dir.clone())) } } }
@@ -526,8 +535,8 @@ fn outside(mut c: Core, line: str) {
 
 // --- starting games ----------------------------------------------------------------------------
 
-fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
-    if c.snap.launch is .Some(l) { if l.entry_key == key && l.kind == kind && l.failed is .None { return } }
+fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind, force: bool = false) {
+    if !force { if c.snap.launch is .Some(l) { if l.entry_key == key && l.kind == kind && l.failed is .None { return } } }
     if kind is .Play && seen_running(c, key) { return }
     let .Some(found) = c.m.entries.get_view(key) else { return }
     let e = found.clone()
@@ -561,8 +570,102 @@ fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
         if page.is_empty() { launched(mut c, seq, .Some(.Unsupported), 0u32); return }
         let address = fill_address(page, e.store_id, e.fields)
         if address.is_empty() { launched(mut c, seq, .Some(.Incomplete), 0u32); return }
-        c.jobs.push(.OpenGame { seq, address })
+        let ai = if c.setup.windows { Option<gn.plugin.LinuxAppImage>.None } else { s.info.linux_appimage.clone() }
+        c.jobs.push(.OpenGame { seq, address, provider: s.info.id.clone(), appimage: ai, apps: c.setup.apps.clone(), home: c.setup.home.clone(), force })
         return
+    }
+}
+
+fn register_launch_handler(mut c: Core, key: str, kind: gn.contract.LaunchKind) {
+    let .Some(cur) = c.snap.launch.clone() else { return }
+    let .Some(offer) = cur.handler_offer.clone() else { return }
+    if cur.entry_key != key { return }
+    let .Some(found) = c.m.entries.get_view(key) else { return }
+    let e = found.clone()
+    for s in c.stores {
+        if s.info.id != e.provider { continue }
+        let page = s.info.page(kind)
+        let address = fill_address(page, e.store_id, e.fields)
+        if address.is_empty() { return }
+        c.launch_seq += 1u64
+        let seq = c.launch_seq
+        c.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: key.clone(), kind })
+        c.jobs.push(.RegisterHandler { seq, apps: c.setup.apps.clone(), provider: offer.provider, name: offer.name, scheme: offer.scheme, exe: offer.appimage, address })
+        return
+    }
+}
+
+fn launch_offered(mut c: Core, seq: u64, offer: gn.contract.HandlerOffer) {
+    if seq != c.launch_seq { return }
+    c.dirty = true
+    if c.snap.launch.clone() is .Some(l) {
+        c.snap.launch = .Some(gn.contract.LaunchStatus { failed: .Some(.NoHandler), handler_offer: .Some(offer.clone()), ..l })
+    }
+}
+
+fn execution_input(mut c: Core, input: gn.contract.ExecutionInput) {
+    match input {
+        .Open(key) => {
+            let .Some(row) = c.m.row(key) else { return }
+            let .Some(start) = store_start(c, row.provider) else { return }
+            c.compat_op += 1u64
+            let op = c.compat_op
+            c.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { entry_key: key.clone(), title: row.title, provider_name: row.provider_name, loading: true })
+            c.jobs.push(.CompatList { op, start, id: gn.contract.store_id_of(key) })
+        }
+        .Close => {
+            c.compat_op += 1u64
+            c.snap.execution_editor = .None
+        }
+        .Select(tool) => {
+            if c.snap.execution_editor.clone() is .Some(ed) && !ed.loading && !ed.saving {
+                c.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { selected: tool.clone(), error: .None, ..ed })
+            }
+        }
+        .Apply => {
+            let .Some(ed) = c.snap.execution_editor.clone() else { return }
+            if ed.loading || ed.saving { return }
+            if seen_running(c, ed.entry_key) {
+                c.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { error: .Some(.GameRunning), ..ed })
+                return
+            }
+            let .Some(start) = store_start(c, gn.contract.provider_of(ed.entry_key)) else { return }
+            c.compat_op += 1u64
+            let op = c.compat_op
+            c.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { saving: true, error: .None, ..ed.clone() })
+            c.jobs.push(.CompatSet { op, start, id: gn.contract.store_id_of(ed.entry_key), tool: ed.selected })
+        }
+    }
+}
+
+fn compat_listed(mut c: Core, op: u64, result: Result<gn.plugin.CompatListAnswer, gn.contract.CompatError>) {
+    if op != c.compat_op { return }
+    let .Some(ed) = c.snap.execution_editor.clone() else { return }
+    c.dirty = true
+    match result {
+        .Ok(ans) => {
+            let tools = [gn.contract.CompatToolView { id: t.id.clone(), name: t.name.clone(), kind: t.kind.clone(), version: t.version.clone(), custom: t.custom } for t in ans.tools]
+            c.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { loading: false, client_running: ans.client_running, tools, current: ans.current.clone(), selected: ans.current, error: .None, ..ed })
+        }
+        .Err(err) => {
+            c.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { loading: false, error: .Some(err), ..ed })
+        }
+    }
+}
+
+fn compat_set_done(mut c: Core, op: u64, error: Option<gn.contract.CompatError>) {
+    if op != c.compat_op { return }
+    let .Some(ed) = c.snap.execution_editor.clone() else { return }
+    c.dirty = true
+    match error {
+        .None => {
+            c.snap.execution_editor = .None
+            c.m.request_scan()
+        }
+        .Some(err) => {
+            let running = err is .ClientRunning || ed.client_running
+            c.snap.execution_editor = .Some(gn.contract.ExecutionEditorView { saving: false, client_running: running, error: .Some(err), ..ed })
+        }
     }
 }
 

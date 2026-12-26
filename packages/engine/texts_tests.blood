@@ -22,7 +22,8 @@ test "the errors of local work name their problem" {
     assert gn.contract.LocalProblem.of(bad_target()) == .Some(.BadTarget)
     assert gn.contract.LocalProblem.of(changed()) == .Some(.Changed)
     let c = Core.new(setup("/nowhere"), 1000)
+    c.jobs = []
     c.handle(.Command(.Local(.PickGame)))
     c.publish()
-    assert c.snap.local.error == .Some(not_here())
+    assert c.snap.local.error is .None && c.jobs.any(|j| j is .Local(.PickGame { .. }))
 }

@@ -215,16 +215,27 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
         selected: move selected
     }
     for s in m.saved_views {
-        let count = count_matching(m.rows, s.payload.scope, s.payload.filters, m.now)
+        let count = count_matching(m.rows, s.payload.scope, s.payload.filters, m.now, m.layout.combine_duplicates && s.payload.group != gn.contract.GroupBy.Store)
         v.saved_views.push(gn.contract.SavedViewCount { id: s.id, name: s.name.clone(), count, active: m.layout.scope == gn.contract.LibraryScope.SavedView(s.id) })
     }
     if m.account_ready && !m.collections.is_empty() {
         let show_hidden = m.layout.filters.show_hidden
+        let combine = m.layout.combine_duplicates && m.layout.group != gn.contract.GroupBy.Store
         let col_counts: Map<str, u64> = Map.new()
+        let col_seen: Map<str, Set<u64>> = Map.new()
         for r in m.rows {
             if r.hidden && !show_hidden { continue }
             if r.gamenode is .Some(g) {
-                for cid in g.collection_ids { col_counts.insert(cid.clone(), (col_counts.lookup(cid) ?? 0u64) + 1u64) }
+                let gid = r.status.game_id()
+                for cid in g.collection_ids {
+                    if combine && gid is .Some(id) {
+                        let s = col_seen.remove(cid) ?? Set.new()
+                        let fresh = s.insert(id)
+                        col_seen.insert(cid.clone(), move s)
+                        if !fresh { continue }
+                    }
+                    col_counts.insert(cid.clone(), (col_counts.lookup(cid) ?? 0u64) + 1u64)
+                }
             }
         }
         for c in m.collections {

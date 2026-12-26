@@ -32,9 +32,9 @@ fn sections(a: App, l: gn.contract.LibraryView) -> Vec<Section> {
     ] })
     if c.execution_offered || !f.execution.is_empty() {
         let all: Vec<Option_> = []
-        let kinds: [gn.contract.ExecutionFilter; 3] = [.Native, .Proton, .Unknown]
-        for n in 0..3u64 {
-            if n == 2u64 && c.execution[n] == 0u64 && !f.execution.contains(kinds[n]) { continue }
+        let kinds: [gn.contract.ExecutionFilter; 4] = [.Native, .Proton, .Compat, .Unknown]
+        for n in 0..4u64 {
+            if (n == 2u64 || n == 3u64) && c.execution[n] == 0u64 && !f.execution.contains(kinds[n]) { continue }
             all.push(Option_ { label: execution_filter_label(a, kinds[n]), count: c.execution[n], on: f.execution.contains(kinds[n]), set: gn.contract.LibraryFilters { execution: flip(f.execution, kinds[n]), ..f.clone() } })
         }
         out.push(Section { id: "execution", label: a.t("Filters::Execution"), column: 0, control: .Check, options: move all })

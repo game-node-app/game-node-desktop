@@ -74,7 +74,6 @@ fn exec_of(c: Core, g: gn.store.LocalGame, s: gn.store.Save, dest: str) -> Exec 
 }
 
 fn saves_input(mut c: Core, i: gn.contract.LocalInput) {
-    if !c.setup.windows { local_failed(mut c, not_here()); return }
     match i {
         .PickSaves { installation, folder } => { if owner_game(c, installation) is .Some(_) { c.jobs.push(.Local(.PickSave { id: installation.clone(), folder, title: if folder { host_texts(c).pick_save_folder } else { host_texts(c).pick_save_file } })) } }
         .SetSaveLocation { installation, path } => make_save(mut c, installation, .Path(path.trim().clone()))
@@ -163,7 +162,6 @@ fn back_up(mut c: Core, id: str, found: bool = false) {
 
 /// A play session ended: its saves are copied once the game had time to write them.
 fn local_stopped(mut c: Core, key: str, period: str, at: i64, seconds: i64) {
-    if !c.setup.windows { return }
     copy_after_play(mut c, saves_owner(c, key), period, at, seconds, false)
 }
 
@@ -331,5 +329,5 @@ fn saves_publish(mut c: Core) {
     c.snap.local.profiles = [s.p.clone() for s in c.local.saves]
     c.snap.local.jobs = [w.j.clone() for w in c.local.works]
     c.snap.local.settings = c.local.settings.clone()
-    c.snap.local.emulated_saves = if c.setup.windows { emulated_saves(mut c) } else { [] }
+    c.snap.local.emulated_saves = emulated_saves(mut c)
 }

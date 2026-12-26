@@ -1,5 +1,10 @@
-/// The installed games: one `Manifests/*.item` file for each, in JSON.
+/// The installed games: `Manifests/*.item` on Windows, or `installations.jsonl` for the native Linux launcher.
 namespace gn.epic
+
+const MAX_JSONL_BYTES: u64 = 8_388_608
+const MAX_JSONL_RECORDS: u64 = 10_000
+const MAX_PATH_BYTES: u64 = 4_096
+const MAX_SUMMARY_BYTES: u64 = 262_144
 
 @derive(std.Json)
 @std.Json(rename_all: "PascalCase")
@@ -46,26 +51,196 @@ fn game(bytes: Vec<u8>) -> Option<gn.plugin.Record> {
     .Some(r)
 }
 
+// --- Linux native AppImage (`installations.jsonl`) ---------------------------------------------
+
+@derive(std.Json)
+struct JsonlHeader { version: Option<u64> = .None }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct LinuxInstall {
+    installation_id: Option<str> = .None
+    artifact_id: Option<str> = .None
+    app_name: Option<str> = .None
+    @std.Json(rename: "namespace")
+    space: Option<str> = .None
+    item_id: Option<str> = .None
+    catalog_item_id: Option<str> = .None
+    dir: Option<str> = .None
+    complete: bool = false
+    parent_installation_id: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct LinuxSummary { install_size: Option<u64> = .None }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct CachedLibraryItem {
+    artifact_id: Option<str> = .None
+    app_name: Option<str> = .None
+    title: Option<str> = .None
+    display_name: Option<str> = .None
+}
+
+@derive(std.Json)
+struct CachedLibraryDoc {
+    items: Vec<CachedLibraryItem> = []
+    records: Vec<CachedLibraryItem> = []
+}
+
+fn safe_file_token(s: str) -> bool {
+    if s.is_empty() || s.len() > 128u64 { return false }
+    for n in 0..s.len() {
+        let c = s.byte(n)
+        if !(std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.') { return false }
+    }
+    s != "." && s != ".."
+}
+
+fn folder_basename(path: str) -> str {
+    let clean = path.trim()
+    while clean.len() > 1u64 && clean.ends_with("/") { clean = clean[0u64..clean.len() - 1u64].clone() }
+    let cut: u64 = 0
+    for n in 0..clean.len() { if clean.byte(n) == '/' { cut = n + 1u64 } }
+    if cut < clean.len() { clean[cut..clean.len()].clone() } else { clean }
+}
+
+fn linux_summary_size(root: str, install_id: str) -> Option<u64> needs { std.sys.Fs } {
+    if !safe_file_token(install_id) { return .None }
+    let file = std.path.join(std.path.join(std.path.join(root, "cache"), "manifest-summaries"), "$install_id.json")
+    let bytes = try { std.sys.Fs.read(file)? } catch { _ => return .None }
+    if bytes.len() > MAX_SUMMARY_BYTES { return .None }
+    let n = try { std.json.Cursor.new(bytes).decode<LinuxSummary>()?.install_size ?? 0u64 } catch { _ => 0u64 }
+    if n == 0u64 { .None } else { .Some(n) }
+}
+
+/// Optional display-name fallback from `cache/prod/account/<account>/library-cache.json`.
+/// Never logs or exposes account folder names; ignores missing or unreadable files.
+fn linux_cache_names(root: str) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    let accounts_dir = std.path.join(std.path.join(std.path.join(root, "cache"), "prod"), "account")
+    let entries = try { std.sys.Fs.list(accounts_dir)? } catch { _ => return out }
+    for e in entries {
+        if !(e.kind is .Dir) { continue }
+        let file = std.path.join(std.path.join(accounts_dir, e.name), "library-cache.json")
+        let bytes = try { std.sys.Fs.read(file)? } catch { _ => continue }
+        if bytes.len() > MAX_JSONL_BYTES { continue }
+        let items: Vec<CachedLibraryItem> = try { std.json.Cursor.new(bytes).decode<Vec<CachedLibraryItem>>()? } catch { _ => [] }
+        if items.is_empty() {
+            let doc = try { std.json.Cursor.new(bytes).decode<CachedLibraryDoc>()? } catch { _ => continue }
+            for x in doc.items { items.push(x.clone()) }
+            for x in doc.records { items.push(x.clone()) }
+        }
+        for x in items {
+            let app = text(x.artifact_id)
+            if app.is_empty() { app = text(x.app_name) }
+            let name = text(x.title)
+            if name.is_empty() { name = text(x.display_name) }
+            if !app.is_empty() && !name.is_empty() && !out.contains(app) { out.insert(app, name) }
+        }
+    }
+    out
+}
+
+fn scan_linux_jsonl(root: str, saved_names: Map<str, str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    let file = std.path.join(root, "installations.jsonl")
+    let bytes = try { std.sys.Fs.read(file)? } catch { _ => fail gn.plugin.fault("unreadable", "the installation list of the launcher could not be read") }
+    if bytes.len() > MAX_JSONL_BYTES { fail gn.plugin.fault("unreadable", "the installation list of the launcher is too large") }
+    let out = gn.plugin.ScanAnswer { root: .Some(root.clone()) }
+    if bytes.is_empty() { return out }
+    let raw = try { std.text.from_utf8(bytes)? } catch { _ => fail gn.plugin.fault("unreadable", "the installation list of the launcher is not valid UTF-8") }
+    let terminated = raw.ends_with("\n")
+    let lines = raw.split("\n")
+    // Drop the trailing empty slice produced by a terminating newline.
+    if terminated && !lines.is_empty() && lines[lines.len() - 1u64].is_empty() { let _ = try { lines.pop()? } catch { _ => "" } }
+    if lines.is_empty() { return out }
+
+    let header_line = lines[0].trim()
+    let header = try { std.json.Cursor.new(std.bytes.of_str(header_line)).decode<JsonlHeader>()? } catch { _ => fail gn.plugin.fault("unreadable", "the installation list header could not be parsed") }
+    if header.version != .Some(1u64) { fail gn.plugin.fault("changed", "unsupported installations.jsonl version") }
+
+    let latest: Map<str, LinuxInstall> = Map.new()
+    let parsed_count: u64 = 0
+    for i in 1..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() { continue }
+        parsed_count += 1u64
+        if parsed_count > MAX_JSONL_RECORDS { fail gn.plugin.fault("unreadable", "the installation list of the launcher has too many entries") }
+        let last_line = i + 1u64 == lines.len()
+        let rec: Option<LinuxInstall> = try { .Some(std.json.Cursor.new(std.bytes.of_str(line)).decode<LinuxInstall>()?) } catch { _ => .None }
+        let .Some(item) = rec else {
+            // An unterminated trailing line may be an in-flight append by the launcher; tolerate only that line.
+            if last_line && !terminated { break }
+            fail gn.plugin.fault("unreadable", "the installation list of the launcher is corrupt")
+        }
+        let iid = text(item.installation_id)
+        if iid.is_empty() { continue }
+        latest.insert(iid, item)
+    }
+
+    let cache_names = linux_cache_names(root)
+    let seen: Set<str> = Set.new()
+    for (iid, item) in latest.entries() {
+        if !item.complete { continue }
+        if !text(item.parent_installation_id).is_empty() { continue }
+        let id = text(item.artifact_id)
+        if id.is_empty() { id = text(item.app_name) }
+        let dir = text(item.dir)
+        let space = text(item.space)
+        if id.is_empty() || dir.is_empty() || dir.len() > MAX_PATH_BYTES || std.text.lower(space) == "ue" { continue }
+        let real = gn.plugin_sdk.real_folder(dir)
+        if real.is_empty() { continue }
+        if !seen.insert(id.clone()) { continue }
+        let name = saved_names.lookup(id) ?? ""
+        if name.is_empty() { name = cache_names.lookup(id) ?? "" }
+        if name.is_empty() { name = folder_basename(real) }
+        let r = gn.plugin.Record {
+            id: id.clone()
+            install_dir: real
+            name: if name.is_empty() { .None } else { .Some(name) }
+            size_bytes: linux_summary_size(root, iid)
+        }
+        if !space.is_empty() { r.fields.insert("namespace", space) }
+        let cat = text(item.item_id)
+        if cat.is_empty() { cat = text(item.catalog_item_id) }
+        if !cat.is_empty() { r.fields.insert("catalog_item_id", cat) }
+        out.records.push(r)
+    }
+    out.records.sort_by(|a, b| a.id.cmp(b.id))
+    out
+}
+
 /// Reads the first data folder that exists. No launcher gives no games; a folder that cannot be read
 /// is a failure, so that the app keeps what it knew.
 pub fn scan(roots: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
+    scan_with_names(roots, Map.new())?
+}
+
+pub fn scan_with_names(roots: Vec<str>, saved_names: Map<str, str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs } fails { gn.plugin.Fault } {
     for place in roots {
         let root = gn.plugin_sdk.real_folder(place)
         if root.is_empty() { continue }
         let out = gn.plugin.ScanAnswer { root: .Some(root.clone()) }
         let dir = gn.plugin_sdk.real_folder(std.path.join(root, "Manifests"))
-        if dir.is_empty() { return out }
-        let names = try { [e.name.clone() for e in std.sys.Fs.list(dir)? if std.text.lower(e.name).ends_with(".item")] } catch { _ => fail gn.plugin.fault("unreadable", "the folder of the launcher could not be read") }
-        names.sort()
-        let seen: Set<str> = Set.new()
-        for n in names {
-            let bytes = try { std.sys.Fs.read(std.path.join(dir, n))? } catch { _ => continue }
-            let .Some(r) = game(bytes) else { continue }
-            if !seen.insert(r.id.clone()) { continue }
-            // Windows reports a running program with its real path. A folder that is not there now keeps its path.
-            let real = gn.plugin_sdk.real_folder(r.install_dir)
-            if !real.is_empty() { r.install_dir = real }
-            out.records.push(r)
+        if !dir.is_empty() {
+            let names = try { [e.name.clone() for e in std.sys.Fs.list(dir)? if std.text.lower(e.name).ends_with(".item")] } catch { _ => fail gn.plugin.fault("unreadable", "the folder of the launcher could not be read") }
+            names.sort()
+            let seen: Set<str> = Set.new()
+            for n in names {
+                let bytes = try { std.sys.Fs.read(std.path.join(dir, n))? } catch { _ => continue }
+                let .Some(r) = game(bytes) else { continue }
+                if !seen.insert(r.id.clone()) { continue }
+                // Windows reports a running program with its real path. A folder that is not there now keeps its path.
+                let real = gn.plugin_sdk.real_folder(r.install_dir)
+                if !real.is_empty() { r.install_dir = real }
+                out.records.push(r)
+            }
+            return out
+        }
+        if std.sys.Fs.exists(std.path.join(root, "installations.jsonl")) ?? false {
+            return scan_linux_jsonl(root, saved_names)?
         }
         return out
     }

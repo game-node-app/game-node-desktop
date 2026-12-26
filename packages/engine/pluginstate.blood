@@ -673,18 +673,15 @@ fn plugin_answer(mut c: Core, q: PluginCall) -> Option<Reply> {
             .Some(Reply { value: "{\"items\":${std.json.encode([m.backup.clone() for m in c.local.metas if m.installation == id])}}" })
         }
         "backups.create" => {
-            if !c.setup.windows { return no_reply("unsupported") }
             if !gn.contract.is_manual_key(key) || save_of(c, gn.contract.store_id_of(key)) is .None { return no_reply("not_found") }
             local_input(mut c, .BackUp(gn.contract.store_id_of(key)))
             done_reply()
         }
         "backups.restore" => {
-            if !c.setup.windows { return no_reply("unsupported") }
             if !gn.contract.is_manual_key(key) || active_game(c, gn.contract.store_id_of(key)) is .None { return no_reply("not_found") }
             question(mut c, Question { ticket: q.ticket, plugin: q.plugin.clone(), kind: .Restore, reason: cut_text(given_text(at, "reason"), 300u64), key: key.clone() })
         }
         "saves.set" => {
-            if !c.setup.windows { return no_reply("unsupported") }
             let place = given_text(at, "place")
             if !gn.contract.is_manual_key(key) || active_game(c, gn.contract.store_id_of(key)) is .None { return no_reply("not_found") }
             for x in r.places { if x.id == place && x.kind is .Folder { local_input(mut c, .SetSaveLocation { installation: gn.contract.store_id_of(key), path: x.path.clone() }); return done_reply() } }

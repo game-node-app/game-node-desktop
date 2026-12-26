@@ -51,12 +51,13 @@ fn read_game(root: str, steamapps: str, file: str) -> Option<Found> needs { std.
 }
 
 /// `last` keeps the facts of the previous scan for a moment when Steam rewrites its files.
-pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>) -> Scan needs { std.sys.Fs } {
+pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>, extra_compat: str = "") -> Scan needs { std.sys.Fs } {
     let out = Scan {}
     let seen: Set<str> = Set.new()
     let found: Vec<Found> = []
     let ids: Set<str> = Set.new()
     let real_roots: Vec<str> = []
+    let root_libs: Map<str, Vec<str>> = Map.new()
     for r in roots {
         let root = real(r)
         if root.is_empty() || real_roots.contains(root) { continue }
@@ -64,6 +65,7 @@ pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>) -> 
         if out.root is .None { out.root = .Some(root.clone()) }
         let libraries = listed_folders(root)
         for lib in [root.clone()] { libraries.push(lib.clone()) }
+        root_libs.insert(root.clone(), libraries.clone())
         for l in libraries {
             // Two libraries can lead to one `steamapps`, so that folder is what counts once.
             let dir = real(join(l, "steamapps"))
@@ -80,7 +82,8 @@ pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>) -> 
     for root in real_roots {
         let mine: Vec<str> = [g.id.clone() for g in found if g.root == root]
         if mine.is_empty() { continue }
-        let c = if linux { Compat.read(root, mine) } else { Compat {} }
+        let libs = root_libs.lookup(root) ?? [root.clone()]
+        let c = if linux { Compat.read(root, mine, libs, extra_compat) } else { Compat {} }
         let wanted: Set<u64> = Set.new()
         for id in mine { wanted.insert(number(id)) }
         let info = if linux { AppInfo {} } else { appinfo_facts(root, wanted) }
@@ -89,7 +92,7 @@ pub fn scan(roots: Vec<str>, linux: bool, mut last: Map<str, Map<str, str>>) -> 
             let fields: Map<str, str> = Map.new()
             if linux {
                 let (prefix, _) = small_text(join(g.steamapps, "compatdata/${g.id}/version"), 256u64)
-                fields = c.fields(g.id, g.depots, prefix)
+                fields = c.fields(g.id, g.depots, prefix, g.flags)
                 if c.degraded { if last.lookup(g.id) is .Some(old) { fields = old.clone() } }
             } else {
                 // Programs such as Wallpaper Engine run all day. With an empty program, the app does not take them for

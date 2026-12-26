@@ -34,7 +34,13 @@ fn played(m: Machine) -> Vec<u64> {
         let c = played_at(m.rows[b], m.now).cmp(played_at(m.rows[a], m.now))
         if c != Ordering.Equal { c } else { m.rows[a].key.cmp(m.rows[b].key) }
     })
-    out
+    if !m.layout.combine_duplicates { return out }
+    let seen: Set<u64> = Set.new()
+    let dedup: Vec<u64> = []
+    for n in out {
+        if count_once(true, m.rows[n].status.game_id(), mut seen) { dedup.push(n) }
+    }
+    dedup
 }
 
 /// The game to go on with: the last one that is still installed.
@@ -54,8 +60,12 @@ fn choices(m: Machine, last: Option<u64>) -> Vec<u64> {
         if r.gamenode is .Some(g) && g.status is .Some(.Finished) { continue }
         if r.status.game_id() is .Some(_) { known.push(n) } else { other.push(n) }
     }
+    if m.layout.combine_duplicates && !known.is_empty() { known = dedupe_indices(m.rows, known, m.preferred) }
     let out = if known.is_empty() { other } else { known }
-    if out.len() > 1u64 && last is .Some(l) { out.retain(|n| n != l) }
+    if out.len() > 1u64 && last is .Some(l) {
+        let last_game = m.rows[l].status.game_id()
+        out.retain(|n| n != l && !(m.layout.combine_duplicates && last_game is .Some(g) && m.rows[n].status.game_id() == .Some(g)))
+    }
     out
 }
 

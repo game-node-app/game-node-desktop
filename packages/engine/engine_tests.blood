@@ -117,6 +117,8 @@ layer Stores.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Stores {
     }
     fn achievements(start: gn.plugin_host.Start, session: StoreSession, ids: Vec<str>, pt_br: bool) -> Vec<AchResult> { [AchResult { id: id.clone(), answer: .Ready([gn.contract.AchievementRecord { id: "A", name: "First", icon_file: .Some("https://media.shop.example/a.jpg"), unlocked: true, unlocked_at: .Some(std.sync.Shared.with_mutex(lab, |mut l| l.unlocked_at)) }, gn.contract.AchievementRecord { id: "B", name: "Secret", hidden: true, position: 1u64 }]) } for id in ids] }
     fn counters(start: gn.plugin_host.Start, session: Option<StoreSession>) -> StoreCounters { StoreCounters { list: [("10", Counter { seconds: 7200, last_played: .Some(900) })] } }
+    fn compat_list(start: gn.plugin_host.Start, id: str) -> Result<gn.plugin.CompatListAnswer, gn.contract.CompatError> { .Ok(gn.plugin.CompatListAnswer {}) }
+    fn compat_set(start: gn.plugin_host.Start, id: str, tool: Option<str>) -> Option<gn.contract.CompatError> { .None }
     fn sign_out(start: gn.plugin_host.Start, session: StoreSession) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.sent.push("sign out ${session.id}")) }
 }
 
@@ -383,7 +385,7 @@ test "the diary of a game shows its sessions, unlocks, captures and notes" {
             c.handle(.Command(.Diary(.Open("shop:10"))))
             settle_all(mut c, lab)
             assert c.snap.diary is .Some(d) && d.title == "Portal" && d.sessions.len() == 1u64 && d.sessions[0].started_at == 1100 && d.sessions[0].ended_at == .Some(1700)
-            assert c.snap.diary is .Some(d) && !d.looking && d.notes.is_empty() && !d.can_protect
+            assert c.snap.diary is .Some(d) && !d.looking && d.notes.is_empty() && d.can_protect
             let note = gn.contract.DiaryNote { entry_key: "shop:10", written_at: 0, text: "  A secret door  " }
             c.handle(.Command(.Diary(.Write(note.clone()))))
             c.handle(.Command(.Diary(.Write(gn.contract.DiaryNote { text: "   ", ..note.clone() }))))

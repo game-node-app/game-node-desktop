@@ -16,6 +16,8 @@ pub shareable service Store {
     fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { fail gn.plugin.fault("shared_unavailable", "") }
     fn counters(session: Option<gn.plugin.Session>) -> Vec<gn.plugin.Count> fails { gn.plugin.Fault } { [] }
     fn achievements(ask: gn.plugin.AchievementsAsk) -> gn.plugin.AchievementsAnswer fails { gn.plugin.Fault } { gn.plugin.AchievementsAnswer { known: false } }
+    fn compat_list(id: str) -> gn.plugin.CompatListAnswer fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "compat.list") }
+    fn compat_set(id: str, tool: Option<str>) -> () fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "compat.set") }
     fn sign_out(session: gn.plugin.Session) -> () { }
 }
 
@@ -31,6 +33,8 @@ pub layer Plugin.Provider: Plugin needs { Store } {
             "shared" => gn.plugin.encode(gn.plugin.OwnedAnswer { games: Store.shared(signed_in(params)?)? })
             "counters" => gn.plugin.encode(gn.plugin.CountersAnswer { counters: Store.counters(gn.plugin.decode<gn.plugin.SessionGiven>(params)?.session)? })
             "achievements" => gn.plugin.encode(Store.achievements(gn.plugin.decode<gn.plugin.AchievementsAsk>(params)?)?)
+            "compat.list" => gn.plugin.encode(Store.compat_list(gn.plugin.decode<gn.plugin.CompatListAsk>(params)?.id)?)
+            "compat.set" => { let a = gn.plugin.decode<gn.plugin.CompatSetAsk>(params)?; Store.compat_set(a.id, a.tool)?; "{}" }
             "sign_out" => { Store.sign_out(signed_in(params)?); "{}" }
             _ => fail gn.plugin.fault("unsupported", method)
         }

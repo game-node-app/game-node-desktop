@@ -25,6 +25,9 @@ pub enum Msg {
     Store(StoreEvent)
     /// `pid` is the process that was started, or 0.
     Launched { seq: u64, error: Option<gn.contract.LaunchError>, pid: u32 }
+    LaunchOffered { seq: u64, offer: gn.contract.HandlerOffer }
+    CompatListed { op: u64, result: Result<gn.plugin.CompatListAnswer, gn.contract.CompatError> }
+    CompatSetDone { op: u64, error: Option<gn.contract.CompatError> }
     Mural(Vec<str>)
     Processes(Option<Vec<gn.os.Process>>)
     Counters { gen: u64, list: Vec<(str, StoreCounters)> }
@@ -100,7 +103,10 @@ pub enum Job {
     ClearLogins(gn.os.DataPaths)
     ClaimScheme { exe: str, extract: bool, apps: str }
     ReleaseScheme(str)
-    OpenGame { seq: u64, address: str }
+    OpenGame { seq: u64, address: str, provider: str = "", appimage: Option<gn.plugin.LinuxAppImage> = .None, apps: str = "", home: str = "", force: bool = false }
+    RegisterHandler { seq: u64, apps: str, provider: str, name: str, scheme: str, exe: str, address: str }
+    CompatList { op: u64, start: gn.plugin_host.Start, id: str }
+    CompatSet { op: u64, start: gn.plugin_host.Start, id: str, tool: Option<str> }
     StartGame { seq: u64, dir: str, args: Vec<str> }
     Open(str)
     CopyText(str)
@@ -138,7 +144,7 @@ pub enum Job {
     ClearIcons(str)
     MeasureIcons(str)
     /// `before` comes back when a change by the user fails. The check at start has none.
-    Autostart { exe: str, on: bool, background: bool, before: Option<gn.contract.Settings> }
+    Autostart { exe: str, extract: bool, dir: str, on: bool, background: bool, before: Option<gn.contract.Settings> }
     ReadLog(str)
     ReadReport { dir: str, hide: Personal, titles: bool }
     Local(LocalJob)

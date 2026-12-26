@@ -28,7 +28,7 @@ fn topics(a: App) -> Vec<(str, Vec<TopicInfo>)> {
             TopicInfo { topic: .Backups, icon: .Archive, title: "settings.nav.backups", note: "settings.backups.description", rows: joined([rows_if(a, .Local, ["settings.backups.protectAutomatically", "settings.backups.destination", "settings.backups.copiesKept", "settings.backups.spaceUsed"]), ["copies.lastLabel", "copies.restoreLabel", "copies.folderLabel"]]) }
         ])
         ("settings.shell.navGroup.app", [
-            TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", note: "settings.general.description", rows: joined([rows_if(a, .Background, ["settings.general.startWithWindows", "settings.general.startMinimized", "settings.general.closeToTray"]), ["settings.general.sessionRecap", "settings.general.defaultView", "settings.general.coverSize", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"]]) }
+            TopicInfo { topic: .General, icon: .Settings, title: "settings.nav.general", note: "settings.general.description", rows: joined([rows_if(a, .Background, [if a.snap.info.windows { "settings.general.startWithWindows" } else { "settings.general.startAtLogin" }, "settings.general.startMinimized", "settings.general.closeToTray"]), ["settings.general.sessionRecap", "settings.general.defaultView", "settings.general.coverSize", "settings.general.combineDuplicates", "settings.general.openIn", "settings.general.showStatusBar", "settings.general.language", "settings.general.shortcuts"]]) }
             TopicInfo { topic: .Tools, icon: .Tool, title: "settings.nav.tools", note: "settings.tools.description", rows: joined([rows_if(a, .Tools, ["settings.tools.supportedTools", "settings.tools.autoCheck", "settings.tools.defaultChannel"]), rows_if(a, .ToolCache, ["settings.tools.downloadCache", "settings.tools.clearCache"])]) }
             TopicInfo { topic: .Plugins, icon: .Puzzle, title: "settings.nav.plugins", note: "settings.plugins.description", rows: ["settings.plugins.filter.all", "settings.plugins.permissions", "settings.plugins.details", "settings.plugins.communityNote"] }
             TopicInfo { topic: .About, icon: .InfoCircle, title: "settings.nav.about", note: "settings.about.description", rows: ["updates.title", "updates.check", "updates.auto", "settings.about.diagnostics", "settings.about.recentLog", "settings.about.systemInfo", "settings.about.licenses", "settings.about.showLicenseNotices", "settings.about.links.website"] }
@@ -398,7 +398,9 @@ fn general_page(a: App, mut v: ui.View<Msg>, w: f32) {
     let p = a.snap.preferences.clone()
     if has_background(a) {
         group(mut v, "start", a.t("settings.general.startup"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
-            switch_line(a, mut v, "a", w, "settings.general.startWithWindows", "${a.t("settings.general.startWithWindowsHelp")} ${a.t("settings.general.startWithWindowsInstalledOnly")}", p.start_with_windows, .Do(.Preference(.StartWithWindows(!p.start_with_windows))))
+            let start_label = if a.snap.info.windows { "settings.general.startWithWindows" } else { "settings.general.startAtLogin" }
+            let start_help = if a.snap.info.windows { "${a.t("settings.general.startWithWindowsHelp")} ${a.t("settings.general.startWithWindowsInstalledOnly")}" } else { a.t("settings.general.startWithWindowsHelp") }
+            switch_line(a, mut v, "a", w, start_label, start_help, p.start_with_windows, .Do(.Preference(.StartWithWindows(!p.start_with_windows))))
             switch_line(a, mut v, "b", w, "settings.general.startMinimized", "", p.start_minimized, .Do(.Preference(.StartMinimized(!p.start_minimized))))
             switch_line(a, mut v, "c", w, "settings.general.closeToTray", a.t(if p.close_to_tray { "settings.general.closeToTrayHelp" } else { "settings.general.closeToTrayHelpOff" }), p.close_to_tray, .Do(.Preference(.CloseToTray(!p.close_to_tray))))
         })
@@ -423,6 +425,7 @@ fn general_page(a: App, mut v: ui.View<Msg>, w: f32) {
             for s in SCOPES { if s.0 == p.start_scope { id = s.1.clone() } }
             picker(a, mut v, "c", "scope", a.t("settings.general.scope.$id"), false, true, 180.0)
         })
+        switch_line(a, mut v, "dup", w, "settings.general.combineDuplicates", a.t("settings.general.combineDuplicatesHelp"), layout.combine_duplicates, .Lib(.SetCombineDuplicates(!layout.combine_duplicates)))
         switch_line(a, mut v, "bar", w, "settings.general.showStatusBar", "", p.show_status_bar, .Do(.Preference(.ShowStatusBar(!p.show_status_bar))))
     })
     group(mut v, "lang", a.t("settings.general.languageCard"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {

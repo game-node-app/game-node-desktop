@@ -33,15 +33,58 @@ pub struct RowGameNode {
 }
 
 @derive(Copy, Eq, Show)
-pub enum ExecutionMode { Native, Proton }
+pub enum ExecutionMode { Native, Proton, Compat }
 
 @derive(Eq)
 pub struct ExecutionView {
     pub mode: ExecutionMode
     pub tool: Option<str> = .None
     pub short: Option<str> = .None
+    pub version: Option<str> = .None
+    pub custom_choice: Option<bool> = .None
+    pub pending: bool = false
+    pub can_configure: bool = false
     pub native_build: Option<bool> = .None
     pub windows_build: Option<bool> = .None
+}
+
+@derive(Eq)
+pub struct CompatToolView {
+    pub id: str
+    pub name: str
+    pub kind: str = "proton"
+    pub version: Option<str> = .None
+    pub custom: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum CompatError { ClientRunning, GameRunning, Unsupported, Failed }
+
+@derive(Eq)
+pub struct ExecutionEditorView {
+    pub entry_key: str
+    pub title: str
+    pub provider_name: str
+    pub loading: bool = false
+    pub saving: bool = false
+    pub client_running: bool = false
+    pub tools: Vec<CompatToolView> = []
+    pub current: Option<str> = .None
+    pub selected: Option<str> = .None
+    pub error: Option<CompatError> = .None
+}
+
+@derive(Eq)
+pub struct RowCopy {
+    pub key: str
+    pub provider: str
+    pub provider_name: str
+    pub console: str = ""
+    pub installed: bool = false
+    pub owned: bool = false
+    pub shared: bool = false
+    pub running: bool = false
+    pub playtime_seconds: Option<i64> = .None
 }
 
 @derive(Eq)
@@ -78,6 +121,8 @@ pub struct Row {
     pub console: str = ""
     /// Why an emulated game cannot start.
     pub trouble: Option<PlayTrouble> = .None
+    /// All non-hidden copies matching the same GameNode game; empty when unique.
+    pub copies: Vec<RowCopy> = []
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -284,7 +329,7 @@ pub enum AgeFilter { Any, Last7Days, Last30Days, Last90Days, LastYear, OlderThan
 @derive(Copy, Eq, Show, std.Json)
 pub enum ReleaseFilter { Any, Earlier, Unknown, Decade(i64) }
 @derive(Copy, Eq, Show, std.Json)
-pub enum ExecutionFilter { Native, Proton, Unknown }
+pub enum ExecutionFilter { Native, Proton, Compat, Unknown }
 
 @derive(Eq, std.Json)
 pub struct LibraryFilters {
@@ -325,6 +370,7 @@ pub struct LibraryLayout {
     pub detail_width: u64 = 360
     pub detail_open: bool = true
     pub sidebar_collapsed: bool = false
+    pub combine_duplicates: bool = true
 }
 
 /// Whether GameNode may be asked. `Guest`: nobody is signed in, so only for what it shows to everybody.
@@ -367,7 +413,7 @@ pub struct FilterCounts {
     pub release: Vec<(ReleaseFilter, u64)> = []
     pub added: [u64; 6] = [0, 0, 0, 0, 0, 0]
     pub execution_offered: bool = false
-    pub execution: [u64; 3] = [0, 0, 0]
+    pub execution: [u64; 4] = [0, 0, 0, 0]
     pub favorites_only: u64 = 0
     pub running_only: u64 = 0
     pub show_hidden: u64 = 0
@@ -677,9 +723,20 @@ pub enum LaunchKind { Play, Install, Details, Uninstall }
 pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed, FileMissing, EmulatorMissing, NoEmulator }
 
 @derive(Eq)
+pub struct HandlerOffer {
+    pub provider: str
+    pub name: str
+    pub scheme: str
+    pub appimage: str
+    pub existing_handler: Option<str> = .None
+}
+
+@derive(Eq)
 pub struct LaunchStatus {
     pub entry_key: str
     pub kind: LaunchKind
     /// `.None` while the store or the game is opening.
     pub failed: Option<LaunchError> = .None
+    /// Offered on Linux when a store AppImage has no working URI scheme handler.
+    pub handler_offer: Option<HandlerOffer> = .None
 }

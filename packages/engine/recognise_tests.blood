@@ -22,6 +22,7 @@ fn game_named(c: Core, title: str) -> gn.store.EmulatedGame { for g in c.emulati
 fn begin_reading(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     let c = Core.new(Setup { hash_program: hasher(dir), ..emulator_home(dir) }, std.sys.Clock.wall().ns / 1_000_000_000)
     enter(mut c, lab)
+    c.handle(.Command(.Library(.SetCombineDuplicates(false))))
     send(mut c, lab, .Watch(true))
     c
 }

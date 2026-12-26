@@ -1,12 +1,16 @@
 /// Names, times and other short text of the interface.
 namespace gn.views
 
-pub fn provider_name(a: App, id: str) -> str {
-    if a.snap.library is .Some(l) { for p in l.providers { if p.id == id && !p.name.trim().is_empty() { return p.name.trim().clone() } } }
+/// The name of a store from a snapshot: its account name, else its library name, else a readable form of its id.
+pub fn provider_name_of(s: gn.contract.Snapshot, id: str) -> str {
+    for x in s.store_accounts { if x.provider == id && !x.name.trim().is_empty() { return x.name.trim().clone() } }
+    if s.library is .Some(l) { for p in l.providers { if p.id == id && !p.name.trim().is_empty() { return p.name.trim().clone() } } }
     // A readable name for a store that the library does not know.
     let words: Vec<str> = [capital(w) for w in id.replace("_", "-").split("-")]
     std.text.join(words, " ")
 }
+
+pub fn provider_name(a: App, id: str) -> str { provider_name_of(a.snap, id) }
 
 pub fn capital(s: str) -> str {
     if s.is_empty() { return "" }
@@ -40,9 +44,8 @@ pub fn play_trouble(a: App, t: gn.contract.PlayTrouble) -> str {
 
 /// What a double click, Enter or the round button of a tile does.
 pub fn primary_action(a: App, r: gn.contract.Row) -> Option<gn.contract.LaunchKind> {
-    if r.running || r.trouble is .Some(_) { .None } else if r.installed { .Some(.Play) }
-    else if (r.owned || r.shared) && can_install(a, r.provider) { .Some(.Install) }
-    else { .None }
+    let install = can_install(a, r.provider)
+    r.primary_action(install)
 }
 
 pub fn tool_icon(k: gn.contract.ToolKind) -> gn.uikit.IconName { match k { .Upscaler => .Bolt, .Other => .Tool } }
@@ -125,10 +128,13 @@ pub fn last_session(a: App, at: Option<i64>) -> str {
     if d.year == local_date(a, a.snap.now).year { capital("${month_name(a, d.month.to_u64())} ${d.year}") } else { "${d.year}" }
 }
 
-/// "just now", "5 min ago", "2 h ago".
+/// "just now", "5 min ago", "2 h ago", "1 day ago", "2 days ago".
 pub fn ago(a: App, at: i64) -> str {
     let s = std.num.max<i64>(0, a.snap.now - at)
-    if s < 60 { a.t("StatusBar::just now") } else if s < 3600 { a.t1("StatusBar::{} min ago", "${s / 60}") } else { a.t1("StatusBar::{} h ago", "${s / 3600}") }
+    if s < 60 { a.t("StatusBar::just now") }
+    else if s < 3600 { a.t1("StatusBar::{} min ago", "${s / 60}") }
+    else if s < 86400 { a.t1("StatusBar::{} h ago", "${s / 3600}") }
+    else { a.tn("StatusBar::1 day ago", "StatusBar::{} days ago", (s / 86400).to_u64()) }
 }
 
 /// `7.1 MB`, in powers of 1024 with one decimal.

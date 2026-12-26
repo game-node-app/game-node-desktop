@@ -10,3 +10,104 @@ test "a late snapshot does not undo what the user types" {
     a.show(gn.contract.Snapshot { library: .Some(gn.contract.LibraryView { search: "from a view" }), edits: 3u64 })
     assert a.text("search") == "from a view"
 }
+
+test "a visible window stays visible when the tray becomes available" {
+    let a = App {}
+    a.show(gn.contract.Snapshot { info: gn.contract.AppInfo { background_supported: false } })
+    assert !a.hidden
+    a.show(gn.contract.Snapshot { info: gn.contract.AppInfo { background_supported: true } })
+    assert !a.hidden
+    // A window that is in the tray stays there.
+    a.hidden = true
+    a.show(gn.contract.Snapshot { info: gn.contract.AppInfo { background_supported: true } })
+    assert a.hidden
+    // Without an icon it is shown, as before.
+    a.show(gn.contract.Snapshot { info: gn.contract.AppInfo { background_supported: false } })
+    assert !a.hidden
+}
+
+test "backup settings show no message before the result, success after it, and only the error on refusal while keeping the draft" {
+    let a = App {}
+    let cmds = ui.Cmds.new<Msg>()
+    let base = gn.contract.Snapshot {
+        library: .Some(gn.contract.LibraryView {})
+        local: gn.contract.LocalView { settings: gn.contract.BackupSettings { automatic: true, destination: "D:\\Backups", retention: 10u64 } }
+    }
+    a.show(base.clone())
+    a.set_text("backup-destination", "D:\\Games\\Portal")
+    a.values.insert("draft-destination", "1")
+    assert !a.unsaved().is_empty()
+
+    // Saving emits the command and NO toast yet.
+    update(mut a, .SaveDraft, mut cmds)
+    assert a.out.any(|c| c is .Local(.SaveBackupSettings(s)) && s.destination == "D:\\Games\\Portal")
+    assert a.toasts.is_empty()
+
+    // Refusal shows ONLY the error toast (no success, no duplicate generic local toast) and keeps the draft open.
+    let err = gn.contract.LocalProblem.Overlap.text("overlap")
+    let refused = base.clone()
+    refused.local.settings_answers = 1u64
+    refused.local.settings_error = .Some(err.clone())
+    refused.local.error = .Some(err.clone())
+    a.show(refused)
+    assert a.toasts.len() == 1u64 && a.toasts[0].tone is .Danger
+    assert a.draft().destination == "D:\\Games\\Portal" && !a.unsaved().is_empty()
+
+    // Success shows the success toast and clears the draft.
+    a.toasts.clear()
+    let saved = base.clone()
+    saved.local.settings.destination = "D:\\GoodBackups"
+    saved.local.settings_answers = 2u64
+    saved.local.settings_error = .None
+    a.set_text("backup-destination", "D:\\GoodBackups")
+    a.values.insert("draft-destination", "1")
+    a.show(saved)
+    assert a.toasts.len() == 1u64 && a.toasts[0].tone is .Success && a.toasts[0].title == "Settings saved"
+    assert a.unsaved().is_empty()
+}
+
+test "store sign-out, tool cache and share refusals announce only from engine results" {
+    let a = App {}
+    let cmds = ui.Cmds.new<Msg>()
+    let base = gn.contract.Snapshot {
+        store_accounts: [gn.contract.StoreAccountView { provider: "steam", name: "Steam", state: .Connected }]
+        library: .Some(gn.contract.LibraryView { providers: [gn.contract.ProviderCount { id: "steam", name: "Steam" }] })
+    }
+    a.show(base.clone())
+
+    // Store sign-out: no immediate toast.
+    update(mut a, .StoreSignOut("steam"), mut cmds)
+    assert a.toasts.is_empty() && a.out.any(|c| c is .Account(.SignOut(id)) && id == "steam")
+    // Failure result: ONLY danger toast.
+    let bad = base.clone()
+    bad.store_sign_out = gn.contract.StoreSignOutResult { run: 1u64, provider: "steam", failed: true }
+    a.show(bad)
+    assert a.toasts.len() == 1u64 && a.toasts[0].tone is .Danger && a.toasts[0].title.contains("Steam")
+    // Success result: success toast.
+    a.toasts.clear()
+    let ok = base.clone()
+    ok.store_sign_out = gn.contract.StoreSignOutResult { run: 2u64, provider: "steam", failed: false }
+    a.show(ok)
+    assert a.toasts.len() == 1u64 && a.toasts[0].tone is .Success && a.toasts[0].title.contains("Steam")
+
+    // Tool cache clear failure vs success.
+    a.toasts.clear()
+    let cfail = base.clone()
+    cfail.tools.cache_runs = 1u64
+    cfail.tools.cache_failed = 2u64
+    a.show(cfail)
+    assert a.toasts.len() == 1u64 && a.toasts[0].tone is .Danger && a.toasts[0].title.contains("2")
+    a.toasts.clear()
+    let cok = base.clone()
+    cok.tools.cache_runs = 2u64
+    cok.tools.cache_failed = 0u64
+    a.show(cok)
+    assert a.toasts.len() == 1u64 && a.toasts[0].tone is .Success && a.toasts[0].title == "Tool cache cleared"
+
+    // Share refusal produces an error toast.
+    a.toasts.clear()
+    let sref = base.clone()
+    sref.share_refused = .Some(gn.contract.ShareRefused { run: 1u64, reason: .Unavailable })
+    a.show(sref)
+    assert a.toasts.len() == 1u64 && a.toasts[0].tone is .Danger && a.toasts[0].title == "These captures are not available any more."
+}

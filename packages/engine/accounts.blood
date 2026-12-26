@@ -211,6 +211,7 @@ fn store_event(mut c: Core, e: StoreEvent) {
                 if ok && c.stores[n].state is .Connected { save_account(mut c, n) }
                 return
             }
+            c.snap.store_sign_out = gn.contract.StoreSignOutResult { run: c.snap.store_sign_out.run + 1u64, provider: store.clone(), failed: !ok }
             if !ok { c.stores[n].persist_failed = true; return }
             let info = c.stores[n].info.clone()
             c.stores[n] = StoreAccount { info, gen: gen + 1u64, enabled: c.stores[n].enabled }

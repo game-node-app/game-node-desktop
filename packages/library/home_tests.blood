@@ -72,7 +72,7 @@ test "without an account a scan looks up the store ids" {
     m.event(.LookedUp { op, category: 1u64, found: [("1", Game { id: 7u64, name: "Portal 2" })], error: .None, wait: 0 })
     let v = t_view(mut m)
     assert v.rows.len() == 2u64
-    assert v.rows.any(|r| r.key == "steam:1" && r.status == gn.contract.MatchStatus.Matched { game_id: 7u64, source: .Automatic })
+    assert v.rows.any(|r| r.key == "steam:1" && r.status == gn.contract.MatchStatus.Matched { game_id: 7u64, source: .StoreId })
     assert v.rows.any(|r| r.key == "steam:2" && r.status is .Unmatched)
     assert v.home.choices == 1u64
     assert v.actions.add_to_gamenode is .Disabled(_)

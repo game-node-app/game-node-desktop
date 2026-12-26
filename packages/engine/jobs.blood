@@ -16,6 +16,9 @@ pub enum StoreEvent {
 /// Everything the core reads at the start. The secrets come later: a keyring can wait for a password.
 pub struct Boot { pub data: gn.store.Start = gn.store.Start {} }
 
+/// A preference change that failed: `tried` was asked and `undo` puts the old value back.
+pub struct SettingChange { pub tried: gn.contract.AppPreferencePatch, pub undo: gn.contract.AppPreferencePatch }
+
 pub enum Msg {
     Command(gn.contract.Command)
     Boot(Boot)
@@ -63,7 +66,8 @@ pub enum Msg {
     /// The days of a period, and what the stores gave in it.
     Summary { period: gn.contract.Period, days: SummaryDays, unlocked: Vec<gn.store.Unlocked> }
     SchemeClaimed { before: str, trouble: Option<gn.os.HandlerTrouble> }
-    SettingFailed(gn.contract.Settings)
+    /// A preference change failed.
+    SettingFailed(SettingChange)
     LogLines(Option<Vec<str>>)
     ReportLines { titles: bool, lines: Option<Vec<str>> }
     IconBytes(u64)
@@ -105,7 +109,8 @@ pub enum Job {
     /// Removes what a sign-in window left behind when the program stopped suddenly.
     ClearLogins(gn.os.DataPaths)
     ClaimScheme { exe: str, extract: bool, apps: str }
-    ReleaseScheme(str)
+    /// Gives the sign-in address back to `before`, or removes our entry when it is empty.
+    ReleaseScheme { exe: str, before: str }
     OpenGame { seq: u64, address: str, provider: str = "", appimage: Option<gn.plugin.LinuxAppImage> = .None, apps: str = "", home: str = "", force: bool = false }
     RegisterHandler { seq: u64, apps: str, provider: str, name: str, scheme: str, exe: str, address: str }
     CompatList { op: u64, start: gn.plugin_host.Start, id: str }
@@ -146,8 +151,8 @@ pub enum Job {
     Icons { covers: str, hosts: Vec<str>, urls: Vec<str>, ask: bool }
     ClearIcons(str)
     MeasureIcons(str)
-    /// `before` comes back when a change by the user fails. The check at start has none.
-    Autostart { exe: str, extract: bool, dir: str, on: bool, background: bool, before: Option<gn.contract.Settings> }
+    /// `answer` says what change fails, for a change by the user. The check at start has none.
+    Autostart { exe: str, extract: bool, dir: str, on: bool, background: bool, answer: Option<(gn.contract.AppPreferencePatch, gn.contract.AppPreferencePatch)> }
     ReadLog(str)
     ReadReport { dir: str, hide: Personal, titles: bool }
     Local(LocalJob)
@@ -168,8 +173,8 @@ pub enum StoreJob {
     Each(Vec<gn.store.Change>)
     /// Writes a saved view and answers with its id.
     View { op: u64, id: u64, change: gn.store.Change }
-    /// Writes settings, and tells when that failed.
-    Settings { settings: gn.contract.Settings, before: gn.contract.Settings }
+    /// Writes settings, and tells which change failed.
+    Settings { settings: gn.contract.Settings, tried: gn.contract.AppPreferencePatch, undo: gn.contract.AppPreferencePatch }
     LoadSession(u64)
     LoadSecret(str)
     SaveSession { op: u64, value: str }

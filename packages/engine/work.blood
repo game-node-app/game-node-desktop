@@ -78,7 +78,7 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
             Inbox.put(.Launched { seq, error, pid })
         }
         .ClaimScheme { exe, extract, apps } => { let (before, trouble) = gn.os.claim_scheme(gn.account.SCHEME, exe, extract, apps); Inbox.put(.SchemeClaimed { before, trouble }) }
-        .ReleaseScheme(before) => gn.os.release_scheme(gn.account.SCHEME, before)
+        .ReleaseScheme { exe, before } => gn.os.release_scheme(gn.account.SCHEME, exe, before)
         .Open(target) => Inbox.put(.Opened(try { gn.os.Desk.open(target)?; true } catch { _ => false }))
         .CopyText(text) => Inbox.put(.Copied(try { gn.os.Desk.copy_text(text)?; true } catch { _ => false }))
         .CopyImage { exe, card } => {
@@ -137,7 +137,14 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         }
         .MeasureIcons(covers) => Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS")))
         .ClearIcons(covers) => { let _ = try { std.sys.Fs.remove_tree("$covers/$ICONS")?; true } catch { _ => false }; Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS"))) }
-        .Autostart { exe, extract, dir, on, background, before } => { if !(try { gn.os.set_autostart(exe, on, background, extract, dir)?; true } catch { _ => false }) { if before is .Some(b) { Inbox.put(.SettingFailed(b)) } } }
+        .Autostart { exe, extract, dir, on, background, answer } => {
+            if !(try { gn.os.set_autostart(exe, on, background, extract, dir)?; true } catch { _ => false }) {
+                match answer {
+                    .Some((tried, undo)) => Inbox.put(.SettingFailed(SettingChange { tried: tried.clone(), undo: undo.clone() }))
+                    .None => {}
+                }
+            }
+        }
         .ReadLog(dir) => Inbox.put(.LogLines(log_tail(dir)))
         .ReadReport { dir, hide, titles } => Inbox.put(.ReportLines { titles, lines: report_log(dir, hide) })
         .Local(j) => local_job(j)

@@ -58,6 +58,8 @@ pub struct DiaryView {
     pub provider_name: str = ""
     pub cover_file: Option<str> = .None
     pub running: bool = false
+    /// Whether Play can start this game now.
+    pub play: Availability = .Available
     pub total_seconds: Option<i64> = .None
     /// `total_seconds` is the counter of the store, so the sessions do not change it.
     pub total_from_store: bool = false

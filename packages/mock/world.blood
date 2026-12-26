@@ -344,9 +344,10 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Share(x) => share_input(mut w, x)
         .ApproveTarget { key, revision } => { let _ = w.m.approve_target(key, revision) }
         .LoadAchievements(key) | .RefreshAchievements(key) => {
+            let title = match w.m.row(key) { .Some(r) => r.title.clone(), .None => key.clone() }
             if gn.contract.is_emulated_key(key) {
                 let link = progress_link(w)
-                let v = gn.contract.AchievementListView { entry_key: key.clone(), connected: link is .Ready, provider_name: gn.emulation.PROGRESS_NAME.clone(), link, has_provider_page: true }
+                let v = gn.contract.AchievementListView { entry_key: key.clone(), title, connected: link is .Ready, provider_name: gn.emulation.PROGRESS_NAME.clone(), link, has_provider_page: true }
                 if has_progress(w, key) {
                     v.state = .Some(.Ready); v.last_success_at = .Some(w.snap.now - 60); v.has_rarity = true
                     v.achievements = emulated_achievements(w.snap.now)
@@ -355,7 +356,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
                 w.snap.achievements = .Some(move v)
                 return
             }
-            w.snap.achievements = .Some(gn.contract.AchievementListView { entry_key: key.clone(), connected: true, state: .Some(.Ready), last_success_at: .Some(w.snap.now - 60), all: 58u64, unlocked: 31u64, locked: 27u64, has_rarity: true, provider_name: "Steam", has_provider_page: true, achievements: achievements(w.snap.now) })
+            w.snap.achievements = .Some(gn.contract.AchievementListView { entry_key: key.clone(), title, connected: true, state: .Some(.Ready), last_success_at: .Some(w.snap.now - 60), all: 58u64, unlocked: 31u64, locked: 27u64, has_rarity: true, provider_name: "Steam", has_provider_page: true, achievements: achievements(w.snap.now) })
         }
         .CloseAchievements => { w.snap.achievements = .None }
         .PickCover(key) => { w.snap.local.picked_cover = .Some((key.clone(), cover(11u64))) }
@@ -462,11 +463,14 @@ fn auth(mut w: World, a: gn.contract.AuthInput) {
 fn store(mut w: World, a: gn.contract.AccountInput) {
     let id = ""
     let state: gn.contract.StoreAccountState = .Connected
+    let signed_out = false
     match a {
         .Connect(p) => { id = p.clone(); state = .SigningIn }
         .Focus(p) | .Check(p) => { id = p.clone() }
-        .Cancel(p) | .SignOut(p) | .RemoveCredential(p) => { id = p.clone(); state = .NotConnected }
+        .Cancel(p) => { id = p.clone(); state = .NotConnected }
+        .SignOut(p) | .RemoveCredential(p) => { id = p.clone(); state = .NotConnected; signed_out = true }
     }
+    if signed_out { w.snap.store_sign_out = gn.contract.StoreSignOutResult { run: w.snap.store_sign_out.run + 1u64, provider: id.clone(), failed: false } }
     for n in 0..w.snap.store_accounts.len() { if w.snap.store_accounts[n].provider == id { w.snap.store_accounts[n] = account(w, id, state) } }
 }
 
@@ -523,7 +527,8 @@ fn local(mut w: World, i: gn.contract.LocalInput) {
         .DismissFound => { w.snap.local.recently_added = [] }
         .ResetIgnores => { for c in mut w.snap.local.candidates { c.ignored = false } }
         .PickBackupDestination => { w.snap.local.picked_destination = "D:\\Backups\\GameNode"; w.snap.local.picked_run += 1u64 }
-        .SaveBackupSettings(s) => { w.snap.local.settings = s.clone() }
+        .SaveBackupSettings(s) => { w.snap.local.settings = s.clone(); w.snap.local.settings_answers += 1u64; w.snap.local.settings_error = .None }
+        .OpenBackups(_) => {}
         .PreviewRestore { installation, backup } => { w.snap.local.restore = .Some(gn.contract.RestorePlan { installation: installation.clone(), profile: "brasa-profile", backup: backup.clone(), targets: ["%APPDATA%\\Brasa\\slot1.sav", "%APPDATA%\\Brasa\\settings.ini"] }) }
         .ConfirmRestore | .CancelRestore => { w.snap.local.restore = .None }
         .ResolveClaim { .. } | .CancelClaim => { w.snap.local.pending_claim = .None }
@@ -556,7 +561,7 @@ fn tool(mut w: World, i: gn.contract.ToolInput) {
             return
         }
         .Close => { w.snap.tools.modal = .None; return }
-        .ClearCache => { w.snap.tools.cache_entries.retain(|e| e.in_use); count_cache(mut w); return }
+        .ClearCache => { w.snap.tools.cache_entries.retain(|e| e.in_use); count_cache(mut w); w.snap.tools.cache_runs += 1u64; w.snap.tools.cache_failed = 0u64; return }
         .RemoveCacheEntry { version, .. } => { w.snap.tools.cache_entries.retain(|e| e.version != version); count_cache(mut w); return }
         .ClearAchievementIcons => { w.snap.tools.achievement_icon_cache_bytes = 0u64; return }
         _ => {}

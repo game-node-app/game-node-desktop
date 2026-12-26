@@ -37,6 +37,25 @@ pub struct ShareView {
     pub trouble: Option<ShareTrouble> = .None
 }
 
+/// Why a request to send captures was refused before it started.
+@derive(Copy, Eq, Show)
+pub enum ShareRefusal {
+    /// Captures are already being sent.
+    Busy
+    /// GameNode cannot be reached or asked, or the game is not matched.
+    Blocked(Reason)
+    /// The caption is longer than `CAPTION_LIMIT`.
+    CaptionTooLong
+    /// The game or the picked pictures are not available any more.
+    Unavailable
+}
+
+@derive(Copy, Eq, Show)
+pub struct ShareRefused {
+    pub run: u64 = 0
+    pub reason: ShareRefusal = .Unavailable
+}
+
 pub enum ShareInput {
     /// Sends these pictures of the open diary or recap, one after the other.
     Send { key: str, files: Vec<str>, caption: str, audience: Audience, spoiler: bool }

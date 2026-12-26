@@ -90,9 +90,14 @@ The first message is the event `start`. Its `params`:
 | `achievements` | `session`, `id`, `locale` | `known`, `achievements` |
 | `sign_out` | `session` | |
 
-Only `scan` is open to all; the others need permissions that only plugins of the app can have. A record may
-have a `target`: a program inside the game folder (`root`, `path`, `arguments`, `working_directory`). The app
-asks the user before it starts such a program for the first time.
+Only `scan` is open to all; the others need permissions that only plugins of the app can have. The app asks a
+store for its installed games only while the plugin has the permission `library.discovery`. Without it, the store
+behaves like one that is stopped: it leaves the list of stores, a scan that is still running changes nothing, and the
+games that were saved stay in the database. When the user gives the permission again, the app scans the store. A
+provider that does not name `library.discovery` is not scanned.
+
+A record may have a `target`: a program inside the game folder (`root`, `path`, `arguments`, `working_directory`). The
+app asks the user before it starts such a program for the first time.
 A record may also have `size_bytes`: the room that the game takes on the disk, as the files of the store say it.
 Leave it out when the store does not know; a plugin does not add up the files of a folder.
 
@@ -144,7 +149,9 @@ and closes it after the answer, which must come in five minutes.
 
 The app opens an extension for an event and closes it after the answer. An event has two minutes, a form one. With `"resident": true` it stays open,
 and an event comes as `{"method":"game.stopped","params":{"key":"…"}}`, without an `id`. An
-extension that ends three times in ten minutes is stopped until the user starts it again.
+extension that ends three times in ten minutes is stopped until the user starts it again. A stopped extension (after
+repeated ends, a failed start, or changed files) gets no events: events that come then are dropped. They arrive again
+after the user stops and starts the extension.
 
 A form is `{"fields":[…]}` with at most 64 fields: `key`, `label`, `help`, `type` (`text`, `toggle`, `number`,
 `choice`), `options` (`value`, `label`) and `value`. The app draws it and keeps the values, which
@@ -176,6 +183,11 @@ app; the plugin waits up to four minutes.
 | `saves.write` | `saves.set` (`key`, `place`) |
 | `tools.read`, `tools.write` | `tools.list`; `tools.apply`, `tools.remove` (asks): the app opens its own window for the tool |
 
+A plugin has without asking only the kinds of shared data that are its own id and one more part, such as
+`com.example.shelf` for `com.example` or `com.example.shelf.games` for `com.example.shelf`. Every other kind,
+also a deeper kind that starts with its id, needs the permission's `scope.kinds`. This holds for `data.publish`,
+`data.remove`, `data.get` and `data.list`; the list shows only the kinds that the plugin may read.
+
 `network.fetch` refuses addresses that are not public names, and checks each redirect again. It does not look
 at the address that a name leads to.
 
@@ -202,7 +214,7 @@ See the examples for complete files. An unknown field is an error.
 | Field | Contents |
 |---|---|
 | `schema` | `1` |
-| `id` | Such as `com.example.shelf`; `org.gamenode.` is reserved |
+| `id` | Such as `com.example.shelf`; `org.gamenode` and every id below it are reserved |
 | `kind` | `provider` or `extension` |
 | `provider_id` | Only a provider: the first part of its game keys. `manual`, `drm-free` and `emulated` belong to the app |
 | `name`, `version`, `description` | The version has three numbers |
@@ -215,6 +227,11 @@ See the examples for complete files. An unknown field is an error.
 | `provider` | `icon`, `roots` (see below), `exclude_ids`, `protected_ids` |
 | `resident`, `events`, `configuration` | Only an extension |
 | `source_url`, `update_url` | https addresses |
+
+Versions are ordered by Semantic Versioning: the three numbers by value, then the pre-release part after `-`.
+Its identifiers are compared one by one: numbers by value (any length), a number before text, text by its bytes,
+and fewer parts before more. A pre-release is before its release, and build metadata after `+` does not count.
+Identifiers without a dot are compared as text, so `1.0.0-beta10` is older than `1.0.0-beta9`.
 
 A place in `roots` has a `path`, or a `registry` key with a `value`. A path can start with `~` or have `%NAME%`, such as
 `%ProgramData%`. On Windows, `%FixedDrives%` gives one place for each disk that is fixed in the computer:
@@ -321,7 +338,8 @@ app shows that.
 
 An update must have the same publisher key; a lost key means a new plugin. Put `updates.json` at `update_url`
 and raise `--sequence` each time. The list ends after `--days` (90). The user installs a file in
-Settings › Plugins, looks for updates there, and can go back to the version before.
+Settings › Plugins, looks for updates there, and can go back to the version before. The id of a bundle has the same
+rule as a package: `org.gamenode` and every id below it are reserved.
 
 ## A plugin that comes with the app
 

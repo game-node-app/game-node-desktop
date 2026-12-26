@@ -41,7 +41,7 @@ pub enum ToolEvent {
     Picked { seq: u64, target: str, error: Option<gn.contract.ToolOperation> }
     /// An install or a removal ended; `error` is there when it did not work.
     Done { seq: u64, error: Option<ToolError>, records: Vec<ToolRecord>, cache: Vec<CachedPackage> }
-    Cache(Vec<CachedPackage>)
+    Cache { entries: Vec<CachedPackage>, failed: u64, all: bool }
 }
 
 fn report(move e: ToolEvent) needs { Inbox } { Inbox.put(.Tool(move e)) }
@@ -85,10 +85,27 @@ pub fn tool_job(j: ToolJob) needs { Inbox, gn.net.Http, gn.os.Desk, std.sys.Fs, 
         }
         .DropPackages { paths, path } => {
             let all = paths.tools_cache_dir()
-            let _ = try { drop_folder(if path.is_empty() { all.clone() } else { gn.contract.folder_of(path) })?; true } catch { _ => false }
-            report(.Cache(cached(paths)))
+            let target = if path.is_empty() { all.clone() } else { gn.contract.folder_of(path) }
+            let failed = drop_cache_tree(target)
+            report(.Cache { entries: cached(paths), failed, all: path.is_empty() })
         }
     }
+}
+
+/// Removes every file that can go under `path`, returning how many files could not be removed.
+fn drop_cache_tree(path: str) -> u64 needs { std.sys.Fs } {
+    if !there(path) { return 0u64 }
+    let list = try { std.sys.Fs.list(path)? } catch {
+        _ => return if try { std.sys.Fs.remove(path)?; true } catch { _ => false } { 0u64 } else { 1u64 }
+    }
+    let failed: u64 = 0
+    for e in list {
+        let child = gn.os.join(path, e.name)
+        if e.kind is .Dir { failed += drop_cache_tree(child) }
+        else { let ok = try { std.sys.Fs.remove(child)?; true } catch { _ => false }; if !ok { failed += 1u64 } }
+    }
+    if failed == 0u64 { let _ = try { std.sys.Fs.remove_tree(path)?; true } catch { _ => false } }
+    failed
 }
 
 fn staging(p: gn.os.DataPaths) -> str { gn.os.join(p.private_dir(), "tool-staging") }
@@ -116,6 +133,22 @@ fn records(p: gn.os.DataPaths) -> Vec<ToolRecord> needs { std.sys.Fs } {
 
 // --- packages -------------------------------------------------------------------------------------
 
+/// The digest on the first line of a package mark. Files from earlier versions have only this line.
+fn mark_digest(path: str) -> str needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => return "" }
+    let lines = text.split("\n")
+    if lines.is_empty() { "" } else { lines[0].trim().clone() }
+}
+
+/// Whether the mark says that the digest was equal to the one of the release.
+fn mark_published(path: str) -> bool needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => return false }
+    let lines = text.split("\n")
+    lines.len() > 1u64 && lines[1].trim() == "published"
+}
+
+fn mark_text(sum: str, published: bool) -> str { if published { "$sum\npublished" } else { sum.clone() } }
+
 /// `<cache>/<tool>/<channel>/<version>/<file>`, with the checksum in a second file.
 fn cached(p: gn.os.DataPaths) -> Vec<CachedPackage> needs { std.sys.Fs } {
     let out: Vec<CachedPackage> = []
@@ -129,7 +162,7 @@ fn cached(p: gn.os.DataPaths) -> Vec<CachedPackage> needs { std.sys.Fs } {
                     if !low.ends_with(".7z") && !low.ends_with(".zip") { continue }
                     let path = gn.os.join(dir, f.name)
                     let bytes = try { std.sys.Fs.stat(path)?.len } catch { _ => 0u64 }
-                    out.push(CachedPackage { tool: tool.name.clone(), channel: if word == "nightly" { .Nightly } else { .Stable }, version: version.name.clone(), verified: there("$path.sha256"), path, bytes })
+                    out.push(CachedPackage { tool: tool.name.clone(), channel: if word == "nightly" { .Nightly } else { .Stable }, version: version.name.clone(), verified: mark_published("$path.sha256"), path, bytes })
                 }
             }
         }
@@ -158,8 +191,11 @@ fn package_of(r: gn.contract.ToolRelease, p: gn.os.DataPaths) -> str needs { gn.
     let mark = "$path.sha256"
     let given = match r.sha256 { .Some(s) => s.clone(), .None => "" }
     if there(path) {
-        let expected = if given.is_empty() { std.sys.Fs.read_text(mark) ?? "" } else { given.clone() }
-        if !expected.is_empty() && sha_of(path)? == expected { return path }
+        let expected = if given.is_empty() { mark_digest(mark) } else { given.clone() }
+        if !expected.is_empty() && sha_of(path)? == expected {
+            if !given.is_empty() { let _ = try { std.sys.Fs.write(mark, std.bytes.of_str(mark_text(given.clone(), true)))?; true } catch { _ => false } }
+            return path
+        }
         try { std.sys.Fs.remove(path)? } catch { _ => fail trouble("an old download could not be removed") }
     }
     if !from_github(r.download_url) { fail ToolError { code: .DownloadFailed, text: "Download failed: Untrusted or forbidden download URL: ${r.download_url}" } }
@@ -173,7 +209,7 @@ fn package_of(r: gn.contract.ToolRelease, p: gn.os.DataPaths) -> str needs { gn.
         let sum = sha_of(coming)?
         if !given.is_empty() && sum != given { fail ToolError { code: .ChecksumMismatch, text: "Checksum mismatch for $path: expected $given, actual $sum" } }
         let _ = unpack(coming, "", name)?
-        try { std.sys.Fs.rename(coming, path)?; std.sys.Fs.write(mark, std.bytes.of_str(sum))? } catch { _ => fail trouble("the download could not be kept") }
+        try { std.sys.Fs.rename(coming, path)?; std.sys.Fs.write(mark, std.bytes.of_str(mark_text(sum.clone(), !given.is_empty())))? } catch { _ => fail trouble("the download could not be kept") }
         sum
     } catch { e => { let _ = try { std.sys.Fs.remove(coming)?; true } catch { _ => false }; fail e } }
     let _ = sum

@@ -92,6 +92,14 @@ pub struct ConnectionView {
     pub waiting: u64 = 0
 }
 
+/// The result of signing out of a store (`.Forgotten`).
+@derive(Eq)
+pub struct StoreSignOutResult {
+    pub run: u64 = 0
+    pub provider: str = ""
+    pub failed: bool = false
+}
+
 /// What became of the last rating. `Later`: it is saved on this computer, and GameNode gets it later.
 @derive(Copy, Eq, Show)
 pub enum RatingResult { Saved, Later, Refused }
@@ -126,6 +134,8 @@ pub struct Snapshot {
     pub tools: ToolsView = ToolsView {}
     pub updates: UpdateView = UpdateView {}
     pub store_accounts: Vec<StoreAccountView> = []
+    /// Grows with each answer to signing out of a store.
+    pub store_sign_out: StoreSignOutResult = StoreSignOutResult {}
     pub plugins: Vec<PluginInfo> = []
     pub plugin_view: PluginsView = PluginsView {}
     pub sync: SyncView = SyncView { enabled: true, explained: true, running: false }
@@ -141,6 +151,8 @@ pub struct Snapshot {
     pub summary: Option<SummaryView> = .None
     /// The captures that go to GameNode, until the user has seen the result.
     pub share: Option<ShareView> = .None
+    /// Grows when a request to send captures is refused, without replacing `share`.
+    pub share_refused: Option<ShareRefused> = .None
     /// Grows with every rating that has a result, and that result.
     pub ratings_sent: u64 = 0
     pub rating_result: RatingResult = .Saved
@@ -176,7 +188,7 @@ pub struct Snapshot {
 
 pub fn Snapshot.game_running(s: Snapshot, key: str) -> bool {
     match s.library {
-        .Some(l) => { for r in l.rows { if r.key == key { return r.running } }; false }
+        .Some(l) => l.running.any(|r| r.key == key) || l.rows.any(|r| r.key == key && r.running)
         .None => false
     }
 }

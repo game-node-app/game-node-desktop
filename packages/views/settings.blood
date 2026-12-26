@@ -199,7 +199,7 @@ pub fn settings(a: App, mut v: ui.View<Msg>) {
     let ctrl = ui.Mods { ctrl: true }
     v.key(.Char { ch: 'f' }, ctrl, .Focus("settings-search"))
     let dirty = a.unsaved()
-    if !dirty.is_empty() { v.key(.Char { ch: 's' }, ctrl, .SaveDraft) }
+    if !dirty.is_empty() && !a.snap.local.busy { v.key(.Char { ch: 's' }, ctrl, .SaveDraft) }
     let w = m.w - NAV_W
     // The window has a border of one point, and `m.w` is the room inside it.
     v.row("b", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, top: 0.0, right: 1.0, bottom: 1.0, specified: true } }, |mut v| {
@@ -243,16 +243,18 @@ fn nav_pane(a: App, mut v: ui.View<Msg>) {
 }
 
 fn save_bar(a: App, mut v: ui.View<Msg>, n: u64) {
+    let busy = a.snap.local.busy
     gn.uikit.hr(mut v, "h", gn.uikit.COLOR_BORDER_FLOATING)
     v.row("r", ui.Box { h: .Fixed { pt: 55.0 }, gap: 10.0, align: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), pad: ui.Insets.xy(20.0, 0.0) }) }, |mut v| {
         v.on_click(.None)
         gn.uikit.icon(mut v, "i", .InfoCircle, 16.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND), 2.0)
         v.col("t", ui.Box { h: .Hug, gap: 1.0 }, |mut v| {
             gn.uikit.txt_fill(mut v, "t", a.t("settings.unsaved.title"), gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
-            gn.uikit.txt_fill(mut v, "n", a.tp(if n == 1u64 { "settings.unsaved.countOne" } else { "settings.unsaved.countOther" }, [("n", "$n")]), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            let sub = if busy { a.t("drmFree.problemBusy") } else { a.tp(if n == 1u64 { "settings.unsaved.countOne" } else { "settings.unsaved.countOther" }, [("n", "$n")]) }
+            gn.uikit.txt_fill(mut v, "n", sub, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
         })
         act(mut v, "u", a.t("settings.unsaved.revert"), gn.uikit.Btn { kind: .Ghost, icon: .Some(.ArrowBackUp) }, .Revert)
-        act(mut v, "s", a.t("settings.unsaved.save"), gn.uikit.Btn { kind: .Primary, icon: .Some(.Check) }, .SaveDraft)
+        act(mut v, "s", a.t("settings.unsaved.save"), gn.uikit.Btn { kind: .Primary, icon: .Some(.Check), disabled: busy }, .SaveDraft)
     })
 }
 
@@ -338,12 +340,12 @@ fn account_page(a: App, mut v: ui.View<Msg>, w: f32) {
     }
     let sync = a.snap.sync.clone()
     group(mut v, "sync", a.t("settings.account.playtimeSync"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
-        switch_line(a, mut v, "on", w, "settings.account.syncWithGamenode", a.t("settings.account.syncHelp"), sync.enabled, .All([.Do(.SetSyncEnabled(!sync.enabled)), .Say("settings.account.syncWithGamenode")]))
+        switch_line(a, mut v, "on", w, "settings.account.syncWithGamenode", a.t("settings.account.syncHelp"), sync.enabled, .Do(.SetSyncEnabled(!sync.enabled)))
         let store = a.t("settings.account.playtimeSourceStore")
         let own = a.t("settings.account.playtimeSourceInternal")
         let side = segment_w(mut v, [store.clone(), own.clone()])
         line(a, mut v, "src", w, SettingLine { label: a.t("settings.account.playtimeSource"), help: a.t("settings.account.playtimeSourceHelp"), side }, |mut v| {
-            gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: store.clone() }, gn.uikit.Segment { label: own.clone() }], if a.snap.playtime_source is .Store { 0u64 } else { 1u64 }, 12.0, false, |n| .All([.Do(.SetPlaytimeSource(if n == 0u64 { .Store } else { .Internal })), .Say("settings.account.playtimeSource")]))
+            gn.uikit.segments(mut v, "s", [gn.uikit.Segment { label: store.clone() }, gn.uikit.Segment { label: own.clone() }], if a.snap.playtime_source is .Store { 0u64 } else { 1u64 }, 12.0, false, |n| .Do(.SetPlaytimeSource(if n == 0u64 { .Store } else { .Internal })))
         })
         let help = a.t("settings.account.neverSynced")
         if !sync.enabled { help = a.t("settings.account.syncOff") }

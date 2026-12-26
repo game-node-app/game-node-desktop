@@ -647,6 +647,14 @@ static NOTIFYICONDATAW tray_data(void) {
     return d;
 }
 
+/* Adds the icon, or changes it when the taskbar makes it again and it is still there. */
+static int tray_show_icon(void) {
+    if (tray.window == NULL) return 0;
+    NOTIFYICONDATAW d = tray_data();
+    if (Shell_NotifyIconW(NIM_ADD, &d)) return 1;
+    return Shell_NotifyIconW(NIM_MODIFY, &d) ? 1 : 0;
+}
+
 /* The large icon of the program. The one of the tray has 32 pixels, and Windows would enlarge it. */
 static HICON program_icon(void) {
     static HICON icon = NULL;
@@ -657,10 +665,7 @@ static HICON program_icon(void) {
 static LRESULT CALLBACK tray_window(HWND window, UINT message, WPARAM w, LPARAM l) {
     static UINT restarted = 0;
     if (message == WM_CREATE) restarted = RegisterWindowMessageW(L"TaskbarCreated");
-    if (restarted != 0 && message == restarted) {
-        NOTIFYICONDATAW d = tray_data();
-        Shell_NotifyIconW(NIM_ADD, &d);
-    }
+    if (restarted != 0 && message == restarted) push(tray_show_icon() ? "tray on" : "tray off");
     if (message == TRAY_TEXT) {
         struct tray_text *next = (struct tray_text *)l;
         memcpy(tray.title, next->title, sizeof tray.title);
@@ -721,8 +726,7 @@ static void run_tray(void *data) {
     WNDCLASSW kind = {.lpfnWndProc = tray_window, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"GameNodeTray"};
     RegisterClassW(&kind);
     tray.window = CreateWindowExW(WS_EX_TOOLWINDOW, L"GameNodeTray", L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, kind.hInstance, NULL);
-    NOTIFYICONDATAW d = tray_data();
-    push(tray.window != NULL && Shell_NotifyIconW(NIM_ADD, &d) ? "tray on" : "tray off");
+    push(tray_show_icon() ? "tray on" : "tray off");
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0) DispatchMessageW(&m);
 }

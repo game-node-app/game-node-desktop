@@ -305,3 +305,93 @@ test "the status of a recap reaches GameNode when only the entry of the game was
         }
     }
 }
+
+test "refused capture sends report a reason and never replace a running job" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-share-refuse")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = at_home(dir.path(), lab)
+            // Add a second matched game and an unmatched game.
+            c.m.entries.insert("shop:2", gn.library.Entry { key: "shop:2", provider: "shop", store_id: "2", name: .Some("Second"), installed: true })
+            c.m.entries.insert("shop:3", gn.library.Entry { key: "shop:3", provider: "shop", store_id: "3", name: .Some("Unmatched"), installed: true })
+            gn.library.choose(mut c.m, "shop:2", .Some(42u64), false)
+            see(mut c, lab, 1010, true)
+            see(mut c, lab, 1600, true)
+            see(mut c, lab, 1602, false)
+            c.handle(.Command(.Recap(.Open)))
+            settle_all(mut c, lab)
+            let (one, two) = ("${dir.path()}/1.jpg", "${dir.path()}/2.jpg")
+            for f in [one.clone(), two.clone()] { std.sys.Fs.write(f, [0xffu8, 0xd8u8, 0xffu8, 0u8])? }
+            c.handle(.Captures { recap: 1u64, files: [one.clone()] })
+            c.diary = Diary { key: "shop:2", captures: [gn.contract.DiaryCapture { file: two.clone(), taken_at: 1500 }] }
+
+            // Start sending captures of the first game, then send for a second game while running.
+            c.handle(.Command(sending([one.clone()])))
+            c.publish()
+            assert c.snap.share is .Some(v) && v.running && v.entry_key == PORTAL
+            let first_view = c.snap.share.clone()
+            c.handle(.Command(.Share(.Send { key: "shop:2", files: [two.clone()], caption: "Second", audience: .Everyone, spoiler: false })))
+            c.publish()
+            assert c.snap.share_refused is .Some(r) && r.run == 1u64 && r.reason is .Busy
+            assert c.snap.share == first_view
+
+            // Let the first job finish.
+            settle_all(mut c, lab)
+            assert c.snap.share is .Some(v) && !v.running
+
+            // Pictures no longer available (unknown file).
+            c.handle(.Command(.Share(.Send { key: PORTAL.clone(), files: ["/not-known.jpg"], caption: "", audience: .Everyone, spoiler: false })))
+            c.publish()
+            assert c.snap.share_refused is .Some(r) && r.run == 2u64 && r.reason is .Unavailable
+
+            // Game is gone.
+            c.handle(.Command(.Share(.Send { key: "shop:999", files: [one.clone()], caption: "", audience: .Everyone, spoiler: false })))
+            c.publish()
+            assert c.snap.share_refused is .Some(r) && r.run == 3u64 && r.reason is .Unavailable
+
+            // Unmatched game.
+            c.handle(.Command(.Share(.Send { key: "shop:3", files: [one.clone()], caption: "", audience: .Everyone, spoiler: false })))
+            c.publish()
+            assert c.snap.share_refused is .Some(r) && r.run == 4u64 && r.reason == .Blocked(.NotMatched)
+
+            // Caption too long.
+            let long = ""
+            for _ in 0..300u64 { long.push("a") }
+            c.handle(.Command(.Share(.Send { key: PORTAL.clone(), files: [one.clone()], caption: long, audience: .Everyone, spoiler: false })))
+            c.publish()
+            assert c.snap.share_refused is .Some(r) && r.run == 5u64 && r.reason is .CaptionTooLong
+
+            // Not connected (offline).
+            c.m.set_access(.Offline, true)
+            c.handle(.Command(.Share(.Send { key: PORTAL.clone(), files: [one.clone()], caption: "", audience: .Everyone, spoiler: false })))
+            c.publish()
+            assert c.snap.share_refused is .Some(r) && r.run == 6u64 && r.reason == .Blocked(.Offline)
+        }
+    }
+}
+
+test "the diary reports play availability for installed, uninstalled and running games" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.booted = true
+    c.m.phase = .Ready
+    c.m.providers = [gn.library.ProviderRef { id: "shop", name: "Shop", can_launch: true }]
+    c.m.entries.insert("shop:1", gn.library.Entry { key: "shop:1", provider: "shop", store_id: "1", name: .Some("Installed"), installed: true })
+    c.m.entries.insert("shop:2", gn.library.Entry { key: "shop:2", provider: "shop", store_id: "2", name: .Some("Gone"), installed: false, owned: true })
+    c.m.entries.insert("shop:3", gn.library.Entry { key: "shop:3", provider: "shop", store_id: "3", name: .Some("Running"), installed: true })
+    c.m.running.insert("shop:3", 900)
+
+    c.handle(.Command(.Diary(.Open("shop:1"))))
+    c.publish()
+    assert c.snap.diary is .Some(d) && d.play is .Available
+
+    c.handle(.Command(.Diary(.Open("shop:2"))))
+    c.publish()
+    assert c.snap.diary is .Some(d) && d.play == .Disabled(.NotInstalled)
+
+    c.handle(.Command(.Diary(.Open("shop:3"))))
+    c.publish()
+    assert c.snap.diary is .Some(d) && d.play == .Disabled(.Running)
+}

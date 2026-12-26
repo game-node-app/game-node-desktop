@@ -21,6 +21,21 @@ fn labels(mut c: Core) -> Vec<str> { [i.label.clone() for i in tray_menu(mut c).
 fn tray_click(mut c: Core, label: str) -> str { for i in tray_menu(mut c).items { if i.label == label { return "play ${i.number}" } }; "play 0" }
 fn started(c: Core) -> Vec<(u64, str)> { let out: Vec<(u64, str)> = []; for j in c.jobs { if j is .OpenGame { seq, address } { out.push((seq, address.clone())) } }; out }
 
+test "a tray that comes back is available again and its menu is sent again" {
+    let c = tray_core([(1u64, "One", 10)])
+    c.handle(.Outside("tray off"))
+    assert !c.snap.info.background_supported
+    let before = tray_menu(mut c)
+    assert !before.items.is_empty() && before.open == "Open"
+    c.handle(.Outside("tray on"))
+    assert c.snap.info.background_supported
+    let after = tray_menu(mut c)
+    assert after == before && !after.items.is_empty()
+    // The engine gives the new icon its menu again.
+    assert tray_after(after.clone(), "tray off") == after
+    assert tray_after(after, "tray on") == gn.os.TrayMenu {}
+}
+
 test "the tray has the five newest games that can start" {
     let c = tray_core([(1u64, "One", 10), (2u64, "Two", 20), (3u64, "Three", 30), (4u64, "Four", 40), (5u64, "Five", 50), (6u64, "Six", 60), (7u64, "Never", 0), (8u64, "Hidden", 95), (9u64, "Gone", 96), (10u64, "Runs", 97), (11u64, "Excluded", 98)])
     tray_game(mut c, "closed:1", "Cannot start", 99)

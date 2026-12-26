@@ -100,6 +100,11 @@ fn active(c: Core, p: Plugin) -> bool {
     c.px.rights.any(|x| x.plugin == p.manifest.id && x.account == c.m.account) && !p.manifest.permissions.any(|x| x.required && !r.granted.contains(x.id))
 }
 
+/// Whether a plugin may use a permission now. Official plugins have what their manifest names.
+fn plugin_has(c: Core, p: Plugin, permission: str) -> bool {
+    if p.official { p.manifest.has(permission) } else { rights_of(c, p.manifest.id).granted.contains(permission) }
+}
+
 /// The names of the plugins that may give them now. They end with the plugin or its permission.
 fn plugin_names(mut c: Core) {
     let names: Map<str, str> = Map.new()
@@ -129,10 +134,11 @@ fn refresh_plugins(mut c: Core) {
     if !c.booted { return }
     let fresh = false
     let on: Vec<str> = [p.manifest.id.clone() for p in c.plugins if active(c, p)]
-    c.stores.retain(|s| on.contains(s.info.plugin_id) || c.plugins.any(|p| p.official && p.manifest.id == s.info.plugin_id))
+    let working: Vec<str> = [p.manifest.id.clone() for p in c.plugins if active(c, p) && plugin_has(c, p, "library.discovery")]
+    c.stores.retain(|s| working.contains(s.info.plugin_id) || c.plugins.any(|p| p.official && p.manifest.id == s.info.plugin_id))
     for p in c.plugins {
         let .Some(info) = StoreInfo.of(p.manifest) else { continue }
-        let works = on.contains(p.manifest.id)
+        let works = working.contains(p.manifest.id)
         let have = false
         for s in mut c.stores { if s.info.plugin_id == p.manifest.id { have = true; if works && !s.enabled { fresh = true }; s.enabled = works; s.info = info.clone() } }
         if !have && works { c.stores.push(StoreAccount { info }); fresh = true }
@@ -162,6 +168,7 @@ fn tell_extensions(mut c: Core, name: str, data: str) {
 }
 
 fn tell_extension(mut c: Core, id: str, name: str, data: str) {
+    if c.px.problems.contains(id) { return }
     if c.px.runs.contains(id) { c.px.posts.push((id.clone(), name.clone(), data.clone())); return }
     if start_of(c, id) is .Some(start) { c.long.push(.Plugin(.Event { plugin: id.clone(), start, name: name.clone(), data: data.clone() })) }
 }
@@ -410,9 +417,8 @@ fn plugin_event(mut c: Core, move e: PluginEvent) {
             c.px.view.review = .Some(review_of(c, offer))
             c.px.offer = .Some(move offer)
         }
-        .Refused { code, part } => {
-            c.px.view.reading = false
-            if c.px.offer is .Some(o) { for p in o.packs { let _ = c.px.busy.remove(p.manifest.id) } }
+        .Refused { code, part, update } => {
+            if update.is_empty() { c.px.view.reading = false } else { let _ = c.px.busy.remove(update.clone()) }
             warn(mut c, "a plugin package was refused: $code $part")
             plugin_trouble(mut c, code)
         }

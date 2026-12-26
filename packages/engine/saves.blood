@@ -80,8 +80,18 @@ fn saves_input(mut c: Core, i: gn.contract.LocalInput) {
         .ChooseSaveProfile { installation, title } => make_save(mut c, installation, .Title(title.trim().clone()))
         .PickBackupDestination => c.jobs.push(.Local(.PickDestination(host_texts(c).pick_backups)))
         .SaveBackupSettings(s) => {
-            if !start(mut c) { return }
-            if !keep_valid(s.retention) { finish(mut c, bad_target()); return }
+            if !start(mut c) {
+                c.snap.local.settings_answers += 1u64
+                c.snap.local.settings_error = .Some(bad(.Busy, "another change is running").text)
+                return
+            }
+            if !keep_valid(s.retention) {
+                let err = bad_target()
+                c.snap.local.settings_answers += 1u64
+                c.snap.local.settings_error = .Some(err.clone())
+                finish(mut c, err)
+                return
+            }
             let guarded: Vec<str> = []
             for g in c.local.games { if !g.r.removed { guarded.push(g.r.root.clone()) } }
             for x in c.local.saves { for f in x.p.files { guarded.push(f.clone()) } }
@@ -103,6 +113,7 @@ fn saves_input(mut c: Core, i: gn.contract.LocalInput) {
             if gn.contract.is_emulated_key(id) { c.local.saves_shown = id.clone(); c.dirty = true }
             load_history(mut c, saves_owner(c, gn.contract.owner_key(id)))
         }
+        .OpenBackups(owner) => open_backups(mut c, owner)
         .PreviewRestore { installation, backup } => preview_restore(mut c, installation, backup)
         .ConfirmRestore => confirm_restore(mut c)
         .CancelRestore => { c.snap.local.restore = .None; c.local.restore = .None }
@@ -232,6 +243,28 @@ fn backed_up(mut c: Core, w: gn.store.Work, meta: Option<gn.store.Meta>) {
     drive_backups(mut c)
 }
 
+/// Opens the folder with the copies of `owner`: the folder of its last copy, else the configured destination.
+fn open_backups(mut c: Core, owner: str) {
+    let id = saves_owner(c, gn.contract.owner_key(owner))
+    if owner_game(c, id) is .None { return }
+    let folder = ""
+    let newest: i64 = -1
+    for v in c.snap.local.versions {
+        if v.installation != id || v.destination.trim().is_empty() { continue }
+        let at = v.created_at ?? 0
+        if folder.is_empty() || at >= newest { newest = at; folder = v.destination.clone() }
+    }
+    if folder.is_empty() {
+        let best: i64 = -1
+        for w in c.local.works {
+            if w.j.installation != id || !(w.j.state is .Successful | .Partial | .Unchanged) || w.j.destination.trim().is_empty() { continue }
+            if folder.is_empty() || w.j.ready_at >= best { best = w.j.ready_at; folder = w.j.destination.clone() }
+        }
+    }
+    if folder.is_empty() { folder = c.local.settings.destination.clone() }
+    if !folder.trim().is_empty() { c.jobs.push(.Open(folder)) }
+}
+
 fn load_history(mut c: Core, id: str) {
     let .Some(g) = owner_game(c, id) else { return }
     let list: Vec<Exec> = []
@@ -305,6 +338,8 @@ fn saves_event(mut c: Core, e: LocalEvent) {
                 c.writes.push(.Write([.Backups(settings.clone())]))
                 if !settings.automatic { cancel_works(mut c, "") }
             }
+            c.snap.local.settings_answers += 1u64
+            c.snap.local.settings_error = if error.is_empty() { .None } else { .Some(error.clone()) }
             finish(mut c, error)
         }
         .BackupDone { work, meta } => backed_up(mut c, work, meta)

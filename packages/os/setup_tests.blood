@@ -3,7 +3,7 @@ namespace gn.os
 /// What `xdg-mime` knows in a test: the handler of `x-scheme-handler/app.gamenode`, and how the tool behaves.
 /// `missing`: there is no tool. `broken`: it ends with an error. `stubborn`: it says yes, but the desktop keeps
 /// its own handler.
-struct Mime { handler: str = "", missing: bool = false, broken: bool = false, stubborn: bool = false }
+struct Mime { handler: str = "", missing: bool = false, broken: bool = false, stubborn: bool = false, defaults: u64 = 0 }
 
 layer Desk.Mime(lab: std.sync.Shared<std.sync.Mutex<Mime>>): Desk {
     fn secret_get(name: str) -> str fails { DeskError } { fail DeskError.NotFound }
@@ -23,6 +23,7 @@ layer Desk.Mime(lab: std.sync.Shared<std.sync.Mutex<Mime>>): Desk {
             if m.missing { return (true, 0i64, "") }
             if m.broken { return (false, 2, "") }
             if args[1] == "query" { return (false, 0, if m.handler.is_empty() { "" } else { "${m.handler}\n" }) }
+            if args[1] == "default" { m.defaults += 1u64 }
             if !m.stubborn { m.handler = args[2].clone() }
             (false, 0, "")
         })
@@ -119,7 +120,7 @@ test "a second copy gives the address back to the first one" {
             let entry_a = text_of("$apps/${desktop_file(a)}")
             let (before, trouble) = claim_scheme("app.gamenode", b, false, apps)
             assert before == desktop_file(a) && trouble is .None && handler_of(lab) == desktop_file(b)
-            release_scheme("app.gamenode", before)
+            release_scheme("app.gamenode", b, before)
             assert handler_of(lab) == desktop_file(a) && text_of("$apps/${desktop_file(a)}") == entry_a
         }
     }
@@ -166,6 +167,43 @@ test "an AppImage is known by its folder, and another one that started this prog
     assert image_of("/opt/gamenode/gamenode", "/home/a/Other.AppImage", "/tmp/.mount_Other").is_empty()
     assert image_of("/tmp/.mount_Game2/gamenode", "/home/a/G.AppImage", "/tmp/.mount_Game").is_empty()
     for x in [("", "/tmp/m"), ("G.AppImage", "/tmp/m"), ("/a/G.AppImage", ""), ("/a/G.AppImage", "/")] { assert image_of("/tmp/m/gamenode", x.0, x.1).is_empty() }
+}
+
+test "the sign-in address is given back only when it is still ours" {
+    let exe = "C:\\Program Files\\GameNode Desktop\\GameNode.exe"
+    let ours = "\"$exe\" \"%1\""
+    assert scheme_return("", ours.clone(), "") == .Nothing
+    assert scheme_return("", ours.clone(), "old.exe") == .Nothing
+    assert scheme_return("\"C:\\Other\\browser.exe\" \"%1\"", ours.clone(), "") == .Nothing
+    assert scheme_return("\"C:\\Other\\browser.exe\" \"%1\"", ours.clone(), "old.exe") == .Nothing
+    assert scheme_return(ours.clone(), ours.clone(), "") == .Remove
+    assert scheme_return(ours.clone(), ours.clone(), "\"C:\\Old\\old.exe\" \"%1\"") == .Restore("\"C:\\Old\\old.exe\" \"%1\"")
+    // Windows paths do not care about the case of their letters.
+    let lower = "\"c:\\program files\\gamenode desktop\\gamenode.exe\" \"%1\""
+    assert scheme_return(lower.clone(), ours.clone(), "") == .Remove
+    assert scheme_return(lower, ours.clone(), "old.exe") == .Restore("old.exe")
+    // Another command for the same program is not ours.
+    assert scheme_return("\"$exe\" /\"%1\"", ours.clone(), "") == .Nothing
+    assert scheme_return("\"$exe\"", ours.clone(), "") == .Nothing
+}
+
+test "an empty former program starts no xdg-mime default on Linux" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-scheme-release")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Mime>> = std.sync.Shared.new_mutex(Mime {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { Desk.Mime(lab) } {
+            std.sync.Shared.with_mutex(lab, |mut m| { m.handler = "browser.desktop".clone() })
+            release_scheme("app.gamenode", "/opt/gamenode/gamenode", "")
+            assert handler_of(lab) == "browser.desktop"
+            assert std.sync.Shared.with_mutex(lab, |mut m| m.defaults) == 0u64
+            release_scheme("app.gamenode", "/opt/gamenode/gamenode", "former.desktop")
+            assert handler_of(lab) == "former.desktop"
+            assert std.sync.Shared.with_mutex(lab, |mut m| m.defaults) == 1u64
+        }
+    }
 }
 
 test "the entry of an AppImage without FUSE starts it without FUSE" {

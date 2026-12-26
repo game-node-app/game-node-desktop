@@ -251,6 +251,9 @@ pub fn valid_id(id: str) -> bool {
     parts.len() >= 2u64 && id.len() <= 128u64 && parts.all(|p| all_in(p, "-") && !p.starts_with("-") && !p.ends_with("-"))
 }
 
+/// The id of the application, and every id below it.
+pub fn reserved_id(id: str) -> bool { id == "org.gamenode" || id.starts_with("org.gamenode.") }
+
 /// A path that stays inside the package on every system.
 pub fn safe_path(p: str) -> bool {
     if p.is_empty() || p.len() > 512u64 || p.starts_with("/") || p.ends_with("/") { return false }
@@ -274,18 +277,68 @@ fn numbers(v: str) -> Option<Vec<u64>> {
 
 pub fn valid_version(v: str) -> bool { v.len() <= 64u64 && match numbers(v) { .Some(n) => n.len() == 3u64, .None => false } }
 
-/// Compares two versions by their numbers. A pre-release is before its release.
+fn compare_digits(a: str, b: str) -> i64 {
+    let i = 0u64
+    while i + 1u64 < a.len() && a.byte(i) == '0' { i += 1u64 }
+    let j = 0u64
+    while j + 1u64 < b.len() && b.byte(j) == '0' { j += 1u64 }
+    let la = a.len() - i
+    let lb = b.len() - j
+    if la != lb { return if la < lb { -1i64 } else { 1i64 } }
+    for k in 0..la { let x = a.byte(i + k); let y = b.byte(j + k); if x != y { return if x < y { -1i64 } else { 1i64 } } }
+    0i64
+}
+
+fn compare_text(a: str, b: str) -> i64 {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n { let x = a.byte(i); let y = b.byte(i); if x != y { return if x < y { -1i64 } else { 1i64 } } }
+    if a.len() < b.len() { -1i64 } else if a.len() > b.len() { 1i64 } else { 0i64 }
+}
+
+fn is_number(s: str) -> bool {
+    if s.is_empty() { return false }
+    for n in 0..s.len() { if !std.text.is_ascii_digit(s.byte(n)) { return false } }
+    true
+}
+
+/// Compares two versions by Semantic Versioning: three numbers, then the pre-release identifiers.
+/// The build part does not count.
 pub fn compare(a: str, b: str) -> i64 {
-    let x = numbers(a) ?? []
-    let y = numbers(b) ?? []
+    let left = a.split("+")[0]
+    let right = b.split("+")[0]
+    let dash_x = try { Option.Some(left.find("-")?) } catch { _ => Option<u64>.None }
+    let dash_y = try { Option.Some(right.find("-")?) } catch { _ => Option<u64>.None }
+    let core_x = if dash_x is .Some(at) { left[0u64..at].clone() } else { left.clone() }
+    let core_y = if dash_y is .Some(at) { right[0u64..at].clone() } else { right.clone() }
+    let x = core_x.split(".")
+    let y = core_y.split(".")
     for n in 0..std.num.max(x.len(), y.len()) {
-        let p = if n < x.len() { x[n] } else { 0u64 }
-        let q = if n < y.len() { y[n] } else { 0u64 }
-        if p != q { return if p < q { -1 } else { 1 } }
+        let p = if n < x.len() { x[n].clone() } else { "0".clone() }
+        let q = if n < y.len() { y[n].clone() } else { "0".clone() }
+        if p != q { return compare_digits(p, q) }
     }
-    let early = a.split("+")[0].contains("-")
-    let late = b.split("+")[0].contains("-")
-    if early == late { if early { let l = a.split("+")[0]; let r = b.split("+")[0]; if l == r { 0 } else if l < r { -1 } else { 1 } } else { 0 } } else if early { -1 } else { 1 }
+    let early = dash_x is .Some(_)
+    let late = dash_y is .Some(_)
+    if !early && !late { return 0i64 }
+    if early && !late { return -1i64 }
+    if !early && late { return 1i64 }
+    let pre_x = left[(dash_x ?? 0u64) + 1u64..left.len()].clone()
+    let pre_y = right[(dash_y ?? 0u64) + 1u64..right.len()].clone()
+    let lx = pre_x.split(".")
+    let rx = pre_y.split(".")
+    let m = std.num.min(lx.len(), rx.len())
+    for n in 0..m {
+        let p = lx[n].clone()
+        let q = rx[n].clone()
+        if p == q { continue }
+        let pn = is_number(p)
+        let qn = is_number(q)
+        if pn && qn { let c = compare_digits(p, q); if c != 0 { return c } }
+        else if pn { return -1i64 }
+        else if qn { return 1i64 }
+        else { let c = compare_text(p, q); if c != 0 { return c } }
+    }
+    if lx.len() < rx.len() { -1i64 } else if lx.len() > rx.len() { 1i64 } else { 0i64 }
 }
 
 fn web(url: str) -> bool { url.starts_with("https://") && url.len() > 9u64 && url.len() <= 2048u64 && !url.contains(" ") && !url.contains("@") }
@@ -316,7 +369,7 @@ pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
     let m = try { std.json.Cursor.new(bytes).decode<Manifest>()? } catch { std.json.Bad { .. } => fail no("json", MANIFEST_FILE) }
     if m.schema != 1u64 { fail no("schema", "${m.schema}") }
     if !valid_id(m.id) { fail no("id", m.id) }
-    if !official && m.id.starts_with("org.gamenode.") { fail no("reserved", m.id) }
+    if !official && reserved_id(m.id) { fail no("reserved", m.id) }
     if !clean_text(m.name, 80u64) { fail no("name", "") }
     if !valid_version(m.version) { fail no("version", m.version) }
     if !valid_version(m.api.min) || !valid_version(m.api.max) || compare(m.api.min, m.api.max) > 0 { fail no("api", "${m.api.min}-${m.api.max}") }

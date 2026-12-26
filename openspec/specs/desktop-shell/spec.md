@@ -262,3 +262,59 @@ The user SHALL be able to hide or show the status bar with the "Show status bar"
 #### Scenario: Show it again
 - **WHEN** the user turns "Show status bar" on
 - **THEN** the status bar appears with its current information
+
+### Requirement: The status bar does not depend on the view
+The status bar SHALL name a running game also when a search, a filter, a collapsed group or the hidden
+state of the game keeps its row out of the library. With several running games it SHALL name the one that
+started last.
+
+#### Scenario: A search hides the running game
+- **WHEN** a game is running and the user searches for another one
+- **THEN** the status bar still shows the title and the session time of the running game
+
+### Requirement: The palette names the real action
+For each game the command palette SHALL offer the action that the main button of this game has: Play,
+Install or only Open. The present search, filters and groups of the library SHALL NOT change it.
+
+#### Scenario: A game that the filter hides
+- **WHEN** the library shows only installed games and the palette finds an owned game that is not
+  installed, from a store that can install
+- **THEN** the palette offers Install
+
+#### Scenario: A store that cannot install
+- **WHEN** the palette finds a game that is not installed, from a store without an install address
+- **THEN** the palette offers Open
+
+### Requirement: Success is told after the result
+The application SHALL show a message of success for an action only after the action succeeded. A failed
+action SHALL show only the failure. An action that cannot start now SHALL be disabled with its reason, or
+answered with a message, and SHALL NOT be ignored in silence.
+
+#### Scenario: Captures of two games
+- **WHEN** captures of one game are being sent and the user opens the send window of another game
+- **THEN** the window says that other captures are being sent, Send is disabled until they are done, and
+  the picked captures stay
+
+#### Scenario: The engine refuses to send captures
+- **WHEN** captures cannot be sent because they are not available any more
+- **THEN** a message says so and nothing is sent
+
+#### Scenario: The tool cache is only partly cleared
+- **WHEN** a file of the tool cache cannot be deleted
+- **THEN** the message says that not everything was deleted, and no message of success appears
+
+### Requirement: Relative times use days
+A relative time of 24 hours or more in the status bar and in Settings SHALL be given in whole days, in the
+language of the interface.
+
+#### Scenario: Two days
+- **WHEN** a store was synced 49 hours ago
+- **THEN** the interface says "2 days ago" in English and "há 2 dias" in Portuguese
+
+### Requirement: The sync window tells the truth about the tray
+The window that explains the sync SHALL say that the application keeps running after the window closes only
+when this is true: on Windows, with a tray icon, and with the preference to close to the tray on.
+
+#### Scenario: Close to the tray is off
+- **WHEN** the preference to close to the tray is off and the user opens the window about the sync
+- **THEN** the window does not speak of the tray

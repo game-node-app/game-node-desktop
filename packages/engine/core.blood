@@ -90,6 +90,8 @@ pub struct Core {
     booted: bool = false
     /// The program that opened sign-in addresses before this one took them.
     scheme_before: str = ""
+    /// The entry in the registry may be this program's, from this run or an earlier one.
+    scheme_ours: bool = false
     /// Why the browser may not come back to this sign-in.
     scheme_trouble: Option<gn.contract.HandlerTrouble> = .None
     view_op: u64 = 0
@@ -201,7 +203,16 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .ImageSaved(done) => { c.summary.saving = false; if done is .Some(ok) { if ok { c.snap.images_saved += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true } }
         .Summary { period, days, unlocked } => summary_read(mut c, period, days, unlocked)
         .Copied(ok) => { if !ok { c.snap.copy_errors += 1u64; c.dirty = true } }
-        .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; if c.m.shared_excluded != c.settings.preferences.shared_excluded { c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.m.rows_stale = true }; c.dirty = true }
+        .SettingFailed(change) => {
+            c.snap.preference_errors += 1u64
+            if patched(c.settings.preferences.clone(), change.tried.clone()) == c.settings.preferences {
+                c.settings.preferences = patched(c.settings.preferences.clone(), change.undo.clone())
+                follow_preference(mut c, change.undo.clone())
+                c.writes.push(.Write([.Settings(c.settings.clone())]))
+                if change.undo is .StartWithWindows(_) | .StartMinimized(_) { start_at_login(mut c, .None) }
+            }
+            c.dirty = true
+        }
         .LogLines(lines) => { match lines { .Some(l) => { c.snap.log = l.clone(); c.snap.log_state = .Ready }, .None => { c.snap.log_state = .Failed } }; c.dirty = true }
         .ReportLines { titles, lines } => report_read(mut c, titles, lines)
         .Icons { list, silent } => ach_icons(mut c, list, silent)
@@ -212,8 +223,12 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .Update(e) => { update_event(mut c, e); c.dirty = true }
         .Outside(line) => { outside(mut c, line); c.dirty = true }
         .SchemeClaimed { before, trouble } => {
-            c.scheme_before = before.clone()
-            if !before.is_empty() { c.writes.push(.Write([.Scheme(before.clone())])) }
+            c.scheme_ours = true
+            // A second claim while the address is already ours answers "", and keeps the known name.
+            if !before.is_empty() && before != c.scheme_before {
+                c.scheme_before = before.clone()
+                c.writes.push(.Write([.Scheme(before.clone())]))
+            }
             c.scheme_trouble = match trouble { .Some(.NoTool) => .Some(.NoTool), .Some(.NotWritten) => .Some(.NotWritten), .Some(.NotSet) => .Some(.NotSet), .None => .None }
             if trouble is .Some(t) { warn(mut c, "the sign-in address was not registered: ${match t { .NoTool => "NoTool", .NotWritten => "NotWritten", .NotSet => "NotSet" }}") }
             c.dirty = true
@@ -260,9 +275,9 @@ fn start_scope(mut c: Core) {
     c.m.layout.scope = match c.settings.preferences.start_scope { .Home | .Last => c.m.layout.scope.clone(), .All => .All, .Installed => .Installed, .Favorites => .Favorites, .Recent => .Recent }
 }
 
-fn start_at_login(mut c: Core, before: Option<gn.contract.Settings>) {
+fn start_at_login(mut c: Core, answer: Option<(gn.contract.AppPreferencePatch, gn.contract.AppPreferencePatch)>) {
     let p = c.settings.preferences.clone()
-    c.jobs.push(.Autostart { exe: c.setup.exe.clone(), extract: c.setup.extracted, dir: c.setup.autostart.clone(), on: p.start_with_windows, background: p.start_minimized, before: before.clone() })
+    c.jobs.push(.Autostart { exe: c.setup.exe.clone(), extract: c.setup.extracted, dir: c.setup.autostart.clone(), on: p.start_with_windows, background: p.start_minimized, answer: answer.clone() })
 }
 
 fn boot(mut c: Core, b: Boot) {
@@ -279,6 +294,7 @@ fn boot(mut c: Core, b: Boot) {
     c.m.share = own_share(c)
     c.measured.restored = b.data.restored
     c.scheme_before = b.data.scheme.clone()
+    c.scheme_ours = true
     c.summary.seen = b.data.summary_seen
     start_at_login(mut c, .None)
     c.disabled = b.data.disabled.clone()
@@ -295,10 +311,13 @@ fn boot(mut c: Core, b: Boot) {
 /// Turns the wishes of the state machines into jobs until they have none left.
 fn flow(mut c: Core) {
     if !(c.auth.view() is .Pending { .. }) { c.scheme_trouble = .None }
-    if !c.scheme_before.is_empty() && c.booted && !(c.auth.view() is .Pending { .. }) {
-        c.jobs.push(.ReleaseScheme(c.scheme_before.clone()))
-        c.scheme_before = ""
-        c.writes.push(.Write([.Scheme("")]))
+    if c.scheme_ours && c.booted && !(c.auth.view() is .Pending { .. }) {
+        c.jobs.push(.ReleaseScheme { exe: c.setup.exe.clone(), before: c.scheme_before.clone() })
+        c.scheme_ours = false
+        if !c.scheme_before.is_empty() {
+            c.scheme_before = ""
+            c.writes.push(.Write([.Scheme("")]))
+        }
     }
     for _ in 0..200u64 {
         follow_session(mut c)
@@ -506,10 +525,9 @@ fn web_url(c: Core, page: gn.contract.WebPage) -> str {
     }
 }
 
-fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
-    let before = c.settings.clone()
-    let next = c.settings.preferences.clone()
-    match p {
+fn patched(preferences: gn.contract.AppPreferences, patch: gn.contract.AppPreferencePatch) -> gn.contract.AppPreferences {
+    let next = preferences.clone()
+    match patch {
         .StartWithWindows(on) => { next.start_with_windows = on }
         .StartMinimized(on) => { next.start_minimized = on }
         .CloseToTray(on) => { next.close_to_tray = on }
@@ -524,14 +542,42 @@ fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
         .ToolDefaultChannel(ch) => { next.tool_default_channel = ch.clone() }
         .SharedExcluded(ids) => { next = move next.with_shared_excluded(ids.clone()) }
     }
-    if next == c.settings.preferences { return }
-    c.settings.preferences = move next
-    c.writes.push(.Settings { settings: c.settings.clone(), before: before.clone() })
-    if p is .StartWithWindows(_) | .StartMinimized(_) { start_at_login(mut c, .Some(before)) }
+    next
+}
+
+fn undo_of(preferences: gn.contract.AppPreferences, patch: gn.contract.AppPreferencePatch) -> gn.contract.AppPreferencePatch {
+    match patch {
+        .StartWithWindows(_) => .StartWithWindows(preferences.start_with_windows)
+        .StartMinimized(_) => .StartMinimized(preferences.start_minimized)
+        .CloseToTray(_) => .CloseToTray(preferences.close_to_tray)
+        .SessionRecap(_) => .SessionRecap(preferences.session_recap)
+        .Locale(_) => .Locale(preferences.locale.clone())
+        .ShowStatusBar(_) => .ShowStatusBar(preferences.show_status_bar)
+        .StartScope(_) => .StartScope(preferences.start_scope.clone())
+        .DiscoveryOnStart(_) => .DiscoveryOnStart(preferences.discovery_on_start)
+        .DiscoveryRealtime(_) => .DiscoveryRealtime(preferences.discovery_realtime)
+        .ToolAutoCheck(_) => .ToolAutoCheck(preferences.tool_auto_check)
+        .UpdateAutoCheck(_) => .UpdateAutoCheck(preferences.update_auto_check)
+        .ToolDefaultChannel(_) => .ToolDefaultChannel(preferences.tool_default_channel.clone())
+        .SharedExcluded(_) => .SharedExcluded(preferences.shared_excluded.clone())
+    }
+}
+
+fn follow_preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
     if p is .SharedExcluded(_) { c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.m.rows_stale = true }
     if p is .Locale(_) { show_providers(mut c) }
     if p is .DiscoveryRealtime(true) { local_check_watches(mut c) }
     if p is .ToolAutoCheck(true) { c.tools.next_check = 0 }
+}
+
+fn preference(mut c: Core, p: gn.contract.AppPreferencePatch) {
+    let next = patched(c.settings.preferences.clone(), p.clone())
+    if next == c.settings.preferences { return }
+    let undo = undo_of(c.settings.preferences.clone(), p.clone())
+    c.settings.preferences = move next
+    c.writes.push(.Settings { settings: c.settings.clone(), tried: p.clone(), undo: undo.clone() })
+    if p is .StartWithWindows(_) | .StartMinimized(_) { start_at_login(mut c, .Some((p.clone(), undo.clone()))) }
+    follow_preference(mut c, p)
 }
 
 /// Brings the window to the front, at the game `key` when it is not empty.
@@ -792,6 +838,7 @@ pub fn Core.publish(mut c: Core) {
     diary_publish(mut c)
     summary_publish(mut c)
     c.snap.share = c.share.view.clone()
+    c.snap.share_refused = c.share.refused
     c.snap.add_notice = c.m.notice()
     c.snap.sync = sync_view(c)
     c.snap.playtime_source = c.play.source.clone()

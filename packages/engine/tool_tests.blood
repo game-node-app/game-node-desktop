@@ -1,5 +1,17 @@
 namespace gn.engine
 
+/// Answers package downloads from local files, and remembers every address asked.
+layer gn.net.Http.ToolLab(answers: Map<str, str>, asked: std.sync.Shared<std.sync.Mutex<Vec<str>>>): gn.net.Http needs { std.sys.Fs } {
+    fn progress(slot: u64) -> u64 { 0u64 }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        std.sync.Shared.with_mutex(asked, |mut l| l.push(request.url.clone()))
+        let .Some(from) = answers.lookup(request.url) else { fail gn.net.NetError { why: .Connect } }
+        let bytes = try { std.sys.Fs.read(from)? } catch { _ => fail gn.net.NetError { why: .Io } }
+        if !request.file.is_empty() { try { std.sys.Fs.write(request.file, bytes.clone())? } catch { _ => fail gn.net.NetError { why: .Io } } }
+        gn.net.Response { status: 200u32, body: bytes, url: request.url.clone() }
+    }
+}
+
 test "releases, checksums and installs follow the rules of the tool" {
     let tool = game_tools()[0].clone()
     let sum = "77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662"
@@ -223,4 +235,132 @@ test "game tools are refused where they are not supported, and a tool from befor
     assert tool_jobs(c) == 0u64 && c.tools.modal is .Some(m) && m.operation is .None
     c.handle(.Command(.Tool(.Uninstall)))
     assert c.long.any(|j| j is .Tool(.Remove { .. }))
+}
+
+fn tool_release(version: str, digest: Option<str>) -> gn.contract.ToolRelease {
+    gn.contract.ToolRelease { tool_id: "optiscaler", version: version.clone(), download_url: "https://github.com/a/o.7z", asset_name: "o.7z", sha256: digest.clone() }
+}
+
+fn cached_version(p: gn.os.DataPaths, version: str) -> Option<CachedPackage> needs { std.sys.Fs } {
+    for c in cached(p) { if c.version == version { return .Some(c.clone()) } }
+    .None
+}
+
+fn package_folder(p: gn.os.DataPaths, version: str) -> str {
+    gn.os.join(gn.os.join(gn.os.join(p.tools_cache_dir(), "optiscaler"), "stable"), version)
+}
+
+fn asked_count(asked: std.sync.Shared<std.sync.Mutex<Vec<str>>>) -> u64 { std.sync.Shared.with_mutex(asked, |mut l| l.len()) }
+
+test "a tool package is verified only when its digest came from the release" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-tool")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let asked: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+        defer std.sync.Shared.release_mutex(move asked)
+        let packs = "${std.os.env("PWD") ?? "."}/packages/os/fixtures"
+        let answers: Map<str, str> = Map.new()
+        answers.insert("https://github.com/a/o.7z", "$packs/one.7z")
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.ToolLab(answers, asked), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+            let p = gn.os.DataPaths.at(temp.join("data")?)
+            let bytes = std.sys.Fs.read("$packs/one.7z")?
+            let sum = std.enc.hex_str(std.crypto.sha256(bytes))
+
+            // A release without a digest: the package is kept, but it is not verified.
+            let plain = tool_release("1.0", .None)
+            let path = package_of(plain.clone(), p)?
+            assert path == gn.os.join(package_folder(p, "1.0"), "o.7z")
+            let first = cached_version(p, "1.0")
+            assert first is .Some(x) && !x.verified
+            assert asked_count(asked) == 1u64
+            let mark = std.sys.Fs.read_text("$path.sha256") ?? ""
+            assert mark.split("\n").len() == 1u64 && mark.split("\n")[0] == sum
+
+            // A release with the published digest: the package is verified.
+            let published = tool_release("2.0", .Some(sum.clone()))
+            let path2 = package_of(published, p)?
+            let second = cached_version(p, "2.0")
+            assert second is .Some(x) && x.verified
+            assert asked_count(asked) == 2u64
+            let mark2 = std.sys.Fs.read_text("$path2.sha256") ?? ""
+            assert mark2.split("\n").len() == 2u64 && mark2.split("\n")[0] == sum && mark2.split("\n")[1] == "published"
+
+            // A package of an earlier version has only the digest line, so it is not verified.
+            let old_dir = package_folder(p, "1.5")
+            std.sys.Fs.make_dir_all(old_dir.clone())?
+            let old_path = gn.os.join(old_dir, "o.7z")
+            std.sys.Fs.write(old_path.clone(), bytes.clone())?
+            std.sys.Fs.write("$old_path.sha256", std.bytes.of_str(sum.clone()))?
+            let third = cached_version(p, "1.5")
+            assert third is .Some(x) && !x.verified
+
+            // The next use compares the digest with the published one, writes the claim and does not download.
+            let before = asked_count(asked)
+            let old_release = tool_release("1.5", .Some(sum.clone()))
+            assert package_of(old_release, p)? == old_path
+            assert asked_count(asked) == before
+            let fourth = cached_version(p, "1.5")
+            assert fourth is .Some(x) && x.verified
+            let mark4 = std.sys.Fs.read_text("$old_path.sha256") ?? ""
+            assert mark4.split("\n").len() == 2u64 && mark4.split("\n")[0] == sum && mark4.split("\n")[1] == "published"
+
+            // A package without a published digest that changed on the disk is downloaded again.
+            let changed_path = gn.os.join(package_folder(p, "1.0"), "o.7z")
+            std.sys.Fs.write(changed_path.clone(), std.bytes.of_str("changed"))?
+            assert sha_of(changed_path)? != sum
+            let before_change = asked_count(asked)
+            assert package_of(plain, p)? == changed_path
+            assert asked_count(asked) == before_change + 1u64
+            assert sha_of(changed_path)? == sum
+            let fifth = cached_version(p, "1.0")
+            assert fifth is .Some(x) && !x.verified
+        } }
+    }
+}
+
+test "clearing the tool cache reports how many files could not be removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-tool-cache-fail")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } {
+            let s = setup(temp.path())
+            s.windows = true
+            let c = Core.new(s, 1000)
+            let p = c.setup.paths.clone()
+            let locked_dir = package_folder(p, "1.0")
+            let free_dir = package_folder(p, "2.0")
+            std.sys.Fs.make_dir_all(locked_dir.clone())?
+            std.sys.Fs.make_dir_all(free_dir.clone())?
+            std.sys.Fs.write(gn.os.join(locked_dir, "a.7z"), std.bytes.of_str("aaa"))?
+            std.sys.Fs.write(gn.os.join(free_dir, "b.7z"), std.bytes.of_str("bbb"))?
+            // Make locked_dir read-only so a.7z cannot be removed (skip assertion if running as root).
+            let lock = std.sys.command("chmod"); lock.args = ["0555", locked_dir.clone()]
+            let _ = try { let _ = std.sys.Process.run(lock)?; true } catch { _ => false }
+            defer { let unlock = std.sys.command("chmod"); unlock.args = ["0755", locked_dir.clone()]; let _ = try { let _ = std.sys.Process.run(unlock)?; true } catch { _ => false } }
+            tool_job(.DropPackages { paths: p.clone(), path: "" })
+            let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+            assert got.len() == 1u64
+            let failed: u64 = if got[0] is .Tool(.Cache { failed, .. }) { failed } else { 99u64 }
+            c.handle(got[0].clone())
+            c.publish()
+            assert c.snap.tools.cache_runs == 1u64
+            if std.sys.Fs.exists(gn.os.join(locked_dir, "a.7z")) ?? false {
+                assert failed == 1u64 && c.snap.tools.cache_failed == 1u64
+                assert !(std.sys.Fs.exists(gn.os.join(free_dir, "b.7z")) ?? false)
+            }
+            let unlock = std.sys.command("chmod"); unlock.args = ["0755", locked_dir.clone()]
+            let _ = try { let _ = std.sys.Process.run(unlock)?; true } catch { _ => false }
+            tool_job(.DropPackages { paths: p.clone(), path: "" })
+            let got2 = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+            c.handle(got2[0].clone())
+            c.publish()
+            assert c.snap.tools.cache_runs == 2u64 && c.snap.tools.cache_failed == 0u64
+        }
+    }
 }

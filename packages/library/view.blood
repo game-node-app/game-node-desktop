@@ -6,7 +6,8 @@ fn rule(allowed: bool, missing: gn.contract.Reason) -> gn.contract.Availability 
 /// Whether the app can start `e` now.
 pub fn Machine.play_of(m: Machine, e: Entry) -> gn.contract.Availability {
     if m.running.contains(e.key) { return .Disabled(.Running) }
-    if trouble_of(e) is .Some(_) { return .Disabled(.TargetUnavailable) }
+    if !e.installed { return .Disabled(.NotInstalled) }
+    if trouble_of(e) is .Some(_) || e.field("available") == "false" { return .Disabled(.TargetUnavailable) }
     match e.target {
         .Some(t) => if !t.available { .Disabled(.TargetUnavailable) } else if !t.approved { .Disabled(.TargetNeedsApproval) } else { .Available }
         .None => rule(match m.provider(e.provider) { .Some(x) => x.can_launch, .None => false }, .NoLaunchRule)
@@ -213,6 +214,7 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
         total: m.q.total, installed_total: m.q.installed_total, providers: providers_view(m), rows: [m.rows[n].clone() for n in m.q.order]
         filter_counts: m.q.counts.clone(), scope_counts: m.q.scopes, shown_size: m.q.size, selected_size, groups: m.q.groups.clone()
         view_error: m.view_error, last_saved_view: m.last_saved_view.clone(), last_hidden: m.last_hidden.clone(), can_save_view: m.can_save_view()
+        excluded_count: m.excluded.len()
         catalog: catalog_view(m), scanning: loading || !m.scan_waiting.is_empty(), actions, empty: empty_of(m)
         match_dialog: match_view(m), add_dialog: add_view(m), undo: m.undo, bulk_run: m.bulk_run.clone()
         selected: move selected
@@ -249,7 +251,23 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
     let found: Option<u64> = .None
     for p in m.scan_progress { if p.provider == gn.contract.MANUAL_PROVIDER { found = p.found } }
     v.scan_progress.push(gn.contract.ScanProgress { provider: gn.contract.FOLDER_SCAN.clone(), name: "DRM-free folders", state: if m.discovery_scanning { .Scanning } else if loading { .Waiting } else { .Done }, found })
-    for r in m.rows { if !r.hidden { v.palette.push(gn.contract.PaletteEntry { key: r.key.clone(), title: r.title.clone(), provider_name: r.provider_name.clone(), console: r.console.clone(), installed: r.installed, seconds: r.playtime.seconds }) } }
+    for (key, at) in m.running.entries() {
+        let title = ""
+        for r in m.rows { if r.key == key { title = r.title.clone(); break } }
+        if title.is_empty() {
+            if m.entries.get_view(key) is .Some(e) { title = match e.name { .Some(n) => n.clone(), .None => e.store_id.clone() } }
+            else { title = key.clone() }
+        }
+        v.running.push(gn.contract.RunningGame { key: key.clone(), title, started_at: .Some(at) })
+    }
+    v.running.sort_by(|x, y| (y.started_at ?? 0).cmp(x.started_at ?? 0).then(x.key.cmp(y.key)))
+    for r in m.rows {
+        if !r.hidden {
+            let can_install = m.provider(r.provider) is .Some(p) && p.can_install
+            let action = r.primary_action(can_install)
+            v.palette.push(gn.contract.PaletteEntry { key: r.key.clone(), title: r.title.clone(), provider_name: r.provider_name.clone(), console: r.console.clone(), installed: r.installed, running: r.running, action, seconds: r.playtime.seconds })
+        }
+    }
     for p in m.providers { if m.scans.get_view(p.id) is .Some(s) { if s.last_error is .Some(_) { v.failed_providers.push(p.name.clone()) } } }
     if !m.focus.is_empty() && v.rows.any(|r| r.key == m.focus) { v.focused = .Some(m.focus.clone()) }
     if v.selected.len() == 1u64 { for r in v.rows { if r.key == v.selected[0] { v.detail = .Some(detail_of(m, r)) } } }

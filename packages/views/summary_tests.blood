@@ -161,3 +161,25 @@ test "the command palette finds the summaries" {
     a.set_text("palette", "your year")
     assert hits(a).any(|h| h.found is .Act { msg, .. } && msg is .Summary(p) && p == .Some(gn.contract.Period { year: 2026 }))
 }
+
+test "the command palette uses engine actions without depending on visible rows" {
+    let a = App {}
+    let s = summary_snapshot(.None)
+    s.library = .Some(gn.contract.LibraryView {
+        rows: []
+        palette: [
+            gn.contract.PaletteEntry { key: "steam:1", title: "Owned Game", provider_name: "Steam", installed: false, action: .Some(.Install) }
+            gn.contract.PaletteEntry { key: "steam:2", title: "Shared Game", provider_name: "Steam", installed: false, action: .Some(.Install) }
+            gn.contract.PaletteEntry { key: "closed:3", title: "No Install", provider_name: "Closed", installed: false, action: .None }
+            gn.contract.PaletteEntry { key: "steam:4", title: "Running Game", provider_name: "Steam", installed: true, running: true, action: .None }
+            gn.contract.PaletteEntry { key: "steam:5", title: "Ready Game", provider_name: "Steam", installed: true, action: .Some(.Play) }
+        ]
+    })
+    a.show(s)
+    let all = hits(a)
+    assert all.any(|h| h.found is .Game { key, action, .. } && key == "steam:1" && action == "Palette::Install")
+    assert all.any(|h| h.found is .Game { key, action, .. } && key == "steam:2" && action == "Palette::Install")
+    assert all.any(|h| h.found is .Game { key, action, .. } && key == "closed:3" && action == "Palette::Open")
+    assert all.any(|h| h.found is .Game { key, action, note } && key == "steam:4" && action == "Palette::Open" && note.contains("Running"))
+    assert all.any(|h| h.found is .Game { key, action, .. } && key == "steam:5" && action == "Palette::Play")
+}

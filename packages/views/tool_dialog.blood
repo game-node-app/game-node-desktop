@@ -91,7 +91,12 @@ fn download_note(a: App, r: gn.contract.ToolRelease) -> str {
 
 fn with_percent(text: str, percent: Option<u64>) -> str { if percent is .Some(p) { "$text ($p%)" } else { text.clone() } }
 
+fn tool_working(t: gn.contract.ToolModalView) -> bool {
+    t.operation is .Some(op) && !(op is .Failed { .. })
+}
+
 fn tool_busy(a: App, t: gn.contract.ToolModalView) -> str {
+    if !tool_working(t) { return "" }
     let .Some(op) = t.operation else { return "" }
     match op {
         .Installing { percent, tool, version } => with_percent(a.tp("tools.installingVersion", [("tool", tool.clone()), ("version", version.clone())]), percent)

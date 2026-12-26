@@ -90,10 +90,10 @@ pub fn plugin_data(root: str, plugin: str, account: str) -> str { gn.os.join(gn.
 
 fn trouble_of(why: str) -> gn.plugin.Fault { gn.plugin.fault("storage", why) }
 
-/// Writes a file so that a stop in the middle leaves the old one.
+/// Writes a file so that a stop in the middle leaves the old one. `Fs.write` is whole or nothing
+/// and chooses its own free name, so it does not touch another file of the folder.
 fn write_whole(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { gn.plugin.Fault } {
-    let coming = "$path.new"
-    try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(coming, bytes)?; std.sys.Fs.rename(coming, path)? } catch { _ => fail trouble_of("the value could not be kept") }
+    try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, bytes)? } catch { _ => fail trouble_of("the value could not be kept") }
 }
 
 /// The value of `key` in the parameters, as the JSON text that came.
@@ -134,6 +134,14 @@ fn storage(dir: str, method: str, c: std.json.Cursor) -> str needs { std.sys.Fs 
     }
 }
 
+/// Whether `kind` is the plugin's own: its id and one more part without a dot.
+fn own_kind(plugin: str, kind: str) -> bool {
+    let start = "$plugin."
+    if !kind.starts_with(start) { return false }
+    let rest = kind[start.len()..kind.len()].clone()
+    !rest.is_empty() && !rest.contains(".")
+}
+
 /// Data that plugins share: one file for each kind and the plugin that gave it.
 fn shared_data(root: str, start: gn.plugin_host.Start, method: str, c: std.json.Cursor, now: i64) -> str needs { std.sys.Fs } fails { gn.plugin.Fault } {
     let writes = method == "data.publish" || method == "data.remove"
@@ -143,15 +151,15 @@ fn shared_data(root: str, start: gn.plugin_host.Start, method: str, c: std.json.
     if method == "data.list" {
         let out: Vec<str> = []
         for k in (std.sys.Fs.list(base) ?? []) {
-            if !(scope.contains(k.name) || k.name.starts_with("$own.")) { continue }
+            if !(scope.contains(k.name) || own_kind(own, k.name)) { continue }
             for f in (std.sys.Fs.list(gn.os.join(base, k.name)) ?? []) { if f.name.ends_with(".json") { out.push("{\"kind\":${std.json.encode(k.name)},\"plugin\":${std.json.encode(f.name[0u64..f.name.len() - 5u64].clone())}}") } }
         }
         return "{\"items\":[${std.text.join(out, ",")}]}"
     }
     let kind = given_text(c, "kind")
     if !gn.plugin.valid_id(kind) { fail bad_params("kind") }
-    // Below its own id a plugin may use every kind; the user approved the others.
-    if !kind.starts_with("$own.") && !scope.contains(kind) { fail gn.plugin.fault("permission_denied", kind) }
+    // One level below its own id is the plugin's; the user approved the others.
+    if !own_kind(own, kind) && !scope.contains(kind) { fail gn.plugin.fault("permission_denied", kind) }
     let from = if writes { own.clone() } else { given_text(c, "plugin") }
     if !gn.plugin.valid_id(from) { fail bad_params("plugin") }
     let path = gn.os.join(gn.os.join(base, kind), "$from.json")

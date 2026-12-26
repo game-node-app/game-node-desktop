@@ -352,7 +352,7 @@ fn notice(a: App, l: gn.contract.LibraryView) -> Option<Notice> {
     for x in a.snap.store_accounts {
         if x.state is .NotConnected | .Checking | .SigningIn | .Expired | .CredentialError || is_expired(x.catalog_error) { continue }
         if x.state is .Unreachable || is_unreachable(x.catalog_error) {
-            all.push(Notice { kind: "unreachable", key: "unreachable:${x.provider}:${x.last_synced_at ?? 0}", tone: .Danger, icon: .CloudOff, title: a.t1("Library::Couldn't reach {}", provider_name(a, x.provider)), body: a.t1("Library::We'll try again in {} min. Your games are still available.", "2"), action: a.t("Library::Try now"), msg: .Lib(.Scan) })
+            all.push(Notice { kind: "unreachable", key: "unreachable:${x.provider}:${x.last_synced_at ?? 0}", tone: .Danger, icon: .CloudOff, title: a.t1("Library::Couldn't reach {}", provider_name(a, x.provider)), body: a.t("Library::We'll try again with the next check. Your games are still available."), action: a.t("Library::Try now"), msg: .Lib(.Scan) })
         }
     }
     let found = a.snap.local.recently_added

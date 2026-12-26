@@ -3,7 +3,7 @@ namespace gn.contract
 // The library view the engine publishes.
 
 @derive(Copy, Eq, Show, std.Json)
-pub enum MatchSource { Automatic, Chosen }
+pub enum MatchSource { StoreId, Title, Chosen }
 
 @derive(Eq)
 pub enum MatchStatus {
@@ -123,6 +123,8 @@ pub struct Row {
     pub trouble: Option<PlayTrouble> = .None
     /// All non-hidden copies matching the same GameNode game; empty when unique.
     pub copies: Vec<RowCopy> = []
+    /// Whether the app can start this game now.
+    pub play: Availability = .Available
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -218,6 +220,7 @@ pub enum AchievementSort { MostRecent, Rarest, MostCommon, Name }
 @derive(Eq)
 pub struct AchievementListView {
     pub entry_key: str = ""
+    pub title: str = ""
     pub connected: bool = false
     pub state: Option<AchievementGameState> = .None
     pub last_success_at: Option<i64> = .None
@@ -691,7 +694,11 @@ pub struct LibraryView {
     pub can_save_view: bool = false
     pub catalog: CatalogView = CatalogView {}
     pub scan_progress: Vec<ScanProgress> = []
-    /// Every game, for the command palette: key, title, store, installed, playtime seconds.
+    /// Running games across all entries (including hidden, filtered out or collapsed), newest first.
+    pub running: Vec<RunningGame> = []
+    /// Games that the user left out of the library (`RemoveEntry` without rediscovery).
+    pub excluded_count: u64 = 0
+    /// Every game, for the command palette: key, title, store, installed, running, action, playtime seconds.
     pub palette: Vec<PaletteEntry> = []
     pub home: HomeView = HomeView {}
     pub scanning: bool = false
@@ -708,17 +715,35 @@ pub struct LibraryView {
 }
 
 @derive(Eq)
+pub struct RunningGame {
+    pub key: str
+    pub title: str
+    pub started_at: Option<i64> = .None
+}
+
+@derive(Eq)
 pub struct PaletteEntry {
     pub key: str
     pub title: str
     pub provider_name: str
     pub console: str = ""
     pub installed: bool = false
+    pub running: bool = false
+    pub action: Option<LaunchKind> = .None
     pub seconds: Option<i64> = .None
 }
 
 @derive(Copy, Eq, Show)
 pub enum LaunchKind { Play, Install, Details, Uninstall }
+
+/// What a double click, Enter or the round button of a tile does: Play when it can start now,
+/// else Install when it is not installed and its store can install it.
+pub fn Row.primary_action(r: Row, can_install: bool) -> Option<LaunchKind> {
+    if r.running || r.trouble is .Some(_) { .None }
+    else if r.installed { if r.play.ok() { .Some(.Play) } else { .None } }
+    else if (r.owned || r.shared) && can_install { .Some(.Install) }
+    else { .None }
+}
 @derive(Copy, Eq, Show)
 pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed, FileMissing, EmulatorMissing, NoEmulator }
 

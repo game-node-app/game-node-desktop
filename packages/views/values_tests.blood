@@ -22,6 +22,16 @@ test "a provider has the name of the library, else a readable form of its id" {
     assert capital("") == ""
 }
 
+test "a provider name uses the account name before the library name" {
+    let a = app()
+    a.show(gn.contract.Snapshot {
+        store_accounts: [gn.contract.StoreAccountView { provider: "steam", name: "Steam Account", state: .Connected }]
+        library: .Some(gn.contract.LibraryView { providers: [gn.contract.ProviderCount { id: "steam", name: "Steam" }] })
+    })
+    assert provider_name(a, "steam") == "Steam Account"
+    assert provider_name_of(a.snap, "steam") == "Steam Account"
+}
+
 test "the library says the picture of a provider and whether it installs games" {
     let a = stores()
     assert provider_icon(a, gn.contract.MANUAL_PROVIDER) == .Folder
@@ -32,14 +42,37 @@ test "the library says the picture of a provider and whether it installs games" 
     assert first_store(a) == "Steam"
 }
 
-test "a double click plays or installs, whichever the game can do" {
+test "a double click plays or installs, or opens details when unavailable" {
     let a = app()
-    a.snap.library = .Some(gn.contract.LibraryView { providers: [gn.contract.ProviderCount { id: "steam", name: "Steam", can_install: true }], rows: [
-        gn.contract.Row { key: "steam:1", title: "A", provider: "steam", owned: true }
-        gn.contract.Row { key: "manual:b", title: "B", provider: "manual", owned: true }
-    ] })
+    a.snap.library = .Some(gn.contract.LibraryView {
+        layout: gn.contract.LibraryLayout { detail_open: false }
+        providers: [gn.contract.ProviderCount { id: "steam", name: "Steam", can_install: true }]
+        focused: .Some("manual:b")
+        rows: [
+            gn.contract.Row { key: "steam:1", title: "A", provider: "steam", owned: true, play: .Disabled(.NotInstalled) }
+            gn.contract.Row { key: "manual:b", title: "B", provider: "manual", owned: true, play: .Disabled(.NotInstalled) }
+            gn.contract.Row { key: "manual:missing", title: "Missing", provider: "manual", installed: true, play: .Disabled(.TargetUnavailable) }
+            gn.contract.Row { key: "steam:run", title: "Running", provider: "steam", installed: true, running: true, play: .Disabled(.Running) }
+        ]
+    })
+    // No main action: double click and Enter select the game and open details.
     launch_or_install(mut a, "manual:b")
-    assert a.out.is_empty()
+    assert !a.out.any(|c| c is .Launch { .. })
+    assert a.out.any(|c| c is .Library(.Select { key, .. }) && key == "manual:b")
+    assert a.out.any(|c| c is .Library(.SetDetailOpen(true)))
+    a.out = []
+    activate(mut a)
+    assert !a.out.any(|c| c is .Launch { .. }) && a.out.any(|c| c is .Library(.SetDetailOpen(true)))
+    // Installed DRM-free game whose file is missing opens details instead of launching.
+    a.out = []
+    launch_or_install(mut a, "manual:missing")
+    assert !a.out.any(|c| c is .Launch { .. }) && a.out.any(|c| c is .Library(.SetDetailOpen(true)))
+    // Running game opens details instead of launching.
+    a.out = []
+    launch_or_install(mut a, "steam:run")
+    assert !a.out.any(|c| c is .Launch { .. }) && a.out.any(|c| c is .Library(.SetDetailOpen(true)))
+    // Installable game launches Install.
+    a.out = []
     launch_or_install(mut a, "steam:1")
     assert a.out.len() == 1u64 && a.out[0] is .Launch { kind, .. } && kind is .Install
     let row = gn.contract.Row { key: "steam:1", title: "A", provider: "steam" }
@@ -52,6 +85,9 @@ test "a double click plays or installs, whichever the game can do" {
     row.provider = gn.contract.MANUAL_PROVIDER.clone()
     assert primary_action(a, row) is .None
     row.installed = true
+    row.play = .Disabled(.TargetUnavailable)
+    assert primary_action(a, row) is .None
+    row.play = .Available
     assert primary_action(a, row) == .Some(.Play)
     row.running = true
     assert primary_action(a, row) is .None
@@ -218,4 +254,60 @@ test "the list gives the size a column when it has room or is sorted by it" {
     assert !has_sizes(l, TABLE_MIN) && has_sizes(l, TABLE_MIN + SIZE_W + 12.0)
     l.layout.sort.key = .SizeOnDisk
     assert has_sizes(l, 300.0)
+}
+
+test "ago uses days from 24 hours in English and Portuguese" {
+    let a = app()
+    a.snap.now = 1_000_000
+    a.loc = .En
+    assert ago(a, a.snap.now - 59 * 60) == "59 min ago"
+    assert ago(a, a.snap.now - 23 * 3600) == "23 h ago"
+    assert ago(a, a.snap.now - 24 * 3600) == "1 day ago"
+    assert ago(a, a.snap.now - 47 * 3600) == "1 day ago"
+    assert ago(a, a.snap.now - 49 * 3600) == "2 days ago"
+    a.loc = .PtBr
+    assert ago(a, a.snap.now - 59 * 60) == "há 59 min"
+    assert ago(a, a.snap.now - 23 * 3600) == "há 23 h"
+    assert ago(a, a.snap.now - 24 * 3600) == "há 1 dia"
+    assert ago(a, a.snap.now - 47 * 3600) == "há 1 dia"
+    assert ago(a, a.snap.now - 49 * 3600) == "há 2 dias"
+}
+
+test "unreachable store notice has no invented minute count" {
+    let a = app()
+    let l = gn.contract.LibraryView { providers: [gn.contract.ProviderCount { id: "steam", name: "Steam" }] }
+    a.snap.store_accounts = [gn.contract.StoreAccountView { provider: "steam", name: "Steam", state: .Unreachable }]
+    a.snap.library = .Some(l.clone())
+    let .Some(n) = notice(a, l) else { assert false; return }
+    assert n.kind == "unreachable" && n.title.contains("Steam")
+    for k in 0..n.body.len() { assert !std.text.is_ascii_digit(n.body.byte(k)) }
+}
+
+fn offers_shared(a: App, l: gn.contract.LibraryView) -> bool {
+    match section_of(a, l, "availability") {
+        .Some(s) => s.options.any(|o| o.label == "Family shared")
+        .None => false
+    }
+}
+
+test "Family shared filter is offered only when shared games can exist or the filter is active" {
+    let a = app()
+    let plain = gn.contract.LibraryView { providers: [gn.contract.ProviderCount { id: "epic", name: "Epic" }] }
+    assert !offers_shared(a, plain)
+    let with_store = gn.contract.LibraryView { providers: [gn.contract.ProviderCount { id: "steam", name: "Steam", shared_label: .Some("Steam Family") }] }
+    assert offers_shared(a, with_store)
+    let with_count = gn.contract.LibraryView { filter_counts: gn.contract.FilterCounts { shared: 1u64 } }
+    assert offers_shared(a, with_count)
+    let active = gn.contract.LibraryView { layout: gn.contract.LibraryLayout { filters: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { shared: true } } } }
+    assert offers_shared(a, active)
+}
+
+test "match origin texts distinguish store id, title and year, and user choice" {
+    let a = app()
+    assert a.t("Detail::Matched by the id of the store") == "Matched by the id of the store"
+    assert a.t("Detail::Matched by title and year") == "Matched by title and year"
+    assert a.t("Detail::Chosen by you") == "Chosen by you"
+    a.loc = .PtBr
+    assert a.t("Detail::Matched by the id of the store") != a.t("Detail::Matched by title and year")
+    assert !a.t("Detail::Matched by the id of the store").starts_with("Detail::")
 }

@@ -16,6 +16,8 @@ pub struct Tools {
     modal: Option<gn.contract.ToolModalView> = .None
     /// Grows with every window and job, so late answers fall away.
     seq: u64 = 0
+    cache_runs: u64 = 0
+    cache_failed: u64 = 0
 }
 
 fn releases_key(tool: str, channel: gn.contract.ToolChannel) -> str { "$tool/${channel_word(channel)}" }
@@ -144,7 +146,10 @@ fn install_tool(mut c: Core, mut m: gn.contract.ToolModalView, update: bool) {
 fn tool_event(mut c: Core, e: ToolEvent) {
     match e {
         .Loaded { records, cache } => { c.tools.records = records.clone(); c.tools.cache = cache.clone() }
-        .Cache(cache) => { c.tools.cache = cache.clone() }
+        .Cache { entries, failed, all } => {
+            c.tools.cache = entries.clone()
+            if all || failed > 0u64 { c.tools.cache_runs += 1u64; c.tools.cache_failed = failed }
+        }
         .Fetched { tool, channel, releases } => {
             let key = releases_key(tool, channel)
             if c.tools.waiting.contains(key) { let _ = c.tools.waiting.remove(key) }
@@ -191,7 +196,7 @@ fn tool_event(mut c: Core, e: ToolEvent) {
 fn tool_source(mut c: Core, id: str) { if tool_named(id) is .Some(t) { c.jobs.push(.Open(t.source.clone())) } }
 
 fn tool_publish(mut c: Core) {
-    let v = gn.contract.ToolsView { achievement_icon_cache_bytes: c.tools.icon_bytes }
+    let v = gn.contract.ToolsView { achievement_icon_cache_bytes: c.tools.icon_bytes, cache_runs: c.tools.cache_runs, cache_failed: c.tools.cache_failed }
     for r in c.tools.records { v.installed.push((r.entry.clone(), r.view())) }
     for t in game_tools() { v.catalog.push(gn.contract.ToolCatalogItem { id: t.id.clone(), name: t.name.clone(), kind: t.kind, license: t.license.clone(), source_url: t.source.clone(), config_file: if t.settings.is_empty() { "" } else { t.settings[0].clone() } }) }
     for x in c.tools.cache {

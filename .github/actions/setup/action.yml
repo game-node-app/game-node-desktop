@@ -5,24 +5,45 @@ inputs:
     description: "'true' also downloads the Windows SDK, for a cross-build"
     default: "false"
   cache:
-    description: "'true' keeps the build cache of `scripts/gnb` between runs. Releases do not use it"
+    description: "'true' keeps the build cache of `scripts/gnb` and Blood between runs. Releases do not use it"
     default: "true"
   name:
     description: The name of the build cache, one for each kind of job
     default: common
+  system-deps:
+    description: "'full' installs GUI + net libs, 'net' installs only libsoup/glib, 'minimal' installs only clang/lld/llvm/curl"
+    default: full
+  native-deps:
+    description: "'true' runs `scripts/gnb deps` to fetch wgpu-native and WebView2"
+    default: "true"
 runs:
   using: composite
   steps:
     # These names are for Ubuntu 26.04.
     - name: Install the system packages
       shell: bash
+      env:
+        SYSTEM_DEPS: ${{ inputs.system-deps }}
       run: |
+        pkgs=(clang lld llvm curl ca-certificates)
+        case "$SYSTEM_DEPS" in
+          minimal) ;;
+          net)
+            pkgs+=(pkg-config libsoup-3.0-dev)
+            ;;
+          full)
+            pkgs+=(pkg-config \
+              libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+              libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+              libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev)
+            ;;
+          *)
+            echo "::error::unknown system-deps mode: $SYSTEM_DEPS"
+            exit 1
+            ;;
+        esac
         sudo apt-get update -q
-        sudo apt-get install -q -y --no-install-recommends \
-          clang lld llvm pkg-config curl ca-certificates \
-          libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
-          libfreetype-dev libharfbuzz-dev libfontconfig-dev \
-          libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+        sudo apt-get install -q -y --no-install-recommends "${pkgs[@]}"
 
     # The installer of Blood at the commit of the release, with the archive that this file names. Another
     # version of Blood needs all four values.
@@ -48,14 +69,25 @@ runs:
         echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
         "$HOME/.blood/bin/blood" -V
 
-    # Blood and `scripts/gnb` compare the contents of the sources, so an old cache only costs time.
+    # Blood 0.0.23 stores compiled objects, fetched packages, and workspace verdicts under ~/.cache/blood.
+    # Blood and `scripts/gnb` compare source contents, so a restored cache only skips unchanged work.
     - name: Restore the build cache
       if: inputs.cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/gamenode-blood
-        key: gnb-0.0.23-${{ inputs.name }}-${{ github.sha }}
-        restore-keys: gnb-0.0.23-${{ inputs.name }}-
+        path: |
+          ~/.cache/gamenode-blood
+          ~/.cache/blood/objs
+          ~/.cache/blood/v1/pkgs
+          ~/.cache/blood/v1/ws
+        key: gnb-0.0.23-v2-${{ inputs.name }}-${{ github.sha }}
+        restore-keys: gnb-0.0.23-v2-${{ inputs.name }}-
+
+    - name: Bound Blood object cache
+      if: inputs.cache == 'true'
+      shell: bash
+      run: |
+        "$HOME/.blood/bin/blood" cache prune --max-gb 1 || true
 
     # The SDK comes from Microsoft each time: a cache of a public repository would give it to others.
     - name: Install xwin
@@ -77,6 +109,7 @@ runs:
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
     - name: Download the native libraries
+      if: inputs.native-deps == 'true' || inputs.windows == 'true'
       shell: bash
       env:
         SDK: ${{ inputs.windows == 'true' && '--windows-sdk' || '' }}

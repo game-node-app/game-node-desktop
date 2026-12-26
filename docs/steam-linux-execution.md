@@ -1,8 +1,11 @@
 # Steam Linux execution facts
 
-GameNode reports, for every installed Steam game on Linux, whether it runs natively or through
-Proton. The Steam provider derives the facts from the local Steam client and publishes them as
-record fields. Nothing is guessed, nothing is written to Steam, and no network request is made.
+GameNode reports, for every installed Steam game on Linux, whether it runs natively, through
+Proton, or through another compatibility tool (`compat`), along with whether the choice is Steam's
+default or a per-game override, the installed tool build version, and any pending build switch.
+Scans read the local Steam client without writing Steam files or using the network. When the user
+explicitly chooses a compatibility tool in the detail pane, the Steam plugin can update
+`CompatToolMapping` in `config/config.vdf` atomically only while Steam is closed.
 
 ## Sources and precedence
 
@@ -16,7 +19,9 @@ data folder). Each root is read once per scan.
 | App platforms, launch options and depots | the appinfo cache (`appcache/appinfo/` shards or the single `appcache/appinfo.vdf`), `appinfo/common`, `appinfo/config/launch`, `appinfo/depots` |
 | App default tool | the app's `appinfo/config/app_mappings` and `appinfo/extended/app_mappings` of app `891390` |
 | Built-in tool names and aliases | `appinfo/extended/compat_tools` of app `891390` |
-| Custom tool names | `<steam root>/compatibilitytools.d/<tool>/compatibilitytool.vdf` |
+| Custom tool names & versions | `<steam root>/compatibilitytools.d`, `/usr/local/share/steam/compatibilitytools.d`, `/usr/share/steam/compatibilitytools.d`, and `$STEAM_EXTRA_COMPAT_TOOLS_PATHS` (`compatibilitytool.vdf`, `version`, `toolmanifest.vdf`) |
+| Valve tool versions | `<library>/steamapps/appmanifest_<tool_appid>.acf` -> `<library>/steamapps/common/<installdir>/version` |
+| Pending build switch | `appmanifest_<appid>.acf` `StateFlags` update/staging bits (`2 \| 256 \| 1024 \| 1048576`) or depot/override OS mismatch |
 | Prefix version (last corroboration) | `<library>/steamapps/compatdata/<appid>/version` |
 
 **Platform.** The first of these that is present and consistent wins: the `src` build platform in
@@ -47,9 +52,12 @@ The scan (`packages/plugin_steam/compat.blood`) adds these facts on Linux, and o
 
 | Field | Values |
 | --- | --- |
-| `execution` | `native` or `proton` |
-| `execution_tool` | The tool's proper name, such as `Proton 11.0-3`, `Proton-GE Latest` or `Steam Linux Runtime 3.0`; never a path or a command line |
+| `execution` | `native`, `proton`, or `compat` (non-Proton compatibility tools such as Luxtorpeda or Boxtron) |
+| `execution_tool` | The tool's proper name, such as `Proton 11.0-3`, `Proton-GE Latest`, `Luxtorpeda` or `Steam Linux Runtime 3.0`; never a path or a command line |
 | `execution_short` | The native badge form, `<codename> <version>`, such as `sniper 3.0` or `scout 1.0`; omitted when either part is unknown |
+| `execution_source` | `default` (Steam Play default / app mapping) or `user` (explicit per-game entry in `CompatToolMapping`) |
+| `execution_version` | Installed build version string read from the tool's `version` file (or prefix `version` fallback) |
+| `execution_pending` | `true` when Steam is downloading/staging a build update or the chosen tool disagrees with installed depots |
 | `native_build` | `available` or `unavailable` |
 | `windows_build` | `available` or `unavailable` |
 
@@ -80,8 +88,14 @@ that reads every source replaces or removes them.
 
 The reference client on 2026-12-21 had already moved from the single file to the shard folder.
 
-## Playtime and tracking are separate
+## Compatibility tool editing (`compat.list` / `compat.set`)
 
-These fields describe how Steam *would* run the game. They do not start it, do not change Steam's
-compatibility choice and do not affect process tracking or playtime. GameNode never writes
-`config.vdf`, `compat.vdf` or any other Steam file.
+When the user opens the compatibility tool picker from the Execution section of a Steam game,
+GameNode calls `compat.list` to discover installed Valve tools and custom tools across all
+`compatibilitytools.d` directories and checks `<steam root>/steam.pid` + `/proc/<pid>` to see
+whether Steam is running. Applying a selection calls `compat.set`, which refuses writes with
+`client_running` while Steam is open (preventing Steam from overwriting `config.vdf` on exit).
+When Steam is closed, `compat.set` performs a surgical byte-span edit of `CompatToolMapping` in
+`config/config.vdf`, preserves all unrelated keys and comments verbatim, verifies the resulting
+VDF parses with the exact requested mapping, writes `config/config.vdf.gamenode.bak`, atomically
+replaces `config/config.vdf`, and triggers a library rescan.

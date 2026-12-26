@@ -1,0 +1,235 @@
+/// The order of the pictures after a fast scroll, without a window and without a clock.
+namespace gn.app
+
+/// The covers on a page of the grid with their overscan.
+const PAGE: u64 = 36
+
+fn page(from: u64) -> Vec<gn.views.Want> {
+    let out: Vec<gn.views.Want> = []
+    for n in from..from + PAGE { out.push(gn.views.Want { file: "c$n", path: "c$n.jpg", w: 360u32, h: 480u32 }) }
+    out
+}
+
+/// A loader with a graphics card and readers that work only when the test says so.
+struct Lab { l: Loader = Loader {}, on_card: Map<str, u32> = Map.new(), reads: Vec<str> = [], uploads: u64 = 0, most: u64 = 0, text: u64 = 0, next: u32 = 1u32, now: i64 = 1000 }
+
+fn Lab.want(mut x: Lab, d: Desk, wants: Vec<gn.views.Want>) { x.l.want(d, wants, "signin", "covers", x.now) }
+
+/// A reader reads `count` pictures at most. The files with `bad` in their name cannot be read.
+fn Lab.read(mut x: Lab, d: Desk, count: u64) {
+    for _ in 0..count { let .Some(j) = take(d.todo) else { return }; x.reads.push(j.path.clone()); let _ = d.done.try_send(made(j)) }
+}
+
+fn made(j: Job) -> Picture {
+    if j.text { return Picture { file: "", pixels: [], w: 0u32, h: 0u32, lines: ["text"] } }
+    if j.path.contains("bad") { Picture { file: j.file.clone(), pixels: [], w: 0u32, h: 0u32 } } else { Picture { file: j.file.clone(), pixels: [], w: 1u32, h: 1u32 } }
+}
+
+/// The part of a turn after the events, as the main loop does it.
+fn Lab.turn(mut x: Lab, d: Desk) {
+    let n: u64 = 0
+    for p in x.l.finished(d, x.now) {
+        if p.file.is_empty() { x.text += 1u64; continue }
+        n += 1u64
+        x.on_card.insert(p.file.clone(), x.next)
+        x.l.placed(p.file, ui.ImageId { raw: x.next }, x.now)
+        x.next += 1u32
+    }
+    x.uploads += n
+    x.most = std.num.max<u64>(x.most, n)
+    for (file, _) in x.l.old() { let _ = x.on_card.remove(file) }
+}
+
+/// Turns until nothing is left to do. Answers how many.
+fn Lab.settle(mut x: Lab, d: Desk) -> u64 {
+    for n in 0..1000u64 { if x.l.missing == 0u64 { return n }; x.read(d, 4u64); x.turn(d) }
+    1000u64
+}
+
+fn Lab.shows(x: Lab, wants: Vec<gn.views.Want>) -> bool { !wants.any(|w| !x.on_card.contains(w.file)) }
+
+test "after a fast drag only the pictures on the screen are read" {
+    for games in [1400u64, 10000u64, 50000u64] {
+        let d = Desk.new()
+        let x = Lab {}
+        let last: u64 = 0
+        // One slow reader: a picture each fourth turn. The drag takes one second.
+        for n in 1..=60u64 { last = (games - PAGE) * n / 60u64; x.want(d, page(last)); if n % 4u64 == 0u64 { x.read(d, 1u64) }; x.turn(d) }
+        let before = x.reads.len()
+        assert before <= 15u64
+        assert x.settle(d) < 20u64
+        assert x.shows(page(last))
+        assert x.reads.len() - before <= PAGE
+        // Back to the start in one drag, and a jump to the end.
+        for n in 1..=60u64 { x.want(d, page((games - PAGE) * (60u64 - n) / 60u64)); x.turn(d) }
+        let _ = x.settle(d)
+        assert x.shows(page(0u64))
+        x.want(d, page(games - PAGE))
+        let _ = x.settle(d)
+        assert x.shows(page(games - PAGE))
+        assert x.l.slots.len() <= KEEP + PAGE
+        d.close()
+        Desk.release(move d)
+    }
+}
+
+test "covers load while the bar is held" {
+    let d = Desk.new()
+    let x = Lab {}
+    // A slow drag, six covers further in each turn. The readers finish four of them in a turn.
+    for n in 0..40u64 { x.want(d, page(n * 6u64)); x.read(d, 4u64); x.turn(d) }
+    assert x.uploads > 100u64
+    // A fast drag, then the hand rests on the bar: there is no event any more, and no new `want`.
+    for n in 1..=60u64 { x.want(d, page(n * 150u64)); x.turn(d) }
+    assert !x.shows(page(9000u64))
+    assert x.l.hurry()
+    assert x.settle(d) < 20u64
+    assert x.shows(page(9000u64))
+    d.close()
+    Desk.release(move d)
+}
+
+test "a picture that a reader has when it goes by and comes back is read once" {
+    let d = Desk.new()
+    let x = Lab {}
+    x.want(d, page(0u64))
+    let .Some(j) = take(d.todo) else { assert false; return }
+    x.want(d, page(500u64))
+    x.want(d, page(0u64))
+    let _ = d.done.try_send(made(j))
+    let _ = x.settle(d)
+    assert x.shows(page(0u64))
+    assert !x.reads.contains(j.path) && x.reads.len() == PAGE - 1u64
+    d.close()
+    Desk.release(move d)
+}
+
+test "a picture that went by is not uploaded and is read again later" {
+    let d = Desk.new()
+    let x = Lab {}
+    x.want(d, page(0u64))
+    x.read(d, 1u64)
+    x.want(d, page(500u64))
+    x.turn(d)
+    assert x.uploads == 0u64
+    x.want(d, page(0u64))
+    let _ = x.settle(d)
+    assert x.shows(page(0u64))
+    d.close()
+    Desk.release(move d)
+}
+
+test "a turn uploads few pictures and few stay on the card" {
+    let d = Desk.new()
+    let x = Lab {}
+    for n in 0..40u64 { x.want(d, page(n * PAGE)); let _ = x.settle(d); assert x.on_card.len() <= KEEP; assert x.on_card.len() == x.l.held }
+    assert x.most <= UPLOADS && x.uploads == 40u64 * PAGE
+    d.close()
+    Desk.release(move d)
+}
+
+test "a picture that fails is asked for again after a minute and does not keep the loop busy" {
+    let d = Desk.new()
+    let x = Lab {}
+    let bad: Vec<gn.views.Want> = [gn.views.Want { file: "bad", path: "bad.jpg", w: 360u32, h: 480u32 }]
+    x.want(d, bad)
+    assert x.l.hurry()
+    x.read(d, 1u64)
+    x.turn(d)
+    for _ in 0..100u64 { x.want(d, bad); x.read(d, 1u64); x.turn(d); assert !x.l.hurry() }
+    x.now += 60
+    x.want(d, bad)
+    x.read(d, 1u64)
+    assert x.reads.len() == 1u64
+    x.now += 1
+    x.want(d, bad)
+    x.read(d, 1u64)
+    assert x.reads.len() == 2u64
+    d.close()
+    Desk.release(move d)
+}
+
+test "a slow picture makes the loop quick only for a short time" {
+    let d = Desk.new()
+    let x = Lab {}
+    x.want(d, page(0u64))
+    let quick: u64 = 0
+    for _ in 0..1000u64 { x.turn(d); if x.l.hurry() { quick += 1u64 } }
+    assert quick == QUICK_TURNS
+    // The first picture shows that the readers work again.
+    x.read(d, 1u64)
+    x.turn(d)
+    assert x.l.hurry()
+    let _ = x.settle(d)
+    assert !x.l.hurry()
+    d.close()
+    Desk.release(move d)
+}
+
+test "a window that hides during the load stops the work and loads again" {
+    let d = Desk.new()
+    let x = Lab {}
+    x.want(d, page(0u64))
+    x.read(d, 5u64)
+    x.turn(d)
+    let .Some(j) = take(d.todo) else { assert false; return }
+    d.ask_text("notices")
+    assert x.l.clear(d).len() == 5u64
+    x.on_card = Map.new()
+    // The notices stay; no picture is left to read.
+    let .Some(t) = take(d.todo) else { assert false; return }
+    assert t.text && take(d.todo) is .None && !x.l.hurry()
+    // The window comes back while a reader still has a picture for the old one.
+    x.want(d, page(0u64))
+    let _ = d.done.try_send(made(j))
+    let _ = x.settle(d)
+    x.read(d, 9u64)
+    x.turn(d)
+    assert x.shows(page(0u64)) && x.uploads == 5u64 + PAGE && x.l.held == PAGE
+    d.close()
+    Desk.release(move d)
+}
+
+test "the notices go first and a scroll does not drop them" {
+    let d = Desk.new()
+    let x = Lab {}
+    x.want(d, page(0u64))
+    d.ask_text("notices")
+    x.want(d, page(500u64))
+    x.read(d, 1u64)
+    x.turn(d)
+    assert x.reads == ["notices"] && x.text == 1u64
+    let _ = x.settle(d)
+    assert x.shows(page(500u64)) && x.text == 1u64
+    d.close()
+    Desk.release(move d)
+}
+
+fn read_two(mut x: Lab, d: Desk, todo: std.sync.Shared<std.sync.Mutex<Todo>>, bell: std.sync.Channel<bool>, done: std.sync.Channel<Picture>) needs { std.tasks.Tasks, std.sys.Fs } {
+    scope {
+        let hands: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        // The second file is not there.
+        let wants: Vec<gn.views.Want> = [gn.views.Want { file: "a", path: "=packages/uikit/assets/signin/hades.jpg", w: 360u32, h: 480u32 }, gn.views.Want { file: "b", path: "=packages/uikit/assets/signin/none.jpg", w: 360u32, h: 480u32 }]
+        x.want(d, wants)
+        while d.new_reader() is .Some(_) { hands.push(fork { work(todo, bell, done) }) }
+        assert hands.len() == READERS
+        for _ in 0..1000u64 { if x.l.missing == 0u64 { break }; x.turn(d); try { std.tasks.sleep(std.time.millis(10))? } catch { std.tasks.Cancelled {} => break } }
+        // They end by themselves.
+        for h in move hands { std.tasks.Task.join_ok(move h) }
+    }
+}
+
+test "readers start for work and end after it" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks } {
+        let d = Desk.new()
+        let x = Lab {}
+        assert d.new_reader() is .None
+        read_two(mut x, d, d.todo, d.bell, d.done)
+        assert x.on_card.contains("a") && !x.on_card.contains("b")
+        // New work starts a new one.
+        d.ask_text("notices")
+        assert d.new_reader() is .Some(n) && n == 0u64
+        d.close()
+        Desk.release(move d)
+    }
+}

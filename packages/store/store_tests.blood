@@ -548,3 +548,86 @@ test "a file keeps its data for the next start" {
         provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions {}) } { prepare()?; assert load_library("u")?.cache.entries.len() == 1u64 }
     }
 }
+
+@derive(sql.Row)
+struct TestMigRow { version: i64, name: str, checksum: str }
+@derive(sql.Row)
+struct TestNameRow { name: str }
+@derive(sql.Row)
+struct TestColRow {
+    cid: i64
+    name: str
+    @sql.Row(column: "type")
+    kind: str
+    notnull: i64
+    dflt_value: Option<str>
+    pk: i64
+}
+@derive(sql.Row)
+struct TestFkRow {
+    id: i64
+    seq: i64
+    @sql.Row(column: "table")
+    tbl: str
+    @sql.Row(column: "from")
+    from_col: str
+    @sql.Row(column: "to")
+    to_col: str
+    on_update: str
+    on_delete: str
+    @sql.Row(column: "match")
+    match_rule: str
+}
+@derive(sql.Row)
+struct TestIdxRow { name: str, tbl_name: str }
+@derive(sql.Row)
+struct TestIdxColRow { seqno: i64, cid: i64, name: Option<str> }
+
+fn schema_snapshot() -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<str> = []
+    for row in sql"SELECT version, name, checksum FROM schema_migrations ORDER BY version".query_as<TestMigRow>()? {
+        out.push("mig:${row.version}:${row.name}:${row.checksum}")
+    }
+    let tables = sql"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name".query_as<TestNameRow>()?
+    for t in tables {
+        out.push("tbl:${t.name}")
+        for col in sql.query_as<TestColRow>("PRAGMA table_info(${t.name})", [])? {
+            out.push("col:${t.name}:${col.cid}:${col.name}:${col.kind}:${col.notnull}:${col.dflt_value ?? ""}:${col.pk}")
+        }
+        let fks: Vec<str> = []
+        for fk in sql.query_as<TestFkRow>("PRAGMA foreign_key_list(${t.name})", [])? {
+            fks.push("fk:${t.name}:${fk.tbl}:${fk.from_col}:${fk.to_col}:${fk.on_update}:${fk.on_delete}:${fk.match_rule}")
+        }
+        fks.sort()
+        for f in fks { out.push(f.clone()) }
+    }
+    let idxs = sql"SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name".query_as<TestIdxRow>()?
+    for idx in idxs {
+        let cols: Vec<str> = []
+        for ic in sql.query_as<TestIdxColRow>("PRAGMA index_info(${idx.name})", [])? {
+            cols.push("${ic.seqno}:${ic.name ?? ""}")
+        }
+        out.push("idx:${idx.name}:${idx.tbl_name}:${std.text.join(cols, ",")}")
+    }
+    out
+}
+
+test "a fresh database matches replaying every historical migration" {
+    provide { std.sys.Clock.Live } {
+        let migrated: Vec<str> = []
+        provide { sql.sqlite.Memory } {
+            let _ = sql.migrate(migrations())?
+            migrated = schema_snapshot()?
+        }
+        let fresh: Vec<str> = []
+        provide { sql.sqlite.Memory } {
+            prepare()?
+            // sql.migrate must accept the recorded checksums and report zero pending migrations.
+            assert sql.migrate(migrations())? == 0u64
+            assert sql"PRAGMA integrity_check".scalar<str>()? == "ok"
+            assert count(sql"SELECT count(*) FROM device WHERE id = 1 AND length(name) >= 8 AND restored = 0")? == 1
+            fresh = schema_snapshot()?
+        }
+        assert fresh == migrated
+    }
+}

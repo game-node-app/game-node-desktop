@@ -91,7 +91,7 @@ The application SHALL add a game to the user's GameNode library only after the u
 - **THEN** none of them are added to the user's GameNode library
 
 ### Requirement: Cache the account library
-With a verified session, the application SHALL read every entry of the user's GameNode library, with its status and collections, at sign-in verification and at each rescan, and SHALL keep the last complete read per account. A failed or partial read SHALL keep the previous cache. After any add, edit, status change, collection change or undo, the affected games SHALL be refreshed.
+With a verified session, the application SHALL read every entry of the user's GameNode library, with its status and collections, at sign-in verification and at each rescan, and SHALL keep the last complete read per account. A failed or partial read SHALL keep the previous cache. After a read without an answer, the application SHALL read again after waits that grow to about 5 minutes, at once when the connection is back, and not before a time that GameNode named. After any add, edit, status change, collection change or undo, the affected games SHALL be refreshed.
 
 #### Scenario: Offline after a read
 - **WHEN** the application starts offline after a complete read
@@ -99,6 +99,10 @@ With a verified session, the application SHALL read every entry of the user's Ga
 
 #### Scenario: Partial read
 - **WHEN** reading the account library fails on its third page
+- **THEN** the previous cache stays unchanged, and the read is tried again after a short wait
+
+#### Scenario: Refused read
+- **WHEN** GameNode refuses the read, or its answer cannot be read
 - **THEN** the previous cache stays unchanged and the read is retried at the next rescan
 
 ### Requirement: Undo an add

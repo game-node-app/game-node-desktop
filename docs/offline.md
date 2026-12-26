@@ -48,6 +48,9 @@ Matching asks GameNode for 80 store ids at a time, at most 3 questions at once (
 - While these questions run, covers have fewer places. Together they take at most 5 of the 6 workers for short jobs, so the
   actions of the user still find one.
 
+The list of the account library has the same waits. It is always read as a whole: a part of it never replaces the saved
+one.
+
 ## Where it is
 
 | Part | File |

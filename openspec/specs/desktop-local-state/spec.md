@@ -35,6 +35,10 @@ only the games that it changed.
 - **WHEN** a change has a word or a reference that the model does not know
 - **THEN** the database refuses the whole change and the user sees that it was not saved
 
+#### Scenario: Many changes of the library at once
+- **WHEN** a sync changes thousands of favorites, and the app writes them together
+- **THEN** they are saved in their order, and one that the database refuses takes no other one with it
+
 #### Scenario: A scan without changes
 - **WHEN** a scan finds the same games with the same facts
 - **THEN** no game is written again

@@ -163,6 +163,10 @@ fn actions(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contra
     let install = !r.installed && !(act.install == gn.contract.Availability.Disabled(.NoInstallRule))
     let matched = r.status is .Matched { .. }
     let running = d.running || r.running
+    let (kind, asked): (Option<gn.contract.LaunchKind>, str) = if opening(a, d) is .Some((k, t)) { (.Some(k), t.clone()) } else { (.None, "") }
+    let plays = kind is .Some(.Play)
+    let installs = kind is .Some(.Install)
+    let others = kind is .Some(.Details | .Uninstall)
     v.row("b", ui.Box { h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center }, |mut v| {
         if running {
             v.row("run", ui.Box { h: .Fixed { pt: 36.0 }, gap: 6.0, align: .Center, justify: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), ..gn.uikit.surface(gn.uikit.subtle(gn.uikit.COLOR_SUCCESS), gn.uikit.RADIUS_CONTROL, .Some(gn.uikit.rgb(gn.uikit.COLOR_SUCCESS))) }) }, |mut v| {
@@ -171,13 +175,17 @@ fn actions(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, d: gn.contra
             })
         }
         else if install {
-            gn.uikit.button(mut v, "install", a.t("Detail::Install"), gn.uikit.Btn { kind: .Primary, icon: .Some(.Download), fill: true, disabled: !act.install.ok() }, .Do(.Launch { key: r.key.clone(), kind: .Install }))
-            if act.play.ok() { gn.uikit.icon_button(mut v, "play", .PlayerPlayFilled, a.t("Detail::Play"), gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .Do(.Launch { key: r.key.clone(), kind: .Play })) }
+            gn.uikit.button(mut v, "install", a.t("Detail::Install"), gn.uikit.Btn { kind: .Primary, icon: .Some(.Download), fill: true, disabled: !act.install.ok(), busy: installs }, .Do(.Launch { key: r.key.clone(), kind: .Install }))
+            if installs { tip(mut v, asked) }
+            if act.play.ok() { gn.uikit.icon_button(mut v, "play", if plays { .Loader2 } else { .PlayerPlayFilled }, if plays { asked.clone() } else { a.t("Detail::Play") }, gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .Do(.Launch { key: r.key.clone(), kind: .Play })) }
         }
-        else { gn.uikit.button(mut v, "play", a.t("Detail::Play"), gn.uikit.Btn { kind: .Primary, icon: .Some(.PlayerPlayFilled), fill: true, disabled: !act.play.ok() }, .Do(.Launch { key: r.key.clone(), kind: .Play })) }
+        else {
+            gn.uikit.button(mut v, "play", a.t("Detail::Play"), gn.uikit.Btn { kind: .Primary, icon: .Some(.PlayerPlayFilled), fill: true, disabled: !act.play.ok(), busy: plays }, .Do(.Launch { key: r.key.clone(), kind: .Play }))
+            if plays { tip(mut v, asked) }
+        }
         gn.uikit.icon_button(mut v, "fav", if r.is_favorite { .StarFilled } else { .Star }, a.t(if r.is_favorite { "Library::Remove from favorites" } else { "Library::Add to favorites" }), gn.uikit.IconBtn { kind: .Outlined, size: 36.0, disabled: !matched, color: if r.is_favorite { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_SECONDARY } }, .Lib(.SetFavorites { keys: [r.key.clone()], favorite: !r.is_favorite }))
         if r.installed && !d.install_dir.is_empty() { gn.uikit.icon_button(mut v, "dir", .FolderOpen, a.t(folder_label(r)), gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .Do(.OpenFolder(r.key.clone()))) }
-        gn.uikit.icon_button(mut v, "more", .Dots, a.t("Detail::More actions"), gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .None)
+        gn.uikit.icon_button(mut v, "more", if others { .Loader2 } else { .Dots }, if others { asked } else { a.t("Detail::More actions") }, gn.uikit.IconBtn { kind: .Outlined, size: 36.0 }, .None)
         opens(mut v, .More)
     })
     gn.uikit.button(mut v, "diary", a.t("Diary::Game diary"), gn.uikit.Btn { h: 32.0, icon: .Some(.Notebook), fill: true }, .Diary(r.key.clone()))
@@ -199,13 +207,17 @@ pub fn launch_problem(a: App, e: gn.contract.LaunchError, emulated: bool) -> str
     })
 }
 
+/// What the app asked the system to open for this game, while there is no answer. It shows on the button that asked.
+fn opening(a: App, d: gn.contract.DetailView) -> Option<(gn.contract.LaunchKind, str)> {
+    let .Some(x) = a.snap.launch else { return .None }
+    if x.entry_key != d.row.key || x.failed is .Some(_) { return .None }
+    .Some((x.kind, a.t(match x.kind { .Play => if d.emulated is .Some(_) { "Library::Opening the emulator…" } else { "Library::Opening the game in its store…" }, .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…", .Uninstall => "Library::Opening the store to uninstall…" })))
+}
+
 fn launch_note(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
-    if a.snap.launch is .Some(x) && x.entry_key == d.row.key {
-        let text = if x.failed is .Some(e) {
-            launch_problem(a, e, d.emulated is .Some(_))
-        } else { a.t(match x.kind { .Play => if d.emulated is .Some(_) { "Library::Opening the emulator…" } else { "Library::Opening the game in its store…" }, .Install => "Library::Opening the store to install…", .Details => "Library::Opening the game page in its store…", .Uninstall => "Library::Opening the store to uninstall…" }) }
-        let failed = x.failed is .Some(_)
-        v.col("launch", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.subtle(if failed { gn.uikit.COLOR_DANGER } else { gn.uikit.COLOR_BRAND })), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
+    if a.snap.launch is .Some(x) && x.entry_key == d.row.key && x.failed is .Some(e) {
+        let text = launch_problem(a, e, d.emulated is .Some(_))
+        v.col("launch", ui.Box { h: .Hug, gap: 6.0, style: v.style(ui.Style { bg: .Some(gn.uikit.subtle(gn.uikit.COLOR_DANGER)), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
             if x.handler_offer is .Some(o) {
                 gn.uikit.para(mut v, "t", a.t2("Library::{} is not registered to open {}:// links on this desktop.", o.name, o.scheme), room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
                 gn.uikit.para(mut v, "p", o.appimage, room - 24.0, gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
@@ -216,7 +228,7 @@ fn launch_note(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32
                 })
             } else {
                 gn.uikit.para(mut v, "t", text, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
-                if failed { small_button(mut v, "x", a.t("Library::Dismiss"), .Do(.DismissLaunch)) }
+                small_button(mut v, "x", a.t("Library::Dismiss"), .Do(.DismissLaunch))
             }
         })
     }
@@ -429,6 +441,9 @@ pub fn suggestion_tone(t: gn.contract.SuggestionTone) -> gn.uikit.Tone { match t
 
 pub fn moment(a: App, at: i64) -> str { "${date_text(a, at)}, ${time_text(a, at)}" }
 
+/// The count, the bar, the latest unlock on one line and the time of the answer.
+const ACHIEVEMENTS_H: f32 = 97.8
+
 fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     let r = d.row
     let (source, link) = match d.emulated { .Some(e) => match e.progress { .Some(p) => (p.name.clone(), p.link), .None => (r.provider_name.clone(), gn.contract.ProgressLink.Ready) }, .None => (r.provider_name.clone(), gn.contract.ProgressLink.Ready) }
@@ -436,7 +451,10 @@ fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f3
     section_head(mut v, a.t("Detail::Achievements"), if needs { "" } else { a.t("Detail::See all") }, false, .Do(.LoadAchievements(r.key.clone())))
     let dimmed = gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }
     let small = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
-    v.col("b", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
+    // The answer comes a moment later and takes the room that the box has already.
+    let waits = d.achievements is .None && !needs
+    let ready = d.achievements is .Some(s) && s.state is .Ready
+    v.col("b", ui.Box { h: .Hug, min_h: if waits || ready { ACHIEVEMENTS_H } else { 0.0 }, gap: 8.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
         let text = ""
         if d.achievements is .Some(s) {
             let privacy = s.failure is .Some(e) && e is .Privacy

@@ -113,7 +113,7 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, name: IconName, label: st
         else { b.color }
     v.row(key, box_fixed(b.size, b.size, style), |mut v| {
         if b.disabled { v.describe(ui.DISABLED, label) } else { v.on_click(move msg); v.describe(0u8, label) }
-        icon(mut v, "i", name, b.icon_size, rgb(color), 2.0)
+        spin_icon(mut v, "i", name, b.icon_size, rgb(color))
     })
 }
 

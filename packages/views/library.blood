@@ -1,4 +1,4 @@
-/// The library page: header, tools, filter chips, banners, games and the bar for many games.
+/// The library page: header, tools, filter chips, games, and over them the message and the bar for many games.
 namespace gn.views
 
 pub const PAD: f32 = 24.0
@@ -113,21 +113,23 @@ pub fn library_page(a: App, mut v: ui.View<Msg>) {
     let .Some(l) = a.snap.library else { return }
     let w = a.main_width()
     if !a.covered() { library_keys(l, mut v) }
+    let fit = notice_fit(a, mut v, l, w)
+    let space = notice_space(fit)
     v.stack("lib", ui.Box { w: .Fixed { pt: w }, h: .Fill }, |mut v| {
         v.col("c", ui.Box.fill(), |mut v| {
             let used = header(a, mut v, l)
-            used += banner(a, mut v, l, w)
             used += toolbar(a, mut v, l, w)
             used += chips(a, mut v, l, w)
-            let bare = l.scanning && l.rows.is_empty()
-            if l.scanning { used += scanning(a, mut v, l, w, bare) }
+            if l.scanning && l.total == 0u64 { scanning(a, mut v, l, w); return }
             let h = std.num.max<f32>(60.0, a.body_height() - used)
-            if bare { return }
+            let seen = std.num.max<f32>(60.0, h - space)
             if l.empty is .Some(e) { nothing(a, mut v, l, e, w) }
-            else if l.layout.view is .Grid { a.list_h.store(h.to_u32(), .Relaxed); grid(a, mut v, l, w, h) }
-            else { a.list_h.store((h - 34.0).to_u32(), .Relaxed); table(a, mut v, l, w, h) }
+            else if l.layout.view is .Grid { a.list_h.store(seen.to_u32(), .Relaxed); grid(a, mut v, l, w, h, space) }
+            else { a.list_h.store(std.num.max<f32>(26.0, seen - 34.0).to_u32(), .Relaxed); table(a, mut v, l, w, h, space) }
         })
-        if l.selected.len() >= 2u64 { batch_bar(a, mut v, l, w) }
+        let lift: f32 = 0.0
+        if l.selected.len() >= 2u64 { lift = batch_bar(a, mut v, l, w) + 12.0 }
+        floating_notice(a, mut v, fit, lift)
     })
 }
 
@@ -328,7 +330,7 @@ fn chips(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -> f32
     h
 }
 
-// ---- Banner and scan --------------------------------------------------------------------------
+// ---- Message and scan -------------------------------------------------------------------------
 
 struct Notice { kind: str, key: str, tone: gn.uikit.Tone, icon: gn.uikit.IconName, title: str, body: str, action: str = "", msg: Msg = .None, more: Vec<(str, Msg)> = [], stays: bool = false }
 
@@ -362,32 +364,63 @@ fn notice(a: App, l: gn.contract.LibraryView) -> Option<Notice> {
     .None
 }
 
-fn banner(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -> f32 {
-    let .Some(n) = notice(a, l) else { return 0.0 }
+/// The message over the lower edge of a page: what it needs of the room there. The page below never moves for it.
+struct FloatFit { n: Notice, w: f32, h: f32, room: f32, stacked: bool }
+
+const FLOAT_GAP: f32 = 24.0
+
+fn notice_fit(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -> Option<FloatFit> {
+    let .Some(n) = notice(a, l) else { return .None }
     let i = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }
-    let side = if n.action.is_empty() { 0.0 } else { gn.uikit.measure(mut v, n.action, gn.uikit.Ink { size: 14.0, weight: .Medium }) + 26.0 }
-    for x in n.more { side += gn.uikit.measure(mut v, x.0, gn.uikit.Ink { size: 14.0, weight: .Medium }) + 26.0 + (if side > 0.0 { 12.0 } else { 0.0 }) }
-    let room = w - PAD * 2.0 - 26.0 - 30.0 - (if n.stays { 0.0 } else { 36.0 }) - (if side > 0.0 { side + 12.0 } else { 0.0 })
-    let body_lines = gn.uikit.break_lines(mut v, n.body, room, i, 0u64).len().to_f32()
-    let inner = 18.2 + 2.0 + body_lines * 16.8
-    let h = 26.0 + std.num.max<f32>(inner, if side > 0.0 { 32.0 } else { 24.0 }) + 14.0
-    let border = if n.tone is .Neutral { gn.uikit.COLOR_TEXT_MUTED } else { n.tone.color() }
-    v.row("notice", ui.Box { h: .Fixed { pt: h }, pad: ui.Insets { left: PAD, top: 0.0, right: PAD, bottom: 14.0, specified: true } }, |mut v| {
-        v.row("b", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), ..gn.uikit.surface(if n.tone is .Neutral { gn.uikit.rgb(gn.uikit.COLOR_SURFACE) } else { gn.uikit.subtle(n.tone.color()) }, gn.uikit.RADIUS_MD, .Some(gn.uikit.rgb(border))) }) }, |mut v| {
-            gn.uikit.icon(mut v, "i", n.icon, 18.0, gn.uikit.rgb(border), 2.0)
+    let word = gn.uikit.Ink { size: 14.0, weight: .Medium }
+    let side = if n.action.is_empty() { 0.0 } else { gn.uikit.measure(mut v, n.action, word) + 26.0 }
+    for x in n.more { side += gn.uikit.measure(mut v, x.0, word) + 26.0 + (if side > 0.0 { 12.0 } else { 0.0 }) }
+    let wide = std.num.min<f32>(760.0, w - 32.0)
+    let all = wide - 26.0 - 30.0 - (if n.stays { 0.0 } else { 36.0 })
+    // In a narrow page the buttons go below the text.
+    let stacked = side > 0.0 && all - side - 12.0 < 220.0
+    let room = std.num.max<f32>(80.0, if side > 0.0 && !stacked { all - side - 12.0 } else { all })
+    let lines = gn.uikit.break_lines(mut v, n.body, room, i, 0u64).len().to_f32()
+    let text = 18.2 + 2.0 + lines * 16.8
+    let inner = if stacked { text + 10.0 + 32.0 } else { std.num.max<f32>(text, if side > 0.0 { 32.0 } else { 24.0 }) }
+    .Some(FloatFit { n: move n, w: wide, h: 26.0 + inner, room, stacked })
+}
+
+/// How much of the lower edge the message covers, so that a list can scroll its last line above it.
+fn notice_space(fit: Option<FloatFit>) -> f32 { if fit is .Some(x) { x.h + FLOAT_GAP } else { 0.0 } }
+
+fn notice_buttons(mut v: ui.View<Msg>, n: Notice) {
+    for x in n.more { gn.uikit.button(mut v, "m-${x.0}", x.0, gn.uikit.Btn { kind: .Ghost, h: 32.0 }, x.1.clone()) }
+    if !n.action.is_empty() { gn.uikit.button(mut v, "a", n.action, gn.uikit.Btn { h: 32.0 }, n.msg.clone()) }
+}
+
+/// Draws the message over the page, `lift` above its lower edge.
+fn floating_notice(a: App, mut v: ui.View<Msg>, fit: Option<FloatFit>, lift: f32) {
+    let .Some(x) = fit else { return }
+    let n = x.n
+    a.float_h.store(std.f32.ceil(lift + x.h + FLOAT_GAP + 10.0 + a.h - TOP - a.body_height()).to_u32(), .Relaxed)
+    let tint = if n.tone is .Neutral { gn.uikit.COLOR_TEXT_MUTED } else { n.tone.color() }
+    let ground = if n.tone is .Neutral { gn.uikit.COLOR_SURFACE } else { gn.uikit.over(tint, gn.uikit.SUBTLE_ALPHA, gn.uikit.COLOR_BACKGROUND) }
+    v.col("float", ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: lift + FLOAT_GAP, specified: true } }, |mut v| {
+        v.decorative()
+        let style = v.style(gn.uikit.shadow(ui.Style { blocks_input: true, pad: ui.Insets.xy(12.0, 0.0), ..gn.uikit.surface(gn.uikit.rgb(ground), gn.uikit.RADIUS_POPOVER, .Some(gn.uikit.rgb(tint))) }, gn.uikit.SHADOW_TOAST))
+        v.row("b", ui.Box { w: .Fixed { pt: x.w }, h: .Fixed { pt: x.h }, gap: 12.0, align: .Center, style }, |mut v| {
+            gn.uikit.icon(mut v, "i", n.icon, 18.0, gn.uikit.rgb(tint), 2.0)
             v.col("t", ui.Box { h: .Hug, gap: 2.0 }, |mut v| {
                 gn.uikit.txt_fill(mut v, "t", n.title, gn.uikit.Ink { size: 13.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
-                gn.uikit.para(mut v, "b", n.body, room, i)
+                gn.uikit.para(mut v, "b", n.body, x.room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                if x.stacked { v.row("r", ui.Box { h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }, |mut v| { notice_buttons(mut v, n) }) }
             })
-            for x in n.more { gn.uikit.button(mut v, "m-${x.0}", x.0, gn.uikit.Btn { kind: .Ghost, h: 32.0 }, x.1.clone()) }
-            if !n.action.is_empty() { gn.uikit.button(mut v, "a", n.action, gn.uikit.Btn { h: 32.0 }, n.msg.clone()) }
+            if !x.stacked { v.row("r", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }, |mut v| { notice_buttons(mut v, n) }) }
             if !n.stays { gn.uikit.icon_button(mut v, "x", .X, a.t("Library::Dismiss"), gn.uikit.IconBtn { size: 24.0, icon_size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }, .Dismiss(n.key.clone())) }
         })
     })
-    h
 }
 
-fn scanning(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32, bare: bool) -> f32 {
+fn scan_name(a: App, p: gn.contract.ScanProgress) -> str { if p.provider == gn.contract.FOLDER_SCAN { a.t("Library::DRM-free folders") } else { provider_name(a, p.provider) } }
+
+/// The page of a library without games while a scan looks for them. With games, the scan shows only in the top bar.
+fn scanning(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
     let n = l.scan_progress.len().to_f32()
     let h = 25.0 + 18.2 + (if n > 0.0 { 10.0 + n * 16.8 + (n - 1.0) * 8.0 } else { 0.0 })
     v.col("scanning", ui.Box { h: .Fixed { pt: h }, gap: 10.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_SURFACE)), pad: ui.Insets.all(12.0) }) }, |mut v| {
@@ -400,7 +433,7 @@ fn scanning(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32, bar
             for p in l.scan_progress {
                 let track = w - 24.0 - 120.0 - 40.0 - 20.0
                 v.row("p-${p.provider}", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
-                    v.row("n", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug }, |mut v| { gn.uikit.txt_fill(mut v, "t", if p.provider == gn.contract.FOLDER_SCAN { a.t("Library::DRM-free folders") } else { provider_name(a, p.provider) }, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) })
+                    v.row("n", ui.Box { w: .Fixed { pt: 120.0 }, h: .Hug }, |mut v| { gn.uikit.txt_fill(mut v, "t", scan_name(a, p), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY }) })
                     let (part, color): (f32, u32) = match p.state { .Waiting => (0.0, 0u32), .Scanning => (0.3333, gn.uikit.COLOR_BRAND), .Done => (1.0, gn.uikit.COLOR_SUCCESS), .Failed => (1.0, gn.uikit.COLOR_DANGER) }
                     v.row("b", ui.Box { w: .Fixed { pt: track }, h: .Fixed { pt: 4.0 }, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.radius_round(4.0) }) }, |mut v| {
                         if part > 0.0 { v.rect("f", ui.Box { w: .Fixed { pt: track * part }, h: .Fill, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(color)), radius: gn.uikit.radius_round(4.0) }) }) }
@@ -410,25 +443,22 @@ fn scanning(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32, bar
             }
         })
     })
-    if bare {
-        let cols = columns_in(w, 172.0)
-        let each = (w - PAD * 2.0 - (cols - 1u64).to_f32() * 16.0) / cols.to_f32()
-        let grey = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL })
-        v.col("bones", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, top: 16.0, right: PAD, bottom: 0.0, specified: true }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
-            for r in 0..(12u64 + cols - 1u64) / cols {
-                v.row_ix(r, ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
-                    for c in 0..std.num.min<u64>(cols, 12u64 - r * cols) {
-                        v.col_ix(c, ui.Box { w: .Fixed { pt: each }, h: .Hug, gap: 8.0 }, |mut v| {
-                            v.rect("a", ui.Box { h: .Fixed { pt: 214.0 }, style: grey })
-                            v.rect("b", ui.Box { w: .Fixed { pt: 120.0 }, h: .Fixed { pt: 10.0 }, style: grey })
-                            v.rect("c", ui.Box { w: .Fixed { pt: 80.0 }, h: .Fixed { pt: 8.0 }, style: grey })
-                        })
-                    }
-                })
-            }
-        })
-    }
-    h
+    let cols = columns_in(w, 172.0)
+    let each = (w - PAD * 2.0 - (cols - 1u64).to_f32() * 16.0) / cols.to_f32()
+    let grey = v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL })
+    v.col("bones", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, top: 16.0, right: PAD, bottom: 0.0, specified: true }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
+        for r in 0..(12u64 + cols - 1u64) / cols {
+            v.row_ix(r, ui.Box { h: .Hug, gap: 16.0 }, |mut v| {
+                for c in 0..std.num.min<u64>(cols, 12u64 - r * cols) {
+                    v.col_ix(c, ui.Box { w: .Fixed { pt: each }, h: .Hug, gap: 8.0 }, |mut v| {
+                        v.rect("a", ui.Box { h: .Fixed { pt: 214.0 }, style: grey })
+                        v.rect("b", ui.Box { w: .Fixed { pt: 120.0 }, h: .Fixed { pt: 10.0 }, style: grey })
+                        v.rect("c", ui.Box { w: .Fixed { pt: 80.0 }, h: .Fixed { pt: 8.0 }, style: grey })
+                    })
+                }
+            })
+        }
+    })
 }
 
 // ---- Grid -------------------------------------------------------------------------------------
@@ -455,8 +485,10 @@ fn shown(all: Vec<Line>, at: f32, h: f32) -> (u64, u64, f32) {
     (first, end, if first < all.len() { all[first].y - at } else { 0.0 })
 }
 
-fn grid(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32, h: f32) {
+/// `space` is the room under the last line that the message covers.
+fn grid(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32, h: f32, space: f32) {
     let (all, total) = lines(a, l)
+    total += space
     let at = std.num.clamp<f32>(a.scroll("library"), 0.0, std.num.max<f32>(0.0, total - h))
     let (first, end, top) = shown(all, at, h)
     v.stack("games", ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }, |mut v| {
@@ -588,8 +620,9 @@ fn table_head(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, sizes: bo
     })
 }
 
-fn table(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32, h: f32) {
+fn table(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32, h: f32, space: f32) {
     let (all, total) = lines(a, l)
+    total += space
     let sizes = has_sizes(l, w)
     let inner = std.num.max<f32>(if sizes { TABLE_MIN + SIZE_W + 12.0 } else { TABLE_MIN }, w)
     let vh = h - 34.0
@@ -749,7 +782,8 @@ pub fn reviewable(l: gn.contract.LibraryView) -> Vec<str> {
     [r.key.clone() for r in l.rows if sel.contains(r.key) && r.status is .Unmatched | .Ambiguous { .. }]
 }
 
-fn batch_bar(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
+/// Tells its height.
+fn batch_bar(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) -> f32 {
     let sel = selected_set(l)
     let matched: Vec<str> = []
     let stars: u64 = 0
@@ -809,6 +843,7 @@ fn batch_bar(a: App, mut v: ui.View<Msg>, l: gn.contract.LibraryView, w: f32) {
             }
         })
     })
+    n.to_f32() * 40.0 + 14.0
 }
 
 /// The first store of this computer, as an example for a new library.

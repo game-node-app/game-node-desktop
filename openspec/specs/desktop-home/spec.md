@@ -105,12 +105,12 @@ stores. While the first scan runs, it SHALL show the scan.
 
 ### Requirement: Messages on Home
 Home SHALL show the same message of attention as the library, for example a store sign-in that ended or a
-new version of the app, with its actions. The offer of a finished month SHALL wait while such a message
-shows.
+new version of the app, with its actions. The message SHALL float over the lower edge of the page and
+SHALL NOT move its content.
 
 #### Scenario: Message and month
 - **WHEN** a store sign-in ended and the summary of the last month is ready
-- **THEN** Home shows the message of the store, and offers the summary after the message is gone
+- **THEN** Home offers the summary and shows the message of the store, and nothing moves when the message goes
 
 ### Requirement: Home fits the window
 Home SHALL place its parts in one, two or three columns by the width of the window, and SHALL NOT stretch

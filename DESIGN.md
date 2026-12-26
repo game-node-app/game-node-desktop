@@ -30,6 +30,8 @@ When this document and the code disagree, fix whichever one is wrong in the same
 6. **Dark only.** There is no light theme, theme switcher or premium palette.
 7. **Never block the UI thread.** Loading, scanning and syncing appear as inline status, never as a
    frozen window.
+8. **Nothing moves by itself.** What starts, ends or arrives without an action of the user never pushes the
+   content of a page. It has a place of its own that is always there, or it floats over the page.
 
 ---
 
@@ -138,15 +140,17 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
 ```
 ┌ Top bar · 48 px · drag area ──────────────────────────────────────────────────┐
 ├──────────────┬───────────────────────────────────────────┬────────────────────┤
-│ Sidebar      │ Notices                                   │▏Detail pane        │
-│ 160–360 px   │ Toolbar: search, filters, view            │▏260–520 px         │
-│ (72 closed)  ├───────────────────────────────────────────┤▏                   │
-│              │ Library: grid or list                     │▏                   │
+│ Sidebar      │ Toolbar: search, filters, view            │▏Detail pane        │
+│ 160–360 px   ├───────────────────────────────────────────┤▏260–520 px         │
+│ (72 closed)  │ Library: grid or list                     │▏                   │
+│              │ (a message floats over its lower edge)    │▏                   │
 ├──────────────┴───────────────────────────────────────────┴────────────────────┤
 └ Status bar · 26 px · optional ────────────────────────────────────────────────┘
 ```
 
 - **Top bar.** The program draws the title bar and its window buttons. The empty parts move the window.
+  At the right, one state tells if the app is syncing, checking or up to date. It has a fixed width, and it opens a
+  popover with the check of each store and folder. Background work shows there and in the status bar, not in the page.
 - **Sidebar and detail pane.** The user can resize both; the engine keeps the widths in the layout.
 - **Pages.** Home, library, catalog and sign-in take the same place in the middle. The app opens with Home, unless
   the user chose a part of the library in the settings. Home shows the last game first, then the draw ("What do I
@@ -161,7 +165,7 @@ Shadows use the values of CSS: vertical offset, blur, alpha.
 - **Your month, your year** (`views/summary.blood`). One page for both, with the bars of the last 7 days: only the
   longest bar has its number. It tells that it counts the sessions of this computer, and since when. "More than" and
   "less than" compare whole periods only. In the first week of a month Home offers the last one in one quiet card
-  below the last game, and only while no message is there.
+  below the last game.
 - **Without an account.** The whole app works. A reason to sign in is one quiet card on Home and one entry in
   the sidebar, never a window that stops the user.
 - **Grid.** Tiles are 140, 172 or 216 px wide (small, medium, large), with a cover of 227, 270 or 329 px
@@ -183,7 +187,8 @@ Use what `gn.uikit` has before you create something new.
 | Panel at a control | `popover` |
 | Result of an action | A toast: bottom of the window, ends by itself, never takes focus |
 | A rating | `stars`, with half stars; the value stays next to it as text |
-| Condition that stays | `banner` in the page, `callout` in a dialog |
+| Condition that stays | `floating_notice` over the lower edge of the page, which adds its height to the end of the scroll; `callout` in a dialog |
+| Background work | The state in the top bar and its popover |
 | Nothing to show | `notice` or `empty_state` with the next action |
 
 - These layers already do focus, Escape and stacking. Escape closes only the top layer.
@@ -211,7 +216,7 @@ Use what `gn.uikit` has before you create something new.
 | Focus | A brand ring; inputs change their border |
 | Selected | Quiet accent fill with a brand border or text |
 | Disabled | Faded, "not allowed" pointer, and a reason when the cause is not clear |
-| Busy | The control shows a turning mark; progress is inline, never over the whole window |
+| Busy | The control shows a turning mark and keeps its size and place; progress is inline, never over the whole window |
 | Error | Danger text at the field or in a toast; the other content stays usable |
 
 Motion is minimal. Do not animate layout, covers or scrolling.

@@ -672,3 +672,26 @@ the address of Lutris for that game. It SHALL have no account and no Install act
 #### Scenario: After the scan
 - **WHEN** a scan of Lutris ends
 - **THEN** the copy of the database is deleted and the database of Lutris is unchanged
+
+### Requirement: Linux package manager
+On Linux the plugin of the package manager SHALL list the visible desktop entries of the category Game whose program exists and
+whose entry belongs to exactly one installed package of pacman, dpkg or rpm. An entry with no package, with more than one
+package or with a diversion of dpkg SHALL be left out. The plugin SHALL ask dpkg about many entries in one question, and the
+name of one entry SHALL NOT change the package of another. When the package manager does not run or does not answer in time,
+the scan SHALL fail. When dpkg ends with an error that does not mean "no package", the scan SHALL also fail.
+
+#### Scenario: Many games on Debian or Ubuntu
+- **WHEN** a scan finds desktop entries of 100 games with usual names
+- **THEN** the plugin starts one program to learn their packages, not 100
+
+#### Scenario: An entry without a package
+- **WHEN** one of the entries belongs to no package
+- **THEN** that entry is left out, and the games of the other entries are listed
+
+#### Scenario: An odd file name
+- **WHEN** the name of an entry has a sign that dpkg reads as a pattern
+- **THEN** the plugin asks about that entry alone, and the packages of the other entries stay the same
+
+#### Scenario: The database of dpkg cannot be read
+- **WHEN** dpkg ends with an error because it cannot read its database
+- **THEN** the scan fails, and the installed games stay in the library

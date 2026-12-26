@@ -1,0 +1,82 @@
+/// The sizes of the copies of saves, from the record that Ludusavi keeps beside them (`mapping.yaml`).
+///
+/// The restore plan of Ludusavi 0.31 adds up the sizes of this record and does not measure the copied files, so
+/// both ways give the same number, also when files of a copy are damaged or missing. This reads only the exact
+/// layout that Ludusavi writes for whole copies. A copy that is not in the answer needs the restore plan.
+namespace gn.engine
+
+/// The path in one key of the list of files. None when Ludusavi could read two such paths as one place, or when
+/// the key has escapes: then its plan may count fewer files than the record has.
+fn recorded_path(key: str) -> Option<str> {
+    if key.contains("\\") || key.contains("<") { return .None }
+    let p = key.clone()
+    if key.starts_with("\"") {
+        if key.len() < 2u64 || !key.ends_with("\"") { return .None }
+        p = key[1u64..key.len() - 1u64].clone()
+    }
+    if p.contains("\"") { return .None }
+    let drive = p.len() > 3u64 && p.byte(0u64) >= 'A' && p.byte(0u64) <= 'Z' && p.byte(1u64) == ':' && p.byte(2u64) == '/'
+    if !drive && !p.starts_with("/") { return .None }
+    if p.contains("//") || p.contains("/./") || p.contains("/../") || p.ends_with("/") || p.ends_with("/.") || p.ends_with("/..") { return .None }
+    // Ludusavi cuts blanks of every script at the end of a path.
+    let end = p.byte(p.len() - 1u64)
+    if end <= ' ' || end >= 127u8 { return .None }
+    .Some(p)
+}
+
+/// The size of each whole copy with files, by its id. A line that is not known makes the answer empty.
+fn copy_sizes(text: str) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    let seen: Vec<str> = []
+    let part = ""
+    let id = ""
+    let sum: u64 = 0
+    let sure = false
+    let path = ""
+    // What the next line of a file must be: its path, its hash or its size.
+    let step: u64 = 0
+    let at: u64 = 0
+    let end = text.len()
+    while at < end {
+        let stop = line_end(text, at, end)
+        let line = text[at..stop].clone()
+        at = stop + 1u64
+        if part.is_empty() { if line == "backups:" { part = "copies" }; continue }
+        if step == 1u64 {
+            if !line.starts_with("        hash: ") { return Map.new() }
+            step = 2u64
+        } else if step == 2u64 {
+            if !line.starts_with("        size: ") { return Map.new() }
+            let size = try { std.num.parse_u64(line[14u64..line.len()])? } catch { _ => return Map.new() }
+            if size > std.u64.MAX - sum { sure = false } else { sum += size }
+            step = 0u64
+        } else if line.starts_with("  - name: ") {
+            if part != "copies" { return Map.new() }
+            id = line[10u64..line.len()].clone()
+            for n in 0..id.len() { let b = id.byte(n); if !(std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.') { return Map.new() } }
+            if id.is_empty() || seen.contains(id) { return Map.new() }
+            seen.push(id.clone())
+            sum = 0u64
+            sure = false
+            path = ""
+            part = "copy"
+        } else if part == "copy" && (line.starts_with("    when: ") || line.starts_with("    os: ") || line == "    locked: true" || line == "    files: {}") {
+        } else if part == "copy" && line == "    files:" {
+            part = "files"
+            sure = true
+        } else if part == "files" && line.starts_with("      ") && line.ends_with(":") {
+            let next = recorded_path(line[6u64..line.len() - 1u64].clone())
+            // Ludusavi sorts the paths, so a path that is there twice cannot hide.
+            if next is .Some(p) && (path.is_empty() || std.text.cmp(path, p) is .Less) { path = p.clone() } else { sure = false }
+            step = 1u64
+        } else if (part == "copy" || part == "files") && line == "    registry:" {
+            part = "registry"
+        } else if part == "registry" && line.starts_with("      hash: ") {
+            part = "last"
+        } else if part == "last" && line == "    children: []" {
+            if sure && !path.is_empty() { out.insert(id.clone(), sum) }
+            part = "copies"
+        } else { return Map.new() }
+    }
+    out
+}

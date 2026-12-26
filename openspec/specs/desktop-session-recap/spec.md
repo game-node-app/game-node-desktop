@@ -115,14 +115,10 @@ offer to add the game first.
 - **THEN** the recap offers Add to GameNode in place of the status and the rating
 
 ### Requirement: Copy a picture of the session
-On Windows, the recap SHALL offer to copy a picture of the session to the clipboard, with the game, the
+On Windows and Linux, the recap SHALL offer to copy a picture of the session to the clipboard, with the game, the
 time and the achievements. The window SHALL stay usable while the picture is made, and the app SHALL say
-whether it worked. On Linux the recap SHALL NOT offer it.
+whether it worked. On Linux, the helper SHALL use `wl-copy` on Wayland and `xclip` on X11.
 
-#### Scenario: Copy on Windows
-- **WHEN** the user chooses Copy image on Windows
+#### Scenario: Copy on Windows or Linux
+- **WHEN** the user chooses Copy image
 - **THEN** the picture is in the clipboard, and a message says that it can be pasted
-
-#### Scenario: Linux
-- **WHEN** the recap opens on Linux
-- **THEN** it has no button to copy a picture

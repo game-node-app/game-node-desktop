@@ -29,6 +29,16 @@ uint64_t blood_net_cancel_share(uint64_t handle);
 void blood_net_cancel_trigger(uint64_t handle);
 void blood_net_cancel_release(uint64_t handle);
 
+/* Whether the Windows client may send this request on a connection that an earlier request opened. Only
+ * our own requests that change nothing: on a used connection that the server just closed, nobody could
+ * tell whether a write arrived. It is here so that the tests on Linux reach it. */
+int32_t blood_net_may_share(const uint8_t *method, size_t method_len, const uint8_t *agent, size_t agent_len) {
+    static const char own[] = "GameNode-Desktop";
+    size_t len = sizeof(own) - 1;
+    int reads = (method_len == 3 && memcmp(method, "GET", 3) == 0) || (method_len == 4 && memcmp(method, "HEAD", 4) == 0);
+    return reads && agent_len >= len && memcmp(agent, own, len) == 0 && (agent_len == len || agent[len] == '/');
+}
+
 typedef struct {
     uint8_t *data;
     size_t len;

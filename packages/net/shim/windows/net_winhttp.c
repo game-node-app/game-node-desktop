@@ -24,13 +24,15 @@ typedef struct NetBuf {
     size_t cap;
 } NetBuf;
 
+struct Shared;
+
 typedef struct NetTransfer {
     CRITICAL_SECTION lock;
     int lock_ready;
     HANDLE op_event;
     HANDLE closing_event;
     HINTERNET hSession;
-    int owns_session;
+    struct Shared *shared; /* NULL when the session belongs to this transfer alone */
     HINTERNET hConnect;
     HINTERNET hRequest;
     NetCancel *token;
@@ -375,27 +377,69 @@ static void CALLBACK on_status(
     }
 }
 
-static SRWLOCK g_session_lock = SRWLOCK_INIT;
-static HINTERNET g_session_proxy = NULL;
-static HINTERNET g_session_noproxy = NULL;
+/* Defined in transfer.c. */
+int32_t blood_net_may_share(const uint8_t *method, size_t method_len, const uint8_t *agent, size_t agent_len);
 
-static HINTERNET acquire_shared_session(int use_proxy) {
-    AcquireSRWLockExclusive(&g_session_lock);
-    HINTERNET *slot = use_proxy ? &g_session_proxy : &g_session_noproxy;
-    if (*slot == NULL) {
-        DWORD access = use_proxy ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY;
-        HINTERNET s = WinHttpOpen(L"GameNode-Desktop", access, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
-        if (s == NULL && use_proxy) {
-            s = WinHttpOpen(L"GameNode-Desktop", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
-        }
-        if (s != NULL) {
-            WinHttpSetTimeouts(s, 0, 0, 0, 0);
-            *slot = s;
-        }
+/* Sessions that keep their connections for the next request, one for each agent and choice of proxy. */
+#define SHARED 4
+/* After this time without a request the other side can have forgotten the connections, so a new session
+ * takes over. The clock goes on while the computer sleeps. */
+#define SHARED_REST_MS 30000u
+
+typedef struct Shared {
+    HINTERNET session;
+    wchar_t *agent;
+    int use_proxy;
+    int users;
+    ULONGLONG used;
+} Shared;
+
+static SRWLOCK g_shared_lock = SRWLOCK_INIT;
+static Shared g_shared[SHARED];
+
+static HINTERNET open_session(const wchar_t *agent, int use_proxy) {
+    DWORD access = use_proxy ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY;
+    HINTERNET s = WinHttpOpen(agent, access, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+    if (s == NULL && use_proxy) {
+        s = WinHttpOpen(agent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
     }
-    HINTERNET out = *slot;
-    ReleaseSRWLockExclusive(&g_session_lock);
-    return out;
+    if (s != NULL) WinHttpSetTimeouts(s, 0, 0, 0, 0);
+    return s;
+}
+
+/* NULL when all places are taken, or no session opens. */
+static Shared *take_shared(const wchar_t *agent, int use_proxy) {
+    Shared *found = NULL;
+    HINTERNET old = NULL;
+    AcquireSRWLockExclusive(&g_shared_lock);
+    for (int n = 0; n < SHARED && found == NULL; ++n) {
+        Shared *at = &g_shared[n];
+        if (at->agent == NULL) {
+            at->agent = _wcsdup(agent);
+            if (at->agent == NULL) break;
+            at->use_proxy = use_proxy;
+        }
+        if (at->use_proxy == use_proxy && wcscmp(at->agent, agent) == 0) found = at;
+    }
+    if (found != NULL) {
+        if (found->session != NULL && found->users == 0 && GetTickCount64() - found->used > SHARED_REST_MS) {
+            old = found->session;
+            found->session = NULL;
+        }
+        if (found->session == NULL) found->session = open_session(agent, use_proxy);
+        if (found->session != NULL) found->users++;
+        else found = NULL;
+    }
+    ReleaseSRWLockExclusive(&g_shared_lock);
+    if (old != NULL) WinHttpCloseHandle(old);
+    return found;
+}
+
+static void give_shared(Shared *shared) {
+    AcquireSRWLockExclusive(&g_shared_lock);
+    shared->users--;
+    shared->used = GetTickCount64();
+    ReleaseSRWLockExclusive(&g_shared_lock);
 }
 
 static void close_request_sync(NetTransfer *t) {
@@ -416,9 +460,9 @@ static void free_transfer(NetTransfer *t) {
         WinHttpCloseHandle(t->hConnect);
         t->hConnect = NULL;
     }
-    if (t->hSession != NULL && t->owns_session) {
-        WinHttpCloseHandle(t->hSession);
-    }
+    if (t->shared != NULL) give_shared(t->shared);
+    else if (t->hSession != NULL) WinHttpCloseHandle(t->hSession);
+    t->shared = NULL;
     t->hSession = NULL;
     if (t->token != NULL) {
         blood_net_cancel_release((uint64_t)(uintptr_t)t->token);
@@ -641,19 +685,8 @@ int64_t blood_net_send(
         server_name = host + 1;
     }
 
-    if (wcscmp(w_agent, L"GameNode-Desktop") == 0) {
-        t->hSession = acquire_shared_session(use_proxy != 0);
-        t->owns_session = 0;
-    } else {
-        DWORD access_type = use_proxy != 0 ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY;
-        t->hSession = WinHttpOpen(w_agent, access_type, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
-        if (t->hSession == NULL && use_proxy != 0) {
-            t->hSession = WinHttpOpen(w_agent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                                      WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
-        }
-        t->owns_session = 1;
-        if (t->hSession != NULL) WinHttpSetTimeouts(t->hSession, 0, 0, 0, 0);
-    }
+    if (blood_net_may_share(method, method_len, user_agent, user_agent_len)) t->shared = take_shared(w_agent, use_proxy != 0);
+    t->hSession = t->shared != NULL ? t->shared->session : open_session(w_agent, use_proxy != 0);
     if (t->hSession == NULL) {
         DWORD error = GetLastError();
         free(scratch);

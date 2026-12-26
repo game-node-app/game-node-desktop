@@ -304,3 +304,14 @@ another folder that stood for `Program Files`.
 Not verified: DuckStation, PCSX2, Dolphin, Ryujinx, Eden and Citron (start, time, saves), a save of a PSP game, a real setup of
 RetroArch, ES-DE or EmuDeck, a real launcher as the other program, `gamenode-romhash` with other consoles, and a real account at
 RetroAchievements (tasks 5.6, 8.7, 12.1, 12.2, 16.3, 16.5 and 16.6 of `add-emulated-games`).
+
+## Shared connections to GameNode — not run on Windows yet
+
+`perf/windows-api-connections` was only cross-built on WSL2, and its rule for which requests share a connection has a test on
+Linux. Nobody ran it on Windows. To verify there, with a local test server that counts connections:
+
+- The start with a large library opens a few connections and not one for each request, and the header `User-Agent` still has
+  the version.
+- Each change of the user (POST, PUT, DELETE) opens its own connection, and the server gets it once.
+- After more than 30 s without a request, and after sleep or a change of the network, the next request works without a long wait.
+- The memory in the tray is not higher than in the table in [development.md](development.md).

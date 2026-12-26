@@ -215,7 +215,7 @@ The memory while the files are read was not measured on Windows.
 
 What keeps it low: workers, picture readers and the database exist only while there is work; the library view
 is dropped while no window shows it (`Command.Watch`); achievement lists are read on demand; at most 96
-pictures stay on the GPU; the manifest selects the segment heap. Linux memory was not optimized or measured on
+pictures stay on the GPU, and only pictures that the screen wants now wait for a reader (`packages/app/loader.blood`); the manifest selects the segment heap. Linux memory was not optimized or measured on
 a real GPU.
 
 ## Rules

@@ -188,40 +188,55 @@ pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Cha
     let ready = std.sync.Channel.unbounded<StoreJob>()
     let here = std.sync.Shared.new_atomic<u64>(0u64)
     let known = std.sync.Shared.new_atomic<u64>(FRESH)
+    // The copy to check. The turn lets only one be here.
+    let raws = std.sync.Channel.unbounded<gn.store.RawCopy>()
+    let turn = first_turn()
     scope {
         let hands: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        let checks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         loop {
             // A job that came while the task was ending waits here for the next one.
             let left = std.sync.Channel.len(ready) > 0u64
             match std.sync.Channel.recv_timeout(jobs, if left { SOON } else { YEAR }) {
-                .Ok(job) => { let _ = std.sync.Channel.send(ready, move job) }
+                .Ok(job) => {
+                    if job is .CheckCopy(raw) {
+                        // The check before this one gave its turn back, so it is at its end.
+                        while checks.len() > 0u64 { try { std.tasks.Task.join_ok(checks.pop()?) } catch { std.NotFound { .. } => break } }
+                        let _ = std.sync.Channel.send(raws, raw.clone())
+                        checks.push(fork { if std.sync.Channel.try_recv(raws) is .Ok(raw) { provide { Inbox.Live(msgs) } { check_copy(raw, turn) } }; let _ = std.mem.trim_heap() })
+                    } else { let _ = std.sync.Channel.send(ready, move job) }
+                }
                 .Err(e) => { if e is .Closed { break } }
             }
             if std.sync.Channel.len(ready) == 0u64 || std.sync.Shared.with(here, |a| a.load(.SeqCst)) != 0u64 { continue }
             while hands.len() > 0u64 { try { std.tasks.Task.join_ok(hands.pop()?) } catch { std.NotFound { .. } => break } }
             let _ = std.sync.Shared.with(here, |a| a.fetch_add(1u64, .SeqCst))
-            hands.push(fork { keep(path, ready, msgs, known, REST); let _ = std.sync.Shared.with(here, |a| a.fetch_sub(1u64, .SeqCst)) })
+            hands.push(fork { keep(path, ready, msgs, known, jobs, turn, REST); let _ = std.sync.Shared.with(here, |a| a.fetch_sub(1u64, .SeqCst)) })
         }
         std.sync.Channel.close(ready)
         for h in move hands { std.tasks.Task.join_ok(move h) }
         // What the last task did not see any more.
-        if std.sync.Channel.len(ready) > 0u64 { keep(path, ready, msgs, known, 0u64) }
+        if std.sync.Channel.len(ready) > 0u64 { keep(path, ready, msgs, known, jobs, turn, 0u64) }
+        for h in move checks { std.tasks.Task.join_ok(move h) }
     }
     std.sync.Channel.release(move ready)
+    std.sync.Channel.release(move raws)
+    std.sync.Channel.release(move turn)
     std.sync.Shared.release_atomic(move here)
     std.sync.Shared.release_atomic(move known)
 }
 
 /// `known` is what this run knows about the file: `FRESH` and the values after it. The jobs of `closed_job` run
-/// between two uses of the database, so that they have the file for themselves.
-fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, known: std.sync.Shared<std.sync.Atomic<u64>>, rest: u64) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock } {
+/// between two uses of the database, so that they have the file for themselves. `back` and `turn` are for the check of
+/// a copy, which runs beside this.
+fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, known: std.sync.Shared<std.sync.Atomic<u64>>, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>, rest: u64) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock } {
     provide { Inbox.Live(msgs) } {
         let next: Option<StoreJob> = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => .Some(move job), .Err(_) => return }
         if next is .Some(job) && job is .Log { .. } && std.sync.Channel.len(jobs) == 0u64 { log_job(job); return }
         let state = std.sync.Shared.with(known, |a| a.load(.SeqCst))
         while next is .Some(_) {
             if next is .Some(job) && wants_closed(job) {
-                state = closed_job(job, path, state)
+                state = closed_job(job, path, state, back, turn)
                 next = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => .Some(move job), .Err(_) => .None }
             } else { use_file(path, mut next, jobs, mut state, rest) }
         }

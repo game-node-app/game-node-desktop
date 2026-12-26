@@ -85,8 +85,9 @@ Data is in `~/.local/share/gamenode` or `%LOCALAPPDATA%\GameNode Desktop`: one S
 covers, a daily log, and `copies` with copies of the SQLite file.
 
 The app copies the database once a day, before a migration, before a restore, and when the user asks
-(`packages/store/copies.blood`, `packages/engine/copies.blood`). The keeper does it while the file is closed, and a
-copy gets its name only after `integrity_check`. Without a copy there is no migration. The user goes back to a copy
+(`packages/store/copies.blood`, `packages/engine/copies.blood`). The keeper copies the bytes while the file is closed, and a
+copy gets its name only after `integrity_check`. For a daily copy and for one that the user asked for, that check runs
+in another task, so that the database can be used again; the next copy and a restore wait for it. Without a copy there is no migration. The user goes back to a copy
 in Settings > Backups or from the message about data that cannot be read; the app then starts itself again with
 `--restart`. A file that could not be read stays beside the new one as `gamenode.sqlite3.old-<time>`; the app never
 deletes it. A copy from before a restore stays for at least 30 days, so that the user can try several copies and

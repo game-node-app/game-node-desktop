@@ -170,3 +170,120 @@ test "without a restart by itself, the user is asked to do it" {
     c.handle(.Command(.Copies(.Make)))
     assert c.writes.is_empty()
 }
+
+/// Runs `keep` with these jobs, and gives what it told.
+fn kept(file: str, list: Vec<StoreJob>, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Vec<Msg> needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
+    let (jobs, msgs) = (std.sync.Channel.unbounded<StoreJob>(), messages())
+    let known = std.sync.Shared.new_atomic<u64>(FRESH)
+    for j in list { let _ = std.sync.Channel.send(jobs, j.clone()) }
+    provide { gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } { keep(file, jobs, msgs, known, back, turn, 0u64) }
+    std.sync.Channel.release(move jobs)
+    std.sync.Shared.release_atomic(move known)
+    std.sync.Channel.into_vec(move msgs)
+}
+
+fn is_made(m: Msg) -> bool { m is .Copies(.Made { .. }) }
+
+/// A folder of data with an older daily copy.
+fn with_daily(dir: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error, gn.contract.CopyProblem, std.sys.IoError } {
+    let p = gn.os.DataPaths.at(dir)
+    std.sys.Fs.make_dir_all(p.data_dir())?
+    provide { sql.sqlite.Open(p.database_file(), gn.store.open_options()) } { gn.store.prepare()?; gn.store.finish() }
+    gn.store.make_copy(p.database_file(), p.copies_dir(), .Daily, seconds() - 3 * COPY_DAY, .None, "")?
+    (p.database_file(), p.copies_dir())
+}
+
+test "the database works again before the new copy is checked" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        let t = std.r#test.TempDir.with_prefix("gn-copies")?
+        defer t.close()?
+        let (file, copies) = with_daily(t.path())?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let back = std.sync.Channel.unbounded<StoreJob>()
+        defer std.sync.Channel.release(move back)
+        let turn = first_turn()
+        defer std.sync.Channel.release(move turn)
+        // Nobody takes the check here, and still the jobs after the copy are done.
+        let told = kept(file, [.Boot([]), .DailyCopy, .Write([.Source(.Internal)]), .LoadAchievements { store: "s", account: "a" }, .ListCopies], back, turn, lab)
+        assert told.any(|m| m is .AchievementCache { .. }) && !told.any(is_made)
+        assert source_in(t.path())? == "Internal"
+        // The new copy has no name yet, so nobody can go back to it.
+        assert told.any(|m| m is .Copies(.Listed(list)) && list.len() == 1u64)
+        assert file_names(copies).len() == 2u64 && file_names(copies).any(|n| n.ends_with(".part")) && gn.store.copies_in(copies).len() == 1u64
+        assert std.sync.Channel.len(turn) == 0u64
+        let .Ok(.CheckCopy(raw)) = std.sync.Channel.try_recv(back) else { assert false; return }
+        let msgs = messages()
+        provide { Inbox.Live(msgs) } { check_copy(raw, turn) }
+        assert std.sync.Channel.into_vec(move msgs).any(|m| m is .Copies(.Made { reason, problem }) && reason is .Daily && problem is .None)
+        assert file_names(copies).len() == 2u64 && gn.store.copies_in(copies).len() == 2u64 && std.sync.Channel.len(turn) == 1u64
+        // The change after the copy is not in it.
+        provide { sql.sqlite.Open("$copies/${raw.name}", sql.sqlite.OpenOptions {}) } { assert sql"SELECT count(*) FROM playtime_preferences WHERE source = 'Internal'".scalar<i64>()? == 0 }
+    }
+}
+
+test "a copy that is bad or was not checked leaves the last good one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        let t = std.r#test.TempDir.with_prefix("gn-copies")?
+        defer t.close()?
+        let (file, copies) = with_daily(t.path())?
+        let before = file_names(copies)
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let back = std.sync.Channel.unbounded<StoreJob>()
+        defer std.sync.Channel.release(move back)
+        let turn = first_turn()
+        defer std.sync.Channel.release(move turn)
+        let _ = kept(file, [.Boot([]), .DailyCopy], back, turn, lab)
+        let .Ok(.CheckCopy(raw)) = std.sync.Channel.try_recv(back) else { assert false; return }
+        // The disk breaks the copy before the check.
+        let part = "$copies/${raw.name}.part"
+        let bytes = std.sys.Fs.read(part)?
+        std.sys.Fs.write(part, bytes[0u64..bytes.len() / 2u64].to_vec())?
+        let msgs = messages()
+        provide { Inbox.Live(msgs) } { check_copy(raw, turn) }
+        assert std.sync.Channel.into_vec(move msgs).any(|m| m is .Copies(.Made { reason, problem }) && reason is .Daily && problem is .Some(.Damaged))
+        assert file_names(copies) == before && std.sync.Channel.len(turn) == 1u64
+        // The program stops before the check. The next start removes the half copy and makes a new one.
+        let _ = kept(file, [.Boot([]), .DailyCopy], back, turn, lab)
+        assert file_names(copies).len() == 2u64 && std.sync.Channel.len(turn) == 0u64
+        give_turn(turn)
+        let _ = std.sync.Channel.try_recv(back)
+        let _ = kept(file, [.Boot([])], back, turn, lab)
+        assert file_names(copies) == before
+        // The program is at its end: nobody takes the check, so the keeper does it.
+        std.sync.Channel.close(back)
+        let told = kept(file, [.Boot([]), .DailyCopy], back, turn, lab)
+        assert told.any(|m| m is .Copies(.Made { reason, problem }) && reason is .Daily && problem is .None)
+        assert gn.store.copies_in(copies).len() == 2u64 && file_names(copies).len() == 2u64 && std.sync.Channel.len(turn) == 1u64
+    }
+}
+
+test "copies, a restore and the end keep their order" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        let t = std.r#test.TempDir.with_prefix("gn-copies")?
+        defer t.close()?
+        let (file, copies) = with_daily(t.path())?
+        let old = gn.store.copies_in(copies)[0].id.clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let (jobs, msgs) = (std.sync.Channel.unbounded<StoreJob>(), messages())
+        // The second daily copy has nothing to do, and the restore waits for the copies before it. Then the program ends.
+        let list: Vec<StoreJob> = [.Boot([]), .DailyCopy, .DailyCopy, .MakeCopy, .Write([.Source(.Internal)]), .ReplaceData(.Some(old.clone())), .Write([.Source(.Store)])]
+        for j in list { let _ = std.sync.Channel.send(jobs, j.clone()) }
+        std.sync.Channel.close(jobs)
+        provide { gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } { keep_task(file, jobs, msgs) }
+        std.sync.Channel.release(move jobs)
+        let steps: Vec<str> = []
+        for m in std.sync.Channel.into_vec(move msgs) {
+            match m { .Copies(.Made { reason, problem }) => steps.push("${if reason is .Daily { "daily" } else { "asked" }} ${problem is .None}"), .Copies(.Replaced(problem)) => steps.push("replaced ${problem is .None}"), _ => {} }
+        }
+        assert steps == ["daily true", "asked true", "replaced true"]
+        let kept = gn.store.copies_in(copies)
+        assert kept.len() == 4u64 && kept.any(|c| c.id == old) && kept.any(|c| c.reason is .Restore)
+        assert !file_names(copies).any(|n| n.contains(".part")) && !file_names(t.path()).any(|n| n.contains(".part-") || n.contains(".new-"))
+        // The old data is back, and the present data of then is in the copy before the restore.
+        provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } { assert sql"SELECT count(*) FROM playtime_preferences WHERE source IS NOT NULL AND source = 'Internal'".scalar<i64>()? == 0 }
+        for c in kept { if c.reason is .Restore { provide { sql.sqlite.Open("$copies/${c.id}", sql.sqlite.OpenOptions {}) } { assert sql"SELECT source FROM playtime_preferences".scalar<str>()? == "Internal" } } }
+    }
+}

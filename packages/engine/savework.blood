@@ -95,11 +95,13 @@ fn has_failure(v: std.json.Value) -> bool {
     }
 }
 
+fn still_open(g: gn.store.LocalGame) -> LocalError { if is_emulator_owner(g.r.id) { bad(.EmulatorRunning, "the emulator is open") } else { bad(.GameRunning, "game is running") } }
+
 fn stopped(g: gn.store.LocalGame) -> () needs { gn.os.Desk } fails { LocalError } {
     let list = try { gn.os.Desk.processes([])? } catch { _ => fail bad(.StopUnknown, "cannot confirm game is stopped") }
     // A game of a store has no list of programs, so every program in its folder counts.
     let any = g.r.executable.is_empty() && !g.r.root.is_empty()
-    for p in list { if (any && !p.exe.is_empty() && holds(g.r.root, p.exe)) || g.r.gameplay.any(|exe| same_text(exe, p.exe)) { fail bad(.GameRunning, "game is running") } }
+    for p in list { if (any && !p.exe.is_empty() && holds(g.r.root, p.exe)) || g.r.gameplay.any(|exe| same_text(exe, p.exe)) { fail still_open(g) } }
 }
 
 /// The two folders of a game below the place for copies: its store and its id. An id that is no good name for
@@ -315,11 +317,21 @@ fn store_save(g: gn.store.LocalGame, at: StorePlace, dest: str, tool: SaveTool) 
     if known is .None { let same = m.exact(g.r.title); if same.len() == 1u64 { known = .Some(same[0].clone()) } }
     let .Some(x) = known else { return .None }
     let rules = ManifestGame { definition: store_rules(x.definition, at.root), ..x }
-    let s = preview(tool, g, save_for(g, rules, m.hash), dest)?
+    .Some(sized(preview(tool, g, save_for(g, rules, m.hash), dest)?))
+}
+
+/// The rule of an emulator, or of one of its games.
+fn emulator_save(g: gn.store.LocalGame, x: EmulatorPlace, dest: str, tool: SaveTool) -> gn.store.Save needs { gn.os.Desk, std.sys.Fs, std.sys.Random } fails { LocalError } {
+    let settings = match emulator_settings(x.places, x.definition, x.program) { .Some(f) => f.1.clone(), .None => "" }
+    sized(preview(tool, g, gn.store.Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: g.r.title.clone() }, hash: PLACES_RULE.clone(), definition: place_rules(x, settings) }, dest)?)
+}
+
+/// Saves that are large are copied only when the user wants it.
+fn sized(move s: gn.store.Save) -> gn.store.Save needs { std.sys.Fs } {
     let size: u64 = 0
     for f in s.p.files { size += try { std.sys.Fs.stat(f)?.len } catch { _ => 0u64 } }
     if size > AUTOMATIC_LIMIT { s.p.automatic = .Some(false) }
-    .Some(s)
+    s
 }
 
 fn newest(v: std.json.Value, title: str) -> str {
@@ -460,8 +472,8 @@ fn save_job(j: LocalJob) needs { Inbox, gn.os.Desk, std.sys.Fs, std.sys.Random, 
         .MakeSave { game, wish, dest, tool } => {
             try { tell(.SaveMade { save: .Some(make_one(game, wish, dest, tool)?), error: "" }) } catch { LocalError { text, .. } => tell(.SaveMade { save: .None, error: text }) }
         }
-        .FindSaves { game, place, dest, tool, period, seconds } => {
-            let save: Option<gn.store.Save> = try { store_save(game, place, dest, tool)? } catch { LocalError { text, .. } => { Inbox.put(.Note("saves not found: $text")); .None } }
+        .FindSaves { game, place, emulator, dest, tool, period, seconds } => {
+            let save: Option<gn.store.Save> = try { match emulator { .Some(x) => .Some(emulator_save(game, x, dest, tool)?), .None => store_save(game, place, dest, tool)? } } catch { LocalError { text, .. } => { Inbox.put(.Note("saves not found: $text")); .None } }
             tell(.SavesFound { id: game.r.id.clone(), save, period: period.clone(), seconds })
         }
         .Backup { work, exec } => { let (w, meta) = back_up_now(work, exec); tell(.BackupDone { work: w, meta }) }

@@ -40,6 +40,7 @@ fn step(name: str, value: str) -> gn.views.Msg {
         "discard" => .Show(.DiscardDraft)
         "game-title" => .Show(.GameTitle(value.clone()))
         "game-folders" => .Do(.Emulation(.PickFolder))
+        "game-import" => .Do(.Emulation(.OpenImport(value.clone())))
         "emulator-form" => .EditEmulator(value.clone())
         "stop-folder" => .Show(.RemoveGameFolder(value.clone()))
         "remove-plugin" => .Show(.RemovePlugin(value.clone()))
@@ -113,6 +114,7 @@ fn flags() -> Flags needs { std.sys.Env } {
     for n in 0..args.len() {
         let next = if n + 1u64 < args.len() { args[n + 1u64].clone() } else { "" }
         match args[n] {
+            "--no-progress" => { f.scenario.no_progress = true }
             "--signed-out" => { f.scenario.signed_out = true }
             "--first-run" => { f.scenario.first_run = true }
             "--pt" => { f.scenario.pt_br = true }

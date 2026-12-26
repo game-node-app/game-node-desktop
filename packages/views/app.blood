@@ -511,7 +511,7 @@ fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) {
         .Saves(key) => {
             a.values.insert("save-files", "")
             a.set_text("save-path", "")
-            let title = if profile_of(a, registration_id(key)) is .Some(p) { p.title } else { "" }
+            let title = if profile_of(a, saves_id(a, key)) is .Some(p) { p.title } else { "" }
             a.set_text("save-title", title)
         }
         _ => {}

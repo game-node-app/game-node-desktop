@@ -160,6 +160,8 @@ pub struct AchievementRecord {
     pub unlocked_at: Option<i64> = .None
     /// Percent in hundredths, so the type stays comparable: `1234` is 12.34%.
     pub global_centi: Option<u64> = .None
+    /// What RetroAchievements gives for it; a store has no points.
+    pub points: Option<u64> = .None
     pub position: u64 = 0
 }
 
@@ -182,6 +184,8 @@ pub struct AchievementListView {
     /// The saved list could not be read, and the counts are those of the summary.
     pub unreadable: bool = false
     pub provider_name: str = ""
+    /// Always `Ready` for a store.
+    pub link: ProgressLink = .Ready
     pub has_provider_page: bool = false
     pub achievements: Vec<AchievementRecord> = []
 }

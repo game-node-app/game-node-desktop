@@ -211,7 +211,7 @@ pub fn local_error(a: App, text: str) -> str {
         .NotHere => "drmFree.problemNotHere", .BadTarget => "drmFree.problemBadTarget", .Changed => "drmFree.problemChanged"
         .PickerFailed => "drmFree.problemPickerFailed", .GameListMissing => "drmFree.problemGameListMissing", .FolderUnreadable => "drmFree.problemFolderUnreadable"
         .Overlap => "drmFree.problemOverlap", .DiskFailed => "drmFree.problemDiskFailed", .LinkInBackup => "drmFree.problemLinkInBackup"
-        .StopUnknown => "drmFree.problemStopUnknown", .GameRunning => "drmFree.problemGameRunning", .NeedsPlace => "drmFree.problemNeedsPlace"
+        .StopUnknown => "drmFree.problemStopUnknown", .GameRunning => "drmFree.problemGameRunning", .EmulatorRunning => "drmFree.problemEmulatorRunning", .NeedsPlace => "drmFree.problemNeedsPlace"
         .HelperMissing => "drmFree.problemHelperMissing", .HelperFailed => "drmFree.problemHelperFailed", .ChooseProfile => "drmFree.problemChooseProfile"
         .PreviewFailed => "drmFree.problemPreviewFailed", .VersionMissing => "drmFree.problemVersionMissing", .RestorePreviewFailed => "drmFree.problemRestorePreviewFailed"
         .RecoveryFailed => "drmFree.problemRecoveryFailed", .RestorePartial => "drmFree.problemRestorePartial", .Busy => "drmFree.problemBusy"

@@ -29,7 +29,7 @@ fn diary_input(mut w: World, x: gn.contract.DiaryInput) {
 fn diary(mut w: World, key: str) -> Option<gn.contract.DiaryView> {
     let .Some(row) = w.m.row(key) else { return .None }
     let now = w.snap.now
-    let d = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: row.running, total_seconds: row.playtime.seconds, total_from_store: row.playtime.source is .Store, can_protect: row.installed && !w.s.linux, share_blocked: w.m.network_block() }
+    let d = gn.contract.DiaryView { entry_key: key.clone(), title: row.title.clone(), provider_name: row.provider_name.clone(), cover_file: row.cover_file.clone(), running: row.running, total_seconds: row.playtime.seconds, total_from_store: row.playtime.source is .Store, can_protect: row.installed && !w.s.linux && (row.provider != EMULATED || w.snap.local.emulated_saves.any(|x| x.entry_key == key)), share_blocked: w.m.network_block() }
     // A game that was never played has an empty diary.
     if row.playtime.last_played_at is .None { return .Some(d) }
     let day = 24 * HOUR
@@ -55,6 +55,7 @@ fn diary(mut w: World, key: str) -> Option<gn.contract.DiaryView> {
     ]
     if d.can_protect {
         let owner = gn.contract.save_owner(key)
+        for x in w.snap.local.emulated_saves { if x.entry_key == key { owner = x.owner.clone() } }
         w.snap.local.versions.retain(|v| v.installation != owner)
         for (n, at) in [(1u64, now - 1100), (2u64, now - day - HOUR + 70), (3u64, now - 9 * day + 3 * HOUR + 70)] {
             w.snap.local.versions.push(gn.contract.BackupVersion { id: "copy-$n", label: "copy $n", installation: owner.clone(), profile: "p-$owner", destination: "D:\\Backups\\GameNode", created_at: .Some(at), bytes: 61_000_000u64 + n * 1_300_000u64, reason: .Some(.AfterSession), play_seconds: .Some(6000) })

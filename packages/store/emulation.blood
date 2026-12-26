@@ -8,9 +8,12 @@ struct PickRow { owner: str, emulator_id: str, core: str }
 @derive(sql.Row)
 struct GameFolderRow { id: str, path: str, console: str, removed: bool, read_at: Option<i64> }
 @derive(sql.Row)
-struct EmulatedGameRow { id: str, folder_id: str, path: str, size_bytes: u64, title: str, title_by_user: Option<str>, console: str, removed: bool, missing_since: Option<i64> }
+struct EmulatedGameRow { id: str, folder_id: str, path: str, size_bytes: u64, title: str, title_by_user: Option<str>, console: str, removed: bool, missing_since: Option<i64>, modified_ns: i64, hash: Option<str>, retroachievements_id: Option<u64> }
 @derive(sql.Row)
-struct EmulatedMatchRow { id: str, title: str, console: str, game_id: Option<u64>, name: Option<str>, release_year: Option<i64>, cover_url: Option<str> }
+struct EmulatedMatchRow { id: str, title: str, console: str, game_id: Option<u64>, name: Option<str>, release_year: Option<i64>, cover_url: Option<str>, retroachievements_id: Option<u64> }
+
+@derive(sql.Row)
+struct OfferRow { id: str }
 
 fn save_emulator(tx: sql.Tx, e: Emulator) needs { sql.Db } fails { sql.Error } {
     run(tx, sql"INSERT INTO emulators (id, definition, name, program, flatpak, chosen) VALUES (${e.id}, ${filled(e.definition)}, ${e.name}, ${e.program}, ${e.flatpak}, ${e.chosen}) ON CONFLICT (id) DO UPDATE SET definition = excluded.definition, name = excluded.name, program = excluded.program, flatpak = excluded.flatpak, chosen = excluded.chosen")?
@@ -41,7 +44,7 @@ fn save_game_folder(tx: sql.Tx, f: GameFolder) needs { sql.Db } fails { sql.Erro
 }
 
 fn save_emulated_games(tx: sql.Tx, list: Vec<EmulatedGame>) needs { sql.Db } fails { sql.Error } {
-    for g in list { run(tx, sql"INSERT INTO emulated_games (id, folder_id, path, size_bytes, title, title_by_user, console, removed, missing_since) VALUES (${g.id}, ${g.folder}, ${g.path}, ${g.size}, ${g.title}, ${g.given}, ${g.console}, ${g.removed}, ${g.missing}) ON CONFLICT (id) DO UPDATE SET folder_id = excluded.folder_id, path = excluded.path, size_bytes = excluded.size_bytes, title = excluded.title, title_by_user = excluded.title_by_user, console = excluded.console, removed = excluded.removed, missing_since = excluded.missing_since")? }
+    for g in list { run(tx, sql"INSERT INTO emulated_games (id, folder_id, path, size_bytes, title, title_by_user, console, removed, missing_since, modified_ns, hash, retroachievements_id) VALUES (${g.id}, ${g.folder}, ${g.path}, ${g.size}, ${g.title}, ${g.given}, ${g.console}, ${g.removed}, ${g.missing}, ${g.modified}, ${g.hash}, ${g.achievements}) ON CONFLICT (id) DO UPDATE SET folder_id = excluded.folder_id, path = excluded.path, size_bytes = excluded.size_bytes, title = excluded.title, title_by_user = excluded.title_by_user, console = excluded.console, removed = excluded.removed, missing_since = excluded.missing_since, modified_ns = excluded.modified_ns, hash = excluded.hash, retroachievements_id = excluded.retroachievements_id")? }
 }
 
 fn save_emulated_matches(tx: sql.Tx, account: str, list: Vec<EmulatedMatch>) needs { sql.Db } fails { sql.Error } {
@@ -49,7 +52,7 @@ fn save_emulated_matches(tx: sql.Tx, account: str, list: Vec<EmulatedMatch>) nee
     for m in list {
         let game: Option<u64> = match m.game { .Some(g) => .Some(g.id), .None => .None }
         if m.game is .Some(g) { save_game(tx, g)? }
-        run(tx, sql"INSERT OR REPLACE INTO emulated_game_matches (account_id, emulated_game_id, title, console, game_id) VALUES (${account}, ${m.id}, ${m.title}, ${m.console}, ${game})")?
+        run(tx, sql"INSERT OR REPLACE INTO emulated_game_matches (account_id, emulated_game_id, title, console, game_id, retroachievements_id) VALUES (${account}, ${m.id}, ${m.title}, ${m.console}, ${game}, ${m.achievements})")?
     }
 }
 
@@ -67,8 +70,9 @@ fn load_emulation(tx: sql.Tx) -> EmulationDocs needs { sql.Db } fails { sql.Erro
     out.picks = picks_of(tx.query_as<PickRow>(sql"SELECT emulated_game_id AS owner, emulator_id, core FROM emulated_game_emulators ORDER BY emulated_game_id")?)
     for f in tx.query_as<GameFolderRow>(sql"SELECT * FROM game_folders ORDER BY rowid")? { out.folders.push(GameFolder { id: f.id.clone(), path: f.path.clone(), console: f.console.clone(), removed: f.removed, read_at: f.read_at }) }
     for g in tx.query_as<EmulatedGameRow>(sql"SELECT * FROM emulated_games ORDER BY id")? {
-        out.games.push(EmulatedGame { id: g.id.clone(), folder: g.folder_id.clone(), path: g.path.clone(), size: g.size_bytes, title: g.title.clone(), given: g.title_by_user.clone(), console: g.console.clone(), removed: g.removed, missing: g.missing_since })
+        out.games.push(EmulatedGame { id: g.id.clone(), folder: g.folder_id.clone(), path: g.path.clone(), size: g.size_bytes, title: g.title.clone(), given: g.title_by_user.clone(), console: g.console.clone(), removed: g.removed, missing: g.missing_since, modified: g.modified_ns, hash: g.hash.clone(), achievements: g.retroachievements_id })
     }
+    out.closed = tx.query_as<OfferRow>(sql"SELECT id FROM closed_offers ORDER BY id")?.map(|r| r.id.clone())
     out
 }
 
@@ -76,12 +80,12 @@ fn load_emulated_matches(tx: sql.Tx, account: str) -> Vec<EmulatedMatch> needs {
     let platforms: Map<u64, Vec<str>> = Map.new()
     for p in tx.query_as<GameText>(sql"SELECT p.game_id AS game_id, p.name AS value FROM game_platforms p WHERE p.game_id IN (SELECT game_id FROM emulated_game_matches WHERE account_id = ${account}) ORDER BY p.game_id, p.position")? { platforms.push_entry(p.game_id, p.value.clone()) }
     let out: Vec<EmulatedMatch> = []
-    for x in tx.query_as<EmulatedMatchRow>(sql"SELECT m.emulated_game_id AS id, m.title AS title, m.console AS console, m.game_id AS game_id, g.name AS name, g.release_year AS release_year, g.cover_url AS cover_url FROM emulated_game_matches m LEFT JOIN games g ON g.id = m.game_id WHERE m.account_id = ${account} ORDER BY m.emulated_game_id")? {
+    for x in tx.query_as<EmulatedMatchRow>(sql"SELECT m.emulated_game_id AS id, m.title AS title, m.console AS console, m.game_id AS game_id, g.name AS name, g.release_year AS release_year, g.cover_url AS cover_url, m.retroachievements_id AS retroachievements_id FROM emulated_game_matches m LEFT JOIN games g ON g.id = m.game_id WHERE m.account_id = ${account} ORDER BY m.emulated_game_id")? {
         let game: Option<gn.library.Game> = match x.game_id {
             .Some(id) => .Some(gn.library.Game { id, name: x.name.clone() ?? "", release_year: x.release_year, cover_url: x.cover_url.clone(), platforms: platforms.lookup(id) ?? [] })
             .None => .None
         }
-        out.push(EmulatedMatch { id: x.id.clone(), title: x.title.clone(), console: x.console.clone(), game })
+        out.push(EmulatedMatch { id: x.id.clone(), title: x.title.clone(), console: x.console.clone(), game, achievements: x.retroachievements_id })
     }
     out
 }

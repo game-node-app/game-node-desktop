@@ -49,7 +49,7 @@ struct Began { pid: u32, key: str, at: i64 }
 /// How long after a start its process may stay unseen.
 const BEGAN_WAITS: i64 = 15
 
-/// How processes of an entry count. With `by_start`, only what the app started counts. A DRM-free game lists its executables. With `program`, only a process of exactly
+/// How processes of an entry count. With `by_start`, only what the app started or what names its game counts. A DRM-free game lists its executables. With `program`, only a process of exactly
 /// that program counts, and none when it is empty. `named` is how a rule says the name of the game.
 struct Watched { key: str, dir: str, program: Option<str> = .None, provider: str, store_id: str, by_app: bool, named: str = "", manual: bool, by_start: bool = false, gameplay: Vec<str> = [], launchers: Vec<str> = [], game_id: Option<u64>, depth: u64 = 0 }
 
@@ -78,6 +78,7 @@ pub struct Play {
     pub sent: Map<str, gn.store.Sent> = Map.new()
     owners: Map<u32, str> = Map.new()
     began: Vec<Began> = []
+    pub outside: Outside = Outside {}
     floor: i64 = 0
     gen: u64 = 0
     listing: bool = false
@@ -111,7 +112,7 @@ fn play_loaded(mut c: Core, d: gn.store.PlayDocs) {
     for s in d.sent { c.play.sent.insert(sent_key(s.provider, s.game_id), s.clone()) }
     c.play.summary = d.summary.clone()
     measured_loaded(mut c, d)
-    emulated_loaded(mut c, d.emulated)
+    emulated_loaded(mut c, d.emulated, d.progress_account)
     ratings_loaded(mut c, d.ratings)
     c.local.inferred = Map.new()
     for n in d.names { c.local.inferred.insert(n.0.clone(), n.1.clone()) }
@@ -184,7 +185,7 @@ fn began_now(c: Core, list: Vec<gn.os.Process>) -> Map<u32, str> {
 fn is_followed(c: Core, key: str) -> bool { c.play.runs.contains(key) || c.play.began.any(|b| b.key == key) }
 
 fn has_watched(c: Core) -> bool {
-    if !c.play.began.is_empty() { return true }
+    if !c.play.began.is_empty() || outside_possible(c) { return true }
     for e in c.m.entries.values_view() {
         if e.provider == EMULATED { continue }
         if e.installed && !c.m.excluded.contains(e.key) { return true }
@@ -198,9 +199,9 @@ fn watched(c: Core) -> Vec<Watched> {
     let taken = transferred_keys(c)
     for e in c.m.entries.values_view() {
         if !e.installed || c.m.excluded.contains(e.key) || taken.contains(e.key) { continue }
-        // Only a start tells that an emulated game runs, so the others need no look.
+        // Only a start or the arguments of its emulator tell that an emulated game runs, so the others need no look.
         let by_start = e.provider == EMULATED
-        if by_start && !is_followed(c, e.key) { continue }
+        if by_start && !is_followed(c, e.key) && !is_told(c, e.key) { continue }
         let manual = e.provider == MANUAL
         let by_app = false
         for s in c.stores { if s.info.id == e.provider { by_app = linux && s.info.process_rules is .Some(_) } }
@@ -232,7 +233,8 @@ fn owner_of_exe(p: gn.os.Process, exe: str, list: Vec<Watched>) -> str {
 }
 
 /// The entry of every process, itself or through its parents. `began` are the processes that the app started for a
-/// game: they and their children belong to that game, whatever folder their program is in.
+/// game, and those whose arguments name one: they and their children belong to that game, whatever folder their
+/// program is in.
 fn attribute(list: Vec<gn.os.Process>, all: Vec<Watched>, before: Map<u32, str>, began: Map<u32, str>) -> Map<u32, str> {
     if all.is_empty() { return Map.new() }
     let has_launchers = all.any(|w| !w.launchers.is_empty())
@@ -363,8 +365,11 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
     rest_unseen(mut c)
     let blind = c.now - c.play.looked > UNSEEN_MOST
     c.play.looked = c.now
+    let began = outside_told(mut c, list)
+    for (pid, key) in began_now(c, list).entries() { began.insert(pid, key.clone()) }
     let all = watched(c)
-    c.play.owners = attribute(list, all, c.play.owners, began_now(c, list))
+    c.play.owners = attribute(list, all, c.play.owners, began)
+    outside_look(mut c, list)
     let now = c.now
     let live: Map<str, (i64, Vec<u32>)> = Map.new()
     for p in list {

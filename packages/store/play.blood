@@ -43,6 +43,7 @@ fn load_play(tx: sql.Tx, account: str) -> PlayDocs needs { sql.Db } fails { sql.
         out.names.push((x.local_game_id.clone(), Inferred { revision: x.revision, game }))
     }
     out.emulated = load_emulated_matches(tx, account)?
+    out.progress_account = tx.scalar_opt<str>(sql"SELECT retroachievements_account FROM accounts WHERE id = ${account} AND retroachievements_account IS NOT NULL")? ?? ""
     out
 }
 
@@ -78,7 +79,7 @@ fn save_elsewhere(tx: sql.Tx, account: str, list: Vec<Elsewhere>) needs { sql.Db
 @derive(sql.Row)
 struct AchievementGameRow { store_game_id: str, state: str, unlocked: u64, total: u64, latest_id: Option<str>, latest_name: Option<str>, latest_at: Option<i64>, read_at: Option<i64>, tried_at: i64, failure: Option<str>, in_portuguese: bool }
 @derive(sql.Row)
-struct AchievementRow { id: str, position: u64, name: str, description: str, hidden: bool, icon: Option<str>, icon_locked: Option<str>, unlocked: bool, unlocked_at: Option<i64>, rarity: Option<u64>, icon_base: Option<str> }
+struct AchievementRow { id: str, position: u64, name: str, description: str, hidden: bool, icon: Option<str>, icon_locked: Option<str>, unlocked: bool, unlocked_at: Option<i64>, rarity: Option<u64>, points: Option<u64>, icon_base: Option<str> }
 
 fn icon_dir(url: str) -> Option<str> {
     if !url.starts_with("https://") && !url.starts_with("http://") { return .None }
@@ -131,8 +132,8 @@ pub fn load_achievements(store: str, account: str) -> Vec<(str, AchGame)> needs 
 
 /// The achievements of one game.
 pub fn load_achievement_list(store: str, account: str, game: str) -> Vec<gn.contract.AchievementRecord> needs { sql.Db } fails { sql.Error } {
-    let rows = sql"SELECT a.id AS id, a.position AS position, a.name AS name, a.description AS description, a.hidden AS hidden, a.icon AS icon, a.icon_locked AS icon_locked, a.unlocked AS unlocked, a.unlocked_at AS unlocked_at, a.rarity AS rarity, g.icon_base AS icon_base FROM achievements a JOIN achievement_games g ON g.id = a.game WHERE g.store = ${store} AND g.store_account_id = ${account} AND g.store_game_id = ${game} ORDER BY a.position, a.id".query_as<AchievementRow>()?
-    [gn.contract.AchievementRecord { id: r.id.clone(), name: r.name.clone(), description: r.description.clone(), hidden: r.hidden, icon_file: join_base(r.icon.clone(), r.icon_base.clone()), icon_gray_file: join_base(r.icon_locked.clone(), r.icon_base.clone()), unlocked: r.unlocked, unlocked_at: r.unlocked_at, global_centi: r.rarity, position: r.position } for r in rows]
+    let rows = sql"SELECT a.id AS id, a.position AS position, a.name AS name, a.description AS description, a.hidden AS hidden, a.icon AS icon, a.icon_locked AS icon_locked, a.unlocked AS unlocked, a.unlocked_at AS unlocked_at, a.rarity AS rarity, a.points AS points, g.icon_base AS icon_base FROM achievements a JOIN achievement_games g ON g.id = a.game WHERE g.store = ${store} AND g.store_account_id = ${account} AND g.store_game_id = ${game} ORDER BY a.position, a.id".query_as<AchievementRow>()?
+    [gn.contract.AchievementRecord { id: r.id.clone(), name: r.name.clone(), description: r.description.clone(), hidden: r.hidden, icon_file: join_base(r.icon.clone(), r.icon_base.clone()), icon_gray_file: join_base(r.icon_locked.clone(), r.icon_base.clone()), unlocked: r.unlocked, unlocked_at: r.unlocked_at, global_centi: r.rarity, points: r.points, position: r.position } for r in rows]
 }
 
 /// What a game gave in a time: how many achievements, and the one that the fewest players have.
@@ -150,7 +151,7 @@ pub fn load_unlocked(store: str, account: str, from: i64, to: i64) -> Vec<Unlock
 
 fn same_ach_row(old: AchievementRow, r: gn.contract.AchievementRecord, icon: Option<str>, icon_locked: Option<str>) -> bool {
     let eff_rarity: Option<u64> = match r.global_centi { .Some(x) => .Some(x), .None => old.rarity }
-    old.position == r.position && old.name == r.name && old.description == r.description && old.hidden == r.hidden && old.icon == icon && old.icon_locked == icon_locked && old.unlocked == r.unlocked && old.unlocked_at == r.unlocked_at && old.rarity == eff_rarity
+    old.position == r.position && old.name == r.name && old.description == r.description && old.hidden == r.hidden && old.icon == icon && old.icon_locked == icon_locked && old.unlocked == r.unlocked && old.unlocked_at == r.unlocked_at && old.rarity == eff_rarity && old.points == r.points
 }
 
 fn save_achievements(tx: sql.Tx, store: str, account: str, games: Vec<AchSave>) needs { sql.Db } fails { sql.Error } {
@@ -169,13 +170,13 @@ fn save_achievements(tx: sql.Tx, store: str, account: str, games: Vec<AchSave>) 
             for r in g.game.list {
                 let icon = strip_base(r.icon_file.clone(), base.clone())
                 let icon_locked = strip_base(r.icon_gray_file.clone(), base.clone())
-                run(tx, sql"INSERT INTO achievements (game, id, position, name, description, hidden, icon, icon_locked, unlocked, unlocked_at, rarity) VALUES (${id}, ${r.id}, ${r.position}, ${r.name}, ${r.description}, ${r.hidden}, ${icon}, ${icon_locked}, ${r.unlocked}, ${r.unlocked_at}, ${r.global_centi})")?
+                run(tx, sql"INSERT INTO achievements (game, id, position, name, description, hidden, icon, icon_locked, unlocked, unlocked_at, rarity, points) VALUES (${id}, ${r.id}, ${r.position}, ${r.name}, ${r.description}, ${r.hidden}, ${icon}, ${icon_locked}, ${r.unlocked}, ${r.unlocked_at}, ${r.global_centi}, ${r.points})")?
             }
             continue
         }
         // Diff against existing rows to avoid rewriting unchanged achievements and fragmenting B-trees.
         let before: Map<str, AchievementRow> = Map.new()
-        let prev_rows = tx.query_as<AchievementRow>(sql"SELECT a.id AS id, a.position AS position, a.name AS name, a.description AS description, a.hidden AS hidden, a.icon AS icon, a.icon_locked AS icon_locked, a.unlocked AS unlocked, a.unlocked_at AS unlocked_at, a.rarity AS rarity, NULL AS icon_base FROM achievements a WHERE a.game = ${id}")?
+        let prev_rows = tx.query_as<AchievementRow>(sql"SELECT a.id AS id, a.position AS position, a.name AS name, a.description AS description, a.hidden AS hidden, a.icon AS icon, a.icon_locked AS icon_locked, a.unlocked AS unlocked, a.unlocked_at AS unlocked_at, a.rarity AS rarity, a.points AS points, NULL AS icon_base FROM achievements a WHERE a.game = ${id}")?
         for row in move prev_rows {
             before.insert(row.id.clone(), move row)
         }
@@ -185,7 +186,7 @@ fn save_achievements(tx: sql.Tx, store: str, account: str, games: Vec<AchSave>) 
             if before.remove(r.id) is .Some(old) {
                 if same_ach_row(old, r, icon.clone(), icon_locked.clone()) { continue }
             }
-            run(tx, sql"INSERT INTO achievements (game, id, position, name, description, hidden, icon, icon_locked, unlocked, unlocked_at, rarity) VALUES (${id}, ${r.id}, ${r.position}, ${r.name}, ${r.description}, ${r.hidden}, ${icon}, ${icon_locked}, ${r.unlocked}, ${r.unlocked_at}, ${r.global_centi}) ON CONFLICT (game, id) DO UPDATE SET position = excluded.position, name = excluded.name, description = excluded.description, hidden = excluded.hidden, icon = excluded.icon, icon_locked = excluded.icon_locked, unlocked = excluded.unlocked, unlocked_at = excluded.unlocked_at, rarity = coalesce(excluded.rarity, achievements.rarity)")?
+            run(tx, sql"INSERT INTO achievements (game, id, position, name, description, hidden, icon, icon_locked, unlocked, unlocked_at, rarity, points) VALUES (${id}, ${r.id}, ${r.position}, ${r.name}, ${r.description}, ${r.hidden}, ${icon}, ${icon_locked}, ${r.unlocked}, ${r.unlocked_at}, ${r.global_centi}, ${r.points}) ON CONFLICT (game, id) DO UPDATE SET position = excluded.position, name = excluded.name, description = excluded.description, hidden = excluded.hidden, icon = excluded.icon, icon_locked = excluded.icon_locked, unlocked = excluded.unlocked, unlocked_at = excluded.unlocked_at, rarity = coalesce(excluded.rarity, achievements.rarity), points = excluded.points")?
         }
         for gone in before.keys_view() {
             run(tx, sql"DELETE FROM achievements WHERE game = ${id} AND id = ${gone}")?

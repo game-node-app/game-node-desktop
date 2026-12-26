@@ -58,6 +58,8 @@ pub struct PlayDocs {
     pub summary: Option<gn.contract.SyncSummary> = .None
     pub names: Vec<(str, Inferred)> = []
     pub emulated: Vec<EmulatedMatch> = []
+    /// The account of RetroAchievements whose progress is saved; empty for none.
+    pub progress_account: str = ""
     pub measured: Vec<MeasuredSent> = []
     pub elsewhere: Vec<Elsewhere> = []
     pub ratings: Vec<WaitingRating> = []
@@ -166,12 +168,25 @@ pub struct EmulatedGame {
     pub console: str
     pub removed: bool = false
     pub missing: Option<i64> = .None
+    /// The time of the file, in nanoseconds. With another size or time the hash is made again.
+    pub modified: i64 = 0
+    /// The hash of RetroAchievements; empty when the file gives none, and nothing when it was not read yet.
+    pub hash: Option<str> = .None
+    /// The game on RetroAchievements that has this hash.
+    pub achievements: Option<u64> = .None
 }
 pub fn EmulatedGame.key(g: EmulatedGame) -> str { gn.contract.entry_key(gn.contract.EMULATED_PROVIDER, g.id) }
 
 /// The catalog game for a title on a console. No game means that none fits.
 @derive(std.Json)
-pub struct EmulatedMatch { pub id: str, pub title: str, pub console: str, pub game: Option<gn.library.Game> = .None }
+pub struct EmulatedMatch {
+    pub id: str
+    pub title: str
+    pub console: str
+    pub game: Option<gn.library.Game> = .None
+    /// The answer is for this id of RetroAchievements, and not for the title.
+    pub achievements: Option<u64> = .None
+}
 
 pub struct EmulationDocs {
     pub emulators: Vec<Emulator> = []
@@ -180,6 +195,8 @@ pub struct EmulationDocs {
     pub picks: Vec<(str, gn.emulation.Pick)> = []
     pub folders: Vec<GameFolder> = []
     pub games: Vec<EmulatedGame> = []
+    /// The offers to take over games that the user closed.
+    pub closed: Vec<str> = []
 }
 
 // --- plugins -----------------------------------------------------------------------------------
@@ -338,7 +355,11 @@ pub enum Change {
     GameEmulator { game: str, pick: Option<gn.emulation.Pick> }
     GameFolder(GameFolder)
     EmulatedGames(Vec<EmulatedGame>)
+    /// A new file was an older game, so its own row goes.
+    DropEmulatedGame(str)
     EmulatedMatches { account: str, list: Vec<EmulatedMatch> }
+    ProgressAccount { account: str, name: str }
+    CloseOffer(str)
 
     Tools(ToolList)
 

@@ -97,3 +97,11 @@ test "the emulated games of the mock have every kind of trouble, and a watched p
     w.send(.Emulation(.Watch(true)))
     assert w.snap.emulation.emulators.len() == 4u64 && w.snap.emulation.consoles.any(|x| x.missing)
 }
+
+test "an emulated game has the same counts in its details and in its list" {
+    let w = World.new(Scenario { library: "emulated" }, 1_800_000_000)
+    let key = gn.contract.entry_key(EMULATED, "castle")
+    w.send(.Library(.Select { key: key.clone(), mode: .Replace }))
+    w.send(.LoadAchievements(key))
+    assert w.snap.library is .Some(l) && l.detail is .Some(d) && d.achievements is .Some(s) && w.snap.achievements is .Some(a) && a.all == s.total && a.unlocked == s.unlocked && a.all == a.achievements.len()
+}

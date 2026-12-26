@@ -1024,6 +1024,23 @@ const EMULATED: str = """
     ALTER TABLE measured_submissions ADD COLUMN platform_id INTEGER NOT NULL DEFAULT 6;
     """
 
+const RECOGNISED: str = """
+    -- The time of the file, and what was found in it. The hash is empty when the file gives none.
+    ALTER TABLE emulated_games ADD COLUMN modified_ns INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE emulated_games ADD COLUMN hash TEXT;
+    ALTER TABLE emulated_games ADD COLUMN retroachievements_id INTEGER;
+    -- The answer of GameNode was for this id, and not for the title.
+    ALTER TABLE emulated_game_matches ADD COLUMN retroachievements_id INTEGER;
+    -- The account of RetroAchievements that the saved achievements of the emulated games belong to.
+    ALTER TABLE accounts ADD COLUMN retroachievements_account TEXT;
+    ALTER TABLE achievements ADD COLUMN points INTEGER CHECK (points >= 0);
+    """
+
+const OFFERS: str = """
+    -- An offer to take over the games of another program that the user closed, by the program and its folder.
+    CREATE TABLE closed_offers (id TEXT PRIMARY KEY) STRICT;
+    """
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "tables", up: TABLES.clone() }, sql.Migration { version: 2, name: "session recap", up: RECAP.clone() }
@@ -1032,10 +1049,11 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 7, name: "restored copies", up: RESTORED.clone() }
         sql.Migration { version: 8, name: "updates of the app", up: UPDATES.clone() }, sql.Migration { version: 9, name: "sizes and moods", up: SIZES_AND_MOODS.clone() }
         sql.Migration { version: 10, name: "summary", up: SUMMARY.clone() }, sql.Migration { version: 11, name: "changes that wait for GameNode", up: WAITING.clone() }
-        sql.Migration { version: 12, name: "emulated games", up: EMULATED.clone() }
+        sql.Migration { version: 12, name: "emulated games", up: EMULATED.clone() }, sql.Migration { version: 13, name: "recognised games", up: RECOGNISED.clone() }
+        sql.Migration { version: 14, name: "closed offers", up: OFFERS.clone() }
     ]
 }
-const NEWEST: i64 = 12
+const NEWEST: i64 = 14
 
 /// Applies runtime memory tuning (2 MiB page cache cap instead of 16 MiB default).
 pub fn tune() -> () needs { sql.Db } {

@@ -11,8 +11,17 @@ const STAT_H: f32 = 80.4
 /// bare id.
 pub fn registration_id(key: str) -> str { if key.contains(":") { gn.contract.save_owner(key) } else { key.clone() } }
 
+/// Who has the saves of an emulated game; nothing for one that the app cannot protect.
+fn emulated_saves(a: App, key: str) -> Option<gn.contract.EmulatedSaves> { for x in a.snap.local.emulated_saves { if x.entry_key == key { return .Some(x.clone()) } }; .None }
+
+/// The owner of the saves of a game: the game itself, or the emulator that keeps the saves of all its games together.
+fn saves_id(a: App, key: str) -> str { match emulated_saves(a, key) { .Some(x) => x.owner.clone(), .None => registration_id(key) } }
+
 /// The app can copy the saves of this game: of a game of a store only while it is installed, on Windows.
-fn has_saves(a: App, r: gn.contract.Row) -> bool { gn.contract.is_manual_key(r.key) || (a.snap.info.windows && r.installed && !gn.contract.is_emulated_key(r.key)) }
+fn has_saves(a: App, r: gn.contract.Row) -> bool {
+    if gn.contract.is_emulated_key(r.key) { return emulated_saves(a, r.key) is .Some(_) }
+    gn.contract.is_manual_key(r.key) || (a.snap.info.windows && r.installed)
+}
 
 /// DRM-free games and watched folders work only on Windows.
 fn has_local(a: App) -> bool { a.snap.info.windows }
@@ -208,7 +217,7 @@ fn pills(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     }
     if gn.contract.is_manual_key(r.key) { all.push(PillText { text: a.t("Detail::DRM-free"), tone: .Neutral, icon: .Some(.Folder) }) }
     if r.shared && !r.owned { all.push(PillText { text: a.t("Library::Family shared"), tone: .Neutral, icon: .Some(.UsersGroup) }) }
-    if protected(a, registration_id(r.key)) { all.push(PillText { text: a.t("Detail::Saves protected"), tone: .Success, icon: .Some(.ShieldCheck) }) }
+    if protected(a, saves_id(a, r.key)) { all.push(PillText { text: a.t("Detail::Saves protected"), tone: .Success, icon: .Some(.ShieldCheck) }) }
     if r.status is .Matched { .. } { all.push(PillText { text: a.t("Detail::Matched"), tone: .Neutral, icon: .Some(.Link) }) }
     if r.hidden { all.push(PillText { text: a.t("Library::Hidden"), tone: .Neutral, icon: .Some(.EyeOff) }) }
     pill_lines(mut v, all, room)
@@ -369,7 +378,9 @@ pub fn moment(a: App, at: i64) -> str { "${date_text(a, at)}, ${time_text(a, at)
 
 fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {
     let r = d.row
-    section_head(mut v, a.t("Detail::Achievements"), a.t("Detail::See all"), false, .Do(.LoadAchievements(r.key.clone())))
+    let (source, link) = match d.emulated { .Some(e) => match e.progress { .Some(p) => (p.name.clone(), p.link), .None => (r.provider_name.clone(), gn.contract.ProgressLink.Ready) }, .None => (r.provider_name.clone(), gn.contract.ProgressLink.Ready) }
+    let needs = link is .SignedOut | .NotConnected
+    section_head(mut v, a.t("Detail::Achievements"), if needs { "" } else { a.t("Detail::See all") }, false, .Do(.LoadAchievements(r.key.clone())))
     let dimmed = gn.uikit.Ink { size: 14.0, color: gn.uikit.COLOR_TEXT_DIMMED }
     let small = gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }
     v.col("b", ui.Box { h: .Hug, gap: 8.0, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(12.0, 8.0) }) }, |mut v| {
@@ -388,12 +399,18 @@ fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f3
                     let when = if u.unlocked_at is .Some(at) { " · ${moment(a, at)}" } else { "" }
                     gn.uikit.para(mut v, "u", "${a.t("Library::Latest unlock")}: ${u.name}$when", room - 24.0, small)
                 }
-                if s.failure is .Some(_) { gn.uikit.para(mut v, "e", if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", r.provider_name) } else { a.t("Library::Achievements could not be updated. Showing the last saved data.") }, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
+                if s.failure is .Some(_) { gn.uikit.para(mut v, "e", if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", source) } else { a.t("Library::Achievements could not be updated. Showing the last saved data.") }, room - 24.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_WARNING }) }
                 if s.last_success_at is .Some(at) { gn.uikit.txt_fill(mut v, "at", a.t1("Library::Updated {}", moment(a, at)), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
                 return
             }
-            text = if s.state is .None { a.t("Library::This game has no achievements.") } else if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", r.provider_name) } else { a.t("Library::Achievements could not be loaded.") }
+            text = if s.state is .None { a.t("Library::This game has no achievements.") } else if privacy { a.t("Library::{store} privacy settings prevent reading these achievements.").replace("{store}", source) } else { a.t("Library::Achievements could not be loaded.") }
         }
+        else if needs {
+            gn.uikit.para(mut v, "t", progress_needs(a, source, link), room - 24.0, dimmed)
+            progress_button(a, mut v, link)
+            return
+        }
+        else if d.emulated is .Some(_) { text = a.t(if link is .Unreachable { "Library::Achievements could not be loaded." } else { "Library::Loading achievements…" }) }
         else {
             let state: gn.contract.StoreAccountState = .NotConnected
             for x in a.snap.store_accounts { if x.provider == r.provider { state = x.state } }
@@ -401,6 +418,13 @@ fn achievements(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f3
         }
         gn.uikit.para(mut v, "t", text, room - 24.0, dimmed)
     })
+}
+
+/// What the user must do first to see achievements that come through GameNode.
+fn progress_needs(a: App, source: str, link: gn.contract.ProgressLink) -> str { a.t(if link is .SignedOut { "Library::Sign in to GameNode to see your {store} achievements." } else { "Library::Connect {store} to your GameNode account to see achievements." }).replace("{store}", source) }
+
+fn progress_button(a: App, mut v: ui.View<Msg>, link: gn.contract.ProgressLink) {
+    if link is .SignedOut { small_button(mut v, "in", a.t("Shell::Sign in"), .Go(.SignIn)) } else { small_button(mut v, "connect", a.t("Library::Open connections"), .Do(.OpenWeb(.Connections))) }
 }
 
 fn on_this_pc(a: App, mut v: ui.View<Msg>, d: gn.contract.DetailView, room: f32) {

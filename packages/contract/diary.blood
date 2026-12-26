@@ -49,7 +49,8 @@ pub struct DiaryCapture {
     pub sent: bool = false
 }
 
-/// The copies of the saves are in `LocalView.versions`, for the owner `save_owner(entry_key)`.
+/// The copies of the saves are in `LocalView.versions`, for the owner `save_owner(entry_key)`; an
+/// emulated game has its owner in `LocalView.emulated_saves`.
 @derive(Eq)
 pub struct DiaryView {
     pub entry_key: str

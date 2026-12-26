@@ -87,17 +87,7 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
     provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
         gn.store.prepare()?
         // As a version before the last migration left it.
-        let _ = sql"DROP TABLE waiting_entry_platforms".exec()?
-        let _ = sql"DROP TABLE emulated_game_matches".exec()?
-        let _ = sql"DROP TABLE emulated_game_emulators".exec()?
-        let _ = sql"DROP TABLE emulated_games".exec()?
-        let _ = sql"DROP TABLE game_folders".exec()?
-        let _ = sql"DROP TABLE console_emulators".exec()?
-        let _ = sql"DROP TABLE emulator_extensions".exec()?
-        let _ = sql"DROP TABLE emulator_consoles".exec()?
-        let _ = sql"DROP TABLE emulator_arguments".exec()?
-        let _ = sql"DROP TABLE emulators".exec()?
-        let _ = sql"ALTER TABLE measured_submissions DROP COLUMN platform_id".exec()?
+        let _ = sql"DROP TABLE closed_offers".exec()?
         let _ = sql"DELETE FROM schema_migrations WHERE version = ${gn.store.shape()}".exec()?
     }
 }

@@ -21,6 +21,8 @@ pub struct Setup {
     pub apps: str = ""
     /// The program that shows a store's sign-in window.
     pub login_helper: str = ""
+    /// The program that makes the hashes of emulated games; empty without one.
+    pub hash_program: str = ""
     /// Ludusavi and its manifest.
     pub save_tool: SaveTool = SaveTool {}
     pub api: str = gn.account.SERVER_URL
@@ -412,11 +414,12 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .StopGame(key) => { if c.play.runs.lookup(key) is .Some(r) { c.jobs.push(.StopGame(r.pids.clone())) } }
         .ApproveTarget { key, revision } => { let _ = c.m.approve_target(key, revision) }
         .OpenFolder(key) => { if c.m.entries.get_view(key) is .Some(e) { if !e.install_dir.is_empty() { c.jobs.push(.Open(e.install_dir.clone())) } } }
-        .OpenWeb(page) => { let url = web_url(c, page); if !url.is_empty() { c.jobs.push(.Open(url)) } }
-        .LoadAchievements(key) => { ach_open(mut c, key.clone()); ach_want(mut c, gn.contract.provider_of(key), [gn.contract.store_id_of(key)], .Selected) }
+        .OpenWeb(page) => { if page is .Connections { c.ach.member.linking = c.now + LINKING_TIME }; let url = web_url(c, page); if !url.is_empty() { c.jobs.push(.Open(url)) } }
+        .LoadAchievements(key) => { ach_open(mut c, key.clone()); ach_want_key(mut c, key, .Selected) }
         .RefreshAchievements(key) => ach_refresh(mut c, key)
         .CloseAchievements => { c.snap.achievements = .None; c.ach.asked = Set.new(); c.ach.open = ""; c.ach.list = .Waiting }
         .OpenAchievementPage(key) => {
+            if gn.contract.is_emulated_key(key) { let game = std.num.parse_u64(ach_place(c, key).1) ?? return; c.jobs.push(.Open(gn.emulation.progress_page(game))); return }
             for s in c.stores { if s.info.id == gn.contract.provider_of(key) { let url = fill_id(s.info.achievements_page, gn.contract.store_id_of(key)); if !url.is_empty() { c.jobs.push(.Open(url)); return } } }
         }
         .PickCover(key) => local_pick_cover(mut c, key)
@@ -466,6 +469,7 @@ fn web_url(c: Core, page: gn.contract.WebPage) -> str {
         .Game(id) => "$web/game/$id"
         .Library => if user.is_empty() { "" } else { "$web/library/$user" }
         .Profile => if user.is_empty() { "" } else { "$web/profile/$user" }
+        .Connections => if user.is_empty() { "" } else { "$web/preferences/connections" }
         .Captures => if user.is_empty() { "" } else { "$web/profile/$user/captures" }
     }
 }
@@ -648,7 +652,7 @@ pub fn Core.publish(mut c: Core) {
             let next = move v
             for p in mut next.providers { p.can_install = c.m.provider(p.id) is .Some(x) && x.can_install; p.can_uninstall = c.m.provider(p.id) is .Some(y) && y.can_uninstall }
             next.detail = match move std.mem.take(mut next.detail) {
-                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_supported(c, d.row.provider), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), emulated: emulated_detail(c, d.row.key), ..d })
+                .Some(d) => .Some(gn.contract.DetailView { achievement_backend: ach_offered(c, d.row.key), achievements: ach_summary(c, d.row.key), rating: rating_view(c, d.row), emulated: emulated_detail(c, d.row.key), ..d })
                 .None => .None
             }
             if next.home.last is .Some(g) { next.home.last_session = last_session(c, g.key) }

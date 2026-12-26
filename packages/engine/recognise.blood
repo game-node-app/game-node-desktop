@@ -1,0 +1,214 @@
+/// Which game of RetroAchievements an emulated file is. The hashes come from `gamenode-romhash`, and the table of each
+/// console from GameNode. Both are compared on this computer; the disk work is in `recognisework.blood`.
+namespace gn.engine
+
+const HASH_BATCH: u64 = 20
+const TABLE_AGE: i64 = 604_800
+const TABLE_RETRY: i64 = 3600
+/// Between two comparisons of one console while many files are read.
+const TABLE_PAUSE: i64 = 60
+/// Before an id that GameNode did not know is asked for again.
+const ID_RETRY: i64 = 86_400
+const IDS_AT_ONCE: u64 = 50
+
+struct HashTable {
+    /// When GameNode is asked for changes.
+    next: i64 = 0
+    /// There are hashes that were not compared.
+    fresh: bool = true
+    compared: i64 = 0
+}
+
+pub struct Recognition {
+    /// The games whose file waits for its hash; the last one is next.
+    unread: Vec<str> = []
+    reading: bool = false
+    /// Files that could not be opened since the last search of the folders.
+    skipped: Set<str> = Set.new()
+    /// The program does not work on this computer.
+    broken: bool = false
+    /// The workers know that a game runs.
+    held: bool = false
+    /// The games that got a hash since the last look for renamed files.
+    fresh: Set<str> = Set.new()
+    /// By console.
+    tables: Map<str, HashTable> = Map.new()
+    comparing: str = ""
+    /// The ids that GameNode did not know, and when to ask again.
+    unknown: Map<u64, i64> = Map.new()
+}
+
+/// The console of a game that RetroAchievements knows; 0 without one.
+fn progress_console(console: str) -> u64 { match gn.emulation.console(console) { .Some(k) => k.retroachievements, .None => 0u64 } }
+
+/// A file name of an arcade game tells nothing to a person or to the catalog.
+fn has_code(g: gn.store.EmulatedGame) -> bool { g.given is .None && g.achievements is .None && gn.emulation.console(g.console) is .Some(k) && k.codes }
+
+fn wants_hash(c: Core, g: gn.store.EmulatedGame) -> bool { g.hash is .None && g.missing is .None && !g.removed && progress_console(g.console) != 0u64 && c.emulation.folders.any(|f| f.id == g.folder && !f.removed) }
+
+fn hash_held(c: Core) -> bool { !c.play.runs.is_empty() || !c.play.began.is_empty() }
+
+/// Looks for files without a hash.
+fn plan_hashes(mut c: Core) {
+    let list: Vec<str> = []
+    if !c.setup.hash_program.is_empty() && !c.emulation.rec.broken { for g in c.emulation.games.values_view() { if wants_hash(c, g) && !c.emulation.rec.skipped.contains(g.id) { list.push(g.id.clone()) } } }
+    c.emulation.rec.unread = list
+    hash_next(mut c)
+}
+
+fn hash_next(mut c: Core) {
+    if c.emulation.rec.reading || c.emulation.rec.broken || hash_held(c) { return }
+    let asks: Vec<HashAsk> = []
+    while asks.len() < HASH_BATCH && !c.emulation.rec.unread.is_empty() {
+        let id = c.emulation.rec.unread.pop() ?? break
+        let .Some(g) = c.emulation.games.lookup(id) else { continue }
+        if wants_hash(c, g) { asks.push(HashAsk { id, console: g.console.clone(), file: game_file(c, g) }) }
+    }
+    if asks.is_empty() { return }
+    c.emulation.rec.reading = true
+    c.long.push(.Emulation(.Hash { program: c.setup.hash_program.clone(), asks }))
+}
+
+fn files_hashed(mut c: Core, list: Vec<HashResult>, end: Option<HashEnd>) {
+    let changed: Vec<gn.store.EmulatedGame> = []
+    for r in list {
+        let .Some(g) = c.emulation.games.lookup(r.id) else { continue }
+        let .Some(hash) = r.hash.clone() else { let _ = c.emulation.rec.skipped.insert(r.id.clone()); continue }
+        // The game can have another file or console by now.
+        if g.hash is .Some(_) || g.console != r.console || game_file(c, g) != r.file { continue }
+        changed.push(gn.store.EmulatedGame { hash: .Some(hash.clone()), ..g.clone() })
+        if hash.is_empty() { continue }
+        let _ = c.emulation.rec.fresh.insert(r.id.clone())
+        c.emulation.rec.tables.insert(g.console.clone(), HashTable { fresh: true, ..table_of(c, g.console) })
+    }
+    put_games(mut c, changed)
+    if end is .Some(e) {
+        c.emulation.rec.reading = false
+        if e is .Broken { c.emulation.rec.broken = true; warn(mut c, "gamenode-romhash does not answer, so emulated games have no achievements") }
+        // A game started, or this file changed: what was not read waits again.
+        if e is .All { hash_next(mut c) } else { plan_hashes(mut c) }
+        if !c.emulation.rec.reading && c.emulation.rec.unread.is_empty() { repair_renamed(mut c) }
+    }
+    recognise_next(mut c)
+}
+
+fn table_of(c: Core, console: str) -> HashTable { c.emulation.rec.tables.lookup(console) ?? HashTable {} }
+
+/// A new file with the hash of exactly one game that is gone is that game under another name, when no other new
+/// file has the hash. A game that was played or changed already keeps its own place.
+fn repair_renamed(mut c: Core) {
+    let fresh = std.mem.take(mut c.emulation.rec.fresh)
+    let found: Map<str, Vec<str>> = Map.new()
+    let gone: Map<str, Vec<str>> = Map.new()
+    for g in c.emulation.games.values_view() {
+        let hash = g.hash.clone() ?? ""
+        if hash.is_empty() || g.removed { continue }
+        if g.missing is .Some(_) { gone.push_entry("${g.console}\n$hash", g.id.clone()) } else if fresh.contains(g.id) { found.push_entry("${g.console}\n$hash", g.id.clone()) }
+    }
+    let some = false
+    for (key, ids) in found.entries() {
+        let old = gone.lookup(key) ?? []
+        if ids.len() != 1u64 || old.len() != 1u64 { continue }
+        let (.Some(g), .Some(was)) = (c.emulation.games.lookup(ids[0]), c.emulation.games.lookup(old[0])) else { continue }
+        if g.given is .Some(_) || c.emulation.picks.contains(g.id) || c.m.chosen.contains(g.key()) || c.play.sessions.any(|s| s.key == g.key()) { continue }
+        let _ = c.emulation.games.remove(g.id)
+        let _ = c.emulation.matches.remove(g.id)
+        c.writes.push(.Write([.DropEmulatedGame(g.id.clone())]))
+        put_games(mut c, [gn.store.EmulatedGame { id: was.id.clone(), given: was.given.clone(), achievements: if g.achievements is .Some(_) { g.achievements } else { was.achievements }, ..g.clone() }])
+        some = true
+    }
+    if some { show_emulated(mut c); emulated_shown(mut c) }
+}
+
+/// The app may ask GameNode as the user.
+fn may_ask(c: Core) -> bool { !c.link.offline && c.auth.verified() is .Some(_) }
+
+/// Compares the hashes of one console with its table, and lets the worker ask for a newer one.
+fn recognise_next(mut c: Core) {
+    if !c.emulation.rec.comparing.is_empty() || c.setup.hash_program.is_empty() { return }
+    let used: Vec<str> = []
+    for f in c.emulation.folders { if !f.removed && progress_console(f.console) != 0u64 && !used.contains(f.console) { used.push(f.console.clone()) } }
+    let quiet = !c.emulation.rec.reading && c.emulation.rec.unread.is_empty()
+    for console in used {
+        let t = table_of(c, console)
+        let ask = may_ask(c) && c.now >= t.next
+        if !ask && !(t.fresh && (quiet || c.now >= t.compared + TABLE_PAUSE)) { continue }
+        let games: Vec<(str, str)> = []
+        let any = false
+        for g in c.emulation.games.values_view() { if g.console == console && !g.removed { any = true; if g.hash is .Some(h) && !h.is_empty() { games.push((g.id.clone(), h.clone())) } } }
+        if !any || (!ask && games.is_empty()) { continue }
+        c.emulation.rec.comparing = console.clone()
+        c.emulation.rec.tables.insert(console.clone(), HashTable { fresh: false, compared: c.now, ..t })
+        c.jobs.push(.Emulation(.Compare { api: api_of(c), console: console.clone(), remote: progress_console(console), dir: gn.os.join(c.setup.paths.data_dir(), "hash-tables"), ask, now: c.now, games }))
+        return
+    }
+}
+
+fn compared(mut c: Core, console: str, checked: Option<i64>, failed: bool, games: Vec<Compared>) {
+    c.emulation.rec.comparing = ""
+    // Nothing was asked and there is no table, so the time stays.
+    let next = if failed { c.now + TABLE_RETRY } else { match checked { .Some(at) => at + TABLE_AGE, .None => table_of(c, console).next } }
+    c.emulation.rec.tables.insert(console.clone(), HashTable { next, ..table_of(c, console) })
+    let changed: Vec<gn.store.EmulatedGame> = []
+    if checked is .Some(_) {
+        for x in games {
+            let .Some(g) = c.emulation.games.lookup(x.id) else { continue }
+            if g.hash != Option.Some(x.hash.clone()) || g.console != console { continue }
+            let next = gn.store.EmulatedGame { achievements: if x.game == 0u64 { .None } else { .Some(x.game) }, ..g.clone() }
+            if gn.emulation.console(console) is .Some(k) && k.codes { next.title = if x.game != 0u64 && !x.title.is_empty() { x.title.clone() } else { title_of_file(g.path) } }
+            if next != g { changed.push(next) }
+        }
+    }
+    if !changed.is_empty() {
+        put_games(mut c, changed)
+        show_emulated(mut c)
+        // The selected game can have achievements now.
+        if gn.contract.is_emulated_key(c.ach.last_selected) { c.ach.last_selected = "" }
+    }
+    plan_matches(mut c)
+    recognise_next(mut c)
+}
+
+/// The id of this game can still come, or can still be asked for, so its title waits.
+fn waits_for_id(c: Core, g: gn.store.EmulatedGame) -> bool {
+    if c.setup.hash_program.is_empty() || c.emulation.rec.broken || !may_ask(c) || g.achievements is .Some(_) { return false }
+    let hash = g.hash.clone() ?? return wants_hash(c, g) && !hash_held(c) && !c.emulation.rec.skipped.contains(g.id)
+    if hash.is_empty() || progress_console(g.console) == 0u64 { return false }
+    c.emulation.rec.comparing == g.console || (match c.emulation.rec.tables.get_view(g.console) { .Some(t) => t.fresh, .None => true })
+}
+
+/// GameNode was not asked for this id, or it is time to ask again.
+fn asks_id(c: Core, g: gn.store.EmulatedGame) -> bool {
+    let id = g.achievements ?? return false
+    may_ask(c) && c.now >= (c.emulation.rec.unknown.lookup(id) ?? 0)
+}
+
+/// Asks for the games of many ids at once. False when no game waits for that.
+fn ask_ids(mut c: Core) -> bool {
+    let ids: Vec<u64> = []
+    for id in c.emulation.unasked {
+        let .Some(g) = emulated_game(c, id) else { continue }
+        if ids.len() == IDS_AT_ONCE { break }
+        if !answered(c, g) && asks_id(c, g) && g.achievements is .Some(n) && !ids.contains(n) { ids.push(n) }
+    }
+    if ids.is_empty() { return false }
+    c.emulation.asking = true
+    c.jobs.push(.Emulation(.MatchIds { api: api_of(c), account: c.m.account.clone(), ids }))
+    true
+}
+
+fn ids_matched(mut c: Core, account: str, ids: Vec<u64>, found: Vec<(u64, gn.library.Game)>, failed: bool) {
+    if account != c.m.account { return }
+    c.emulation.asking = false
+    if failed { c.emulation.next_match = c.now + MEASURED_RETRY; return }
+    let games: Map<u64, gn.library.Game> = Map.new()
+    for x in found { games.insert(x.0, x.1.clone()) }
+    for id in ids { if games.contains(id) { let _ = c.emulation.rec.unknown.remove(id) } else { c.emulation.rec.unknown.insert(id, c.now + ID_RETRY) } }
+    let list: Vec<gn.store.EmulatedMatch> = []
+    for g in c.emulation.games.values_view() {
+        let id = g.achievements ?? continue
+        if games.lookup(id) is .Some(game) { list.push(gn.store.EmulatedMatch { id: g.id.clone(), title: shown_title(g), console: g.console.clone(), game: .Some(game), achievements: .Some(id) }) }
+    }
+    keep_matches(mut c, list)
+    ask_match(mut c)
+}

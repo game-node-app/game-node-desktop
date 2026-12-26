@@ -17,7 +17,7 @@ pub struct KnownEmulator { pub id: str, pub definition: str, pub program: str, p
 pub struct FoundEmulator { pub id: str, pub definition: str, pub program: str, pub flatpak: bool = false, pub cores: Vec<(str, str)> = [] }
 
 pub struct FolderAsk { pub id: str, pub path: str, pub formats: Vec<str> }
-pub struct FoundGame { pub id: str, pub path: str, pub size: u64 }
+pub struct FoundGame { pub id: str, pub path: str, pub size: u64, pub modified: i64 = 0 }
 @derive(Copy, Eq, Show)
 pub enum FolderResult {
     Whole
@@ -40,6 +40,20 @@ pub enum EmulationJob {
     Start(EmulatedStart)
     /// Asks the catalog for the game with this title on a console.
     Match { api: gn.account.Api, account: str, title: str, console: str }
+    /// Asks the catalog for the games with these ids of RetroAchievements.
+    MatchIds { api: gn.account.Api, account: str, ids: Vec<u64> }
+    /// Makes the hashes of files.
+    Hash { program: str, asks: Vec<HashAsk> }
+    /// Compares hashes with the table of a console. `remote` is its id on RetroAchievements.
+    /// Asks for the achievements of the user in one game of RetroAchievements.
+    Progress { api: gn.account.Api, account: str, game: u64 }
+    /// Reads the arguments of these processes. `files` are the games of the library, with their keys.
+    Which { gen: u64, asks: Vec<WhichAsk>, files: Vec<(str, str)> }
+    /// Looks for games that other programs know. `known` are the game folders with their consoles.
+    FindImports { places: Places, keepers: Vec<Keeper>, known: Vec<(str, str)>, closed: Vec<str> }
+    /// Reads the times that an emulator wrote down.
+    Times { gen: u64, run: u64, places: Places, definition: str, exe: str }
+    Compare { api: gn.account.Api, console: str, remote: u64, dir: str, ask: bool, now: i64, games: Vec<(str, str)> }
 }
 
 pub enum EmulationEvent {
@@ -50,6 +64,15 @@ pub enum EmulationEvent {
     ProgramPicked { id: str, path: str, form: Option<gn.contract.EmulatorForm>, problem: Option<gn.contract.EmulationProblem> }
     /// `failed`: the catalog could not answer, which is no answer.
     Matched { account: str, title: str, console: str, game: Option<gn.library.Game>, failed: bool }
+    MatchedIds { account: str, ids: Vec<u64>, found: Vec<(u64, gn.library.Game)>, failed: bool }
+    /// `end` comes with the last part.
+    Hashed { list: Vec<HashResult>, end: Option<HashEnd> }
+    /// `checked` is when GameNode was asked for the table; nothing without a table.
+    Progress { account: str, game: u64, answer: ProgressAnswer }
+    Which { gen: u64, list: Vec<(WhichAsk, Option<str>)> }
+    Imports(Vec<Import>)
+    Times { gen: u64, run: u64, list: Option<Vec<TimeRecord>> }
+    Compared { console: str, checked: Option<i64>, failed: bool, games: Vec<Compared> }
 }
 
 fn show(move e: EmulationEvent) needs { Inbox } { Inbox.put(.Emulation(move e)) }
@@ -82,6 +105,14 @@ pub fn emulation_job(j: EmulationJob) needs { Inbox, gn.net.Http, gn.os.Desk, st
             let problem: Option<gn.contract.EmulationProblem> = if !error.is_empty() { .Some(.PickerFailed) } else if !path.is_empty() && !is_file(path) { .Some(.BadProgram) } else { .None }
             show(.ProgramPicked { id: random_text(16u64), path: if problem is .None { path } else { "" }, form: form.clone(), problem })
         }
+        .MatchIds { api, account, ids } => match_ids_job(api, account, ids)
+        .Progress { api, account, game } => progress_job(api, account, game)
+        // `do_job` runs it: the word that stops it is at the exchange.
+        .Hash { .. } => {}
+        .Compare { api, console, remote, dir, ask, now, games } => compare_job(api, console, remote, dir, ask, now, games)
+        .Which { gen, asks, files } => which_games(gen, asks, files)
+        .FindImports { places, keepers, known, closed } => find_imports(places, keepers, known, closed)
+        .Times { gen, run, places, definition, exe } => show(.Times { gen, run, list: time_records(places, definition, exe) })
         .Start(s) => {
             let (error, pid) = start_emulated(s)
             Inbox.put(.Launched { seq: s.seq, error, pid })
@@ -189,9 +220,11 @@ fn installed_cores(p: Places, definition: str, program: str, flatpak: bool) -> V
 // --- game folders ------------------------------------------------------------------------------
 
 /// The text of a list of tracks or discs. Its names can be in an old encoding.
-fn list_text(path: str) -> Option<str> needs { std.sys.Fs } {
+fn list_text(path: str) -> Option<str> needs { std.sys.Fs } { text_below(path, LIST_FILE_MOST) }
+
+fn text_below(path: str, most: u64) -> Option<str> needs { std.sys.Fs } {
     try {
-        if std.sys.Fs.stat(path)?.len > LIST_FILE_MOST { return .None }
+        if std.sys.Fs.stat(path)?.len > most { return .None }
         let bytes = std.sys.Fs.read(path)?
         let text = std.text.from_utf8(bytes.clone()) ?? ""
         if !text.is_empty() || bytes.is_empty() { return .Some(text) }
@@ -241,8 +274,8 @@ fn read_folder(ask: FolderAsk, all: Vec<str>) -> FolderReport needs { std.sys.Fs
         if seen > FILES_MOST { break }
     }
     for g in gn.emulation.games_in(files, lists, ask.formats) {
-        let size = try { std.sys.Fs.lstat(gn.os.join(ask.path, g.path))?.len } catch { _ => continue }
-        r.games.push(FoundGame { id: random_text(16u64), path: g.path.clone(), size })
+        let file = std.sys.Fs.lstat(gn.os.join(ask.path, g.path)) catch { _ => continue }
+        r.games.push(FoundGame { id: random_text(16u64), path: g.path.clone(), size: file.len, modified: file.modified.ns })
     }
     r
 }

@@ -1,0 +1,183 @@
+/// The achievements of emulated games. They are a source of the cache in `achievements.blood` without a plugin:
+/// GameNode tells the progress of the RetroAchievements account that is connected there. The cache has them by the id
+/// of RetroAchievements, so two files of one game share a list.
+namespace gn.engine
+
+/// GameNode gives the same answer to the same question for a minute, so a question about what came late waits longer.
+const PROGRESS_LATE: i64 = 70
+const PROGRESS_WAIT: i64 = 60
+/// After the connections page was opened, a missing connection is looked for again this long.
+const LINKING_TIME: i64 = 900
+/// The place in the queue of a question that the recap or the user waits for.
+const PROGRESS_FIRST: u64 = 0
+
+pub enum ProgressAnswer {
+    Here(gn.account.Progress)
+    /// The GameNode account has no RetroAchievements account.
+    NotConnected
+    /// The seconds that GameNode asks for; 0 when it does not say.
+    Wait(i64)
+    Refused
+    Failed(gn.contract.CatalogError)
+}
+
+/// What the cache of a store does not have.
+struct Member {
+    /// The account of RetroAchievements that the lists belong to.
+    account: str = ""
+    /// GameNode said that no account is connected, and when.
+    missing: bool = false
+    asked_at: i64 = 0
+    /// Until when the connections page can bring one.
+    linking: i64 = 0
+}
+
+fn progress_job(api: gn.account.Api, account: str, game: u64) needs { Inbox, gn.net.Http } {
+    let answer = try { ProgressAnswer.Here(api.progress(game)?) } catch {
+        gn.account.ProgressError.Rejected => { Inbox.put(.Auth(.Rejected(api.session_no))); .Refused }
+        gn.account.ProgressError.NotConnected => .NotConnected
+        gn.account.ProgressError.Wait(s) => .Wait(s)
+        gn.account.ProgressError.Unavailable => .Failed(.Unreachable)
+        _ => .Failed(.Changed)
+    }
+    show(.Progress { account: account.clone(), game, answer })
+}
+
+/// The id of RetroAchievements in the cache; empty for a game that it does not know.
+fn progress_id(c: Core, id: str) -> str { match c.emulation.games.get_view(id) { .Some(g) => match g.achievements { .Some(n) => "$n", .None => "" }, .None => "" } }
+
+/// Where the cache has the achievements of a game: the store, and the id there.
+fn ach_place(c: Core, key: str) -> (str, str) {
+    let (store, id) = (gn.contract.provider_of(key), gn.contract.store_id_of(key))
+    if store == EMULATED { (store, progress_id(c, id)) } else { (store, id) }
+}
+
+/// The games of the library that an id of the cache stands for.
+fn ach_keys(c: Core, store: str, id: str) -> Vec<str> {
+    if store != EMULATED { return [gn.contract.entry_key(store, id)] }
+    [g.key() for g in c.emulation.games.values_view() if g.achievements is .Some(n) && "$n" == id]
+}
+
+/// Whether the details of a game have a part about achievements.
+fn ach_offered(c: Core, key: str) -> bool { let (store, id) = ach_place(c, key); if store == EMULATED { !id.is_empty() } else { ach_supported(c, store) } }
+
+/// Another library opened. A guest has no progress.
+fn progress_account(mut c: Core, member: str) {
+    ach_forget(mut c, EMULATED)
+    c.ach.member = Member { account: member.clone() }
+    c.ach.last_selected = ""
+    if c.m.account.is_empty() || c.m.account == gn.store.GUEST { return }
+    c.ach.stores.push(AchStore { store: EMULATED.clone(), owner: c.m.account.clone() })
+    c.writes.push(.LoadAchievements { store: EMULATED.clone(), account: c.m.account.clone() })
+}
+
+fn progress_link(c: Core) -> gn.contract.ProgressLink { if c.m.account == gn.store.GUEST { .SignedOut } else if c.ach.member.missing { .NotConnected } else if c.m.access is .Offline { .Unreachable } else { .Ready } }
+
+/// Shows the counts of the cache on the games that have an id now.
+fn progress_counts(mut c: Core) {
+    let .Some(k) = ach_at(c, EMULATED) else { return }
+    if c.ach.stores[k].games.is_empty() { return }
+    let out: Vec<(str, gn.contract.AchievementCount)> = []
+    for g in c.emulation.games.values_view() {
+        if g.removed || g.achievements is .None { continue }
+        if c.ach.stores[k].games.lookup(progress_id(c, g.id)) is .Some(x) { if ach_count(x.summary) is .Some(n) { out.push((g.id.clone(), n)) } }
+    }
+    c.m.set_store_achieved(EMULATED, out)
+}
+
+/// Asks for a game that was selected or that ended. Of the selected games only the last one waits.
+fn progress_want(mut c: Core, id: str, why: Why) {
+    let .Some(k) = ach_at(c, EMULATED) else { return }
+    if id.is_empty() || !(why is .Selected | .Exit) { return }
+    if why is .Selected {
+        c.ach.stores[k].queue.retain(|w| w.level != 1u64)
+        if !progress_stale(c, k, id) { return }
+    }
+    progress_put(mut c, k, id, if why is .Selected { 1u64 } else { 2u64 }, if why is .Exit { PROGRESS_LATE } else { 0 })
+}
+
+fn progress_put(mut c: Core, k: u64, id: str, level: u64, after: i64) {
+    c.ach.stores[k].queue.retain(|w| w.id != id || w.level != level)
+    c.ach.order += 1u64
+    c.ach.stores[k].queue.push(Want { id: id.clone(), level, due: c.now + after, order: c.ach.order })
+}
+
+fn progress_stale(c: Core, k: u64, id: str) -> bool {
+    if c.ach.member.missing { return c.now - c.ach.member.asked_at >= PROGRESS_WAIT }
+    let .Some(g) = c.ach.stores[k].games.lookup(id) else { return true }
+    c.now - (if g.summary.failure is .Some(_) { g.attempt_at } else { g.summary.last_success_at ?? 0 }) >= HOUR
+}
+
+fn progress_next(mut c: Core, k: u64) {
+    if c.ach.stores[k].busy || !may_ask(c) { return }
+    if c.ach.member.missing && c.now < c.ach.member.linking && c.now - c.ach.member.asked_at >= PROGRESS_WAIT && c.ach.stores[k].queue.is_empty() && !c.ach.last_selected.is_empty() {
+        let (store, id) = ach_place(c, c.ach.last_selected)
+        if store == EMULATED { progress_want(mut c, id, .Selected) }
+    }
+    if c.now < c.ach.stores[k].paused { return }
+    let best: Option<Want> = .None
+    for w in c.ach.stores[k].queue { if w.due <= c.now && (match best { .Some(b) => (w.level, w.order) < (b.level, b.order), .None => true }) { best = .Some(w.clone()) } }
+    let .Some(w) = best else { return }
+    let now = c.now
+    c.ach.stores[k].queue.retain(|x| x.id != w.id || x.due > now)
+    let game = std.num.parse_u64(w.id) ?? return
+    c.ach.stores[k].busy = true
+    c.ach.member.asked_at = c.now
+    c.jobs.push(.Emulation(.Progress { api: api_of(c), account: c.m.account.clone(), game }))
+}
+
+/// Deletes the lists of an account of RetroAchievements that is not the connected one any more.
+fn progress_drop(mut c: Core, k: u64) {
+    if c.ach.stores[k].games.is_empty() && c.ach.member.account.is_empty() { return }
+    c.ach.stores[k].games = Map.new()
+    c.ach.member.account = ""
+    c.ach.list = .Waiting
+    c.diary.list = if gn.contract.is_emulated_key(c.diary.key) { [] } else { c.diary.list.clone() }
+    c.m.set_store_achieved(EMULATED, [])
+    c.writes.push(.Write([.DropAchievements { store: EMULATED.clone(), account: c.ach.stores[k].owner.clone() }, .ProgressAccount { account: c.ach.stores[k].owner.clone(), name: "" }]))
+    summary_ask(mut c)
+}
+
+fn progress_answered(mut c: Core, account: str, game: u64, move answer: ProgressAnswer) {
+    let .Some(k) = ach_at(c, EMULATED) else { return }
+    // `progress_account` lets the next account ask.
+    if c.ach.stores[k].owner != account { return }
+    c.ach.stores[k].busy = false
+    c.dirty = true
+    let id = "$game"
+    match move answer {
+        // The check of the sign-in decides what happens now.
+        .Refused => {}
+        .NotConnected => {
+            progress_drop(mut c, k)
+            c.ach.member.missing = true
+            c.ach.stores[k].queue = []
+            for key in ach_keys(c, EMULATED, id) { recap_change(mut c, key, |mut r, now| { r.checked = true }) }
+            ach_renew(mut c)
+        }
+        .Wait(seconds) => { progress_pause(mut c, k, seconds, id); ach_take(mut c, k, [AchResult { id, answer: .Failed(.RateLimited) }]) }
+        .Failed(why) => { if why is .Unreachable { progress_pause(mut c, k, 0, id) }; ach_take(mut c, k, [AchResult { id, answer: .Failed(why) }]) }
+        .Here(p) => {
+            c.ach.stores[k].wait = 0
+            if c.ach.member.account != p.account {
+                progress_drop(mut c, k)
+                c.ach.member.account = p.account.clone()
+                c.writes.push(.Write([.ProgressAccount { account: account.clone(), name: p.account.clone() }]))
+            }
+            c.ach.member.missing = false
+            c.ach.member.linking = 0
+            let list = [gn.contract.AchievementRecord { icon_gray_file: gn.emulation.locked_icon(a.icon_file), ..a.clone() } for a in p.achievements]
+            ach_take(mut c, k, [AchResult { id, answer: if list.is_empty() { .None } else { .Ready(list) } }])
+        }
+    }
+}
+
+/// Waits before the next question, longer each time, and asks for the same game then.
+fn progress_pause(mut c: Core, k: u64, least: i64, id: str) {
+    c.ach.stores[k].wait = std.num.clamp(c.ach.stores[k].wait * 2, PROGRESS_WAIT, HOUR)
+    c.ach.stores[k].paused = c.now + std.num.max(c.ach.stores[k].wait, least)
+    if !c.ach.stores[k].queue.any(|w| w.id == id) { progress_put(mut c, k, id, 2u64, 0) }
+}
+
+/// What the details show beside the counts.
+fn progress_view(c: Core, g: gn.store.EmulatedGame) -> Option<gn.contract.ProgressView> { if g.achievements is .None { .None } else { .Some(gn.contract.ProgressView { name: gn.emulation.PROGRESS_NAME.clone(), link: progress_link(c) }) } }

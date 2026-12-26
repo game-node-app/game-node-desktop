@@ -1,0 +1,244 @@
+/// The hashes of emulated games, with a small program instead of `gamenode-romhash` and a server in memory.
+namespace gn.engine
+
+/// The hash of a file is the sum of its bytes. `hang` and `crash` in a name do what they say.
+fn hasher(dir: str) -> str needs { std.sys.Fs, gn.os.Native } {
+    let path = "$dir/bin/hasher"
+    let body = "#!/bin/sh\necho start >> '$dir/runs'\nwhile read -r line; do\n  case \"$$line\" in\n    *'\"path\":\"\"'*) echo '{\"unreadable\":true}';;\n    *hang*) exec sleep 30;;\n    *crash*) exit 3;;\n    *) f=$${line#*'\"path\":\"'}; f=$${f%%'\"'*}; echo \"$$f\" >> '$dir/read'; set -- $$(md5sum \"$$f\"); echo \"{\\\"hash\\\":\\\"$$1\\\"}\";;\n  esac\ndone\n"
+    put(path, body, true)
+    path
+}
+
+fn sum_of(text: str) -> str { std.enc.hex_str(std.crypto.md5(std.bytes.of_str(text))) }
+
+fn reads(dir: str) -> Vec<str> needs { std.sys.Fs } { [x.clone() for x in (std.sys.Fs.read_text("$dir/read") ?? "").split("\n") if !x.is_empty()] }
+fn starts(dir: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read_text("$dir/runs") ?? "").split("\n").len() - 1u64 }
+
+fn sent_to(lab: std.sync.Shared<std.sync.Mutex<Lab>>, part: str) -> Vec<str> { std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone()).filter(|x| x.contains(part)) }
+fn give_table(lab: std.sync.Shared<std.sync.Mutex<Lab>>, console: u64, games: str) { std.sync.Shared.with_mutex(lab, |mut l| { l.hashes.insert("consoles/$console/hashes", "{\"games\":[$games]}") }) }
+
+fn game_named(c: Core, title: str) -> gn.store.EmulatedGame { for g in c.emulation.games.values_view() { if g.title == title { return g.clone() } }; gn.store.EmulatedGame { id: "", folder: "", path: "", title: "", console: "" } }
+
+fn begin_reading(dir: str, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Core needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = Core.new(Setup { hash_program: hasher(dir), ..emulator_home(dir) }, std.sys.Clock.wall().ns / 1_000_000_000)
+    enter(mut c, lab)
+    send(mut c, lab, .Watch(true))
+    c
+}
+
+/// Lets time pass, with one tick at its end.
+fn later(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, seconds: i64) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } { c.now += seconds; c.tick(); settle_all(mut c, lab) }
+
+/// What the reader says about these files, as (name, hash or `-` without a file), and how it ended.
+fn read_files(program: str, dir: str, names: Vec<str>, longest: u64, hold: bool) -> (Vec<str>, HashEnd) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+    let ex = exchange()
+    std.sync.Shared.with_mutex(ex, |mut x| { x.hash_hold = hold })
+    provide { Inbox.Lab(lab) } { hash_files(program, [HashAsk { id: n.clone(), console: "snes", file: "$dir/$n" } for n in names], longest, ex) }
+    let out: Vec<str> = []
+    let last = HashEnd.Broken
+    for m in std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox)) {
+        if m is .Emulation(.Hashed { list, end }) { for r in list { out.push("${r.id} ${r.hash ?? "-"}") }; if end is .Some(e) { last = e } }
+    }
+    release_exchange(move ex)
+    std.sync.Shared.release_mutex(move lab)
+    (out, last)
+}
+
+test "a file that stops the program has no hash, and the others go on" {
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-hash")?
+        defer temp.close()?
+        provide { gn.os.Native } {
+            let dir = temp.path()
+            let program = hasher(dir)
+            for n in ["a", "crash", "b", "hang", "c"] { put("$dir/$n", n, false) }
+            let began = std.sys.Clock.now()
+            let (list, end) = read_files(program, dir, ["a", "crash", "none", "b", "hang", "c"], 1_000_000_000u64, false)
+            assert list == ["a ${sum_of("a")}", "crash ", "none -", "b ${sum_of("b")}", "hang ", "c ${sum_of("c")}"] && end is .All
+            assert starts(dir) == 3u64 && std.sys.Clock.now() - began < 20_000_000_000u64
+            // A game runs, so not even the program starts.
+            let (list, end) = read_files(program, dir, ["a"], HASH_TIME, true)
+            assert list.is_empty() && end is .Stopped && starts(dir) == 3u64
+            // Programs that never work say nothing about a file.
+            put("$dir/bin/bad", "#!/bin/sh\nexit 1\n", true)
+            for p in ["$dir/bin/bad", "$dir/bin/none"] { let (list, end) = read_files(p, dir, ["a"], HASH_TIME, false); assert list.is_empty() && end is .Broken }
+        }
+    }
+}
+
+test "a file is known by its contents, and only its id leaves the computer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-known")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            put("$dir/snes/Portao Secreto.sfc", "known", false)
+            put("$dir/snes/Own Work.sfc", "unknown", false)
+            put("$dir/snes/crash.sfc", "x", false)
+            put("$dir/switch/Other.nsp", "x", false)
+            give_table(lab, 3u64, "{\"id\":10,\"title\":\"Portal\",\"hashes\":[\"${sum_of("known")}\"]}")
+            let c = begin_reading(dir, lab)
+            take_folder(mut c, lab, "$dir/snes")
+            take_folder(mut c, lab, "$dir/switch")
+            let known = game_named(c, "Portao Secreto")
+            assert known.hash == Option.Some(sum_of("known")) && known.achievements == Option.Some(10u64)
+            assert game_named(c, "Own Work").achievements is .None && game_named(c, "crash").hash == Option.Some("") && game_named(c, "Other").hash is .None
+            // The id leads to the game, and the others are looked up by their titles.
+            assert row(c, known.key()) is .Some(r) && r.title == "Portal"
+            assert sent_to(lab, "category=1003").len() == 1u64 && sent_to(lab, "uids=10").len() >= 1u64
+            assert !sent_to(lab, "search/games").any(|x| x.contains("Portao")) && sent_to(lab, "search/games").any(|x| x.contains("Own Work"))
+            // Only the table of the console with games, once.
+            assert sent_to(lab, "/hashes").len() == 1u64 && sent_to(lab, "consoles/3/hashes").len() == 1u64
+            for x in std.sync.Shared.with_mutex(lab, |mut l| l.sent.clone()) { assert !x.contains(sum_of("known")) && !x.contains(sum_of("unknown")) && !x.contains(".sfc") && !x.contains(dir) }
+            // Nothing is read a second time, also after a restart.
+            rescan(mut c, lab)
+            later(mut c, lab, 100)
+            assert reads(dir).len() == 2u64
+            let again = begin_reading(dir, lab)
+            rescan(mut again, lab)
+            assert game_named(again, "Portao Secreto") == known && reads(dir).len() == 2u64 && sent_to(lab, "/hashes").len() == 1u64 && sent_to(lab, "category=1003").len() == 1u64
+            assert row(again, known.key()) is .Some(r) && r.title == "Portal"
+            // Another file with the old name is another game.
+            put("$dir/snes/Portao Secreto.sfc", "changed", false)
+            rescan(mut again, lab)
+            assert game_named(again, "Portao Secreto").hash == Option.Some(sum_of("changed")) && game_named(again, "Portao Secreto").achievements is .None && reads(dir).len() == 3u64
+        }
+    }
+}
+
+test "the table is asked for once a week, and the old one works offline" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-tables")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            put("$dir/snes/A.sfc", "a", false)
+            put("$dir/snes/B.sfc", "b", false)
+            // GameNode does not answer: the title decides, and the table is asked for again.
+            let c = begin_reading(dir, lab)
+            take_folder(mut c, lab, "$dir/snes")
+            assert game_named(c, "A").hash is .Some(_) && game_named(c, "A").achievements is .None && sent_to(lab, "/hashes").len() == 1u64 && sent_to(lab, "\"query\":\"A\"").len() == 1u64 && sent_to(lab, "\"query\":\"B\"").len() == 1u64
+            later(mut c, lab, 600)
+            assert sent_to(lab, "/hashes").len() == 1u64
+            give_table(lab, 3u64, "{\"id\":10,\"title\":\"A\",\"hashes\":[\"${sum_of("a")}\"]}")
+            later(mut c, lab, TABLE_RETRY)
+            assert sent_to(lab, "/hashes").len() == 2u64 && game_named(c, "A").achievements == Option.Some(10u64)
+            // Offline a new file is known with the table that is here.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = true })
+            put("$dir/snes/C.sfc", "a", false)
+            rescan(mut c, lab)
+            later(mut c, lab, 100)
+            assert game_named(c, "C").achievements == Option.Some(10u64)
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = false })
+            c.handle(.Command(.Reconnect))
+            settle_all(mut c, lab)
+            // The next week: the same table, and then one with another game.
+            let asked = sent_to(lab, "/hashes").len()
+            later(mut c, lab, TABLE_AGE + TABLE_RETRY)
+            assert sent_to(lab, "/hashes").len() == asked + 1u64 && game_named(c, "B").achievements is .None && game_named(c, "A").achievements == Option.Some(10u64)
+            give_table(lab, 3u64, "{\"id\":10,\"title\":\"A\",\"hashes\":[\"${sum_of("a")}\"]},{\"id\":11,\"title\":\"B\",\"hashes\":[\"${sum_of("x")}\",\"${sum_of("b")}\"]}")
+            later(mut c, lab, TABLE_AGE - 100)
+            assert game_named(c, "B").achievements is .None
+            later(mut c, lab, TABLE_RETRY)
+            assert game_named(c, "B").achievements == Option.Some(11u64) && reads(dir).len() == 3u64
+        }
+    }
+}
+
+test "a renamed file is the same game when only one new file has its hash" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-renamed")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            for n in ["One", "Two", "Three"] { put("$dir/snes/$n.sfc", "bytes of $n", false) }
+            let c = begin_reading(dir, lab)
+            take_folder(mut c, lab, "$dir/snes")
+            let (one, two, three) = (game_named(c, "One").id, game_named(c, "Two").id, game_named(c, "Three").id)
+            std.sys.Fs.rename("$dir/snes/One.sfc", "$dir/snes/Uno.sfc")?
+            // The title of the user stays; the one of the file follows the file.
+            send(mut c, lab, .SetTitle { key: gn.contract.entry_key(EMULATED, three), title: "Mine" })
+            std.sys.Fs.rename("$dir/snes/Three.sfc", "$dir/snes/Tres.sfc")?
+            rescan(mut c, lab)
+            assert game_named(c, "Uno").id == one && game_named(c, "Tres").id == three && names_shown(c) == ["Mine", "Two", "Uno"]
+            assert game_named(c, "Uno").missing is .None && c.emulation.games.len() == 3u64
+            // Two files have the hash, so nobody knows which one it is.
+            put("$dir/snes/Deux.sfc", "bytes of Two", false)
+            put("$dir/snes/Zwei.sfc", "bytes of Two", false)
+            std.sys.Fs.remove("$dir/snes/Two.sfc")?
+            rescan(mut c, lab)
+            assert c.emulation.games.len() == 5u64 && c.emulation.games.lookup(two) is .Some(g) && g.missing is .Some(_)
+            let again = begin_reading(dir, lab)
+            assert again.emulation.games.len() == 5u64 && game_named(again, "Uno").id == one
+        }
+    }
+}
+
+test "an arcade game has the title of the table, and a code is no title" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-arcade")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            put("$dir/fbneo/sf2ce.zip", "a", false)
+            put("$dir/fbneo/abc123.zip", "b", false)
+            give_table(lab, 27u64, "{\"id\":99,\"title\":\"Street Fighter II': Champion Edition\",\"hashes\":[\"${sum_of("a")}\"]}")
+            let c = begin_reading(dir, lab)
+            take_folder(mut c, lab, "$dir/fbneo")
+            assert names_shown(c) == ["Street Fighter II': Champion Edition", "abc123"]
+            // The catalog does not know this id, so the title of the table is asked for.
+            assert sent_to(lab, "Champion Edition").len() == 1u64
+            rescan(mut c, lab)
+            assert names_shown(c) == ["Street Fighter II': Champion Edition", "abc123"] && sent_to(lab, "abc123").is_empty() && reads(dir).len() == 2u64
+            // With a title of the user it can be looked up.
+            send(mut c, lab, .SetTitle { key: game_named(c, "abc123").key(), title: "Puzzle" })
+            assert sent_to(lab, "Puzzle").len() == 1u64
+        }
+    }
+}
+
+test "no file is read while a game runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-hold")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let dir = temp.path()
+            put("$dir/bin/retroarch", "x", true)
+            put("$dir/home/.config/retroarch/cores/snes9x_libretro.so", "x", false)
+            put("$dir/snes/First.sfc", "x", false)
+            let c = begin_reading(dir, lab)
+            take_folder(mut c, lab, "$dir/snes")
+            assert reads(dir).len() == 1u64
+            let exe = "$dir/bin/retroarch"
+            play(mut c, lab, game_named(c, "First").key(), 40u32)
+            go(mut c, lab, c.now + 5, [emulator_runs(40u32, c.now, exe)])
+            assert !c.play.runs.is_empty()
+            for n in 0..45u64 { put("$dir/snes/N$n.sfc", "$n", false) }
+            rescan(mut c, lab)
+            later(mut c, lab, 10)
+            assert !c.play.runs.is_empty() && reads(dir).len() == 1u64
+            go(mut c, lab, c.now + 5, [])
+            for _ in 0..5u64 { later(mut c, lab, 60) }
+            assert c.play.runs.is_empty() && reads(dir).len() == 46u64 && c.emulation.rec.unread.is_empty()
+            // Three parts, and no program is left when there is no work.
+            assert starts(dir) == 4u64
+        }
+    }
+}

@@ -22,6 +22,8 @@ pub linear struct Exchange {
     stops: Set<str> = Set.new()
     /// The last download of an update that the user cancelled.
     update_stop: u64 = 0
+    /// A game runs, so no new file is read for its hash.
+    hash_hold: bool = false
     closed: bool = false
 }
 

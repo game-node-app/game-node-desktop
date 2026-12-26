@@ -3,18 +3,23 @@ namespace gn.mock
 
 pub const EMULATED: str = gn.contract.EMULATED_PROVIDER
 
-struct EmulatedMock { id: str, title: str, console: str, file: str, area: str, revision: str = "", trouble: str = "", hours: i64 = 0 }
+struct EmulatedMock { id: str, title: str, console: str, file: str, area: str, revision: str = "", trouble: str = "", hours: i64 = 0, known: bool = false }
 
 /// Games of three consoles that can start, one on a disk that is not there, and one without an emulator.
 fn emulated_games() -> Vec<EmulatedMock> {
     [
-        EmulatedMock { id: "castle", title: "Castle of Embers", console: "snes", file: "Castle of Embers (USA) (Rev 1).sfc", area: "USA", revision: "Rev 1", hours: 12 }
+        EmulatedMock { id: "castle", title: "Castle of Embers", console: "snes", file: "Castle of Embers (USA) (Rev 1).sfc", area: "USA", revision: "Rev 1", hours: 12, known: true }
         EmulatedMock { id: "castle-gba", title: "Castle of Embers", console: "gba", file: "Castle of Embers (Europe).gba", area: "Europe", hours: 2 }
-        EmulatedMock { id: "tidal", title: "Tidal Racer 2", console: "ps2", file: "Tidal Racer 2 (Japan).chd", area: "Japan", trouble: "emulator:PCSX2", hours: 31 }
+        EmulatedMock { id: "tidal", title: "Tidal Racer 2", console: "ps2", file: "Tidal Racer 2 (Japan).chd", area: "Japan", trouble: "emulator:PCSX2", hours: 31, known: true }
         EmulatedMock { id: "orchard", title: "Orchard Knights", console: "gc", file: "Orchard Knights (USA).rvz", area: "USA", trouble: "file" }
         EmulatedMock { id: "moon", title: "Paper Moon Station", console: "saturn", file: "Paper Moon Station (Japan).chd", area: "Japan", trouble: "none" }
     ]
 }
+
+fn progress_link(w: World) -> gn.contract.ProgressLink { if w.s.signed_out { .SignedOut } else if w.s.no_progress { .NotConnected } else if w.s.offline { .Unreachable } else { .Ready } }
+
+/// The game has achievements that can be shown now.
+fn has_progress(w: World, key: str) -> bool { progress_link(w) is .Ready | .Unreachable && emulated_view(key, .Ready) is .Some(e) && e.progress is .Some(_) }
 
 fn put_emulated(mut c: Made, now: i64) {
     let n: i64 = 0
@@ -41,7 +46,7 @@ fn options_of(console: str) -> Vec<gn.contract.EmulatorOption> {
 fn console_title(id: str) -> str { match gn.emulation.console(id) { .Some(c) => c.name.clone(), .None => id.clone() } }
 
 fn emulation_view(now: i64) -> gn.contract.EmulationView {
-    let v = gn.contract.EmulationView { open: true, names: [gn.contract.ConsoleName { id: c.id.clone(), name: c.name.clone() } for c in gn.emulation.consoles()] }
+    let v = gn.contract.EmulationView { open: true, unread: 3u64, names: [gn.contract.ConsoleName { id: c.id.clone(), name: c.name.clone() } for c in gn.emulation.consoles()] }
     v.emulators = [
         gn.contract.EmulatorView { id: "retroarch", name: "RetroArch", place: "C:\\RetroArch-Win64\\retroarch.exe", cores: 24u64 }
         gn.contract.EmulatorView { id: "dolphin", name: "Dolphin", place: "C:\\Emu\\Dolphin-x64\\Dolphin.exe" }
@@ -55,6 +60,7 @@ fn emulation_view(now: i64) -> gn.contract.EmulationView {
         gn.contract.GameFolderView { id: "f-gc", path: "F:\\GameCube", console: "gc", console_name: console_title("gc"), games: 1u64, state: .Unavailable }
         gn.contract.GameFolderView { id: "f-saturn", path: "D:\\Roms\\saturn", console: "saturn", console_name: console_title("saturn"), games: 1u64, read_at: .Some(now - 720) }
     ]
+    v.imports = [gn.contract.ImportView { id: "playlists", name: "RetroArch", folders: 2u64 }]
     v.consoles = [
         gn.contract.ConsoleView { id: "snes", name: console_title("snes"), games: 1u64, options: options_of("snes"), uses: "RetroArch · Snes9x" }
         gn.contract.ConsoleView { id: "gba", name: console_title("gba"), games: 1u64, options: options_of("gba"), uses: "RetroArch · mGBA" }
@@ -65,14 +71,24 @@ fn emulation_view(now: i64) -> gn.contract.EmulationView {
     v
 }
 
-fn emulated_view(key: str) -> Option<gn.contract.EmulatedDetail> {
+fn emulated_view(key: str, link: gn.contract.ProgressLink) -> Option<gn.contract.EmulatedDetail> {
     for g in emulated_games() {
         if gn.contract.entry_key(EMULATED, g.id) != key { continue }
         let options = options_of(g.console)
         let uses = if g.trouble.starts_with("emulator:") { "PCSX2" } else if options.is_empty() { "" } else { options[0].name.clone() }
-        return .Some(gn.contract.EmulatedDetail { console: console_title(g.console), file: g.file.clone(), area: g.area.clone(), revision: g.revision.clone(), title: g.title.clone(), emulator: uses, options })
+        return .Some(gn.contract.EmulatedDetail { console: console_title(g.console), file: g.file.clone(), area: g.area.clone(), revision: g.revision.clone(), title: g.title.clone(), keeps_time: if uses.starts_with("RetroArch") { "RetroArch" } else { "" }, emulator: uses, options, progress: if g.known { .Some(gn.contract.ProgressView { name: gn.emulation.PROGRESS_NAME.clone(), link }) } else { .None } })
     }
     .None
+}
+
+/// The saves of a game with files of its own, and of an emulator with memory cards for all its games.
+fn put_emulated_saves(mut l: gn.contract.LocalView, now: i64) {
+    for (key, owner, emulator, title, file) in [("emulated:castle", "emulated:castle", "RetroArch", "Castle of Embers", "C:\\RetroArch-Win64\\saves\\Snes9x\\Castle of Embers (USA) (Rev 1).srm"), ("emulated:tidal", "emulator:pcsx2", "PCSX2", "PCSX2", "E:\\Emu\\PCSX2\\memcards\\Mcd001.ps2")] {
+        l.emulated_saves.push(gn.contract.EmulatedSaves { entry_key: key.clone(), owner: owner.clone(), emulator: emulator.clone(), shared: owner != key })
+        l.profiles.push(gn.contract.SaveProfile { id: "p-$owner", installation: owner.clone(), title: title.clone(), files: [file.clone()], support: .Supported })
+        for n in 1..4i64 { l.versions.push(gn.contract.BackupVersion { id: "copy-$n", label: "copy $n", installation: owner.clone(), profile: "p-$owner", destination: "D:\\Backups\\GameNode", created_at: .Some(now - n * 90_000), bytes: 8_600_000u64, reason: .Some(.AfterSession), play_seconds: .Some(n * 2400) }) }
+    }
+    l.emulated_saves.push(gn.contract.EmulatedSaves { entry_key: "emulated:orchard", owner: "emulator:own", emulator: "Play!", shared: true, known: false })
 }
 
 fn emulation(mut w: World, i: gn.contract.EmulationInput) {
@@ -103,7 +119,12 @@ fn emulation(mut w: World, i: gn.contract.EmulationInput) {
         }
         .ChooseForGame { .. } => {}
         .PickFolder => { v.offers = [gn.contract.FolderOffer { id: "o1", path: "D:\\Emulation\\roms\\n64", console: "n64" }, gn.contract.FolderOffer { id: "o2", path: "D:\\Emulation\\roms\\psp", console: "psp" }, gn.contract.FolderOffer { id: "o3", path: "D:\\Emulation\\roms\\extra" }] }
-        .AddFolders(list) => { v.offers = []; for f in list { v.folders.push(gn.contract.GameFolderView { id: f.id.clone(), path: f.path.clone(), console: f.console.clone(), console_name: console_title(f.console), state: .Reading }) } }
+        .OpenImport(id) => {
+            v.offers = [gn.contract.FolderOffer { id: "i1", path: "D:\\Emulation\\roms\\n64", console: "n64" }, gn.contract.FolderOffer { id: "i2", path: "D:\\Emulation\\roms\\genesis", console: "megadrive" }]
+            v.skipped = [gn.contract.SkippedList { name: "Favorites", why: .NoConsole }, gn.contract.SkippedList { name: "Sega - Dreamcast", why: .FilesGone }]
+        }
+        .CloseImport(id) => v.imports.retain(|x| x.id != id)
+        .AddFolders(list) => { if v.offers.any(|o| o.id == "i1") && !list.is_empty() { v.imports = [] }; v.skipped = []; v.offers = []; for f in list { v.folders.push(gn.contract.GameFolderView { id: f.id.clone(), path: f.path.clone(), console: f.console.clone(), console_name: console_title(f.console), state: .Reading }) } }
         .SetFolderConsole { id, console } => { for f in mut v.folders { if f.id == id { f.console = console.clone(); f.console_name = console_title(console) } } }
         .RemoveFolder(id) => v.folders.retain(|f| f.id != id)
         .RestoreGames(id) => { for f in mut v.folders { if f.id == id { f.games += f.removed; f.removed = 0u64 } } }

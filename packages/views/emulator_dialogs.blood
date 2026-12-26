@@ -22,7 +22,8 @@ fn console_label(a: App, id: str) -> str { for c in a.snap.emulation.names { if 
 
 fn folder_offers(a: App, mut v: ui.View<Msg>) {
     let list = a.snap.emulation.offers.clone()
-    let spec = gn.uikit.ModalSpec { title: a.t("settings.emulators.newFolders"), subtitle: a.t("settings.emulators.newFoldersHelp"), w: 640.0, h: std.num.min<f32>(520.0, 190.0 + list.len().to_f32() * 57.0), at: a.float("offers"), footer: true, close_label: a.t("Close") }
+    let out = a.snap.emulation.skipped.clone()
+    let spec = gn.uikit.ModalSpec { title: a.t("settings.emulators.newFolders"), subtitle: a.t("settings.emulators.newFoldersHelp"), w: 640.0, h: std.num.min<f32>(520.0, 190.0 + list.len().to_f32() * 57.0 + (if out.is_empty() { 0.0 } else { 40.0 + out.len().to_f32() * 40.0 })), at: a.float("offers"), footer: true, close_label: a.t("Close") }
     let m = gn.uikit.modal(mut v, "offers", spec, Msg.Hide, |e| drag("offers", e))
     v.scroll("b", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 8.0) }, |mut v| {
         for n in 0..list.len() {
@@ -38,6 +39,17 @@ fn folder_offers(a: App, mut v: ui.View<Msg>) {
                     })
                     picker(a, mut v, "k", "offer-console:${x.id}", console_label(a, offer_console(a, x.id)), false, true, 210.0)
                 })
+            })
+        }
+        if !out.is_empty() {
+            v.col("out", ui.Box { h: .Hug, pad: ui.Insets { top: 14.0, bottom: 8.0 } }, |mut v| {
+                gn.uikit.txt(mut v, "t", a.t("settings.emulators.skipped"), gn.uikit.Ink { size: 12.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_SECONDARY })
+                for n in 0..out.len() {
+                    v.col_ix(n, ui.Box { h: .Fixed { pt: 40.0 }, gap: 2.0, justify: .Center }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "n", out[n].name, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                        gn.uikit.txt_fill(mut v, "w", skip_reason(a, out[n].why), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                    })
+                }
             })
         }
     })

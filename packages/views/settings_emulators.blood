@@ -46,10 +46,16 @@ fn emulators_page(a: App, mut v: ui.View<Msg>, w: f32) {
         if e.emulators.is_empty() { note_line(mut v, "none", a.t(if e.searching { "settings.emulators.searching" } else { "settings.emulators.noneFound" }), w) }
         for x in e.emulators { emulator_line(a, mut v, x, w) }
     })
+    if !e.imports.is_empty() {
+        group(mut v, "imports", a.t("settings.emulators.imports"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+            for x in e.imports { import_line(a, mut v, x, w) }
+        })
+    }
     let first = gn.uikit.Btn { h: 32.0, icon: .Some(.Plus), kind: .Primary }
     group(mut v, "folders", a.t("settings.emulators.folders"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.emulators.addFolder"), first, .Do(.Emulation(.PickFolder)))), |mut v, w| {
         if e.folders.is_empty() { note_line(mut v, "none", a.t("settings.emulators.noFolders"), w) }
         for x in e.folders { game_folder_line(a, mut v, x, w) }
+        if e.unread > 0u64 { note_line(mut v, "unread", a.count("settings.emulators.unread", e.unread), w) }
     })
     if !e.consoles.is_empty() {
         group(mut v, "consoles", a.t("settings.emulators.consoles"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
@@ -85,6 +91,24 @@ fn emulator_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
         if x.removable { out.push(gn.uikit.MenuItem { label: a.t("settings.emulators.remove"), icon: .Some(.Trash), danger: true, msg: .Some(.Do(.Emulation(.RemoveEmulator(id.clone())))) }) }
     }
     out
+}
+
+fn import_line(a: App, mut v: ui.View<Msg>, x: gn.contract.ImportView, w: f32) {
+    line(a, mut v, x.id, w, SettingLine { low: true, icon: .Some(.Folder), label: x.name.clone(), help: a.count("settings.emulators.importFolders", x.folders), side: 160.0 }, |mut v| {
+        v.row("c", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            gn.uikit.button(mut v, "take", a.t("settings.emulators.import"), gn.uikit.Btn { h: 30.0 }, .Do(.Emulation(.OpenImport(x.id.clone()))))
+            gn.uikit.icon_button(mut v, "close", .X, a.t("settings.emulators.importClose"), gn.uikit.IconBtn { size: 30.0 }, .Do(.Emulation(.CloseImport(x.id.clone()))))
+        })
+    })
+}
+
+fn skip_reason(a: App, why: gn.contract.ListTrouble) -> str {
+    a.t(match why {
+        .NoConsole => "settings.emulators.skip.noConsole"
+        .FilesGone => "settings.emulators.skip.filesGone"
+        .Unreadable => "settings.emulators.skip.unreadable"
+        .FolderTaken => "settings.emulators.skip.folderTaken"
+    })
 }
 
 fn game_folder_line(a: App, mut v: ui.View<Msg>, x: gn.contract.GameFolderView, w: f32) {
@@ -164,7 +188,8 @@ fn emulated_part(a: App, mut v: ui.View<Msg>, r: gn.contract.Row, e: gn.contract
         if !e.area.is_empty() { fact(mut v, "area", a.t("Detail::Region"), e.area, none, e.revision.is_empty(), .None, .None, room - 90.0) }
         if !e.revision.is_empty() { fact(mut v, "rev", a.t("Detail::Revision"), e.revision, none, true, .None, .None, room - 90.0) }
     })
-    gn.uikit.para(mut v, "time", a.t("Detail::The time counts from the start of the emulator until it closes, also when you change the game inside it."), room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
+    let inside = if e.keeps_time.is_empty() { a.t("Detail::A game that you choose inside the emulator does not count.") } else { a.t1("Detail::For a game that you choose inside {}, the time comes from its own record.", e.keeps_time) }
+    gn.uikit.para(mut v, "time", "${a.t("Detail::When the emulator opens with this game, the time counts until it closes, also when you change the game inside it.")} $inside", room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED, lh: 17.0 })
 }
 
 /// What helps when an emulated game cannot start.

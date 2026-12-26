@@ -77,7 +77,10 @@ fn ach_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.AchievementRecord
             v.col("s", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .End }, |mut v| {
                 let when = if !x.unlocked { a.t("Library::Locked achievement") } else if x.unlocked_at is .Some(at) { date_text(a, at) } else { "" }
                 gn.uikit.txt(mut v, "w", when, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
-                if x.global_centi is .Some(p) { gn.uikit.txt(mut v, "g", a.t(if p < 1000u64 { "Library::Rare · {percent}% of players" } else { "Library::{percent}% of players" }).replace("{percent}", hundredths(a, p)), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+                let facts: Vec<str> = []
+                if x.points is .Some(n) { facts.push(a.tn("Library::1 point", "Library::{} points", n)) }
+                if x.global_centi is .Some(p) { facts.push(a.t(if p < 1000u64 { "Library::Rare · {percent}% of players" } else { "Library::{percent}% of players" }).replace("{percent}", hundredths(a, p))) }
+                if !facts.is_empty() { gn.uikit.txt(mut v, "g", std.text.join(facts, " · "), gn.uikit.Ink { size: 11.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
             })
         })
         gn.uikit.hr(mut v, "h")
@@ -86,6 +89,8 @@ fn ach_row(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.AchievementRecord
 
 fn ach_note(a: App, x: gn.contract.AchievementListView, shown: u64) -> str {
     if x.unreadable { return a.t("Library::The saved achievements of this game could not be read.") }
+    if x.state is .None && x.link is .SignedOut | .NotConnected { return progress_needs(a, x.provider_name, x.link) }
+    if x.state is .None && x.link is .Unreachable { return a.t("Library::Achievements could not be loaded.") }
     if x.state is .None { return a.t("Library::Loading achievements…") }
     if x.state is .Some(s) && (s is .None || (s is .Ready && x.all == 0u64)) { return a.t("Library::This game has no achievements.") }
     if x.state is .Some(s) && s is .Failed && x.achievements.is_empty() {
@@ -121,7 +126,10 @@ fn achievement_dialog(a: App, mut v: ui.View<Msg>, x: gn.contract.AchievementLis
             opens(mut v, .Select("ach-sort"))
         })
         let note = ach_note(a, x, shown.len())
-        if !note.is_empty() { v.col("no", ui.Box { h: .Fill, align: .Center, justify: .Center }, |mut v| { gn.uikit.para(mut v, "t", note, w - 40.0, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED, align: .Center }) }) }
+        if !note.is_empty() { v.col("no", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center }, |mut v| {
+            gn.uikit.para(mut v, "t", note, w - 40.0, gn.uikit.Ink { size: 13.0, color: gn.uikit.COLOR_TEXT_DIMMED, align: .Center })
+            if x.state is .None && x.link is .SignedOut | .NotConnected { progress_button(a, mut v, x.link) }
+        }) }
         else {
             let total = shown.len().to_f32() * ACH_ROW
             let at = std.num.clamp<f32>(a.scroll("ach"), 0.0, std.num.max<f32>(0.0, total - h))

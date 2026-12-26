@@ -55,6 +55,8 @@ pub struct Local {
     metas: Vec<gn.store.Meta> = []
     /// Games of the stores whose saves this run did not find.
     no_saves: Vec<str> = []
+    /// The emulated game whose saves are on the screen.
+    saves_shown: str = ""
     settings: gn.contract.BackupSettings = gn.contract.BackupSettings {}
     inferred: Map<str, gn.store.Inferred> = Map.new()
     /// Another change of the games is under way.

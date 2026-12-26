@@ -74,6 +74,22 @@ pub struct ConsoleName { pub id: str, pub name: str }
 pub struct FolderOffer { pub id: str, pub path: str, pub console: str = "" }
 
 @derive(Copy, Eq, Show)
+pub enum ListTrouble {
+    /// No console has the name of the list.
+    NoConsole
+    /// None of its files is there.
+    FilesGone
+    Unreadable
+    /// Its folder has more games of another console.
+    FolderTaken
+}
+/// A list of another program that is not imported.
+@derive(Eq)
+pub struct SkippedList { pub name: str, pub why: ListTrouble }
+/// Another program on this computer has games to take over.
+@derive(Eq)
+pub struct ImportView { pub id: str, pub name: str, pub folders: u64 }
+@derive(Copy, Eq, Show)
 pub enum EmulationProblem {
     PickerFailed
     BadFolder
@@ -101,7 +117,12 @@ pub struct EmulationView {
     pub offers: Vec<FolderOffer> = []
     /// A program that no definition fits, for the form.
     pub draft: Option<EmulatorForm> = .None
+    pub imports: Vec<ImportView> = []
+    /// The lists of the import behind `offers` that stay out.
+    pub skipped: Vec<SkippedList> = []
     pub problem: Option<EmulationProblem> = .None
+    /// The games whose files were not read for their achievements yet.
+    pub unread: u64 = 0
     /// Grows with every form that was saved, so that its dialog closes.
     pub saved: u64 = 0
 }
@@ -114,6 +135,14 @@ pub enum PlayTrouble {
     EmulatorMissing(str)
     NoEmulator
 }
+
+/// Whether GameNode can tell the progress of the user in emulated games.
+@derive(Copy, Eq, Show)
+pub enum ProgressLink { Ready, SignedOut, NotConnected, Unreachable }
+
+/// Where the achievements of an emulated game come from.
+@derive(Eq)
+pub struct ProgressView { pub name: str, pub link: ProgressLink = .Ready }
 
 /// What only an emulated game has in its details.
 @derive(Eq)
@@ -128,9 +157,13 @@ pub struct EmulatedDetail {
     pub renamed: bool = false
     /// The name of the emulator that starts the game.
     pub emulator: str = ""
+    /// The name of that emulator when it writes down the time of each game.
+    pub keeps_time: str = ""
     pub options: Vec<EmulatorOption> = []
     /// The choice for this game alone.
     pub choice: Option<EmulatorChoice> = .None
+    /// `.None` for a game that nobody has achievements for.
+    pub progress: Option<ProgressView> = .None
 }
 
 pub enum EmulationInput {
@@ -148,6 +181,10 @@ pub enum EmulationInput {
     PickFolder
     /// Takes these folders. An empty list closes the offer.
     AddFolders(Vec<FolderOffer>)
+    /// Asks for the folders of an import, as after `PickFolder`.
+    OpenImport(str)
+    /// This import is not offered again.
+    CloseImport(str)
     SetFolderConsole { id: str, console: str }
     RemoveFolder(str)
     /// Brings back the games of a folder that the user removed.

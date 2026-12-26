@@ -36,6 +36,8 @@ pub struct Scenario {
     pub rating: str = ""
     /// The game whose session just ended.
     pub recap: str = ""
+    /// The account of GameNode has no RetroAchievements account.
+    pub no_progress: bool = false
     /// The first page offers the summary of the last month.
     pub summary: bool = false
 }
@@ -232,6 +234,14 @@ fn achievements(now: i64) -> Vec<gn.contract.AchievementRecord> {
         })
     }
     out
+}
+
+const EMULATED_UNLOCKED: u64 = 24
+const EMULATED_ALL: u64 = 41
+
+/// The achievements of an emulated game: they have points, and none is hidden.
+fn emulated_achievements(now: i64) -> Vec<gn.contract.AchievementRecord> {
+    [gn.contract.AchievementRecord { hidden: false, name: "Achievement ${a.position + 1u64}", description: "Fictional milestone ${a.position + 1u64}.", points: .Some(if a.position % 4u64 == 3u64 { 25u64 } else { 5u64 }), ..a.clone() } for a in achievements(now) if a.position < 24u64 || a.position > 40u64]
 }
 
 fn allowed(id: str, reason: str) -> gn.contract.PluginPermission { gn.contract.PluginPermission { id: id.clone(), granted: true, required: true, reason: reason.clone() } }

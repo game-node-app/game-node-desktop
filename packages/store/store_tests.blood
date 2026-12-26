@@ -206,7 +206,7 @@ fn play_round_trip() needs { sql.Db } fails { sql.Error } {
     write([.Session { account: a.clone(), session: running.clone() }])?
     assert load_library(a)?.play.sessions.len() == 2u64
 
-    let first = gn.contract.AchievementRecord { id: "a", name: "First", unlocked: true, unlocked_at: .Some(4), global_centi: .Some(120u64), position: 0u64 }
+    let first = gn.contract.AchievementRecord { id: "a", name: "First", unlocked: true, unlocked_at: .Some(4), global_centi: .Some(120u64), points: .Some(25u64), position: 0u64 }
     let second = gn.contract.AchievementRecord { id: "b", name: "Second", hidden: true, icon_file: .Some("i"), global_centi: .Some(5u64), position: 1u64 }
     let sum = gn.contract.AchievementSummary { state: .Ready, unlocked: 1u64, total: 2u64, latest_unlock: .Some(gn.contract.AchievementUnlock { id: "a", name: "First", unlocked_at: .Some(4) }), last_success_at: .Some(8) }
     write([.Achievements { store: "shop", account: "7", games: [AchSave { id: "1", game: AchGame { summary: sum.clone(), pt_br: true, attempt_at: 8, list: [first.clone(), second.clone()] } }] }])?
@@ -375,11 +375,11 @@ fn emulation_round_trip() needs { sql.Db } fails { sql.Error } {
     let known = Emulator { id: "e1", definition: "retroarch", name: "RetroArch", program: "org.libretro.RetroArch", flatpak: true }
     let own = Emulator { id: "e2", name: "Mine", program: "/e/mine", chosen: true, consoles: ["snes", "gb"], extensions: ["sfc", "gb"], arguments: ["--rom", "{game}"] }
     let folder = GameFolder { id: "f", path: "/roms/snes", console: "snes", read_at: .Some(9) }
-    let game = EmulatedGame { id: "g1", folder: "f", path: "sub/A (USA).sfc", size: 5u64, title: "A", given: .Some("My A"), console: "snes", missing: .Some(4) }
+    let game = EmulatedGame { id: "g1", folder: "f", path: "sub/A (USA).sfc", size: 5u64, title: "A", given: .Some("My A"), console: "snes", missing: .Some(4), modified: 1_700_000_000_123_456_789, hash: .Some("a2bc"), achievements: .Some(319u64) }
     let other = EmulatedGame { id: "g2", folder: "f", path: "B.sfc", title: "B", console: "snes", removed: true }
     let core = gn.emulation.Pick { emulator: "e1", core: "snes9x" }
     let mine = gn.emulation.Pick { emulator: "e2" }
-    let fits = EmulatedMatch { id: "g1", title: "A", console: "snes", game: .Some(gn.library.Game { id: 7u64, name: "A", platforms: ["SNES"] }) }
+    let fits = EmulatedMatch { id: "g1", title: "A", console: "snes", game: .Some(gn.library.Game { id: 7u64, name: "A", platforms: ["SNES"] }), achievements: .Some(319u64) }
     let none = EmulatedMatch { id: "g2", title: "B", console: "snes" }
     let changes: Vec<Change> = [.Emulator(known.clone()), .Emulator(own.clone()), .GameFolder(folder.clone()), .EmulatedGames([game.clone(), other.clone()]), .ConsoleEmulator { console: "snes", pick: .Some(core.clone()) }, .GameEmulator { game: "g1", pick: .Some(mine.clone()) }, .EmulatedMatches { account: "u", list: [fits.clone(), none.clone()] }]
     write(changes.clone())?
@@ -400,11 +400,29 @@ fn emulation_round_trip() needs { sql.Db } fails { sql.Error } {
     assert load_start()?.emulation.consoles.is_empty()
     assert count(sql"SELECT count(*) FROM emulator_arguments")? == 0
     // The matches of a guest go to the account that signs in.
+    write([.ProgressAccount { account: "u", name: "01PLAYER" }])?
+    assert load_library("u")?.play.progress_account == "01PLAYER"
+    write([.ProgressAccount { account: "u", name: "" }])?
+    assert load_library("u")?.play.progress_account.is_empty()
     write([.EmulatedMatches { account: GUEST, list: [none.clone()] }, .Adopt("v")])?
     let e = load_library("v")?.play.emulated
     assert e.len() == 1u64 && json(e[0]) == json(none)
     assert fails([.GameEmulator { game: "g1", pick: .Some(mine) }])
+    write([.CloseOffer("es-de:/roms"), .CloseOffer("es-de:/roms"), .CloseOffer("a")])?
+    assert load_start()?.emulation.closed == ["a", "es-de:/roms"]
+    write([.DropEmulatedGame("g2")])?
+    assert load_start()?.emulation.games.len() == 1u64 && load_library("v")?.play.emulated.is_empty()
 }
+
+/// A game of the version before the hashes was not read yet.
+fn older_emulated_games() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([m.clone() for m in migrations() if m.version < 13])?
+    sql"INSERT INTO game_folders (id, path, console, removed) VALUES ('f', '/r', 'snes', 0)".exec()?
+    sql"INSERT INTO emulated_games (id, folder_id, path, size_bytes, title, console, removed) VALUES ('g', 'f', 'A.sfc', 5, 'A', 'snes', 0)".exec()?
+    prepare()?
+    assert load_start()?.emulation.games == [EmulatedGame { id: "g", folder: "f", path: "A.sfc", size: 5u64, title: "A", console: "snes" }]
+}
+test "a database from before the hashes keeps its emulated games" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_emulated_games()? } }
 test "emulators, game folders and emulated games survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { emulation_round_trip()? } }
 
 /// A counter and a waiting change of the version before the emulated games.

@@ -88,7 +88,14 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .GameEmulator { game, pick } => save_game_pick(tx, game, pick)?
         .GameFolder(f) => save_game_folder(tx, f)?
         .EmulatedGames(list) => save_emulated_games(tx, list)?
+        .DropEmulatedGame(id) => { run(tx, sql"DELETE FROM emulated_games WHERE id = ${id}")? }
+        .CloseOffer(id) => run(tx, sql"INSERT OR IGNORE INTO closed_offers (id) VALUES (${id})")?
         .EmulatedMatches { account, list } => save_emulated_matches(tx, account, list)?
+        .ProgressAccount { account, name } => {
+            need_account(tx, account)?
+            let id: Option<str> = if name.is_empty() { .None } else { .Some(name.clone()) }
+            run(tx, sql"UPDATE accounts SET retroachievements_account = ${id} WHERE id = ${account}")?
+        }
 
         .Tools(t) => save_tools(tx, t)?
 

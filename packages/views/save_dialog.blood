@@ -148,6 +148,8 @@ fn save_places(a: App, mut v: ui.View<Msg>, id: str, p: Option<gn.contract.SaveP
     })
     caps_label(mut v, "o", a.t("drmFree.saveLocationProfileOverride"))
     with_button(a, mut v, "path", "drmFree.savePathPlaceholder", "save-path", "drmFree.savePathPlaceholder", "drmFree.useThisSaveLocation", room, off, .Do(.Local(.SetSaveLocation { installation: id.clone(), path: a.text("save-path").trim().clone() })))
+    // The list of titles has games of computers only.
+    if gn.contract.is_emulated_key(id) || id.starts_with("emulator:") { return }
     with_button(a, mut v, "title", "drmFree.saveProfile", "save-title", "drmFree.saveProfileTitlePlaceholder", "drmFree.changeSaveProfile", room, off, .Do(.Local(.ChooseSaveProfile { installation: id.clone(), title: a.text("save-title").trim().clone() })))
 }
 
@@ -164,30 +166,37 @@ fn retention_of(a: App, p: Option<gn.contract.SaveProfile>) -> u64 {
 }
 
 fn saves(a: App, mut v: ui.View<Msg>, key: str) {
-    let id = registration_id(key)
+    let id = saves_id(a, key)
     let p = profile_of(a, id)
     let store = id.contains(":")
+    let emulator = emulated_saves(a, key)
+    let shared = match emulator { .Some(x) => x.shared, .None => false }
     let title = if a.snap.local.registration(id) is .Some(r) { r.title.clone() } else if store { game_title(a, key) } else if p is .Some(x) { x.title.clone() } else { id.clone() }
     let close: Msg = if a.snap.local.restore is .Some(_) { .Do(.Local(.CancelRestore)) } else { .Hide }
     let copies = a.snap.local.versions.filter(|x| x.installation == id)
     copies.sort_by(|x, y| (y.created_at ?? 0).cmp(x.created_at ?? 0))
     let total: u64 = 0
     for c in copies { total += c.bytes }
-    let on = if p is .Some(x) && x.automatic is .Some(b) { b } else { a.snap.local.settings.automatic }
     let job: Option<gn.contract.BackupJob> = if p is .Some(x) { job_of(a, id, x.id) } else { .None }
     let busy = job is .Some(j) && j.state is .Running | .Queued
-    // The app looks for the saves of a store game after the first session, or with the first copy.
-    let first = store && p is .None
-    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.localSaveProtection"), subtitle: "$title · ${if store { provider_name(a, gn.contract.provider_of(key)) } else { a.t("Detail::DRM-free") }}", w: 580.0, h: 700.0, at: a.float("saves"), footer: true, close_label: a.t("drmFree.close") }
+    // The app looks for the saves of a store game after the first session, or with the first copy. Only the user knows
+    // the place of an emulator that they described.
+    let unknown = p is .None && emulator is .Some(x) && !x.known
+    let first = store && p is .None && !unknown
+    let on = if unknown { false } else if p is .Some(x) && x.automatic is .Some(b) { b } else { a.snap.local.settings.automatic }
+    let spec = gn.uikit.ModalSpec { title: a.t("drmFree.localSaveProtection"), subtitle: "$title · ${match emulator { .Some(x) => x.emulator.clone(), .None => if store { provider_name(a, gn.contract.provider_of(key)) } else { a.t("Detail::DRM-free") } }}", w: 580.0, h: 700.0, at: a.float("saves"), footer: true, close_label: a.t("drmFree.close") }
     let m = gn.uikit.modal(mut v, "saves", spec, close, |e| drag("saves", e))
     let w = m.w - 40.0
     v.scroll("b", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }, |mut v| {
         if a.snap.local.restore is .Some(r) {
             restore_card(a, mut v, r, w)
-            if store { strip(mut v, "cloud", .Neutral, false, a.t1("Diary::{} may ask which save to use when the game starts. Keep the one of this computer.", provider_name(a, gn.contract.provider_of(key))), w, 12.0) }
+            if emulator is .Some(x) && shared { strip(mut v, "all", .Warning, false, a.t1("Diary::This replaces the saves of all games of {}. The emulator must be closed.", x.emulator), w, 12.0) }
+            if store && emulator is .None { strip(mut v, "cloud", .Neutral, false, a.t1("Diary::{} may ask which save to use when the game starts. Keep the one of this computer.", provider_name(a, gn.contract.provider_of(key))), w, 12.0) }
             return
         }
         if p is .Some(x) && shares_saves(a, x) { strip(mut v, "same", .Warning, false, a.t("drmFree.anotherInstallationSharesTheseSavesBackupAnd"), w, 12.0) }
+        if emulator is .Some(x) && shared && !unknown { strip(mut v, "all", .Neutral, false, a.t1("Diary::All games of {} keep their saves together. Each copy has the saves of all of them.", x.emulator), w, 12.0) }
+        if emulator is .Some(x) && unknown { strip(mut v, "where", .Warning, false, a.t1("Diary::Choose the folder where {} keeps its saves.", x.emulator), w, 12.0) }
         if first { strip(mut v, "first", .Neutral, false, a.t("Diary::The app looks for the saves after your next session. To look now, make a copy."), w, 12.0) }
         let (support, tone) = if first { (a.t("Diary::Not looked for yet"), gn.uikit.Tone.Neutral) } else { support_text(a, if p is .Some(x) { .Some(x.support) } else { .None }) }
         let pw = gn.uikit.measure(mut v, support, gn.uikit.Ink { size: 12.0, weight: .Medium }) + 24.0
@@ -197,7 +206,7 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
             gn.uikit.switch_box(mut v, "s", a.t("drmFree.backUpThisGameAutomatically"), on, p is .None, if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .Some(!on), retention: .None })) } else { .None })
         })
         gn.uikit.field(mut v, "folder", a.t("drmFree.saveFolder"), "", false, w, |mut v| {
-            box_and_button(mut v, .Folder, if p is .Some(x) && !x.files.is_empty() { x.files[0].clone() } else { a.t("drmFree.noSaveLocationsResolvedYet") }, .Fixed { pt: 219.0 }, false, a.t("drmFree.change"), p is .None && !first, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
+            box_and_button(mut v, .Folder, if p is .Some(x) && !x.files.is_empty() { x.files[0].clone() } else { a.t("drmFree.noSaveLocationsResolvedYet") }, .Fixed { pt: 219.0 }, false, a.t("drmFree.change"), p is .None && !store, .Do(.Local(.PickSaves { installation: id.clone(), folder: true })))
         })
         let half = (w - 16.0) / 2.0
         v.row("two", ui.Box { h: .Hug, gap: 16.0 }, |mut v| {

@@ -28,6 +28,8 @@ fn hand_out(mut c: Core, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Jo
     for j in std.mem.take(mut c.writes) { let _ = std.sync.Channel.send(keep, j.clone()) }
     for j in std.mem.take(mut c.jobs) { let _ = std.sync.Channel.send(quick, j.clone()) }
     for j in std.mem.take(mut c.long) { let _ = std.sync.Channel.send(slow, j.clone()) }
+    let held = hash_held(c)
+    if held != c.emulation.rec.held { c.emulation.rec.held = held; std.sync.Shared.with_mutex(ex, |mut x| { x.hash_hold = held }) }
     let replies = std.mem.take(mut c.px.replies)
     let posts = std.mem.take(mut c.px.posts)
     let halts = std.mem.take(mut c.px.halts)
@@ -142,6 +144,7 @@ pub fn crew_task(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, most:
 fn do_job(move job: Job, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     if job is .Plugin(.Stay { plugin, run, start }) { tell_plugin(.Ended { plugin: plugin.clone(), run, error: stay(start, ex) }); return }
     if job is .Update(.Fetch { seq, ask, offered }) { fetch_update(seq, ask, offered, ex); return }
+    if job is .Emulation(.Hash { program, asks }) { hash_files(program, asks, HASH_TIME, ex); return }
     run_job(move job)
 }
 

@@ -1,0 +1,121 @@
+/// The saves of emulated games: whose they are, and where the emulator keeps them. `saves.blood` makes the copies.
+///
+/// A game has saves of its own when its emulator writes a file with the name of each game. The other emulators keep the
+/// saves of all their games together, and these belong to the emulator.
+namespace gn.engine
+
+/// `Save.hash` of a rule that comes from the places of an emulator. Its folders can move with the emulator or with its
+/// settings, so the rule is made again before each copy.
+const PLACES_RULE: str = "emulator"
+
+/// What a worker needs for the rule. `file` is the game, or empty when all games keep their saves together.
+pub struct EmulatorPlace { pub places: Places, pub definition: str, pub program: str, pub file: str }
+
+fn is_emulator_owner(id: str) -> bool { id.starts_with("emulator:") || gn.contract.is_emulated_key(id) }
+
+fn emulator_row(c: Core, id: str) -> Option<gn.store.Emulator> { for e in c.emulation.emulators { if e.row.id == id { return .Some(e.row.clone()) } }; .None }
+
+/// The emulator that starts a game, also when it is not available now.
+fn emulator_of(c: Core, list: Vec<gn.emulation.Installed>, g: gn.store.EmulatedGame) -> Option<gn.store.Emulator> {
+    match choice_for(c, list, g) { .Ready(p) => emulator_row(c, p.emulator), .Missing(p) => emulator_row(c, p.emulator), .Nothing => .None }
+}
+
+/// The emulator writes the saves of each game in files of their own.
+fn saves_each(c: Core, e: gn.store.Emulator) -> bool { gn.emulation.definition(e.definition) is .Some(d) && !d.system(c.setup.windows).save_files.is_empty() }
+
+/// The owner of the saves of a library entry; "" when the app does not copy them.
+fn saves_owner(c: Core, key: str) -> str {
+    if !gn.contract.is_emulated_key(key) { return gn.contract.save_owner(key) }
+    if !c.setup.windows { return "" }
+    let .Some(g) = emulated_game(c, gn.contract.store_id_of(key)) else { return "" }
+    let .Some(e) = emulator_of(c, known_emulators(c), g) else { return "" }
+    if saves_each(c, e) { key.clone() } else { gn.contract.entry_key("emulator", e.id) }
+}
+
+/// The emulator of an owner, and the file of its game. Nothing when the game now keeps its saves elsewhere.
+fn owner_emulator(c: Core, id: str) -> Option<(gn.store.Emulator, Option<gn.store.EmulatedGame>)> {
+    if !gn.contract.is_emulated_key(id) { return match emulator_row(c, gn.contract.store_id_of(id)) { .Some(e) => .Some((e, .None)), .None => .None } }
+    if !c.setup.windows { return .None }
+    let .Some(g) = emulated_game(c, gn.contract.store_id_of(id)) else { return .None }
+    let .Some(e) = emulator_of(c, known_emulators(c), g) else { return .None }
+    if saves_each(c, e) { .Some((e, .Some(g))) } else { .None }
+}
+
+/// The owner in the form that the copies use. Its only program is the emulator, which must be closed.
+fn emulator_owner(c: Core, id: str) -> Option<gn.store.LocalGame> {
+    let .Some((e, g)) = owner_emulator(c, id) else { return .None }
+    let title = match g { .Some(x) => shown_title(x), .None => e.name.clone() }
+    .Some(gn.store.LocalGame { identity: "", r: gn.contract.Registration { id: id.clone(), title, executable: e.program.clone(), root: gn.contract.folder_of(e.program), gameplay: [e.program.clone()] } })
+}
+
+/// Nothing for an emulator that the user described: only the user knows its place.
+fn emulator_place(c: Core, id: str) -> Option<EmulatorPlace> {
+    let .Some((e, g)) = owner_emulator(c, id) else { return .None }
+    let .Some(d) = gn.emulation.definition(e.definition) else { return .None }
+    if d.system(c.setup.windows).saves.is_empty() { return .None }
+    .Some(EmulatorPlace { places: computer_places(c), definition: e.definition.clone(), program: e.program.clone(), file: match g { .Some(x) => game_file(c, x), .None => "" } })
+}
+
+/// Something of this owner runs: the game of a store, or any game of the emulator, because it has the files open.
+fn owner_runs(c: Core, id: str) -> bool {
+    if !is_emulator_owner(id) { return c.play.runs.contains(gn.contract.owner_key(id)) }
+    let .Some((e, _)) = owner_emulator(c, id) else { return false }
+    let list = known_emulators(c)
+    for key in c.play.runs.keys() {
+        if !gn.contract.is_emulated_key(key) { continue }
+        if emulated_game(c, gn.contract.store_id_of(key)) is .Some(g) && emulator_of(c, list, g) is .Some(x) && x.id == e.id { return true }
+    }
+    false
+}
+
+/// What the screens need for the emulated games that they show now.
+fn emulated_saves(mut c: Core) -> Vec<gn.contract.EmulatedSaves> {
+    let out: Vec<gn.contract.EmulatedSaves> = []
+    let keys: Vec<str> = [c.diary.key.clone(), c.local.saves_shown.clone()]
+    if !c.m.selected_keys().is_empty() { keys.push(c.m.selected_keys()[0].clone()) }
+    for key in keys {
+        if !gn.contract.is_emulated_key(key) || out.any(|x| x.entry_key == key) { continue }
+        let owner = saves_owner(c, key)
+        let .Some((e, g)) = owner_emulator(c, owner) else { continue }
+        out.push(gn.contract.EmulatedSaves { entry_key: key.clone(), owner: owner.clone(), emulator: e.name.clone(), shared: g is .None, known: emulator_place(c, owner) is .Some(_) })
+    }
+    out
+}
+
+// --- the worker --------------------------------------------------------------------------------
+
+/// A place as the backup program reads it. `{documents}` can be in another folder, which only the system knows.
+fn save_pattern(p: Places, place: str, program: str) -> str {
+    if place.starts_with("{documents}") { return "<winDocuments>${place[11u64..place.len()]}" }
+    // Only the first part is a real folder; `*` in the rest is a rule.
+    let end = place.find("}") ?? return ""
+    let base = places_for(p, place[0u64..end + 1u64].clone(), program)
+    if base.is_empty() { "" } else { "${literal_path(base[0])}${place[end + 1u64..place.len()]}" }
+}
+
+/// The folders where an emulator with files for each game writes them. `settings` is the text of its settings file.
+fn save_roots(x: EmulatorPlace, usual: Vec<str>, settings: str) -> Vec<str> {
+    let beside = literal_path(gn.contract.folder_of(x.file))
+    if gn.emulation.setting(settings, "savefiles_in_content_dir") == Option.Some("true") { return [beside] }
+    let .Some(v) = gn.emulation.setting(settings, "savefile_directory") else { return usual.clone() }
+    // Without a folder the saves are beside the game, or in the usual folder.
+    if v.is_empty() { let both = usual.clone(); both.push(beside); return both }
+    if v == "default" { return usual.clone() }
+    [literal_path(gn.emulation.expanded(v, gn.contract.folder_of(x.program), x.places.home))]
+}
+
+/// The rule for the backup program. It names every place, because only the present ones count.
+fn place_rules(x: EmulatorPlace, settings: str) -> str {
+    let .Some(d) = gn.emulation.definition(x.definition) else { return "" }
+    let s = d.system(x.places.windows)
+    let folders = [save_pattern(x.places, p, x.program) for p in gn.emulation.parts(s.saves)]
+    folders.retain(|f| !f.is_empty())
+    let out = "files:\n"
+    if s.save_files.is_empty() {
+        for f in folders { out.push("  ${quoted("$f/**")}: {}\n") }
+        return out
+    }
+    let name = literal_path(gn.emulation.without_extension(gn.contract.leaf_of(x.file)))
+    for f in save_roots(x, folders, settings) { for end in gn.emulation.parts(s.save_files) { out.push("  ${quoted("$f/**/$name.$end")}: {}\n") } }
+    out
+}

@@ -21,6 +21,8 @@ pub enum LocalProblem {
     LinkInBackup
     StopUnknown
     GameRunning
+    /// The emulator that keeps the saves is open.
+    EmulatorRunning
     /// The save rule does not say where the files of this game are.
     NeedsPlace
     HelperMissing
@@ -183,6 +185,19 @@ pub struct RestorePlan {
     pub targets: Vec<str> = []
 }
 
+/// Who has the saves of an emulated game. `owner` is what a save command and `SaveProfile.installation` need.
+@derive(Eq)
+pub struct EmulatedSaves {
+    pub entry_key: str
+    pub owner: str
+    /// The name of the emulator.
+    pub emulator: str
+    /// All games of the emulator keep their saves together.
+    pub shared: bool = false
+    /// The app knows the place. Without it the user must choose one before the first copy.
+    pub known: bool = true
+}
+
 @derive(Eq)
 pub struct PendingClaim {
     pub store_key: str
@@ -211,6 +226,8 @@ pub struct LocalView {
     pub history_bytes: u64 = 0
     pub history_count: u64 = 0
     pub restore: Option<RestorePlan> = .None
+    /// Only the emulated games on the screen.
+    pub emulated_saves: Vec<EmulatedSaves> = []
     pub busy: bool = false
     /// A text of `LocalProblem`.
     pub error: Option<str> = .None

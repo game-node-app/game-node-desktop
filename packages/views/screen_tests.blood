@@ -48,6 +48,22 @@ fn a_toast() -> Toast { Toast { id: "note", tone: .Danger, title: "Something fai
 const SEARCH: str = "shell/top/r/mid/search"
 const WIN: str = "settings/at/win/c"
 
+// ---- Home ----------------------------------------------------------------------------------------
+
+test "home shows the first steps only when no game was found, not while the library is read" {
+    let s = signed_snapshot()
+    s.library = .Some(gn.contract.LibraryView { scanning: true })
+    let a = App { page: .Home }
+    a.show(s.clone())
+    let r = rig(move a)
+    let page = "shell/body/home"
+    assert r.has("$page/bones") && !r.has("$page/first")
+    s.library = .Some(gn.contract.LibraryView { empty: .Some(.NoGames { stores: [] }) })
+    r.a.show(s.clone())
+    r.again()
+    assert r.has("$page/first") && !r.has("$page/bones")
+}
+
 // ---- Toasts --------------------------------------------------------------------------------------
 
 test "the page takes clicks while a toast is on the screen" {

@@ -199,6 +199,8 @@ fn catalog_view(m: Machine) -> gn.contract.CatalogView {
 
 pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
     if !m.active() { return .None }
+    // The first scan follows the saved library at once: until both ended, nobody knows that there is no game.
+    let loading = m.phase is .Loading
     let actions = m.actions()
     let selected = m.selected_keys()
     let home = m.home()
@@ -211,7 +213,7 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
         total: m.q.total, installed_total: m.q.installed_total, providers: providers_view(m), rows: [m.rows[n].clone() for n in m.q.order]
         filter_counts: m.q.counts.clone(), scope_counts: m.q.scopes, shown_size: m.q.size, selected_size, groups: m.q.groups.clone()
         view_error: m.view_error, last_saved_view: m.last_saved_view.clone(), last_hidden: m.last_hidden.clone(), can_save_view: m.can_save_view()
-        catalog: catalog_view(m), scanning: !m.scan_waiting.is_empty(), actions, empty: empty_of(m)
+        catalog: catalog_view(m), scanning: loading || !m.scan_waiting.is_empty(), actions, empty: empty_of(m)
         match_dialog: match_view(m), add_dialog: add_view(m), undo: m.undo, bulk_run: m.bulk_run.clone()
         selected: move selected
     }
@@ -246,7 +248,7 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
     for p in m.scan_progress { if p.provider != gn.contract.MANUAL_PROVIDER { v.scan_progress.push(p.clone()) } }
     let found: Option<u64> = .None
     for p in m.scan_progress { if p.provider == gn.contract.MANUAL_PROVIDER { found = p.found } }
-    v.scan_progress.push(gn.contract.ScanProgress { provider: gn.contract.FOLDER_SCAN.clone(), name: "DRM-free folders", state: if m.discovery_scanning { .Scanning } else { .Done }, found })
+    v.scan_progress.push(gn.contract.ScanProgress { provider: gn.contract.FOLDER_SCAN.clone(), name: "DRM-free folders", state: if m.discovery_scanning { .Scanning } else if loading { .Waiting } else { .Done }, found })
     for r in m.rows { if !r.hidden { v.palette.push(gn.contract.PaletteEntry { key: r.key.clone(), title: r.title.clone(), provider_name: r.provider_name.clone(), console: r.console.clone(), installed: r.installed, seconds: r.playtime.seconds }) } }
     for p in m.providers { if m.scans.get_view(p.id) is .Some(s) { if s.last_error is .Some(_) { v.failed_providers.push(p.name.clone()) } } }
     if !m.focus.is_empty() && v.rows.any(|r| r.key == m.focus) { v.focused = .Some(m.focus.clone()) }

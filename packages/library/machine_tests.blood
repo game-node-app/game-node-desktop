@@ -65,6 +65,21 @@ test "a scan fills the library and starts a lookup" {
     assert t_view(mut m).rows[0].title == "Match 10"
 }
 
+test "a library that is still read is not an empty one" {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam" }])
+    m.set_account("ana")
+    let v = t_view(mut m)
+    assert v.scanning && v.empty is .None && v.rows.is_empty()
+    assert v.scan_progress.len() == 2u64 && v.scan_progress.all(|p| p.state is .Waiting)
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    assert t_view(mut m).scanning && t_view(mut m).empty is .None
+    // Only a scan that found nothing makes it empty.
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [], error: .None })
+    let after = t_view(mut m)
+    assert !after.scanning && after.empty is .Some(.NoGames { .. })
+}
+
 test "the grid moves by lines and extends from the anchor" {
     let m = t_library(7u64)
     m.apply(.SetColumns(3u64))

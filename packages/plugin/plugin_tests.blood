@@ -12,6 +12,8 @@ test "a manifest gives its parts, and a wrong one says what is wrong" {
     assert why(with("\"schema\":1", "\"schema\":2"), false) == "schema"
     assert why(with("\"name\":", "\"extra\":1,\"name\":"), false) == "json"
     assert why(with("org.example.reader", "org.gamenode.reader"), false) == "reserved"
+    assert why(with("org.example.reader", "org.gamenode"), false) == "reserved"
+    assert why(with("org.example.reader", "org.gamenodes.x"), false) == ""
     assert why(with("bin/reader", "../reader"), false) == "path"
     assert why(with("bin/reader", "C:/reader"), false) == "path"
     assert why(with("library.read", "library.everything"), false) == "permission"
@@ -102,6 +104,12 @@ test "versions compare by number" {
     assert compare("1.10.0", "1.9.9") == 1
     assert compare("2.0.0-beta", "2.0.0") == -1
     assert compare("2.0.0", "2.0.0+build") == 0
+    assert compare("1.0.0-beta.9", "1.0.0-beta.10") == -1
+    assert compare("1.0.0-alpha", "1.0.0-alpha.1") == -1
+    assert compare("1.0.0-alpha.1", "1.0.0-alpha.beta") == -1
+    assert compare("1.0.0-rc.1", "1.0.0") == -1
+    assert compare("1.0.0+build1", "1.0.0+build2") == 0
+    assert compare("1.0.0-alpha.123456789012345678901234567890", "1.0.0-alpha.2") == 1
 }
 
 test "messages go through a line and come back" {

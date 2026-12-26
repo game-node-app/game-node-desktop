@@ -35,7 +35,8 @@ pub enum PluginEvent {
     Offered { offer: PackageOffer, update: str }
     /// The file window was closed.
     NoOffer
-    Refused { code: str, part: str }
+    /// `update` is the plugin of an update, as in `.Offered`; empty for an import.
+    Refused { code: str, part: str, update: str }
     Installed { packs: Vec<(gn.store.Kept, bool)> }
     InstallFailed(str)
     Looked { plugin: str, sequence: u64, release: Option<gn.plugin_pack.Release>, error: str }
@@ -70,7 +71,7 @@ fn read_offer(file: str) -> PackageOffer needs { std.sys.Fs } fails { gn.plugin.
 
 fn offer_file(file: str, update: str) needs { Inbox, std.sys.Fs } {
     let r: Result<PackageOffer, gn.plugin.Bad> = try { .Ok(read_offer(file)?) } catch { gn.plugin.Bad { code, part } => .Err(gn.plugin.Bad { code, part }) }
-    match move r { .Ok(offer) => tell_plugin(.Offered { offer, update: update.clone() }), .Err(b) => tell_plugin(.Refused { code: b.code.clone(), part: b.part.clone() }) }
+    match move r { .Ok(offer) => tell_plugin(.Offered { offer, update: update.clone() }), .Err(b) => tell_plugin(.Refused { code: b.code.clone(), part: b.part.clone(), update: update.clone() }) }
 }
 
 fn put_files(p: gn.plugin_pack.Pack, to: str) needs { std.sys.Fs, gn.os.Native } fails { std.sys.IoError } {
@@ -231,7 +232,7 @@ pub fn plugin_job(move j: PluginJob) needs { std.tasks.Tasks, Inbox, gn.plugin_h
             let to = gn.os.join(incoming(root), if release.bundle { "$plugin.gnbundle" } else { "$plugin.gnplugin" })
             let good = download(release.package_url, to, release.package_size)
             if good { good = try { gn.plugin_pack.sum(std.sys.Fs.read(to)?) == release.package_sha256 } catch { _ => false } }
-            if good { offer_file(to, plugin) } else { let _ = try { std.sys.Fs.remove(to)?; true } catch { _ => false }; tell_plugin(.Refused { code: "download", part: "" }) }
+            if good { offer_file(to, plugin) } else { let _ = try { std.sys.Fs.remove(to)?; true } catch { _ => false }; tell_plugin(.Refused { code: "download", part: "", update: plugin.clone() }) }
         }
         .Form { plugin, start, root } => {
             let path = gn.os.join(plugin_data(root, plugin, start.account), "settings.json")

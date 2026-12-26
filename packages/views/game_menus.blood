@@ -12,14 +12,28 @@ fn sub_msg(mut v: ui.View<Msg>, items: [gn.uikit.MenuItem<Msg>], head: f32, at: 
     .OpenSub { menu: menu.clone(), x: if x + width + 230.0 > v.width() { x - 224.0 } else { x + width + 4.0 }, y: y + dy }
 }
 
+/// The visible rows that the game context menu acts on.
+fn game_menu_rows(l: gn.contract.LibraryView) -> Vec<gn.contract.Row> {
+    if !l.selected.is_empty() {
+        let sel = selected_set(l)
+        return [r.clone() for r in l.rows if sel.contains(r.key)]
+    }
+    if l.focused is .Some(k) {
+        for r in l.rows { if r.key == k { return [r.clone()] } }
+    }
+    []
+}
+
+fn game_menu_has_rows(a: App) -> bool {
+    match a.snap.library { .Some(l) => !game_menu_rows(l).is_empty(), .None => false }
+}
+
 pub fn game_menu(a: App, mut v: ui.View<Msg>) {
     let .Some(l) = a.snap.library else { return }
-    let keys = l.selected.clone()
-    if keys.is_empty() { return }
-    let many = keys.len() > 1u64
-    let sel = selected_set(l)
-    let rows: Vec<gn.contract.Row> = [r.clone() for r in l.rows if sel.contains(r.key)]
+    let rows = game_menu_rows(l)
     if rows.is_empty() { return }
+    let keys: Vec<str> = [r.key.clone() for r in rows]
+    let many = keys.len() > 1u64
     let r = rows[0].clone()
     let act = l.actions
     let items: Vec<gn.uikit.MenuItem<Msg>> = []

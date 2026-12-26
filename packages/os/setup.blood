@@ -42,6 +42,28 @@ pub fn set_autostart(exe: str, on: bool, background: bool, extract: bool = false
 
 fn scheme_key(scheme: str) -> str { "HKCU\\Software\\Classes\\$scheme" }
 
+/// The command that Windows runs for one address of this program.
+fn windows_command(exe: str) -> str { "\"$exe\" \"%1\"" }
+
+fn same_command(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
+
+/// What to do with the sign-in address after a sign-in.
+@derive(Eq, Show)
+pub enum SchemeReturn {
+    /// The entry in `HKCU` is not ours, or there is none.
+    Nothing
+    /// The program that had the address before gets it again.
+    Restore(str)
+    /// Removes our entry, so that an entry for all users can be seen again.
+    Remove
+}
+
+/// What `release_scheme` does with the address now in `HKCU`, when our command is `ours`.
+pub fn scheme_return(now: str, ours: str, before: str) -> SchemeReturn {
+    if now.is_empty() || !same_command(now, ours) { return .Nothing }
+    if before.is_empty() { .Remove } else { .Restore(before.clone()) }
+}
+
 fn first_line(s: str) -> str { let all = s.trim().split("\n"); if all.is_empty() { "" } else { all[0].trim().clone() } }
 
 /// Why this program may not get the addresses of a scheme.
@@ -123,9 +145,9 @@ fn former_handler(before: str, own: str, exe: str, dir: str) -> str needs { std.
 pub fn claim_scheme(scheme: str, exe: str, extract: bool, apps: str) -> (str, Option<HandlerTrouble>) needs { Desk, std.sys.Fs } {
     if std.os.windows() {
         let key = scheme_key(scheme)
-        let ours = "\"$exe\" \"%1\""
+        let ours = windows_command(exe)
         let before = Desk.reg_get("$key\\shell\\open\\command", "") ?? ""
-        if before == ours { return ("", .None) }
+        if same_command(before, ours) { return ("", .None) }
         let set = try { Desk.reg_set(key, "", "URL:GameNode")?; Desk.reg_set(key, "URL Protocol", "")?; Desk.reg_set("$key\\shell\\open\\command", "", ours)?; true } catch { _ => false }
         return (before, if set { .None } else { .Some(.NotSet) })
     }
@@ -137,11 +159,21 @@ pub fn claim_scheme(scheme: str, exe: str, extract: bool, apps: str) -> (str, Op
     (before, trouble)
 }
 
-/// Gives the addresses back to `before`, the program that had them.
-pub fn release_scheme(scheme: str, before: str) needs { Desk } {
-    if before.is_empty() { return }
-    if std.os.windows() { let _ = try { Desk.reg_set("${scheme_key(scheme)}\\shell\\open\\command", "", before)?; true } catch { _ => false }; return }
-    let _ = try { Desk.run("", ["xdg-mime", "default", before.clone(), mime_kind(scheme)], SHORT_RUN)?.0 } catch { _ => 1 }
+/// Gives the addresses back to `before`, the program that had them, or removes our entry when there was none.
+/// `exe` is this program.
+pub fn release_scheme(scheme: str, exe: str, before: str) needs { Desk } {
+    if !std.os.windows() {
+        if before.is_empty() { return }
+        let _ = try { Desk.run("", ["xdg-mime", "default", before.clone(), mime_kind(scheme)], SHORT_RUN)?.0 } catch { _ => 1 }
+        return
+    }
+    let key = "${scheme_key(scheme)}\\shell\\open\\command"
+    let now = Desk.reg_get(key, "") ?? ""
+    match scheme_return(now, windows_command(exe), before) {
+        .Nothing => {}
+        .Restore(to) => { let _ = try { Desk.reg_set(key, "", to)?; true } catch { _ => false } }
+        .Remove => { let _ = try { Desk.reg_delete(scheme_key(scheme), "")?; true } catch { _ => false } }
+    }
 }
 
 /// Checks whether a desktop handler entry on Linux points to a program that still exists.

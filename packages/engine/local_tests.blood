@@ -625,3 +625,27 @@ test "a watched folder is accepted on Linux too" {
     assert c.snap.local.error is .None
     assert c.local.watches.len() == 1u64 && c.local.watches[0].path == "/games"
 }
+
+test "OpenBackups opens the folder of the last copy, else the settings folder, and nothing for an unknown game" {
+    let s = setup("/nowhere")
+    s.windows = true
+    let c = Core.new(s, 1000)
+    c.local.settings.destination = "D:\\Backups\\Current"
+    c.local.games = [gn.store.LocalGame { identity: "id1", r: gn.contract.Registration { id: "g1", title: "Brasa", executable: "D:\\Games\\Brasa\\b.exe", root: "D:\\Games\\Brasa" } }]
+    // Without a copy, it opens the configured backup folder.
+    c.jobs = []
+    c.handle(.Command(.Local(.OpenBackups("g1"))))
+    assert c.jobs.any(|j| j is .Open(p) && p == "D:\\Backups\\Current")
+    // With a copy in a former backup folder, it opens the former folder of the newest copy.
+    c.snap.local.versions = [
+        gn.contract.BackupVersion { installation: "g1", profile: "p1", destination: "D:\\Backups\\Old1", id: "b1", label: "b1", created_at: .Some(100) }
+        gn.contract.BackupVersion { installation: "g1", profile: "p1", destination: "D:\\Backups\\Old2", id: "b2", label: "b2", created_at: .Some(200) }
+    ]
+    c.jobs = []
+    c.handle(.Command(.Local(.OpenBackups("g1"))))
+    assert c.jobs.any(|j| j is .Open(p) && p == "D:\\Backups\\Old2")
+    // For an unknown game, nothing opens.
+    c.jobs = []
+    c.handle(.Command(.Local(.OpenBackups("unknown-game"))))
+    assert !c.jobs.any(|j| j is .Open(_))
+}

@@ -144,6 +144,13 @@ fn ach_tick(mut c: Core) {
     for k in 0..c.ach.stores.len() { ach_next(mut c, k) }
 }
 
+/// Sets the queue and renews the map from each game to its place in it.
+fn ach_requeue(mut store: AchStore, move list: Vec<Want>) {
+    store.queue = move list
+    store.queued = Map.new()
+    for n in 0..store.queue.len() { store.queued.insert(store.queue[n].id.clone(), n) }
+}
+
 fn ach_next(mut c: Core, k: u64) {
     if c.ach.stores[k].store == EMULATED { progress_next(mut c, k); return }
     if c.ach.stores[k].busy || c.ach.stores[k].stopped || c.ach.stores[k].queue.is_empty() { return }
@@ -176,16 +183,10 @@ fn ach_next(mut c: Core, k: u64) {
     let .Some(start) = start_of(c, a.info.plugin_id) else { return }
     // The second question about a closed game stays until its time.
     let kept: Vec<Want> = []
-    let next_index: Map<str, u64> = Map.new()
     for w in c.ach.stores[k].queue {
-        if w.due > now || !picked.contains(w.id) {
-            let idx = kept.len()
-            next_index.insert(w.id.clone(), idx)
-            kept.push(w.clone())
-        }
+        if w.due > now || !picked.contains(w.id) { kept.push(w.clone()) }
     }
-    c.ach.stores[k].queue = move kept
-    c.ach.stores[k].queued = move next_index
+    ach_requeue(mut c.ach.stores[k], move kept)
     c.ach.stores[k].busy = true
     if !urgent { c.ach.stores[k].next = now + ids.len().to_i64() }
     c.long.push(.Achievements { store, start, gen: a.gen, session, ids, pt_br: pt_br(c) })
@@ -344,7 +345,8 @@ fn ach_read(mut c: Core, store: str, account: str, id: str, list: Option<Vec<gn.
 fn ach_open(mut c: Core, key: str) {
     let (store, id) = ach_place(c, key)
     if c.ach.open != key { if !c.ach.open.is_empty() { ach_drop_icons(mut c) }; c.ach.open = key.clone(); c.ach.list = .Waiting }
-    let v = gn.contract.AchievementListView { entry_key: key.clone(), provider_name: store.clone() }
+    let title = match c.m.row(key) { .Some(r) => r.title.clone(), .None => key.clone() }
+    let v = gn.contract.AchievementListView { entry_key: key.clone(), title, provider_name: store.clone() }
     for s in c.stores { if s.info.id == store { v.provider_name = s.info.name.clone(); v.connected = s.state is .Connected | .Checking | .Unreachable; v.has_provider_page = !fill_id(s.info.achievements_page, gn.contract.store_id_of(key)).is_empty() } }
     if store == EMULATED { v.provider_name = gn.emulation.PROGRESS_NAME.clone(); v.link = progress_link(c); v.connected = v.link is .Ready; v.has_provider_page = !id.is_empty() }
     if ach_at(c, store) is .Some(k) {
@@ -384,7 +386,8 @@ fn ach_refresh(mut c: Core, key: str) {
     let .Some(k) = ach_at(c, store) else { return }
     if store == EMULATED { if !id.is_empty() { progress_put(mut c, k, id, PROGRESS_FIRST, 0); progress_next(mut c, k) }; return }
     c.ach.order += 1u64
-    c.ach.stores[k].queue = [w.clone() for w in c.ach.stores[k].queue if w.id != id]
-    c.ach.stores[k].queue.push(Want { id, level: 1u64, due: c.now, order: c.ach.order })
+    let list: Vec<Want> = [w.clone() for w in c.ach.stores[k].queue if w.id != id]
+    list.push(Want { id, level: 1u64, due: c.now, order: c.ach.order })
+    ach_requeue(mut c.ach.stores[k], move list)
     ach_next(mut c, k)
 }

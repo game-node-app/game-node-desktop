@@ -3,12 +3,20 @@ namespace gn.engine
 
 pub struct Shares {
     view: Option<gn.contract.ShareView> = .None
+    refused: Option<gn.contract.ShareRefused> = .None
+    refused_count: u64 = 0
     left: Vec<str> = []
     caption: str = ""
     audience: gn.contract.Audience = .Everyone
     spoiler: bool = false
     game_id: u64 = 0
     count: u64 = 0
+}
+
+fn share_refuse(mut c: Core, why: gn.contract.ShareRefusal) {
+    c.share.refused_count += 1u64
+    c.share.refused = .Some(gn.contract.ShareRefused { run: c.share.refused_count, reason: why })
+    c.dirty = true
 }
 
 /// Why no capture of this game can go to GameNode now.
@@ -20,19 +28,20 @@ fn share_block(c: Core, key: str) -> Option<gn.contract.Reason> {
 fn share_input(mut c: Core, x: gn.contract.ShareInput) {
     match x {
         .Send { key, files, caption, audience, spoiler } => {
-            if c.share.view is .Some(v) && v.running { return }
-            if share_block(c, key) is .Some(_) || gn.contract.caption_size(caption) > gn.contract.CAPTION_LIMIT { return }
-            let .Some(row) = c.m.row(key) else { return }
-            let .Some(game_id) = row.status.game_id() else { return }
+            if c.share.view is .Some(v) && v.running { share_refuse(mut c, .Busy); return }
+            if c.m.network_block() is .Some(why) { share_refuse(mut c, .Blocked(why)); return }
+            let .Some(row) = c.m.row(key) else { share_refuse(mut c, .Unavailable); return }
+            let .Some(game_id) = row.status.game_id() else { share_refuse(mut c, .Blocked(.NotMatched)); return }
+            if gn.contract.caption_size(caption) > gn.contract.CAPTION_LIMIT { share_refuse(mut c, .CaptionTooLong); return }
             // Only pictures that the user saw in the diary or in the recap of this game.
             let known: Vec<str> = []
             if c.diary.key == key { for f in c.diary.captures { known.push(f.file.clone()) } }
             if c.recaps.now is .Some(r) && r.key == key { for f in r.captures { known.push(f.clone()) } }
             let left: Vec<str> = []
             for f in files { if known.contains(f) && !left.contains(f) { left.push(f.clone()) } }
-            if left.is_empty() { return }
+            if left.is_empty() { share_refuse(mut c, .Unavailable); return }
             let count = c.share.count + 1u64
-            c.share = Shares { view: .Some(gn.contract.ShareView { id: count, entry_key: key.clone(), total: left.len() }), left: move left, caption: caption.clone(), audience, spoiler, game_id, count }
+            c.share = Shares { view: .Some(gn.contract.ShareView { id: count, entry_key: key.clone(), total: left.len() }), refused: c.share.refused, refused_count: c.share.refused_count, left: move left, caption: caption.clone(), audience, spoiler, game_id, count }
             share_next(mut c)
         }
         .Stop => { c.share.left = [] }

@@ -106,7 +106,7 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, std.s
         .Write(changes) => { let _ = saved(changes, saving) }
         .Each(changes) => saved_each(changes, saving)
         .View { op, id, change } => event(.ViewSaved { op, id: if saved([change.clone()], saving) { .Some(id) } else { .None } })
-        .Settings { settings, before } => { if !saved([.Settings(settings.clone())], saving) { Inbox.put(.SettingFailed(before.clone())) } }
+        .Settings { settings, tried, undo } => { if !saved([.Settings(settings.clone())], saving) { Inbox.put(.SettingFailed(SettingChange { tried: tried.clone(), undo: undo.clone() })) } }
         .Forget { store, gen, account } => {
             let ok = saved([.StoreAccount { store: store.clone(), saved: .None }, .DropAchievements { store: store.clone(), account: account.clone() }], saving)
             Inbox.put(.Store(.Forgotten { store: store.clone(), gen, ok }))

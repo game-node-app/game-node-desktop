@@ -263,6 +263,69 @@ pub fn sidebar(a: App, mut v: ui.View<Msg>) {
     })
 }
 
+fn saved_view_row(a: App, mut v: ui.View<Msg>, s: gn.contract.SavedViewCount, active: bool, small: bool) {
+    let id = s.id
+    let key = "v-$id"
+    let color = if active { gn.uikit.COLOR_TEXT_PRIMARY } else { gn.uikit.COLOR_TEXT_DEFAULT }
+    let bg = v.style(ui.Style {
+        bg: .Some(if active { gn.uikit.rgb(gn.uikit.over(gn.uikit.COLOR_PRIMARY, gn.uikit.SUBTLE_ALPHA, gn.uikit.COLOR_CHROME)) } else { ui.Color.clear() })
+        hover_bg: if active { .None } else { .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)) }, radius: gn.uikit.RADIUS_CONTROL, pad: ui.Insets.xy(if small { 0.0 } else { 8.0 }, 0.0)
+    })
+    if small {
+        v.stack(key, ui.Box { h: .Fixed { pt: 32.0 } }, |mut v| {
+            v.row("b", ui.Box { h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, justify: .Center, style: bg }, |mut v| {
+                v.on_click(.All([.Go(.Library), .Lib(.ApplyView(id))]))
+                v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, s.name)
+                gn.uikit.icon(mut v, "i", .Filter, 16.0, gn.uikit.rgb(if active { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0)
+            })
+            v.on_input(|move e| match e.kind {
+                .Down { button, .. } => if button is .Right { .Send(.Open { menu: .SavedView(id), at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 } }) } else { .Pass }
+                .Key { key, .. } => if key is .F { n: 10u8 } && e.mods.shift { .Send(.Open { menu: .SavedView(id), at: e.rect }) } else { .Pass }
+                _ => .Pass
+            })
+            v.row("m", ui.Box { h: .Fixed { pt: 32.0 }, justify: .End, pad: ui.Insets { left: 0.0, top: 2.0, right: 4.0, bottom: 0.0, specified: true } }, |mut v| {
+                v.decorative()
+                v.row("n", ui.Box { w: .Hug, min_w: 16.0, h: .Fixed { pt: 16.0 }, justify: .Center, align: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.radius_round(16.0), pad: ui.Insets.xy(4.0, 0.0) }) }, |mut v| {
+                    gn.uikit.txt(mut v, "t", "${s.count}", gn.uikit.Ink { size: 10.0, weight: .Medium, lh: 16.0, color: gn.uikit.COLOR_TEXT_DEFAULT })
+                })
+            })
+        })
+        return
+    }
+    let row_id = v.scope_id().child(key)
+    let show_more = v.hover_within(row_id) || a.focused == "sv-b-$id" || a.focused == "sv-m-$id" || a.menu == .SavedView(id)
+    v.row(key, ui.Box { h: .Fixed { pt: 32.0 }, gap: 2.0, align: .Center }, |mut v| {
+        v.row("b", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: bg }, |mut v| {
+            v.on_click(.All([.Go(.Library), .Lib(.ApplyView(id))]))
+            v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, s.name)
+            gn.uikit.icon(mut v, "i", .Filter, 16.0, gn.uikit.rgb(if active { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0)
+            gn.uikit.txt_fill(mut v, "t", s.name, gn.uikit.Ink { size: 14.0, weight: if active { .SemiBold } else { .Regular }, color })
+            gn.uikit.txt(mut v, "n", "${s.count}", gn.uikit.Ink { size: 12.0, color: if active { gn.uikit.COLOR_TEXT_DEFAULT } else { gn.uikit.COLOR_TEXT_DIMMED } })
+        })
+        v.on_input(|move e| match e.kind {
+            .Down { button, .. } => if button is .Right { .Send(.Open { menu: .SavedView(id), at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 } }) } else { .Pass }
+            .Key { key, .. } => if key is .F { n: 10u8 } && e.mods.shift { .Send(.Open { menu: .SavedView(id), at: e.rect }) } else { .Pass }
+            .Focus => .Send(.Focused { name: "sv-b-$id", on: true })
+            .Blur => .Send(.Focused { name: "sv-b-$id", on: false })
+            _ => .Pass
+        })
+        let more_focus = v.scope_id().child("m")
+        let more_style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, opacity: if show_more { 1.0 } else { 0.0 } })
+        v.row("m", gn.uikit.box_fixed(24.0, 24.0, more_style), |mut v| {
+            v.on_click(.None)
+            v.describe(0u8, a.t("Detail::More actions"))
+            gn.uikit.icon(mut v, "i", .Dots, 14.0, gn.uikit.rgb(gn.uikit.COLOR_TEXT_SECONDARY), 2.0)
+        })
+        v.on_input(|move e| match e.kind {
+            .Down { button, .. } => if button is .Left { .Send(.OpenFocus { menu: .SavedView(id), at: e.rect, focus: more_focus, name: "sv-m-$id" }) } else { .Pass }
+            .Key { key, .. } => if key is .Enter | .Space || (key is .F { n: 10u8 } && e.mods.shift) { .Send(.OpenFocus { menu: .SavedView(id), at: e.rect, focus: more_focus, name: "sv-m-$id" }) } else { .Pass }
+            .Focus => .Send(.Focused { name: "sv-m-$id", on: true })
+            .Blur => .Send(.Focused { name: "sv-m-$id", on: false })
+            _ => .Pass
+        })
+    })
+}
+
 fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
     let here = a.page is .Library
     let .Some(l) = a.snap.library else { return }
@@ -293,9 +356,7 @@ fn destinations(a: App, mut v: ui.View<Msg>, small: bool) {
         section(a, mut v, "l", a.t("Sidebar::Collections and views"), small, true)
         for c in l.collections { nav(mut v, "c-${c.id}", c.name, Item { icon: .Bookmark, count: .Some(c.count), active: here && scope == gn.contract.LibraryScope.Collection(c.id.clone()) }, small, .Scope(.Collection(c.id.clone()))) }
         for s in l.saved_views {
-            let id = s.id
-            nav(mut v, "v-$id", s.name, Item { icon: .Filter, count: .Some(s.count), active: here && (s.active || scope == gn.contract.LibraryScope.SavedView(id)) }, small, .All([.Go(.Library), .Lib(.ApplyView(id))]))
-            v.on_input(|move e| match e.kind { .Down { button, .. } => if button is .Right { .Send(.Open { menu: .SavedView(id), at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 } }) } else { .Pass }, _ => .Pass })
+            saved_view_row(a, mut v, s, here && (s.active || scope == gn.contract.LibraryScope.SavedView(s.id)), small)
         }
         if !small && l.collections.is_empty() && l.saved_views.is_empty() {
             v.row("none", ui.Box { h: .Hug, pad: ui.Insets.xy(8.0, 4.0) }, |mut v| { gn.uikit.para(mut v, "t", a.t("Sidebar::No collections or views yet"), a.sidebar_width() - 33.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) })
@@ -370,16 +431,13 @@ pub fn statusbar(a: App, mut v: ui.View<Msg>) {
                     gn.uikit.txt(mut v, "t", a.t("StatusBar::Play time is not counted now"), i)
                 })
             }
-            if a.snap.library is .Some(l) && l.scope_counts.running > 0u64 {
-                for r in l.rows {
-                    if !r.running { continue }
-                    let time = if r.session_started_at is .Some(at) { clock(a.snap.now - at) } else { a.t("Library::Unknown") }
-                    v.row("run", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
-                        gn.uikit.icon(mut v, "ri", .PlayerPlayFilled, 12.0, gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
-                        gn.uikit.txt(mut v, "rt", a.t2("StatusBar::Running: {} · {}", r.title, time), i)
-                    })
-                    break
-                }
+            if a.snap.library is .Some(l) && !l.running.is_empty() {
+                let r = l.running[0]
+                let time = if r.started_at is .Some(at) { clock(a.snap.now - at) } else { a.t("Library::Unknown") }
+                v.row("run", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                    gn.uikit.icon(mut v, "ri", .PlayerPlayFilled, 12.0, gn.uikit.rgb(gn.uikit.COLOR_SUCCESS), 2.0)
+                    gn.uikit.txt(mut v, "rt", a.t2("StatusBar::Running: {} · {}", r.title, time), i)
+                })
             }
         })
     })

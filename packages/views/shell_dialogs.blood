@@ -42,10 +42,10 @@ fn hits(a: App) -> Vec<Hit> {
         if !needle.is_empty() && !gn.text.lower(e.title).contains(needle) { continue }
         any = true
         if out.len() >= 5u64 { break }
-        let action = if e.installed { "Palette::Play" } else if l.rows.any(|r| r.key == e.key && r.owned) { "Palette::Install" } else { "Palette::Open" }
+        let action = match e.action { .Some(.Play) => "Palette::Play", .Some(.Install) => "Palette::Install", _ => "Palette::Open" }
         let time = if e.seconds is .Some(_) { short_time(a, e.seconds) } else { "" }
         let from = if e.console.is_empty() { e.provider_name.clone() } else { e.console.clone() }
-        let note = if !e.installed { a.t1("Palette::{} · Not installed", from) } else if time.is_empty() { "$from · ${a.t("Library::Installed")}" } else { a.t2("Palette::{} · Installed · {}", from, time) }
+        let note = if e.running { "$from · ${a.t("Library::Running")}" } else if !e.installed { a.t1("Palette::{} · Not installed", from) } else if time.is_empty() { "$from · ${a.t("Library::Installed")}" } else { a.t2("Palette::{} · Installed · {}", from, time) }
         out.push(Hit { group: games.clone(), label: e.title.clone(), found: .Game { key: e.key.clone(), action: action.clone(), note } })
     }
     let list = l.layout.view is .List
@@ -281,7 +281,7 @@ fn sync_info(a: App, mut v: ui.View<Msg>) {
     let p = gn.uikit.confirm(mut v, "sync-info", .Success, .CloudCheck, a.t("app.playtimeSync"), a.t("app.syncExplanationDescription"), keep, 480.0)
     v.col("b", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
         gn.uikit.card(mut v, "l", .Fill, 8.0, 13.0, |mut v| { sync_facts(a, mut v) })
-        if a.snap.info.background_supported { gn.uikit.para(mut v, "tray", a.t("app.closingTheWindowKeepsGamenodeRunningIn"), 430.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
+        if a.snap.info.windows && a.snap.info.background_supported && a.snap.preferences.close_to_tray { gn.uikit.para(mut v, "tray", a.t("app.closingTheWindowKeepsGamenodeRunningIn"), 430.0, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED }) }
     })
     v.row("a", gn.uikit.actions_box(), |mut v| {
         gn.uikit.button(mut v, "off", a.t("app.turnSyncOff"), gn.uikit.Btn { kind: .Ghost, h: 32.0 }, .All([.Do(.SetSyncEnabled(false)), .Do(.MarkSyncExplained), .Hide]))

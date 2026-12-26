@@ -258,11 +258,11 @@ pub fn Machine.match_status(m: Machine, e: Entry) -> gn.contract.MatchStatus {
     }
     if lookup_uid(m, e) is .Some(k) {
         if m.autos.get_view(auto_key(k.0, k.1)) is .Some(a) {
-            if a.game_ids.len() == 1u64 { return .Matched { game_id: a.game_ids[0], source: .Automatic } }
+            if a.game_ids.len() == 1u64 { return .Matched { game_id: a.game_ids[0], source: .StoreId } }
             if a.game_ids.len() > 1u64 { return .Ambiguous { candidates: a.game_ids.clone() } }
         }
     }
-    match m.inferred.lookup(e.key) { .Some(game_id) => .Matched { game_id, source: .Automatic }, .None => .Unmatched }
+    match m.inferred.lookup(e.key) { .Some(game_id) => .Matched { game_id, source: .Title }, .None => .Unmatched }
 }
 
 fn status_of_key(m: Machine, key: str) -> gn.contract.MatchStatus {
@@ -332,6 +332,7 @@ fn row_of(m: Machine, e: Entry) -> gn.contract.Row {
         running: m.running.contains(e.key), session_started_at: m.running.lookup(e.key)
         size_bytes: if e.installed { e.size_bytes } else { .None }, traits, achievements: m.achieved.lookup(e.key)
         console: match gn.emulation.console(e.field("console")) { .Some(c) => c.name.clone(), .None => "" }, trouble: trouble_of(e)
+        play: m.play_of(e)
     }
 }
 
@@ -383,6 +384,7 @@ fn row_of_indexed(m: Machine, e: Entry, provs: Map<str, (str, bool, bool)>) -> g
         running: m.running.contains(e.key), session_started_at: m.running.lookup(e.key)
         size_bytes: if e.installed { e.size_bytes } else { .None }, traits, achievements: m.achieved.lookup(e.key)
         console: match gn.emulation.console(e.field("console")) { .Some(c) => c.name.clone(), .None => "" }, trouble: trouble_of(e)
+        play: m.play_of(e)
     }
 }
 
@@ -749,6 +751,7 @@ fn account_synced(mut m: Machine, op: u64, entries: Vec<AccountEntry>, collectio
     m.collections = collections.clone()
     m.account_ready = true
     m.account_read_at = m.now
+    leave_gone_collection(mut m)
     m.rows_stale = true
     m.fx.push(.SaveAccount)
 }

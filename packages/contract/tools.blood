@@ -147,4 +147,8 @@ pub struct ToolsView {
     pub achievement_icon_cache_bytes: u64 = 0
     pub catalog: Vec<ToolCatalogItem> = []
     pub cache_entries: Vec<ToolCacheEntry> = []
+    /// Grows with each answer to `ToolInput.ClearCache` (or a failed `RemoveCacheEntry`); `cache_failed` is how
+    /// many files could not be removed.
+    pub cache_runs: u64 = 0
+    pub cache_failed: u64 = 0
 }

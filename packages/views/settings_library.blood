@@ -202,9 +202,10 @@ fn stores_page(a: App, mut v: ui.View<Msg>, w: f32) {
             })
         }
         let label = a.t("settings.stores.showHidden")
+        let excluded: u64 = if a.snap.library is .Some(l) { l.excluded_count } else { 0u64 }
         let side_hidden = btn_w(mut v, label, false)
         line(a, mut v, "hidden", w, SettingLine { low: true, label: label.clone(), side: side_hidden }, |mut v| {
-            act(mut v, "b", label, gn.uikit.Btn {}, .All([.Lib(.ResetExcluded), .Say("settings.stores.showHidden")]))
+            act(mut v, "b", label, gn.uikit.Btn { disabled: excluded == 0u64 }, .Lib(.ResetExcluded))
         })
     })
 }
@@ -347,14 +348,19 @@ fn tool_games_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
     [gn.uikit.item(g.1.clone(), .DeviceGamepad2, Msg.All([.CloseSettings, .Go(.Library), .Lib(.Select { key: g.0.clone(), mode: .Replace })])) for g in tool_games(a, id)]
 }
 
+fn tools_working(t: gn.contract.ToolsView) -> bool {
+    t.modal is .Some(m) && m.operation is .Some(o) && !(o is .Failed { .. })
+}
+
 fn cache_list(a: App, mut v: ui.View<Msg>) {
     let t = a.snap.tools.clone()
+    let busy = tools_working(t)
     gn.uikit.hr(mut v, "h")
     v.col("b", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.xy(16.0, 14.0) }, |mut v| {
         v.row("s", ui.Box { h: .Hug, gap: 10.0, align: .Center }, |mut v| {
             gn.uikit.txt(mut v, "t", a.tp(if t.total_cache_archives == 1u64 { "settings.tools.cacheSummary.one" } else { "settings.tools.cacheSummary.other" }, [("size", bytes_text(a, t.total_cache_bytes)), ("n", "${t.total_cache_archives}")]), gn.uikit.Ink { size: 14.0, weight: .SemiBold, color: gn.uikit.COLOR_TEXT_PRIMARY })
             gn.uikit.flex(mut v, "f")
-            gn.uikit.txt(mut v, "h", a.t("settings.tools.clearCacheHelp"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+            gn.uikit.txt(mut v, "h", a.t(if busy { "settings.tools.clearCacheBusy" } else { "settings.tools.clearCacheHelp" }), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
         })
         if !t.cache_entries.is_empty() {
             v.col("l", ui.Box { h: .Hug }, |mut v| {
@@ -424,5 +430,6 @@ fn tools_page(a: App, mut v: ui.View<Msg>, w: f32) {
     }) }
     if !a.shows(.ToolCache) { return }
     let none = t.total_cache_archives == 0u64
-    group(mut v, "cache", a.t("settings.tools.downloadCache"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.tools.clearCache"), gn.uikit.Btn { h: 32.0, icon: .Some(.Trash), disabled: none }, .All([.Do(.Tool(.ClearCache)), .Say("settings.toolCacheCleared")]))), |mut v, _| { cache_list(a, mut v) })
+    let busy = tools_working(t)
+    group(mut v, "cache", a.t("settings.tools.downloadCache"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.tools.clearCache"), gn.uikit.Btn { h: 32.0, icon: .Some(.Trash), disabled: none || busy }, .Do(.Tool(.ClearCache)))), |mut v, _| { cache_list(a, mut v) })
 }

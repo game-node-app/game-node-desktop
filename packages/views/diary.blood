@@ -136,10 +136,16 @@ fn diary_head(a: App, mut v: ui.View<Msg>, x: gn.contract.DiaryView, w: f32) {
             gn.uikit.gap_v(mut v, "g", 2.0)
             v.row("b", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
                 if x.running { gn.uikit.pill(mut v, "run", a.t("Library::Running"), .Success, .Some(.PlayerPlayFilled)) }
-                else { gn.uikit.button(mut v, "play", a.t("Detail::Play"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.PlayerPlayFilled) }, .Do(.Launch { key: x.entry_key.clone(), kind: .Play })) }
+                else { gn.uikit.button(mut v, "play", a.t("Detail::Play"), gn.uikit.Btn { kind: .Primary, h: 32.0, icon: .Some(.PlayerPlayFilled), disabled: !x.play.ok() }, .Do(.Launch { key: x.entry_key.clone(), kind: .Play })) }
                 if x.can_protect { gn.uikit.button(mut v, "saves", a.t("Diary::Saves"), gn.uikit.Btn { h: 32.0, icon: .Some(.ShieldCheck) }, open_saves(x.entry_key)) }
                 if !x.captures.is_empty() { gn.uikit.button(mut v, "share", a.t("Share::Send captures…"), gn.uikit.Btn { h: 32.0, icon: .Some(.Photo) }, .Share { key: x.entry_key.clone(), picks: [] }) }
             })
+            if !x.running && !x.play.ok() {
+                let why = ""
+                if a.snap.library is .Some(l) { for r in l.rows { if r.key == x.entry_key { why = why_not_play(a, r, x.play); break } } }
+                if why.is_empty() { why = why_not(a, x.play) }
+                warn(mut v, "why", why, w - 116.0)
+            }
         })
     })
 }

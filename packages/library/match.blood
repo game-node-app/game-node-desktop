@@ -188,6 +188,7 @@ fn confirm_match(mut m: Machine) {
 }
 
 fn mark_no_game(mut m: Machine) {
+    if search_block(m) is .Some(_) { return }
     let key = if m.dialog.open { m.dialog.key.clone() } else { only_selected(mut m) }
     if key.is_empty() { return }
     m.dialog = MatchDialog {}

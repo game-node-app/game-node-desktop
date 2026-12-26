@@ -156,7 +156,10 @@ fn save_places(a: App, mut v: ui.View<Msg>, id: str, p: Option<gn.contract.SaveP
 /// The title of a game of the library, also when it is not on the page now.
 fn game_title(a: App, key: str) -> str {
     if a.snap.diary is .Some(x) && x.entry_key == key { return x.title.clone() }
-    if a.snap.library is .Some(l) { for p in l.palette { if p.key == key { return p.title.clone() } } }
+    if a.snap.library is .Some(l) {
+        for p in l.palette { if p.key == key { return p.title.clone() } }
+        for r in l.rows { if r.key == key { return r.title.clone() } }
+    }
     key.clone()
 }
 
@@ -237,7 +240,7 @@ fn saves(a: App, mut v: ui.View<Msg>, key: str) {
     let folder = if copies.is_empty() { a.snap.local.settings.destination.clone() } else { copies[0].destination.clone() }
     gn.uikit.modal_end(mut v, move m, |e| drag("saves", e), |mut v| {
         gn.uikit.button(mut v, "now", a.t("drmFree.backUpNow"), gn.uikit.Btn { h: 32.0, icon: .Some(.Archive), disabled: (p is .None && !first) || busy || a.snap.local.restore is .Some(_) }, .Do(.Local(.BackUp(id.clone()))))
-        gn.uikit.button(mut v, "open", a.t("drmFree.openFolder"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.FolderOpen), disabled: folder.is_empty() }, .Do(.OpenFolder(folder.clone())))
+        gn.uikit.button(mut v, "open", a.t("drmFree.openFolder"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.FolderOpen), disabled: folder.is_empty() }, .Do(.Local(.OpenBackups(id.clone()))))
         gn.uikit.flex(mut v, "x")
         gn.uikit.button(mut v, "ok", a.t("drmFree.close"), gn.uikit.Btn { kind: .Primary, h: 32.0 }, close.clone())
     })

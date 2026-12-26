@@ -814,7 +814,7 @@ test "a menu offers to uninstall only where the store can, and only a game that 
 
 fn rated_snapshot(x: gn.contract.RatingView) -> gn.contract.Snapshot {
     let s = home_snapshot(someone())
-    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true, status: .Matched { game_id: 7u64, source: .Automatic } }
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true, status: .Matched { game_id: 7u64, source: .StoreId } }
     if s.library.clone() is .Some(l) { s.library = .Some(gn.contract.LibraryView { rows: [row.clone()], selected: ["shop:1"], detail: .Some(gn.contract.DetailView { row, membership: .InLibrary { status: .Some(.Playing) }, rating: x }), ..l }) }
     s
 }
@@ -1581,4 +1581,259 @@ test "a game that opens does not move its details" {
     r.a.show(s)
     r.again()
     assert r.has("shell/body/detail/in/one/body/launch")
+}
+
+test "open folder in the removal window sends the game key and in saves sends OpenBackups" {
+    let a = App {}
+    let s = signed_snapshot()
+    s.info.windows = true
+    s.local.registrations = [gn.contract.Registration { id: "brasa", title: "Brasa", executable: "D:\\Games\\Brasa\\b.exe", root: "D:\\Games\\Brasa" }]
+    s.local.settings.destination = "D:\\Backups"
+    a.show(s)
+    let r = rig(move a)
+    r.send_msg(.Show(.RemoveLocal("manual:brasa")))
+    assert r.has("remove/at/d/a/o")
+    r.a.out = []
+    r.click("remove/at/d/a/o")
+    assert r.a.out.any(|c| c is .OpenFolder(k) && k == "manual:brasa")
+    assert !r.a.out.any(|c| c is .OpenFolder(k) && k == "D:\\Games\\Brasa")
+
+    r.send_msg(.Hide)
+    r.send_msg(.Show(.Saves("manual:brasa")))
+    assert r.has("saves/at/win/c/foot/open")
+    r.a.out = []
+    r.click("saves/at/win/c/foot/open")
+    assert r.a.out.any(|c| c is .Local(.OpenBackups(owner)) && owner == "brasa")
+}
+
+test "backup save bar disables Save with reason while busy, tool cache disables when tool busy, and quiet controls emit no toast" {
+    let a = App {}
+    let s = signed_snapshot()
+    s.info.windows = true
+    s.local.busy = true
+    s.local.settings = gn.contract.BackupSettings { automatic: true, destination: "D:\\Backups", retention: 10u64 }
+    s.tools.total_cache_archives = 1u64
+    s.tools.total_cache_bytes = 1024u64
+    s.tools.modal = .Some(gn.contract.ToolModalView { entry_key: "shop:1", title: "First", operation: .Some(.Installing { percent: .None, tool: "OptiScaler", version: "1.0" }) })
+    s.library = .Some(gn.contract.LibraryView { excluded_count: 0u64 })
+    a.show(s.clone())
+    let r = rig(move a)
+    r.send_msg(.Settings(.Backups))
+    r.send_msg(.Set { name: "draft-automatic", value: "0" })
+    assert r.has("$WIN/body/b/pane/bar/r/s") && r.has("$WIN/body/b/pane/bar/r/t/n")
+    r.a.out = []
+    r.click("$WIN/body/b/pane/bar/r/s")
+    assert !r.a.out.any(|c| c is .Local(.SaveBackupSettings(_)))
+
+    // Account sync switch sends command without toast.
+    r.send_msg(.Revert)
+    r.send_msg(.Settings(.Account))
+    assert r.has("$WIN/body/b/pane/p2/sync/on/s/r/c/c")
+    r.a.toasts.clear()
+    r.a.out = []
+    r.click("$WIN/body/b/pane/p2/sync/on/s/r/c/c")
+    assert r.a.out.any(|c| c is .SetSyncEnabled(_)) && r.a.toasts.is_empty()
+
+    // Stores: ResetExcluded disabled when excluded_count == 0, enabled with no toast when > 0.
+    r.send_msg(.Settings(.Stores))
+    assert r.has("$WIN/body/b/pane/p3/found/hidden/s/r/c/b")
+    r.a.out = []
+    r.click("$WIN/body/b/pane/p3/found/hidden/s/r/c/b")
+    assert !r.a.out.any(|c| c is .Library(.ResetExcluded))
+    s.library = .Some(gn.contract.LibraryView { excluded_count: 2u64 })
+    r.a.show(s.clone())
+    r.again()
+    r.a.toasts.clear()
+    r.click("$WIN/body/b/pane/p3/found/hidden/s/r/c/b")
+    assert r.a.out.any(|c| c is .Library(.ResetExcluded)) && r.a.toasts.is_empty()
+
+    // Tools: ClearCache disabled while a tool operation runs; enabled with no immediate toast when idle.
+    r.send_msg(.Settings(.Tools))
+    assert r.has("$WIN/body/b/pane/p4/cache/h/b")
+    r.a.out = []
+    r.click("$WIN/body/b/pane/p4/cache/h/b")
+    assert !r.a.out.any(|c| c is .Tool(.ClearCache))
+    s.tools.modal = .None
+    r.a.show(s)
+    r.again()
+    r.a.toasts.clear()
+    r.click("$WIN/body/b/pane/p4/cache/h/b")
+    assert r.a.out.any(|c| c is .Tool(.ClearCache)) && r.a.toasts.is_empty()
+}
+
+test "status bar and achievement window do not depend on visible rows" {
+    let a = App {}
+    let s = signed_snapshot()
+    s.now = 10_000
+    s.preferences.show_status_bar = true
+    s.library = .Some(gn.contract.LibraryView {
+        rows: []
+        running: [gn.contract.RunningGame { key: "shop:1", title: "Hidden Runner", started_at: .Some(9400) }]
+    })
+    s.achievements = .Some(gn.contract.AchievementListView { entry_key: "shop:1", title: "Hidden Runner", provider_name: "Shop", state: .Some(.Ready), all: 1u64, unlocked: 1u64, achievements: [gn.contract.AchievementRecord { id: "A", name: "Won", unlocked: true }] })
+    a.show(s)
+    let r = rig(move a)
+    assert r.has("shell/status/r/run/rt")
+    assert r.has("achievements/at/win/c/head")
+}
+
+test "share dialog for a second game disables Send while another upload runs, keeps picks, and works after it ends" {
+    let a = App {}
+    let s = diary_snapshot()
+    s.share = .Some(gn.contract.ShareView { id: 1u64, entry_key: "other:9", total: 2u64, sent: 1u64, running: true })
+    a.show(s.clone())
+    a.page = .Diary
+    let r = rig(move a)
+    r.send_msg(.Share { key: "shop:1", picks: ["/1.jpg"] })
+    r.a.set_text("share-caption", "Nice shot")
+    r.again()
+    let foot = "share/at/win/c/foot"
+    assert r.has("share/at/win/c/body/b/busy")
+    r.a.out = []
+    r.click("$foot/go")
+    assert !r.a.out.any(|c| c is .Share(.Send { .. }))
+    assert r.a.share_picks == ["/1.jpg"] && r.a.text("share-caption") == "Nice shot"
+    // Once the other job ends, Send works with the kept picks and caption.
+    s.share = .Some(gn.contract.ShareView { id: 1u64, entry_key: "other:9", total: 2u64, sent: 2u64, running: false })
+    r.a.show(s)
+    r.again()
+    assert !r.has("share/at/win/c/body/b/busy")
+    r.a.out = []
+    r.click("$foot/go")
+    assert r.a.out.any(|c| c is .Share(x) && x is .Send { key, files, caption, .. } && key == "shop:1" && files == ["/1.jpg"] && caption == "Nice shot")
+}
+
+test "menu key selects the focused game after Escape, and a menu whose game leaves closes so shortcuts recover" {
+    let a = App {}
+    let s = signed_snapshot()
+    let row = gn.contract.Row { key: "shop:1", title: "First", provider: "shop", installed: true }
+    s.library = .Some(gn.contract.LibraryView {
+        rows: [row.clone()]
+        selected: []
+        focused: .Some("shop:1")
+    })
+    a.show(s.clone())
+    a.page = .Library
+    let r = rig(move a)
+    // Shift+F10 after Escape (empty selection, focused game) selects the game and draws the menu.
+    r.a.out = []
+    r.key(.F { n: 10u8 }, ui.Mods { shift: true })
+    assert r.a.menu is .Game
+    assert r.a.out.any(|c| c is .Library(.Select { key, mode }) && key == "shop:1" && mode is .Replace)
+    assert r.has("game-menu/at/m")
+
+    // When the game leaves the view while the menu is open, the menu closes and shortcuts work again.
+    s.library = .Some(gn.contract.LibraryView { rows: [], selected: ["shop:1"], focused: .None })
+    r.a.show(s)
+    r.again()
+    assert r.a.menu is .None && !r.a.covered()
+    r.a.out = []
+    r.key(.Char { ch: 'l' }, ui.Mods { ctrl: true })
+    assert r.a.out.any(|c| c is .Library(.SetView(_)))
+}
+
+test "diary Play is disabled with reason when not installed, and Not a game is disabled offline in details" {
+    let a = App {}
+    let s = diary_snapshot()
+    if s.diary.clone() is .Some(d) { s.diary = .Some(gn.contract.DiaryView { play: .Disabled(.NotInstalled), ..d }) }
+    a.show(s)
+    a.page = .Diary
+    let r = rig(move a)
+    assert r.has("shell/body/diary/s/head/t/b/play") && r.has("shell/body/diary/s/head/t/why")
+    r.a.out = []
+    r.click("shell/body/diary/s/head/t/b/play")
+    assert !r.a.out.any(|c| c is .Launch { .. })
+
+    // Details pane: Not a game disabled when match_game is disabled.
+    let s2 = signed_snapshot()
+    let row = gn.contract.Row { key: "shop:1", title: "Unmatched", provider: "shop", installed: true, status: .Unmatched }
+    s2.library = .Some(gn.contract.LibraryView {
+        layout: gn.contract.LibraryLayout { detail_open: true }
+        rows: [row.clone()]
+        selected: ["shop:1"]
+        actions: gn.contract.Actions { selected: 1u64, match_game: .Disabled(.Offline) }
+        detail: .Some(gn.contract.DetailView { row })
+    })
+    r.a.show(s2)
+    r.a.page = .Library
+    r.again()
+    let ng = "shell/body/detail/in/one/body/ma/w/b/ng"
+    assert r.has(ng)
+    r.a.out = []
+    r.click(ng)
+    assert !r.a.out.any(|c| c is .Library(.MarkNoGame))
+}
+
+test "removal window in Portuguese uses game_title when row is hidden and translates the fallback" {
+    let a = App {}
+    let s = signed_snapshot()
+    s.preferences.locale = .PtBr
+    s.library = .Some(gn.contract.LibraryView {
+        rows: []
+        palette: [gn.contract.PaletteEntry { key: "shop:1", title: "Celeste", provider_name: "Shop" }]
+    })
+    a.show(s)
+    assert game_title(a, "shop:1") == "Celeste"
+    assert a.t("drmFree.thisGame") == "este jogo"
+    assert !a.tp("drmFree.removeGameTitle", [("game", game_title(a, "shop:1"))]).contains("this game")
+    let r = rig(move a)
+    r.send_msg(.Show(.RemoveLocal("shop:1")))
+    assert r.has("remove/at/d")
+}
+
+test "sync explanation shows tray text only on Windows with a tray and close_to_tray enabled" {
+    for (windows, tray, close) in [(false, true, true), (true, false, true), (true, true, false), (true, true, true)] {
+        let a = App {}
+        let s = signed_snapshot()
+        s.info.windows = windows
+        s.info.background_supported = tray
+        s.preferences.close_to_tray = close
+        a.show(s)
+        let r = rig(move a)
+        r.send_msg(.Show(.SyncInfo))
+        assert r.has("sync-info/at/d/b/tray") == (windows && tray && close)
+    }
+}
+
+test "saved views offer a keyboard menu button, restore focus on Escape, and open with Shift+F10 in wide and narrow sidebar" {
+    let a = App {}
+    let s = signed_snapshot()
+    s.library = .Some(gn.contract.LibraryView {
+        saved_views: [gn.contract.SavedViewCount { id: 7u64, name: "Favorites", count: 3u64 }]
+    })
+    a.show(s.clone())
+    a.page = .Library
+    let r = rig(move a)
+    let row_b = "shell/body/sidebar/in/c/s/views/v-7/b"
+    let more_m = "shell/body/sidebar/in/c/s/views/v-7/m"
+    assert r.has(row_b) && r.has(more_m)
+
+    // Tab from the view row reaches its menu button, Enter opens the menu, Escape restores focus to the button.
+    r.focus(row_b)
+    r.key(.Tab)
+    assert r.on(more_m)
+    r.key(.Enter)
+    assert r.a.menu == .SavedView(7u64) && r.has("view-menu/at/m")
+    r.key(.Escape)
+    assert r.a.menu is .None
+    assert r.on(more_m)
+
+    // Shift+F10 on the saved view row in the wide sidebar opens the menu.
+    r.focus(row_b)
+    r.key(.F { n: 10u8 }, ui.Mods { shift: true })
+    assert r.a.menu == .SavedView(7u64) && r.has("view-menu/at/m")
+    r.key(.Escape)
+    assert r.a.menu is .None
+
+    // Shift+F10 on the saved view row in the narrow sidebar opens the same menu.
+    s.library = .Some(gn.contract.LibraryView {
+        layout: gn.contract.LibraryLayout { sidebar_collapsed: true }
+        saved_views: [gn.contract.SavedViewCount { id: 7u64, name: "Favorites", count: 3u64 }]
+    })
+    r.a.show(s)
+    r.again()
+    assert r.has(row_b)
+    r.focus(row_b)
+    r.key(.F { n: 10u8 }, ui.Mods { shift: true })
+    assert r.a.menu == .SavedView(7u64) && r.has("view-menu/at/m")
 }

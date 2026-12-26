@@ -166,7 +166,7 @@ pub fn match_dialog(a: App, mut v: ui.View<Msg>, d: gn.contract.MatchDialogView)
         })
     })
     gn.uikit.modal_end(mut v, move m, |e| drag("match", e), |mut v| {
-        gn.uikit.button(mut v, "none", a.t("Library::Not on GameNode"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.CircleX) }, .Lib(.MarkNoGame))
+        gn.uikit.button(mut v, "none", a.t("Library::Not on GameNode"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.CircleX), disabled: d.search_blocked is .Some(_) }, .Lib(.MarkNoGame))
         if d.can_clear { gn.uikit.button(mut v, "auto", a.t("Library::Use the automatic match"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.Sparkles) }, .Lib(.ClearMatch)) }
         gn.uikit.flex(mut v, "x")
         gn.uikit.button(mut v, "c", a.t("Library::Cancel"), gn.uikit.Btn { h: 32.0 }, .Lib(.CloseMatch))

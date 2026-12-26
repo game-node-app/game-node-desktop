@@ -183,7 +183,7 @@ const ROM: str = "emulated:g1"
 
 fn emulated_snapshot(trouble: Option<gn.contract.PlayTrouble>) -> gn.contract.Snapshot {
     let s = home_snapshot(someone())
-    let row = gn.contract.Row { key: ROM, title: "Castle", detected_name: "Castle", provider: gn.contract.EMULATED_PROVIDER, provider_name: "Emulated", installed: true, console: "Super Nintendo", trouble: trouble.clone(), status: .Matched { game_id: 7u64, source: .Automatic } }
+    let row = gn.contract.Row { key: ROM, title: "Castle", detected_name: "Castle", provider: gn.contract.EMULATED_PROVIDER, provider_name: "Emulated", installed: true, console: "Super Nintendo", trouble: trouble.clone(), status: .Matched { game_id: 7u64, source: .Title } }
     let e = gn.contract.EmulatedDetail { console: "Super Nintendo", file: "Castle (USA).sfc", area: "USA", title: "Castle", emulator: "RetroArch · Snes9x", options: [emulator_option("ra", "snes9x", "RetroArch · Snes9x"), emulator_option("ra", "bsnes", "RetroArch · bsnes")] }
     let off = gn.contract.Availability.Disabled(.NoInstallRule)
     if s.library.clone() is .Some(l) {

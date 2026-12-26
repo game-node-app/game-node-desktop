@@ -100,10 +100,11 @@ fn ach_note(a: App, x: gn.contract.AchievementListView, shown: u64) -> str {
 }
 
 fn achievement_dialog(a: App, mut v: ui.View<Msg>, x: gn.contract.AchievementListView) {
-    let title = ""
-    if a.snap.library is .Some(l) { for r in l.rows { if r.key == x.entry_key { title = r.title.clone() } } }
+    let title = x.title.clone()
+    if title.is_empty() && a.snap.library is .Some(l) { for r in l.rows { if r.key == x.entry_key { title = r.title.clone() } } }
+    let subtitle = if title.is_empty() { x.provider_name.clone() } else { "$title · ${x.provider_name}" }
     let close: Msg = .Do(.CloseAchievements)
-    let spec = gn.uikit.ModalSpec { title: a.t("Library::Achievements"), subtitle: "$title · ${x.provider_name}", w: 640.0, h: 600.0, at: a.float("achievements"), footer: true, close_label: a.t("Close") }
+    let spec = gn.uikit.ModalSpec { title: a.t("Library::Achievements"), subtitle, w: 640.0, h: 600.0, at: a.float("achievements"), footer: true, close_label: a.t("Close") }
     let m = gn.uikit.modal(mut v, "achievements", spec, close, |e| drag("achievements", e))
     let w = m.w - 40.0
     let shown = ach_shown(a, x)

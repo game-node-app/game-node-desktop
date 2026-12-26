@@ -105,6 +105,8 @@ pub enum LocalInput {
     PickBackupDestination
     SetSaveProfile { profile: str, automatic: Option<bool>, retention: Option<u64> }
     LoadHistory(str)
+    /// Opens the folder with the copies of an owner: the folder of its last copy, else the backup destination.
+    OpenBackups(str)
     BackUp(str)
     PreviewRestore { installation: str, backup: str }
     ConfirmRestore

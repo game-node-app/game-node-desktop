@@ -35,7 +35,7 @@ fn reconcile_applied(mut m: Machine) {
     }
 }
 
-fn reconcile_scope(mut m: Machine) {
+fn leave_gone_collection(mut m: Machine) {
     match m.layout.scope.clone() {
         .Collection(id) => {
             if m.account_ready && !m.collections.any(|c| c.id == id) {
@@ -43,6 +43,14 @@ fn reconcile_scope(mut m: Machine) {
                 m.fx.push(.SaveLayout)
             }
         }
+        _ => {}
+    }
+}
+
+fn reconcile_scope(mut m: Machine) {
+    leave_gone_collection(mut m)
+    match m.layout.scope.clone() {
+        .Collection(_) => {}
         .SavedView(id) => {
             let found: Option<gn.contract.SavedView> = .None
             for v in m.saved_views { if v.id == id { found = .Some(v.clone()) } }

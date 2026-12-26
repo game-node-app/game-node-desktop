@@ -40,7 +40,8 @@ pub fn play_trouble(a: App, t: gn.contract.PlayTrouble) -> str {
 
 /// What a double click, Enter or the round button of a tile does.
 pub fn primary_action(a: App, r: gn.contract.Row) -> Option<gn.contract.LaunchKind> {
-    if r.running || r.trouble is .Some(_) { .None } else if r.installed { .Some(.Play) }
+    if r.running || r.trouble is .Some(_) { .None }
+    else if r.installed { if r.play.ok() { .Some(.Play) } else { .None } }
     else if (r.owned || r.shared) && can_install(a, r.provider) { .Some(.Install) }
     else { .None }
 }
@@ -125,10 +126,13 @@ pub fn last_session(a: App, at: Option<i64>) -> str {
     if d.year == local_date(a, a.snap.now).year { capital("${month_name(a, d.month.to_u64())} ${d.year}") } else { "${d.year}" }
 }
 
-/// "just now", "5 min ago", "2 h ago".
+/// "just now", "5 min ago", "2 h ago", "1 day ago", "2 days ago".
 pub fn ago(a: App, at: i64) -> str {
     let s = std.num.max<i64>(0, a.snap.now - at)
-    if s < 60 { a.t("StatusBar::just now") } else if s < 3600 { a.t1("StatusBar::{} min ago", "${s / 60}") } else { a.t1("StatusBar::{} h ago", "${s / 3600}") }
+    if s < 60 { a.t("StatusBar::just now") }
+    else if s < 3600 { a.t1("StatusBar::{} min ago", "${s / 60}") }
+    else if s < 86400 { a.t1("StatusBar::{} h ago", "${s / 3600}") }
+    else { a.tn("StatusBar::1 day ago", "StatusBar::{} days ago", (s / 86400).to_u64()) }
 }
 
 /// `7.1 MB`, in powers of 1024 with one decimal.

@@ -110,6 +110,52 @@ test "a view is saved, applied and left when a filter changes" {
     assert t_view(mut m).layout.scope is .All
 }
 
+test "a deleted collection leaves the scope and saves the layout" {
+    let m = t_library(3u64)
+    m.account_op = 11u64
+    m.event(.AccountSynced { op: 11u64, entries: [], collections: [Collection { id: "c1", name: "Backlog" }, Collection { id: "c2", name: "Best" }], error: .None, wait: 0 })
+    m.apply(.SetScope(.Collection("c1")))
+    m.apply(.SetSearch("Game"))
+    m.apply(.SetSort(gn.contract.Sort { key: .Playtime, direction: .Descending }))
+    m.apply(.SetFilters(gn.contract.LibraryFilters { favorites_only: true }))
+    m.fx = []
+    m.account_op = 12u64
+    m.event(.AccountSynced { op: 12u64, entries: [], collections: [Collection { id: "c2", name: "Best" }], error: .None, wait: 0 })
+    assert m.layout.scope is .All
+    assert m.fx.any(|f| f is .SaveLayout)
+    assert m.search == "Game"
+    assert m.layout.sort == gn.contract.Sort { key: .Playtime, direction: .Descending }
+    assert m.layout.filters.favorites_only
+}
+
+test "a failed read, a collection that is still there and a saved view change nothing" {
+    let m = t_library(3u64)
+    m.account_op = 21u64
+    m.event(.AccountSynced { op: 21u64, entries: [], collections: [Collection { id: "c1", name: "Backlog" }, Collection { id: "c2", name: "Best" }], error: .None, wait: 0 })
+    m.apply(.SetScope(.Collection("c1")))
+    m.fx = []
+    // A failed read keeps the collection.
+    m.account_op = 22u64
+    m.event(.AccountSynced { op: 22u64, entries: [], collections: [], error: .Some(.Unavailable), wait: 0 })
+    assert m.layout.scope is .Collection(x) && x == "c1"
+    assert !m.fx.any(|f| f is .SaveLayout)
+    // A complete read that still has the collection keeps it too.
+    m.account_op = 23u64
+    m.event(.AccountSynced { op: 23u64, entries: [], collections: [Collection { id: "c1", name: "Backlog" }], error: .None, wait: 0 })
+    assert m.layout.scope is .Collection(x) && x == "c1"
+    assert !m.fx.any(|f| f is .SaveLayout)
+    // An active saved view is left to the saved layout rules, not to the account read.
+    let payload = gn.contract.SavedViewPayload { scope: .Collection("c1") }
+    m.saved_views.push(gn.contract.SavedView { id: 5u64, name: "Mine", payload })
+    m.apply(.SetScope(.SavedView(5u64)))
+    m.fx = []
+    m.account_op = 24u64
+    m.event(.AccountSynced { op: 24u64, entries: [], collections: [Collection { id: "c2", name: "Best" }], error: .None, wait: 0 })
+    assert m.layout.scope is .SavedView(5u64)
+    assert m.applied is .Some(v) && v.id == 5u64
+    assert !m.fx.any(|f| f is .SaveLayout)
+}
+
 test "hidden games leave the list and the selection" {
     let m = t_library(2u64)
     m.apply(.SelectAll)
@@ -922,4 +968,105 @@ test "the answers of a first match make the rows once for each picture, and the 
     m.apply(.ClearSelection)
     while !m.lookups.is_empty() { t_no_answer(mut m, t_open(m)[0], .Unavailable, 0) }
     assert !m.rows_stale
+}
+
+test "running games stay in the view when hidden by search, collapsed group or hidden state, newest first" {
+    let m = Machine { now: 1_700_000_000, access: .Guest }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam", can_install: true, has_catalog: true }, ProviderRef { id: "closed", name: "Closed", can_install: false, has_catalog: true }])
+    m.set_account("local")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [
+        Record { id: "1", name: .Some("Alpha") }
+        Record { id: "2", name: .Some("Beta") }
+        Record { id: "3", name: .Some("Gamma") }
+    ], error: .None })
+    // Add non-installed owned, shared, and closed-store games to check palette actions too.
+    m.request_catalog()
+    m.event(.CatalogSynced { op: m.catalog_ops.lookup("steam") ?? 0u64, provider: "steam", owned: .Loaded([CatalogRecord { id: "4", name: "Owned" }]), shared: .Loaded([CatalogRecord { id: "5", name: "Shared" }]) })
+    m.event(.CatalogSynced { op: m.catalog_ops.lookup("closed") ?? 0u64, provider: "closed", owned: .Loaded([CatalogRecord { id: "6", name: "NoInstall" }]), shared: .Skipped })
+    let run: Map<str, i64> = Map.new()
+    run.insert("steam:1", 100)
+    run.insert("steam:2", 300)
+    m.set_running(move run)
+    // Search hides both running rows.
+    m.apply(.SetSearch("Gamma"))
+    let v = t_view(mut m)
+    assert v.rows.len() == 1u64 && v.rows[0].key == "steam:3"
+    assert v.running.len() == 2u64 && v.running[0].key == "steam:2" && v.running[0].title == "Beta" && v.running[0].started_at == .Some(300)
+    assert v.running[1].key == "steam:1" && v.running[1].title == "Alpha" && v.running[1].started_at == .Some(100)
+    // Collapsed group hides rows, running still stays.
+    m.apply(.SetSearch(""))
+    m.apply(.SetGroup(.Store))
+    m.apply(.SetAllGroupsCollapsed(true))
+    let v2 = t_view(mut m)
+    assert v2.rows.is_empty() && v2.running.len() == 2u64 && v2.running[0].key == "steam:2"
+    // Hidden game still appears in running.
+    m.apply(.SetAllGroupsCollapsed(false))
+    m.apply(.SetHidden { keys: ["steam:2"], hidden: true })
+    let v3 = t_view(mut m)
+    assert !v3.rows.any(|r| r.key == "steam:2") && v3.running.any(|r| r.key == "steam:2")
+    // Palette actions come from the engine rule regardless of visible rows.
+    let v4 = t_view(mut m)
+    assert v4.palette.any(|p| p.key == "steam:3" && p.action == .Some(.Play) && !p.running)
+    assert v4.palette.any(|p| p.key == "steam:1" && p.action is .None && p.running)
+    assert v4.palette.any(|p| p.key == "steam:4" && p.action == .Some(.Install))
+    assert v4.palette.any(|p| p.key == "steam:5" && p.action == .Some(.Install))
+    assert v4.palette.any(|p| p.key == "closed:6" && p.action is .None)
+    // Excluded count tracks removed games.
+    assert v4.excluded_count == 0u64
+    m.apply(.RemoveEntry { key: "steam:3", allow_rediscovery: false })
+    assert t_view(mut m).excluded_count == 1u64
+    m.apply(.ResetExcluded)
+    assert t_view(mut m).excluded_count == 0u64
+}
+
+test "Row.play follows the engine play_of rule, MatchSource separates store id from title, and MarkNoGame requires a verified session" {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([
+        ProviderRef { id: "steam", name: "Steam", category: .Some(1u64), can_launch: true, has_catalog: true }
+        ProviderRef { id: "closed", name: "Closed", can_launch: false }
+        ProviderRef { id: "manual", name: "DRM-free", can_launch: true }
+    ])
+    m.set_account("ana")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    let missing_fields: Map<str, str> = Map.new()
+    missing_fields.insert("available", "false")
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "1", name: .Some("One") }, Record { id: "2", name: .Some("Two") }], error: .None })
+    m.event(.Scanned { op: m.scan_op, provider: "closed", records: [Record { id: "1", name: .Some("NoLaunch") }], error: .None })
+    m.event(.Scanned { op: m.scan_op, provider: "manual", records: [Record { id: "m1", name: .Some("MissingExe"), fields: missing_fields }], error: .None })
+    m.request_catalog()
+    m.event(.CatalogSynced { op: m.catalog_ops.lookup("steam") ?? 0u64, provider: "steam", owned: .Loaded([CatalogRecord { id: "3", name: "Uninstalled" }]), shared: .Skipped })
+    let run: Map<str, i64> = Map.new()
+    run.insert("steam:2", 100)
+    m.set_running(move run)
+
+    // StoreId match vs Title (inferred) match vs Chosen match.
+    for op in t_open(m) {
+        let .Some(part) = m.lookups.lookup(op) else { continue }
+        if part.uids.contains("1") {
+            m.event(.LookedUp { op, category: part.category, found: [("1", Game { id: 10u64, name: "One" })], error: .None, wait: 0 })
+            break
+        }
+    }
+    m.set_inferred("steam:2", .Some(Game { id: 20u64, name: "Two" }))
+    choose(mut m, "closed:1", .Some(30u64), false)
+
+    let v = t_view(mut m)
+    assert v.rows.any(|r| r.key == "steam:1" && r.play is .Available && r.status == .Matched { game_id: 10u64, source: .StoreId })
+    assert v.rows.any(|r| r.key == "steam:2" && r.play == .Disabled(.Running) && r.status == .Matched { game_id: 20u64, source: .Title })
+    assert v.rows.any(|r| r.key == "steam:3" && r.play == .Disabled(.NotInstalled))
+    assert v.rows.any(|r| r.key == "closed:1" && r.play == .Disabled(.NoLaunchRule) && r.status == .Matched { game_id: 30u64, source: .Chosen })
+    assert v.rows.any(|r| r.key == "manual:m1" && r.play == .Disabled(.TargetUnavailable))
+
+    // MarkNoGame is refused when offline or unverified, and allowed when verified.
+    m.apply(.Select { key: "manual:m1", mode: .Replace })
+    m.set_access(.Offline, true)
+    m.apply(.MarkNoGame)
+    assert !m.chosen.contains("manual:m1")
+    m.set_access(.Unverified, false)
+    m.apply(.MarkNoGame)
+    assert !m.chosen.contains("manual:m1")
+    m.set_access(.Verified, false)
+    m.apply(.MarkNoGame)
+    assert m.chosen.contains("manual:m1")
 }

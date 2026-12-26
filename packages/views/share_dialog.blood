@@ -59,8 +59,18 @@ fn trouble_text(a: App, t: gn.contract.ShareTrouble) -> str {
 
 fn share_result(a: App, s: gn.contract.ShareView) -> str { if s.sent == 0u64 { a.t("Share::No capture was sent") } else { a.tn("Share::1 capture sent to GameNode", "Share::{} captures sent to GameNode", s.sent) } }
 
-/// Tells the end when the window is closed.
+/// Tells the end when the window is closed, and any refusal from the engine.
 fn share_notices(mut a: App, s: gn.contract.Snapshot) {
+    if s.share_refused is .Some(r) && r.run != a.seen.share_refused {
+        a.seen.share_refused = r.run
+        let title = match r.reason {
+            .Busy => a.t("Share::Other captures are being sent.")
+            .Blocked(why) => reason(a, why)
+            .CaptionTooLong => a.t("Share::The caption is too long.")
+            .Unavailable => a.t("Share::These captures are not available any more.")
+        }
+        a.toast(Toast { id: "share-refused", tone: .Danger, title })
+    }
     let .Some(x) = s.share else { return }
     if x.running || a.seen.shared == x.id { return }
     a.seen.shared = x.id
@@ -76,13 +86,14 @@ fn share_dialog(a: App, mut v: ui.View<Msg>, key: str) {
     let (files, sent) = share_list(a, key)
     let blocked = share_blocked(a, key)
     let now: Option<gn.contract.ShareView> = if a.snap.share is .Some(s) && s.entry_key == key { .Some(s.clone()) } else { .None }
+    let other_busy = a.snap.share is .Some(s) && s.running && s.entry_key != key
     let finished = now is .Some(s) && !s.running
     let close: Msg = if finished { .All([.Do(.Share(.Close)), .Hide]) } else { .Hide }
     let spec = gn.uikit.ModalSpec { title: a.t("Share::Send captures to GameNode"), subtitle: a.t("Share::Only the captures that you pick leave this computer."), w: SHARE_W, h: if now is .Some(_) { 260.0 } else { 640.0 }, at: a.float("share"), footer: true, icon: .Some(.Photo), close_label: a.t("Close") }
     let m = gn.uikit.modal(mut v, "share", spec, close, |e| drag("share", e))
     let w = m.w - 40.0
     if now is .Some(s) { share_progress(a, mut v, s, w) }
-    else { v.scroll("b", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(20.0) }, |mut v| { share_form(a, mut v, files, sent, blocked, w) }) }
+    else { v.scroll("b", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(20.0) }, |mut v| { share_form(a, mut v, files, sent, blocked, other_busy, w) }) }
     let picks = a.share_picks.filter(|f| files.contains(f))
     let long = gn.contract.caption_size(a.text("share-caption").trim()) > gn.contract.CAPTION_LIMIT
     let count = picks.len()
@@ -97,7 +108,7 @@ fn share_dialog(a: App, mut v: ui.View<Msg>, key: str) {
         }
         gn.uikit.flex(mut v, "x")
         gn.uikit.button(mut v, "no", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, close.clone())
-        gn.uikit.button(mut v, "go", if count == 0u64 { a.t("Share::Pick a capture") } else { a.tn("Share::Send 1 capture", "Share::Send {} captures", count) }, gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: count == 0u64 || long || blocked is .Some(_) }, go.clone())
+        gn.uikit.button(mut v, "go", if count == 0u64 { a.t("Share::Pick a capture") } else { a.tn("Share::Send 1 capture", "Share::Send {} captures", count) }, gn.uikit.Btn { kind: .Primary, h: 32.0, disabled: count == 0u64 || long || blocked is .Some(_) || other_busy }, go.clone())
     })
 }
 
@@ -114,7 +125,8 @@ fn share_progress(a: App, mut v: ui.View<Msg>, s: gn.contract.ShareView, w: f32)
     })
 }
 
-fn share_form(a: App, mut v: ui.View<Msg>, files: Vec<str>, sent: Vec<str>, blocked: Option<gn.contract.Reason>, w: f32) {
+fn share_form(a: App, mut v: ui.View<Msg>, files: Vec<str>, sent: Vec<str>, blocked: Option<gn.contract.Reason>, other_busy: bool, w: f32) {
+    if other_busy { strip(mut v, "busy", .Warning, false, a.t("Share::Other captures are being sent."), w, 12.0) }
     if blocked is .Some(why) { strip(mut v, "why", .Warning, false, reason(a, why), w, 12.0) }
     let one = (w - 8.0 * (SHARE_LINE - 1u64).to_f32()) / SHARE_LINE.to_f32()
     let tall = std.f32.round(one * 9.0 / 16.0)

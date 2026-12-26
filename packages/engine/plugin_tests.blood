@@ -163,3 +163,323 @@ test "the private values, the shared data and the network keep to their limits" 
 
 fn t_store(dir: str, method: str, params: str) -> str needs { std.sys.Fs } { let b = std.bytes.of_str(params); try { storage(gn.os.join(dir, "store"), method, std.json.Cursor.new(b))? } catch { gn.plugin.Fault { code, .. } => "!$code" } }
 fn t_place(dir: str, method: str, params: str) -> str needs { std.sys.Fs } { let b = std.bytes.of_str(params); try { place_work(std.json.encode(dir.clone()), method, std.json.Cursor.new(b))? } catch { gn.plugin.Fault { code, .. } => "!$code" } }
+
+fn t_make(manifest: str, program: str, seed: [u8; 32]) -> Vec<u8> {
+    try { gn.plugin_pack.make([("plugin.json", std.bytes.of_str(manifest)), ("LICENSE", std.bytes.of_str("MIT")), (program.clone(), std.bytes.of_str("program"))], seed, true)? } catch { gn.plugin.Bad { .. } => [] }
+}
+
+fn t_extension_pkg(id: str, events: str, resident: bool, seed: [u8; 32]) -> Vec<u8> {
+    let res = if resident { "true" } else { "false" }
+    let m = "{\"schema\":1,\"id\":\"$id\",\"kind\":\"extension\",\"name\":\"Test\",\"version\":\"1.0.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.9.9\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"entrypoint\":\"bin/test\"},{\"os\":\"windows\",\"arch\":\"x86_64\",\"entrypoint\":\"bin/test\"}],\"publisher\":{\"name\":\"Someone\",\"key_id\":\"main\",\"public_key\":\"${gn.plugin_pack.public_key(seed)}\"},\"license\":{\"expression\":\"MIT\",\"files\":[\"LICENSE\"]},\"resident\":$res,\"events\":$events,\"permissions\":[{\"id\":\"library.read\",\"required\":true,\"reason\":\"Reads the games.\"}]}"
+    t_make(m, "bin/test", seed)
+}
+
+fn t_provider_pkg(id: str, provider_id: str, seed: [u8; 32]) -> Vec<u8> {
+    let m = "{\"schema\":1,\"id\":\"$id\",\"kind\":\"provider\",\"provider_id\":\"$provider_id\",\"name\":\"Shelf\",\"version\":\"1.0.0\",\"api\":{\"min\":\"2.0.0\",\"max\":\"2.9.9\"},\"targets\":[{\"os\":\"linux\",\"arch\":\"x86_64\",\"entrypoint\":\"bin/test\"},{\"os\":\"windows\",\"arch\":\"x86_64\",\"entrypoint\":\"bin/test\"}],\"publisher\":{\"name\":\"Someone\",\"key_id\":\"main\",\"public_key\":\"${gn.plugin_pack.public_key(seed)}\"},\"license\":{\"expression\":\"MIT\",\"files\":[\"LICENSE\"]},\"permissions\":[{\"id\":\"library.discovery\",\"reason\":\"Finds games.\"}]}"
+    t_make(m, "bin/test", seed)
+}
+
+fn t_shared_start(plugin: str, kinds: Vec<str>) -> gn.plugin_host.Start {
+    let scopes: Map<str, gn.plugin.Scope> = Map.new()
+    scopes.insert("data.publish", gn.plugin.Scope { kinds: kinds.clone() })
+    scopes.insert("data.read", gn.plugin.Scope { kinds: kinds.clone() })
+    gn.plugin_host.Start { exe: "", dir: "", official: false, context: gn.plugin.Context { api: gn.plugin.API.clone(), plugin_id: plugin.clone(), os: "linux" }, scopes, account: "u1" }
+}
+
+fn t_shared(root: str, start: gn.plugin_host.Start, method: str, params: str) -> str needs { std.sys.Fs } {
+    let b = std.bytes.of_str(params)
+    try { shared_data(root, start, method, std.json.Cursor.new(b), 1000i64)? } catch { gn.plugin.Fault { code, .. } => "!$code" }
+}
+
+fn t_sign_in(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    c.nonce = "n1"
+    c.handle(.Command(.Auth(.StartSignIn(.Google))))
+    settle_all(mut c, lab)
+    c.handle(.Outside("app.gamenode://home?desktop_attempt=n1&cookie=better-auth.session_token%3Dtok.sig%3B%20Path%3D%2F"))
+    settle_all(mut c, lab)
+}
+
+fn t_install_pkg(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, file: str, bytes: Vec<u8>, granted: Vec<(str, str)>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let _ = try { std.sys.Fs.write(file.clone(), bytes)?; true } catch { _ => false }
+    std.sync.Shared.with_mutex(lab, |mut l| l.picked = file.clone())
+    c.handle(.Command(.Plugin(.Import)))
+    settle_all(mut c, lab)
+    c.handle(.Command(.Plugin(.Install { granted: granted.clone() })))
+    settle_all(mut c, lab)
+}
+
+fn t_pump(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, slow: bool) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    if slow { for j in std.mem.take(mut c.long) { run_job(j.clone()) } } else { for j in std.mem.take(mut c.jobs) { run_job(j.clone()) } }
+    let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+    for m in got { c.handle(m.clone()) }
+    c.publish()
+}
+
+test "a file write changes only the named file" {
+    provide { std.sys.Host } {
+        provide { gn.os.Native } {
+            let dir = std.r#test.TempDir.with_prefix("gn-files")?
+            defer dir.close()?
+            let root = dir.path()
+            std.sys.Fs.write(gn.os.join(root, "save.dat.new"), std.bytes.of_str("keep"))?
+            std.sys.Fs.write(gn.os.join(root, "save.dat"), std.bytes.of_str("old"))?
+            assert t_place(root, "files.write", "{\"path\":\"save.dat\",\"text\":\"new\"}") == "null"
+            assert (std.sys.Fs.read_text(gn.os.join(root, "save.dat")) ?? "") == "new"
+            assert (std.sys.Fs.read_text(gn.os.join(root, "save.dat.new")) ?? "") == "keep"
+            if !std.os.windows() {
+                // A link beside the file is not touched, and a link at the target is refused.
+                std.sys.Fs.write(gn.os.join(root, "target.txt"), std.bytes.of_str("target"))?
+                std.sys.Fs.symlink(gn.os.join(root, "target.txt"), gn.os.join(root, "link.txt.new"))?
+                assert t_place(root, "files.write", "{\"path\":\"link.txt\",\"text\":\"link\"}") == "null"
+                assert (std.sys.Fs.read_text(gn.os.join(root, "link.txt.new")) ?? "") == "target"
+                assert (std.sys.Fs.read_text(gn.os.join(root, "target.txt")) ?? "") == "target"
+                std.sys.Fs.write(gn.os.join(root, "real.txt"), std.bytes.of_str("real"))?
+                std.sys.Fs.symlink(gn.os.join(root, "real.txt"), gn.os.join(root, "linked.txt"))?
+                assert t_place(root, "files.write", "{\"path\":\"linked.txt\",\"text\":\"changed\"}") == "!permission_denied"
+                assert (std.sys.Fs.read_text(gn.os.join(root, "real.txt")) ?? "") == "real"
+                // A new private value is readable only by the user; a replaced file keeps its mode.
+                assert t_store(root, "storage.put", "{\"key\":\"fresh\",\"value\":1}") == "null"
+                let fresh = gn.os.join(gn.os.join(root, "store"), "fresh.json")
+                assert std.sys.Fs.stat(fresh)?.mode & 0o777u16 == 0o600u16
+                assert t_store(root, "storage.put", "{\"key\":\"kept\",\"value\":1}") == "null"
+                let kept = gn.os.join(gn.os.join(root, "store"), "kept.json")
+                let _ = gn.os.Native.chmod(kept, 416u32)
+                assert std.sys.Fs.stat(kept)?.mode & 0o777u16 == 0o640u16
+                assert t_store(root, "storage.put", "{\"key\":\"kept\",\"value\":2}") == "null"
+                assert std.sys.Fs.stat(kept)?.mode & 0o777u16 == 0o640u16
+                let user = gn.os.join(root, "save.dat")
+                let _ = gn.os.Native.chmod(user, 416u32)
+                assert t_place(root, "files.write", "{\"path\":\"save.dat\",\"text\":\"again\"}") == "null"
+                assert std.sys.Fs.stat(user)?.mode & 0o777u16 == 0o640u16
+            }
+        }
+    }
+}
+
+test "the kinds of shared data belong to one level" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-shared")?
+        defer dir.close()?
+        let root = dir.path()
+        let base = t_shared_start("com.example", [])
+        let shelf = t_shared_start("com.example.shelf", [])
+        assert t_shared(root, base, "data.publish", "{\"kind\":\"com.example.shelf.games\",\"value\":1}") == "!permission_denied"
+        assert t_shared(root, base, "data.get", "{\"kind\":\"com.example.shelf.games\",\"plugin\":\"com.example.shelf\"}") == "!permission_denied"
+        assert t_shared(root, base, "data.remove", "{\"kind\":\"com.example.shelf.games\"}") == "!permission_denied"
+        assert t_shared(root, shelf, "data.publish", "{\"kind\":\"com.example.shelf.games\",\"value\":1}") == "null"
+        assert t_shared(root, base, "data.list", "{}") == "{\"items\":[]}"
+        assert t_shared(root, shelf, "data.list", "{}").contains("\"kind\":\"com.example.shelf.games\",\"plugin\":\"com.example.shelf\"")
+        assert t_shared(root, shelf, "data.get", "{\"kind\":\"com.example.shelf.games\",\"plugin\":\"com.example.shelf\"}").contains("\"value\":1")
+        assert t_shared(root, base, "data.publish", "{\"kind\":\"com.example.shelf\",\"value\":2}") == "null"
+        let allowed = t_shared_start("com.example", ["com.example.shelf.games"])
+        assert t_shared(root, allowed, "data.publish", "{\"kind\":\"com.example.shelf.games\",\"value\":3}") == "null"
+        assert t_shared(root, allowed, "data.get", "{\"kind\":\"com.example.shelf.games\",\"plugin\":\"com.example\"}").contains("\"value\":3")
+        assert t_shared(root, allowed, "data.list", "{}").contains("\"kind\":\"com.example.shelf.games\",\"plugin\":\"com.example\"")
+        assert t_shared(root, allowed, "data.remove", "{\"kind\":\"com.example.shelf.games\"}") == "null"
+    }
+}
+
+test "a store without library.discovery is not scanned, and its saved games stay" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-discovery")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            t_sign_in(mut c, lab)
+            assert c.m.entries.lookup("shop:10") is .Some(_)
+            let pkg = gn.os.join(dir.path(), "shelf.gnplugin")
+            std.sys.Fs.write(pkg, t_provider_pkg("com.example.shelf", "shelf", KEY))?
+            std.sync.Shared.with_mutex(lab, |mut l| l.picked = pkg.clone())
+            c.handle(.Command(.Plugin(.Import)))
+            settle_all(mut c, lab)
+            c.handle(.Command(.Plugin(.Install { granted: [] })))
+            t_pump(mut c, lab, false)
+            assert c.snap.plugins.any(|p| p.plugin_id == "com.example.shelf")
+            assert !c.stores.any(|s| s.info.id == "shelf")
+            assert !c.jobs.any(|j| j is .Scan { store, .. } && store == "shelf")
+            settle_all(mut c, lab)
+            assert c.m.entries.lookup("shelf:10") is .None
+            assert sql"SELECT count(*) FROM library_entries WHERE store = 'shelf'".scalar<i64>()? == 0
+            // The permission comes back: the store is scanned and its games are saved.
+            c.handle(.Command(.Plugin(.SetPermission { plugin_id: "com.example.shelf", permission: "library.discovery", on: true })))
+            assert c.jobs.any(|j| j is .Scan { store, .. } && store == "shelf")
+            settle_all(mut c, lab)
+            assert c.m.entries.lookup("shelf:10") is .Some(_)
+            assert sql"SELECT count(*) FROM library_entries WHERE store = 'shelf'".scalar<i64>()? == 1
+            // A scan starts, and the permission goes away while it runs.
+            c.handle(.Command(.Library(.Scan)))
+            assert c.jobs.any(|j| j is .Scan { store, .. } && store == "shelf")
+            std.sync.Shared.with_mutex(lab, |mut l| { l.game_dir = "/games/Changed".clone() })
+            c.handle(.Command(.Plugin(.SetPermission { plugin_id: "com.example.shelf", permission: "library.discovery", on: false })))
+            assert !c.stores.any(|s| s.info.id == "shelf")
+            settle_all(mut c, lab)
+            let .Some(entry) = c.m.entries.lookup("shelf:10") else { assert false; return }
+            assert entry.install_dir == "/games/Portal"
+            assert sql"SELECT count(*) FROM library_entries WHERE store = 'shelf'".scalar<i64>()? == 1
+            assert c.m.entries.lookup("shop:10") is .Some(_)
+        }
+    }
+}
+
+test "a failed update frees the plugin and keeps its version" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-update")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            t_sign_in(mut c, lab)
+            t_install_pkg(mut c, lab, gn.os.join(dir.path(), "one.gnplugin"), t_package("1.0.0", "", KEY), [])
+            let release = gn.plugin_pack.Release { version: "2.0.0", targets: ["linux-x86_64"], api_range: "2.0.0-2.9.9", package_url: "https://example.com/helper-2.0.0.gnplugin", package_size: 10u64, package_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+            c.handle(.PluginDone(.Looked { plugin: "com.example.helper", sequence: 1u64, release: .Some(release), error: "" }))
+            c.publish()
+            assert c.snap.plugins.any(|p| p.plugin_id == "com.example.helper" && p.update == "2.0.0")
+            std.sync.Shared.with_mutex(lab, |mut l| { l.refuse = true })
+            c.handle(.Command(.Plugin(.Update("com.example.helper"))))
+            assert c.long.any(|j| j is .Plugin(.Download { plugin, .. }) && plugin == "com.example.helper")
+            settle_all(mut c, lab)
+            assert c.snap.plugins.any(|p| p.plugin_id == "com.example.helper" && !p.busy && p.version == "1.0.0" && p.update == "2.0.0")
+            assert c.snap.plugin_view.problem == "download"
+            // The user can try again without a restart.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.refuse = false })
+            c.handle(.Command(.Plugin(.Update("com.example.helper"))))
+            assert c.long.any(|j| j is .Plugin(.Download { plugin, .. }) && plugin == "com.example.helper")
+        }
+    }
+}
+
+test "an update with another sum or without a package is refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-update-file")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            t_sign_in(mut c, lab)
+            t_install_pkg(mut c, lab, gn.os.join(dir.path(), "one.gnplugin"), t_package("1.0.0", "", KEY), [])
+            let incoming = gn.os.join(gn.os.join(plugins_root(c), "incoming"), "com.example.helper.gnplugin")
+            let release = gn.plugin_pack.Release { version: "2.0.0", targets: ["linux-x86_64"], api_range: "2.0.0-2.9.9", package_url: "https://example.com/helper-2.0.0.gnplugin", package_size: 10u64, package_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+            c.handle(.PluginDone(.Looked { plugin: "com.example.helper", sequence: 1u64, release: .Some(release.clone()), error: "" }))
+            // The server gives a file, but its sum is not the one of the release.
+            std.sys.Fs.make_dir_all(gn.contract.folder_of(incoming))?
+            std.sys.Fs.write(incoming, std.bytes.of_str("wrong bytes"))?
+            c.handle(.Command(.Plugin(.Update("com.example.helper"))))
+            assert c.long.any(|j| j is .Plugin(.Download { plugin, .. }) && plugin == "com.example.helper")
+            settle_all(mut c, lab)
+            assert c.snap.plugins.any(|p| p.plugin_id == "com.example.helper" && !p.busy && p.version == "1.0.0")
+            assert c.snap.plugin_view.problem == "download"
+            // The sum is right, but the file is not a package.
+            let garbage = std.bytes.of_str("not a package")
+            std.sys.Fs.write(incoming, garbage.clone())?
+            let bad = gn.plugin_pack.Release { package_sha256: gn.plugin_pack.sum(garbage), ..release }
+            c.handle(.PluginDone(.Looked { plugin: "com.example.helper", sequence: 2u64, release: .Some(bad), error: "" }))
+            c.handle(.Command(.Plugin(.Update("com.example.helper"))))
+            assert c.long.any(|j| j is .Plugin(.Download { plugin, .. }) && plugin == "com.example.helper")
+            settle_all(mut c, lab)
+            assert c.snap.plugins.any(|p| p.plugin_id == "com.example.helper" && !p.busy && p.version == "1.0.0" && p.update == "2.0.0")
+            assert c.snap.plugin_view.problem == "archive"
+        }
+    }
+}
+
+test "a refused update does not free another plugin being installed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-refused-other")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            t_sign_in(mut c, lab)
+            t_install_pkg(mut c, lab, gn.os.join(dir.path(), "one.gnplugin"), t_package("1.0.0", "", KEY), [])
+            let release = gn.plugin_pack.Release { version: "2.0.0", targets: ["linux-x86_64"], api_range: "2.0.0-2.9.9", package_url: "https://example.com/helper-2.0.0.gnplugin", package_size: 10u64, package_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+            c.handle(.PluginDone(.Looked { plugin: "com.example.helper", sequence: 1u64, release: .Some(release), error: "" }))
+            std.sync.Shared.with_mutex(lab, |mut l| { l.refuse = true })
+            c.handle(.Command(.Plugin(.Update("com.example.helper"))))
+            assert c.px.busy.contains("com.example.helper")
+            // Another plugin waits for its installation.
+            let two = gn.os.join(dir.path(), "two.gnplugin")
+            std.sys.Fs.write(two, t_extension_pkg("com.example.other", "[\"game.started\"]", false, KEY))?
+            std.sync.Shared.with_mutex(lab, |mut l| l.picked = two.clone())
+            c.handle(.Command(.Plugin(.Import)))
+            t_pump(mut c, lab, false)
+            assert c.snap.plugin_view.review is .Some(_)
+            c.handle(.Command(.Plugin(.Install { granted: [] })))
+            assert c.px.busy.contains("com.example.other") && c.px.busy.contains("com.example.helper")
+            // Only the download of the update is answered.
+            t_pump(mut c, lab, true)
+            assert c.px.busy.contains("com.example.other")
+            assert !c.px.busy.contains("com.example.helper")
+            assert c.px.offer is .Some(_)
+        }
+    }
+}
+
+test "a stopped resident extension gets no events until the user starts it again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-stopped")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            t_sign_in(mut c, lab)
+            let id = "com.example.crasher"
+            t_install_pkg(mut c, lab, gn.os.join(dir.path(), "crasher.gnplugin"), t_extension_pkg(id, "[\"game.started\",\"settings.changed\"]", true, KEY), [])
+            assert c.px.runs.contains(id)
+            for _ in 0..3u64 {
+                let .Some(r) = c.px.runs.lookup(id) else { assert false; return }
+                c.handle(.PluginDone(.Ended { plugin: id.clone(), run: r.0, error: "crashed" }))
+            }
+            assert c.px.problems.lookup(id) == Option.Some("crashed")
+            game_event(mut c, "game.started", "shop:10")
+            c.handle(.PluginDone(.FormSaved { plugin: id.clone(), ok: true }))
+            assert !c.long.any(|j| j is .Plugin(.Event { plugin, .. }) && plugin == id)
+            // The user starts it again: events arrive.
+            c.handle(.Command(.SetPluginEnabled { plugin_id: id.clone(), enabled: false }))
+            c.handle(.Command(.SetPluginEnabled { plugin_id: id.clone(), enabled: true }))
+            assert c.px.runs.contains(id)
+            c.px.posts = []
+            game_event(mut c, "game.started", "shop:10")
+            assert c.px.posts.any(|p| p.0 == id && p.1 == "game.started")
+        }
+    }
+}
+
+test "a non-resident extension whose files changed gets no events until the user starts it again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-changed")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            t_sign_in(mut c, lab)
+            let id = "com.example.plain"
+            t_install_pkg(mut c, lab, gn.os.join(dir.path(), "plain.gnplugin"), t_extension_pkg(id, "[\"game.started\"]", false, KEY), [])
+            game_event(mut c, "game.started", "shop:10")
+            assert c.long.any(|j| j is .Plugin(.Event { plugin, .. }) && plugin == id)
+            let .Some(start) = start_of(c, id) else { assert false; return }
+            std.sys.Fs.write(start.exe, std.bytes.of_str("changed"))?
+            t_pump(mut c, lab, true)
+            assert c.px.problems.lookup(id) == Option.Some("changed_files")
+            game_event(mut c, "game.started", "shop:10")
+            assert !c.long.any(|j| j is .Plugin(.Event { plugin, .. }) && plugin == id)
+            // The user starts it again: events arrive.
+            c.handle(.Command(.SetPluginEnabled { plugin_id: id.clone(), enabled: false }))
+            c.handle(.Command(.SetPluginEnabled { plugin_id: id.clone(), enabled: true }))
+            game_event(mut c, "game.started", "shop:10")
+            assert c.long.any(|j| j is .Plugin(.Event { plugin, .. }) && plugin == id)
+        }
+    }
+}

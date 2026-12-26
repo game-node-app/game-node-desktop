@@ -48,6 +48,8 @@ pub enum Msg {
     Scope(gn.contract.LibraryScope)
     Store(str)
     Open { menu: Menu, at: ui.Rect }
+    /// Opens a menu and remembers the control that gets the keyboard back on Escape.
+    OpenFocus { menu: Menu, at: ui.Rect, focus: ui.Id, name: str }
     /// A menu at the right of an item of the open menu.
     OpenSub { menu: Menu, x: f32, y: f32 }
     CloseMenu
@@ -158,6 +160,8 @@ pub struct App {
     share_picks: Vec<str> = []
     pub menu: Menu = .None
     pub at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    menu_focus: Option<ui.Id> = .None
+    menu_focus_name: str = ""
     pub sub: Menu = .None
     pub sub_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     pub tip: str = ""
@@ -243,7 +247,10 @@ pub fn App.set_text(mut a: App, name: str, text: str) {
 
 /// Something over the page owns the keyboard.
 pub fn App.covered(a: App) -> bool {
-    if !a.dialogs.is_empty() || !(a.menu is .None) { return true }
+    if !a.dialogs.is_empty() { return true }
+    if !(a.menu is .None) {
+        if a.menu is .Game { if game_menu_has_rows(a) { return true } } else { return true }
+    }
     let x = a.snap.plugin_view
     if x.review is .Some(_) || x.question is .Some(_) || x.form is .Some(_) { return true }
     if a.snap.recap is .Some(r) && r.open { return true }
@@ -286,6 +293,8 @@ pub fn App.show(mut a: App, move s: gn.contract.Snapshot) {
     if a.page is .Summary && s.summary is .Some(x) { a.summary_at = .Some(x.period) }
     let called = if s.raise != a.snap.raise { s.raise_game.clone() } else { "" }
     a.snap = move s
+    if a.menu is .Game && !game_menu_has_rows(a) { close_menu(mut a) }
+    if a.menu is .SavedView(id) && !(a.snap.library is .Some(l) && l.saved_views.any(|x| x.id == id)) { close_menu(mut a) }
     if !called.is_empty() { show_in_library(mut a, called) }
     // A session can go away while its window is open.
     let gone = a.dialogs.filter(|d| d is .EditSession(id) && session_of(a, id) is .None)
@@ -351,7 +360,8 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if all { send(mut a, .Library(.SetStore(""))) } else { send(mut a, .Library(.SetScope(move s))) }
         }
         .Store(id) => { a.page = .Library; send(mut a, .Library(.SetStore(move id))) }
-        .Open { menu, at } => { a.tip = ""; a.sub = .None; if a.menu == menu { a.menu = .None } else { a.menu = move menu; a.at = at } }
+        .Open { menu, at } => { a.tip = ""; a.sub = .None; a.menu_focus = .None; a.menu_focus_name = ""; if a.menu == menu { a.menu = .None } else { a.menu = move menu; a.at = at } }
+        .OpenFocus { menu, at, focus, name } => { a.tip = ""; a.sub = .None; a.menu_focus = .Some(focus); a.menu_focus_name = name; if a.menu == menu { a.menu = .None; a.menu_focus = .None; a.menu_focus_name = "" } else { a.menu = move menu; a.at = at } }
         .OpenSub { menu, x, y } => { if a.sub == menu { a.sub = .None } else { a.sub = move menu; a.sub_at = ui.Rect { x, y, w: 0.0, h: 0.0 } } }
         .MatchAll => {
             let keys: Vec<str> = []
@@ -366,7 +376,12 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Tip { text, at } => { a.tip = move text; a.tip_at = at }
         .Untip => a.tip = ""
-        .CloseMenu => close_menu(mut a)
+        .CloseMenu => {
+            let back: Option<ui.Id> = if a.menu is .SavedView(_) { a.menu_focus } else { .None }
+            let name = if a.menu is .SavedView(_) { a.menu_focus_name.clone() } else { "" }
+            close_menu(mut a)
+            if back is .Some(id) { if !name.is_empty() { a.focused = name }; cmds.focus(id) }
+        }
         .Show(d) => { close_menu(mut a); open(mut a, move d, mut cmds) }
         .Hide => { if !a.dialogs.is_empty() { let gone = try { a.dialogs.pop()? } catch { NotFound => .DiscardDraft }; if gone is .Discovery { send(mut a, .Local(.DismissFound)) }; if gone is .FolderOffers { send(mut a, .Emulation(.AddFolders([]))) }; if gone is .EmulatorForm { send(mut a, .Emulation(.DiscardDraft)) } } }
         .Settings(t) => {
@@ -405,7 +420,21 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Float { name, d } => { let from = a.float_from; let next = d.apply(mut from); a.float_from = from; a.floats.insert(move name, next) }
         .Move { to, extend } => send(mut a, .Library(.Move { direction: to, extend }))
         .Activate => activate(mut a)
-        .GameMenu => { if a.snap.library is .Some(l) && l.focused is .Some(_) { a.menu = .Game; a.at = ui.Rect { x: a.w / 2.0, y: a.h / 3.0, w: 0.0, h: 0.0 } } }
+        .GameMenu => {
+            if a.snap.library is .Some(l) {
+                let target = ""
+                if l.focused is .Some(k) && l.rows.any(|r| r.key == k) { target = k.clone() }
+                let has_selected = l.selected.any(|k| l.rows.any(|r| r.key == k))
+                if !target.is_empty() && !l.selected.contains(target) {
+                    send(mut a, .Library(.Select { key: target.clone(), mode: .Replace }))
+                    a.menu = .Game
+                    a.at = ui.Rect { x: a.w / 2.0, y: a.h / 3.0, w: 0.0, h: 0.0 }
+                } else if has_selected {
+                    a.menu = .Game
+                    a.at = ui.Rect { x: a.w / 2.0, y: a.h / 3.0, w: 0.0, h: 0.0 }
+                }
+            }
+        }
         .ToggleFavorite => {
             let input: Option<gn.contract.LibraryInput> = .None
             if a.snap.library is .Some(l) && l.focused is .Some(k) { for r in l.rows { if r.key == k { input = .Some(.SetFavorites { keys: [k.clone()], favorite: !r.is_favorite }) } } }
@@ -445,7 +474,7 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FocusNode(id) => cmds.focus(id)
         .Focused { name, on } => { if on { a.focused = move name } else if a.focused == name { a.focused = "" } }
         .FocusNow => { cmds.focus(ui.Id.from_raw(a.field_id.load(.Relaxed))); a.want_focus = "" }
-        .SaveDraft => { let d = a.draft(); send(mut a, .Local(.SaveBackupSettings(move d))); say(mut a, "settings.unsaved.saved") }
+        .SaveDraft => { if !a.snap.local.busy { let d = a.draft(); send(mut a, .Local(.SaveBackupSettings(move d))) } }
         .Revert => drop_draft(mut a)
         .Discard => {
             drop_draft(mut a)
@@ -472,8 +501,6 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             a.set_text("ed-exe", exe)
         }
         .StoreSignOut(id) => {
-            let text = a.tp("settings.storeSignedOutToast", [("provider", provider_name(a, id))])
-            a.toast(Toast { id: "store-out", tone: .Success, title: text })
             let x: gn.contract.AccountInput = .SignOut(id.clone())
             for s in a.snap.store_accounts { if s.provider == id && s.state is .CredentialError { x = .RemoveCredential(id.clone()) } }
             send(mut a, .Account(move x))
@@ -490,7 +517,7 @@ pub fn App.focus_ready(a: App) -> bool { !a.want_focus.is_empty() && a.field_id.
 
 fn say(mut a: App, key: str) { let text = a.t(key); a.toast(Toast { id: key.clone(), tone: .Success, title: text }) }
 
-fn close_menu(mut a: App) { a.menu = .None; a.sub = .None; a.tip = "" }
+fn close_menu(mut a: App) { a.menu = .None; a.sub = .None; a.tip = ""; a.menu_focus = .None; a.menu_focus_name = "" }
 
 fn open(mut a: App, move d: Dialog, mut cmds: ui.Cmds<Msg>) {
     match d {
@@ -576,11 +603,16 @@ fn activate(mut a: App) {
 }
 
 fn launch_or_install(mut a: App, key: str) {
-    let kind: Option<gn.contract.LaunchKind> = .None
-    if a.snap.library is .Some(l) { for r in l.rows { if r.key == key { kind = primary_action(a, r) } } }
-    if kind is .Some(k) { send(mut a, .Launch { key: key.clone(), kind: k }) }
-    // The details say why it cannot start.
-    else if a.snap.library is .Some(l) && l.rows.any(|r| r.key == key && r.trouble is .Some(_)) && !l.layout.detail_open { send(mut a, .Library(.SetDetailOpen(true))) }
+    let .Some(l) = a.snap.library else { return }
+    let found: Option<gn.contract.Row> = .None
+    for r in l.rows { if r.key == key { found = .Some(r.clone()); break } }
+    let .Some(r) = found else { return }
+    if primary_action(a, r) is .Some(k) { send(mut a, .Launch { key: key.clone(), kind: k }) }
+    else {
+        // The details show why the main action is not available.
+        send(mut a, .Library(.Select { key: key.clone(), mode: .Replace }))
+        send(mut a, .Library(.SetDetailOpen(true)))
+    }
 }
 
 /// Goes on with "Match…" for many games: the next one, or back to the first selection.

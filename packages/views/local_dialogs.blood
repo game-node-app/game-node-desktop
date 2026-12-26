@@ -107,10 +107,10 @@ fn discovery(a: App, mut v: ui.View<Msg>) {
 fn remove_local(a: App, mut v: ui.View<Msg>, key: str) {
     let mine = gn.contract.is_manual_key(key)
     let id = registration_id(key)
-    let title = "this game"
+    let title = game_title(a, key)
     let root = ""
-    if a.snap.library is .Some(l) { for r in l.rows { if r.key == key { title = r.title.clone() } } }
     if mine && a.snap.local.registration(id) is .Some(r) { title = r.title.clone(); root = r.root.clone() }
+    if title.is_empty() || title == key { title = a.t("drmFree.thisGame") }
     let p = gn.uikit.confirm(mut v, "remove", .Danger, .Trash, a.tp("drmFree.removeGameTitle", [("game", title)]), a.t("drmFree.removeGameDescription"), Msg.Hide)
     let again = a.value("remove-again") == "1"
     v.col("c", ui.Box { h: .Hug, gap: 8.0 }, |mut v| {
@@ -119,7 +119,7 @@ fn remove_local(a: App, mut v: ui.View<Msg>, key: str) {
     })
     let go: Msg = if mine { .Do(.Local(.Remove { id: id.clone(), allow_rediscovery: again })) } else { .Lib(.RemoveEntry { key: key.clone(), allow_rediscovery: again }) }
     v.row("a", gn.uikit.actions_box(), |mut v| {
-        if !root.is_empty() { gn.uikit.button(mut v, "o", a.t("drmFree.openFolder"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.FolderOpen) }, .Do(.OpenFolder(root.clone()))) }
+        if !root.is_empty() { gn.uikit.button(mut v, "o", a.t("drmFree.openFolder"), gn.uikit.Btn { kind: .Ghost, h: 32.0, icon: .Some(.FolderOpen) }, .Do(.OpenFolder(key.clone()))) }
         gn.uikit.flex(mut v, "x")
         gn.uikit.button(mut v, "c", a.t("drmFree.cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
         gn.uikit.button(mut v, "r", a.t("drmFree.remove"), gn.uikit.Btn { kind: .Danger, h: 32.0, icon: .Some(.Trash) }, .All([go.clone(), .Hide]))

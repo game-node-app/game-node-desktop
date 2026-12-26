@@ -25,11 +25,14 @@ fn sections(a: App, l: gn.contract.LibraryView) -> Vec<Section> {
         let _ = name
         stores.push(Option_ { label: provider_name(a, id), count: n, on: f.stores.contains(id), icon: .Some(provider_icon(a, id)), set: gn.contract.LibraryFilters { stores: move next, ..f.clone() } })
     }
-    out.push(Section { id: "availability", label: a.t("Library::Availability"), column: 0, control: .Check, options: [
+    let avail: Vec<Option_> = [
         Option_ { label: a.t("Library::Installed on this PC"), count: c.installed, on: v.installed, icon: .Some(.DeviceDesktop), set: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { installed: !v.installed, ..v }, ..f.clone() } }
         Option_ { label: a.t("Library::In library"), count: c.owned, on: v.owned, icon: .Some(.Books), set: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { owned: !v.owned, ..v }, ..f.clone() } }
-        Option_ { label: a.t("Library::Family shared"), count: c.shared, on: v.shared, icon: .Some(.UsersGroup), set: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { shared: !v.shared, ..v }, ..f.clone() } }
-    ] })
+    ]
+    if l.providers.any(|p| p.shared_label is .Some(_)) || c.shared > 0u64 || v.shared {
+        avail.push(Option_ { label: a.t("Library::Family shared"), count: c.shared, on: v.shared, icon: .Some(.UsersGroup), set: gn.contract.LibraryFilters { availability: gn.contract.AvailabilityFilter { shared: !v.shared, ..v }, ..f.clone() } })
+    }
+    out.push(Section { id: "availability", label: a.t("Library::Availability"), column: 0, control: .Check, options: move avail })
     if c.execution_offered || !f.execution.is_empty() {
         let all: Vec<Option_> = []
         let kinds: [gn.contract.ExecutionFilter; 4] = [.Native, .Proton, .Compat, .Unknown]

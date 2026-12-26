@@ -190,11 +190,11 @@ test "sign-in, scan, matching, the store account and play time work together" {
             assert c.snap.library is .Some(l) && l.providers.any(|p| p.id == "shop" && p.can_install) && l.providers.any(|p| p.id == MANUAL && !p.can_install)
             assert c.snap.store_accounts[0].owned_count == 2u64 && c.snap.store_accounts[0].shared_count == 1u64
             // A choice that cannot be saved goes back, and the list with it.
-            let kept = c.settings.clone()
+            let kept = c.settings.preferences.shared_excluded.clone()
             c.handle(.Command(.Preference(.SharedExcluded(["shop"]))))
             settle_all(mut c, lab)
             assert row(c, "shop:30") is .None
-            c.handle(.SettingFailed(kept))
+            c.handle(.SettingFailed(SettingChange { tried: .SharedExcluded(["shop"]), undo: .SharedExcluded(kept) }))
             settle_all(mut c, lab)
             assert row(c, "shop:30") is .Some(_)
 
@@ -614,6 +614,292 @@ test "the waiting window says when the sign-in address could not be registered" 
     }
 }
 
+fn scheme_releases(c: Core) -> u64 { c.jobs.filter(|j| j is .ReleaseScheme { .. }).len() }
+
+test "a sign-in without a former program gives the address back once when it ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-scheme-end")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(Setup { exe: "/opt/gamenode/gamenode", ..setup(dir.path()) }, 1000)
+            settle_all(mut c, lab)
+            c.jobs = []
+            c.nonce = "n1"
+            c.handle(.Command(.Auth(.StartSignIn(.Google))))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .Pending { .. }
+            assert scheme_releases(c) == 0u64
+            c.handle(.Command(.Auth(.CancelSignIn)))
+            assert scheme_releases(c) == 1u64
+            settle_all(mut c, lab)
+            assert scheme_releases(c) == 0u64
+        }
+    }
+}
+
+test "a second claim without a former program keeps the first name" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-scheme-name")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(Setup { exe: "/opt/gamenode/gamenode", ..setup(dir.path()) }, 1000)
+            settle_all(mut c, lab)
+            c.nonce = "n1"
+            c.handle(.Command(.Auth(.StartSignIn(.Google))))
+            c.jobs = []
+            c.writes = []
+            c.handle(.SchemeClaimed { before: "browser.desktop".clone(), trouble: .None })
+            assert c.scheme_before == "browser.desktop" && c.writes.len() == 1u64
+            c.writes = []
+            c.handle(.SchemeClaimed { before: "browser.desktop".clone(), trouble: .None })
+            assert c.writes.is_empty()
+            c.handle(.SchemeClaimed { before: "".clone(), trouble: .None })
+            assert c.scheme_before == "browser.desktop" && c.writes.is_empty()
+        }
+    }
+}
+
+test "a start without a sign-in gives the address back once, and not while a sign-in is pending" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-scheme-start")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(Setup { exe: "/opt/gamenode/gamenode", ..setup(dir.path()) }, 1000)
+            let saving: Saving = .Works
+            for w in std.mem.take(mut c.writes) { run_store(w, mut saving) }
+            for m in std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox)) { c.handle(m.clone()) }
+            assert scheme_releases(c) == 1u64
+            settle_all(mut c, lab)
+            c.tick()
+            assert scheme_releases(c) == 0u64
+            c.nonce = "n1"
+            c.handle(.Command(.Auth(.StartSignIn(.Google))))
+            settle_all(mut c, lab)
+            assert c.snap.auth is .Pending { .. } && scheme_releases(c) == 0u64
+            c.tick()
+            assert scheme_releases(c) == 0u64
+            c.handle(.Command(.Auth(.CancelSignIn)))
+            assert scheme_releases(c) == 1u64
+        }
+    }
+}
+
+test "a failed preference goes back alone and the saved data has the same values" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-pref-fail")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Command(.Preference(.StartWithWindows(false))))
+            let writes = std.mem.take(mut c.writes)
+            assert writes.len() == 1u64
+            let first = writes[0].clone()
+            c.jobs = []
+            c.handle(.Command(.Preference(.ShowStatusBar(false))))
+            let geometry = gn.contract.WindowGeometry { x: .Some(10), y: .Some(20), width: 900u32, height: 600u32, maximized: false }
+            c.handle(.Command(.SaveWindow(geometry.clone())))
+            settle_all(mut c, lab)
+            assert !c.settings.preferences.start_with_windows && !c.settings.preferences.show_status_bar
+            assert c.settings.window == .Some(geometry.clone())
+            let saving: Saving = .NotNow
+            run_store(first.clone(), mut saving)
+            for m in std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox)) { c.handle(m.clone()) }
+            assert c.settings.preferences.start_with_windows && !c.settings.preferences.show_status_bar
+            assert c.settings.window == .Some(geometry.clone())
+            let fixed: Saving = .Works
+            for w in std.mem.take(mut c.writes) { run_store(w, mut fixed) }
+            let saved = gn.store.load_start()?.settings
+            assert saved.preferences.start_with_windows && !saved.preferences.show_status_bar
+            assert saved.window == .Some(geometry)
+        }
+    }
+}
+
+test "every preference patch has an undo that gives the first preferences" {
+    let first = gn.contract.AppPreferences {
+        start_with_windows: true, start_minimized: true, close_to_tray: true, session_recap: true
+        locale: .En, show_status_bar: true, start_scope: .Home, discovery_on_start: true
+        discovery_realtime: true, tool_auto_check: true, update_auto_check: true
+        tool_default_channel: .Stable, shared_excluded: ["a", "b"]
+    }
+    let patches: Vec<gn.contract.AppPreferencePatch> = [
+        .StartWithWindows(false), .StartMinimized(false), .CloseToTray(false), .SessionRecap(false)
+        .Locale(.PtBr), .ShowStatusBar(false), .StartScope(.All), .DiscoveryOnStart(false)
+        .DiscoveryRealtime(false), .ToolAutoCheck(false), .UpdateAutoCheck(false)
+        .ToolDefaultChannel(.Nightly), .SharedExcluded(["b", "c"])
+    ]
+    for patch in patches {
+        let next = patched(first.clone(), patch.clone())
+        assert next != first
+        let undo = undo_of(first.clone(), patch.clone())
+        assert patched(next, undo) == first
+    }
+}
+
+test "a failure does not undo a choice the user made after it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-pref-late")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Command(.Preference(.Locale(.PtBr))))
+            let writes = std.mem.take(mut c.writes)
+            assert writes.len() == 1u64
+            let first = writes[0].clone()
+            c.handle(.Command(.Preference(.Locale(.En))))
+            settle_all(mut c, lab)
+            assert c.settings.preferences.locale is .En
+            let errors = c.snap.preference_errors
+            let saving: Saving = .NotNow
+            run_store(first.clone(), mut saving)
+            for m in std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox)) { c.handle(m.clone()) }
+            assert c.settings.preferences.locale is .En
+            assert c.snap.preference_errors == errors + 1u64
+            assert c.writes.is_empty()
+            assert gn.store.load_start()?.settings.preferences.locale is .En
+        }
+    }
+}
+
+test "a failed start preference writes the old value to the start entry again, and corrections end" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-pref-start")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            c.handle(.Command(.Preference(.StartWithWindows(false))))
+            let writes = std.mem.take(mut c.writes)
+            assert writes.len() == 1u64
+            let first = writes[0].clone()
+            c.jobs = []
+            let saving: Saving = .NotNow
+            run_store(first.clone(), mut saving)
+            for m in std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox)) { c.handle(m.clone()) }
+            assert c.settings.preferences.start_with_windows
+            assert c.jobs.filter(|j| j is .Autostart { on, answer, .. } && on && answer is .None).len() == 1u64
+            assert c.writes.len() == 1u64 && c.writes[0] is .Write(_)
+            let failing: Saving = .NotNow
+            for w in std.mem.take(mut c.writes) { run_store(w, mut failing) }
+            for j in std.mem.take(mut c.jobs) { run_job(j.clone()) }
+            let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+            assert !got.any(|m| m is .SettingFailed(_))
+        }
+    }
+}
+
+test "a language and shared games that go back change the provider name and the rows" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-pref-follow")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let english = HostTexts { drm_free: "DRM-free", ..HostTexts.none() }
+            let portuguese = HostTexts { drm_free: "Sem DRM", ..HostTexts.none() }
+            let c = Core.new(Setup { texts_en: english, texts_pt: portuguese, ..setup(dir.path()) }, 1000)
+            c.writes = []
+            c.jobs = []
+            c.m.phase = .Ready
+            c.m.entries.insert("shop:30", gn.library.Entry { key: "shop:30", provider: "shop", store_id: "30", name: .Some("Family Game"), shared: true })
+            c.m.rows_stale = true
+            assert c.m.visible_keys().contains("shop:30")
+            c.handle(.Command(.Preference(.Locale(.PtBr))))
+            let first = std.mem.take(mut c.writes)
+            assert first.len() == 1u64
+            assert c.m.provider(MANUAL) is .Some(p) && p.name == "Sem DRM"
+            c.handle(.Command(.Preference(.SharedExcluded(["shop".clone()]))))
+            let second = std.mem.take(mut c.writes)
+            assert second.len() == 1u64
+            assert c.settings.preferences.shared_excluded == ["shop"]
+            assert !c.m.visible_keys().contains("shop:30")
+            let saving: Saving = .NotNow
+            run_store(first[0].clone(), mut saving)
+            for m in std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox)) { c.handle(m.clone()) }
+            assert c.settings.preferences.locale is .System
+            assert c.settings.preferences.shared_excluded == ["shop"]
+            assert c.m.provider(MANUAL) is .Some(p) && p.name == "DRM-free"
+            assert !c.m.visible_keys().contains("shop:30")
+            let again: Saving = .NotNow
+            run_store(second[0].clone(), mut again)
+            for m in std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox)) { c.handle(m.clone()) }
+            assert c.settings.preferences.shared_excluded.is_empty()
+            assert c.settings.preferences.locale is .System
+            assert c.m.provider(MANUAL) is .Some(p) && p.name == "DRM-free"
+            assert c.m.visible_keys().contains("shop:30")
+        }
+    }
+}
+
+test "a refresh while a read runs keeps every waiting game once and moves a selected one ahead" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-ach-queue")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { shop_dir: dir.path().clone() })
+        defer std.sync.Shared.release_mutex(move lab)
+        std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("store/shop", "cookie"))
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            let .Some(k) = ach_at(c, "shop") else { assert false; return }
+            c.ach.stores[k].queue = []
+            c.ach.stores[k].queued = Map.new()
+            ach_want(mut c, "shop", ["a".clone(), "b".clone(), "c".clone()], .Import)
+            assert c.ach.stores[k].queue.len() == 3u64
+            c.ach.stores[k].busy = true
+            c.handle(.Command(.RefreshAchievements("shop:a")))
+            ach_want_key(mut c, "shop:b", .Selected)
+            let queue = c.ach.stores[k].queue.clone()
+            assert queue.len() == 3u64
+            let ids: Vec<str> = [w.id.clone() for w in queue]
+            ids.sort()
+            assert ids == ["a", "b", "c"]
+            let levels: Vec<u64> = [w.level for w in queue if w.id == "b"]
+            assert levels == [1u64]
+            let at = c.ach.stores[k].queued.lookup("b") ?? 99u64
+            assert at < queue.len() && queue[at].id == "b" && queue[at].level == 1u64
+        }
+    }
+}
+
+test "a later question about a closed game still waits after ach_now" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-engine-ach-now")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab { shop_dir: dir.path().clone() })
+        defer std.sync.Shared.release_mutex(move lab)
+        std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert("store/shop", "cookie"))
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            let .Some(k) = ach_at(c, "shop") else { assert false; return }
+            let key = "shop:10"
+            ach_exited(mut c, key.clone())
+            let due = c.now + 30
+            assert c.ach.stores[k].queue.any(|w| w.id == "10" && w.due == due && w.level == 2u64)
+            ach_now(mut c, key)
+            let queue = c.ach.stores[k].queue.clone()
+            assert queue.any(|w| w.id == "10" && w.due == due && w.level == 2u64)
+            let at = c.ach.stores[k].queued.lookup("10") ?? 99u64
+            assert at < queue.len() && queue[at].id == "10" && queue[at].due == due && queue[at].level == 2u64
+        }
+    }
+}
+
 test "a store sign-in that could not be checked is kept and checked again" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("gn-engine-login")?
@@ -775,4 +1061,29 @@ test "a late refusal of play time from an old library changes nothing, and one o
             assert c.snap.auth is .SignedOut
         }
     }
+}
+
+test "store sign-out reports both success and failure through store_sign_out" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.stores = [StoreAccount { info: StoreInfo { id: "shop", name: "Shop", plugin_id: "org.gamenode.shop" }, state: .Connected, gen: 1u64 }]
+    assert c.snap.store_sign_out.run == 0u64
+    // Failure to remove credential reports failed: true and sets persist_failed.
+    c.handle(.Store(.Forgotten { store: "shop", gen: 1u64, ok: false }))
+    assert c.snap.store_sign_out.run == 1u64 && c.snap.store_sign_out.provider == "shop" && c.snap.store_sign_out.failed
+    assert c.stores[0].persist_failed && c.stores[0].state is .Connected
+    // Success reports failed: false and resets the account.
+    c.handle(.Store(.Forgotten { store: "shop", gen: 1u64, ok: true }))
+    assert c.snap.store_sign_out.run == 2u64 && c.snap.store_sign_out.provider == "shop" && !c.snap.store_sign_out.failed
+    assert c.stores[0].state is .NotConnected
+}
+
+test "achievements window carries the title of its game even when the row is not visible" {
+    let c = Core.new(setup("/nowhere"), 1000)
+    c.booted = true
+    c.m.phase = .Ready
+    c.m.providers = [gn.library.ProviderRef { id: "shop", name: "Shop" }]
+    c.m.entries.insert("shop:1", gn.library.Entry { key: "shop:1", provider: "shop", store_id: "1", name: .Some("Hidden Portal"), installed: true })
+    c.m.apply(.SetSearch("something-else"))
+    c.handle(.Command(.LoadAchievements("shop:1")))
+    assert c.snap.achievements is .Some(v) && v.title == "Hidden Portal"
 }

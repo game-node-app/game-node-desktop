@@ -111,3 +111,36 @@ test "the setup program has its package at the end" {
     assert all.len() == 21u64 && all[3] == 1u8 && all[4] == 2u8 && all[5] == 2u8 && all[6] == 0u8
     assert all[13..21].to_vec() == std.bytes.of_str(SETUP_TAIL)
 }
+
+test "cached_download returns matching bytes and rejects corrupted entries" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-dl")?
+        defer dir.close()?
+        let cdir = dir.join("downloads")?
+        let payload = std.bytes.of_str("verified payload")
+        let digest = sum(payload)
+        assert cached_download(cdir, digest).is_none()
+        save("$cdir/$digest", payload.clone())?
+        assert (cached_download(cdir, digest) ?? []) == payload
+        // Corrupted file under the same digest must be rejected.
+        save("$cdir/$digest", std.bytes.of_str("tampered"))?
+        assert cached_download(cdir, digest).is_none()
+    }
+}
+
+test "cached_deflate reuses deflated entries across different file paths" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-zc")?
+        defer dir.close()?
+        let cdir = dir.join("zip-cache")?
+        let f1 = dir.join("wt1/ludusavi.exe")?
+        let f2 = dir.join("wt2/ludusavi.exe")?
+        let data = std.bytes.of_str("repeat repeat repeat repeat repeat repeat repeat")
+        save(f1, data.clone())?
+        save(f2, data.clone())?
+        let e1 = cached_deflate(cdir, "GameNode/backup-assets/ludusavi.exe", f1)?
+        let e2 = cached_deflate(cdir, "GameNode/backup-assets/ludusavi.exe", f2)?
+        assert e1.crc32 == e2.crc32 && e1.uncompressed_size == e2.uncompressed_size && e1.raw_compressed == e2.raw_compressed
+        assert files_in(cdir)?.len() == 1u64
+    }
+}

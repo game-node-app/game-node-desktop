@@ -70,13 +70,22 @@ with this title: it was complete, or its answer goes on with other titles. Every
 - **THEN** the filter shows its console, and the user can show all results
 
 ### Requirement: Many new games are looked up slowly
-The app SHALL look up new emulated games one after the other in the background, and SHALL continue after a restart where
-it stopped. Without a connection, or when the server asks to wait, it SHALL pause and go on later. A game SHALL be
-playable before its answer.
+The app SHALL look up new emulated games in the background, and SHALL continue after a restart where it stopped. Questions
+about ids SHALL come before questions about titles, and games with the same title and console SHALL share one question. At
+most four questions about titles SHALL run at the same time, and fewer while pictures and lookups run, so that a start of a
+game does not wait for them. The app SHALL send at most 240 of them in a minute. An answer SHALL be kept also when another
+question fails. Without a connection, or when the server asks to wait, the app SHALL pause and go on later with one question
+until there is an answer. A game SHALL be playable before its answer.
 
 #### Scenario: Five hundred games
 - **WHEN** a new folder has 500 games
 - **THEN** all are in the library after the scan, and the covers arrive while the matches come in
+- **AND** the search of the user still has an answer, because the app stays below the limit of the server
+
+#### Scenario: One question fails
+- **WHEN** four titles are asked at the same time and one question has no answer
+- **THEN** the three other answers are kept, nothing more is asked for five minutes, and then only the titles without an answer
+  are asked
 
 #### Scenario: Restart in the middle
 - **WHEN** the app closes after 200 answers

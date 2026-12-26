@@ -68,3 +68,22 @@ and local servers, never real accounts.
 
 A cross-build shows only that the Windows program compiles. Record native runs in
 [docs/windows-verification.md](docs/windows-verification.md), and do not claim a check that was not run.
+
+## Compute and agent workflow
+
+Each `blood test` or `blood build` process uses roughly 1.3–3.4 GB of RAM and spawns parallel LLVM
+workers. Running too many builds at once saturates CPU, triggers OOMs on zero-swap hosts, causes
+flaky test timeouts, and wastes model quota.
+
+- **Use `-k` in the inner loop**: iterate with `scripts/gnb test <pkg> -k "<name>"`. Run the full
+  package test suite and `scripts/gnb check gamenode` once before finishing, not after every edit.
+- **Cap concurrent heavy subagents**: run at most 2–3 subagents that compile or run tests at the
+  same time, and run timing benchmarks serially on an otherwise idle host. Keep additional parallel
+  subagents read-only.
+- **Isolate linked worktrees**: set `GNB_VIEWS="$HOME/.cache/gamenode-blood/views-$(basename "$PWD")"`
+  in linked git worktrees so concurrent sessions do not overwrite each other's synced views and
+  invalidate Blood's incremental cache.
+- **Avoid duplicate runs**: do not re-run the same full test or benchmark suite in both a subagent
+  and the parent coordinator when the code has not changed.
+- **Clean up worktrees and caches**: remove temporary git worktrees and `/tmp` build scratch folders
+  after finishing, and run `scripts/gnb gc` periodically to reclaim stale views and Blood objects.

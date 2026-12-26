@@ -65,8 +65,9 @@ pub enum Msg {
     LogLines(Option<Vec<str>>)
     ReportLines { titles: bool, lines: Option<Vec<str>> }
     IconBytes(u64)
-    /// Addresses of pictures and their files, `.None` for one that did not come.
-    Icons(Vec<(str, Option<str>)>)
+    /// Addresses of pictures and their files, `.None` for one that did not come. `silent` are the hosts of the job when
+    /// they did not answer at all, and otherwise empty.
+    Icons { list: Vec<(str, Option<str>)>, silent: Vec<str> }
     Local(LocalEvent)
     Emulation(EmulationEvent)
     Tool(ToolEvent)
@@ -139,8 +140,8 @@ pub enum Job {
     ReadMeasured { gen: u64, api: gn.account.Api }
     SendMeasured { gen: u64, api: gn.account.Api, device: str, list: Vec<gn.account.PlayCounter> }
     Achievements { store: str, start: gn.plugin_host.Start, gen: u64, session: StoreSession, ids: Vec<str>, pt_br: bool }
-    /// Gets the achievement pictures of these addresses.
-    Icons { covers: str, hosts: Vec<str>, urls: Vec<str> }
+    /// Gets the achievement pictures of these addresses. Without `ask` only those on the disk.
+    Icons { covers: str, hosts: Vec<str>, urls: Vec<str>, ask: bool }
     ClearIcons(str)
     MeasureIcons(str)
     /// `before` comes back when a change by the user fails. The check at start has none.

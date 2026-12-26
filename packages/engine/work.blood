@@ -127,10 +127,12 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ReadMeasured { gen, api } => read_measured_job(gen, api)
         .SendMeasured { gen, api, device, list } => send_measured_job(gen, api, device, list)
         .Achievements { store, start, gen, session, ids, pt_br } => Inbox.put(.Achievements { store: store.clone(), gen, results: Stores.achievements(start, session, ids, pt_br) })
-        .Icons { covers, hosts, urls } => {
-            let results: Vec<(str, Option<str>)> = [(u.clone(), icon(u, covers, hosts)) for u in urls]
+        .Icons { covers, hosts, urls, ask } => {
+            let results: Vec<(str, Option<str>)> = []
+            let line = Line {}
+            for u in urls { results.push((u.clone(), icon(u, covers, hosts, ask && line.misses < SILENT, mut line))) }
             let fetched = results.any(|x| x.1 is .Some(_))
-            Inbox.put(.Icons(move results))
+            Inbox.put(.Icons { list: move results, silent: if line.misses >= SILENT && !line.heard { hosts.clone() } else { [] } })
             if fetched { Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS"))) }
         }
         .MeasureIcons(covers) => Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS")))
@@ -286,14 +288,25 @@ fn draws(exe: str, card: gn.contract.Card, file: str) -> bool needs { gn.os.Desk
 const ICONS: str = "achievement-icons"
 const MAX_ICON: u64 = 1_048_576
 
-/// Keeps one picture under its address hash. Only hosts the store names are asked.
-fn icon(url: str, covers: str, hosts: Vec<str>) -> Option<str> needs { gn.net.Http, std.sys.Fs } {
+/// After this many pictures in a row without an answer, a job asks for no more: each one can take 20 seconds.
+const SILENT: u64 = 2
+
+/// What a job knows about its server: the requests in a row that nobody answered, and whether one was.
+struct Line { misses: u64 = 0, heard: bool = false }
+
+/// Keeps one picture under its address hash. Only hosts the store names are asked, and none without `ask`.
+fn icon(url: str, covers: str, hosts: Vec<str>, ask: bool, mut line: Line) -> Option<str> needs { gn.net.Http, std.sys.Fs } {
     if !url.starts_with("https://") { return .None }
     let host = try { gn.net.Url.parse(url)?.host } catch { _ => return .None }
     if !hosts.contains(std.text.lower(host)) { return .None }
     let name = "${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(url)))}.img"
     if std.sys.Fs.exists("$covers/$ICONS/$name") ?? false { return .Some("$ICONS/$name") }
-    let r = try { gn.net.Http.send(gn.net.Request { url: url.clone(), max_bytes: MAX_ICON, total_ms: 20_000 })? } catch { _ => return .None }
+    if !ask { return .None }
+    let r = try { gn.net.Http.send(gn.net.Request { url: url.clone(), max_bytes: MAX_ICON, total_ms: 20_000 })? } catch {
+        // A connection that broke is no silence: the next picture may come.
+        gn.net.NetError { why } => { line.misses = if why is .Timeout | .Connect | .Dns { line.misses + 1u64 } else { 0u64 }; return .None }
+    }
+    line = Line { heard: true }
     let kind = r.header("content-type") ?? ""
     if !r.ok() || !kind.starts_with("image/") || kind.starts_with("image/svg") { return .None }
     if save_picture("$covers/$ICONS", name, r.body) { .Some("$ICONS/$name") } else { .None }

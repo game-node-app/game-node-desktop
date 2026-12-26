@@ -303,7 +303,7 @@ test "a saved list without rows does not end the app" {
             assert c.snap.achievements is .Some(a) && a.unreadable && a.state is .Some(_) && a.all == 2u64 && a.unlocked == 1u64 && a.locked == 1u64 && a.achievements.is_empty()
 
             // Pictures and a failed answer of the store do not ask the database again.
-            c.handle(.Icons([("https://media.shop.example/a.jpg", .Some("a"))]))
+            c.handle(.Icons { list: [("https://media.shop.example/a.jpg", .Some("a"))], silent: [] })
             c.handle(.Achievements { store: "shop", gen: c.stores[0].gen, results: [AchResult { id: "10", answer: .Failed(.Unreachable) }] })
             assert !c.writes.any(|w| w is .ReadAchievements { .. })
             assert c.snap.achievements is .Some(a) && a.unreadable

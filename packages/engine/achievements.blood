@@ -4,6 +4,8 @@ namespace gn.engine
 const HOUR: i64 = 3600
 const RECONCILE_EVERY: i64 = 21600
 const ICONS_AT_ONCE: u64 = 12
+/// Jobs for pictures that are out at the same time: one for each worker, and two that a free worker finds ready.
+const ICON_JOBS: u64 = PICTURES + 2
 
 pub enum AchAnswer { Ready(Vec<gn.contract.AchievementRecord>), None, Failed(gn.contract.CatalogError) }
 pub struct AchResult { pub id: str, pub answer: AchAnswer }
@@ -18,7 +20,10 @@ struct AchStore { store: str, games: Map<str, gn.store.AchGame> = Map.new(), que
 /// The full list of the open game. The database is asked only in `Waiting`, so a read that failed is not repeated.
 enum AchList { Waiting, Here(Vec<gn.contract.AchievementRecord>), Unreadable }
 
-pub struct Ach { stores: Vec<AchStore> = [], order: u64 = 0, reconcile_at: i64 = 0, last_selected: str = "", open: str = "", list: AchList = .Waiting, icons: Map<str, str> = Map.new(), asked: Set<str> = Set.new(), member: Member = Member {} }
+/// Pictures that no worker has yet. Without `ask` their hosts are silent, and only the disk may have them.
+struct IconBatch { hosts: Vec<str>, urls: Vec<str>, ask: bool = true }
+
+pub struct Ach { stores: Vec<AchStore> = [], order: u64 = 0, reconcile_at: i64 = 0, last_selected: str = "", open: str = "", list: AchList = .Waiting, icons: Map<str, str> = Map.new(), asked: Set<str> = Set.new(), batches: Vec<IconBatch> = [], loading: u64 = 0, member: Member = Member {} }
 
 fn ach_at(c: Core, store: str) -> Option<u64> { c.ach.stores.find_index(|s| s.store == store) }
 
@@ -289,13 +294,35 @@ fn ach_ask_icons(mut c: Core, store: str, list: Vec<gn.contract.AchievementRecor
         let url = (if r.unlocked { r.icon_file.clone() } else { r.icon_gray_file.clone() }) ?? ""
         if !url.starts_with("https://") || c.ach.icons.contains(url) || !c.ach.asked.insert(url.clone()) { continue }
         next.push(url)
-        if next.len() == ICONS_AT_ONCE { c.jobs.push(.Icons { covers: c.setup.paths.covers_dir(), hosts: hosts.clone(), urls: std.mem.take(mut next) }) }
+        if next.len() == ICONS_AT_ONCE { c.ach.batches.push(IconBatch { hosts: hosts.clone(), urls: std.mem.take(mut next) }) }
     }
-    if !next.is_empty() { c.jobs.push(.Icons { covers: c.setup.paths.covers_dir(), hosts, urls: next }) }
+    if !next.is_empty() { c.ach.batches.push(IconBatch { hosts, urls: next }) }
+    ach_send_icons(mut c)
+}
+
+fn ach_send_icons(mut c: Core) {
+    while c.ach.loading < ICON_JOBS && !c.ach.batches.is_empty() {
+        let b = c.ach.batches[0].clone()
+        c.ach.batches = c.ach.batches.slice(1u64, c.ach.batches.len())
+        c.ach.loading += 1u64
+        c.jobs.push(.Icons { covers: c.setup.paths.covers_dir(), hosts: b.hosts.clone(), urls: b.urls.clone(), ask: b.ask })
+    }
+}
+
+/// The open list closes: its pictures that no worker has yet are not wanted any more, and the next opening asks again
+/// for those that did not come. The diary, the recap and the summary keep what they still wait for.
+fn ach_drop_icons(mut c: Core) {
+    if c.diary.key.is_empty() && c.recaps.now is .None && c.summary.open is .None { c.ach.batches = [] }
+    c.ach.asked = Set.new()
+    for b in c.ach.batches { for u in b.urls { c.ach.asked.insert(u.clone()) } }
 }
 
 /// Pictures arrived. One that did not come stays in `asked`, so it is asked again only by the next opening.
-fn ach_icons(mut c: Core, list: Vec<(str, Option<str>)>) {
+/// After hosts were silent, the pictures that still wait for them come only from the disk.
+fn ach_icons(mut c: Core, list: Vec<(str, Option<str>)>, silent: Vec<str>) {
+    if c.ach.loading > 0u64 { c.ach.loading -= 1u64 }
+    if !silent.is_empty() { for b in mut c.ach.batches { if b.hosts == silent { b.ask = false } } }
+    ach_send_icons(mut c)
     for x in list { if x.1 is .Some(f) { c.ach.icons.insert(x.0.clone(), f.clone()) } }
     ach_renew(mut c)
     if c.recaps.now is .Some(_) || c.summary.open is .Some(_) { c.dirty = true }
@@ -316,7 +343,7 @@ fn ach_read(mut c: Core, store: str, account: str, id: str, list: Option<Vec<gn.
 /// Opens (or renews) the list of one game. The text of a hidden, locked achievement stays away from the view.
 fn ach_open(mut c: Core, key: str) {
     let (store, id) = ach_place(c, key)
-    if c.ach.open != key { c.ach.open = key.clone(); c.ach.list = .Waiting }
+    if c.ach.open != key { if !c.ach.open.is_empty() { ach_drop_icons(mut c) }; c.ach.open = key.clone(); c.ach.list = .Waiting }
     let v = gn.contract.AchievementListView { entry_key: key.clone(), provider_name: store.clone() }
     for s in c.stores { if s.info.id == store { v.provider_name = s.info.name.clone(); v.connected = s.state is .Connected | .Checking | .Unreachable; v.has_provider_page = !fill_id(s.info.achievements_page, gn.contract.store_id_of(key)).is_empty() } }
     if store == EMULATED { v.provider_name = gn.emulation.PROGRESS_NAME.clone(); v.link = progress_link(c); v.connected = v.link is .Ready; v.has_provider_page = !id.is_empty() }

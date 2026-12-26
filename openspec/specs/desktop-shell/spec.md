@@ -80,7 +80,11 @@ The application SHALL restore the saved normal window size, maximized state, and
 - **THEN** the application opens a reachable window without failing startup
 
 ### Requirement: The UI and the engine do not block each other
-The screens SHALL send commands to the engine and draw the snapshot that it publishes. The engine SHALL do its work on worker threads and SHALL publish coalesced snapshots. No file I/O, SQLite access, process inspection, network request, or image decoding SHALL run on the UI thread.
+The screens SHALL send commands to the engine and draw the snapshot that it publishes. The engine SHALL do its work on worker threads and SHALL publish coalesced snapshots. No file I/O, SQLite access, process inspection, network request, or image decoding SHALL run on the UI thread. To start or stop a game and to list the running programs SHALL NOT wait for a network request of other work.
+
+#### Scenario: Play while a server does not answer
+- **WHEN** hundreds of pictures and other requests wait for servers that do not answer, and the user starts a game
+- **THEN** the game starts, and the running programs are listed, before any of those requests ends
 
 #### Scenario: Rapid state updates while interacting with the shell
 - **WHEN** the engine publishes several snapshot updates during a library scan or authentication verification

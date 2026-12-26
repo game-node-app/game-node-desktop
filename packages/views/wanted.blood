@@ -2,7 +2,7 @@
 namespace gn.views
 
 /// `file` is the key in `App.covers`; `path` is under the covers directory, or after `@` one of
-/// the covers that come with the program, or after `=` a full path.
+/// the covers that come with the program, or after `=` the full path of a picture of the screen.
 pub struct Want { pub file: str, pub path: str, pub w: u32, pub h: u32 }
 
 /// The key of the small copy of `file`, for thumbnails.

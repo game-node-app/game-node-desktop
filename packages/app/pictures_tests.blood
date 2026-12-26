@@ -7,3 +7,119 @@ test "a progressive picture loads" {
         assert p.w == 264u32 && p.h == 352u32
     }
 }
+
+/// A made-up picture with soft areas, thin lines and a bright corner.
+fn drawn(w: u32, h: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h { for x in 0..w {
+        let line = x % 40u32 == 7u32 || y % 40u32 == 9u32
+        pixels.push(if line { 255u8 } else { (x * 200u32 / w).to_u8() })
+        pixels.push(if line { 255u8 } else { (y * 200u32 / h).to_u8() })
+        pixels.push(if x > w / 2u32 && y < h / 2u32 { 220u8 } else { 60u8 })
+        pixels.push(255u8)
+    } }
+    image.Image { w, h, pixels: move pixels }
+}
+
+/// The mean difference of two pictures of one size, in hundredths of a step of a colour.
+fn mean_off(a: image.Image, b: image.Image) -> u64 {
+    assert a.w == b.w && a.h == b.h && a.pixels.len() == b.pixels.len()
+    let sum: u64 = 0
+    for k in 0..a.pixels.len() { sum += if a.pixels[k] > b.pixels[k] { (a.pixels[k] - b.pixels[k]).to_u64() } else { (b.pixels[k] - a.pixels[k]).to_u64() } }
+    sum * 400u64 / (a.pixels.len() * 3u64)
+}
+
+/// A JPEG file of one colour with `parts` channels: 1 is grayscale and 4 is CMYK. Each block is two zero bits.
+fn plain_jpeg(w: u32, h: u32, parts: u8) -> Vec<u8> {
+    let b: Vec<u8> = [0xffu8, 0xd8u8, 0xffu8, 0xdbu8, 0u8, 67u8, 0u8]
+    for _ in 0..64u64 { b.push(1u8) }
+    for x in [0xffu8, 0xc0u8, 0u8, 8u8 + parts * 3u8, 8u8, (h >> 8u32).to_u8(), (h & 255u32).to_u8(), (w >> 8u32).to_u8(), (w & 255u32).to_u8(), parts] { b.push(x) }
+    for n in 1..parts + 1u8 { b.push(n); b.push(0x11u8); b.push(0u8) }
+    for class in [0u8, 0x10u8] {
+        for x in [0xffu8, 0xc4u8, 0u8, 20u8, class, 1u8] { b.push(x) }
+        for _ in 0..16u64 { b.push(0u8) }
+    }
+    for x in [0xffu8, 0xdau8, 0u8, 6u8 + parts * 2u8, parts] { b.push(x) }
+    for n in 1..parts + 1u8 { b.push(n); b.push(0u8) }
+    for x in [0u8, 63u8, 0u8] { b.push(x) }
+    let bits = ((w + 7u32) / 8u32).to_u64() * ((h + 7u32) / 8u32).to_u64() * parts.to_u64() * 2u64
+    for _ in 0..(bits + 7u64) / 8u64 { b.push(0u8) }
+    b.push(0xffu8)
+    b.push(0xd9u8)
+    b
+}
+
+test "a large capture is decoded near its size and looks like the full decode" {
+    // The table is here and not in a test of its own: Blood starts a test without effects in an empty environment, where the
+    // library of the window is not found.
+    provide { std.sys.MemFs } {
+        // The place of a capture is 296x166 pixels, on every scale of the screen.
+        let cases: Vec<(u32, u32, u32)> = [
+            (3840u32, 2160u32, 1u32), (5120u32, 1440u32, 2u32), (3440u32, 1440u32, 2u32), (2560u32, 1440u32, 2u32), (1920u32, 1080u32, 2u32),
+            // 1.5 times is the limit in both directions.
+            (3552u32, 1992u32, 1u32), (3551u32, 1992u32, 2u32), (3552u32, 1991u32, 2u32), (1776u32, 996u32, 2u32), (1775u32, 996u32, 8u32), (1776u32, 995u32, 8u32),
+            (1280u32, 800u32, 8u32), (65535u32, 400u32, 8u32), (400u32, 65535u32, 8u32), (16u32, 16u32, 8u32), (1u32, 1u32, 8u32),
+        ]
+        for (w, h, want) in cases { assert eighths(w, h, 296u32, 166u32) == want }
+        // Small, odd, very wide, very tall and tiny.
+        for (w, h) in [(480u32, 270u32), (479u32, 271u32), (240u32, 135u32), (241u32, 137u32), (900u32, 140u32), (150u32, 901u32), (48u32, 27u32), (30u32, 9u32), (9u32, 60u32), (1u32, 1u32)] {
+            let source = drawn(w, h)
+            std.sys.Fs.write("a.jpg", image.jpeg_encode(source, 90u32)?)?
+            std.sys.Fs.write("b.jpg", image.jpeg_encode_420(source, 90u32)?)?
+            std.sys.Fs.write("c.png", image.png_encode(source)?)?
+            for file in ["a.jpg", "b.jpg", "c.png"] {
+                let full = load_picture(file, 32u32, 18u32)?
+                let near = load_capture(file, 32u32, 18u32)?
+                let off = mean_off(full, near)
+                // Only a JPEG file with pixels to spare takes the short way.
+                if file == "c.png" || eighths(w, h, 32u32, 18u32) == 8u32 { assert off == 0u64 } else { assert off > 0u64 && off < 400u64 }
+            }
+        }
+    }
+}
+
+test "a progressive, a grayscale and a CMYK capture load" {
+    provide { std.sys.SystemFs } {
+        // 264x352 for 24x32 is decoded at 1/4.
+        assert mean_off(load_picture("packages/uikit/assets/signin/hades.jpg", 24u32, 32u32)?, load_capture("packages/uikit/assets/signin/hades.jpg", 24u32, 32u32)?) < 400u64
+    }
+    provide { std.sys.MemFs } {
+        for parts in [1u8, 3u8, 4u8] {
+            std.sys.Fs.write("a.jpg", plain_jpeg(250u32, 131u32, parts))?
+            let near = load_capture("a.jpg", 16u32, 9u32)?
+            assert near.w == 16u32 && near.h == 9u32
+            assert mean_off(load_picture("a.jpg", 16u32, 9u32)?, near) == 0u64
+        }
+    }
+}
+
+test "a capture with an orientation in its EXIF data stays as it is in the file" {
+    provide { std.sys.MemFs } {
+        let plain = image.jpeg_encode(drawn(480u32, 270u32), 90u32)?
+        // "Turn by 90 degrees".
+        let turned: Vec<u8> = [0xffu8, 0xd8u8, 0xffu8, 0xe1u8, 0u8, 34u8, 'E', 'x', 'i', 'f', 0u8, 0u8, 'M', 'M', 0u8, 42u8, 0u8, 0u8, 0u8, 8u8, 0u8, 1u8, 1u8, 18u8, 0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 6u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+        for k in 2u64..plain.len() { turned.push(plain[k]) }
+        std.sys.Fs.write("plain.jpg", plain)?
+        std.sys.Fs.write("turned.jpg", turned)?
+        assert mean_off(load_capture("plain.jpg", 32u32, 18u32)?, load_capture("turned.jpg", 32u32, 18u32)?) == 0u64
+    }
+}
+
+test "a broken capture fails as with the full decode" {
+    provide { std.sys.MemFs } {
+        let whole = image.jpeg_encode_420(drawn(480u32, 270u32), 90u32)?
+        let bad: u64 = 0
+        for n in 0u64..40u64 {
+            // Cut at 20 places, then one wrong byte at 20 places.
+            let bytes: Vec<u8> = if n < 20u64 { whole.slice(0u64, whole.len() * n / 20u64) } else { whole.clone() }
+            if n >= 20u64 { let at = whole.len() * (n - 20u64) / 20u64 + 3u64; bytes[at] = bytes[at] ^ 0x5au8 }
+            std.sys.Fs.write("a.jpg", bytes)?
+            let full = try { load_picture("a.jpg", 32u32, 18u32)?; true } catch { _ => false }
+            let near = try { load_capture("a.jpg", 32u32, 18u32)?; true } catch { _ => false }
+            assert full == near
+            if !full { bad += 1u64 }
+        }
+        assert bad >= 20u64
+        assert try { load_capture("gone.jpg", 32u32, 18u32)?; false } catch { _ => true }
+    }
+}

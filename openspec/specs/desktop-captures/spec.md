@@ -25,6 +25,24 @@ newest ones in its diary.
 - **WHEN** the store of a game names no capture folder on Linux
 - **THEN** the diary shows no captures
 
+### Requirement: Small pictures of large captures
+The diary, the recap and the window to send captures SHALL show a small picture of each capture, cut in the
+middle to the shape of its place. For a large JPEG file the app SHALL read only as many pixels as the small
+picture needs, and at least 1.5 times its size in both directions. A file that cannot be read this way
+SHALL be read whole. The covers of games SHALL NOT be read this way.
+
+#### Scenario: Capture in 4K
+- **WHEN** the diary shows a JPEG capture of 3840x2160 pixels in a place of 296x166 pixels
+- **THEN** the app holds a picture of 480x270 pixels while it makes the small one, and not the whole capture
+
+#### Scenario: Small capture
+- **WHEN** a capture of 1280x800 pixels shows in the same place
+- **THEN** the app reads the whole file, because the reduced one has too few pixels to look sharp
+
+#### Scenario: Broken file
+- **WHEN** a capture is cut off in the middle
+- **THEN** its place stays without a picture, and the other captures show
+
 ### Requirement: Nothing goes by itself
 A capture SHALL leave this computer only after the user picked it and chose to send it. Finding and showing
 captures SHALL send nothing. The app SHALL send only pictures that it showed for that game. This SHALL NOT

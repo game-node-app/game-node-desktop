@@ -23,10 +23,23 @@ const STEP_TRAY: u64 = 500_000_000
 
 fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
-fn hand_out(mut c: Core, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
+/// Starts and stops games and looks at the programs that run. These jobs have workers of their own and never wait for
+/// the network, so that a slow server neither holds a game back nor hides one that runs. No other job may be here.
+fn is_prompt(j: Job) -> bool {
+    j is .StartGame { .. } | .OpenGame { .. } | .RegisterHandler { .. } | .StopGame(_) | .Processes(_) | .Local(.Launch { .. }) | .Emulation(.Start(_)) | .Emulation(.Which { .. }) | .Emulation(.Times { .. })
+}
+
+/// Pictures from servers that are not GameNode. The user can work without them, so nothing else waits for them.
+fn gets_pictures(j: Job) -> bool { j is .Icons { .. } | .Lib { effect: .FetchCover { .. }, .. } }
+
+fn hand_out(mut c: Core, prompt: std.sync.Channel<Job>, quick: std.sync.Channel<Job>, pictures: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
     if take_lines(mut c) is .Some(j) { c.writes.push(move j) }
     for j in std.mem.take(mut c.writes) { let _ = std.sync.Channel.send(keep, j.clone()) }
-    for j in std.mem.take(mut c.jobs) { let _ = std.sync.Channel.send(quick, j.clone()) }
+    for j in std.mem.take(mut c.jobs) {
+        if is_prompt(j) { let _ = std.sync.Channel.send(prompt, j.clone()) }
+        else if gets_pictures(j) { let _ = std.sync.Channel.send(pictures, j.clone()) }
+        else { let _ = std.sync.Channel.send(quick, j.clone()) }
+    }
     for j in std.mem.take(mut c.long) { let _ = std.sync.Channel.send(slow, j.clone()) }
     let held = hash_held(c)
     if held != c.emulation.rec.held { c.emulation.rec.held = held; std.sync.Shared.with_mutex(ex, |mut x| { x.hash_hold = held }) }
@@ -57,12 +70,12 @@ fn hand_over(mut c: Core) -> gn.contract.Snapshot {
 
 /// Owns the state until `Msg.Quit`. It closes the job channels when it ends. It reads no files: `setup` has
 /// the plugins of the app already.
-pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { gn.os.Native, std.sys.Clock, std.sys.Random } {
+pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, prompt: std.sync.Channel<Job>, quick: std.sync.Channel<Job>, pictures: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { gn.os.Native, std.sys.Clock, std.sys.Random } {
     let c = Core.new(setup.clone(), seconds())
     let ticked: i64 = 0
     let shown: u64 = 0
     let menu = gn.os.TrayMenu {}
-    hand_out(mut c, quick, slow, stays, keep, ex)
+    hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
     while !c.quit {
         let batch: Vec<Msg> = []
         let wait_ns = if c.watched || !c.play.runs.is_empty() { STEP } else { STEP_TRAY }
@@ -84,7 +97,7 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
             ticked = c.now
             c.tick()
         }
-        hand_out(mut c, quick, slow, stays, keep, ex)
+        hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
         let at = std.sys.Clock.now()
         if c.dirty && (asked || at - shown >= CALM) {
             shown = at
@@ -95,13 +108,17 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
         }
     }
     info(mut c, "GameNode Desktop stops")
-    hand_out(mut c, quick, slow, stays, keep, ex)
+    hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
     let left: Vec<Job> = []
+    let _ = std.sync.Channel.drain(prompt, mut left)
     let _ = std.sync.Channel.drain(quick, mut left)
+    let _ = std.sync.Channel.drain(pictures, mut left)
     let _ = std.sync.Channel.drain(slow, mut left)
     for j in open_logins(c) { let _ = std.sync.Channel.send(quick, j.clone()) }
     close_exchange(ex)
+    std.sync.Channel.close(prompt)
     std.sync.Channel.close(quick)
+    std.sync.Channel.close(pictures)
     std.sync.Channel.close(slow)
     std.sync.Channel.close(stays)
     std.sync.Channel.close(keep)
@@ -164,47 +181,108 @@ fn worker(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, idle: std.sy
     }
 }
 
-/// Owns the database file `path`. The work happens in a task that ends when there is no more of it:
-/// the file is open, and its memory is in use, only until then. When the file cannot be read, the app
-/// works without it to the end, and the file stays as it is.
-pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+/// Owns the database file `path`, and the secrets. The work happens in two tasks that end when there is no more of
+/// it: the file is open, and its memory is in use, only until then. The secrets have a task of their own, because a
+/// keyring can wait for a password. When the file cannot be read, the app works without it to the end, and the file
+/// stays as it is. `kept` closes when all changes are saved; a keyring that still waits only to be read can take
+/// longer than that.
+pub fn keep_task(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, kept: std.sync.Channel<bool>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let ready = std.sync.Channel.unbounded<StoreJob>()
     let here = std.sync.Shared.new_atomic<u64>(0u64)
     let known = std.sync.Shared.new_atomic<u64>(FRESH)
+    // The copy to check. The turn lets only one be here.
+    let raws = std.sync.Channel.unbounded<gn.store.RawCopy>()
+    let turn = first_turn()
+    let asks = std.sync.Channel.unbounded<StoreJob>()
+    let asking = std.sync.Shared.new_atomic<u64>(0u64)
+    // Changes of secrets that are not done yet, and whether the program ends.
+    let owed = std.sync.Shared.new_atomic<u64>(0u64)
+    let ends = std.sync.Shared.new_atomic<u64>(0u64)
     scope {
         let hands: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        let checks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        let guards: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         loop {
-            // A job that came while the task was ending waits here for the next one.
-            let left = std.sync.Channel.len(ready) > 0u64
+            // A job that came while its task was ending waits here for the next one.
+            let left = std.sync.Channel.len(ready) > 0u64 || std.sync.Channel.len(asks) > 0u64
             match std.sync.Channel.recv_timeout(jobs, if left { SOON } else { YEAR }) {
-                .Ok(job) => { let _ = std.sync.Channel.send(ready, move job) }
+                .Ok(job) => {
+                    if job is .CheckCopy(raw) {
+                        // The check before this one gave its turn back, so it is at its end.
+                        while checks.len() > 0u64 { try { std.tasks.Task.join_ok(checks.pop()?) } catch { std.NotFound { .. } => break } }
+                        let _ = std.sync.Channel.send(raws, raw.clone())
+                        checks.push(fork { if std.sync.Channel.try_recv(raws) is .Ok(raw) { provide { Inbox.Live(msgs) } { check_copy(raw, turn) } }; let _ = std.mem.trim_heap() })
+                    } else if is_secret(job) {
+                        if !reads_secret(job) { let _ = std.sync.Shared.with(owed, |a| a.fetch_add(1u64, .SeqCst)) }
+                        let _ = std.sync.Channel.send(asks, move job)
+                    } else { let _ = std.sync.Channel.send(ready, move job) }
+                }
                 .Err(e) => { if e is .Closed { break } }
+            }
+            if std.sync.Channel.len(asks) > 0u64 && std.sync.Shared.with(asking, |a| a.load(.SeqCst)) == 0u64 {
+                while guards.len() > 0u64 { try { std.tasks.Task.join_ok(guards.pop()?) } catch { std.NotFound { .. } => break } }
+                let _ = std.sync.Shared.with(asking, |a| a.fetch_add(1u64, .SeqCst))
+                guards.push(fork { guard(asks, jobs, ready, msgs, owed, ends, REST); let _ = std.sync.Shared.with(asking, |a| a.fetch_sub(1u64, .SeqCst)) })
             }
             if std.sync.Channel.len(ready) == 0u64 || std.sync.Shared.with(here, |a| a.load(.SeqCst)) != 0u64 { continue }
             while hands.len() > 0u64 { try { std.tasks.Task.join_ok(hands.pop()?) } catch { std.NotFound { .. } => break } }
             let _ = std.sync.Shared.with(here, |a| a.fetch_add(1u64, .SeqCst))
-            hands.push(fork { keep(path, ready, msgs, known, REST); let _ = std.sync.Shared.with(here, |a| a.fetch_sub(1u64, .SeqCst)) })
+            hands.push(fork { keep(path, ready, msgs, known, jobs, turn, REST); let _ = std.sync.Shared.with(here, |a| a.fetch_sub(1u64, .SeqCst)) })
         }
+        // The changes of the secrets come first: some leave a job for the database.
+        std.sync.Shared.with(ends, |a| a.store(1u64, .SeqCst))
+        while std.sync.Shared.with(owed, |a| a.load(.SeqCst)) != 0u64 {
+            if std.sync.Shared.with(asking, |a| a.load(.SeqCst)) == 0u64 { guard(asks, jobs, ready, msgs, owed, ends, 0u64) }
+            else { try { std.tasks.sleep(std.time.millis(20))? } catch { _ => {} } }
+        }
+        std.sync.Channel.close(asks)
         std.sync.Channel.close(ready)
         for h in move hands { std.tasks.Task.join_ok(move h) }
         // What the last task did not see any more.
-        if std.sync.Channel.len(ready) > 0u64 { keep(path, ready, msgs, known, 0u64) }
+        if std.sync.Channel.len(ready) > 0u64 { keep(path, ready, msgs, known, jobs, turn, 0u64) }
+        for h in move checks { std.tasks.Task.join_ok(move h) }
+        std.sync.Channel.close(kept)
+        for g in move guards { std.tasks.Task.join_ok(move g) }
     }
     std.sync.Channel.release(move ready)
+    std.sync.Channel.release(move raws)
+    std.sync.Channel.release(move turn)
+    std.sync.Channel.release(move asks)
     std.sync.Shared.release_atomic(move here)
     std.sync.Shared.release_atomic(move known)
+    std.sync.Shared.release_atomic(move asking)
+    std.sync.Shared.release_atomic(move owed)
+    std.sync.Shared.release_atomic(move ends)
+}
+
+/// Does the jobs of `is_secret` in their order until none came for `rest`. What follows in the database goes to `back`,
+/// and to `ready` when the program ends. Then nobody needs a secret any more, and only the changes are done.
+fn guard(jobs: std.sync.Channel<StoreJob>, back: std.sync.Channel<StoreJob>, ready: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, owed: std.sync.Shared<std.sync.Atomic<u64>>, ends: std.sync.Shared<std.sync.Atomic<u64>>, rest: u64) needs { gn.net.Http, gn.os.Desk } {
+    provide { Inbox.Live(msgs) } {
+        loop {
+            let job = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(j) => move j, .Err(_) => break }
+            if reads_secret(job) {
+                if std.sync.Shared.with(ends, |a| a.load(.SeqCst)) == 0u64 { let _ = run_secret(job) }
+                continue
+            }
+            if run_secret(job) is .Some(next) { if !(std.sync.Channel.send(back, next.clone()) is .Ok(_)) { let _ = std.sync.Channel.send(ready, next.clone()) } }
+            let _ = std.sync.Shared.with(owed, |a| a.fetch_sub(1u64, .SeqCst))
+        }
+        let _ = std.mem.trim_heap()
+    }
 }
 
 /// `known` is what this run knows about the file: `FRESH` and the values after it. The jobs of `closed_job` run
-/// between two uses of the database, so that they have the file for themselves.
-fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, known: std.sync.Shared<std.sync.Atomic<u64>>, rest: u64) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock } {
+/// between two uses of the database, so that they have the file for themselves. `back` and `turn` are for the check of
+/// a copy, which runs beside this.
+fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>, known: std.sync.Shared<std.sync.Atomic<u64>>, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>, rest: u64) needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
     provide { Inbox.Live(msgs) } {
         let next: Option<StoreJob> = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => .Some(move job), .Err(_) => return }
         if next is .Some(job) && job is .Log { .. } && std.sync.Channel.len(jobs) == 0u64 { log_job(job); return }
         let state = std.sync.Shared.with(known, |a| a.load(.SeqCst))
         while next is .Some(_) {
             if next is .Some(job) && wants_closed(job) {
-                state = closed_job(job, path, state)
+                state = closed_job(job, path, state, back, turn)
                 next = match std.sync.Channel.recv_timeout(jobs, rest) { .Ok(job) => .Some(move job), .Err(_) => .None }
             } else { use_file(path, mut next, jobs, mut state, rest) }
         }
@@ -214,7 +292,7 @@ fn keep(path: str, jobs: std.sync.Channel<StoreJob>, msgs: std.sync.Channel<Msg>
 }
 
 /// Opens the file and works in it. A job that needs it closed comes back in `next`.
-fn use_file(path: str, mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut state: u64, rest: u64) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Clock } {
+fn use_file(path: str, mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut state: u64, rest: u64) needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock } {
     if state == FRESH {
         state = GOOD
         if ready_file(path) is .Some(p) { state = LOST; Inbox.put(.Trouble(p)) }
@@ -228,7 +306,7 @@ fn use_file(path: str, mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJ
         }
         true
     } catch { _ => false }
-    // Secrets and the log do not need the file.
+    // The log does not need the file.
     if !done {
         if saving is .Works { saving = .NotNow }
         try { provide { sql.sqlite.Memory } { keep_loop(mut next, jobs, mut saving, rest) } } catch { _ => { next = .None } }
@@ -237,7 +315,7 @@ fn use_file(path: str, mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJ
 }
 
 /// Answers `next` and then more jobs, until none came for `rest`, the channel closed, or `next` needs the file closed.
-fn keep_loop(mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut saving: Saving, rest: u64) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs, std.sys.Clock } {
+fn keep_loop(mut next: Option<StoreJob>, jobs: std.sync.Channel<StoreJob>, mut saving: Saving, rest: u64) needs { Inbox, sql.Db, std.sys.Fs, std.sys.Clock } {
     loop {
         if next is .Some(job) && wants_closed(job) { return }
         if std.mem.take(mut next) is .Some(job) { run_store(job, mut saving) }

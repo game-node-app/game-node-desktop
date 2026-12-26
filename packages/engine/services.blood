@@ -104,6 +104,13 @@ fn raw_value(c: std.json.Cursor, key: str) -> str fails { gn.plugin.Fault } {
     found
 }
 
+/// The text of a kept file when it is one JSON value, else `null`. A broken text would make the whole message to the
+/// plugin unreadable, and the plugin would wait for an answer until the app stops it.
+fn whole_value(text: str) -> str {
+    let c = std.json.Cursor.new(std.bytes.of_str(text))
+    if try { c.skip_value()?; c.at_end() } catch { std.json.Bad { .. } => false } { text.clone() } else { "null" }
+}
+
 fn storage(dir: str, method: str, c: std.json.Cursor) -> str needs { std.sys.Fs } fails { gn.plugin.Fault } {
     if method == "storage.clear" { let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { _ => false }; return "null" }
     if method == "storage.list" {
@@ -116,7 +123,7 @@ fn storage(dir: str, method: str, c: std.json.Cursor) -> str needs { std.sys.Fs 
     if !plain_name(key) { fail bad_params("key") }
     let path = gn.os.join(dir, "$key.json")
     match method {
-        "storage.get" => { let text = std.sys.Fs.read_text(path) ?? "null"; "{\"value\":$text}" }
+        "storage.get" => "{\"value\":${whole_value(std.sys.Fs.read_text(path) ?? "")}}"
         "storage.delete" => { let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false }; "null" }
         _ => {
             let value = raw_value(c, "value")?

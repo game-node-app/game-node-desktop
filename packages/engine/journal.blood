@@ -37,9 +37,7 @@ fn journal(mut c: Core, msg: Msg) {
         .Command(x) => {
             if x is .Library(.Scan) { info(mut c, "scan requested") }
         }
-        .Boot(b) => {
-            for s in b.secrets { if s.1 is .Unreadable { warn(mut c, "could not read the saved ${s.0} credential") } }
-        }
+        .Secret { store, found } => { if found is .Unreadable { warn(mut c, "could not read the saved $store credential") } }
         .Trouble(p) => match p {
             .Newer => warn(mut c, "the saved data is of a newer version; this run changes nothing in it")
             .Unreadable => warn(mut c, "could not read the saved data; this run changes nothing in it")
@@ -111,6 +109,9 @@ fn library_line(mut c: Core, e: gn.library.Event) {
         .AccountSynced { error, .. } => { if error is .Some(why) { warn(mut c, "GameNode library not read: $why") } }
         .FavoritesSynced { error, .. } => { if error is .Some(why) { warn(mut c, "favorites not read: $why") } }
         .FavoritePushed { error, .. } => { if error is .Some(why) { warn(mut c, "favorite not saved: $why") } }
+        .FavoritesPushed { error, .. } => { if error is .Some(why) { warn(mut c, "favorites not saved together: $why") } }
+        .EntriesRead { error, .. } => { if error is .Some(why) { warn(mut c, "library entries not read together: $why") } }
+        .EntriesChanged { error, .. } => { if error is .Some(why) { warn(mut c, "library entries not saved together: $why") } }
         .LookedUp { error, .. } => { if error is .Some(why) { warn(mut c, "match lookup failed: $why") } }
         .Searched { error, .. } => { if error is .Some(why) { warn(mut c, "game search failed: $why") } }
         .EntryRead { error, .. } => { if error is .Some(why) { warn(mut c, "library entry not read: $why") } }

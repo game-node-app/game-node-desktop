@@ -1,7 +1,7 @@
 namespace gn.engine
 
 /// A server, a store and a computer that live in memory.
-struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [] }
+struct Lab { game_dir: str = "/games/Portal", shop_dir: str = "/shop", saving: Saving = .Works, login: str = "", offline: bool = false, inbox: Vec<Msg> = [], sent: Vec<str> = [], spawned: Vec<Vec<str>> = [], secrets: Map<str, str> = Map.new(), opened: Vec<str> = [], copied: Vec<str> = [], no_clipboard: bool = false, expired: bool = false, procs: Vec<gn.os.Process> = [], blind: bool = false, rules: Vec<gn.os.ProcessRule> = [], refuse: bool = false, files: Vec<gn.os.FileFacts> = [], picked: str = "", entries: str = "[]", review: str = "", unlocked_at: i64 = 5, desktop: Desktop = Desktop {}, list_fails: bool = false, no_network: bool = false, login_late: bool = false, limits: Vec<u64> = [], asked: Vec<str> = [], helper_mode: str = "", save_file: str = "", mime: str = "", mime_missing: bool = false, pid: u32 = 1, search: str = "", hashes: Map<str, str> = Map.new(), progress: Map<str, (u32, str)> = Map.new(), arguments: Map<u32, Vec<str>> = Map.new(), asked_arguments: Vec<u32> = [], locked: bool = false, waits: bool = false, holds: bool = false, held: Vec<StoreJob> = [] }
 
 
 layer Inbox.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): Inbox { fn put(move m: Msg) -> () { std.sync.Shared.with_mutex(lab, |mut l| l.inbox.push(m.clone())) } }
@@ -45,8 +45,14 @@ layer gn.net.Http.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.net.Http {
     }
 }
 
-layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk {
-    fn secret_get(name: str) -> str fails { gn.os.DeskError } { match std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup(name)) { .Some(s) => s.clone(), .None => fail gn.os.DeskError.NotFound } }
+layer gn.os.Desk.Lab(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk needs { std.tasks.Tasks } {
+    fn secret_get(name: str) -> str fails { gn.os.DeskError } {
+        std.sync.Shared.with_mutex(lab, |mut l| l.sent.push("secret $name"))
+        // The keyring waits for its password.
+        while std.sync.Shared.with_mutex(lab, |mut l| l.waits) { try { std.tasks.sleep(std.time.millis(10))? } catch { _ => break } }
+        if std.sync.Shared.with_mutex(lab, |mut l| l.locked) { fail gn.os.DeskError.Denied }
+        match std.sync.Shared.with_mutex(lab, |mut l| l.secrets.lookup(name)) { .Some(s) => s.clone(), .None => fail gn.os.DeskError.NotFound }
+    }
     fn secret_set(name: str, value: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| l.secrets.insert(name.clone(), value.clone())) }
     fn secret_delete(name: str) -> () fails { gn.os.DeskError } { std.sync.Shared.with_mutex(lab, |mut l| { let _ = l.secrets.remove(name) }) }
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { let p = std.sync.Shared.with_mutex(lab, |mut l| l.picked.clone()); if p.is_empty() { fail gn.os.DeskError.Cancelled }; p }
@@ -132,7 +138,7 @@ fn setup(dir: str) -> Setup { Setup { paths: gn.os.DataPaths.at(dir), storage: .
 fn settle_all(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, sql.Db, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     let saving = std.sync.Shared.with_mutex(lab, |mut l| l.saving)
     for _ in 0..200u64 {
-        for w in std.mem.take(mut c.writes) { run_store(w, mut saving) }
+        for w in std.mem.take(mut c.writes) { if !is_secret(w) { run_store(w, mut saving) } else if std.sync.Shared.with_mutex(lab, |mut l| { if l.holds { l.held.push(w.clone()) }; l.holds }) {} else if run_secret(w) is .Some(next) { run_store(next, mut saving) } }
         for j in std.mem.take(mut c.jobs) { run_job(j.clone()) }
         for j in std.mem.take(mut c.long) {
             if j is .Emulation(.Hash { program, asks }) {
@@ -183,6 +189,14 @@ test "sign-in, scan, matching, the store account and play time work together" {
             assert row(c, "shop:30") is .Some(p) && p.shared
             assert c.snap.library is .Some(l) && l.providers.any(|p| p.id == "shop" && p.can_install) && l.providers.any(|p| p.id == MANUAL && !p.can_install)
             assert c.snap.store_accounts[0].owned_count == 2u64 && c.snap.store_accounts[0].shared_count == 1u64
+            // A choice that cannot be saved goes back, and the list with it.
+            let kept = c.settings.clone()
+            c.handle(.Command(.Preference(.SharedExcluded(["shop"]))))
+            settle_all(mut c, lab)
+            assert row(c, "shop:30") is .None
+            c.handle(.SettingFailed(kept))
+            settle_all(mut c, lab)
+            assert row(c, "shop:30") is .Some(_)
 
             // Nothing is sent before the user read the explanation.
             assert !std.sync.Shared.with_mutex(lab, |mut l| l.sent.any(|s| s.contains("/playtime {")))
@@ -303,7 +317,7 @@ test "a saved list without rows does not end the app" {
             assert c.snap.achievements is .Some(a) && a.unreadable && a.state is .Some(_) && a.all == 2u64 && a.unlocked == 1u64 && a.locked == 1u64 && a.achievements.is_empty()
 
             // Pictures and a failed answer of the store do not ask the database again.
-            c.handle(.Icons([("https://media.shop.example/a.jpg", .Some("a"))]))
+            c.handle(.Icons { list: [("https://media.shop.example/a.jpg", .Some("a"))], silent: [] })
             c.handle(.Achievements { store: "shop", gen: c.stores[0].gen, results: [AchResult { id: "10", answer: .Failed(.Unreachable) }] })
             assert !c.writes.any(|w| w is .ReadAchievements { .. })
             assert c.snap.achievements is .Some(a) && a.unreadable

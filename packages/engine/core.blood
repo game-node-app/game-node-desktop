@@ -75,6 +75,8 @@ pub struct Core {
     pub updates: Updates = Updates {}
     settings: gn.contract.Settings = gn.contract.Settings {}
     user: Option<gn.contract.User> = .None
+    /// The guest had data at the start, for the account whose session is found.
+    guest_data: bool = false
     launch_seq: u64 = 0
     compat_op: u64 = 0
     scanning: bool = false
@@ -106,7 +108,7 @@ pub fn Core.new(move setup: Setup, now: i64) -> Core {
     c.m.layout.detail_open = true
     show_providers(mut c)
     info(mut c, "GameNode Desktop ${c.setup.info.version} starts on ${c.setup.info.os_version} (${c.setup.info.arch})")
-    c.writes.push(.Boot([s.info.id.clone() for s in c.stores]))
+    c.writes.push(.Boot)
     c.jobs.push(.ClearLogins(c.setup.paths.clone()))
     if c.setup.storage is .SecretService { c.jobs.push(.FindStorage) }
     if c.watched { c.icons_measured = true; c.jobs.push(.MeasureIcons(c.setup.paths.covers_dir())) }
@@ -147,6 +149,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
     match move msg {
         .Command(x) => { command(mut c, move x); c.dirty = true }
         .Boot(b) => { boot(mut c, b); c.dirty = true }
+        .Secret { store, found } => { secret_read(mut c, store, found); c.dirty = true }
         .Library { op, cache, layout, play } => {
             if op == c.m.op && c.m.phase is .Loading {
                 if layout is .Some(l) { c.m.layout = l.clone() }
@@ -198,10 +201,10 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .ImageSaved(done) => { c.summary.saving = false; if done is .Some(ok) { if ok { c.snap.images_saved += 1u64 } else { c.snap.image_errors += 1u64 }; c.dirty = true } }
         .Summary { period, days, unlocked } => summary_read(mut c, period, days, unlocked)
         .Copied(ok) => { if !ok { c.snap.copy_errors += 1u64; c.dirty = true } }
-        .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.dirty = true }
+        .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; if c.m.shared_excluded != c.settings.preferences.shared_excluded { c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.m.rows_stale = true }; c.dirty = true }
         .LogLines(lines) => { match lines { .Some(l) => { c.snap.log = l.clone(); c.snap.log_state = .Ready }, .None => { c.snap.log_state = .Failed } }; c.dirty = true }
         .ReportLines { titles, lines } => report_read(mut c, titles, lines)
-        .Icons(list) => ach_icons(mut c, list)
+        .Icons { list, silent } => ach_icons(mut c, list, silent)
         .IconBytes(n) => { if c.tools.icon_bytes != n { c.tools.icon_bytes = n; c.dirty = true } }
         .Local(e) => { local_event(mut c, e); c.dirty = true }
         .Emulation(e) => { emulation_event(mut c, e); c.dirty = true }
@@ -268,10 +271,12 @@ fn boot(mut c: Core, b: Boot) {
     c.snap.window = b.data.settings.window.clone()
     c.snap.ready = true
     c.user = b.data.user.clone()
+    c.guest_data = b.data.guest
     if c.user is .None && c.watched { c.jobs.push(.Mural(c.setup.paths.covers_dir())) }
     c.play.prefs = b.data.sync
     c.play.source = b.data.source.clone()
     c.measured.device = b.data.device.clone()
+    c.m.share = own_share(c)
     c.measured.restored = b.data.restored
     c.scheme_before = b.data.scheme.clone()
     c.summary.seen = b.data.summary_seen
@@ -311,6 +316,10 @@ fn flow(mut c: Core) {
     }
 }
 
+/// The keyring did not tell the session yet, and the library of the last account shows without it. Data of the guest
+/// moves to an account only with a session, and before its library loads; then the library waits for the keyring.
+fn early(c: Core) -> bool { c.booted && c.auth.view() is .Starting && c.user is .Some(_) && !c.guest_data }
+
 /// The library follows the sign-in: whose it is, and whether the server may be asked.
 fn follow_session(mut c: Core) {
     if !c.booted { return }
@@ -322,17 +331,18 @@ fn follow_session(mut c: Core) {
         .Verifying => { if !c.auth.restoring() { return }; user = c.user.clone(); if c.link.offline { access = .Offline } }
         .RestoreFailed => { user = c.user.clone(); access = .Offline }
         .SignedOut | .SigningOut => { guest = true; access = .Guest }
-        .Starting | .Pending { .. } => { return }
+        .Starting => { if !early(c) { return }; user = c.user.clone(); if c.link.offline { access = .Offline } }
+        .Pending { .. } => { return }
     }
     let id = match user { .Some(u) => u.id.clone(), .None => if guest { gn.store.GUEST.clone() } else { "" } }
-    if user != c.user && !(c.auth.view() is .Verifying | .RestoreFailed) {
+    if user != c.user && !(c.auth.view() is .Starting | .Verifying | .RestoreFailed) {
         c.user = user.clone()
         c.writes.push(.Write([.User(user.clone())]))
     }
     if id != c.m.account {
         // The open sessions close for the old account, before its data can move to the new one.
         play_reset(mut c)
-        if user is .Some(_) { c.writes.push(.Write([.Adopt(id.clone())])) }
+        if user is .Some(_) && !early(c) { c.writes.push(.Write([.Adopt(id.clone())])) }
         c.m.set_account(id)
         c.snap.achievements = .None
         plugins_account(mut c)
@@ -343,7 +353,8 @@ fn follow_session(mut c: Core) {
 
 fn auth_effect(mut c: Core, move e: gn.account.AuthEffect) {
     match e {
-        .LoadCredential(op) => c.writes.push(.LoadSession(op))
+        // The start. The session comes first: when nobody was signed in, the library waits for it.
+        .LoadCredential(op) => { c.writes.push(.LoadSession(op)); for s in c.stores { if s.unread { c.writes.push(.LoadSecret(s.info.id.clone())) } } }
         .Store { op, credential } => c.writes.push(.SaveSession { op, value: credential.expose() })
         .DeleteCredential => c.writes.push(.DeleteSession)
         .SignOut { op, credential } => {
@@ -379,14 +390,26 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
             let v = gn.contract.SavedView { id, ..view.clone() }
             c.writes.push(.View { op, id, change: .View { account: c.m.account.clone(), view: v } })
         }
-        .SyncAccount(_) | .SyncFavorites(_) | .PushFavorite { .. } | .Lookup { .. } | .Search { .. } | .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. }
+        .SyncAccount(_) | .SyncFavorites(_) | .PushFavorite { .. } | .PushFavorites { .. } | .Lookup { .. } | .Search { .. } | .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. } | .ReadEntries { .. } | .ChangeEntries { .. }
         | .ListCollections(_) | .CreateCollection { .. } | .FetchCover { .. } | .FetchArtwork { .. } | .ReadFacts { .. } => c.jobs.push(.Lib { api: api_of(c), covers: c.setup.paths.covers_dir(), effect: move e })
         _ => {
-            if gn.store.library_change(c.m, e) is .Some(x) { c.writes.push(.Write([x])) }
+            if gn.store.library_change(c.m, e) is .Some(x) { save_small(mut c, move x) }
             if e is .SaveChoice(_) | .ForgetChoice(_) { read_counters(mut c) }
             if e is .SaveChoice(_) | .ForgetChoice(_) | .SaveMatches { .. } | .SaveHidden { .. } | .SaveExcluded | .SaveProvider(_) { measured_moved(mut c) }
         }
     }
+}
+
+/// At most this many changes go together, so that one write stays short.
+const TOGETHER: u64 = 256
+
+/// Puts a change of the library behind the ones that wait already. A sync can bring thousands at once, and each job has
+/// a large place in the queue of the keeper, which never gets smaller. Only the last job takes more, so the order stays.
+fn save_small(mut c: Core, move x: gn.store.Change) {
+    let n = c.writes.len()
+    if n == 0u64 || !(c.writes[n - 1u64] is .Each(list) && list.len() < TOGETHER) { c.writes.push(.Each([x])); return }
+    let last = try { c.writes.pop()? } catch { std.NotFound { .. } => return }
+    if move last is .Each(list) { let more = move list; more.push(move x); c.writes.push(.Each(move more)) }
 }
 
 // --- commands ----------------------------------------------------------------------------------
@@ -426,7 +449,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .OpenWeb(page) => { if page is .Connections { c.ach.member.linking = c.now + LINKING_TIME }; let url = web_url(c, page); if !url.is_empty() { c.jobs.push(.Open(url)) } }
         .LoadAchievements(key) => { ach_open(mut c, key.clone()); ach_want_key(mut c, key, .Selected) }
         .RefreshAchievements(key) => ach_refresh(mut c, key)
-        .CloseAchievements => { c.snap.achievements = .None; c.ach.asked = Set.new(); c.ach.open = ""; c.ach.list = .Waiting }
+        .CloseAchievements => { c.snap.achievements = .None; ach_drop_icons(mut c); c.ach.open = ""; c.ach.list = .Waiting }
         .OpenAchievementPage(key) => {
             if gn.contract.is_emulated_key(key) { let game = std.num.parse_u64(ach_place(c, key).1) ?? return; c.jobs.push(.Open(gn.emulation.progress_page(game))); return }
             for s in c.stores { if s.info.id == gn.contract.provider_of(key) { let url = fill_id(s.info.achievements_page, gn.contract.store_id_of(key)); if !url.is_empty() { c.jobs.push(.Open(url)); return } } }

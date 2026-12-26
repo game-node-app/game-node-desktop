@@ -86,24 +86,58 @@ struct Category { path: Option<str> = .None }
 @derive(std.Json)
 struct Title { id: Option<str> = .None, title: Option<str> = .None, categories: Vec<Category> = [], @std.Json(rename: "mainGameItem") main: Option<std.json.Value> = .None }
 
-/// The names of games of one namespace, by catalog number. Add-ons and programs have none.
+/// What Epic says of items of one namespace, by catalog number: the name of a game, or "" for an add-on or a program.
+/// An item that Epic left out, or of which it does not say what it is, is not in the answer.
 fn titles(h: Hosts, token: str, space: str, ids: Vec<str>) -> Map<str, str> needs { gn.net.Http } fails { gn.plugin.Fault } {
     let list = std.text.join([gn.net.percent_encode(i) for i in ids], ",")
     let body = get("${h.catalog}/catalog/api/shared/namespace/${gn.net.percent_encode(space)}/bulk/items?id=$list&includeMainGameDetails=true&country=US&locale=en-US", token, LARGE)?
     let out: Map<str, str> = Map.new()
     for (key, t) in parsed<Map<str, Title>>(body)?.entries() {
-        let name = text(t.title)
-        if t.main is .Some(m) && !m.is_null() || name.is_empty() || !t.categories.any(|c| c.path == .Some("games")) { continue }
         let id = text(t.id)
-        out.insert(if id.is_empty() { key.clone() } else { id }, name)
+        if id.is_empty() { id = key.clone() }
+        let name = text(t.title)
+        if t.main is .Some(m) && !m.is_null() { out.insert(id, "") }
+        else if t.categories.any(|c| c.path == .Some("games")) { if !name.is_empty() { out.insert(id, name) } }
+        else if !t.categories.is_empty() { out.insert(id, "") }
     }
     out
+}
+
+/// So many questions for names run at the same time. Epic does not say how many it allows; Legendary, an open launcher, asks
+/// the same address 16 at once.
+const TOGETHER: u64 = 4
+/// The names go to the storage after this time too, in nanoseconds: the app stops a program that works for too long.
+const SAVE_EVERY: u64 = 20_000_000_000
+
+struct Ask { space: str, items: Vec<str> }
+struct Told { items: Map<str, str> = Map.new(), problem: str = "" }
+
+fn told(h: Hosts, token: str, a: Ask) -> Told needs { gn.net.Http } { try { Told { items: titles(h, token, a.space, a.items)? } } catch { gn.plugin.Fault { code, .. } => Told { problem: code } } }
+
+/// Asks Epic and adds the answers to `names`. What came before a failure is kept, so that the next sync goes on from there.
+fn ask_names(h: Hosts, token: str, asks: Vec<Ask>, now: i64, mut names: Map<str, Said>) needs { gn.net.Http, gn.plugin_sdk.Link, std.sys.Clock, std.tasks.Tasks } fails { gn.plugin.Fault } {
+    let saved = std.sys.Clock.now()
+    let at: u64 = 0
+    while at < asks.len() {
+        let some = asks[at..std.num.min(at + TOGETHER, asks.len())]
+        let answers = std.tasks.par_map(some, |a| told(h, token, a))
+        let problem = ""
+        for n in 0..answers.len() {
+            for item in some[n].items { if answers[n].items.lookup(item) is .Some(name) { names.insert("${some[n].space}/$item", Said { at: now, name }) } }
+            if problem.is_empty() { problem = answers[n].problem.clone() }
+        }
+        at += TOGETHER
+        if !problem.is_empty() || at >= asks.len() || std.sys.Clock.now() - saved >= SAVE_EVERY { keep_names(names); saved = std.sys.Clock.now() }
+        if !problem.is_empty() { return no(problem)? }
+    }
 }
 
 /// The games of the account, and which play time number belongs to which game.
 pub struct Games { pub list: Vec<gn.plugin.Owned> = [], pub counters: Map<str, str> = Map.new() }
 
-pub fn owned_games(h: Hosts, token: str) -> Games needs { gn.net.Http } fails { gn.plugin.Fault } {
+/// Most games have a namespace of their own, and one question takes one namespace. So only the names that are not kept
+/// from an earlier sync are asked. The list is whole, or it is a failure.
+pub fn owned_games(h: Hosts, token: str) -> Games needs { gn.net.Http, gn.plugin_sdk.Link, std.sys.Clock, std.tasks.Tasks } fails { gn.plugin.Fault } {
     let out = Games {}
     let spaces: Map<str, Vec<(str, str)>> = Map.new()
     let seen: Set<str> = Set.new()
@@ -116,23 +150,33 @@ pub fn owned_games(h: Hosts, token: str) -> Games needs { gn.net.Http } fails { 
         list.push((app, item))
         spaces.insert(space, list)
     }
-    let names = spaces.keys()
-    names.sort()
-    for space in names {
-        let list = spaces.lookup(space) ?? []
+    let order = spaces.keys()
+    order.sort()
+    let kept = kept_names()
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let names: Map<str, Said> = Map.new()
+    let asks: Vec<Ask> = []
+    for space in order {
+        let items: Vec<str> = []
+        for x in spaces.lookup(space) ?? [] {
+            let key = "$space/${x.1}"
+            if kept.lookup(key) is .Some(s) && s.good(space, now) { names.insert(key, s) } else { items.push(x.1.clone()) }
+        }
         let at: u64 = 0
-        while at < list.len() {
-            let some = list[at..std.num.min(at + IDS_AT_ONCE, list.len())].to_vec()
+        while at < items.len() {
+            asks.push(Ask { space: space.clone(), items: items[at..std.num.min(at + IDS_AT_ONCE, items.len())].to_vec() })
             at += IDS_AT_ONCE
-            let found = titles(h, token, space, [x.1.clone() for x in some])?
-            for x in some {
-                if found.lookup(x.1) is .Some(name) {
-                    let g = gn.plugin.Owned { id: x.0.clone(), name: name.clone() }
-                    g.fields.insert("namespace", space.clone())
-                    g.fields.insert("catalog_item_id", x.1.clone())
-                    out.list.push(g)
-                }
-            }
+        }
+    }
+    if !asks.is_empty() { ask_names(h, token, asks, now, mut names)? } else if names.len() != kept.len() { keep_names(names) }
+    for space in order {
+        for x in spaces.lookup(space) ?? [] {
+            let name = match names.lookup("$space/${x.1}") { .Some(s) => s.name.clone(), .None => "" }
+            if name.is_empty() { continue }
+            let g = gn.plugin.Owned { id: x.0.clone(), name }
+            g.fields.insert("namespace", space.clone())
+            g.fields.insert("catalog_item_id", x.1.clone())
+            out.list.push(g)
         }
     }
     out

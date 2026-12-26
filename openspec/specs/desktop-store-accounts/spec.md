@@ -29,7 +29,11 @@ SHALL NOT be needed to list the games installed on this PC.
 
 #### Scenario: Epic Games on Linux
 - **WHEN** the application runs on Linux
-- **THEN** the Epic provider is not loaded, so no Epic account card exists
+- **THEN** the Epic provider is loaded, and its account card offers sign-in as on Windows
+
+#### Scenario: GOG on Linux
+- **WHEN** the application runs on Linux
+- **THEN** the GOG provider is not loaded, so no GOG account card exists
 
 ### Requirement: Isolated web sign-in window
 
@@ -99,6 +103,14 @@ reuse it instead of checking again.
 #### Scenario: Restart with a valid session
 - **WHEN** the application starts with a credential that the store still accepts
 - **THEN** the account becomes connected without another sign-in and the catalogue sync starts
+
+#### Scenario: Keyring answers late
+- **WHEN** the application starts and the keyring did not give the credential yet
+- **THEN** a store with a known account shows as checking, and its catalogue sync starts after the credential is read and checked
+
+#### Scenario: Sign-in before the credential is read
+- **WHEN** the user signs in to a store before the keyring gave the old credential
+- **THEN** the new sign-in stays, and the old credential is used only when the window closes without a sign-in
 
 #### Scenario: Rotated cookie
 - **WHEN** the store returns a new credential while checking

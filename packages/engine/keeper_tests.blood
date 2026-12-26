@@ -1,0 +1,70 @@
+/// Many small changes in few jobs of the database.
+namespace gn.engine
+
+const MANY: u64 = 1000
+
+fn favorite(game: u64, on: bool) -> gn.store.Change { .Favorite { account: "u1", game, favorite: gn.library.Favorite { on } } }
+fn saved_favorites(account: str) -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM favorites WHERE account_id = ${account}".scalar<i64>()? }
+fn not_saved(lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> u64 { std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox).filter(|m| m is .Trouble(.NotSaved)).len()) }
+
+fn first_favorites() needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    gn.store.prepare()?
+    let c = Core.new(setup("/none"), 1000)
+    c.m.account = "u1"
+    c.m.favorites_op = 5u64
+    c.writes = []
+    c.m.event(.FavoritesSynced { op: 5u64, ids: [n + 1u64 for n in 0..MANY], error: .None })
+    let fx = std.mem.take(mut c.m.fx)
+    for e in move fx { library_effect(mut c, move e) }
+    // Each job has a place in a queue that never gets smaller.
+    assert c.writes.len() == (MANY + TOGETHER - 1u64) / TOGETHER
+    let saving: Saving = .Works
+    for w in std.mem.take(mut c.writes) { run_store(w, mut saving) }
+    assert saved_favorites("u1")? == MANY.to_i64()
+    // Another job between two changes keeps its place.
+    library_effect(mut c, .SaveFavorite(1u64))
+    c.writes.push(.ListCopies)
+    library_effect(mut c, .SaveFavorite(2u64))
+    library_effect(mut c, .SaveFavorite(3u64))
+    assert c.writes.len() == 3u64 && c.writes[0] is .Each(a) && a.len() == 1u64 && c.writes[2] is .Each(b) && b.len() == 2u64
+}
+
+fn one_is_bad(lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, sql.Db, gn.os.Desk, gn.net.Http, std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    gn.store.prepare()?
+    let saving: Saving = .Works
+    // A rating of 0 is not allowed. The changes around it are saved, the last word for a game counts, and one message comes.
+    let bad: gn.store.Change = .WaitingRating { account: "u1", rating: gn.store.WaitingRating { game_id: 9u64, rating: 0u64, made_at: 1 } }
+    run_store(.Each([favorite(1u64, true), bad.clone(), favorite(2u64, true), favorite(1u64, false), bad.clone()]), mut saving)
+    assert saved_favorites("u1")? == 1 && sql"SELECT game_id FROM favorites".scalar<i64>()? == 2
+    assert not_saved(lab) == 1u64 && saving is .Works
+    run_store(.Each([bad]), mut saving)
+    assert not_saved(lab) == 1u64
+    run_store(.Each([favorite(3u64, true)]), mut saving)
+    assert not_saved(lab) == 0u64 && saved_favorites("u1")? == 2
+    // A job of one action stays whole.
+    run_store(.Write([favorite(4u64, true), .WaitingRating { account: "u1", rating: gn.store.WaitingRating { game_id: 9u64, rating: 0u64, made_at: 1 } }]), mut saving)
+    assert not_saved(lab) == 1u64 && saved_favorites("u1")? == 2
+    // After a read that failed, and after other data took the place of the file, nothing is saved.
+    saving = .Never
+    run_store(.Each([favorite(5u64, true), favorite(6u64, true)]), mut saving)
+    assert not_saved(lab) == 1u64
+    saving = .Replaced
+    run_store(.Each([favorite(5u64, true), favorite(6u64, true)]), mut saving)
+    assert not_saved(lab) == 0u64 && saved_favorites("u1")? == 2
+}
+
+test "the first sync of many favorites makes few jobs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } { first_favorites()? }
+    }
+}
+
+test "a change that cannot be saved takes no other one with it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } { one_is_bad(lab)? }
+    }
+}

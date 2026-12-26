@@ -2,7 +2,7 @@
 namespace gn.views
 
 /// `file` is the key in `App.covers`; `path` is under the covers directory, or after `@` one of
-/// the covers that come with the program, or after `=` a full path.
+/// the covers that come with the program, or after `=` the full path of a picture of the screen.
 pub struct Want { pub file: str, pub path: str, pub w: u32, pub h: u32 }
 
 /// The key of the small copy of `file`, for thumbnails.
@@ -12,6 +12,7 @@ fn big(mut out: Vec<Want>, file: Option<str>) { if file is .Some(f) { out.push(W
 fn small(mut out: Vec<Want>, file: Option<str>) { if file is .Some(f) { out.push(Want { file: thumb(f), path: f.clone(), w: 72, h: 96 }) } }
 fn art(mut out: Vec<Want>, id: u64) { out.push(Want { file: "art:$id", path: "art-$id.jpg", w: 960, h: 540 }) }
 
+/// The first ones are the most important.
 pub fn App.wanted(a: App) -> Vec<Want> {
     let out: Vec<Want> = []
     if a.page is .SignIn || (!a.signed_in() && a.snap.library is .None) { for f in wall(a) { big(mut out, .Some(f.clone())) } }
@@ -39,11 +40,18 @@ pub fn App.wanted(a: App) -> Vec<Want> {
     else if a.page is .Diary { diary_pictures(a, mut out) }
     else if a.page is .Summary { summary_pictures(a, mut out) }
     else if a.page is .Library {
-        let (all, _) = lines(a, l)
+        let (all, total) = lines(a, l)
         let h = std.num.max<f32>(400.0, a.list_h.load(.Relaxed).to_f32())
-        let (first, end, _) = shown(all, std.num.max<f32>(0.0, a.scroll("library") - h * 0.5), h * 2.0)
+        // The bar can be held below the end of the list.
+        let at = std.num.clamp<f32>(a.scroll("library"), 0.0, std.num.max<f32>(0.0, total - h))
+        let (first, end, _) = shown(all, at, h)
+        let (before, after, _) = shown(all, std.num.max<f32>(0.0, at - h * 0.5), h * 2.0)
         let grid = l.layout.view is .Grid
-        for n in first..end {
+        // The lines on the screen come first, because the pictures load in this order.
+        let order: Vec<u64> = []
+        for n in first..after { order.push(n) }
+        for n in before..first { order.push(n) }
+        for n in order {
             let line = all[n]
             if line.header { continue }
             for k in line.first..std.num.min<u64>(line.first + line.n, l.rows.len()) { if grid { big(mut out, l.rows[k].cover_file) } else { small(mut out, l.rows[k].cover_file) } }

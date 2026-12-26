@@ -10,12 +10,12 @@ game details and artwork, catalog matching, playtime and sessions, a recap after
 a summary of each month and year, captures that the user sends to the GameNode profile, achievements, sync,
 DRM-free games and folder checks, save backups (also for games of the stores), game tools, settings, notices, tray, and plugins.
 
-Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games (Windows), GOG (Windows),
+Stores are plugins: separate programs that the app starts for a job. Steam, Epic Games, GOG (Windows),
 the installed games of the Xbox app (Windows), and for Linux Heroic, Lutris and the packages of distributions come
 with the app. [plugins.md](plugins.md) tells how they work and how to write one.
 
 These parts work only on Windows: DRM-free games, folder checks, save backups, game tools, the
-pictures of a session, a month or a year in the clipboard, and the Epic Games, GOG and Xbox plugins (their `plugin.json` names one target, `windows`). On Linux, closing the window quits.
+pictures of a session, a month or a year in the clipboard, and the GOG and Xbox plugins (their `plugin.json` names one target, `windows`). On Linux, closing the window quits.
 
 ## Build and run
 
@@ -52,8 +52,10 @@ taken only while a sign-in runs, then given back to the program that had it. On 
 `gamenode-desktop-<id>.desktop` (the id comes from the path of the program or of its AppImage), in the `applications` folder of an absolute
 `XDG_DATA_HOME` or of `~/.local/share`. When `xdg-mime` is missing, the
 entry cannot be written, or another program keeps the address, the waiting window of the sign-in shows a warning, and the
-sign-in goes on. A keyring without a default collection is asked to make one when a sign-in is saved; the keyring asks the user
-for its password, and reading a sign-in never opens that window.
+sign-in goes on. A keyring without a default collection is asked to make one when a sign-in is saved; the keyring then asks the user
+for its password, and reading a sign-in never makes a collection. A locked keyring asks for its password when a sign-in in it is read
+at the start, or changed. The app does not wait for that: the secrets have a task of their own (`keep_task`), the library of the last account shows,
+and the app can close.
 
 ### Install the Windows build from WSL
 
@@ -85,8 +87,9 @@ Data is in `~/.local/share/gamenode` or `%LOCALAPPDATA%\GameNode Desktop`: one S
 covers, a daily log, and `copies` with copies of the SQLite file.
 
 The app copies the database once a day, before a migration, before a restore, and when the user asks
-(`packages/store/copies.blood`, `packages/engine/copies.blood`). The keeper does it while the file is closed, and a
-copy gets its name only after `integrity_check`. Without a copy there is no migration. The user goes back to a copy
+(`packages/store/copies.blood`, `packages/engine/copies.blood`). The keeper copies the bytes while the file is closed, and a
+copy gets its name only after `integrity_check`. For a daily copy and for one that the user asked for, that check runs
+in another task, so that the database can be used again; the next copy and a restore wait for it. Without a copy there is no migration. The user goes back to a copy
 in Settings > Backups or from the message about data that cannot be read; the app then starts itself again with
 `--restart`. A file that could not be read stays beside the new one as `gamenode.sqlite3.old-<time>`; the app never
 deletes it. A copy from before a restore stays for at least 30 days, so that the user can try several copies and
@@ -139,7 +142,7 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `example.shelf`, `example.diary` | Example plugins, in `examples/plugins` |
 | `gn.account` | The GameNode API |
 | `gn.store` | The database: the tables (`schema.blood`), the changes that write them, the reads, and the copies of the file |
-| `gn.net` | HTTPS through the operating system: WinHTTP or libsoup 3 |
+| `gn.net` | HTTPS through the operating system: WinHTTP or libsoup 3. On Linux, reads to one server share connections, which close after 30 s without a request |
 | `gn.os` | Saved sign-ins, tray, single instance, processes, files, pickers (small C parts) |
 | `gn.login` | `gamenode-login`: the store sign-in window, WebView2 or WebKitGTK, in its own process |
 | `gn.i18n`, `gn.text` | Texts (`texts.json`; run `scripts/gnb texts` after a change) and text rules |
@@ -215,13 +218,16 @@ The memory while the files are read was not measured on Windows.
 
 What keeps it low: workers, picture readers and the database exist only while there is work; the library view
 is dropped while no window shows it (`Command.Watch`); achievement lists are read on demand; at most 96
-pictures stay on the GPU; the manifest selects the segment heap. Linux memory was not optimized or measured on
+pictures stay on the GPU, and only pictures that the screen wants now wait for a reader (`packages/app/loader.blood`);
+a large JPEG capture is decoded at 1/8 or 1/4 (`load_capture`); the manifest selects the segment heap. Linux memory was not optimized or measured on
 a real GPU.
 
 ## Rules
 
 - The UI thread never waits: no file, network, database or image work in `draw` or `on`.
 - The engine state changes only in `Core.handle`. Workers answer with a message.
+- Starting and stopping games and listing the programs have workers of their own (`is_prompt` in
+  `packages/engine/serve.blood`). A job that waits for the network must not be one of them.
 - Never log tokens, cookies, credentials or request headers.
 - Secrets of the user never use Blood's own TLS or crypto packages, which are not audited. The signatures of plugins and of
   updates use its Ed25519: the app has only the public side of it.

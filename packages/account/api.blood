@@ -5,10 +5,11 @@ namespace gn.account
 pub const SERVER_URL: str = "https://server.gamenode.app"
 pub const WEB_URL: str = "https://gamenode.app"
 
-const LOOKUP_BATCH: u64 = 50
 const PAGE: u64 = 100
 const MAX_PAGES: u64 = 50
 const SEARCH_LIMIT: u64 = 20
+/// The wait after "too many requests" without a time. The server counts the requests of one minute.
+const BUSY_WAIT: i64 = 60
 const MAX_COVER_BYTES: u64 = 5_242_880
 
 pub struct Api {
@@ -40,12 +41,18 @@ fn come_back(status: u32) -> bool { status == 408u32 || status == 425u32 || stat
 
 /// The body of a good answer. `missing` allows 404, which then gives an empty body.
 fn ask(api: Api, method: str, path: str, body: str, missing: bool) -> Vec<u8> needs { gn.net.Http } fails { gn.contract.ApiError } {
-    let r = try { send(api, method, path, body)? } catch { gn.net.NetError { why } => { if no_answer(why) { fail gn.contract.ApiError.Unavailable }; fail gn.contract.ApiError.Failed } }
+    try { ask_when(api, method, path, body, missing)? } catch { gn.library.Refusal { why, .. } => fail why }
+}
+
+/// The same, and a failure also tells how long the server wants to be left alone.
+fn ask_when(api: Api, method: str, path: str, body: str, missing: bool) -> Vec<u8> needs { gn.net.Http } fails { gn.library.Refusal } {
+    let r = try { send(api, method, path, body)? } catch { gn.net.NetError { why } => fail gn.library.Refusal { why: if no_answer(why) { .Unavailable } else { .Failed } } }
     if r.ok() { return r.body.clone() }
-    if r.status == 401u32 { fail gn.contract.ApiError.Rejected }
+    if r.status == 401u32 { fail gn.library.Refusal { why: .Rejected } }
     if missing && r.status == 404u32 { return [] }
-    if come_back(r.status) { fail gn.contract.ApiError.Unavailable }
-    fail gn.contract.ApiError.Failed
+    if !come_back(r.status) { fail gn.library.Refusal { why: .Failed } }
+    let wait = std.num.parse_i64((r.header("retry-after") ?? "").trim()) ?? if r.status == 429u32 { BUSY_WAIT } else { 0 }
+    fail gn.library.Refusal { why: .Unavailable, wait: std.num.clamp<i64>(wait, 0, 86_400) }
 }
 
 /// The server writes ids as numbers or as text.
@@ -110,12 +117,17 @@ fn lookup_rows(body: [u8], asked: Vec<str>, mut out: Vec<(str, gn.library.Game)>
 
 /// The games that carry the store ids `uids` of an external `category`.
 pub fn Api.lookup(api: Api, category: u64, uids: Vec<str>) -> Vec<(str, gn.library.Game)> needs { gn.net.Http } fails { gn.contract.ApiError } {
+    try { api.lookup_when(category, uids)? } catch { gn.library.Refusal { why, .. } => fail why }
+}
+
+/// The same, and a failure also tells how long the server wants to be left alone.
+pub fn Api.lookup_when(api: Api, category: u64, uids: Vec<str>) -> Vec<(str, gn.library.Game)> needs { gn.net.Http } fails { gn.library.Refusal } {
     let wanted: Vec<str> = []
     for u in uids { if !u.is_empty() && u.len() <= 256u64 && !wanted.contains(u) { wanted.push(u.clone()) } }
     let found: Vec<(str, gn.library.Game)> = []
     let at: u64 = 0
     while at < wanted.len() {
-        let end = std.num.min(at + LOOKUP_BATCH, wanted.len())
+        let end = std.num.min(at + gn.library.LOOKUP_IDS, wanted.len())
         let batch = [wanted[n].clone() for n in at..end]
         at = end
         let offset: u64 = 0
@@ -124,8 +136,8 @@ pub fn Api.lookup(api: Api, category: u64, uids: Vec<str>) -> Vec<(str, gn.libra
             for u in batch { pairs.push(("uids", u.clone())) }
             pairs.push(("limit", "$PAGE"))
             pairs.push(("offset", "$offset"))
-            let body = ask(api, "GET", "game/external?${gn.net.encode_query_pairs(pairs)}", "", false)?
-            let (count, more) = try { lookup_rows(body, batch, mut found)? } catch { _ => fail gn.contract.ApiError.Failed }
+            let body = ask_when(api, "GET", "game/external?${gn.net.encode_query_pairs(pairs)}", "", false)?
+            let (count, more) = try { lookup_rows(body, batch, mut found)? } catch { _ => fail gn.library.Refusal { why: .Failed } }
             if !more || count == 0u64 { break }
             offset += PAGE
         }
@@ -256,9 +268,13 @@ fn collection_rows(body: [u8]) -> Vec<gn.library.Collection> fails { std.json.Ba
 }
 
 pub fn Api.collections(api: Api) -> Vec<gn.library.Collection> needs { gn.net.Http } fails { gn.contract.ApiError } {
-    if !safe_id(api.user) { fail gn.contract.ApiError.Failed }
-    let body = ask(api, "GET", "collections/library/${api.user}", "", false)?
-    try { collection_rows(body)? } catch { _ => fail gn.contract.ApiError.Failed }
+    try { collections_when(api)? } catch { gn.library.Refusal { why, .. } => fail why }
+}
+
+fn collections_when(api: Api) -> Vec<gn.library.Collection> needs { gn.net.Http } fails { gn.library.Refusal } {
+    if !safe_id(api.user) { fail gn.library.Refusal { why: .Failed } }
+    let body = ask_when(api, "GET", "collections/library/${api.user}", "", false)?
+    try { collection_rows(body)? } catch { _ => fail gn.library.Refusal { why: .Failed } }
 }
 
 pub fn Api.create_collection(api: Api, name: str) -> () needs { gn.net.Http } fails { gn.contract.NewCollectionError } {
@@ -281,22 +297,28 @@ fn account_rows(body: [u8], mut out: Vec<gn.library.AccountEntry>) -> (u64, Opti
     (count, more_pages(root)?)
 }
 
-/// Every entry of the account's library, or a failure: a partial list is never returned.
-pub fn Api.entries(api: Api) -> Vec<gn.library.AccountEntry> needs { gn.net.Http } fails { gn.contract.ApiError } {
-    if !safe_id(api.user) { fail gn.contract.ApiError.Failed }
+/// Every entry of the account's library and its collections, or a failure: a partial list is never returned.
+pub fn Api.account_library(api: Api) -> (Vec<gn.library.AccountEntry>, Vec<gn.library.Collection>) needs { gn.net.Http } fails { gn.library.Refusal } {
+    let list = entries(api)?
+    (list, collections_when(api)?)
+}
+
+fn entries(api: Api) -> Vec<gn.library.AccountEntry> needs { gn.net.Http } fails { gn.library.Refusal } {
+    if !safe_id(api.user) { fail gn.library.Refusal { why: .Failed } }
     let out: Vec<gn.library.AccountEntry> = []
     for page in 0..100u64 {
         let pairs: Vec<(str, str)> = [("offset", "${page * PAGE}"), ("limit", "$PAGE")]
         for category in 0..15u64 { pairs.push(("gameFilters[category][]", "$category")) }
-        let body = ask(api, "GET", "collections-entries/library/${api.user}?${gn.net.encode_query_pairs(pairs)}", "", false)?
-        let (count, more) = try { account_rows(body, mut out)? } catch { _ => fail gn.contract.ApiError.Failed }
+        let body = ask_when(api, "GET", "collections-entries/library/${api.user}?${gn.net.encode_query_pairs(pairs)}", "", false)?
+        let (count, more) = try { account_rows(body, mut out)? } catch { _ => fail gn.library.Refusal { why: .Failed } }
         if count < PAGE || more == .Some(false) { return out }
     }
-    fail gn.contract.ApiError.Failed
+    fail gn.library.Refusal { why: .Failed }
 }
 
-fn entry_row(body: [u8], game_id: u64) -> gn.library.AccountEntry fails { std.json.Bad, std.Malformed } {
-    let x = std.json.Cursor.new(body)
+fn entry_row(body: [u8], game_id: u64) -> gn.library.AccountEntry fails { std.json.Bad, std.Malformed } { entry_at(std.json.Cursor.new(body), game_id)? }
+
+fn entry_at(x: std.json.Cursor, game_id: u64) -> gn.library.AccountEntry fails { std.json.Bad, std.Malformed } {
     let platforms: Vec<u64> = []
     if x.opt_field("ownedPlatforms")? is .Some(list) { let at = list; while at.next_elem()? is .Some(p) { platforms.push(id_of(p, "id")?) } }
     gn.library.AccountEntry { id: x.field("id")?.as_str()?, game_id, status: status_from(x.opt_str("status")? ?? ""), collection_ids: ids_in(x, "collections")?, platform_ids: platforms, finished_at: x.opt_str("finishedAt")? }
@@ -356,6 +378,65 @@ pub fn Api.set_favorite(api: Api, game_id: u64, on: bool) -> () needs { gn.net.H
     if r.status == 404u32 { fail gn.library.FavoriteError.NotInLibrary }
     if come_back(r.status) { fail gn.library.FavoriteError.Unavailable }
     fail gn.library.FavoriteError.Failed
+}
+
+// --- many entries at once ----------------------------------------------------------------------
+
+/// The most games that the server reads in one request.
+const OWN_MOST: u64 = 200
+
+/// `ask` for the routes that an older server does not have.
+fn ask_batch(api: Api, path: str, body: str) -> Vec<u8> needs { gn.net.Http } fails { gn.library.BatchError } {
+    let r = try { send(api, "POST", path, body)? } catch { gn.net.NetError { why } => { if no_answer(why) { fail gn.library.BatchError.Unavailable }; fail gn.library.BatchError.Failed } }
+    if r.ok() { return r.body.clone() }
+    if r.status == 401u32 { fail gn.library.BatchError.Rejected }
+    if r.status == 404u32 { fail gn.library.BatchError.NoRoute }
+    if come_back(r.status) { fail gn.library.BatchError.Unavailable }
+    fail gn.library.BatchError.Failed
+}
+
+fn own_rows(body: [u8], mut out: Vec<gn.library.AccountEntry>) fails { std.json.Bad, std.Malformed } {
+    let at = std.json.Cursor.new(body)
+    while at.next_elem()? is .Some(x) { out.push(entry_at(x, id_of(x, "gameId")?)?) }
+}
+
+/// The entries of these games. A game that is not in the library is not in the answer.
+pub fn Api.entries_of(api: Api, game_ids: Vec<u64>) -> Vec<gn.library.AccountEntry> needs { gn.net.Http } fails { gn.library.BatchError } {
+    let out: Vec<gn.library.AccountEntry> = []
+    let at: u64 = 0
+    while at < game_ids.len() {
+        let end = std.num.min(at + OWN_MOST, game_ids.len())
+        let body = ask_batch(api, "collections-entries/own", "{\"gameIds\":${std.json.encode(game_ids[at..end].to_vec())}}")?
+        try { own_rows(body, mut out)? } catch { _ => fail gn.library.BatchError.Unavailable }
+        at = end
+    }
+    out
+}
+
+/// Changes at most `BATCH_MOST` entries, all or none. The server leaves an entry that it does not know or that
+/// fits already.
+pub fn Api.change_entries(api: Api, entry_ids: Vec<str>, action: gn.library.BatchAction) -> () needs { gn.net.Http } fails { gn.library.BatchError } {
+    let what = match action {
+        .Status(s) => "\"type\":\"status\",\"status\":${text(status_name(s))}"
+        .Collections { add, remove } => "\"type\":\"collections\",\"addCollectionIds\":${texts(add)},\"removeCollectionIds\":${texts(remove)}"
+        .Favorite(on) => "\"type\":\"favorite\",\"isFavorite\":$on"
+    }
+    let body = ask_batch(api, "collections-entries/bulk", "{\"entryIds\":${texts(entry_ids)},\"action\":{$what}}")?
+    // Only the server counts what it changed. The page of a proxy is no answer.
+    let _ = try { std.json.Cursor.new(body).field("changed")?.as_u64()? } catch { _ => fail gn.library.BatchError.Unavailable }
+}
+
+/// Sets the favorites of many games, and tells in `done` what the server took, also when a later part fails.
+pub fn Api.set_favorites(api: Api, list: Vec<(u64, bool)>, mut done: Vec<(u64, bool)>) -> () needs { gn.net.Http } fails { gn.library.BatchError } {
+    let entries = api.entries_of([x.0 for x in list])?
+    let wanted: Map<u64, bool> = Map.new()
+    for x in list { wanted.insert(x.0, x.1) }
+    for on in [true, false] {
+        let some = entries.filter(|e| wanted.lookup(e.game_id) == .Some(on))
+        if some.is_empty() { continue }
+        api.change_entries([e.id.clone() for e in some], .Favorite(on))?
+        for e in some { done.push((e.game_id, on)) }
+    }
 }
 
 // --- rating ------------------------------------------------------------------------------------

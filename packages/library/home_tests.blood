@@ -69,7 +69,7 @@ test "without an account a scan looks up the store ids" {
     m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "1", name: .Some("Portal® 2") }, Record { id: "2", name: .Some("A tool") }], error: .None })
     let op = t_lookup_op(m)
     assert op != 0u64 && !m.fx.any(|f| f is .Search { .. })
-    m.event(.LookedUp { op, category: 1u64, found: [("1", Game { id: 7u64, name: "Portal 2" })], error: .None })
+    m.event(.LookedUp { op, category: 1u64, found: [("1", Game { id: 7u64, name: "Portal 2" })], error: .None, wait: 0 })
     let v = t_view(mut m)
     assert v.rows.len() == 2u64
     assert v.rows.any(|r| r.key == "steam:1" && r.status == gn.contract.MatchStatus.Matched { game_id: 7u64, source: .Automatic })

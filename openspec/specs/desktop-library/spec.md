@@ -94,6 +94,16 @@ shared, favourite and hidden.
 - **THEN** only the visible rows are drawn, covers decode outside the interface thread, and scrolling
   stays responsive with a bounded number of decoded pictures
 
+#### Scenario: Drag the scroll bar
+- **WHEN** the user drags the scroll bar through the library, with the button still down
+- **THEN** the covers on the screen load first, without a wait for covers that went by, and they load
+  also while the pointer rests on the bar
+
+#### Scenario: A cover that cannot be read
+- **WHEN** the file of a visible cover is missing or damaged
+- **THEN** the tile keeps its placeholder, the cover is not read again for one minute, and the idle
+  window does no more work than without that cover
+
 ### Requirement: The list shows columns that sort
 The list SHALL show a selection checkbox, the cover, the title with its subtitle and flags, the
 store, the GameNode status, the match, the play time and the last session, with a favourite control

@@ -145,6 +145,8 @@ pub enum Effect {
     SyncAccount(u64)
     SyncFavorites(u64)
     PushFavorite { op: u64, game_id: u64, favorite: bool }
+    /// The favorites of many games in few requests.
+    PushFavorites { op: u64, list: Vec<(u64, bool)> }
     Lookup { op: u64, category: u64, uids: Vec<str> }
     Search { op: u64, query: str, purpose: SearchUse }
     ReadEntry { op: u64, game_id: u64 }
@@ -152,6 +154,9 @@ pub enum Effect {
     CreateEntry { op: u64, game_id: u64, status: gn.contract.EntryStatus, collection_ids: Vec<str>, platforms: Vec<u64> }
     UpdateEntry { op: u64, game_id: u64, status: gn.contract.EntryStatus, collection_ids: Vec<str>, existing: AccountEntry }
     DeleteEntry { op: u64, game_id: u64, entry_id: str }
+    /// The same two steps for at most `BATCH_MOST` games of one change that the user made for many games.
+    ReadEntries { op: u64, game_ids: Vec<u64> }
+    ChangeEntries { op: u64, entry_ids: Vec<str>, action: BatchAction }
     ListCollections(u64)
     CreateCollection { op: u64, name: str }
     FetchCover { game_id: u64, url: str }
@@ -182,6 +187,21 @@ pub enum Effect {
 @derive(Copy, Eq, Show)
 pub enum FavoriteError { NotInLibrary, Rejected, Failed, Unavailable }
 
+/// Why GameNode did not answer a question, and how many seconds it asked for before the next one; 0 when it named no time.
+@derive(Copy, Eq, Show)
+pub struct Refusal { pub why: gn.contract.ApiError, pub wait: i64 = 0 }
+
+/// How many entries GameNode changes in one request.
+pub const BATCH_MOST: u64 = 1000
+
+/// What GameNode does to many entries at once. Collections are added or taken away; the other ones stay.
+@derive(Eq)
+pub enum BatchAction { Status(gn.contract.EntryStatus), Collections { add: Vec<str>, remove: Vec<str> }, Favorite(bool) }
+
+/// `NoRoute`: this server changes entries only one at a time.
+@derive(Copy, Eq, Show)
+pub enum BatchError { NoRoute, Rejected, Failed, Unavailable }
+
 pub enum Read<T> { Ok(T), Err(gn.contract.ApiError) }
 
 /// What the host reports back.
@@ -192,14 +212,21 @@ pub enum Event {
     Scanned { op: u64, provider: str, records: Vec<Record>, error: Option<str> }
     CatalogSynced { op: u64, provider: str, owned: CatalogResult, shared: CatalogResult }
     CatalogCleared(str)
-    AccountSynced { op: u64, entries: Vec<AccountEntry>, collections: Vec<Collection>, error: Option<gn.contract.ApiError> }
+    /// `wait` as in `LookedUp`.
+    AccountSynced { op: u64, entries: Vec<AccountEntry>, collections: Vec<Collection>, error: Option<gn.contract.ApiError>, wait: i64 }
     FavoritesSynced { op: u64, ids: Vec<u64>, error: Option<gn.contract.ApiError> }
     FavoritePushed { op: u64, game_id: u64, favorite: bool, error: Option<FavoriteError> }
-    LookedUp { op: u64, category: u64, found: Vec<(str, Game)>, error: Option<gn.contract.ApiError> }
+    /// `done` has what GameNode took, also when a later part failed. The other games are not in the library.
+    FavoritesPushed { op: u64, done: Vec<(u64, bool)>, error: Option<BatchError> }
+    /// `wait`: the seconds that GameNode asked for before the next question; 0 when it named no time.
+    LookedUp { op: u64, category: u64, found: Vec<(str, Game)>, error: Option<gn.contract.ApiError>, wait: i64 }
     Searched { op: u64, purpose: SearchUse, games: Vec<Game>, complete: bool, error: Option<gn.contract.ApiError> }
     FactsRead { op: u64, ids: Vec<u64>, list: Vec<GameFacts>, error: Option<gn.contract.ApiError> }
     EntryRead { op: u64, game_id: u64, entry: Option<AccountEntry>, error: Option<gn.contract.ApiError> }
     EntryWritten { op: u64, game_id: u64, error: Option<gn.contract.ApiError> }
+    /// A game without an entry is not in the list.
+    EntriesRead { op: u64, entries: Vec<AccountEntry>, error: Option<BatchError> }
+    EntriesChanged { op: u64, error: Option<BatchError> }
     CollectionsListed { op: u64, list: Vec<Collection>, error: Option<gn.contract.ApiError> }
     CollectionCreated { op: u64, error: Option<gn.contract.NewCollectionError> }
     CoverDone { game_id: u64, file: Option<str> }

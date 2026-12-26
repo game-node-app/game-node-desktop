@@ -92,7 +92,12 @@ game.
 ### Requirement: First run
 With an empty library, Home SHALL offer the steps to sign in, to connect a store and to add a DRM-free
 folder. With games but none to go on with, it SHALL tell how many games are installed, and in which
-stores. While the first scan runs, it SHALL show the scan.
+stores. While the saved library is read and while the first scan runs, it SHALL show the scan and SHALL
+NOT say that the library is empty.
+
+#### Scenario: Saved library is still read
+- **WHEN** the window is open before the saved library is read
+- **THEN** Home shows the scan with waiting stores, and not the first steps
 
 #### Scenario: Empty library
 - **WHEN** the scan ended and found no game

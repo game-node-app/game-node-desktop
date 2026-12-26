@@ -158,7 +158,7 @@ app; the plugin waits up to four minutes.
 | Permission | Methods |
 |---|---|
 | none | `context.get`, `settings.get`, `log.write` (`message`; 60 a minute) |
-| `storage.private` | `storage.get`, `storage.put` (`key`, `value`), `storage.delete`, `storage.list`, `storage.clear`: 256 values of 1 MiB |
+| `storage.private` | `storage.get`, `storage.put` (`key`, `value`), `storage.delete`, `storage.list`, `storage.clear`: 256 values of 1 MiB. A key without a value, or with a broken file, gives `null` |
 | `network.fetch` | `network.fetch` (`method`, `url`, `headers`, `body` or `body_base64`): only the origins in `scope.origins` |
 | `notifications.publish` | `notifications.publish` (`title`, `body`; 5 a minute): a message inside the app |
 | `data.publish` | `data.publish` (`kind`, `value`), `data.remove` |
@@ -185,8 +185,9 @@ Error codes of the app: `permission_denied`, `bad_params`, `not_found`, `unsuppo
 Saves, backups and tools work only on Windows, and backups only for DRM-free games. A plugin that asks for
 them on another system receives `unsupported`.
 
-The Epic Games and GOG plugins name a Windows target only, so they are not loaded on Linux. A window for their
-sign-in exists only there. GOG has no program for Linux that could install or start a game.
+The Epic Games plugin names a Windows and a Linux target. On Linux it finds the games of the native Epic Games Launcher,
+and the account works as on Windows. The GOG plugin names a Windows target only, so it is not loaded on Linux: GOG has no
+program for Linux that could install or start a game.
 
 The Xbox plugin also names a Windows target only. It finds the installed games of the Xbox app and has no sign-in. It
 looks in the folder that `.GamingRoot` names on each fixed disk, and in `XboxGames`. A Store app that is only in

@@ -1,9 +1,11 @@
 /// The engine as a whole: its channels, its tasks, and their end.
 namespace gn.engine
 
-/// At most this many workers for short jobs, for scans, store synchronisation and sign-in windows, and for
-/// the extensions that stay open.
+/// At most this many workers for the jobs of `is_prompt`, for other short jobs, for pictures, for scans, store
+/// synchronisation and sign-in windows, and for the extensions that stay open.
+const PROMPT: u64 = 4
 const QUICK: u64 = 6
+const PICTURES: u64 = 6
 const SLOW: u64 = 4
 const STAYS: u64 = 16
 /// How long the end waits for jobs that still run, in steps of 50 ms.
@@ -35,37 +37,49 @@ pub fn ending() -> std.sync.Channel<bool> { std.sync.Channel.new<bool>(1u64) }
 ///     }
 ///     gn.engine.release_engine(move board, move msgs, move ended)
 pub fn run_engine(setup: Setup, names: Map<str, str>, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, ended: std.sync.Channel<bool>) needs { gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let prompt = std.sync.Channel.new<Job>(1000u64)
     let quick = std.sync.Channel.new<Job>(4000u64)
+    let pictures = std.sync.Channel.new<Job>(1000u64)
     let slow = std.sync.Channel.new<Job>(1000u64)
     let stays = std.sync.Channel.new<Job>(1000u64)
     let keep = std.sync.Channel.new<StoreJob>(4000u64)
+    // Closed when all changes are saved.
+    let kept = std.sync.Channel.new<bool>(1u64)
     let ex = exchange()
     // The workers that exist now.
     let busy = std.sync.Shared.new_atomic<u64>(0u64)
     let root = gn.os.join(setup.paths.data_dir(), "plugins")
     scope {
         // This task reads the plugins of the app before the core starts; the interface does not wait for it.
-        let core = fork { core_task(with_official(setup), board, msgs, quick, slow, stays, keep, ex) }
-        let store = fork { keep_task(setup.paths.database_file(), keep, msgs) }
+        let core = fork { core_task(with_official(setup), board, msgs, prompt, quick, pictures, slow, stays, keep, ex) }
+        let store = fork { keep_task(setup.paths.database_file(), keep, msgs, kept) }
+        let first = fork { crew(prompt, msgs, PROMPT, busy, ex, root, names) }
         let short = fork { crew(quick, msgs, QUICK, busy, ex, root, names) }
+        let seen = fork { crew(pictures, msgs, PICTURES, busy, ex, root, names) }
         let long = fork { crew(slow, msgs, SLOW, busy, ex, root, names) }
         let open = fork { crew(stays, msgs, STAYS, busy, ex, root, names) }
         std.tasks.Task.join_ok(move core)
-        std.tasks.Task.join_ok(move store)
+        let _ = try { std.sync.Channel.recv(kept)? } catch { std.sync.ChannelClosed { .. } => false }
         // Everything is saved. Jobs that still run get a moment to end.
         for _ in 0..PATIENCE {
             if std.sync.Shared.with(busy, |a| a.load(.SeqCst)) == 0u64 { break }
             try { std.tasks.sleep(std.time.millis(50))? } catch { _ => break }
         }
         std.sync.Channel.close(ended)
+        std.tasks.Task.join_ok(move first)
+        std.tasks.Task.join_ok(move store)
         std.tasks.Task.join_ok(move short)
+        std.tasks.Task.join_ok(move seen)
         std.tasks.Task.join_ok(move long)
         std.tasks.Task.join_ok(move open)
     }
+    std.sync.Channel.release(move prompt)
     std.sync.Channel.release(move quick)
+    std.sync.Channel.release(move pictures)
     std.sync.Channel.release(move slow)
     std.sync.Channel.release(move stays)
     std.sync.Channel.release(move keep)
+    std.sync.Channel.release(move kept)
     std.sync.Shared.release_atomic(move busy)
     release_exchange(move ex)
 }

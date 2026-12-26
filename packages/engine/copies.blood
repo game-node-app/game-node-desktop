@@ -1,5 +1,6 @@
 /// Copies of the saved data, and the way back to one. The core decides when; the keeper does the work, with
-/// the database closed. After a change of the data the program starts again: the state in memory, and the
+/// the database closed. Only the check of a daily copy or of one that the user asked for runs beside it, because it
+/// takes most of the time and would hold up all other jobs of the database. After a change of the data the program starts again: the state in memory, and the
 /// answers that are still on their way, belong to the data that is gone.
 namespace gn.engine
 
@@ -53,14 +54,50 @@ fn wants_closed(job: StoreJob) -> bool { job is .ListCopies | .DailyCopy | .Make
 
 fn list_copies(file: str) needs { Inbox, std.sys.Fs } { Inbox.put(.Copies(.Listed(gn.store.copies_in(copies_dir_of(file))))) }
 
-/// Does a job of `wants_closed`, and gives what the keeper then knows about the file.
-fn closed_job(job: StoreJob, file: str, state: u64) -> u64 needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock } {
+/// Who works in the folder of the copies. One word in the channel is the turn; who takes it gives it back.
+fn first_turn() -> std.sync.Channel<bool> { let turn = std.sync.Channel.new<bool>(1u64); give_turn(turn); turn }
+/// Waits until the check of the last copy ended.
+fn take_turn(turn: std.sync.Channel<bool>) { let _ = try { std.sync.Channel.recv(turn)? } catch { std.sync.ChannelClosed { .. } => false } }
+fn give_turn(turn: std.sync.Channel<bool>) { let _ = std.sync.Channel.send(turn, true) }
+
+/// Copies the bytes, and leaves the rest to `check_copy` in another task. The caller has the turn, which goes along.
+fn begin_copy(file: str, reason: gn.contract.CopyReason, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>) needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock } {
+    let raw = try { gn.store.take_copy(file, copies_dir_of(file), reason, seconds(), free_bytes(file), "")? } catch { p => { end_copy(copies_dir_of(file), reason, .Some(p), turn); return } }
+    // At the end of the program nobody takes the job any more.
+    if std.sync.Channel.send(back, .CheckCopy(raw.clone())) is .Err(_) { check_copy(raw, turn) }
+}
+
+fn check_copy(raw: gn.store.RawCopy, turn: std.sync.Channel<bool>) needs { Inbox, std.sys.Fs, std.sys.Clock } {
+    let problem = try { gn.store.finish_copy(raw)?; Option<gn.contract.CopyProblem>.None } catch { p => .Some(p) }
+    end_copy(raw.dir, raw.reason, problem, turn)
+}
+
+fn end_copy(dir: str, reason: gn.contract.CopyReason, problem: Option<gn.contract.CopyProblem>, turn: std.sync.Channel<bool>) needs { Inbox, std.sys.Fs } {
+    Inbox.put(.Copies(.Made { reason, problem }))
+    Inbox.put(.Copies(.Listed(gn.store.copies_in(dir))))
+    give_turn(turn)
+}
+
+/// Does a job of `wants_closed`, and gives what the keeper then knows about the file. `back` leads to `keep_task`.
+fn closed_job(job: StoreJob, file: str, state: u64, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>) -> u64 needs { Inbox, gn.os.Native, std.sys.Fs, std.sys.Clock } {
     match job {
-        .DailyCopy => { if state == GOOD && !copied_today(gn.store.copies_in(copies_dir_of(file)), seconds()) { Inbox.put(.Copies(.Made { reason: .Daily, problem: copied(file, .Daily, "") })) } }
-        .MakeCopy => Inbox.put(.Copies(.Made { reason: .Manual, problem: if state == GOOD { copied(file, .Manual, "") } else { .Some(.Failed) } }))
+        .DailyCopy => {
+            if state == GOOD {
+                take_turn(turn)
+                if !copied_today(gn.store.copies_in(copies_dir_of(file)), seconds()) { begin_copy(file, .Daily, back, turn); return state }
+                give_turn(turn)
+            }
+        }
+        .MakeCopy => {
+            if state == GOOD { take_turn(turn); begin_copy(file, .Manual, back, turn); return state }
+            Inbox.put(.Copies(.Made { reason: .Manual, problem: .Some(.Failed) }))
+        }
         .ReplaceData(id) => {
             if state == REPLACED { return state }
+            // A copy that still has no name would be lost, and its end could remove the one that comes back now.
+            take_turn(turn)
             let problem = replaced(file, id, state == GOOD)
+            give_turn(turn)
             // The new data can be in its place, or wait for the next start. Either way this run is over for it.
             Inbox.put(.Copies(.Replaced(problem)))
             if problem is .None { list_copies(file); return REPLACED }

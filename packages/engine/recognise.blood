@@ -185,11 +185,13 @@ fn asks_id(c: Core, g: gn.store.EmulatedGame) -> bool {
 
 /// Asks for the games of many ids at once. False when no game waits for that.
 fn ask_ids(mut c: Core) -> bool {
+    if !may_ask(c) { return false }
     let ids: Vec<u64> = []
-    for id in c.emulation.unasked {
-        let .Some(g) = emulated_game(c, id) else { continue }
+    for n in c.emulation.next_id..c.emulation.unasked.len() {
         if ids.len() == IDS_AT_ONCE { break }
-        if !answered(c, g) && asks_id(c, g) && g.achievements is .Some(n) && !ids.contains(n) { ids.push(n) }
+        if emulated_game(c, c.emulation.unasked[n]) is .Some(g) && g.achievements is .Some(id) && asks_id(c, g) && !answered(c, g) {
+            if !ids.contains(id) { ids.push(id) }
+        } else if ids.is_empty() { c.emulation.next_id = n + 1u64 }
     }
     if ids.is_empty() { return false }
     c.emulation.asking = true

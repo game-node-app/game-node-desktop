@@ -9,6 +9,9 @@ namespace gn.library
 /// The first wait after GameNode could not take a change, in seconds, and the longest one.
 const SEND_AGAIN: i64 = 30
 const SEND_MOST: i64 = 3600
+/// The first and the longest wait before a question that had no answer is asked again, as in the connection check.
+const ASK_FIRST: i64 = 5
+const ASK_MOST: i64 = 300
 
 @derive(Eq, std.Json)
 pub struct Change {
@@ -24,11 +27,55 @@ pub struct Change {
     pub add: Vec<str> = []
     pub remove: Vec<str> = []
     pub made_at: i64 = 0
+    /// The user made it for many games at once, so it goes to GameNode with them. One made for a single game goes
+    /// by itself, also after a wait, because only then GameNode shows it in the feed and gives XP.
+    pub bulk: bool = false
 }
 
 /// How often a change could not be sent in this run of the app, and when the next try is due.
 @derive(Copy)
 pub struct Wait { pub tries: u64 = 0, pub until: i64 = 0 }
+
+/// When GameNode may be asked again after questions of one kind had no answer.
+@derive(Copy)
+pub struct Pause {
+    /// The failures one after the other. 0: it answers.
+    tries: u64 = 0
+    from: i64 = 0
+    until: i64 = 0
+    /// GameNode itself asked to wait until then.
+    told: i64 = 0
+    /// The last operation before the last failure. What it and older ones bring says nothing new about GameNode.
+    seen: u64 = 0
+}
+
+/// A clock that was set back ends the pause too.
+fn Pause.over(p: Pause, now: i64) -> bool { now >= p.until || now < p.from }
+
+/// The question `op` failed, and `last` is the newest one. `wait` seconds are what GameNode asked for. Questions that
+/// were on their way together count as one failure.
+fn Pause.longer(p: Pause, now: i64, op: u64, last: u64, wait: i64, share: i64) -> Pause {
+    let next = p
+    let pause = wait
+    if op > p.seen {
+        next.seen = last
+        next.tries += 1u64
+        let grown = ASK_FIRST
+        for _ in 1u64..std.num.min<u64>(next.tries, 8u64) { grown *= 2 }
+        pause = std.num.max(pause, std.num.min(grown, ASK_MOST))
+    }
+    if pause <= 0 { return next }
+    pause += (share + next.tries.to_i64()) % (pause / 4 + 1)
+    next.until = if p.over(now) { now + pause } else { std.num.max(p.until, now + pause) }
+    next.from = now
+    if wait > 0 { next.told = next.until }
+    next
+}
+
+fn Pause.answered(p: Pause, op: u64) -> Pause { if op > p.seen { Pause { tries: 0u64, ..p } } else { p } }
+
+/// The connection is back. Only the time that GameNode asked for still counts.
+fn Pause.back(p: Pause, last: u64) -> Pause { Pause { tries: 0u64, until: p.told, seen: last, ..p } }
 
 /// What must be written so that the entry fits the change.
 enum Step {
@@ -77,11 +124,13 @@ pub fn Machine.entry_of(m: Machine, id: u64) -> Option<AccountEntry> {
 
 pub fn Machine.waits(m: Machine, id: u64) -> bool { m.changes.contains(id) }
 
-/// Adds a wish to what already waits for the game. The later wish wins.
+/// Adds a wish to what already waits for the game. The later wish wins. One made for this game alone keeps its feed
+/// entry and its XP, whatever it is joined with.
 fn wish(mut m: Machine, next: Change) {
     if is_empty_change(next) { return }
     let id = next.game_id
-    let c = m.changes.lookup(id) ?? Change { game_id: id, made_at: m.now }
+    let c = m.changes.lookup(id) ?? Change { game_id: id, made_at: m.now, bulk: true }
+    c.bulk = c.bulk && next.bulk
     if next.create is .Some(_) { c.create = next.create; c.create_in = next.create_in.clone(); c.platforms = next.platforms.clone() }
     if next.status is .Some(_) { c.status = next.status }
     c.add.retain(|x| !next.remove.contains(x))
@@ -112,12 +161,16 @@ fn put_off(mut m: Machine, id: u64) {
 
 /// Sends what waits, when GameNode can be reached and no other run already has it.
 pub fn Machine.send_waiting(mut m: Machine) {
-    if m.favorites_retry != 0 && m.now >= m.favorites_retry { m.favorites_retry = 0; plan_favorites(mut m) }
+    start_lookups(mut m)
+    if m.account_due && m.account_pause.over(m.now) { sync_account(mut m) }
+    if m.favorites_retry != 0 && m.now >= m.favorites_retry { m.favorites_retry = 0; m.favorites_left = Set.new(); plan_favorites(mut m) }
     if m.changes.is_empty() || !online(m) || m.runs.any(|r| r.kind is .Late) { return }
     let due: Vec<Change> = []
+    let held: Set<u64> = Set.new()
+    for r in m.runs { for i in r.items { if i.state is .Waiting | .Adding { held.insert(i.game) } } }
     for c in m.changes.values_view() {
         if m.change_waits.lookup(c.game_id) is .Some(w) && w.until > m.now { continue }
-        if m.runs.any(|r| r.items.any(|i| i.game == c.game_id && i.state is .Waiting | .Adding)) { continue }
+        if held.contains(c.game_id) { continue }
         due.push(c.clone())
     }
     if due.is_empty() { return }
@@ -128,6 +181,6 @@ pub fn Machine.send_waiting(mut m: Machine) {
 
 /// The user takes back a change that GameNode does not have. A request that is on its way cannot be taken back.
 fn drop_change(mut m: Machine, id: u64) {
-    if m.runs.any(|r| r.op != 0u64 && r.phase is .Writing && r.items[r.at].game == id) { return }
+    if m.runs.any(|r| r.op != 0u64 && r.phase is .Writing && (r.items[r.at].game == id || r.items.any(|i| i.game == id && i.state is .Adding))) { return }
     forget_change(mut m, id)
 }

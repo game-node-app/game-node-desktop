@@ -2,6 +2,43 @@ namespace gn.account
 
 struct Said { method: str, url: str, body: str, bearer: str, headers: str = "" }
 
+/// The server that is asked too often: once with a time to wait, once without, once with one that nobody can read.
+layer gn.net.Http.Busy(answers: Vec<(u32, str)>, move at: std.sync.Shared<std.sync.Atomic<u64>>): gn.net.Http {
+    fn progress(slot: u64) -> u64 { slot }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        let n = std.sync.Shared.with(at, |a| a.fetch_add(1u64, .SeqCst))
+        if n >= answers.len() { fail gn.net.NetError { why: .Connect } }
+        gn.net.Response { status: answers[n].0, headers: if answers[n].1.is_empty() { [] } else { [("retry-after", answers[n].1.clone())] } }
+    }
+}
+
+test "a lookup tells how long GameNode wants to be left alone" {
+    let at = std.sync.Shared.new_atomic<u64>(0u64)
+    defer std.sync.Shared.release_atomic(move at)
+    provide { gn.net.Http.Busy([(429u32, "17"), (429u32, ""), (503u32, "Wed, 21 Oct"), (503u32, "9"), (400u32, "9")], std.sync.Shared.share(at)) } {
+        let wants: Vec<(gn.contract.ApiError, i64)> = [(.Unavailable, 17), (.Unavailable, BUSY_WAIT), (.Unavailable, 0), (.Unavailable, 9), (.Failed, 0), (.Unavailable, 0)]
+        for want in wants {
+            assert (try { let _ = api().lookup_when(1u64, ["1"])?; false } catch { gn.library.Refusal { why, wait } => why == want.0 && wait == want.1 })
+        }
+    }
+}
+
+fn t_rows(from: u64, to: u64) -> str {
+    let out = ""
+    for n in from..to { if n > from { out.push(",") }; out.push("{\"uid\":\"1\",\"gameId\":$n}") }
+    out
+}
+
+test "every game of a store id is read when the answer has several pages" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Fake(std.sync.Shared.share(log), [
+        (200u32, "{\"data\":[${t_rows(1u64, 101u64)}],\"pagination\":{\"hasNextPage\":true}}")
+        (200u32, "{\"data\":[${t_rows(101u64, 131u64)}],\"pagination\":{\"hasNextPage\":false}}")
+    ]) } { assert api().lookup(1u64, ["1", "2"])?.len() == 130u64 }
+    std.sync.Shared.with_mutex(log, |mut l| { assert l.len() == 2u64 && l[1].url.ends_with("offset=100") })
+}
+
 /// Answers every request with the next text of `answers` and keeps what was asked.
 layer Fake(move log: std.sync.Shared<std.sync.Mutex<Vec<Said>>>, answers: Vec<(u32, str)>): gn.net.Http {
     fn progress(slot: u64) -> u64 { slot }
@@ -85,6 +122,36 @@ test "the server's games, entries and collections are read" {
         assert l[0].bearer == "Bearer t"
         assert l[0].url == "https://server.gamenode.app/v1/game/external?category=1&uids=440&limit=100&offset=0"
         assert l[1].body == "{\"query\":\"a\",\"limit\":20,\"page\":1}"
+    })
+}
+
+test "many entries are read 200 at a time and changed in one request" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    let row = "{\"id\":\"e7\",\"gameId\":7,\"status\":\"playing\",\"collections\":[{\"id\":\"c\"}],\"ownedPlatforms\":[{\"id\":6}],\"game\":{\"id\":7}}"
+    provide { Fake(std.sync.Shared.share(log), [
+        (200u32, "[$row]"), (200u32, "[]")
+        (200u32, "{\"changed\":1}"), (200u32, "{\"changed\":0}"), (200u32, "[$row]"), (200u32, "{\"changed\":1}")
+        // A favorite: the game 8 is not in the library.
+        (200u32, "[$row]"), (503u32, "")
+        (404u32, ""), (400u32, ""), (403u32, ""), (401u32, ""), (408u32, ""), (425u32, ""), (429u32, ""), (500u32, ""), (200u32, "<html>")
+    ]) } {
+        let list = api().entries_of([g + 1u64 for g in 0..201u64])?
+        assert list.len() == 1u64 && list[0].id == "e7" && list[0].game_id == 7u64 && list[0].platform_ids == [6u64] && list[0].collection_ids == ["c"]
+        api().change_entries(["e7", "e8"], .Status(.Finished))?
+        api().change_entries(["e7"], .Collections { add: ["a"], remove: ["b"] })?
+        let done: Vec<(u64, bool)> = []
+        api().set_favorites([(7u64, true), (8u64, true)], mut done)?
+        assert done == [(7u64, true)]
+        done = []
+        assert (try { api().set_favorites([(7u64, false)], mut done)?; false } catch { e => e is .Unavailable }) && done.is_empty()
+        for want in [gn.library.BatchError.NoRoute, .Failed, .Failed, .Rejected, .Unavailable, .Unavailable, .Unavailable, .Unavailable, .Unavailable] { assert (try { api().change_entries(["e7"], .Favorite(true))?; false } catch { e => e == want }) }
+    }
+    std.sync.Shared.with_mutex(log, |mut l| {
+        assert l.len() == 17u64 && l[0].method == "POST" && l[0].url == "https://server.gamenode.app/v1/collections-entries/own" && l[1].body == "{\"gameIds\":[201]}"
+        assert l[2].url == "https://server.gamenode.app/v1/collections-entries/bulk" && l[2].body == "{\"entryIds\":[\"e7\",\"e8\"],\"action\":{\"type\":\"status\",\"status\":\"finished\"}}"
+        assert l[3].body == "{\"entryIds\":[\"e7\"],\"action\":{\"type\":\"collections\",\"addCollectionIds\":[\"a\"],\"removeCollectionIds\":[\"b\"]}}"
+        assert l[5].body == "{\"entryIds\":[\"e7\"],\"action\":{\"type\":\"favorite\",\"isFavorite\":true}}"
     })
 }
 

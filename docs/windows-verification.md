@@ -304,3 +304,34 @@ another folder that stood for `Program Files`.
 Not verified: DuckStation, PCSX2, Dolphin, Ryujinx, Eden and Citron (start, time, saves), a save of a PSP game, a real setup of
 RetroArch, ES-DE or EmuDeck, a real launcher as the other program, `gamenode-romhash` with other consoles, and a real account at
 RetroAchievements (tasks 5.6, 8.7, 12.1, 12.2, 16.3, 16.5 and 16.6 of `add-emulated-games`).
+
+## Shared connections to GameNode — not run on Windows yet
+
+`perf/windows-api-connections` was only cross-built on WSL2, and its rule for which requests share a connection has a test on
+Linux. Nobody ran it on Windows. To verify there, with a local test server that counts connections:
+
+- The start with a large library opens a few connections and not one for each request, and the header `User-Agent` still has
+  the version.
+- Each change of the user (POST, PUT, DELETE) opens its own connection, and the server gets it once.
+- After more than 30 s without a request, and after sleep or a change of the network, the next request works without a long wait.
+- The memory in the tray is not higher than in the table in [development.md](development.md).
+
+## Combined performance branch (`perf/10x-wins`) — 2026-12-26
+
+Release build (`scripts/gnb stage --windows --release --archive`, 26.4 MB setup program, built with local version `0.5.2`)
+cross-built on WSL2 and installed over the real 0.5.0 copy on Windows 11 Pro 26H2 (build 26300) via
+`scripts/gnb install --no-build`.
+
+Verified:
+
+- Setup closed the running 0.5.0 copy, installed 0.5.2 into `C:\Users\cassi\AppData\Local\Programs\GameNode Desktop`,
+  verified `assets/version.txt`, and started `gamenode.exe` cleanly.
+- The app created a pre-migration database backup (`gamenode-20261226-215105-update-27.sqlite3`, 31.2 MB) and migrated
+  the database to schema version 16 (adding `waiting_entry_changes.bulk`). A read-only copy passed `PRAGMA integrity_check`
+  (`ok`) and `PRAGMA foreign_key_check` (no rows), keeping 1,431 library entries, 27 play sessions and 59,885 achievements.
+- The main window (`GameNode`) opened and stayed alive (91.1 MB working set), the saved session verified cleanly, and all
+  five Windows store plugins answered (`steam`: 5 games, `manual`: 1 game, `epic`/`gog`/`xbox`: 0 games) with no warnings
+  or errors in `gamenode.2026-12-26.log`.
+
+Not verified in this run: connection reuse counts against a local server, interactive mouse/keyboard scrolling and bulk
+changes in the live window, sleep/hibernate reconnects, and `pluginlab` on Windows.

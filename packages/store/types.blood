@@ -254,6 +254,8 @@ pub struct ToolList { pub tool: str, pub channel: gn.contract.ToolChannel, pub r
 pub struct Start {
     pub settings: gn.contract.Settings = gn.contract.Settings {}
     pub user: Option<gn.contract.User> = .None
+    /// `GUEST` has data that the next account gets.
+    pub guest: bool = false
     pub sync: SyncPrefs = SyncPrefs {}
     /// The name of this data folder for its measured play time; empty when it could not be read.
     pub device: str = ""

@@ -128,3 +128,249 @@ test "a file receives a large body" {
         }
     } }
 }
+
+// Connections that stay open. Only the Linux client shares them through code of our own.
+
+shareable extern service Rest {
+    @target(os = "linux")
+    fn rest(ms: u32) -> () = "blood_net_rest_ms"
+}
+
+/// What a server that keeps its connections open saw.
+struct Seen {
+    opened: u64 = 0
+    closed: u64 = 0
+    over: bool = false
+    /// Connection, method, path, credentials.
+    asked: Vec<(u64, str, str, str)> = []
+}
+
+
+fn credentials(head: str) -> str {
+    let out = ""
+    for line in head.lines() {
+        let low = std.text.lower(line.clone())
+        if low.starts_with("authorization:") || low.starts_with("cookie:") { out.push("${line.trim()};") }
+    }
+    out
+}
+
+/// Answers the requests of one connection.
+fn talk(c: std.os.Fd, me: u64, log: std.sync.Shared<std.sync.Mutex<Seen>>) needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    let answered = 0u64
+    loop {
+        let got = std.bytes.Bytes.new()
+        while !std.text.from_utf8_lossy(got.view_of()).contains("\r\n\r\n") { if std.sys.Net.recv_upto(c, mut got, 65536u64)? == 0u64 { return } }
+        let head = std.text.from_utf8_lossy(got.view_of())
+        let words = head.lines()[0].split(" ")
+        let (method, path) = (words[0].clone(), words[1].clone())
+        std.sync.Shared.with_mutex(log, |mut s| s.asked.push((me, method.clone(), path.clone(), credentials(head))))
+        match path {
+            "/never" => return
+            "/stale" => { if answered > 0u64 { return } }
+            "/slow" => { let rest = std.bytes.Bytes.new(); let _ = std.sys.Net.recv_upto(c, mut rest, 1u64)?; return }
+            "/late" => { try { std.tasks.sleep(std.time.millis(600))? } catch { _ => {} } }
+            _ => {}
+        }
+        let stray = if path == "/stray" { "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\npoison" } else { "" }
+        std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nSet-Cookie: a=b\r\nContent-Length: ${path.len()}\r\n\r\n$path$stray"))?
+        answered += 1u64
+        if path == "/shut" { return }
+    }
+}
+
+/// Answers one connection after the other until the test is over.
+fn lane(l: std.os.Fd, log: std.sync.Shared<std.sync.Mutex<Seen>>) needs { std.sys.Net, std.tasks.Tasks } {
+    loop {
+        let c = try { std.sys.Net.accept(l)? } catch { _ => return }
+        let me = std.sync.Shared.with_mutex(log, |mut s| { if s.over { 0u64 } else { s.opened += 1u64; s.opened } })
+        if me > 0u64 { try { talk(c, me, log)? } catch { _ => {} } }
+        std.sys.Net.close_quiet(move c)
+        if me == 0u64 { return }
+        std.sync.Shared.with_mutex(log, |mut s| s.closed += 1u64)
+    }
+}
+
+/// How many connections the server can have at once.
+const LANES: u64 = 14
+
+fn keep(l: std.os.Fd, log: std.sync.Shared<std.sync.Mutex<Seen>>, lanes: u64) needs { std.sys.Net, std.tasks.Tasks } {
+    if lanes == 0u64 { return }
+    scope {
+        let one = fork { lane(l, log) }
+        keep(l, log, lanes - 1u64)
+        one.join_ok()
+    }
+}
+
+/// Sends `n` requests at the same time, and says how many failed.
+fn at_once(n: u64, url: str) -> u64 needs { Http, std.tasks.Tasks } {
+    if n == 0u64 { return 0u64 }
+    scope {
+        let one = fork { why(Request { url: url.clone(), connect_ms: 500 }) }
+        let others = at_once(n - 1u64, url)
+        others + if one.join_ok() is .None { 0u64 } else { 1u64 }
+    }
+}
+
+/// Ends `keep`, also after a check that failed: a rest of 1 ms closes the connections of the client.
+fn finish(l: std.os.Fd, log: std.sync.Shared<std.sync.Mutex<Seen>>) needs { Rest, std.sys.Net } {
+    std.sync.Shared.with_mutex(log, |mut s| s.over = true)
+    Rest.rest(1u32)
+    for _ in 0u64..LANES { stop(l) }
+}
+
+/// The connections that got a request for `path`, in order.
+fn went(log: std.sync.Shared<std.sync.Mutex<Seen>>, path: str) -> Vec<u64> { std.sync.Shared.with_mutex(log, |mut s| [a.0 for a in s.asked if a.2 == path]) }
+fn opened(log: std.sync.Shared<std.sync.Mutex<Seen>>) -> u64 { std.sync.Shared.with_mutex(log, |mut s| s.opened) }
+
+test "requests to one server share a connection, and nothing about the user" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, Rest } { provide { Http.Live } {
+        let log: std.sync.Shared<std.sync.Mutex<Seen>> = std.sync.Shared.new_mutex(Seen {})
+        defer std.sync.Shared.release_mutex(move log)
+        let l = listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let at = address(l)?
+        scope {
+            let server = fork { keep(l, log, LANES) }
+            defer { finish(l, log); server.join_ok(); Rest.rest(0u32) }
+            assert Http.send(Request { url: "$at/a", headers: [("Authorization", "Bearer one")] })?.text() == "/a"
+            assert Http.send(Request { url: "$at/b", agent: "Other/1" })?.text() == "/b"
+            assert Http.send(Request { url: "$at/c", headers: [("Authorization", "Bearer two"), ("Cookie", "x=y")] })?.text() == "/c"
+            assert Http.send(Request { url: "$at/d" })?.text() == "/d"
+        }
+        let asked = std.sync.Shared.with_mutex(log, |mut s| s.asked.clone())
+        assert [a.0 for a in asked] == [1u64, 1u64, 1u64, 1u64]
+        assert [a.3.clone() for a in asked] == ["Authorization: Bearer one;", "", "Authorization: Bearer two;Cookie: x=y;", ""]
+    } }
+}
+
+test "a write has a new connection and is never sent twice" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, Rest } { provide { Http.Live } {
+        let log: std.sync.Shared<std.sync.Mutex<Seen>> = std.sync.Shared.new_mutex(Seen {})
+        defer std.sync.Shared.release_mutex(move log)
+        let l = listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let at = address(l)?
+        scope {
+            let server = fork { keep(l, log, LANES) }
+            defer { finish(l, log); server.join_ok(); Rest.rest(0u32) }
+            for m in ["POST", "PUT", "PATCH", "DELETE"] {
+                get("$at/a")?
+                assert Http.send(Request { url: "$at/$m", method: m.clone() })?.status == 200u32
+                assert why(Request { url: "$at/never", method: m.clone() }) is .Some(_)
+            }
+        }
+        assert went(log, "/never").len() == 4u64
+        let asked = std.sync.Shared.with_mutex(log, |mut s| s.asked.clone())
+        let known: Vec<u64> = []
+        for a in asked {
+            if a.1 != "GET" { assert !known.contains(a.0) }
+            known.push(a.0)
+        }
+    } }
+}
+
+test "a read goes on when the server closed the used connection" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, Rest } { provide { Http.Live } {
+        let log: std.sync.Shared<std.sync.Mutex<Seen>> = std.sync.Shared.new_mutex(Seen {})
+        defer std.sync.Shared.release_mutex(move log)
+        let l = listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let at = address(l)?
+        scope {
+            let server = fork { keep(l, log, LANES) }
+            defer { finish(l, log); server.join_ok(); Rest.rest(0u32) }
+            // The server closes after its answer, as after a time without a request.
+            get("$at/shut")?
+            assert get("$at/a")?.text() == "/a"
+            // The server closes when the request is already there.
+            assert get("$at/stale")?.text() == "/stale"
+            // Each connection fails: one repeat, then the failure.
+            get("$at/a")?
+            assert why(Request { url: "$at/never" }) is .Some(_)
+        }
+        assert went(log, "/shut") == [1u64]
+        assert went(log, "/stale") == [2u64, 3u64]
+        assert went(log, "/never") == [3u64, 4u64]
+    } }
+}
+
+test "a connection with bytes that nobody asked for is not used again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, Rest } { provide { Http.Live } {
+        let log: std.sync.Shared<std.sync.Mutex<Seen>> = std.sync.Shared.new_mutex(Seen {})
+        defer std.sync.Shared.release_mutex(move log)
+        let l = listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let at = address(l)?
+        scope {
+            let server = fork { keep(l, log, LANES) }
+            defer { finish(l, log); server.join_ok(); Rest.rest(0u32) }
+            assert get("$at/stray")?.text() == "/stray"
+            assert get("$at/a")?.text() == "/a"
+        }
+        assert went(log, "/a") == [2u64]
+    } }
+}
+
+test "a request that is stopped or late takes its connection with it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, Rest } { provide { Http.Live } {
+        let log: std.sync.Shared<std.sync.Mutex<Seen>> = std.sync.Shared.new_mutex(Seen {})
+        defer std.sync.Shared.release_mutex(move log)
+        let l = listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let at = address(l)?
+        scope {
+            let server = fork { keep(l, log, LANES) }
+            defer { finish(l, log); server.join_ok(); Rest.rest(0u32) }
+            get("$at/a")?
+            assert why(Request { url: "$at/slow", total_ms: 200 }) == .Some(.Timeout)
+            scope {
+                let t = fork { why(Request { url: "$at/slow" }) }
+                while went(log, "/slow").len() < 2u64 { try { std.tasks.sleep(std.time.millis(5))? } catch { _ => {} } }
+                t.cancel()
+            }
+            assert get("$at/a")?.text() == "/a"
+        }
+        // A slow answer is no reason to ask again.
+        assert went(log, "/slow") == [1u64, 2u64]
+        assert went(log, "/a") == [1u64, 3u64]
+    } }
+}
+
+test "many requests at once do not wait for each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, Rest } { provide { Http.Live } {
+        let log: std.sync.Shared<std.sync.Mutex<Seen>> = std.sync.Shared.new_mutex(Seen {})
+        defer std.sync.Shared.release_mutex(move log)
+        let l = listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let at = address(l)?
+        scope {
+            let server = fork { keep(l, log, LANES) }
+            defer { finish(l, log); server.join_ok(); Rest.rest(0u32) }
+            assert at_once(12u64, "$at/late") == 0u64
+        }
+        assert went(log, "/late").len() == 12u64 && opened(log) == 12u64
+    } }
+}
+
+test "connections that rest are closed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Native, Rest } { provide { Http.Live } {
+        let log: std.sync.Shared<std.sync.Mutex<Seen>> = std.sync.Shared.new_mutex(Seen {})
+        defer std.sync.Shared.release_mutex(move log)
+        let l = listen()?
+        defer std.sys.Net.close_quiet(move l)
+        let at = address(l)?
+        scope {
+            let server = fork { keep(l, log, LANES) }
+            defer { finish(l, log); server.join_ok(); Rest.rest(0u32) }
+            Rest.rest(100u32)
+            get("$at/a")?
+            let turns = 0u64
+            while std.sync.Shared.with_mutex(log, |mut s| s.closed) == 0u64 && turns < 500u64 { turns += 1u64; try { std.tasks.sleep(std.time.millis(10))? } catch { _ => {} } }
+            assert std.sync.Shared.with_mutex(log, |mut s| s.closed) == 1u64
+            assert get("$at/a")?.text() == "/a"
+        }
+        assert went(log, "/a") == [1u64, 2u64]
+    } }
+}

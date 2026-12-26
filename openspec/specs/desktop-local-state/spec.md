@@ -35,9 +35,13 @@ only the games that it changed.
 - **WHEN** a change has a word or a reference that the model does not know
 - **THEN** the database refuses the whole change and the user sees that it was not saved
 
+#### Scenario: Many changes of the library at once
+- **WHEN** a sync changes thousands of favorites, and the app writes them together
+- **THEN** they are saved in their order, and one that the database refuses takes no other one with it
+
 #### Scenario: A scan without changes
 - **WHEN** a scan finds the same games with the same facts
-- **THEN** no game is written again
+- **THEN** no game is written again, also not because the scan has a new time
 
 ### Requirement: Apply each migration once
 The application SHALL record the completed versions and apply each pending migration in order, in one
@@ -354,7 +358,7 @@ The local database SHALL keep, per account, the time of the last completed playt
 - **THEN** Settings shows "Never synced" until a pass completes for that account
 
 ### Requirement: Persist waiting changes per account
-The local database SHALL keep, per account, each change of a library entry and each rating that GameNode does not have, in tables of their own. A sign-out and a new complete read of the account library SHALL keep them.
+The local database SHALL keep, per account, each change of a library entry and each rating that GameNode does not have, in tables of their own. It SHALL keep whether a change of an entry was made for many games at once; a change of an older version counts as made for one game. A sign-out and a new complete read of the account library SHALL keep them.
 
 #### Scenario: Restart
 - **WHEN** a status and a rating wait and the application restarts

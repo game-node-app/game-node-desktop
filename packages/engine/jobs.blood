@@ -13,12 +13,14 @@ pub enum StoreEvent {
     Forgotten { store: str, gen: u64, ok: bool }
 }
 
-/// Everything the core reads at the start.
-pub struct Boot { pub data: gn.store.Start = gn.store.Start {}, pub secrets: Vec<(str, SecretLoad)> = [] }
+/// Everything the core reads at the start. The secrets come later: a keyring can wait for a password.
+pub struct Boot { pub data: gn.store.Start = gn.store.Start {} }
 
 pub enum Msg {
     Command(gn.contract.Command)
     Boot(Boot)
+    /// The saved sign-in of a store.
+    Secret { store: str, found: SecretLoad }
     Library { op: u64, cache: gn.library.Cache, layout: Option<gn.contract.LibraryLayout>, play: gn.store.PlayDocs }
     Lib(gn.library.Event)
     Auth(gn.account.AuthEvent)
@@ -65,8 +67,9 @@ pub enum Msg {
     LogLines(Option<Vec<str>>)
     ReportLines { titles: bool, lines: Option<Vec<str>> }
     IconBytes(u64)
-    /// Addresses of pictures and their files, `.None` for one that did not come.
-    Icons(Vec<(str, Option<str>)>)
+    /// Addresses of pictures and their files, `.None` for one that did not come. `silent` are the hosts of the job when
+    /// they did not answer at all, and otherwise empty.
+    Icons { list: Vec<(str, Option<str>)>, silent: Vec<str> }
     Local(LocalEvent)
     Emulation(EmulationEvent)
     Tool(ToolEvent)
@@ -139,8 +142,8 @@ pub enum Job {
     ReadMeasured { gen: u64, api: gn.account.Api }
     SendMeasured { gen: u64, api: gn.account.Api, device: str, list: Vec<gn.account.PlayCounter> }
     Achievements { store: str, start: gn.plugin_host.Start, gen: u64, session: StoreSession, ids: Vec<str>, pt_br: bool }
-    /// Gets the achievement pictures of these addresses.
-    Icons { covers: str, hosts: Vec<str>, urls: Vec<str> }
+    /// Gets the achievement pictures of these addresses. Without `ask` only those on the disk.
+    Icons { covers: str, hosts: Vec<str>, urls: Vec<str>, ask: bool }
     ClearIcons(str)
     MeasureIcons(str)
     /// `before` comes back when a change by the user fails. The check at start has none.
@@ -154,23 +157,29 @@ pub enum Job {
     Plugin(PluginJob)
 }
 
-/// Work for the one task that owns the database and the secrets. It runs in order.
+/// Work for the keeper of the database and of the secrets. Each of the two does its jobs in the order they
+/// came; `is_secret` tells whose job it is.
 pub enum StoreJob {
-    /// Reads everything the core needs, with the secrets of these stores.
-    Boot(Vec<str>)
+    /// Reads everything the core needs at the start.
+    Boot
     Library { op: u64, account: str }
     Write(Vec<gn.store.Change>)
+    /// Writes changes that do not belong together, in this order. One that fails takes no other one with it.
+    Each(Vec<gn.store.Change>)
     /// Writes a saved view and answers with its id.
     View { op: u64, id: u64, change: gn.store.Change }
     /// Writes settings, and tells when that failed.
     Settings { settings: gn.contract.Settings, before: gn.contract.Settings }
     LoadSession(u64)
+    LoadSecret(str)
     SaveSession { op: u64, value: str }
     DeleteSession
     /// Signs out: deletes the local secret, then the job `api.sign_out` runs.
     SignOut { op: u64, api: gn.account.Api, remote: bool }
     SaveSecret { store: str, gen: u64, value: str }
     DeleteSecret { store: str, gen: u64, account: str }
+    /// Removes what the database knows of the account, after `DeleteSecret` did its part.
+    Forget { store: str, gen: u64, account: str }
     LoadAchievements { store: str, account: str }
     ReadAchievements { store: str, account: str, id: str }
     /// `owners` are the accounts at the stores; `utc_offset` is for a system that does not know its time zone.
@@ -181,6 +190,8 @@ pub enum StoreJob {
     /// Makes a copy when the last daily one is a day old.
     DailyCopy
     MakeCopy
+    /// From the keeper to itself: reads a new copy back and gives it its name, while the database is in use again.
+    CheckCopy(gn.store.RawCopy)
     /// Puts the copy with this id in the place of the database, or an empty database without an id.
     ReplaceData(Option<str>)
 }

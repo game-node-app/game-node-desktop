@@ -362,6 +362,38 @@ When the account belongs to a Steam Family, the catalog SHALL read the games sha
 - **WHEN** a successful family sync no longer lists a previously shared game
 - **THEN** that entry loses its family-shared fact and disappears unless it is installed or owned
 
+### Requirement: Epic names are kept between syncs
+The Epic provider SHALL keep what Epic said of each catalog item, and SHALL ask in a sync only for items without a kept
+answer that is still good. An answer SHALL be good for at least four and at most seven days, and answers that came together
+SHALL NOT all expire at one moment. The provider SHALL keep only a name or a clear statement that the item is an add-on or a
+program. It SHALL keep no token and no account id, and SHALL delete the names when it ends the session at a sign-out. At most four
+questions for names SHALL run at the same time.
+
+#### Scenario: Nothing changed
+- **WHEN** the account syncs again and has the same games
+- **THEN** the provider asks for the list of owned games and for no name that is still good, and gives the same games
+
+#### Scenario: New game
+- **WHEN** the account has one more game than in the last sync
+- **THEN** the provider asks only for the name of that game
+
+#### Scenario: Item missing in an answer
+- **WHEN** Epic leaves an item out of its answer
+- **THEN** the item is not in the catalog of this sync and is asked again in the next one
+
+#### Scenario: Name changed at Epic
+- **WHEN** Epic changes the name of a game
+- **THEN** the first sync later than seven days after the last answer has the new name
+
+#### Scenario: Failure in the middle
+- **WHEN** a question for names fails after others were answered
+- **THEN** the sync fails with the same error as before and gives no partial catalog, and the next sync asks only for the
+  names that did not arrive
+
+#### Scenario: Storage does not work
+- **WHEN** the kept names cannot be read or saved
+- **THEN** the provider asks Epic for the names and the catalog is complete
+
 ### Requirement: Catalog failures are isolated
 A failed owned catalog fetch SHALL leave the previous owned facts unchanged. A failed family fetch SHALL leave the previous family facts unchanged and SHALL NOT fail the owned catalog or the installed scan. A completed sync SHALL replace only the fact set it covers.
 
@@ -672,3 +704,26 @@ the address of Lutris for that game. It SHALL have no account and no Install act
 #### Scenario: After the scan
 - **WHEN** a scan of Lutris ends
 - **THEN** the copy of the database is deleted and the database of Lutris is unchanged
+
+### Requirement: Linux package manager
+On Linux the plugin of the package manager SHALL list the visible desktop entries of the category Game whose program exists and
+whose entry belongs to exactly one installed package of pacman, dpkg or rpm. An entry with no package, with more than one
+package or with a diversion of dpkg SHALL be left out. The plugin SHALL ask dpkg about many entries in one question, and the
+name of one entry SHALL NOT change the package of another. When the package manager does not run or does not answer in time,
+the scan SHALL fail. When dpkg ends with an error that does not mean "no package", the scan SHALL also fail.
+
+#### Scenario: Many games on Debian or Ubuntu
+- **WHEN** a scan finds desktop entries of 100 games with usual names
+- **THEN** the plugin starts one program to learn their packages, not 100
+
+#### Scenario: An entry without a package
+- **WHEN** one of the entries belongs to no package
+- **THEN** that entry is left out, and the games of the other entries are listed
+
+#### Scenario: An odd file name
+- **WHEN** the name of an entry has a sign that dpkg reads as a pattern
+- **THEN** the plugin asks about that entry alone, and the packages of the other entries stay the same
+
+#### Scenario: The database of dpkg cannot be read
+- **WHEN** dpkg ends with an error because it cannot read its database
+- **THEN** the scan fails, and the installed games stay in the library

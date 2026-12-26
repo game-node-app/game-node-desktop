@@ -43,9 +43,14 @@ fn link_wait(c: Core) -> i64 {
     let wait = LINK_FIRST
     for _ in 1u64..std.num.clamp<u64>(c.link.fails, 1u64, 8u64) { wait *= 2 }
     wait = std.num.min(wait, LINK_MOST)
-    let own: i64 = c.link.fails.to_i64()
+    wait + (own_share(c) + c.link.fails.to_i64()) % (wait / 4 + 1)
+}
+
+/// A number that is another one on each computer.
+fn own_share(c: Core) -> i64 {
+    let own: i64 = 0
     for b in std.bytes.of_str(c.measured.device) { own += b.to_i64() }
-    wait + own % (wait / 4 + 1)
+    own
 }
 
 fn link_tick(mut c: Core) {
@@ -104,10 +109,10 @@ fn link_checked(mut c: Core, result: gn.account.Checked, restoring: bool) {
     c.dirty = true
 }
 
-/// The account that the interface shows. While the saved session waits for its check, that is the last one: the
-/// library on this computer does not need the server.
+/// The account that the interface shows. While the saved session waits for the keyring or for its check, that is the
+/// last one: the library on this computer needs neither.
 fn shown_auth(c: Core) -> gn.contract.AuthView {
-    if c.auth.restoring() && c.user is .Some(u) { return .SignedIn(u.clone()) }
+    if (c.auth.restoring() || early(c)) && c.user is .Some(u) { return .SignedIn(u.clone()) }
     c.auth.view()
 }
 

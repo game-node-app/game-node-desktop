@@ -27,10 +27,32 @@ fn t_lookup_op(m: Machine) -> u64 {
     for f in m.fx { match f { .Lookup { op, .. } => { out = op }, _ => {} } }
     out
 }
+/// Answers every question about store ids until none is left. The ids from `n` on have no game.
 fn t_match_all(mut m: Machine, n: u64) {
+    while !m.lookups.is_empty() { t_answer(mut m, t_open(m)[0], n) }
+}
+/// The open questions about store ids, the oldest one first.
+fn t_open(m: Machine) -> Vec<u64> {
+    let ops = m.lookups.keys()
+    ops.sort_by(|a, b| a.cmp(b))
+    ops
+}
+fn t_answer(mut m: Machine, op: u64, n: u64) {
+    let .Some(part) = m.lookups.lookup(op) else { assert false; return }
     let found: Vec<(str, Game)> = []
-    for i in 0..n { found.push(("$i", Game { id: 100u64 + i, name: "Match ${i + 10u64}" })) }
-    m.event(.LookedUp { op: t_lookup_op(m), category: 1u64, found, error: .None })
+    for uid in part.uids { let i = std.num.parse_u64(uid) ?? 0u64; if i < n { found.push((uid.clone(), Game { id: 100u64 + i, name: "Match ${i + 10u64}" })) } }
+    m.event(.LookedUp { op, category: part.category, found, error: .None, wait: 0 })
+}
+fn t_no_answer(mut m: Machine, op: u64, error: gn.contract.ApiError, wait: i64) { m.event(.LookedUp { op, category: 1u64, found: [], error: .Some(error), wait }) }
+/// Lets `seconds` go by, with a tick in each. Tells after how many seconds a question went out; 0 for none.
+fn t_wait_lookup(mut m: Machine, seconds: i64) -> i64 {
+    for n in 1i64..seconds + 1 { m.now += 1; m.send_waiting(); if !m.lookups.is_empty() { return n } }
+    0
+}
+fn t_platforms(m: Machine, game: u64) -> Vec<u64> {
+    let one: Set<u64> = Set.new()
+    let _ = one.insert(game)
+    platforms_of(m, one).lookup(game) ?? []
 }
 fn t_view(mut m: Machine) -> gn.contract.LibraryView { match m.view() { .Some(v) => v.clone(), .None => gn.contract.LibraryView {} } }
 
@@ -41,6 +63,21 @@ test "a scan fills the library and starts a lookup" {
     assert t_lookup_op(m) != 0u64
     t_match_all(mut m, 3u64)
     assert t_view(mut m).rows[0].title == "Match 10"
+}
+
+test "a library that is still read is not an empty one" {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam" }])
+    m.set_account("ana")
+    let v = t_view(mut m)
+    assert v.scanning && v.empty is .None && v.rows.is_empty()
+    assert v.scan_progress.len() == 2u64 && v.scan_progress.all(|p| p.state is .Waiting)
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    assert t_view(mut m).scanning && t_view(mut m).empty is .None
+    // Only a scan that found nothing makes it empty.
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [], error: .None })
+    let after = t_view(mut m)
+    assert !after.scanning && after.empty is .Some(.NoGames { .. })
 }
 
 test "the grid moves by lines and extends from the anchor" {
@@ -110,7 +147,7 @@ test "a bulk status skips games outside the library" {
     let m = t_library(3u64)
     t_match_all(mut m, 3u64)
     m.account_op = 77u64
-    m.event(.AccountSynced { op: 77u64, entries: [AccountEntry { id: "e", game_id: 101u64, status: .Some(.Playing) }], collections: [], error: .None })
+    m.event(.AccountSynced { op: 77u64, entries: [AccountEntry { id: "e", game_id: 101u64, status: .Some(.Playing) }], collections: [], error: .None, wait: 0 })
     m.apply(.SetStatus { keys: ["steam:0", "steam:1", "steam:2"], status: .Finished })
     let e = AccountEntry { id: "e", game_id: 101u64, status: .Some(.Playing) }
     m.event(.EntryRead { op: t_read_op(m), game_id: 101u64, entry: .Some(e.clone()), error: .None })
@@ -215,6 +252,12 @@ struct TServer {
     fail_writes: u64 = 0
     /// No request gets an answer.
     down: bool = false
+    /// The answer to a group; `lost`: the server did the work of the next group and its answer went away.
+    group: Option<BatchError> = .None
+    lost: bool = false
+    /// The requests for groups: a read for each 200 games, as `Api.entries_of` sends them, and the writes.
+    group_reads: u64 = 0
+    group_writes: u64 = 0
     writes: Vec<str> = []
     /// The most runs that had a request open at one time.
     most: u64 = 0
@@ -246,6 +289,8 @@ fn t_step(mut m: Machine, mut s: TServer) -> bool {
             match f {
                 .ReadEntry { op, game_id } => m.event(.EntryRead { op, game_id, entry: .None, error: .Some(.Unavailable) })
                 .CreateEntry { op, game_id, .. } | .UpdateEntry { op, game_id, .. } | .DeleteEntry { op, game_id, .. } => m.event(.EntryWritten { op, game_id, error: .Some(.Unavailable) })
+                .ReadEntries { op, .. } => m.event(.EntriesRead { op, entries: [], error: .Some(.Unavailable) })
+                .ChangeEntries { op, .. } => m.event(.EntriesChanged { op, error: .Some(.Unavailable) })
                 _ => { continue }
             }
             t_seen(m, mut s)
@@ -259,6 +304,20 @@ fn t_step(mut m: Machine, mut s: TServer) -> bool {
             .CreateEntry { op, game_id, status, collection_ids, .. } => { if !failed { t_put(mut s, game_id, status, collection_ids) }; m.event(.EntryWritten { op, game_id, error }) }
             .UpdateEntry { op, game_id, status, collection_ids, .. } => { if !failed { t_put(mut s, game_id, status, collection_ids) }; m.event(.EntryWritten { op, game_id, error }) }
             .DeleteEntry { op, game_id, .. } => { if !failed { let _ = s.entries.remove(game_id); s.writes.push("$game_id deleted") }; m.event(.EntryWritten { op, game_id, error }) }
+            .ReadEntries { op, game_ids } => {
+                s.group_reads += (game_ids.len() + 199u64) / 200u64
+                let entries: Vec<AccountEntry> = []
+                for id in game_ids { if s.entries.lookup(id) is .Some(e) { entries.push(e.clone()) } }
+                m.event(.EntriesRead { op, entries, error: if s.group is .Some(.NoRoute) { .Some(.NoRoute) } else { .None } })
+            }
+            .ChangeEntries { op, entry_ids, action } => {
+                s.group_writes += 1u64
+                assert entry_ids.len() <= BATCH_MOST
+                if s.group is .None { t_change(mut s, entry_ids, action) }
+                let error: Option<BatchError> = if s.lost { .Some(.Unavailable) } else { s.group }
+                s.lost = false
+                m.event(.EntriesChanged { op, error })
+            }
             _ => { continue }
         }
         t_seen(m, mut s)
@@ -266,7 +325,23 @@ fn t_step(mut m: Machine, mut s: TServer) -> bool {
     }
 }
 
-fn t_serve(mut m: Machine, mut s: TServer) { for _ in 0..1000u64 { if !t_step(mut m, mut s) { return } } }
+/// What the server does to a group: it leaves what the request does not name.
+fn t_change(mut s: TServer, entry_ids: Vec<str>, action: BatchAction) {
+    let ids: Set<str> = Set.new()
+    for id in entry_ids { ids.insert(id.clone()) }
+    for was in s.entries.values() {
+        let e = was.clone()
+        if !ids.contains(e.id) { continue }
+        match action {
+            .Status(x) => { e.status = .Some(x) }
+            .Collections { add, remove } => { e.collection_ids = moved(e.collection_ids, Change { game_id: 0u64, add: add.clone(), remove: remove.clone() }) }
+            .Favorite(_) => {}
+        }
+        s.entries.insert(e.game_id, e.clone())
+    }
+}
+
+fn t_serve(mut m: Machine, mut s: TServer) { for _ in 0..40000u64 { if !t_step(mut m, mut s) { return } } }
 
 fn t_status(s: TServer, game_id: u64) -> Option<gn.contract.EntryStatus> { match s.entries.lookup(game_id) { .Some(e) => e.status, .None => .None } }
 fn t_ids(s: TServer, game_id: u64) -> Vec<str> { match s.entries.lookup(game_id) { .Some(e) => e.collection_ids.clone(), .None => [] } }
@@ -276,7 +351,7 @@ fn t_shown(m: Machine, id: u64) -> str { match m.entry_of(id) { .Some(e) => std.
 
 fn t_entry_requests(m: Machine, from: u64) -> u64 {
     let n: u64 = 0
-    for k in from..m.fx.len() { if m.fx[k] is .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. } { n += 1u64 } }
+    for k in from..m.fx.len() { if m.fx[k] is .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. } | .ReadEntries { .. } | .ChangeEntries { .. } { n += 1u64 } }
     n
 }
 
@@ -287,7 +362,7 @@ fn t_account(mut s: TServer) -> Machine {
     let list: Vec<AccountEntry> = [AccountEntry { id: "e100", game_id: 100u64, status: .Some(.Playing), collection_ids: ["c1"] }, AccountEntry { id: "e101", game_id: 101u64, status: .Some(.Playing) }]
     for e in list { s.entries.insert(e.game_id, e.clone()) }
     m.account_op = 77u64
-    m.event(.AccountSynced { op: 77u64, entries: list, collections: [Collection { id: "c1", name: "Backlog" }, Collection { id: "c2", name: "Best" }], error: .None })
+    m.event(.AccountSynced { op: 77u64, entries: list, collections: [Collection { id: "c1", name: "Backlog" }, Collection { id: "c2", name: "Best" }], error: .None, wait: 0 })
     s.done = m.fx.len()
     m
 }
@@ -308,7 +383,8 @@ test "a second status change wins, and one write is enough" {
     m.apply(.SetStatus { keys: ["steam:0", "steam:1"], status: .Finished })
     m.apply(.SetStatus { keys: ["steam:0"], status: .Dropped })
     t_serve(mut m, mut s)
-    assert std.text.join(s.writes, "|") == "100 Dropped c1|101 Finished "
+    // The change of one game goes by itself, and the other one in the group.
+    assert std.text.join(s.writes, "|") == "100 Dropped c1" && s.group_writes == 1u64
     assert t_status(s, 100u64) == .Some(.Dropped) && t_status(s, 101u64) == .Some(.Finished)
     assert s.most == 1u64
     assert s.results.len() == 2u64 && s.results[0].changed == 2u64 && s.results[1].changed == 1u64 && s.results[1].status == .Some(.Dropped)
@@ -572,13 +648,13 @@ test "a game of a console searches only among the games of that console, and a n
     confirm_match(mut m)
 
     // One console, two of them, and PC with a console.
-    assert platforms_of(m, 2u64) == [119u64]
+    assert t_platforms(m, 2u64) == [119u64]
     choose(mut m, "emulated:b", .Some(2u64), false)
-    assert platforms_of(m, 2u64).len() == 2u64 && !platforms_of(m, 2u64).contains(PC)
+    assert t_platforms(m, 2u64).len() == 2u64 && !t_platforms(m, 2u64).contains(PC)
     choose(mut m, "manual:c", .Some(2u64), false)
-    assert platforms_of(m, 2u64).len() == 3u64 && platforms_of(m, 2u64)[0] == PC
+    assert t_platforms(m, 2u64).len() == 3u64 && t_platforms(m, 2u64)[0] == PC
     choose(mut m, "manual:c", .Some(3u64), false)
-    assert platforms_of(m, 3u64).is_empty()
+    assert t_platforms(m, 3u64).is_empty()
 }
 
 test "a guest without a connection does not look up store ids" {
@@ -666,4 +742,184 @@ test "duplicate games across stores combine into one row with copy switching" {
     m.apply(.SetCombineDuplicates(true))
     let v_comb = t_view(mut m)
     assert v_comb.rows.len() == 2u64 && v_comb.selected == ["steam:10"]
+}
+
+test "each answer about store ids stays when other questions fail" {
+    let m = t_library(1400u64)
+    assert m.lookups.len() == MAX_LOOKUPS && m.lookups.values_view().all(|l| l.uids.len() == LOOKUP_IDS)
+    let ops = t_open(m)
+    t_answer(mut m, ops[0], 1400u64)
+    assert m.autos.len() == LOOKUP_IDS
+    t_no_answer(mut m, ops[1], .Unavailable, 0)
+    // What was on its way when the line went is still good, but no new question starts.
+    t_answer(mut m, ops[2], 1400u64)
+    t_answer(mut m, t_open(m)[0], 1400u64)
+    assert m.lookups.is_empty() && m.autos.len() == LOOKUP_IDS * 3u64
+    // Soon one question tries it, and after its answer all go on from there.
+    let waited = t_wait_lookup(mut m, 60)
+    assert waited >= ASK_FIRST && waited <= ASK_FIRST * 5 / 4 + 1 && m.lookups.len() == 1u64
+    t_answer(mut m, t_open(m)[0], 1400u64)
+    assert m.lookups.len() == MAX_LOOKUPS
+    t_match_all(mut m, 1400u64)
+    assert m.autos.len() == 1400u64 && t_view(mut m).rows.all(|r| r.status is .Matched { .. })
+    let asked: u64 = 0
+    for f in m.fx { if f is .Lookup { .. } { asked += 1u64 } }
+    // 18 parts, and one of them twice.
+    assert asked == 19u64
+}
+
+test "a server that does not answer is asked less and less" {
+    let m = t_library(1400u64)
+    for op in t_open(m) { t_no_answer(mut m, op, .Unavailable, 0) }
+    // Three questions that failed together are one failure.
+    let waits: Vec<i64> = []
+    for _ in 0..9u64 {
+        waits.push(t_wait_lookup(mut m, 1000))
+        assert m.lookups.len() == 1u64
+        t_no_answer(mut m, t_open(m)[0], .Unavailable, 0)
+    }
+    assert waits[0] <= 7 && waits[1] >= 10 && waits[2] >= 20 && waits[8] >= ASK_MOST && waits[8] <= ASK_MOST * 5 / 4 + 1
+    // GameNode is back: nothing waits for the old time.
+    m.set_access(.Offline, true)
+    m.set_access(.Verified, false)
+    assert m.lookups.len() == MAX_LOOKUPS
+    t_match_all(mut m, 1400u64)
+    assert m.autos.len() == 1400u64
+}
+
+test "an answer that was lost before the connection came back stops nothing" {
+    let m = t_library(1400u64)
+    let old = t_open(m)
+    m.set_access(.Offline, true)
+    m.set_access(.Verified, false)
+    for op in old { t_no_answer(mut m, op, .Unavailable, 0) }
+    assert m.lookups.len() == MAX_LOOKUPS
+    t_match_all(mut m, 1400u64)
+    assert m.autos.len() == 1400u64
+}
+
+test "the time that GameNode asks for is kept" {
+    let m = t_library(1400u64)
+    let ops = t_open(m)
+    t_no_answer(mut m, ops[0], .Unavailable, 45)
+    t_no_answer(mut m, ops[1], .Unavailable, 0)
+    t_answer(mut m, ops[2], 1400u64)
+    // Not the scan, nor a connection that is back, comes before it.
+    m.now += 20
+    m.apply(.Scan)
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "$i", name: .Some("Game $i") } for i in 0..1400u64], error: .None })
+    m.set_access(.Offline, true)
+    m.set_access(.Verified, false)
+    assert m.lookups.is_empty()
+    let waited = t_wait_lookup(mut m, 100)
+    assert waited >= 25 && waited <= 37
+    // A clock that was set back makes nobody wait for the old time.
+    t_no_answer(mut m, t_open(m)[0], .Unavailable, 86_400)
+    m.now -= 1000
+    m.send_waiting()
+    assert !m.lookups.is_empty()
+}
+
+test "a refused question does not stop the others, and ends after a few tries" {
+    let m = t_library(400u64)
+    let bad = m.lookups.lookup(t_open(m)[0]) ?? Lookup {}
+    let tries: u64 = 0
+    for _ in 0..200u64 {
+        if m.lookups.is_empty() && t_wait_lookup(mut m, 1000) == 0 { break }
+        let op = t_open(m)[0]
+        if m.lookups.lookup(op) is .Some(l) && l.uids == bad.uids { tries += 1u64; t_no_answer(mut m, op, .Failed, 0) } else { t_answer(mut m, op, 400u64) }
+    }
+    assert m.autos.len() == 320u64 && tries == LOOKUP_TRIES
+    // The next scan asks again.
+    m.apply(.Scan)
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "$i", name: .Some("Game $i") } for i in 0..400u64], error: .None })
+    t_match_all(mut m, 400u64)
+    assert m.autos.len() == 400u64
+}
+
+test "a removed game that still waits for its question is not asked for" {
+    let m = t_library(400u64)
+    let uid = m.lookup_waiting[m.lookup_waiting.len() - 1u64].uids[0].clone()
+    m.apply(.RemoveEntry { key: "steam:$uid", allow_rediscovery: false })
+    t_match_all(mut m, 400u64)
+    assert m.autos.len() == 399u64 && !m.autos.contains(auto_key(1u64, uid))
+}
+
+test "covers leave room for the questions about store ids" {
+    let m = t_library(1400u64)
+    let most: u64 = 0
+    while !m.lookups.is_empty() {
+        let op = t_open(m)[0]
+        let .Some(part) = m.lookups.lookup(op) else { break }
+        let found: Vec<(str, Game)> = [(uid.clone(), Game { id: 100u64 + (std.num.parse_u64(uid) ?? 0u64), name: "G", cover_url: .Some("//images.igdb.com/igdb/image/upload/t_thumb/co1.jpg") }) for uid in part.uids]
+        m.event(.LookedUp { op, category: 1u64, found, error: .None, wait: 0 })
+        most = std.num.max(most, m.lookups.len() + m.cover_running.len())
+    }
+    assert most == MAX_COVERS && m.cover_running.len() == MAX_COVERS
+    let done: u64 = 0
+    while !m.cover_running.is_empty() { done += 1u64; let id = m.cover_running[0]; m.event(.CoverDone { game_id: id, file: .Some("$id.jpg") }) }
+    assert done == 1400u64
+}
+
+test "a read of the account library without an answer comes again soon, and loses nothing" {
+    let s = TServer {}
+    let m = t_account(mut s)
+    let list: Vec<AccountEntry> = [AccountEntry { id: "e101", game_id: 101u64, status: .Some(.Finished) }]
+    m.apply(.Scan)
+    let first = m.account_op
+    m.event(.AccountSynced { op: first, entries: [], collections: [], error: .Some(.Unavailable), wait: 0 })
+    assert m.account_op == 0u64 && m.account_entries.len() == 2u64
+    for _ in 0..4u64 { m.now += 1; m.send_waiting() }
+    assert m.account_op == 0u64
+    for _ in 0..4u64 { m.now += 1; m.send_waiting() }
+    let second = m.account_op
+    assert second != 0u64
+    // GameNode names a time. Not even a scan asks before it.
+    m.event(.AccountSynced { op: second, entries: [], collections: [], error: .Some(.Unavailable), wait: 60 })
+    m.scan_waiting = []
+    m.now += 50
+    m.apply(.Scan)
+    m.send_waiting()
+    assert m.account_op == 0u64
+    m.now += 30
+    m.send_waiting()
+    let third = m.account_op
+    assert third != 0u64
+    // What the user writes while the list is on its way is newer than the list.
+    put_account_entry(mut m, AccountEntry { id: "e100", game_id: 100u64, status: .Some(.Dropped) })
+    m.event(.AccountSynced { op: third, entries: list, collections: [], error: .None, wait: 0 })
+    assert t_shown(m, 100u64) == "Dropped " && t_shown(m, 101u64) == "Finished "
+    // A refusal waits for the next scan.
+    m.scan_waiting = []
+    m.apply(.Scan)
+    m.event(.AccountSynced { op: m.account_op, entries: [], collections: [], error: .Some(.Failed), wait: 0 })
+    for _ in 0..1000u64 { m.now += 1; m.send_waiting() }
+    assert m.account_op == 0u64 && m.account_entries.len() == 2u64
+}
+
+/// Answers one question as `t_answer` does, with a cover in between.
+fn t_answer_and_cover(mut m: Machine, n: u64) {
+    t_answer(mut m, t_open(m)[0], n)
+    if !m.cover_running.is_empty() { let id = m.cover_running[0]; m.event(.CoverDone { game_id: id, file: .Some("$id.jpg") }) }
+}
+
+test "the answers of a first match make the rows once for each picture, and the last one settles" {
+    let m = t_library(1400u64)
+    let _ = t_view(mut m)
+    let made = m.generation
+    while m.lookup_waiting.len() > 0u64 { t_answer_and_cover(mut m, 1400u64) }
+    assert m.generation == made
+    // What the user sees is up to date all the same.
+    let v = t_view(mut m)
+    assert m.generation == made + 1u64 && v.rows.filter(|r| r.status.game_id() is .Some(_)).len() == m.autos.len()
+    // A selection still hears of its match at once.
+    let last = m.lookups.lookup(t_open(m)[0]) ?? Lookup {}
+    m.apply(.Select { key: "steam:${last.uids[0]}", mode: .Replace })
+    m.fx.clear()
+    t_answer(mut m, t_open(m)[0], 1400u64)
+    assert !m.lookups.is_empty() && t_read_op(m) != 0u64
+    // The answer that ends the match settles, also when it is a failure.
+    m.apply(.ClearSelection)
+    while !m.lookups.is_empty() { t_no_answer(mut m, t_open(m)[0], .Unavailable, 0) }
+    assert !m.rows_stale
 }

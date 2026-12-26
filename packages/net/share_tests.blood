@@ -1,0 +1,17 @@
+/// Which requests may use a connection again on Windows. The client itself does not run in these tests.
+namespace gn.net
+
+shareable extern service Rule {
+    @target(os = "linux", os = "windows")
+    fn may_share(method: [u8], agent: [u8]) -> i32 = "blood_net_may_share"
+}
+
+fn shares(method: str, agent: str) -> bool needs { Rule } { Rule.may_share(method, agent) != 0i32 }
+
+test "only the reads of the app share connections" {
+    provide { Rule } {
+        assert shares("GET", "GameNode-Desktop") && shares("GET", "GameNode-Desktop/0.3.0") && shares("HEAD", "GameNode-Desktop/0.3.0")
+        for m in ["POST", "PUT", "PATCH", "DELETE", "get", ""] { assert !shares(m, "GameNode-Desktop/0.3.0") }
+        for a in ["", "GameNode", "GameNode-Desktopper/1", "Mozilla/5.0", "Mozilla/5.0 GameNode-Desktop/1"] { assert !shares("GET", a) }
+    }
+}

@@ -52,6 +52,23 @@ On startup the application SHALL restore a persisted session and obtain the sign
 - **WHEN** the application restarts with a valid stored credential and GameNode is reachable
 - **THEN** it shows the signed-in user and their library without another browser sign-in
 
+#### Scenario: Keyring answers late
+- **WHEN** the application restarts for a signed-in user and the keyring is slow or waits for its password
+- **THEN** it shows that user and their cached library at once, sends nothing to GameNode, and goes on when the session is read
+- **AND** saving changes and closing the application do not wait for the keyring
+
+#### Scenario: Keyring has no session
+- **WHEN** the keyring answers that there is no session, or cannot be read
+- **THEN** the application hides the cached library of the last account and opens the guest library, with the sign-in page in view
+
+#### Scenario: Nobody was signed in
+- **WHEN** the application starts and no last account is known
+- **THEN** the guest library opens after the keyring told that there is no session
+
+#### Scenario: Sign-out before the session is read
+- **WHEN** the user signs out while the keyring did not answer yet
+- **THEN** the library of the account is hidden at once, and the session is ended here and at GameNode when the keyring answers
+
 #### Scenario: Session is rejected
 - **WHEN** GameNode rejects the restored credential as invalid or expired
 - **THEN** the application clears the rejected local credential, hides the cached library of that account, and offers sign-in or going on without an account

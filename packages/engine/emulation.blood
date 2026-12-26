@@ -4,6 +4,14 @@ namespace gn.engine
 
 pub const EMULATED: str = gn.contract.EMULATED_PROVIDER
 
+/// The questions about titles at the same time. Covers and lookups come first: one worker stays free for the user.
+const TITLES_AT_ONCE: u64 = 4
+const WORKERS_USED: u64 = 5
+/// GameNode answers 300 searches a minute for one address. The rest is for the searches of the user, and for a clock
+/// that differs a little.
+const TITLES_A_MINUTE: u64 = 240
+const TITLE_MINUTE: i64 = 62
+
 /// An emulator with what the last search saw.
 struct Emulator { row: gn.store.Emulator, available: bool = true, cores: Vec<(str, str)> = [] }
 
@@ -18,9 +26,21 @@ pub struct Emulation {
     games: Map<str, gn.store.EmulatedGame> = Map.new()
     /// The answers of the catalog for the account.
     matches: Map<str, gn.store.EmulatedMatch> = Map.new()
-    /// The games that wait for the catalog.
+    /// The games that wait for the catalog. Those before `next_title` had their turn, and those before `next_id` have no id to ask for.
     unasked: Vec<str> = []
+    next_title: u64 = 0
+    next_id: u64 = 0
+    /// The games of `unasked` by title and console: one answer is for all of them.
+    same: Map<str, Vec<str>> = Map.new()
+    /// The games whose turn comes again: an id can still come for them, or their question failed.
+    later: Vec<str> = []
+    /// A question about ids is on its way.
     asking: bool = false
+    /// The titles that are on their way, as in `same`, and when each question of the last minute left.
+    titles: Set<str> = Set.new()
+    sent: Vec<i64> = []
+    /// The last question had no answer.
+    failing: bool = false
     rec: Recognition = Recognition {}
     /// When the games without an answer are looked for again.
     next_plan: i64 = 0
@@ -103,6 +123,8 @@ fn emulation_boot(mut c: Core, d: gn.store.EmulationDocs) {
 fn emulated_loaded(mut c: Core, list: Vec<gn.store.EmulatedMatch>, member: str) {
     c.emulation.matches = Map.new()
     c.emulation.asking = false
+    c.emulation.titles = Set.new()
+    c.emulation.failing = false
     c.emulation.next_match = 0
     for x in list { c.emulation.matches.insert(x.id.clone(), x.clone()) }
     progress_account(mut c, member)
@@ -120,7 +142,7 @@ fn emulated_shown(mut c: Core) {
 
 fn emulation_tick(mut c: Core) {
     // An id that GameNode did not know can have a game by now.
-    if c.now >= c.emulation.next_plan { c.emulation.next_plan = c.now + ID_RETRY / 4; plan_matches(mut c) } else { ask_match(mut c) }
+    if c.now >= c.emulation.next_plan { c.emulation.next_plan = c.now + ID_RETRY / 4; plan_matches(mut c) } else { look_again(mut c); ask_match(mut c) }
     hash_next(mut c)
     recognise_next(mut c)
 }
@@ -508,44 +530,75 @@ fn holds_for(x: gn.store.EmulatedMatch, g: gn.store.EmulatedGame) -> bool { x.co
 /// Nothing is left to ask about the game. An answer for its title does not count while its id can still tell more.
 fn answered(c: Core, g: gn.store.EmulatedGame) -> bool { c.emulation.matches.get_view(g.id) is .Some(x) && holds_for(x, g) && (x.achievements is .Some(_) || !asks_id(c, g)) }
 
+/// Two files with the same key have the same answer.
+fn title_key(title: str, console: str) -> str { "$console\n$title" }
+
 /// Puts the games without an answer into the queue.
 fn plan_matches(mut c: Core) {
     let list: Vec<str> = []
+    let same: Map<str, Vec<str>> = Map.new()
     if !c.m.account.is_empty() {
         for g in c.emulation.games.values_view() {
             if g.missing is .Some(_) || answered(c, g) || emulated_game(c, g.id) is .None || c.m.chosen.contains(g.key()) || has_code(g) { continue }
             list.push(g.id.clone())
+            same.push_entry(title_key(shown_title(g), g.console), g.id.clone())
         }
     }
     c.emulation.unasked = list
+    c.emulation.same = same
+    c.emulation.later = []
+    c.emulation.next_title = 0u64
+    c.emulation.next_id = 0u64
     ask_match(mut c)
 }
 
-/// Asks about many ids at once, and then about one title at a time.
+/// The games that wait have another turn when all others had theirs. Only the clock asks for this: an answer must not
+/// look at all games.
+fn look_again(mut c: Core) {
+    if c.emulation.later.is_empty() || c.emulation.next_title < c.emulation.unasked.len() { return }
+    c.emulation.unasked = std.mem.take(mut c.emulation.later)
+    c.emulation.next_title = 0u64
+    c.emulation.next_id = 0u64
+}
+
+/// Asks about many ids at once, and then about some titles at the same time.
 fn ask_match(mut c: Core) {
     if c.emulation.asking || c.emulation.unasked.is_empty() || c.now < c.emulation.next_match || c.m.account.is_empty() { return }
     if c.link.offline || !(c.m.access is .Guest || c.auth.verified() is .Some(_)) { return }
     if ask_ids(mut c) { return }
-    let later = false
-    for id in c.emulation.unasked {
+    let now = c.now
+    c.emulation.sent.retain(|at| at <= now && now - at < TITLE_MINUTE)
+    // After a failure one question goes alone, until the catalog answers again.
+    let busy = std.num.min(c.m.cover_running.len() + c.m.lookups.len(), WORKERS_USED - 1u64)
+    let most = if c.emulation.failing { 1u64 } else { std.num.min(WORKERS_USED - busy, TITLES_AT_ONCE) }
+    while c.emulation.next_title < c.emulation.unasked.len() {
+        if c.emulation.titles.len() >= most || c.emulation.sent.len() >= TITLES_A_MINUTE { return }
+        let id = c.emulation.unasked[c.emulation.next_title].clone()
+        c.emulation.next_title += 1u64
         let .Some(g) = emulated_game(c, id) else { continue }
         if answered(c, g) { continue }
-        if waits_for_id(c, g) { later = true; continue }
-        c.emulation.asking = true
+        if waits_for_id(c, g) { c.emulation.later.push(id); continue }
+        if !c.emulation.titles.insert(title_key(shown_title(g), g.console)) { continue }
+        c.emulation.sent.push(now)
         c.jobs.push(.Emulation(.Match { api: api_of(c), account: c.m.account.clone(), title: shown_title(g), console: g.console.clone() }))
-        return
     }
-    if !later { c.emulation.unasked = [] }
+    if c.emulation.titles.len() == 0u64 && c.emulation.later.is_empty() { c.emulation.unasked = []; c.emulation.same = Map.new() }
 }
 
 fn emulated_matched(mut c: Core, account: str, title: str, console: str, game: Option<gn.library.Game>, failed: bool) {
     // `emulated_loaded` lets the next account ask.
     if account != c.m.account { return }
-    c.emulation.asking = false
-    if failed { c.emulation.next_match = c.now + MEASURED_RETRY; return }
+    let key = title_key(title, console)
+    let _ = c.emulation.titles.remove(key)
+    c.emulation.failing = failed
+    let ids = c.emulation.same.lookup(key) ?? []
+    if failed {
+        c.emulation.next_match = c.now + MEASURED_RETRY
+        for id in ids { c.emulation.later.push(id.clone()) }
+        return
+    }
     let list: Vec<gn.store.EmulatedMatch> = []
-    // Two files of one game have the same answer.
-    for id in c.emulation.unasked {
+    for id in ids {
         let .Some(g) = emulated_game(c, id) else { continue }
         if shown_title(g) != title || g.console != console { continue }
         // The answer for the id came first.
@@ -559,13 +612,10 @@ fn emulated_matched(mut c: Core, account: str, title: str, console: str, game: O
 fn keep_matches(mut c: Core, list: Vec<gn.store.EmulatedMatch>) {
     if list.is_empty() { return }
     let known: Vec<(str, Option<gn.library.Game>)> = []
-    let ids: Set<str> = Set.new()
     for x in list {
-        let _ = ids.insert(x.id.clone())
         c.emulation.matches.insert(x.id.clone(), x.clone())
         known.push((gn.contract.entry_key(EMULATED, x.id), x.game.clone()))
     }
-    c.emulation.unasked.retain(|id| !ids.contains(id))
     c.writes.push(.Write([.EmulatedMatches { account: c.m.account.clone(), list: list.clone() }]))
     c.m.set_inferred_all(known)
     measured_moved(mut c)

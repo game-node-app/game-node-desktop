@@ -127,10 +127,12 @@ pub fn run_job(move job: Job) needs { Inbox, Stores, gn.plugin_host.Services, st
         .ReadMeasured { gen, api } => read_measured_job(gen, api)
         .SendMeasured { gen, api, device, list } => send_measured_job(gen, api, device, list)
         .Achievements { store, start, gen, session, ids, pt_br } => Inbox.put(.Achievements { store: store.clone(), gen, results: Stores.achievements(start, session, ids, pt_br) })
-        .Icons { covers, hosts, urls } => {
-            let results: Vec<(str, Option<str>)> = [(u.clone(), icon(u, covers, hosts)) for u in urls]
+        .Icons { covers, hosts, urls, ask } => {
+            let results: Vec<(str, Option<str>)> = []
+            let line = Line {}
+            for u in urls { results.push((u.clone(), icon(u, covers, hosts, ask && line.misses < SILENT, mut line))) }
             let fetched = results.any(|x| x.1 is .Some(_))
-            Inbox.put(.Icons(move results))
+            Inbox.put(.Icons { list: move results, silent: if line.misses >= SILENT && !line.heard { hosts.clone() } else { [] } })
             if fetched { Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS"))) }
         }
         .MeasureIcons(covers) => Inbox.put(.IconBytes(folder_bytes("$covers/$ICONS")))
@@ -180,14 +182,18 @@ fn save_picture(dir: str, name: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs 
     try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/$name", bytes)?; true } catch { _ => false }
 }
 
+/// What a failure of a group says about the session and the connection.
+fn batch_trouble(e: Option<gn.library.BatchError>) -> Option<gn.contract.ApiError> { match e { .Some(.Rejected) => .Some(.Rejected), .Some(.Unavailable) => .Some(.Unavailable), _ => .None } }
+
 fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) needs { Inbox, gn.net.Http, std.sys.Fs } {
     let error: Option<gn.contract.ApiError> = .None
     match effect {
         .SyncAccount(op) => {
             let entries: Vec<gn.library.AccountEntry> = []
             let collections: Vec<gn.library.Collection> = []
-            try { entries = api.entries()?; collections = api.collections()? } catch { e => { error = .Some(e) } }
-            event(.AccountSynced { op, entries, collections, error })
+            let wait: i64 = 0
+            try { let (e, c) = api.account_library()?; entries = e; collections = c } catch { gn.library.Refusal { why, wait: w } => { error = .Some(why); wait = w } }
+            event(.AccountSynced { op, entries, collections, error, wait })
         }
         .SyncFavorites(op) => {
             let ids: Vec<u64> = []
@@ -199,10 +205,17 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
             error = match why { .Some(.Rejected) => .Some(.Rejected), .Some(.Unavailable) => .Some(.Unavailable), _ => .None }
             event(.FavoritePushed { op, game_id, favorite, error: why })
         }
+        .PushFavorites { op, list } => {
+            let done: Vec<(u64, bool)> = []
+            let why: Option<gn.library.BatchError> = try { api.set_favorites(list, mut done)?; .None } catch { e => .Some(e) }
+            error = batch_trouble(why)
+            event(.FavoritesPushed { op, done, error: why })
+        }
         .Lookup { op, category, uids } => {
             let found: Vec<(str, gn.library.Game)> = []
-            try { found = api.lookup(category, uids)? } catch { e => { error = .Some(e) } }
-            event(.LookedUp { op, category, found, error })
+            let wait: i64 = 0
+            try { found = api.lookup_when(category, uids)? } catch { gn.library.Refusal { why, wait: w } => { error = .Some(why); wait = w } }
+            event(.LookedUp { op, category, found, error, wait })
         }
         .Search { op, query, purpose } => {
             let games: Vec<gn.library.Game> = []
@@ -231,6 +244,17 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
         .DeleteEntry { op, game_id, entry_id } => {
             try { api.delete_entry(entry_id)? } catch { e => { error = .Some(e) } }
             event(.EntryWritten { op, game_id, error })
+        }
+        .ReadEntries { op, game_ids } => {
+            let entries: Vec<gn.library.AccountEntry> = []
+            let why: Option<gn.library.BatchError> = try { entries = api.entries_of(game_ids)?; .None } catch { e => .Some(e) }
+            error = batch_trouble(why)
+            event(.EntriesRead { op, entries, error: why })
+        }
+        .ChangeEntries { op, entry_ids, action } => {
+            let why: Option<gn.library.BatchError> = try { api.change_entries(entry_ids, action)?; .None } catch { e => .Some(e) }
+            error = batch_trouble(why)
+            event(.EntriesChanged { op, error: why })
         }
         .ListCollections(op) => {
             let list: Vec<gn.library.Collection> = []
@@ -286,14 +310,25 @@ fn draws(exe: str, card: gn.contract.Card, file: str) -> bool needs { gn.os.Desk
 const ICONS: str = "achievement-icons"
 const MAX_ICON: u64 = 1_048_576
 
-/// Keeps one picture under its address hash. Only hosts the store names are asked.
-fn icon(url: str, covers: str, hosts: Vec<str>) -> Option<str> needs { gn.net.Http, std.sys.Fs } {
+/// After this many pictures in a row without an answer, a job asks for no more: each one can take 20 seconds.
+const SILENT: u64 = 2
+
+/// What a job knows about its server: the requests in a row that nobody answered, and whether one was.
+struct Line { misses: u64 = 0, heard: bool = false }
+
+/// Keeps one picture under its address hash. Only hosts the store names are asked, and none without `ask`.
+fn icon(url: str, covers: str, hosts: Vec<str>, ask: bool, mut line: Line) -> Option<str> needs { gn.net.Http, std.sys.Fs } {
     if !url.starts_with("https://") { return .None }
     let host = try { gn.net.Url.parse(url)?.host } catch { _ => return .None }
     if !hosts.contains(std.text.lower(host)) { return .None }
     let name = "${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(url)))}.img"
     if std.sys.Fs.exists("$covers/$ICONS/$name") ?? false { return .Some("$ICONS/$name") }
-    let r = try { gn.net.Http.send(gn.net.Request { url: url.clone(), max_bytes: MAX_ICON, total_ms: 20_000 })? } catch { _ => return .None }
+    if !ask { return .None }
+    let r = try { gn.net.Http.send(gn.net.Request { url: url.clone(), max_bytes: MAX_ICON, total_ms: 20_000 })? } catch {
+        // A connection that broke is no silence: the next picture may come.
+        gn.net.NetError { why } => { line.misses = if why is .Timeout | .Connect | .Dns { line.misses + 1u64 } else { 0u64 }; return .None }
+    }
+    line = Line { heard: true }
     let kind = r.header("content-type") ?? ""
     if !r.ok() || !kind.starts_with("image/") || kind.starts_with("image/svg") { return .None }
     if save_picture("$covers/$ICONS", name, r.body) { .Some("$ICONS/$name") } else { .None }

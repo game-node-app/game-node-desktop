@@ -1,7 +1,8 @@
 /// Copies of the database file, and the way back to one.
 ///
 /// Everything here works on a closed database: the caller owns the file, and nobody else has it open. With
-/// the write-ahead log folded in and the file closed, its bytes are the whole database.
+/// the write-ahead log folded in and the file closed, its bytes are the whole database. Only `finish_copy` is
+/// different: it works on the copy, so the database can be in use again.
 ///
 /// Files beside the database `F`, where `S` is a time such as `20261224-093000`:
 ///
@@ -170,30 +171,51 @@ pub fn is_lost(file: str, dir: str) -> bool needs { std.sys.Fs } {
 
 // --- copies --------------------------------------------------------------------------------------
 
+/// The bytes of a copy that nobody read back yet. They are in a file that no list shows and that `settle` removes.
+pub struct RawCopy { pub dir: str, pub name: str, pub reason: gn.contract.CopyReason, pub spare: str }
+
+fn RawCopy.part(c: RawCopy) -> str { "${c.dir}/${c.name}$PART" }
+
 /// Copies the database `file` to the folder `dir`. A copy gets its name only after it was read back. Old
 /// copies then go, but never the one with the id `spare`.
 pub fn make_copy(file: str, dir: str, r: gn.contract.CopyReason, at: i64, free: Option<u64>, spare: str) needs { std.sys.Fs, std.sys.Clock } fails { gn.contract.CopyProblem } {
+    finish_copy(take_copy(file, dir, r, at, free, spare)?)?
+}
+
+/// The first half of `make_copy`, and the only one that needs the database closed. Only one copy at a time may be
+/// between the two halves, and no `replace_data` or `settle`: they remove what is only half made.
+pub fn take_copy(file: str, dir: str, r: gn.contract.CopyReason, at: i64, free: Option<u64>, spare: str) -> RawCopy needs { std.sys.Fs, std.sys.Clock } fails { gn.contract.CopyProblem } {
     let bytes = try { std.sys.Fs.make_dir_all(dir)?; length(file)? + length("$file-wal")? } catch { e => fail problem_of(e) }
     need_room(bytes, free)?
     let sessions = try { sessions_in(file)? } catch { e => fail trouble_with(e) }
     let when = at
     while (there("$dir/${copy_name(when, r, sessions)}") ?? false) && when < at + 60 { when += 1 }
-    let name = copy_name(when, r, sessions)
-    let part = "$dir/$name$PART"
+    let raw = RawCopy { dir: dir.clone(), name: copy_name(when, r, sessions), reason: r, spare: spare.clone() }
+    let part = raw.part()
     drop_all(part)
-    let made = try {
+    let taken = try {
         // The log must be in the file now, or the copy would miss the newest changes.
         if length("$file-wal")? > 0u64 { fail gn.contract.CopyProblem.Failed }
         let _ = std.sys.Fs.copy_file(file, part)?
+        Option<gn.contract.CopyProblem>.None
+    } catch { std.sys.IoError { kind, path } => .Some(problem_of(std.sys.IoError { kind, path })), _ => .Some(.Failed) }
+    if taken is .Some(p) { drop_all(part); fail p }
+    raw
+}
+
+/// The second half: reads the copy back, gives it its name and removes the old ones. It does not touch the database.
+pub fn finish_copy(c: RawCopy) needs { std.sys.Fs, std.sys.Clock } fails { gn.contract.CopyProblem } {
+    let part = c.part()
+    let made = try {
         check_whole(part)?
         flush(part)?
-        std.sys.Fs.rename(part, "$dir/$name")?
-        flush_names("$dir/$name")
+        std.sys.Fs.rename(part, "${c.dir}/${c.name}")?
+        flush_names("${c.dir}/${c.name}")
         Option<gn.contract.CopyProblem>.None
     } catch { std.sys.IoError { kind, path } => .Some(problem_of(std.sys.IoError { kind, path })), gn.contract.CopyProblem.Damaged => .Some(.Damaged), _ => .Some(.Failed) }
     drop_all(part)
     if made is .Some(p) { fail p }
-    prune(dir, r, name, spare)
+    prune(c.dir, c.reason, c.name, c.spare)
 }
 
 // --- the way back --------------------------------------------------------------------------------

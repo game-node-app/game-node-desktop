@@ -97,7 +97,7 @@ pub fn run_store(job: StoreJob, mut saving: Saving) needs { Inbox, sql.Db, gn.os
             Inbox.put(.Summary { period, days, unlocked })
         }
         .Log { dir, name, lines } => write_log(dir, name, lines)
-        // `closed_job` does these.
-        .ListCopies | .DailyCopy | .MakeCopy | .ReplaceData(_) => {}
+        // `closed_job` does these, and `keep_task` the check.
+        .ListCopies | .DailyCopy | .MakeCopy | .ReplaceData(_) | .CheckCopy(_) => {}
     }
 }

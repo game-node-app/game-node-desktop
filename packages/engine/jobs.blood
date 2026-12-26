@@ -181,6 +181,8 @@ pub enum StoreJob {
     /// Makes a copy when the last daily one is a day old.
     DailyCopy
     MakeCopy
+    /// From the keeper to itself: reads a new copy back and gives it its name, while the database is in use again.
+    CheckCopy(gn.store.RawCopy)
     /// Puts the copy with this id in the place of the database, or an empty database without an id.
     ReplaceData(Option<str>)
 }

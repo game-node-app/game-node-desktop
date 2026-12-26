@@ -90,3 +90,130 @@ test "the manifest is good and leaves out the packages of launchers" {
         assert skip.len() == LAUNCHERS.len()
     }
 }
+
+/// A `dpkg-query` with an answer for each path; it ends as the real one does. `end` takes the place of its status.
+/// The log has the paths of each question about owners.
+layer Dpkg(move log: std.sync.Shared<std.sync.Mutex<Vec<Vec<str>>>>, owned: Map<str, str>, end: Option<std.sys.Output>): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.program != "dpkg-query" { fail std.sys.io(.NotFound, cmd.program) }
+        let answer = std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" }
+        if cmd.args[0] != "-S" { return answer }
+        let paths = cmd.args[2..cmd.args.len()].to_vec()
+        let english = (cmd.env ?? []).contains("LC_ALL=C")
+        for p in paths {
+            if owned.lookup(p) is .Some(lines) { answer.stdout.push(if english { lines } else { std.text.replace(lines, "from: ", "из ") }) } else { answer.status = .Code { code: 1 } }
+        }
+        std.sync.Shared.with_mutex(log, |mut l| { l.push(paths.clone()) })
+        if end is .Some(e) { std.sys.Output { status: e.status, stdout: answer.stdout, stderr: "", timed_out: e.timed_out } } else { answer }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(.NotFound, "") }
+    fn pid() -> u32 { 1u32 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { fail std.os.Errno { code: std.os.ESRCH } }
+    fn ignore_sigpipe() { }
+    fn exit(code: u8) { }
+}
+
+const APPS: str = "/usr/share/applications"
+
+/// Debian with one game for each name of a desktop entry.
+fn debian(names: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for d in ["/etc", APPS, "/usr/games"] { std.sys.Fs.make_dir_all(d)? }
+    std.sys.Fs.write("/etc/os-release", std.bytes.of_str("ID=debian\n"))?
+    std.sys.Fs.write("/usr/games/quest", std.bytes.of_str("\x7fELF"))?
+    for n in names { std.sys.Fs.write("$APPS/$n.desktop", std.bytes.of_str("[Desktop Entry]\nType=Application\nName=$n\nExec=quest\nCategories=Game;\n"))? }
+}
+
+/// What a scan of `names` finds, as "package entry", and the paths of each question.
+fn scanned(names: Vec<str>, owned: Map<str, str>, end: Option<std.sys.Output>) -> (Vec<str>, Vec<Vec<str>>) needs { std.sys.Env, std.sys.Fs } fails { gn.plugin.Fault, std.sys.IoError } {
+    debian(names)?
+    let log = std.sync.Shared.new_mutex<Vec<Vec<str>>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    let found = provide { Dpkg(std.sync.Shared.share(log), owned, end) } { scan("/usr/games", english())? }
+    (["${r.id} ${r.name ?? ""}" for r in found.records], std.sync.Shared.with_mutex(log, |mut l| l.clone()))
+}
+
+test "one question tells the packages of all games" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let names = ["game$n" for n in 0u64..20u64]
+        let owned: Map<str, str> = Map.new()
+        // The last game has no package, which ends the program with an error.
+        for n in 0u64..19u64 { owned.insert("$APPS/game$n.desktop", "game$n:amd64: $APPS/game$n.desktop\n") }
+        let (found, asked) = scanned(names, owned, .None)?
+        assert found.len() == 19u64
+        assert asked.len() == 1u64 && asked[0].len() == 20u64
+    } }
+}
+
+test "an odd file does not change the package of another one" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let owned: Map<str, str> = Map.new()
+        for (name, lines) in [
+            ("a", "one: $APPS/a.desktop\n")
+            ("b: x", "two:i386: $APPS/b: x.desktop\n")
+            ("c", "one, two: $APPS/c.desktop\n")
+            ("d", "diversion by two from: $APPS/d.desktop\ndiversion by two to: $APPS/e.desktop\nfour: $APPS/d.desktop\n")
+            ("e", "diversion by two from: $APPS/d.desktop\ndiversion by two to: $APPS/e.desktop\n")
+            ("f", "local diversion from: $APPS/f.desktop\nlocal diversion to: $APPS/a.old\nfive: $APPS/f.desktop\n")
+            ("g*", "six: $APPS/g*.desktop\nsix: $APPS/a.desktop\n")
+            ("h[1]", "seven: $APPS/h1.desktop\n")
+            ("z", "eight: $APPS/z.desktop\n")
+        ] { owned.insert("$APPS/$name.desktop", lines.clone()) }
+        let (found, asked) = scanned(["a", "b: x", "c", "d", "e", "f", "g*", "h[1]", "i\none: ", "j?", "z"], owned, .None)?
+        assert found == ["one a", "two b: x", "seven h[1]", "eight z"]
+        // A pattern is a question of its own.
+        let alone = [q[0].clone() for q in asked if q.len() == 1u64]
+        assert alone == ["$APPS/g*.desktop", "$APPS/h[1].desktop", "$APPS/j?.desktop"]
+        assert asked.len() == 4u64
+    } }
+    // Files in memory cannot have this name.
+    let log = std.sync.Shared.new_mutex<Vec<Vec<str>>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Dpkg(std.sync.Shared.share(log), Map.new(), .None) } { assert owners(.Dpkg, ["/a\\b", "/c"], [])?.len() == 2u64 }
+    assert std.sync.Shared.with_mutex(log, |mut l| l.clone()) == [["/a\\b"], ["/c"]]
+}
+
+fn fails(names: Vec<str>, owned: Map<str, str>, end: std.sys.Output) -> bool needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    try { let _ = scanned(names, owned, .Some(end.clone()))?; false } catch { gn.plugin.Fault { code, .. } => code == "package_manager", std.sys.IoError { kind, path } => fail std.sys.io(kind, path) }
+}
+
+test "a scan fails when dpkg does not answer" {
+    provide { std.sys.Host } {
+        let owned: Map<str, str> = Map.new()
+        owned.insert("$APPS/a.desktop", "one: $APPS/a.desktop\n")
+        let end = std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "" }
+        // A pattern has its own question.
+        let both: Vec<Vec<str>> = [["a", "b"], ["b?"]]
+        for names in both {
+            provide { std.sys.MemFs } {
+                assert !fails(names, owned, end)?
+                end.timed_out = true
+                assert fails(names, owned, end)?
+                end.timed_out = false
+                for status in [std.sys.Exit.Code { code: 2 }, std.sys.Exit.Code { code: 127 }, std.sys.Exit.Signal { number: 9 }, std.sys.Exit.Unknown] {
+                    end.status = status
+                    assert fails(names, owned, end)?
+                }
+                end.status = .Code { code: 1 }
+            }
+        }
+        // It says that each file has a package and leaves one out.
+        end.status = .Code { code: 0 }
+        provide { std.sys.MemFs } { assert fails(["a", "b"], owned, end)? }
+    }
+}
+
+test "a question stays below the limit of a command line" {
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        let long = "x".repeat(200u64)
+        let names = ["$long$n" for n in 1000u64..1700u64]
+        let owned: Map<str, str> = Map.new()
+        for n in names { owned.insert("$APPS/$n.desktop", "p${n[200u64..204u64]}: $APPS/$n.desktop\n") }
+        let (found, asked) = scanned(names, owned, .None)?
+        assert found.len() == 700u64 && asked.len() == 3u64
+        for q in asked {
+            let size: u64 = 0
+            for p in q { size += p.len() + 9u64 }
+            assert size <= QUESTION_MOST
+        }
+    } }
+}

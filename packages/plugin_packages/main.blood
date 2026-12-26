@@ -1,8 +1,8 @@
 /// The program of the plugin for Linux packages. The app starts it, asks, and closes it.
 namespace gn.packages
 
-layer gn.plugin_sdk.Store.Packages(search: str): gn.plugin_sdk.Store needs { std.sys.Fs, std.sys.Process } {
-    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { scan(search)? }
+layer gn.plugin_sdk.Store.Packages(search: str, env: Vec<str>): gn.plugin_sdk.Store needs { std.sys.Fs, std.sys.Process } {
+    fn scan(last: Map<str, Map<str, str>>) -> gn.plugin.ScanAnswer fails { gn.plugin.Fault } { scan(search, env)? }
     fn session(credential: str) -> gn.plugin.Session fails { gn.plugin.Fault } { fail gn.plugin.fault("unsupported", "session") }
     fn owned(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [] }
     fn shared(session: gn.plugin.Session) -> Vec<gn.plugin.Owned> fails { gn.plugin.Fault } { [] }
@@ -12,6 +12,6 @@ layer gn.plugin_sdk.Store.Packages(search: str): gn.plugin_sdk.Store needs { std
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } { provide { gn.plugin_sdk.Link.Pipes } { provide { gn.plugin_sdk.Store.Packages(std.sys.Env.var_non_empty("PATH") ?? "/usr/games:/usr/bin:/usr/local/bin") } { provide { gn.plugin_sdk.Plugin.Provider } { gn.plugin_sdk.serve() } } } }
+    provide { std.sys.Host } { provide { gn.plugin_sdk.Link.Pipes } { provide { gn.plugin_sdk.Store.Packages(std.sys.Env.var_non_empty("PATH") ?? "/usr/games:/usr/bin:/usr/local/bin", english()) } { provide { gn.plugin_sdk.Plugin.Provider } { gn.plugin_sdk.serve() } } } }
     0u8
 }

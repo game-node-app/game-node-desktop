@@ -122,15 +122,76 @@ pub fn owner_in(m: Manager, answer: str) -> str {
     if name.is_empty() || name.len() > 256u64 || name.contains(" ") || name.contains("/") { "" } else { name }
 }
 
+fn silent(program: str) -> gn.plugin.Fault { gn.plugin.fault("package_manager", "$program did not answer") }
+
 /// Asks which package owns a file. It fails when the package manager itself does not work.
 fn owner(m: Manager, path: str) -> str needs { std.sys.Process } fails { gn.plugin.Fault } {
     let words = question(m, path)
     let cmd = std.sys.command(words[0])
     for n in 1u64..words.len() { std.sys.arg(mut cmd, words[n]) }
     cmd.timeout_ns = PATIENCE
-    let r = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => fail gn.plugin.fault("package_manager", "${words[0]} did not answer"), std.sys.Nonzero { .. } => return "" }
+    let r = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => fail silent(words[0]) }
+    if r.timed_out || (m is .Dpkg && !dpkg_answered(r.status)) { fail silent(words[0]) }
     // Every manager ends with an error for a file that no package owns.
-    owner_in(m, r.stdout)
+    if r.status is .Code { code: 0 } { owner_in(m, r.stdout) } else { "" }
+}
+
+/// dpkg-query ends with 1 when a file has no package. Any other error means that it could not read its database.
+fn dpkg_answered(status: std.sys.Exit) -> bool { status is .Code { code: 0 } || status is .Code { code: 1 } }
+
+/// The most bytes of paths in one question, far below every limit of a command line.
+const QUESTION_MOST: u64 = 65536
+
+/// The environment of this program for a question whose answer names files. In some languages the lines of a diversion do
+/// not have ": " before the path.
+pub fn english() -> Vec<str> needs { std.sys.Env } {
+    let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if v.0 != "LC_ALL"]
+    env.push("LC_ALL=C")
+    env
+}
+
+/// The packages of many files; "" for a file without one. Each question to dpkg reads the file lists of all packages, so
+/// one question has many files. The answers of the other managers do not name the file, so they get one question each.
+fn owners(m: Manager, paths: Vec<str>, env: Vec<str>) -> Map<str, str> needs { std.sys.Process } fails { gn.plugin.Fault } {
+    let out: Map<str, str> = Map.new()
+    let some: Vec<str> = []
+    let size: u64 = 0
+    for p in paths {
+        // dpkg reads these signs as a pattern, and then the answer is about other files.
+        let pattern = p.contains("*") || p.contains("?") || p.contains("[") || p.contains("\\")
+        if !(m is .Dpkg) || pattern { out.insert(p.clone(), owner(m, p)?); continue }
+        // The end of the text and its address.
+        let more = p.len() + 9u64
+        if size + more > QUESTION_MOST { ask_dpkg(some, env, mut out)?; some.clear(); size = 0 }
+        some.push(p.clone())
+        size += more
+    }
+    if !some.is_empty() { ask_dpkg(some, env, mut out)? }
+    out
+}
+
+fn ask_dpkg(paths: Vec<str>, env: Vec<str>, mut out: Map<str, str>) needs { std.sys.Process } fails { gn.plugin.Fault } {
+    let cmd = std.sys.command("dpkg-query")
+    for w in ["-S", "--"] { std.sys.arg(mut cmd, w) }
+    for p in paths { std.sys.arg(mut cmd, p) }
+    cmd.env = .Some(env.clone())
+    cmd.timeout_ns = PATIENCE
+    let r = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => fail silent(cmd.program) }
+    if r.timed_out || !dpkg_answered(r.status) { fail silent(cmd.program) }
+    // A diversion adds lines to the one of the owner, and then the file has no package.
+    let lines: Map<str, str> = Map.new()
+    for line in r.stdout.split("\n") {
+        let at = line.find(": /") ?? continue
+        let path = line[at + 2u64..line.len()].clone()
+        let before = lines.lookup(path) ?? ""
+        lines.insert(path, "$before$line\n")
+    }
+    let all = r.status is .Code { code: 0 }
+    for p in paths {
+        let answer = lines.lookup(p) ?? ""
+        if all && answer.is_empty() { fail silent(cmd.program) }
+        out.insert(p.clone(), owner_in(.Dpkg, answer))
+    }
 }
 
 /// The sizes in an answer with one `name size` per line; `unit` is what the manager counts in.
@@ -251,13 +312,16 @@ pub fn real_program(path: str) -> str needs { std.sys.Fs } {
 
 fn folder(path: str) -> str { let cut: u64 = 0; for n in 0..path.len() { if path.byte(n) == '/' { cut = n } }; if cut == 0u64 { "/" } else { path[0u64..cut].clone() } }
 
-pub fn scan(search: str) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Process } fails { gn.plugin.Fault } {
+/// `env` is what [[gn.packages.english]] gives.
+pub fn scan(search: str, env: Vec<str>) -> gn.plugin.ScanAnswer needs { std.sys.Fs, std.sys.Process } fails { gn.plugin.Fault } {
     let m = manager(try { std.sys.Fs.read_text("/etc/os-release")? } catch { _ => "" }) ?? return gn.plugin.ScanAnswer {}
     let label = match m { .Pacman => "pacman", .Dpkg => "dpkg", .Rpm => "rpm" }
     let out = gn.plugin.ScanAnswer {}
     let seen: Set<str> = Set.new()
-    for e in entries([f.clone() for f in FOLDERS], search) {
-        let id = owner(m, e.path)?
+    let games = entries([f.clone() for f in FOLDERS], search)
+    let packages = owners(m, [e.path.clone() for e in games], env)?
+    for e in games {
+        let id = packages.lookup(e.path) ?? ""
         if id.is_empty() || !seen.insert(id.clone()) { continue }
         let r = gn.plugin.Record { id: id.clone(), name: if e.name.is_empty() { .None } else { .Some(e.name.clone()) }, install_dir: folder(e.program) }
         r.fields.insert("package_id", id)

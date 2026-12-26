@@ -196,8 +196,10 @@ So 10 MB is possible only without a window. Blood's CPU mode (`BLOOD_UI_PREFER_W
 much more processor time.
 
 Reading game files for their hash is the work of `gamenode-romhash`, which ends after it. On WSL2 with 1,000 made-up files of
-1 MB, the private memory of the app was 209 MB before, 221 MB during the 3 s of the work, and 209–210 MB after it. The level
-itself says nothing about Windows, because the graphics driver of WSL2 needs most of it; the same was not measured on Windows.
+1 MB, the private memory of the app was 209 MB before, 221 MB during the 3 s of the work, and 209–210 MB after it. A library of
+5,000 emulated games needed 40 to 60 MB more than one without them, about 10 KB for each game.
+The level itself says nothing about Windows, because the graphics driver of WSL2 needs most of it. Neither was
+measured on Windows.
 
 What keeps it low: workers, picture readers and the database exist only while there is work; the library view
 is dropped while no window shows it (`Command.Watch`); achievement lists are read on demand; at most 96

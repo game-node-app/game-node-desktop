@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: What matching sends
-For a signed-in user, matching SHALL send the store ids of the visible store games and the RetroAchievements ids of the emulated games. For a guest it SHALL send no store id, but the titles of the installed store games without a match. For both, it SHALL send the title of each DRM-free game, of each emulated game, of each game found in a watched folder, and of an unmatched game that the user selects or matches by hand. It SHALL NOT send paths.
+For a signed-in user or a guest, matching SHALL send the store ids of the visible store games. For a signed-in user, it SHALL also send the RetroAchievements ids of the emulated games. For both, it SHALL send the title of each DRM-free game, of each emulated game, of each game found in a watched folder, and of an unmatched game that the user selects or matches by hand. It SHALL NOT send paths.
 
 #### Scenario: Signed-in user
 - **WHEN** a signed-in user has store games whose ids can be looked up
@@ -11,16 +11,16 @@ For a signed-in user, matching SHALL send the store ids of the visible store gam
 
 #### Scenario: Guest
 - **WHEN** a guest has twenty installed store games without a match
-- **THEN** the titles of the games that have an id to look up are sent one after the other, without the ids
+- **THEN** their ids are sent in the lookup, without their titles
 
 #### Scenario: Game found in a watched folder
 - **WHEN** a watched folder has a program with strong evidence for the title of exactly one game in the save list
 - **THEN** the application adds the game and sends its title, with or without an account, before the user reviews it
 - **AND** nothing is sent about the other folders and programs
 
-#### Scenario: DRM-free game of a signed-in user
-- **WHEN** the save list knows store ids for a DRM-free game
-- **THEN** its title and these ids are sent; for a guest only the title is sent
+#### Scenario: DRM-free game
+- **WHEN** the save list knows store ids for a DRM-free game and their stores have a configured `save_list` mapping
+- **THEN** its title and these ids are sent, with or without an account
 
 #### Scenario: Emulated game
 - **WHEN** a new emulated game is looked up

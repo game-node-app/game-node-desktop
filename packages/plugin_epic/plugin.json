@@ -50,7 +50,7 @@
     },
     {
       "id": "storage.private",
-      "reason": "Keeps which Epic number belongs to which game, for the play time."
+      "reason": "Keeps the names of the games, and which Epic number belongs to which game."
     }
   ],
   "native_access": [

@@ -1,0 +1,231 @@
+/// The names that stay between two syncs, with a made-up server, a made-up storage and a clock that the test moves.
+namespace gn.epic
+
+const T_DAY: i64 = 86_400
+const T_NOW: i64 = 1_800_000_000
+
+/// `values` is what the app keeps, and `broken` makes each call of it fail. Each game `App3` has the namespace `ns3` and the
+/// item `it3`. `titles` replaces the name of an item, `left_out` items are missing in the answers, and the question number
+/// `fails_at` for names gets `status`, or no answer for 0.
+struct World {
+    values: Map<str, str> = Map.new(), broken: bool = false, wall: i64 = T_NOW, slow: u64 = 0, ticks: u64 = 0
+    games: u64 = 3, titles: Map<str, str> = Map.new(), left_out: Set<str> = Set.new(), fails_at: u64 = 0, status: u32 = 0
+    asked: Vec<str> = [], pages: u64 = 0, running: u64 = 0, wait: i64 = 0, most: u64 = 0, puts: u64 = 0
+}
+
+@derive(std.Json)
+struct Keyed { key: str = "", value: Option<std.json.Value> = .None }
+
+layer gn.plugin_sdk.Link.World(w: std.sync.Shared<std.sync.Mutex<World>>): gn.plugin_sdk.Link {
+    fn next() -> Option<gn.plugin_sdk.Incoming> { .None }
+    fn answer(id: u64, result: Result<str, gn.plugin.Fault>) -> () {}
+    fn context() -> gn.plugin.Context { gn.plugin.Context { api: gn.plugin.API, plugin_id: "epic", os: "windows" } }
+    fn call(method: str, params: str) -> str fails { gn.plugin.Fault } {
+        let p = gn.plugin.decode<Keyed>(params)?
+        let got = std.sync.Shared.with_mutex(w, |mut w| {
+            if w.broken { return Option<str>.None }
+            match method {
+                "storage.list" => { let keys = w.values.keys(); keys.sort(); .Some("{\"keys\":${std.json.encode(keys)}}") }
+                "storage.get" => .Some("{\"value\":${w.values.lookup(p.key) ?? "null"}}")
+                "storage.delete" => { let _ = w.values.remove(p.key); .Some("null") }
+                "storage.put" => {
+                    let text = match p.value { .Some(v) => v.encode(), .None => "" }
+                    if text.is_empty() || text.len() > 1_048_576u64 { return Option<str>.None }
+                    w.puts += 1u64
+                    w.values.insert(p.key.clone(), text)
+                    .Some("null")
+                }
+                _ => .None
+            }
+        })
+        got ?? fail gn.plugin.fault("storage", "")
+    }
+}
+
+layer std.sys.Clock.World(w: std.sync.Shared<std.sync.Mutex<World>>): std.sys.Clock {
+    fn now() -> u64 { std.sync.Shared.with_mutex(w, |mut w| w.ticks) }
+    fn wall() -> std.time.Timestamp { std.sync.Shared.with_mutex(w, |mut w| std.time.Timestamp { ns: w.wall * 1_000_000_000 }) }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) -> () {}
+}
+
+fn t_item(w: World, item: str) -> str { "{\"id\":\"$item\",\"title\":\"${w.titles.lookup(item) ?? "Name $item"}\",\"categories\":[{\"path\":\"games\"}]}" }
+
+/// A page of 100 games, or the names of a namespace.
+fn t_reply(mut w: World, url: str) -> (u32, str) {
+    if !url.contains("/catalog/") {
+        w.pages += 1u64
+        let from = std.num.parse_u64(url.split("cursor=").get_cloned(1u64) ?? "0") ?? 0u64
+        let to = std.num.min(from + 100u64, w.games)
+        let next = if to < w.games { "{\"nextCursor\":\"$to\"}" } else { "{}" }
+        return (200u32, "{\"responseMetadata\":$next,\"records\":[${std.text.join([("{\"appName\":\"App$n\",\"namespace\":\"ns$n\",\"catalogItemId\":\"it$n\",\"artifactId\":\"A$n\"}") for n in from..to], ",")}]}")
+    }
+    let ids = url.split("?id=")[1].split("&")[0].split(",")
+    for i in ids { w.asked.push(i.clone()) }
+    w.ticks += w.slow
+    if w.fails_at != 0u64 && w.asked.len() >= w.fails_at { return (w.status, "") }
+    (200u32, "{${std.text.join([("\"$i\":${t_item(w, i)}") for i in ids if !w.left_out.contains(i)], ",")}}")
+}
+
+layer gn.net.Http.World(w: std.sync.Shared<std.sync.Mutex<World>>): gn.net.Http needs { std.tasks.Tasks } {
+    fn progress(slot: u64) -> u64 { 0u64 }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        std.sync.Shared.with_mutex(w, |mut w| { w.running += 1u64; w.most = std.num.max(w.most, w.running) })
+        let wait = std.sync.Shared.with_mutex(w, |mut w| w.wait)
+        if wait > 0 { let _ = try { std.tasks.sleep(std.time.millis(wait))?; true } catch { _ => false } }
+        let (status, body) = std.sync.Shared.with_mutex(w, |mut w| { let r = t_reply(mut w, request.url); w.running -= 1u64; r })
+        if status == 0u32 { fail gn.net.NetError { why: .Connect } }
+        gn.net.Response { status, body: std.bytes.of_str(body) }
+    }
+}
+
+struct Seen { names: Vec<str> = [], asked: Vec<str> = [], code: str = "" }
+
+/// One sync: the names in the list, what was asked, and why it failed.
+fn t_sync(w: std.sync.Shared<std.sync.Mutex<World>>) -> Seen needs { std.tasks.Tasks } {
+    std.sync.Shared.with_mutex(w, |mut w| w.asked.clear())
+    let out = Seen {}
+    provide { gn.plugin_sdk.Link.World(w), std.sys.Clock.World(w), gn.net.Http.World(w) } {
+        try { for g in owned_games(t_hosts(), "secret-token")?.list { out.names.push(g.name.clone()) } } catch { gn.plugin.Fault { code, .. } => { out.code = code } }
+    }
+    out.asked = std.sync.Shared.with_mutex(w, |mut w| w.asked.clone())
+    out.asked.sort()
+    out
+}
+
+fn t_change(w: std.sync.Shared<std.sync.Mutex<World>>, f: |mut World| -> ()) { std.sync.Shared.with_mutex(w, |mut w| f(mut w)) }
+
+test "a later sync asks only for the names that it does not have" {
+    provide { std.tasks.PoolTasks } {
+        let w = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move w)
+        let first = t_sync(w)
+        assert first.names == ["Name it0", "Name it1", "Name it2"] && first.asked == ["it0", "it1", "it2"]
+        let again = t_sync(w)
+        assert again.names == first.names && again.asked.is_empty()
+        t_change(w, |mut w| { w.games = 4u64 })
+        let more = t_sync(w)
+        assert more.names.len() == 4u64 && more.asked == ["it3"]
+        // Nothing of the account goes into the storage.
+        assert !std.sync.Shared.with_mutex(w, |mut w| w.values.values().any(|v| v.contains("secret-token")))
+    }
+}
+
+test "an item that Epic left out is asked again, and an add-on is not" {
+    provide { std.tasks.PoolTasks } {
+        let w = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move w)
+        t_change(w, |mut w| { let _ = w.left_out.insert("it1"); w.titles.insert("it2", "Map\",\"mainGameItem\":{\"id\":\"it0\"},\"x\":\"") })
+        let first = t_sync(w)
+        assert first.names == ["Name it0"] && first.code.is_empty()
+        t_change(w, |mut w| { w.left_out = Set.new() })
+        let again = t_sync(w)
+        assert again.names == ["Name it0", "Name it1"] && again.asked == ["it1"]
+        assert t_sync(w).asked.is_empty()
+    }
+}
+
+test "a changed name comes after seven days at most, and not all names are asked on one day" {
+    provide { std.tasks.PoolTasks } {
+        let w = std.sync.Shared.new_mutex(World { games: 200u64 })
+        defer std.sync.Shared.release_mutex(move w)
+        assert t_sync(w).names.len() == 200u64
+        t_change(w, |mut w| { for n in 0u64..200u64 { w.titles.insert("it$n", "New $n") } })
+        let total: u64 = 0
+        for day in 1i64..=7i64 {
+            t_change(w, |mut w| { w.wall = T_NOW + T_DAY * day })
+            let s = t_sync(w)
+            assert s.names.len() == 200u64 && s.asked.len() < 120u64
+            if day < 4 { assert s.asked.is_empty() }
+            total += s.asked.len()
+            if day == 7 { assert s.names.all(|n| n.starts_with("New ")) }
+        }
+        assert total == 200u64
+        // A clock that went back does not keep a name for years.
+        t_change(w, |mut w| { w.wall = T_NOW - T_DAY * 400 })
+        assert t_sync(w).asked.len() == 200u64 && t_sync(w).asked.is_empty()
+    }
+}
+
+test "a failure is a failure, and the next sync goes on from there" {
+    provide { std.tasks.PoolTasks } {
+        for (status, code) in [(429u32, "rate_limited"), (0u32, "unreachable"), (503u32, "server"), (403u32, "expired"), (404u32, "changed")] {
+            let w = std.sync.Shared.new_mutex(World { games: 40u64, fails_at: 21u64, status })
+            defer std.sync.Shared.release_mutex(move w)
+            let first = t_sync(w)
+            assert first.code == code && first.names.is_empty()
+            // It stops with the questions that were on their way.
+            assert first.asked.len() <= 24u64
+            t_change(w, |mut w| { w.fails_at = 0u64 })
+            let again = t_sync(w)
+            assert again.code.is_empty() && again.names.len() == 40u64 && again.asked.len() == 20u64
+        }
+    }
+}
+
+test "names are saved on the way, because the app can stop the program" {
+    provide { std.tasks.PoolTasks } {
+        let w = std.sync.Shared.new_mutex(World { games: 80u64, slow: 1_000_000_000u64 })
+        defer std.sync.Shared.release_mutex(move w)
+        assert t_sync(w).names.len() == 80u64
+        // 80 seconds: some saves on the way and one at the end, not one for each answer.
+        let puts = std.sync.Shared.with_mutex(w, |mut w| w.puts)
+        assert puts >= 3u64 && puts <= 6u64
+    }
+}
+
+test "at most four questions run at the same time" {
+    provide { std.tasks.PoolTasks } {
+        let w = std.sync.Shared.new_mutex(World { games: 60u64, wait: 5 })
+        defer std.sync.Shared.release_mutex(move w)
+        assert t_sync(w).asked.len() == 60u64
+        assert std.sync.Shared.with_mutex(w, |mut w| w.most) <= 4u64
+    }
+}
+
+test "a storage that fails or has nonsense costs only time" {
+    provide { std.tasks.PoolTasks } {
+        let w = std.sync.Shared.new_mutex(World { broken: true })
+        defer std.sync.Shared.release_mutex(move w)
+        assert t_sync(w).names.len() == 3u64 && t_sync(w).asked.len() == 3u64
+        for text in ["null", "7", "[]", "{\"ns0/it0\":\"Old\"}", "{\"ns0/it0\":{\"at\":\"x\"}}", "{\"at\":1,\"names\":{}}"] {
+            t_change(w, |mut w| { w.broken = false; w.values.clear(); w.values.insert("catalog-0", text.clone()) })
+            let s = t_sync(w)
+            assert s.names == ["Name it0", "Name it1", "Name it2"] && s.asked.len() == 3u64
+            assert t_sync(w).asked.is_empty()
+        }
+    }
+}
+
+test "a huge account is kept in parts, and a smaller one after it leaves none behind" {
+    provide { std.tasks.PoolTasks } {
+        let w = std.sync.Shared.new_mutex(World { games: 3000u64 })
+        defer std.sync.Shared.release_mutex(move w)
+        let long = ""
+        for _ in 0u64..90u64 { long.push("long name ") }
+        t_change(w, |mut w| { for n in 0u64..3000u64 { w.titles.insert("it$n", "$long$n") } })
+        assert t_sync(w).names.len() == 3000u64
+        let again = t_sync(w)
+        assert again.names.len() == 3000u64 && again.asked.is_empty()
+        assert std.sync.Shared.with_mutex(w, |mut w| w.values.len()) == 3u64
+        // One broken part costs its own names.
+        t_change(w, |mut w| { w.values.insert("catalog-1", "null") })
+        let half = t_sync(w)
+        assert half.names.len() == 3000u64 && half.asked.len() > 500u64 && half.asked.len() < 1500u64
+        // Another account.
+        t_change(w, |mut w| { w.games = 2u64 })
+        assert t_sync(w).asked.is_empty()
+        assert std.sync.Shared.with_mutex(w, |mut w| { let k = w.values.keys(); k == ["catalog-0"] && w.values.values().all(|v| v.len() < 2500u64) })
+    }
+}
+
+test "a sign-out forgets the names" {
+    provide { std.tasks.PoolTasks } {
+        let w = std.sync.Shared.new_mutex(World {})
+        defer std.sync.Shared.release_mutex(move w)
+        let _ = t_sync(w)
+        t_change(w, |mut w| { w.values.insert("counters", "{}"); w.values.insert("names", "{}") })
+        provide { gn.plugin_sdk.Link.World(w) } { forget_names() }
+        assert std.sync.Shared.with_mutex(w, |mut w| { let k = w.values.keys(); k.sort(); k }) == ["counters", "names"]
+    }
+}

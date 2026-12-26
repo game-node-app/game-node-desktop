@@ -182,6 +182,10 @@ pub enum Effect {
 @derive(Copy, Eq, Show)
 pub enum FavoriteError { NotInLibrary, Rejected, Failed, Unavailable }
 
+/// Why GameNode did not answer a question, and how many seconds it asked for before the next one; 0 when it named no time.
+@derive(Copy, Eq, Show)
+pub struct Refusal { pub why: gn.contract.ApiError, pub wait: i64 = 0 }
+
 pub enum Read<T> { Ok(T), Err(gn.contract.ApiError) }
 
 /// What the host reports back.
@@ -195,7 +199,8 @@ pub enum Event {
     AccountSynced { op: u64, entries: Vec<AccountEntry>, collections: Vec<Collection>, error: Option<gn.contract.ApiError> }
     FavoritesSynced { op: u64, ids: Vec<u64>, error: Option<gn.contract.ApiError> }
     FavoritePushed { op: u64, game_id: u64, favorite: bool, error: Option<FavoriteError> }
-    LookedUp { op: u64, category: u64, found: Vec<(str, Game)>, error: Option<gn.contract.ApiError> }
+    /// `wait`: the seconds that GameNode asked for before the next question; 0 when it named no time.
+    LookedUp { op: u64, category: u64, found: Vec<(str, Game)>, error: Option<gn.contract.ApiError>, wait: i64 }
     Searched { op: u64, purpose: SearchUse, games: Vec<Game>, complete: bool, error: Option<gn.contract.ApiError> }
     FactsRead { op: u64, ids: Vec<u64>, list: Vec<GameFacts>, error: Option<gn.contract.ApiError> }
     EntryRead { op: u64, game_id: u64, entry: Option<AccountEntry>, error: Option<gn.contract.ApiError> }

@@ -3,8 +3,18 @@
 namespace gn.library
 
 const LOOKUP_MAX_AGE: i64 = 86400
+/// The store ids in one question. The server takes 100, but its answers have pages of 100 rows and one id can have
+/// several games: with fewer ids nearly every answer is one page.
+pub const LOOKUP_IDS: u64 = 80
+/// The questions at the same time. Covers have fewer places in the meantime, so the user's own actions still find a worker.
+const MAX_LOOKUPS: u64 = 3
+/// A question that GameNode refuses is asked again so often before it waits for the next scan.
+const LOOKUP_TRIES: u64 = 3
 const COVER_RETRY: i64 = 300
 const MAX_COVERS: u64 = 4
+
+/// Some store ids of one category, as one question to GameNode.
+pub struct Lookup { pub category: u64 = 0, pub uids: Vec<str> = [], tries: u64 = 0 }
 
 pub enum Phase { Inactive, Loading, Ready }
 
@@ -121,7 +131,12 @@ pub struct Machine {
     pub scan_progress: Vec<gn.contract.ScanProgress> = []
     pub discovery_scanning: bool = false
     pub catalog_ops: Map<str, u64> = Map.new()
-    pub lookups: Map<u64, (u64, Vec<str>)> = Map.new()
+    /// The questions about store ids that are on their way, by operation, and those that wait for a place.
+    pub lookups: Map<u64, Lookup> = Map.new()
+    pub lookup_waiting: Vec<Lookup> = []
+    lookup_pause: Pause = Pause {}
+    /// Another number on each computer, so that they do not all come back to GameNode at one moment.
+    pub share: i64 = 0
     pub favorites_active: bool = false
     pub favorites_wanted: bool = false
     pub favorites_op: u64 = 0
@@ -453,7 +468,7 @@ pub fn Machine.set_account(mut m: Machine, id: str) {
         providers: std.mem.take(mut m.providers), layout: m.layout.clone(), access: m.access, offline: m.offline, now: m.now, op: m.op
         playtime: std.mem.take(mut m.playtime), running: std.mem.take(mut m.running), achieved: std.mem.take(mut m.achieved), inferred: Map.new()
         covers: Map.new(), shared_excluded: m.shared_excluded.clone(), favorites_active: m.favorites_active
-        generation: m.generation, columns: m.columns, fx: std.mem.take(mut m.fx), account: id.clone(), watched: m.watched
+        generation: m.generation, columns: m.columns, share: m.share, lookup_pause: m.lookup_pause, fx: std.mem.take(mut m.fx), account: id.clone(), watched: m.watched
     }
     m = move kept
     if id.is_empty() { return }
@@ -689,6 +704,7 @@ pub fn Machine.set_access(mut m: Machine, access: gn.contract.Access, offline: b
     if back {
         // What failed without a connection says nothing about the picture or the change.
         m.change_waits = Map.new()
+        m.lookup_pause = m.lookup_pause.back(m.op)
         for id in m.artwork_known.keys() { if m.artwork_known.lookup(id) == .Some(false) { let _ = m.artwork_known.remove(id) } }
     }
     plan_lookups(mut m)
@@ -740,43 +756,69 @@ fn merge_games(mut m: Machine, games: Vec<Game>) {
     m.fx.push(.SaveGames(move ids))
 }
 
+/// Cuts what GameNode was not asked, or not for a day, into questions. They replace the ones that wait, so an entry
+/// that is gone is not asked for.
 fn plan_lookups(mut m: Machine) {
+    m.lookup_waiting = []
     if !reachable(m) || !m.scan_waiting.is_empty() { return }
+    let asked: Set<str> = Set.new()
+    for l in m.lookups.values_view() { for uid in l.uids { asked.insert(auto_key(l.category, uid)) } }
     let wanted: Map<u64, Vec<str>> = Map.new()
     for e in m.entries.values_view() {
         if !e.visible() || m.excluded.contains(e.key) { continue }
         let .Some(k) = lookup_uid(m, e) else { continue }
-        if m.lookups.contains(k.0) { continue }
-        let fresh = match m.autos.get_view(auto_key(k.0, k.1)) { .Some(a) => m.now - a.checked_at <= LOOKUP_MAX_AGE, .None => false }
-        if !fresh { wanted.push_entry(k.0, k.1.clone()) }
+        let key = auto_key(k.0, k.1)
+        let fresh = match m.autos.get_view(key) { .Some(a) => m.now - a.checked_at <= LOOKUP_MAX_AGE, .None => false }
+        if !fresh && asked.insert(move key) { wanted.push_entry(k.0, k.1.clone()) }
     }
     for category in wanted.keys() {
         let uids = wanted.lookup(category).unwrap_or([])
+        let at: u64 = 0
+        while at < uids.len() {
+            let end = std.num.min(at + LOOKUP_IDS, uids.len())
+            m.lookup_waiting.push(Lookup { category, uids: uids[at..end].to_vec() })
+            at = end
+        }
+    }
+    start_lookups(mut m)
+}
+
+/// Sends the questions that wait, a few at a time. After a failure one goes alone, until GameNode answers again.
+fn start_lookups(mut m: Machine) {
+    if m.lookup_waiting.is_empty() || !reachable(m) || !m.lookup_pause.over(m.now) { return }
+    let most = if m.lookup_pause.tries > 0u64 { 1u64 } else { MAX_LOOKUPS }
+    while !m.lookup_waiting.is_empty() && m.lookups.len() < most && (m.lookups.is_empty() || m.lookups.len() + m.cover_running.len() < MAX_COVERS) {
+        let next = m.lookup_waiting.remove(0u64) ?? return
         let op = m.next_op()
-        m.lookups.insert(category, (op, uids.clone()))
-        m.fx.push(.Lookup { op, category, uids })
+        m.fx.push(.Lookup { op, category: next.category, uids: next.uids.clone() })
+        m.lookups.insert(op, move next)
     }
 }
 
-fn looked_up(mut m: Machine, op: u64, category: u64, found: Vec<(str, Game)>, error: Option<gn.contract.ApiError>) {
-    let .Some(asked) = m.lookups.lookup(category) else { return }
-    if asked.0 != op { return }
-    let _ = m.lookups.remove(category)
-    if error is .Some(_) { return }
-    let by_uid: Map<str, Vec<u64>> = Map.new()
-    let games: Vec<Game> = []
-    for f in found {
-        let ids = by_uid.lookup(f.0).unwrap_or([])
-        if !ids.contains(f.1.id) { by_uid.push_entry(f.0.clone(), f.1.id) }
-        games.push(f.1.clone())
+fn looked_up(mut m: Machine, op: u64, category: u64, found: Vec<(str, Game)>, error: Option<gn.contract.ApiError>, wait: i64) {
+    let .Some(asked) = m.lookups.remove(op) else { return }
+    if error is .Some(why) {
+        m.lookup_pause = m.lookup_pause.longer(m.now, op, m.op, wait, m.share)
+        // It goes behind the others, so that one question that always fails holds up none of them.
+        if why is .Unavailable || asked.tries + 1u64 < LOOKUP_TRIES { m.lookup_waiting.push(Lookup { tries: asked.tries + 1u64, ..asked }) }
+    } else {
+        m.lookup_pause = m.lookup_pause.answered(op)
+        let by_uid: Map<str, Vec<u64>> = Map.new()
+        let games: Vec<Game> = []
+        for f in found {
+            let ids = by_uid.lookup(f.0).unwrap_or([])
+            if !ids.contains(f.1.id) { by_uid.push_entry(f.0.clone(), f.1.id) }
+            games.push(f.1.clone())
+        }
+        merge_games(mut m, games)
+        for uid in asked.uids { m.autos.insert(auto_key(category, uid), AutoMatch { category, uid: uid.clone(), game_ids: by_uid.lookup(uid).unwrap_or([]), checked_at: m.now }) }
+        m.rows_stale = true
+        m.fx.push(.SaveMatches { category, uids: asked.uids.clone() })
+        plan_facts(mut m)
     }
-    merge_games(mut m, games)
-    for uid in asked.1 { m.autos.insert(auto_key(category, uid), AutoMatch { category, uid: uid.clone(), game_ids: by_uid.lookup(uid).unwrap_or([]), checked_at: m.now }) }
-    m.rows_stale = true
-    m.fx.push(.SaveMatches { category, uids: asked.1.clone() })
-    plan_lookups(mut m)
-    plan_covers(mut m, false)
-    plan_facts(mut m)
+    start_lookups(mut m)
+    // This looks at every entry, so it waits until the covers of the answers before are on their way.
+    if m.lookups.is_empty() || m.cover_waiting.is_empty() { plan_covers(mut m, false) } else { start_covers(mut m) }
 }
 
 /// The large cover of an image on the IGDB host; other addresses are never requested.
@@ -836,7 +878,8 @@ pub fn Machine.set_watched(mut m: Machine, on: bool) {
 
 fn start_covers(mut m: Machine) {
     if !m.watched || !reachable(m) { return }
-    while m.cover_running.len() < MAX_COVERS && m.cover_head < m.cover_waiting.len() {
+    let most = MAX_COVERS - std.num.min(m.lookups.len(), MAX_COVERS)
+    while m.cover_running.len() < most && m.cover_head < m.cover_waiting.len() {
         let game_id = m.cover_waiting[m.cover_head]
         m.cover_head += 1u64
         let _ = m.cover_queued.remove(game_id)
@@ -864,6 +907,7 @@ fn cover_done(mut m: Machine, game_id: u64, file: Option<str>) {
         m.fx.push(.SaveGames([game_id]))
         m.rows_stale = true
     }
+    start_lookups(mut m)
     start_covers(mut m)
 }
 
@@ -973,6 +1017,7 @@ fn remove_entry(mut m: Machine, key: str, allow_rediscovery: bool) {
     } else {
         m.excluded.insert(key.clone())
         m.fx.push(.SaveExcluded)
+        plan_lookups(mut m)
     }
     m.rows_stale = true
     prune_selection(mut m)
@@ -1220,7 +1265,7 @@ pub fn Machine.event(mut m: Machine, move ev: Event) {
         .AccountSynced { op, entries, collections, error } => account_synced(mut m, op, entries, collections, error)
         .FavoritesSynced { op, ids, error } => favorites_synced(mut m, op, ids, error)
         .FavoritePushed { op, game_id, favorite, error } => favorite_pushed(mut m, op, game_id, favorite, error)
-        .LookedUp { op, category, found, error } => looked_up(mut m, op, category, found, error)
+        .LookedUp { op, category, found, error, wait } => looked_up(mut m, op, category, found, error, wait)
         .Searched { op, purpose, games, complete, error } => match purpose {
             .Match => match_searched(mut m, op, games, error)
             .Suggest => suggestions_found(mut m, op, games, error)

@@ -27,10 +27,27 @@ fn t_lookup_op(m: Machine) -> u64 {
     for f in m.fx { match f { .Lookup { op, .. } => { out = op }, _ => {} } }
     out
 }
+/// Answers every question about store ids until none is left. The ids from `n` on have no game.
 fn t_match_all(mut m: Machine, n: u64) {
+    while !m.lookups.is_empty() { t_answer(mut m, t_open(m)[0], n) }
+}
+/// The open questions about store ids, the oldest one first.
+fn t_open(m: Machine) -> Vec<u64> {
+    let ops = m.lookups.keys()
+    ops.sort_by(|a, b| a.cmp(b))
+    ops
+}
+fn t_answer(mut m: Machine, op: u64, n: u64) {
+    let .Some(part) = m.lookups.lookup(op) else { assert false; return }
     let found: Vec<(str, Game)> = []
-    for i in 0..n { found.push(("$i", Game { id: 100u64 + i, name: "Match ${i + 10u64}" })) }
-    m.event(.LookedUp { op: t_lookup_op(m), category: 1u64, found, error: .None })
+    for uid in part.uids { let i = std.num.parse_u64(uid) ?? 0u64; if i < n { found.push((uid.clone(), Game { id: 100u64 + i, name: "Match ${i + 10u64}" })) } }
+    m.event(.LookedUp { op, category: part.category, found, error: .None, wait: 0 })
+}
+fn t_no_answer(mut m: Machine, op: u64, error: gn.contract.ApiError, wait: i64) { m.event(.LookedUp { op, category: 1u64, found: [], error: .Some(error), wait }) }
+/// Lets `seconds` go by, with a tick in each. Tells after how many seconds a question went out; 0 for none.
+fn t_wait_lookup(mut m: Machine, seconds: i64) -> i64 {
+    for n in 1i64..seconds + 1 { m.now += 1; m.send_waiting(); if !m.lookups.is_empty() { return n } }
+    0
 }
 fn t_view(mut m: Machine) -> gn.contract.LibraryView { match m.view() { .Some(v) => v.clone(), .None => gn.contract.LibraryView {} } }
 
@@ -666,4 +683,121 @@ test "duplicate games across stores combine into one row with copy switching" {
     m.apply(.SetCombineDuplicates(true))
     let v_comb = t_view(mut m)
     assert v_comb.rows.len() == 2u64 && v_comb.selected == ["steam:10"]
+}
+
+test "each answer about store ids stays when other questions fail" {
+    let m = t_library(1400u64)
+    assert m.lookups.len() == MAX_LOOKUPS && m.lookups.values_view().all(|l| l.uids.len() == LOOKUP_IDS)
+    let ops = t_open(m)
+    t_answer(mut m, ops[0], 1400u64)
+    assert m.autos.len() == LOOKUP_IDS
+    t_no_answer(mut m, ops[1], .Unavailable, 0)
+    // What was on its way when the line went is still good, but no new question starts.
+    t_answer(mut m, ops[2], 1400u64)
+    t_answer(mut m, t_open(m)[0], 1400u64)
+    assert m.lookups.is_empty() && m.autos.len() == LOOKUP_IDS * 3u64
+    // Soon one question tries it, and after its answer all go on from there.
+    let waited = t_wait_lookup(mut m, 60)
+    assert waited >= ASK_FIRST && waited <= ASK_FIRST * 5 / 4 + 1 && m.lookups.len() == 1u64
+    t_answer(mut m, t_open(m)[0], 1400u64)
+    assert m.lookups.len() == MAX_LOOKUPS
+    t_match_all(mut m, 1400u64)
+    assert m.autos.len() == 1400u64 && t_view(mut m).rows.all(|r| r.status is .Matched { .. })
+    let asked: u64 = 0
+    for f in m.fx { if f is .Lookup { .. } { asked += 1u64 } }
+    // 18 parts, and one of them twice.
+    assert asked == 19u64
+}
+
+test "a server that does not answer is asked less and less" {
+    let m = t_library(1400u64)
+    for op in t_open(m) { t_no_answer(mut m, op, .Unavailable, 0) }
+    // Three questions that failed together are one failure.
+    let waits: Vec<i64> = []
+    for _ in 0..9u64 {
+        waits.push(t_wait_lookup(mut m, 1000))
+        assert m.lookups.len() == 1u64
+        t_no_answer(mut m, t_open(m)[0], .Unavailable, 0)
+    }
+    assert waits[0] <= 7 && waits[1] >= 10 && waits[2] >= 20 && waits[8] >= ASK_MOST && waits[8] <= ASK_MOST * 5 / 4 + 1
+    // GameNode is back: nothing waits for the old time.
+    m.set_access(.Offline, true)
+    m.set_access(.Verified, false)
+    assert m.lookups.len() == MAX_LOOKUPS
+    t_match_all(mut m, 1400u64)
+    assert m.autos.len() == 1400u64
+}
+
+test "an answer that was lost before the connection came back stops nothing" {
+    let m = t_library(1400u64)
+    let old = t_open(m)
+    m.set_access(.Offline, true)
+    m.set_access(.Verified, false)
+    for op in old { t_no_answer(mut m, op, .Unavailable, 0) }
+    assert m.lookups.len() == MAX_LOOKUPS
+    t_match_all(mut m, 1400u64)
+    assert m.autos.len() == 1400u64
+}
+
+test "the time that GameNode asks for is kept" {
+    let m = t_library(1400u64)
+    let ops = t_open(m)
+    t_no_answer(mut m, ops[0], .Unavailable, 45)
+    t_no_answer(mut m, ops[1], .Unavailable, 0)
+    t_answer(mut m, ops[2], 1400u64)
+    // Not the scan, nor a connection that is back, comes before it.
+    m.now += 20
+    m.apply(.Scan)
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "$i", name: .Some("Game $i") } for i in 0..1400u64], error: .None })
+    m.set_access(.Offline, true)
+    m.set_access(.Verified, false)
+    assert m.lookups.is_empty()
+    let waited = t_wait_lookup(mut m, 100)
+    assert waited >= 25 && waited <= 37
+    // A clock that was set back makes nobody wait for the old time.
+    t_no_answer(mut m, t_open(m)[0], .Unavailable, 86_400)
+    m.now -= 1000
+    m.send_waiting()
+    assert !m.lookups.is_empty()
+}
+
+test "a refused question does not stop the others, and ends after a few tries" {
+    let m = t_library(400u64)
+    let bad = m.lookups.lookup(t_open(m)[0]) ?? Lookup {}
+    let tries: u64 = 0
+    for _ in 0..200u64 {
+        if m.lookups.is_empty() && t_wait_lookup(mut m, 1000) == 0 { break }
+        let op = t_open(m)[0]
+        if m.lookups.lookup(op) is .Some(l) && l.uids == bad.uids { tries += 1u64; t_no_answer(mut m, op, .Failed, 0) } else { t_answer(mut m, op, 400u64) }
+    }
+    assert m.autos.len() == 320u64 && tries == LOOKUP_TRIES
+    // The next scan asks again.
+    m.apply(.Scan)
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "$i", name: .Some("Game $i") } for i in 0..400u64], error: .None })
+    t_match_all(mut m, 400u64)
+    assert m.autos.len() == 400u64
+}
+
+test "a removed game that still waits for its question is not asked for" {
+    let m = t_library(400u64)
+    let uid = m.lookup_waiting[m.lookup_waiting.len() - 1u64].uids[0].clone()
+    m.apply(.RemoveEntry { key: "steam:$uid", allow_rediscovery: false })
+    t_match_all(mut m, 400u64)
+    assert m.autos.len() == 399u64 && !m.autos.contains(auto_key(1u64, uid))
+}
+
+test "covers leave room for the questions about store ids" {
+    let m = t_library(1400u64)
+    let most: u64 = 0
+    while !m.lookups.is_empty() {
+        let op = t_open(m)[0]
+        let .Some(part) = m.lookups.lookup(op) else { break }
+        let found: Vec<(str, Game)> = [(uid.clone(), Game { id: 100u64 + (std.num.parse_u64(uid) ?? 0u64), name: "G", cover_url: .Some("//images.igdb.com/igdb/image/upload/t_thumb/co1.jpg") }) for uid in part.uids]
+        m.event(.LookedUp { op, category: 1u64, found, error: .None, wait: 0 })
+        most = std.num.max(most, m.lookups.len() + m.cover_running.len())
+    }
+    assert most == MAX_COVERS && m.cover_running.len() == MAX_COVERS
+    let done: u64 = 0
+    while !m.cover_running.is_empty() { done += 1u64; let id = m.cover_running[0]; m.event(.CoverDone { game_id: id, file: .Some("$id.jpg") }) }
+    assert done == 1400u64
 }

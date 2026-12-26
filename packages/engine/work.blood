@@ -201,8 +201,9 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
         }
         .Lookup { op, category, uids } => {
             let found: Vec<(str, gn.library.Game)> = []
-            try { found = api.lookup(category, uids)? } catch { e => { error = .Some(e) } }
-            event(.LookedUp { op, category, found, error })
+            let wait: i64 = 0
+            try { found = api.lookup_when(category, uids)? } catch { gn.library.Refusal { why, wait: w } => { error = .Some(why); wait = w } }
+            event(.LookedUp { op, category, found, error, wait })
         }
         .Search { op, query, purpose } => {
             let games: Vec<gn.library.Game> = []

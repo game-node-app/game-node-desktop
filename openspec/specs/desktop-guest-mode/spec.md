@@ -63,6 +63,10 @@ the layout and the saved views. Nothing SHALL then stay with the guest.
 - **WHEN** a user played ten minutes without an account and signs in
 - **THEN** the session and its time belong to the account
 
+#### Scenario: Keyring answers late
+- **WHEN** the guest has data at a start with a last account, and the session is not read yet
+- **THEN** the data stays with the guest until the session is found, and the library of the account opens after it moved
+
 #### Scenario: Different match
 - **WHEN** the guest and the account chose different matches for the same entry
 - **THEN** the match of the account stays

@@ -104,6 +104,14 @@ reuse it instead of checking again.
 - **WHEN** the application starts with a credential that the store still accepts
 - **THEN** the account becomes connected without another sign-in and the catalogue sync starts
 
+#### Scenario: Keyring answers late
+- **WHEN** the application starts and the keyring did not give the credential yet
+- **THEN** a store with a known account shows as checking, and its catalogue sync starts after the credential is read and checked
+
+#### Scenario: Sign-in before the credential is read
+- **WHEN** the user signs in to a store before the keyring gave the old credential
+- **THEN** the new sign-in stays, and the old credential is used only when the window closes without a sign-in
+
 #### Scenario: Rotated cookie
 - **WHEN** the store returns a new credential while checking
 - **THEN** the new value replaces the stored one

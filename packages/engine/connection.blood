@@ -109,10 +109,10 @@ fn link_checked(mut c: Core, result: gn.account.Checked, restoring: bool) {
     c.dirty = true
 }
 
-/// The account that the interface shows. While the saved session waits for its check, that is the last one: the
-/// library on this computer does not need the server.
+/// The account that the interface shows. While the saved session waits for the keyring or for its check, that is the
+/// last one: the library on this computer needs neither.
 fn shown_auth(c: Core) -> gn.contract.AuthView {
-    if c.auth.restoring() && c.user is .Some(u) { return .SignedIn(u.clone()) }
+    if (c.auth.restoring() || early(c)) && c.user is .Some(u) { return .SignedIn(u.clone()) }
     c.auth.view()
 }
 

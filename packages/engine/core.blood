@@ -75,6 +75,8 @@ pub struct Core {
     pub updates: Updates = Updates {}
     settings: gn.contract.Settings = gn.contract.Settings {}
     user: Option<gn.contract.User> = .None
+    /// The guest had data at the start, for the account whose session is found.
+    guest_data: bool = false
     launch_seq: u64 = 0
     compat_op: u64 = 0
     scanning: bool = false
@@ -106,7 +108,7 @@ pub fn Core.new(move setup: Setup, now: i64) -> Core {
     c.m.layout.detail_open = true
     show_providers(mut c)
     info(mut c, "GameNode Desktop ${c.setup.info.version} starts on ${c.setup.info.os_version} (${c.setup.info.arch})")
-    c.writes.push(.Boot([s.info.id.clone() for s in c.stores]))
+    c.writes.push(.Boot)
     c.jobs.push(.ClearLogins(c.setup.paths.clone()))
     if c.setup.storage is .SecretService { c.jobs.push(.FindStorage) }
     if c.watched { c.icons_measured = true; c.jobs.push(.MeasureIcons(c.setup.paths.covers_dir())) }
@@ -147,6 +149,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
     match move msg {
         .Command(x) => { command(mut c, move x); c.dirty = true }
         .Boot(b) => { boot(mut c, b); c.dirty = true }
+        .Secret { store, found } => { secret_read(mut c, store, found); c.dirty = true }
         .Library { op, cache, layout, play } => {
             if op == c.m.op && c.m.phase is .Loading {
                 if layout is .Some(l) { c.m.layout = l.clone() }
@@ -268,6 +271,7 @@ fn boot(mut c: Core, b: Boot) {
     c.snap.window = b.data.settings.window.clone()
     c.snap.ready = true
     c.user = b.data.user.clone()
+    c.guest_data = b.data.guest
     if c.user is .None && c.watched { c.jobs.push(.Mural(c.setup.paths.covers_dir())) }
     c.play.prefs = b.data.sync
     c.play.source = b.data.source.clone()
@@ -312,6 +316,10 @@ fn flow(mut c: Core) {
     }
 }
 
+/// The keyring did not tell the session yet, and the library of the last account shows without it. Data of the guest
+/// moves to an account only with a session, and before its library loads; then the library waits for the keyring.
+fn early(c: Core) -> bool { c.booted && c.auth.view() is .Starting && c.user is .Some(_) && !c.guest_data }
+
 /// The library follows the sign-in: whose it is, and whether the server may be asked.
 fn follow_session(mut c: Core) {
     if !c.booted { return }
@@ -323,17 +331,18 @@ fn follow_session(mut c: Core) {
         .Verifying => { if !c.auth.restoring() { return }; user = c.user.clone(); if c.link.offline { access = .Offline } }
         .RestoreFailed => { user = c.user.clone(); access = .Offline }
         .SignedOut | .SigningOut => { guest = true; access = .Guest }
-        .Starting | .Pending { .. } => { return }
+        .Starting => { if !early(c) { return }; user = c.user.clone(); if c.link.offline { access = .Offline } }
+        .Pending { .. } => { return }
     }
     let id = match user { .Some(u) => u.id.clone(), .None => if guest { gn.store.GUEST.clone() } else { "" } }
-    if user != c.user && !(c.auth.view() is .Verifying | .RestoreFailed) {
+    if user != c.user && !(c.auth.view() is .Starting | .Verifying | .RestoreFailed) {
         c.user = user.clone()
         c.writes.push(.Write([.User(user.clone())]))
     }
     if id != c.m.account {
         // The open sessions close for the old account, before its data can move to the new one.
         play_reset(mut c)
-        if user is .Some(_) { c.writes.push(.Write([.Adopt(id.clone())])) }
+        if user is .Some(_) && !early(c) { c.writes.push(.Write([.Adopt(id.clone())])) }
         c.m.set_account(id)
         c.snap.achievements = .None
         plugins_account(mut c)
@@ -344,7 +353,8 @@ fn follow_session(mut c: Core) {
 
 fn auth_effect(mut c: Core, move e: gn.account.AuthEffect) {
     match e {
-        .LoadCredential(op) => c.writes.push(.LoadSession(op))
+        // The start. The session comes first: when nobody was signed in, the library waits for it.
+        .LoadCredential(op) => { c.writes.push(.LoadSession(op)); for s in c.stores { if s.unread { c.writes.push(.LoadSecret(s.info.id.clone())) } } }
         .Store { op, credential } => c.writes.push(.SaveSession { op, value: credential.expose() })
         .DeleteCredential => c.writes.push(.DeleteSession)
         .SignOut { op, credential } => {

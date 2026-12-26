@@ -52,8 +52,10 @@ taken only while a sign-in runs, then given back to the program that had it. On 
 `gamenode-desktop-<id>.desktop` (the id comes from the path of the program or of its AppImage), in the `applications` folder of an absolute
 `XDG_DATA_HOME` or of `~/.local/share`. When `xdg-mime` is missing, the
 entry cannot be written, or another program keeps the address, the waiting window of the sign-in shows a warning, and the
-sign-in goes on. A keyring without a default collection is asked to make one when a sign-in is saved; the keyring asks the user
-for its password, and reading a sign-in never opens that window.
+sign-in goes on. A keyring without a default collection is asked to make one when a sign-in is saved; the keyring then asks the user
+for its password, and reading a sign-in never makes a collection. A locked keyring asks for its password when a sign-in in it is read
+at the start, or changed. The app does not wait for that: the secrets have a task of their own (`keep_task`), the library of the last account shows,
+and the app can close.
 
 ### Install the Windows build from WSL
 

@@ -37,7 +37,7 @@ only the games that it changed.
 
 #### Scenario: A scan without changes
 - **WHEN** a scan finds the same games with the same facts
-- **THEN** no game is written again
+- **THEN** no game is written again, also not because the scan has a new time
 
 ### Requirement: Apply each migration once
 The application SHALL record the completed versions and apply each pending migration in order, in one

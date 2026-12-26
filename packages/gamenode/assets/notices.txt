@@ -1,7 +1,7 @@
 GameNode Desktop: notices of the bundled parts
 ===============================================
 
-Blood toolchain, standard library, `ui` and `bsqlite` 0.0.22: MIT
+Blood toolchain, standard library, `ui` and `bsqlite` 0.0.23: MIT
 Tabler Icons 3.50.0 (the icon shapes): MIT
 wgpu-native 29.0.1.1 (Linux): MIT OR Apache-2.0
 WebView2 loader 1.0.2903.40 (Windows): BSD-3-Clause

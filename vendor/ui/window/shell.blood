@@ -291,12 +291,6 @@ pub fn window_frame(host: u64) -> Option<ui.WindowFrame> needs { ui.WindowHost }
     })
 }
 
-/// Sets the window and taskbar icon from straight-alpha RGBA8 pixels, at most 512 by 512.
-/// `false` where the desktop takes it from the desktop entry instead (Wayland).
-pub fn set_window_icon(host: u64, rgba: [u8], w: u64, h: u64) -> bool needs { ui.WindowHost } {
-    host != 0u64 && ui.WindowHost.set_window_icon(host, rgba, w, h) == 1u64
-}
-
 /// The window of a one-window app, for handlers that do not hold the `Window`; `0` when none is open.
 @budget(max_heap_allocs: 0)
 pub fn main_window() -> u64 needs { ui.WindowHost } { ui.WindowHost.main_window() }

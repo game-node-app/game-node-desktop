@@ -580,3 +580,12 @@ test "a game of a console searches only among the games of that console, and a n
     choose(mut m, "manual:c", .Some(3u64), false)
     assert platforms_of(m, 3u64).is_empty()
 }
+
+test "a guest without a connection does not look up store ids" {
+    let m = Machine { now: 1_700_000_000, access: .Guest, offline: true }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam", category: .Some(1u64) }])
+    m.set_account("local")
+    m.event(.CacheLoaded { op: m.op, cache: Cache {} })
+    m.event(.Scanned { op: m.scan_op, provider: "steam", records: [Record { id: "1", name: .Some("Portal") }], error: .None })
+    assert t_lookup_op(m) == 0u64
+}

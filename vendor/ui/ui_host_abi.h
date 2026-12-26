@@ -1,7 +1,7 @@
-// Single C SSOT for Blood's unified cross-platform WindowHost ABI (pkg/ui/host_abi.blood, 64
+// Single C SSOT for Blood's unified cross-platform WindowHost ABI (pkg/ui/host_abi.blood, 63
 // host functions), shared by macOS (pkg/ui/mac/), Linux (pkg/ui/linux/), and Windows (pkg/ui/win/).
 // GPU instance and event structs come from mac/ui_types.h (derived from pkg/ui/gpu_abi.blood).
-// UiDisplayMetrics, UiA11yNode, UiImeCursor, UiLiveEventFn, and all 64 blood_ui_* prototypes
+// UiDisplayMetrics, UiA11yNode, UiImeCursor, UiLiveEventFn, and all 63 blood_ui_* prototypes
 // come from ui_host_abi_gen.h (derived from pkg/ui/{display,a11y,host_abi}.blood via @derive(abi.C)).
 #pragma once
 #include "mac/ui_types.h"
@@ -34,7 +34,6 @@
 #define UI_WINDOW_CMD_FOCUS           5u
 #define UI_WINDOW_CMD_START_DRAG      6u
 #define UI_WINDOW_CMD_CLOSE           7u
-#define UI_WINDOW_CMD_SYSTEM_MENU     8u
 
 // blood_ui_window_state bits.
 #define UI_WINDOW_STATE_MAXIMIZED  1u
@@ -104,7 +103,7 @@
 
 // Wire key codes carried in HostEvent.a (matching pkg/ui/shell_core.blood's HOST_KEY_*).
 // Arrow, function (F1..F12), and navigation/editing keys use AppKit function-key scalars
-// 0xF700..0xF703, 0xF704..0xF70F, and 0xF728..0xF72D across macOS, Linux, and Windows
+// 0xF700..0xF703, 0xF704..0xF70F, and 0xF727..0xF72D across macOS, Linux, and Windows
 // without changing HostEvent layout.
 #define UI_KEY_TAB        9
 #define UI_KEY_ENTER      13
@@ -127,6 +126,7 @@
 #define UI_KEY_F10        0xF70D
 #define UI_KEY_F11        0xF70E
 #define UI_KEY_F12        0xF70F
+#define UI_KEY_INSERT     0xF727
 #define UI_KEY_DELETE     0xF728
 #define UI_KEY_HOME       0xF729
 #define UI_KEY_END        0xF72B
@@ -245,7 +245,7 @@
 #define UI_CAP_IME               (1uLL << 14)
 #endif
 
-// Prototype contracts for ui_host_abi_gen.h (64 WindowHost functions + Blood-side callback
+// Prototype contracts for ui_host_abi_gen.h (63 WindowHost functions + Blood-side callback
 // blood_ui_live_relayout_cb of type UiLiveEventFn; capability-gated fns return 0 cleanly when
 // their UI_CAP_* bit is unset):
 // - blood_ui_now_ns: returns monotonic host nanoseconds on the same clock domain as HostEvent.t_ns

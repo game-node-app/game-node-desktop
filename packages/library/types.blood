@@ -135,7 +135,7 @@ pub struct Cache {
 }
 
 @derive(Copy, Eq)
-pub enum SearchUse { Match, Suggest, Catalog, Name }
+pub enum SearchUse { Match, Suggest, Catalog }
 
 pub enum Effect {
     LoadCache { op: u64, account_id: str }

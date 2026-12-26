@@ -6,7 +6,7 @@ schema: spec-driven
 # Keep general project documentation and discoverable codebase facts out.
 
 context: |
-  GameNode Desktop is a native desktop launcher written in Blood 0.0.22, in `packages/`.
+  GameNode Desktop is a native desktop launcher written in Blood 0.0.23, in `packages/`.
   It runs on Windows and Linux from the same source. There is no Rust and no React any more:
   the previous edition was replaced. Read `docs/development.md`, `docs/plugins.md`,
   `DESIGN.md` and `AGENTS.md` before writing a proposal.

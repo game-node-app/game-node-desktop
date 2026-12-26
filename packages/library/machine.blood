@@ -151,12 +151,6 @@ pub struct Machine {
     facts_wide_from: i64 = 0
     /// The order before the "free up space" list set its own.
     sort_before: Option<gn.contract.Sort> = .None
-    name_op: u64 = 0
-    names_from: i64 = 0
-    /// What the question `name_op` is about.
-    name_category: u64 = 0
-    name_uid: str = ""
-    name_title: str = ""
 
     pub selected: Set<str> = Set.new()
     pub anchor: str = ""
@@ -552,7 +546,6 @@ fn scanned(mut m: Machine, op: u64, provider: str, found: Vec<Record>, error: Op
     if m.scan_waiting.is_empty() {
         if m.scan_again { start_scan(mut m) } else {
             plan_lookups(mut m)
-            plan_names(mut m)
             plan_covers(mut m, true)
             plan_facts(mut m)
         }
@@ -668,7 +661,6 @@ pub fn Machine.set_access(mut m: Machine, access: gn.contract.Access, offline: b
         for id in m.artwork_known.keys() { if m.artwork_known.lookup(id) == .Some(false) { let _ = m.artwork_known.remove(id) } }
     }
     plan_lookups(mut m)
-    plan_names(mut m)
     plan_covers(mut m, back)
     plan_facts(mut m)
     if became { sync_account(mut m) }
@@ -718,7 +710,7 @@ fn merge_games(mut m: Machine, games: Vec<Game>) {
 }
 
 fn plan_lookups(mut m: Machine) {
-    if !online(m) || !m.scan_waiting.is_empty() { return }
+    if !reachable(m) || !m.scan_waiting.is_empty() { return }
     let wanted: Map<u64, Vec<str>> = Map.new()
     for e in m.entries.values_view() {
         if !e.visible() || m.excluded.contains(e.key) { continue }
@@ -1158,7 +1150,6 @@ pub fn Machine.event(mut m: Machine, move ev: Event) {
             .Match => match_searched(mut m, op, games, error)
             .Suggest => suggestions_found(mut m, op, games, error)
             .Catalog => catalog_searched(mut m, op, games, complete, error)
-            .Name => named(mut m, op, games, error)
         }
         .FactsRead { op, ids, list, error } => facts_read(mut m, op, ids, list, error)
         .EntryRead { op, game_id, entry, error } => entry_read(mut m, op, game_id, entry, error)

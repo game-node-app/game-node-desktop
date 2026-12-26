@@ -87,11 +87,7 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
     provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
         gn.store.prepare()?
         // As a version before the last migration left it.
-        let _ = sql"DROP TABLE preferred_entries".exec()?
-        let _ = sql"DROP TABLE collapsed_groups".exec()?
-        let _ = sql"DROP TABLE library_layouts".exec()?
-        let _ = sql"CREATE TABLE library_layouts (account_id TEXT PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE, cover_size TEXT NOT NULL CHECK (cover_size IN ('Small', 'Medium', 'Large')), sidebar_width INTEGER NOT NULL, detail_width INTEGER NOT NULL, detail_open INTEGER NOT NULL CHECK (detail_open IN (0, 1)), sidebar_collapsed INTEGER NOT NULL CHECK (sidebar_collapsed IN (0, 1))) STRICT".exec()?
-        let _ = sql"CREATE TABLE collapsed_groups (account_id TEXT NOT NULL REFERENCES library_layouts (account_id) ON DELETE CASCADE, position INTEGER NOT NULL, grouping TEXT NOT NULL CHECK (grouping IN ('None', 'Store', 'GameNodeStatus', 'MatchState', 'Installation', 'ReleaseDecade')), group_id TEXT NOT NULL, PRIMARY KEY (account_id, position)) STRICT".exec()?
+        let _ = sql"ALTER TABLE waiting_entry_changes DROP COLUMN bulk".exec()?
         let _ = sql"DELETE FROM schema_migrations WHERE version = ${gn.store.shape()}".exec()?
     }
 }

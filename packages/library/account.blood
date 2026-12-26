@@ -2,7 +2,8 @@
 /// bulk collection, undo, and the changes that waited for a connection. What the user wants is saved first, as a
 /// `Change` (outbox.blood); a run only carries it to GameNode and tells the result. The runs wait in one queue, in
 /// the order of the user, and only the first one works. A run reads each entry when its turn comes, right before
-/// it writes it. Without GameNode a run ends at once, and its changes stay.
+/// it writes it. Without GameNode a run ends at once, and its changes stay. What the user changed for many games at
+/// once goes in groups (group.blood); everything else goes one game at a time.
 namespace gn.library
 
 @derive(Copy, Eq)
@@ -36,6 +37,12 @@ pub struct Run {
     pub at: u64 = 0
     pub op: u64 = 0
     pub phase: RunPhase = .Checking
+    /// The groups that wait for their requests; see group.blood.
+    pub work: Vec<Work> = []
+    /// GameNode cannot take groups from this run, so its games go one at a time.
+    pub single: bool = false
+    /// GameNode refused a group, and the next refusal of one game tells whether the change itself is the reason.
+    pub refused: bool = false
     pub created: Vec<(u64, str)> = []
     pub skipped: u64 = 0
     /// Undo: games whose add GameNode never got.
@@ -281,11 +288,10 @@ fn bulk(mut m: Machine, kind: RunKind, keys: Vec<str>, status: gn.contract.Entry
         let game = status_of_key(m, key).game_id().unwrap_or(0u64)
         if game == 0u64 { r.skipped += 1u64; continue }
         if !seen.insert(game) { continue }
-        if takes(m, game, kind, collection_id) {
-            r.items.push(RunItem { target: .Row(key.clone()), game })
-            wish(mut m, if kind is .Status { Change { game_id: game, status: .Some(status) } } else { Change { game_id: game, add: [collection_id.clone()] } })
-        } else { r.skipped += 1u64 }
+        if takes(m, game, kind, collection_id) { r.items.push(RunItem { target: .Row(key.clone()), game }) } else { r.skipped += 1u64 }
     }
+    let many = r.items.len() > 1u64
+    for i in r.items { wish(mut m, if kind is .Status { Change { game_id: i.game, status: .Some(status), bulk: many } } else { Change { game_id: i.game, add: [collection_id.clone()], bulk: many } }) }
     // A run without work ends now: behind another one it would end in the same step and hide its result.
     if r.items.is_empty() { m.runs.push(move r); finish(mut m, id); return }
     queue(mut m, move r)
@@ -333,6 +339,7 @@ fn run_index(m: Machine, id: u64) -> Option<u64> {
 fn next_item(mut m: Machine, id: u64) {
     let .Some(n) = run_index(m, id) else { return }
     if m.network_block() is .Some(_) { leave_rest(mut m, n) }
+    if start_group(mut m, n) { return }
     loop {
         let at = m.runs[n].items.find_index(|i| i.state is .Waiting)
         let .Some(k) = at else { finish(mut m, id); return }
@@ -375,11 +382,14 @@ fn leave_rest(mut m: Machine, n: u64) {
 /// GameNode refused what the request carried, so the change goes away and the entry shows what GameNode has.
 /// Later runs had their wish in the same change.
 fn refuse(mut m: Machine, n: u64, error: gn.contract.ApiError) {
-    let game = m.runs[n].items[m.runs[n].at].game
-    for r in mut m.runs { for i in mut r.items { if i.game == game && !(r.kind is .Undo) && i.state is .Waiting | .Adding { i.state = .Failed; i.error = .Some(error) } } }
+    let i = m.runs[n].items[m.runs[n].at].clone()
+    let games: Set<u64> = Set.new()
+    games.insert(i.game)
+    if i.sent is .Some(c) { refuse_alike(mut m, n, c, i.wrote, mut games) }
+    for r in mut m.runs { for i in mut r.items { if !(r.kind is .Undo) && i.state is .Waiting | .Adding && games.contains(i.game) { i.state = .Failed; i.error = .Some(error) } } }
     m.runs[n].items[m.runs[n].at].state = .Failed
     m.runs[n].items[m.runs[n].at].error = .Some(error)
-    if !(m.runs[n].kind is .Undo) { forget_change(mut m, game) }
+    if !(m.runs[n].kind is .Undo) { for game in games.items() { forget_change(mut m, game) } }
 }
 
 fn fail_item(mut m: Machine, n: u64, error: gn.contract.ApiError) {
@@ -459,7 +469,7 @@ fn read_back(mut m: Machine, n: u64, game_id: u64, entry: Option<AccountEntry>, 
         if created && ours { if m.runs[n].kind is .Late { m.last_created.push((game_id, e.id.clone())) } else { m.runs[n].created.push((game_id, e.id.clone())) } }
     }
     // A favourite of a game that was not in the library could not go before.
-    if wrote is .Some(w) && w.id.is_empty() { plan_favorites(mut m) }
+    if wrote is .Some(w) && w.id.is_empty() { let _ = m.favorites_left.remove(game_id); plan_favorites(mut m) }
     if i.state is .Failed { next_item(mut m, m.runs[n].id) } else { end_item(mut m, n, .Added, status) }
 }
 
@@ -476,6 +486,7 @@ fn entry_written(mut m: Machine, op: u64, game_id: u64, error: Option<gn.contrac
         end_item(mut m, n, .Added, .None)
         return
     }
+    if error is .None { m.runs[n].refused = false }
     let next = m.next_op()
     m.runs[n].op = next
     m.runs[n].phase = .ReadingBack

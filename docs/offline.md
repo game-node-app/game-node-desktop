@@ -19,6 +19,21 @@ brings it up to date. This is the same on Windows and Linux.
 6. **An account keeps its own changes.** They wait in the database for the account that made them, also while nobody is
    signed in. An expired sign-in deletes nothing.
 
+## Many games at once
+
+A status or a collection that the user sets for two or more games is one change for them all (`Change.bulk`). It goes
+to GameNode in groups: one read for each 200 games and one write for each 1,000. GameNode does all of a write or
+nothing, makes no entry in the feed for it and gives no XP.
+
+- A change of one game goes by itself, with its feed entry and XP. This is also true for several of them that waited
+  together, and for a game that also was part of a larger change.
+- After a lost answer the app reads the entries again and writes only what is missing.
+- When GameNode refuses a group, one game goes by itself. If GameNode refuses it too, the same change goes away for
+  the others and the user is told. If not, the others go one at a time.
+- A server without the routes (404) gets the games one at a time.
+- Favorites have neither a feed entry nor XP, so two or more always go together.
+- Adding many games still goes one at a time: GameNode has no route for it.
+
 ## Is GameNode there?
 
 `packages/engine/connection.blood` answers this, from real requests. It does not use the network state of the operating
@@ -57,6 +72,7 @@ one.
 |---|---|
 | The wish of a game, its join with the server's entry, the retries | `packages/library/outbox.blood` |
 | The waits of a question without an answer | `Pause` in `packages/library/outbox.blood` |
+| Changes of many games | `packages/library/group.blood` |
 | The connection | `packages/engine/connection.blood` |
 | Ratings | `packages/engine/rating.blood` |
 | Tables `waiting_entry_changes`, `waiting_entry_collections`, `waiting_ratings` | `packages/store/schema.blood` |

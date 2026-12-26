@@ -146,6 +146,12 @@ pub struct Machine {
     /// When to try again what GameNode could not answer; 0 for nothing.
     favorites_retry: i64 = 0
     pub favorite_pushes: Map<u64, u64> = Map.new()
+    /// The group of favorites that is on its way.
+    pub favorites_group: u64 = 0
+    /// GameNode cannot take groups, so favorites go one at a time until the next sync.
+    pub favorites_single: bool = false
+    /// What GameNode did not take, such as a game that is not in the library. It waits for the next sync.
+    pub favorites_left: Set<u64> = Set.new()
     pub cover_waiting: Vec<u64> = []
     pub cover_head: u64 = 0
     pub cover_queued: Set<u64> = Set.new()
@@ -943,13 +949,17 @@ pub fn Machine.set_favorites_sync(mut m: Machine, active: bool) {
     if m.favorites_active == active { return }
     m.favorites_active = active
     m.favorites_wanted = active
-    if !active { m.favorites_op = 0u64; m.favorite_pushes = Map.new() }
+    if !active { m.favorites_op = 0u64; m.favorite_pushes = Map.new(); m.favorites_group = 0u64 }
+    m.favorites_left = Set.new()
+    m.favorites_single = false
     plan_favorites(mut m)
 }
 
 pub fn Machine.request_favorites(mut m: Machine) {
     if !m.favorites_active { return }
     m.favorites_wanted = true
+    m.favorites_left = Set.new()
+    m.favorites_single = false
     plan_favorites(mut m)
 }
 
@@ -965,7 +975,17 @@ fn plan_favorites(mut m: Machine) {
     let due: Vec<(u64, bool)> = []
     for id in m.favorites.keys_view() {
         let f = m.favorites.lookup(id).unwrap_or(Favorite {})
-        if f.pending && !m.favorite_pushes.contains(id) { due.push((id, f.on)) }
+        if f.pending && !m.favorite_pushes.contains(id) && !m.favorites_left.contains(id) { due.push((id, f.on)) }
+    }
+    // One group at a time. The rest follows when it is done.
+    if due.len() > 1u64 && !m.favorites_single {
+        if m.favorites_group != 0u64 { return }
+        let op = m.next_op()
+        if due.len() > BATCH_MOST { due.truncate(BATCH_MOST) }
+        for d in due { m.favorite_pushes.insert(d.0, op) }
+        m.favorites_group = op
+        m.fx.push(.PushFavorites { op, list: move due })
+        return
     }
     for d in due {
         let op = m.next_op()
@@ -978,6 +998,7 @@ fn put_favorite(mut m: Machine, id: u64, on: bool, pending: bool) {
     // An answer of GameNode mostly clears only `pending`, which no row shows.
     if (m.favorites.lookup(id) ?? Favorite {}).on != on { m.rows_stale = true }
     m.favorites.insert(id, Favorite { on, pending })
+    let _ = m.favorites_left.remove(id)
     m.fx.push(.SaveFavorite(id))
 }
 
@@ -1011,9 +1032,28 @@ fn favorites_synced(mut m: Machine, op: u64, ids: Vec<u64>, error: Option<gn.con
 fn favorite_pushed(mut m: Machine, op: u64, game_id: u64, favorite: bool, error: Option<FavoriteError>) {
     if m.favorite_pushes.lookup(game_id) != Option.Some(op) { return }
     let _ = m.favorite_pushes.remove(game_id)
-    if error is .Some(e) { if e is .Unavailable { m.favorites_retry = m.now + SEND_MOST / 12 }; return }
-    let f = m.favorites.lookup(game_id).unwrap_or(Favorite {})
-    if f.on == favorite && f.pending { put_favorite(mut m, game_id, favorite, false) }
+    if error is .Some(e) { m.favorites_left.insert(game_id); if e is .Unavailable { m.favorites_retry = m.now + SEND_MOST / 12 }; return }
+    favorite_taken(mut m, game_id, favorite)
+    plan_favorites(mut m)
+}
+
+fn favorite_taken(mut m: Machine, id: u64, on: bool) {
+    // A choice that came while the request was on its way still waits.
+    if m.favorites.lookup(id) is .Some(f) { if f.on == on && f.pending { put_favorite(mut m, id, on, false) } }
+}
+
+fn favorites_pushed(mut m: Machine, op: u64, done: Vec<(u64, bool)>, error: Option<BatchError>) {
+    if op != m.favorites_group { return }
+    m.favorites_group = 0u64
+    let sent: Vec<u64> = []
+    for id in m.favorite_pushes.keys_view() { if m.favorite_pushes.lookup(id) == .Some(op) { sent.push(id) } }
+    for id in sent { let _ = m.favorite_pushes.remove(id) }
+    let taken: Set<u64> = Set.new()
+    for d in done { taken.insert(d.0); favorite_taken(mut m, d.0, d.1) }
+    if error is .Some(.NoRoute | .Failed) { m.favorites_single = true }
+    else { for id in sent { if !taken.contains(id) { m.favorites_left.insert(id) } } }
+    if error is .Some(.Unavailable) { m.favorites_retry = m.now + SEND_MOST / 12 }
+    if error is .Some(.Rejected | .Unavailable) { return }
     plan_favorites(mut m)
 }
 
@@ -1278,6 +1318,7 @@ pub fn Machine.event(mut m: Machine, move ev: Event) {
         .AccountSynced { op, entries, collections, error, wait } => account_synced(mut m, op, entries, collections, error, wait)
         .FavoritesSynced { op, ids, error } => favorites_synced(mut m, op, ids, error)
         .FavoritePushed { op, game_id, favorite, error } => favorite_pushed(mut m, op, game_id, favorite, error)
+        .FavoritesPushed { op, done, error } => favorites_pushed(mut m, op, done, error)
         .LookedUp { op, category, found, error, wait } => looked_up(mut m, op, category, found, error, wait)
         .Searched { op, purpose, games, complete, error } => match purpose {
             .Match => match_searched(mut m, op, games, error)
@@ -1287,6 +1328,8 @@ pub fn Machine.event(mut m: Machine, move ev: Event) {
         .FactsRead { op, ids, list, error } => facts_read(mut m, op, ids, list, error)
         .EntryRead { op, game_id, entry, error } => entry_read(mut m, op, game_id, entry, error)
         .EntryWritten { op, game_id, error } => entry_written(mut m, op, game_id, error)
+        .EntriesRead { op, entries, error } => entries_read(mut m, op, entries, error)
+        .EntriesChanged { op, error } => entries_changed(mut m, op, error)
         .CollectionsListed { op, list, error } => collections_listed(mut m, op, list, error)
         .CollectionCreated { op, error } => collection_created(mut m, op, error)
         .CoverDone { game_id, file } => cover_done(mut m, game_id, file)

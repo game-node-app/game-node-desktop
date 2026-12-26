@@ -354,7 +354,7 @@ The local database SHALL keep, per account, the time of the last completed playt
 - **THEN** Settings shows "Never synced" until a pass completes for that account
 
 ### Requirement: Persist waiting changes per account
-The local database SHALL keep, per account, each change of a library entry and each rating that GameNode does not have, in tables of their own. A sign-out and a new complete read of the account library SHALL keep them.
+The local database SHALL keep, per account, each change of a library entry and each rating that GameNode does not have, in tables of their own. It SHALL keep whether a change of an entry was made for many games at once; a change of an older version counts as made for one game. A sign-out and a new complete read of the account library SHALL keep them.
 
 #### Scenario: Restart
 - **WHEN** a status and a rating wait and the application restarts

@@ -182,6 +182,9 @@ fn save_picture(dir: str, name: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs 
     try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/$name", bytes)?; true } catch { _ => false }
 }
 
+/// What a failure of a group says about the session and the connection.
+fn batch_trouble(e: Option<gn.library.BatchError>) -> Option<gn.contract.ApiError> { match e { .Some(.Rejected) => .Some(.Rejected), .Some(.Unavailable) => .Some(.Unavailable), _ => .None } }
+
 fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) needs { Inbox, gn.net.Http, std.sys.Fs } {
     let error: Option<gn.contract.ApiError> = .None
     match effect {
@@ -201,6 +204,12 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
             let why: Option<gn.library.FavoriteError> = try { api.set_favorite(game_id, favorite)?; .None } catch { e => .Some(e) }
             error = match why { .Some(.Rejected) => .Some(.Rejected), .Some(.Unavailable) => .Some(.Unavailable), _ => .None }
             event(.FavoritePushed { op, game_id, favorite, error: why })
+        }
+        .PushFavorites { op, list } => {
+            let done: Vec<(u64, bool)> = []
+            let why: Option<gn.library.BatchError> = try { api.set_favorites(list, mut done)?; .None } catch { e => .Some(e) }
+            error = batch_trouble(why)
+            event(.FavoritesPushed { op, done, error: why })
         }
         .Lookup { op, category, uids } => {
             let found: Vec<(str, gn.library.Game)> = []
@@ -235,6 +244,17 @@ fn library_job(api: gn.account.Api, covers: str, effect: gn.library.Effect) need
         .DeleteEntry { op, game_id, entry_id } => {
             try { api.delete_entry(entry_id)? } catch { e => { error = .Some(e) } }
             event(.EntryWritten { op, game_id, error })
+        }
+        .ReadEntries { op, game_ids } => {
+            let entries: Vec<gn.library.AccountEntry> = []
+            let why: Option<gn.library.BatchError> = try { entries = api.entries_of(game_ids)?; .None } catch { e => .Some(e) }
+            error = batch_trouble(why)
+            event(.EntriesRead { op, entries, error: why })
+        }
+        .ChangeEntries { op, entry_ids, action } => {
+            let why: Option<gn.library.BatchError> = try { api.change_entries(entry_ids, action)?; .None } catch { e => .Some(e) }
+            error = batch_trouble(why)
+            event(.EntriesChanged { op, error: why })
         }
         .ListCollections(op) => {
             let list: Vec<gn.library.Collection> = []

@@ -1,0 +1,235 @@
+/// Changes of many games at once, against the made-up server of machine_tests.blood.
+namespace gn.library
+
+/// An account library with the games from 100 on, all Playing in c1 and for PC.
+fn t_big(mut s: TServer, n: u64) -> Machine {
+    let m = t_library(n)
+    t_match_all(mut m, n)
+    let list: Vec<AccountEntry> = [AccountEntry { id: "e${100u64 + i}", game_id: 100u64 + i, status: .Some(.Playing), collection_ids: ["c1"], platform_ids: [6u64] } for i in 0..n]
+    for e in list { s.entries.insert(e.game_id, e.clone()) }
+    m.account_op = 77u64
+    m.event(.AccountSynced { op: 77u64, entries: list, collections: [Collection { id: "c1", name: "Backlog" }, Collection { id: "c2", name: "Best" }], error: .None, wait: 0 })
+    s.done = m.fx.len()
+    m
+}
+
+fn t_first(n: u64) -> Vec<str> { ["steam:$i" for i in 0..n] }
+fn t_with(s: TServer, status: gn.contract.EntryStatus) -> u64 { s.entries.values().filter(|e| e.status == .Some(status)).len() }
+
+test "a change of many games needs few requests" {
+    // Games, reads of 200, writes of 1,000.
+    for (n, reads, writes) in [(2u64, 1u64, 1u64), (30u64, 1u64, 1u64), (1260u64, 7u64, 2u64)] {
+        let s = TServer {}
+        let m = t_big(mut s, n)
+        let before = m.fx.len()
+        m.apply(.SetStatus { keys: t_first(n), status: .Finished })
+        // Every wish is on its way to the database before the first request.
+        assert m.fx[before..m.fx.len()].to_vec().filter(|f| f is .SaveChange(_)).len() == n && m.fx[m.fx.len() - 1u64] is .ReadEntries { .. }
+        t_serve(mut m, mut s)
+        assert s.group_reads == reads && s.group_writes == writes && s.writes.is_empty()
+        assert m.bulk_run is .Some(b) && b.changed == n && b.failed + b.skipped + b.queued == 0u64
+        assert m.changes.is_empty() && m.runs.is_empty() && t_with(s, .Finished) == n && t_shown(m, 100u64) == "Finished c1"
+    }
+}
+
+test "a change of one game goes by itself, and so do several that waited" {
+    let s = TServer {}
+    let m = t_big(mut s, 3u64)
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Finished })
+    t_serve(mut m, mut s)
+    assert s.writes == ["100 Finished c1"] && s.group_reads + s.group_writes == 0u64
+
+    m.set_access(.Offline, true)
+    for k in t_first(2u64) { m.apply(.SetStatus { keys: [k.clone()], status: .Dropped }) }
+    m.set_access(.Verified, false)
+    t_serve(mut m, mut s)
+    assert s.writes == ["100 Finished c1", "100 Dropped c1", "101 Dropped c1"] && s.group_reads + s.group_writes == 0u64 && m.changes.is_empty()
+
+    // What was one change of two games stays one, also when a game of it gets a wish of its own.
+    m.set_access(.Offline, true)
+    m.apply(.SetStatus { keys: t_first(3u64), status: .Planned })
+    m.apply(.SetStatus { keys: ["steam:1"], status: .Ongoing })
+    assert m.changes.lookup(100u64) is .Some(c) && c.bulk && m.changes.lookup(101u64) is .Some(d) && !d.bulk
+    m.set_access(.Verified, false)
+    t_serve(mut m, mut s)
+    assert s.group_writes == 1u64 && s.writes.len() == 4u64 && s.writes[3] == "101 Ongoing c1"
+    assert t_status(s, 100u64) == .Some(.Planned) && t_status(s, 102u64) == .Some(.Planned) && m.changes.is_empty()
+}
+
+test "a group keeps what was changed on the website, and skips an entry that is gone" {
+    let s = TServer {}
+    let m = t_big(mut s, 4u64)
+    s.entries.insert(100u64, AccountEntry { id: "e100", game_id: 100u64, status: .Some(.Dropped), collection_ids: ["c1", "web"] })
+    s.entries.insert(101u64, AccountEntry { id: "e101", game_id: 101u64, status: .Some(.Playing), collection_ids: ["c2"] })
+    let _ = s.entries.remove(102u64)
+    m.apply(.AddToCollection { keys: t_first(4u64), collection_id: "c2" })
+    t_serve(mut m, mut s)
+    assert t_ids(s, 100u64) == ["c1", "web", "c2"] && t_status(s, 100u64) == .Some(.Dropped) && t_ids(s, 103u64) == ["c1", "c2"] && t_status(s, 102u64) is .None
+    assert m.bulk_run is .Some(b) && b.changed == 3u64 && b.skipped == 1u64 && b.collection_name == .Some("Best")
+    assert m.changes.is_empty() && t_shown(m, 100u64) == "Dropped c1,web,c2" && t_shown(m, 102u64) == "none"
+}
+
+test "a status and a collection for many games go in one read and two writes" {
+    let s = TServer {}
+    let m = t_big(mut s, 5u64)
+    m.set_access(.Offline, true)
+    m.apply(.SetStatus { keys: t_first(5u64), status: .Finished })
+    m.apply(.AddToCollection { keys: t_first(5u64), collection_id: "c2" })
+    m.set_access(.Verified, false)
+    t_serve(mut m, mut s)
+    assert s.group_reads == 1u64 && s.group_writes == 2u64 && t_status(s, 104u64) == .Some(.Finished) && t_ids(s, 104u64) == ["c1", "c2"] && m.changes.is_empty()
+}
+
+test "a lost answer keeps the changes, and the next try finds them done" {
+    let s = TServer { lost: true }
+    let m = t_big(mut s, 1260u64)
+    m.apply(.SetStatus { keys: t_first(1260u64), status: .Finished })
+    t_serve(mut m, mut s)
+    // Nothing is known about the first 1,000; the rest was not sent.
+    assert m.bulk_run is .Some(b) && b.queued == 1260u64 && b.failed == 0u64 && m.changes.len() == 1260u64 && t_with(s, .Finished) == 1000u64
+    m.now += 7200
+    m.send_waiting()
+    t_serve(mut m, mut s)
+    // Only the other 260 are written.
+    assert s.group_writes == 2u64 && m.changes.is_empty() && t_with(s, .Finished) == 1260u64 && s.writes.is_empty()
+    assert m.bulk_run is .Some(b) && b.late && b.changed == 1260u64
+}
+
+test "a line that drops in the middle keeps the part that is done" {
+    let s = TServer {}
+    let m = t_big(mut s, 1260u64)
+    m.apply(.SetStatus { keys: t_first(1260u64), status: .Finished })
+    // The read and the write of the first group.
+    assert t_step(mut m, mut s) && t_step(mut m, mut s)
+    s.down = true
+    t_serve(mut m, mut s)
+    assert m.bulk_run is .Some(b) && b.changed == 1000u64 && b.queued == 260u64
+    assert m.changes.len() == 260u64 && m.change_waits.len() == 260u64
+    // They still are one change after a start.
+    assert m.changes.values().filter(|c| !c.bulk).is_empty()
+}
+
+test "a server without the routes gets the games one at a time" {
+    let s = TServer { group: .Some(.NoRoute) }
+    let m = t_big(mut s, 3u64)
+    m.apply(.SetStatus { keys: t_first(3u64), status: .Finished })
+    t_serve(mut m, mut s)
+    assert s.group_reads == 1u64 && s.group_writes == 0u64 && s.writes == ["100 Finished c1", "101 Finished c1", "102 Finished c1"]
+    assert m.bulk_run is .Some(b) && b.changed == 3u64 && m.changes.is_empty()
+}
+
+test "a refused group is tried with one game, and only its refusal gives the old values back" {
+    // GameNode refuses the change itself: one more request is enough to know it for all.
+    let s = TServer { group: .Some(.Failed), fail_writes: 1u64 }
+    let m = t_big(mut s, 500u64)
+    let before = m.fx.len()
+    m.apply(.SetStatus { keys: t_first(500u64), status: .Finished })
+    t_serve(mut m, mut s)
+    assert m.bulk_run is .Some(b) && b.failed == 500u64 && b.changed == 0u64
+    assert m.changes.is_empty() && t_shown(m, 100u64) == "Playing c1" && t_shown(m, 599u64) == "Playing c1"
+    assert t_entry_requests(m, before) == 5u64
+
+    // Only the group was the problem.
+    let s = TServer { group: .Some(.Failed) }
+    let m = t_big(mut s, 3u64)
+    m.apply(.SetStatus { keys: t_first(3u64), status: .Finished })
+    t_serve(mut m, mut s)
+    assert m.bulk_run is .Some(b) && b.changed == 3u64 && b.failed == 0u64 && s.writes.len() == 3u64
+}
+
+test "a new wish during the write of a group is not lost, and cannot be taken back" {
+    let s = TServer {}
+    let m = t_big(mut s, 3u64)
+    m.apply(.SetStatus { keys: t_first(3u64), status: .Finished })
+    assert t_step(mut m, mut s)
+    m.apply(.DropChange(101u64))
+    assert m.waits(101u64)
+    m.apply(.SetStatus { keys: ["steam:0"], status: .Dropped })
+    t_serve(mut m, mut s)
+    assert t_status(s, 100u64) == .Some(.Dropped) && t_status(s, 101u64) == .Some(.Finished) && m.changes.is_empty()
+    assert s.results.len() == 2u64 && s.results[0].changed == 3u64 && s.results[1].changed == 1u64
+}
+
+test "a sign-out during a group keeps every change that is not confirmed" {
+    let s = TServer {}
+    let m = t_big(mut s, 3u64)
+    m.apply(.SetStatus { keys: t_first(3u64), status: .Finished })
+    assert t_step(mut m, mut s)
+    let op = m.runs[0].op
+    m.set_access(.Unverified, false)
+    assert m.runs.is_empty() && m.changes.len() == 3u64 && m.bulk_run is .Some(b) && b.queued == 3u64
+    // The answer comes after the end of the run.
+    m.event(.EntriesChanged { op, error: .None })
+    assert m.changes.len() == 3u64
+    m.set_account("")
+    m.event(.EntriesChanged { op, error: .None })
+    assert m.changes.is_empty() && !m.active()
+}
+
+// --- favorites -----------------------------------------------------------------------------------
+
+/// The groups of favorites that were asked for since `from`, as their operation and size, and the single ones.
+fn t_favorites(m: Machine, from: u64) -> (Vec<(u64, u64)>, u64) {
+    let (groups, single): (Vec<(u64, u64)>, u64) = ([], 0u64)
+    for f in m.fx[from..m.fx.len()] { match f { .PushFavorites { op, list } => groups.push((op, list.len())), .PushFavorite { .. } => { single += 1u64 }, _ => {} } }
+    (groups, single)
+}
+fn t_list(m: Machine, op: u64) -> Vec<(u64, bool)> { for f in m.fx { if f is .PushFavorites { op: o, list } { if o == op { return list.clone() } } }; [] }
+fn t_pending(m: Machine) -> u64 { m.favorites.values().filter(|f| f.pending).len() }
+
+fn t_fan(n: u64) -> Machine {
+    let m = t_library(n)
+    t_match_all(mut m, n)
+    m.set_favorites_sync(true)
+    m.event(.FavoritesSynced { op: m.favorites_op, ids: [], error: .None })
+    m
+}
+
+test "many favorites go in groups, one after the other" {
+    let m = t_fan(1260u64)
+    let from = m.fx.len()
+    m.apply(.SetFavorites { keys: t_first(1260u64), favorite: true })
+    let (groups, single) = t_favorites(m, from)
+    assert groups.len() == 1u64 && groups[0].1 == BATCH_MOST && single == 0u64
+    m.event(.FavoritesPushed { op: groups[0].0, done: t_list(m, groups[0].0), error: .None })
+    let (groups, _) = t_favorites(m, from)
+    assert groups.len() == 2u64 && groups[1].1 == 260u64 && t_pending(m) == 260u64
+    // The library lacks one game: it waits, and nobody asks again and again.
+    let list = t_list(m, groups[1].0)
+    let missing = list[0].0
+    m.event(.FavoritesPushed { op: groups[1].0, done: list[1u64..list.len()].to_vec(), error: .None })
+    assert t_pending(m) == 1u64 && m.favorites.lookup(missing) is .Some(f) && f.on && f.pending
+    let (groups, single) = t_favorites(m, from)
+    assert groups.len() == 2u64 && single == 0u64
+    m.request_favorites()
+    m.event(.FavoritesSynced { op: m.favorites_op, ids: [], error: .None })
+    assert t_favorites(m, from).1 == 1u64
+
+    // One favorite keeps its own request.
+    let from = m.fx.len()
+    m.apply(.SetFavorites { keys: ["steam:5"], favorite: false })
+    assert t_favorites(m, from).1 == 1u64 && t_favorites(m, from).0.is_empty()
+}
+
+test "a favorite that changes during its group stays, and a lost answer or an old server loses none" {
+    let m = t_fan(4u64)
+    let from = m.fx.len()
+    m.apply(.SetFavorites { keys: t_first(4u64), favorite: true })
+    m.apply(.SetFavorites { keys: ["steam:1"], favorite: false })
+    let op = t_favorites(m, from).0[0].0
+    m.event(.FavoritesPushed { op, done: t_list(m, op), error: .None })
+    // The new choice goes now.
+    assert t_pending(m) == 1u64 && m.fx.any(|f| f is .PushFavorite { game_id: 101u64, favorite: false, .. })
+
+    let m = t_fan(4u64)
+    let from = m.fx.len()
+    m.apply(.SetFavorites { keys: t_first(4u64), favorite: true })
+    m.event(.FavoritesPushed { op: t_favorites(m, from).0[0].0, done: [], error: .Some(.Unavailable) })
+    assert t_pending(m) == 4u64 && t_favorites(m, from).0.len() == 1u64
+    m.now += 400
+    m.send_waiting()
+    assert t_favorites(m, from).0.len() == 2u64
+    m.event(.FavoritesPushed { op: t_favorites(m, from).0[1].0, done: [], error: .Some(.NoRoute) })
+    let (groups, single) = t_favorites(m, from)
+    assert groups.len() == 2u64 && single == 4u64 && t_pending(m) == 4u64
+}

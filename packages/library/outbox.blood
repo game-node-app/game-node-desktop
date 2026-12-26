@@ -27,6 +27,9 @@ pub struct Change {
     pub add: Vec<str> = []
     pub remove: Vec<str> = []
     pub made_at: i64 = 0
+    /// The user made it for many games at once, so it goes to GameNode with them. One made for a single game goes
+    /// by itself, also after a wait, because only then GameNode shows it in the feed and gives XP.
+    pub bulk: bool = false
 }
 
 /// How often a change could not be sent in this run of the app, and when the next try is due.
@@ -121,11 +124,13 @@ pub fn Machine.entry_of(m: Machine, id: u64) -> Option<AccountEntry> {
 
 pub fn Machine.waits(m: Machine, id: u64) -> bool { m.changes.contains(id) }
 
-/// Adds a wish to what already waits for the game. The later wish wins.
+/// Adds a wish to what already waits for the game. The later wish wins. One made for this game alone keeps its feed
+/// entry and its XP, whatever it is joined with.
 fn wish(mut m: Machine, next: Change) {
     if is_empty_change(next) { return }
     let id = next.game_id
-    let c = m.changes.lookup(id) ?? Change { game_id: id, made_at: m.now }
+    let c = m.changes.lookup(id) ?? Change { game_id: id, made_at: m.now, bulk: true }
+    c.bulk = c.bulk && next.bulk
     if next.create is .Some(_) { c.create = next.create; c.create_in = next.create_in.clone(); c.platforms = next.platforms.clone() }
     if next.status is .Some(_) { c.status = next.status }
     c.add.retain(|x| !next.remove.contains(x))
@@ -158,12 +163,14 @@ fn put_off(mut m: Machine, id: u64) {
 pub fn Machine.send_waiting(mut m: Machine) {
     start_lookups(mut m)
     if m.account_due && m.account_pause.over(m.now) { sync_account(mut m) }
-    if m.favorites_retry != 0 && m.now >= m.favorites_retry { m.favorites_retry = 0; plan_favorites(mut m) }
+    if m.favorites_retry != 0 && m.now >= m.favorites_retry { m.favorites_retry = 0; m.favorites_left = Set.new(); plan_favorites(mut m) }
     if m.changes.is_empty() || !online(m) || m.runs.any(|r| r.kind is .Late) { return }
     let due: Vec<Change> = []
+    let held: Set<u64> = Set.new()
+    for r in m.runs { for i in r.items { if i.state is .Waiting | .Adding { held.insert(i.game) } } }
     for c in m.changes.values_view() {
         if m.change_waits.lookup(c.game_id) is .Some(w) && w.until > m.now { continue }
-        if m.runs.any(|r| r.items.any(|i| i.game == c.game_id && i.state is .Waiting | .Adding)) { continue }
+        if held.contains(c.game_id) { continue }
         due.push(c.clone())
     }
     if due.is_empty() { return }
@@ -174,6 +181,6 @@ pub fn Machine.send_waiting(mut m: Machine) {
 
 /// The user takes back a change that GameNode does not have. A request that is on its way cannot be taken back.
 fn drop_change(mut m: Machine, id: u64) {
-    if m.runs.any(|r| r.op != 0u64 && r.phase is .Writing && r.items[r.at].game == id) { return }
+    if m.runs.any(|r| r.op != 0u64 && r.phase is .Writing && (r.items[r.at].game == id || r.items.any(|i| i.game == id && i.state is .Adding))) { return }
     forget_change(mut m, id)
 }

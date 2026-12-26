@@ -138,6 +138,7 @@ fn drain(mut w: World) {
 }
 
 fn wall(w: World) -> Option<gn.contract.ApiError> { if w.s.offline { .Some(.Unavailable) } else { .None } }
+fn batch_wall(w: World) -> Option<gn.library.BatchError> { if w.s.offline { .Some(.Unavailable) } else { .None } }
 
 fn answer(mut w: World, f: gn.library.Effect) {
     match f {
@@ -157,6 +158,7 @@ fn answer(mut w: World, f: gn.library.Effect) {
             w.m.event(.FavoritesSynced { op, ids, error: wall(w) })
         }
         .PushFavorite { op, game_id, favorite } => w.m.event(.FavoritePushed { op, game_id, favorite, error: .None })
+        .PushFavorites { op, list } => w.m.event(.FavoritesPushed { op, done: list.clone(), error: .None })
         .Lookup { op, category, uids } => w.m.event(.LookedUp { op, category, found: [], error: if uids.is_empty() { .None } else { .Some(.Failed) }, wait: 0 })
         .Search { op, query, purpose } => w.m.event(.Searched { op, purpose, games: search(w, query, purpose), complete: true, error: wall(w) })
         // Every third game of a kind, and lengths from 4 to 60 hours.
@@ -174,6 +176,23 @@ fn answer(mut w: World, f: gn.library.Effect) {
         .DeleteEntry { op, game_id, .. } => {
             let _ = w.entries.remove(game_id)
             w.m.event(.EntryWritten { op, game_id, error: wall(w) })
+        }
+        .ReadEntries { op, game_ids } => {
+            let found = [e.clone() for e in w.entries.values_view() if game_ids.contains(e.game_id)]
+            w.m.event(.EntriesRead { op, entries: found, error: batch_wall(w) })
+        }
+        .ChangeEntries { op, entry_ids, action } => {
+            for was in w.entries.values() {
+                let e = was.clone()
+                if !entry_ids.contains(e.id) { continue }
+                match action {
+                    .Status(s) => { e.status = .Some(s) }
+                    .Collections { add, remove } => { e.collection_ids = [id.clone() for id in e.collection_ids if !remove.contains(id) && !add.contains(id)]; for id in add { e.collection_ids.push(id.clone()) } }
+                    .Favorite(_) => {}
+                }
+                w.entries.insert(e.game_id, e.clone())
+            }
+            w.m.event(.EntriesChanged { op, error: batch_wall(w) })
         }
         .ListCollections(op) => w.m.event(.CollectionsListed { op, list: collections(w), error: wall(w) })
         .CreateCollection { op, name } => {

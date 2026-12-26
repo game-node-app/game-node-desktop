@@ -55,3 +55,16 @@ test "the stores of other projects are not of a view" {
     for p in ["/home/me/project", "/c/gn/tools/build", "/c/gn/backup2/ui", "/c/gn/views", "/c/gn/views/", "/c/gn/views/ui/packages", "/c/gnx/views/ui", "/c/gn/views/a\\\"b"] { assert t_view(p) == "none" }
     assert (view_of_origin("", "/c/gn") ?? "none") == "none"
 }
+
+test "gc splits the byte budget across workspace stores and Blood shared objects" {
+    let (ws20, obj20) = split_gc_budget(20u64 * GB)
+    assert ws20 == 15u64 * GB && obj20 == 5u64
+    let (ws5, obj5) = split_gc_budget(5u64 * GB)
+    assert ws5 == 4u64 * GB && obj5 == 1u64
+    let (ws2, obj2) = split_gc_budget(2u64 * GB)
+    assert ws2 == 1u64 * GB && obj2 == 1u64
+    let (ws0, obj0) = split_gc_budget(0u64)
+    assert ws0 == 0u64 && obj0 == 0u64
+    assert std.text.join(objs_prune_args(5u64, false), " ") == "blood cache prune --max-gb 5"
+    assert std.text.join(objs_prune_args(5u64, true), " ") == "blood cache prune --max-gb 5 --dry-run"
+}

@@ -166,11 +166,28 @@ pub fn gc_words(rest: [str]) -> (u64, bool) fails { Stop } {
     (limit, dry)
 }
 
+/// Splits the `--max-gb` byte budget between workspace stores (`v1/ws`) and Blood's shared object cache (`objs`).
+pub fn split_gc_budget(limit_bytes: u64) -> (u64, u64) {
+    let total_gb = limit_bytes / GB
+    let objs_gb = if total_gb >= 4u64 { total_gb / 4u64 } else if total_gb >= 2u64 { 1u64 } else { 0u64 }
+    (limit_bytes - objs_gb * GB, objs_gb)
+}
+
+/// Command words for pruning Blood's shared object cache (`~/.cache/blood/objs`).
+pub fn objs_prune_args(objs_gb: u64, dry: bool) -> Vec<str> {
+    let args: Vec<str> = ["blood", "cache", "prune", "--max-gb", "$objs_gb"]
+    if dry { args.push("--dry-run") }
+    args
+}
+
 fn gc(rest: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
     let (limit, dry) = gc_words(rest)?
+    let (ws_limit, objs_gb) = split_gc_budget(limit)
     // Without this list every worktree would look gone, so a failure of git stops here.
     let worktrees = worktree_names(run(["git", "worktree", "list", "--porcelain"], root())?)
     if worktrees.is_empty() { fail stop("git names no worktree") }
     if !dry { gc_views()? }
-    gc_stores("${std.os.env("HOME") ?? "."}/.cache/gamenode-blood", blood_stores(), worktrees, limit, dry, std.sys.Clock.wall().ns)?
+    gc_stores("${std.os.env("HOME") ?? "."}/.cache/gamenode-blood", blood_stores(), worktrees, ws_limit, dry, std.sys.Clock.wall().ns)?
+    let out = try { run(objs_prune_args(objs_gb, dry), root())? } catch { Stop { why, .. } => "blood cache prune failed: $why" }
+    for line in out.trim().lines() { if !line.is_empty() { say("gc: $line") } }
 }

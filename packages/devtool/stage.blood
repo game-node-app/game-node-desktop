@@ -197,22 +197,25 @@ fn push_u64_le(mut out: Vec<u8>, v: u64) {
     for n in 0..8u64 { out.push(((v >> (n * 8u64).to_u32()) & 0xffu64).to_u8()) }
 }
 
-/// Loads or creates a cached deflated `zip.Entry` for large immutable files (e.g., backup-assets).
-fn cached_deflate(cache_dir: str, entry_path: str, file_path: str) -> zip.Entry needs { std.sys.Fs } fails { Stop } {
-    let st = try { std.sys.Fs.stat(file_path)? } catch { _ => fail stop("cannot stat $file_path") }
-    let key = sum(std.bytes.of_str("$file_path:${st.len}:${st.modified.ns}"))[0u64..16u64].clone()
+fn zip_cache_dir() -> str needs { std.sys.Env } {
+    std.os.env("GNB_ZIP_CACHE") ?? "${std.os.env("HOME") ?? "."}/.cache/gamenode-blood/zip-cache"
+}
+
+/// Loads or creates a content-addressed cached deflated `zip.Entry` for large immutable files (e.g., backup-assets).
+pub fn cached_deflate(cache_dir: str, entry_path: str, file_path: str) -> zip.Entry needs { std.sys.Fs } fails { Stop } {
+    let data = load(file_path)?
+    let key = sum(data)[0u64..32u64].clone()
     let cached = "$cache_dir/$key.zentry"
     if there(cached) {
         let blob = load(cached)?
         if blob.len() >= 12u64 {
             let crc = read_u32_le(blob, 0u64)
             let orig = read_u64_le(blob, 4u64)
-            if orig == st.len {
+            if orig == data.len() {
                 return zip.Entry { path: entry_path.clone(), method: .Deflated, crc32: crc, uncompressed_size: orig, raw_compressed: blob[12u64..blob.len()].to_vec() }
             }
         }
     }
-    let data = load(file_path)?
     let tmp = zip.Archive.new()
     try { tmp.put(entry_path.clone(), data, .Deflated)? } catch { e => fail stop("cannot pack $file_path: $e") }
     let e = tmp.entries()[0].clone()
@@ -220,7 +223,7 @@ fn cached_deflate(cache_dir: str, entry_path: str, file_path: str) -> zip.Entry 
     push_u32_le(mut blob, e.crc32)
     push_u64_le(mut blob, e.uncompressed_size)
     blob.push_bytes(e.raw_compressed)
-    save(cached, blob)?
+    let _ = try { save(cached, blob)?; true } catch { _ => false }
     e
 }
 
@@ -231,7 +234,7 @@ fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) 
         let setup = Program { package: "gn.setup", place: "GameNode-Desktop-Setup.exe", title: "GameNode Desktop Setup", look: "packages/setup/setup.manifest" }
         if !setup_built { build_all(top, [setup.clone()], "$top/dist/setup", true, release)? }
         let a = zip.Archive.new()
-        let zip_cache = "$top/dist/backup-assets/.zip-cache"
+        let zip_cache = zip_cache_dir()
         for f in files_in(out)? {
             if f.ends_with(".pdb") { continue }
             let full = "$out/$f"

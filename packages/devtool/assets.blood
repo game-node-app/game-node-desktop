@@ -4,8 +4,26 @@ namespace gn.dev
 
 const MOST: u64 = 536_870_912
 
-/// Downloads a file, and stops when it is not the expected one.
+fn download_cache_dir() -> Option<str> needs { std.sys.Env } {
+    if (std.os.env("GNB_NO_DOWNLOAD_CACHE") ?? "") == "1" { return .None }
+    .Some(std.os.env("GNB_DOWNLOAD_CACHE") ?? "${std.os.env("HOME") ?? "."}/.cache/gamenode-blood/downloads")
+}
+
+/// Returns cached bytes for `sha256` from `cache_dir` only if the file exists and its SHA-256 matches.
+pub fn cached_download(cache_dir: str, sha256: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let path = "$cache_dir/$sha256"
+    if !there(path) { return .None }
+    let bytes = std.sys.Fs.read(path) ?? return .None
+    if sum(bytes) != sha256 { return .None }
+    .Some(bytes)
+}
+
+/// Downloads a file (or reuses a SHA-256-verified copy from the shared cache), and stops when the sum does not match.
 fn fetch(url: str, sha256: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
+    let cache = download_cache_dir()
+    if cache is .Some(cdir) {
+        if cached_download(cdir, sha256) is .Some(hit) { return hit }
+    }
     let dir = "${root()}/dist/download"
     let file = "$dir/$sha256"
     make_folder(dir)?
@@ -13,6 +31,9 @@ fn fetch(url: str, sha256: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.
     let bytes = load(file)?
     remove_folder(dir)?
     if sum(bytes) != sha256 { fail stop("$url gave another file: expected $sha256, got ${sum(bytes)}") }
+    if cache is .Some(cdir) {
+        let _ = try { save("$cdir/$sha256", bytes.clone())?; true } catch { _ => false }
+    }
     bytes
 }
 

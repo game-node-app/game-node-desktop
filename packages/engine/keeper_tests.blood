@@ -54,7 +54,7 @@ fn one_is_bad(lab: std.sync.Shared<std.sync.Mutex<Lab>>) needs { Inbox, sql.Db, 
 }
 
 test "the first sync of many favorites makes few jobs" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
         provide { sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } { first_favorites()? }
@@ -62,7 +62,7 @@ test "the first sync of many favorites makes few jobs" {
 }
 
 test "a change that cannot be saved takes no other one with it" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
         provide { sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } { one_is_bad(lab)? }

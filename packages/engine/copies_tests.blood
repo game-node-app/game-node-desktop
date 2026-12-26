@@ -172,11 +172,11 @@ test "without a restart by itself, the user is asked to do it" {
 }
 
 /// Runs `keep` with these jobs, and gives what it told.
-fn kept(file: str, list: Vec<StoreJob>, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>, lab: std.sync.Shared<std.sync.Mutex<Lab>>) -> Vec<Msg> needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
+fn kept(file: str, list: Vec<StoreJob>, back: std.sync.Channel<StoreJob>, turn: std.sync.Channel<bool>) -> Vec<Msg> needs { gn.os.Native, std.sys.Fs, std.sys.Clock } {
     let (jobs, msgs) = (std.sync.Channel.unbounded<StoreJob>(), messages())
     let known = std.sync.Shared.new_atomic<u64>(FRESH)
     for j in list { let _ = std.sync.Channel.send(jobs, j.clone()) }
-    provide { gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } { keep(file, jobs, msgs, known, back, turn, 0u64) }
+    keep(file, jobs, msgs, known, back, turn, 0u64)
     std.sync.Channel.release(move jobs)
     std.sync.Shared.release_atomic(move known)
     std.sync.Channel.into_vec(move msgs)
@@ -205,7 +205,7 @@ test "the database works again before the new copy is checked" {
         let turn = first_turn()
         defer std.sync.Channel.release(move turn)
         // Nobody takes the check here, and still the jobs after the copy are done.
-        let told = kept(file, [.Boot([]), .DailyCopy, .Write([.Source(.Internal)]), .LoadAchievements { store: "s", account: "a" }, .ListCopies], back, turn, lab)
+        let told = kept(file, [.Boot, .DailyCopy, .Write([.Source(.Internal)]), .LoadAchievements { store: "s", account: "a" }, .ListCopies], back, turn)
         assert told.any(|m| m is .AchievementCache { .. }) && !told.any(is_made)
         assert source_in(t.path())? == "Internal"
         // The new copy has no name yet, so nobody can go back to it.
@@ -234,7 +234,7 @@ test "a copy that is bad or was not checked leaves the last good one" {
         defer std.sync.Channel.release(move back)
         let turn = first_turn()
         defer std.sync.Channel.release(move turn)
-        let _ = kept(file, [.Boot([]), .DailyCopy], back, turn, lab)
+        let _ = kept(file, [.Boot, .DailyCopy], back, turn)
         let .Ok(.CheckCopy(raw)) = std.sync.Channel.try_recv(back) else { assert false; return }
         // The disk breaks the copy before the check.
         let part = "$copies/${raw.name}.part"
@@ -245,15 +245,15 @@ test "a copy that is bad or was not checked leaves the last good one" {
         assert std.sync.Channel.into_vec(move msgs).any(|m| m is .Copies(.Made { reason, problem }) && reason is .Daily && problem is .Some(.Damaged))
         assert file_names(copies) == before && std.sync.Channel.len(turn) == 1u64
         // The program stops before the check. The next start removes the half copy and makes a new one.
-        let _ = kept(file, [.Boot([]), .DailyCopy], back, turn, lab)
+        let _ = kept(file, [.Boot, .DailyCopy], back, turn)
         assert file_names(copies).len() == 2u64 && std.sync.Channel.len(turn) == 0u64
         give_turn(turn)
         let _ = std.sync.Channel.try_recv(back)
-        let _ = kept(file, [.Boot([])], back, turn, lab)
+        let _ = kept(file, [.Boot], back, turn)
         assert file_names(copies) == before
         // The program is at its end: nobody takes the check, so the keeper does it.
         std.sync.Channel.close(back)
-        let told = kept(file, [.Boot([]), .DailyCopy], back, turn, lab)
+        let told = kept(file, [.Boot, .DailyCopy], back, turn)
         assert told.any(|m| m is .Copies(.Made { reason, problem }) && reason is .Daily && problem is .None)
         assert gn.store.copies_in(copies).len() == 2u64 && file_names(copies).len() == 2u64 && std.sync.Channel.len(turn) == 1u64
     }
@@ -267,12 +267,13 @@ test "copies, a restore and the end keep their order" {
         let old = gn.store.copies_in(copies)[0].id.clone()
         let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
         defer std.sync.Shared.release_mutex(move lab)
-        let (jobs, msgs) = (std.sync.Channel.unbounded<StoreJob>(), messages())
+        let (jobs, msgs, done) = (std.sync.Channel.unbounded<StoreJob>(), messages(), std.sync.Channel.unbounded<bool>())
+        defer std.sync.Channel.release(move done)
         // The second daily copy has nothing to do, and the restore waits for the copies before it. Then the program ends.
-        let list: Vec<StoreJob> = [.Boot([]), .DailyCopy, .DailyCopy, .MakeCopy, .Write([.Source(.Internal)]), .ReplaceData(.Some(old.clone())), .Write([.Source(.Store)])]
+        let list: Vec<StoreJob> = [.Boot, .DailyCopy, .DailyCopy, .MakeCopy, .Write([.Source(.Internal)]), .ReplaceData(.Some(old.clone())), .Write([.Source(.Store)])]
         for j in list { let _ = std.sync.Channel.send(jobs, j.clone()) }
         std.sync.Channel.close(jobs)
-        provide { gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } { keep_task(file, jobs, msgs) }
+        provide { gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab) } { keep_task(file, jobs, msgs, done) }
         std.sync.Channel.release(move jobs)
         let steps: Vec<str> = []
         for m in std.sync.Channel.into_vec(move msgs) {

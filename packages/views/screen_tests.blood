@@ -56,7 +56,7 @@ test "home shows the first steps only when no game was found, not while the libr
     let a = App { page: .Home }
     a.show(s.clone())
     let r = rig(move a)
-    let page = "shell/body/home"
+    let page = "shell/body/home/c"
     assert r.has("$page/bones") && !r.has("$page/first")
     s.library = .Some(gn.contract.LibraryView { empty: .Some(.NoGames { stores: [] }) })
     r.a.show(s.clone())

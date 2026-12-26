@@ -1,0 +1,175 @@
+/// The queues of the workers: what waits for a server, and what never does.
+namespace gn.engine
+
+/// The gate of a server: requests wait while it is shut. `here` are the ones that wait now, `most` the most at once.
+struct Gate { shut: bool = true, here: u64 = 0, most: u64 = 0, sent: u64 = 0 }
+
+layer gn.net.Http.Gate(gate: std.sync.Shared<std.sync.Mutex<Gate>>): gn.net.Http needs { std.tasks.Tasks } {
+    fn progress(slot: u64) -> u64 { 0u64 }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        let picture = request.url.contains("/Badge/")
+        if picture { std.sync.Shared.with_mutex(gate, |mut g| { g.sent += 1u64; g.here += 1u64; g.most = std.num.max(g.most, g.here) }) }
+        while std.sync.Shared.with_mutex(gate, |mut g| g.shut) { try { std.tasks.sleep(std.time.millis(2))? } catch { _ => break } }
+        if picture { std.sync.Shared.with_mutex(gate, |mut g| { g.here -= 1u64 }) }
+        gn.net.Response { status: 200u32, headers: [("content-type", "image/png")], body: [0x89u8, 0x50u8, 0x4eu8, 0x47u8] }
+    }
+}
+
+/// Every second request breaks in the middle, and the others end at their limit when `late`.
+layer gn.net.Http.Breaks(gate: std.sync.Shared<std.sync.Mutex<Gate>>, late: bool): gn.net.Http {
+    fn progress(slot: u64) -> u64 { 0u64 }
+    fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        let n = std.sync.Shared.with_mutex(gate, |mut g| { g.sent += 1u64; g.sent })
+        fail gn.net.NetError { why: if late && n % 2u64 == 1u64 { .Timeout } else { .Protocol } }
+    }
+}
+
+fn badge(n: u64) -> str { "https://${gn.emulation.PROGRESS_ICON_HOST}/Badge/$n.png" }
+fn badges(count: u64) -> Vec<gn.contract.AchievementRecord> { [gn.contract.AchievementRecord { id: "$n", name: "A", unlocked: true, icon_file: .Some(badge(n)) } for n in 0..count] }
+fn icon_job(count: u64, covers: str) -> Job { .Icons { covers: covers.clone(), hosts: [gn.emulation.PROGRESS_ICON_HOST.clone()], urls: [badge(n) for n in 0..count], ask: true } }
+
+/// The first message that `wanted` takes, or false when none came in ten seconds.
+fn comes(msgs: std.sync.Channel<Msg>, wanted: (Msg) -> bool) -> bool {
+    loop { match std.sync.Channel.recv_timeout(msgs, 10_000_000_000u64) { .Ok(m) => { if wanted(m) { return true } }, .Err(_) => return false } }
+}
+
+test "a game starts and the programs are listed while no server answers" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        let dir = std.r#test.TempDir.with_prefix("gn-queue")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        let gate: std.sync.Shared<std.sync.Mutex<Gate>> = std.sync.Shared.new_mutex(Gate {})
+        defer std.sync.Shared.release_mutex(move gate)
+        let ex = exchange()
+        let prompt = std.sync.Channel.new<Job>(1000u64)
+        let quick = std.sync.Channel.new<Job>(4000u64)
+        let pictures = std.sync.Channel.new<Job>(1000u64)
+        let slow = std.sync.Channel.new<Job>(1000u64)
+        let stays = std.sync.Channel.new<Job>(1000u64)
+        let keep = std.sync.Channel.new<StoreJob>(4000u64)
+        let msgs = std.sync.Channel.new<Msg>(8000u64)
+        let busy = std.sync.Shared.new_atomic<u64>(0u64)
+        let c = Core.new(setup(dir.path()), 1000)
+        c.jobs = []
+        c.long = []
+        c.writes = []
+        ach_ask_icons(mut c, EMULATED, badges(500u64))
+        for n in 0u64..20u64 {
+            c.jobs.push(.Lib { api: gn.account.Api {}, covers: dir.path().clone(), effect: .FetchCover { game_id: n, url: "https://images.example/$n.jpg" } })
+            c.jobs.push(.Probe { op: n, api: gn.account.Api {} })
+        }
+        c.jobs.push(.StartGame { seq: 1u64, dir: "", args: ["/games/Portal/run"] })
+        c.jobs.push(.Processes([]))
+        let (started, listed) = (false, false)
+        provide { gn.net.Http.Gate(gate), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            scope {
+                let first = fork { crew_task(prompt, msgs, PROMPT, busy, ex) }
+                let short = fork { crew_task(quick, msgs, QUICK, busy, ex) }
+                let seen = fork { crew_task(pictures, msgs, PICTURES, busy, ex) }
+                hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
+                started = comes(msgs, |m| m is .Launched { .. })
+                c.jobs.push(.Processes([]))
+                hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
+                listed = comes(msgs, |m| m is .Processes(_))
+                std.sync.Shared.with_mutex(gate, |mut g| { g.shut = false })
+                std.sync.Channel.close(prompt)
+                std.sync.Channel.close(quick)
+                std.sync.Channel.close(pictures)
+                std.tasks.Task.join_ok(move first)
+                std.tasks.Task.join_ok(move short)
+                std.tasks.Task.join_ok(move seen)
+            }
+        }
+        std.sync.Channel.release(move prompt)
+        std.sync.Channel.release(move quick)
+        std.sync.Channel.release(move pictures)
+        std.sync.Channel.release(move slow)
+        std.sync.Channel.release(move stays)
+        std.sync.Channel.release(move keep)
+        std.sync.Channel.release(move msgs)
+        std.sync.Shared.release_atomic(move busy)
+        release_exchange(move ex)
+        assert started && listed
+        assert std.sync.Shared.with_mutex(lab, |mut l| l.spawned.clone()) == [["/games/Portal/run"]]
+        // The server of the pictures never has more requests than it has workers.
+        assert std.sync.Shared.with_mutex(gate, |mut g| g.most) <= PICTURES
+    }
+}
+
+test "every way to start or stop a game, and each look at the programs, is a prompt job" {
+    let api = gn.account.Api {}
+    for j in [Job.StartGame { seq: 1u64, dir: "", args: [] }, .OpenGame { seq: 1u64, address: "shop://run/1" }, .StopGame([5u32]), .Processes([]), .Local(.Launch { seq: 1u64, game: gn.store.LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/run", root: "/g", working_directory: "/g" }, identity: "1" } }), .Emulation(.Which { gen: 1u64, asks: [], files: [] })] { assert is_prompt(j) && !gets_pictures(j) }
+    for j in [icon_job(1u64, "/none"), .Lib { api: api.clone(), covers: "", effect: .FetchCover { game_id: 1u64, url: "" } }] { assert gets_pictures(j) && !is_prompt(j) }
+    for j in [Job.Probe { op: 1u64, api: api.clone() }, .Lib { api: api.clone(), covers: "", effect: .FetchArtwork { op: 1u64, game_id: 1u64 } }, .Rate { op: 1u64, api, game_id: 1u64, rating: 5u64 }] { assert !is_prompt(j) && !gets_pictures(j) }
+}
+
+test "a list that closes stops asking for pictures, and the next opening asks again" {
+    let c = Core.new(setup("/tmp/none"), 1000)
+    c.jobs = []
+    let none: Vec<(str, Option<str>)> = [(badge(0u64), .None)]
+    ach_ask_icons(mut c, EMULATED, badges(500u64))
+    assert c.jobs.len() == ICON_JOBS && c.ach.batches.len() == 42u64 - ICON_JOBS
+    // An answer brings the next job, and what was asked is not asked twice.
+    c.handle(.Icons { list: none.clone(), silent: [] })
+    ach_ask_icons(mut c, EMULATED, badges(500u64))
+    assert c.jobs.len() == ICON_JOBS + 1u64 && c.ach.batches.len() == 41u64 - ICON_JOBS
+    c.handle(.Command(.CloseAchievements))
+    c.jobs = []
+    for _ in 0..ICON_JOBS { c.handle(.Icons { list: none.clone(), silent: [] }) }
+    assert c.jobs.is_empty() && c.ach.batches.is_empty() && c.ach.loading == 0u64
+    ach_ask_icons(mut c, EMULATED, badges(500u64))
+    assert c.jobs.len() == ICON_JOBS && c.ach.batches.len() == 42u64 - ICON_JOBS
+    // An open diary may wait for the same pictures.
+    c.diary.key = "shop:10"
+    c.handle(.Command(.CloseAchievements))
+    assert c.ach.batches.len() == 42u64 - ICON_JOBS && c.ach.asked.len() == 500u64 - ICON_JOBS * ICONS_AT_ONCE
+}
+
+test "a server of pictures that is silent is not asked for each picture" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-silent")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = Core.new(setup(dir.path()), 1000)
+            settle_all(mut c, lab)
+            // The last picture is on the disk.
+            ach_ask_icons(mut c, EMULATED, [badges(500u64)[499].clone()])
+            settle_all(mut c, lab)
+            assert c.ach.icons.len() == 1u64
+            c.ach.icons = Map.new()
+            c.handle(.Command(.CloseAchievements))
+            std.sync.Shared.with_mutex(lab, |mut l| { l.sent = []; l.no_network = true })
+            ach_ask_icons(mut c, EMULATED, badges(500u64))
+            settle_all(mut c, lab)
+            assert std.sync.Shared.with_mutex(lab, |mut l| l.sent.len()) == SILENT * ICON_JOBS
+            assert c.ach.icons.len() == 1u64 && c.ach.batches.is_empty() && c.ach.loading == 0u64
+            // The next opening asks for the others.
+            std.sync.Shared.with_mutex(lab, |mut l| { l.no_network = false })
+            c.handle(.Command(.CloseAchievements))
+            ach_ask_icons(mut c, EMULATED, badges(500u64))
+            settle_all(mut c, lab)
+            assert c.ach.icons.len() == 500u64
+        }
+    }
+}
+
+test "a connection that breaks costs one picture, not the others" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-breaks")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        for late in [false, true] {
+            let gate: std.sync.Shared<std.sync.Mutex<Gate>> = std.sync.Shared.new_mutex(Gate {})
+            provide { gn.os.Native, Inbox.Lab(lab), gn.net.Http.Breaks(gate, late), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { run_job(icon_job(12u64, dir.path())) }
+            let sent = std.sync.Shared.with_mutex(gate, |mut g| g.sent)
+            std.sync.Shared.release_mutex(move gate)
+            assert sent == 12u64
+            let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+            assert got.len() == 1u64 && got[0] is .Icons { list, silent } && list.len() == 12u64 && silent.is_empty()
+        }
+    }
+}

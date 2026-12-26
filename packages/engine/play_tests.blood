@@ -110,6 +110,26 @@ test "a game that ends while the listings fail ends when it was seen last" {
     }
 }
 
+test "a listing that a worker keeps for more than two minutes costs play time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("gn-play")?
+        defer dir.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Native, sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.Lab(lab), gn.os.Desk.Lab(lab), Stores.Lab(lab), gn.plugin_host.Services.Nothing } {
+            let c = counting(dir.path(), lab)
+            go(mut c, lab, 1100, [])
+            go(mut c, lab, 1500, portal(1101))
+            // The question waits, and the game goes on. This is why no other work may hold it (`is_prompt`).
+            while c.now < 1500 + UNSEEN_MOST + 10 { c.now += 10; c.tick() }
+            assert c.jobs.filter(|j| j is .Processes(_)).len() == 1u64
+            assert spans(c) == [(1101, .Some(1500))]
+            go(mut c, lab, 1800, portal(1101))
+            assert spans(c).len() == 2u64 && spans(c)[1].0 >= 1500 + UNSEEN_MOST
+        }
+    }
+}
+
 test "the time that the computer sleeps does not count, and the evening has one recap" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("gn-play")?

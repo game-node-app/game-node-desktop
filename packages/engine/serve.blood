@@ -23,10 +23,23 @@ const STEP_TRAY: u64 = 500_000_000
 
 fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
-fn hand_out(mut c: Core, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
+/// Starts and stops games and looks at the programs that run. These jobs have workers of their own and never wait for
+/// the network, so that a slow server neither holds a game back nor hides one that runs. No other job may be here.
+fn is_prompt(j: Job) -> bool {
+    j is .StartGame { .. } | .OpenGame { .. } | .RegisterHandler { .. } | .StopGame(_) | .Processes(_) | .Local(.Launch { .. }) | .Emulation(.Start(_)) | .Emulation(.Which { .. }) | .Emulation(.Times { .. })
+}
+
+/// Pictures from servers that are not GameNode. The user can work without them, so nothing else waits for them.
+fn gets_pictures(j: Job) -> bool { j is .Icons { .. } | .Lib { effect: .FetchCover { .. }, .. } }
+
+fn hand_out(mut c: Core, prompt: std.sync.Channel<Job>, quick: std.sync.Channel<Job>, pictures: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
     if take_lines(mut c) is .Some(j) { c.writes.push(move j) }
     for j in std.mem.take(mut c.writes) { let _ = std.sync.Channel.send(keep, j.clone()) }
-    for j in std.mem.take(mut c.jobs) { let _ = std.sync.Channel.send(quick, j.clone()) }
+    for j in std.mem.take(mut c.jobs) {
+        if is_prompt(j) { let _ = std.sync.Channel.send(prompt, j.clone()) }
+        else if gets_pictures(j) { let _ = std.sync.Channel.send(pictures, j.clone()) }
+        else { let _ = std.sync.Channel.send(quick, j.clone()) }
+    }
     for j in std.mem.take(mut c.long) { let _ = std.sync.Channel.send(slow, j.clone()) }
     let held = hash_held(c)
     if held != c.emulation.rec.held { c.emulation.rec.held = held; std.sync.Shared.with_mutex(ex, |mut x| { x.hash_hold = held }) }
@@ -57,12 +70,12 @@ fn hand_over(mut c: Core) -> gn.contract.Snapshot {
 
 /// Owns the state until `Msg.Quit`. It closes the job channels when it ends. It reads no files: `setup` has
 /// the plugins of the app already.
-pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, quick: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { gn.os.Native, std.sys.Clock, std.sys.Random } {
+pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, msgs: std.sync.Channel<Msg>, prompt: std.sync.Channel<Job>, quick: std.sync.Channel<Job>, pictures: std.sync.Channel<Job>, slow: std.sync.Channel<Job>, stays: std.sync.Channel<Job>, keep: std.sync.Channel<StoreJob>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { gn.os.Native, std.sys.Clock, std.sys.Random } {
     let c = Core.new(setup.clone(), seconds())
     let ticked: i64 = 0
     let shown: u64 = 0
     let menu = gn.os.TrayMenu {}
-    hand_out(mut c, quick, slow, stays, keep, ex)
+    hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
     while !c.quit {
         let batch: Vec<Msg> = []
         let wait_ns = if c.watched || !c.play.runs.is_empty() { STEP } else { STEP_TRAY }
@@ -84,7 +97,7 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
             ticked = c.now
             c.tick()
         }
-        hand_out(mut c, quick, slow, stays, keep, ex)
+        hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
         let at = std.sys.Clock.now()
         if c.dirty && (asked || at - shown >= CALM) {
             shown = at
@@ -95,13 +108,17 @@ pub fn core_task(setup: Setup, board: std.sync.Shared<std.sync.Mutex<Board>>, ms
         }
     }
     info(mut c, "GameNode Desktop stops")
-    hand_out(mut c, quick, slow, stays, keep, ex)
+    hand_out(mut c, prompt, quick, pictures, slow, stays, keep, ex)
     let left: Vec<Job> = []
+    let _ = std.sync.Channel.drain(prompt, mut left)
     let _ = std.sync.Channel.drain(quick, mut left)
+    let _ = std.sync.Channel.drain(pictures, mut left)
     let _ = std.sync.Channel.drain(slow, mut left)
     for j in open_logins(c) { let _ = std.sync.Channel.send(quick, j.clone()) }
     close_exchange(ex)
+    std.sync.Channel.close(prompt)
     std.sync.Channel.close(quick)
+    std.sync.Channel.close(pictures)
     std.sync.Channel.close(slow)
     std.sync.Channel.close(stays)
     std.sync.Channel.close(keep)

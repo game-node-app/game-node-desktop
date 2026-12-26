@@ -222,6 +222,8 @@ a real GPU.
 
 - The UI thread never waits: no file, network, database or image work in `draw` or `on`.
 - The engine state changes only in `Core.handle`. Workers answer with a message.
+- Starting and stopping games and listing the programs have workers of their own (`is_prompt` in
+  `packages/engine/serve.blood`). A job that waits for the network must not be one of them.
 - Never log tokens, cookies, credentials or request headers.
 - Secrets of the user never use Blood's own TLS or crypto packages, which are not audited. The signatures of plugins and of
   updates use its Ed25519: the app has only the public side of it.

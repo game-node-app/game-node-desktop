@@ -201,7 +201,7 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .SettingFailed(before) => { c.settings = before.clone(); c.snap.preference_errors += 1u64; c.m.shared_excluded = c.settings.preferences.shared_excluded.clone(); c.dirty = true }
         .LogLines(lines) => { match lines { .Some(l) => { c.snap.log = l.clone(); c.snap.log_state = .Ready }, .None => { c.snap.log_state = .Failed } }; c.dirty = true }
         .ReportLines { titles, lines } => report_read(mut c, titles, lines)
-        .Icons(list) => ach_icons(mut c, list)
+        .Icons { list, silent } => ach_icons(mut c, list, silent)
         .IconBytes(n) => { if c.tools.icon_bytes != n { c.tools.icon_bytes = n; c.dirty = true } }
         .Local(e) => { local_event(mut c, e); c.dirty = true }
         .Emulation(e) => { emulation_event(mut c, e); c.dirty = true }
@@ -426,7 +426,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .OpenWeb(page) => { if page is .Connections { c.ach.member.linking = c.now + LINKING_TIME }; let url = web_url(c, page); if !url.is_empty() { c.jobs.push(.Open(url)) } }
         .LoadAchievements(key) => { ach_open(mut c, key.clone()); ach_want_key(mut c, key, .Selected) }
         .RefreshAchievements(key) => ach_refresh(mut c, key)
-        .CloseAchievements => { c.snap.achievements = .None; c.ach.asked = Set.new(); c.ach.open = ""; c.ach.list = .Waiting }
+        .CloseAchievements => { c.snap.achievements = .None; ach_drop_icons(mut c); c.ach.open = ""; c.ach.list = .Waiting }
         .OpenAchievementPage(key) => {
             if gn.contract.is_emulated_key(key) { let game = std.num.parse_u64(ach_place(c, key).1) ?? return; c.jobs.push(.Open(gn.emulation.progress_page(game))); return }
             for s in c.stores { if s.info.id == gn.contract.provider_of(key) { let url = fill_id(s.info.achievements_page, gn.contract.store_id_of(key)); if !url.is_empty() { c.jobs.push(.Open(url)); return } } }

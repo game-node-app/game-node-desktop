@@ -160,6 +160,8 @@ pub enum StoreJob {
     Boot(Vec<str>)
     Library { op: u64, account: str }
     Write(Vec<gn.store.Change>)
+    /// Writes changes that do not belong together, in this order. One that fails takes no other one with it.
+    Each(Vec<gn.store.Change>)
     /// Writes a saved view and answers with its id.
     View { op: u64, id: u64, change: gn.store.Change }
     /// Writes settings, and tells when that failed.

@@ -1,5 +1,5 @@
 ---
-release: major
+release: minor
 ---
 
 en: A plugin now uses without asking only the shared data kinds directly below its id; deeper kinds must be named in the permission scope. The id `org.gamenode` is reserved, and a store plugin is asked for its games only while it has `library.discovery`.

@@ -98,7 +98,8 @@ in front of the signature. No real certificate was used yet to check this.
 A push on `main` makes the release. Nobody changes the version by hand.
 
 1. Each pull request adds a note in `.changeset`, in English and Portuguese, with the size of the change: `patch`, `minor`,
-   `major`, or `none` for no release. [.changeset/README.md](../.changeset/README.md) has the format, and the CI stops
+   `major`, or `none` for no release. Before 1.0, a breaking change uses `minor`; `major` is refused while the last release
+   is 0.x. [.changeset/README.md](../.changeset/README.md) has the format, and the CI stops
    without a note. To check it: `scripts/gnb change-check origin/main`.
 2. After the merge, the workflow `Release` runs the tests. `scripts/gnb release-plan` takes the notes that the last release
    did not have, and raises its version by the largest of them. With only `none`, it stops there.

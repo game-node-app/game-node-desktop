@@ -17,6 +17,14 @@ pub struct Change { pub bump: Bump, pub items: Vec<Item>, pub commit: str = "" }
 
 fn size_of(b: Bump) -> u64 { match b { .None => 0u64, .Patch => 1u64, .Minor => 2u64, .Major => 3u64 } }
 
+/// Refuses a major release while the last release is below 1.0. A breaking change before 1.0 is a minor change.
+fn check_bump(tag: str, name: str, bump: Bump) fails { Stop } {
+    if bump is .Major {
+        let major = match numbers_of(tag) { .Some(v) => v[0], .None => 0u64 }
+        if major == 0u64 { fail stop("$name uses release: major, which would make 1.0.0 before 1.0; use release: minor for a breaking change") }
+    }
+}
+
 /// Reads a file of `.changeset`: `release: patch|minor|major|none` between two lines `---`, and then pairs of an `en:` line
 /// and a `pt:` line.
 pub fn change_of(text: str, name: str) -> Change fails { Stop } {
@@ -122,10 +130,12 @@ fn change_files(top: str, commit: str) -> Vec<str> needs { std.sys.Process } fai
 /// The changes in HEAD that the commit `before` does not have.
 fn new_changes(top: str, before: str) -> Vec<Change> needs { std.sys.Process } fails { Stop } {
     let old = change_files(top, before)?
+    let tag = last_tag(run(["git", "tag", "--list", "v*"], top)?)
     let out: Vec<Change> = []
     for f in change_files(top, "HEAD")? {
         if has(old, f) { continue }
         let c = change_of(run(["git", "show", "HEAD:$f"], top)?, f)?
+        check_bump(tag.clone(), f.clone(), c.bump)?
         out.push(Change { bump: c.bump, items: c.items.clone(), commit: run(["git", "log", "-1", "--diff-filter=A", "--format=%h", "--", f.clone()], top)?.trim().clone() })
     }
     out

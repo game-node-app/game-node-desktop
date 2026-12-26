@@ -13,6 +13,7 @@ pt: Agora você pode ordenar a biblioteca por tamanho.
 ```
 
 - `release` is `patch` for a fix, `minor` for something new, and `major` for a change that breaks something.
+  Before 1.0, use `minor` for a breaking change: `major` would release 1.0.0 and is refused.
 - Use one or more pairs of an `en:` line and a `pt:` line. The app and the release page show them, so write for the
   person who uses the app.
 - Use `release: none` for a change that needs no release, such as documentation or CI. Free text can come after it.

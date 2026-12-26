@@ -1,6 +1,7 @@
 namespace gn.dev
 
 fn t_why(text: str) -> str { try { let _ = change_of(text, "a.md")?; "" } catch { Stop { why, .. } => why } }
+fn t_bump_why(tag: str, bump: Bump) -> str { try { check_bump(tag, "a.md", bump)?; "" } catch { Stop { why, .. } => why } }
 fn t_change(bump: Bump, en: str) -> Change { Change { bump, items: [Item { en: en.clone(), pt: "pt $en" }], commit: "abc1234" } }
 
 test "a note has a size and pairs of lines in both languages" {
@@ -28,6 +29,15 @@ test "a change moves one number and clears the ones after it" {
     assert next_version("v0.1.9", .Patch) == "0.1.10"
     assert next_version("v0.1.9", .Minor) == "0.2.0"
     assert next_version("v0.1.9", .Major) == "1.0.0"
+}
+
+test "a major note is refused before 1.0" {
+    assert t_bump_why("v0.5.3", .Major).contains("release: minor")
+    assert t_bump_why("", .Major).contains("release: minor")
+    assert t_bump_why("v1.0.0", .Major) == ""
+    assert t_bump_why("v0.5.3", .Minor) == ""
+    assert t_bump_why("v0.5.3", .Patch) == ""
+    assert t_bump_why("v0.5.3", .None) == ""
 }
 
 test "the notes have the largest changes first, and the app gets whole lines" {

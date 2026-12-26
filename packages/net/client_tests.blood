@@ -102,7 +102,12 @@ test "limits, time and redirects are enforced" {
             defer { stop(l); server.join_ok() }
             assert why(Request { url: "$at/big", max_bytes: 1000 }) == .Some(.TooLarge)
             assert why(Request { url: "$at/slow", total_ms: 300 }) == .Some(.Timeout)
-            let closed = why(Request { url: "http://127.0.0.1:9/", connect_ms: 400 })
+            let dead_at = {
+                let dead = listen()?
+                defer std.sys.Net.close_quiet(move dead)
+                address(dead)?
+            }
+            let closed = why(Request { url: "$dead_at/", connect_ms: 400 })
             assert closed == .Some(.Connect) || closed == .Some(.Timeout)
             assert Http.send(Request { url: "$at/go" })?.status == 302u32
             assert Http.send(Request { url: "$at/go", redirects: 2 })?.text() == "GET  "

@@ -87,10 +87,20 @@ fn game(mut c: Core, on: bool) { if on { c.play.runs.insert("shop:1", Run { star
 enum Case { GoodUpdate, Daily, NoKey, WrongFiles, Offline, ChangedLater, GameAndLater, Portable, Cancelled, OnWindows }
 
 /// Runs a case with a folder, a server and the real network and desktop, but nothing opens.
+/// Returns a localhost URL on a port that was just bound and closed, so connects fail immediately
+/// instead of waiting for a 10-second timeout on port 9 when firewalls drop SYN packets.
+fn closed_base() -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move l)
+    let port = std.sys.Net.local_port(l)?
+    "http://127.0.0.1:$port"
+}
+
 fn with_shelf(dir: str, case: Case) needs { gn.os.Desk, std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Native, gn.net.Http } fails { std.sys.IoError } {
     let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move l)
     let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+    let closed = closed_base()?
     let shelf = std.sync.Shared.new_mutex(Shelf {})
     let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
     let ex = exchange()
@@ -103,7 +113,7 @@ fn with_shelf(dir: str, case: Case) needs { gn.os.Desk, std.sys.Net, std.sys.Fs,
                 .Daily => daily_case(dir, base, shelf, lab, ex)
                 .NoKey => no_key_case(dir, base, shelf, lab, ex)
                 .WrongFiles => wrong_files_case(dir, base, shelf, lab, ex)
-                .Offline => offline_case(dir, base, shelf, lab, ex)
+                .Offline => offline_case(dir, base, closed, shelf, lab, ex)
                 .ChangedLater => changed_later_case(dir, base, shelf, lab, ex)
                 .GameAndLater => game_and_later_case(dir, base, shelf, lab, ex)
                 .Portable => portable_case(dir, base, shelf, lab, ex)
@@ -252,8 +262,8 @@ test "a wrong description or file is never installed" {
 }
 
 /// Without a network the check says so, and comes again sooner.
-fn offline_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
-    let c = copy_in(dir, "http://127.0.0.1:9", [test_key(7u8)])
+fn offline_case(dir: str, base: str, closed: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
+    let c = copy_in(dir, closed, [test_key(7u8)])
     ask(mut c, .Check, lab, ex)
     assert c.snap.updates.trouble == .Some(.Offline) && !c.snap.updates.notice && c.snap.updates.checked_at is .None
     assert c.updates.next_check == c.now + UPDATE_RETRY
@@ -262,7 +272,7 @@ fn offline_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf
     let c2 = copy_in(dir, base, [test_key(7u8)])
     ask(mut c2, .Check, lab, ex)
     assert c2.snap.updates.phase is .Available && c2.snap.updates.trouble is .None && c2.snap.updates.notice
-    c2.setup.updates = "http://127.0.0.1:9"
+    c2.setup.updates = closed.clone()
     c2.now += UPDATE_AGAIN
     c2.tick()
     assert c2.updates.checking

@@ -14,14 +14,6 @@ pub fn Machine.play_of(m: Machine, e: Entry) -> gn.contract.Availability {
     }
 }
 
-/// The main action of `e`: Play when it can start now, else Install when it is not installed and its store can install it.
-pub fn Machine.primary_action(m: Machine, e: Entry) -> Option<gn.contract.LaunchKind> {
-    if m.running.contains(e.key) { return .None }
-    if e.installed { return if m.play_of(e).ok() { .Some(.Play) } else { .None } }
-    if (e.owned || e.shared) && (m.provider(e.provider) is .Some(p) && p.can_install) { return .Some(.Install) }
-    .None
-}
-
 pub fn Machine.actions(mut m: Machine) -> gn.contract.Actions {
     let keys = m.selected_keys()
     if keys.is_empty() { return gn.contract.Actions {} }
@@ -271,7 +263,8 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
     v.running.sort_by(|x, y| (y.started_at ?? 0).cmp(x.started_at ?? 0).then(x.key.cmp(y.key)))
     for r in m.rows {
         if !r.hidden {
-            let action: Option<gn.contract.LaunchKind> = match m.entries.get_view(r.key) { .Some(e) => m.primary_action(e), .None => .None }
+            let can_install = m.provider(r.provider) is .Some(p) && p.can_install
+            let action = r.primary_action(can_install)
             v.palette.push(gn.contract.PaletteEntry { key: r.key.clone(), title: r.title.clone(), provider_name: r.provider_name.clone(), console: r.console.clone(), installed: r.installed, running: r.running, action, seconds: r.playtime.seconds })
         }
     }

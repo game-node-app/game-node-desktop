@@ -54,12 +54,6 @@ fn launched_name(l: gn.contract.LibraryView, key: str) -> str {
     key.clone()
 }
 
-fn store_name(a: App, s: gn.contract.Snapshot, id: str) -> str {
-    for x in s.store_accounts { if x.provider == id && !x.name.trim().is_empty() { return x.name.trim().clone() } }
-    if s.library is .Some(l) { for p in l.providers { if p.id == id && !p.name.trim().is_empty() { return p.name.trim().clone() } } }
-    provider_name(a, id)
-}
-
 /// Says that a store is connected, after its first list of games came.
 fn store_notices(mut a: App, s: gn.contract.Snapshot) {
     for x in s.store_accounts {
@@ -71,7 +65,7 @@ fn store_notices(mut a: App, s: gn.contract.Snapshot) {
                 if before is .Some(was) && x.last_synced_at is .Some(at) && at != was {
                     let _ = a.seen.connecting.remove(x.provider)
                     let games = x.owned_count + if x.shared_label is .Some(_) { x.shared_count } else { 0u64 }
-                    let title = a.tp("settings.storeConnectedToast", [("provider", store_name(a, s, x.provider)), ("count", "$games")])
+                    let title = a.tp("settings.storeConnectedToast", [("provider", provider_name_of(s, x.provider)), ("count", "$games")])
                     a.toast(Toast { id: "store-in-${x.provider}", tone: .Success, title })
                 }
             }
@@ -81,7 +75,7 @@ fn store_notices(mut a: App, s: gn.contract.Snapshot) {
     if s.store_sign_out.run != a.seen.store_sign_out {
         a.seen.store_sign_out = s.store_sign_out.run
         if s.store_sign_out.run > 0u64 && !s.store_sign_out.provider.is_empty() {
-            let name = store_name(a, s, s.store_sign_out.provider)
+            let name = provider_name_of(s, s.store_sign_out.provider)
             if s.store_sign_out.failed {
                 let title = a.tp("settings.storeSignOutFailedToast", [("provider", name)])
                 a.toast(Toast { id: "store-out", tone: .Danger, title })

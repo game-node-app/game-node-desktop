@@ -735,6 +735,15 @@ pub struct PaletteEntry {
 
 @derive(Copy, Eq, Show)
 pub enum LaunchKind { Play, Install, Details, Uninstall }
+
+/// What a double click, Enter or the round button of a tile does: Play when it can start now,
+/// else Install when it is not installed and its store can install it.
+pub fn Row.primary_action(r: Row, can_install: bool) -> Option<LaunchKind> {
+    if r.running || r.trouble is .Some(_) { .None }
+    else if r.installed { if r.play.ok() { .Some(.Play) } else { .None } }
+    else if (r.owned || r.shared) && can_install { .Some(.Install) }
+    else { .None }
+}
 @derive(Copy, Eq, Show)
 pub enum LaunchError { NoHandler, Unsupported, Incomplete, RecipeNeedsAttention, Failed, FileMissing, EmulatorMissing, NoEmulator }
 

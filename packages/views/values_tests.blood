@@ -22,6 +22,16 @@ test "a provider has the name of the library, else a readable form of its id" {
     assert capital("") == ""
 }
 
+test "a provider name uses the account name before the library name" {
+    let a = app()
+    a.show(gn.contract.Snapshot {
+        store_accounts: [gn.contract.StoreAccountView { provider: "steam", name: "Steam Account", state: .Connected }]
+        library: .Some(gn.contract.LibraryView { providers: [gn.contract.ProviderCount { id: "steam", name: "Steam" }] })
+    })
+    assert provider_name(a, "steam") == "Steam Account"
+    assert provider_name_of(a.snap, "steam") == "Steam Account"
+}
+
 test "the library says the picture of a provider and whether it installs games" {
     let a = stores()
     assert provider_icon(a, gn.contract.MANUAL_PROVIDER) == .Folder

@@ -349,7 +349,10 @@ fn tool_games_menu(a: App, id: str) -> Vec<gn.uikit.MenuItem<Msg>> {
 }
 
 fn tools_working(t: gn.contract.ToolsView) -> bool {
-    t.modal is .Some(m) && m.operation is .Some(o) && !(o is .Failed { .. })
+    match t.modal {
+        .Some(m) => tool_working(m)
+        .None => false
+    }
 }
 
 fn cache_list(a: App, mut v: ui.View<Msg>) {

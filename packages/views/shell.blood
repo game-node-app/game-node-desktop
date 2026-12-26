@@ -263,6 +263,16 @@ pub fn sidebar(a: App, mut v: ui.View<Msg>) {
     })
 }
 
+fn saved_view_input(move e: ui.InputEvent, id: u64, focus: str) -> ui.Reply<Msg> {
+    match e.kind {
+        .Down { button, .. } => if button is .Right { .Send(.Open { menu: .SavedView(id), at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 } }) } else { .Pass }
+        .Key { key, .. } => if key is .F { n: 10u8 } && e.mods.shift { .Send(.Open { menu: .SavedView(id), at: e.rect }) } else { .Pass }
+        .Focus => if focus.is_empty() { .Pass } else { .Send(.Focused { name: focus.clone(), on: true }) }
+        .Blur => if focus.is_empty() { .Pass } else { .Send(.Focused { name: focus.clone(), on: false }) }
+        _ => .Pass
+    }
+}
+
 fn saved_view_row(a: App, mut v: ui.View<Msg>, s: gn.contract.SavedViewCount, active: bool, small: bool) {
     let id = s.id
     let key = "v-$id"
@@ -278,11 +288,7 @@ fn saved_view_row(a: App, mut v: ui.View<Msg>, s: gn.contract.SavedViewCount, ac
                 v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, s.name)
                 gn.uikit.icon(mut v, "i", .Filter, 16.0, gn.uikit.rgb(if active { gn.uikit.COLOR_BRAND } else { gn.uikit.COLOR_TEXT_SECONDARY }), 2.0)
             })
-            v.on_input(|move e| match e.kind {
-                .Down { button, .. } => if button is .Right { .Send(.Open { menu: .SavedView(id), at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 } }) } else { .Pass }
-                .Key { key, .. } => if key is .F { n: 10u8 } && e.mods.shift { .Send(.Open { menu: .SavedView(id), at: e.rect }) } else { .Pass }
-                _ => .Pass
-            })
+            v.on_input(|move e| saved_view_input(move e, id, ""))
             v.row("m", ui.Box { h: .Fixed { pt: 32.0 }, justify: .End, pad: ui.Insets { left: 0.0, top: 2.0, right: 4.0, bottom: 0.0, specified: true } }, |mut v| {
                 v.decorative()
                 v.row("n", ui.Box { w: .Hug, min_w: 16.0, h: .Fixed { pt: 16.0 }, justify: .Center, align: .Center, style: v.style(ui.Style { bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.radius_round(16.0), pad: ui.Insets.xy(4.0, 0.0) }) }, |mut v| {
@@ -302,13 +308,7 @@ fn saved_view_row(a: App, mut v: ui.View<Msg>, s: gn.contract.SavedViewCount, ac
             gn.uikit.txt_fill(mut v, "t", s.name, gn.uikit.Ink { size: 14.0, weight: if active { .SemiBold } else { .Regular }, color })
             gn.uikit.txt(mut v, "n", "${s.count}", gn.uikit.Ink { size: 12.0, color: if active { gn.uikit.COLOR_TEXT_DEFAULT } else { gn.uikit.COLOR_TEXT_DIMMED } })
         })
-        v.on_input(|move e| match e.kind {
-            .Down { button, .. } => if button is .Right { .Send(.Open { menu: .SavedView(id), at: ui.Rect { x: e.rect.x + e.x, y: e.rect.y + e.y, w: 0.0, h: 0.0 } }) } else { .Pass }
-            .Key { key, .. } => if key is .F { n: 10u8 } && e.mods.shift { .Send(.Open { menu: .SavedView(id), at: e.rect }) } else { .Pass }
-            .Focus => .Send(.Focused { name: "sv-b-$id", on: true })
-            .Blur => .Send(.Focused { name: "sv-b-$id", on: false })
-            _ => .Pass
-        })
+        v.on_input(|move e| saved_view_input(move e, id, "sv-b-$id"))
         let more_focus = v.scope_id().child("m")
         let more_style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(gn.uikit.rgb(gn.uikit.COLOR_RAISED)), radius: gn.uikit.RADIUS_CONTROL, opacity: if show_more { 1.0 } else { 0.0 } })
         v.row("m", gn.uikit.box_fixed(24.0, 24.0, more_style), |mut v| {

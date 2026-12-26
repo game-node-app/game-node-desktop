@@ -139,7 +139,7 @@ new package with tests is found by itself; a new version of Blood is set in `.gi
 | `example.shelf`, `example.diary` | Example plugins, in `examples/plugins` |
 | `gn.account` | The GameNode API |
 | `gn.store` | The database: the tables (`schema.blood`), the changes that write them, the reads, and the copies of the file |
-| `gn.net` | HTTPS through the operating system: WinHTTP or libsoup 3 |
+| `gn.net` | HTTPS through the operating system: WinHTTP or libsoup 3. On Linux, reads to one server share connections, which close after 30 s without a request |
 | `gn.os` | Saved sign-ins, tray, single instance, processes, files, pickers (small C parts) |
 | `gn.login` | `gamenode-login`: the store sign-in window, WebView2 or WebKitGTK, in its own process |
 | `gn.i18n`, `gn.text` | Texts (`texts.json`; run `scripts/gnb texts` after a change) and text rules |

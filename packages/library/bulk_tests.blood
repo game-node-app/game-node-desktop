@@ -1,0 +1,127 @@
+/// Actions on many selected games: they give the answers of the simple way, which reads the library for each game.
+namespace gn.library
+
+struct Dice { state: u64 }
+fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.state = d.state.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    (d.state >> 33u32) % n
+}
+
+/// A library with copies of games, consoles, hidden, removed and excluded entries, and no size for some.
+fn random_library(mut d: Dice, n: u64) -> Machine {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam" }, ProviderRef { id: "gog", name: "GOG" }, ProviderRef { id: "emulated", name: "Emulated" }])
+    m.set_account("ana")
+    let cache = Cache {}
+    let games = n / 3u64 + 1u64
+    for i in 0..n {
+        let provider = ["steam", "gog", "emulated"][d.roll(3u64)].clone()
+        let e = Entry { key: "$provider:$i", provider: provider.clone(), store_id: "$i", name: .Some("Game $i"), installed: d.roll(2u64) == 0u64, owned: d.roll(4u64) != 0u64, size_bytes: if d.roll(4u64) == 0u64 { .None } else { .Some(1000u64 + d.roll(9000u64)) } }
+        if provider == "emulated" { e.fields.insert("console", ["ngp", "snes", "", "unknown"][d.roll(4u64)].clone()) }
+        cache.entries.push(move e)
+    }
+    m.event(.CacheLoaded { op: m.op, cache: move cache })
+    for i in 0..n {
+        for p in ["steam", "gog", "emulated"] {
+            let key = "$p:$i"
+            if !m.entries.contains(key) { continue }
+            if d.roll(5u64) != 0u64 { choose(mut m, key, if d.roll(12u64) == 0u64 { .None } else { .Some(1u64 + d.roll(games)) }, false) }
+            if d.roll(10u64) == 0u64 { m.excluded.insert(key.clone()) }
+            if d.roll(10u64) == 0u64 { m.hidden.insert(key.clone()) }
+        }
+    }
+    m.layout.combine_duplicates = d.roll(2u64) == 0u64
+    m.layout.group = [gn.contract.GroupBy.None, .Store, .Installation, .MatchState][d.roll(4u64)]
+    if d.roll(3u64) == 0u64 { m.layout.collapsed_groups = [gn.contract.CollapsedGroup { by: .Installation, id: "installed" }] }
+    m.layout.filters.show_hidden = d.roll(2u64) == 0u64
+    m.layout.filters.availability.installed = d.roll(3u64) == 0u64
+    if d.roll(3u64) == 0u64 { m.search = "${d.roll(10u64)}" }
+    m.rows_stale = true
+    m
+}
+
+/// The platforms of one game, with a pass over the library for this game alone.
+fn simple_platforms(m: Machine, game: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for e in m.entries.values_view() {
+        if !e.visible() || m.excluded.contains(e.key) || m.match_status(e).game_id() != .Some(game) { continue }
+        let id = if gn.contract.is_emulated_key(e.key) { match gn.emulation.console(e.field("console")) { .Some(c) => c.platform, .None => continue } } else { PC }
+        if !out.contains(id) { out.push(id) }
+    }
+    if out == [PC] { return [] }
+    out.sort_by(|a, b| a.cmp(b))
+    out
+}
+
+/// The size of the selection, with a search in the list of the selected keys for each row.
+fn simple_size(mut m: Machine) -> gn.contract.SizeTotal {
+    let keys = m.selected_keys()
+    let out = gn.contract.SizeTotal {}
+    for r in m.rows { if m.selected.contains(r.key) && keys.contains(r.key) { out.add(r) } }
+    out
+}
+
+test "the platforms of many games are those of each game alone" {
+    let (several, none): (u64, u64) = (0u64, 0u64)
+    for seed in 1u64..60u64 {
+        let d = Dice { state: seed }
+        let m = random_library(mut d, d.roll(60u64))
+        let games: Set<u64> = Set.new()
+        for id in 0u64..30u64 { if d.roll(4u64) != 0u64 { let _ = games.insert(id) } }
+        let all = platforms_of(m, games)
+        for id in 0u64..30u64 {
+            let got = all.lookup(id) ?? []
+            if !games.contains(id) { assert got.is_empty(); continue }
+            assert got == simple_platforms(m, id)
+            if got.len() > 1u64 { several += 1u64 }
+            if got.is_empty() { none += 1u64 }
+        }
+    }
+    // The random libraries have both cases.
+    assert several > 20u64 && none > 20u64
+}
+
+test "the size of the selection counts the selected games that the query shows" {
+    let (partial, sized): (u64, u64) = (0u64, 0u64)
+    for seed in 1u64..60u64 {
+        let d = Dice { state: seed }
+        let m = random_library(mut d, d.roll(60u64))
+        for key in m.entries.keys_view() { if d.roll(3u64) != 0u64 { m.selected.insert(key.clone()) } }
+        let want = simple_size(mut m)
+        let v = t_view(mut m)
+        assert v.selected_size == want
+        if v.selected.len() < m.selected.len() { partial += 1u64 }
+        if want.bytes > 0u64 && want.unknown > 0u64 { sized += 1u64 }
+    }
+    assert partial > 10u64 && sized > 10u64
+}
+
+/// The memory requests of "add all": they count the work without a clock.
+fn work_of_add_all(n: u64) -> u64 {
+    let m = Machine { now: 1_700_000_000, access: .Verified }
+    m.set_providers([ProviderRef { id: "steam", name: "Steam", category: .Some(1u64) }])
+    m.set_account("ana")
+    let cache = Cache {}
+    for i in 0..n {
+        // Longer than a text that needs no memory of its own.
+        let id = "a-long-store-id-of-a-game-${10_000u64 + i}"
+        cache.entries.push(Entry { key: "steam:$id", provider: "steam", store_id: id.clone(), name: .Some("Game"), installed: true, owned: true })
+        cache.auto_matches.push(AutoMatch { category: 1u64, uid: id.clone(), game_ids: [100u64 + i], checked_at: m.now })
+        cache.games.push(Game { id: 100u64 + i, name: "Game" })
+    }
+    m.event(.CacheLoaded { op: m.op, cache: move cache })
+    m.apply(.SelectAll)
+    m.apply(.OpenAdd)
+    m.event(.CollectionsListed { op: m.add.list_op, list: [], error: .None })
+    let before = std.perf.heap_allocs()
+    confirm_add(mut m)
+    let work = std.perf.heap_allocs() - before
+    assert m.changes.len() == n
+    work
+}
+
+test "four times the games are about four times the work of adding all" {
+    let small = work_of_add_all(50u64)
+    let large = work_of_add_all(200u64)
+    assert small > 0u64 && large < small * 6u64
+}

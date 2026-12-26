@@ -203,7 +203,8 @@ pub fn Machine.view(mut m: Machine) -> Option<gn.contract.LibraryView> {
     let selected = m.selected_keys()
     let home = m.home()
     let selected_size = gn.contract.SizeTotal {}
-    if selected.len() > 0u64 { for r in m.rows { if m.selected.contains(r.key) && selected.contains(r.key) { selected_size.add(r) } } }
+    // Only what the query shows counts. The set answers for each row, because a whole library can be selected.
+    if !selected.is_empty() { for n in m.q.order { if m.selected.contains(m.rows[n].key) { selected_size.add(m.rows[n]) } } }
     let v = gn.contract.LibraryView {
         home: move home
         generation: m.generation, layout: m.layout.clone(), search: m.search.clone(), access: m.access

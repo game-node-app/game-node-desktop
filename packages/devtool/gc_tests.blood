@@ -2,7 +2,7 @@ namespace gn.dev
 
 const T_NOW: i64 = 1_800_000_000_000_000_000
 
-fn t_store(view: str, hours: i64, bytes: u64) -> Store { Store { view: view.clone(), used_ns: T_NOW - hours * HOUR_NS, bytes } }
+fn t_store(view: str, hours: i64, bytes: u64) -> Store { Store { view: view.clone(), path: "", used_ns: T_NOW - hours * HOUR_NS, bytes } }
 
 fn t_removed(stores: Vec<Store>, limit: u64) -> str { std.text.join([s.view.clone() for s in stores_to_remove(stores, T_NOW, limit)], " ") }
 
@@ -42,4 +42,16 @@ test "the options of gc" {
     assert t_words(["--max-gb"]) == "--max-gb needs a whole number"
     assert t_words(["--max-gb", "x"]) == "--max-gb needs a whole number"
     assert t_words(["--all"]) == "unknown option --all"
+}
+
+fn t_view(path: str) -> str { view_of_origin("{\"version\":1,\"slot\":null,\"physical_path\":\"$path\",\"file_id\":{\"dev\":1}}", "/c/gn") ?? "none" }
+
+test "a store of Blood names its view" {
+    assert t_view("/c/gn/views/gn.engine") == "/c/gn/views/gn.engine"
+    assert t_view("/c/gn/views-t3/ui") == "/c/gn/views-t3/ui"
+}
+
+test "the stores of other projects are not of a view" {
+    for p in ["/home/me/project", "/c/gn/tools/build", "/c/gn/backup2/ui", "/c/gn/views", "/c/gn/views/", "/c/gn/views/ui/packages", "/c/gnx/views/ui", "/c/gn/views/a\\\"b"] { assert t_view(p) == "none" }
+    assert (view_of_origin("", "/c/gn") ?? "none") == "none"
 }

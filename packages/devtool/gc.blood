@@ -1,8 +1,10 @@
 /// Keeps the cache of the views small.
 ///
-/// Each view has its own compiled objects (`.blood`), and each worktree can have its own folder of views
-/// (`views-NAME`, through `GNB_VIEWS`). Blood cannot share these objects between views, so they grow with each
-/// package and each worktree. All of this can be made again; `blood` keeps its own shared cache for that.
+/// Each view has its own compiled objects, and each worktree can have its own folder of views (`views-NAME`,
+/// through `GNB_VIEWS`). Blood cannot share these objects between views, so they grow with each package and each
+/// worktree. Since 0.0.23 Blood keeps them in its own cache, in `v1/ws/KEY`, where the file `origin` names the view.
+/// The `.blood` of a view is from an older Blood and has no use. That release does not limit `v1/ws`, so this does.
+/// All of this can be made again.
 namespace gn.dev
 
 const HOUR_NS: i64 = 3_600_000_000_000
@@ -10,8 +12,8 @@ const IDLE_NS: i64 = 604_800_000_000_000
 const GB: u64 = 1_000_000_000
 const USUAL_GB: u64 = 20
 
-/// The compiled objects of one view.
-pub struct Store { pub view: str, pub used_ns: i64, pub bytes: u64 }
+/// The compiled objects of one view, in the folder `path`.
+pub struct Store { pub view: str, pub path: str, pub used_ns: i64, pub bytes: u64 }
 
 /// The names of the folders in the answer of `git worktree list --porcelain`.
 pub fn worktree_names(text: str) -> Vec<str> {
@@ -25,6 +27,21 @@ pub fn worktree_names(text: str) -> Vec<str> {
 /// Whether a folder of the cache has the views of a worktree that is no longer there.
 pub fn is_orphan(folder: str, worktrees: [str]) -> bool {
     folder.starts_with("views-") && folder.len() > 6u64 && !has(worktrees, folder[6u64..folder.len()])
+}
+
+/// The view that a store of Blood belongs to, from the text of its `origin`. None for a folder that is not a view.
+pub fn view_of_origin(text: str, base: str) -> Option<str> {
+    let mark = "\"physical_path\":\""
+    let at = text.find(mark) ?? return .None
+    let rest = text[at + mark.len()..text.len()]
+    let end = rest.find("\"") ?? return .None
+    let path = rest[0u64..end].clone()
+    // An escaped character makes the path uncertain, and a wrong path would look like a view that is gone.
+    if path.contains("\\") || !path.starts_with("$base/") { return .None }
+    let inside = path[base.len() + 1u64..path.len()].clone()
+    let parts: Vec<str> = [x.clone() for x in inside.split("/")]
+    if parts.len() != 2u64 || parts[1].is_empty() || (parts[0] != "views" && !parts[0].starts_with("views-")) { return .None }
+    .Some(path)
 }
 
 /// The stores to remove: those with no use for a week, then the oldest until the rest is not above `limit`.
@@ -74,10 +91,17 @@ fn remove_unused(folder: str, name: str, what: str) -> bool needs { std.sys.Fs }
 
 fn size_text(bytes: u64) -> str { "${bytes / 1_000_000u64} MB" }
 
+/// The folder where Blood keeps the compiled objects of each checkout.
+fn blood_stores() -> str needs { std.sys.Env } {
+    let usual = "${std.os.env("XDG_CACHE_HOME") ?? "${std.os.env("HOME") ?? "."}/.cache"}/blood"
+    "${std.os.env("BLOOD_CACHE_DIR") ?? usual}/v1/ws"
+}
+
 /// Removes the views of worktrees that are gone, and the compiled objects that are old or above the limit.
-fn gc_stores(base: str, worktrees: [str], limit: u64, dry: bool, now_ns: i64) -> () needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
+fn gc_stores(base: str, kept: str, worktrees: [str], limit: u64, dry: bool, now_ns: i64) -> () needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
     let verb = if dry { "would remove" } else { "removed" }
-    let stores: Vec<Store> = []
+    let old_count: u64 = 0
+    let old_bytes: u64 = 0
     for e in (std.sys.Fs.list(base) ?? []) {
         if !(e.kind is .Dir) || (e.name != "views" && !e.name.starts_with("views-")) { continue }
         let folder = "$base/${e.name}"
@@ -89,13 +113,32 @@ fn gc_stores(base: str, worktrees: [str], limit: u64, dry: bool, now_ns: i64) ->
         }
         for n in names {
             let view = "$folder/$n"
-            if there("$view/.blood") { stores.push(Store { view, used_ns: last_use(folder, n, now_ns), bytes: bytes_in("$view/.blood") }) }
+            if !there("$view/.blood") { continue }
+            let bytes = bytes_in("$view/.blood")
+            if !dry && !remove_unused(folder, n, "$view/.blood")? { continue }
+            old_count += 1u64
+            old_bytes += bytes
         }
     }
+    say("gc: $verb the old .blood of $old_count view(s), ${size_text(old_bytes)}")
+    let stores: Vec<Store> = []
+    let gone: u64 = 0
+    for e in (std.sys.Fs.list(kept) ?? []) {
+        if !(e.kind is .Dir) { continue }
+        let path = "$kept/${e.name}"
+        let .Some(view) = view_of_origin(std.sys.Fs.read_text("$path/origin") ?? "", base) else { continue }
+        if there(view) {
+            stores.push(Store { view, path, used_ns: last_use(folder_of(view), name_of(view), now_ns), bytes: bytes_in(path) })
+        } else {
+            if !dry { remove_folder(path)? }
+            gone += 1u64
+        }
+    }
+    say("gc: $verb the objects of $gone view(s) that are gone")
     let freed: u64 = 0
     let count: u64 = 0
     for s in stores_to_remove(stores, now_ns, limit) {
-        if !dry && !remove_unused(folder_of(s.view), name_of(s.view), "${s.view}/.blood")? { continue }
+        if !dry && !remove_unused(folder_of(s.view), name_of(s.view), s.path)? { continue }
         freed += s.bytes
         count += 1u64
     }
@@ -129,5 +172,5 @@ fn gc(rest: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
     let worktrees = worktree_names(run(["git", "worktree", "list", "--porcelain"], root())?)
     if worktrees.is_empty() { fail stop("git names no worktree") }
     if !dry { gc_views()? }
-    gc_stores("${std.os.env("HOME") ?? "."}/.cache/gamenode-blood", worktrees, limit, dry, std.sys.Clock.wall().ns)?
+    gc_stores("${std.os.env("HOME") ?? "."}/.cache/gamenode-blood", blood_stores(), worktrees, limit, dry, std.sys.Clock.wall().ns)?
 }

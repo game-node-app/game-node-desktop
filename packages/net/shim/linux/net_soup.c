@@ -457,6 +457,12 @@ static int stopped(NetTransfer *t) {
     return atomic_load(&t->user_cancelled) || t->timed_out || t->connect_timed_out;
 }
 
+/* Early versions of libsoup 3 do not let several threads use one session. The shared connections were tested with
+ * 3.6, so an older library on the computer of the user gets a session for each request, as before. */
+static int may_share_session(void) {
+    return soup_get_major_version() == 3 && soup_get_minor_version() >= 6;
+}
+
 /* Finds the session for the message. A write gets a new connection: on a used one that the server
  * just closed, nobody could tell whether the write arrived. So does an address with a password. */
 static void choose_session(NetTransfer *t, int use_proxy) {
@@ -464,7 +470,7 @@ static void choose_session(NetTransfer *t, int use_proxy) {
     const char *method = soup_message_get_method(t->msg);
     int read_only = strcmp(method, "GET") == 0 || strcmp(method, "HEAD") == 0;
     if (!read_only) soup_message_add_flags(t->msg, SOUP_MESSAGE_NEW_CONNECTION);
-    if (g_uri_get_userinfo(uri) == NULL) {
+    if (g_uri_get_userinfo(uri) == NULL && may_share_session()) {
         char *origin = g_uri_join(G_URI_FLAGS_NONE, g_uri_get_scheme(uri), NULL, g_uri_get_host(uri), g_uri_get_port(uri), "", NULL, NULL);
         int known = 1;
         /* The user can change the proxy while a connection is open, so it is a part of the key. */

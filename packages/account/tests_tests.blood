@@ -88,6 +88,36 @@ test "the server's games, entries and collections are read" {
     })
 }
 
+test "many entries are read 200 at a time and changed in one request" {
+    let log = std.sync.Shared.new_mutex<Vec<Said>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    let row = "{\"id\":\"e7\",\"gameId\":7,\"status\":\"playing\",\"collections\":[{\"id\":\"c\"}],\"ownedPlatforms\":[{\"id\":6}],\"game\":{\"id\":7}}"
+    provide { Fake(std.sync.Shared.share(log), [
+        (200u32, "[$row]"), (200u32, "[]")
+        (200u32, "{\"changed\":1}"), (200u32, "{\"changed\":0}"), (200u32, "[$row]"), (200u32, "{\"changed\":1}")
+        // A favorite: the game 8 is not in the library.
+        (200u32, "[$row]"), (503u32, "")
+        (404u32, ""), (400u32, ""), (403u32, ""), (401u32, ""), (408u32, ""), (425u32, ""), (429u32, ""), (500u32, ""), (200u32, "<html>")
+    ]) } {
+        let list = api().entries_of([g + 1u64 for g in 0..201u64])?
+        assert list.len() == 1u64 && list[0].id == "e7" && list[0].game_id == 7u64 && list[0].platform_ids == [6u64] && list[0].collection_ids == ["c"]
+        api().change_entries(["e7", "e8"], .Status(.Finished))?
+        api().change_entries(["e7"], .Collections { add: ["a"], remove: ["b"] })?
+        let done: Vec<(u64, bool)> = []
+        api().set_favorites([(7u64, true), (8u64, true)], mut done)?
+        assert done == [(7u64, true)]
+        done = []
+        assert (try { api().set_favorites([(7u64, false)], mut done)?; false } catch { e => e is .Unavailable }) && done.is_empty()
+        for want in [gn.library.BatchError.NoRoute, .Failed, .Failed, .Rejected, .Unavailable, .Unavailable, .Unavailable, .Unavailable, .Unavailable] { assert (try { api().change_entries(["e7"], .Favorite(true))?; false } catch { e => e == want }) }
+    }
+    std.sync.Shared.with_mutex(log, |mut l| {
+        assert l.len() == 17u64 && l[0].method == "POST" && l[0].url == "https://server.gamenode.app/v1/collections-entries/own" && l[1].body == "{\"gameIds\":[201]}"
+        assert l[2].url == "https://server.gamenode.app/v1/collections-entries/bulk" && l[2].body == "{\"entryIds\":[\"e7\",\"e8\"],\"action\":{\"type\":\"status\",\"status\":\"finished\"}}"
+        assert l[3].body == "{\"entryIds\":[\"e7\"],\"action\":{\"type\":\"collections\",\"addCollectionIds\":[\"a\"],\"removeCollectionIds\":[\"b\"]}}"
+        assert l[5].body == "{\"entryIds\":[\"e7\"],\"action\":{\"type\":\"favorite\",\"isFavorite\":true}}"
+    })
+}
+
 test "a new entry has the platforms of its games" {
     let log = std.sync.Shared.new_mutex<Vec<Said>>([])
     defer std.sync.Shared.release_mutex(move log)

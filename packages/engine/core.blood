@@ -379,7 +379,7 @@ fn library_effect(mut c: Core, move e: gn.library.Effect) {
             let v = gn.contract.SavedView { id, ..view.clone() }
             c.writes.push(.View { op, id, change: .View { account: c.m.account.clone(), view: v } })
         }
-        .SyncAccount(_) | .SyncFavorites(_) | .PushFavorite { .. } | .Lookup { .. } | .Search { .. } | .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. }
+        .SyncAccount(_) | .SyncFavorites(_) | .PushFavorite { .. } | .PushFavorites { .. } | .Lookup { .. } | .Search { .. } | .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. } | .ReadEntries { .. } | .ChangeEntries { .. }
         | .ListCollections(_) | .CreateCollection { .. } | .FetchCover { .. } | .FetchArtwork { .. } | .ReadFacts { .. } => c.jobs.push(.Lib { api: api_of(c), covers: c.setup.paths.covers_dir(), effect: move e })
         _ => {
             if gn.store.library_change(c.m, e) is .Some(x) { c.writes.push(.Write([x])) }

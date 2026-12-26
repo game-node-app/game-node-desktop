@@ -1,0 +1,160 @@
+/// The part of a run that GameNode takes in groups: one read for up to `BATCH_MOST` games, and one request for each
+/// kind of change among them. Such a request makes no entry in the feed and gives no XP, so it is only for what the
+/// user changed for many games at once (`Change.bulk`).
+///
+/// GameNode does all of a request or nothing. It adds and takes away what the request names and leaves the rest, so an
+/// entry that was changed on the website in the meantime keeps that. After a request without an answer, the next try
+/// reads the entries again and finds what is done already.
+namespace gn.library
+
+/// Items of a run that need the same change, and the requests that are left for it.
+pub struct Work { pub items: Vec<u64>, pub actions: Vec<BatchAction> }
+
+/// Reads the entries of the next group. False when no game of the run can go with others.
+fn start_group(mut m: Machine, n: u64) -> bool {
+    if m.runs[n].single || m.runs[n].kind is .Undo { return false }
+    let games: Vec<u64> = []
+    for k in 0..m.runs[n].items.len() {
+        if games.len() == BATCH_MOST { break }
+        if !(m.runs[n].items[k].state is .Waiting) { continue }
+        let game = m.runs[n].items[k].game
+        // A game to add has no entry that a group could change.
+        if !(m.changes.get_view(game) is .Some(c) && c.bulk && c.create is .None) { continue }
+        if games.is_empty() { m.runs[n].at = k }
+        m.runs[n].items[k].state = .Adding
+        games.push(game)
+    }
+    if games.is_empty() { return false }
+    let op = m.next_op()
+    m.runs[n].op = op
+    m.runs[n].phase = .Checking
+    m.runs[n].work = []
+    m.fx.push(.ReadEntries { op, game_ids: move games })
+    true
+}
+
+/// What must be sent so that the entry `was` becomes `next`.
+fn actions_for(was: AccountEntry, next: AccountEntry) -> Vec<BatchAction> {
+    let out: Vec<BatchAction> = []
+    if next.status != was.status { if next.status is .Some(s) { out.push(.Status(s)) } }
+    let add = [id.clone() for id in next.collection_ids if !was.collection_ids.contains(id)]
+    let remove = [id.clone() for id in was.collection_ids if !next.collection_ids.contains(id)]
+    if !add.is_empty() || !remove.is_empty() { out.push(.Collections { add, remove }) }
+    out
+}
+
+fn entries_read(mut m: Machine, op: u64, entries: Vec<AccountEntry>, error: Option<BatchError>) {
+    let .Some(n) = m.runs.find_index(|r| r.op == op) else { return }
+    if error is .Some(e) { group_failed(mut m, n, e); return }
+    let known: Map<u64, AccountEntry> = Map.new()
+    for e in entries { known.insert(e.game_id, e.clone()) }
+    let work: Vec<Work> = []
+    for k in 0..m.runs[n].items.len() {
+        if !(m.runs[n].items[k].state is .Adding) { continue }
+        let game = m.runs[n].items[k].game
+        let entry = known.lookup(game)
+        let was = match entry { .Some(e) => e.status, .None => Option<gn.contract.EntryStatus>.None }
+        let .Some(c) = m.changes.lookup(game) else {
+            // The user took it back.
+            record_entry(mut m, game, entry, .None)
+            m.runs[n].items[k].state = if entry is .None { .Skipped } else { .Added }
+            m.runs[n].items[k].status = was
+            continue
+        }
+        // A wish for this game alone came in the meantime.
+        if !c.bulk || c.create is .Some(_) { m.runs[n].items[k].state = .Waiting; continue }
+        match rebase(c, entry) {
+            .Update { status, ids, existing } => {
+                let next = AccountEntry { status: .Some(status), collection_ids: ids, ..existing.clone() }
+                // GameNode sets the date of a new status itself.
+                if existing.status != next.status { next.finished_at = .None }
+                let actions = actions_for(existing, next)
+                m.runs[n].items[k].sent = .Some(c)
+                m.runs[n].items[k].wrote = .Some(move next)
+                match work.find_index(|w| w.actions == actions) { .Some(w) => work[w].items.push(k), .None => work.push(Work { items: [k], actions: move actions }) }
+            }
+            .Impossible | .Create { .. } => {
+                record_entry(mut m, game, entry, .None)
+                forget_change(mut m, game)
+                m.runs[n].items[k].state = .Skipped
+            }
+            .Nothing | .Present => {
+                record_entry(mut m, game, entry, .None)
+                forget_change(mut m, game)
+                m.runs[n].items[k].state = .Added
+                m.runs[n].items[k].status = was
+            }
+        }
+    }
+    m.runs[n].work = move work
+    send_group(mut m, n)
+}
+
+/// Sends the next request of the group, or goes on with the run.
+fn send_group(mut m: Machine, n: u64) {
+    if m.runs[n].work.is_empty() { next_item(mut m, m.runs[n].id); return }
+    let ids: Vec<str> = []
+    for k in m.runs[n].work[0].items { if m.runs[n].items[k].wrote is .Some(e) { ids.push(e.id.clone()) } }
+    let action = m.runs[n].work[0].actions[0].clone()
+    let op = m.next_op()
+    m.runs[n].op = op
+    m.runs[n].phase = .Writing
+    m.fx.push(.ChangeEntries { op, entry_ids: move ids, action })
+}
+
+fn entries_changed(mut m: Machine, op: u64, error: Option<BatchError>) {
+    let .Some(n) = m.runs.find_index(|r| r.op == op) else { return }
+    if m.runs[n].work.is_empty() { return }
+    if error is .Some(e) { group_failed(mut m, n, e); return }
+    let done = m.runs[n].work[0].clone()
+    if done.actions.len() > 1u64 { m.runs[n].work[0].actions = done.actions[1u64..done.actions.len()].to_vec() }
+    else {
+        m.runs[n].work = m.runs[n].work[1u64..m.runs[n].work.len()].to_vec()
+        for k in done.items {
+            let i = m.runs[n].items[k].clone()
+            // A wish that came while the request was on its way still waits.
+            if i.sent is .Some(c) && m.changes.lookup(i.game) == .Some(c) { forget_change(mut m, i.game) }
+            // GameNode did all of it, so the entry is known without another read. A read from before is old now.
+            m.membership_ops.insert(i.game, 0u64)
+            if i.wrote is .Some(e) { record_entry(mut m, i.game, .Some(e.clone()), .None); m.runs[n].items[k].status = e.status }
+            m.runs[n].items[k].state = .Added
+        }
+    }
+    send_group(mut m, n)
+}
+
+/// The games of the group whose change is not done go on one at a time, wait for later, or stay as they are.
+fn group_failed(mut m: Machine, n: u64, error: BatchError) {
+    let id = m.runs[n].id
+    m.runs[n].work = []
+    match error {
+        // GameNode looks at the change and not at the games when it refuses a group. Because a proxy can refuse a large
+        // request too, one game by itself must confirm it before the changes of the others go away.
+        .NoRoute | .Failed => {
+            m.runs[n].single = true
+            m.runs[n].refused = error is .Failed
+            for i in mut m.runs[n].items { if i.state is .Adding { i.state = .Waiting; i.sent = .None; i.wrote = .None } }
+        }
+        .Rejected => leave_rest(mut m, n)
+        // The other games would get the same answer.
+        .Unavailable => {
+            for i in m.runs[n].items.clone() {
+                if i.state is .Adding { put_off(mut m, i.game) }
+                else if i.state is .Waiting && m.waits(i.game) { m.change_waits.insert(i.game, Wait { tries: (m.change_waits.lookup(i.game) ?? Wait {}).tries, until: m.now + SEND_AGAIN }) }
+            }
+            leave_rest(mut m, n)
+        }
+    }
+    next_item(mut m, id)
+}
+
+/// The games of the run that wait with the change that GameNode refused for a group and now for one game of it.
+fn refuse_alike(mut m: Machine, n: u64, c: Change, wrote: Option<AccountEntry>, mut games: Set<u64>) {
+    // Without a platform the app itself cannot write the entry, which says nothing about the other games.
+    if !m.runs[n].refused || !(wrote is .Some(e) && !e.platform_ids.is_empty()) { return }
+    m.runs[n].refused = false
+    for i in m.runs[n].items {
+        if !(i.state is .Waiting) { continue }
+        if m.changes.get_view(i.game) is .Some(x) { if x.bulk && x.status == c.status && x.add == c.add && x.remove == c.remove { games.insert(i.game) } }
+    }
+}

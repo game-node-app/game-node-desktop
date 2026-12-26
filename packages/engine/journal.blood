@@ -111,6 +111,9 @@ fn library_line(mut c: Core, e: gn.library.Event) {
         .AccountSynced { error, .. } => { if error is .Some(why) { warn(mut c, "GameNode library not read: $why") } }
         .FavoritesSynced { error, .. } => { if error is .Some(why) { warn(mut c, "favorites not read: $why") } }
         .FavoritePushed { error, .. } => { if error is .Some(why) { warn(mut c, "favorite not saved: $why") } }
+        .FavoritesPushed { error, .. } => { if error is .Some(why) { warn(mut c, "favorites not saved together: $why") } }
+        .EntriesRead { error, .. } => { if error is .Some(why) { warn(mut c, "library entries not read together: $why") } }
+        .EntriesChanged { error, .. } => { if error is .Some(why) { warn(mut c, "library entries not saved together: $why") } }
         .LookedUp { error, .. } => { if error is .Some(why) { warn(mut c, "match lookup failed: $why") } }
         .Searched { error, .. } => { if error is .Some(why) { warn(mut c, "game search failed: $why") } }
         .EntryRead { error, .. } => { if error is .Some(why) { warn(mut c, "library entry not read: $why") } }

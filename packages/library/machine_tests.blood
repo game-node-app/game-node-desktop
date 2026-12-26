@@ -215,6 +215,12 @@ struct TServer {
     fail_writes: u64 = 0
     /// No request gets an answer.
     down: bool = false
+    /// The answer to a group; `lost`: the server did the work of the next group and its answer went away.
+    group: Option<BatchError> = .None
+    lost: bool = false
+    /// The requests for groups: a read for each 200 games, as `Api.entries_of` sends them, and the writes.
+    group_reads: u64 = 0
+    group_writes: u64 = 0
     writes: Vec<str> = []
     /// The most runs that had a request open at one time.
     most: u64 = 0
@@ -246,6 +252,8 @@ fn t_step(mut m: Machine, mut s: TServer) -> bool {
             match f {
                 .ReadEntry { op, game_id } => m.event(.EntryRead { op, game_id, entry: .None, error: .Some(.Unavailable) })
                 .CreateEntry { op, game_id, .. } | .UpdateEntry { op, game_id, .. } | .DeleteEntry { op, game_id, .. } => m.event(.EntryWritten { op, game_id, error: .Some(.Unavailable) })
+                .ReadEntries { op, .. } => m.event(.EntriesRead { op, entries: [], error: .Some(.Unavailable) })
+                .ChangeEntries { op, .. } => m.event(.EntriesChanged { op, error: .Some(.Unavailable) })
                 _ => { continue }
             }
             t_seen(m, mut s)
@@ -259,6 +267,20 @@ fn t_step(mut m: Machine, mut s: TServer) -> bool {
             .CreateEntry { op, game_id, status, collection_ids, .. } => { if !failed { t_put(mut s, game_id, status, collection_ids) }; m.event(.EntryWritten { op, game_id, error }) }
             .UpdateEntry { op, game_id, status, collection_ids, .. } => { if !failed { t_put(mut s, game_id, status, collection_ids) }; m.event(.EntryWritten { op, game_id, error }) }
             .DeleteEntry { op, game_id, .. } => { if !failed { let _ = s.entries.remove(game_id); s.writes.push("$game_id deleted") }; m.event(.EntryWritten { op, game_id, error }) }
+            .ReadEntries { op, game_ids } => {
+                s.group_reads += (game_ids.len() + 199u64) / 200u64
+                let entries: Vec<AccountEntry> = []
+                for id in game_ids { if s.entries.lookup(id) is .Some(e) { entries.push(e.clone()) } }
+                m.event(.EntriesRead { op, entries, error: if s.group is .Some(.NoRoute) { .Some(.NoRoute) } else { .None } })
+            }
+            .ChangeEntries { op, entry_ids, action } => {
+                s.group_writes += 1u64
+                assert entry_ids.len() <= BATCH_MOST
+                if s.group is .None { t_change(mut s, entry_ids, action) }
+                let error: Option<BatchError> = if s.lost { .Some(.Unavailable) } else { s.group }
+                s.lost = false
+                m.event(.EntriesChanged { op, error })
+            }
             _ => { continue }
         }
         t_seen(m, mut s)
@@ -266,7 +288,23 @@ fn t_step(mut m: Machine, mut s: TServer) -> bool {
     }
 }
 
-fn t_serve(mut m: Machine, mut s: TServer) { for _ in 0..1000u64 { if !t_step(mut m, mut s) { return } } }
+/// What the server does to a group: it leaves what the request does not name.
+fn t_change(mut s: TServer, entry_ids: Vec<str>, action: BatchAction) {
+    let ids: Set<str> = Set.new()
+    for id in entry_ids { ids.insert(id.clone()) }
+    for was in s.entries.values() {
+        let e = was.clone()
+        if !ids.contains(e.id) { continue }
+        match action {
+            .Status(x) => { e.status = .Some(x) }
+            .Collections { add, remove } => { e.collection_ids = moved(e.collection_ids, Change { game_id: 0u64, add: add.clone(), remove: remove.clone() }) }
+            .Favorite(_) => {}
+        }
+        s.entries.insert(e.game_id, e.clone())
+    }
+}
+
+fn t_serve(mut m: Machine, mut s: TServer) { for _ in 0..40000u64 { if !t_step(mut m, mut s) { return } } }
 
 fn t_status(s: TServer, game_id: u64) -> Option<gn.contract.EntryStatus> { match s.entries.lookup(game_id) { .Some(e) => e.status, .None => .None } }
 fn t_ids(s: TServer, game_id: u64) -> Vec<str> { match s.entries.lookup(game_id) { .Some(e) => e.collection_ids.clone(), .None => [] } }
@@ -276,7 +314,7 @@ fn t_shown(m: Machine, id: u64) -> str { match m.entry_of(id) { .Some(e) => std.
 
 fn t_entry_requests(m: Machine, from: u64) -> u64 {
     let n: u64 = 0
-    for k in from..m.fx.len() { if m.fx[k] is .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. } { n += 1u64 } }
+    for k in from..m.fx.len() { if m.fx[k] is .ReadEntry { .. } | .CreateEntry { .. } | .UpdateEntry { .. } | .DeleteEntry { .. } | .ReadEntries { .. } | .ChangeEntries { .. } { n += 1u64 } }
     n
 }
 
@@ -308,7 +346,8 @@ test "a second status change wins, and one write is enough" {
     m.apply(.SetStatus { keys: ["steam:0", "steam:1"], status: .Finished })
     m.apply(.SetStatus { keys: ["steam:0"], status: .Dropped })
     t_serve(mut m, mut s)
-    assert std.text.join(s.writes, "|") == "100 Dropped c1|101 Finished "
+    // The change of one game goes by itself, and the other one in the group.
+    assert std.text.join(s.writes, "|") == "100 Dropped c1" && s.group_writes == 1u64
     assert t_status(s, 100u64) == .Some(.Dropped) && t_status(s, 101u64) == .Some(.Finished)
     assert s.most == 1u64
     assert s.results.len() == 2u64 && s.results[0].changed == 2u64 && s.results[1].changed == 1u64 && s.results[1].status == .Some(.Dropped)

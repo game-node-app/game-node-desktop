@@ -1079,13 +1079,14 @@ fn pg_remove_in_use_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf
     let folder = "GE-Proton99-90-x86_64"
     pg_version(place, folder)
     let path = gn.os.join(place.clone(), folder.clone())
-    let sleep_path = pg_find_on_path("sleep")
-    assert !sleep_path.is_empty()
-    let bin = try { std.sys.Fs.read(sleep_path)? } catch { _ => [] }
+    // Not `sleep`: some systems have all of coreutils in one program, which does not run under another name.
+    let shell = pg_find_on_path("bash")
+    assert !shell.is_empty()
+    let bin = try { std.sys.Fs.read(shell)? } catch { _ => [] }
     assert !bin.is_empty()
     let exe = "$path/proton"
     let _ = try { std.sys.Fs.write(exe.clone(), bin)?; gn.os.Native.chmod(exe.clone(), 493u32); true } catch { _ => false }
-    let pid = try { gn.os.Desk.spawn("", [exe.clone(), "20".clone()])? } catch { _ => 0u32 }
+    let pid = try { gn.os.Desk.spawn("", [exe.clone(), "-c", "for i in {1..200}; do sleep 0.1; done"])? } catch { _ => 0u32 }
     assert pid != 0u32
     let running = false
     for _ in 0..300u64 {

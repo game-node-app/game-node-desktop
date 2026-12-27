@@ -73,6 +73,18 @@
       "source": "steam"
     },
     "compat_tools": true,
+    "compat_folders": [
+      {
+        "path": "compatibilitytools.d",
+        "install": true
+      },
+      {
+        "path": "steamapps/common"
+      },
+      {
+        "path": "/usr/share/steam/compatibilitytools.d"
+      }
+    ],
     "process_rules": {
       "programs": [
         "reaper",

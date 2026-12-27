@@ -152,6 +152,15 @@ pub struct LinuxAppImage {
     pub icon: str = ""
 }
 
+/// A folder with Linux compatibility tools. A relative path is below each root of the store.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct CompatFolder {
+    pub path: str
+    /// The app may install and remove versions in this folder.
+    pub install: bool = false
+}
+
 /// What the app must know about a store. Addresses have `{id}` for the id of the game. `launch`, `install` and
 /// `details` can also name a field of the game, such as `{application}`.
 @derive(Eq, std.Json)
@@ -182,6 +191,8 @@ pub struct Provider {
     pub linux_appimage: Option<LinuxAppImage> = .None
     /// The plugin can list and change per-game Linux compatibility tools.
     pub compat_tools: bool = false
+    /// Folders with Linux compatibility tools, below each root of the store, absolute, or `~/...`.
+    pub compat_folders: Vec<CompatFolder> = []
     pub icon_hosts: Vec<str> = []
     pub exclude_ids: Vec<str> = []
     /// Games with an anti-cheat: the app offers no tool that changes their files.
@@ -238,6 +249,17 @@ fn all_in(s: str, extra: str) -> bool {
 }
 
 fn clean_text(s: str, most: u64) -> bool { if s.trim().is_empty() || s.len() > most { return false }; for n in 0..s.len() { if s.byte(n) < 32u8 { return false } }; true }
+
+/// A relative folder below each root of the store, an absolute path, or `~/...`, without `..`.
+fn valid_compat_path(p: str) -> bool {
+    if p.is_empty() || p.len() > 256u64 || p.trim().is_empty() { return false }
+    for n in 0..p.len() { if p.byte(n) < 32u8 { return false } }
+    let body = if p.starts_with("~/") { p[2u64..p.len()].clone() }
+        else if p.starts_with("/") { p[1u64..p.len()].clone() }
+        else if p.starts_with("~") { return false }
+        else { p.clone() }
+    body.split("/").all(|part| !part.is_empty() && part != "." && part != "..")
+}
 
 /// A relative path that names the game, with `*` only as a whole part.
 fn valid_captures(p: str) -> bool {
@@ -412,8 +434,10 @@ pub fn Manifest.read(bytes: [u8], official: bool) -> Manifest fails { Bad } {
     if !official {
         if p.login is .Some(_) { fail no("provider_official", "login") }
         if !p.launch.is_empty() || !p.install.is_empty() || !p.uninstall.is_empty() || !p.details.is_empty() || !p.achievements_page.is_empty() { fail no("provider_official", "addresses") }
-        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || p.linux_appimage is .Some(_) || p.compat_tools || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.category_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
+        if !p.icon_hosts.is_empty() || p.process_rules is .Some(_) || p.linux_appimage is .Some(_) || p.compat_tools || !p.compat_folders.is_empty() || !p.save_list.is_empty() || p.playtime is .Some(_) || p.category is .Some(_) || p.uid_field is .Some(_) || p.category_field is .Some(_) || p.shared_label is .Some(_) || !p.captures.is_empty() { fail no("provider_official", "store") }
     }
+    if p.compat_folders.len() > 16u64 { fail no("compat_folders", "") }
+    for f in p.compat_folders { if !valid_compat_path(f.path) { fail no("compat_folders", f.path) } }
     if p.linux_appimage is .Some(a) {
         if a.scheme.len() < 2u64 || a.scheme.len() > 64u64 || !all_in(a.scheme, "+-.") || !clean_text(a.process, 128u64) || !clean_text(a.name, 80u64) { fail no("linux_appimage", "") }
     }

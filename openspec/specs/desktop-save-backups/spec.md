@@ -137,7 +137,7 @@ Restore SHALL require the user to select a backup, preview its target files and 
 - **THEN** restore is cancelled without replacing saves
 
 ### Requirement: Backup scope is local and specific
-Backup and restore SHALL use only the selected installation's save profile and destination, including applicable Windows registry save data. They SHALL never request all games implicitly, enable cloud synchronization, alter a standalone Ludusavi configuration, or derive executable commands from manifest content. The destination SHALL not overlap live save sources or watched game installations.
+Backup and restore SHALL use only the selected installation's save profile and destination, including applicable Windows registry save data. They SHALL never request all games implicitly, enable cloud synchronization, alter a standalone Ludusavi configuration, or derive executable commands from manifest content. Manifest file rules SHALL be filtered to reject path traversal (`..`), UNC paths, dangerous system roots, broad wildcards, known sensitive user directories (such as SSH/GPG/cloud credentials, browser profiles, and GameNode's own data directory), and manifest Windows registry rules SHALL be restricted to safe game subtrees under `HKEY_CURRENT_USER\Software\...` (blocking sensitive OS keys such as `Run`, `RunOnce`, `Classes`, `Environment`, `Policies`, `Winlogon`, and `Explorer\Shell Folders`). The destination SHALL not overlap live save sources or watched game installations.
 
 #### Scenario: Registry saves
 - **WHEN** a selected profile includes a Windows registry save key

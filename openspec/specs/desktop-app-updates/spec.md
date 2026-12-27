@@ -30,12 +30,14 @@ channel.
 - **THEN** Settings says that the server did not answer
 
 ### Requirement: Only a signed description counts
-The app SHALL check the signature of the description of the new version with its public keys before it uses
-anything of it. A description with a wrong signature, or one that cannot be read, SHALL be ignored, and the app
-SHALL say why. Each channel SHALL use its own signature domain, so a description of the other channel is refused.
+The app SHALL check the signature of the description of the new version with the public keys of the selected channel
+before it uses anything of it. A description with a wrong signature, or one that cannot be read, SHALL be ignored, and
+the app SHALL say why. Each channel SHALL use both its own Ed25519 public key set (`UPDATE_KEYS` for stable,
+`NIGHTLY_UPDATE_KEYS` for nightly) and its own signature domain, so a description signed with the other channel's key
+or domain is refused.
 
 #### Scenario: Wrong signature
-- **WHEN** the description was signed with another key
+- **WHEN** the description was signed with another key (including the key of the other channel)
 - **THEN** no version is offered, and Settings says that the update is not signed by GameNode
 
 #### Scenario: Description of the other channel
@@ -44,9 +46,10 @@ SHALL say why. Each channel SHALL use its own signature domain, so a description
 
 ### Requirement: Stable and nightly channels
 Settings SHALL let the user choose the stable or nightly update channel. Stable SHALL be the default for a new
-or existing copy. Nightly SHALL read the rolling `nightly` pre-release and its own signature domain. Changing the
-channel SHALL forget the offer and the downloaded file of the old channel, clear the hidden version, and look at
-the new channel. A copy SHALL NOT install an older version when it changes channel.
+or existing copy. Nightly SHALL read the rolling `nightly` pre-release, verify only against the nightly public keys,
+and use its own signature domain. Changing the channel SHALL forget the offer and the downloaded file of the old
+channel, clear the hidden version, and look at the new channel (or disable update checks if the selected channel has
+no public key). A copy SHALL NOT install an older version when it changes channel.
 
 #### Scenario: Choose nightly
 - **WHEN** the user selects Nightly in Settings > About

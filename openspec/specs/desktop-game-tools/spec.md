@@ -46,21 +46,24 @@ Before installing any tool into a game, the application SHALL inspect the game's
 
 ### Requirement: Release channel fetching and content-addressed archive caching
 The application SHALL fetch the Stable and Nightly releases over HTTPS only from the repositories
-that the entry of the tool names. A downloaded `.7z` or `.zip` archive SHALL be kept under
-`<data_dir>/tools/cache/<tool_id>/<channel>/<version>/`, checked against its SHA-256 digest, and
-unpacked by the application itself, so that it serves every game and works offline.
+that the entry of the tool names, validating every redirect hop against trusted GitHub hosts over HTTPS
+before fetching the next target. A release SHALL provide a valid published SHA-256 digest before its
+archive is downloaded or deployed. A downloaded `.7z` or `.zip` archive SHALL be kept under
+`<data_dir>/tools/cache/<tool_id>/<channel>/<version>/`, checked against its published SHA-256 digest,
+and unpacked by the application itself (enforcing entry limits, actual unpacked byte limits, and rejecting
+symlinks and Windows reparse points), so that it serves every game and works offline.
 
 #### Scenario: Select Stable or Nightly version and cache archive
 - **WHEN** the user selects `Stable` or `Nightly` for OptiScaler and installs version `v0.7.9`
-- **THEN** the `.7z` release asset is downloaded over HTTPS from the declared GitHub repository, cached on disk with its SHA-256 digest, and extracted without invoking external archive executables
+- **THEN** the `.7z` release asset is downloaded over HTTPS from the declared GitHub repository (validating each redirect hop), verified against its published SHA-256 digest, cached on disk, and extracted without invoking external archive executables
 
 #### Scenario: Install an already-cached version on a second game or offline
-- **WHEN** a tool version's archive is already present in the local cache and matches its recorded SHA-256 digest
+- **WHEN** a tool version's archive is already present in the local cache and matches the release's published SHA-256 digest
 - **THEN** installing that version on another game uses the cached archive immediately without a network download
 
-#### Scenario: Corrupted or mismatched download is rejected
-- **WHEN** a downloaded archive fails SHA-256 verification (when a release digest is published) or fails archive integrity checks
-- **THEN** the partial/corrupt file is deleted, no files are written to the game folder, and a localized error is shown
+#### Scenario: Corrupted, mismatched, or unverified download is rejected
+- **WHEN** a release has no published SHA-256 digest, a redirect points outside trusted GitHub HTTPS hosts, a downloaded archive fails SHA-256 verification, or it fails archive integrity checks
+- **THEN** the partial/corrupt file is deleted (or no download is started), no files are written to the game folder, and a localized error is shown
 
 ### Requirement: No change while the game runs
 Before it installs, updates, moves or removes a tool, the application SHALL list the processes and SHALL refuse the change when a program runs inside `install_dir`, or when the processes cannot be listed. A file of the game that has the name of the proxy DLL SHALL be copied before it is replaced, and SHALL come back when the tool is removed.
@@ -127,20 +130,21 @@ The application SHALL list each cached tool archive with its tool, version, chan
 
 ### Requirement: Verified means compared with the release
 
-The application SHALL show a cached tool package as verified only when its SHA-256 digest was equal to the digest that the
-release published. A digest that the application calculated itself SHALL only serve to find a package that changed on the disk.
+The application SHALL require a published SHA-256 digest from the release before downloading or deploying a tool
+package, and SHALL show a cached tool package as verified only when its SHA-256 digest matched the digest that the
+release published.
 
 #### Scenario: Release without a digest
 
-- **WHEN** a package is downloaded from a release that publishes no digest
-- **THEN** the package can be used, and the list of the cache does not call it verified
+- **WHEN** the user tries to install a release that publishes no SHA-256 digest
+- **THEN** installation is refused with a checksum error before downloading or modifying the game folder
 
 #### Scenario: Release with a digest
 
 - **WHEN** a downloaded package has the digest that its release published
-- **THEN** the list of the cache calls it verified
+- **THEN** the package is accepted and the list of the cache calls it verified
 
 #### Scenario: Package of an earlier version
 
 - **WHEN** a cached package has only a digest from an earlier version of the application
-- **THEN** it is not called verified until it was compared with a published digest
+- **THEN** it is not called verified until it is compared with a published release digest

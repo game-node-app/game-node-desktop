@@ -104,15 +104,9 @@ static char *read_text(const char *path) {
     return text;
 }
 
-/* The path of a file that a list names. Its folder is the one of the list. */
+/* The path of a file that a list names, strictly inside the list's folder without symlinks or traversal. */
 static char *path_beside(const char *path, const char *name, size_t len) {
-    size_t folder = 0;
-    for (size_t k = 0; path[k]; k++) if (path[k] == '/' || path[k] == '\\') folder = k + 1;
-    char *out = calloc(1, folder + len + 1);
-    if (out == NULL) return NULL;
-    memcpy(out, path, folder);
-    memcpy(out + folder, name, len);
-    return out;
+    return image_beside(path, name, len);
 }
 
 /* The next word of a line, or what is between quotes. Its length; `line` goes on after it. */
@@ -156,7 +150,8 @@ static int list_cue(const char *path, List *list) {
             free(file);
             n = next_word(&rest, &word);
             file = path_beside(path, word, n);
-            size = file != NULL ? file_size(file) : 0;
+            if (file == NULL) { good = 0; break; }
+            size = file_size(file);
             same_file = 0;
             last_first = 0;
         } else if (n == 5 && same_start(word, "TRACK", 5) == 0) {

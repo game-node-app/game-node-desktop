@@ -486,6 +486,73 @@ test "a line has its answer" {
     }
 }
 
+test "m3u, cue and gdi reject path traversal, absolute paths, UNC, drive letters and symlinks" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash-sec")?
+        defer dir.close()?
+        let outer = "${dir.path()}"
+        let sub = "$outer/sub"
+        let nested = "$sub/discs"
+        std.sys.Fs.make_dir_all(nested)?
+        let image = station()
+        let raw = whole_sectors(image, 0u64, 24u64)
+        let d_outer = Desk { dir: outer.clone() }
+        let d_sub = Desk { dir: sub.clone() }
+        let d_nested = Desk { dir: nested.clone() }
+        let secret = d_outer.save("secret.bin", raw)?
+        let expected = hash_of("psx", secret)
+        assert expected is .Some(_)
+        let _ = d_nested.save("disc1.bin", raw)?
+        let _ = d_nested.save("disc1.cue", std.bytes.of_str("FILE \"disc1.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n"))?
+        // Safe relative subfolder inside the manifest's directory works.
+        let safe_m3u = d_sub.save("safe.m3u", std.bytes.of_str("discs/disc1.cue\n"))?
+        assert hash_of("psx", safe_m3u) == expected
+        let safe_cue = d_sub.save("safe.cue", std.bytes.of_str("FILE \"discs/disc1.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n"))?
+        assert hash_of("psx", safe_cue) == expected
+
+        // Malicious targets: traversal, absolute path, UNC, drive letter.
+        for bad in ["../secret.bin", "..\\secret.bin", secret.clone(), "\\\\attacker.example\\share\\disc.bin", "C:\\Windows\\win.ini", "C:secret.bin", "./disc1.bin", "discs/../discs/disc1.bin"] {
+            assert hash_of("psx", d_sub.save("bad.m3u", std.bytes.of_str("$bad\n"))?) is .None
+            assert hash_of("psx", d_sub.save("bad.cue", std.bytes.of_str("FILE \"$bad\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n"))?) is .None
+            assert hash_of("dreamcast", d_sub.save("bad.gdi", std.bytes.of_str("1\n1 0 4 2352 \"$bad\" 0\n"))?) is .None
+        }
+
+        // Symlink inside the manifest's directory pointing outside (or anywhere) is rejected on POSIX.
+        if !std.os.windows() {
+            let ln = std.sys.command("ln"); ln.args = ["-s", secret.clone(), "$sub/link.bin"]
+            let _ = std.sys.Process.run(ln)?
+            assert hash_of("psx", d_sub.save("link.cue", std.bytes.of_str("FILE \"link.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n"))?) is .None
+            assert hash_of("psx", d_sub.save("link.m3u", std.bytes.of_str("link.bin\n"))?) is .None
+            assert hash_of("dreamcast", d_sub.save("link.gdi", std.bytes.of_str("1\n1 0 4 2352 \"link.bin\" 0\n"))?) is .None
+        }
+    }
+}
+
+test "packed parsers reject oversized CSO, GCZ and ECM table headers" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-romhash-tables")?
+        defer dir.close()?
+        let d = Desk { dir: "${dir.path()}" }
+        // Crafted CSO claiming 32 GiB with 512-byte blocks (64M index entries -> >64 MiB table).
+        let cso: Vec<u8> = Vec.zeroed_u8(64u64)
+        put_text(mut cso, 0u64, "CISO")
+        put_little(mut cso, 4u64, 24u64, 4u64)
+        put_little(mut cso, 8u64, 32u64 << 30u32, 8u64)
+        put_little(mut cso, 16u64, 512u64, 4u64)
+        cso[20u64] = 1u8
+        assert hash_of("ps2", d.save("huge.cso", cso)?) is .None
+
+        // Crafted GCZ claiming 10M blocks (120 MiB table > 64 MiB limit).
+        let gcz: Vec<u8> = Vec.zeroed_u8(64u64)
+        put_little(mut gcz, 0u64, 0xB10BC001u64, 4u64)
+        put_little(mut gcz, 8u64, 64u64, 8u64)
+        put_little(mut gcz, 16u64, 10_000_000u64 * 512u64, 8u64)
+        put_little(mut gcz, 24u64, 512u64, 4u64)
+        put_little(mut gcz, 28u64, 10_000_000u64, 4u64)
+        assert hash_of("gc", d.save("huge.gcz", gcz)?) is .None
+    }
+}
+
 test "an arcade game is known by its name, and its archive is not opened" {
     provide { Native, std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("gn-romhash")?

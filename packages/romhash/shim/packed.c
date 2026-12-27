@@ -11,6 +11,9 @@
 void ecc_generate(uint8_t *sector); /* libchdr */
 
 #define MAX_BLOCK (32u << 20)
+#define MAX_TABLE (64u << 20)
+#define MAX_ECM_RUNS (1u << 20)
+#define MAX_GZ_STATES 4096u
 
 /* One deflate block that must give exactly `want` bytes. */
 int inflate_block(const uint8_t *from, size_t size, uint8_t *to, size_t want, int zlib) {
@@ -64,6 +67,7 @@ typedef struct {
 } Gz;
 
 static int gz_save(Gz *gz) {
+    if (gz->count >= MAX_GZ_STATES) return 0;
     if (gz->count == gz->room) {
         size_t room = gz->room ? gz->room * 2 : 16;
         GzState **more = realloc(gz->saved, room * sizeof *more);
@@ -182,7 +186,7 @@ Image *open_cso(Image *from) {
     cso->lz4 = head[0] == 'Z';
     if (cso->base.size > IMAGE_LIMIT || cso->base.block < 512 || cso->base.block > MAX_BLOCK || cso->version > 2 || cso->shift > 16) return image_refuse(cso);
     cso->count = (cso->base.size + cso->base.block - 1) / cso->base.block;
-    if ((cso->count + 1) * 4 > from->size) return image_refuse(cso);
+    if (cso->count == 0 || cso->count > MAX_TABLE / 4 - 1 || (cso->count + 1) * 4 > from->size) return image_refuse(cso);
     cso->index = malloc((size_t)(cso->count + 1) * 4);
     cso->packed_room = cso->base.block * 2 + ((size_t)1 << cso->shift);
     cso->packed = malloc(cso->packed_room);
@@ -292,7 +296,8 @@ Image *open_ecm(Image *from) {
         if ((n & 0xffffffff) == 0xffffffff) { good = in + 4 <= from->size; break; }
         if (n >= 0x80000000) break;
         n++;
-        if (n * ecm_in[kind] > from->size - in) break;
+        if (n > (from->size - in) / ecm_in[kind] || n > (IMAGE_LIMIT - out) / ecm_out[kind]) break;
+        if (ecm->count >= MAX_ECM_RUNS) break;
         if (ecm->count == ecm->room) {
             size_t room = ecm->room ? ecm->room * 2 : 1024;
             EcmRun *more = realloc(ecm->runs, room * sizeof *more);
@@ -385,7 +390,7 @@ Image *open_gcz(Image *from) {
     gcz->base.size = le64(head + 16);
     gcz->base.block = le32(head + 24);
     gcz->count = le32(head + 28);
-    if (gcz->base.block < 512 || gcz->base.block > MAX_BLOCK || gcz->base.size > IMAGE_LIMIT || gcz->count * 12 > from->size) return image_refuse(gcz);
+    if (gcz->base.block < 512 || gcz->base.block > MAX_BLOCK || gcz->base.size > IMAGE_LIMIT || gcz->count == 0 || gcz->count > MAX_TABLE / 12 || gcz->count * 12 > from->size - 32) return image_refuse(gcz);
     if (gcz->count != (gcz->base.size + gcz->base.block - 1) / gcz->base.block) return image_refuse(gcz);
     gcz->data = 32 + gcz->count * 12;
     gcz->table = malloc((size_t)gcz->count * 12 + 1);

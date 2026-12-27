@@ -55,7 +55,7 @@ Neo Geo Pocket Color. So their play time counts once.
 | `cores` | Only for an emulator with cores: `file` (the start of the file name, before `_libretro`), `name` and `consoles`. The first installed core is the default. The arguments then need `{core}` |
 | `core_folders`, `flatpak_core_folders` | Folders with the cores |
 | `settings`, `flatpak_settings` | The settings file of RetroArch, or of an emulator that keeps the same files. See "Play time" |
-| `saves`, `save_files` | Where the saves are, only for Windows. See "Saves" |
+| `saves`, `save_files` | Where the saves are on that system. See "Saves" |
 
 The order of the emulators in the file is the order in which the app tries them.
 
@@ -66,6 +66,7 @@ A place can start with one of these names:
 | `{home}` | The folder of the user |
 | `{path}` | Each folder in `PATH` |
 | `{config}` | `XDG_CONFIG_HOME`, or `~/.config` |
+| `{data}` | `XDG_DATA_HOME`, or `~/.local/share` |
 | `{appdata}`, `{localappdata}` | The two folders for programs of the user on Windows |
 | `{programfiles}`, `{programfiles86}` | The folders for programs on Windows |
 | `{program}` | The folder of the emulator that was found, only for `core_folders`, `settings` and `saves` |
@@ -86,7 +87,7 @@ GameNode only reads these files. The playlists of RetroArch need no entry here: 
 
 ## Saves
 
-Each text of `saves` is a folder below `{program}`, `{documents}`, `{appdata}`, `{localappdata}` or `{home}`. The rest can
+Each text of `saves` is a folder below `{program}`, `{documents}`, `{appdata}`, `{localappdata}`, `{config}`, `{data}` or `{home}`. The rest can
 have `*` for any one folder. Name every folder that the emulator can use: only those that exist count. Leave out the folder
 with save states.
 

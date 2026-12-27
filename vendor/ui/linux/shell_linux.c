@@ -504,6 +504,14 @@ static void compute_wayland_gpu_dims(
 }
 
 static void wayland_gpu_dims(LinuxShell *s, float es, uint32_t *gw_out, uint32_t *gh_out, float *es_out) {
+    if (s->viewport) {
+        // Any pixel size fits a viewport, so nothing is snapped. It counts from the next commit on.
+        *gw_out = s->w_pt < 1u ? 1u : s->w_pt;
+        *gh_out = s->h_pt < 1u ? 1u : s->h_pt;
+        *es_out = es;
+        wp_viewport_set_destination(s->viewport, (int32_t)*gw_out, (int32_t)*gh_out);
+        return;
+    }
     int32_t want_bs = 1;
     compute_wayland_gpu_dims(s->w_pt, s->h_pt, es, s->wl_comp_ver, s->scale, ui_gpu_max_dim(s->gpu), gw_out, gh_out, es_out, &want_bs);
     if (s->wl_surf && s->wl_comp_ver >= 3u && s->wl_buffer_scale != want_bs) {

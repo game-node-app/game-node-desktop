@@ -1720,6 +1720,7 @@
   "drmFree.problemBadVariable": ["The name “{name}” cannot be used for an environment variable.","O nome “{name}” não pode ser usado numa variável de ambiente."],
   "drmFree.problemOtherPrefix": ["This backup belongs to another prefix: {prefix}. Change the prefix folder back to restore it.","Este backup pertence a outro prefixo: {prefix}. Volte para a pasta de prefixo anterior para restaurá-lo."],
   "drmFree.problemPrefixBusy": ["A program runs in this prefix. Close it before you copy or restore the saves.","Um programa está aberto neste prefixo. Feche-o antes de copiar ou restaurar os saves."],
+  "drmFree.problemWholePrefix": ["This folder has the whole prefix of the game. Choose the folder of the saves in it, for example in drive_c/users.","Esta pasta contém o prefixo inteiro do jogo. Escolha a pasta dos saves dentro dele, por exemplo em drive_c/users."],
   "drmFree.problemPrefixUnusable": ["The prefix folder cannot be written.","Não é possível gravar na pasta do prefixo."],
   "drmFree.proton": ["Proton","Proton"],
   "drmFree.protonVersion": ["Proton version","Versão do Proton"],

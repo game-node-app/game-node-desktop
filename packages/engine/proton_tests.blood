@@ -658,6 +658,47 @@ test "saves use the prefix, pass --wine-prefix only when it exists, and refuse a
     }
 }
 
+test "a data folder behind a link keeps the saves of its prefixes, and stays closed for the rest" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-link")?
+        defer temp.close()?
+        let dir = temp.path().clone()
+        let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), Inbox.Lab(lab) } { provide { gn.os.Desk.Saves(lab) } {
+            // The helper reports paths without links.
+            let real = "$dir/disk/gamenode"
+            let file = "$real/prefixes/g1/drive_c/users/steamuser/Documents/Portal/a.sav"
+            p_text(file.clone(), "one")
+            p_text("$real/private/session-token", "secret")
+            p_text("$real/prefixes/g2/drive_c/b.sav", "two")
+            std.sys.Fs.symlink(real, "$dir/data")?
+            let tool = SaveTool { helper: "$dir/fake-ludusavi", manifest: "$dir/manifest.yaml", data: "$dir/data" }
+            let game = p_game("g1", "$dir/Portal", "$dir/Portal/Game.exe", .None, .None)
+            let prefix = "$dir/data/prefixes/g1"
+            std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = file.clone() })
+            let save = make_one(game, .Path("$prefix/drive_c/users/steamuser/Documents/Portal"), "$dir/copies", tool, false)?
+            assert save.p.files == [file.clone()]
+            let x = Exec { tool: tool.clone(), game: game.clone(), save: gn.store.Save { p: gn.contract.SaveProfile { id: "p1", title: "Portal", ..save.p.clone() }, ..save.clone() }, dest: "$dir/copies", prefix: prefix.clone() }
+            let id = first_copy(x.clone(), lab)
+            p_text(file.clone(), "new")
+            save_job(.Restore { version: gn.contract.BackupVersion { installation: "g1", profile: "p1", destination: "$dir/copies", id: id.clone(), label: id.clone() }, exec: x.clone(), now: 1 })
+            let (_, error) = restored(lab)
+            assert error == "" && (std.sys.Fs.read_text(file) ?? "") == "back"
+            for other in ["$real/private/session-token", "$real/prefixes/g2/drive_c/b.sav"] {
+                std.sync.Shared.with_mutex(lab, |mut l| { l.save_file = other.clone() })
+                let refused = try { let _ = execute(x, .Copy, "")?; "" } catch { LocalError { text, .. } => text }
+                assert gn.contract.LocalProblem.of(refused) == Option.Some(.PreviewFailed)
+            }
+            for whole in [prefix.clone(), "$dir/disk"] {
+                let refused = try { let _ = make_one(game, .Path(whole.clone()), "$dir/copies", tool, false)?; "" } catch { LocalError { text, .. } => text }
+                assert gn.contract.LocalProblem.of(refused) == Option.Some(.WholePrefix)
+            }
+        } }
+    }
+}
+
 test "a game whose prefix was missing searches its saves again after the first play" {
     provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native } {
         if std.os.windows() { return }

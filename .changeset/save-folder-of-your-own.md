@@ -8,6 +8,9 @@ pt: Quando você escolhe a pasta de saves de um jogo sem DRM, as cópias agora t
 en: You can now choose the save folder of a DRM-free game that is not in the list of known saves.
 pt: Agora você pode escolher a pasta de saves de um jogo sem DRM que não está na lista de saves conhecidos.
 
+en: On Linux, the saves of a Windows game are copied also when the data folder of GameNode is a link to another drive. The whole prefix can no longer be the save folder, because its links lead to the whole computer.
+pt: No Linux, os saves de um jogo de Windows são copiados também quando a pasta de dados do GameNode é um atalho para outro disco. O prefixo inteiro não pode mais ser a pasta de saves, porque os atalhos dele levam ao computador todo.
+
 en: The page and the diary of a game show its save copies also right after the app starts.
 pt: A página e o diário de um jogo mostram as cópias dos saves também logo depois que o app abre.
 

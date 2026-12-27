@@ -301,10 +301,29 @@ fn in_own_prefix(path: str, data_dir: str, prefix: str) -> bool {
     path.starts_with("$own/") && path.len() > own.len() + 1u64
 }
 
+/// Whether a rule takes the whole prefix, or could leave it. `dosdevices` has links to every drive, `z:` is the
+/// whole computer, and the backup program follows links. `pfx` is a link to the prefix, or the prefix that Steam makes.
+fn takes_prefix(path: str, prefix: str) -> bool {
+    let own = gn.contract.cut_slashes(gn.contract.slashes(prefix))
+    if own.is_empty() { return false }
+    let at = path.clone()
+    while at.ends_with("/") || at.ends_with("/*") || at.ends_with("/**") { at = gn.contract.cut_slashes(cut_end(cut_end(at, "/**"), "/*")) }
+    if own == at || own.starts_with("$at/") { return true }
+    if !at.starts_with("$own/") { return false }
+    let rest = at[own.len() + 1u64..at.len()].clone()
+    let below: Vec<str> = [p.clone() for p in rest.split("/") if !p.is_empty() && p != "."]
+    let n: u64 = 0
+    while n < below.len() && gn.text.lower(below[n]) == "pfx" { n += 1u64 }
+    if n == below.len() { return true }
+    gn.text.lower(below[n]) == "dosdevices" || below[n].contains("*") || below[n].contains("?")
+}
+
 /// Validates a `files:` path rule before passing it to Ludusavi. Rejects traversal (`..`), UNC paths,
 /// dangerous system roots, broad wildcard roots, sensitive user folders, and GameNode's own data directory.
 /// The default prefix of a Windows game on Linux lies in that directory: `prefix` opens what is below it, and
-/// only when it is one folder of `prefixes`. Every other check stays.
+/// only when it is one folder of `prefixes`. The names on the way to a prefix are not checked, because the app or the
+/// user chose that place; the names below it are. `data_dir` and `prefix` must be paths without links, as in the
+/// reports of the backup program.
 pub fn safe_file_rule(raw: str, data_dir: str = "", prefix: str = "") -> bool {
     if raw.is_empty() || has_control_chars(raw) { return false }
     if raw.starts_with("\\\\") || raw.starts_with("//") { return false }
@@ -348,9 +367,10 @@ pub fn safe_file_rule(raw: str, data_dir: str = "", prefix: str = "") -> bool {
     } else {
         return false
     }
-    // The way to the prefix is ours; the names below it are checked like any others.
+    if takes_prefix(norm, prefix) { return false }
     let own = in_own_prefix(norm, data_dir, prefix)
-    let from: u64 = if own { prefix.split("/").filter(|p| !p.is_empty()).len() } else { 0u64 }
+    let root = gn.contract.cut_slashes(gn.contract.slashes(prefix))
+    let from: u64 = if !root.is_empty() && norm.starts_with("$root/") { prefix.split("/").filter(|p| !p.is_empty()).len() } else { 0u64 }
     for n in from..low.len() {
         if n > 0u64 && low[n].contains(":") { return false }
         if is_sensitive_segment(low[n]) { return false }

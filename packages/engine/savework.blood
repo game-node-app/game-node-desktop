@@ -37,6 +37,10 @@ fn real_path(path: str) -> Option<str> needs { gn.os.Desk } {
     .None
 }
 
+/// The data folder and the prefix without links. The backup program reports such paths, and the data folder can be
+/// a link to another drive.
+fn real_places(x: Exec) -> (str, str) needs { gn.os.Desk } { (real_path(x.tool.data) ?? x.tool.data.clone(), real_path(x.prefix) ?? x.prefix.clone()) }
+
 /// Says why a folder must not hold copies; empty when it may.
 fn overlap(dest: str, guarded: Vec<str>) -> str needs { gn.os.Desk } {
     let .Some(to) = real_path(dest) else { return bad_target() }
@@ -144,10 +148,11 @@ fn mend(active: str) -> () needs { std.sys.Fs } fails { LocalError } {
 }
 
 /// Writes the private rules and settings of one run; the folder that holds them.
-fn write_rules(x: Exec) -> str needs { std.sys.Fs } fails { LocalError } {
+fn write_rules(x: Exec) -> str needs { gn.os.Desk, std.sys.Fs } fails { LocalError } {
     let dir = gn.os.join(copies_home(gn.os.join(gn.os.join(x.tool.data, "private"), "backups"), x.game.r.id), x.save.p.id)
     make_folder(dir)?
-    let .Some(rules) = execution_rules(x.save.p.title, x.save.definition, x.game.r.root, x.tool.data, x.prefix) else { fail bad(.NeedsPlace, "save rule requires a safe explicit installation context") }
+    let (data, prefix) = real_places(x)
+    let .Some(rules) = execution_rules(x.save.p.title, x.save.definition, x.game.r.root, data, prefix) else { fail bad(.NeedsPlace, "save rule requires a safe explicit installation context") }
     write_file(gn.os.join(dir, "manifest.yaml"), rules)?
     write_file(gn.os.join(dir, "config.yaml"), "{\"roots\":[],\"manifest\":{\"enable\":true,\"secondary\":[]},\"customGames\":[],\"cloud\":{\"synchronize\":false},\"release\":{\"check\":false}}")?
     dir
@@ -220,7 +225,8 @@ fn execute_checked(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, 
         let (seen, _) = ask_helper(x, joined(first, tail), gn.os.SHORT_RUN)?
         let game = part(part(seen, "games"), title)
         let guarded = names_of(part(game, "files"))
-        for f in guarded { if !safe_file_rule(f, x.tool.data, x.prefix) { fail bad(.PreviewFailed, "save preview referenced a blocked file path") } }
+        let (data, prefix) = real_places(x)
+        for f in guarded { if !safe_file_rule(f, data, prefix) { fail bad(.PreviewFailed, "save preview referenced a blocked file path") } }
         for k in names_of(part(game, "registry")) { if !safe_registry_rule(k) { fail bad(.PreviewFailed, "save preview referenced a blocked registry key") } }
         guarded.push(x.game.r.root.clone())
         let why = overlap(x.dest, guarded)
@@ -301,7 +307,8 @@ fn keep_present(x: Exec, backup: str, active: str) -> () needs { gn.os.Desk, std
     if !(game is .Object { .. }) { fail bad(.RestorePreviewFailed, "restore preview omitted game") }
     let rules = ""
     let files = names_of(part(game, "files"))
-    for f in files { if !safe_file_rule(f, x.tool.data, x.prefix) { fail bad(.RestorePreviewFailed, "restore target referenced a blocked file path") } }
+    let (data, prefix) = real_places(x)
+    for f in files { if !safe_file_rule(f, data, prefix) { fail bad(.RestorePreviewFailed, "restore target referenced a blocked file path") } }
     if !files.is_empty() { rules.push("files:\n"); for f in files { rules.push("  ${quoted(literal_path(f))}: {}\n") } }
     let keys = names_of(part(game, "registry"))
     for k in keys { if !safe_registry_rule(k) { fail bad(.RestorePreviewFailed, "restore target referenced a blocked registry key") } }
@@ -315,8 +322,9 @@ fn keep_present(x: Exec, backup: str, active: str) -> () needs { gn.os.Desk, std
 }
 
 /// The prefix of a listed save file when that file lies in another prefix; empty otherwise.
-fn other_prefix_of(x: Exec, value: std.json.Value) -> str {
+fn other_prefix_of(x: Exec, value: std.json.Value) -> str needs { gn.os.Desk } {
     if x.prefix.is_empty() { return "" }
+    let own = real_places(x).1
     let game = part(part(value, "games"), x.save.p.title)
     for file in names_of(part(game, "files")) {
         let plain = gn.contract.plain_path(file.clone())
@@ -330,7 +338,7 @@ fn other_prefix_of(x: Exec, value: std.json.Value) -> str {
             }
         }
         if other.is_empty() { continue }
-        if holds(x.prefix.clone(), plain) { continue }
+        if holds(own, plain) { continue }
         return other
     }
     ""
@@ -376,6 +384,7 @@ fn make_one(g: gn.store.LocalGame, wish: SaveWish, dest: str, tool: SaveTool, wi
             let place = match folder { .Some(f) => f.clone(), .None => try { gn.os.Desk.inspect(path)?.path } catch { _ => fail LocalError { text: bad_target() } } }
             let why = overlap(dest, [place.clone(), g.r.root.clone()])
             if !why.is_empty() { fail LocalError { text: why } }
+            if takes_prefix(place, real_path(prefix) ?? prefix) { fail bad(.WholePrefix, "the folder has the whole prefix") }
             let s = gn.store.Save { p: gn.contract.SaveProfile { id: random_text(16u64), installation: g.r.id.clone(), title: g.r.title.clone() }, hash: "custom", definition: own_rules(place) }
             preview(tool, g, s, dest, prefix)?
         }

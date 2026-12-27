@@ -86,7 +86,7 @@ fn open(dir: str) -> () needs { std.sys.Env, std.sys.Process } {
     let _ = try { run(["powershell.exe", "-NoProfile", "-Command", "Start-Process -FilePath '$escaped\\gamenode.exe'"], root())?; true } catch { _ => false }
 }
 
-pub fn install(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+pub fn install(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
     let w = wish_of(options)?
     if std.os.windows() { fail stop("scripts/gnb install runs in WSL; in Windows, start the Setup.exe") }
     let top = root()

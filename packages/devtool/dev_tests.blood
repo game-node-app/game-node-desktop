@@ -88,6 +88,44 @@ test "one file comes out of an archive" {
     assert bad == "the archive must have one none.exe, and it has 0"
 }
 
+test "one file comes out of a tar archive" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-tar")?
+        defer dir.close()?
+        let src = dir.join("src")?
+        save("$src/umu/umu-run", std.bytes.of_str("run"))?
+        save("$src/other", std.bytes.of_str("x"))?
+        let archive = "$src/a.tar"
+        let _ = run(["tar", "-cf", archive.clone(), "-C", src.clone(), "umu/umu-run", "other"], dir.path())?
+        let bytes = load(archive)?
+        assert from_tar(bytes.clone(), "umu/umu-run")? == std.bytes.of_str("run")
+        let bad = try { let _ = from_tar(bytes, "umu/none")?; "" } catch { Stop { why, .. } => why }
+        assert bad == "the tar archive must have one umu/none, and it has 0"
+    }
+}
+
+test "umu is prepared with its version and its inputs are pinned" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("gn-umu")?
+        defer dir.close()?
+        let src = dir.join("src")?
+        save("$src/umu/umu-run", std.bytes.of_str("#!/usr/bin/env python3\n"))?
+        let archive = "$src/umu.tar"
+        let _ = run(["tar", "-cf", archive.clone(), "-C", src.clone(), "umu/umu-run"], dir.path())?
+        let contract = "{\"version\":\"1.4.4\",\"inputs\":{}}"
+        write_umu(dir.path(), contract, "1.4.4", load(archive)?)?
+        assert text_of("${dir.path()}/umu-run")? == "#!/usr/bin/env python3\n"
+        assert text_of("${dir.path()}/version")? == "1.4.4\n"
+        assert (std.sys.Fs.stat("${dir.path()}/umu-run")?.mode & 0o777u16) == 0o755u16
+        assert is_prepared(dir.path(), contract)
+        let c = read_umu_contract(text_of("${root()}/packaging/linux/umu-inputs.json")?)?
+        assert c.version == "1.4.4"
+        let .Some(i) = c.inputs.lookup("umu_archive") else { assert false; return }
+        assert i.url == "https://github.com/Open-Wine-Components/umu-launcher/releases/download/1.4.4/umu-launcher-1.4.4-zipapp.tar"
+        assert i.sha256 == "eb590691841f7fad3fc3ad8fd5db4ccb87849fe7948e62b28ece7a4ee48cc851"
+    }
+}
+
 test "a Windows program opens no console" {
     let data: Vec<u8> = [0u8 for _ in 0u64..0x100u64]
     assert !windowed(mut data)

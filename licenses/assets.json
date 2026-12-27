@@ -22,5 +22,11 @@
     "source": "../game-node-clients/apps/mobile/assets/android/icon/drawable-xxxhdpi-icon.png",
     "sha256": "e31c75769177f34e76cc3a11e46ca6b891bd6bf557b52a61e7da5686c2e11a26",
     "license": "GPL-3.0-only"
+  },
+  {
+    "path": "licenses/umu-GPL-3.0.txt",
+    "source": "https://raw.githubusercontent.com/Open-Wine-Components/umu-launcher/1.4.4/LICENSE",
+    "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "license": "GPL-3.0-only"
   }
 ]

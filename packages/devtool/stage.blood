@@ -320,7 +320,7 @@ fn today() -> str needs { std.sys.Env, std.sys.Clock } {
     std.time.format_rfc3339(now)[0u64..10u64].clone()
 }
 
-fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
     let (windows, release, want_archive, with_setup) = (has(options, "--windows"), has(options, "--release"), has(options, "--archive"), has(options, "--with-setup"))
     if !(std.os.env(SIGN) ?? "").trim().is_empty() {
         fail stop("do not expose $SIGN during compilation/staging; run scripts/gnb stage --windows --release --with-setup without $SIGN and then run scripts/gnb sign-windows")
@@ -355,6 +355,10 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
             copy_if_changed("$cache/$f", "$out/backup-assets/$f")?
             if !windows && f == "ludusavi" { let _ = run(["chmod", "755", "$out/backup-assets/$f"], top)? }
         }
+    }
+    if !windows {
+        stage_umu(top, out)?
+        stage_umu(top, "$top/dist/dev")?
     }
     let art = "$top/packages/uikit/assets"
     for f in files_in(art)? {

@@ -33,3 +33,9 @@ revision `b58576fb97d128089fc3017033d8b9aff695465d`. Their MIT notices are retai
 and SHA-256 inputs are recorded in `packaging/windows/backup-inputs.json`;
 `backup-assets/build-inputs.json` records the digests actually packaged. The helper
 is distributed with the application and never downloaded at runtime.
+
+The Linux package includes umu-launcher 1.4.4, which starts Windows programs with
+Proton. It is GPL-3.0-only; its license text is in `umu-GPL-3.0.txt`, and its
+source is <https://github.com/Open-Wine-Components/umu-launcher>. The release URL
+and SHA-256 input are recorded in `packaging/linux/umu-inputs.json`. The program
+is distributed with the application and never downloaded at runtime.

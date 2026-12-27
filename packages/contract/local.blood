@@ -63,6 +63,8 @@ pub struct Registration {
     pub removed: bool = false
     pub custom_cover: Option<str> = .None
     pub available: bool = true
+    /// Used only when `runs_with_proton`.
+    pub proton: ProtonOptions = ProtonOptions {}
 }
 
 @derive(Copy, Eq, Show, std.Json)

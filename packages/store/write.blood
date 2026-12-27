@@ -77,6 +77,9 @@ fn apply(tx: sql.Tx, c: Change) needs { sql.Db } fails { sql.Error } {
         .DropAchievements { store, account } => { run(tx, sql"DELETE FROM achievement_games WHERE store = ${store} AND store_account_id = ${account}")? }
 
         .LocalGame(g) => save_local_game(tx, g)?
+        .ProtonDefault(path) => { run(tx, sql"INSERT INTO proton_settings (id, default_path) VALUES (1, ${path}) ON CONFLICT (id) DO UPDATE SET default_path = excluded.default_path")? }
+        .ProtonFolder(path) => { run(tx, sql"INSERT OR IGNORE INTO proton_folders (path) VALUES (${path})")? }
+        .DropProtonFolder(path) => { run(tx, sql"DELETE FROM proton_folders WHERE path = ${path}")? }
         .LocalMatch { account, id, inferred } => save_local_match(tx, account, id, inferred)?
         .Watch(w) => { run(tx, sql"INSERT INTO watched_folders (id, path, enabled, checked_at, missing_since) VALUES (${w.id}, ${w.path}, ${w.enabled}, ${w.checked}, ${w.missing}) ON CONFLICT (id) DO UPDATE SET path = excluded.path, enabled = excluded.enabled, checked_at = excluded.checked_at, missing_since = excluded.missing_since")? }
         .Found(x) => save_found(tx, x)?

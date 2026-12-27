@@ -632,3 +632,82 @@ test "a fresh database matches replaying every historical migration" {
         assert fresh == migrated
     }
 }
+
+fn proton_round_trip() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let options = gn.contract.ProtonOptions {
+        version: .Some("/opt/GE-Proton11-20")
+        prefix: .Some("/games/prefixes/Celeste")
+        variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }, gn.contract.ProtonVariable { name: "SECRET", value: "a=b café 日本" }, gn.contract.ProtonVariable { name: "THIRD", value: "" }]
+        mangohud: true, gamemode: true, long_log: true
+    }
+    let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a.exe", root: "/g", working_directory: "/g", arguments: ["-x"], revision: 2u64, proton: options.clone() }, identity: "1:2" }
+    let plain = LocalGame { r: gn.contract.Registration { id: "plain", title: "P", executable: "/p/p.exe", root: "/p", proton: gn.contract.ProtonOptions {} }, identity: "3:4" }
+    let changes: Vec<Change> = [
+        .LocalGame(game.clone()), .LocalGame(plain.clone())
+        .ProtonDefault(.Some("/opt/GE-Proton11-20")), .ProtonFolder("/b/versions"), .ProtonFolder("/a/versions"), .ProtonFolder("/b/versions")
+    ]
+    write(changes.clone())?
+    write(changes)?
+    let l = load_start()?.local
+    assert l.games.len() == 2u64 && l.games[0].r.id == "g" && l.games[1].r.id == "plain"
+    assert l.games[0].r.proton == options && l.games[1].r.proton == gn.contract.ProtonOptions {}
+    assert l.games[0].r.proton.variables[0].name == "DXVK_HUD" && l.games[0].r.proton.variables[1].value == "a=b café 日本" && l.games[0].r.proton.variables[2].value.is_empty()
+    assert l.proton_default == Option.Some("/opt/GE-Proton11-20") && l.proton_folders == ["/a/versions", "/b/versions"]
+    // A game with default options has no row of its own.
+    assert count(sql"SELECT count(*) FROM local_game_proton")? == 1 && count(sql"SELECT count(*) FROM local_game_variables")? == 3
+    assert count(sql"SELECT count(*) FROM local_game_proton WHERE game_id = 'plain'")? == 0
+
+    // Variables alone are no default, and a removed game keeps its options.
+    let only_vars = gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "WINEDLLOVERRIDES", value: "d3d11=n" }], ..gn.contract.ProtonOptions {} }
+    let removed = LocalGame { r: gn.contract.Registration { removed: true, revision: 3u64, proton: only_vars.clone(), ..game.r.clone() }, ..game.clone() }
+    write([.LocalGame(removed.clone())])?
+    let r = load_start()?.local
+    assert r.games[0].r.removed && r.games[0].r.proton == only_vars && r.games[0].r.proton.variables == [gn.contract.ProtonVariable { name: "WINEDLLOVERRIDES", value: "d3d11=n" }]
+    assert count(sql"SELECT count(*) FROM local_game_proton")? == 1 && count(sql"SELECT count(*) FROM local_game_variables")? == 1
+
+    // Back to the default options removes the rows.
+    let back = LocalGame { r: gn.contract.Registration { removed: false, revision: 4u64, proton: gn.contract.ProtonOptions {}, ..removed.r.clone() }, ..removed.clone() }
+    write([.LocalGame(back)])?
+    let d = load_start()?.local
+    assert d.games[0].r.proton == gn.contract.ProtonOptions {}
+    assert count(sql"SELECT count(*) FROM local_game_proton")? == 0 && count(sql"SELECT count(*) FROM local_game_variables")? == 0
+
+    write([.ProtonDefault(.None), .DropProtonFolder("/a/versions"), .DropProtonFolder("/not-there")])?
+    let e = load_start()?.local
+    assert e.proton_default is .None && e.proton_folders == ["/b/versions"]
+}
+test "Proton choices of games survive the database" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { proton_round_trip()? } }
+
+fn older_proton() needs { sql.Db } fails { sql.Error } {
+    let first: Vec<sql.Migration> = []
+    for m in migrations() { if m.version < 18 { first.push(m.clone()) } }
+    let _ = sql.migrate(first)?
+    sql"INSERT INTO local_games (id, title, executable, root, working_directory, file_identity, revision, available, removed, may_be_found_again) VALUES ('g', 'G', '/g/a.exe', '/g', '/g', '1:2', 2, 1, 0, 0)".exec()?
+    sql"INSERT INTO local_game_values (game_id, kind, position, value) VALUES ('g', 'argument', 0, '-x')".exec()?
+    prepare()?
+    let l = load_start()?.local
+    assert l.games.len() == 1u64 && l.games[0].r.id == "g" && l.games[0].r.title == "G" && l.games[0].identity == "1:2"
+    assert l.games[0].r.proton == gn.contract.ProtonOptions {} && l.games[0].r.arguments == ["-x"]
+    assert l.proton_default is .None && l.proton_folders.is_empty()
+    let with_options = LocalGame { r: gn.contract.Registration { proton: gn.contract.ProtonOptions { version: .Some("/p"), ..gn.contract.ProtonOptions {} }, ..l.games[0].r.clone() }, ..l.games[0].clone() }
+    write([.LocalGame(with_options), .ProtonDefault(.Some("/p")), .ProtonFolder("/f")])?
+    let again = load_start()?.local
+    assert again.games[0].r.proton.version == Option.Some("/p") && again.proton_default == Option.Some("/p") && again.proton_folders == ["/f"]
+}
+test "a database from before Proton keeps its games and has default options" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { older_proton()? } }
+
+fn proton_of_computer() needs { sql.Db } fails { sql.Error } {
+    ready()?
+    let game = LocalGame { r: gn.contract.Registration { id: "g", title: "G", executable: "/g/a.exe", root: "/g", proton: gn.contract.ProtonOptions { prefix: .Some("/pfx"), mangohud: true, ..gn.contract.ProtonOptions {} } }, identity: "1" }
+    write([.LocalGame(game.clone()), .ProtonDefault(.Some("/p")), .ProtonFolder("/f"), .User(.Some(gn.contract.User { id: "u1", name: "Ana" }))])?
+    let a = load_start()?
+    assert a.local.proton_default == Option.Some("/p") && a.local.proton_folders == ["/f"] && a.local.games[0].r.proton == game.r.proton
+    write([.User(.Some(gn.contract.User { id: "u2", name: "Bia" }))])?
+    let b = load_start()?
+    assert b.local.proton_default == Option.Some("/p") && b.local.proton_folders == ["/f"] && b.local.games[0].r.proton == game.r.proton
+    write([.User(.None)])?
+    let c = load_start()?
+    assert c.local.proton_default == Option.Some("/p") && c.local.proton_folders == ["/f"] && c.local.games[0].r.proton == game.r.proton
+}
+test "Proton choices belong to the computer, not to an account" { provide { std.sys.Clock.Live, sql.sqlite.Memory } { proton_of_computer()? } }

@@ -1,0 +1,12 @@
+- On Linux, you can now add DRM-free Windows games and play them with Proton, without Steam. Each game has its own prefix, Proton version and options, and its play time and saves work as for other games.
+- On Linux, the new page Settings > Proton installs and removes GE-Proton and Proton-CachyOS. Steam can use the same versions.
+- On Linux with Wayland, the app now draws at the exact scale of your screen, such as 150%. Text is sharper, and the app uses less video memory.
+- Covers no longer stop loading in very large windows.
+- When you choose the save folder of a DRM-free game, the copies now also have the files directly in that folder, not only those in its subfolders. The same is true for the saves of emulators.
+- You can now choose the save folder of a DRM-free game that is not in the list of known saves.
+- On Linux, the saves of a Windows game are copied also when the data folder of GameNode is a link to another drive. The whole prefix can no longer be the save folder, because its links lead to the whole computer.
+- The page and the diary of a game show its save copies also right after the app starts.
+- The settings of a DRM-free game are in parts that are easier to read, and the saves window asks for the folder when it is not known.
+- Harden release update signing, Ludusavi save rules, game tool downloads, archive extraction, ROM list parsing, Linux desktop entries, Windows DLL loading, and Windows registry cleanup.
+- GameNode Desktop now has stable and nightly update channels in Settings > About. Nightly builds come from main after every change; stable releases come every Monday and can be started by hand.
+- On Windows, the setup and the app now start on a computer that does not have the Microsoft Visual C++ runtime.

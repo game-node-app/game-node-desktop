@@ -1,0 +1,12 @@
+- No Linux, agora você pode adicionar jogos de Windows sem DRM e jogar com o Proton, sem o Steam. Cada jogo tem seu próprio prefixo, versão do Proton e opções, e o tempo de jogo e os saves funcionam como nos outros jogos.
+- No Linux, a nova página Configurações > Proton instala e remove o GE-Proton e o Proton-CachyOS. O Steam pode usar as mesmas versões.
+- No Linux com Wayland, o app agora desenha na escala exata da sua tela, como 150%. O texto fica mais nítido, e o app usa menos memória de vídeo.
+- As capas não param mais de carregar em janelas muito grandes.
+- Quando você escolhe a pasta de saves de um jogo sem DRM, as cópias agora também têm os arquivos direto nessa pasta, e não só os das subpastas. O mesmo vale para os saves dos emuladores.
+- Agora você pode escolher a pasta de saves de um jogo sem DRM que não está na lista de saves conhecidos.
+- No Linux, os saves de um jogo de Windows são copiados também quando a pasta de dados do GameNode é um atalho para outro disco. O prefixo inteiro não pode mais ser a pasta de saves, porque os atalhos dele levam ao computador todo.
+- A página e o diário de um jogo mostram as cópias dos saves também logo depois que o app abre.
+- As configurações de um jogo sem DRM ficam em partes mais fáceis de ler, e a janela de saves pede a pasta quando ela não é conhecida.
+- Reforça a segurança das atualizações assinadas, regras de backup do Ludusavi, downloads de ferramentas de jogos, extração de arquivos, leitura de listas de ROMs, entradas `.desktop` no Linux, carregamento de DLLs e limpeza do Registro no Windows.
+- O GameNode Desktop agora tem canais de atualização estável e nightly em Configurações > Sobre. As compilações nightly vêm do main após cada mudança; as versões estáveis saem toda segunda-feira e podem ser iniciadas manualmente.
+- No Windows, o instalador e o aplicativo agora abrem em um computador que não tem o runtime do Microsoft Visual C++.

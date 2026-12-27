@@ -169,7 +169,7 @@ typedef struct LinuxShell {
     uint32_t              cur_kind; // UI_CURSOR_* the app asked for, on X11 too
     uint32_t              ptr_serial;
     bool                  ptr_inside;
-    bool                  ptr_down;
+    uint8_t               ptr_buttons; // bit 0 left, bit 1 right, bit 2 middle
     struct wl_output     *wl_out[MAX_OUTPUTS];
     int32_t               out_x[MAX_OUTPUTS];
     int32_t               out_y[MAX_OUTPUTS];
@@ -329,7 +329,6 @@ UI_LINUX_INTERNAL void     drain_wake(LinuxShell *s);
 UI_LINUX_INTERNAL void     set_focus(LinuxShell *s, bool on);
 UI_LINUX_INTERNAL int32_t  clamp_fp16(double v);
 UI_LINUX_INTERNAL void     push_point(LinuxShell *s, uint32_t kind, uint32_t mods, double x_pt, double y_pt);
-UI_LINUX_INTERNAL void     push_button(LinuxShell *s, bool down, uint32_t mods, double x_pt, double y_pt);
 UI_LINUX_INTERNAL uint32_t pointer_mods(const LinuxShell *s);
 UI_LINUX_INTERNAL float    ui_scale_of(const LinuxShell *s);
 UI_LINUX_INTERNAL float    effective_scale(const LinuxShell *s);

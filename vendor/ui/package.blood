@@ -6,6 +6,9 @@ Package {
     caps: []
     deps: [
         Dep { name: "abi", source: .Blood },
+        Dep { name: "color", source: .Blood },
+        Dep { name: "gpu", source: .Blood },
+        Dep { name: "motion", source: .Blood },
         Dep { name: "ui.authority" },
         Dep { name: "ui.doc" },
         Dep { name: "ui.handoff" },
@@ -13,7 +16,7 @@ Package {
         Dep { name: "ui.tokens" },
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["blood_ui_*", "blood_mac_*", "blood_linux_*"]
+        symbols: ["blood_ui_*", "blood_mac_*", "blood_linux_*", "blood_win_*"]
         // Common C sources would root desktop callbacks even in a zero-import WebAssembly build.
         common: Link { include_dirs: ["."] }
         // Optional Linux desktop libraries emitted via ELF `.deplibs` (`UI_LINUX_DEP_LIB`) only
@@ -24,7 +27,6 @@ Package {
             include_dirs: ["linux", "linux/third_party", "mac", "linux/third_party/wgpu/include"]
             c_flags: ["-std=c23", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/local/include"]
             libs: [
-                "m",
                 "optional=wayland-client",
                 "optional=xkbcommon",
                 "optional=xcb",

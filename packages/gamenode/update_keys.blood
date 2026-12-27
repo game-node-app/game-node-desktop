@@ -6,4 +6,4 @@
 namespace gamenode
 
 pub const UPDATE_KEYS: [str; 2] = ["RbthioCqK/J16kw7kWU/dsyo5pv4MtDxQ5yQnzfo00M=", ""]
-pub const NIGHTLY_UPDATE_KEYS: [str; 2] = ["", ""]
+pub const NIGHTLY_UPDATE_KEYS: [str; 2] = ["kUHv7ZXPWTfOE8D0ezONKz7BulA7UVZyoi7/WWEzoEQ=", ""]

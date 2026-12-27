@@ -15,6 +15,54 @@ fn folder_of(path: str) -> str {
 
 const AUTOSTART_FILE: str = "gamenode-desktop.desktop"
 
+fn has_control(s: str) -> bool {
+    for n in 0..s.len() { let b = s.byte(n); if b < 32u8 || b == 127u8 { return true } }
+    false
+}
+
+fn valid_scheme(scheme: str) -> bool {
+    if scheme.is_empty() || has_control(scheme) { return false }
+    if !std.text.is_ascii_alpha(scheme.byte(0u64)) { return false }
+    for n in 1u64..scheme.len() {
+        let b = scheme.byte(n)
+        if !std.text.is_ascii_alnum(b) && b != '+' && b != '-' && b != '.' { return false }
+    }
+    true
+}
+
+fn valid_desktop_file_name(file: str) -> bool {
+    !file.is_empty() && !has_control(file) && file.ends_with(".desktop") && !file.contains("/") && !file.contains("\\") && !file.contains("..")
+}
+
+/// Escapes an executable path for a double-quoted argument in a Freedesktop `Exec=` line.
+/// Desktop entry string unescaping runs before Exec quoting, so `\` becomes `\\\\`, while
+/// `"`, `$`, and `` ` `` become `\\"`, `\\$`, and `` \\` ``, and `%` becomes `%%`.
+fn escape_exec_arg(exe: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for n in 0..exe.len() {
+        let b = exe.byte(n)
+        if b == '\\' {
+            out.push_byte('\\'); out.push_byte('\\'); out.push_byte('\\'); out.push_byte('\\')
+        } else if b == '"' || b == '$' || b == '`' {
+            out.push_byte('\\'); out.push_byte('\\'); out.push_byte(b)
+        } else if b == '%' {
+            out.push_byte('%'); out.push_byte('%')
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn escape_desktop_string(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for n in 0..s.len() {
+        let b = s.byte(n)
+        if b == '\\' { out.push_byte('\\'); out.push_byte('\\') } else { out.push_byte(b) }
+    }
+    out.to_str() ?? ""
+}
+
 /// The folder of XDG autostart entries on Linux: below an absolute `XDG_CONFIG_HOME`, else below `~/.config`.
 pub fn autostart_dir(xdg_config_home: str, home: str) -> str {
     if is_absolute(xdg_config_home) { join(xdg_config_home, "autostart") } else { join(join(home, ".config"), "autostart") }
@@ -29,12 +77,13 @@ pub fn set_autostart(exe: str, on: bool, background: bool, extract: bool = false
             try { std.sys.Fs.remove(file)? } catch { std.sys.IoError { kind: .NotFound, .. } => {}, _ => fail DeskError.Failed }
             return
         }
-        if exe.is_empty() { fail DeskError.Failed }
+        if exe.is_empty() || has_control(exe) { fail DeskError.Failed }
         let flags = "${if extract { " --appimage-extract-and-run" } else { "" }}${if background { " --background" } else { "" }}"
-        let text = "[Desktop Entry]\nType=Application\nName=GameNode\nExec=\"$exe\"$flags\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+        let text = "[Desktop Entry]\nType=Application\nName=GameNode\nExec=\"${escape_exec_arg(exe)}\"$flags\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
         try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic(file, std.bytes.of_str(text))? } catch { _ => fail DeskError.Failed }
         return
     }
+    if exe.is_empty() || has_control(exe) { fail DeskError.Failed }
     if !(std.sys.Fs.exists(join(folder_of(exe), INSTALL_MARK)) ?? false) { return }
     if !on { Desk.reg_delete(RUN_KEY, RUN_NAME)?; return }
     Desk.reg_set(RUN_KEY, RUN_NAME, if background { "\"$exe\" --background" } else { "\"$exe\"" })?
@@ -89,9 +138,13 @@ pub fn applications_dir(xdg_data_home: str, home: str) -> str {
 /// The entry of one copy of the app: two copies in other folders have two entries.
 pub fn desktop_file(exe: str) -> str { "$DESKTOP_FILE${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(exe)))[0u64..8u64]}.desktop" }
 
-/// The line that starts the program. A path with `"`, `$`, `` ` ``, `\` or `%` does not fit in it yet.
+/// The line that starts the program, escaped per the Freedesktop Desktop Entry Specification.
+/// Returns `""` if `exe` is empty or contains control characters.
 /// `extract` starts an AppImage without FUSE.
-pub fn exec_line(exe: str, extract: bool) -> str { "Exec=\"$exe\" ${if extract { "--appimage-extract-and-run " } else { "" }}%u" }
+pub fn exec_line(exe: str, extract: bool) -> str {
+    if exe.is_empty() || has_control(exe) { return "" }
+    "Exec=\"${escape_exec_arg(exe)}\" ${if extract { "--appimage-extract-and-run " } else { "" }}%u"
+}
 
 fn mime_kind(scheme: str) -> str { "x-scheme-handler/$scheme" }
 
@@ -106,20 +159,65 @@ pub fn scheme_handler(scheme: str) -> Handler needs { Desk } {
 
 /// Writes the entry `file` in `dir`, whole or not at all, makes it the handler of `scheme`, and asks again.
 pub fn register_handler(dir: str, file: str, name: str, exe: str, extract: bool, scheme: str) -> () needs { Desk, std.sys.Fs } fails { HandlerTrouble } {
-    let text = "[Desktop Entry]\nType=Application\nName=$name\n${exec_line(exe, extract)}\nNoDisplay=true\nTerminal=false\nMimeType=${mime_kind(scheme)};\n"
+    if !valid_desktop_file_name(file) || name.is_empty() || has_control(name) || exe.is_empty() || has_control(exe) || !valid_scheme(scheme) {
+        fail HandlerTrouble.NotWritten
+    }
+    let exec = exec_line(exe, extract)
+    if exec.is_empty() { fail HandlerTrouble.NotWritten }
+    let text = "[Desktop Entry]\nType=Application\nName=${escape_desktop_string(name)}\n$exec\nNoDisplay=true\nTerminal=false\nMimeType=${mime_kind(scheme)};\n"
     try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic(join(dir, file), std.bytes.of_str(text))? } catch { _ => fail HandlerTrouble.NotWritten }
     let code = try { Desk.run("", ["xdg-mime", "default", file.clone(), mime_kind(scheme)], SHORT_RUN)?.0 } catch { DeskError.NotFound => fail HandlerTrouble.NoTool, _ => fail HandlerTrouble.NotSet }
     if code != 0 { fail HandlerTrouble.NotSet }
     if !(scheme_handler(scheme) is .Named(n) && n == file) { fail HandlerTrouble.NotSet }
 }
 
+/// Reverses desktop-entry string escaping (`\\`, `\s`, `\t`, `\n`, `\r`).
+fn unescape_desktop_string(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n: u64 = 0
+    while n < s.len() {
+        let b = s.byte(n)
+        if b == '\\' && n + 1u64 < s.len() {
+            let next = s.byte(n + 1u64)
+            if next == '\\' { out.push_byte('\\'); n += 2u64; continue }
+            if next == 's' { out.push_byte(' '); n += 2u64; continue }
+            if next == 't' { out.push_byte('\t'); n += 2u64; continue }
+            if next == 'n' { out.push_byte('\n'); n += 2u64; continue }
+            if next == 'r' { out.push_byte('\r'); n += 2u64; continue }
+        }
+        out.push_byte(b)
+        n += 1u64
+    }
+    out.to_str() ?? ""
+}
+
 /// The program of an entry, from its `Exec` line; "" when it has none.
 fn entry_program(text: str) -> str {
     for line in text.split("\n") {
         if !line.starts_with("Exec=") { continue }
-        let rest = line[5u64..line.len()].trim()
-        if rest.starts_with("\"") { let end = rest[1u64..rest.len()].find("\"") ?? return ""; return rest[1u64..end + 1u64].clone() }
-        return rest.split(" ")[0].clone()
+        let rest = unescape_desktop_string(line[5u64..line.len()].trim())
+        if rest.starts_with("\"") {
+            let out = std.bytes.Bytes.new()
+            let n: u64 = 1
+            let closed = false
+            while n < rest.len() {
+                let b = rest.byte(n)
+                if b == '\\' && n + 1u64 < rest.len() {
+                    let next = rest.byte(n + 1u64)
+                    if next == '"' || next == '\\' || next == '$' || next == '`' {
+                        out.push_byte(next)
+                        n += 2u64
+                        continue
+                    }
+                }
+                if b == '"' { closed = true; break }
+                out.push_byte(b)
+                n += 1u64
+            }
+            if !closed { return "" }
+            return std.text.replace(out.to_str() ?? "", "%%", "%")
+        }
+        return std.text.replace(rest.split(" ")[0].clone(), "%%", "%")
     }
     ""
 }
@@ -191,7 +289,15 @@ pub fn handler_valid(apps: str, handler_file: str) -> bool needs { std.sys.Fs } 
     false
 }
 
-/// Looks for a Linux AppImage matching `process` (running process `APPIMAGE` env / desktop entries / standard folders).
+/// True when `path` is a safe absolute path to an executable regular file (not a symlink or mount path).
+fn valid_appimage(path: str) -> bool needs { std.sys.Fs } {
+    if !is_absolute(path) || has_control(path) || path.starts_with("/tmp/.mount_") { return false }
+    for part in path.split("/") { if part == ".." { return false } }
+    let meta = try { std.sys.Fs.stat(path)? } catch { _ => return false }
+    meta.kind is .File && (meta.mode & 0o111u16) != 0u16
+}
+
+/// Looks for a Linux AppImage matching `process` (running process `APPIMAGE` env / desktop entries / trusted folders).
 pub fn find_appimage(process: str, home: str, apps: str) -> Option<str> needs { std.sys.Fs } {
     if std.os.windows() || process.is_empty() { return .None }
     let needle = std.text.lower(process)
@@ -206,7 +312,7 @@ pub fn find_appimage(process: str, home: str, apps: str) -> Option<str> needs { 
         for item in env_text.split("\0") {
             if item.starts_with("APPIMAGE=") {
                 let path = item[9u64..item.len()].trim().clone()
-                if is_absolute(path) && !path.starts_with("/tmp/.mount_") && (std.sys.Fs.exists(path) ?? false) { return .Some(path) }
+                if valid_appimage(path) { return .Some(path) }
             }
         }
     }
@@ -214,22 +320,24 @@ pub fn find_appimage(process: str, home: str, apps: str) -> Option<str> needs { 
     if !apps.is_empty() {
         let entries = try { std.sys.Fs.list(apps)? } catch { _ => [] }
         for e in entries {
-            if !e.name.ends_with(".desktop") { continue }
+            if !(e.kind is .File) || !e.name.ends_with(".desktop") { continue }
             let text = try { std.sys.Fs.read_text(join(apps, e.name))? } catch { _ => continue }
             let prog = entry_program(text)
             let low = std.text.lower(prog)
-            if is_absolute(prog) && low.ends_with(".appimage") && low.contains(needle) && (std.sys.Fs.exists(prog) ?? false) { return .Some(prog) }
+            if low.ends_with(".appimage") && low.contains(needle) && valid_appimage(prog) { return .Some(prog) }
         }
     }
-    // 3. Standard user AppImage folders.
+    // 3. Trusted user application folders (never ~/Downloads or untrusted browser download directories).
     if !home.is_empty() {
-        for sub in ["", "Applications", "AppImages", "Downloads", "Desktop", ".local/bin", "bin", "Games"] {
-            let folder = if sub.is_empty() { home.clone() } else { join(home, sub) }
+        for sub in ["Applications", "AppImages", ".local/bin", "bin", "Games"] {
+            let folder = join(home, sub)
             let entries = try { std.sys.Fs.list(folder)? } catch { _ => continue }
             let found: Vec<str> = []
             for e in entries {
+                if !(e.kind is .File) { continue }
                 let low = std.text.lower(e.name)
-                if low.ends_with(".appimage") && low.contains(needle) { found.push(join(folder, e.name)) }
+                let candidate = join(folder, e.name)
+                if low.ends_with(".appimage") && low.contains(needle) && valid_appimage(candidate) { found.push(candidate) }
             }
             found.sort()
             if !found.is_empty() { return .Some(found[found.len() - 1u64].clone()) }

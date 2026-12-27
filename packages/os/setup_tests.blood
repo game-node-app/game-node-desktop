@@ -211,6 +211,73 @@ test "the entry of an AppImage without FUSE starts it without FUSE" {
     assert exec_line("/a/gamenode", false) == "Exec=\"/a/gamenode\" %u"
 }
 
+test "desktop entry generation rejects control characters and escapes reserved characters" {
+    // Control characters in exe are refused by exec_line, set_autostart, and register_handler.
+    for bad in ["/a/gamenode\nExec=/evil", "/a/gamenode\r\n", "/a/gamenode\0x", "/a/\t/gamenode", ""] {
+        assert exec_line(bad, false).is_empty()
+    }
+    // Reserved Freedesktop Exec characters are escaped per spec and round-trip via entry_program.
+    let tricky = "/opt/a\"b\\c$$d`e%f/gamenode"
+    let line = exec_line(tricky, false)
+    assert line == "Exec=\"/opt/a\\\\\"b\\\\\\\\c\\\\$$d\\\\`e%%f/gamenode\" %u"
+    assert entry_program("[Desktop Entry]\n$line\n") == tricky
+
+    provide { std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-desktop-sec")?
+        defer temp.close()?
+        let lab: std.sync.Shared<std.sync.Mutex<Mime>> = std.sync.Shared.new_mutex(Mime {})
+        defer std.sync.Shared.release_mutex(move lab)
+        provide { Desk.Mime(lab) } {
+            let apps = "${temp.path()}/applications"
+            let auto = "${temp.path()}/autostart"
+            // Control chars in exe, name, or scheme fail without writing any desktop file.
+            assert (try { set_autostart("/opt/bad\nExec=evil", true, false, false, auto)?; false } catch { DeskError.Failed => true, _ => false })
+            assert !(std.sys.Fs.exists("$auto/gamenode-desktop.desktop") ?? true)
+            assert (try { register_handler(apps, "x.desktop", "Game\nNode", "/opt/gamenode", false, "app.gamenode")?; false } catch { HandlerTrouble.NotWritten => true, _ => false })
+            assert (try { register_handler(apps, "x.desktop", "GameNode", "/opt/bad\nExec=evil", false, "app.gamenode")?; false } catch { HandlerTrouble.NotWritten => true, _ => false })
+            assert (try { register_handler(apps, "x.desktop", "GameNode", "/opt/gamenode", false, "app.gamenode\nExec=evil")?; false } catch { HandlerTrouble.NotWritten => true, _ => false })
+            assert !(std.sys.Fs.exists("$apps/x.desktop") ?? true)
+            // Special characters in exe are safely escaped in both autostart and scheme handler files.
+            set_autostart(tricky, true, true, false, auto)?
+            let auto_text = text_of("$auto/gamenode-desktop.desktop")
+            assert auto_text.contains("Exec=\"/opt/a\\\\\"b\\\\\\\\c\\\\$$d\\\\`e%%f/gamenode\" --background\n")
+            assert entry_program(auto_text) == tricky
+            register_handler(apps, "safe.desktop", "GameNode", tricky, false, "app.gamenode")?
+            let reg_text = text_of("$apps/safe.desktop")
+            assert reg_text.contains("$line\n") && entry_program(reg_text) == tricky
+        }
+    }
+}
+
+test "find_appimage ignores Downloads and non-executable files, and accepts trusted executable AppImages" {
+    provide { Native, std.sys.Host } {
+        if std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-appimage-sec")?
+        defer temp.close()?
+        let home = temp.path()
+        let downloads = "$home/Downloads"
+        let apps_dir = "$home/Applications"
+        std.sys.Fs.make_dir_all(downloads)?
+        std.sys.Fs.make_dir_all(apps_dir)?
+        // An executable AppImage in ~/Downloads MUST NOT be auto-discovered.
+        let dl_img = "$downloads/UniqueAppImageProbe-x86_64.AppImage"
+        std.sys.Fs.write(dl_img, std.bytes.of_str("#!/bin/sh\n"))?
+        let _ = Native.chmod(dl_img, 493u32)
+        assert find_appimage("uniqueappimageprobe", home, "") is .None
+        // A non-executable AppImage in ~/Applications MUST NOT be accepted.
+        let non_exec = "$apps_dir/UniqueAppImageProbe-nonexec.AppImage"
+        std.sys.Fs.write(non_exec, std.bytes.of_str("data"))?
+        let _ = Native.chmod(non_exec, 420u32)
+        assert find_appimage("uniqueappimageprobe", home, "") is .None
+        // An executable regular AppImage in ~/Applications IS accepted.
+        let good_img = "$apps_dir/UniqueAppImageProbe-good.AppImage"
+        std.sys.Fs.write(good_img, std.bytes.of_str("#!/bin/sh\n"))?
+        let _ = Native.chmod(good_img, 493u32)
+        assert find_appimage("uniqueappimageprobe", home, "") == .Some(good_img)
+    }
+}
+
 test "Linux autostart folder follows XDG_CONFIG_HOME and writes or removes its desktop entry" {
     assert autostart_dir("/cfg/me", "/home/ana") == "/cfg/me/autostart"
     assert autostart_dir("", "/home/ana") == "/home/ana/.config/autostart"

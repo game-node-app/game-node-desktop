@@ -1,0 +1,97 @@
+# Windows games on Linux
+
+On Linux, GameNode starts a DRM-free Windows game with [Proton](https://github.com/ValveSoftware/Proton). Steam is not
+needed. This page says what the app needs, where the files are, what is downloaded, and what it cannot do. The games of a
+store start with the program of that store, as before.
+
+## What you need
+
+| Program | For | Without it |
+|---|---|---|
+| `python3` 3.10 or newer | Every start: the start program [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) is written in Python | Play says which package to install |
+| User namespaces | The container of the Steam Runtime. Most distributions have them on | The start fails, and *Open log* shows why |
+| `tar`, and `xz` for Proton-CachyOS | To install a version from *Settings > Proton* | The page names the missing program |
+| `mangohud`, `gamemoderun` | Only for the options with these names | The option is off and says so |
+
+umu-launcher 1.4.4 comes with the app (GPL-3.0; `licenses/umu-GPL-3.0.txt`). It is a separate program and not changed.
+
+## How to use it
+
+1. *Add DRM-free game*, and choose the `.exe`. It needs no permission to execute, but it must be a real Windows program.
+2. *Settings > Proton*: choose the default version, or install one. *Automatic* lets umu download a version of its own.
+3. Play. The first start of a game makes its prefix, and the first start of all downloads the Steam Runtime.
+
+*Game settings* has the version of one game, and in its parts *Proton* and *Advanced* the prefix folder, variables, MangoHud, GameMode, the detailed
+log, and the tools that run in the prefix: another `.exe`, `.msi` or `.bat`, the settings of Wine, and components of winetricks by name.
+
+**A game that comes as an installer**: add the installer, play it, then use *Locate executable* and choose the installed game inside the
+prefix. The game keeps its prefix.
+
+## Folders
+
+| Folder | Contents |
+|---|---|
+| `~/.local/share/gamenode/prefixes/<id>` | The prefix of a game: its `C:` drive, registry and often its saves. Removing the game from the library does not delete it |
+| `~/.local/share/gamenode/logs/proton/<id>.log` | The output of the last start of a game |
+| `~/.local/share/gamenode/umu/` | The copy of umu-launcher that starts the games |
+| `~/.local/share/gamenode/proton/` | Versions from *Settings > Proton*, when no store shares a folder for them |
+| `~/.local/share/Steam/compatibilitytools.d` | The same when Steam is there. Steam also uses these versions after it starts again |
+| `~/.local/share/umu` | Files of umu-launcher: the Steam Runtime, 0.7 to 1.5 GB |
+
+The list of versions also has those that come with Steam or the distribution, those of Heroic, and those in folders that you add. The app
+changes nothing in these.
+
+A game with a version that is gone does not start with another one: an older Proton can damage a prefix that a newer one changed.
+
+## Versions
+
+| Project | File |
+|---|---|
+| [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) | `GE-Proton<version>-x86_64.tar.gz` |
+| [Proton-CachyOS](https://github.com/CachyOS/proton-cachyos) | `proton-cachyos-<version>-slr-x86_64.tar.xz` |
+
+A release is offered only when GitHub gives a SHA-256 for its file. The app downloads it into a hidden folder beside the versions, checks
+size and hash, looks at every path in the archive, unpacks it, and gives the folder its name as the last step. A stopped installation
+leaves no version. The hash protects against a damaged download, not against a bad release of the project.
+
+Removing a version deletes only its folder. Prefixes and saves stay.
+
+## What is downloaded
+
+- `api.github.com` and the download servers of GitHub: the list of releases when *Settings > Proton* opens, at most once in ten minutes, and
+  the version that you install.
+- By umu-launcher at a start: the Steam Runtime from `repo.steampowered.com`, which it also checks for a newer one, and with *Automatic* a
+  Proton from GitHub. Without a network it uses what is there.
+- By winetricks: the components that you ask for, from the servers of their makers.
+
+## Saves
+
+A backup of such a game looks in its own prefix and in its folder. The registry of the prefix (`system.reg`, `user.reg`, `userdef.reg`) is in
+the backup when the saves of the game are there. While a program runs in the prefix, nothing is copied or restored. A backup of
+another prefix is not restored: the window names that prefix.
+
+The save folder cannot be the whole prefix. Its `dosdevices` folder has links to every drive, and the backup program would follow them through
+the whole computer. Choose the folder of the saves in `drive_c`.
+
+## Limits
+
+- Proton is not a sandbox. A Windows program can read your files, as a Linux program can.
+- Play time is counted only for a start from GameNode. The same game from another launcher is not seen.
+- A game that needs a kernel driver, such as some anti-cheat programs, does not work.
+
+## How a game is known
+
+All Windows programs run as a program of Wine, so the path in `/proc/<pid>/exe` says nothing. The app starts the game with the
+variable `GAMENODE_GAME`, and every process of the start has it. The first argument tells the game from the rest. Measured on
+2026-12-27 with GE-Proton11-20, GE-Proton10-34 and Proton-CachyOS 11.0:
+
+| Process | Program file | First argument |
+|---|---|---|
+| umu, container, `proton` | `python3`, `srt-bwrap`, `pv-adverb` | Linux path |
+| A Windows program in its first second | `wine-preloader`, `wine64-preloader` | `…/files/lib/wine/x86_64-unix/wine` |
+| Services of Wine, `umu.exe`, `explorer.exe` | the same | `C:\windows\system32\…` |
+| Helper of Proton | the same | `…\xalia\xalia.exe` |
+| **The game** | the same | `S:\…\Game.exe`, `Z:\…` or `C:\Program Files\…` |
+
+After the game ends, the rest ends in one or two seconds. The rules are in `packages/proton/marks.blood`. The variable `GAMENODE_PREFIX`
+has a mark of the prefix, so that two games with one prefix protect each other. `GAMENODE_START` names one start, so that Cancel does not stop a newer one.

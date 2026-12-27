@@ -21,6 +21,8 @@
 #define GNOS_OP_GIVE 15
 #define GNOS_OP_PICK_SAVE 16
 #define GNOS_OP_ARGUMENTS 17
+#define GNOS_OP_SPAWN_WITH 18
+#define GNOS_OP_STOP_MARKED 19
 
 typedef struct {
     uint8_t *data;
@@ -32,6 +34,9 @@ int gnos_buffer_text(GnosBuffer *b, const char *text);
 
 /* Each platform supplies this. `arg` holds `count` NUL-terminated UTF-8 strings. */
 int32_t gnos_work_run(int32_t op, char **arg, int count, GnosBuffer *out);
+
+/* Non-zero when the task waiting for the work asked it to stop. */
+int gnos_work_cancelled(void);
 
 int32_t gnos_inspect(const char *path, GnosBuffer *out);
 int32_t gnos_folder(const char *path, GnosBuffer *out);

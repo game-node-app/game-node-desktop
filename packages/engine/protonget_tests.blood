@@ -1,0 +1,1351 @@
+/// Proton versions: the sources, the install queue, removal and sizes, with a local HTTP server.
+namespace gn.engine
+
+struct PgShelf {
+    files: Map<str, Vec<u8>> = Map.new(),
+    paths: Map<str, str> = Map.new(),
+    statuses: Map<str, u32> = Map.new(),
+    modes: Map<str, str> = Map.new(),
+    asked: Vec<str> = [],
+}
+
+fn pg_shelf_task(l: std.os.Fd, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>) needs { std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
+    loop {
+        let c = try { std.sys.Net.accept(l)? } catch { _ => return }
+        let more = try { pg_shelf_answer(c, shelf)? } catch { _ => true }
+        std.sys.Net.close_quiet(move c)
+        if !more { return }
+    }
+}
+
+fn pg_shelf_answer(c: std.os.Fd, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>) -> bool needs { std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    while !std.text.from_utf8_lossy(got.view_of()).contains("\r\n\r\n") { if std.sys.Net.recv_upto(c, mut got, 65536u64)? == 0u64 { return false } }
+    let head = std.text.from_utf8_lossy(got.view_of())
+    let words = head.lines()[0].split(" ")
+    let full = words[1].clone()
+    let q = full.find("?") ?? full.len()
+    let path = full[0u64..q].clone()
+    let (body, file_path, status, mode) = std.sync.Shared.with_mutex(shelf, |mut s| {
+        s.asked.push(head.clone())
+        (s.files.lookup(path.clone()), s.paths.lookup(path.clone()), s.statuses.lookup(path.clone()) ?? 200u32, s.modes.lookup(path) ?? "")
+    })
+    if status != 200u32 {
+        std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 $status Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))?
+        return true
+    }
+    let .Some(b) = body else {
+        let .Some(p) = file_path else {
+            std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))?
+            return true
+        }
+        let size = try { std.sys.Fs.stat(p.clone())?.len } catch { _ => 0u64 }
+        if size == 0u64 {
+            std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))?
+            return true
+        }
+        std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: $size\r\nConnection: close\r\n\r\n"))?
+        let fd = try { std.sys.Fs.open(p, .Read)? } catch { _ => return false }
+        defer std.sys.Fs.close_quiet(move fd)
+        let at = 0u64
+        while at < size {
+            let sent = std.sys.Net.sendfile(c, fd, at, size - at)?
+            if sent == 0u64 { break }
+            at += sent
+        }
+        return true
+    }
+    std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: ${b.len()}\r\nConnection: close\r\n\r\n"))?
+    if mode == "stall" {
+        let half = b.len() / 2u64
+        if half > 0u64 { std.sys.Net.send(c, b[0u64..half].to_vec())? }
+        let rest = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_upto(c, mut rest, 1u64)?
+        return true
+    }
+    if mode == "cut" {
+        let half = b.len() / 2u64
+        if half > 0u64 { std.sys.Net.send(c, b[0u64..half].to_vec())? }
+        return true
+    }
+    if mode == "trickle" {
+        let n = 4u64
+        let part = if b.len() >= n { b.len() / n } else { 1u64 }
+        let at = 0u64
+        for _ in 0..n {
+            if at >= b.len() { break }
+            let end = std.num.min(b.len(), at + part)
+            std.sys.Net.send(c, b[at..end].to_vec())?
+            at = end
+            try { std.tasks.sleep(std.time.millis(120))? } catch { _ => {} }
+        }
+        if at < b.len() { std.sys.Net.send(c, b[at..b.len()].to_vec())? }
+        return true
+    }
+    std.sys.Net.send(c, b)?
+    true
+}
+
+fn pg_shelf_stop(l: std.os.Fd) needs { std.sys.Net } {
+    let _ = try {
+        let c = std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(l)?), .None)?
+        std.sys.Net.close_quiet(move c)
+        true
+    } catch { _ => false }
+}
+
+fn pg_sha(b: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(b)) }
+
+fn pg_release_obj_at(tag: str, asset: str, size: u64, sha: str, repo: str, at: str) -> str {
+    let url = "https://github.com/$repo/releases/download/$tag/$asset"
+    "{\"tag_name\":\"$tag\",\"published_at\":\"$at\",\"assets\":[{\"name\":\"$asset\",\"size\":$size,\"digest\":\"sha256:$sha\",\"browser_download_url\":\"$url\"}]}"
+}
+
+fn pg_release_obj(tag: str, asset: str, size: u64, sha: str, repo: str) -> str {
+    pg_release_obj_at(tag, asset, size, sha, repo, "2026-12-20T00:00:00Z")
+}
+
+fn pg_release_json(tag: str, asset: str, size: u64, sha: str, repo: str) -> str { "[${pg_release_obj(tag, asset, size, sha, repo)}]" }
+
+fn pg_route(shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, path: str, body: Vec<u8>) { std.sync.Shared.with_mutex(shelf, |mut s| s.files.insert(path.clone(), body.clone())) }
+fn pg_file_route(shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, path: str, file: str) { std.sync.Shared.with_mutex(shelf, |mut s| s.paths.insert(path.clone(), file.clone())) }
+fn pg_status(shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, path: str, status: u32) { std.sync.Shared.with_mutex(shelf, |mut s| s.statuses.insert(path.clone(), status)) }
+fn pg_mode(shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, path: str, mode: str) { std.sync.Shared.with_mutex(shelf, |mut s| s.modes.insert(path.clone(), mode.clone())) }
+fn pg_asked(shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, path: str) -> u64 {
+    std.sync.Shared.with_mutex(shelf, |mut s| s.asked.filter(|a| {
+        let w = a.lines()[0].split(" ")
+        let full = w[1].clone()
+        let q = full.find("?") ?? full.len()
+        full[0u64..q] == path
+    }).len())
+}
+
+fn pg_put(path: str, text: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, std.bytes.of_str(text))? } catch { _ => {} }
+}
+
+fn pg_version(root: str, folder: str) needs { std.sys.Fs } {
+    let dir = gn.os.join(root, folder)
+    pg_put("$dir/proton", "#!/bin/sh\n")
+    pg_put("$dir/toolmanifest.vdf", "\"ToolManifest\" { \"version\" \"1\" }\n")
+    pg_put("$dir/compatibilitytool.vdf", "\"compatibilitytools\" { \"compat_tools\" { \"$folder\" { \"install_path\" \".\" \"display_name\" \"${gn.proton.short_name(folder.clone())}\" \"from_oslist\" \"windows\" \"to_oslist\" \"linux\" } } }\n")
+}
+
+/// Makes a `.tar.gz` or `.tar.xz` with one top folder `folder` that holds a version.
+fn pg_archive(dir: str, folder: str, xz: bool) -> Vec<u8> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let stage = "$dir/stage-${random_text(4u64)}"
+    let out = "$dir/out-${random_text(4u64)}.tar.${if xz { "xz" } else { "gz" }}"
+    pg_version(stage, folder)
+    let flag = if xz { "-cJf" } else { "-czf" }
+    let (code, _) = try { gn.os.Desk.run("", ["tar", flag, out.clone(), "-C", stage, folder.clone()], 0)? } catch { _ => (-1i64, "") }
+    assert code == 0i64
+    try { std.sys.Fs.read(out)? } catch { _ => [] }
+}
+
+fn pg_tar(dir: str, xz: bool, extras: Vec<str>, stage: str, folders: Vec<str>) -> Vec<u8> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let out = "$dir/a-${random_text(6u64)}.tar.${if xz { "xz" } else { "gz" }}"
+    let args: Vec<str> = ["tar".clone()]
+    for e in extras { args.push(e.clone()) }
+    args.push(if xz { "-cJf".clone() } else { "-czf".clone() })
+    args.push(out.clone())
+    args.push("-C".clone())
+    args.push(stage.clone())
+    for f in folders { args.push(f.clone()) }
+    let (code, _) = try { gn.os.Desk.run("", args, 0)? } catch { _ => (-1i64, "") }
+    assert code == 0i64
+    try { std.sys.Fs.read(out)? } catch { _ => [] }
+}
+
+fn pg_find_on_path(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var_non_empty("PATH") ?? ""
+    for dir in path.split(":") {
+        if dir.is_empty() { continue }
+        let p = gn.os.join(dir.clone(), name.clone())
+        let ok = try { let s = std.sys.Fs.stat(p.clone())?; s.kind is .File && (s.mode & 0o111u16) != 0u16 } catch { _ => false }
+        if ok { return p }
+    }
+    ""
+}
+
+fn pg_put_bytes(path: str, bytes: Vec<u8>) needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, bytes)? } catch { _ => {} }
+}
+
+fn pg_padded_archive(dir: str, folder: str, pad: Vec<u8>) -> Vec<u8> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let stage = "$dir/stage-${random_text(4u64)}"
+    pg_version(stage, folder)
+    pg_put_bytes("$stage/$folder/pad", pad)
+    pg_tar(dir, false, [], stage, [folder.clone()])
+}
+
+fn pg_dir_size(path: str) -> u64 needs { std.sys.Fs } {
+    let st = try { Option.Some(std.sys.Fs.lstat(path.clone())?) } catch { _ => return 0u64 }
+    let .Some(s) = st else { return 0u64 }
+    if s.kind is .Dir {
+        let sum = 0u64
+        for e in (std.sys.Fs.list(path.clone()) ?? []) { sum += pg_dir_size(gn.os.join(path.clone(), e.name.clone())) }
+        return sum
+    }
+    if s.kind is .File { s.len } else { 0u64 }
+}
+
+fn pg_temp_has(place: str, folder: str, name: str) -> bool needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list(place.clone()) ?? []) {
+        if e.name.starts_with(".gamenode-") {
+            if std.sys.Fs.exists(gn.os.join(gn.os.join(gn.os.join(place.clone(), e.name.clone()), folder.clone()), name.clone())) ?? false { return true }
+        }
+    }
+    false
+}
+
+fn pg_closed_base() -> str needs { std.sys.Net } {
+    let l = try { std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})? } catch { _ => return "http://127.0.0.1:1" }
+    let port = try { std.sys.Net.local_port(l)? } catch { _ => 0u16 }
+    std.sys.Net.close_quiet(move l)
+    "http://127.0.0.1:$port"
+}
+
+fn pg_join_releases(a: str, b: str) -> str { "[${a[1u64..a.len() - 1u64].clone()},${b[1u64..b.len() - 1u64].clone()}]" }
+
+fn pg_offer(shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, tag: str, repo: str, asset: str, bytes: Vec<u8>, sha: str, size: u64) {
+    pg_route(shelf, "/repos/$repo/releases", std.bytes.of_str(pg_release_json(tag.clone(), asset.clone(), size, sha, repo.clone())))
+    pg_route(shelf, "/$repo/releases/download/$tag/$asset", bytes)
+}
+
+fn pg_core(dir: str, base: str, path_env: str) -> Core needs { std.sys.Fs } {
+    let data = "$dir/data"
+    let place = "$data/proton"
+    let places = Map.new<str, str>()
+    places.insert("PATH", path_env.clone())
+    let c = Core.new(Setup { paths: gn.os.DataPaths.at(data), places, home: dir.clone(), storage: .PrivateFile }, 1000)
+    c.handle(.Boot(Boot {}))
+    c.proton.places = [ToolFolder { path: place, install: true, store: "" }]
+    c.proton.watched = true
+    c.getter.api = base.clone()
+    c.getter.idle_ms = 500u32
+    c
+}
+
+fn pg_turn(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    for _ in 0..100u64 {
+        if c.getter.stop != 0u64 { let n = c.getter.stop; c.getter.stop = 0u64; std.sync.Shared.with_mutex(ex, |mut x| { x.get_stop = n }) }
+        let longs = std.mem.take(mut c.long)
+        for j in longs { if j is .ProtonGet(g) { get_job(g, ex) } }
+        let shorts = std.mem.take(mut c.jobs)
+        for j in shorts { if j is .ProtonGet(g) { get_job(g, ex) } }
+        let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+        if got.is_empty() && c.long.is_empty() && c.jobs.is_empty() { break }
+        for m in got { c.handle(m.clone()) }
+    }
+    c.publish()
+}
+
+fn pg_command(mut c: Core, i: gn.contract.ProtonInput, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } { c.handle(.Command(.Proton(i.clone()))); pg_turn(mut c, lab, ex) }
+
+fn pg_pump(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) {
+    if c.getter.stop != 0u64 { let n = c.getter.stop; c.getter.stop = 0u64; std.sync.Shared.with_mutex(ex, |mut x| { x.get_stop = n }) }
+    let got = std.sync.Shared.with_mutex(lab, |mut l| std.mem.take(mut l.inbox))
+    for m in got { c.handle(m.clone()) }
+    c.publish()
+}
+
+fn pg_install_single(mut c: Core, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, source: str, repo: str, tag: str, asset: str, bytes: Vec<u8>, sha: str, size: u64) -> gn.contract.ProtonResult needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    pg_offer(shelf, tag.clone(), repo.clone(), asset.clone(), bytes, sha, size)
+    pg_command(mut c, .Refresh, lab, ex)
+    pg_command(mut c, .Install { source: source.clone(), tag: tag.clone() }, lab, ex)
+    c.snap.proton.result.clone()
+}
+
+fn pg_place_leftovers(place: str) -> bool needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list(place) ?? []) { if e.name.starts_with(".gamenode-") { return true } }
+    false
+}
+
+fn pg_leftovers(dir: str) -> bool needs { std.sys.Fs } { pg_place_leftovers("$dir/data/proton") }
+
+enum PgCase { Sources, Good, WrongHash, Remove, SourceProblems, GoodXz, Prechecks, Places, Clean, Sizes, BadArchives, SafeLink, EscapeLink, Network, CancelWait, CancelDownload, CancelCheck, CancelUnpack, RemoveRefusals, RemoveInUse, Real(str) }
+
+fn pg_with(dir: str, case: PgCase) needs { gn.os.Desk, std.sys.Net, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, gn.os.Native, gn.net.Http, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move l)
+    let base = "http://127.0.0.1:${std.sys.Net.local_port(l)?}"
+    let shelf = std.sync.Shared.new_mutex(PgShelf {})
+    let lab: std.sync.Shared<std.sync.Mutex<Lab>> = std.sync.Shared.new_mutex(Lab {})
+    let ex = exchange()
+    scope {
+        let server = fork { pg_shelf_task(l, shelf) }
+        defer { pg_shelf_stop(l); std.tasks.Task.join_ok(move server) }
+        provide { gn.os.Desk.Indoors, Inbox.Lab(lab) } {
+            let path_env = std.sys.Env.var_non_empty("PATH") ?? "/usr/bin:/bin"
+            match case {
+                .Sources => pg_sources_case(dir, shelf, lab, ex, path_env, base)
+                .Good => pg_good_case(dir, shelf, lab, ex, path_env, base)
+                .WrongHash => pg_wrong_hash_case(dir, shelf, lab, ex, path_env, base)
+                .Remove => pg_remove_case(dir, shelf, lab, ex, path_env, base)
+                .SourceProblems => pg_source_problems_case(dir, shelf, lab, ex, path_env, base)
+                .GoodXz => pg_good_xz_case(dir, shelf, lab, ex, path_env, base)
+                .Prechecks => pg_prechecks_case(dir, shelf, lab, ex, path_env, base)
+                .Places => pg_places_case(dir, shelf, lab, ex, path_env, base)
+                .Clean => pg_clean_case(dir, shelf, lab, ex, path_env, base)
+                .Sizes => pg_sizes_case(dir, shelf, lab, ex, path_env, base)
+                .BadArchives => pg_bad_archives_case(dir, shelf, lab, ex, path_env, base)
+                .SafeLink => pg_safe_link_case(dir, shelf, lab, ex, path_env, base)
+                .EscapeLink => pg_escape_link_case(dir, shelf, lab, ex, path_env, base)
+                .Network => pg_network_case(dir, shelf, lab, ex, path_env, base)
+                .CancelWait => pg_cancel_wait_case(dir, shelf, lab, ex, path_env, base)
+                .CancelDownload => pg_cancel_download_case(dir, shelf, lab, ex, path_env, base)
+                .CancelCheck => pg_cancel_check_case(dir, shelf, lab, ex, path_env, base)
+                .CancelUnpack => pg_cancel_unpack_case(dir, shelf, lab, ex, path_env, base)
+                .RemoveRefusals => pg_remove_refusals_case(dir, shelf, lab, ex, path_env, base)
+                .RemoveInUse => pg_remove_in_use_case(dir, shelf, lab, ex, path_env, base)
+                .Real(archive) => pg_real_case(dir, shelf, lab, ex, path_env, base, archive)
+            }
+        }
+    }
+    release_exchange(move ex)
+    std.sync.Shared.release_mutex(move lab)
+    std.sync.Shared.release_mutex(move shelf)
+}
+
+fn pg_sources_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let repo = "GloriousEggroll/proton-ge-custom"
+    let sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let ge = "[${pg_release_obj_at("T", "GE-Proton99-01-x86_64.tar.gz", 10u64, sum, repo, "2026-12-20T00:00:00Z")},${pg_release_obj_at("T0", "GE-Proton99-00-x86_64.tar.gz", 9u64, sum, repo, "2026-12-10T00:00:00Z")}]"
+    let cachy = pg_release_json("cachyos-11.0-20261204-slr", "proton-cachyos-11.0-20261204-slr-x86_64.tar.xz", 20u64, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "CachyOS/proton-cachyos")
+    pg_route(shelf, "/repos/$repo/releases", std.bytes.of_str(ge))
+    pg_route(shelf, "/repos/CachyOS/proton-cachyos/releases", std.bytes.of_str(cachy))
+    let c = pg_core(dir, base, path_env)
+    pg_command(mut c, .Browse, lab, ex)
+    let s = c.snap.proton.sources.clone()
+    assert s.len() == 2u64 && s[0].state is .Ready && s[1].state is .Ready
+    assert s[0].releases.len() == 2u64 && s[0].releases[0].name == "GE-Proton99-01" && s[0].releases[1].name == "GE-Proton99-00" && !s[0].releases[0].installed
+    assert s[1].releases.len() == 1u64 && s[1].releases[0].name == "proton-cachyos-11.0-20261204-slr"
+    assert pg_asked(shelf, "/repos/GloriousEggroll/proton-ge-custom/releases") == 1u64
+    c.now += 100
+    pg_command(mut c, .Browse, lab, ex)
+    assert pg_asked(shelf, "/repos/GloriousEggroll/proton-ge-custom/releases") == 1u64
+    pg_command(mut c, .Refresh, lab, ex)
+    assert pg_asked(shelf, "/repos/GloriousEggroll/proton-ge-custom/releases") == 2u64
+    c.now += 700
+    pg_command(mut c, .Browse, lab, ex)
+    assert pg_asked(shelf, "/repos/GloriousEggroll/proton-ge-custom/releases") == 3u64
+    let folder = gn.os.join("$dir/data/proton", "GE-Proton99-01-x86_64")
+    pg_version("$dir/data/proton", "GE-Proton99-01-x86_64")
+    c.proton.versions = [FoundVersion { path: folder, name: "GE-Proton99-01", install: true }]
+    c.publish()
+    assert c.snap.proton.sources[0].releases[0].installed
+    assert !c.snap.proton.sources[1].releases[0].installed
+}
+
+fn pg_good_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let folder = "GE-Proton99-01-x86_64"
+    let bytes = pg_archive(dir, folder, false)
+    let asset = "$folder.tar.gz"
+    let api = pg_release_json("T", asset, bytes.len(), pg_sha(bytes.clone()), "GloriousEggroll/proton-ge-custom")
+    pg_route(shelf, "/repos/GloriousEggroll/proton-ge-custom/releases", std.bytes.of_str(api))
+    pg_route(shelf, "/GloriousEggroll/proton-ge-custom/releases/download/T/$asset", bytes)
+    let c = pg_core(dir, base, path_env)
+    c.proton.chosen = Option.Some("/old/GE-Proton10-34")
+    pg_command(mut c, .Browse, lab, ex)
+    pg_command(mut c, .Install { source: "ge-proton", tag: "T" }, lab, ex)
+    let r = c.snap.proton.result.clone()
+    assert r.run == 1u64 && r.name == "GE-Proton99-01" && !r.removed && r.problem is .None && r.store.is_empty()
+    assert c.proton.chosen == Option.Some("/old/GE-Proton10-34")
+    assert std.sys.Fs.exists("$dir/data/proton/$folder/proton") ?? false
+    assert !pg_leftovers(dir)
+    assert c.snap.proton.sources[0].releases[0].installed
+    assert c.snap.proton.sources[0].releases[0].progress is .None
+}
+
+fn pg_wrong_hash_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let folder = "GE-Proton99-02-x86_64"
+    let bytes = pg_archive(dir, folder, false)
+    let asset = "$folder.tar.gz"
+    let api = pg_release_json("T", asset, bytes.len(), "0000000000000000000000000000000000000000000000000000000000000000", "GloriousEggroll/proton-ge-custom")
+    pg_route(shelf, "/repos/GloriousEggroll/proton-ge-custom/releases", std.bytes.of_str(api))
+    pg_route(shelf, "/GloriousEggroll/proton-ge-custom/releases/download/T/$asset", bytes)
+    let c = pg_core(dir, base, path_env)
+    pg_command(mut c, .Browse, lab, ex)
+    pg_command(mut c, .Install { source: "ge-proton", tag: "T" }, lab, ex)
+    assert c.snap.proton.result.problem == Option.Some(gn.contract.ProtonProblem.WrongChecksum)
+    assert !(std.sys.Fs.exists("$dir/data/proton/$folder") ?? false)
+    assert !pg_leftovers(dir)
+    assert !c.snap.proton.sources[0].releases[0].installed
+}
+
+fn pg_remove_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    let place = "$dir/data/proton"
+    let folder = "GE-Proton99-03-x86_64"
+    pg_version(place, folder)
+    let path = gn.os.join(place, folder)
+    pg_put("$path/readonly", "x")
+    let _ = gn.os.Native.chmod("$path/readonly", 292u32)
+    let _ = gn.os.Native.chmod(path.clone(), 365u32)
+    c.proton.chosen = Option.Some(path.clone())
+    c.proton.versions = [FoundVersion { path: path.clone(), name: "GE-Proton99-03", install: true }]
+    pg_command(mut c, .Remove(path.clone()), lab, ex)
+    let r = c.snap.proton.result.clone()
+    assert r.run == 1u64 && r.name == "GE-Proton99-03" && r.removed && r.problem is .None
+    assert !(std.sys.Fs.exists(path) ?? false)
+    assert c.proton.chosen == Option.Some(path.clone())
+    assert !c.proton.versions.any(|v| v.path == path)
+    assert !pg_leftovers(dir)
+}
+
+fn pg_source_problems_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Net } {
+    let ge_path = "/repos/GloriousEggroll/proton-ge-custom/releases"
+    let cachy_path = "/repos/CachyOS/proton-cachyos/releases"
+    let ge = pg_release_json("T", "GE-Proton99-01-x86_64.tar.gz", 10u64, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "GloriousEggroll/proton-ge-custom")
+    let cachy = pg_release_json("cachyos-11.0-20261204-slr", "proton-cachyos-11.0-20261204-slr-x86_64.tar.xz", 20u64, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "CachyOS/proton-cachyos")
+    pg_route(shelf, cachy_path, std.bytes.of_str(cachy))
+    pg_status(shelf, ge_path, 403)
+    let c = pg_core(dir, base, path_env)
+    pg_command(mut c, .Browse, lab, ex)
+    assert c.snap.proton.sources[0].state is .Limited && c.snap.proton.sources[0].releases.is_empty()
+    assert c.snap.proton.sources[1].state is .Ready && c.snap.proton.sources[1].releases.len() == 1u64
+    let asks = std.sync.Shared.with_mutex(shelf, |mut s| s.asked.clone())
+    assert asks.any(|a| a.starts_with("GET $cachy_path?per_page=20 ") && a.contains("Accept: application/vnd.github+json") && !std.text.lower(a).contains("authorization") && !std.text.lower(a).contains("cookie"))
+    pg_status(shelf, ge_path, 200)
+    pg_route(shelf, ge_path, std.bytes.of_str(ge))
+    pg_command(mut c, .Refresh, lab, ex)
+    assert c.snap.proton.sources[0].state is .Ready && c.snap.proton.sources[0].releases.len() == 1u64
+    pg_status(shelf, ge_path, 503)
+    pg_status(shelf, cachy_path, 500)
+    pg_command(mut c, .Refresh, lab, ex)
+    assert c.snap.proton.sources[0].state is .Failed && c.snap.proton.sources[0].releases.len() == 1u64
+    assert c.snap.proton.sources[1].state is .Failed && c.snap.proton.sources[1].releases.len() == 1u64
+    pg_status(shelf, ge_path, 429)
+    pg_status(shelf, cachy_path, 403)
+    pg_command(mut c, .Refresh, lab, ex)
+    assert c.snap.proton.sources[0].state is .Limited && c.snap.proton.sources[0].releases.len() == 1u64
+    assert c.snap.proton.sources[1].state is .Limited && c.snap.proton.sources[1].releases.len() == 1u64
+    pg_status(shelf, ge_path, 200)
+    pg_route(shelf, ge_path, std.bytes.of_str("not json"))
+    pg_status(shelf, cachy_path, 200)
+    pg_route(shelf, cachy_path, std.bytes.of_str(cachy))
+    pg_command(mut c, .Refresh, lab, ex)
+    assert c.snap.proton.sources[0].state is .Failed && c.snap.proton.sources[0].releases.len() == 1u64
+    assert c.snap.proton.sources[1].state is .Ready && c.snap.proton.sources[1].releases.len() == 1u64
+    c.getter.api = pg_closed_base()
+    pg_command(mut c, .Refresh, lab, ex)
+    assert c.snap.proton.sources[0].state is .Offline && c.snap.proton.sources[0].releases.len() == 1u64
+    assert c.snap.proton.sources[1].state is .Offline && c.snap.proton.sources[1].releases.len() == 1u64
+}
+
+fn pg_good_xz_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let folder = "proton-cachyos-11.0-20261204-slr-x86_64"
+    let bytes = pg_archive(dir, folder, true)
+    let size = bytes.len()
+    let sha = pg_sha(bytes.clone())
+    let c = pg_core(dir, base, path_env)
+    let r = pg_install_single(mut c, shelf, lab, ex, "proton-cachyos", "CachyOS/proton-cachyos", "cachyos-11.0-20261204-slr", "$folder.tar.xz", bytes, sha, size)
+    assert r.run == 1u64 && r.name == "proton-cachyos-11.0-20261204-slr" && !r.removed && r.problem is .None && r.store.is_empty()
+    assert std.sys.Fs.exists("$dir/data/proton/$folder/proton") ?? false
+    assert !pg_leftovers(dir)
+    assert c.snap.proton.sources[1].releases.len() == 1u64 && c.snap.proton.sources[1].releases[0].installed
+}
+
+fn pg_prechecks_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Env } {
+    let c = pg_core(dir, base, path_env)
+    let ge_repo = "GloriousEggroll/proton-ge-custom"
+    let free = gn.os.Native.free_space(dir.clone())
+    // Five times the free room, because other programs free some of it while the test runs.
+    let huge = if free > 0u64 { free + 1u64 } else { std.u64.MAX / 10u64 }
+    let needed = huge * 5u64
+    let no_room = "GE-Proton99-40-x86_64"
+    let r0 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", ge_repo, "T", "$no_room.tar.gz", [], pg_sha([]), huge)
+    assert r0.problem == Option.Some(gn.contract.ProtonProblem.NoRoom) && r0.detail == "$needed"
+    assert !(std.sys.Fs.exists("$dir/data/proton") ?? false)
+    assert pg_asked(shelf, "/$ge_repo/releases/download/T/$no_room.tar.gz") == 0u64
+
+    let exists_folder = "GE-Proton99-41-x86_64"
+    pg_version("$dir/data/proton", exists_folder)
+    pg_put("$dir/data/proton/$exists_folder/marker", "keep")
+    let exists_bytes = pg_archive(dir, exists_folder, false)
+    let exists_size = exists_bytes.len()
+    let exists_sha = pg_sha(exists_bytes.clone())
+    let r1 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", ge_repo, "T", "$exists_folder.tar.gz", exists_bytes, exists_sha, exists_size)
+    assert r1.problem == Option.Some(gn.contract.ProtonProblem.AlreadyThere)
+    assert (try { std.sys.Fs.read_text("$dir/data/proton/$exists_folder/marker")? } catch { _ => "" }) == "keep"
+    assert pg_asked(shelf, "/$ge_repo/releases/download/T/$exists_folder.tar.gz") == 0u64
+    assert !pg_leftovers(dir)
+
+    let notar_folder = "GE-Proton99-42-x86_64"
+    let notar_bytes = pg_archive(dir, notar_folder, false)
+    let notar_size = notar_bytes.len()
+    let notar_sha = pg_sha(notar_bytes.clone())
+    let _ = try { std.sys.Fs.make_dir_all("$dir/bin-empty")?; true } catch { _ => false }
+    c.setup.places.insert("PATH", "$dir/bin-empty")
+    let r2 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", ge_repo, "T", "$notar_folder.tar.gz", notar_bytes, notar_sha, notar_size)
+    assert r2.problem == Option.Some(gn.contract.ProtonProblem.ToolMissing) && r2.detail == "tar"
+    assert pg_asked(shelf, "/$ge_repo/releases/download/T/$notar_folder.tar.gz") == 0u64
+    assert !(std.sys.Fs.exists("$dir/data/proton/$notar_folder") ?? false)
+    assert !pg_leftovers(dir)
+
+    let noxz_folder = "proton-cachyos-99-20261204-slr-x86_64"
+    let noxz_bytes = pg_archive(dir, noxz_folder, true)
+    let noxz_size = noxz_bytes.len()
+    let noxz_sha = pg_sha(noxz_bytes.clone())
+    let tar_path = pg_find_on_path("tar")
+    assert !tar_path.is_empty()
+    let _ = try { std.sys.Fs.make_dir_all("$dir/bin-tar")?; std.sys.Fs.symlink(tar_path.clone(), "$dir/bin-tar/tar")?; true } catch { _ => false }
+    assert std.sys.Fs.exists("$dir/bin-tar/tar") ?? false
+    c.setup.places.insert("PATH", "$dir/bin-tar")
+    let r3 = pg_install_single(mut c, shelf, lab, ex, "proton-cachyos", "CachyOS/proton-cachyos", "cachyos-99-20261204-slr", "$noxz_folder.tar.xz", noxz_bytes, noxz_sha, noxz_size)
+    assert r3.problem == Option.Some(gn.contract.ProtonProblem.ToolMissing) && r3.detail == "xz"
+    assert pg_asked(shelf, "/CachyOS/proton-cachyos/releases/download/cachyos-99-20261204-slr/$noxz_folder.tar.xz") == 0u64
+    assert !(std.sys.Fs.exists("$dir/data/proton/$noxz_folder") ?? false)
+    assert !pg_leftovers(dir)
+}
+
+fn pg_places_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    let steam = "$dir/steam/compatibilitytools.d"
+    let own = "$dir/data/proton"
+    let other = "$dir/other/common"
+    c.proton.places = [
+        ToolFolder { path: steam.clone(), install: true, store: "Steam" }
+        ToolFolder { path: own.clone(), install: true, store: "" }
+        ToolFolder { path: other.clone(), install: false, store: "" }
+    ]
+    c.getter.place = ""
+    c.publish()
+    assert c.snap.proton.places.len() == 2u64 && c.snap.proton.places[0].store == "Steam" && c.snap.proton.places[1].path == own
+    assert c.snap.proton.place == steam
+    let repo = "GloriousEggroll/proton-ge-custom"
+    let folder_a = "GE-Proton99-50-x86_64"
+    let folder_b = "GE-Proton99-51-x86_64"
+    let bytes_a = pg_archive(dir, folder_a, false)
+    let size_a = bytes_a.len()
+    let sha_a = pg_sha(bytes_a.clone())
+    let bytes_b = pg_archive(dir, folder_b, false)
+    let size_b = bytes_b.len()
+    let sha_b = pg_sha(bytes_b.clone())
+    let json = "[${pg_release_obj("A", "$folder_a.tar.gz", size_a, sha_a, repo)},${pg_release_obj("B", "$folder_b.tar.gz", size_b, sha_b, repo)}]"
+    pg_route(shelf, "/repos/$repo/releases", std.bytes.of_str(json))
+    pg_route(shelf, "/$repo/releases/download/A/$folder_a.tar.gz", bytes_a)
+    pg_route(shelf, "/$repo/releases/download/B/$folder_b.tar.gz", bytes_b)
+    pg_command(mut c, .Browse, lab, ex)
+    c.proton.chosen = Option.Some("/old/GE-Proton10-34")
+    pg_command(mut c, .Install { source: "ge-proton", tag: "A" }, lab, ex)
+    let r1 = c.snap.proton.result.clone()
+    assert r1.run == 1u64 && r1.name == "GE-Proton99-50" && r1.problem is .None && r1.store == "Steam"
+    assert std.sys.Fs.exists("$steam/$folder_a/proton") ?? false
+    assert !(std.sys.Fs.exists("$own/$folder_a") ?? false)
+    assert c.proton.chosen == Option.Some("/old/GE-Proton10-34")
+    pg_command(mut c, .SetPlace(own.clone()), lab, ex)
+    assert c.snap.proton.place == own
+    pg_command(mut c, .Install { source: "ge-proton", tag: "B" }, lab, ex)
+    let r2 = c.snap.proton.result.clone()
+    assert r2.run == 2u64 && r2.name == "GE-Proton99-51" && r2.problem is .None && r2.store.is_empty()
+    assert std.sys.Fs.exists("$own/$folder_b/proton") ?? false
+    assert !(std.sys.Fs.exists("$steam/$folder_b") ?? false)
+    pg_command(mut c, .SetPlace(other.clone()), lab, ex)
+    assert c.snap.proton.place == own
+    pg_command(mut c, .SetPlace("/nonexistent/place"), lab, ex)
+    assert c.snap.proton.place == own
+    pg_command(mut c, .Remove("$steam/$folder_a".clone()), lab, ex)
+    let r3 = c.snap.proton.result.clone()
+    assert r3.removed && r3.problem is .None && r3.store == "Steam" && r3.name == "GE-Proton99-50"
+    assert !(std.sys.Fs.exists("$steam/$folder_a") ?? false)
+    assert !pg_place_leftovers(steam) && !pg_place_leftovers(own)
+}
+
+fn pg_clean_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    let place = "$dir/data/proton"
+    let old = "$place/.gamenode-old"
+    let young = "$place/.gamenode-young"
+    let keep = "$place/GE-Proton99-60-x86_64"
+    pg_put("$old/inside/ro", "old")
+    pg_put("$young/file", "young")
+    pg_put("$keep/proton", "x")
+    let _ = gn.os.Native.chmod("$old/inside/ro", 292u32)
+    let _ = gn.os.Native.chmod("$old/inside", 365u32)
+    let now = std.sys.Clock.wall().ns / 1_000_000_000i64
+    let old_ns = (now - 172_800i64) * 1_000_000_000i64
+    let _ = try { std.sys.Fs.set_times(old.clone(), std.sys.FileTime.Omit, std.sys.FileTime.At { value: std.time.Timestamp { ns: old_ns } })?; true } catch { _ => false }
+    c.now = now
+    pg_route(shelf, "/repos/GloriousEggroll/proton-ge-custom/releases", std.bytes.of_str("[]"))
+    pg_route(shelf, "/repos/CachyOS/proton-cachyos/releases", std.bytes.of_str("[]"))
+    pg_command(mut c, .Browse, lab, ex)
+    assert !(std.sys.Fs.exists(old) ?? false)
+    assert std.sys.Fs.exists("$young/file") ?? false
+    assert std.sys.Fs.exists("$keep/proton") ?? false
+}
+
+fn pg_sizes_jobs(c: Core) -> u64 { c.jobs.filter(|j| j is .ProtonGet(.Sizes { .. })).len() }
+
+fn pg_sizes_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    pg_turn(mut c, lab, ex)
+    let place = "$dir/data/proton"
+    let f1 = "GE-Proton99-70-x86_64"
+    let f2 = "GE-Proton99-71-x86_64"
+    pg_version(place, f1)
+    pg_put("$place/$f1/extra", "12345")
+    pg_version(place, f2)
+    let p1 = gn.os.join(place.clone(), f1.clone())
+    let p2 = gn.os.join(place.clone(), f2.clone())
+    let expected1 = pg_dir_size(p1.clone())
+    let expected2 = pg_dir_size(p2.clone())
+    c.proton.versions = [
+        FoundVersion { path: p1.clone(), name: "GE-Proton99-70", install: true }
+        FoundVersion { path: p2.clone(), name: "GE-Proton99-71", install: true }
+    ]
+    c.snap.proton.versions = [
+        gn.contract.ProtonVersion { path: p1.clone(), name: "GE-Proton99-70", removable: true }
+        gn.contract.ProtonVersion { path: p2.clone(), name: "GE-Proton99-71", removable: true }
+    ]
+    pg_route(shelf, "/repos/GloriousEggroll/proton-ge-custom/releases", std.bytes.of_str("[]"))
+    pg_route(shelf, "/repos/CachyOS/proton-cachyos/releases", std.bytes.of_str("[]"))
+    c.handle(.Command(.Proton(.Browse)))
+    assert c.getter.sizes_in_flight && pg_sizes_jobs(c) == 1u64
+    c.handle(.Command(.Proton(.Browse)))
+    assert c.getter.sizes_in_flight && pg_sizes_jobs(c) == 1u64 && c.getter.sizes_wanted
+    pg_turn(mut c, lab, ex)
+    assert !c.getter.sizes_in_flight && !c.getter.sizes_wanted && pg_sizes_jobs(c) == 0u64
+    assert c.snap.proton.versions[0].size == Option.Some(expected1) && c.snap.proton.versions[1].size == Option.Some(expected2)
+    try { std.tasks.sleep(std.time.millis(5))?; true } catch { _ => false }
+    pg_put("$p1/new", "0123456789")
+    let expected1b = pg_dir_size(p1.clone())
+    pg_command(mut c, .Browse, lab, ex)
+    assert c.snap.proton.versions[0].size == Option.Some(expected1b)
+    pg_command(mut c, .Browse, lab, ex)
+    assert c.snap.proton.versions[0].size == Option.Some(expected1b)
+    let f3 = "GE-Proton99-72-x86_64"
+    pg_version(place, f3)
+    let p3 = gn.os.join(place.clone(), f3.clone())
+    let expected3 = pg_dir_size(p3.clone())
+    c.proton.versions.push(FoundVersion { path: p3.clone(), name: "GE-Proton99-72", install: true })
+    c.snap.proton.versions.push(gn.contract.ProtonVersion { path: p3.clone(), name: "GE-Proton99-72", removable: true })
+    c.tick()
+    assert pg_sizes_jobs(c) == 1u64
+    pg_turn(mut c, lab, ex)
+    assert c.snap.proton.versions.len() == 3u64 && c.snap.proton.versions[2].size == Option.Some(expected3)
+    let f4 = "GE-Proton99-73-x86_64"
+    pg_version(place, f4)
+    let p4 = gn.os.join(place.clone(), f4.clone())
+    let expected4 = pg_dir_size(p4.clone())
+    c.proton.versions.push(FoundVersion { path: p4.clone(), name: "GE-Proton99-73", install: true })
+    c.snap.proton.versions.push(gn.contract.ProtonVersion { path: p4.clone(), name: "GE-Proton99-73", removable: true })
+    c.proton.watched = false
+    c.tick()
+    assert pg_sizes_jobs(c) == 0u64 && c.snap.proton.versions[3].size is .None
+    c.proton.watched = true
+    c.tick()
+    assert pg_sizes_jobs(c) == 1u64
+    pg_turn(mut c, lab, ex)
+    assert c.snap.proton.versions[3].size == Option.Some(expected4)
+}
+
+fn pg_tar_dotdot(dir: str, folder: str) -> Vec<u8> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let stage = "$dir/dd-stage-${random_text(4u64)}"
+    pg_version(stage.clone(), folder.clone())
+    let out = "$dir/dd-${random_text(4u64)}.tar.gz"
+    let transform = "--transform=s|^${folder}|../${folder}|"
+    let (code, _) = try { gn.os.Desk.run("", ["tar".clone(), transform, "-czf".clone(), out.clone(), "-C".clone(), stage, folder.clone()], 0)? } catch { _ => (-1i64, "") }
+    assert code == 0i64
+    try { std.sys.Fs.read(out)? } catch { _ => [] }
+}
+
+fn pg_tar_absolute(dir: str, folder: str) -> Vec<u8> needs { gn.os.Desk, std.sys.Fs, std.sys.Random } {
+    let stage = "$dir/abs-stage-${random_text(4u64)}"
+    pg_version(stage.clone(), folder.clone())
+    let out = "$dir/abs-${random_text(4u64)}.tar.gz"
+    let full = "$stage/$folder"
+    let (code, _) = try { gn.os.Desk.run("", ["tar".clone(), "-czPf".clone(), out.clone(), full], 0)? } catch { _ => (-1i64, "") }
+    assert code == 0i64
+    try { std.sys.Fs.read(out)? } catch { _ => [] }
+}
+
+fn pg_expect_fail(dir: str, folder: str, r: gn.contract.ProtonResult, expected: gn.contract.ProtonProblem) needs { std.sys.Fs } {
+    assert r.problem == Option.Some(expected)
+    assert !(std.sys.Fs.exists("$dir/data/proton/$folder") ?? false)
+    assert !pg_leftovers(dir)
+}
+
+fn pg_bad_archives_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    let repo = "GloriousEggroll/proton-ge-custom"
+    let f1 = "GE-Proton99-10-x86_64"
+    let b1 = pg_tar_dotdot(dir, f1)
+    let n1 = b1.len()
+    let h1 = pg_sha(b1.clone())
+    let r1 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$f1.tar.gz", b1, h1, n1)
+    pg_expect_fail(dir, f1, r1, .BadArchive)
+
+    let f2 = "GE-Proton99-11-x86_64"
+    let b2 = pg_tar_absolute(dir, f2)
+    let n2 = b2.len()
+    let h2 = pg_sha(b2.clone())
+    let r2 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$f2.tar.gz", b2, h2, n2)
+    pg_expect_fail(dir, f2, r2, .BadArchive)
+
+    let f3 = "GE-Proton99-12-x86_64"
+    let st3 = "$dir/two-stage-${random_text(4u64)}"
+    pg_version(st3.clone(), f3.clone())
+    pg_put("$st3/Other/x", "x")
+    let b3 = pg_tar(dir, false, [], st3, [f3.clone(), "Other".clone()])
+    let n3 = b3.len()
+    let h3 = pg_sha(b3.clone())
+    let r3 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$f3.tar.gz", b3, h3, n3)
+    pg_expect_fail(dir, f3, r3, .BadArchive)
+
+    let f4 = "GE-Proton99-13-x86_64"
+    let st4 = "$dir/nov-stage-${random_text(4u64)}"
+    pg_put("$st4/$f4/only", "x")
+    let b4 = pg_tar(dir, false, [], st4, [f4.clone()])
+    let n4 = b4.len()
+    let h4 = pg_sha(b4.clone())
+    let r4 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$f4.tar.gz", b4, h4, n4)
+    pg_expect_fail(dir, f4, r4, .BadArchive)
+
+    let f5 = "GE-Proton99-14-x86_64"
+    let st5 = "$dir/top-stage-${random_text(4u64)}"
+    pg_version(st5.clone(), "Other".clone())
+    let b5 = pg_tar(dir, false, [], st5, ["Other".clone()])
+    let n5 = b5.len()
+    let h5 = pg_sha(b5.clone())
+    let r5 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$f5.tar.gz", b5, h5, n5)
+    pg_expect_fail(dir, f5, r5, .BadArchive)
+
+    let b6 = std.bytes.of_str("not a tar archive")
+    let n6 = b6.len()
+    let h6 = pg_sha(b6.clone())
+    let f6 = "GE-Proton99-15-x86_64"
+    let r6 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$f6.tar.gz", b6, h6, n6)
+    pg_expect_fail(dir, f6, r6, .BadArchive)
+
+    let f7 = "GE-Proton99-16-x86_64"
+    let b7 = pg_archive(dir, f7, false)
+    let n7 = b7.len()
+    let h7 = pg_sha(b7.clone())
+    let r7 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$f7.tar.gz", b7.clone(), h7.clone(), n7 + 10u64)
+    pg_expect_fail(dir, f7, r7, .WrongChecksum)
+    let r8 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$f7.tar.gz", b7, h7, n7 - 10u64)
+    pg_expect_fail(dir, f7, r8, .WrongChecksum)
+}
+
+fn pg_safe_link_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    let repo = "GloriousEggroll/proton-ge-custom"
+    let folder = "GE-Proton99-20-x86_64"
+    let stage = "$dir/safe-stage-${random_text(4u64)}"
+    pg_version(stage.clone(), folder.clone())
+    pg_put("$stage/$folder/lib/foo", "hi")
+    let _ = try { std.sys.Fs.make_dir_all("$stage/$folder/bin")?; std.sys.Fs.symlink("../lib/foo".clone(), "$stage/$folder/bin/foo".clone())?; true } catch { _ => false }
+    let bytes = pg_tar(dir, false, [], stage, [folder.clone()])
+    let size = bytes.len()
+    let sha = pg_sha(bytes.clone())
+    let r = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$folder.tar.gz", bytes, sha, size)
+    assert r.problem is .None && r.name == "GE-Proton99-20"
+    assert (try { std.sys.Fs.read_text("$dir/data/proton/$folder/bin/foo")? } catch { _ => "" }) == "hi"
+    assert !pg_leftovers(dir)
+}
+
+fn pg_escape_link_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    let repo = "GloriousEggroll/proton-ge-custom"
+    pg_put("$dir/data/outside/keep", "")
+    let folder = "GE-Proton99-21-x86_64"
+    let stage = "$dir/esc-stage-${random_text(4u64)}"
+    pg_version(stage.clone(), folder.clone())
+    let _ = try { std.sys.Fs.symlink("../../outside".clone(), "$stage/$folder/escape".clone())?; true } catch { _ => false }
+    let other = "$dir/esc-other-${random_text(4u64)}"
+    pg_put("$other/evil", "evil")
+    let out = "$dir/esc-${random_text(4u64)}.tar.gz"
+    let transform = "--transform=s|^evil$|$folder/escape/written|"
+    let (code, _) = try { gn.os.Desk.run("", ["tar".clone(), transform, "-czf".clone(), out.clone(), "-C".clone(), stage.clone(), folder.clone(), "-C".clone(), other.clone(), "evil".clone()], 0)? } catch { _ => (-1i64, "") }
+    assert code == 0i64
+    let bytes = try { std.sys.Fs.read(out)? } catch { _ => [] }
+    let size = bytes.len()
+    let sha = pg_sha(bytes.clone())
+    let r = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$folder.tar.gz", bytes, sha, size)
+    pg_expect_fail(dir, folder, r, .BadArchive)
+    assert !(std.sys.Fs.exists("$dir/data/outside/written") ?? false)
+    assert !(std.sys.Fs.exists("$dir/data/proton/$folder") ?? false)
+
+    let folder2 = "GE-Proton99-22-x86_64"
+    let stage2 = "$dir/abs-link-stage-${random_text(4u64)}"
+    pg_version(stage2.clone(), folder2.clone())
+    let _ = try { std.sys.Fs.symlink("/absolute/target".clone(), "$stage2/$folder2/escape".clone())?; true } catch { _ => false }
+    let bytes2 = pg_tar(dir, false, [], stage2, [folder2.clone()])
+    let size2 = bytes2.len()
+    let sha2 = pg_sha(bytes2.clone())
+    let r2 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, "T", "$folder2.tar.gz", bytes2, sha2, size2)
+    pg_expect_fail(dir, folder2, r2, .BadArchive)
+}
+
+fn pg_network_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Net } {
+    let c = pg_core(dir, base, path_env)
+    let repo = "GloriousEggroll/proton-ge-custom"
+    let tag = "T"
+    let slow = "GE-Proton99-30-x86_64"
+    let b1 = pg_archive(dir, slow, false)
+    let n1 = b1.len()
+    let h1 = pg_sha(b1.clone())
+    pg_offer(shelf, tag.clone(), repo.clone(), "$slow.tar.gz".clone(), b1, h1, n1)
+    pg_mode(shelf, "/$repo/releases/download/$tag/$slow.tar.gz", "trickle")
+    pg_command(mut c, .Refresh, lab, ex)
+    pg_command(mut c, .Install { source: "ge-proton", tag: "T" }, lab, ex)
+    assert c.snap.proton.result.problem is .None && c.snap.proton.result.name == "GE-Proton99-30"
+    assert std.sys.Fs.exists("$dir/data/proton/$slow/proton") ?? false
+    assert !pg_leftovers(dir)
+
+    let stall = "GE-Proton99-31-x86_64"
+    let b2 = pg_archive(dir, stall, false)
+    let n2 = b2.len()
+    let h2 = pg_sha(b2.clone())
+    pg_offer(shelf, tag.clone(), repo.clone(), "$stall.tar.gz".clone(), b2, h2, n2)
+    pg_mode(shelf, "/$repo/releases/download/$tag/$stall.tar.gz", "stall")
+    c.getter.idle_ms = 300u32
+    pg_command(mut c, .Refresh, lab, ex)
+    let from = std.sys.Clock.now()
+    pg_command(mut c, .Install { source: "ge-proton", tag: "T" }, lab, ex)
+    assert std.sys.Clock.now() - from < 5_000_000_000u64
+    pg_expect_fail(dir, stall, c.snap.proton.result.clone(), .Offline)
+
+    let cut = "GE-Proton99-32-x86_64"
+    let b3 = pg_archive(dir, cut, false)
+    let n3 = b3.len()
+    let h3 = pg_sha(b3.clone())
+    pg_offer(shelf, tag.clone(), repo.clone(), "$cut.tar.gz".clone(), b3, h3, n3)
+    pg_mode(shelf, "/$repo/releases/download/$tag/$cut.tar.gz", "cut")
+    c.getter.idle_ms = 2_000u32
+    pg_command(mut c, .Refresh, lab, ex)
+    pg_command(mut c, .Install { source: "ge-proton", tag: "T" }, lab, ex)
+    assert c.snap.proton.result.problem is .Some(_)
+    assert !(std.sys.Fs.exists("$dir/data/proton/$cut") ?? false) && !pg_leftovers(dir)
+
+    let big = "GE-Proton99-33-x86_64"
+    let b4 = pg_archive(dir, big, false)
+    let n4 = b4.len()
+    let h4 = pg_sha(b4.clone())
+    let r4 = pg_install_single(mut c, shelf, lab, ex, "ge-proton", repo, tag.clone(), "$big.tar.gz", b4, h4, n4 - 10u64)
+    pg_expect_fail(dir, big, r4, .WrongChecksum)
+
+    let off = "GE-Proton99-34-x86_64"
+    let b5 = pg_archive(dir, off, false)
+    let n5 = b5.len()
+    let h5 = pg_sha(b5.clone())
+    pg_offer(shelf, tag.clone(), repo.clone(), "$off.tar.gz".clone(), b5, h5, n5)
+    pg_command(mut c, .Refresh, lab, ex)
+    c.getter.api = pg_closed_base()
+    pg_command(mut c, .Install { source: "ge-proton", tag: "T" }, lab, ex)
+    pg_expect_fail(dir, off, c.snap.proton.result.clone(), .Offline)
+    c.getter.api = base.clone()
+
+    let bad = "GE-Proton99-35-x86_64"
+    let b6 = pg_archive(dir, bad, false)
+    let n6 = b6.len()
+    let h6 = pg_sha(b6.clone())
+    pg_route(shelf, "/repos/$repo/releases", std.bytes.of_str(pg_release_json(tag.clone(), "$bad.tar.gz".clone(), n6, h6, repo.clone())))
+    pg_command(mut c, .Refresh, lab, ex)
+    pg_command(mut c, .Install { source: "ge-proton", tag: "T" }, lab, ex)
+    pg_expect_fail(dir, bad, c.snap.proton.result.clone(), .BadRelease)
+}
+
+fn pg_cancel_wait_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    let repo = "GloriousEggroll/proton-ge-custom"
+    let fa = "GE-Proton99-40-x86_64"
+    let fb = "GE-Proton99-41-x86_64"
+    let fc = "GE-Proton99-42-x86_64"
+    let ba = pg_archive(dir, fa, false)
+    let bb = pg_archive(dir, fb, false)
+    let bc = pg_archive(dir, fc, false)
+    let na = ba.len()
+    let nb = bb.len()
+    let nc = bc.len()
+    let ha = pg_sha(ba.clone())
+    let hb = pg_sha(bb.clone())
+    let hc = pg_sha(bc.clone())
+    let json = "[${pg_release_obj("A", "$fa.tar.gz", na, ha, repo)},${pg_release_obj("B", "$fb.tar.gz", nb, hb, repo)},${pg_release_obj("C", "$fc.tar.gz", nc, hc, repo)}]"
+    pg_route(shelf, "/repos/$repo/releases", std.bytes.of_str(json))
+    pg_route(shelf, "/$repo/releases/download/A/$fa.tar.gz", ba)
+    pg_route(shelf, "/$repo/releases/download/B/$fb.tar.gz", bb)
+    pg_route(shelf, "/$repo/releases/download/C/$fc.tar.gz", bc)
+    pg_command(mut c, .Browse, lab, ex)
+    c.handle(.Command(.Proton(.Install { source: "ge-proton", tag: "A" })))
+    c.handle(.Command(.Proton(.Install { source: "ge-proton", tag: "B" })))
+    c.handle(.Command(.Proton(.Install { source: "ge-proton", tag: "C" })))
+    assert c.getter.active is .Some(a) && a.job.release.tag == "A"
+    assert c.getter.waiting.len() == 2u64 && c.getter.waiting[0].release.tag == "B" && c.getter.waiting[1].release.tag == "C"
+    c.handle(.Command(.Proton(.CancelInstall { source: "ge-proton", tag: "B" })))
+    assert c.getter.waiting.len() == 1u64 && c.getter.waiting[0].release.tag == "C"
+    c.handle(.Command(.Proton(.CancelInstall { source: "ge-proton", tag: "A" })))
+    assert c.getter.stop != 0u64
+    c.publish()
+    let rels = c.snap.proton.sources[0].releases.clone()
+    let a_none = false
+    let b_none = false
+    let c_wait = false
+    for r in rels {
+        if r.tag == "A" && r.progress is .None { a_none = true }
+        if r.tag == "B" && r.progress is .None { b_none = true }
+        if r.tag == "C" && r.progress is .Some(p) && p.phase is .Waiting { c_wait = true }
+    }
+    assert a_none && b_none && c_wait
+    pg_turn(mut c, lab, ex)
+    let r = c.snap.proton.result.clone()
+    assert r.run == 1u64 && r.name == "GE-Proton99-42" && r.problem is .None
+    assert !(std.sys.Fs.exists("$dir/data/proton/$fa") ?? false)
+    assert !(std.sys.Fs.exists("$dir/data/proton/$fb") ?? false)
+    assert std.sys.Fs.exists("$dir/data/proton/$fc/proton") ?? false
+    assert pg_asked(shelf, "/$repo/releases/download/A/$fa.tar.gz") == 0u64
+    assert pg_asked(shelf, "/$repo/releases/download/B/$fb.tar.gz") == 0u64
+    assert pg_asked(shelf, "/$repo/releases/download/C/$fc.tar.gz") == 1u64
+    assert !pg_leftovers(dir)
+}
+
+fn pg_cancel_download_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    c.getter.idle_ms = 5_000u32
+    let repo = "GloriousEggroll/proton-ge-custom"
+    let fa = "GE-Proton99-50-x86_64"
+    let fb = "GE-Proton99-51-x86_64"
+    let ba = pg_archive(dir, fa, false)
+    let bb = pg_archive(dir, fb, false)
+    let na = ba.len()
+    let nb = bb.len()
+    let ha = pg_sha(ba.clone())
+    let hb = pg_sha(bb.clone())
+    let json = "[${pg_release_obj("A", "$fa.tar.gz", na, ha, repo)},${pg_release_obj("B", "$fb.tar.gz", nb, hb, repo)}]"
+    pg_route(shelf, "/repos/$repo/releases", std.bytes.of_str(json))
+    pg_route(shelf, "/$repo/releases/download/A/$fa.tar.gz", ba)
+    pg_route(shelf, "/$repo/releases/download/B/$fb.tar.gz", bb)
+    pg_mode(shelf, "/$repo/releases/download/A/$fa.tar.gz", "stall")
+    pg_command(mut c, .Browse, lab, ex)
+    c.handle(.Command(.Proton(.Install { source: "ge-proton", tag: "A" })))
+    c.handle(.Command(.Proton(.Install { source: "ge-proton", tag: "B" })))
+    let jobs = std.mem.take(mut c.long)
+    scope {
+        let work = fork { for j in jobs { if j is .ProtonGet(g) { get_job(g, ex) } } }
+        let from = std.sys.Clock.now()
+        let seen = false
+        while !seen && std.sys.Clock.now() - from < 10_000_000_000u64 {
+            pg_pump(mut c, lab, ex)
+            if c.getter.active is .Some(a) && a.phase is .Downloading && a.done > 0u64 { seen = true; break }
+            let _ = try { std.tasks.sleep(std.time.millis(5))?; true } catch { _ => false }
+        }
+        assert seen
+        c.publish()
+        let rels = c.snap.proton.sources[0].releases.clone()
+        let a_dl = false
+        let b_wait = false
+        for r in rels {
+            if r.tag == "A" && r.progress is .Some(p) && p.phase is .Downloading && p.done > 0u64 && p.total == na { a_dl = true }
+            if r.tag == "B" && r.progress is .Some(p) && p.phase is .Waiting { b_wait = true }
+        }
+        assert a_dl && b_wait
+        c.handle(.Command(.Proton(.CancelInstall { source: "ge-proton", tag: "A" })))
+        pg_pump(mut c, lab, ex)
+        assert c.snap.proton.result.run == 0u64
+        std.tasks.Task.join_ok(move work)
+    }
+    pg_turn(mut c, lab, ex)
+    let r = c.snap.proton.result.clone()
+    assert r.run == 1u64 && r.name == "GE-Proton99-51" && r.problem is .None
+    assert !(std.sys.Fs.exists("$dir/data/proton/$fa") ?? false)
+    assert std.sys.Fs.exists("$dir/data/proton/$fb/proton") ?? false
+    assert pg_asked(shelf, "/$repo/releases/download/A/$fa.tar.gz") == 1u64
+    assert pg_asked(shelf, "/$repo/releases/download/B/$fb.tar.gz") == 1u64
+    assert !pg_leftovers(dir)
+}
+
+fn pg_cancel_check_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    let repo = "GloriousEggroll/proton-ge-custom"
+    let folder = "GE-Proton99-52-x86_64"
+    let pad = try { std.sys.Random.bytes(32_000_000u64)? } catch { _ => Vec.zeroed_u8(32_000_000u64) }
+    let bytes = pg_padded_archive(dir, folder, pad)
+    let size = bytes.len()
+    let sha = pg_sha(bytes.clone())
+    pg_offer(shelf, "T".clone(), repo.clone(), "$folder.tar.gz".clone(), bytes, sha, size)
+    pg_command(mut c, .Browse, lab, ex)
+    c.handle(.Command(.Proton(.Install { source: "ge-proton", tag: "T" })))
+    let jobs = std.mem.take(mut c.long)
+    scope {
+        let work = fork { for j in jobs { if j is .ProtonGet(g) { get_job(g, ex) } } }
+        let from = std.sys.Clock.now()
+        let seen = false
+        while !seen && std.sys.Clock.now() - from < 20_000_000_000u64 {
+            pg_pump(mut c, lab, ex)
+            if c.getter.active is .Some(a) && a.phase is .Checking { seen = true; break }
+            let _ = try { std.tasks.sleep(std.time.millis(1))?; true } catch { _ => false }
+        }
+        assert seen
+        c.handle(.Command(.Proton(.CancelInstall { source: "ge-proton", tag: "T" })))
+        pg_pump(mut c, lab, ex)
+        std.tasks.Task.join_ok(move work)
+    }
+    pg_turn(mut c, lab, ex)
+    assert c.snap.proton.result.run == 0u64
+    assert !(std.sys.Fs.exists("$dir/data/proton/$folder") ?? false)
+    assert pg_asked(shelf, "/$repo/releases/download/T/$folder.tar.gz") == 1u64
+    assert !pg_leftovers(dir)
+}
+
+fn pg_cancel_unpack_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    let repo = "GloriousEggroll/proton-ge-custom"
+    let folder = "GE-Proton99-53-x86_64"
+    let bytes = pg_padded_archive(dir, folder, Vec.zeroed_u8(128_000_000u64))
+    let size = bytes.len()
+    let sha = pg_sha(bytes.clone())
+    pg_offer(shelf, "T".clone(), repo.clone(), "$folder.tar.gz".clone(), bytes, sha, size)
+    pg_command(mut c, .Browse, lab, ex)
+    c.handle(.Command(.Proton(.Install { source: "ge-proton", tag: "T" })))
+    let jobs = std.mem.take(mut c.long)
+    scope {
+        let work = fork { for j in jobs { if j is .ProtonGet(g) { get_job(g, ex) } } }
+        let from = std.sys.Clock.now()
+        let extracting = false
+        while !extracting && std.sys.Clock.now() - from < 20_000_000_000u64 {
+            pg_pump(mut c, lab, ex)
+            if c.getter.active is .Some(a) && a.phase is .Unpacking && pg_temp_has("$dir/data/proton", folder.clone(), "pad".clone()) { extracting = true; break }
+            let _ = try { std.tasks.sleep(std.time.millis(1))?; true } catch { _ => false }
+        }
+        assert extracting
+        c.handle(.Command(.Proton(.CancelInstall { source: "ge-proton", tag: "T" })))
+        pg_pump(mut c, lab, ex)
+        std.tasks.Task.join_ok(move work)
+    }
+    pg_turn(mut c, lab, ex)
+    assert c.snap.proton.result.run == 0u64
+    assert !(std.sys.Fs.exists("$dir/data/proton/$folder") ?? false)
+    assert pg_asked(shelf, "/$repo/releases/download/T/$folder.tar.gz") == 1u64
+    assert !pg_leftovers(dir)
+}
+
+fn pg_remove_refusals_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    let c = pg_core(dir, base, path_env)
+    let place = "$dir/data/proton"
+    let nonver = "GE-Proton99-80-x86_64"
+    pg_put("$place/$nonver/file", "x")
+    pg_command(mut c, .Remove("$place/$nonver".clone()), lab, ex)
+    assert c.snap.proton.result.removed == false && c.snap.proton.result.problem == Option.Some(gn.contract.ProtonProblem.NotRemovable)
+    assert std.sys.Fs.exists("$place/$nonver/file") ?? false
+
+    let linked = "GE-Proton99-81-x86_64"
+    pg_version("$dir/outside-version", linked)
+    let _ = try { std.sys.Fs.symlink("$dir/outside-version/$linked".clone(), "$place/$linked".clone())?; true } catch { _ => false }
+    pg_command(mut c, .Remove("$place/$linked".clone()), lab, ex)
+    assert c.snap.proton.result.problem == Option.Some(gn.contract.ProtonProblem.NotRemovable)
+    assert std.sys.Fs.exists("$dir/outside-version/$linked/proton") ?? false
+
+    let outside = "GE-Proton99-82-x86_64"
+    pg_version("$dir/outside-version", outside)
+    pg_command(mut c, .Remove("$dir/outside-version/$outside".clone()), lab, ex)
+    assert c.snap.proton.result.problem == Option.Some(gn.contract.ProtonProblem.NotRemovable)
+    assert std.sys.Fs.exists("$dir/outside-version/$outside/proton") ?? false
+
+    let system_folder = "GE-Proton99-86-x86_64"
+    pg_version("$dir/system", system_folder)
+    c.proton.places = [ToolFolder { path: "$dir/system", install: false, store: "Store" }]
+    pg_command(mut c, .Remove("$dir/system/$system_folder".clone()), lab, ex)
+    assert c.snap.proton.result.problem == Option.Some(gn.contract.ProtonProblem.NotRemovable)
+    assert std.sys.Fs.exists("$dir/system/$system_folder/proton") ?? false
+
+    let nested = "GE-Proton99-83-x86_64"
+    pg_version("$place/sub", nested)
+    pg_command(mut c, .Remove("$place/sub/$nested".clone()), lab, ex)
+    assert c.snap.proton.result.problem == Option.Some(gn.contract.ProtonProblem.NotRemovable)
+    assert std.sys.Fs.exists("$place/sub/$nested/proton") ?? false
+
+    pg_command(mut c, .Remove("$place/GE-Proton99-84-x86_64".clone()), lab, ex)
+    assert c.snap.proton.result.problem == Option.Some(gn.contract.ProtonProblem.NotRemovable)
+    pg_command(mut c, .Remove(nonver.clone()), lab, ex)
+    assert c.snap.proton.result.problem == Option.Some(gn.contract.ProtonProblem.NotRemovable)
+
+    let fallback = "GE-Proton99-85-x86_64"
+    pg_version(place, fallback)
+    let fpath = gn.os.join(place.clone(), fallback.clone())
+    c.proton.chosen = Option.Some(fpath.clone())
+    c.proton.versions = [FoundVersion { path: fpath.clone(), name: "GE-Proton99-85", install: true }]
+    pg_command(mut c, .Remove(fpath.clone()), lab, ex)
+    let r = c.snap.proton.result.clone()
+    assert r.removed && r.problem is .None && r.name == "GE-Proton99-85" && r.store.is_empty()
+    assert !(std.sys.Fs.exists(fpath) ?? false)
+    assert c.proton.chosen == Option.Some(gn.os.join(place, fallback))
+    assert !pg_leftovers(dir)
+}
+
+fn pg_remove_in_use_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Env } {
+    let c = pg_core(dir, base, path_env)
+    let place = "$dir/data/proton"
+    let folder = "GE-Proton99-90-x86_64"
+    pg_version(place, folder)
+    let path = gn.os.join(place.clone(), folder.clone())
+    // Not `sleep`: some systems have all of coreutils in one program, which does not run under another name.
+    let shell = pg_find_on_path("bash")
+    assert !shell.is_empty()
+    let bin = try { std.sys.Fs.read(shell)? } catch { _ => [] }
+    assert !bin.is_empty()
+    let exe = "$path/proton"
+    let _ = try { std.sys.Fs.write(exe.clone(), bin)?; gn.os.Native.chmod(exe.clone(), 493u32); true } catch { _ => false }
+    let pid = try { gn.os.Desk.spawn("", [exe.clone(), "-c", "for i in {1..200}; do sleep 0.1; done"])? } catch { _ => 0u32 }
+    assert pid != 0u32
+    let running = false
+    for _ in 0..300u64 {
+        let procs = try { gn.os.Desk.processes([])? } catch { _ => [] }
+        if procs.any(|p| !p.exe.is_empty() && gn.contract.path_holds(path.clone(), p.exe.clone())) { running = true; break }
+        let _ = try { std.tasks.sleep(std.time.millis(10))?; true } catch { _ => false }
+    }
+    assert running
+    c.proton.chosen = Option.Some(path.clone())
+    c.proton.versions = [FoundVersion { path: path.clone(), name: "GE-Proton99-90", install: true }]
+    pg_command(mut c, .Remove(path.clone()), lab, ex)
+    let r1 = c.snap.proton.result.clone()
+    assert r1.run == 1u64 && !r1.removed && r1.problem == Option.Some(gn.contract.ProtonProblem.VersionInUse) && r1.name == "GE-Proton99-90"
+    assert std.sys.Fs.exists("$path/proton") ?? false
+    assert c.proton.versions.any(|v| v.path == path)
+    let _ = try { gn.os.Desk.stop(pid)?; true } catch { _ => false }
+    let gone = false
+    for _ in 0..300u64 {
+        let procs = try { gn.os.Desk.processes([])? } catch { _ => [] }
+        if !procs.any(|p| !p.exe.is_empty() && gn.contract.path_holds(path.clone(), p.exe.clone())) { gone = true; break }
+        let _ = try { std.tasks.sleep(std.time.millis(10))?; true } catch { _ => false }
+    }
+    assert gone
+    pg_command(mut c, .Remove(path.clone()), lab, ex)
+    let r2 = c.snap.proton.result.clone()
+    assert r2.run == 2u64 && r2.removed && r2.problem is .None && r2.name == "GE-Proton99-90"
+    assert !(std.sys.Fs.exists(path) ?? false)
+    assert c.proton.chosen == Option.Some(gn.os.join(place, folder))
+    assert !pg_leftovers(dir)
+}
+
+fn pg_real_case(dir: str, shelf: std.sync.Shared<std.sync.Mutex<PgShelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, path_env: str, base: str, archive: str) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks, std.sys.Env, std.sys.Stdio } {
+    let leaf = gn.contract.leaf_of(archive.clone())
+    let n = leaf.len()
+    assert n > 7u64
+    let folder = leaf[0u64..n - 7u64].clone()
+    let cachy = gn.text.lower(folder.clone()).starts_with("proton-cachyos")
+    let source = if cachy { "proton-cachyos" } else { "ge-proton" }
+    let repo = if cachy { "CachyOS/proton-cachyos" } else { "GloriousEggroll/proton-ge-custom" }
+    let tag = if cachy { "cachyos-real-slr" } else { folder.clone() }
+    let info = hash_in_parts(archive.clone(), { => false })
+    let .Some((size, sha)) = info else { assert false; return }
+    let (tcode, listing) = try { gn.os.Desk.run("", ["env".clone(), "LC_ALL=C".clone(), "tar".clone(), "-tf".clone(), archive.clone()], 0u64)? } catch { _ => (-1i64, "") }
+    assert tcode == 0i64
+    let lines = listing.lines().len()
+    assert lines > 9000u64
+    pg_route(shelf, "/repos/$repo/releases", std.bytes.of_str(pg_release_json(tag.clone(), leaf.clone(), size, sha, repo.clone())))
+    pg_file_route(shelf, "/$repo/releases/download/$tag/$leaf", archive.clone())
+    let c = pg_core(dir, base, path_env)
+    c.getter.idle_ms = 60_000u32
+    c.proton.chosen = Option.Some("/old/GE-Proton10-34")
+    pg_command(mut c, .Browse, lab, ex)
+    let from = std.sys.Clock.now()
+    pg_command(mut c, .Install { source: source.clone(), tag: tag.clone() }, lab, ex)
+    let elapsed_ns = std.sys.Clock.now() - from
+    let r = c.snap.proton.result.clone()
+    assert r.run == 1u64 && r.name == gn.proton.short_name(folder.clone()) && !r.removed && r.problem is .None && r.store.is_empty()
+    assert std.sys.Fs.exists("$dir/data/proton/$folder/proton") ?? false
+    assert c.proton.chosen == Option.Some("/old/GE-Proton10-34")
+    assert !pg_leftovers(dir)
+    let status = try { std.sys.Fs.read_text("/proc/self/status")? } catch { _ => "" }
+    let hwm = ""
+    let rss = ""
+    for line in status.lines() {
+        if line.starts_with("VmHWM:") { hwm = line.trim().clone() }
+        if line.starts_with("VmRSS:") { rss = line.trim().clone() }
+    }
+    let text = "archive=$leaf size=$size tar_lines=$lines elapsed_ns=$elapsed_ns elapsed_ms=${elapsed_ns / 1_000_000u64} $hwm $rss"
+    std.sys.Stdio.eprintln(text.clone())
+    if std.sys.Env.var_non_empty("GAMENODE_PROTON_REAL_OUT") is .Some(out) {
+        let _ = try { std.sys.Fs.write(out, std.bytes.of_str(text.clone()))?; true } catch { _ => false }
+    }
+}
+
+test "the sources are read once in ten minutes and mark what is installed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .Sources)? }
+    }
+}
+
+test "a good archive is installed into the place and the default does not change" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .Good)? }
+    }
+}
+
+test "a wrong hash leaves no folder and no download behind" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .WrongHash)? }
+    }
+}
+
+test "a version is removed whole and its default stays set" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .Remove)? }
+    }
+}
+
+test "source failures keep the last good list and have their own states" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .SourceProblems)? }
+    }
+}
+
+test "an xz archive is installed after the xz program is found" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .GoodXz)? }
+    }
+}
+
+test "the checks before a download refuse no room, an existing version and missing programs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .Prechecks)? }
+    }
+}
+
+test "the place is chosen and filled, and the store of the place is in the result" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .Places)? }
+    }
+}
+
+test "leftovers older than a day go when the page opens and younger ones stay" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .Clean)? }
+    }
+}
+
+test "sizes run one at a time, cache by path and change time, and fill the snapshot" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .Sizes)? }
+    }
+}
+
+test "unsafe, damaged and wrongly sized archives leave nothing and are refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .BadArchives)? }
+    }
+}
+
+test "relative links that stay inside the version are kept" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .SafeLink)? }
+    }
+}
+
+test "an archive cannot write outside through a link" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .EscapeLink)? }
+    }
+}
+
+test "a slow server goes on and a stopped, cut, too large, offline or missing file fails" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .Network)? }
+    }
+}
+
+test "cancelling a waiting or running install starts only the next queued one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .CancelWait)? }
+    }
+}
+
+test "cancelling a download deletes its files and starts the next version" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .CancelDownload)? }
+    }
+}
+
+test "cancelling while checking the hash leaves nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .CancelCheck)? }
+    }
+}
+
+test "cancelling while tar unpacks stops it and leaves nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .CancelUnpack)? }
+    }
+}
+
+test "removal refuses links, outside folders, non-versions and accepts the app folder" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .RemoveRefusals)? }
+    }
+}
+
+test "removal refuses a version in use and works after the program ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-get")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-get") } { pg_with(temp.path(), .RemoveInUse)? }
+    }
+}
+
+test "a real archive installs from a local server when GAMENODE_PROTON_REAL is set" {
+    provide { std.sys.Host, std.tasks.PoolTasks, gn.os.Native, gn.net.Native } {
+        let archive = std.sys.Env.var_non_empty("GAMENODE_PROTON_REAL") ?? ""
+        if archive.is_empty() || std.os.windows() { return }
+        let temp = std.r#test.TempDir.with_prefix("gn-proton-real")?
+        defer temp.close()?
+        provide { gn.net.Http.Live, gn.os.Desk.Live("${temp.path()}/private", "gn-proton-real") } { pg_with(temp.path(), .Real(archive))? }
+    }
+}
+
+fn pg_listed(kind: str, name: str) -> str { "${kind}rwxr-xr-x 0/0 0 2026-12-27 10:00 $name" }
+
+test "links of an archive cannot leave the version, also through another link" {
+    let file = pg_listed("-", "Top/proton")
+    let cases: Vec<(bool, Vec<str>)> = [
+        (true, [pg_listed("l", "Top/lib/a.so -> a.so.1"), pg_listed("l", "Top/lib/b -> ../share/b")])
+        (true, [pg_listed("d", "Top/lib/"), pg_listed("h", "Top/lib/c link to Top/proton")])
+        (false, [pg_listed("l", "Top/a -> ../x")])
+        (false, [pg_listed("l", "Top/a -> ../x -> y")])
+        (false, [pg_listed("l", "Top/self -> ."), pg_listed("l", "Top/self/sub -> ..")])
+        (false, [pg_listed("l", "Top/self -> ."), pg_listed("-", "Top/self/file")])
+        (false, [pg_listed("l", "Top/d/e/up -> ../.."), pg_listed("l", "Top/d/x -> e/up/../y")])
+        (false, [pg_listed("l", "Top/self -> ."), pg_listed("h", "Top/h link to Top/self/proton")])
+    ]
+    for (good, lines) in cases {
+        assert pg_links_safe("$file\n${std.text.join(lines, "\n")}\n", "Top") == good
+    }
+}

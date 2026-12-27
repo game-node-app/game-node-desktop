@@ -81,32 +81,45 @@ struct Input { url: str, sha256: str }
 @derive(std.Json)
 struct Contract { inputs: Map<str, Input> }
 @derive(std.Json)
+struct UmuInputs { version: str, inputs: Map<str, Input> }
+@derive(std.Json)
 struct Prepared { assets: Map<str, str> = Map.new(), stats: Map<str, str> = Map.new() }
 
 const HELPER: str = "helper_archive"
 const PROGRAM_WIN: str = "ludusavi.exe"
 const PROGRAM_LINUX: str = "ludusavi"
+const UMU_ARCHIVE: str = "umu_archive"
+const UMU_RUN: str = "umu-run"
+const UMU_VERSION: str = "version"
+const UMU_PROGRAM: str = "umu/umu-run"
 
 fn stat_key(path: str) -> str needs { std.sys.Fs } {
     let st = try { std.sys.Fs.stat(path)? } catch { _ => return "" }
     "${st.len}:${st.modified.ns}"
 }
 
-/// Extracts the single matching file `name` from a `.tar.gz` archive using `tar`.
-fn from_tar_gz(bytes: Vec<u8>, name: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
-    let dir = "${root()}/dist/download-tar"
-    let archive = "$dir/archive.tar.gz"
+/// Extracts the single matching file `name` from a tar archive using `tar`.
+fn from_tar_with(bytes: Vec<u8>, name: str, flag: str, label: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Stop } {
+    let raw = try { std.sys.Random.bytes(8u64)? } catch { _ => fail stop("the system gives no random numbers") }
+    let dir = "${root()}/dist/download-tar-${std.enc.hex_str(raw)}"
+    let archive = "$dir/archive.tar"
     let out_dir = "$dir/out"
     remove_folder(dir)?
     make_folder(out_dir)?
     save(archive, bytes)?
-    let _ = run(["tar", "-xzf", archive.clone(), "-C", out_dir.clone()], dir)?
+    let _ = run(["tar", flag.clone(), archive.clone(), "-C", out_dir.clone()], dir)?
     let found: Vec<str> = [f.clone() for f in files_in(out_dir)? if f == name || f.ends_with("/$name")]
-    if found.len() != 1u64 { remove_folder(dir)?; fail stop("the tar.gz archive must have one $name, and it has ${found.len()}") }
+    if found.len() != 1u64 { remove_folder(dir)?; fail stop("the $label archive must have one $name, and it has ${found.len()}") }
     let data = load("$out_dir/${found[0]}")?
     remove_folder(dir)?
     data
 }
+
+/// Extracts the single matching file `name` from a `.tar.gz` archive using `tar`.
+fn from_tar_gz(bytes: Vec<u8>, name: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Stop } { from_tar_with(bytes, name, "-xzf", "tar.gz")? }
+
+/// Extracts the single matching file `name` from a `.tar` archive using `tar`.
+fn from_tar(bytes: Vec<u8>, name: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Stop } { from_tar_with(bytes, name, "-xf", "tar")? }
 
 /// Whether the folder has what `packaging/<system>/backup-inputs.json` asks for, unchanged.
 fn is_prepared(dir: str, contract: str) -> bool needs { std.sys.Fs } {
@@ -123,7 +136,7 @@ fn is_prepared(dir: str, contract: str) -> bool needs { std.sys.Fs } {
 }
 
 /// Ludusavi copies the saves of DRM-free, store and emulated games, and its list names their places.
-fn backup_assets(dir: str, windows: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop } {
+fn backup_assets(dir: str, windows: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Stop } {
     let system = if windows { "windows" } else { "linux" }
     let program = if windows { PROGRAM_WIN.clone() } else { PROGRAM_LINUX.clone() }
     let contract = text_of("${root()}/packaging/$system/backup-inputs.json")?
@@ -149,4 +162,42 @@ fn backup_assets(dir: str, windows: bool) -> () needs { std.sys.Fs, std.sys.Env,
         stats.insert(f.0.clone(), stat_key("$dir/${f.0}"))
     }
     save("$dir/build-inputs.json", std.bytes.of_str("{\"contract\":$contract,\"assets\":${std.json.encode(sums)},\"stats\":${std.json.encode(stats)}}\n"))?
+}
+
+fn read_umu_contract(text: str) -> UmuInputs fails { Stop } {
+    try { std.json.decode<UmuInputs>(text)? } catch { std.json.Bad { .. } => fail stop("umu-inputs.json is not valid") }
+}
+
+/// Extracts `umu-run` from its archive, writes its version, and gives the program mode 0755.
+fn write_umu(dir: str, contract: str, version: str, archive: Vec<u8>) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Stop } {
+    let bin = from_tar(archive, UMU_PROGRAM)?
+    let ready: Vec<(str, Vec<u8>)> = [(UMU_RUN.clone(), bin), (UMU_VERSION.clone(), std.bytes.of_str("$version\n"))]
+    let sums: Map<str, str> = Map.new()
+    let stats: Map<str, str> = Map.new()
+    for f in ready {
+        save("$dir/${f.0}", f.1)?
+        if f.0 == UMU_RUN { let _ = run(["chmod", "755", "$dir/${f.0}"], root())? }
+        sums.insert(f.0.clone(), sum(f.1))
+        stats.insert(f.0.clone(), stat_key("$dir/${f.0}"))
+    }
+    save("$dir/build-inputs.json", std.bytes.of_str("{\"contract\":$contract,\"assets\":${std.json.encode(sums)},\"stats\":${std.json.encode(stats)}}\n"))?
+}
+
+/// umu-launcher starts Windows programs with Proton on Linux.
+fn umu_assets(dir: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Stop } {
+    let contract = text_of("${root()}/packaging/linux/umu-inputs.json")?
+    if is_prepared(dir, contract) { return }
+    let c = read_umu_contract(contract)?
+    let .Some(i) = c.inputs.lookup(UMU_ARCHIVE) else { fail stop("umu-inputs.json has no $UMU_ARCHIVE") }
+    let data = fetch(i.url, i.sha256)?
+    write_umu(dir, contract, c.version, data)?
+}
+
+/// Copies umu-launcher and its version beside the other tools of the app.
+fn stage_umu(top: str, out: str) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Stop } {
+    let cache = "$top/dist/umu-linux"
+    umu_assets(cache)?
+    copy_if_changed("$cache/$UMU_RUN", "$out/umu/$UMU_RUN")?
+    copy_if_changed("$cache/$UMU_VERSION", "$out/umu/$UMU_VERSION")?
+    let _ = run(["chmod", "755", "$out/umu/$UMU_RUN"], top)?
 }

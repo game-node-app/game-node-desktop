@@ -11,22 +11,73 @@
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-static int add_file(GnosBuffer *out, const char *path) {
-    char full[PATH_MAX], numbers[160];
+static int lower_ascii(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+/* A `.exe` name, in any case. */
+static int ends_exe(const char *name) {
+    size_t n = strlen(name);
+    return n >= 4 && name[n - 4] == '.' && lower_ascii(name[n - 3]) == 'e' && lower_ascii(name[n - 2]) == 'x' &&
+           lower_ascii(name[n - 1]) == 'e';
+}
+
+static const char *base_of(const char *path) {
+    const char *slash = strrchr(path, '/');
+    return slash != NULL ? slash + 1 : path;
+}
+
+static uint32_t le32(const unsigned char *b) {
+    return b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+static int read_at(int fd, off_t at, void *to, size_t len) {
+    size_t done = 0;
+    while (done < len) {
+        ssize_t got = pread(fd, (char *)to + done, len - done, at + (off_t)done);
+        if (got < 0) {
+            if (errno == EINTR) continue;
+            return 0;
+        }
+        if (got == 0) return 0;
+        done += (size_t)got;
+    }
+    return 1;
+}
+
+/* The DOS header and the PE signature are the marks of a Windows program. */
+static int is_pe(const char *path, off_t size) {
+    if (size < 64) return 0;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    unsigned char dos[64], mark[4];
+    int ok = read_at(fd, 0, dos, sizeof dos) && dos[0] == 'M' && dos[1] == 'Z';
+    uint32_t at = ok ? le32(dos + 60) : 0;
+    if (ok && (at < 64 || at > 16u * 1024u * 1024u || (uint64_t)at + 4 > (uint64_t)size)) ok = 0;
+    if (ok && (!read_at(fd, (off_t)at, mark, sizeof mark) || memcmp(mark, "PE\0\0", 4) != 0)) ok = 0;
+    close(fd);
+    return ok;
+}
+
+static int add_file(GnosBuffer *out, const char *path, int only_programs) {
+    char full[PATH_MAX], numbers[192];
     struct stat s;
     if (realpath(path, full) == NULL || stat(full, &s) != 0 || !S_ISREG(s.st_mode)) return 0;
     if (strpbrk(full, "\x1e\x1f") != NULL) return 0;
+    int exe = ends_exe(base_of(full));
+    int windows = exe && is_pe(full, s.st_size);
+    int program = exe ? windows : (s.st_mode & 0111) != 0;
+    if (only_programs && !program) return 0;
     gnos_buffer_text(out, full);
-    snprintf(numbers, sizeof numbers, "\x1flinux:%llu:%llu\x1f%llu\x1f%lld\x1f%d\x1f\x1f\x1f", (unsigned long long)s.st_dev,
-             (unsigned long long)s.st_ino, (unsigned long long)s.st_size, (long long)s.st_mtime, (s.st_mode & 0111) != 0);
+    snprintf(numbers, sizeof numbers, "\x1flinux:%llu:%llu\x1f%llu\x1f%lld\x1f%d\x1f\x1f\x1f\x1f%d", (unsigned long long)s.st_dev,
+             (unsigned long long)s.st_ino, (unsigned long long)s.st_size, (long long)s.st_mtime, program, windows);
     gnos_buffer_text(out, numbers);
     return 1;
 }
 
-int32_t gnos_inspect(const char *path, GnosBuffer *out) { return add_file(out, path) ? GNOS_OK : GNOS_ERR_NOT_FOUND; }
+int32_t gnos_inspect(const char *path, GnosBuffer *out) { return add_file(out, path, 0) ? GNOS_OK : GNOS_ERR_NOT_FOUND; }
 
 int32_t gnos_folder(const char *path, GnosBuffer *out) {
     char full[PATH_MAX];
@@ -52,10 +103,10 @@ static void walk(GnosBuffer *out, const char *dir, int depth, Walk *w) {
         if ((size_t)snprintf(path, sizeof path, "%s/%s", dir, e->d_name) >= sizeof path || lstat(path, &s) != 0) continue;
         if (S_ISDIR(s.st_mode)) {
             if (depth < 8) walk(out, path, depth + 1, w); else w->cut = 1;
-        } else if (S_ISREG(s.st_mode) && (s.st_mode & 0111) != 0) {
+        } else if (S_ISREG(s.st_mode) && (ends_exe(e->d_name) || (s.st_mode & 0111) != 0)) {
             size_t before = out->len;
             gnos_buffer_add(out, "\x1e", 1);
-            if (!add_file(out, path)) out->len = before;
+            if (!add_file(out, path, 1)) out->len = before;
         }
     }
     closedir(d);

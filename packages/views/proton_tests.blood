@@ -1,0 +1,775 @@
+/// The screens of Proton: the settings page, the game editor, starts and their problems.
+namespace gn.views
+
+fn make_proton_version(path: str, name: str, removable: bool = true, size: Option<u64> = .None, games: Vec<str> = []) -> gn.contract.ProtonVersion {
+    gn.contract.ProtonVersion { path: path.clone(), name: name.clone(), removable, size, games: games.clone() }
+}
+
+fn proton_source(id: str, name: str, state: gn.contract.ProtonSourceState, releases: Vec<gn.contract.ProtonRelease> = []) -> gn.contract.ProtonSource {
+    gn.contract.ProtonSource { id: id.clone(), name: name.clone(), page: "https://example.invalid/$id", state, releases: releases.clone() }
+}
+
+fn proton_release(source: str, tag: str, name: str, installed: bool = false, progress: Option<gn.contract.ProtonProgress> = .None) -> gn.contract.ProtonRelease {
+    gn.contract.ProtonRelease { source: source.clone(), tag: tag.clone(), name: name.clone(), date: 1_800_000_000, size: 350_000_000u64, installed, progress }
+}
+
+const GE: str = "/home/ana/.local/share/Steam/compatibilitytools.d/GE-Proton11-20"
+const OLD: str = "/home/ana/.local/share/Steam/compatibilitytools.d/GE-Proton10-34"
+const CACHY: str = "/usr/share/steam/compatibilitytools.d/Proton-CachyOS-11.0"
+
+fn proton_view() -> gn.contract.ProtonView {
+    gn.contract.ProtonView {
+        offered: true
+        versions: [
+            make_proton_version(GE, "GE-Proton11-20", true, .Some(599_000_000u64), ["Aster Vale", "Brasa", "Drift"])
+            make_proton_version(OLD, "GE-Proton10-34", true, .Some(512_000_000u64))
+            make_proton_version(CACHY, "Proton-CachyOS 11.0", false, .Some(350_000_000u64), ["Infinite Coast"])
+        ]
+        chosen: .Some(GE)
+        folders: [
+            gn.contract.ProtonFolder { path: "/home/ana/Proton", available: true, versions: 2u64 }
+            gn.contract.ProtonFolder { path: "/media/usb/Proton", available: false }
+        ]
+        prefixes: "/home/ana/.local/share/gamenode/prefixes"
+        mangohud: true
+        gamemode: false
+        places: [gn.contract.ProtonPlace { path: "/home/ana/.local/share/Steam/compatibilitytools.d", store: "Steam" }]
+        place: "/home/ana/.local/share/Steam/compatibilitytools.d"
+        sources: [
+            proton_source("ge-proton", "GE-Proton", .Ready, [
+                proton_release("ge-proton", "GE-Proton11-20", "GE-Proton11-20", true)
+                proton_release("ge-proton", "GE-Proton11-19", "GE-Proton11-19")
+                proton_release("ge-proton", "GE-Proton11-18", "GE-Proton11-18")
+                proton_release("ge-proton", "GE-Proton11-17", "GE-Proton11-17")
+                proton_release("ge-proton", "GE-Proton11-16", "GE-Proton11-16")
+                proton_release("ge-proton", "GE-Proton11-15", "GE-Proton11-15")
+                proton_release("ge-proton", "GE-Proton11-14", "GE-Proton11-14")
+            ])
+            proton_source("proton-cachyos", "Proton-CachyOS", .Offline)
+        ]
+    }
+}
+
+fn proton_snapshot(v: gn.contract.ProtonView) -> gn.contract.Snapshot {
+    let s = home_snapshot(someone())
+    s.info.windows = false
+    s.info.os_version = "Linux"
+    s.proton = v.clone()
+    s
+}
+
+fn proton_pane(r: Rig) -> str { "settings/at/win/c/body/b/pane/p${r.a.visit}" }
+
+fn proton_rig(v: gn.contract.ProtonView) -> Rig {
+    let a = App {}
+    a.show(proton_snapshot(v))
+    let r = rig(move a)
+    r.send_msg(.Settings(.Proton))
+    r
+}
+
+fn tall_rig(move a: App) -> Rig { rig(move a) }
+
+/// Scrolls the area `area_path` until `path` is inside it, then clicks it.
+fn Rig.click_in(mut r: Rig, area_path: str, path: str) {
+    for _ in 0..24u64 {
+        let .Some(area) = r.w.rect_of(place(area_path)) else { return }
+        let .Some(b) = r.w.rect_of(place(path)) else { return }
+        let cx = area.x + area.w - 12.0
+        let cy = area.y + area.h / 2.0
+        if b.y < area.y + 8.0 { r.send(.Wheel { x: cx, y: cy, dy: -120.0 }); continue }
+        if b.y + b.h > area.y + area.h - 8.0 { r.send(.Wheel { x: cx, y: cy, dy: 120.0 }); continue }
+        r.click(path)
+        return
+    }
+}
+
+fn Rig.shows_proton(mut r: Rig, v: gn.contract.ProtonView) { r.a.show(proton_snapshot(v)); r.again() }
+
+fn says_proton(r: Rig, what: (gn.contract.ProtonInput) -> bool) -> bool { r.a.out.any(|c| c is .Proton(x) && what(x)) }
+fn picks_proton(msg: Option<Msg>, path: str) -> bool {
+    let .Some(m) = msg else { return false }
+    match m {
+        .Do(.Proton(.Choose(.None))) => path.is_empty()
+        .Do(.Proton(.Choose(.Some(p)))) => p == path
+        _ => false
+    }
+}
+
+test "the Proton page is offered only on Linux, and only there in the search" {
+    let s = proton_snapshot(proton_view())
+    s.info.windows = true
+    s.proton.offered = false
+    let a = App {}
+    a.show(s)
+    assert !topics(a).any(|g| g.1.any(|t| t.topic is .Proton))
+    a.set_text("settings-search", "Proton")
+    assert first_topic(a) is .None
+    let on = App {}
+    on.show(proton_snapshot(proton_view()))
+    assert topics(on).any(|g| g.1.any(|t| t.topic is .Proton))
+    on.set_text("settings-search", "Proton")
+    assert first_topic(on) is .Some(.Proton)
+    let off = proton_snapshot(proton_view())
+    off.proton.offered = false
+    let hidden = App {}
+    hidden.show(off)
+    assert !topics(hidden).any(|g| g.1.any(|t| t.topic is .Proton))
+}
+
+test "the Proton page watches versions and asks the projects only when it opens" {
+    let a = App {}
+    a.show(proton_snapshot(proton_view()))
+    watch_proton(mut a)
+    assert a.out.is_empty()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    update(mut a, .Settings(.Proton), mut cmds)
+    assert a.out.any(|c| c is .Proton(x) && x is .Browse)
+    watch_proton(mut a)
+    watch_proton(mut a)
+    assert a.out.filter(|c| c is .Proton(x) && x is .Watch(true)).len() == 1u64
+    // The editor of a game is another surface, and asks again.
+    a.out = []
+    a.show(editor_snapshot(win_reg()))
+    update(mut a, .Show(.LocalEditor("manual:g1")), mut cmds)
+    watch_proton(mut a)
+    watch_proton(mut a)
+    assert a.out.filter(|c| c is .Proton(x) && x is .Watch(true)).len() == 1u64
+    update(mut a, .Hide, mut cmds)
+    update(mut a, .Settings(.General), mut cmds)
+    watch_proton(mut a)
+    assert a.out.filter(|c| c is .Proton(x) && x is .Watch(false)).len() == 1u64
+}
+
+test "the Proton page shows the default, versions, their games and their menus" {
+    let r = proton_rig(proton_view())
+    let pane = proton_pane(r)
+    assert r.has("$pane/use/default") && r.has("$pane/installed") && r.has("$pane/versions")
+    // The folders of the user are folded, and the rows say where a version is in words.
+    assert r.has("$pane/unfold") && !r.has("$pane/folders")
+    assert proton_home(r.a, proton_view().versions[0]) == "Shared with Steam" && proton_home(r.a, proton_view().versions[2]) == "Installed by the system"
+    assert r.has("$pane/installed/v0") && r.has("$pane/installed/v1") && r.has("$pane/installed/v2")
+    // The default has its pill, its count of games and its menu.
+    assert r.has("$pane/installed/v0/s/r/c/c/p")
+    assert r.has("$pane/installed/v0/s/r/c/c/g")
+    assert !r.has("$pane/installed/v1/s/r/c/c/p") && !r.has("$pane/installed/v1/s/r/c/c/g")
+    r.click("$pane/installed/v0/s/r/c/c/g")
+    assert r.a.menu == .Select("proton-games:${GE}")
+    assert proton_games_menu(r.a, GE).len() == 3u64
+    assert r.a.menu is .Select(_)
+    // A store folder where the app does not install, and a folder of the user that is a version itself.
+    let steam = gn.contract.ProtonVersion { path: "/home/ana/.local/share/Steam/steamapps/common/Proton 10.0", name: "Proton 10.0", store: "Steam" }
+    let own = make_proton_version("/home/ana/Proton", "Proton", false)
+    assert proton_home(r.a, steam) == "Shared with Steam" && proton_home(r.a, own) == "/home/ana/Proton"
+    // The menu of a version has the three actions; the one of the system cannot be removed.
+    r.send_msg(.CloseMenu)
+    r.click("$pane/installed/v0/s/r/c/c/m")
+    assert r.a.menu == .Select("proton-version:${GE}")
+    // Its button is small, and the menu is not.
+    assert r.w.rect_of(place("chooser/at/m")) is .Some(b) && b.w > 200.0
+    let items = proton_version_menu(r.a, GE)
+    assert items.len() == 3u64
+    // It is the default already.
+    assert items[0].disabled
+    let other = proton_version_menu(r.a, OLD)
+    assert !other[0].disabled && picks_proton(other[0].msg, OLD)
+    assert items[1].msg is .Some(m) && m is .Do(c) && c is .Proton(x) && x is .OpenVersion(p) && p == GE
+    assert items[2].msg is .Some(m) && m is .Show(.RemoveProton(p)) && p == GE
+    let locked = proton_version_menu(r.a, CACHY)
+    assert locked[2].disabled && locked[2].note == r.a.t("settings.proton.notRemovable")
+    // The default picker offers Automatic and each version.
+    r.send_msg(.CloseMenu)
+    r.click("$pane/use/default/s/r/c/c")
+    assert r.a.menu is .Select("proton-default")
+    let choices = proton_default_menu(r.a)
+    assert choices.len() == 4u64 && choices[0].label == "Automatic" && choices[0].checked == .Some(false)
+    assert choices[1].checked == .Some(true)
+    assert picks_proton(choices[0].msg, "")
+    assert picks_proton(choices[2].msg, OLD)
+}
+
+test "the Proton page says when there is no version, when loading, and when the default is missing" {
+    let empty = proton_view()
+    empty.versions = []
+    empty.chosen = .None
+    let r = proton_rig(empty.clone())
+    assert r.has("${proton_pane(r)}/installed/none")
+    assert r.a.t("settings.proton.none").contains("Automatic")
+    empty.loading = true
+    r.shows_proton(empty)
+    assert r.has("${proton_pane(r)}/installed/loading") && !r.has("${proton_pane(r)}/installed/none")
+    let missing = proton_view()
+    missing.chosen = .Some("/gone/GE-Proton9-27")
+    missing.chosen_missing = true
+    let r = proton_rig(missing)
+    assert r.has("${proton_pane(r)}/use/missing")
+    assert r.a.t("settings.proton.chosenMissing").contains("{name}")
+    let text = proton_missing_text(r.a, missing)
+    assert text.contains("GE-Proton9-27") && text.contains("another version")
+}
+
+test "each phase of an installation has its text, a bar for the download and Cancel" {
+    for (phase, done, total, want, bar) in [
+        (gn.contract.ProtonPhase.Waiting, 0u64, 100u64, "Waiting", false)
+        (gn.contract.ProtonPhase.Downloading, 42u64, 100u64, "Downloading 42%", true)
+        (gn.contract.ProtonPhase.Checking, 0u64, 100u64, "Checking", false)
+        (gn.contract.ProtonPhase.Unpacking, 0u64, 100u64, "Unpacking", false)
+    ] {
+        let v = proton_view()
+        // An older release is installed: the line of the project tells about it, not about the newest one.
+        v.sources = [proton_source("ge-proton", "GE-Proton", .Ready, [
+            proton_release("ge-proton", "GE-Proton11-20", "GE-Proton11-20")
+            proton_release("ge-proton", "GE-Proton11-19", "GE-Proton11-19", false, .Some(gn.contract.ProtonProgress { phase, done, total }))
+        ])]
+        let r = proton_rig(v.clone())
+        let pane = proton_pane(r)
+        let side = "$pane/versions/src-ge-proton/r/side"
+        assert source_status(r.a, v.sources[0]) == "GE-Proton11-19 · $want"
+        assert r.has("$pane/versions/src-ge-proton/r/t/bar") == bar
+        assert !r.has("$side/b/install")
+        r.a.out = []
+        r.click_in(pane, "$side/b/cancel")
+        assert says_proton(r, |x| x is .CancelInstall { source, tag } && source == "ge-proton" && tag == "GE-Proton11-19")
+    }
+    // A release that works is told before one that waits.
+    let both = proton_source("ge-proton", "GE-Proton", .Ready, [
+        proton_release("ge-proton", "A", "A", false, .Some(gn.contract.ProtonProgress { phase: .Waiting }))
+        proton_release("ge-proton", "B", "B", false, .Some(gn.contract.ProtonProgress { phase: .Unpacking }))
+    ])
+    assert busy_release(both) is .Some(r) && r.tag == "B"
+}
+
+test "each state of a source has its text, and the ones that can be tried again offer it" {
+    for (state, text) in [(gn.contract.ProtonSourceState.Loading, "settings.proton.loading"), (.Offline, "settings.proton.offline"), (.Limited, "settings.proton.limited"), (.Failed, "settings.proton.failed"), (.Ready, "settings.proton.noRelease")] {
+        let v = proton_view()
+        v.sources = [proton_source("ge-proton", "GE-Proton", state)]
+        let r = proton_rig(v.clone())
+        let pane = proton_pane(r)
+        let row = "$pane/versions/src-ge-proton/r"
+        assert r.has("$row/t/status") && source_status(r.a, v.sources[0]) == r.a.t(text)
+        // Without a release there is nothing to install or to list.
+        assert !r.has("$row/side/b/install") && !r.has("$row/side/b/all")
+        // The row leads to the project then.
+        r.a.out = []
+        r.click_in(pane, "$row/side/b/page")
+        assert says_proton(r, |x| x is .OpenSource(id) && id == "ge-proton")
+        let retry = state is .Offline | .Failed
+        assert r.has("$row/side/b/again") == retry
+        if retry {
+            r.a.out = []
+            r.click_in(pane, "$row/side/b/again")
+            assert says_proton(r, |x| x is .Refresh)
+        }
+    }
+}
+
+test "a project offers its newest release, and the others in a window" {
+    let v = proton_view()
+    v.sources[0].releases[0].installed = false
+    let r = proton_rig(v.clone())
+    let pane = proton_pane(r)
+    let side = "$pane/versions/src-ge-proton/r/side"
+    assert source_status(r.a, v.sources[0]).starts_with("Newest: GE-Proton11-20 · ")
+    r.a.out = []
+    r.click_in(pane, "$side/b/install")
+    assert says_proton(r, |x| x is .Install { source, tag } && source == "ge-proton" && tag == "GE-Proton11-20")
+    // When the newest is there, its mark takes the place of the button.
+    r.shows_proton(proton_view())
+    assert r.has("$side/b/there") && !r.has("$side/b/install")
+    r.click_in(pane, "$side/b/all")
+    assert r.a.showing(.ProtonReleases("ge-proton"))
+    let list = "proton-releases/at/win/c/body/b"
+    for n in 0..7u64 { assert r.has("$list/r$n") }
+    assert r.has("$list/r0/r/a/there") && !r.has("$list/r0/r/a/install")
+    r.a.out = []
+    r.click_in(list, "$list/r1/r/a/install")
+    assert says_proton(r, |x| x is .Install { source, tag } && source == "ge-proton" && tag == "GE-Proton11-19")
+    r.click("proton-releases/at/win/c/foot/page")
+    assert says_proton(r, |x| x is .OpenSource(id) && id == "ge-proton")
+    r.click("proton-releases/at/win/c/foot/close")
+    assert !r.a.showing(.ProtonReleases("ge-proton")) && r.a.showing(.Settings)
+    // The button of the group asks the projects again.
+    r.a.out = []
+    r.click_in(pane, "$pane/versions/h/b")
+    assert says_proton(r, |x| x is .Refresh)
+}
+
+test "the page shows where versions go, with a picker for two places and one sentence for one" {
+    // One place of the app.
+    let v = proton_view()
+    v.places = [gn.contract.ProtonPlace { path: "/home/ana/.local/share/gamenode/proton" }]
+    v.place = "/home/ana/.local/share/gamenode/proton"
+    let r = proton_rig(v)
+    let pane = proton_pane(r)
+    assert r.has("$pane/versions/place")
+    assert proton_place_text(r.a, .Some(gn.contract.ProtonPlace { path: "/x" })) == "New versions are for GameNode only."
+    // One place of a store.
+    let r = proton_rig(proton_view())
+    assert proton_place_text(r.a, .Some(gn.contract.ProtonPlace { path: "/x", store: "Steam" })) == "New versions go to the folder of Steam, so that Steam can use them too."
+    assert r.has("${proton_pane(r)}/versions/place/p/t")
+    // Two places: the picker.
+    let v = proton_view()
+    v.places = [gn.contract.ProtonPlace { path: "/home/ana/.local/share/Steam/compatibilitytools.d", store: "Steam" }, gn.contract.ProtonPlace { path: "/home/ana/.local/share/gamenode/proton" }]
+    let r = proton_rig(v)
+    let pane = proton_pane(r)
+    r.click_in(pane, "$pane/versions/place/s/r/c/c")
+    assert r.a.menu is .Select("proton-place")
+    let places = proton_place_menu(r.a)
+    assert places.len() == 2u64
+    assert places[0].label == "Steam"
+    assert places[1].label == "GameNode only"
+    assert places[1].msg is .Some(m) && m is .Do(c) && c is .Proton(x) && x is .SetPlace(p) && p == "/home/ana/.local/share/gamenode/proton"
+    // Two places of one store are told apart by their folder.
+    v.places = [gn.contract.ProtonPlace { path: "/a", store: "Steam" }, gn.contract.ProtonPlace { path: "/b", store: "Steam" }]
+    r.shows_proton(v)
+    assert proton_place_menu(r.a)[1].label == "Steam · /b"
+}
+
+test "folders of the user show their versions, add and remove without deleting files" {
+    let r = proton_rig(proton_view())
+    let pane = proton_pane(r)
+    r.click_in(pane, "$pane/unfold")
+    assert r.has("$pane/folders/f0") && r.has("$pane/folders/f1")
+    assert r.has("$pane/folders/note")
+    r.a.out = []
+    r.click_in(pane, "$pane/folders/h/b")
+    assert says_proton(r, |x| x is .AddFolder)
+    r.a.out = []
+    r.click_in(pane, "$pane/folders/f0/s/r/c/b")
+    assert says_proton(r, |x| x is .RemoveFolder(p) && p == "/home/ana/Proton")
+    assert r.a.t("settings.proton.removeFolderHelp") == "No file is deleted."
+}
+
+test "the problem of the Proton page is shown and can be dismissed" {
+    for p in [gn.contract.ProtonProblem.PickerFailed, .NoVersionThere, .FolderKnown, .PrefixUnusable, .PrefixBusy, .ProgramFailed, .VersionMissing, .PythonMissing, .BadComponents, .Offline, .Limited, .BadRelease, .NoRoom, .ToolMissing, .WrongChecksum, .BadArchive, .AlreadyThere, .VersionInUse, .NotRemovable, .DiskFailed] {
+        let v = proton_view()
+        v.problem = .Some(p)
+        v.detail = if p is .NoRoom { "5368709120" } else { "xz" }
+        let a = App {}
+        a.show(proton_snapshot(v.clone()))
+        let text = proton_problem(a, p, v.detail)
+        assert !text.is_empty() && !text.starts_with("settings.")
+        if p is .NoRoom { assert text.contains("5 GB") }
+        if p is .ToolMissing { assert text.contains("xz") }
+        let r = proton_rig(v)
+        assert r.has("${proton_pane(r)}/problem")
+        r.a.out = []
+        r.click("${proton_pane(r)}/problem/x")
+        assert says_proton(r, |x| x is .DismissProblem)
+    }
+}
+
+test "removing a version asks first and names the games that use it" {
+    let v = proton_view()
+    v.versions[0].games = []
+    let r = proton_rig(v)
+    r.send_msg(.Show(.RemoveProton(GE)))
+    assert r.has("remove-proton/at/d")
+    let none = proton_remove_body(r.a, GE)
+    assert none.contains("Saves and prefixes stay.") && !none.contains("These games use it")
+    assert none.contains("The list for a store can be incomplete.")
+    let one = proton_view()
+    one.versions[0].games = ["Brasa"]
+    r.shows_proton(one)
+    r.send_msg(.Hide)
+    r.send_msg(.Show(.RemoveProton(GE)))
+    let text = proton_remove_body(r.a, GE)
+    assert text.contains("These games use it: Brasa.") && text.contains("ask for another version")
+    assert text.contains("The list for a store can be incomplete.")
+    let many = proton_view()
+    many.versions[0].games = ["A", "B", "C", "D", "E", "F", "G"]
+    r.shows_proton(many)
+    r.send_msg(.Hide)
+    r.send_msg(.Show(.RemoveProton(GE)))
+    let text = proton_remove_body(r.a, GE)
+    assert text.contains("These games use it: A, B, C and 4 more.")
+    assert proton_remove_title(r.a, GE) == "Remove GE-Proton11-20?"
+    r.a.out = []
+    r.click("remove-proton/at/d/a/r")
+    assert says_proton(r, |x| x is .Remove(p) && p == GE)
+    assert !r.a.showing(.RemoveProton(GE))
+    r.send_msg(.Show(.RemoveProton(GE)))
+    r.a.out = []
+    r.click("remove-proton/at/d/a/c")
+    assert !r.a.showing(.RemoveProton(GE)) && !says_proton(r, |x| x is .Remove(_))
+}
+
+// ---- The game editor -----------------------------------------------------------------------------
+
+fn win_reg() -> gn.contract.Registration {
+    gn.contract.Registration { id: "g1", title: "Celeste", executable: "/games/Celeste/Celeste.exe", root: "/games/Celeste", working_directory: "/games/Celeste", proton: gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }], mangohud: true } }
+}
+
+fn editor_snapshot(r: gn.contract.Registration, running: bool = false) -> gn.contract.Snapshot {
+    let s = proton_snapshot(proton_view())
+    let row = gn.contract.Row { key: "manual:${r.id}", title: r.title.clone(), provider: "manual", provider_name: "DRM-free", installed: true, running }
+    s.local.registrations = [r.clone()]
+    s.library = .Some(gn.contract.LibraryView { layout: gn.contract.LibraryLayout { detail_open: true }, rows: [row.clone()], selected: [row.key.clone()], detail: .Some(gn.contract.DetailView { row, install_dir: r.root.clone() }), palette: [gn.contract.PaletteEntry { key: "manual:${r.id}", title: r.title.clone(), provider_name: "DRM-free", installed: true }] })
+    s
+}
+
+const EDITOR: str = "editor/at/win/c/body/b"
+const EDITOR_GENERAL: str = "$EDITOR/pane/p"
+const EDITOR_BODY: str = "$EDITOR/pane/pproton"
+const EDITOR_ADVANCED: str = "$EDITOR/pane/padvanced"
+
+test "the game editor shows Proton only for a Windows program on Linux" {
+    let a = App {}
+    let plain = win_reg()
+    plain.proton = gn.contract.ProtonOptions {}
+    a.show(editor_snapshot(plain))
+    let r = tall_rig(move a)
+    r.send_msg(.Show(.LocalEditor("manual:g1")))
+    // It opens with what every game has. Proton is a part of its own.
+    assert r.has("$EDITOR_GENERAL/who") && r.has("$EDITOR_GENERAL/program") && !r.has("$EDITOR_BODY/version")
+    r.click("$EDITOR/nav/proton")
+    assert r.has("$EDITOR_BODY/version/pv") && r.has("$EDITOR_BODY/play/mh") && r.has("$EDITOR_BODY/prefix")
+    assert !r.has("$EDITOR_GENERAL/who")
+    r.click("$EDITOR/nav/advanced")
+    assert r.has("$EDITOR_ADVANCED/start/b/p/vars") && r.has("$EDITOR_ADVANCED/start/ll") && !r.has("$EDITOR_ADVANCED/detect")
+    r.click("$EDITOR/nav/proton")
+    // A native program has no Proton part, and neither does Windows.
+    let native = win_reg()
+    native.executable = "/games/Celeste/celeste"
+    r.a.show(editor_snapshot(native))
+    r.again()
+    assert !r.has("$EDITOR/nav/proton") && r.has("$EDITOR_GENERAL/who")
+    r.click("$EDITOR/nav/advanced")
+    assert r.has("$EDITOR_ADVANCED/detect") && !r.has("$EDITOR_ADVANCED/start/ll")
+    let windows = editor_snapshot(win_reg())
+    windows.info.windows = true
+    r.a.show(windows)
+    r.again()
+    assert !r.has("$EDITOR/nav/proton")
+}
+
+test "the game editor chooses a version, keeps a missing one with a warning, and fills the prefix" {
+    let r = tall_rig(App {})
+    r.a.show(editor_snapshot(win_reg()))
+    r.send_msg(.Show(.LocalEditor("manual:g1")))
+    r.click("$EDITOR/nav/proton")
+    r.click("$EDITOR_BODY/version/pv/s/r/c/c")
+    assert r.a.menu is .Select("ed-proton-version")
+    let items = proton_game_version_menu(r.a)
+    assert items[0].msg is .Some(m) && m is .Set { name, value } && name == "ed-pv" && value == ""
+    assert items[0].label.contains("Default (GE-Proton11-20)")
+    assert items[1].msg is .Some(m) && m is .Set { name, value } && value == GE
+    r.send_msg(.CloseMenu)
+    // A chosen version that is gone stays shown with a warning.
+    let gone = win_reg()
+    gone.revision = 2u64
+    gone.proton.version = .Some("/gone/GE-Proton9-27")
+    r.a.show(editor_snapshot(gone))
+    r.again()
+    assert r.has("$EDITOR_BODY/version/pv-gone")
+    assert r.has("$EDITOR_BODY/prefix")
+    assert r.has("$EDITOR_BODY/prefix/f/p/p")
+    // Choosing a prefix and opening it.
+    r.a.out = []
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/f/p/r/c")
+    assert says_proton(r, |x| x is .PickPrefix(id) && id == "g1")
+    r.a.out = []
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/f/p/r/o")
+    assert says_proton(r, |x| x is .OpenPrefix(k) && k == "manual:g1")
+    r.send_msg(.Set { name: "ed-pp", value: "/custom/prefix" })
+    assert r.a.value("ed-pp") == "/custom/prefix"
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/f/p/r/u")
+    assert r.a.value("ed-pp").is_empty()
+    // The answer of the picker fills the field.
+    let picked = proton_snapshot(proton_view())
+    picked.local.registrations = [win_reg()]
+    picked.proton.picked_prefix = .Some(("g1", "/picked/prefix"))
+    picked.proton.picked_run = 1u64
+    r.a.show(picked)
+    assert r.a.value("ed-pp") == "/picked/prefix"
+    // The answer for another game does not reach this editor.
+    let other = proton_snapshot(proton_view())
+    other.local.registrations = [win_reg()]
+    other.proton.picked_prefix = .Some(("g2", "/other/prefix"))
+    other.proton.picked_run = 2u64
+    r.a.show(other)
+    assert r.a.value("ed-pp") == "/picked/prefix"
+}
+
+test "programs of the prefix wait for a choice that is not saved, and their problem shows in the editor" {
+    let r = tall_rig(App {})
+    r.a.show(editor_snapshot(win_reg()))
+    r.send_msg(.Show(.LocalEditor("manual:g1")))
+    r.click("$EDITOR/nav/proton")
+    r.send_msg(.Set { name: "ed-pp", value: "/custom/prefix" })
+    r.a.out = []
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/run/s/r/c/b")
+    assert !says_proton(r, |x| x is .RunProgram(_))
+    // Open shows the saved folder, so it waits too.
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/f/p/r/o")
+    assert !says_proton(r, |x| x is .OpenPrefix(_))
+    r.send_msg(.Set { name: "ed-pp", value: "" })
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/f/p/r/o")
+    assert says_proton(r, |x| x is .OpenPrefix(k) && k == "manual:g1")
+    r.send_msg(.Set { name: "ed-pp", value: "/custom/prefix" })
+    assert r.has("$EDITOR_BODY/prefix/why") && !r.has("$EDITOR_BODY/prefix/wt/p/problem")
+    let bad = editor_snapshot(win_reg())
+    bad.proton.problem = .Some(.PrefixBusy)
+    r.a.show(bad)
+    r.again()
+    assert r.has("$EDITOR_BODY/prefix/wt/p/problem")
+}
+
+test "the game editor saves Proton options and refuses a variable without =" {
+    let r = tall_rig(App {})
+    r.a.show(editor_snapshot(win_reg()))
+    r.send_msg(.Show(.LocalEditor("manual:g1")))
+    r.click("$EDITOR/nav/proton")
+    // The switches are off when a program is not there, and say why.
+    assert r.has("$EDITOR_BODY/play/gm/s/r/c/c")
+    assert r.a.t("drmFree.notInstalled") == "Not installed"
+    r.a.out = []
+    r.click("$EDITOR_BODY/play/gm/s/r/c/c")
+    assert r.a.value("ed-gm").is_empty()
+    // A line without = is refused before the engine sees it.
+    r.a.set_text("ed-vars#0", "DXVK_HUD")
+    r.again()
+    r.a.out = []
+    r.click(SAVE)
+    assert r.a.showing(.LocalEditor("manual:g1")) && !r.a.out.any(|c| c is .Local(.Save(_)))
+    assert r.has("$EDITOR_ADVANCED/refused")
+    // With = it goes, with the options in order.
+    r.a.set_text("ed-vars#0", "DXVK_HUD=fps")
+    r.a.values.insert("ed-vars#1", "1")
+    r.a.set_text("ed-vars#1", "MANGOHUD_CONFIG=fps_limit=60")
+    r.a.values.insert("ed-pv", OLD.clone())
+    r.a.values.insert("ed-mh", "0")
+    r.again()
+    r.a.out = []
+    r.click(SAVE)
+    assert r.a.out.len() == 1u64
+    let .Local(.Save(reg)) = r.a.out[0] else { assert false; return }
+    assert reg.proton.version == .Some(OLD)
+    assert reg.proton.variables == [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }, gn.contract.ProtonVariable { name: "MANGOHUD_CONFIG", value: "fps_limit=60" }]
+    assert !reg.proton.mangohud && !reg.proton.gamemode && !reg.proton.long_log
+}
+
+test "the game editor shows the reason of a refused variable and keeps the editor open" {
+    let r = tall_rig(App {})
+    let base = editor_snapshot(win_reg())
+    r.a.show(base.clone())
+    r.send_msg(.Show(.LocalEditor("manual:g1")))
+    r.click(SAVE)
+    let bad = gn.contract.LocalProblem.BadVariable.text("WINEPREFIX")
+    let refused = editor_snapshot(win_reg())
+    refused.local.edit_answers = 1u64
+    refused.local.edit_error = .Some(bad.clone())
+    refused.local.error = .Some(bad.clone())
+    r.a.show(refused)
+    r.again()
+    assert r.a.showing(.LocalEditor("manual:g1"))
+    assert r.has("$EDITOR_ADVANCED/refused")
+    let text = local_error(r.a, bad)
+    assert text.contains("WINEPREFIX") && !text.contains("BadVariable")
+    assert !r.a.t("drmFree.problemPrefixUnusable").is_empty()
+    assert !local_error(r.a, gn.contract.LocalProblem.PrefixUnusable.text("ZZ_DETAIL")).contains("ZZ_DETAIL")
+}
+
+test "the game editor runs programs in the prefix, or says why it cannot" {
+    let r = tall_rig(App {})
+    r.a.show(editor_snapshot(win_reg()))
+    r.send_msg(.Show(.LocalEditor("manual:g1")))
+    r.click("$EDITOR/nav/proton")
+    r.a.out = []
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/run/s/r/c/b")
+    assert says_proton(r, |x| x is .RunProgram(k) && k == "manual:g1")
+    r.a.out = []
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/wine/s/r/c/b")
+    assert says_proton(r, |x| x is .RunTool { key, tool } && key == "manual:g1" && tool is .Configuration)
+    r.a.set_text("ed-winetricks", "vcrun2022 corefonts")
+    r.again()
+    r.a.out = []
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/wt/p/r/i")
+    assert says_proton(r, |x| x is .RunTool { key, tool } && tool is .Winetricks(t) && t == "vcrun2022 corefonts")
+    // While the game runs they are off and say why.
+    r.a.show(editor_snapshot(win_reg(), true))
+    r.again()
+    assert r.has("$EDITOR_BODY/prefix/why")
+    r.a.out = []
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/run/s/r/c/b")
+    r.click_in(EDITOR_BODY, "$EDITOR_BODY/prefix/wine/s/r/c/b")
+    assert !says_proton(r, |x| x is .RunProgram(_) | .RunTool { .. })
+}
+
+test "the game editor hints when the program is an installer" {
+    let r = tall_rig(App {})
+    let setup = win_reg()
+    setup.executable = "/games/Setup/Setup.exe"
+    r.a.show(editor_snapshot(setup))
+    r.send_msg(.Show(.LocalEditor("manual:g1")))
+    assert r.has("$EDITOR_GENERAL/installer")
+    assert r.a.t("drmFree.installerHint").contains("Executable")
+    let normal = win_reg()
+    r.a.show(editor_snapshot(normal))
+    r.again()
+    assert !r.has("$EDITOR_GENERAL/installer")
+}
+
+// ---- Starting a game -----------------------------------------------------------------------------
+
+const ONE_DETAIL: str = "shell/body/detail/in/one/body"
+
+fn detail_snapshot(preparing: bool = false, failed: Option<gn.contract.LaunchError> = .None, detail: str = "", log: bool = false) -> gn.contract.Snapshot {
+    let s = editor_snapshot(win_reg())
+    s.preferences.show_status_bar = true
+    let row = gn.contract.Row { key: "manual:g1", title: "Celeste", provider: "manual", provider_name: "DRM-free", installed: true, execution: .Some(gn.contract.ExecutionView { mode: .Proton, can_configure: true }) }
+    s.library = .Some(gn.contract.LibraryView { layout: gn.contract.LibraryLayout { detail_open: true }, rows: [row.clone()], selected: ["manual:g1"], detail: .Some(gn.contract.DetailView { row }), actions: gn.contract.Actions { play: .Available, install: .Disabled(.NoInstallRule) }, palette: [gn.contract.PaletteEntry { key: "manual:g1", title: "Celeste", provider_name: "DRM-free", installed: true }] })
+    if preparing || failed is .Some(_) { s.launch = .Some(gn.contract.LaunchStatus { entry_key: "manual:g1", kind: .Play, preparing, failed, detail: detail.clone(), log }) }
+    s
+}
+
+fn detail_rig(move s: gn.contract.Snapshot) -> Rig {
+    let a = App { page: .Library }
+    a.show(move s)
+    let r = rig(move a)
+    r.w = ui.Scene.open<Msg>(4096u64, 1280.0, 1800.0)
+    r.draws()
+    r.again()
+    r
+}
+
+test "a preparing start shows the spinner, the help and Cancel, and Play is off" {
+    let r = detail_rig(detail_snapshot(true))
+    let prep = "$ONE_DETAIL/prep"
+    assert r.has(prep) && r.has("$prep/h/i") && r.has("$prep/h/t") && r.has("$prep/help")
+    assert r.a.t("Detail::Preparing Proton…") == "Preparing Proton…"
+    assert r.a.t("Detail::The first start can download a few hundred MB.") == "The first start can download a few hundred MB."
+    r.a.out = []
+    r.click("$prep/cancel")
+    assert says_proton(r, |x| x is .CancelStart(k) && k == "manual:g1")
+    r.a.out = []
+    r.click("$ONE_DETAIL/act/b/play")
+    assert !r.a.out.any(|c| c is .Launch { .. })
+    assert !r.has("$ONE_DETAIL/act/run")
+    // The status bar shows it too, and cancels it.
+    assert r.has("shell/status/r/prep") && r.has("shell/status/r/prep/i") && r.has("shell/status/r/prep/t")
+    r.a.out = []
+    r.click("shell/status/r/prep/c")
+    assert says_proton(r, |x| x is .CancelStart(k) && k == "manual:g1")
+}
+
+test "each Proton failure says what happened and offers its next step" {
+    // A missing version names it and opens the editor.
+    let r = detail_rig(detail_snapshot(false, .Some(.ProtonMissing), "GE-Proton11-20", false))
+    assert r.has("$ONE_DETAIL/launch/t")
+    assert launch_problem_status(r.a, r.a.snap.launch ?? gn.contract.LaunchStatus { entry_key: "", kind: .Play }, false) == "GE-Proton11-20 is not on this computer any more."
+    r.a.out = []
+    r.click("$ONE_DETAIL/launch/b/choose")
+    assert r.a.showing(.LocalEditor("manual:g1"))
+    // Python is missing.
+    let r = detail_rig(detail_snapshot(false, .Some(.PythonMissing)))
+    assert launch_problem_status(r.a, r.a.snap.launch ?? gn.contract.LaunchStatus { entry_key: "", kind: .Play }, false) == "Proton needs Python 3. Install the package python3."
+    assert !r.has("$ONE_DETAIL/launch/b/log")
+    // A prefix that cannot be written, and the first start offline.
+    let r = detail_rig(detail_snapshot(false, .Some(.PrefixUnusable)))
+    assert !launch_problem_status(r.a, r.a.snap.launch ?? gn.contract.LaunchStatus { entry_key: "", kind: .Play }, false).is_empty()
+    let r = detail_rig(detail_snapshot(false, .Some(.ProtonOffline)))
+    assert launch_problem_status(r.a, r.a.snap.launch ?? gn.contract.LaunchStatus { entry_key: "", kind: .Play }, false) == "The first start needs an internet connection."
+    // Proton ended before the game ran, with and without a log.
+    let r = detail_rig(detail_snapshot(false, .Some(.ProtonFailed), "", true))
+    assert launch_problem_status(r.a, r.a.snap.launch ?? gn.contract.LaunchStatus { entry_key: "", kind: .Play }, false) == "The game did not start."
+    r.a.out = []
+    r.click("$ONE_DETAIL/launch/b/log")
+    assert says_proton(r, |x| x is .OpenLog(k) && k == "manual:g1")
+    let r = detail_rig(detail_snapshot(false, .Some(.ProtonFailed), "", false))
+    assert !r.has("$ONE_DETAIL/launch/b/log")
+}
+
+test "a failed Proton start is told on every page, once, with its action" {
+    let a = App {}
+    a.show(detail_snapshot())
+    let missing = detail_snapshot(false, .Some(.ProtonMissing), "GE-Proton11-20")
+    a.show(missing.clone())
+    assert a.toasts.len() == 1u64 && a.toasts[0].title.contains("Celeste") && a.toasts[0].body == "GE-Proton11-20 is not on this computer any more."
+    assert a.toasts[0].actions[0].1 is .Show(.LocalEditor("manual:g1"))
+    a.toasts = []
+    a.show(missing)
+    assert a.toasts.is_empty()
+    let failed = detail_snapshot(false, .Some(.ProtonFailed), "", true)
+    a.show(failed)
+    assert a.toasts.len() == 1u64 && a.toasts[0].body == "The game did not start."
+    assert a.toasts[0].actions[0].1 is .Do(c) && c is .Proton(x) && x is .OpenLog(k) && k == "manual:g1"
+    let offline = detail_snapshot(false, .Some(.ProtonOffline))
+    a.toasts = []
+    a.show(offline)
+    assert a.toasts.len() == 1u64 && a.toasts[0].body == "The first start needs an internet connection."
+}
+
+test "removing a Windows game names its prefix and can open it" {
+    let r = rig(App {})
+    r.a.show(editor_snapshot(win_reg()))
+    r.send_msg(.Show(.RemoveLocal("manual:g1")))
+    assert r.has("remove/at/d/prefix") && r.has("remove/at/d/prefix/t") && r.has("remove/at/d/prefix/open")
+    assert r.a.t("drmFree.removePrefixNote").contains("{folder}")
+    r.a.out = []
+    r.click("remove/at/d/prefix/open")
+    assert says_proton(r, |x| x is .OpenPrefix(k) && k == "manual:g1")
+    // A chosen prefix is named instead of the usual one.
+    let custom = win_reg()
+    custom.proton.prefix = .Some("/custom/prefix")
+    r.a.show(editor_snapshot(custom))
+    r.send_msg(.Hide)
+    r.send_msg(.Show(.RemoveLocal("manual:g1")))
+    let text = proton_remove_prefix_text(r.a, "manual:g1")
+    assert text.contains("/custom/prefix") && text == "Its Windows files and saves stay in /custom/prefix."
+    // A native program has no such sentence.
+    let native = win_reg()
+    native.executable = "/games/Celeste/celeste"
+    r.a.show(editor_snapshot(native))
+    r.send_msg(.Hide)
+    r.send_msg(.Show(.RemoveLocal("manual:g1")))
+    assert !r.has("remove/at/d/prefix")
+}
+
+test "the execution section of a DRM-free game opens the game editor" {
+    let r = detail_rig(detail_snapshot())
+    assert r.has("$ONE_DETAIL/ex/sh/a")
+    // The hint about the store is not for it.
+    assert r.has("$ONE_DETAIL/ex/b/h") && !r.has("$ONE_DETAIL/ex/b/f")
+    r.a.out = []
+    r.click("$ONE_DETAIL/ex/sh/a")
+    assert r.a.showing(.LocalEditor("manual:g1"))
+    assert !r.a.out.any(|c| c is .Execution(.Open(_)))
+}
+
+test "the save problems of Proton have their texts, with the prefix and the variable" {
+    let r = proton_rig(proton_view())
+    assert r.has("${proton_pane(r)}/installed")
+    let a = App {}
+    for l in [gn.i18n.Locale.En, gn.i18n.Locale.PtBr] {
+        a.loc = l
+        let other = local_error(a, gn.contract.LocalProblem.OtherPrefix.text("/old/prefix"))
+        assert other.contains("/old/prefix") && !other.contains("OtherPrefix")
+        let busy = local_error(a, gn.contract.LocalProblem.PrefixBusy.text("ZZ_DETAIL"))
+        assert !busy.is_empty() && !busy.contains("ZZ_DETAIL") && !busy.starts_with("drmFree.")
+        let bad = local_error(a, gn.contract.LocalProblem.BadVariable.text("WINEPREFIX"))
+        assert bad.contains("WINEPREFIX") && !bad.contains("BadVariable")
+    }
+}
+
+test "a Proton result is told once, also when the settings are closed, with the store sentence" {
+    let a = App {}
+    a.show(proton_snapshot(proton_view()))
+    let installed = proton_snapshot(proton_view())
+    installed.proton.result = gn.contract.ProtonResult { run: 1u64, name: "GE-Proton11-20", removed: false, store: "Steam" }
+    a.show(installed.clone())
+    assert a.toasts.len() == 1u64 && a.toasts[0].id == "proton-result" && a.toasts[0].tone is .Success
+    assert a.toasts[0].title.contains("GE-Proton11-20")
+    assert a.toasts[0].body == "Restart Steam to see the change there."
+    a.toasts = []
+    a.show(installed)
+    assert a.toasts.is_empty()
+    let removed = proton_snapshot(proton_view())
+    removed.proton.result = gn.contract.ProtonResult { run: 2u64, name: "GE-Proton10-34", removed: true }
+    a.show(removed)
+    assert a.toasts.len() == 1u64 && a.toasts[0].tone is .Success && a.toasts[0].title.contains("removed") && a.toasts[0].body.is_empty()
+    let failed = proton_snapshot(proton_view())
+    failed.proton.result = gn.contract.ProtonResult { run: 3u64, name: "GE-Proton11-19", problem: .Some(.WrongChecksum) }
+    a.show(failed)
+    assert a.toasts.len() == 1u64 && a.toasts[0].tone is .Danger && a.toasts[0].body == a.t("settings.proton.problem.wrongChecksum")
+}

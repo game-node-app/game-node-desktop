@@ -46,6 +46,8 @@ typedef struct NetTransfer {
     size_t header_blob_len;
     ULONGLONG total_deadline;
     ULONGLONG connect_deadline;
+    DWORD idle_ms;
+    ULONGLONG idle_deadline;
 } NetTransfer;
 
 static NetCancel *cancel_of(uint64_t handle) {
@@ -492,6 +494,9 @@ static int32_t wait_op(NetTransfer *t, int connect_phase) {
             (deadline == 0u || t->connect_deadline < deadline)) {
             deadline = t->connect_deadline;
         }
+        if (t->idle_deadline != 0u && (deadline == 0u || t->idle_deadline < deadline)) {
+            deadline = t->idle_deadline;
+        }
         DWORD timeout = INFINITE;
         if (deadline != 0u) {
             if (now >= deadline) return BLOOD_NET_ERR_TIMEOUT;
@@ -542,7 +547,8 @@ int64_t blood_net_send(
     int32_t use_proxy,
     uint32_t connect_timeout_ms,
     uint32_t total_timeout_ms,
-    uint64_t cancel_token
+    uint64_t cancel_token,
+    uint32_t idle_timeout_ms
 ) {
     if (cancel_token != 0u && blood_net_cancel_triggered(cancel_token) != 0) {
         return BLOOD_NET_ERR_CANCELLED;
@@ -608,6 +614,10 @@ int64_t blood_net_send(
     ULONGLONG now = GetTickCount64();
     if (total_timeout_ms > 0u) t->total_deadline = now + (ULONGLONG)total_timeout_ms;
     if (connect_timeout_ms > 0u) t->connect_deadline = now + (ULONGLONG)connect_timeout_ms;
+    if (idle_timeout_ms > 0u) {
+        t->idle_ms = idle_timeout_ms;
+        t->idle_deadline = now + (ULONGLONG)idle_timeout_ms;
+    }
     if (cancel_token != 0u) {
         NetCancel *token = cancel_of(blood_net_cancel_share(cancel_token));
         t->token = token;
@@ -780,6 +790,7 @@ int64_t blood_net_send(
     t->status = (int)code;
     t->has_status = 1;
     ResetEvent(t->op_event);
+    if (t->idle_ms != 0u) t->idle_deadline = GetTickCount64() + (ULONGLONG)t->idle_ms;
     return (int64_t)(uintptr_t)t;
 }
 
@@ -815,6 +826,7 @@ int64_t blood_net_read(uint64_t handle, uint8_t *out, size_t out_len) {
     t->bytes_read = 0;
     LeaveCriticalSection(&t->lock);
     ResetEvent(t->op_event);
+    if (t->idle_ms != 0u) t->idle_deadline = GetTickCount64() + (ULONGLONG)t->idle_ms;
     DWORD want = out_len > (size_t)0x7fffffffu ? (DWORD)0x7fffffffu : (DWORD)out_len;
     BOOL started = WinHttpReadData(t->hRequest, out, want, NULL);
     if (!started) {

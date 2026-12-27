@@ -24,6 +24,8 @@ pub struct ProcessRule {
     pub argument: str = ""
     pub digits: u64 = 0
     pub name_variables: Vec<str> = []
+    /// A process whose first argument contains one of these parts gives no answer for this rule.
+    pub skip: Vec<str> = []
 }
 
 /// One running program. `started` is in milliseconds since 1970. `apps` has an answer of each rule
@@ -34,7 +36,7 @@ pub struct Process { pub pid: u32, pub parent: u32, pub started: i64, pub apps: 
 /// What the system knows about one file, without running it. `identity` stays the same when the file moves
 /// inside its disk.
 @derive(Eq)
-pub struct FileFacts { pub path: str, pub identity: str, pub size: str = "", pub changed: str = "", pub program: bool = false, pub product: str = "", pub description: str = "", pub original: str = "" }
+pub struct FileFacts { pub path: str, pub identity: str, pub size: str = "", pub changed: str = "", pub program: bool = false, pub product: str = "", pub description: str = "", pub original: str = "", pub windows: bool = false }
 
 /// One file or folder of a package, with `/` between its parts.
 @derive(Eq)
@@ -69,7 +71,11 @@ pub shareable service Desk {
     fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { DeskError }
     /// Starts `args[0]` and leaves it alone; its process id.
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { DeskError }
+    /// As `spawn`, with variables (a later one wins) and stdout and stderr in `log` when it is not empty.
+    fn spawn_with(dir: str, args: Vec<str>, env: Vec<(str, str)>, log: str) -> u32 fails { DeskError } { fail DeskError.Unsupported }
     fn stop(pid: u32) -> () fails { DeskError }
+    /// Stops every process of this user with `NAME=value` in its environment, and those that start meanwhile.
+    fn stop_marked(name: str, value: str) -> () fails { DeskError } { fail DeskError.Unsupported }
     /// Gives an address or a folder to the program that opens it.
     fn open(target: str) -> () fails { DeskError }
     /// Puts a text in the clipboard. `Unsupported` when this session has nothing that can keep it.
@@ -99,7 +105,7 @@ fn work(op: i32, parts: Vec<str>) -> Vec<u8> needs { Native, std.tasks.Tasks } f
     let wait: i64 = 1
     while Native.work_done(id) == 0i32 {
         // The thread owns its data, so a cancelled task can leave at once.
-        try { std.tasks.sleep(std.time.millis(wait))? } catch { std.tasks.Cancelled {} => { Native.work_free(id); fail DeskError.Cancelled } }
+        try { std.tasks.sleep(std.time.millis(wait))? } catch { std.tasks.Cancelled {} => { Native.work_cancel(id); Native.work_free(id); fail DeskError.Cancelled } }
         if wait < 30 { wait += 3 }
     }
     let status = Native.work_status(id)
@@ -121,6 +127,7 @@ fn rule_text(r: ProcessRule) -> str fails { DeskError } {
     for x in r.variables { fields.push("v$x") }
     for x in r.path_variables { fields.push("l$x") }
     for x in r.name_variables { fields.push("g$x") }
+    for x in r.skip { fields.push("s$x") }
     let out = ""
     for f in fields { if f.contains("\x1f") { fail DeskError.Failed }; if !out.is_empty() { out.push("\x1f") }; out.push(f) }
     out
@@ -141,8 +148,8 @@ fn drive_names(bits: u32) -> Vec<str> {
 
 pub fn read_facts(row: str) -> Option<FileFacts> {
     let p = row.split("\x1f")
-    if p.len() != 8u64 { return .None }
-    .Some(FileFacts { path: p[0].clone(), identity: p[1].clone(), size: p[2].clone(), changed: p[3].clone(), program: p[4] == "1", product: p[5].trim().clone(), description: p[6].trim().clone(), original: p[7].trim().clone() })
+    if p.len() != 9u64 { return .None }
+    .Some(FileFacts { path: p[0].clone(), identity: p[1].clone(), size: p[2].clone(), changed: p[3].clone(), program: p[4] == "1", product: p[5].trim().clone(), description: p[6].trim().clone(), original: p[7].trim().clone(), windows: p[8] == "1" })
 }
 
 pub fn read_processes(text: str) -> Vec<Process> {
@@ -271,7 +278,17 @@ pub layer Desk.Live(private_dir: str, service: str): Desk needs { Native, std.ta
         let text = work_text(8i32, all)?
         try { std.num.parse_u64(text)?.to_u32() } catch { _ => 0u32 }
     }
+    fn spawn_with(dir: str, args: Vec<str>, env: Vec<(str, str)>, log: str) -> u32 fails { DeskError } {
+        let all: Vec<str> = [log.clone(), dir.clone(), "${env.len()}"]
+        for e in env { all.push(e.0.clone()); all.push(e.1.clone()) }
+        for a in args { all.push(a.clone()) }
+        // The native part reads this many, and would drop the last arguments.
+        if all.len() > 256u64 { fail DeskError.Failed }
+        let text = work_text(18i32, all)?
+        try { std.num.parse_u64(text)?.to_u32() } catch { _ => 0u32 }
+    }
     fn stop(pid: u32) -> () fails { DeskError } { let s = Native.kill(pid); if s != 0i32 { fail desk_error(s) } }
+    fn stop_marked(name: str, value: str) -> () fails { DeskError } { let _ = work(19i32, [name.clone(), value.clone()])? }
     fn open(target: str) -> () fails { DeskError } { let _ = work(9i32, [target.clone()])? }
     fn copy_text(text: str) -> () fails { DeskError } {
         // On Linux the text needs an owner that stays: the clipboard service of the desktop, or a program.

@@ -36,6 +36,8 @@ fn dialogs(a: App, mut v: ui.View<Msg>) {
             .DataCopies => data_copies(a, mut v)
             .DataRestore(id) => data_restore(a, mut v, id)
             .DataEmpty => data_empty(a, mut v)
+            .RemoveProton(path) => remove_proton(a, mut v, path)
+            .ProtonReleases(id) => proton_releases(a, mut v, id)
         }
     }
     if a.snap.local.pending_claim is .Some(c) { claim(a, mut v, c) }
@@ -88,6 +90,7 @@ fn pick_menu(a: App, mut v: ui.View<Msg>, name: str) {
                 if d is .LocalEditor(key) && a.snap.local.registration(registration_id(key)) is .Some(r) { for t in same_folder(a, r) { items.push(choice_item(t, t == a.text("ed-exe"), .EditorTarget(t.clone()))) } }
             }
         }
+        "ed-proton-version" => items = proton_game_version_menu(a)
         "keep" => {
             let p = profile_of(a, rest)
             for n in KEEP { items.push(choice_item(a.tp("drmFree.mostRecentCopies", [("n", "$n")]), n == retention_of(a, p), if p is .Some(x) { .Do(.Local(.SetSaveProfile { profile: x.id.clone(), automatic: .None, retention: .Some(n) })) } else { .None })) }

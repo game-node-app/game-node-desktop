@@ -1,0 +1,421 @@
+/// The disk work for Windows games on Linux. Workers run it; the answers go to `proton_event`.
+namespace gn.engine
+
+/// The short name of the Proton version in `path`, when that folder is one: a real folder with the files
+/// `proton` and `toolmanifest.vdf`. `.None` for anything else, also for a folder that starts with `.gamenode-`.
+pub fn version_at(path: str) -> Option<str> needs { std.sys.Fs } {
+    let leaf = gn.contract.leaf_of(path.clone())
+    if leaf.is_empty() || leaf == "." || leaf == ".." || leaf.starts_with(".gamenode-") { return .None }
+    let ok = try { std.sys.Fs.stat(std.sys.Fs.resolve(path.clone())?)?.kind is .Dir } catch { _ => false }
+    if !ok { return .None }
+    if !proton_file(gn.os.join(path.clone(), "proton")) || !proton_file(gn.os.join(path.clone(), "toolmanifest.vdf")) { return .None }
+    let vdf = try {
+        let p = gn.os.join(path.clone(), "compatibilitytool.vdf")
+        if std.sys.Fs.stat(std.sys.Fs.resolve(p.clone())?)?.len <= 1_048_576u64 { std.sys.Fs.read_text(p)? } else { "" }
+    } catch { _ => "" }
+    .Some(gn.proton.version_name(vdf, leaf))
+}
+
+/// `Fs.stat` alone tells of a link itself, and `/usr/bin/python3` usually is one. So the path is resolved first.
+fn proton_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind is .File } catch { _ => false } }
+
+/// One store that shares folders with compatibility tools.
+pub struct CompatStore { pub name: str, pub roots: gn.plugin.Roots, pub folders: Vec<gn.plugin.CompatFolder> }
+
+/// Everything the look and the start need to know of the core.
+pub struct ProtonAsk {
+    pub stores: Vec<CompatStore> = []
+    pub data: str = ""
+    pub home: str = ""
+    pub places: Map<str, str> = Map.new()
+    /// The value of `PATH`, for the programs beside the app and for python3.
+    pub path: str = ""
+    pub folders: Vec<str> = []
+    /// The versions that the default and the games name. They are shown also when no searched folder has them.
+    pub wanted: Vec<str> = []
+    /// The folder with the staged `umu-run` and `version`.
+    pub umu: str = ""
+}
+
+/// What a user folder holds, or why it is not there.
+pub struct FolderInfo { pub path: str, pub available: bool = true, pub count: u64 = 0 }
+
+pub enum ProtonJob {
+    Look(ProtonAsk)
+    LaunchProton { seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk }
+    /// The marked processes are gone before the game was seen. Look in the log to say why.
+    CheckFailed { seq: u64, key: str, log: str }
+    StopMarked { name: str, value: str }
+    PickFolder { title: str }
+    PickPrefix { id: str, title: str }
+    OpenPrefix { path: str }
+    RunProgram { key: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk, title: str }
+    RunTool { key: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk, tool: gn.contract.ProtonTool }
+}
+
+pub enum ProtonEvent {
+    Looked { versions: Vec<FoundVersion>, places: Vec<ToolFolder>, folders: Vec<FolderInfo>, mangohud: bool, gamemode: bool }
+    Launched { seq: u64, key: str, id: str, error: Option<gn.contract.LaunchError>, detail: str, log: str }
+    CheckDone { seq: u64, key: str, failure: gn.contract.LaunchError }
+    PrefixPicked { id: str, path: str }
+    FolderPicked { path: str, error: Option<gn.contract.ProtonProblem> }
+    Problem { problem: Option<gn.contract.ProtonProblem>, detail: str }
+    ToolDone { key: str, problem: Option<gn.contract.ProtonProblem> }
+}
+
+fn tell_proton(move e: ProtonEvent) needs { Inbox } { Inbox.put(.Proton(move e)) }
+
+pub fn proton_log_path(data: str, id: str) -> str { gn.os.join(gn.os.join(data, "logs/proton"), "$id.log") }
+
+/// The prefix of a registration: its own folder, or the place that the app gives the game.
+pub fn prefix_of(data_dir: str, r: gn.contract.Registration) -> str {
+    match r.proton.prefix { .Some(p) => p.clone(), .None => gn.os.join(data_dir, "prefixes/${r.id.clone()}") }
+}
+
+pub fn dir_exists(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind is .Dir } catch { _ => false } }
+
+/// The first option, else the second.
+pub fn first_option(a: Option<str>, b: Option<str>) -> Option<str> { match a { .Some(v) => .Some(v.clone()), .None => b.clone() } }
+
+/// The files of a version in `dir`, one level deep, or `dir` itself when `itself` and it is one.
+fn versions_in(dir: str, install: bool, store: str, itself: bool) -> Vec<FoundVersion> needs { gn.os.Desk, std.sys.Fs } {
+    let out: Vec<FoundVersion> = []
+    let .Some(real) = real_folder(dir) else { return out }
+    if itself {
+        if version_at(real.clone()) is .Some(name) { out.push(FoundVersion { path: real, name, install, store: store.clone() }); return out }
+    }
+    let entries = try { std.sys.Fs.list(real.clone())? } catch { _ => return out }
+    let seen: Set<str> = Set.new()
+    for e in entries {
+        if e.name.starts_with(".gamenode-") { continue }
+        let .Some(path) = real_folder(gn.os.join(real.clone(), e.name)) else { continue }
+        if seen.contains(path.clone()) { continue }
+        let .Some(name) = version_at(path.clone()) else { continue }
+        let _ = seen.insert(path.clone())
+        let managed = install && gn.contract.path_holds(real.clone(), path.clone())
+        out.push(FoundVersion { path, name, install: managed, store: store.clone() })
+    }
+    out
+}
+
+fn merge_version(mut versions: Vec<FoundVersion>, f: FoundVersion) {
+    let known = versions.find_index(|v| v.path == f.path)
+    if known is .Some(n) {
+        let old = versions[n].clone()
+        versions[n] = FoundVersion { install: old.install || f.install, store: if old.store.is_empty() { f.store.clone() } else { old.store.clone() }, ..old }
+    } else { versions.push(f.clone()) }
+}
+
+fn has_place(places: Vec<ToolFolder>, path: str) -> bool { places.any(|p| same_text(p.path.clone(), path.clone())) }
+
+fn add_place(mut places: Vec<ToolFolder>, path: str, store: str) {
+    if !has_place(places.clone(), path.clone()) { places.push(ToolFolder { path: path.clone(), install: true, store: store.clone() }) }
+}
+
+struct LookedData { versions: Vec<FoundVersion>, places: Vec<ToolFolder>, folders: Vec<FolderInfo>, mangohud: bool, gamemode: bool }
+
+fn look_scan(ask: ProtonAsk) -> LookedData needs { gn.os.Desk, std.sys.Fs } {
+    let versions: Vec<FoundVersion> = []
+    let places: Vec<ToolFolder> = []
+    let folders: Vec<FolderInfo> = []
+    for st in ask.stores {
+        let roots: Vec<str> = []
+        for r in found_roots(st.roots.clone(), ask.home.clone(), ask.places.clone()) {
+            if real_folder(r.clone()) is .Some(real) { if !roots.contains(real.clone()) { roots.push(real) } }
+        }
+        for cf in st.folders {
+            let raw = cf.path.clone()
+            let expanded = if raw.starts_with("~") || raw.contains("%") { expand(raw.clone(), ask.home.clone(), ask.places.clone()) } else { raw.clone() }
+            let absolute = raw.starts_with("/") || raw.starts_with("~") || expanded.starts_with("/")
+            if absolute {
+                if expanded.is_empty() { continue }
+                let .Some(real) = real_folder(expanded.clone()) else { continue }
+                for f in versions_in(real.clone(), cf.install, st.name.clone(), false) { merge_version(mut versions, f) }
+                if cf.install { add_place(mut places, real, st.name.clone()) }
+            } else {
+                for root in roots.clone() {
+                    let full = gn.os.join(root.clone(), raw.clone())
+                    let found = real_folder(full.clone())
+                    if found is .Some(real) {
+                        for f in versions_in(real.clone(), cf.install, st.name.clone(), false) { merge_version(mut versions, f) }
+                        if cf.install { add_place(mut places, real, st.name.clone()) }
+                    } else if cf.install {
+                        add_place(mut places, full, st.name.clone())
+                    }
+                }
+            }
+        }
+    }
+    // The app's own folder is always searched; it is a place only when no store shares one.
+    let app = gn.os.join(ask.data.clone(), "proton")
+    if real_folder(app.clone()) is .Some(real) {
+        for f in versions_in(real.clone(), true, "", false) { merge_version(mut versions, f) }
+    }
+    if places.is_empty() { places.push(ToolFolder { path: app, install: true, store: "" }) }
+    // The folders of the user are searched, never used to install.
+    for path in ask.folders {
+        let .Some(real) = real_folder(path.clone()) else {
+            folders.push(FolderInfo { path: path.clone(), available: false, count: 0 })
+            continue
+        }
+        let more = versions_in(real, false, "", true)
+        let count = more.len()
+        for f in more { merge_version(mut versions, f) }
+        folders.push(FolderInfo { path: path.clone(), available: true, count })
+    }
+    for path in ask.wanted {
+        let .Some(real) = real_folder(path) else { continue }
+        if version_at(real.clone()) is .Some(name) { merge_version(mut versions, FoundVersion { path: real, name }) }
+    }
+    versions.sort_by(|a, b| {
+        if a.name != b.name { return if gn.proton.newer(a.name.clone(), b.name.clone()) { .Less } else { .Greater } }
+        a.path.cmp(b.path)
+    })
+    LookedData {
+        versions, places, folders
+        mangohud: has_program(ask.path.clone(), "mangohud")
+        gamemode: has_program(ask.path.clone(), "gamemoderun")
+    }
+}
+
+/// Whether a program with the name is in the folders of `PATH`.
+pub fn has_program(path_env: str, name: str) -> bool needs { std.sys.Fs } {
+    for dir in path_env.split(":") {
+        if dir.is_empty() { continue }
+        let p = gn.os.join(dir.clone(), name.clone())
+        let ok = try {
+            let st = std.sys.Fs.stat(std.sys.Fs.resolve(p)?)?;
+            (st.kind is .File) && (st.mode & 0o111u16) != 0u16
+        } catch { _ => false }
+        if ok { return true }
+    }
+    false
+}
+
+/// Checks a prefix folder for the settings: it must be a folder that can be written, or a missing folder below
+/// one that can be written. Gives its real path without links, or `.None`.
+pub fn check_prefix(path: str) -> Option<str> needs { gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random } {
+    if path.trim().is_empty() { return .None }
+    let at = path.clone()
+    let rest: Vec<str> = []
+    for _ in 0..200u64 {
+        let state = 0i32
+        try { let st = std.sys.Fs.stat(std.sys.Fs.resolve(at.clone())?)?; state = if st.kind is .Dir { 1 } else { 2 } } catch { _ => {} }
+        if state == 2 { return .None }
+        if state == 1 {
+            let probe = gn.os.join(at.clone(), ".gamenode-write-${random_text(8u64)}")
+            let ok = try { std.sys.Fs.write(probe.clone(), [1u8])?; std.sys.Fs.remove(probe.clone())?; true } catch { _ => { let _ = try { std.sys.Fs.remove(probe.clone())?; true } catch { _ => false }; false } }
+            if !ok { return .None }
+            let .Some(base) = real_folder(at) else { return .None }
+            let out = base.clone()
+            for n in 0..rest.len() { out = gn.os.join(out, rest[rest.len() - 1u64 - n]) }
+            return .Some(out)
+        }
+        let leaf = gn.contract.leaf_of(at.clone())
+        let up = gn.contract.folder_of(at.clone())
+        if leaf.is_empty() || leaf == ".." || up.is_empty() || up == at { return .None }
+        rest.push(leaf)
+        at = up
+    }
+    .None
+}
+
+/// Makes the prefix folder when it is missing, gives it mode 0700 and checks that a file can be written there.
+fn ensure_prefix(prefix: str) -> bool needs { gn.os.Native, std.sys.Fs, std.sys.Random } {
+    let exists = false
+    let is_dir = false
+    try { let st = std.sys.Fs.stat(std.sys.Fs.resolve(prefix.clone())?)?; exists = true; is_dir = st.kind is .Dir } catch { _ => {} }
+    if exists && !is_dir { return false }
+    if !exists { try { std.sys.Fs.make_dir_all(prefix.clone())? } catch { _ => return false } }
+    // A folder of the user keeps its permissions.
+    if !exists && gn.os.Native.chmod(prefix.clone(), 448u32) != 0i32 { return false }
+    let probe = gn.os.join(prefix.clone(), ".gamenode-write-${random_text(8u64)}")
+    try { std.sys.Fs.write(probe.clone(), [1u8])?; std.sys.Fs.remove(probe)?; true } catch { _ => { let _ = try { std.sys.Fs.remove(probe)?; true } catch { _ => false }; false } }
+}
+
+/// Copies the staged umu into `<data>/umu/<version>/umu-run` when it is missing or different.
+fn ensure_umu(ask: ProtonAsk) -> Option<str> needs { gn.os.Native, std.sys.Fs, std.sys.Random } {
+    let staged = gn.os.join(ask.umu.clone(), "umu-run")
+    let ver_file = gn.os.join(ask.umu.clone(), "version")
+    let version = try { std.sys.Fs.read_text(ver_file)?.trim().clone() } catch { _ => return .None }
+    if version.is_empty() { return .None }
+    let bytes = try { std.sys.Fs.read(staged)? } catch { _ => return .None }
+    let dir = gn.os.join(gn.os.join(ask.data.clone(), "umu"), version.clone())
+    let target = gn.os.join(dir.clone(), "umu-run")
+    let same = try { let have = std.sys.Fs.read(target.clone())?; have == bytes } catch { _ => false }
+    if same { return .Some(target) }
+    try {
+        std.sys.Fs.make_dir_all(dir.clone())?
+        let temp = "$target.tmp-${random_text(8u64)}"
+        std.sys.Fs.write(temp.clone(), bytes)?
+        if gn.os.Native.chmod(temp.clone(), 493u32) != 0i32 { let _ = std.sys.Fs.remove(temp.clone())?; return .None }
+        std.sys.Fs.rename(temp.clone(), target.clone())?
+    } catch { _ => return .None }
+    .Some(target)
+}
+
+/// Whether a process with the mark of this prefix runs, as the system tells it.
+fn prefix_running(prefix: str) -> Result<bool, ()> needs { gn.os.Desk } {
+    let rule = gn.os.ProcessRule { name: "prefix".clone(), variables: [gn.proton.PREFIX_MARK.clone()] }
+    let list = try { gn.os.Desk.processes([rule])? } catch { _ => return .Err(()) }
+    let mark = "prefix:${gn.proton.prefix_mark(prefix)}"
+    for p in list { if p.apps.any(|a| a == mark) { return .Ok(true) } }
+    .Ok(false)
+}
+
+/// The full path of the wanted version, or why it cannot start. `.None` is Automatic.
+fn resolve_version(wanted: Option<str>) -> (Option<str>, Option<gn.contract.LaunchError>, str) needs { gn.os.Desk, std.sys.Fs } {
+    let .Some(path) = wanted else { return (.None, .None, "") }
+    if version_at(path.clone()) is .None { return (.None, .Some(.ProtonMissing), gn.proton.short_name(gn.contract.leaf_of(path))) }
+    let full = match real_folder(path.clone()) { .Some(r) => r, .None => path.clone() }
+    (.Some(full), .None, "")
+}
+
+fn start_of_tool(game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk, program: str, args: Vec<str>) -> Result<(gn.proton.Start, str), gn.contract.ProtonProblem> needs { gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random } {
+    let wanted = first_option(game.r.proton.version.clone(), chosen.clone())
+    let (version, error, _) = resolve_version(wanted)
+    if error is .Some(_) { return .Err(.VersionMissing) }
+    let prefix = prefix_of(ask.data.clone(), game.r.clone())
+    match prefix_running(prefix.clone()) {
+        .Ok(true) | .Err(()) => return .Err(.PrefixBusy)
+        .Ok(false) => {}
+    }
+    if !ensure_prefix(prefix.clone()) { return .Err(.PrefixUnusable) }
+    let .Some(umu) = ensure_umu(ask.clone()) else { return .Err(.ProgramFailed) }
+    if !has_program(ask.path.clone(), "python3") { return .Err(.PythonMissing) }
+    let logs = gn.os.join(ask.data.clone(), "logs/proton")
+    let gamemode = if game.r.proton.gamemode && has_program(ask.path.clone(), "gamemoderun") { "gamemoderun".clone() } else { "" }
+    .Ok((gn.proton.Start { umu: umu.clone(), program: program.clone(), args: args.clone(), game: "".clone(), prefix: prefix.clone(), version: version.clone(), options: game.r.proton.clone(), log_dir: logs.clone(), gamemode_run: gamemode.clone() }, game.r.working_directory.clone()))
+}
+
+fn run_tool_program(key: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk, program: str, args: Vec<str>, from: str = "") needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random } {
+    match start_of_tool(game, chosen, ask, program, args) {
+        .Err(problem) => tell_proton(.ToolDone { key: key.clone(), problem: .Some(problem) })
+        .Ok((start, dir)) => {
+            let place = if from.is_empty() { dir } else { from }
+            let ok = try { let _ = gn.os.Desk.spawn_with(place, start.line(), start.environment(), "")?; true } catch { _ => false }
+            tell_proton(.ToolDone { key: key.clone(), problem: if ok { .None } else { .Some(.ProgramFailed) } })
+        }
+    }
+}
+
+/// The path as a Windows program reads it: a path that starts with `/` would be an option for `cmd` and `msiexec`.
+fn wine_path(path: str) -> str { "Z:${path.replace("/", "\\")}" }
+
+fn split_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    for c in text.chars() {
+        if c == 32u32 || c == 9u32 || c == 10u32 || c == 13u32 {
+            if !cur.is_empty() { out.push(cur.clone()); cur = "" }
+        } else { cur.push_char(c) }
+    }
+    if !cur.is_empty() { out.push(cur) }
+    out
+}
+
+fn launch_proton(seq: u64, mark: str, game: gn.store.LocalGame, chosen: Option<str>, ask: ProtonAsk) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random } {
+    let looked = look_scan(ask.clone())
+    tell_proton(.Looked { versions: looked.versions, places: looked.places, folders: looked.folders, mangohud: looked.mangohud, gamemode: looked.gamemode })
+    let key = game.key()
+    let id = game.r.id.clone()
+    let log = proton_log_path(ask.data.clone(), id.clone())
+    let .Some(g) = real_game(game, false) else {
+        tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.Incomplete), detail: "".clone(), log: log.clone() })
+        return
+    }
+    let wanted = first_option(g.r.proton.version.clone(), chosen.clone())
+    let (version, error, detail) = resolve_version(wanted)
+    if error is .Some(e) { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(e.clone()), detail: detail.clone(), log: "".clone() }); return }
+    if !has_program(ask.path.clone(), "python3") { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.PythonMissing), detail: "".clone(), log: "".clone() }); return }
+    let prefix = prefix_of(ask.data.clone(), g.r.clone())
+    if !ensure_prefix(prefix.clone()) { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.PrefixUnusable), detail: "".clone(), log: "".clone() }); return }
+    let .Some(umu) = ensure_umu(ask.clone()) else { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.ProtonFailed), detail: "umu-run is missing".clone(), log: "".clone() }); return }
+    let logs = gn.os.join(ask.data.clone(), "logs/proton")
+    let ok = try {
+        std.sys.Fs.make_dir_all(logs.clone())?
+        let _ = gn.os.Native.chmod(logs.clone(), 448u32)
+        let _ = try { std.sys.Fs.remove(log.clone())?; true } catch { _ => false }
+        true
+    } catch { _ => false }
+    if !ok { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.ProtonFailed), detail: "the log folder cannot be made".clone(), log: "".clone() }); return }
+    let gamemode = if g.r.proton.gamemode && has_program(ask.path.clone(), "gamemoderun") { "gamemoderun".clone() } else { "" }
+    let start = gn.proton.Start { umu, program: g.r.executable.clone(), args: g.r.arguments.clone(), game: g.r.id.clone(), mark: mark.clone(), prefix, version, options: g.r.proton.clone(), log_dir: logs, gamemode_run: gamemode }
+    let spawned = try { let _ = gn.os.Desk.spawn_with(g.r.working_directory.clone(), start.line(), start.environment(), log.clone())?; true } catch { _ => false }
+    if !spawned { tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .Some(.ProtonFailed), detail: "the program could not start".clone(), log: "".clone() }); return }
+    tell_proton(.Launched { seq, key: key.clone(), id: id.clone(), error: .None, detail: "".clone(), log: log.clone() })
+}
+
+// umu ends with this line only when its runtime is not there and cannot be downloaded. The folder of umu says
+// nothing: umu makes it before it looks at the network.
+const NO_RUNTIME: str = "An internet connection is required to setup umu"
+
+fn check_failed(seq: u64, key: str, log: str) needs { Inbox, std.sys.Fs } {
+    let text = try { if std.sys.Fs.stat(std.sys.Fs.resolve(log.clone())?)?.len <= 4_194_304u64 { std.sys.Fs.read_text(log)? } else { "" } } catch { _ => "" }
+    let failure: gn.contract.LaunchError = if text.contains(NO_RUNTIME) { .ProtonOffline } else { .ProtonFailed }
+    tell_proton(.CheckDone { seq, key: key.clone(), failure })
+}
+
+pub fn proton_job(j: ProtonJob) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    match j {
+        .Look(ask) => {
+            let l = look_scan(ask)
+            tell_proton(.Looked { versions: l.versions, places: l.places, folders: l.folders, mangohud: l.mangohud, gamemode: l.gamemode })
+        }
+        .LaunchProton { seq, mark, game, chosen, ask } => launch_proton(seq, mark, game, chosen, ask)
+        .CheckFailed { seq, key, log } => check_failed(seq, key, log)
+        .StopMarked { name, value } => { let _ = try { gn.os.Desk.stop_marked(name, value)?; true } catch { _ => false } }
+        .PickFolder { title } => {
+            let path = ""
+            let error: Option<gn.contract.ProtonProblem> = .None
+            let picked = try { path = gn.os.Desk.pick_folder(title)?; true } catch { gn.os.DeskError.Cancelled => false, _ => { error = .Some(.PickerFailed); false } }
+            if picked {
+                if real_folder(path.clone()) is .Some(real) {
+                    let count = versions_in(real.clone(), false, "", true).len()
+                    if count == 0u64 { tell_proton(.FolderPicked { path: "", error: .Some(.NoVersionThere) }); return }
+                    tell_proton(.FolderPicked { path: real, error: .None })
+                    return
+                }
+                tell_proton(.FolderPicked { path: "", error: .Some(.NoVersionThere) })
+                return
+            }
+            if error is .Some(_) { tell_proton(.FolderPicked { path: "", error }) }
+        }
+        .PickPrefix { id, title } => {
+            let path = ""
+            let picked = try { path = gn.os.Desk.pick_folder(title)?; true } catch { gn.os.DeskError.Cancelled => false, _ => { tell_proton(.Problem { problem: .Some(.PickerFailed), detail: "" }); false } }
+            if picked { tell_proton(.PrefixPicked { id: id.clone(), path: path.clone() }) }
+        }
+        .OpenPrefix { path } => {
+            let existed = std.sys.Fs.exists(path.clone()) ?? false
+            let ok = try {
+                std.sys.Fs.make_dir_all(path.clone())?
+                let is_dir = std.sys.Fs.stat(std.sys.Fs.resolve(path.clone())?)?.kind is .Dir
+                if !existed && is_dir { let _ = gn.os.Native.chmod(path.clone(), 448u32) }
+                is_dir
+            } catch { _ => false }
+            if !ok { tell_proton(.Problem { problem: .Some(.PrefixUnusable), detail: "" }); return }
+            let _ = try { gn.os.Desk.open(path)?; true } catch { _ => false }
+        }
+        .RunProgram { key, game, chosen, ask, title } => {
+            let file = ""
+            let picked = try { file = gn.os.Desk.pick_file(title, "".clone(), "".clone())?; true } catch { gn.os.DeskError.Cancelled => false, _ => { tell_proton(.ToolDone { key: key.clone(), problem: .Some(.PickerFailed) }); false } }
+            if !picked { return }
+            let low = gn.text.lower(file.clone())
+            let here = gn.contract.folder_of(file.clone())
+            if gn.contract.runs_with_proton(file.clone(), false) { run_tool_program(key, game, chosen, ask, file, [], here) }
+            else if low.ends_with(".msi") { run_tool_program(key, game, chosen, ask, "msiexec".clone(), ["/i".clone(), wine_path(file)], here) }
+            else if low.ends_with(".bat") { run_tool_program(key, game, chosen, ask, "cmd".clone(), ["/c".clone(), wine_path(file)], here) }
+            else { tell_proton(.ToolDone { key: key.clone(), problem: .Some(.ProgramFailed) }) }
+        }
+        .RunTool { key, game, chosen, ask, tool } => {
+            match tool {
+                .Configuration => run_tool_program(key, game, chosen, ask, "winecfg".clone(), [])
+                .Winetricks(text) => {
+                    if gn.proton.bad_components(text.clone()) { tell_proton(.ToolDone { key: key.clone(), problem: .Some(.BadComponents) }) }
+                    else { run_tool_program(key, game, chosen, ask, "winetricks".clone(), split_words(text)) }
+                }
+            }
+        }
+    }
+}

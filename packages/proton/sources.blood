@@ -1,0 +1,113 @@
+/// The projects that make Proton versions, and the reading of their answers of GitHub.
+namespace gn.proton
+
+@derive(Eq)
+pub struct Source {
+    pub id: str
+    pub name: str
+    /// `owner/name` at GitHub.
+    pub repository: str
+    pub page: str
+}
+
+pub fn sources() -> Vec<Source> {
+    [
+        Source { id: "ge-proton", name: "GE-Proton", repository: "GloriousEggroll/proton-ge-custom", page: "https://github.com/GloriousEggroll/proton-ge-custom" }
+        Source { id: "proton-cachyos", name: "Proton-CachyOS", repository: "CachyOS/proton-cachyos", page: "https://github.com/CachyOS/proton-cachyos" }
+    ]
+}
+
+@derive(Eq)
+pub struct Release {
+    /// The id of its source.
+    pub source: str
+    pub tag: str
+    /// The name without a final `-x86_64`.
+    pub name: str
+    /// The top folder of the archive: the file without its ending.
+    pub folder: str
+    /// Unix seconds.
+    pub date: i64
+    pub size: u64
+    /// 64 hex digits, without `sha256:`.
+    pub sha256: str
+    pub url: str
+    /// The file is `.tar.xz`; else `.tar.gz`.
+    pub xz: bool
+}
+
+@derive(std.Json)
+struct AssetDoc { name: str = "", size: u64 = 0, digest: Option<str> = .None, browser_download_url: str = "" }
+@derive(std.Json)
+struct ReleaseDoc { tag_name: str = "", published_at: Option<str> = .None, draft: bool = false, assets: Vec<AssetDoc> = [] }
+
+/// One file of this computer, with a digest of SHA-256. `x86_64` or the old names without architecture.
+fn fits(a: AssetDoc) -> bool {
+    let lower = gn.text.lower(a.name.clone())
+    if !(lower.ends_with(".tar.gz") || lower.ends_with(".tar.xz")) || a.name.len() <= 7u64 { return false }
+    let base = gn.text.lower(a.name[0u64..a.name.len() - 7u64].clone())
+    if base.contains("aarch64") || base.contains("arm64") || base.contains("arm") || base.contains("llvm") { return false }
+    if base.contains("_v3") || base.contains("-v3") || base.contains(".v3") || base.starts_with("v3") { return false }
+    if !base.contains("x86_64") {
+        if base.contains("x86") || base.contains("i386") || base.contains("i686") || base.contains("amd64") { return false }
+    }
+    true
+}
+
+fn digest_of(text: str) -> Option<str> {
+    let t = text.trim()
+    if t.len() != 71u64 { return .None }
+    if gn.text.lower(t[0u64..7u64].clone()) != "sha256:" { return .None }
+    let hex = t[7u64..71u64].clone()
+    for i in 0..64u64 {
+        let c = hex.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return .None }
+    }
+    .Some(gn.text.lower(hex))
+}
+
+/// Whether the name of a file can be the name of a folder: one part of a path, and not a hidden one.
+fn plain_name(name: str) -> bool {
+    if name.is_empty() || name.starts_with(".") { return false }
+    for c in name.chars() { if c < 32u32 || c == 127u32 || c == 47u32 || c == 92u32 { return false } }
+    true
+}
+
+/// The answer of `/repos/<owner>/<name>/releases`; `.None` when it is not one. Newest first.
+pub fn read_releases(s: Source, text: str) -> Option<Vec<Release>> {
+    let docs = try { std.json.decode<Vec<ReleaseDoc>>(text)? } catch { _ => return .None }
+    let out: Vec<Release> = []
+    for d in docs {
+        if d.draft { continue }
+        let tag = d.tag_name.trim().clone()
+        if tag.is_empty() { continue }
+        // CachyOS has nightly snapshots too; only the stable `-slr` tags are offered.
+        if s.id == "proton-cachyos" && (!tag.ends_with("-slr") || gn.text.lower(tag.clone()).contains("nightly")) { continue }
+        let fitting: Vec<AssetDoc> = []
+        for a in d.assets { if fits(a.clone()) { fitting.push(a.clone()) } }
+        if fitting.len() != 1u64 { continue }
+        let a = fitting[0].clone()
+        let .Some(digest) = a.digest else { continue }
+        let .Some(sha) = digest_of(digest) else { continue }
+        let url = a.browser_download_url.trim().clone()
+        let prefix = "https://github.com/${s.repository}/"
+        if !url.starts_with(prefix) || url.len() <= prefix.len() { continue }
+        if url.contains(" ") || url.contains("\t") || url.contains("\n") || url.contains("\r") { continue }
+        let lower = gn.text.lower(a.name.clone())
+        let xz = lower.ends_with(".tar.xz")
+        let folder = a.name[0u64..a.name.len() - 7u64].clone()
+        if !plain_name(folder) { continue }
+        let name = short_name(folder.clone())
+        let date = match d.published_at {
+            .Some(p) => try { std.time.parse_rfc3339(p.trim())?.ns / 1_000_000_000 } catch { _ => 0 }
+            .None => 0
+        }
+        out.push(Release { source: s.id.clone(), tag, name, folder, date, size: a.size, sha256: sha, url, xz })
+    }
+    out.sort_by(|a, b| {
+        if a.date != b.date { return if a.date > b.date { .Less } else { .Greater } }
+        if a.name != b.name { return if newer(a.name, b.name) { .Less } else { .Greater } }
+        a.tag.cmp(b.tag)
+    })
+    .Some(out)
+}

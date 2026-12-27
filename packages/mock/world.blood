@@ -25,11 +25,13 @@ pub struct World {
 
 pub fn World.new(move s: Scenario, now: i64) -> World {
     let w = World { s: move s }
+    if proton_library(w.s.library) { w.s.linux = true }
     w.snap.now = now
     w.snap.info = gn.contract.AppInfo { version: "0.1.0", build_date: "2026-11-15", os_version: if w.s.linux { "Linux" } else { "Windows 11" }, arch: "x86_64", system_pt_br: w.s.pt_br, windows: !w.s.linux, log_directory: "C:\\Users\\ana\\AppData\\Local\\GameNode\\logs", data_directory: "C:\\Users\\ana\\AppData\\Local\\GameNode" }
     w.snap.storage = if w.s.linux { .SecretService } else { .WindowsCredentialManager }
     w.snap.local.discovery_last_checked_at = .Some(now - 720)
     if w.s.library == "variants" { w.snap.local = local_games(now) }
+    if proton_library(w.s.library) { w.snap.local = proton_local(now) }
     if w.s.library == "emulated" && !w.s.linux { put_emulated_saves(mut w.snap.local, now) }
     if w.s.discoveries {
         w.snap.local.candidates = discoveries()
@@ -56,6 +58,16 @@ pub fn World.new(move s: Scenario, now: i64) -> World {
     if w.s.signed_out { w.snap.auth = if w.s.sign_in_pending { .Pending { provider: .Google, awaiting_browser: true, can_reopen: true, reopen_failed: false } } else { .SignedOut }; open_library(mut w, true) } else { sign_in(mut w) }
     if w.s.summary { w.ready = .Some(gn.contract.Period.month_at(now, 0).previous()) }
     if !w.s.recap.is_empty() { let key = w.s.recap.clone(); recap(mut w, key) }
+    if w.s.linux { w.snap.proton = proton_view(w.s.library, w.snap.now) }
+    if w.s.library == "proton-preparing" || w.s.library.starts_with("proton-start-") {
+        w.m.apply(.Select { key: "manual:celeste", mode: .Replace })
+        w.m.layout.detail_open = true
+        w.m.rows_stale = true
+        drain(mut w)
+        let failed: Option<gn.contract.LaunchError> = if w.s.library == "proton-start-missing" { .Some(.ProtonMissing) } else if w.s.library == "proton-start-python" { .Some(.PythonMissing) } else if w.s.library == "proton-start-prefix" { .Some(.PrefixUnusable) } else if w.s.library == "proton-start-offline" { .Some(.ProtonOffline) } else if w.s.library == "proton-start-failed" { .Some(.ProtonFailed) } else { .None }
+        let detail = if w.s.library == "proton-start-missing" { "GE-Proton11-20" } else { "" }
+        w.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: "manual:celeste", kind: .Play, preparing: w.s.library == "proton-preparing", failed, detail, log: w.s.library == "proton-start-failed" })
+    }
     publish(mut w)
     w
 }
@@ -304,6 +316,7 @@ pub fn World.send(mut w: World, move c: gn.contract.Command) {
         .Library(input) => { if input.is_text_edit() { w.snap.edits += 1u64 }; w.m.apply(input); drain(mut w) }
         .Auth(a) => auth(mut w, a)
         .Local(i) => local(mut w, i)
+        .Proton(i) => proton(mut w, i)
         .Emulation(i) => emulation(mut w, i)
         .Tool(i) => tool(mut w, i)
         .Update(i) => update(mut w, i)
@@ -497,14 +510,32 @@ fn add_local(mut w: World, r: gn.contract.Registration) {
     let known = w.snap.local.registrations.find_index(|x| x.id == r.id)
     if known is .Some(n) { w.snap.local.registrations[n] = r.clone() } else { w.snap.local.registrations.push(r.clone()) }
     let key = "manual:${r.id}"
-    if w.m.provider("manual") is .None { let list = w.m.providers.clone(); list.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", icon: "folder", can_install: false }); w.m.set_providers(move list) }
-    w.m.entries.insert(key.clone(), gn.library.Entry { key: key.clone(), provider: "manual", store_id: r.id.clone(), name: .Some(r.title.clone()), install_dir: r.root.clone(), installed: true, owned: true, first_seen: w.snap.now })
+    if w.m.provider("manual") is .None { let list = w.m.providers.clone(); list.push(gn.library.ProviderRef { id: "manual", name: "DRM-free", icon: "folder", can_install: false, can_compat: true }); w.m.set_providers(move list) }
+    let old = w.m.entries.lookup(key.clone())
+    let fields = if old is .Some(e) { e.fields.clone() } else if gn.contract.runs_with_proton(r.executable, w.snap.info.windows) { execution("proton", "GE-Proton11-20", "") } else { Map.new() }
+    let first = if old is .Some(e) { e.first_seen } else { w.snap.now }
+    w.m.entries.insert(key.clone(), gn.library.Entry { key: key.clone(), provider: "manual", store_id: r.id.clone(), name: .Some(r.title.clone()), fields, install_dir: r.root.clone(), installed: true, owned: true, first_seen: first })
     w.m.rows_stale = true
 }
 
 fn local(mut w: World, i: gn.contract.LocalInput) {
     match i {
         .Save(r) => {
+            w.snap.local.edit_answers += 1u64
+            let error: Option<str> = .None
+            if !w.snap.info.windows {
+                for v in r.proton.variables {
+                    if gn.proton.bad_variable(v.name) { error = .Some(gn.contract.LocalProblem.BadVariable.text(v.name.clone())) }
+                }
+                if r.proton.prefix is .Some(p) && (p.trim().is_empty() || p.starts_with("/proc/")) { error = .Some(gn.contract.LocalProblem.PrefixUnusable.text("")) }
+                if error is .None && !r.id.is_empty() && w.m.running.contains("manual:${r.id}") { error = .Some(gn.contract.LocalProblem.PrefixBusy.text("")) }
+            }
+            if error is .Some(e) {
+                w.snap.local.edit_error = .Some(e.clone())
+                w.snap.local.error = .Some(e)
+                return
+            }
+            w.snap.local.edit_error = .None
             w.next += 1u64
             add_local(mut w, gn.contract.Registration { id: if r.id.is_empty() { "game-${w.next}" } else { r.id.clone() }, ..r.clone() })
         }

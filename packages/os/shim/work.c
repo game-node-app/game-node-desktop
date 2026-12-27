@@ -72,7 +72,17 @@ typedef struct {
     int32_t status;
     _Atomic int done;
     _Atomic int owners;
+    _Atomic int cancel;
 } Work;
+
+static _Thread_local Work *current_work;
+
+int gnos_work_cancelled(void) {
+    Work *w = current_work;
+    return w != NULL && atomic_load(&w->cancel) != 0;
+}
+
+void gnos_work_cancel(uint64_t id);
 
 /* The parts can hold a credential. */
 static void wipe(GnosBuffer *b) {
@@ -98,7 +108,9 @@ static void work_body(void *data) {
         arg[count++] = (char *)w->in.data + at;
         at += strlen((char *)w->in.data + at) + 1;
     }
+    current_work = w;
     w->status = w->op == GNOS_OP_UNPACK && count == 3 ? gnos_unpack(arg[0], arg[1], strtoull(arg[2], NULL, 10), &w->out) : gnos_work_run(w->op, arg, count, &w->out);
+    current_work = NULL;
     atomic_store(&w->done, 1);
     drop_owner(w);
 }
@@ -126,6 +138,7 @@ uint64_t gnos_work_take(uint64_t id, uint8_t *out, size_t room) {
     return from->len;
 }
 void gnos_work_free(uint64_t id) { drop_owner(work_of(id)); }
+void gnos_work_cancel(uint64_t id) { atomic_store(&work_of(id)->cancel, 1); }
 
 /* --- events ----------------------------------------------------------------------------------- */
 

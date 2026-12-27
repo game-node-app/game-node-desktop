@@ -1179,7 +1179,7 @@ test "the game editor stays open until its change is saved, and a refusal keeps 
     r.again()
     assert r.a.showing(.LocalEditor(EDITED)) && r.a.text("ed-title") == "Portal 2" && r.a.text("ed-root") == "C:/Nowhere"
     assert r.a.value("ed-error") == refused && !r.a.toasts.any(|t| t.id == "local")
-    assert r.has("editor/at/win/c/body/b/refused")
+    assert r.has("editor/at/win/c/body/b/pane/p/refused")
     r.click(SAVE)
     assert r.a.out.len() == 2u64
     r.a.show(editing(gn.contract.Registration { title: "Portal 2", revision: 2u64, ..portal() }, 2u64, .None))
@@ -1609,6 +1609,11 @@ test "open folder in the removal window sends the game key and in saves sends Op
     r.a.out = []
     r.click("saves/at/win/c/foot/open")
     assert r.a.out.any(|c| c is .Local(.OpenBackups(owner)) && owner == "brasa")
+    // The list of saves does not know this game: the user can still say where they are.
+    let lost = "saves/at/win/c/body/b/lost/e/b"
+    assert r.has(lost) && !r.has("saves/at/win/c/body/b/on") && !r.has("saves/at/win/c/body/b/list")
+    r.click(lost)
+    assert r.a.out.any(|c| c is .Local(.PickSaves { installation, folder }) && installation == "brasa" && folder)
 }
 
 test "backup save bar disables Save with reason while busy, tool cache disables when tool busy, and quiet controls emit no toast" {

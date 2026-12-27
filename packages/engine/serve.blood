@@ -26,7 +26,7 @@ fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_00
 /// Starts and stops games and looks at the programs that run. These jobs have workers of their own and never wait for
 /// the network, so that a slow server neither holds a game back nor hides one that runs. No other job may be here.
 fn is_prompt(j: Job) -> bool {
-    j is .StartGame { .. } | .OpenGame { .. } | .RegisterHandler { .. } | .StopGame(_) | .Processes(_) | .Local(.Launch { .. }) | .Emulation(.Start(_)) | .Emulation(.Which { .. }) | .Emulation(.Times { .. })
+    j is .StartGame { .. } | .OpenGame { .. } | .RegisterHandler { .. } | .StopGame(_) | .Processes(_) | .Local(.Launch { .. }) | .Local(.LaunchProton { .. }) | .Proton(.StopMarked { .. }) | .Emulation(.Start(_)) | .Emulation(.Which { .. }) | .Emulation(.Times { .. })
 }
 
 /// Pictures from servers that are not GameNode. The user can work without them, so nothing else waits for them.
@@ -47,6 +47,7 @@ fn hand_out(mut c: Core, prompt: std.sync.Channel<Job>, quick: std.sync.Channel<
     let posts = std.mem.take(mut c.px.posts)
     let halts = std.mem.take(mut c.px.halts)
     if c.updates.stop != 0u64 { let n = c.updates.stop; c.updates.stop = 0u64; std.sync.Shared.with_mutex(ex, |mut x| { x.update_stop = n }) }
+    if c.getter.stop != 0u64 { let n = c.getter.stop; c.getter.stop = 0u64; std.sync.Shared.with_mutex(ex, |mut x| { x.get_stop = n }) }
     if !replies.is_empty() || !posts.is_empty() || !halts.is_empty() {
         std.sync.Shared.with_mutex(ex, |mut x| {
             for r in replies { x.leave(r.0, .Some(r.1.clone())) }
@@ -166,6 +167,7 @@ pub fn crew_task(jobs: std.sync.Channel<Job>, msgs: std.sync.Channel<Msg>, most:
 fn do_job(move job: Job, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, Stores, gn.plugin_host.Services, std.sys.Process, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
     if job is .Plugin(.Stay { plugin, run, start }) { tell_plugin(.Ended { plugin: plugin.clone(), run, error: stay(start, ex) }); return }
     if job is .Update(.Fetch { seq, ask, offered }) { fetch_update(seq, ask, offered, ex); return }
+    if job is .ProtonGet(j) { get_job(j, ex); return }
     if job is .Emulation(.Hash { program, asks }) { hash_files(program, asks, HASH_TIME, ex); return }
     run_job(move job)
 }

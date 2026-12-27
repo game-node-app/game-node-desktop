@@ -1,0 +1,286 @@
+/// The Proton part of the mock: versions on a Linux machine, releases, and the commands of the page.
+namespace gn.mock
+
+pub const PROTON_GE: str = "/home/ana/.local/share/Steam/compatibilitytools.d/GE-Proton11-20"
+pub const PROTON_OLD: str = "/home/ana/.local/share/Steam/compatibilitytools.d/GE-Proton10-34"
+pub const PROTON_CACHY: str = "/usr/share/steam/compatibilitytools.d/proton-cachyos-11.0-20261204-slr-x86_64"
+pub const PROTON_GONE: str = "/home/ana/.local/share/Steam/compatibilitytools.d/GE-Proton9-27"
+const STEAM_PLACE: str = "/home/ana/.local/share/Steam/compatibilitytools.d"
+const OWN_PLACE: str = "/home/ana/.local/share/gamenode/proton"
+const PREFIXES: str = "/home/ana/.local/share/gamenode/prefixes"
+const CELESTE_KEY: str = "manual:celeste"
+
+/// Whether the scenario asks for the Linux Proton world. A name with the `proton` part also makes the machine Linux.
+pub fn proton_library(library: str) -> bool { library == "proton" || library.starts_with("proton-") }
+
+fn source_state(library: str) -> Option<gn.contract.ProtonSourceState> {
+    if library == "proton-source-loading" { return .Some(.Loading) }
+    if library == "proton-source-offline" { return .Some(.Offline) }
+    if library == "proton-source-limited" { return .Some(.Limited) }
+    if library == "proton-source-failed" { return .Some(.Failed) }
+    if library == "proton-source-idle" { return .Some(.Idle) }
+    .None
+}
+
+fn release(source: str, tag: str, name: str, date: i64, size: u64, installed: bool = false, progress: Option<gn.contract.ProtonProgress> = .None) -> gn.contract.ProtonRelease {
+    gn.contract.ProtonRelease { source: source.clone(), tag: tag.clone(), name: name.clone(), date, size, installed, progress }
+}
+
+fn releases_for(source: str, now: i64, installed: Vec<str>, busy: bool = false) -> Vec<gn.contract.ProtonRelease> {
+    if source == "ge-proton" {
+        return [
+            release("ge-proton", "GE-Proton11-20", "GE-Proton11-20", now - 2 * DAY, 599_000_000u64, installed.contains("GE-Proton11-20"))
+            release("ge-proton", "GE-Proton11-19", "GE-Proton11-19", now - 9 * DAY, 590_000_000u64, false, if busy { .Some(gn.contract.ProtonProgress { phase: .Downloading, done: 248_000_000u64, total: 590_000_000u64 }) } else { .None })
+            release("ge-proton", "GE-Proton11-18", "GE-Proton11-18", now - 16 * DAY, 588_000_000u64, false)
+            release("ge-proton", "GE-Proton11-17", "GE-Proton11-17", now - 23 * DAY, 586_000_000u64, false)
+            release("ge-proton", "GE-Proton11-16", "GE-Proton11-16", now - 30 * DAY, 584_000_000u64, false)
+            release("ge-proton", "GE-Proton11-15", "GE-Proton11-15", now - 37 * DAY, 580_000_000u64, false)
+            release("ge-proton", "GE-Proton11-14", "GE-Proton11-14", now - 44 * DAY, 578_000_000u64, false)
+        ]
+    }
+    [
+        release(source, "Proton-CachyOS 11.0", "Proton-CachyOS 11.0", now - 4 * DAY, 350_000_000u64, installed.contains("Proton-CachyOS 11.0"))
+        release(source, "Proton-CachyOS 10.0", "Proton-CachyOS 10.0", now - 18 * DAY, 340_000_000u64, false)
+        release(source, "Proton-CachyOS 9.0", "Proton-CachyOS 9.0", now - 32 * DAY, 330_000_000u64, false)
+    ]
+}
+
+fn source(id: str, name: str, page: str, state: gn.contract.ProtonSourceState, releases: Vec<gn.contract.ProtonRelease>) -> gn.contract.ProtonSource {
+    gn.contract.ProtonSource { id: id.clone(), name: name.clone(), page: page.clone(), state, releases: releases.clone() }
+}
+
+fn normal_sources(now: i64, installed: Vec<str>) -> Vec<gn.contract.ProtonSource> {
+    [
+        source("ge-proton", "GE-Proton", "https://github.com/GloriousEggroll/proton-ge-custom", .Ready, releases_for("ge-proton", now, installed.clone()))
+        source("proton-cachyos", "Proton-CachyOS", "https://github.com/CachyOS/proton-cachyos", .Ready, releases_for("proton-cachyos", now, installed.clone()))
+    ]
+}
+
+fn versions() -> Vec<gn.contract.ProtonVersion> {
+    [
+        gn.contract.ProtonVersion { path: PROTON_GE.clone(), name: "GE-Proton11-20", removable: true, size: .Some(599_000_000u64), games: ["Aster Vale", "Infinite Coast", "Celeste"] }
+        gn.contract.ProtonVersion { path: PROTON_OLD.clone(), name: "GE-Proton10-34", removable: true, size: .Some(512_000_000u64) }
+        gn.contract.ProtonVersion { path: PROTON_CACHY.clone(), name: "Proton-CachyOS 11.0", removable: false, size: .Some(350_000_000u64), games: ["Frostbyte Arcade"] }
+    ]
+}
+
+fn folders() -> Vec<gn.contract.ProtonFolder> {
+    [
+        gn.contract.ProtonFolder { path: "/home/ana/Proton", available: true, versions: 2u64 }
+        gn.contract.ProtonFolder { path: "/media/usb/Proton", available: false }
+    ]
+}
+
+fn places() -> Vec<gn.contract.ProtonPlace> {
+    [
+        gn.contract.ProtonPlace { path: STEAM_PLACE.clone(), store: "Steam" }
+        gn.contract.ProtonPlace { path: OWN_PLACE.clone() }
+    ]
+}
+
+pub fn proton_view(library: str, now: i64) -> gn.contract.ProtonView {
+    let base = gn.contract.ProtonView {
+        offered: true
+        versions: versions()
+        chosen: .Some(PROTON_GE.clone())
+        folders: folders()
+        prefixes: PREFIXES.clone()
+        mangohud: true
+        gamemode: false
+        places: places()
+        place: STEAM_PLACE.clone()
+        sources: normal_sources(now, [v.name.clone() for v in versions()])
+    }
+    if library == "proton-empty" {
+        base.versions = []
+        base.chosen = .None
+        base.folders = []
+        base.sources = normal_sources(now, [])
+        return base
+    }
+    if library == "proton-loading" {
+        base.versions = []
+        base.chosen = .None
+        base.folders = []
+        base.loading = true
+        base.sources = [
+            source("ge-proton", "GE-Proton", "https://github.com/GloriousEggroll/proton-ge-custom", .Loading, [])
+            source("proton-cachyos", "Proton-CachyOS", "https://github.com/CachyOS/proton-cachyos", .Loading, [])
+        ]
+        return base
+    }
+    // One project works and the other cannot be reached.
+    if library == "proton-busy" {
+        base.sources = [
+            source("ge-proton", "GE-Proton", "https://github.com/GloriousEggroll/proton-ge-custom", .Ready, releases_for("ge-proton", now, [v.name.clone() for v in base.versions], true))
+            source("proton-cachyos", "Proton-CachyOS", "https://github.com/CachyOS/proton-cachyos", .Offline, [])
+        ]
+        return base
+    }
+    if library == "proton-missing-default" {
+        base.chosen = .Some(PROTON_GONE.clone())
+        base.chosen_missing = true
+        return base
+    }
+    if library == "proton-problem" {
+        base.problem = .Some(.WrongChecksum)
+        return base
+    }
+    if library == "proton-own" {
+        base.places = [gn.contract.ProtonPlace { path: OWN_PLACE.clone() }]
+        base.place = OWN_PLACE.clone()
+        return base
+    }
+    let st = source_state(library)
+    if st is .Some(state) {
+        let installed = [v.name.clone() for v in base.versions]
+        let ge: Vec<gn.contract.ProtonRelease> = if state is .Ready { releases_for("ge-proton", now, installed) } else { [] }
+        base.sources = [
+            source("ge-proton", "GE-Proton", "https://github.com/GloriousEggroll/proton-ge-custom", state, ge)
+            source("proton-cachyos", "Proton-CachyOS", "https://github.com/CachyOS/proton-cachyos", .Offline, [])
+        ]
+        return base
+    }
+    base
+}
+
+pub fn proton_local(now: i64) -> gn.contract.LocalView {
+    let l = gn.contract.LocalView { discovery_completed: true, discovery_last_checked_at: .Some(now - 720), settings: gn.contract.BackupSettings { destination: "/home/ana/Backups" } }
+    l.registrations = [
+        gn.contract.Registration { id: "celeste", title: "Celeste", executable: "/home/ana/Games/Celeste/Celeste.exe", root: "/home/ana/Games/Celeste", working_directory: "/home/ana/Games/Celeste", arguments: ["--windowed"] }
+        gn.contract.Registration { id: "frostbyte", title: "Frostbyte Arcade", executable: "/home/ana/Games/Frostbyte/Setup.exe", root: "/home/ana/Games/Frostbyte", working_directory: "/home/ana/Games/Frostbyte", proton: gn.contract.ProtonOptions { version: .Some(PROTON_GE.clone()), prefix: .Some("/home/ana/Proton/Frostbyte"), variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }], mangohud: true, long_log: true } }
+    ]
+    l
+}
+
+pub fn put_proton_games(mut c: Made, now: i64) {
+    put(mut c, gn.library.Entry { key: CELESTE_KEY.clone(), provider: "manual", store_id: "celeste", name: .Some("Celeste"), fields: execution("proton", "GE-Proton11-20", ""), install_dir: "/home/ana/Games/Celeste", installed: true, owned: true, first_seen: now - 4 * DAY }, 2u64, .Some(5 * 3600), .Some(now - DAY))
+    put(mut c, gn.library.Entry { key: "manual:frostbyte", provider: "manual", store_id: "frostbyte", name: .Some("Frostbyte Arcade"), fields: execution("proton", "GE-Proton11-20", ""), install_dir: "/home/ana/Games/Frostbyte", installed: true, owned: true, first_seen: now - 6 * DAY }, 10u64, .None, .None)
+}
+
+fn place_store(p: gn.contract.ProtonView, path: str) -> str {
+    for x in p.places { if x.path == path { return x.store.clone() } }
+    ""
+}
+
+fn install_proton(mut w: World, source_id: str, tag: str) {
+    let p = w.snap.proton.clone()
+    let found: Option<(str, u64)> = .None
+    for s in p.sources {
+        if s.id != source_id { continue }
+        for r in s.releases {
+            if r.tag == tag { found = .Some((r.name.clone(), r.size)) }
+        }
+    }
+    let .Some((name, size)) = found else { return }
+    for s in mut p.sources {
+        for r in mut s.releases {
+            if r.source == source_id && r.tag == tag { r.installed = true; r.progress = .None }
+        }
+    }
+    let folder = if p.place.is_empty() { OWN_PLACE.clone() } else { p.place.clone() }
+    let path = "$folder/$name"
+    if !p.versions.any(|v| v.path == path) {
+        p.versions.push(gn.contract.ProtonVersion { path: path.clone(), name: name.clone(), removable: true, size: .Some(size), games: [], store: place_store(p, p.place) })
+    }
+    let store = place_store(p, p.place)
+    let run = p.result.run + 1u64
+    p.result = gn.contract.ProtonResult { run, name, removed: false, problem: .None, detail: "", store }
+    w.snap.proton = move p
+}
+
+fn remove_proton(mut w: World, path: str) {
+    let p = w.snap.proton.clone()
+    let name = gn.contract.proton_name(path.clone())
+    let known = p.versions.find_index(|v| v.path == path)
+    let .Some(n) = known else {
+        let run = p.result.run + 1u64
+        p.result = gn.contract.ProtonResult { run, name, removed: false, problem: .Some(.NotRemovable), detail: "", store: "" }
+        w.snap.proton = move p
+        return
+    }
+    let ver = p.versions[n].clone()
+    name = ver.name.clone()
+    if !ver.removable {
+        let run = p.result.run + 1u64
+        p.result = gn.contract.ProtonResult { run, name, removed: false, problem: .Some(.NotRemovable), detail: "", store: "" }
+        w.snap.proton = move p
+        return
+    }
+    p.versions.retain(|v| v.path != path)
+    for s in mut p.sources { for r in mut s.releases { if r.name == ver.name { r.installed = false } } }
+    if p.chosen == .Some(path.clone()) { p.chosen_missing = true }
+    let store = if path.starts_with(STEAM_PLACE) { "Steam" } else { "" }
+    let run = p.result.run + 1u64
+    p.result = gn.contract.ProtonResult { run, name, removed: true, problem: .None, detail: "", store }
+    p.problem = .None
+    w.snap.proton = move p
+}
+
+fn proton(mut w: World, i: gn.contract.ProtonInput) {
+    let p = w.snap.proton.clone()
+    match i {
+        .Watch(_) => {}
+        .Browse => {
+            let installed = [v.name.clone() for v in p.versions]
+            for s in mut p.sources {
+                if s.state is .Idle {
+                    s.state = .Ready
+                    if s.releases.is_empty() { s.releases = releases_for(s.id.clone(), w.snap.now, installed.clone()) }
+                }
+            }
+        }
+        .Refresh => {
+            let installed = [v.name.clone() for v in p.versions]
+            for s in mut p.sources {
+                if !(s.state is .Ready) {
+                    s.state = .Ready
+                    s.releases = releases_for(s.id.clone(), w.snap.now, installed.clone())
+                }
+            }
+        }
+        .Choose(chosen) => {
+            p.chosen = chosen.clone()
+            p.chosen_missing = false
+            if chosen is .Some(path) { p.chosen_missing = !p.versions.any(|v| v.path == path) }
+        }
+        .AddFolder => {
+            let path = "/home/ana/Proton/Extra"
+            if p.folders.any(|f| f.path == path) { p.problem = .Some(.FolderKnown) }
+            else {
+                p.folders.push(gn.contract.ProtonFolder { path: path.clone(), available: true, versions: 1u64 })
+                p.problem = .None
+            }
+        }
+        .RemoveFolder(path) => { p.folders.retain(|f| f.path != path); p.problem = .None }
+        .PickPrefix(id) => {
+            p.picked_prefix = .Some((id.clone(), "/home/ana/Proton/prefixes/${id}"))
+            p.picked_run += 1u64
+        }
+        .CancelStart(key) => {
+            if w.snap.launch is .Some(x) && x.entry_key == key && x.preparing { w.snap.launch = .None }
+        }
+        .OpenLog(_) | .OpenPrefix(_) | .OpenVersion(_) => {}
+        .RunProgram(key) => {
+            if w.snap.launch is .Some(x) && x.entry_key == key && x.preparing { p.problem = .Some(.PrefixBusy) }
+        }
+        .RunTool { key, tool } => {
+            if w.snap.launch is .Some(x) && x.entry_key == key && x.preparing { p.problem = .Some(.PrefixBusy) }
+            if tool is .Winetricks(parts) {
+                if gn.proton.bad_components(parts) { p.problem = .Some(.BadComponents) }
+            }
+        }
+        .SetPlace(path) => { if p.places.any(|x| x.path == path) { p.place = path.clone() } }
+        .Install { source, tag } => { install_proton(mut w, source, tag); return }
+        .CancelInstall { source, tag } => {
+            for s in mut p.sources {
+                if s.id != source { continue }
+                for r in mut s.releases { if r.tag == tag { r.progress = .None } }
+            }
+        }
+        .Remove(path) => { remove_proton(mut w, path); return }
+        .OpenSource(_) => {}
+        .DismissProblem => { p.problem = .None; p.detail = "" }
+    }
+    w.snap.proton = move p
+}

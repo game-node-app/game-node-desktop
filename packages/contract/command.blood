@@ -212,6 +212,7 @@ pub enum Command {
     LaunchAnyway { key: str, kind: LaunchKind }
     DismissLaunch
     Execution(ExecutionInput)
+    Proton(ProtonInput)
     StopGame(str)
     ApproveTarget { key: str, revision: u64 }
     OpenFolder(str)

@@ -1,0 +1,24 @@
+/// Checks on the listing of a tar archive before it is unpacked.
+namespace gn.proton
+
+/// The one top folder of a `tar -t` listing. `.None` for an absolute path, a `..` part, more than one
+/// top folder, a top-level file, or nothing.
+pub fn archive_folder(listing: str) -> Option<str> {
+    let top = ""
+    let nested = false
+    for raw in listing.split("\n") {
+        let line = if raw.ends_with("\r") { raw[0u64..raw.len() - 1u64].clone() } else { raw.clone() }
+        if line.is_empty() { continue }
+        if line.starts_with("/") { return .None }
+        let first = ""
+        for part in line.split("/") {
+            if part.is_empty() || part == "." { continue }
+            if part == ".." { return .None }
+            if first.is_empty() { first = part.clone() }
+        }
+        if first.is_empty() { continue }
+        if top.is_empty() { top = first.clone() } else if top != first { return .None }
+        if line.contains("/") { nested = true }
+    }
+    if top.is_empty() || !nested { .None } else { .Some(top) }
+}

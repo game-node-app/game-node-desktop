@@ -33,7 +33,8 @@ pub enum LocalEvent {
     Enriched(Vec<Enriched>)
     SavePicked { id: str, path: str, error: str }
     SaveMade { save: Option<gn.store.Save>, error: str }
-    SavesFound { id: str, save: Option<gn.store.Save>, period: str, seconds: i64 }
+    SavesFound { id: str, save: Option<gn.store.Save>, period: str, seconds: i64, prefix_missing: bool }
+    SavesRefreshed { id: str, save: Option<gn.store.Save>, period: str, seconds: i64, ready: bool }
     DestinationPicked { path: str, error: str }
     SettingsChecked { settings: gn.contract.BackupSettings, error: str }
     BackupDone { work: gn.store.Work, meta: Option<gn.store.Meta> }
@@ -57,6 +58,8 @@ pub struct Local {
     no_saves: Vec<str> = []
     /// The emulated game whose saves are on the screen.
     saves_shown: str = ""
+    /// The owner of the copies in the snapshot.
+    history_of: str = ""
     settings: gn.contract.BackupSettings = gn.contract.BackupSettings {}
     inferred: Map<str, gn.store.Inferred> = Map.new()
     /// Another change of the games is under way.
@@ -96,6 +99,8 @@ pub struct Local {
     restore: Option<gn.contract.BackupVersion> = .None
     next_manifest: i64 = 0
     serial: u64 = 0
+    /// Games whose saves were not found because the prefix did not exist yet.
+    pub prefix_waits: Vec<str> = []
 }
 
 fn put_game(mut c: Core, change: gn.store.LocalGame) {
@@ -180,7 +185,7 @@ fn local_shown(mut c: Core) {
     enrich(mut c)
 }
 
-fn local_scan(mut c: Core, op: u64) { c.jobs.push(.Local(.Records { op, games: c.local.games.filter(|g| !g.r.removed) })) }
+fn local_scan(mut c: Core, op: u64) { c.jobs.push(.Local(.Records { op, games: c.local.games.filter(|g| !g.r.removed), windows: c.setup.windows, chosen: c.proton.chosen.clone() })) }
 fn local_scanned(mut c: Core) { show_sizes(mut c); relink(mut c) }
 
 /// An older version lost the link of a game that took over a store game, and the time of one play then went to
@@ -223,7 +228,7 @@ fn local_input(mut c: Core, i: gn.contract.LocalInput) {
 }
 
 fn pick_game(mut c: Core, replace: str) {
-    c.jobs.push(.Local(.PickGame { replace: replace.clone(), title: host_texts(c).pick_game, kind: host_texts(c).kind_game }))
+    c.jobs.push(.Local(.PickGame { replace: replace.clone(), title: host_texts(c).pick_game, kind: host_texts(c).kind_game, windows: c.setup.windows }))
 }
 
 fn same_text(a: str, b: str) -> bool { gn.text.lower(gn.contract.plain_path(a)) == gn.text.lower(gn.contract.plain_path(b)) }
@@ -240,7 +245,7 @@ fn candidate_is(x: gn.contract.Candidate, g: gn.store.LocalGame) -> bool {
 /// What a new registration of a known game keeps of the old one: the id, and so its play time and its saves; the
 /// next revision; the custom cover; and the store entry whose play it took over.
 fn kept_from(old: gn.store.LocalGame, new: gn.store.LocalGame) -> gn.store.LocalGame {
-    gn.store.LocalGame { r: gn.contract.Registration { id: old.r.id.clone(), revision: old.r.revision + 1u64, custom_cover: old.r.custom_cover.clone(), ..new.r.clone() }, transferred: old.transferred.clone(), ..new.clone() }
+    gn.store.LocalGame { r: gn.contract.Registration { id: old.r.id.clone(), revision: old.r.revision + 1u64, custom_cover: old.r.custom_cover.clone(), proton: old.r.proton.clone(), ..new.r.clone() }, transferred: old.transferred.clone(), ..new.clone() }
 }
 
 /// A game that comes back is the old one.
@@ -311,7 +316,7 @@ fn resolve_claim(mut c: Core, transfer: bool) {
     if !transfer { c.m.reveal_entry(claim.store_key); return }
     if draft is .Some(g) {
         if !start(mut c) { return }
-        c.jobs.push(.Local(.Check { game: gn.store.LocalGame { transferred: claim.store_key.clone(), ..g.clone() }, was: 0u64, fresh: false }))
+        c.jobs.push(.Local(.Check { game: gn.store.LocalGame { transferred: claim.store_key.clone(), ..g.clone() }, was: 0u64, fresh: false, windows: c.setup.windows, previous: .None, data_dir: c.setup.paths.data_dir() }))
     }
 }
 
@@ -330,7 +335,24 @@ fn save_game(mut c: Core, r: gn.contract.Registration) {
     let .Some(old) = active_game(c, r.id) else { edit_done(mut c, bad_target()); return }
     if old.r.revision != r.revision { edit_done(mut c, changed()); return }
     if r.custom_cover is .Some(f) { if !own_cover(r.id, f) { edit_done(mut c, bad_target()); return } }
-    c.jobs.push(.Local(.Check { game: gn.store.LocalGame { r: r.clone(), ..old }, was: r.revision, fresh: true }))
+    for v in r.proton.variables {
+        if gn.proton.bad_variable(v.name.clone()) { edit_done(mut c, bad(.BadVariable, v.name.clone()).text); return }
+    }
+    if !c.setup.windows && (r.proton.prefix != old.r.proton.prefix || r.proton.version != old.r.proton.version) {
+        let data = c.setup.paths.data_dir()
+        let was_prefix = prefix_of(data.clone(), old.r.clone())
+        let next_prefix = prefix_of(data.clone(), r.clone())
+        let busy = false
+        for g in c.local.games {
+            if g.r.removed { continue }
+            let p = prefix_of(data.clone(), g.r.clone())
+            if !(same_text(p.clone(), was_prefix.clone()) || same_text(p.clone(), next_prefix.clone())) { continue }
+            if c.play.runs.contains(g.key()) || c.proton.starts.any(|s| s.id == g.r.id) { busy = true }
+        }
+        if busy { edit_done(mut c, bad(.PrefixBusy, "a program runs in the prefix").text); return }
+    }
+    let previous = old.clone()
+    c.jobs.push(.Local(.Check { game: gn.store.LocalGame { r: r.clone(), ..old.clone() }, was: r.revision, fresh: true, windows: c.setup.windows, previous: .Some(previous), data_dir: c.setup.paths.data_dir() }))
 }
 
 /// The answer of the check that the edited paths are real.
@@ -342,6 +364,7 @@ fn checked(mut c: Core, g: gn.store.LocalGame, was: u64, transfer: bool, error: 
     if old.r.revision != was { edit_done(mut c, changed()); return }
     let next = gn.store.LocalGame { r: gn.contract.Registration { revision: was + 1u64, ..g.r.clone() }, ..g.clone() }
     put_game(mut c, next)
+    if old.r.proton != g.r.proton || old.r.executable != g.r.executable { c.m.request_scan() }
     c.local.epochs.insert(g.r.id.clone(), (c.local.epochs.lookup(g.r.id) ?? 0u64) + 1u64)
     let left: Vec<str> = []
     if old.r.custom_cover is .Some(f) { left.push(f.clone()) }
@@ -434,7 +457,7 @@ fn discover(mut c: Core, only: str) {
     c.local.scanning = true
     c.local.checking = [w.0.clone() for w in list]
     // The last error stays until this check has its answer.
-    c.long.push(.Local(.Discover { watches: list, tool: c.setup.save_tool.clone(), everything: only.is_empty() }))
+    c.long.push(.Local(.Discover { watches: list, tool: c.setup.save_tool.clone(), everything: only.is_empty(), windows: c.setup.windows }))
 }
 
 fn local_check_watches(mut c: Core) { c.local.next_look = 0 }
@@ -510,7 +533,7 @@ fn found(mut c: Core, reports: Vec<WatchReport>, everything: bool) {
 /// The user answered the window of the found games.
 fn review(mut c: Core, add: bool, picks: Vec<(str, str)>, allow: bool) {
     if picks.is_empty() || !start(mut c) { return }
-    if add { c.jobs.push(.Local(.Review(picks.clone()))); return }
+    if add { c.jobs.push(.Local(.Review { picks: picks.clone(), windows: c.setup.windows })); return }
     for p in picks {
         for x in c.local.found.clone() {
             if x.fingerprint != p.0 || x.ignored { continue }
@@ -601,17 +624,19 @@ fn enrich(mut c: Core) {
     }
     if list.is_empty() { return }
     for g in list { c.local.tried.insert(g.r.id.clone(), g.r.revision) }
-    lane(mut c, .Enrich { games: list, blank, dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone() })
+    lane(mut c, .Enrich { games: list, blank, dest: c.local.settings.destination.clone(), tool: c.setup.save_tool.clone(), windows: c.setup.windows })
 }
 
 /// What the files say about one game.
-pub struct Enriched { pub id: str, pub revision: u64, pub who: Option<Identity> = .None, pub ids: Vec<(str, str)> = [], pub save: Option<gn.store.Save> = .None }
+pub struct Enriched { pub id: str, pub revision: u64, pub who: Option<Identity> = .None, pub ids: Vec<(str, str)> = [], pub save: Option<gn.store.Save> = .None, pub prefix_missing: bool = false }
 
 fn enriched(mut c: Core, list: Vec<Enriched>) {
     for x in list {
         let .Some(g) = active_game(c, x.id) else { continue }
         if g.r.revision != x.revision { continue }
         if x.save is .Some(s) { if !c.local.saves.any(|y| y.p.installation == x.id) { put_save(mut c, s) } }
+        if x.prefix_missing { if !c.local.prefix_waits.contains(x.id.clone()) { c.local.prefix_waits.push(x.id.clone()) } }
+        else { c.local.prefix_waits.retain(|y| y != x.id) }
         if x.who is .None { continue }
         c.local.unasked.retain(|y| y.id != x.id)
         c.local.unasked.push(Enriched { save: .None, ..x.clone() })
@@ -672,6 +697,7 @@ fn suggested(mut c: Core, title: str, best: Option<gn.contract.SuggestionView>, 
 fn local_learn(mut c: Core, list: Vec<gn.os.Process>) {
     for g in c.local.games.clone() {
         if g.r.removed { continue }
+        if gn.contract.runs_with_proton(g.r.executable.clone(), c.setup.windows) { continue }
         let new: Vec<str> = []
         for p in list {
             if !holds(g.r.root, p.exe) || g.r.gameplay.any(|x| same_text(x, p.exe)) || g.r.launchers.any(|x| same_text(x, p.exe)) { continue }
@@ -698,6 +724,17 @@ fn learned(mut c: Core, id: str, revision: u64, programs: Vec<str>) {
 
 fn local_launch(mut c: Core, seq: u64, id: str) {
     let .Some(g) = active_game(c, id) else { launched(mut c, seq, .Some(.Incomplete), 0u32); return }
+    let _ = c.proton.cancelled.remove(g.key())
+    if !c.setup.windows && gn.contract.runs_with_proton(g.r.executable.clone(), c.setup.windows) {
+        let key = g.key()
+        if c.snap.launch.clone() is .Some(l) { c.snap.launch = .Some(gn.contract.LaunchStatus { preparing: true, ..l }) }
+        let data = c.setup.paths.data_dir()
+        let prefix = prefix_of(data.clone(), g.r.clone())
+        let log = proton_log_path(data.clone(), g.r.id.clone())
+        c.proton.starts.push(Preparing { seq, key, id: g.r.id.clone(), prefix, log, spawned: false, started_at: c.now, misses: 0, checking: false, next_list: 0 })
+        c.jobs.push(.Local(.LaunchProton { seq, mark: start_mark(mut c, id, seq), game: g, chosen: c.proton.chosen.clone(), ask: proton_ask(c) }))
+        return
+    }
     c.jobs.push(.Local(.Launch { seq, game: g }))
 }
 

@@ -130,6 +130,10 @@ pub struct LocalDocs {
     pub metas: Vec<Meta> = []
     pub settings: Option<gn.contract.BackupSettings> = .None
     pub checked: Option<i64> = .None
+    /// The folder of the default Proton version; `.None` is automatic.
+    pub proton_default: Option<str> = .None
+    /// The folders that the user added for Proton versions.
+    pub proton_folders: Vec<str> = []
 }
 
 // --- emulated games ----------------------------------------------------------------------------
@@ -341,6 +345,11 @@ pub enum Change {
     DropAchievements { store: str, account: str }
 
     LocalGame(LocalGame)
+    /// The folder of the default Proton version; `.None` is automatic.
+    ProtonDefault(Option<str>)
+    /// A folder that the user added for Proton versions.
+    ProtonFolder(str)
+    DropProtonFolder(str)
     LocalMatch { account: str, id: str, inferred: Inferred }
     Watch(Watch)
     Found(gn.contract.Candidate)

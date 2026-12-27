@@ -59,6 +59,8 @@ typedef struct NetTransfer {
     gint64 total_deadline_us;
     gint64 connect_deadline_us;
     gint64 connect_us;
+    gint64 idle_us;
+    gint64 idle_deadline_us;
     int connected;
     int opened; /* this transfer opened a connection */
     int repeated;
@@ -304,6 +306,8 @@ static gboolean on_deadline(gpointer data) {
         t->timed_out = 1;
     } else if (!t->connected && t->connect_deadline_us > 0 && now >= t->connect_deadline_us) {
         t->connect_timed_out = 1;
+    } else if (t->idle_deadline_us > 0 && now >= t->idle_deadline_us) {
+        t->timed_out = 1;
     } else {
         t->timed_out = 1;
     }
@@ -322,6 +326,9 @@ static void arm_timer(NetTransfer *t) {
     if (!t->connected && t->connect_deadline_us > 0 &&
         (deadline == 0 || t->connect_deadline_us < deadline)) {
         deadline = t->connect_deadline_us;
+    }
+    if (t->idle_deadline_us > 0 && (deadline == 0 || t->idle_deadline_us < deadline)) {
+        deadline = t->idle_deadline_us;
     }
     if (deadline == 0) return;
     gint64 now = g_get_monotonic_time();
@@ -592,7 +599,8 @@ int64_t blood_net_send(
     int32_t use_proxy,
     uint32_t connect_timeout_ms,
     uint32_t total_timeout_ms,
-    uint64_t cancel_token
+    uint64_t cancel_token,
+    uint32_t idle_timeout_ms
 ) {
     if (cancel_token != 0u && blood_net_cancel_triggered(cancel_token) != 0) {
         return BLOOD_NET_ERR_CANCELLED;
@@ -631,6 +639,10 @@ int64_t blood_net_send(
     if (total_timeout_ms > 0u) t->total_deadline_us = now + (gint64)total_timeout_ms * 1000;
     t->connect_us = (gint64)connect_timeout_ms * 1000;
     if (connect_timeout_ms > 0u) t->connect_deadline_us = now + t->connect_us;
+    if (idle_timeout_ms > 0u) {
+        t->idle_us = (gint64)idle_timeout_ms * 1000;
+        t->idle_deadline_us = now + t->idle_us;
+    }
     if (cancel_token != 0u) {
         NetCancel *token = cancel_of(blood_net_cancel_share(cancel_token));
         t->token = token;
@@ -706,6 +718,7 @@ int64_t blood_net_send(
         setsockopt(g_socket_get_fd(t->socket), IPPROTO_TCP, TCP_USER_TIMEOUT, &limit, sizeof(limit));
     }
     collect_headers(t);
+    if (t->idle_us > 0) t->idle_deadline_us = g_get_monotonic_time() + t->idle_us;
     return (int64_t)(uintptr_t)t;
 }
 
@@ -739,6 +752,7 @@ int64_t blood_net_read(uint64_t handle, uint8_t *out, size_t out_len) {
     t->op_done = 0;
     t->op_result = 0;
     t->op_error = NULL;
+    if (t->idle_us > 0) t->idle_deadline_us = g_get_monotonic_time() + t->idle_us;
     arm_timer(t);
     g_input_stream_read_async(t->stream, out, out_len, G_PRIORITY_DEFAULT, t->cancellable, on_read_ready, t);
     pump_op(t);

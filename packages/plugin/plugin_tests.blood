@@ -43,6 +43,25 @@ test "only an official provider describes the ids of a store and its shared game
     assert why(std.text.replace(open, "library.read", "library.discovery"), false) == ""
 }
 
+test "only an official provider names folders with compatibility tools" {
+    let good = provider_with("\"compat_folders\":[{\"path\":\"compatibilitytools.d\",\"install\":true},{\"path\":\"steamapps/common\"},{\"path\":\"/usr/share/steam/compatibilitytools.d\"},{\"path\":\"~/tools/proton\"}]")
+    let m = Manifest.read(std.bytes.of_str(good), true)?
+    assert m.provider.compat_folders.len() == 4u64
+    assert m.provider.compat_folders[0].path == "compatibilitytools.d" && m.provider.compat_folders[0].install
+    assert m.provider.compat_folders[1].path == "steamapps/common" && !m.provider.compat_folders[1].install
+    assert m.provider.compat_folders[2].path == "/usr/share/steam/compatibilitytools.d" && !m.provider.compat_folders[2].install
+    assert m.provider.compat_folders[3].path == "~/tools/proton" && !m.provider.compat_folders[3].install
+    assert why(good, false) == "provider_official"
+    assert Manifest.read(std.bytes.of_str(provider_with("")), true)?.provider.compat_folders.is_empty()
+    for bad in ["", "..", "../tools", "tools/../proton", "~/", "~", "/", "a//b", "tools/", "a\\u001fb", "./tools", "~user/tools"] { assert why(provider_with("\"compat_folders\":[{\"path\":\"$bad\"}]"), true) == "compat_folders" }
+    assert why(provider_with("\"compat_folders\":[{\"path\":\"tools\",\"other\":1}]"), true) == "json"
+    let items: Vec<str> = []
+    for n in 0..16u64 { items.push("{\"path\":\"folder$n\"}") }
+    assert why(provider_with("\"compat_folders\":[${std.text.join(items, ",")}]"), true) == ""
+    items.push("{\"path\":\"folder16\"}")
+    assert why(provider_with("\"compat_folders\":[${std.text.join(items, ",")}]"), true) == "compat_folders"
+}
+
 test "the ids of the providers of the app itself are taken" {
     for id in ["manual", "drm-free", "emulated"] {
         let own = with("\"kind\":\"extension\"", "\"kind\":\"provider\",\"provider_id\":\"$id\",\"provider\":{}")

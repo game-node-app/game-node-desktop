@@ -59,7 +59,9 @@ layer gn.os.Desk.Room(desk: std.sync.Shared<std.sync.Mutex<Desk>>): gn.os.Desk n
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { fail gn.os.DeskError.Failed }
     fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { gn.os.Desk.spawn(dir, args.clone())? }
+    fn spawn_with(dir: str, args: Vec<str>, env: Vec<(str, str)>, log: str) -> u32 fails { gn.os.DeskError } { gn.os.Desk.spawn_with(dir, args.clone(), env.clone(), log.clone())? }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } { gn.os.Desk.stop(pid)? }
+    fn stop_marked(name: str, value: str) -> () fails { gn.os.DeskError } { gn.os.Desk.stop_marked(name, value)? }
     fn open(target: str) -> () fails { gn.os.DeskError } {}
     fn copy_text(text: str) -> () fails { gn.os.DeskError } {}
     fn reg_get(key: str, name: str) -> Option<str> { gn.os.Desk.reg_get(key, name) }

@@ -225,7 +225,7 @@ pub fn build_words(name: str, rest: Vec<str>, here: str, usual: str) -> (Vec<str
     (words, out)
 }
 
-fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
     let top = root()
     let views = views_dir()
     make_folder(views)?
@@ -237,6 +237,7 @@ fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sy
     let lock = try { std.sys.Fs.lock_path("$views/$name", .Exclusive)? } catch { _ => fail stop("cannot lock the view of $name") }
     defer (move lock).release()
     let view = "$views/$name"
+    let dev_assets = verb == "build" && name == "gamenode" && !std.os.windows() && !has(rest, "--windows")
     let all = discover_all(top)
     let used = closure(all, name)?
     sync_members(top, view, all, used, std.sys.Clock.wall().ns)?
@@ -258,7 +259,10 @@ fn blood(verb: str, name: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sy
         let has_jobs_env = !(std.os.env("BLOOD_JOBS") ?? "").is_empty()
         words = with_blood_jobs(words, default_blood_jobs(cpus, slots), has_jobs_env, std.os.windows())
     }
-    run_here(words, view)?
+    let code = run_here(words, view)?
+    // A dev build looks for umu beside itself, as the staged app does.
+    if code == 0u8 && dev_assets { let _ = try { stage_umu(top, "$top/dist/dev")?; true } catch { _ => false } }
+    code
 }
 
 /// Returns true if the package folder contains at least one `*_tests.blood` file.
@@ -270,7 +274,7 @@ fn has_tests(top: str, rel_dir: str) -> bool needs { std.sys.Fs } {
 }
 
 /// Runs `test`, `check`, or `lint` across every package in `packages/` in parallel using isolated views.
-fn blood_all(verb: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+fn blood_all(verb: str, rest: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } fails { Stop } {
     let slot = acquire_host_slot()?
     defer release_slot(move slot)
     let top = root()

@@ -156,6 +156,11 @@ fn folder_text(p: str) -> str { let t = gn.contract.plain_path(p); if std.os.win
 fn process_rules(c: Core) -> Vec<gn.os.ProcessRule> {
     let out: Vec<gn.os.ProcessRule> = []
     if c.setup.windows { return out }
+    let windows_game = c.local.games.any(|g| !g.r.removed && gn.contract.runs_with_proton(g.r.executable.clone(), false))
+    if windows_game {
+        out.push(gn.os.ProcessRule { name: MANUAL.clone(), programs: [x.clone() for x in gn.proton.WINE_PROGRAMS], variables: [gn.proton.GAME_MARK.clone()], skip: [x.clone() for x in gn.proton.WINE_SKIP] })
+        out.push(gn.os.ProcessRule { name: "proton".clone(), variables: [gn.proton.GAME_MARK.clone()] })
+    }
     let used: Set<str> = Set.new()
     for e in c.m.entries.values_view() { if e.installed { let _ = used.insert(e.provider.clone()) } }
     let list = [s.info.clone() for s in c.stores if s.info.process_rules is .Some(_) && used.contains(s.info.id)]
@@ -185,7 +190,7 @@ fn began_now(c: Core, list: Vec<gn.os.Process>) -> Map<u32, str> {
 fn is_followed(c: Core, key: str) -> bool { c.play.runs.contains(key) || c.play.began.any(|b| b.key == key) }
 
 fn has_watched(c: Core) -> bool {
-    if !c.play.began.is_empty() || outside_possible(c) { return true }
+    if !c.play.began.is_empty() || !c.proton.starts.is_empty() || outside_possible(c) { return true }
     for e in c.m.entries.values_view() {
         if e.provider == EMULATED { continue }
         if e.installed && !c.m.excluded.contains(e.key) { return true }
@@ -203,13 +208,23 @@ fn watched(c: Core) -> Vec<Watched> {
         let by_start = e.provider == EMULATED
         if by_start && !is_followed(c, e.key) && !is_told(c, e.key) { continue }
         let manual = e.provider == MANUAL
-        let by_app = false
-        for s in c.stores { if s.info.id == e.provider { by_app = linux && s.info.process_rules is .Some(_) } }
+        let reg: Option<gn.store.LocalGame> = .None
+        if manual { for g in c.local.games { if g.r.id == e.store_id { reg = .Some(g.clone()) } } }
+        let windows_manual = manual && linux && match reg.clone() { .Some(g) => gn.contract.runs_with_proton(g.r.executable.clone(), false), .None => false }
+        let by_app = windows_manual
+        let store_by_app = false
+        for s in c.stores { if s.info.id == e.provider { store_by_app = linux && s.info.process_rules is .Some(_) } }
+        let by_app = by_app || store_by_app
         let dir = folder_text(e.install_dir)
         let w = Watched { key: e.key.clone(), depth: dir.len(), dir, provider: e.provider.clone(), store_id: e.store_id.clone(), by_app, named: match e.name { .Some(n) => if n.is_empty() { "" } else { "${e.provider}:=$n" }, .None => "" }, manual, by_start, game_id: c.m.match_status(e).game_id() }
         if !manual && !by_start && e.fields.get_view(PROGRAM_FIELD) is .Some(p) { w.program = .Some(folder_text(p.trim())) }
-        if manual {
-            for g in c.local.games { let r = g.r.clone(); if r.id == e.store_id { for g in r.gameplay { w.gameplay.push(folder_text(g)) }; for l in r.launchers { w.launchers.push(folder_text(l)) }; if w.gameplay.is_empty() { w.gameplay.push(folder_text(r.executable)) } } }
+        if manual && !windows_manual {
+            if reg is .Some(game) {
+                let r = game.r.clone()
+                for p in r.gameplay { w.gameplay.push(folder_text(p)) }
+                for l in r.launchers { w.launchers.push(folder_text(l)) }
+                if w.gameplay.is_empty() { w.gameplay.push(folder_text(r.executable)) }
+            }
         }
         out.push(move w)
     }
@@ -384,6 +399,8 @@ fn processes_seen(mut c: Core, list: Vec<gn.os.Process>) {
         let .Some((first, pids)) = live.lookup(w.key) else { continue }
         match c.play.runs.lookup(w.key) {
             .None => {
+                // The user cancelled this start: its last programs are no play and make no backup.
+                if c.proton.cancelled.lookup(w.key) is .Some(until) && now < until { continue }
                 let start = std.num.max(first, std.num.min(c.play.floor, now))
                 // It can have started before a time that nobody saw.
                 if blind { start = std.num.max(start, now - UNSEEN_MOST) }
@@ -491,9 +508,9 @@ fn play_tick(mut c: Core) {
     if c.now >= c.play.next_scan { c.play.next_scan = c.now + SCAN_EVERY; c.m.request_scan(); c.dirty = true }
     if c.play.retries.any(|at| at <= c.now) { c.play.retries.retain(|at| at > c.now); read_counters(mut c) }
     if !c.play.listing && c.now >= c.play.next_list {
-        let wait = if !c.play.runs.is_empty() || !c.play.began.is_empty() { LIST_RUNNING } else if c.watched { LIST_EVERY } else { LIST_TRAY }
+        let wait = if !c.play.runs.is_empty() || !c.play.began.is_empty() || !c.proton.starts.is_empty() { LIST_RUNNING } else if c.watched { LIST_EVERY } else { LIST_TRAY }
         c.play.next_list = c.now + wait
-        if !c.play.runs.is_empty() || has_watched(c) {
+        if !c.play.runs.is_empty() || !c.proton.starts.is_empty() || has_watched(c) {
             c.play.listing = true
             c.play.asked_at = c.now
             c.jobs.push(.Processes(process_rules(c)))
@@ -532,9 +549,10 @@ fn processes_answer(mut c: Core, list: Option<Vec<gn.os.Process>>) {
     match if late { Option<Vec<gn.os.Process>>.None } else { list } {
         .Some(all) => {
             listing_works(mut c)
-            local_learn(mut c, all)
+            local_learn(mut c, all.clone())
             let was = [k.clone() for k in c.play.runs.keys()]
-            processes_seen(mut c, all)
+            processes_seen(mut c, all.clone())
+            proton_processes(mut c, all)
             let changed = was.len() != c.play.runs.len() || was.any(|k| !c.play.runs.contains(k))
             if changed { c.dirty = true }
         }

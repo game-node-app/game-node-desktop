@@ -825,6 +825,34 @@ const UPDATE_CHANNEL: str = """
     ALTER TABLE preferences ADD COLUMN update_channel TEXT NOT NULL DEFAULT 'stable' CHECK (update_channel IN ('stable', 'nightly'));
     """
 
+/// Proton choices for Windows games: the options of each game, the default version and the added folders.
+const PROTON: str = """
+    -- The options of one DRM-free game that runs with Proton. A game with the default options has no row.
+    CREATE TABLE local_game_proton (
+        game_id TEXT PRIMARY KEY REFERENCES local_games (id) ON DELETE CASCADE,
+        proton_path TEXT,
+        prefix TEXT,
+        mangohud INTEGER NOT NULL CHECK (mangohud IN (0, 1)),
+        gamemode INTEGER NOT NULL CHECK (gamemode IN (0, 1)),
+        long_log INTEGER NOT NULL CHECK (long_log IN (0, 1))
+    ) STRICT;
+
+    CREATE TABLE local_game_variables (
+        game_id TEXT NOT NULL REFERENCES local_games (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (game_id, position)
+    ) STRICT;
+
+    CREATE TABLE proton_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        default_path TEXT
+    ) STRICT;
+
+    CREATE TABLE proton_folders (path TEXT PRIMARY KEY) STRICT;
+    """
+
 /// The filters and orders by mood, length, achievements and size, and the size of a game on this computer.
 const SIZES_AND_MOODS: str = """
     CREATE TABLE new_views (
@@ -1095,9 +1123,10 @@ fn migrations() -> Vec<sql.Migration> {
         sql.Migration { version: 14, name: "closed offers", up: OFFERS.clone() }, sql.Migration { version: 15, name: "combine duplicates", up: GROUPING.clone() }
         sql.Migration { version: 16, name: "changes of many games", up: BULK_CHANGES.clone() }
         sql.Migration { version: 17, name: "update channel", up: UPDATE_CHANNEL.clone() }
+        sql.Migration { version: 18, name: "proton", up: PROTON.clone() }
     ]
 }
-const NEWEST: i64 = 17
+const NEWEST: i64 = 18
 
 /// Consolidated schema at version `NEWEST` for brand-new empty databases.
 /// Avoids replaying all 16 historical migrations (including table drop/rebuild cycles) on fresh databases
@@ -1583,6 +1612,30 @@ const FRESH_SCHEMA: str = """
         value TEXT NOT NULL,
         PRIMARY KEY (game_id, kind, position)
     ) STRICT;
+
+    CREATE TABLE local_game_proton (
+        game_id TEXT PRIMARY KEY REFERENCES local_games (id) ON DELETE CASCADE,
+        proton_path TEXT,
+        prefix TEXT,
+        mangohud INTEGER NOT NULL CHECK (mangohud IN (0, 1)),
+        gamemode INTEGER NOT NULL CHECK (gamemode IN (0, 1)),
+        long_log INTEGER NOT NULL CHECK (long_log IN (0, 1))
+    ) STRICT;
+
+    CREATE TABLE local_game_variables (
+        game_id TEXT NOT NULL REFERENCES local_games (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (game_id, position)
+    ) STRICT;
+
+    CREATE TABLE proton_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        default_path TEXT
+    ) STRICT;
+
+    CREATE TABLE proton_folders (path TEXT PRIMARY KEY) STRICT;
 
     CREATE TABLE local_game_matches (
         account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,

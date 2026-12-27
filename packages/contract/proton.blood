@@ -1,0 +1,204 @@
+namespace gn.contract
+
+// Windows games on Linux: the versions of Proton, the options of a game, and how versions come and go.
+
+/// Why something with Proton did not work. The interface explains each one in the user's language.
+@derive(Copy, Eq, Show)
+pub enum ProtonProblem {
+    PickerFailed
+    /// The folder has no version of Proton in it.
+    NoVersionThere
+    FolderKnown
+    /// The folder for a prefix cannot be written, or is no folder.
+    PrefixUnusable
+    /// A game or a program runs in the prefix.
+    PrefixBusy
+    /// The program could not be started in the prefix.
+    ProgramFailed
+    /// The version of the game is not on this computer any more.
+    VersionMissing
+    PythonMissing
+    /// The components for winetricks have a sign that no component has.
+    BadComponents
+    Offline
+    /// GitHub gives no more answers for some time.
+    Limited
+    /// The release, or its file, is not what the app expects.
+    BadRelease
+    /// `detail` is the room that is needed, in bytes.
+    NoRoom
+    /// `detail` is the program that is missing, such as `xz`.
+    ToolMissing
+    WrongChecksum
+    BadArchive
+    /// A folder with the name of this version is there already.
+    AlreadyThere
+    /// A program runs with this version.
+    VersionInUse
+    /// The version is not in a folder where the app may change something.
+    NotRemovable
+    DiskFailed
+}
+
+@derive(Eq, std.Json)
+pub struct ProtonVariable { pub name: str, pub value: str = "" }
+
+/// The options of one Windows game on Linux.
+@derive(Eq, std.Json)
+pub struct ProtonOptions {
+    /// The folder of the version; `.None` takes the default.
+    pub version: Option<str> = .None
+    /// The folder of the prefix; `.None` is the place that the app gives this game.
+    pub prefix: Option<str> = .None
+    pub variables: Vec<ProtonVariable> = []
+    pub mangohud: bool = false
+    pub gamemode: bool = false
+    /// The long log of Proton.
+    pub long_log: bool = false
+}
+
+/// A version on this computer.
+@derive(Eq)
+pub struct ProtonVersion {
+    /// Its full folder without links; it names the version everywhere.
+    pub path: str
+    pub name: str
+    /// It is in a folder where the app may install and remove versions.
+    pub removable: bool = false
+    /// The name of the store whose folder it is in, or "".
+    pub store: str = ""
+    /// The bytes on the disk, when they are counted.
+    pub size: Option<u64> = .None
+    /// The titles of the games that use it.
+    pub games: Vec<str> = []
+}
+
+/// A folder that the user added.
+@derive(Eq)
+pub struct ProtonFolder { pub path: str, pub available: bool = true, pub versions: u64 = 0 }
+
+/// A place where versions can be installed. `store` is the name of the store that shares it, or "" for the folder of the app.
+@derive(Eq)
+pub struct ProtonPlace { pub path: str, pub store: str = "" }
+
+@derive(Copy, Eq, Show)
+pub enum ProtonPhase { Waiting, Downloading, Checking, Unpacking }
+
+/// `done` of `total` bytes, while it downloads.
+@derive(Copy, Eq, Show)
+pub struct ProtonProgress { pub phase: ProtonPhase, pub done: u64 = 0, pub total: u64 = 0 }
+
+@derive(Eq)
+pub struct ProtonRelease {
+    pub source: str
+    pub tag: str
+    pub name: str
+    /// Unix seconds.
+    pub date: i64 = 0
+    /// The bytes of the download.
+    pub size: u64 = 0
+    pub installed: bool = false
+    pub progress: Option<ProtonProgress> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ProtonSourceState { Idle, Loading, Ready, Offline, Limited, Failed }
+
+/// A project that makes versions, with its releases, the newest first.
+@derive(Eq)
+pub struct ProtonSource {
+    pub id: str
+    pub name: str
+    pub page: str
+    pub state: ProtonSourceState = .Idle
+    pub releases: Vec<ProtonRelease> = []
+}
+
+/// The end of an installation or a removal.
+@derive(Eq)
+pub struct ProtonResult {
+    /// Grows with each result.
+    pub run: u64 = 0
+    pub name: str = ""
+    pub removed: bool = false
+    pub problem: Option<ProtonProblem> = .None
+    pub detail: str = ""
+    /// The store that must start again to see the change, or "".
+    pub store: str = ""
+}
+
+@derive(Eq)
+pub struct ProtonView {
+    /// Only Linux has this part.
+    pub offered: bool = false
+    /// The versions on the disk are being looked for, and none is known yet.
+    pub loading: bool = false
+    pub versions: Vec<ProtonVersion> = []
+    /// The folder of the default version; `.None` is automatic.
+    pub chosen: Option<str> = .None
+    /// The default version is set and not on the disk.
+    pub chosen_missing: bool = false
+    pub folders: Vec<ProtonFolder> = []
+    /// The folder of the prefixes that the app makes. The one of a game has the id of its registration.
+    pub prefixes: str = ""
+    /// Programs that are on this computer.
+    pub mangohud: bool = false
+    pub gamemode: bool = false
+    pub problem: Option<ProtonProblem> = .None
+    pub detail: str = ""
+    /// The folder of the last `PickPrefix`: the id of the registration and the path. `picked_run` grows with each.
+    pub picked_prefix: Option<(str, str)> = .None
+    pub picked_run: u64 = 0
+    pub places: Vec<ProtonPlace> = []
+    /// The path of the place that gets new versions.
+    pub place: str = ""
+    pub sources: Vec<ProtonSource> = []
+    pub result: ProtonResult = ProtonResult {}
+}
+
+pub enum ProtonTool {
+    /// The configuration of Wine.
+    Configuration
+    /// Installs these components, divided by spaces.
+    Winetricks(str)
+}
+
+pub enum ProtonInput {
+    /// The page of the settings, or the editor of a Windows game, is open. The versions are looked for then.
+    Watch(bool)
+    /// The list of the projects is on the screen: asks them, at most once in ten minutes.
+    Browse
+    /// Asks the projects again now.
+    Refresh
+    Choose(Option<str>)
+    AddFolder
+    RemoveFolder(str)
+    /// Asks for the prefix folder of a registration.
+    PickPrefix(str)
+    /// Ends a start that still prepares. All of these take the key of an entry.
+    CancelStart(str)
+    OpenLog(str)
+    OpenPrefix(str)
+    /// Asks for a file and runs it in the prefix.
+    RunProgram(str)
+    RunTool { key: str, tool: ProtonTool }
+    SetPlace(str)
+    Install { source: str, tag: str }
+    CancelInstall { source: str, tag: str }
+    /// These take the path of a version.
+    Remove(str)
+    OpenVersion(str)
+    /// Opens the page of a project; it takes the id of the source.
+    OpenSource(str)
+    DismissProblem
+}
+
+/// Whether a program of a registration starts with Proton: on Linux, one whose name ends in `.exe`. A file with this
+/// ending is a program there only when it is one for Windows.
+pub fn runs_with_proton(executable: str, windows: bool) -> bool {
+    let n = executable.len()
+    !windows && n > 4u64 && executable.byte(n - 4u64) == '.' && (executable.byte(n - 3u64) | 32u8) == 'e' && (executable.byte(n - 2u64) | 32u8) == 'x' && (executable.byte(n - 1u64) | 32u8) == 'e'
+}
+
+/// The name of a chosen version when only its folder is known.
+pub fn proton_name(path: str) -> str { leaf_of(path) }

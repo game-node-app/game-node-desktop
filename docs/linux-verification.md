@@ -184,3 +184,37 @@ The staged build (`scripts/gnb stage`) with the `ui` package of Blood 0.0.24, in
   letters and icons.
 
 Not verified: the X11 window, and the mouse, the wheel and the keyboard in a live window.
+
+## Windows games through Proton — 2026-12-27
+
+Branch `feat/proton-games`, release build from `scripts/gnb stage --release`, on CachyOS with an AMD GPU. The app ran in a **headless
+gamescope** session (1280×800), with the mouse and the keyboard of `xdotool`. `HOME` was a temporary folder with a made-up Steam folder that had
+GE-Proton10-34 and GE-Proton11-20; the GameNode server address was closed; no real account, Steam or data folder was used. The game was a small
+Windows program that opens a window, writes a save and ends.
+
+Verified:
+
+- Adding a `.exe` with the file picker, its badge, Game settings and its Proton options.
+- The Proton page with the real answer of GitHub. Installing Proton-CachyOS (333 MB, about 11 s; the memory of the app went from 184 to 192 MB).
+  A cancelled GE-Proton left nothing in the folder. Removing a version, with the confirmation.
+- First start with a new prefix, with the preparing state. Play directly after Cancel gave one game and one session. Cancel ended every process in about 1.5 s and recorded no session.
+- Play time: the session began with the process of the game, not with Proton, and ended with it. GameNode ended during play because its window was destroyed: the
+  game went on, and GameNode counted it again after a restart. The time between was lost, as for other games.
+- A `.bat` file in a folder with a space, and `winecfg`, in the prefix of the game.
+- Backup and restore of a save in the prefix, by hand, and the automatic backup after a session, which copied a new file.
+- Without a network (a network namespace of its own): a start with the runtime of umu present worked; without the runtime the app said that the first start
+  needs a connection.
+- A missing version, and a program that ends at once: each has its notice, the second one with the log.
+
+Defects found and fixed in this run: Python was reported as missing when `python3` is a link; the loader of Wine counted as play some seconds too early; a
+chosen save folder did not copy the files directly in it; the missing network was reported as a general failure.
+
+After the checks of save paths came from `main`, the save code of the engine ran again with the real Ludusavi 0.31.0, without the app and its window:
+copy and restore of a save in the prefix, with the data folder behind a link. Before the fix, such a copy was refused.
+
+Not verified:
+
+- The AppImage (`mksquashfs` was not on the computer), and a real desktop session.
+- A real Steam: that it lists an installed version after a restart, and a Steam game with it.
+- A real game, a real installer, a `.msi` file, components of winetricks from the app, GameMode and MangoHud.
+- A clean quit of GameNode during play, saves only in the registry, and Flatpak Steam.

@@ -1,6 +1,18 @@
 namespace gn.engine
 
-fn put(path: str, text: str, run: bool) needs { std.sys.Fs, gn.os.Native } { let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, std.bytes.of_str(text))?; true } catch { _ => false }; if run { let _ = gn.os.Native.chmod(path, 493u32) } }
+fn put_bytes(path: str, bytes: Vec<u8>, run: bool) needs { std.sys.Fs, gn.os.Native } { let _ = try { std.sys.Fs.make_dir_all(gn.contract.folder_of(path))?; std.sys.Fs.write(path, bytes)?; true } catch { _ => false }; if run { let _ = gn.os.Native.chmod(path, 493u32) } }
+fn pe_bytes(mark: str) -> Vec<u8> {
+    let b = Vec.zeroed_u8(128);
+    if b.len() >= 128u64 {
+        b[0] = 'M'; b[1] = 'Z'; b[60] = 64u8; b[64] = 'P'; b[65] = 'E'
+        if !mark.is_empty() { b[80] = mark.byte(0) }
+    }
+    b
+}
+fn put(path: str, text: str, run: bool) needs { std.sys.Fs, gn.os.Native } {
+    if gn.contract.runs_with_proton(path.clone(), false) { put_bytes(path, pe_bytes(text), run) }
+    else { put_bytes(path, std.bytes.of_str(text), run) }
+}
 fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 
 /// Signs in with the memory server, so that the library is open.
@@ -158,6 +170,15 @@ test "saves are copied, listed and brought back" {
             c.handle(.Command(.Local(.BackUp(id.clone()))))
             settle_all(mut c, lab)
             assert c.snap.local.jobs[2].state is .Unchanged && c.snap.local.versions.len() == 2u64
+            // After a restart nothing is read yet. The page of the game reads the copies, once.
+            c.snap.local.versions = []
+            c.local.history_of = ""
+            c.m.layout.detail_open = true
+            c.handle(.Command(.Library(.Select { key: "manual:$id", mode: .Replace })))
+            settle_all(mut c, lab)
+            assert c.snap.local.versions.len() == 2u64 && c.local.history_of == id
+            c.handle(.Command(.Library(.Select { key: "manual:$id", mode: .Replace })))
+            assert !c.local.lane_busy && c.local.lane.is_empty()
             // The first copy comes back, and the present files are kept beside it.
             c.handle(.Command(.Local(.PreviewRestore { installation: id.clone(), backup: c.snap.local.versions[1].id.clone() })))
             settle_all(mut c, lab)
@@ -484,7 +505,10 @@ layer gn.os.Desk.Saves(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk ne
     fn pick_file(title: str, kind: str, patterns: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
     fn pick_folder(title: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
     fn pick_save(title: str, kind: str, patterns: str, name: str) -> str fails { gn.os.DeskError } { fail gn.os.DeskError.Cancelled }
-    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } { gn.os.Desk.processes(rules)? }
+    fn processes(rules: Vec<gn.os.ProcessRule>) -> Vec<gn.os.Process> fails { gn.os.DeskError } {
+        let list = std.sync.Shared.with_mutex(lab, |mut l| l.procs.clone())
+        if list.is_empty() { gn.os.Desk.processes(rules)? } else { list }
+    }
     fn arguments(pid: u32) -> Vec<str> fails { gn.os.DeskError } { gn.os.Desk.arguments(pid)? }
     fn inspect(path: str) -> gn.os.FileFacts fails { gn.os.DeskError } { gn.os.Desk.inspect(path)? }
     fn folder(path: str) -> str fails { gn.os.DeskError } { gn.os.Desk.folder(path)? }
@@ -492,11 +516,13 @@ layer gn.os.Desk.Saves(lab: std.sync.Shared<std.sync.Mutex<Lab>>): gn.os.Desk ne
     fn unpack(archive: str, dest: str, limit: u64) -> Vec<gn.os.Packed> fails { gn.os.DeskError, gn.os.BadPackage } { gn.os.Desk.unpack(archive, dest, limit)? }
     fn run(dir: str, args: Vec<str>, seconds: u64) -> (i64, str) fails { gn.os.DeskError } {
         if args.is_empty() || !args[0].ends_with("fake-ludusavi") { fail gn.os.DeskError.NotFound }
-        let (mode, file) = std.sync.Shared.with_mutex(lab, |mut l| { l.limits.push(seconds); l.asked.push(if args.contains("--version") { "version" } else if args.contains("backups") { "list" } else if args.contains("--preview") { "plan" } else { "write" }); (l.helper_mode.clone(), l.save_file.clone()) })
+        let (mode, file) = std.sync.Shared.with_mutex(lab, |mut l| { l.limits.push(seconds); l.asked_args.push(args.clone()); l.asked.push(if args.contains("--version") { "version" } else if args.contains("backups") { "list" } else if args.contains("--preview") { "plan" } else { "write" }); (l.helper_mode.clone(), l.save_file.clone()) })
         fake_ludusavi(args, mode, file)?
     }
     fn spawn(dir: str, args: Vec<str>) -> u32 fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
+    fn spawn_with(dir: str, args: Vec<str>, env: Vec<(str, str)>, log: str) -> u32 fails { gn.os.DeskError } { fail gn.os.DeskError.Failed }
     fn stop(pid: u32) -> () fails { gn.os.DeskError } {}
+    fn stop_marked(name: str, value: str) -> () fails { gn.os.DeskError } {}
     fn open(target: str) -> () fails { gn.os.DeskError } {}
     fn copy_text(text: str) -> () fails { gn.os.DeskError } {}
     fn reg_get(key: str, name: str) -> Option<str> { .None }

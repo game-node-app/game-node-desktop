@@ -1,0 +1,406 @@
+/// The settings page about Proton: installed versions, the projects, the folders of the user and removal.
+namespace gn.views
+
+/// The engine looks for versions while the page is open, and while the editor of a Windows game is open.
+fn watch_proton(mut a: App) {
+    let page = a.showing(.Settings) && a.topic is .Proton && a.snap.proton.offered
+    let surface = if page { "page" } else { "" }
+    for d in a.dialogs {
+        if d is .LocalEditor(key) {
+            if a.snap.local.registration(registration_id(key)) is .Some(r) && gn.contract.runs_with_proton(r.executable, a.snap.info.windows) { surface = "editor $key" }
+        }
+    }
+    if surface == a.watching_proton { return }
+    a.watching_proton = surface.clone()
+    // Sent again for another surface: the engine then forgets the problem of the one before.
+    send(mut a, .Proton(.Watch(!surface.is_empty())))
+}
+
+/// The explanation of a problem with Proton; `detail` is the room needed, the program that is missing or the name.
+pub fn proton_problem(a: App, p: gn.contract.ProtonProblem, detail: str) -> str {
+    match p {
+        .PickerFailed => a.t("settings.proton.problem.pickerFailed")
+        .NoVersionThere => a.t("settings.proton.problem.noVersionThere")
+        .FolderKnown => a.t("settings.proton.problem.folderKnown")
+        .PrefixUnusable => a.t("settings.proton.problem.prefixUnusable")
+        .PrefixBusy => a.t("settings.proton.problem.prefixBusy")
+        .ProgramFailed => a.t("settings.proton.problem.programFailed")
+        .VersionMissing => a.t("settings.proton.problem.versionMissing")
+        .PythonMissing => a.t("Library::Proton needs Python 3. Install the package python3.")
+        .BadComponents => a.t("settings.proton.problem.badComponents")
+        .Offline => a.t("settings.proton.problem.offline")
+        .Limited => a.t("settings.proton.problem.limited")
+        .BadRelease => a.t("settings.proton.problem.badRelease")
+        .NoRoom => a.tp("settings.proton.problem.noRoom", [("size", bytes_text(a, std.num.parse_u64(detail) catch { _ => 0u64 }))])
+        .ToolMissing => a.tp("settings.proton.problem.toolMissing", [("tool", detail.clone())])
+        .WrongChecksum => a.t("settings.proton.problem.wrongChecksum")
+        .BadArchive => a.t("settings.proton.problem.badArchive")
+        .AlreadyThere => a.t("settings.proton.problem.alreadyThere")
+        .VersionInUse => a.t("settings.proton.problem.versionInUse")
+        .NotRemovable => a.t("settings.proton.problem.notRemovable")
+        .DiskFailed => a.t("settings.proton.problem.diskFailed")
+    }
+}
+
+pub fn proton_missing_text(a: App, v: gn.contract.ProtonView) -> str {
+    let name = if v.chosen is .Some(p) { gn.contract.proton_name(p) } else { "" }
+    a.tp("settings.proton.chosenMissing", [("name", name)])
+}
+
+pub fn proton_phase_text(a: App, p: gn.contract.ProtonProgress) -> str {
+    match p.phase {
+        .Waiting => a.t("settings.proton.phase.waiting")
+        .Downloading => {
+            let percent = if p.total > 0u64 { p.done * 100u64 / p.total } else { 0u64 }
+            a.tp("settings.proton.phase.downloading", [("percent", "${percent}")])
+        }
+        .Checking => a.t("settings.proton.phase.checking")
+        .Unpacking => a.t("settings.proton.phase.unpacking")
+    }
+}
+
+pub fn proton_place_text(a: App, place: Option<gn.contract.ProtonPlace>) -> str {
+    let .Some(p) = place else { return "" }
+    if p.store.is_empty() { a.t("settings.proton.placeOwn") } else { a.tp("settings.proton.placeStore", [("store", p.store.clone())]) }
+}
+
+/// The name of a place. The folder is added only when two places belong to the same store.
+fn proton_place_label(a: App, p: gn.contract.ProtonPlace) -> str {
+    if p.store.is_empty() { return a.t("settings.proton.placeOnly") }
+    if a.snap.proton.places.filter(|x| x.store == p.store).len() > 1u64 { "${p.store} · ${p.path}" } else { p.store.clone() }
+}
+
+fn inside(path: str, folder: str) -> bool { !folder.is_empty() && path.starts_with(if folder.ends_with("/") { folder.clone() } else { "$folder/" }) }
+
+/// The folder of the user that has this version, or that is the version.
+fn user_folder(a: App, x: gn.contract.ProtonVersion) -> Option<str> {
+    for f in a.snap.proton.folders { if x.path == f.path || inside(x.path, f.path) { return .Some(f.path.clone()) } }
+    .None
+}
+
+/// Where a version is, in words. The menu of the version opens the folder itself.
+pub fn proton_home(a: App, x: gn.contract.ProtonVersion) -> str {
+    for p in a.snap.proton.places {
+        if inside(x.path, p.path) { return if p.store.is_empty() { a.t("settings.proton.homeOwn") } else { a.tp("settings.proton.homeStore", [("store", p.store.clone())]) } }
+    }
+    if user_folder(a, x) is .Some(folder) { return folder }
+    if !x.store.is_empty() && !x.path.starts_with("/usr/") { return a.tp("settings.proton.homeStore", [("store", x.store.clone())]) }
+    if x.removable { return a.t("settings.proton.homeOwn") }
+    if x.path.starts_with("/usr/") { a.t("settings.proton.homeSystem") } else { gn.contract.folder_of(x.path) }
+}
+
+fn proton_chosen_name(a: App) -> str {
+    let .Some(p) = a.snap.proton.chosen else { return "" }
+    for x in a.snap.proton.versions { if x.path == p { return x.name.clone() } }
+    gn.contract.proton_name(p)
+}
+
+pub fn proton_default_menu(a: App) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let out: Vec<gn.uikit.MenuItem<Msg>> = [choice_item(a.t("settings.proton.automatic"), a.snap.proton.chosen is .None, .Do(.Proton(.Choose(.None))))]
+    for x in a.snap.proton.versions {
+        out.push(choice_item(x.name.clone(), a.snap.proton.chosen == .Some(x.path.clone()), .Do(.Proton(.Choose(.Some(x.path.clone()))))))
+    }
+    out
+}
+
+pub fn proton_place_menu(a: App) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let out: Vec<gn.uikit.MenuItem<Msg>> = []
+    for p in a.snap.proton.places {
+        out.push(choice_item(proton_place_label(a, p.clone()), p.path == a.snap.proton.place, .Do(.Proton(.SetPlace(p.path.clone())))))
+    }
+    out
+}
+
+pub fn proton_games_menu(a: App, path: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let out: Vec<gn.uikit.MenuItem<Msg>> = []
+    for x in a.snap.proton.versions {
+        if x.path != path { continue }
+        for title in x.games { out.push(gn.uikit.item(title.clone(), .DeviceGamepad2, .CloseMenu)) }
+    }
+    out
+}
+
+fn proton_version(a: App, path: str) -> Option<gn.contract.ProtonVersion> {
+    for x in a.snap.proton.versions { if x.path == path { return .Some(x.clone()) } }
+    .None
+}
+
+pub fn proton_version_menu(a: App, path: str) -> Vec<gn.uikit.MenuItem<Msg>> {
+    let out: Vec<gn.uikit.MenuItem<Msg>> = []
+    let .Some(x) = proton_version(a, path) else { return out }
+    out.push(gn.uikit.MenuItem { disabled: a.snap.proton.chosen == .Some(x.path.clone()), ..gn.uikit.item(a.t("settings.proton.useDefault"), .Check, Msg.Do(.Proton(.Choose(.Some(x.path.clone()))))) })
+    out.push(gn.uikit.item(a.t("settings.proton.openFolder"), .FolderOpen, .Do(.Proton(.OpenVersion(x.path.clone())))))
+    out.push(gn.uikit.MenuItem { label: a.t("settings.common.remove"), icon: .Some(.Trash), danger: true, disabled: !x.removable, note: if x.removable { "" } else { a.t(if x.store.is_empty() && !x.path.starts_with("/usr/") { "settings.proton.problem.notRemovable" } else { "settings.proton.notRemovable" }) }, msg: .Some(.Show(.RemoveProton(x.path.clone()))) })
+    out
+}
+
+pub fn proton_remove_title(a: App, path: str) -> str {
+    let name = if proton_version(a, path) is .Some(x) { x.name.clone() } else { gn.contract.proton_name(path) }
+    a.tp("settings.proton.removeTitle", [("name", name)])
+}
+
+fn proton_games_list(a: App, names: Vec<str>) -> str {
+    let n = names.len()
+    if n == 0u64 { return "" }
+    if n == 1u64 { return names[0].clone() }
+    if n == 2u64 { return a.tp("settings.proton.listTwo", [("a", names[0].clone()), ("b", names[1].clone())]) }
+    if n == 3u64 { return a.tp("settings.proton.listThree", [("a", names[0].clone()), ("b", names[1].clone()), ("c", names[2].clone())]) }
+    a.tp("settings.proton.listMore", [("a", names[0].clone()), ("b", names[1].clone()), ("c", names[2].clone()), ("n", "${n - 3u64}")])
+}
+
+pub fn proton_remove_body(a: App, path: str) -> str {
+    let .Some(x) = proton_version(a, path) else { return "" }
+    let parts: Vec<str> = []
+    if x.size is .Some(size) { parts.push(a.tp("settings.proton.removeFrees", [("size", bytes_text(a, size))])) }
+    if !x.games.is_empty() {
+        parts.push(a.tp("settings.proton.removeGames", [("games", proton_games_list(a, x.games.clone()))]))
+    }
+    parts.push(a.t("settings.proton.removeIncomplete"))
+    parts.push(a.t("settings.proton.removeStay"))
+    std.text.join(parts, "\n")
+}
+
+/// The folder of the prefix of a Windows game: its own choice, else the usual place of the app.
+fn game_prefix(a: App, r: gn.contract.Registration) -> str {
+    if r.proton.prefix is .Some(p) { return p.clone() }
+    if a.snap.proton.prefixes.is_empty() { return r.id.clone() }
+    let base = a.snap.proton.prefixes.trim()
+    if base.ends_with("/") { "${base}${r.id}" } else { "${base}/${r.id}" }
+}
+
+pub fn proton_remove_prefix_text(a: App, key: str) -> str {
+    let .Some(r) = a.snap.local.registration(registration_id(key)) else { return "" }
+    if !gn.contract.runs_with_proton(r.executable, a.snap.info.windows) { return "" }
+    a.tp("drmFree.removePrefixNote", [("folder", game_prefix(a, r))])
+}
+
+fn remove_proton(a: App, mut v: ui.View<Msg>, path: str) {
+    let p = gn.uikit.confirm(mut v, "remove-proton", .Danger, .Trash, proton_remove_title(a, path.clone()), proton_remove_body(a, path.clone()), Msg.Hide)
+    v.row("a", gn.uikit.actions_box(), |mut v| {
+        gn.uikit.button(mut v, "c", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Hide)
+        gn.uikit.button(mut v, "r", a.t("settings.common.remove"), gn.uikit.Btn { kind: .Danger, h: 32.0, icon: .Some(.Trash) }, .All([.Hide, .Do(.Proton(.Remove(path.clone())))]))
+    })
+    gn.uikit.panel_end(mut v, move p)
+}
+
+// ---- The page ----------------------------------------------------------------------------------
+//
+// It answers two questions, in this order: which Proton do the games use, and how to get a newer one. The older
+// releases of a project are in a window of their own, and the folders of the user are folded.
+
+fn version_line(a: App, mut v: ui.View<Msg>, n: u64, x: gn.contract.ProtonVersion, w: f32) {
+    let def = a.snap.proton.chosen == .Some(x.path.clone())
+    let n_games = x.games.len()
+    let games_label = if n_games > 0u64 { a.count("settings.proton.games", n_games) } else { "" }
+    let side = (if def { pill_w(mut v, a.t("settings.proton.defaultPill")) + 8.0 } else { 0.0 }) + (if n_games > 0u64 { btn_w(mut v, games_label, false) + 8.0 } else { 0.0 }) + 34.0
+    let parts: Vec<str> = []
+    if x.size is .Some(size) { parts.push(bytes_text(a, size)) }
+    parts.push(proton_home(a, x))
+    line(a, mut v, "v$n", w, SettingLine { low: true, label: x.name.clone(), help: std.text.join(parts, " · "), side }, |mut v| {
+        v.row("c", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            if def { gn.uikit.pill(mut v, "p", a.t("settings.proton.defaultPill"), .Brand) }
+            if n_games > 0u64 {
+                gn.uikit.button(mut v, "g", games_label, gn.uikit.Btn { h: 30.0, kind: .Ghost }, .None)
+                opens(mut v, .Select("proton-games:${x.path}"))
+            }
+            gn.uikit.icon_button(mut v, "m", .Dots, a.t("Detail::More actions"), gn.uikit.IconBtn { kind: .Outlined, size: 30.0 }, .None)
+            opens(mut v, .Select("proton-version:${x.path}"))
+        })
+    })
+}
+
+fn installed_group(a: App, mut v: ui.View<Msg>, w: f32) {
+    let p = a.snap.proton.clone()
+    group(mut v, "installed", a.t("settings.proton.installed"), w, gn.uikit.COLOR_BORDER_SUBTLE, .None, |mut v, w| {
+        if p.loading {
+            v.col("loading", ui.Box { h: .Hug }, |mut v| {
+                gn.uikit.hr(mut v, "h")
+                v.row("p", ui.Box { h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 12.0) }, |mut v| {
+                    gn.uikit.spin_icon(mut v, "i", .Loader2, 14.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
+                    gn.uikit.txt(mut v, "t", a.t("settings.proton.looking"), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                })
+            })
+        } else if p.versions.is_empty() {
+            note_line(mut v, "none", a.t("settings.proton.none"), w)
+        } else {
+            for n in 0..p.versions.len() { version_line(a, mut v, n, p.versions[n], w) }
+        }
+    })
+}
+
+/// What a project is good for. A project without a text of its own shows none.
+fn source_about(a: App, id: str) -> str {
+    match id {
+        "ge-proton" => a.t("settings.proton.about.ge")
+        "proton-cachyos" => a.t("settings.proton.about.cachyos")
+        _ => ""
+    }
+}
+
+/// The release of a project that is being installed; one that works comes before one that waits.
+fn busy_release(s: gn.contract.ProtonSource) -> Option<gn.contract.ProtonRelease> {
+    for r in s.releases { if r.progress is .Some(p) && !(p.phase is .Waiting) { return .Some(r.clone()) } }
+    for r in s.releases { if r.progress is .Some(_) { return .Some(r.clone()) } }
+    .None
+}
+
+fn release_bar(mut v: ui.View<Msg>, r: gn.contract.ProtonRelease, w: f32) {
+    if r.progress is .Some(p) && p.phase is .Downloading {
+        gn.uikit.progress_bar(mut v, "bar", if p.total > 0u64 { p.done.to_f32() / p.total.to_f32() } else { 0.0 }, w, 4.0)
+    }
+}
+
+/// The one action that a release has now, always at the same place.
+fn release_action(a: App, mut v: ui.View<Msg>, r: gn.contract.ProtonRelease) {
+    if r.progress is .Some(_) { gn.uikit.button(mut v, "cancel", a.t("Cancel"), gn.uikit.Btn { h: 32.0 }, .Do(.Proton(.CancelInstall { source: r.source.clone(), tag: r.tag.clone() }))) }
+    else if r.installed { gn.uikit.pill(mut v, "there", a.t("settings.proton.installedPill"), .Success, .Some(.Check)) }
+    else { gn.uikit.button(mut v, "install", a.t("settings.proton.install"), gn.uikit.Btn { h: 32.0, icon: .Some(.Download) }, .Do(.Proton(.Install { source: r.source.clone(), tag: r.tag.clone() }))) }
+}
+
+/// The room of `release_action`, so that nothing moves when the action changes.
+fn release_side(a: App, mut v: ui.View<Msg>) -> f32 {
+    let button = btn_w(mut v, a.t("settings.proton.install"), true)
+    let cancel = btn_w(mut v, a.t("Cancel"), false)
+    let pill = pill_w(mut v, a.t("settings.proton.installedPill"))
+    std.num.max<f32>(button, std.num.max<f32>(cancel, pill)) + 2.0
+}
+
+fn release_facts(a: App, r: gn.contract.ProtonRelease) -> str {
+    if r.progress is .Some(p) { proton_phase_text(a, p) } else { "${date_text(a, r.date)} · ${bytes_text(a, r.size)}" }
+}
+
+/// The line under the name of a project: its newest release, the one that is being installed, or why there is none.
+pub fn source_status(a: App, s: gn.contract.ProtonSource) -> str {
+    if busy_release(s) is .Some(r) { return "${r.name} · ${release_facts(a, r)}" }
+    if s.state is .Offline { return a.t("settings.proton.offline") }
+    if s.state is .Limited { return a.t("settings.proton.limited") }
+    if s.state is .Failed { return a.t("settings.proton.failed") }
+    if s.releases.is_empty() { return a.t(if s.state is .Ready { "settings.proton.noRelease" } else { "settings.proton.loading" }) }
+    a.tp("settings.proton.newest", [("name", s.releases[0].name.clone()), ("facts", release_facts(a, s.releases[0]))])
+}
+
+fn source_line(a: App, mut v: ui.View<Msg>, s: gn.contract.ProtonSource, w: f32) {
+    let retry = s.state is .Offline | .Failed
+    let busy = busy_release(s)
+    let all = a.t("settings.proton.allVersions")
+    let again = a.t("settings.proton.tryAgain")
+    let has = !s.releases.is_empty()
+    // Without a release there is no window of versions, so the row itself leads to the project.
+    let ghost_w = btn_w(mut v, if has { all } else { a.t("settings.proton.projectPage") }, false) + 8.0
+    let side = std.num.max<f32>(ghost_w + release_side(a, mut v), if retry { btn_w(mut v, again, false) + ghost_w + 2.0 } else { 0.0 })
+    let room = w - 32.0 - side - 16.0
+    v.col("src-${s.id}", ui.Box { h: .Hug }, |mut v| {
+        gn.uikit.hr(mut v, "h")
+        v.row("r", ui.Box { h: .Hug, gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 14.0) }, |mut v| {
+            v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
+                gn.uikit.txt_fill(mut v, "n", s.name.clone(), gn.uikit.Ink { size: 14.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                let about = source_about(a, s.id)
+                if !about.is_empty() { gn.uikit.para(mut v, "about", about, room, gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_SECONDARY, lh: 17.0 }) }
+                gn.uikit.para(mut v, "status", source_status(a, s), room, gn.uikit.Ink { size: 12.0, color: if retry || s.state is .Limited { gn.uikit.COLOR_WARNING } else { gn.uikit.COLOR_TEXT_DIMMED }, lh: 17.0 })
+                if busy is .Some(r) { release_bar(mut v, r, room) }
+            })
+            v.col("side", ui.Box { w: .Fixed { pt: side }, h: .Hug, align: .End }, |mut v| {
+                v.row("b", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    if has { gn.uikit.button(mut v, "all", all, gn.uikit.Btn { h: 32.0, kind: .Ghost }, .Show(.ProtonReleases(s.id.clone()))) }
+                    else { gn.uikit.button(mut v, "page", a.t("settings.proton.projectPage"), gn.uikit.Btn { h: 32.0, kind: .Ghost }, .Do(.Proton(.OpenSource(s.id.clone())))) }
+                    if busy is .Some(r) { release_action(a, mut v, r) }
+                    else if retry { gn.uikit.button(mut v, "again", again, gn.uikit.Btn { h: 32.0 }, .Do(.Proton(.Refresh))) }
+                    else if has { release_action(a, mut v, s.releases[0]) }
+                })
+            })
+        })
+    })
+}
+
+/// The window with every release of one project.
+fn proton_releases(a: App, mut v: ui.View<Msg>, id: str) {
+    let found: Option<gn.contract.ProtonSource> = .None
+    for x in a.snap.proton.sources { if x.id == id { found = .Some(x.clone()) } }
+    let .Some(s) = found else { return }
+    let spec = gn.uikit.ModalSpec { title: a.tp("settings.proton.allOf", [("name", s.name.clone())]), subtitle: a.t("settings.proton.allNote"), w: 540.0, h: 560.0, at: a.float("proton-releases"), footer: true, close_label: a.t("Close") }
+    let m = gn.uikit.modal(mut v, "proton-releases", spec, Msg.Hide, |e| drag("proton-releases", e))
+    let w = m.w
+    let side = release_side(a, mut v)
+    v.scroll("b", ui.Box { h: .Fill }, |mut v| {
+        for n in 0..s.releases.len() {
+            let r = s.releases[n]
+            let room = w - 40.0 - side - 16.0
+            v.col("r$n", ui.Box { h: .Hug }, |mut v| {
+                if n > 0u64 { gn.uikit.hr(mut v, "h") }
+                v.row("r", ui.Box { h: .Fixed { pt: 60.0 }, gap: 16.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }, |mut v| {
+                    v.col("t", ui.Box { w: .Fixed { pt: room }, h: .Hug, gap: 3.0 }, |mut v| {
+                        gn.uikit.txt_fill(mut v, "n", r.name.clone(), gn.uikit.Ink { size: 13.0, weight: .Medium, color: gn.uikit.COLOR_TEXT_PRIMARY })
+                        gn.uikit.txt_fill(mut v, "f", release_facts(a, r), gn.uikit.Ink { size: 12.0, color: gn.uikit.COLOR_TEXT_DIMMED })
+                        release_bar(mut v, r, room)
+                    })
+                    v.row("a", ui.Box { w: .Fixed { pt: side }, h: .Hug, align: .Center, justify: .End }, |mut v| { release_action(a, mut v, r) })
+                })
+            })
+        }
+    })
+    gn.uikit.modal_end(mut v, move m, |e| drag("proton-releases", e), |mut v| {
+        gn.uikit.button(mut v, "page", a.t("settings.proton.projectPage"), gn.uikit.Btn { h: 32.0, kind: .Ghost, icon: .Some(.ExternalLink) }, .Do(.Proton(.OpenSource(s.id.clone()))))
+        gn.uikit.flex(mut v, "x")
+        gn.uikit.button(mut v, "close", a.t("Close"), gn.uikit.Btn { h: 32.0 }, .Hide)
+    })
+}
+
+fn get_group(a: App, mut v: ui.View<Msg>, w: f32) {
+    let p = a.snap.proton.clone()
+    let asking = p.sources.any(|s| s.state is .Loading)
+    let button = gn.uikit.Btn { h: 32.0, kind: .Ghost, icon: .Some(.Refresh), busy: asking, disabled: asking }
+    group(mut v, "versions", a.t("settings.proton.get"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.proton.refresh"), button, .Do(.Proton(.Refresh)))), |mut v, w| {
+        for s in p.sources { source_line(a, mut v, s, w) }
+        if p.places.len() > 1u64 {
+            let current: Option<gn.contract.ProtonPlace> = .None
+            for x in p.places { if x.path == p.place { current = .Some(x.clone()) } }
+            let label = if current is .Some(x) { proton_place_label(a, x) } else { "" }
+            line(a, mut v, "place", w, SettingLine { label: a.t("settings.proton.installIn"), help: proton_place_text(a, current), side: 200.0 }, |mut v| {
+                picker(a, mut v, "c", "proton-place", label, false, true, 200.0)
+            })
+        } else if p.places.len() == 1u64 {
+            note_line(mut v, "place", proton_place_text(a, .Some(p.places[0].clone())), w)
+        }
+    })
+}
+
+/// The folders of the user are for few people, thus they are folded. The search opens them.
+fn folders_part(a: App, mut v: ui.View<Msg>, w: f32) {
+    let list = a.snap.proton.folders.clone()
+    let open = a.value("proton-folders") == "1" || !a.settings_query().is_empty()
+    let title = if list.is_empty() { a.t("settings.proton.folders") } else { "${a.t("settings.proton.folders")} (${list.len()})" }
+    unfold(mut v, "unfold", title, open, false, .Set { name: "proton-folders", value: if open { "" } else { "1" } })
+    if !open { return }
+    group(mut v, "folders", a.t("settings.proton.folders"), w, gn.uikit.COLOR_BORDER_SUBTLE, .Some((a.t("settings.proton.addFolder"), gn.uikit.Btn { h: 32.0, icon: .Some(.Plus) }, .Do(.Proton(.AddFolder)))), |mut v, w| {
+        for n in 0..list.len() {
+            let f = list[n]
+            let help = if f.available { a.count("settings.proton.folderVersions", f.versions) } else { a.t("settings.proton.notAvailable") }
+            let label = a.t("settings.proton.removeFolder")
+            let side = btn_w(mut v, label, false)
+            line(a, mut v, "f$n", w, SettingLine { low: true, small: true, label: f.path.clone(), help, side }, |mut v| {
+                gn.uikit.button(mut v, "b", label, gn.uikit.Btn { h: 30.0, kind: .Ghost }, .Do(.Proton(.RemoveFolder(f.path.clone()))))
+            })
+        }
+        note_line(mut v, "note", a.t(if list.is_empty() { "settings.proton.foldersHelp" } else { "settings.proton.removeFolderHelp" }), w)
+    })
+}
+
+pub fn proton_page(a: App, mut v: ui.View<Msg>, w: f32) {
+    let p = a.snap.proton.clone()
+    if p.problem is .Some(pr) {
+        let tone: gn.uikit.Tone = if pr is .Offline | .Limited | .NoRoom | .ToolMissing | .PrefixBusy | .VersionInUse | .NotRemovable { .Warning } else { .Danger }
+        let text = proton_problem(a, pr, p.detail.clone())
+        gn.uikit.banner(mut v, "problem", tone, .AlertTriangle, "", text, w, .Some((a.t("Dismiss"), .Do(.Proton(.DismissProblem)))), 0.0, |_v| {})
+    }
+    let use = open_card(mut v, "use", w, gn.uikit.COLOR_BORDER_SUBTLE)
+    let auto = p.chosen is .None
+    let label = if auto { a.t("settings.proton.automatic") } else { proton_chosen_name(a) }
+    line(a, mut v, "default", w - 2.0, SettingLine { first: true, label: a.t("settings.proton.default"), help: a.t(if auto { "settings.proton.automaticHelp" } else { "settings.proton.defaultHelp" }), side: 220.0 }, |mut v| {
+        picker(a, mut v, "c", "proton-default", label, false, true, 220.0)
+    })
+    if p.chosen_missing { amber_line(mut v, "missing", proton_missing_text(a, p), w - 2.0) }
+    v.end(move use)
+    installed_group(a, mut v, w)
+    get_group(a, mut v, w)
+    folders_part(a, mut v, w)
+}

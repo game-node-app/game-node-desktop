@@ -1,0 +1,11 @@
+namespace gn.contract
+
+test "a windows program runs with proton only on linux" {
+    assert runs_with_proton("/games/Celeste/Celeste.exe", false)
+    assert runs_with_proton("/games/OLD/GAME.EXE", false)
+    assert !runs_with_proton("C:\\Games\\Celeste.exe", true)
+    assert !runs_with_proton("/games/celeste", false)
+    assert !runs_with_proton("/games/celeste.exe.bak", false)
+    assert !runs_with_proton(".exe", false)
+    assert !runs_with_proton("", false)
+}

@@ -73,6 +73,9 @@ pub shareable extern service Native {
     fn work_take(id: u64, mut out: [u8]) -> u64 = "gnos_work_take"
     @target(os = "linux", os = "windows")
     fn work_free(id: u64) -> () = "gnos_work_free"
+    /// Asks the work thread to stop what it runs; the work frees itself when it ends.
+    @target(os = "linux", os = "windows")
+    fn work_cancel(id: u64) -> () = "gnos_work_cancel"
 
     /// The oldest tray click or message of a second process.
     @target(os = "linux", os = "windows")

@@ -4,7 +4,7 @@ namespace gn.net
 
 shareable extern service Native {
     @target(os = "linux", os = "windows")
-    fn start(url: [u8], method: [u8], headers: [u8], body: [u8], agent: [u8], file: [u8], proxy: i32, connect_ms: u32, total_ms: u32, max_bytes: u64, slot: u64) -> u64 = "blood_net_start"
+    fn start(url: [u8], method: [u8], headers: [u8], body: [u8], agent: [u8], file: [u8], proxy: i32, connect_ms: u32, total_ms: u32, max_bytes: u64, slot: u64, idle_ms: u32) -> u64 = "blood_net_start"
     @target(os = "linux", os = "windows")
     fn done(id: u64) -> i32 = "blood_net_done"
     @target(os = "linux", os = "windows")
@@ -39,6 +39,8 @@ pub struct Request {
     pub redirects: u64 = 0
     /// A number from 1 to 15 that names this transfer for `Http.progress`; 0 for none.
     pub slot: u64 = 0
+    /// The time without a new byte that ends the transfer; 0 for no such limit.
+    pub idle_ms: u32 = 0
 }
 
 pub struct Response {
@@ -110,7 +112,7 @@ fn take_part(id: u64, part: i32) -> Vec<u8> needs { Native } {
 
 fn once(r: Request, url: str) -> Response needs { Native, std.tasks.Tasks } fails { NetError } {
     let lines = header_lines(r.headers, r.file.is_empty())?
-    let id = Native.start(url, r.method, lines, r.body, r.agent, r.file, 1i32, r.connect_ms, r.total_ms, r.max_bytes, r.slot)
+    let id = Native.start(url, r.method, lines, r.body, r.agent, r.file, 1i32, r.connect_ms, r.total_ms, r.max_bytes, r.slot, r.idle_ms)
     if id == 0u64 { fail NetError { why: .Io } }
     let wait: i64 = 2
     let stopped = false

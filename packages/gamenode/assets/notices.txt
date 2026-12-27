@@ -7,6 +7,7 @@ wgpu-native 29.0.1.1 (Linux): MIT OR Apache-2.0
 WebView2 loader 1.0.2903.40 (Windows): BSD-3-Clause
 LZMA SDK 25.01 by Igor Pavlov (7z decoder): public domain
 Ludusavi and its manifest: MIT, see backup-assets
+umu-launcher 1.4.4 (Linux): GPL-3.0-only, a separate program; its license is in this file
 Definitions of emulators, from Playnite and ES-DE: MIT
 Roboto: OFL-1.1
 

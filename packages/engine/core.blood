@@ -27,6 +27,8 @@ pub struct Setup {
     pub hash_program: str = ""
     /// Ludusavi and its manifest.
     pub save_tool: SaveTool = SaveTool {}
+    /// The folder with the staged `umu-run` and its `version`.
+    pub umu: str = ""
     pub api: str = gn.account.SERVER_URL
     pub web: str = gn.account.WEB_URL
     /// Another place of `update.json` for development and tests. Empty uses the channel's URL.
@@ -72,6 +74,8 @@ pub struct Core {
     pub share: Shares = Shares {}
     pub local: Local = Local {}
     pub emulation: Emulation = Emulation {}
+    pub proton: Proton = Proton {}
+    pub getter: Getter = Getter {}
     pub tools: Tools = Tools {}
     copies: Copies = Copies {}
     pub updates: Updates = Updates {}
@@ -130,7 +134,7 @@ pub fn Core.set_utc_offset(mut c: Core, offset: i64) {
 fn show_providers(mut c: Core) {
     let list: Vec<gn.library.ProviderRef> = []
     for s in c.stores { if s.enabled { list.push(s.info.provider()) } }
-    list.push(gn.library.ProviderRef { id: MANUAL.clone(), name: host_texts(c).drm_free, icon: "folder", can_install: false })
+    list.push(gn.library.ProviderRef { id: MANUAL.clone(), name: host_texts(c).drm_free, icon: "folder", can_install: false, can_compat: !c.setup.windows })
     list.push(gn.library.ProviderRef { id: EMULATED.clone(), name: host_texts(c).emulated, icon: "device-gamepad", can_install: false })
     c.m.set_providers(move list)
 }
@@ -221,6 +225,8 @@ pub fn Core.handle(mut c: Core, move msg: Msg) {
         .IconBytes(n) => { if c.tools.icon_bytes != n { c.tools.icon_bytes = n; c.dirty = true } }
         .Local(e) => { local_event(mut c, e); c.dirty = true }
         .Emulation(e) => { emulation_event(mut c, e); c.dirty = true }
+        .Proton(e) => { proton_event(mut c, e); c.dirty = true }
+        .ProtonGet(e) => { get_event(mut c, e); c.dirty = true }
         .Tool(e) => { tool_event(mut c, e); c.dirty = true }
         .Update(e) => { update_event(mut c, e); c.dirty = true }
         .Outside(line) => { outside(mut c, line); c.dirty = true }
@@ -265,6 +271,7 @@ pub fn Core.tick(mut c: Core) {
     rating_tick(mut c)
     local_tick(mut c)
     emulation_tick(mut c)
+    get_tick(mut c)
     tool_tick(mut c)
     c.m.learn_more()
     copies_tick(mut c)
@@ -303,7 +310,10 @@ fn boot(mut c: Core, b: Boot) {
     boot_accounts(mut c, b)
     show_providers(mut c)
     plugins_boot(mut c, b.data.plugins)
+    let proton_default = b.data.local.proton_default.clone()
+    let proton_folders = b.data.local.proton_folders.clone()
     local_boot(mut c, b.data.local)
+    proton_boot(mut c, proton_default, proton_folders)
     emulation_boot(mut c, b.data.emulation)
     tool_boot(mut c, b.data.tools)
     update_boot(mut c, b.data.later, b.data.later_until)
@@ -440,11 +450,15 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Library(input) => {
             if input is .RemoveEntry { key, allow_rediscovery } { if gn.contract.is_manual_key(key) { local_input(mut c, .Remove { id: gn.contract.store_id_of(key), allow_rediscovery }); return }; if gn.contract.is_emulated_key(key) { remove_emulated(mut c, gn.contract.store_id_of(key)); return } }
             if input.is_text_edit() { c.snap.edits += 1u64 }
+            let shown = input is .Select { .. } | .SetDetailOpen(_)
             c.m.apply(input)
+            let keys = c.m.selected_keys()
+            if shown && c.m.layout.detail_open && keys.len() == 1u64 && gn.contract.is_manual_key(keys[0]) { show_history(mut c, keys[0]) }
         }
         .Auth(input) => { c.auth.apply(input, c.nonce); c.nonce = "" }
         .Local(input) => local_input(mut c, input)
         .Emulation(input) => emulation_input(mut c, input)
+        .Proton(input) => proton_input(mut c, input)
         .Tool(input) => tool_input(mut c, input)
         .Update(input) => update_input(mut c, input)
         .Account(input) => account_input(mut c, input)
@@ -464,7 +478,7 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .LaunchAnyway { key, kind } => launch(mut c, key, kind, true)
         .DismissLaunch => { c.launch_seq += 1u64; c.snap.launch = .None }
         .Execution(input) => execution_input(mut c, input)
-        .StopGame(key) => { if c.play.runs.lookup(key) is .Some(r) { c.jobs.push(.StopGame(r.pids.clone())) } }
+        .StopGame(key) => stop_game(mut c, key),
         .ApproveTarget { key, revision } => { let _ = c.m.approve_target(key, revision) }
         .OpenFolder(key) => { if c.m.entries.get_view(key) is .Some(e) { if !e.install_dir.is_empty() { c.jobs.push(.Open(e.install_dir.clone())) } } }
         .OpenWeb(page) => { if page is .Connections { c.ach.member.linking = c.now + LINKING_TIME }; let url = web_url(c, page); if !url.is_empty() { c.jobs.push(.Open(url)) } }
@@ -479,6 +493,8 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .ResetCover(key) => local_reset_cover(mut c, key)
         .SetPluginEnabled { plugin_id, enabled } => {
             switch_plugin(mut c, plugin_id, enabled)
+            // The folders of a store count only while its plugin is on.
+            if c.proton.looked || c.proton.looking { proton_look(mut c) }
             c.m.request_scan()
         }
         .RestartPlugin(id) => { for n in 0..c.stores.len() { if c.stores[n].info.plugin_id == id && !c.stores[n].credential.is_empty() { ask_check(mut c, n) } }; let _ = c.px.falls.remove(id); restart_run(mut c, id); c.m.request_scan() }
@@ -612,6 +628,10 @@ fn outside(mut c: Core, line: str) {
 fn launch(mut c: Core, key: str, kind: gn.contract.LaunchKind, force: bool = false) {
     if !force { if c.snap.launch is .Some(l) { if l.entry_key == key && l.kind == kind && l.failed is .None { return } } }
     if kind is .Play && seen_running(c, key) { return }
+    if kind is .Play && c.proton.starts.any(|p| p.key == key) {
+        c.snap.launch = .Some(gn.contract.LaunchStatus { entry_key: key.clone(), kind, preparing: true })
+        return
+    }
     let .Some(found) = c.m.entries.get_view(key) else { return }
     let e = found.clone()
     if kind is .Uninstall && (!e.installed || c.play.runs.contains(key)) { return }
@@ -677,9 +697,24 @@ fn launch_offered(mut c: Core, seq: u64, offer: gn.contract.HandlerOffer) {
     }
 }
 
+fn stop_game(mut c: Core, key: str) {
+    let id = gn.contract.store_id_of(key.clone())
+    let proton = if gn.contract.is_manual_key(key.clone()) {
+        if game_of(c, id.clone()) is .Some(g) { gn.contract.runs_with_proton(g.r.executable, c.setup.windows) } else { false }
+    } else { false }
+    if proton {
+        if c.play.runs.contains(key.clone()) || c.proton.starts.any(|p| p.id == id) {
+            c.jobs.push(.Proton(.StopMarked { name: gn.proton.GAME_MARK.clone(), value: id }))
+        }
+        return
+    }
+    if c.play.runs.lookup(key) is .Some(r) { c.jobs.push(.StopGame(r.pids.clone())) }
+}
+
 fn execution_input(mut c: Core, input: gn.contract.ExecutionInput) {
     match input {
         .Open(key) => {
+            if gn.contract.is_manual_key(key.clone()) { return }
             let .Some(row) = c.m.row(key) else { return }
             let .Some(start) = store_start(c, row.provider) else { return }
             c.compat_op += 1u64
@@ -821,6 +856,7 @@ pub fn Core.publish(mut c: Core) {
     c.snap.preferences = c.settings.preferences.clone()
     local_publish(mut c)
     emulation_publish(mut c)
+    proton_publish(mut c)
     c.m.discovery_scanning = c.snap.local.discovery_scanning
     plugin_names(mut c)
     // Nobody looks at the rows while the app rests in the tray, and a large library has many.

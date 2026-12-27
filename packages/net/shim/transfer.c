@@ -18,7 +18,8 @@ int64_t blood_net_send(
     const uint8_t *url, size_t url_len, const uint8_t *method, size_t method_len,
     const uint8_t *headers, size_t headers_len, const uint8_t *body, size_t body_len,
     const uint8_t *user_agent, size_t user_agent_len, int32_t use_proxy,
-    uint32_t connect_timeout_ms, uint32_t total_timeout_ms, uint64_t cancel_token);
+    uint32_t connect_timeout_ms, uint32_t total_timeout_ms, uint64_t cancel_token,
+    uint32_t idle_timeout_ms);
 int32_t blood_net_status(uint64_t handle);
 int64_t blood_net_headers_len(uint64_t handle);
 int64_t blood_net_copy_headers(uint64_t handle, uint8_t *out, size_t out_len);
@@ -51,7 +52,7 @@ static _Atomic uint64_t progress[SLOTS];
 typedef struct {
     Part url, method, request_headers, request_body, user_agent, file;
     int32_t use_proxy;
-    uint32_t connect_ms, total_ms;
+    uint32_t connect_ms, total_ms, idle_ms;
     uint64_t max_bytes;
     uint64_t cancel;
     Part headers, body;
@@ -172,7 +173,7 @@ static void run(Transfer *t) {
     int64_t handle = blood_net_send(
         t->url.data, t->url.len, t->method.data, t->method.len, t->request_headers.data,
         t->request_headers.len, t->request_body.data, t->request_body.len, t->user_agent.data,
-        t->user_agent.len, t->use_proxy, t->connect_ms, t->total_ms, t->cancel);
+        t->user_agent.len, t->use_proxy, t->connect_ms, t->total_ms, t->cancel, t->idle_ms);
     if (handle <= 0) {
         t->status = handle == 0 ? BLOOD_NET_ERR_PROTOCOL : (int32_t)handle;
     } else {
@@ -212,7 +213,8 @@ uint64_t blood_net_start(
     const uint8_t *url, size_t url_len, const uint8_t *method, size_t method_len,
     const uint8_t *headers, size_t headers_len, const uint8_t *body, size_t body_len,
     const uint8_t *user_agent, size_t user_agent_len, const uint8_t *file, size_t file_len,
-    int32_t use_proxy, uint32_t connect_ms, uint32_t total_ms, uint64_t max_bytes, uint64_t slot) {
+    int32_t use_proxy, uint32_t connect_ms, uint32_t total_ms, uint64_t max_bytes, uint64_t slot,
+    uint32_t idle_ms) {
     Transfer *t = calloc(1, sizeof(Transfer));
     if (t == NULL) return 0;
     t->url = copy_part(url, url_len);
@@ -224,6 +226,7 @@ uint64_t blood_net_start(
     t->use_proxy = use_proxy;
     t->connect_ms = connect_ms;
     t->total_ms = total_ms;
+    t->idle_ms = idle_ms;
     t->max_bytes = max_bytes;
     t->slot = slot < SLOTS ? slot : 0;
     atomic_store(&progress[t->slot], 0);

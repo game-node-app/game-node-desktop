@@ -424,6 +424,13 @@ pub fn statusbar(a: App, mut v: ui.View<Msg>) {
                     gn.uikit.txt(mut v, "t", if a.snap.local.discovery_scanning { a.t("StatusBar::Watched folders · checking…") } else { rest }, i)
                 })
             }
+            if a.snap.launch is .Some(x) && x.preparing && x.failed is .None {
+                v.row("prep", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                    gn.uikit.spin_icon(mut v, "i", .Loader2, 12.0, gn.uikit.rgb(gn.uikit.COLOR_BRAND))
+                    gn.uikit.txt(mut v, "t", a.t("StatusBar::Preparing Proton…"), i)
+                    link_button(mut v, "c", a.t("Cancel"), 11.0, false, .Do(.Proton(.CancelStart(x.entry_key.clone()))))
+                })
+            }
             gn.uikit.flex(mut v, "f")
             if !a.snap.tracking_available {
                 v.row("track", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {

@@ -1,0 +1,397 @@
+/// The download, the check and the unpacking of a version of Proton, and its removal. Workers run it; the answers go
+/// to `get_event`.
+namespace gn.engine
+
+/// The progress slot of the download of a Proton version; an update of the app uses slot 1.
+const GET_SLOT: u64 = 2
+const GET_LOOK: i64 = 200
+const GET_DAY: i64 = 86_400
+
+@derive(Eq)
+pub struct SizeAsk { pub path: str, pub known: i64 = -1, pub bytes: u64 = 0 }
+@derive(Eq)
+pub struct SizeDone { pub path: str, pub changed: i64, pub bytes: u64 }
+
+pub enum SourceEnd { Ready(Vec<gn.proton.Release>), Offline, Limited, Failed }
+
+pub enum GetJob {
+    Fetch { seq: u64, source: gn.proton.Source, api: str }
+    Install { seq: u64, release: gn.proton.Release, place: str, store: str, api: str, idle_ms: u32, path_env: str }
+    Remove { path: str, places: Vec<ToolFolder>, fallback: str }
+    Sizes { asks: Vec<SizeAsk> }
+    Clean { places: Vec<str>, now: i64 }
+}
+
+pub enum GetEvent {
+    Sources { seq: u64, source: str, end: SourceEnd }
+    Phase { seq: u64, phase: gn.contract.ProtonPhase }
+    Progress { seq: u64, done: u64 }
+    Installed { seq: u64, name: str, folder: str, store: str }
+    InstallFailed { seq: u64, name: str, problem: gn.contract.ProtonProblem, detail: str }
+    InstallCancelled { seq: u64 }
+    Removed { path: str, name: str, removed: bool, problem: Option<gn.contract.ProtonProblem>, detail: str, store: str }
+    Sized { list: Vec<SizeDone> }
+}
+
+/// `ex` has the word that stops an installation.
+pub fn get_job(j: GetJob, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    match j {
+        .Fetch { seq, source, api } => fetch_source(seq, source, api)
+        .Install { seq, release, place, store, api, idle_ms, path_env } => install_job(seq, release, place, store, api, idle_ms, path_env, ex)
+        .Remove { path, places, fallback } => remove_job(path, places, fallback)
+        .Sizes { asks } => sizes_job(asks)
+        .Clean { places, now } => clean_job(places, now)
+    }
+}
+
+// --- the sources ---------------------------------------------------------------------------------
+
+fn pg_api_base(api: str) -> str { if api.is_empty() { "https://api.github.com".clone() } else { gn.contract.cut_slashes(api.clone()) } }
+
+fn pg_download_url(api: str, url: str) -> str {
+    if api.is_empty() { return url.clone() }
+    let base = gn.contract.cut_slashes(api.clone())
+    if url.starts_with("https://github.com/") { return "$base/${url[19u64..url.len()].clone()}" }
+    url.clone()
+}
+
+fn fetch_source(seq: u64, source: gn.proton.Source, api: str) needs { Inbox, gn.net.Http } {
+    let url = "${pg_api_base(api)}/repos/${source.repository}/releases?per_page=20"
+    let end: SourceEnd = try {
+        let r = gn.net.Http.send(gn.net.Request { url, headers: [("Accept", "application/vnd.github+json")], total_ms: 60_000u32, redirects: 5u64 })?
+        if r.status == 403u32 || r.status == 429u32 { .Limited }
+        else if !r.ok() { .Failed }
+        else { match gn.proton.read_releases(source, r.text()) { .Some(list) => .Ready(list), .None => .Failed } }
+    } catch { gn.net.NetError { why } => match why { .Dns | .Connect | .Timeout => .Offline, _ => .Failed } }
+    Inbox.put(.ProtonGet(.Sources { seq, source: source.id.clone(), end }))
+}
+
+// --- an installation -----------------------------------------------------------------------------
+
+struct PgStop { problem: Option<gn.contract.ProtonProblem> = .None, detail: str = "", cancelled: bool = false }
+fn pg_cancel() -> PgStop { PgStop { problem: .None, detail: "", cancelled: true } }
+fn pg_fail(p: gn.contract.ProtonProblem, detail: str) -> PgStop { PgStop { problem: .Some(p), detail: detail.clone(), cancelled: false } }
+
+fn pg_net_problem(why: gn.net.Failure) -> gn.contract.ProtonProblem {
+    match why {
+        .TooLarge => .WrongChecksum
+        .Io => .DiskFailed
+        .Dns | .Connect | .Timeout => .Offline
+        _ => .BadRelease
+    }
+}
+
+/// Runs a program (usually `tar`) in the C locale and waits for it, but stops its task when the user cancels the
+/// installation. The C locale makes the listing of links the same on every computer.
+fn pg_run(args: Vec<str>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>, seq: u64) -> (i64, str) needs { gn.os.Desk, std.tasks.Tasks } fails { PgStop } {
+    if halt_hit(ex, .Get, seq) { fail pg_cancel() }
+    let cmd: Vec<str> = ["env".clone(), "LC_ALL=C".clone()]
+    for a in args { cmd.push(a.clone()) }
+    let ready = std.sync.Atomic.new(false)
+    let out: (i64, str) = scope {
+        let t = fork {
+            let r: (i64, str) = try { gn.os.Desk.run("", cmd.clone(), 0u64)? } catch { _ => (-1i64, "") }
+            ready.store(true, .SeqCst)
+            r
+        }
+        let ends = false
+        while !ready.load(.SeqCst) {
+            if halt_hit(ex, .Get, seq) { ends = true; break }
+            try { std.tasks.sleep(std.time.millis(50))? } catch { _ => { ends = true; break } }
+        }
+        if ends {
+            // The system stops the program a moment after the task is cancelled. Let it end before the
+            // caller removes the folder that the program writes.
+            std.tasks.Task.cancel(move t)
+            let _ = try { std.tasks.sleep(std.time.millis(150))?; true } catch { _ => false }
+            (-1i64, "")
+        } else { std.tasks.Task.join_ok(move t) }
+    }
+    if halt_hit(ex, .Get, seq) { fail pg_cancel() }
+    out
+}
+
+fn pg_after_fields(line: str, count: u64) -> str {
+    let at = 0u64
+    let seen = 0u64
+    while seen < count && at < line.len() {
+        while at < line.len() && (line.byte(at) == 32u8 || line.byte(at) == 9u8) { at += 1u64 }
+        while at < line.len() && line.byte(at) != 32u8 && line.byte(at) != 9u8 { at += 1u64 }
+        seen += 1u64
+    }
+    while at < line.len() && (line.byte(at) == 32u8 || line.byte(at) == 9u8) { at += 1u64 }
+    line[at..line.len()].clone()
+}
+
+/// Whether a link in the archive stays below the one top folder.
+fn pg_link_inside(name: str, target: str, folder: str, symlink: bool) -> bool {
+    let parts: Vec<str> = []
+    for part in name.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { return false }
+        parts.push(part.clone())
+    }
+    if parts.is_empty() || parts[0] != folder { return false }
+    if target.starts_with("/") { return false }
+    // `..` may only begin a target. After the name of another link it would leave from the place of that link.
+    let down = false
+    for part in target.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part != ".." { down = true } else if down { return false }
+    }
+    if !symlink {
+        let tp: Vec<str> = []
+        for part in target.split("/") {
+            if part.is_empty() || part == "." { continue }
+            if part == ".." { return false }
+            tp.push(part.clone())
+        }
+        return tp.len() > 1u64 && tp[0] == folder
+    }
+    let stack: Vec<str> = []
+    for n in 0..parts.len() - 1u64 { stack.push(parts[n].clone()) }
+    for part in target.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if stack.len() <= 1u64 { return false }
+            let _ = try { stack.pop()? } catch { _ => return false }
+            continue
+        }
+        stack.push(part.clone())
+    }
+    stack.len() >= 1u64 && stack[0] == folder
+}
+
+/// Whether a folder above `name` is one of the `links`. No sound archive puts something below a link.
+fn pg_below_link(name: str, links: Set<str>) -> bool {
+    let up = ""
+    for part in name.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if !up.is_empty() && links.contains(up.clone()) { return true }
+        up = if up.is_empty() { part.clone() } else { "$up/$part" }
+    }
+    false
+}
+
+/// Checks a `tar -tv` listing: every link stays in `folder`, and nothing is below a link.
+fn pg_links_safe(listing: str, folder: str) -> bool {
+    let links: Set<str> = Set.new()
+    let names: Vec<str> = []
+    for raw in listing.split("\n") {
+        let line = if raw.ends_with("\r") { raw[0u64..raw.len() - 1u64].clone() } else { raw.clone() }
+        if line.is_empty() { continue }
+        let kind = line.byte(0)
+        let rest = pg_after_fields(line, 5u64)
+        if kind != 'l' && kind != 'h' { names.push(rest); continue }
+        if rest.is_empty() { return false }
+        if kind == 'l' {
+            let at = try { rest.rfind(" -> ")? } catch { _ => return false }
+            // With two marks nobody can say where the name ends.
+            if (rest.find(" -> ") ?? 0u64) != at { return false }
+            let name = rest[0u64..at].clone()
+            let target = rest[at + 4u64..rest.len()].clone()
+            if !pg_link_inside(name, target, folder.clone(), true) { return false }
+            let _ = links.insert(std.text.join([p.clone() for p in name.split("/") if !p.is_empty() && p != "."], "/"))
+            names.push(name)
+        } else {
+            let at = try { rest.rfind(" link to ")? } catch { _ => return false }
+            if (rest.find(" link to ") ?? 0u64) != at { return false }
+            let name = rest[0u64..at].clone()
+            let target = rest[at + 9u64..rest.len()].clone()
+            if !pg_link_inside(name, target, folder.clone(), false) { return false }
+            names.push(name)
+            names.push(target)
+        }
+    }
+    !names.any(|n| pg_below_link(n, links))
+}
+
+fn pg_report_fail(seq: u64, name: str, problem: gn.contract.ProtonProblem, detail: str) needs { Inbox } {
+    Inbox.put(.ProtonGet(.InstallFailed { seq, name: name.clone(), problem, detail: detail.clone() }))
+}
+
+/// The free space of the volume of `path`, even when the place does not exist yet.
+fn pg_free_space(path: str) -> u64 needs { gn.os.Native } {
+    let at = path.clone()
+    for _ in 0..64u64 {
+        let f = gn.os.Native.free_space(at.clone())
+        if f != 0u64 { return f }
+        let up = gn.contract.folder_of(at.clone())
+        if up.is_empty() || up == at { break }
+        at = up
+    }
+    0u64
+}
+
+fn install_job(seq: u64, release: gn.proton.Release, place: str, store: str, api: str, idle_ms: u32, path_env: str, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } {
+    if halt_hit(ex, .Get, seq) { Inbox.put(.ProtonGet(.InstallCancelled { seq })); return }
+    let free = pg_free_space(place.clone())
+    let needed = if release.size > std.u64.MAX / 5u64 { std.u64.MAX } else { release.size * 5u64 }
+    if !has_room(free, release.size) { pg_report_fail(seq, release.name.clone(), .NoRoom, "${needed}"); return }
+    if !has_program(path_env.clone(), "tar".clone()) { pg_report_fail(seq, release.name.clone(), .ToolMissing, "tar"); return }
+    if release.xz && !has_program(path_env, "xz".clone()) { pg_report_fail(seq, release.name.clone(), .ToolMissing, "xz"); return }
+    if halt_hit(ex, .Get, seq) { Inbox.put(.ProtonGet(.InstallCancelled { seq })); return }
+    let dest = gn.os.join(place.clone(), release.folder.clone())
+    if there(dest.clone()) { pg_report_fail(seq, release.name.clone(), .AlreadyThere, ""); return }
+    let made = try { std.sys.Fs.make_dir_all(place.clone())?; true } catch { _ => false }
+    if !made { pg_report_fail(seq, release.name.clone(), .DiskFailed, ""); return }
+    let temp = gn.os.join(place, ".gamenode-${random_text(8u64)}")
+    let made_temp = try { std.sys.Fs.make_dir_all(temp.clone())?; true } catch { _ => false }
+    if !made_temp { pg_report_fail(seq, release.name.clone(), .DiskFailed, ""); return }
+    let result: Result<(), PgStop> = try { install_body(seq, release.clone(), dest.clone(), temp.clone(), api, idle_ms, ex)?; .Ok(()) } catch { e => .Err(e) }
+    let _ = force_delete(temp)
+    match result {
+        .Ok => Inbox.put(.ProtonGet(.Installed { seq, name: release.name.clone(), folder: dest.clone(), store: store.clone() }))
+        .Err(stop) => match stop.problem {
+            .Some(p) => Inbox.put(.ProtonGet(.InstallFailed { seq, name: release.name.clone(), problem: p, detail: stop.detail }))
+            .None => Inbox.put(.ProtonGet(.InstallCancelled { seq }))
+        }
+    }
+}
+
+fn install_body(seq: u64, release: gn.proton.Release, dest: str, temp: str, api: str, idle_ms: u32, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock, std.tasks.Tasks } fails { PgStop } {
+    let archive = gn.os.join(temp.clone(), "${release.folder}${if release.xz { ".tar.xz" } else { ".tar.gz" }}")
+    if halt_hit(ex, .Get, seq) { fail pg_cancel() }
+    Inbox.put(.ProtonGet(.Phase { seq, phase: .Downloading }))
+    let spec = DownloadSpec { url: pg_download_url(api, release.url.clone()), agent: "GameNode-Desktop".clone(), file: archive.clone(), size: release.size, total_ms: 0u32, idle_ms, redirects: 5u64, slot: GET_SLOT }
+    match download_watched(spec, ex, .Get, seq, GET_LOOK, { done => Inbox.put(.ProtonGet(.Progress { seq, done })) }) {
+        .Ok => {}
+        .Cancelled => fail pg_cancel()
+        .Server => fail pg_fail(.BadRelease, "")
+        .Failed(why) => { if why is .Cancelled { fail pg_cancel() }; fail pg_fail(pg_net_problem(why), "") }
+    }
+    if halt_hit(ex, .Get, seq) { fail pg_cancel() }
+    Inbox.put(.ProtonGet(.Phase { seq, phase: .Checking }))
+    let .Some((size, sha)) = hash_in_parts(archive.clone(), { => halt_hit(ex, .Get, seq) }) else {
+        if halt_hit(ex, .Get, seq) { fail pg_cancel() }
+        fail pg_fail(.DiskFailed, "")
+    }
+    if size != release.size || sha != release.sha256 { fail pg_fail(.WrongChecksum, "") }
+    if halt_hit(ex, .Get, seq) { fail pg_cancel() }
+    Inbox.put(.ProtonGet(.Phase { seq, phase: .Unpacking }))
+    let (code, listing) = pg_run(["tar".clone(), "-tf".clone(), archive.clone()], ex, seq)?
+    if code != 0i64 { fail pg_fail(.BadArchive, "") }
+    let .Some(top) = gn.proton.archive_folder(listing) else { fail pg_fail(.BadArchive, "") }
+    if top != release.folder { fail pg_fail(.BadArchive, "") }
+    let (code2, verbose) = pg_run(["tar".clone(), "--numeric-owner".clone(), "-tvf".clone(), archive.clone()], ex, seq)?
+    if code2 != 0i64 || !pg_links_safe(verbose, release.folder.clone()) { fail pg_fail(.BadArchive, "") }
+    let (code3, _) = pg_run(["tar".clone(), "--no-same-owner".clone(), "--no-same-permissions".clone(), "-xf".clone(), archive.clone(), "-C".clone(), temp.clone()], ex, seq)?
+    if code3 != 0i64 { fail pg_fail(.BadArchive, "") }
+    if halt_hit(ex, .Get, seq) { fail pg_cancel() }
+    let result = gn.os.join(temp, release.folder.clone())
+    let .Some(_vname) = version_at(result.clone()) else { fail pg_fail(.BadArchive, "") }
+    try { std.sys.Fs.remove(archive.clone())? } catch { _ => fail pg_fail(.DiskFailed, "") }
+    if there(dest.clone()) { fail pg_fail(.AlreadyThere, "") }
+    try { std.sys.Fs.rename(result.clone(), dest.clone())? } catch {
+        _ => { if there(dest.clone()) { fail pg_fail(.AlreadyThere, "") }; fail pg_fail(.DiskFailed, "") }
+    }
+}
+
+// --- removal -------------------------------------------------------------------------------------
+
+struct RemoveFail { name: str, problem: gn.contract.ProtonProblem, detail: str = "" }
+
+fn pg_full_path(p: str) -> bool { p.starts_with("/") || (p.len() > 2u64 && p.byte(1u64) == ':' && (p.byte(2u64) == '\\' || p.byte(2u64) == '/')) }
+
+fn remove_job(path: str, places: Vec<ToolFolder>, fallback: str) needs { Inbox, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let end: Result<(str, str), RemoveFail> = try { let x = remove_checked(path.clone(), places, fallback)?; .Ok(x) } catch { e => .Err(e) }
+    match end {
+        .Ok(x) => Inbox.put(.ProtonGet(.Removed { path: path.clone(), name: x.0, removed: true, problem: .None, detail: "", store: x.1 }))
+        .Err(e) => Inbox.put(.ProtonGet(.Removed { path: path.clone(), name: e.name, removed: false, problem: .Some(e.problem), detail: e.detail, store: "" }))
+    }
+}
+
+fn remove_checked(path: str, places: Vec<ToolFolder>, fallback: str) -> (str, str) needs { gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { RemoveFail } {
+    let given = gn.contract.plain_path(path.clone())
+    let short = gn.proton.short_name(gn.contract.leaf_of(given.clone()))
+    let fallback_name = if short.is_empty() { given.clone() } else { short }
+    if given.is_empty() || !pg_full_path(path.clone()) { fail RemoveFail { name: fallback_name, problem: .NotRemovable } }
+    let leaf = gn.contract.leaf_of(given.clone())
+    if leaf.is_empty() || leaf == "." || leaf == ".." { fail RemoveFail { name: fallback_name, problem: .NotRemovable } }
+    let kind: Option<std.sys.FileKind> = try { Option.Some(std.sys.Fs.lstat(given.clone())?.kind) } catch { _ => Option.None }
+    let .Some(k) = kind else { fail RemoveFail { name: fallback_name, problem: .NotRemovable } }
+    if !(k is .Dir) { fail RemoveFail { name: fallback_name, problem: .NotRemovable } }
+    let real = try { gn.os.Desk.folder(given.clone())? } catch { _ => fail RemoveFail { name: fallback_name, problem: .NotRemovable } }
+    if gn.contract.plain_path(real.clone()) != given { fail RemoveFail { name: fallback_name, problem: .NotRemovable } }
+    let parent = gn.contract.plain_path(gn.contract.folder_of(real.clone()))
+    let store = ""
+    let allowed = false
+    for p in places {
+        if !p.install { continue }
+        let same = try { gn.contract.plain_path(gn.os.Desk.folder(p.path.clone())?) == parent } catch { _ => false }
+        if same { allowed = true; store = p.store.clone(); break }
+    }
+    if !allowed && !fallback.is_empty() {
+        let same = try { gn.contract.plain_path(gn.os.Desk.folder(fallback.clone())?) == parent } catch { _ => false }
+        if same { allowed = true; store = "" }
+    }
+    if !allowed { fail RemoveFail { name: fallback_name, problem: .NotRemovable } }
+    let .Some(vname) = version_at(real.clone()) else { fail RemoveFail { name: fallback_name, problem: .NotRemovable } }
+    let shown = if vname.is_empty() { fallback_name.clone() } else { vname.clone() }
+    let procs = try { gn.os.Desk.processes([])? } catch { _ => fail RemoveFail { name: shown, problem: .DiskFailed } }
+    for p in procs {
+        if !p.exe.is_empty() && gn.contract.path_holds(real.clone(), p.exe.clone()) {
+            fail RemoveFail { name: shown.clone(), problem: .VersionInUse }
+        }
+    }
+    let gone = gn.os.join(gn.contract.folder_of(real.clone()), ".gamenode-${random_text(8u64)}")
+    try { std.sys.Fs.rename(real.clone(), gone.clone())? } catch { _ => fail RemoveFail { name: shown, problem: .DiskFailed } }
+    if !force_delete(gone.clone()) { fail RemoveFail { name: shown, problem: .DiskFailed } }
+    (shown, store)
+}
+
+/// Removes a tree even when files or folders inside cannot be written.
+fn force_delete(path: str) -> bool needs { gn.os.Native, std.sys.Fs } {
+    let info = try { Option.Some(std.sys.Fs.lstat(path.clone())?) } catch { _ => return true }
+    let .Some(s) = info else { return true }
+    if s.kind is .Dir {
+        let _ = gn.os.Native.chmod(path.clone(), 448u32)
+        let list = try { std.sys.Fs.list(path.clone())? } catch { _ => [] }
+        for e in list {
+            let child = gn.os.join(path.clone(), e.name.clone())
+            if e.kind is .Dir { let _ = force_delete(child) }
+            else { let _ = try { std.sys.Fs.remove(child)?; true } catch { _ => false } }
+        }
+        let ok = try { std.sys.Fs.remove_tree(path.clone())?; true } catch { _ => false }
+        if ok { return true }
+        try { std.sys.Fs.remove(path)?; true } catch { _ => false }
+    } else {
+        try { std.sys.Fs.remove(path)?; true } catch { _ => false }
+    }
+}
+
+// --- sizes and leftovers -------------------------------------------------------------------------
+
+fn pg_tree_bytes(path: str) -> u64 needs { std.sys.Fs } {
+    let st = try { Option.Some(std.sys.Fs.lstat(path.clone())?) } catch { _ => return 0u64 }
+    let .Some(s) = st else { return 0u64 }
+    if s.kind is .Dir {
+        let sum = 0u64
+        for e in (std.sys.Fs.list(path.clone()) ?? []) { sum += pg_tree_bytes(gn.os.join(path.clone(), e.name.clone())) }
+        return sum
+    }
+    if s.kind is .File { s.len } else { 0u64 }
+}
+
+fn sizes_job(asks: Vec<SizeAsk>) needs { Inbox, std.sys.Fs } {
+    let list: Vec<SizeDone> = []
+    for a in asks {
+        let changed = try { std.sys.Fs.lstat(a.path.clone())?.modified.ns } catch { _ => -1i64 }
+        let bytes = if changed < 0i64 { 0u64 } else if a.known == changed && a.known >= 0i64 { a.bytes } else { pg_tree_bytes(a.path.clone()) }
+        list.push(SizeDone { path: a.path.clone(), changed, bytes })
+    }
+    Inbox.put(.ProtonGet(.Sized { list }))
+}
+
+fn clean_job(places: Vec<str>, now: i64) needs { gn.os.Native, std.sys.Fs } {
+    for p in places {
+        if p.is_empty() { continue }
+        let list = try { std.sys.Fs.list(p.clone())? } catch { _ => continue }
+        for e in list {
+            if !e.name.starts_with(".gamenode-") { continue }
+            let full = gn.os.join(p.clone(), e.name.clone())
+            let changed = try { std.sys.Fs.lstat(full.clone())?.modified.ns / 1_000_000_000 } catch { _ => continue }
+            if now - changed > GET_DAY { let _ = force_delete(full.clone()) }
+        }
+    }
+}

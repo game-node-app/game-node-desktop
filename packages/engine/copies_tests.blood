@@ -87,7 +87,10 @@ fn first_version(file: str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Erro
     provide { sql.sqlite.Open(file, sql.sqlite.OpenOptions {}) } {
         gn.store.prepare()?
         // As a version before the last migration left it.
-        let _ = sql"ALTER TABLE preferences DROP COLUMN update_channel".exec()?
+        let _ = sql"DROP TABLE local_game_variables".exec()?
+        let _ = sql"DROP TABLE local_game_proton".exec()?
+        let _ = sql"DROP TABLE proton_settings".exec()?
+        let _ = sql"DROP TABLE proton_folders".exec()?
         let _ = sql"DELETE FROM schema_migrations WHERE version = ${gn.store.shape()}".exec()?
     }
 }

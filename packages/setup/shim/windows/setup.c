@@ -11,6 +11,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+static INIT_ONCE dll_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK dll_init(PINIT_ONCE once, PVOID param, PVOID *context) {
+    (void)once; (void)param; (void)context;
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return TRUE;
+}
+
+void gnsetup_harden(void) {
+    InitOnceExecuteOnce(&dll_once, dll_init, NULL, NULL);
+}
+
 static wchar_t *wide(const char *s, size_t len) {
     int n = len == 0 ? 0 : MultiByteToWideChar(CP_UTF8, 0, s, (int)len, NULL, 0);
     wchar_t *out = calloc((size_t)n + 1, sizeof *out);
@@ -37,6 +49,7 @@ static void cut(wchar_t *all, wchar_t **part, int count) {
 }
 
 int32_t gnsetup_ask(const char *texts, size_t len, int32_t kind) {
+    gnsetup_harden();
     wchar_t *all = wide(texts, len), *p[6];
     cut(all, p, 6);
     TASKDIALOG_BUTTON buttons[2] = {{101, p[3]}, {IDCANCEL, p[4]}};
@@ -98,6 +111,7 @@ static DWORD WINAPI bar_run(void *data) {
 }
 
 int32_t gnsetup_progress_open(const char *texts, size_t len) {
+    gnsetup_harden();
     bar_texts = wide(texts, len);
     cut(bar_texts, bar_part, 2);
     bar_percent = 0;
@@ -119,6 +133,7 @@ void gnsetup_progress_close(void) {
 /* --- the shell ---------------------------------------------------------------------------------- */
 
 size_t gnsetup_folder(int32_t which, char *out, size_t room) {
+    gnsetup_harden();
     wchar_t *path = NULL;
     size_t n = 0;
     if (SUCCEEDED(SHGetKnownFolderPath(which == 0 ? &FOLDERID_Programs : &FOLDERID_Desktop, 0, NULL, &path))) n = narrow(path, out, room);
@@ -127,6 +142,7 @@ size_t gnsetup_folder(int32_t which, char *out, size_t room) {
 }
 
 int32_t gnsetup_shortcut(const char *link, size_t link_len, const char *target, size_t target_len, const char *dir, size_t dir_len) {
+    gnsetup_harden();
     wchar_t *l = wide(link, link_len), *t = wide(target, target_len), *d = wide(dir, dir_len);
     HRESULT start = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     IShellLinkW *s = NULL;
@@ -145,6 +161,7 @@ int32_t gnsetup_shortcut(const char *link, size_t link_len, const char *target, 
 }
 
 size_t gnsetup_shortcut_target(const char *link, size_t link_len, char *out, size_t room) {
+    gnsetup_harden();
     wchar_t *l = wide(link, link_len), path[32768] = {0};
     HRESULT start = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     IShellLinkW *s = NULL;
@@ -171,8 +188,9 @@ int32_t gnsetup_number(const char *key, size_t key_len, const char *name, size_t
 }
 
 int32_t gnsetup_drop_key(const char *key, size_t key_len) {
+    gnsetup_harden();
     wchar_t *k = wide(key, key_len);
-    LSTATUS r = k[0] ? RegDeleteTreeW(HKEY_CURRENT_USER, k) : ERROR_INVALID_PARAMETER;
+    LSTATUS r = k != NULL && k[0] ? RegDeleteTreeW(HKEY_CURRENT_USER, k) : ERROR_INVALID_PARAMETER;
     free(k);
     return r == ERROR_SUCCESS || r == ERROR_FILE_NOT_FOUND ? 0 : 1;
 }

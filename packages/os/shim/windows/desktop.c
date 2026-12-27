@@ -7,14 +7,22 @@
 #include <shobjidl.h>
 #include <tlhelp32.h>
 #include <wincred.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static wchar_t *wide_n(const char *text, size_t len) {
-    int n = len == 0 ? 0 : MultiByteToWideChar(CP_UTF8, 0, text, (int)len, NULL, 0);
+    if (len == 0) return calloc(1, sizeof(wchar_t));
+    if (text == NULL || len > (size_t)INT_MAX || memchr(text, 0, len) != NULL) return NULL;
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)len, NULL, 0);
+    if (n <= 0) return NULL;
     wchar_t *out = calloc((size_t)n + 1, sizeof(wchar_t));
-    if (out != NULL && n > 0) MultiByteToWideChar(CP_UTF8, 0, text, (int)len, out, n);
+    if (out == NULL) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)len, out, n) <= 0) {
+        free(out);
+        return NULL;
+    }
     return out;
 }
 static wchar_t *wide(const char *text) { return wide_n(text, strlen(text)); }
@@ -511,6 +519,11 @@ static HKEY hive_of(const uint8_t **key, size_t *len) {
 int64_t gnos_reg_get(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len, uint8_t *out, size_t room) {
     HKEY hive = hive_of(&key, &key_len);
     wchar_t *path = wide_n((const char *)key, key_len), *value = wide_n((const char *)name, name_len);
+    if (path == NULL || value == NULL) {
+        free(path);
+        free(value);
+        return -1;
+    }
     wchar_t text[4096];
     DWORD size = sizeof text;
     LSTATUS status = RegGetValueW(hive, path, value, RRF_RT_REG_SZ, NULL, text, &size);
@@ -531,6 +544,7 @@ int64_t gnos_reg_get(const uint8_t *key, size_t key_len, const uint8_t *name, si
 int64_t gnos_reg_keys(const uint8_t *key, size_t key_len, uint8_t *out, size_t room) {
     HKEY hive = hive_of(&key, &key_len), open = NULL;
     wchar_t *path = wide_n((const char *)key, key_len);
+    if (path == NULL) return -2;
     LSTATUS status = RegOpenKeyExW(hive, path, 0, KEY_ENUMERATE_SUB_KEYS, &open);
     free(path);
     if (status != 0) return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND ? -1 : -2;
@@ -552,8 +566,16 @@ int64_t gnos_reg_keys(const uint8_t *key, size_t key_len, uint8_t *out, size_t r
 }
 
 int32_t gnos_reg_set(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len, const uint8_t *value, size_t value_len) {
-    if (hive_of(&key, &key_len) != HKEY_CURRENT_USER) return GNOS_ERR_DENIED;
+    if (hive_of(&key, &key_len) != HKEY_CURRENT_USER || key_len == 0) return GNOS_ERR_DENIED;
+    if (memchr(key, 0, key_len) != NULL || (name_len > 0 && memchr(name, 0, name_len) != NULL) ||
+        (value_len > 0 && memchr(value, 0, value_len) != NULL)) return GNOS_ERR_DENIED;
     wchar_t *path = wide_n((const char *)key, key_len), *label = wide_n((const char *)name, name_len), *text = wide_n((const char *)value, value_len);
+    if (path == NULL || path[0] == 0 || label == NULL || text == NULL) {
+        free(path);
+        free(label);
+        free(text);
+        return GNOS_ERR_FAILED;
+    }
     LSTATUS status = RegSetKeyValueW(HKEY_CURRENT_USER, path, label, REG_SZ, text, (DWORD)((wcslen(text) + 1) * sizeof(wchar_t)));
     free(path);
     free(label);
@@ -561,10 +583,17 @@ int32_t gnos_reg_set(const uint8_t *key, size_t key_len, const uint8_t *name, si
     return status == 0 ? GNOS_OK : status_of((DWORD)status);
 }
 
-/* Deletes one value, or with an empty `name` the whole key. */
+/* Deletes one value, or with an empty `name` the whole key. Never passes NULL or L"" to RegDeleteTreeW. */
 int32_t gnos_reg_delete(const uint8_t *key, size_t key_len, const uint8_t *name, size_t name_len) {
     if (hive_of(&key, &key_len) != HKEY_CURRENT_USER || key_len < 12) return GNOS_ERR_DENIED;
-    wchar_t *path = wide_n((const char *)key, key_len), *label = wide_n((const char *)name, name_len);
+    if (memchr(key, 0, key_len) != NULL || (name_len > 0 && memchr(name, 0, name_len) != NULL)) return GNOS_ERR_DENIED;
+    wchar_t *path = wide_n((const char *)key, key_len);
+    wchar_t *label = name_len > 0 ? wide_n((const char *)name, name_len) : NULL;
+    if (path == NULL || wcslen(path) < 12 || (name_len > 0 && (label == NULL || label[0] == 0))) {
+        free(path);
+        free(label);
+        return GNOS_ERR_DENIED;
+    }
     LSTATUS status = name_len == 0 ? RegDeleteTreeW(HKEY_CURRENT_USER, path) : RegDeleteKeyValueW(HKEY_CURRENT_USER, path, label);
     free(path);
     free(label);

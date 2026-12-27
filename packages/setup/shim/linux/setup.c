@@ -1,6 +1,7 @@
 /* The installer is for Windows. These let its rules build and run in tests. */
 #include "../setup.h"
 
+void gnsetup_harden(void) {}
 int32_t gnsetup_ask(const char *texts, size_t len, int32_t kind) { return 0; }
 int32_t gnsetup_progress_open(const char *texts, size_t len) { return 0; }
 void gnsetup_progress(int32_t percent) {}

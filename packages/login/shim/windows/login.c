@@ -248,8 +248,24 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
 
 typedef HRESULT(STDAPICALLTYPE *CreateEnv)(PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions *, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *);
 
+static HMODULE load_webview2(void) {
+    wchar_t path[32768];
+    DWORD n = GetModuleFileNameW(NULL, path, 32768);
+    if (n == 0 || n >= 32768) return NULL;
+    wchar_t *slash = wcsrchr(path, L'\\');
+    wchar_t *fslash = wcsrchr(path, L'/');
+    if (fslash != NULL && (slash == NULL || fslash > slash)) slash = fslash;
+    if (slash == NULL) return NULL;
+    static const wchar_t dll[] = L"WebView2Loader.dll";
+    size_t dir_len = (size_t)(slash - path) + 1;
+    if (dir_len + sizeof(dll) / sizeof(dll[0]) > 32768) return NULL;
+    memcpy(slash + 1, dll, sizeof(dll));
+    return LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+
 int gnlogin_run(const char *text, size_t len, uint32_t width, uint32_t height, uint32_t seconds, char *out, size_t room) {
     static Login l;
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     int n = 0;
     for (const char *p = text; n < 9; n++) {
         size_t m = strcspn(p, "\x1e");
@@ -270,7 +286,7 @@ int gnlogin_run(const char *text, size_t len, uint32_t width, uint32_t height, u
     l.on_new = (Handler){ &t_new, &l }; l.on_script = (Handler){ &t_script, &l }; l.on_cookies = (Handler){ &t_cookies, &l };
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) return 3;
-    HMODULE lib = LoadLibraryW(L"WebView2Loader.dll");
+    HMODULE lib = load_webview2();
     CreateEnv create = lib ? (CreateEnv)(void *)GetProcAddress(lib, "CreateCoreWebView2EnvironmentWithOptions") : NULL;
     if (!create) return 3;
     WNDCLASSW c = { .lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"GameNodeStoreLogin", .hIcon = LoadIconW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1)), .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW), .hbrBackground = (HBRUSH)(COLOR_WINDOW + 1) };

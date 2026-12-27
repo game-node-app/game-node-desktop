@@ -3,6 +3,8 @@ namespace gn.setup
 
 pub shareable extern service Shell {
     @target(os = "linux", os = "windows")
+    fn harden() -> () = "gnsetup_harden"
+    @target(os = "linux", os = "windows")
     fn ask(texts: [u8], kind: i32) -> i32 = "gnsetup_ask"
     @target(os = "linux", os = "windows")
     fn progress_open(texts: [u8]) -> i32 = "gnsetup_progress_open"

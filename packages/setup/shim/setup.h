@@ -3,6 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Restricts the process DLL search path to System32 before any Shell/COM call. */
+void gnsetup_harden(void);
+
 /* Asks a question. `texts` holds, separated by 0x1e: title, heading, text, yes, no, check box. Without
  * `no` it is only a message, and without the last text there is no check box. `kind`: 0 plain, 1 error.
  * Answers 1 for yes, plus 2 when the box is checked. */

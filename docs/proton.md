@@ -70,6 +70,9 @@ A backup of such a game looks in its own prefix and in its folder. The registry 
 the backup when the saves of the game are there. While a program runs in the prefix, nothing is copied or restored. A backup of
 another prefix is not restored: the window names that prefix.
 
+The save folder cannot be the whole prefix. Its `dosdevices` folder has links to every drive, and the backup program would follow them through
+the whole computer. Choose the folder of the saves in `drive_c`.
+
 ## Limits
 
 - Proton is not a sandbox. A Windows program can read your files, as a Linux program can.

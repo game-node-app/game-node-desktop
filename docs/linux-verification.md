@@ -209,9 +209,11 @@ Verified:
 Defects found and fixed in this run: Python was reported as missing when `python3` is a link; the loader of Wine counted as play some seconds too early; a
 chosen save folder did not copy the files directly in it; the missing network was reported as a general failure.
 
+After the checks of save paths came from `main`, the save code of the engine ran again with the real Ludusavi 0.31.0, without the app and its window:
+copy and restore of a save in the prefix, with the data folder behind a link. Before the fix, such a copy was refused.
+
 Not verified:
 
-- The restore was not repeated after the checks of save paths came from `main`; the backup was.
 - The AppImage (`mksquashfs` was not on the computer), and a real desktop session.
 - A real Steam: that it lists an installed version after a restart, and a Steam game with it.
 - A real game, a real installer, a `.msi` file, components of winetricks from the app, GameMode and MangoHud.

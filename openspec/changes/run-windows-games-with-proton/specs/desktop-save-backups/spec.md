@@ -68,6 +68,17 @@ Manifest file rules SHALL be filtered to reject path traversal (`..`), UNC paths
 - **WHEN** a Windows game on Linux keeps its saves in the prefix that the application gave it
 - **THEN** its backup has them, and a rule that names the prefix of another game or another part of the data directory is refused
 
+### Requirement: Save rules stay in the prefix of the game
+Paths of saves SHALL be compared without links. A rule or a chosen folder that has the whole prefix of the game, or its links to other drives (`dosdevices`), SHALL be refused, because the backup program follows links. The place of a prefix that the user chose SHALL NOT be checked for sensitive names; the names below it SHALL be.
+
+#### Scenario: Data directory behind a link
+- **WHEN** the data directory is a link to a folder on another drive
+- **THEN** the saves in the prefix of the game are copied and restored, and the rest of the data directory stays closed
+
+#### Scenario: The whole prefix as the save folder
+- **WHEN** the user chooses the prefix of the game, or a folder that contains it, as the save folder
+- **THEN** the application refuses it and asks for the folder of the saves in the prefix
+
 ### Requirement: Manifest registry rules stay with the game
 Manifest Windows registry rules SHALL be restricted to safe game subtrees under `HKEY_CURRENT_USER\Software\...`, and SHALL NOT name sensitive OS keys such as `Run`, `RunOnce`, `Classes`, `Environment`, `Policies`, `Winlogon` and `Explorer\Shell Folders`.
 

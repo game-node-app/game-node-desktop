@@ -1,0 +1,10 @@
+/// `gn.proton`: the rules of Proton on Linux: marks, start lines, versions and releases.
+/// It does no I/O.
+Package {
+    name: "gn.proton"
+    deps: [
+        Dep { name: "gn.contract" }
+        Dep { name: "gn.text" }
+    ]
+    test_caps: [.Env, .Fs]
+}

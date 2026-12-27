@@ -1,0 +1,279 @@
+namespace gn.proton
+
+fn fixture(name: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let base = "${std.os.env("PWD") ?? "."}/packages/proton/fixtures"
+    std.sys.Fs.read_text("$base/$name") ?? ""
+}
+
+fn parsed(s: Source, text: str) -> Vec<Release> {
+    match read_releases(s, text) {
+        .Some(list) => list,
+        .None => { assert false; [] }
+    }
+}
+
+fn value_of(env: Vec<(str, str)>, name: str) -> Option<str> {
+    for (key, value) in env { if key == name { return .Some(value.clone()) } }
+    .None
+}
+
+fn count_name(env: Vec<(str, str)>, name: str) -> u64 {
+    let n = 0u64
+    for (key, _) in env { if key == name { n += 1u64 } }
+    n
+}
+
+fn sample_start() -> Start {
+    Start { umu: "/data/umu/1.4.4/umu-run", program: "/games/Celeste/Celeste.exe", args: ["-a", "b c"], game: "g1", prefix: "/data/prefixes/g1", version: .Some("/opt/GE-Proton11-20"), options: gn.contract.ProtonOptions {}, log_dir: "/data/logs/proton", gamemode_run: "" }
+}
+
+// --- marks -------------------------------------------------------------------------------------
+
+test "the marks and the names of Wine" {
+    assert GAME_MARK == "GAMENODE_GAME" && PREFIX_MARK == "GAMENODE_PREFIX"
+    assert WINE_PROGRAMS == ["wine64-preloader", "wine-preloader", "wine64", "wine"]
+    assert WINE_SKIP == [":/windows/", "/xalia.exe", "-unix/wine", "/files/bin/wine", "/dist/bin/wine"]
+    assert prefix_mark("/home/u/.local/share/gamenode/prefixes/abc") == "c32297c0639dc817"
+    assert prefix_mark("/tmp/p") == "48feb3df273e6b92"
+    assert prefix_mark("/a") == prefix_mark("/a") && prefix_mark("/a").len() == 16u64
+    assert prefix_mark("/a") != prefix_mark("/b")
+}
+
+// --- start -------------------------------------------------------------------------------------
+
+test "the line of a start" {
+    let s = sample_start()
+    assert s.line() == ["python3", "/data/umu/1.4.4/umu-run", "/games/Celeste/Celeste.exe", "-a", "b c"]
+    assert line(s.clone()) == s.line() && environment(s.clone()) == s.environment()
+    let g = Start { gamemode_run: "gamemoderun", ..s.clone() }
+    assert g.line() == ["gamemoderun", "python3", "/data/umu/1.4.4/umu-run", "/games/Celeste/Celeste.exe", "-a", "b c"]
+    let empty = Start { args: [], gamemode_run: "gamemoderun", ..s.clone() }
+    assert empty.line() == ["gamemoderun", "python3", "/data/umu/1.4.4/umu-run", "/games/Celeste/Celeste.exe"]
+}
+
+test "the environment of a start has each row of the table" {
+    let s = sample_start()
+    let env = s.environment()
+    assert value_of(env.clone(), GAME_MARK) == Option.Some("g1")
+    assert value_of(env.clone(), PREFIX_MARK) == Option.Some(prefix_mark("/data/prefixes/g1"))
+    assert value_of(env.clone(), "WINEPREFIX") == Option.Some("/data/prefixes/g1")
+    assert value_of(env.clone(), "PROTONPATH") == Option.Some("/opt/GE-Proton11-20")
+    assert value_of(env.clone(), "GAMEID") == Option.Some("umu-default")
+    assert value_of(env.clone(), "STORE") == Option.Some("none")
+    assert value_of(env.clone(), "MANGOHUD") is .None
+    assert value_of(env.clone(), "PROTON_LOG") is .None
+    assert value_of(env.clone(), "PROTON_LOG_DIR") is .None
+    assert value_of(env, "UMU_LOG") is .None
+    // An automatic version has no PROTONPATH, so umu takes its own newest.
+    let automatic = Start { version: .None, ..s.clone() }
+    assert value_of(automatic.environment(), "PROTONPATH") is .None
+    // A program that is not the game carries the prefix mark only.
+    assert value_of(env.clone(), START_MARK) is .None
+    assert value_of((Start { mark: "g1.5.2", ..s.clone() }).environment(), START_MARK) == Option.Some("g1.5.2")
+    let tool = Start { game: "", program: "/games/Celeste/winecfg", ..s.clone() }
+    let tool_env = tool.environment()
+    assert value_of(tool_env.clone(), GAME_MARK) is .None
+    assert value_of(tool_env.clone(), PREFIX_MARK) == Option.Some(prefix_mark("/data/prefixes/g1"))
+    assert value_of(tool_env, "WINEPREFIX") == Option.Some("/data/prefixes/g1")
+    // MangoHud only with its option.
+    let hud = Start { options: gn.contract.ProtonOptions { mangohud: true, ..gn.contract.ProtonOptions {} }, ..s.clone() }
+    assert value_of(hud.environment(), "MANGOHUD") == Option.Some("1")
+}
+
+test "the environment puts the variables of the user first, then ours, then the log" {
+    let user = gn.contract.ProtonOptions { variables: [gn.contract.ProtonVariable { name: "DXVK_HUD", value: "fps" }, gn.contract.ProtonVariable { name: "PROTON_LOG", value: "0" }], mangohud: true, long_log: true, ..gn.contract.ProtonOptions {} }
+    let s = Start { options: user, version: .None, ..sample_start() }
+    let env = s.environment()
+    assert env[0].0 == "DXVK_HUD" && env[0].1 == "fps"
+    assert env[1].0 == "PROTON_LOG" && env[1].1 == "0"
+    assert env[2].0 == GAME_MARK && env[2].1 == "g1"
+    assert env[3].0 == PREFIX_MARK && env[3].1 == prefix_mark("/data/prefixes/g1")
+    assert env[4].0 == "WINEPREFIX" && env[4].1 == "/data/prefixes/g1"
+    assert env[5].0 == "GAMEID" && env[5].1 == "umu-default"
+    assert env[6].0 == "STORE" && env[6].1 == "none"
+    assert env[7].0 == "MANGOHUD" && env[7].1 == "1"
+    let n = env.len()
+    assert n == 11u64
+    assert env[n - 3u64].0 == "PROTON_LOG" && env[n - 3u64].1 == "1"
+    assert env[n - 2u64].0 == "PROTON_LOG_DIR" && env[n - 2u64].1 == "/data/logs/proton"
+    assert env[n - 1u64].0 == "UMU_LOG" && env[n - 1u64].1 == "1"
+    assert count_name(env, "PROTON_LOG") == 2u64 && count_name(env, "PROTONPATH") == 0u64
+}
+
+test "names that the user may not set" {
+    assert bad_variable("")
+    assert bad_variable("1A") && bad_variable("A B") && bad_variable("A-B") && bad_variable("A.B") && bad_variable("é")
+    for name in [GAME_MARK, START_MARK, PREFIX_MARK, "WINEPREFIX", "PROTONPATH", "GAMEID", "STORE", "MANGOHUD", "LD_LIBRARY_PATH", "LD_PRELOAD"] { assert bad_variable(name) }
+    for name in ["PROTON_LOG", "PROTON_LOG_DIR", "UMU_LOG", "DXVK_HUD", "_A1", "wineprefix", "Store", "ld_preload"] { assert !bad_variable(name) }
+}
+
+test "components of winetricks" {
+    assert bad_components("")
+    assert bad_components("   ")
+    assert bad_components("-q")
+    assert bad_components("vcrun2022 -q")
+    assert bad_components("DXVK")
+    assert bad_components("a,b")
+    assert bad_components("a/b")
+    assert !bad_components("vcrun2022")
+    assert !bad_components("vcrun2022 corefonts")
+    assert !bad_components("d3dcompiler_47 d3dx9")
+    assert !bad_components("corefonts a+b c-d e=f g_h")
+    assert !bad_components("  vcrun2022\tcorefonts\n")
+}
+
+// --- versions ----------------------------------------------------------------------------------
+
+const GE_VDF: str = """
+"compatibilitytools"
+{
+  "compat_tools"
+  {
+    "GE-Proton11-20-x86_64" // Internal name of this tool
+    {
+      // Can register this tool with Steam in two ways:
+      "install_path" "."
+      "display_name" "GE-Proton11-20-x86_64"
+      "from_oslist"  "windows"
+      "to_oslist"    "linux"
+    }
+  }
+}
+"""
+
+test "the name of a version comes from its manifest, else its folder" {
+    assert version_name(GE_VDF, "GE-Proton11-20-x86_64") == "GE-Proton11-20"
+    assert version_name(GE_VDF, "another-folder") == "GE-Proton11-20"
+    let old = "\"compatibilitytools\" { \"compat_tools\" { \"GE-Proton10-34\" { \"install_path\" \".\" \"display_name\" \"GE-Proton10-34\" } } }"
+    assert version_name(old, "GE-Proton10-34") == "GE-Proton10-34"
+    let commented = "\"compatibilitytools\" { // \"display_name\" \"Wrong\"\n \"compat_tools\" { \"X\" { \"display_name\" \"Good-x86_64\" // a note\n } } }"
+    assert version_name(commented, "X") == "Good"
+    let spaced = "\"display_name\" \"Proton 9.0\""
+    assert version_name(spaced, "X") == "Proton 9.0"
+    assert version_name("", "GE-Proton11-20-x86_64") == "GE-Proton11-20"
+    assert version_name("", "GE-Proton10-34") == "GE-Proton10-34"
+    assert version_name("\"compatibilitytools\" { \"compat_tools\" { \"X\" { \"install_path\" \".\" } } }", "GE-Proton11-20-x86_64") == "GE-Proton11-20"
+    assert version_name("\"display_name\" \"\"", "GE-Proton11-20-x86_64") == "GE-Proton11-20"
+    assert short_name("GE-Proton11-20-x86_64") == "GE-Proton11-20"
+    assert short_name("GE-Proton10-34") == "GE-Proton10-34"
+    assert short_name("x-x86_64-x86_64") == "x-x86_64"
+    assert short_name("x86_64") == "x86_64"
+}
+
+test "versions are in natural order" {
+    assert newer("GE-Proton11-20", "GE-Proton11-9")
+    assert !newer("GE-Proton11-9", "GE-Proton11-20")
+    assert newer("GE-Proton11-20", "GE-Proton11-10")
+    assert newer("GE-Proton11-20", "GE-Proton10-34")
+    assert newer("GE-Proton10-34", "GE-Proton9-30")
+    assert newer("proton-cachyos-11.0-20261204-slr", "proton-cachyos-11.0-20261203-slr")
+    assert !newer("GE-Proton11-20", "GE-Proton11-20")
+    assert !newer("GE-Proton10-34", "GE-Proton11-20")
+}
+
+// --- sources and releases ----------------------------------------------------------------------
+
+test "the sources are data" {
+    let list = sources()
+    assert list.len() == 2u64
+    assert list[0].id == "ge-proton" && list[0].name == "GE-Proton" && list[0].repository == "GloriousEggroll/proton-ge-custom" && list[0].page == "https://github.com/GloriousEggroll/proton-ge-custom"
+    assert list[1].id == "proton-cachyos" && list[1].name == "Proton-CachyOS" && list[1].repository == "CachyOS/proton-cachyos" && list[1].page == "https://github.com/CachyOS/proton-cachyos"
+}
+
+test "the saved answers of the projects" {
+    provide { std.sys.Host } {
+        let ge = sources()[0].clone()
+        let list = parsed(ge.clone(), fixture("ge-releases.json"))
+        assert list.len() == 3u64
+        let one = list[0].clone()
+        assert one.source == "ge-proton" && one.tag == "GE-Proton11-20" && one.name == "GE-Proton11-20"
+        assert one.folder == "GE-Proton11-20-x86_64" && one.date == 1798253777 && one.size == 599302131
+        assert one.sha256 == "7a5212a5ef8329daebd726afa45db6281f8e9d7d7b1f9da17db3020f8c22bff1"
+        assert one.url == "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-20/GE-Proton11-20-x86_64.tar.gz"
+        assert !one.xz
+        let old = list[1].clone()
+        assert old.tag == "GE-Proton10-34" && old.name == "GE-Proton10-34" && old.folder == "GE-Proton10-34"
+        assert old.size == 516611656 && old.date == 1774240066
+        assert old.sha256 == "51c580b66a833c73998fe00f0717eeac57197654040a2f2ed5189e3ee68d773d"
+        assert old.url.ends_with("/GE-Proton10-34.tar.gz") && !old.xz
+        let zst = list[2].clone()
+        assert zst.tag == "GE-Proton10-28" && zst.folder == "GE-Proton10-28" && zst.size == 513714713
+        assert zst.sha256 == "4c5cc46e7f1af53f610e02c60bc9470db0d82e072b0072372ef588a82c4de316"
+        assert zst.url.ends_with("/GE-Proton10-28.tar.gz") && !zst.xz
+
+        let cachy = sources()[1].clone()
+        let c = parsed(cachy.clone(), fixture("cachyos-releases.json"))
+        // The nightly build is not offered, and the stable ones are newest first.
+        assert c.len() == 2u64
+        let first = c[0].clone()
+        assert first.source == "proton-cachyos" && first.tag == "cachyos-11.0-20261204-slr"
+        assert first.name == "proton-cachyos-11.0-20261204-slr" && first.folder == "proton-cachyos-11.0-20261204-slr-x86_64"
+        assert first.date == 1797455430 && first.size == 349527564 && first.xz
+        assert first.sha256 == "16c7ce58c51379210e80c6ea90df688b86bcae7bfe3824acf7d558446a2b5cf9"
+        assert first.url == "https://github.com/CachyOS/proton-cachyos/releases/download/cachyos-11.0-20261204-slr/proton-cachyos-11.0-20261204-slr-x86_64.tar.xz"
+        assert c[1].tag == "cachyos-11.0-20261203-slr" && c[1].size == 359486672 && c[1].xz
+        assert c[1].name == "proton-cachyos-11.0-20261203-slr" && c[1].date == 1797192007
+    }
+}
+
+const GE_REPO: str = "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/T"
+const GOOD_SUM: str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+fn one_release(name: str, digest: Option<str>, url: str) -> str {
+    let d = match digest { .Some(x) => "\"digest\":\"$x\",", .None => "" }
+    "[{\"tag_name\":\"T\",\"published_at\":\"2026-01-02T03:04:05Z\",\"assets\":[{\"name\":\"$name\",\"size\":5,$d\"browser_download_url\":\"$url\"}]}]"
+}
+
+test "a release is left out when its file is not one good file of the repository" {
+    let ge = sources()[0].clone()
+    // No digest, another digest, a short digest.
+    assert parsed(ge.clone(), one_release("GE-Proton11-99-x86_64.tar.gz", .None, "$GE_REPO/GE-Proton11-99-x86_64.tar.gz")).is_empty()
+    assert parsed(ge.clone(), one_release("GE-Proton11-99-x86_64.tar.gz", .Some("md5:0123"), "$GE_REPO/GE-Proton11-99-x86_64.tar.gz")).is_empty()
+    assert parsed(ge.clone(), one_release("GE-Proton11-99-x86_64.tar.gz", .Some("sha256:abcd"), "$GE_REPO/GE-Proton11-99-x86_64.tar.gz")).is_empty()
+    assert parsed(ge.clone(), one_release("GE-Proton11-99-x86_64.tar.gz", .Some("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg"), "$GE_REPO/GE-Proton11-99-x86_64.tar.gz")).is_empty()
+    // An address of another host, another repository, or no https.
+    assert parsed(ge.clone(), one_release("GE-Proton11-99-x86_64.tar.gz", .Some(GOOD_SUM), "https://example.org/GE-Proton11-99-x86_64.tar.gz")).is_empty()
+    assert parsed(ge.clone(), one_release("GE-Proton11-99-x86_64.tar.gz", .Some(GOOD_SUM), "https://github.com/Other/repo/releases/download/T/a.tar.gz")).is_empty()
+    assert parsed(ge.clone(), one_release("GE-Proton11-99-x86_64.tar.gz", .Some(GOOD_SUM), "http://github.com/GloriousEggroll/proton-ge-custom/releases/download/T/a.tar.gz")).is_empty()
+    // Other endings, or builds for other computers.
+    for name in ["GE-Proton11-99.tar.zst", "GE-Proton11-99.zip", "GE-Proton11-99-aarch64.tar.gz", "GE-Proton11-99-arm64.tar.xz", "GE-Proton11-99-x86_64_v3.tar.xz", "GE-Proton11-99-x86_64-llvm.tar.xz", "GE-Proton11-99-llvm.tar.gz"] {
+        assert parsed(ge.clone(), one_release(name, .Some(GOOD_SUM), "$GE_REPO/$name")).is_empty()
+    }
+    // A name that is more than one part of a path.
+    for name in ["../GE-Proton11-99-x86_64.tar.gz", "a/GE-Proton11-99.tar.gz", ".GE-Proton11-99.tar.gz"] {
+        assert parsed(ge.clone(), one_release(name, .Some(GOOD_SUM), "$GE_REPO/x.tar.gz")).is_empty()
+    }
+    // Two fitting files leave the release out.
+    let two = "[{\"tag_name\":\"T\",\"published_at\":\"2026-01-02T03:04:05Z\",\"assets\":[{\"name\":\"GE-Proton11-99-x86_64.tar.gz\",\"size\":5,\"digest\":\"$GOOD_SUM\",\"browser_download_url\":\"$GE_REPO/a.tar.gz\"},{\"name\":\"GE-Proton11-99-x86_64.tar.xz\",\"size\":5,\"digest\":\"$GOOD_SUM\",\"browser_download_url\":\"$GE_REPO/a.tar.xz\"}]}]"
+    assert parsed(ge.clone(), two).is_empty()
+    let old_and_new = "[{\"tag_name\":\"T\",\"published_at\":\"2026-01-02T03:04:05Z\",\"assets\":[{\"name\":\"GE-Proton11-99.tar.gz\",\"size\":5,\"digest\":\"$GOOD_SUM\",\"browser_download_url\":\"$GE_REPO/a.tar.gz\"},{\"name\":\"GE-Proton11-99-x86_64.tar.gz\",\"size\":5,\"digest\":\"$GOOD_SUM\",\"browser_download_url\":\"$GE_REPO/b.tar.gz\"}]}]"
+    assert parsed(ge.clone(), old_and_new).is_empty()
+    // The x86_64 file beside the files of other computers is the one.
+    let mixed = "[{\"tag_name\":\"T\",\"published_at\":\"2026-01-02T03:04:05Z\",\"assets\":[{\"name\":\"GE-Proton11-99-aarch64.tar.gz\",\"size\":5,\"digest\":\"$GOOD_SUM\",\"browser_download_url\":\"$GE_REPO/aarch64.tar.gz\"},{\"name\":\"GE-Proton11-99-x86_64.tar.gz\",\"size\":6,\"digest\":\"$GOOD_SUM\",\"browser_download_url\":\"$GE_REPO/x86_64.tar.gz\"}]}]"
+    let got = parsed(ge.clone(), mixed)
+    assert got.len() == 1u64 && got[0].folder == "GE-Proton11-99-x86_64" && got[0].name == "GE-Proton11-99" && got[0].size == 6u64 && !got[0].xz
+    // The tag filter of CachyOS.
+    let cachy = sources()[1].clone()
+    let url = "https://github.com/CachyOS/proton-cachyos/releases/download/T/proton-cachyos-11.0-x86_64.tar.xz"
+    assert parsed(cachy.clone(), one_release("proton-cachyos-11.0-x86_64.tar.xz", .Some(GOOD_SUM), url)).is_empty()
+    assert parsed(cachy.clone(), "[]").is_empty()
+    assert read_releases(ge.clone(), "[{") is .None
+    assert read_releases(ge.clone(), "{\"message\":\"API rate limit exceeded\"}") is .None
+    assert read_releases(cachy, "not json") is .None
+}
+
+test "the folder of an archive" {
+    assert archive_folder("Top/\nTop/proton\nTop/files/\n") == Option.Some("Top")
+    assert archive_folder("Top/\n") == Option.Some("Top")
+    assert archive_folder("Top/a\nTop/b\n") == Option.Some("Top")
+    assert archive_folder("Top\nTop/a\n") == Option.Some("Top")
+    assert archive_folder("./Top/a\n./Top/b\n") == Option.Some("Top")
+    assert archive_folder("") is .None
+    assert archive_folder("\n") is .None
+    assert archive_folder("file.txt\n") is .None
+    assert archive_folder("/Top/proton\n") is .None
+    assert archive_folder("Top/../evil\n") is .None
+    assert archive_folder("../evil\n") is .None
+    assert archive_folder("Top/a\nOther/b\n") is .None
+    assert archive_folder("Top/a\nTop2\n") is .None
+}

@@ -1,0 +1,24 @@
+/// The marks that GameNode gives to the processes of a Windows program and its prefix, and the names
+/// of the programs of Wine that count as the game.
+namespace gn.proton
+
+/// The id of the registration, in the environment of the game itself.
+pub const GAME_MARK: str = "GAMENODE_GAME"
+/// One start of the game. Cancel stops this one, and not a newer start of the same game.
+pub const START_MARK: str = "GAMENODE_START"
+/// The mark of the prefix, in every process that runs in it.
+pub const PREFIX_MARK: str = "GAMENODE_PREFIX"
+
+/// The four names of a Wine program in `/proc/<pid>/exe`.
+pub const WINE_PROGRAMS: [str; 4] = ["wine64-preloader", "wine-preloader", "wine64", "wine"]
+
+/// Parts of `argv[0]` of Wine programs that are not the game: services, umu.exe, explorer.exe and xalia. For its first
+/// second a program has the Unix path of the loader of Wine there, and only then its own name.
+pub const WINE_SKIP: [str; 5] = [":/windows/", "/xalia.exe", "-unix/wine", "/files/bin/wine", "/dist/bin/wine"]
+
+/// The first 16 hex digits of the SHA-256 of the prefix path. Two games that share one prefix have the
+/// same mark.
+pub fn prefix_mark(prefix: str) -> str {
+    let hex = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(prefix)))
+    hex[0u64..16u64].clone()
+}

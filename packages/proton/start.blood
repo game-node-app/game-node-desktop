@@ -1,0 +1,97 @@
+/// How a Windows program starts: its line of arguments and the environment of table D4.
+namespace gn.proton
+
+pub struct Start {
+    /// The path of `umu-run`.
+    pub umu: str
+    pub program: str
+    pub args: Vec<str> = []
+    /// The id of the registration; empty for another program in the prefix.
+    pub game: str
+    /// What tells this start from another one of the same game.
+    pub mark: str = ""
+    pub prefix: str
+    /// The full path of the chosen version; `.None` lets umu take its own newest.
+    pub version: Option<str>
+    pub options: gn.contract.ProtonOptions
+    pub log_dir: str
+    /// `gamemoderun` when GameMode is on, else empty.
+    pub gamemode_run: str
+}
+
+/// `[gamemode_run,] "python3", umu, program, args…`.
+pub fn Start.line(s: Start) -> Vec<str> {
+    let out: Vec<str> = []
+    if !s.gamemode_run.is_empty() { out.push(s.gamemode_run.clone()) }
+    out.push("python3".clone())
+    out.push(s.umu.clone())
+    out.push(s.program.clone())
+    for a in s.args { out.push(a.clone()) }
+    out
+}
+
+/// The variables of the user first, then ours, then the log options. A later value of a name wins.
+pub fn Start.environment(s: Start) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for v in s.options.variables.clone() { out.push((v.name.clone(), v.value.clone())) }
+    if !s.game.is_empty() { out.push((GAME_MARK.clone(), s.game.clone())) }
+    if !s.mark.is_empty() { out.push((START_MARK.clone(), s.mark.clone())) }
+    out.push((PREFIX_MARK.clone(), prefix_mark(s.prefix)))
+    out.push(("WINEPREFIX".clone(), s.prefix.clone()))
+    if s.version is .Some(path) { out.push(("PROTONPATH".clone(), path.clone())) }
+    out.push(("GAMEID".clone(), "umu-default".clone()))
+    out.push(("STORE".clone(), "none".clone()))
+    if s.options.mangohud { out.push(("MANGOHUD".clone(), "1".clone())) }
+    if s.options.long_log {
+        out.push(("PROTON_LOG".clone(), "1".clone()))
+        out.push(("PROTON_LOG_DIR".clone(), s.log_dir.clone()))
+        out.push(("UMU_LOG".clone(), "1".clone()))
+    }
+    out
+}
+
+/// `line(s)` for a caller that does not use the method form.
+pub fn line(s: Start) -> Vec<str> { s.line() }
+/// `environment(s)` for a caller that does not use the method form.
+pub fn environment(s: Start) -> Vec<(str, str)> { s.environment() }
+
+const RESERVED: [str; 10] = ["GAMENODE_GAME", "GAMENODE_START", "GAMENODE_PREFIX", "WINEPREFIX", "PROTONPATH", "GAMEID", "STORE", "MANGOHUD", "LD_LIBRARY_PATH", "LD_PRELOAD"]
+
+fn name_start(c: u8) -> bool { (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' }
+fn name_part(c: u8) -> bool { name_start(c) || (c >= '0' && c <= '9') }
+
+/// A name of a variable that the user may not use: empty, not `[A-Za-z_][A-Za-z0-9_]*`, or reserved.
+/// The names of the log options are not reserved.
+pub fn bad_variable(name: str) -> bool {
+    if name.is_empty() || !name_start(name.byte(0)) { return true }
+    for i in 1..name.len() { if !name_part(name.byte(i)) { return true } }
+    for r in RESERVED { if name == r { return true } }
+    false
+}
+
+/// Whether the components for winetricks are bad: words of `[a-z0-9_=.+-]`, none starting with `-`, at least one.
+pub fn bad_components(text: str) -> bool {
+    let count = 0u64
+    let length = 0u64
+    let dash = false
+    for c in text.chars() {
+        if c == 32u32 || c == 9u32 || c == 10u32 || c == 13u32 {
+            if length > 0u64 {
+                if dash { return true }
+                count += 1u64
+                length = 0u64
+                dash = false
+            }
+            continue
+        }
+        let ok = (c >= 97u32 && c <= 122u32) || (c >= 48u32 && c <= 57u32) || c == 95u32 || c == 61u32 || c == 46u32 || c == 43u32 || c == 45u32
+        if !ok { return true }
+        if length == 0u64 { dash = c == 45u32 }
+        length += 1u64
+    }
+    if length > 0u64 {
+        if dash { return true }
+        count += 1u64
+    }
+    count == 0u64
+}

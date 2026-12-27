@@ -147,6 +147,13 @@ test "a program is in the folder only below its full name" {
     assert !inside("D:\\Games\\GameNode", "D:\\Games\\GameNode")
 }
 
+test "the sweep helper runs inside a unique subfolder instead of TEMP root" {
+    let (dir, exe) = sweep_place("C:\\Temp", "0123456789abcdef")
+    assert dir == gn.os.join("C:\\Temp", "gamenode-sweep-0123456789abcdef")
+    assert exe == gn.os.join(dir, "gamenode-sweep.exe")
+    assert folder_of(exe) == dir && dir != "C:\\Temp"
+}
+
 test "only the uninstaller beside a folder may be swept" {
     assert may_sweep("D:\\Games\\gamenode-uninstall.exe")
     assert may_sweep("\\\\server\\share\\Apps\\gamenode-uninstall.exe")

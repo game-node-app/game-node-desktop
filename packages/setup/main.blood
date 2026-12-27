@@ -135,11 +135,18 @@ fn aside_places(dir: str) -> Vec<str> needs { std.sys.Env } {
     [if temp.is_empty() { "" } else { gn.os.join(temp, ASIDE) }, gn.os.join(folder_of(dir), ASIDE)]
 }
 
-/// A copy in the folder for temporary files deletes the uninstaller beside the folder when it has ended.
-fn start_sweep(at: str) needs { gn.os.Desk, std.sys.Env, std.sys.Fs } {
+/// A unique subfolder inside `%TEMP%` for the sweep helper, so it never runs in `%TEMP%` root.
+fn sweep_place(temp: str, tag: str) -> (str, str) {
+    let dir = gn.os.join(temp, "gamenode-sweep-$tag")
+    (dir.clone(), gn.os.join(dir, "gamenode-sweep.exe"))
+}
+
+/// A copy in a unique subfolder of `%TEMP%` deletes the uninstaller beside the folder when it has ended.
+fn start_sweep(at: str) needs { gn.os.Desk, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let temp = std.sys.Env.var_non_empty("TEMP") ?? return
-    let copy = gn.os.join(temp, "gamenode-sweep.exe")
-    let _ = try { let _ = std.sys.Fs.copy_file_with(at, copy, std.sys.CopyOptions {})?; let _ = gn.os.Desk.spawn(temp, [copy.clone(), "--sweep", at.clone()])?; true } catch { _ => false }
+    let raw = try { std.sys.Random.bytes(8u64)? } catch { _ => return }
+    let (dir, copy) = sweep_place(temp, std.enc.hex_str(raw))
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; let _ = std.sys.Fs.copy_file_with(at, copy, std.sys.CopyOptions {})?; let _ = gn.os.Desk.spawn(dir, [copy.clone(), "--sweep", at.clone()])?; true } catch { _ => false }
 }
 
 /// Waits up to a minute until the uninstaller has ended and its file can go. One file that stays is no failure.
@@ -152,7 +159,7 @@ fn sweep(path: str) -> u8 needs { std.sys.Fs, std.tasks.Tasks } {
     1u8
 }
 
-fn uninstall(w: Wish, lang: gn.i18n.Locale) -> () needs { Shell, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+fn uninstall(w: Wish, lang: gn.i18n.Locale) -> () needs { Shell, gn.os.Desk, gn.os.Native, std.sys.Env, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Trouble } {
     let own = gn.os.own_path()
     let dir = folder_of(own)
     if !installed(dir) { fail Trouble.NotInstalled }
@@ -166,6 +173,7 @@ fn uninstall(w: Wish, lang: gn.i18n.Locale) -> () needs { Shell, gn.os.Desk, gn.
 
 pub fn main() -> u8 {
     provide { Shell, gn.os.Native, std.sys.Host, std.tasks.PoolTasks } {
+        Shell.harden()
         let paths = gn.os.DataPaths.resolve() ?? gn.os.DataPaths.at(".")
         provide { gn.os.Desk.Live(paths.private_dir(), gn.os.SECRET_SERVICE) } {
             let w = wish()

@@ -31,8 +31,10 @@ pub struct Setup {
     pub web: str = gn.account.WEB_URL
     /// Another place of `update.json` for development and tests. Empty uses the channel's URL.
     pub updates: str = ""
-    /// The public keys that may sign an update. Without one the app does not look for updates.
+    /// The public keys that may sign a stable update. Without one the stable channel does not look for updates.
     pub update_keys: Vec<str> = []
+    /// The public keys that may sign a nightly update. Kept separate from `update_keys` for channel isolation.
+    pub nightly_update_keys: Vec<str> = []
     /// Folders of the system by the names of the environment, and `PATH`.
     pub places: Map<str, str> = Map.new()
     pub plugins: Vec<Plugin> = []

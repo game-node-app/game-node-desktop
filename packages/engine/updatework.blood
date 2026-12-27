@@ -128,7 +128,7 @@ fn clean_notes(text: str) -> str {
 pub fn read_update(text: Vec<u8>, signature: Vec<u8>, keys: Vec<str>, version: str, windows: bool, domain: str) -> Option<(UpdateOffer, UpdateFile)> fails { gn.contract.UpdateTrouble } {
     let line = std.text.from_utf8(signature.clone()) ?? ""
     let mark = std.enc.base64_decode_vec(std.bytes.of_str(line.trim()), .Standard) ?? []
-    if !keys.any(|k| gn.plugin_pack.signed(domain.clone(), text, mark, k)) { fail gn.contract.UpdateTrouble.Signature }
+    if !keys.any(|k| !k.is_empty() && gn.plugin_pack.signed(domain.clone(), text, mark, k)) { fail gn.contract.UpdateTrouble.Signature }
     let u = try { std.json.Cursor.new(text).decode<RawUpdate>()? } catch { std.json.Bad { .. } => fail gn.contract.UpdateTrouble.Unreadable }
     if u.schema != 1u64 || !gn.plugin.valid_version(u.version) || u.date.len() > 10u64 || u.notes.en.len() > NOTES_MOST || u.notes.pt.len() > NOTES_MOST { fail gn.contract.UpdateTrouble.Unreadable }
     // An old description with a good signature must not bring an old version back.

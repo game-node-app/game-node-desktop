@@ -57,18 +57,7 @@ static char *first_of_list(const char *path) {
         if (len == 0 || at[0] == '#') continue;
         while (len > 0 && (at[len - 1] == ' ' || at[len - 1] == '\t')) len--;
         at[len] = 0;
-        /* Some lists were made on the other system. */
-        int full = at[0] == '/' || at[0] == '\\' || (at[0] != 0 && at[1] == ':');
-        size_t folder = 0;
-        for (size_t k = 0; !full && path[k]; k++) if (path[k] == '/' || path[k] == '\\') folder = k + 1;
-#ifndef _WIN32
-        for (char *c = at; !full && *c; c++) if (*c == '\\') *c = '/';
-#endif
-        char *out = malloc(folder + len + 1);
-        if (out == NULL) return NULL;
-        memcpy(out, path, folder);
-        memcpy(out + folder, at, len + 1);
-        return out;
+        return image_beside(path, at, len);
     }
     return NULL;
 }

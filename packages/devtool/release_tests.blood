@@ -38,6 +38,13 @@ test "the signature is one of the key, over the domain and the text" {
     assert std.crypto.ed25519_verify_bytes(key, std.bytes.of_str("${NIGHTLY_DOMAIN}text"), nm) is .Valid
     assert !(std.crypto.ed25519_verify_bytes(key, std.bytes.of_str("${UPDATE_DOMAIN}text"), nm) is .Valid)
     assert channel_domain("stable") == UPDATE_DOMAIN && channel_domain("nightly") != UPDATE_DOMAIN
+    // Checksums use their own domain, separated from update.json and per channel.
+    assert checksums_domain("stable") == CHECKSUMS_DOMAIN && checksums_domain("nightly") == NIGHTLY_CHECKSUMS_DOMAIN
+    assert checksums_domain("stable") != UPDATE_DOMAIN && checksums_domain("nightly") != NIGHTLY_DOMAIN
+    let sums = signature_with("text", test_seed(), checksums_domain("stable"))
+    let sm = std.enc.base64_decode_vec(std.bytes.of_str(sums.trim()), .Standard) ?? []
+    assert std.crypto.ed25519_verify_bytes(key, std.bytes.of_str("${CHECKSUMS_DOMAIN}text"), sm) is .Valid
+    assert !(std.crypto.ed25519_verify_bytes(key, std.bytes.of_str("${UPDATE_DOMAIN}text"), sm) is .Valid)
     // The app tests this same pair, so both sides stay equal.
     assert public_of(test_seed()) == "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
 }
@@ -78,16 +85,26 @@ test "a file is signed only with a command, and its name is no part of the comma
 
 test "a release needs a public key for the updates and both notes" {
     let notes = [("en.txt", "New."), ("pt.txt", "Novo.")]
-    let none = "/// Text with \"quotes\".\nnamespace gamenode\n\npub const UPDATE_KEYS: [str; 2] = [\"\", \"\"]\n"
-    assert keys_in(none).is_empty()
+    let none = "/// Text with \"quotes\".\nnamespace gamenode\n\npub const UPDATE_KEYS: [str; 2] = [\"\", \"\"]\npub const NIGHTLY_UPDATE_KEYS: [str; 2] = [\"\", \"\"]\n"
+    assert keys_in(none).is_empty() && channel_keys_in(none, "nightly").is_empty()
     assert release_problem(none, notes).contains("could never update themselves")
     let key = public_of(test_seed())
-    let one = "pub const UPDATE_KEYS: [str; 2] = [\"$key\", \"\"]\n"
-    assert keys_in(one) == [key.clone()]
+    let nightly_key = public_of([11u8; 32])
+    let one = "pub const UPDATE_KEYS: [str; 2] = [\"$key\", \"\"]\npub const NIGHTLY_UPDATE_KEYS: [str; 2] = [\"\", \"\"]\n"
+    assert keys_in(one) == [key.clone()] && channel_keys_in(one, "stable") == [key.clone()] && channel_keys_in(one, "nightly").is_empty()
     assert release_problem(one, notes).is_empty()
+    assert release_problem_for(one, "nightly", notes).contains("channel nightly")
+    // Both channels with distinct keys succeed, while sharing a key between channels is refused.
+    let both = "pub const UPDATE_KEYS: [str; 2] = [\"$key\", \"\"]\npub const NIGHTLY_UPDATE_KEYS: [str; 2] = [\"$nightly_key\", \"\"]\n"
+    assert channel_keys_in(both, "nightly") == [nightly_key.clone()]
+    assert release_problem_for(both, "stable", notes).is_empty() && release_problem_for(both, "nightly", notes).is_empty()
+    let shared = "pub const UPDATE_KEYS: [str; 2] = [\"$key\", \"\"]\npub const NIGHTLY_UPDATE_KEYS: [str; 2] = [\"$key\", \"\"]\n"
+    assert release_problem_for(shared, "stable", notes).contains("must not share")
+    assert release_problem_for(shared, "nightly", notes).contains("must not share")
     // The next key may be the only one, while the first place waits.
     assert release_problem("pub const UPDATE_KEYS: [str; 2] = [\"\", \"$key\"]", notes).is_empty()
     assert release_problem("pub const UPDATE_KEYS: [str; 2] = [\"THE PUBLIC KEY\", \"\"]", notes).contains("not an Ed25519 public key")
+    assert release_problem("pub const UPDATE_KEYS: [str; 2] = [\"$key\", \"\"]\npub const NIGHTLY_UPDATE_KEYS: [str; 2] = [\"BAD\", \"\"]", notes).contains("not an Ed25519 public key")
     assert release_problem(one, [("en.txt", "New."), ("pt.txt", "")]) == "pt.txt is not there"
     assert release_problem(one, [("en.txt", " \n"), ("pt.txt", "Novo.")]) == "en.txt is empty"
 }

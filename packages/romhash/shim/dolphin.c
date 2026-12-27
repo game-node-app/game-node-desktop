@@ -48,8 +48,9 @@ typedef struct {
     uint32_t group_count, group_size;
     /* The last opened group: its lists of differences, then its data. */
     uint8_t *packed, *opened, *plain;
-    size_t opened_room;
-    uint64_t plain_group;
+    size_t opened_room, plain_want;
+    uint64_t plain_group, plain_offset;
+    uint32_t plain_lists;
     uint8_t *lists[MAX_CHUNK / UNIT];
     /* The last made 64 sectors of a partition. */
     uint8_t *unit;
@@ -151,17 +152,24 @@ static int unpack_padding(const uint8_t *from, size_t size, uint8_t *to, size_t 
 
 /* Opens a group into `plain`, with `want` bytes and `lists` lists of differences. `offset` is the place of the data for the padding. */
 static int open_group(Wia *w, uint64_t group, size_t want, uint32_t lists, uint64_t offset) {
-    if (w->plain_group == group) return 1;
+    if (w->plain_group == group && w->plain_want == want && w->plain_lists == lists && w->plain_offset == offset) return 1;
     w->plain_group = NO_BLOCK;
-    if (group >= w->group_count || want > w->chunk) return 0;
+    w->plain_want = 0;
+    w->plain_lists = 0;
+    w->plain_offset = 0;
+    memset(w->lists, 0, sizeof w->lists);
+    if (group >= w->group_count || want > w->chunk || lists > MAX_CHUNK / UNIT) return 0;
     const uint8_t *row = w->groups + group * w->group_size;
     uint32_t size = be32(row + 4), packed = w->rvz ? be32(row + 8) : 0, method = w->method;
     if (w->rvz) { if (size >> 31 == 0) method = NONE; size &= 0x7fffffff; }
     static uint8_t empty[2];
     if (size == 0) {
-        memset(w->plain, 0, want);
+        memset(w->plain, 0, w->chunk);
         for (uint32_t k = 0; k < lists; k++) w->lists[k] = empty;
         w->plain_group = group;
+        w->plain_want = want;
+        w->plain_lists = lists;
+        w->plain_offset = offset;
         return 1;
     }
     if (size > w->opened_room || !image_exact(w->base.from, (uint64_t)be32(row) * 4, w->packed, size)) return 0;
@@ -177,10 +185,14 @@ static int open_group(Wia *w, uint64_t group, size_t want, uint32_t lists, uint6
     }
     if (method == NONE || method == PURGE) at = lists > 0 ? (at + 3) & ~(size_t)3 : at;
     if (at > len) return 0;
+    if (want < w->chunk) memset(w->plain + want, 0, w->chunk - want);
     if (method == PURGE) { if (!unpurge(w->opened, w->opened + at, len - at, w->plain, want)) return 0; }
     else if (packed != 0) { if (packed > len - at || !unpack_padding(w->opened + at, packed, w->plain, want, offset)) return 0; }
     else { if (len - at < want) return 0; memcpy(w->plain, w->opened + at, want); }
     w->plain_group = group;
+    w->plain_want = want;
+    w->plain_lists = lists;
+    w->plain_offset = offset;
     return 1;
 }
 
@@ -230,9 +242,14 @@ static int make_unit(Wia *w, const Part *part, const PartData *data, uint32_t at
         if (index >= data->groups || !open_group(w, (uint64_t)data->group + index, (size_t)whole * SECTOR_DATA, chunk < UNIT_SECTORS ? 1 : chunk / UNIT_SECTORS, offset)) { good = 0; break; }
         for (uint32_t k = 0; k < n; k++) memcpy(w->unit + (s + k) * SECTOR + HASHES, w->plain + (size_t)(inside + k) * SECTOR_DATA, SECTOR_DATA);
         if (kept != NULL) {
+            if (w->lists[0] == NULL) { good = 0; break; }
             lists[count] = kept + (size_t)count * (2 + MAX_EXCEPTIONS * EXCEPTION);
             memcpy(lists[count], w->lists[0], 2 + (size_t)be16(w->lists[0]) * EXCEPTION);
-        } else lists[count] = w->lists[inside / UNIT_SECTORS];
+        } else {
+            uint32_t li = inside / UNIT_SECTORS;
+            if (li >= w->plain_lists || w->lists[li] == NULL) { good = 0; break; }
+            lists[count] = w->lists[li];
+        }
         firsts[count++] = s;
         s += n;
     }
@@ -379,8 +396,8 @@ Image *open_wia(Image *from) {
     w->opened_room = (size_t)w->chunk + w->chunk / 8 + 4096 + (size_t)lists * (4 + MAX_EXCEPTIONS * EXCEPTION);
     w->packed = malloc(w->opened_room);
     w->opened = malloc(w->opened_room);
-    w->plain = malloc(w->chunk);
-    w->unit = malloc(UNIT);
+    w->plain = calloc(1, w->chunk);
+    w->unit = calloc(1, UNIT);
     if (w->groups == NULL || w->packed == NULL || w->opened == NULL || w->plain == NULL || w->unit == NULL) return image_refuse(w);
     return &w->base;
 }

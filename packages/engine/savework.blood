@@ -139,7 +139,7 @@ fn mend(active: str) -> () needs { std.sys.Fs } fails { LocalError } {
 fn write_rules(x: Exec) -> str needs { std.sys.Fs } fails { LocalError } {
     let dir = gn.os.join(copies_home(gn.os.join(gn.os.join(x.tool.data, "private"), "backups"), x.game.r.id), x.save.p.id)
     make_folder(dir)?
-    let .Some(rules) = execution_rules(x.save.p.title, x.save.definition, x.game.r.root) else { fail bad(.NeedsPlace, "save rule requires an explicit installation context") }
+    let .Some(rules) = execution_rules(x.save.p.title, x.save.definition, x.game.r.root, x.tool.data) else { fail bad(.NeedsPlace, "save rule requires a safe explicit installation context") }
     write_file(gn.os.join(dir, "manifest.yaml"), rules)?
     write_file(gn.os.join(dir, "config.yaml"), "{\"roots\":[],\"manifest\":{\"enable\":true,\"secondary\":[]},\"customGames\":[],\"cloud\":{\"synchronize\":false},\"release\":{\"check\":false}}")?
     dir
@@ -206,7 +206,10 @@ fn execute_checked(x: Exec, op: SaveOp, job: str) -> Report needs { gn.os.Desk, 
     let first: Vec<str> = ["--config", rules.clone(), "--no-manifest-update"]
     if copying {
         let (seen, _) = ask_helper(x, joined(first, ["backup", "--preview", "--api", "--no-cloud-sync", "--path", active.clone(), "--", title.clone()]), gn.os.SHORT_RUN)?
-        let guarded = names_of(part(part(part(seen, "games"), title), "files"))
+        let game = part(part(seen, "games"), title)
+        let guarded = names_of(part(game, "files"))
+        for f in guarded { if !safe_file_rule(f, x.tool.data) { fail bad(.PreviewFailed, "save preview referenced a blocked file path") } }
+        for k in names_of(part(game, "registry")) { if !safe_registry_rule(k) { fail bad(.PreviewFailed, "save preview referenced a blocked registry key") } }
         guarded.push(x.game.r.root.clone())
         let why = overlap(x.dest, guarded)
         if !why.is_empty() { fail LocalError { text: why } }
@@ -277,8 +280,10 @@ fn keep_present(x: Exec, backup: str, active: str) -> () needs { gn.os.Desk, std
     if !(game is .Object { .. }) { fail bad(.RestorePreviewFailed, "restore preview omitted game") }
     let rules = ""
     let files = names_of(part(game, "files"))
+    for f in files { if !safe_file_rule(f, x.tool.data) { fail bad(.RestorePreviewFailed, "restore target referenced a blocked file path") } }
     if !files.is_empty() { rules.push("files:\n"); for f in files { rules.push("  ${quoted(literal_path(f))}: {}\n") } }
     let keys = names_of(part(game, "registry"))
+    for k in keys { if !safe_registry_rule(k) { fail bad(.RestorePreviewFailed, "restore target referenced a blocked registry key") } }
     if !keys.is_empty() { rules.push("registry:\n"); for k in keys { rules.push("  ${quoted(k)}: {}\n") } }
     let id = recovery_id(x.save.p.id)
     let kept = execute(Exec { save: gn.store.Save { p: gn.contract.SaveProfile { id: id.clone(), ..x.save.p.clone() }, definition: rules, ..x.save.clone() }, ..x.clone() }, .Copy, "")?

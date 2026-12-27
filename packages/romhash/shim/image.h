@@ -84,6 +84,9 @@ int lz4_block(const uint8_t *from, size_t size, uint8_t *to, size_t want);
 int has_extension(const char *path, const char *extension);
 /* 1 when the extension of a file name is in a list with `|` between its parts. */
 int extension_in(const char *name, const char *list);
+/* Resolves a relative entry from a manifest (.m3u, .cue, .gdi) strictly inside the manifest's directory.
+ * Rejects absolute paths, drive letters, UNC paths, `..`, symlinks, and non-regular files. Caller frees. */
+char *image_beside(const char *manifest_path, const char *entry, size_t entry_len);
 
 static inline uint32_t le16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
 static inline uint32_t le32(const uint8_t *p) { return le16(p) | le16(p + 2) << 16; }

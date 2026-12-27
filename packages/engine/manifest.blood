@@ -247,27 +247,218 @@ pub fn Manifest.corroborate(m: Manifest, evidence: Vec<gn.contract.Evidence>, fo
 /// Escapes what a path pattern would read as a wildcard.
 pub fn literal_path(path: str) -> str { gn.contract.slashes(path).replace("[", "\u{1}").replace("]", "\u{2}").replace("*", "[*]").replace("?", "[?]").replace("\u{1}", "[[]").replace("\u{2}", "[]]") }
 
+fn unescape_glob(path: str) -> str {
+    path.replace("[[]", "\u{1}").replace("[]]", "\u{2}").replace("[*]", "*").replace("[?]", "?").replace("\u{1}", "[").replace("\u{2}", "]")
+}
+
+fn has_control_chars(s: str) -> bool {
+    for n in 0..s.len() { let b = s.byte(n); if b < 32u8 || b == 127u8 { return true } }
+    false
+}
+
+fn is_wildcard_only(seg: str) -> bool {
+    if seg.is_empty() { return true }
+    for n in 0..seg.len() { let b = seg.byte(n); if b != '*' && b != '?' && b != '.' { return false } }
+    true
+}
+
+fn is_sensitive_segment(seg: str) -> bool {
+    for bad in [
+        ".ssh", ".gnupg", ".gpg", ".aws", ".kube", ".azure", ".gcloud", ".docker",
+        ".npmrc", ".netrc", ".git-credentials", ".pypirc", ".password-store", ".pki",
+        "keyrings", "gnupg", "system32", "syswow64", "ntuser.dat", ".mozilla",
+        "chromium", "bravesoftware", "brave-browser", "vivaldi", "librewolf",
+        "waterfox", "tor browser", "1password", "bitwarden", "keepass", "keepassxc",
+        "lastpass", "dashlane", "electrum", "exodus", "metamask",
+        "gamenode", "gamenode desktop", "gamenode-desktop",
+        "app.gamenode.desktop", "app.gamenode.desktop.blood",
+    ] {
+        if seg == bad { return true }
+    }
+    false
+}
+
+fn is_sensitive_pair(a: str, b: str) -> bool {
+    for (first, second) in [
+        ("mozilla", "firefox"), ("google", "chrome"), ("microsoft", "edge"),
+        ("opera software", "opera"), ("opera software", "opera gx"), ("apple", "safari"),
+        (".config", "autostart"), ("programs", "startup"), ("microsoft", "credentials"),
+        ("microsoft", "protect"), ("microsoft", "vault"), ("microsoft", "crypto"),
+        ("microsoft", "systemcertificates"), ("share", "keyrings"),
+    ] {
+        if a == first && b == second { return true }
+    }
+    false
+}
+
+/// Validates a `files:` path rule before passing it to Ludusavi. Rejects traversal (`..`), UNC paths,
+/// dangerous system roots, broad wildcard roots, sensitive user folders, and GameNode's own data directory.
+pub fn safe_file_rule(raw: str, data_dir: str = "") -> bool {
+    if raw.is_empty() || has_control_chars(raw) { return false }
+    if raw.starts_with("\\\\") || raw.starts_with("//") { return false }
+    let slashed = gn.contract.slashes(raw)
+    if slashed.starts_with("//") { return false }
+    let norm = unescape_glob(slashed)
+    if norm.starts_with("//") { return false }
+    let parts = norm.split("/")
+    let low: Vec<str> = []
+    for p in parts {
+        if p == ".." { return false }
+        if !p.is_empty() { low.push(gn.text.lower(p)) }
+    }
+    if low.is_empty() { return false }
+    let first = low[0]
+    let is_win_drive = norm.len() >= 2u64 && norm.byte(1u64) == ':'
+    if is_win_drive {
+        if !std.text.is_ascii_alpha(norm.byte(0u64)) || norm.len() < 3u64 || norm.byte(2u64) != '/' { return false }
+        if low.len() < 2u64 || is_wildcard_only(low[1]) { return false }
+        for bad in ["windows", "windows.old", "system32", "syswow64", "recovery", "boot", "perflogs", "$$recycle.bin", "system volume information", "msocache"] {
+            if low[1] == bad { return false }
+        }
+        if low[1] == "users" {
+            if low.len() < 4u64 || low[2] == "default" || low[2] == "all users" || is_wildcard_only(low[2]) || is_wildcard_only(low[3]) { return false }
+        }
+        if low[1] == "programdata" && low.len() >= 3u64 && low[2] == "microsoft" { return false }
+    } else if norm.starts_with("/") {
+        if low.len() < 2u64 || is_wildcard_only(first) { return false }
+        for bad in ["etc", "usr", "bin", "sbin", "lib", "lib64", "boot", "dev", "proc", "sys", "root", "run", "snap", "nix"] {
+            if first == bad { return false }
+        }
+        if first == "var" && (low[1] == "lib" || low[1] == "log" || low[1] == "run" || low[1] == "spool" || low[1] == "db" || low[1] == "backups") { return false }
+        if (first == "home" || first == "users") && (low.len() < 3u64 || is_wildcard_only(low[1]) || is_wildcard_only(low[2])) { return false }
+    } else if first.starts_with("<") && first.ends_with(">") {
+        if first == "<windir>" { return false }
+        if first != "<base>" {
+            let specific = false
+            for n in 1u64..low.len() { if !is_wildcard_only(low[n]) { specific = true; break } }
+            if !specific { return false }
+        }
+    } else {
+        return false
+    }
+    for n in 0..low.len() {
+        if n > 0u64 && low[n].contains(":") { return false }
+        if is_sensitive_segment(low[n]) { return false }
+        if n + 1u64 < low.len() && is_sensitive_pair(low[n], low[n + 1u64]) { return false }
+    }
+    if !data_dir.is_empty() {
+        let dd = gn.text.lower(gn.contract.cut_slashes(gn.contract.slashes(data_dir)))
+        if !dd.is_empty() {
+            let check = gn.text.lower(gn.contract.cut_slashes(norm))
+            while check.ends_with("/**") { check = check[0u64..check.len() - 3u64].clone() }
+            while check.ends_with("/*") { check = check[0u64..check.len() - 2u64].clone() }
+            if check == dd || check.starts_with("$dd/") || dd.starts_with("$check/") { return false }
+        }
+    }
+    true
+}
+
+/// Validates a Windows `registry:` key rule before passing it to Ludusavi. Restricts rules to safe
+/// game configuration subtrees under `HKEY_CURRENT_USER\Software\...` and blocks sensitive OS keys.
+pub fn safe_registry_rule(raw: str) -> bool {
+    if raw.is_empty() || has_control_chars(raw) { return false }
+    let norm = std.text.replace(raw, "/", "\\")
+    if norm.starts_with("\\") || norm.ends_with("\\") || norm.contains("\\\\") { return false }
+    let parts = norm.split("\\")
+    if parts.len() < 3u64 { return false }
+    let low: Vec<str> = []
+    for p in parts {
+        if p.is_empty() || p == "." || p == ".." { return false }
+        low.push(gn.text.lower(p))
+    }
+    if low[0] != "hkey_current_user" && low[0] != "hkcu" { return false }
+    if low[1] != "software" { return false }
+    if is_wildcard_only(low[2]) { return false }
+    for bad in ["classes", "policies", "clients", "registeredapplications", "environment", "winlogon", "gamenode", "gamenode desktop", "gamenode-desktop"] {
+        if low[2] == bad { return false }
+    }
+    if low[2] == "microsoft" {
+        if low.len() < 4u64 || is_wildcard_only(low[3]) { return false }
+        for bad in [
+            "windows", "windows nt", "command processor", "active setup",
+            "systemcertificates", "cryptography", "credentials", "edge",
+            "internet explorer", "powershell", "terminal server client",
+            "windows script host", "htmlhelp", "office", "visualstudio",
+            "net framework setup", "ctf", "inputmethod",
+            "protected storage system provider", "vault",
+        ] {
+            if low[3] == bad { return false }
+        }
+    }
+    for n in 2u64..low.len() {
+        for bad in [
+            "run", "runonce", "runonceex", "runservices", "runservicesonce",
+            "winlogon", "shell folders", "user shell folders", "policies",
+            "startupapproved", "image file execution options", "appinit_dlls",
+            "command processor", "active setup", "app paths", "uninstall",
+            "environment", "classes",
+        ] {
+            if low[n] == bad { return false }
+        }
+    }
+    true
+}
+
 /// The rules of one game for the backup program: its own folder in place of the marks, and nothing
-/// that would let it search other folders. `.None` when a rule needs a store folder.
-pub fn execution_rules(title: str, definition: str, root: str) -> Option<str> {
+/// that would let it search other folders or touch dangerous paths or registry keys. `.None` when
+/// a rule needs a store folder or when no safe save rules remain.
+pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "") -> Option<str> {
     let base = literal_path(root)
     let game = literal_path(gn.contract.leaf_of(root))
     if game.is_empty() { return .None }
     let out = "${quoted(title)}:\n"
+    let files_buf = ""
+    let reg_buf = ""
+    let rest_buf = ""
     let part = ""
+    let skip = false
+    let had_rules = false
+    let kept_rules: u64 = 0
     for line in definition.split("\n") {
         let room = blanks(line, 0u64, line.len())
         if room >= line.len() { continue }
-        if room == 0u64 { let (name, _) = scalar(line, 0u64, line.len()); part = name }
+        if room == 0u64 {
+            let (name, _) = scalar(line, 0u64, line.len())
+            part = name
+            skip = false
+            if part == "files" || part == "registry" || part == "installDir" || part == "launch" || part == "alias" { continue }
+            rest_buf.push("  $line\n")
+            continue
+        }
         if part == "installDir" || part == "launch" || part == "alias" { continue }
-        if part == "files" && room == 2u64 {
-            let (path, after) = scalar(line, 2u64, line.len())
-            path = path.replace("<root>/<game>", base)
-            if path.contains("<root>") { return .None }
-            path = path.replace("<base>", base).replace("<game>", game)
-            out.push("    ${quoted(path)}${line[after..line.len()]}\n")
-        } else { out.push("  $line\n") }
+        if part == "files" {
+            if room == 2u64 {
+                had_rules = true
+                let (path, after) = scalar(line, 2u64, line.len())
+                path = path.replace("<root>/<game>", base)
+                if path.contains("<root>") { return .None }
+                path = path.replace("<base>", base).replace("<game>", game)
+                if !safe_file_rule(path, data_dir) { skip = true; continue }
+                skip = false
+                kept_rules += 1u64
+                files_buf.push("    ${quoted(path)}${line[after..line.len()]}\n")
+            } else if !skip {
+                files_buf.push("  $line\n")
+            }
+        } else if part == "registry" {
+            if room == 2u64 {
+                had_rules = true
+                let (key, after) = scalar(line, 2u64, line.len())
+                if !safe_registry_rule(key) { skip = true; continue }
+                skip = false
+                kept_rules += 1u64
+                reg_buf.push("    ${quoted(key)}${line[after..line.len()]}\n")
+            } else if !skip {
+                reg_buf.push("  $line\n")
+            }
+        } else {
+            rest_buf.push("  $line\n")
+        }
     }
+    if had_rules && kept_rules == 0u64 { return .None }
+    if !files_buf.is_empty() { out.push("  files:\n"); out.push(files_buf) }
+    if !reg_buf.is_empty() { out.push("  registry:\n"); out.push(reg_buf) }
+    out.push(rest_buf)
     .Some(out)
 }
 

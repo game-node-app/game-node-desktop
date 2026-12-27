@@ -236,41 +236,77 @@ pub fn cached_deflate(cache_dir: str, entry_path: str, file_path: str) -> zip.En
     e
 }
 
-/// Puts the folder in one file. The .pdb files stay out: they are only for a debugger.
-fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
-    let target = "$top/dist/${archive_name(windows)}"
-    if windows {
-        let setup = Program { package: "gn.setup", place: "GameNode-Desktop-Setup.exe", title: "GameNode Desktop Setup", look: "packages/setup/setup.manifest" }
-        if !setup_built { build_all(top, [setup.clone()], "$top/dist/setup", true, release)? }
-        let a = zip.Archive.new()
-        let zip_cache = zip_cache_dir()
-        for f in files_in(out)? {
-            if f.ends_with(".pdb") { continue }
-            let full = "$out/$f"
-            if f.starts_with("backup-assets/") && (f.ends_with(".exe") || f.ends_with(".yaml")) {
-                let entry = cached_deflate(zip_cache, "GameNode/$f", full)?
-                try { a.put_entry(move entry)? } catch { e => fail stop("cannot pack $f: $e") }
-                continue
-            }
-            let method: zip.Method = if f.ends_with(".jpg") || f.ends_with(".png") { .Stored } else { .Deflated }
-            let data = load(full)?
-            try { a.put("GameNode/$f", data, method)? } catch { e => fail stop("cannot pack $f: $e") }
+/// Packs `out` into the Windows setup program and .msi. When `sign` is true, signs the uninstaller, setup
+/// program and .msi with `GNB_SIGN`. Never compiles anything.
+fn pack_windows_archive(top: str, out: str, sign: bool) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let setup_bin = "$top/dist/setup/GameNode-Desktop-Setup.exe"
+    if !there(setup_bin) { fail stop("$setup_bin is not there; build it first with scripts/gnb stage --windows --release --with-setup") }
+    let target = "$top/dist/${archive_name(true)}"
+    let a = zip.Archive.new()
+    let zip_cache = zip_cache_dir()
+    for f in files_in(out)? {
+        if f.ends_with(".pdb") { continue }
+        let full = "$out/$f"
+        if f.starts_with("backup-assets/") && (f.ends_with(".exe") || f.ends_with(".yaml")) {
+            let entry = cached_deflate(zip_cache, "GameNode/$f", full)?
+            try { a.put_entry(move entry)? } catch { e => fail stop("cannot pack $f: $e") }
+            continue
         }
-        let program = load("$top/dist/setup/${setup.place}")?
+        let method: zip.Method = if f.ends_with(".jpg") || f.ends_with(".png") { .Stored } else { .Deflated }
+        let data = load(full)?
+        try { a.put("GameNode/$f", data, method)? } catch { e => fail stop("cannot pack $f: $e") }
+    }
+    let program = load(setup_bin)?
+    if sign {
         // A signature covers the package too, so the setup program is signed last. The uninstaller is the
         // setup program without its package: it needs a signature of its own.
         let gone = "$top/dist/setup/uninstall.exe"
-        copy("$top/dist/setup/${setup.place}", gone)?
-        if sign_programs([gone.clone()], top)? { let data = load(gone)?; try { a.put("GameNode/uninstall.exe", data, .Deflated)? } catch { e => fail stop("cannot pack uninstall.exe: $e") } }
-        write_setup(target, program, a.to_bytes())?
-        let _ = sign_programs([target.clone()], top)?
-        let msi_file = "$top/dist/${msi_name()}"
-        if msi(top, target, msi_file.clone(), (std.os.env(MUST_MSI) ?? "") == "1")? {
-            let _ = sign_programs([msi_file.clone()], top)?
-            say_size(msi_file)
-        }
-    } else { app_image(top, out, target)? }
+        copy(setup_bin, gone)?
+        let _ = sign_programs([gone.clone()], top)?
+        let data = load(gone)?
+        try { a.put("GameNode/uninstall.exe", data, .Deflated)? } catch { e => fail stop("cannot pack uninstall.exe: $e") }
+    }
+    write_setup(target, program, a.to_bytes())?
+    if sign { let _ = sign_programs([target.clone()], top)? }
+    let msi_file = "$top/dist/${msi_name()}"
+    if msi(top, target, msi_file.clone(), (std.os.env(MUST_MSI) ?? "") == "1")? {
+        if sign { let _ = sign_programs([msi_file.clone()], top)? }
+        say_size(msi_file)
+    }
     say_size(target)
+}
+
+/// Puts the folder in one file. The .pdb files stay out: they are only for a debugger.
+/// Never invokes `GNB_SIGN`; use `scripts/gnb sign-windows` in a separate step after staging to sign.
+fn archive(top: str, out: str, windows: bool, release: bool, setup_built: bool) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    if windows {
+        let setup = Program { package: "gn.setup", place: "GameNode-Desktop-Setup.exe", title: "GameNode Desktop Setup", look: "packages/setup/setup.manifest" }
+        if !setup_built { build_all(top, [setup.clone()], "$top/dist/setup", true, release)? }
+        pack_windows_archive(top, out, false)?
+    } else {
+        let target = "$top/dist/${archive_name(false)}"
+        app_image(top, out, target)?
+        say_size(target)
+    }
+}
+
+/// Signs already-staged Windows binaries and packages the signed setup program and .msi.
+/// Runs with `GNB_SIGN` isolated from compilation: never invokes `blood build`.
+fn sign_windows(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    only(rest, [])?
+    if (std.os.env(SIGN) ?? "").trim().is_empty() { fail stop("sign-windows needs $SIGN to be set") }
+    let top = root()
+    let out = "$top/dist/windows/GameNode"
+    if !there(out) { fail stop("$out is not there; run scripts/gnb stage --windows --release --with-setup first") }
+    let list = programs(top, "windows", ".exe")?
+    let to_sign: Vec<str> = []
+    for p in list {
+        let bin = "$out/${p.place}"
+        if !there(bin) { fail stop("$bin is missing from staged Windows output") }
+        to_sign.push(bin)
+    }
+    let _ = sign_programs(to_sign, top)?
+    pack_windows_archive(top, out, true)?
 }
 
 fn say_size(target: str) needs { std.sys.Fs, std.sys.Stdio } {
@@ -285,7 +321,10 @@ fn today() -> str needs { std.sys.Env, std.sys.Clock } {
 }
 
 fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
-    let (windows, release, want_archive) = (has(options, "--windows"), has(options, "--release"), has(options, "--archive"))
+    let (windows, release, want_archive, with_setup) = (has(options, "--windows"), has(options, "--release"), has(options, "--archive"), has(options, "--with-setup"))
+    if !(std.os.env(SIGN) ?? "").trim().is_empty() {
+        fail stop("do not expose $SIGN during compilation/staging; run scripts/gnb stage --windows --release --with-setup without $SIGN and then run scripts/gnb sign-windows")
+    }
     let top = root()
     let system = if windows { "windows" } else { "linux" }
     let out = "$top/dist/$system/GameNode"
@@ -295,7 +334,7 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     if !has(options, "--no-build") {
         remove_folder("$out/plugins")?
         let to_build = list.clone()
-        if windows && want_archive {
+        if windows && (want_archive || with_setup) {
             to_build.push(Program { package: "gn.setup", place: "GameNode-Desktop-Setup.exe", title: "GameNode Desktop Setup", look: "packages/setup/setup.manifest", out_dir: "$top/dist/setup" })
             setup_built = true
         }
@@ -303,7 +342,6 @@ fn stage(options: [str]) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     }
     place_manifests(list, out)?
     if windows {
-        let _ = sign_programs(["$out/${p.place}" for p in list], top)?
         copy_if_changed("$top/vendor/webview2/x64/WebView2Loader.dll", "$out/WebView2Loader.dll")?
     } else {
         copy_if_changed("$top/vendor/ui/linux/third_party/wgpu/lib/libwgpu_native.so", "$out/lib/libwgpu_native.so")?

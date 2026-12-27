@@ -12,7 +12,10 @@
 #define same_text _stricmp
 #define same_start _strnicmp
 #else
+#include <fcntl.h>
 #include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #define seek_to fseeko
 #define tell_at ftello
 #define same_text strcasecmp
@@ -23,17 +26,179 @@ int image_damaged = 0;
 uint32_t image_console = 0;
 const char *image_extensions = "";
 
-static FILE *open_file(const char *path) {
 #ifdef _WIN32
-    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+static wchar_t *utf8_to_wide(const char *path) {
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (n <= 0) return NULL;
     wchar_t *at = calloc((size_t)n + 1, sizeof(wchar_t));
     if (at == NULL) return NULL;
-    MultiByteToWideChar(CP_UTF8, 0, path, -1, at, n);
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, at, n) <= 0) {
+        free(at);
+        return NULL;
+    }
+    return at;
+}
+#endif
+
+static FILE *open_file(const char *path) {
+#ifdef _WIN32
+    wchar_t *at = utf8_to_wide(path);
+    if (at == NULL) return NULL;
+    HANDLE h = CreateFileW(at, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(at);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        CloseHandle(h);
+        return NULL;
+    }
+    CloseHandle(h);
+    at = utf8_to_wide(path);
+    if (at == NULL) return NULL;
     FILE *file = _wfopen(at, L"rb");
     free(at);
     return file;
 #else
-    return fopen(path, "rb");
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return NULL;
+    }
+    FILE *file = fdopen(fd, "rb");
+    if (file == NULL) close(fd);
+    return file;
+#endif
+}
+
+/* Resolves a relative entry from a manifest (.m3u, .cue, .gdi) strictly inside the manifest's directory.
+ * Rejects absolute paths, drive letters, UNC paths, `..`, symlinks, and non-regular files. */
+char *image_beside(const char *manifest_path, const char *entry, size_t entry_len) {
+    if (manifest_path == NULL || entry == NULL || entry_len == 0 || entry_len >= 4096) return NULL;
+    if (entry[0] == '/' || entry[0] == '\\') return NULL;
+    for (size_t k = 0; k < entry_len; k++) {
+        unsigned char c = (unsigned char)entry[k];
+        if (c < 32 || c == ':') return NULL;
+    }
+    /* Normalize separators and validate every path segment before touching the filesystem. */
+    char rel[4096];
+    memcpy(rel, entry, entry_len);
+    rel[entry_len] = 0;
+    for (size_t k = 0; k < entry_len; k++) {
+        if (rel[k] == '\\') rel[k] = '/';
+    }
+    size_t seg_count = 0;
+    const char *segs[128];
+    size_t seg_lens[128];
+    for (size_t at = 0; at < entry_len;) {
+        size_t start = at;
+        while (at < entry_len && rel[at] != '/') at++;
+        size_t slen = at - start;
+        if (slen == 0 || (slen == 1 && rel[start] == '.') || (slen == 2 && rel[start] == '.' && rel[start + 1] == '.')) return NULL;
+        if (seg_count >= 128) return NULL;
+        segs[seg_count] = rel + start;
+        seg_lens[seg_count] = slen;
+        seg_count++;
+        if (at < entry_len && rel[at] == '/') {
+            at++;
+            if (at == entry_len) return NULL; /* trailing slash */
+        }
+    }
+    if (seg_count == 0) return NULL;
+
+    size_t folder = 0;
+    for (size_t k = 0; manifest_path[k]; k++) {
+        if (manifest_path[k] == '/' || manifest_path[k] == '\\') folder = k + 1;
+    }
+
+#ifdef _WIN32
+    char *dir = folder > 0 ? malloc(folder + 1) : strdup(".");
+    if (dir == NULL) return NULL;
+    if (folder > 0) {
+        memcpy(dir, manifest_path, folder);
+        dir[folder] = 0;
+    }
+    char *out = malloc(folder + entry_len + 1);
+    if (out == NULL) { free(dir); return NULL; }
+    memcpy(out, manifest_path, folder);
+    size_t pos = folder;
+    int ok = 1;
+    for (size_t s = 0; s < seg_count && ok; s++) {
+        if (s > 0) out[pos++] = '\\';
+        memcpy(out + pos, segs[s], seg_lens[s]);
+        pos += seg_lens[s];
+        out[pos] = 0;
+        wchar_t *wcur = utf8_to_wide(out);
+        DWORD attrs = wcur != NULL ? GetFileAttributesW(wcur) : INVALID_FILE_ATTRIBUTES;
+        free(wcur);
+        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) ok = 0;
+        else if (s + 1 < seg_count && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) ok = 0;
+        else if (s + 1 == seg_count && (attrs & FILE_ATTRIBUTE_DIRECTORY)) ok = 0;
+    }
+    if (ok) {
+        wchar_t *wdir = utf8_to_wide(dir);
+        wchar_t *wfile = utf8_to_wide(out);
+        HANDLE hd = wdir != NULL ? CreateFileW(wdir, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL) : INVALID_HANDLE_VALUE;
+        HANDLE hf = wfile != NULL ? CreateFileW(wfile, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL) : INVALID_HANDLE_VALUE;
+        free(wdir);
+        free(wfile);
+        if (hd == INVALID_HANDLE_VALUE || hf == INVALID_HANDLE_VALUE || GetFileType(hf) != FILE_TYPE_DISK) {
+            ok = 0;
+        } else {
+            wchar_t *dpath = calloc(32768, sizeof(wchar_t));
+            wchar_t *fpath = calloc(32768, sizeof(wchar_t));
+            DWORD dn = dpath != NULL ? GetFinalPathNameByHandleW(hd, dpath, 32767, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS) : 0;
+            DWORD fn = fpath != NULL ? GetFinalPathNameByHandleW(hf, fpath, 32767, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS) : 0;
+            if (dn == 0 || fn == 0 || dn >= 32767 || fn >= 32767) {
+                ok = 0;
+            } else {
+                while (dn > 0 && dpath[dn - 1] == L'\\') dpath[--dn] = 0;
+                if (fn <= dn || _wcsnicmp(fpath, dpath, dn) != 0 || fpath[dn] != L'\\') ok = 0;
+            }
+            free(dpath);
+            free(fpath);
+        }
+        if (hd != INVALID_HANDLE_VALUE) CloseHandle(hd);
+        if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+    }
+    free(dir);
+    if (!ok) { free(out); return NULL; }
+    return out;
+#else
+    char *dir = folder > 0 ? malloc(folder + 1) : strdup(".");
+    if (dir == NULL) return NULL;
+    if (folder > 0) {
+        memcpy(dir, manifest_path, folder);
+        dir[folder] = 0;
+    }
+    int cur_fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    free(dir);
+    if (cur_fd < 0) return NULL;
+    int ok = 1;
+    for (size_t s = 0; s < seg_count && ok; s++) {
+        char part[4096];
+        memcpy(part, segs[s], seg_lens[s]);
+        part[seg_lens[s]] = 0;
+        if (s + 1 < seg_count) {
+            int next_fd = openat(cur_fd, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            close(cur_fd);
+            cur_fd = next_fd;
+            if (cur_fd < 0) ok = 0;
+        } else {
+            struct stat st;
+            if (fstatat(cur_fd, part, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) ok = 0;
+            close(cur_fd);
+            cur_fd = -1;
+        }
+    }
+    if (cur_fd >= 0) close(cur_fd);
+    if (!ok) return NULL;
+    char *out = malloc(folder + entry_len + 1);
+    if (out == NULL) return NULL;
+    memcpy(out, manifest_path, folder);
+    memcpy(out + folder, rel, entry_len + 1);
+    return out;
 #endif
 }
 

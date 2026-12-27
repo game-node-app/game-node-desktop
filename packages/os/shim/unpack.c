@@ -1,5 +1,6 @@
 /* Opens .7z packages with the decoder of the LZMA SDK (`lzma/`, public domain). The package is
- * untrusted: every name is checked, links are refused and the output has a limit. */
+ * untrusted: every name is checked, links are refused, memory and solid-block decompression are
+ * bounded, and extracted files never follow symlinks or overwrite existing targets. */
 #include "lzma/Precomp.h"
 
 #include "lzma/7z.h"
@@ -8,6 +9,7 @@
 #include "work.h"
 
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,36 +17,123 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #define NAME_ROOM 4096
-#define UNIT_LIMIT (1u << 30)
+#define MAX_FILES 65536u
+#define UNIT_LIMIT (512u << 20)
+#define HEADER_MEM_LIMIT (64u << 20)
+#define TEMP_MEM_LIMIT (128u << 20)
+#define ALLOC_HDR 16u
+
+typedef struct {
+    ISzAlloc vt;
+    size_t used;
+    size_t limit;
+} BoundedAlloc;
+
+static void *bounded_alloc(ISzAllocPtr p, size_t size) {
+    BoundedAlloc *a = (BoundedAlloc *)p;
+    if (size == 0) return NULL;
+    if (size > a->limit || a->used > a->limit - size || size > SIZE_MAX - ALLOC_HDR) return NULL;
+    uint8_t *raw = malloc(size + ALLOC_HDR);
+    if (raw == NULL) return NULL;
+    memcpy(raw, &size, sizeof size);
+    a->used += size;
+    return raw + ALLOC_HDR;
+}
+
+static void bounded_free(ISzAllocPtr p, void *address) {
+    if (address == NULL) return;
+    BoundedAlloc *a = (BoundedAlloc *)p;
+    uint8_t *raw = (uint8_t *)address - ALLOC_HDR;
+    size_t size = 0;
+    memcpy(&size, raw, sizeof size);
+    a->used = a->used >= size ? a->used - size : 0;
+    free(raw);
+}
 
 #ifdef _WIN32
 static wchar_t *wide(const char *text) {
-    int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0);
+    if (n <= 0) return NULL;
     wchar_t *out = calloc((size_t)n + 1, sizeof(wchar_t));
-    if (out != NULL) MultiByteToWideChar(CP_UTF8, 0, text, -1, out, n);
+    if (out == NULL) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, n) <= 0) {
+        free(out);
+        return NULL;
+    }
     return out;
 }
-static FILE *open_file(const char *path, const char *mode) {
-    wchar_t *at = wide(path), how[4] = {(wchar_t)mode[0], (wchar_t)mode[1], 0, 0};
-    FILE *file = at != NULL ? _wfopen(at, how) : NULL;
+static FILE *open_read_file(const char *path) {
+    wchar_t *at = wide(path);
+    FILE *file = at != NULL ? _wfopen(at, L"rb") : NULL;
     free(at);
     return file;
 }
 static int make_dir(const char *path) {
     wchar_t *at = wide(path);
-    int ok = at != NULL && (CreateDirectoryW(at, NULL) || GetLastError() == ERROR_ALREADY_EXISTS);
+    if (at == NULL) return 0;
+    if (CreateDirectoryW(at, NULL)) {
+        free(at);
+        return 1;
+    }
+    int ok = 0;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        DWORD attrs = GetFileAttributesW(at);
+        ok = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+    }
     free(at);
+    return ok;
+}
+static int write_new_file(const char *path, const Byte *data, size_t len) {
+    wchar_t *at = wide(path);
+    if (at == NULL) return 0;
+    HANDLE h = CreateFileW(at, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    free(at);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int ok = 1;
+    size_t off = 0;
+    while (off < len) {
+        DWORD chunk = (len - off) > 0x10000000u ? 0x10000000u : (DWORD)(len - off);
+        DWORD wrote = 0;
+        if (!WriteFile(h, data + off, chunk, &wrote, NULL) || wrote == 0) { ok = 0; break; }
+        off += wrote;
+    }
+    if (!CloseHandle(h)) ok = 0;
     return ok;
 }
 #define seek_to _fseeki64
 #define tell_at _ftelli64
 #else
-static FILE *open_file(const char *path, const char *mode) { return fopen(path, mode); }
-static int make_dir(const char *path) { return mkdir(path, 0755) == 0 || errno == EEXIST; }
+static FILE *open_read_file(const char *path) { return fopen(path, "rb"); }
+static int make_dir(const char *path) {
+    if (mkdir(path, 0755) == 0) return 1;
+    if (errno != EEXIST) return 0;
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+static int write_new_file(const char *path, const Byte *data, size_t len) {
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return 0;
+    int ok = 1;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, data + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ok = 0;
+            break;
+        }
+        if (n == 0) { ok = 0; break; }
+        off += (size_t)n;
+    }
+    if (close(fd) != 0) ok = 0;
+    return ok;
+}
 #define seek_to fseeko
 #define tell_at ftello
 #endif
@@ -114,11 +203,14 @@ static int make_dirs(char *path, size_t root, int whole) {
     return !whole || make_dir(path);
 }
 
-static const char *walk(CSzArEx *db, ILookInStreamPtr look, const char *dest, uint64_t limit, GnosBuffer *out, ISzAllocPtr heap, ISzAllocPtr temp) {
+static const char *walk(CSzArEx *db, ILookInStreamPtr look, const char *dest, uint64_t limit, GnosBuffer *out, BoundedAlloc *heap, BoundedAlloc *temp) {
+    if (db->NumFiles > MAX_FILES) return "archive has too many entries";
+    uint64_t unit_cap = limit < UNIT_LIMIT ? limit : UNIT_LIMIT;
+    heap->limit = (size_t)unit_cap + HEADER_MEM_LIMIT;
     UInt32 block = 0xffffffff;
     Byte *unit = NULL;
     size_t unit_size = 0, root = strlen(dest);
-    uint64_t total = 0;
+    uint64_t total = 0, solid_total = 0;
     const char *why = NULL;
     UInt16 *wide_name = malloc((NAME_ROOM + 1) * sizeof(UInt16));
     char *name = malloc(NAME_ROOM), *path = malloc(root + NAME_ROOM + 2);
@@ -136,8 +228,15 @@ static const char *walk(CSzArEx *db, ILookInStreamPtr look, const char *dest, ui
         }
         if (name[0] == 0) continue;
         uint64_t size = folder ? 0 : SzArEx_GetFileSize(db, n);
+        if (size > limit || size > limit - total) { why = "archive exceeds the extraction limit"; break; }
         total += size;
-        if (size > limit || total > limit) { why = "archive exceeds the extraction limit"; break; }
+        if (!folder) {
+            UInt32 in = db->FileToFolder[n];
+            if (in != (UInt32)-1 && SzAr_GetFolderUnpackSize(&db->db, in) > unit_cap) {
+                why = "archive exceeds the extraction limit";
+                break;
+            }
+        }
         char row[64];
         gnos_buffer_text(out, name);
         snprintf(row, sizeof row, "\x1f%llu\x1f%d\x1e", (unsigned long long)size, folder);
@@ -148,15 +247,20 @@ static const char *walk(CSzArEx *db, ILookInStreamPtr look, const char *dest, ui
         if (folder) continue;
         size_t from = 0, len = 0;
         UInt32 in = db->FileToFolder[n];
-        if (in != (UInt32)-1 && SzAr_GetFolderUnpackSize(&db->db, in) > UNIT_LIMIT) { why = "archive exceeds the extraction limit"; break; }
-        SRes res = SzArEx_Extract(db, look, n, &block, &unit, &unit_size, &from, &len, heap, temp);
-        if (res != SZ_OK) { why = res == SZ_ERROR_UNSUPPORTED ? "unsupported compression method" : res == SZ_ERROR_CRC ? "checksum error in the archive" : "the archive is damaged"; break; }
-        FILE *file = open_file(path, "wb");
-        int ok = file != NULL && fwrite(unit + from, 1, len, file) == len;
-        if (file != NULL && fclose(file) != 0) ok = 0;
-        if (!ok) why = "a file could not be written";
+        if (in != (UInt32)-1 && in != block) {
+            uint64_t folder_size = SzAr_GetFolderUnpackSize(&db->db, in);
+            if (folder_size > unit_cap || folder_size > limit - solid_total) {
+                why = "archive exceeds the extraction limit";
+                break;
+            }
+            solid_total += folder_size;
+        }
+        SRes res = SzArEx_Extract(db, look, n, &block, &unit, &unit_size, &from, &len, &heap->vt, &temp->vt);
+        if (res != SZ_OK) { why = res == SZ_ERROR_UNSUPPORTED ? "unsupported compression method" : res == SZ_ERROR_CRC ? "checksum error in the archive" : res == SZ_ERROR_MEM ? "archive exceeds the memory limit" : "the archive is damaged"; break; }
+        if (len != size) { why = "the archive is damaged"; break; }
+        if (!write_new_file(path, unit + from, len)) why = "a file could not be written";
     }
-    ISzAlloc_Free(heap, unit);
+    ISzAlloc_Free(&heap->vt, unit);
     free(wide_name);
     free(name);
     free(path);
@@ -166,9 +270,10 @@ static const char *walk(CSzArEx *db, ILookInStreamPtr look, const char *dest, ui
 /* Lists `archive`, and puts its files in `dest` when that is not empty. The answer starts with an
  * error text (empty when all is well) and `\x1e`; then one row for each entry. */
 int32_t gnos_unpack(const char *archive, const char *dest, uint64_t limit, GnosBuffer *out) {
-    static const ISzAlloc heap = {SzAlloc, SzFree}, temp = {SzAllocTemp, SzFreeTemp};
+    BoundedAlloc heap = {.vt = {bounded_alloc, bounded_free}, .used = 0, .limit = HEADER_MEM_LIMIT};
+    BoundedAlloc temp = {.vt = {bounded_alloc, bounded_free}, .used = 0, .limit = TEMP_MEM_LIMIT};
     GnosBuffer rows = {0};
-    Source source = {.vt = {source_read, source_seek}, .file = open_file(archive, "rb")};
+    Source source = {.vt = {source_read, source_seek}, .file = open_read_file(archive)};
     if (source.file == NULL) return GNOS_ERR_NOT_FOUND;
     CLookToRead2 look;
     LookToRead2_CreateVTable(&look, False);
@@ -181,10 +286,11 @@ int32_t gnos_unpack(const char *archive, const char *dest, uint64_t limit, GnosB
     SzArEx_Init(&db);
     const char *why = "not enough memory";
     if (look.buf != NULL) {
-        why = SzArEx_Open(&db, &look.vt, &heap, &temp) == SZ_OK ? NULL : "this is not a good 7z archive";
+        SRes open_res = SzArEx_Open(&db, &look.vt, &heap.vt, &temp.vt);
+        why = open_res == SZ_OK ? NULL : open_res == SZ_ERROR_MEM ? "archive exceeds the memory limit" : "this is not a good 7z archive";
         if (why == NULL) why = walk(&db, &look.vt, dest, limit, &rows, &heap, &temp);
     }
-    SzArEx_Free(&db, &heap);
+    SzArEx_Free(&db, &heap.vt);
     free(look.buf);
     fclose(source.file);
     gnos_buffer_text(out, why != NULL ? why : "");

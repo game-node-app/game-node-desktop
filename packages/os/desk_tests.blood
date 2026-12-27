@@ -223,6 +223,15 @@ test "a 7z package is opened, and a dangerous one is refused" {
             }
             assert !(std.sys.Fs.exists("${dir.path()}/out.dll")?)
             assert (try { let _ = Desk.unpack("$packs/none.7z", "", 10u64)?; false } catch { DeskError.NotFound => true, _ => false })
+            // Unpack must refuse to follow a pre-existing symlink inside the destination directory.
+            let target = "${dir.path()}/victim.txt"
+            std.sys.Fs.write(target.clone(), std.bytes.of_str("untouched"))?
+            let trap_dir = "${dir.path()}/trap"
+            std.sys.Fs.make_dir_all("$trap_dir/Opti 1.0")?
+            let ln = std.sys.command("ln"); ln.args = ["-s", target.clone(), "$trap_dir/Opti 1.0/OptiScaler.dll"]
+            let _ = std.sys.Process.run(ln)?
+            assert (try { let _ = Desk.unpack("$packs/one.7z", trap_dir, 1_000u64)?; false } catch { BadPackage { .. } => true, _ => false })
+            assert std.sys.Fs.read_text(target)? == "untouched"
             // A real release, when the test run names one.
             let real = std.os.env("GN_TEST_PACKAGE") ?? ""
             if !real.is_empty() {

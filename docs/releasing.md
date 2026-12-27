@@ -9,85 +9,112 @@ There are two channels, chosen in *Settings > About*:
   GitHub gives the files of the release that has the mark *Latest*. A draft and a pre-release are never the latest one.
 - **Nightly** reads `https://github.com/game-node-app/game-node-desktop/releases/download/nightly/update.json`, the rolling
   pre-release with the tag `nightly`. A push on `main` builds it automatically after the tests pass. Its version is
-  `X.Y.Z-nightly.STAMP`, a pre-release of the next stable version, and its signature uses the nightly domain, so a stable
-  app never accepts a nightly manifest and the other way round.
+  `X.Y.Z-nightly.STAMP`, a pre-release of the next stable version, and its signature uses both its own Ed25519 key pair
+  (`NIGHTLY_UPDATE_KEYS`) and the nightly domain, so a stable app never accepts a nightly manifest and a nightly key
+  compromise can never sign stable updates.
 
 A stable release on GitHub has these files:
 
 | File | Made by |
 |---|---|
-| `GameNode-Desktop-Setup-VERSION.exe` | `scripts/gnb stage --windows --release --archive` |
+| `GameNode-Desktop-Setup-VERSION.exe` | `scripts/gnb stage --windows --release --archive` (or `--with-setup` + `scripts/gnb sign-windows`) |
 | `GameNode-Desktop-VERSION.msi`: the setup program as a package for Windows Installer | the same command |
 | `GameNode-Desktop-x86_64.AppImage` | `scripts/gnb stage --release --archive` |
 | `update.json`: the version, the date, the notes, and the name, size and SHA-256 of the setup program and the AppImage | `scripts/gnb release-info --channel stable` |
 | `update.json.sig`: its Ed25519 signature | `scripts/gnb release-info --channel stable` |
-| `SHA256SUMS.txt`, for people | `.github/workflows/release.yml` |
+| `SHA256SUMS.txt`, covering all installers (including `.msi`) and update metadata | `.github/workflows/release.yml` |
+| `SHA256SUMS.txt.sig`: Ed25519 signature over `SHA256SUMS.txt` (domain `GameNode/release-checksums/v1\0` or `...\0nightly`) | `scripts/gnb release-sign-sums` |
 
 A nightly release has the same files with the nightly version in the names of the setup program, the .msi and the
 AppImage (`GameNode-Desktop-VERSION-x86_64.AppImage`). Each nightly version has its own file name, so a download of an
 older nightly is not replaced while it runs.
 
-## Once: make the key
+## Once: make the keys
 
-The app accepts an update only with a signature from your key. **Until a public key is in the source, the update is
-off**: the app asks nothing, and *Settings > About* says that this copy does not update itself. A copy that went out
-without a key can never update itself, so do this before the first public release. The workflow stops with a
-message while `update_keys.blood` has no public key or the environment `release` has no `GAMENODE_UPDATE_KEY`.
+The app accepts an update only with a signature from the public key of its channel. Stable (`UPDATE_KEYS`) and nightly
+(`NIGHTLY_UPDATE_KEYS`) use **separate Ed25519 key pairs and separate GitHub environments**, so the automated nightly
+workflow has no access to the stable signing key. **Until a channel has a public key in the source, updates on that
+channel are off**: the app sends no request, and *Settings > About* says that this copy does not update itself. A copy
+that went out without a key for its channel can never update itself on that channel, so configure both keys before
+publishing releases. `scripts/gnb release-check` refuses missing keys, invalid base64 keys, or any key shared between
+`UPDATE_KEYS` and `NIGHTLY_UPDATE_KEYS`.
 
-1. Make the key pair in a folder outside the repository:
+1. Make two separate key pairs in a folder outside the repository:
 
    ```sh
    scripts/gnb release-key ~/gamenode-keys/update-key.json
+   scripts/gnb release-key ~/gamenode-keys/nightly-update-key.json
    ```
 
-   The file has the private key, and only your user can read it. The task prints only the public key. It never
+   Each file has the private key, and only your user can read it. The task prints only the public key. It never
    writes over a file.
-2. Put the public key in `packages/gamenode/update_keys.blood`, as the first of the two texts, and commit that file:
+2. Put the stable public key in `UPDATE_KEYS` and the nightly public key in `NIGHTLY_UPDATE_KEYS` inside
+   `packages/gamenode/update_keys.blood`, and commit that file:
 
    ```blood
-   pub const UPDATE_KEYS: [str; 2] = ["THE PUBLIC KEY", ""]
+   pub const UPDATE_KEYS: [str; 2] = ["THE STABLE PUBLIC KEY", ""]
+   pub const NIGHTLY_UPDATE_KEYS: [str; 2] = ["THE NIGHTLY PUBLIC KEY", ""]
    ```
-3. Keep a copy of the private key in a safe place that is not this computer, for example a password manager.
-   **Never commit it, and never put it in a chat or a log.** Who has it can give every user a program.
-4. On GitHub, open *Settings > Environments*, make the environment `release`, let only the branch `main` use it, and
-   add the secret `GAMENODE_UPDATE_KEY` with the whole text of the key file. Both nightly and stable workflows use this
-   environment. For example:
+3. Keep copies of the private keys in a safe place that is not this computer, for example a password manager.
+   **Never commit them, and never put them in a chat or a log.** Who has a channel's private key can sign updates for
+   users on that channel.
+4. On GitHub, open *Settings > Environments* and create two environments, both restricted to the `main` branch:
+   - Environment `release` (for stable releases; may require a maintainer reviewer): add secret `GAMENODE_UPDATE_KEY`
+     with the contents of `update-key.json`.
+   - Environment `nightly` (for automatic nightly builds on `main`, without required reviewers): add secret
+     `GAMENODE_NIGHTLY_UPDATE_KEY` with the contents of `nightly-update-key.json`.
+
+   For example:
 
    ```sh
    gh secret set GAMENODE_UPDATE_KEY --env release < ~/gamenode-keys/update-key.json
+   gh secret set GAMENODE_NIGHTLY_UPDATE_KEY --env nightly < ~/gamenode-keys/nightly-update-key.json
    ```
 
-### Another key
+### Rotating a key
 
-The app accepts two public keys. To change the key while the old one is still good:
+Each channel accepts two public keys (`UPDATE_KEYS` for stable, `NIGHTLY_UPDATE_KEYS` for nightly). To rotate a channel's
+key while the old one is still good:
 
-1. Make the new key, and put its public key in the second place of `UPDATE_KEYS`.
-2. Make a release that is signed with the **old** key. Copies that install it accept both keys.
-3. Wait until most users have that release. Then sign with the new key, and put the new public key in the first
-   place and `""` in the second one.
+1. Generate the new key with `scripts/gnb release-key` and put its public key in the second slot of that channel's
+   array (`UPDATE_KEYS` or `NIGHTLY_UPDATE_KEYS`).
+2. Publish a release on that channel signed with the **old** key. Copies that install it accept both keys.
+3. Wait until most users on that channel have that release. Then replace the GitHub environment secret
+   (`GAMENODE_UPDATE_KEY` in `release`, or `GAMENODE_NIGHTLY_UPDATE_KEY` in `nightly`) with the new private key, and
+   move the new public key to the first slot with `""` in the second slot.
 
 A user who still has a version from before step 2 reads that the update is not signed by GameNode, and must install the new
 version by hand.
 
-### When the key is lost or stolen
+### When a key is lost or stolen
 
-- **Lost, with a second key in the app**: sign with the second key.
-- **Lost, with no other key**: installed copies cannot update themselves any more. Make a new key, make a release
-  with its public key, and ask the users to install it by hand from the release page.
-- **Stolen**: a signature is not enough to reach the users, because the files must also be on the release page.
-  Look at the releases and at who can change them. Then replace the key in the way above, as soon as possible.
+- **Lost, with a second key in the app**: sign with the second key of that channel.
+- **Lost, with no other key**: installed copies on that channel cannot update themselves any more. Make a new key,
+  publish a release with its public key, and ask users to install it by hand from the release page.
+- **Stolen**: a signature is not enough to reach users, because the files must also be on the release page.
+  Inspect the releases and who can change them. If only the nightly key was exposed, stable updates remain isolated and
+  unaffected. Replace the affected channel's key using the steps above as soon as possible.
 
 ## Optional: a certificate for Windows
 
-Without a code signature, Windows SmartScreen shows a warning. This signature and the one of the update are
+Without a code signature, Windows SmartScreen shows a warning. This signature and the Ed25519 update signature are
 different things, and the update works without a certificate.
 
-`GNB_SIGN` is a shell command that signs one file. `scripts/gnb stage --windows` runs it for each program of the app,
-for the uninstaller and at the end for the setup program, with the path as the last word, and prints
-`signed PATH`. An error stops the build. Without the variable nothing changes.
+`GNB_SIGN` is a shell command that signs one file. **Never expose `GNB_SIGN` during compilation or `scripts/gnb stage`**:
+`stage` refuses to run when `GNB_SIGN` is set. Instead, stage first without signing credentials, and then run
+`scripts/gnb sign-windows` in a separate step or CI job:
 
-The command must change the file in its place. `osslsigncode` writes another file, so it needs a small script, whose
-path is then the value of `GNB_SIGN`:
+```sh
+scripts/gnb stage --windows --release --with-setup
+GNB_SIGN=/path/to/sign-file.sh GNB_MSI=1 scripts/gnb sign-windows
+```
+
+`sign-windows` never invokes the compiler; it signs each staged Windows binary, signs `uninstall.exe`, packs and signs
+`GameNode-Desktop-Setup-VERSION.exe`, and builds and signs `GameNode-Desktop-VERSION.msi`, printing `signed PATH` for
+each file.
+
+The signing command must change the file in its place. `osslsigncode` writes another file, so it needs a small script,
+whose path is then the value of `GNB_SIGN`:
 
 ```sh
 #!/bin/sh
@@ -97,11 +124,12 @@ osslsigncode sign -pkcs12 "$CERTIFICATE" -readpass "$PASSWORD_FILE" -h sha256 \
 mv "$1.signed" "$1"
 ```
 
-Do not write a password in the command. On GitHub, the secret is `GAMENODE_SIGN_COMMAND` in the environment
-`release`, and the variable `SIGN_WINDOWS` of the repository must be `true`. The computer there must also have the signing
-program.
+Do not write a password in the command. On GitHub, set `GAMENODE_SIGN_COMMAND` in the `release` environment (and
+optionally in `nightly` if nightly Windows installers should also be signed), and set the repository variable
+`SIGN_WINDOWS` to `true`. In both workflows, the `build` job runs with no GitHub environment and no secrets; only the
+dedicated `sign-windows` job receives `GAMENODE_SIGN_COMMAND` after tests pass.
 
-`stage --archive` signs the .msi too. The setup program has its package at its end, and a signature comes after that. The setup program finds the package
+The setup program has its package at its end, and a signature comes after that. The setup program finds the package
 in front of the signature. No real certificate was used yet to check this.
 
 ## Each release
@@ -127,8 +155,8 @@ Nobody changes the version by hand.
 A manual start of `Release` without `publish` only rehearses the build: it makes no release and uses no secret. An
 emergency stable release is `gh workflow run release.yml -f publish=true`.
 
-Both workflows use the environment `release`. While it has a required reviewer, both publishes wait before the signature
-until that person approves the run; keep it without a required reviewer for automatic nightly builds.
+`Nightly` uses the `nightly` environment and `Release` uses the `release` environment, so you can require a reviewer on
+`release` for stable publishes while keeping `nightly` automatic on `main`.
 
 The first release has the version in `packages/devtool/stage.blood` and the notes in `release-notes/`. After that, the version
 and the notes of a stable release are only in the commit of its tag, such as `v0.2.0`; `main` keeps the first ones. So a build
@@ -150,13 +178,16 @@ before it is the latest, and the app offers nothing.
 ```sh
 export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)      # the date of the commit in the files
 scripts/gnb stage --release --archive
-scripts/gnb stage --windows --release --archive          # GNB_SIGN signs, when it is there
+scripts/gnb stage --windows --release --with-setup       # never pass GNB_SIGN here
+GNB_SIGN=/path/to/sign.sh GNB_MSI=1 scripts/gnb sign-windows  # omit if unsigned (use --archive above)
 scripts/gnb release-info --channel stable --key ~/gamenode-keys/update-key.json
+(cd dist && sha256sum GameNode-Desktop-* update.json update.json.sig > SHA256SUMS.txt)
+scripts/gnb release-sign-sums --channel stable --key ~/gamenode-keys/update-key.json dist/SHA256SUMS.txt
 ```
 
 For a nightly, set `GNB_VERSION` and make the notes with `scripts/gnb release-plan --nightly` (or set
-`GNB_NIGHTLY_STAMP`), then pass `--channel nightly` to `release-info`. The local workflow scripts in
-`.github/workflows/` show both paths.
+`GNB_NIGHTLY_STAMP`), then pass `--channel nightly` and the nightly key (`nightly-update-key.json`) to `release-info`
+and `release-sign-sums`. The workflow files in `.github/workflows/` show both paths.
 
 The .AppImage needs `mksquashfs` (package `squashfs-tools`), and the .msi needs `wixl` and `msibuild` (packages `wixl` and
 `msitools`). Without the last two, `stage` says so and makes only the setup program; `GNB_MSI=1` makes that an error.

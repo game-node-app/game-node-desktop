@@ -58,17 +58,19 @@ fn offer_with(shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, version: str, file:
 }
 fn offer_on(shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, version: str, file: Vec<u8>, key: u8) { offer_with(shelf, version, file, key, false) }
 
-fn copy_in(dir: str, base: str, keys: Vec<str>) -> Core needs { std.sys.Fs } {
+fn copy_in_with(dir: str, base: str, stable_keys: Vec<str>, nightly_keys: Vec<str>) -> Core needs { std.sys.Fs } {
     let _ = try {
         std.sys.Fs.make_dir_all("$dir/app")?
         std.sys.Fs.write("$dir/app/gamenode", std.bytes.of_str("old"))?
         std.sys.Fs.write("$dir/app/.gamenode-desktop-install.json", std.bytes.of_str("{\"product\":\"app.gamenode.desktop.blood\"}"))?
         true
     } catch { _ => false }
-    let c = Core.new(Setup { paths: gn.os.DataPaths.at("$dir/data"), info: gn.contract.AppInfo { version: "0.9.0" }, exe: "$dir/app/gamenode", image: true, updates: base.clone(), update_keys: keys.clone() }, 1000)
+    let c = Core.new(Setup { paths: gn.os.DataPaths.at("$dir/data"), info: gn.contract.AppInfo { version: "0.9.0" }, exe: "$dir/app/gamenode", image: true, updates: base.clone(), update_keys: stable_keys.clone(), nightly_update_keys: nightly_keys.clone() }, 1000)
     c.handle(.Boot(Boot {}))
     c
 }
+
+fn copy_in(dir: str, base: str, keys: Vec<str>) -> Core needs { std.sys.Fs } { copy_in_with(dir, base, keys, []) }
 
 /// Does the work of the update and gives the answers to the core. Other jobs do not run here.
 fn turn(mut c: Core, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
@@ -388,30 +390,46 @@ test "while a game runs nothing starts and nothing shows, and later hides one ve
     }
 }
 
-/// The nightly channel uses another feed and another signature domain, and switching clears the old offer.
+/// The nightly channel uses its own feed, signature domain and public key, and switching clears the old offer.
 fn channels_case(dir: str, base: str, shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, lab: std.sync.Shared<std.sync.Mutex<Lab>>, ex: std.sync.Shared<std.sync.Mutex<Exchange>>) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs, std.sys.Random, std.tasks.Tasks, std.sys.Clock } {
     offer_on(shelf, "0.10.0", std.bytes.of_str("stable"), 7u8)
-    let c = copy_in(dir, base, [test_key(7u8)])
+    let c = copy_in_with(dir, base, [test_key(7u8)], [test_key(11u8)])
     ask(mut c, .Check, lab, ex)
     assert c.snap.updates.phase is .Available && c.snap.updates.version == "0.10.0"
+    // A manifest signed with the nightly key (even on the stable domain) is refused on stable.
+    offer_on(shelf, "0.10.1", std.bytes.of_str("forged"), 11u8)
+    ask(mut c, .Check, lab, ex)
+    assert c.snap.updates.trouble == .Some(.Signature) && c.snap.updates.phase is .Available && c.snap.updates.version == "0.10.0"
     // A manifest of the other channel is not accepted as this channel's update.
-    offer_with(shelf, "0.11.0-nightly.20261226000000", std.bytes.of_str("nightly"), 7u8, true)
+    offer_with(shelf, "0.11.0-nightly.20261226000000", std.bytes.of_str("nightly"), 11u8, true)
     ask(mut c, .Check, lab, ex)
     assert c.snap.updates.trouble == .Some(.Signature) && c.snap.updates.phase is .Available && c.snap.updates.version == "0.10.0"
     // Switching to nightly forgets the stable offer, clears "Later", and looks at the nightly feed.
     c.handle(.Command(.Preference(.UpdateChannel(.Nightly))))
     c.publish()
-    assert c.snap.preferences.update_channel is .Nightly && c.updates.phase is .Unknown && c.updates.offer is .None
+    assert c.snap.preferences.update_channel is .Nightly && c.snap.updates.enabled && c.updates.phase is .Unknown && c.updates.offer is .None
     assert c.writes.any(|w| w is .Write(list) && list.any(|x| x is .UpdateLater { version, until } && version.is_empty() && until == 0))
     ask(mut c, .Check, lab, ex)
     assert c.snap.updates.phase is .Available && c.snap.updates.version == "0.11.0-nightly.20261226000000" && c.snap.updates.trouble is .None
-    // A stable manifest is not accepted on the nightly channel.
-    offer_on(shelf, "0.12.0", std.bytes.of_str("stable"), 7u8)
+    // A nightly manifest signed with the stable key is refused on nightly.
+    offer_with(shelf, "0.11.0-nightly.20261227000000", std.bytes.of_str("wrong-key"), 7u8, true)
     ask(mut c, .Check, lab, ex)
     assert c.snap.updates.trouble == .Some(.Signature) && c.snap.updates.version == "0.11.0-nightly.20261226000000"
+    // A stable manifest is not accepted on the nightly channel.
+    offer_on(shelf, "0.12.0", std.bytes.of_str("stable"), 11u8)
+    ask(mut c, .Check, lab, ex)
+    assert c.snap.updates.trouble == .Some(.Signature) && c.snap.updates.version == "0.11.0-nightly.20261226000000"
+    // Without a nightly key, switching to nightly disables checks and sends no request.
+    let no_nightly = copy_in_with(dir, base, [test_key(7u8)], ["", ""])
+    no_nightly.handle(.Command(.Preference(.UpdateChannel(.Nightly))))
+    no_nightly.publish()
+    assert !no_nightly.snap.updates.enabled
+    let asked_before = std.sync.Shared.with_mutex(shelf, |mut s| s.asked.len())
+    ask(mut no_nightly, .Check, lab, ex)
+    assert std.sync.Shared.with_mutex(shelf, |mut s| s.asked.len()) == asked_before
     // The portable page is the channel's page.
     assert update_page(.Nightly) == NIGHTLY_UPDATE_PAGE && update_page(.Stable) == UPDATE_PAGE
-    offer_with(shelf, "0.11.0-nightly.20261226000000", std.bytes.of_str("nightly"), 7u8, true)
+    offer_with(shelf, "0.11.0-nightly.20261226000000", std.bytes.of_str("nightly"), 11u8, true)
     ask(mut c, .Start, lab, ex)
     assert c.snap.updates.phase is .Restart && content("$dir/app/gamenode") == "nightly"
 }

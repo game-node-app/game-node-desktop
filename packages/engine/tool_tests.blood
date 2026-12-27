@@ -1,10 +1,15 @@
 namespace gn.engine
 
-/// Answers package downloads from local files, and remembers every address asked.
-layer gn.net.Http.ToolLab(answers: Map<str, str>, asked: std.sync.Shared<std.sync.Mutex<Vec<str>>>): gn.net.Http needs { std.sys.Fs } {
+/// Answers package downloads and redirects from local maps, and remembers every address asked.
+layer gn.net.Http.ToolLab(answers: Map<str, str>, redirects: Map<str, str>, asked: std.sync.Shared<std.sync.Mutex<Vec<str>>>): gn.net.Http needs { std.sys.Fs } {
     fn progress(slot: u64) -> u64 { 0u64 }
     fn send(request: gn.net.Request) -> gn.net.Response fails { gn.net.NetError } {
+        // Tool downloads must handle redirects manually with redirects == 0 so every hop is validated.
+        assert request.redirects == 0u64
         std.sync.Shared.with_mutex(asked, |mut l| l.push(request.url.clone()))
+        if redirects.lookup(request.url) is .Some(to) {
+            return gn.net.Response { status: 302u32, headers: [("location", to.clone())], url: request.url.clone() }
+        }
         let .Some(from) = answers.lookup(request.url) else { fail gn.net.NetError { why: .Connect } }
         let bytes = try { std.sys.Fs.read(from)? } catch { _ => fail gn.net.NetError { why: .Io } }
         if !request.file.is_empty() { try { std.sys.Fs.write(request.file, bytes.clone())? } catch { _ => fail gn.net.NetError { why: .Io } } }
@@ -252,7 +257,7 @@ fn package_folder(p: gn.os.DataPaths, version: str) -> str {
 
 fn asked_count(asked: std.sync.Shared<std.sync.Mutex<Vec<str>>>) -> u64 { std.sync.Shared.with_mutex(asked, |mut l| l.len()) }
 
-test "a tool package is verified only when its digest came from the release" {
+test "a tool package requires a verified release digest and validates every redirect hop" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         if std.os.windows() { return }
         let temp = std.r#test.TempDir.with_prefix("gn-tool")?
@@ -264,31 +269,35 @@ test "a tool package is verified only when its digest came from the release" {
         let packs = "${std.os.env("PWD") ?? "."}/packages/os/fixtures"
         let answers: Map<str, str> = Map.new()
         answers.insert("https://github.com/a/o.7z", "$packs/one.7z")
-        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.ToolLab(answers, asked), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
+        answers.insert("https://release-assets.githubusercontent.com/o.7z", "$packs/one.7z")
+        answers.insert("https://evil.example/o.7z", "$packs/one.7z")
+        let hops: Map<str, str> = Map.new()
+        hops.insert("https://github.com/a/redirect-ok.7z", "https://release-assets.githubusercontent.com/o.7z")
+        hops.insert("https://github.com/a/redirect-evil.7z", "https://evil.example/o.7z")
+        hops.insert("https://github.com/a/redirect-http.7z", "http://github.com/a/o.7z")
+        hops.insert("https://github.com/a/loop.7z", "https://github.com/a/loop.7z")
+        provide { gn.os.Native, gn.os.Desk.Live(temp.join("private")?, "GameNode Desktop tests"), sql.sqlite.Memory, Inbox.Lab(lab), gn.net.Http.ToolLab(answers, hops, asked), Stores.Lab(lab), gn.plugin_host.Services.Nothing } { provide { gn.os.Desk.Indoors } {
             let p = gn.os.DataPaths.at(temp.join("data")?)
             let bytes = std.sys.Fs.read("$packs/one.7z")?
             let sum = std.enc.hex_str(std.crypto.sha256(bytes))
 
-            // A release without a digest: the package is kept, but it is not verified.
-            let plain = tool_release("1.0", .None)
-            let path = package_of(plain.clone(), p)?
-            assert path == gn.os.join(package_folder(p, "1.0"), "o.7z")
-            let first = cached_version(p, "1.0")
-            assert first is .Some(x) && !x.verified
-            assert asked_count(asked) == 1u64
-            let mark = std.sys.Fs.read_text("$path.sha256") ?? ""
-            assert mark.split("\n").len() == 1u64 && mark.split("\n")[0] == sum
+            // A release without a digest (or with an invalid digest) is refused before any download.
+            for bad_digest in [Option<str>.None, .Some(""), .Some("not-a-sha256")] {
+                let plain = tool_release("1.0", bad_digest)
+                assert (try { let _ = package_of(plain, p)?; false } catch { ToolError { code, .. } => code is .ChecksumMismatch })
+            }
+            assert asked_count(asked) == 0u64
 
-            // A release with the published digest: the package is verified.
+            // A release with the published digest: downloaded and marked verified.
             let published = tool_release("2.0", .Some(sum.clone()))
             let path2 = package_of(published, p)?
             let second = cached_version(p, "2.0")
             assert second is .Some(x) && x.verified
-            assert asked_count(asked) == 2u64
+            assert asked_count(asked) == 1u64
             let mark2 = std.sys.Fs.read_text("$path2.sha256") ?? ""
             assert mark2.split("\n").len() == 2u64 && mark2.split("\n")[0] == sum && mark2.split("\n")[1] == "published"
 
-            // A package of an earlier version has only the digest line, so it is not verified.
+            // A package of an earlier version has only the digest line, so it is not verified until checked against a release digest.
             let old_dir = package_folder(p, "1.5")
             std.sys.Fs.make_dir_all(old_dir.clone())?
             let old_path = gn.os.join(old_dir, "o.7z")
@@ -296,8 +305,10 @@ test "a tool package is verified only when its digest came from the release" {
             std.sys.Fs.write("$old_path.sha256", std.bytes.of_str(sum.clone()))?
             let third = cached_version(p, "1.5")
             assert third is .Some(x) && !x.verified
+            // Even when cached on disk, a release with no digest is refused.
+            assert (try { let _ = package_of(tool_release("1.5", .None), p)?; false } catch { ToolError { code, .. } => code is .ChecksumMismatch })
 
-            // The next use compares the digest with the published one, writes the claim and does not download.
+            // With a published digest, the cached package is verified and reused without downloading.
             let before = asked_count(asked)
             let old_release = tool_release("1.5", .Some(sum.clone()))
             assert package_of(old_release, p)? == old_path
@@ -307,17 +318,51 @@ test "a tool package is verified only when its digest came from the release" {
             let mark4 = std.sys.Fs.read_text("$old_path.sha256") ?? ""
             assert mark4.split("\n").len() == 2u64 && mark4.split("\n")[0] == sum && mark4.split("\n")[1] == "published"
 
-            // A package without a published digest that changed on the disk is downloaded again.
-            let changed_path = gn.os.join(package_folder(p, "1.0"), "o.7z")
-            std.sys.Fs.write(changed_path.clone(), std.bytes.of_str("changed"))?
-            assert sha_of(changed_path)? != sum
-            let before_change = asked_count(asked)
-            assert package_of(plain, p)? == changed_path
-            assert asked_count(asked) == before_change + 1u64
-            assert sha_of(changed_path)? == sum
-            let fifth = cached_version(p, "1.0")
-            assert fifth is .Some(x) && !x.verified
+            // A GitHub -> githubusercontent.com redirect succeeds after checking the hop.
+            let ok_redir = gn.contract.ToolRelease { download_url: "https://github.com/a/redirect-ok.7z", ..tool_release("2.1", .Some(sum.clone())) }
+            assert package_of(ok_redir, p)? == gn.os.join(package_folder(p, "2.1"), "o.7z")
+
+            // A redirect to an untrusted host or plain HTTP is rejected BEFORE requesting the target.
+            let bad_redir = gn.contract.ToolRelease { download_url: "https://github.com/a/redirect-evil.7z", ..tool_release("2.2", .Some(sum.clone())) }
+            assert (try { let _ = package_of(bad_redir, p)?; false } catch { ToolError { code, .. } => code is .DownloadFailed })
+            let http_redir = gn.contract.ToolRelease { download_url: "https://github.com/a/redirect-http.7z", ..tool_release("2.3", .Some(sum.clone())) }
+            assert (try { let _ = package_of(http_redir, p)?; false } catch { ToolError { code, .. } => code is .DownloadFailed })
+            let urls = std.sync.Shared.with_mutex(asked, |mut l| l.clone())
+            assert !urls.contains("https://evil.example/o.7z") && !urls.contains("http://github.com/a/o.7z")
+
+            // Redirect loops fail cleanly.
+            let loop_redir = gn.contract.ToolRelease { download_url: "https://github.com/a/loop.7z", ..tool_release("2.4", .Some(sum.clone())) }
+            assert (try { let _ = package_of(loop_redir, p)?; false } catch { ToolError { code, .. } => code is .DownloadFailed })
         } }
+    }
+}
+
+test "unzip rejects Windows reparse points and duplicate entries" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("gn-unzip-sec")?
+        defer temp.close()?
+        let a = zip.Archive.new()
+        a.put("good/OptiScaler.dll", std.bytes.of_str("ok"), .Deflated)?
+        let good_zip = temp.join("good.zip")?
+        std.sys.Fs.write(good_zip.clone(), a.to_bytes())?
+        let listed = unzip(good_zip, "")?
+        assert listed.len() == 1u64 && listed[0].size == 2u64
+
+        // Craft a zip entry with the Windows reparse point attribute (0x0400) in external_attrs.
+        let rep = zip.Archive.new()
+        rep.put("link.dll", std.bytes.of_str("target"), .Stored)?
+        let raw = rep.to_bytes()
+        // Central directory header starts with PK\x01\x02; external_attrs is at offset +38 (little-endian u32).
+        let cd: u64 = 0
+        for i in 0..raw.len() - 4u64 {
+            if raw[i] == 0x50u8 && raw[i + 1u64] == 0x4bu8 && raw[i + 2u64] == 0x01u8 && raw[i + 3u64] == 0x02u8 { cd = i; break }
+        }
+        assert cd > 0u64
+        raw[cd + 38u64] = 0x00u8
+        raw[cd + 39u64] = 0x04u8
+        let rep_zip = temp.join("reparse.zip")?
+        std.sys.Fs.write(rep_zip.clone(), raw)?
+        assert (try { let _ = unzip(rep_zip, "")?; false } catch { ToolError { code, text } => code is .BadPackage && text.contains("symbolic link") })
     }
 }
 

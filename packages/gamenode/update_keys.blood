@@ -1,6 +1,9 @@
 /// The public keys (Ed25519, in base64) of the updates that this app accepts: the key of today, and the next one.
-/// If both are empty the app does not look for updates, and About says so. Only `scripts/gnb release-key`
-/// makes a key; docs/releasing.md says how, and how to change it. A private key never goes in the repository.
+/// Stable and nightly use separate key pairs so compromising nightly cannot sign stable updates.
+/// If both keys for a channel are empty, that channel does not look for updates, and About says so.
+/// Only `scripts/gnb release-key` makes a key; docs/releasing.md says how, and how to change it.
+/// A private key never goes in the repository.
 namespace gamenode
 
 pub const UPDATE_KEYS: [str; 2] = ["RbthioCqK/J16kw7kWU/dsyo5pv4MtDxQ5yQnzfo00M=", ""]
+pub const NIGHTLY_UPDATE_KEYS: [str; 2] = ["kUHv7ZXPWTfOE8D0ezONKz7BulA7UVZyoi7/WWEzoEQ=", ""]

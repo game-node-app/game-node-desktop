@@ -4,9 +4,9 @@
 # uses no secret. Nightly builds are in nightly.yml.
 #
 # Secrets, in the environment `release` (docs/releasing.md):
-#   GAMENODE_UPDATE_KEY    the private key file that signs update.json. A release needs it
-#   GAMENODE_SIGN_COMMAND  optional: the command that signs a Windows program; it gets the path as its last word. It is
-#                          used when the variable SIGN_WINDOWS of the repository is "true"
+#   GAMENODE_UPDATE_KEY    the stable Ed25519 private key file that signs update.json and SHA256SUMS.txt
+#   GAMENODE_SIGN_COMMAND  optional: the command that signs a Windows program; it gets the path as its last word. Used
+#                          only in the isolated `sign-windows` job when repository variable SIGN_WINDOWS is "true"
 name: Release
 
 on:
@@ -92,8 +92,7 @@ jobs:
     if: needs.plan.outputs.pending == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
-    # The environment has the signing command. Without one, or for a rehearsal, this job needs no secret.
-    environment: ${{ vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) && 'release' || '' }}
+    # Compilation never receives signing credentials or update keys.
     strategy:
       matrix:
         system: [linux, windows]
@@ -118,28 +117,82 @@ jobs:
       - name: Build for Linux
         if: matrix.system == 'linux'
         run: scripts/gnb stage --release --archive
-      # `scripts/gnb stage` signs each program with the command in GNB_SIGN and says so.
-      - name: Build for Windows
-        if: matrix.system == 'windows'
+      - name: Build for Windows (unsigned archive)
+        if: matrix.system == 'windows' && !(vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)))
         env:
           GNB_MSI: "1"
-          GNB_SIGN: ${{ vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) && secrets.GAMENODE_SIGN_COMMAND || '' }}
-        run: |
-          scripts/gnb stage --windows --release --archive | tee "$RUNNER_TEMP/stage.txt"
-          if [[ -n $GNB_SIGN ]]; then
-            for end in 'Setup-[^/]*\.exe' '[^/]*\.msi'; do
-              grep -qE "^signed .*/GameNode-Desktop-$end\$" "$RUNNER_TEMP/stage.txt" || { echo "::error::a file for Windows was not signed"; exit 1; }
-            done
-            touch dist/signed
-          fi
+        run: scripts/gnb stage --windows --release --archive
+      - name: Stage for Windows (to be signed separately)
+        if: matrix.system == 'windows' && vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
+        run: scripts/gnb stage --windows --release --with-setup
       - name: Compare the version in the package
         env:
           SYSTEM: ${{ matrix.system }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: test "$(head -n 1 "dist/$SYSTEM/GameNode/assets/version.txt")" = "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.system == 'linux' || !(vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)))
         with:
           name: package-${{ matrix.system }}
+          path: |
+            dist/GameNode-Desktop-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.system == 'windows' && vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
+        with:
+          name: stage-windows
+          path: |
+            dist/windows/GameNode
+            dist/setup/GameNode-Desktop-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  sign-windows:
+    name: Sign Windows package
+    needs: [plan, tests, build]
+    if: needs.plan.outputs.pending == 'true' && vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+      - uses: ./.github/actions/setup
+        with:
+          cache: "false"
+          system-deps: minimal
+          native-deps: "false"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stage-windows
+          path: dist
+      - name: Install the packaging programs
+        run: sudo apt-get install -q -y --no-install-recommends wixl msitools
+      - name: Sign Windows binaries and installers
+        env:
+          GNB_MSI: "1"
+          GNB_SIGN: ${{ secrets.GAMENODE_SIGN_COMMAND }}
+        run: |
+          if [[ -z $GNB_SIGN ]]; then
+            echo "::error::SIGN_WINDOWS is true but GAMENODE_SIGN_COMMAND is empty in environment release"
+            exit 1
+          fi
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/gnb sign-windows | tee "$RUNNER_TEMP/sign.txt"
+          for end in 'Setup-[^/]*\.exe' '[^/]*\.msi'; do
+            grep -qE "^signed .*/GameNode-Desktop-$end\$" "$RUNNER_TEMP/sign.txt" || { echo "::error::a file for Windows was not signed"; exit 1; }
+          done
+          touch dist/signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-windows
           path: |
             dist/GameNode-Desktop-*
             dist/signed
@@ -149,8 +202,8 @@ jobs:
 
   publish:
     name: Publish the release
-    if: needs.plan.outputs.pending == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
-    needs: [plan, tests, build]
+    if: always() && needs.plan.outputs.pending == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) && needs.tests.result == 'success' && needs.build.result == 'success' && (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped')
+    needs: [plan, tests, build, sign-windows]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: release
@@ -181,7 +234,7 @@ jobs:
           pattern: package-*
           path: dist
           merge-multiple: true
-      - name: Make the update information
+      - name: Make the update information, checksums, and signatures
         env:
           UPDATE_KEY: ${{ secrets.GAMENODE_UPDATE_KEY }}
         run: |
@@ -195,8 +248,6 @@ jobs:
           (umask 077 && printf '%s' "$UPDATE_KEY" > "$key")
           unset UPDATE_KEY
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/gnb release-info --channel stable --key "$key"
-      - name: Collect the files and write the notes
-        run: |
           mkdir "$RUNNER_TEMP/release"
           setup="GameNode-Desktop-Setup-$VERSION.exe"
           msi="GameNode-Desktop-$VERSION.msi"
@@ -209,6 +260,12 @@ jobs:
           if [[ ! -f ${update[0]} || ! -f ${update[1]} ]]; then echo "::error::dist/update.json or its signature is missing"; exit 1; fi
           cp "${update[@]}" "$RUNNER_TEMP/release/"
           (cd "$RUNNER_TEMP/release" && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS.txt" && mv "$RUNNER_TEMP/SHA256SUMS.txt" .)
+          scripts/gnb release-sign-sums --channel stable --key "$key" "$RUNNER_TEMP/release/SHA256SUMS.txt"
+      - name: Write the notes
+        run: |
+          setup="GameNode-Desktop-Setup-$VERSION.exe"
+          msi="GameNode-Desktop-$VERSION.msi"
+          image="GameNode-Desktop-x86_64.AppImage"
           {
             # The first release has only the notes that a person wrote.
             if [[ -f release-notes/$VERSION.md ]]; then cat "release-notes/$VERSION.md"; else cat "release-notes/$VERSION.en.txt"; fi

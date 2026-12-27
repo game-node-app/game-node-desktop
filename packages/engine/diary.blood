@@ -38,6 +38,7 @@ fn diary_open(mut c: Core, key: str) {
     c.diary = Diary { key: key.clone(), searches: c.diary.searches, serial: c.diary.serial }
     let store = gn.contract.provider_of(key)
     let (_, id) = ach_place(c, key)
+    show_history(mut c, key)
     diary_unlocks(mut c, store, id)
     ach_want_key(mut c, key, .Selected)
     diary_look(mut c, key)

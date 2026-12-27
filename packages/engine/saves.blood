@@ -287,10 +287,22 @@ fn load_history(mut c: Core, id: str) {
     lane(mut c, .ReadHistory { id: id.clone(), list, metas: c.local.metas.filter(|m| m.installation == id) })
 }
 
+/// Reads the copies of the game that a page shows, when they are not here yet. The copies are only of one game at a time.
+fn show_history(mut c: Core, key: str) {
+    if key.is_empty() { return }
+    let id = saves_owner(c, gn.contract.owner_key(key))
+    if id == c.local.history_of || save_of(c, id) is .None { return }
+    // Walking through the library leaves only the last game to read.
+    c.local.lane.retain(|j| !(j is .ReadHistory { .. }))
+    c.local.history_of = ""
+    load_history(mut c, id)
+}
+
 fn history_read(mut c: Core, id: str, versions: Vec<gn.contract.BackupVersion>) {
     if !c.m.selected_keys().is_empty() && saves_owner(c, c.m.selected_keys()[0]) != id && saves_owner(c, c.diary.key) != id { return }
     let sum: u64 = 0
     for v in versions { sum += v.bytes }
+    c.local.history_of = id.clone()
     c.snap.local.versions = versions.clone()
     c.snap.local.history_bytes = sum
     c.snap.local.history_count = versions.len()

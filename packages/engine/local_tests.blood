@@ -170,6 +170,15 @@ test "saves are copied, listed and brought back" {
             c.handle(.Command(.Local(.BackUp(id.clone()))))
             settle_all(mut c, lab)
             assert c.snap.local.jobs[2].state is .Unchanged && c.snap.local.versions.len() == 2u64
+            // After a restart nothing is read yet. The page of the game reads the copies, once.
+            c.snap.local.versions = []
+            c.local.history_of = ""
+            c.m.layout.detail_open = true
+            c.handle(.Command(.Library(.Select { key: "manual:$id", mode: .Replace })))
+            settle_all(mut c, lab)
+            assert c.snap.local.versions.len() == 2u64 && c.local.history_of == id
+            c.handle(.Command(.Library(.Select { key: "manual:$id", mode: .Replace })))
+            assert !c.local.lane_busy && c.local.lane.is_empty()
             // The first copy comes back, and the present files are kept beside it.
             c.handle(.Command(.Local(.PreviewRestore { installation: id.clone(), backup: c.snap.local.versions[1].id.clone() })))
             settle_all(mut c, lab)

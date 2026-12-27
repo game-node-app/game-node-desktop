@@ -450,7 +450,10 @@ fn command(mut c: Core, move x: gn.contract.Command) {
         .Library(input) => {
             if input is .RemoveEntry { key, allow_rediscovery } { if gn.contract.is_manual_key(key) { local_input(mut c, .Remove { id: gn.contract.store_id_of(key), allow_rediscovery }); return }; if gn.contract.is_emulated_key(key) { remove_emulated(mut c, gn.contract.store_id_of(key)); return } }
             if input.is_text_edit() { c.snap.edits += 1u64 }
+            let shown = input is .Select { .. } | .SetDetailOpen(_)
             c.m.apply(input)
+            let keys = c.m.selected_keys()
+            if shown && c.m.layout.detail_open && keys.len() == 1u64 && gn.contract.is_manual_key(keys[0]) { show_history(mut c, keys[0]) }
         }
         .Auth(input) => { c.auth.apply(input, c.nonce); c.nonce = "" }
         .Local(input) => local_input(mut c, input)

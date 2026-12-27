@@ -58,6 +58,8 @@ pub struct Local {
     no_saves: Vec<str> = []
     /// The emulated game whose saves are on the screen.
     saves_shown: str = ""
+    /// The owner of the copies in the snapshot.
+    history_of: str = ""
     settings: gn.contract.BackupSettings = gn.contract.BackupSettings {}
     inferred: Map<str, gn.store.Inferred> = Map.new()
     /// Another change of the games is under way.

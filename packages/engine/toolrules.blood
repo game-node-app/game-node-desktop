@@ -153,17 +153,18 @@ pub fn read_releases(t: GameTool, channel: gn.contract.ToolChannel, text: str) -
         let .Some(a) = picked else { continue }
         let tag = d.tag_name.trim()
         let version = if tag.starts_with("v") || tag.starts_with("V") { tag[1..tag.len()].clone() } else { tag.clone() }
-        let given = gn.text.lower(match a.digest { .Some(x) => x.trim().clone(), .None => "" }).replace("sha256:", "")
+        let raw_digest = gn.text.lower(match a.digest { .Some(x) => x.trim().clone(), .None => "" })
+        let given = if raw_digest.starts_with("sha256:") { raw_digest[7u64..raw_digest.len()].clone() } else { raw_digest }
         let sha = if is_digest(given) { Option.Some(given) } else { digest_in(match d.body { .Some(b) => b.clone(), .None => "" }, a.name) }
         out.push(gn.contract.ToolRelease { tool_id: t.id.clone(), channel: channel.clone(), version, tag_name: d.tag_name.clone(), published_at: match d.published_at { .Some(p) => p.clone(), .None => "" }, download_url: a.browser_download_url.clone(), asset_name: a.name.clone(), size_bytes: a.size, sha256: sha })
     }
     .Some(out)
 }
 
-/// The app downloads tools only from GitHub.
+/// The app downloads tools only from GitHub over HTTPS without embedded credentials or custom ports.
 pub fn from_github(url: str) -> bool {
     let u = try { gn.net.Url.parse(url)? } catch { _ => return false }
-    u.scheme == "https" && (u.host == "github.com" || u.host == "api.github.com" || u.host.ends_with(".githubusercontent.com"))
+    u.scheme == "https" && u.username.is_empty() && u.password is .None && u.port is .None && (u.host == "github.com" || u.host == "api.github.com" || u.host.ends_with(".githubusercontent.com"))
 }
 
 /// A package in the download folder.

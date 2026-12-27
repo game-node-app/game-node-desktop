@@ -4,6 +4,8 @@
 namespace gn.engine
 
 const PACKAGE_LIMIT: u64 = 2_147_483_648
+const MAX_ARCHIVE_ENTRIES: u64 = 65_536
+const MAX_REDIRECTS: u64 = 5
 const LOOK_LIMIT: u64 = 10_000
 const RECORD: str = "record.json"
 
@@ -182,18 +184,26 @@ fn sha_of(path: str) -> str needs { std.sys.Fs } fails { ToolError } {
     std.enc.hex_str(std.crypto.sha256(bytes))
 }
 
+fn is_redirect_status(status: u32) -> bool {
+    status == 301u32 || status == 302u32 || status == 303u32 || status == 307u32 || status == 308u32
+}
+
 /// The package of a release on this PC; it comes from GitHub when it is not there or not whole.
+/// Every release must provide a valid SHA-256 digest before download or deployment, and every
+/// redirect hop is validated against `from_github` before fetching the next target.
 fn package_of(r: gn.contract.ToolRelease, p: gn.os.DataPaths) -> str needs { gn.net.Http, gn.os.Desk, std.sys.Fs, std.sys.Random } fails { ToolError } {
     let name = r.asset_name
     if name.is_empty() || name != path_part(name) || name.ends_with(".sha256") { fail ToolError { code: .DownloadFailed, text: "Download failed: Invalid download file name: $name" } }
+    let given = match r.sha256 { .Some(s) => gn.text.lower(s.trim()), .None => "" }
+    if !is_digest(given) {
+        fail ToolError { code: .ChecksumMismatch, text: "Checksum verification failed: release ${r.version} has no verified SHA-256 digest" }
+    }
     let dir = gn.os.join(gn.os.join(gn.os.join(p.tools_cache_dir(), path_part(r.tool_id)), channel_word(r.channel)), path_part(r.version))
     let path = gn.os.join(dir, name)
     let mark = "$path.sha256"
-    let given = match r.sha256 { .Some(s) => s.clone(), .None => "" }
     if there(path) {
-        let expected = if given.is_empty() { mark_digest(mark) } else { given.clone() }
-        if !expected.is_empty() && sha_of(path)? == expected {
-            if !given.is_empty() { let _ = try { std.sys.Fs.write(mark, std.bytes.of_str(mark_text(given.clone(), true)))?; true } catch { _ => false } }
+        if sha_of(path)? == given {
+            let _ = try { std.sys.Fs.write(mark, std.bytes.of_str(mark_text(given.clone(), true)))?; true } catch { _ => false }
             return path
         }
         try { std.sys.Fs.remove(path)? } catch { _ => fail trouble("an old download could not be removed") }
@@ -203,13 +213,29 @@ fn package_of(r: gn.contract.ToolRelease, p: gn.os.DataPaths) -> str needs { gn.
     let coming = gn.os.join(dir, "part-${random_text(6u64)}-$name.part")
     try { std.sys.Fs.make_dir_all(dir)? } catch { _ => fail trouble("the download folder could not be made") }
     let sum = try {
-        let answer = try { gn.net.Http.send(gn.net.Request { url: r.download_url.clone(), file: coming.clone(), redirects: 5u64, max_bytes: 1_073_741_824u64, total_ms: 900_000 })? } catch { e => fail ToolError { code: .DownloadFailed, text: "Download failed: ${e.why}" } }
-        if !answer.ok() { fail ToolError { code: .DownloadFailed, text: "Download failed: HTTP ${answer.status} downloading ${r.download_url}" } }
-        if !from_github(if answer.url.is_empty() { r.download_url } else { answer.url }) { fail ToolError { code: .DownloadFailed, text: "Download failed: Untrusted or forbidden download URL: ${answer.url}" } }
+        let url = r.download_url.clone()
+        let hops: u64 = 0
+        loop {
+            if !from_github(url) { fail ToolError { code: .DownloadFailed, text: "Download failed: Untrusted or forbidden download URL: $url" } }
+            let answer = try { gn.net.Http.send(gn.net.Request { url: url.clone(), file: coming.clone(), redirects: 0u64, max_bytes: 1_073_741_824u64, total_ms: 900_000 })? } catch { e => fail ToolError { code: .DownloadFailed, text: "Download failed: ${e.why}" } }
+            if is_redirect_status(answer.status) {
+                let _ = try { std.sys.Fs.remove(coming)?; true } catch { _ => false }
+                if hops >= MAX_REDIRECTS { fail ToolError { code: .DownloadFailed, text: "Download failed: Too many redirects downloading ${r.download_url}" } }
+                let .Some(to) = answer.header("location") else { fail ToolError { code: .DownloadFailed, text: "Download failed: Redirect without Location header from $url" } }
+                let next = try { gn.net.Url.parse(url)?.join(to)?.to_str() } catch { _ => fail ToolError { code: .DownloadFailed, text: "Download failed: Invalid redirect URL from $url" } }
+                if !from_github(next) { fail ToolError { code: .DownloadFailed, text: "Download failed: Untrusted or forbidden download URL: $next" } }
+                url = next
+                hops += 1u64
+                continue
+            }
+            if !answer.ok() { fail ToolError { code: .DownloadFailed, text: "Download failed: HTTP ${answer.status} downloading $url" } }
+            if !from_github(if answer.url.is_empty() { url } else { answer.url }) { fail ToolError { code: .DownloadFailed, text: "Download failed: Untrusted or forbidden download URL: ${answer.url}" } }
+            break
+        }
         let sum = sha_of(coming)?
-        if !given.is_empty() && sum != given { fail ToolError { code: .ChecksumMismatch, text: "Checksum mismatch for $path: expected $given, actual $sum" } }
+        if sum != given { fail ToolError { code: .ChecksumMismatch, text: "Checksum mismatch for $path: expected $given, actual $sum" } }
         let _ = unpack(coming, "", name)?
-        try { std.sys.Fs.rename(coming, path)?; std.sys.Fs.write(mark, std.bytes.of_str(mark_text(sum.clone(), !given.is_empty())))? } catch { _ => fail trouble("the download could not be kept") }
+        try { std.sys.Fs.rename(coming, path)?; std.sys.Fs.write(mark, std.bytes.of_str(mark_text(sum.clone(), true)))? } catch { _ => fail trouble("the download could not be kept") }
         sum
     } catch { e => { let _ = try { std.sys.Fs.remove(coming)?; true } catch { _ => false }; fail e } }
     let _ = sum
@@ -228,24 +254,35 @@ fn unpack(path: str, dest: str, name: str) -> Vec<gn.os.Packed> needs { gn.os.De
 fn unzip(path: str, dest: str) -> Vec<gn.os.Packed> needs { std.sys.Fs } fails { ToolError } {
     let options = zip.Options { max_archive_bytes: 1_073_741_824u64, max_entry_bytes: 536_870_912u64, max_inflated_bytes: PACKAGE_LIMIT, max_inflate_bytes: 536_870_912u64 }
     let out: Vec<gn.os.Packed> = []
+    let seen: Set<str> = Set.new()
     try {
         let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(path)?, options)?
         let total: u64 = 0
         let count = archive.entries().len()
+        if count > MAX_ARCHIVE_ENTRIES { fail ToolError { code: .BadPackage, text: "Archive extraction failed: archive has too many entries" } }
         for n in 0..count {
             let e = archive.entries()[n].clone()
             let folder = e.path.ends_with("/") || e.path.ends_with("\\")
             let name = gn.contract.cut_slashes(gn.contract.slashes(e.path))
             for part in name.split("/") { if part.is_empty() || part == "." || part == ".." || part != path_part(part) { fail ToolError { code: .BadPackage, text: "Archive extraction failed: forbidden path in the archive" } } }
-            if (e.external_attrs >> 16u32) & 0xf000u32 == 0xa000u32 { fail ToolError { code: .BadPackage, text: "Archive extraction failed: symbolic link in the archive" } }
-            total += e.uncompressed_size
-            if total > PACKAGE_LIMIT { fail ToolError { code: .BadPackage, text: "Archive extraction failed: archive exceeds the extraction limit" } }
-            out.push(gn.os.Packed { path: name.clone(), size: e.uncompressed_size, folder })
+            let is_posix_symlink = ((e.external_attrs >> 16u32) & 0xf000u32) == 0xa000u32
+            let is_win_reparse = (e.external_attrs & 0x0400u32) != 0u32
+            if is_posix_symlink || is_win_reparse { fail ToolError { code: .BadPackage, text: "Archive extraction failed: symbolic link in the archive" } }
+            if folder {
+                out.push(gn.os.Packed { path: name.clone(), size: 0u64, folder: true })
+                if !dest.is_empty() { std.sys.Fs.make_dir_all(gn.os.join(dest, name))? }
+                continue
+            }
+            if !seen.insert(gn.text.lower(name)) { fail ToolError { code: .BadPackage, text: "Archive extraction failed: duplicate file in the archive" } }
+            let data = archive.bytes_at(n, options)?
+            let actual = data.len()
+            if actual > PACKAGE_LIMIT - total { fail ToolError { code: .BadPackage, text: "Archive extraction failed: archive exceeds the extraction limit" } }
+            total += actual
+            out.push(gn.os.Packed { path: name.clone(), size: actual, folder: false })
             if dest.is_empty() { continue }
             let to = gn.os.join(dest, name)
-            if folder { std.sys.Fs.make_dir_all(to)?; continue }
             std.sys.Fs.make_dir_all(gn.contract.folder_of(to))?
-            std.sys.Fs.write(to, archive.bytes_at(n, options)?)?
+            std.sys.Fs.write(to, data)?
         }
     } catch {
         ToolError { text, code } => fail ToolError { code, text }

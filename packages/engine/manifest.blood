@@ -451,7 +451,7 @@ pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "
                 if !safe_file_rule(path, data_dir, prefix) { skip = true; continue }
                 skip = false
                 kept_rules += 1u64
-                files_buf.push("    ${quoted(path)}${line[after..line.len()]}\n")
+                files_buf.push("    ${quoted(whole_folder(path))}${line[after..line.len()]}\n")
             } else if !skip {
                 files_buf.push("  $line\n")
             }
@@ -477,8 +477,15 @@ pub fn execution_rules(title: str, definition: str, root: str, data_dir: str = "
     .Some(out)
 }
 
-/// The rules for one folder or file that the user picked. Ludusavi takes a folder with everything in it, but
-/// `folder/**` names only the folders below it and leaves out the files that lie in the folder itself.
+/// Ludusavi takes a folder with everything in it, but `folder/**` names only the folders below it and leaves out the
+/// files that lie in the folder itself. Rules with `/**` come from emulators, the list of games and older profiles.
+fn whole_folder(path: str) -> str {
+    let out = path.clone()
+    while out.ends_with("/**") { out = out[0u64..out.len() - 3u64].clone() }
+    if out.is_empty() { path.clone() } else { out }
+}
+
+/// The rules for one folder or file that the user picked.
 pub fn own_rules(path: str) -> str { "files:\n  ${quoted(literal_path(path))}: {}\n" }
 
 /// Where the manifest is: a newer copy in the data folder, else the one that came with the program.

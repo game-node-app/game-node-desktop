@@ -55,6 +55,7 @@ jobs:
           version=$(sed -n 's/^version=//p' "$RUNNER_TEMP/plan.txt")
           GNB_VERSION="$version" scripts/gnb release-check --channel nightly
       # The other jobs build this source, so the version and notes are decided only once, also when a job runs again.
+      # An artifact of one folder keeps only what is in the folder, so each download names `release-notes` again.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: source
@@ -86,6 +87,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: source
+          path: release-notes
       # No cache: only this source and the files with a known sum are in a release.
       - uses: ./.github/actions/setup
         with:
@@ -151,6 +153,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: source
+          path: release-notes
       - uses: ./.github/actions/setup
         with:
           cache: "false"
@@ -209,6 +212,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: source
+          path: release-notes
       - uses: ./.github/actions/setup
         with:
           cache: "false"

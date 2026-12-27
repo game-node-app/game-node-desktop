@@ -32,8 +32,21 @@ test "the signature is one of the key, over the domain and the text" {
     let key = std.crypto.ed25519_public(test_seed())
     assert std.crypto.ed25519_verify_bytes(key, std.bytes.of_str("${UPDATE_DOMAIN}text"), mark) is .Valid
     assert !(std.crypto.ed25519_verify_bytes(key, std.bytes.of_str("${UPDATE_DOMAIN}texT"), mark) is .Valid)
+    // Nightly uses another domain, so a stable app never accepts its manifest.
+    let night = signature_with("text", test_seed(), channel_domain("nightly"))
+    let nm = std.enc.base64_decode_vec(std.bytes.of_str(night.trim()), .Standard) ?? []
+    assert std.crypto.ed25519_verify_bytes(key, std.bytes.of_str("${NIGHTLY_DOMAIN}text"), nm) is .Valid
+    assert !(std.crypto.ed25519_verify_bytes(key, std.bytes.of_str("${UPDATE_DOMAIN}text"), nm) is .Valid)
+    assert channel_domain("stable") == UPDATE_DOMAIN && channel_domain("nightly") != UPDATE_DOMAIN
     // The app tests this same pair, so both sides stay equal.
     assert public_of(test_seed()) == "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+}
+
+test "Windows package versions are numeric and always go forward" {
+    assert windows_commas("0.6.0") == "0,6,0,65535" && windows_dotted("0.6.0") == "0.6.0.65535"
+    assert windows_commas("0.6.0-nightly.20261226120000") == "0,6,0,1"
+    assert windows_dotted("0.6.0-nightly.20261226120000").starts_with("0.6.0.")
+    assert (std.num.parse_u64(windows_dotted("0.6.0-nightly.20261226120000").split(".")[3]) ?? 0u64) < (std.num.parse_u64(windows_dotted("0.6.0").split(".")[3]) ?? 0u64)
 }
 
 test "a key file is read, and a bad one is not shown" {

@@ -153,8 +153,9 @@ fn words() needs { sql.Db } fails { sql.Error } {
     let locales: Vec<gn.contract.LocalePreference> = [.System, .En, .PtBr]
     let starts: Vec<gn.contract.StartScopePreference> = [.Last, .All, .Installed, .Favorites, .Recent, .Home]
     let channels: Vec<gn.contract.ToolChannel> = [.Stable, .Nightly]
+    let app_channels: Vec<gn.contract.UpdateChannel> = [.Stable, .Nightly]
     for n in 0..6u64 {
-        let s = gn.contract.Settings { preferences: gn.contract.AppPreferences { locale: locales[n % 3u64], start_scope: starts[n], tool_default_channel: channels[n % 2u64], shared_excluded: ["a", "b"], start_with_windows: n % 2u64 == 0u64, show_status_bar: n % 2u64 == 1u64, session_recap: n % 2u64 == 1u64, update_auto_check: n % 2u64 == 0u64 }, window: if n == 4u64 { .None } else { .Some(gn.contract.WindowGeometry { x: .Some(-5), y: .None, width: 900u32, height: 600u32, maximized: true }) } }
+        let s = gn.contract.Settings { preferences: gn.contract.AppPreferences { locale: locales[n % 3u64], start_scope: starts[n], tool_default_channel: channels[n % 2u64], update_channel: app_channels[n % 2u64], shared_excluded: ["a", "b"], start_with_windows: n % 2u64 == 0u64, show_status_bar: n % 2u64 == 1u64, session_recap: n % 2u64 == 1u64, update_auto_check: n % 2u64 == 0u64 }, window: if n == 4u64 { .None } else { .Some(gn.contract.WindowGeometry { x: .Some(-5), y: .None, width: 900u32, height: 600u32, maximized: true }) } }
         write([.Settings(s.clone())])?
         assert load_start()?.settings == s
     }
@@ -500,7 +501,7 @@ fn older(scope: str) -> gn.contract.AppPreferences needs { sql.Db } fails { sql.
 }
 fn older_settings() needs { sql.Db } fails { sql.Error } {
     let p = older("all")?
-    assert p.session_recap && !p.start_with_windows && !p.close_to_tray && p.locale is .PtBr && p.start_scope is .All
+    assert p.session_recap && !p.start_with_windows && !p.close_to_tray && p.locale is .PtBr && p.start_scope is .All && p.update_channel is .Stable
 }
 /// Who did not choose a scope sees the first page.
 fn older_start() needs { sql.Db } fails { sql.Error } { assert older("last")?.start_scope is .Home }

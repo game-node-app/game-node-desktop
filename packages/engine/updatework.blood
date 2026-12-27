@@ -11,6 +11,9 @@ namespace gn.engine
 
 /// `packages/devtool/release.blood` has the same text.
 const UPDATE_DOMAIN: str = "GameNode/app-update/v1\0"
+const NIGHTLY_DOMAIN: str = "GameNode/app-update/v1\0nightly"
+
+pub fn update_domain(channel: gn.contract.UpdateChannel) -> str { match channel { .Stable => UPDATE_DOMAIN.clone(), .Nightly => NIGHTLY_DOMAIN.clone() } }
 const UPDATE_INFO: str = "update.json"
 const INFO_MOST: u64 = 65_536
 const SIGNATURE_MOST: u64 = 512
@@ -24,12 +27,12 @@ const UPDATE_SLOT: u64 = 1
 const UPDATE_LOOK: i64 = 200
 
 /// What a worker must know about this copy of the app.
-pub struct UpdateAsk { pub base: str, pub keys: Vec<str>, pub version: str, pub windows: bool, pub exe: str, pub image: bool = false, pub paths: gn.os.DataPaths }
+pub struct UpdateAsk { pub base: str, pub channel: gn.contract.UpdateChannel = .Stable, pub keys: Vec<str>, pub version: str, pub windows: bool, pub exe: str, pub image: bool = false, pub paths: gn.os.DataPaths }
 
 pub enum UpdateJob {
     /// Removes what older downloads left.
     Clean(gn.os.DataPaths)
-    Check(UpdateAsk)
+    Check { seq: u64, ask: UpdateAsk }
     /// `offered` is the version that the user saw.
     Fetch { seq: u64, ask: UpdateAsk, offered: str }
     Install { seq: u64, ask: UpdateAsk, file: UpdateFile }
@@ -39,7 +42,7 @@ pub enum UpdateJob {
 
 pub enum UpdateEvent {
     /// `.Ok(.None)` when this is the newest version.
-    Checked { installed: bool, result: Result<Option<UpdateOffer>, gn.contract.UpdateTrouble> }
+    Checked { seq: u64, installed: bool, result: Result<Option<UpdateOffer>, gn.contract.UpdateTrouble> }
     Progress { seq: u64, received: u64 }
     Fetched { seq: u64, result: Result<(UpdateOffer, UpdateFile), gn.contract.UpdateTrouble> }
     Installed { seq: u64, trouble: Option<gn.contract.UpdateTrouble> }
@@ -58,10 +61,10 @@ fn told(move e: UpdateEvent) needs { Inbox } { Inbox.put(.Update(move e)) }
 pub fn update_job(j: UpdateJob) needs { Inbox, gn.net.Http, gn.os.Desk, gn.os.Native, std.sys.Fs } {
     match j {
         .Clean(paths) => clean_updates(paths)
-        .Check(ask) => {
+        .Check { seq, ask } => {
             let installed = !installed_in(ask).is_empty()
             let result: Result<Option<UpdateOffer>, gn.contract.UpdateTrouble> = try { .Ok(match newest_update(ask)? { .Some(x) => .Some(x.0.clone()), .None => .None }) } catch { why => .Err(why) }
-            told(.Checked { installed, result })
+            told(.Checked { seq, installed, result })
         }
         .Install { seq, ask, file } => {
             let trouble: Option<gn.contract.UpdateTrouble> = try { run_installer(ask, file)?; .None } catch { why => .Some(why) }
@@ -101,7 +104,7 @@ fn small_file(ask: UpdateAsk, name: str, most: u64) -> Vec<u8> needs { gn.net.Ht
 /// The newest version when it is newer than this one, and its file for this system.
 fn newest_update(ask: UpdateAsk) -> Option<(UpdateOffer, UpdateFile)> needs { gn.net.Http } fails { gn.contract.UpdateTrouble } {
     let text = small_file(ask, UPDATE_INFO, INFO_MOST)?
-    read_update(text, small_file(ask, "$UPDATE_INFO.sig", SIGNATURE_MOST)?, ask.keys, ask.version, ask.windows)?
+    read_update(text, small_file(ask, "$UPDATE_INFO.sig", SIGNATURE_MOST)?, ask.keys, ask.version, ask.windows, update_domain(ask.channel))?
 }
 
 fn plain_file(name: str, end: str) -> bool {
@@ -122,10 +125,10 @@ fn clean_notes(text: str) -> str {
 }
 
 /// Checks the signature first, and then reads the description. `.path` of the file is only its name.
-pub fn read_update(text: Vec<u8>, signature: Vec<u8>, keys: Vec<str>, version: str, windows: bool) -> Option<(UpdateOffer, UpdateFile)> fails { gn.contract.UpdateTrouble } {
+pub fn read_update(text: Vec<u8>, signature: Vec<u8>, keys: Vec<str>, version: str, windows: bool, domain: str) -> Option<(UpdateOffer, UpdateFile)> fails { gn.contract.UpdateTrouble } {
     let line = std.text.from_utf8(signature.clone()) ?? ""
     let mark = std.enc.base64_decode_vec(std.bytes.of_str(line.trim()), .Standard) ?? []
-    if !keys.any(|k| gn.plugin_pack.signed(UPDATE_DOMAIN, text, mark, k)) { fail gn.contract.UpdateTrouble.Signature }
+    if !keys.any(|k| gn.plugin_pack.signed(domain.clone(), text, mark, k)) { fail gn.contract.UpdateTrouble.Signature }
     let u = try { std.json.Cursor.new(text).decode<RawUpdate>()? } catch { std.json.Bad { .. } => fail gn.contract.UpdateTrouble.Unreadable }
     if u.schema != 1u64 || !gn.plugin.valid_version(u.version) || u.date.len() > 10u64 || u.notes.en.len() > NOTES_MOST || u.notes.pt.len() > NOTES_MOST { fail gn.contract.UpdateTrouble.Unreadable }
     // An old description with a good signature must not bring an old version back.

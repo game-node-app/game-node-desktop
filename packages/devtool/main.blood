@@ -130,7 +130,7 @@ fn task(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std
         "deps" => { only(rest, ["--windows-sdk"])?; native_deps(has(rest, "--windows-sdk"))? }
         "stage" => { only(rest, ["--windows", "--release", "--no-build", "--archive"])?; stage(rest)? }
         "install" => install(rest)?
-        "version" => { only(rest, [])?; say(VERSION) }
+        "version" => { only(rest, [])?; say(version()) }
         "release-key" => { if rest.len() != 1u64 || rest[0].starts_with("-") { fail stop(USE) }; release_key(rest[0])? }
         "release-info" => release_info(rest)?
         "release-check" => release_check(rest)?

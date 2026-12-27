@@ -4,8 +4,14 @@
 namespace gn.dev
 
 /// The bytes before the signed text, so that a signature for the app is good for nothing else.
-/// `gn.engine` has the same text.
+/// `gn.engine` has the same text. Nightly builds use their own domain, so a stable app never accepts one.
 pub const UPDATE_DOMAIN: str = "GameNode/app-update/v1\0"
+pub const NIGHTLY_DOMAIN: str = "GameNode/app-update/v1\0nightly"
+
+pub fn channel_domain(channel: str) -> str { if channel == "nightly" { NIGHTLY_DOMAIN.clone() } else { UPDATE_DOMAIN.clone() } }
+
+/// The version of this build: `GNB_VERSION` overrides the source constant for nightly builds.
+pub fn version() -> str needs { std.sys.Env } { let given = std.os.env("GNB_VERSION") ?? ""; if given.is_empty() { VERSION.clone() } else { given } }
 /// Where the app has the public keys that it accepts.
 const KEYS_FILE: str = "packages/gamenode/update_keys.blood"
 /// The key file itself, for a computer that builds the releases and keeps it as a secret.
@@ -30,13 +36,19 @@ pub struct ReleaseNotes { pub en: str, pub pt: str }
 pub struct ReleaseInfo { pub schema: u64 = 1, pub version: str, pub date: str, pub notes: ReleaseNotes, pub files: Map<str, ReleaseFile> }
 
 /// The .msi. The updates of the app never use it: it runs the setup program that is inside.
-pub const MSI_NAME: str = "GameNode-Desktop-$VERSION.msi"
+pub fn msi_name() -> str needs { std.sys.Env } { "GameNode-Desktop-${version()}.msi" }
 /// With "1", `stage --windows --archive` stops when it cannot make the .msi.
 const MUST_MSI: str = "GNB_MSI"
 
-/// The names of the two files that the app installs as an update. The AppImage has no version in its name, because an
-/// update puts the new one in the place of the old one.
-pub fn archive_name(windows: bool) -> str { if windows { "GameNode-Desktop-Setup-$VERSION.exe" } else { "GameNode-Desktop-x86_64.AppImage" } }
+/// The names of the two files that the app installs as an update. The stable AppImage has no version in its name,
+/// because an update puts the new one in the place of the old one. A nightly has the version in its name, so a new
+/// nightly does not replace the file of an older one while someone downloads it.
+pub fn archive_name(windows: bool) -> str needs { std.sys.Env } {
+    let v = version()
+    if windows { "GameNode-Desktop-Setup-$v.exe" }
+    else if v.contains("-") { "GameNode-Desktop-$v-x86_64.AppImage" }
+    else { "GameNode-Desktop-x86_64.AppImage" }
+}
 
 /// Reads a key file. The text never appears in a message.
 pub fn seed_of(text: str) -> [u8; 32] fails { Stop } {
@@ -51,11 +63,40 @@ pub fn seed_of(text: str) -> [u8; 32] fails { Stop } {
 pub fn public_of(seed: [u8; 32]) -> str { std.enc.base64_str(std.crypto.ed25519_public(seed), .Standard) }
 
 /// The signature over the text, as the line in `update.json.sig`.
-pub fn signature_of(text: str, seed: [u8; 32]) -> str {
-    let bytes = std.bytes.of_str(UPDATE_DOMAIN)
+pub fn signature_with(text: str, seed: [u8; 32], domain: str) -> str {
+    let bytes = std.bytes.of_str(domain)
     bytes.push_bytes(std.bytes.of_str(text))
     "${std.enc.base64_str(std.crypto.ed25519_sign_bytes(seed, bytes), .Standard)}\n"
 }
+
+pub fn signature_of(text: str, seed: [u8; 32]) -> str { signature_with(text, seed, UPDATE_DOMAIN.clone()) }
+
+/// The three numbers of a version, before a pre-release part.
+fn version_core(v: str) -> [u64; 3] {
+    let core = v.split("+")[0].split("-")[0]
+    let parts = core.split(".")
+    let out: [u64; 3] = [0u64; 3]
+    for n in 0..std.num.min(3u64, parts.len()) { out[n] = std.num.parse_u64(parts[n]) ?? 0u64 }
+    out
+}
+
+/// The numeric revision of Windows packages. A stable release of `X.Y.Z` is `X.Y.Z.65535`, and a nightly of the
+/// same core has a smaller revision, so Windows Installer always upgrades forward between both.
+fn windows_revision(v: str) -> u64 {
+    if !v.contains("-") { return 65535u64 }
+    let core = v.split("+")[0]
+    let at = core.find("-") ?? return 1u64
+    let pre = core[at + 1u64..core.len()].clone()
+    let parts = pre.split(".")
+    let last = parts[parts.len() - 1u64]
+    (std.num.parse_u64(last) ?? 0u64) % 60000u64 + 1u64
+}
+
+/// The four numbers of the Windows program resources: `X,Y,Z,REV`.
+pub fn windows_commas(v: str) -> str { let c = version_core(v); "${c[0]},${c[1]},${c[2]},${windows_revision(v)}" }
+
+/// The four numbers of the .msi: `X.Y.Z.REV`.
+pub fn windows_dotted(v: str) -> str { let c = version_core(v); "${c[0]}.${c[1]}.${c[2]}.${windows_revision(v)}" }
 
 /// The key comes from a file or from the environment, never from the command line, where other programs see it.
 fn update_key(option: str) -> [u8; 32] needs { std.sys.Env, std.sys.Fs } fails { Stop } {
@@ -95,7 +136,7 @@ pub fn notes_text(text: str, name: str) -> str fails { Stop } {
 }
 
 /// The description of the files in `dist`.
-pub fn release_text(dist: str, notes: str, date: str) -> str needs { std.sys.Fs } fails { Stop } {
+pub fn release_text(dist: str, notes: str, date: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Stop } {
     let files: Map<str, ReleaseFile> = Map.new()
     for (system, windows) in [("windows-x64", true), ("linux-x64", false)] {
         let name = archive_name(windows)
@@ -103,14 +144,22 @@ pub fn release_text(dist: str, notes: str, date: str) -> str needs { std.sys.Fs 
         let bytes = load("$dist/$name")?
         files.insert(system.clone(), ReleaseFile { name, size: bytes.len(), sha256: sum(bytes) })
     }
-    let (en, pt) = ("$notes/$VERSION.en.txt", "$notes/$VERSION.pt.txt")
-    let info = ReleaseInfo { version: VERSION.clone(), date: date.clone(), notes: ReleaseNotes { en: notes_text(text_of(en)?, en)?, pt: notes_text(text_of(pt)?, pt)? }, files }
+    let v = version()
+    let (en, pt) = ("$notes/$v.en.txt", "$notes/$v.pt.txt")
+    let info = ReleaseInfo { version: v, date: date.clone(), notes: ReleaseNotes { en: notes_text(text_of(en)?, en)?, pt: notes_text(text_of(pt)?, pt)? }, files }
     "${std.json.encode(info)}\n"
 }
 
 fn release_info(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Stop } {
     let key = ""
-    if rest.len() == 2u64 && rest[0] == "--key" { key = rest[1].clone() } else if !rest.is_empty() { fail stop("unknown option ${rest[0]}\n$USE") }
+    let channel = "stable"
+    let n = 0u64
+    while n < rest.len() {
+        if rest[n] == "--key" && n + 1u64 < rest.len() { key = rest[n + 1u64].clone(); n += 2u64 }
+        else if rest[n] == "--channel" && n + 1u64 < rest.len() { channel = rest[n + 1u64].clone(); n += 2u64 }
+        else { fail stop("unknown option ${rest[n]}\n$USE") }
+    }
+    if channel != "stable" && channel != "nightly" { fail stop("the channel must be stable or nightly") }
     if !key.is_empty() && !key.starts_with("/") { key = "${std.os.env("GNB_HERE") ?? "."}/$key" }
     let top = root()
     let seed = update_key(key)?
@@ -119,7 +168,7 @@ fn release_info(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.S
     if !text_of("$top/$KEYS_FILE")?.contains("\"$public\"") { fail stop("$KEYS_FILE does not have the public key of this private key: $public") }
     let text = release_text("$top/dist", "$top/release-notes", today())?
     save("$top/dist/update.json", std.bytes.of_str(text))?
-    save("$top/dist/update.json.sig", std.bytes.of_str(signature_of(text, seed)))?
+    save("$top/dist/update.json.sig", std.bytes.of_str(signature_with(text, seed, channel_domain(channel))))?
     say("$top/dist/update.json\n$top/dist/update.json.sig")
 }
 
@@ -172,11 +221,12 @@ fn release_check(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.
     only(rest, [])?
     let top = root()
     let notes: Vec<(str, str)> = []
+    let v = version()
     for language in ["en", "pt"] {
-        let path = "release-notes/$VERSION.$language.txt"
+        let path = "release-notes/$v.$language.txt"
         notes.push((path.clone(), if there("$top/$path") { text_of("$top/$path")? } else { "" }))
     }
     let why = release_problem(text_of("$top/$KEYS_FILE")?, notes)
     if !why.is_empty() { fail stop(why) }
-    say("the source is ready for the release $VERSION")
+    say("the source is ready for the release $v")
 }

@@ -95,6 +95,17 @@ pub enum ToolChannel {
 
 pub fn ToolChannel.default() -> ToolChannel { .Stable }
 
+/// The release channel of the app itself. Nightly builds come from `main`; stable builds are weekly
+/// releases of a commit that already ran as nightly.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum UpdateChannel {
+    Stable,
+    Nightly,
+}
+
+pub fn UpdateChannel.default() -> UpdateChannel { .Stable }
+
 /// Which playtime source the status bar counts. The default is `Store`.
 @derive(Eq, Show, std.Json)
 pub enum PlaytimeSource {
@@ -155,6 +166,7 @@ pub struct AppPreferences {
     pub tool_auto_check: bool = true,
     /// Looks for a new version of the app once a day.
     pub update_auto_check: bool = true,
+    pub update_channel: UpdateChannel = .Stable,
     pub tool_default_channel: ToolChannel = .Stable,
     /// Provider ids whose shared-only entries are left out; empty includes every store.
     pub shared_excluded: Vec<str> = [],
@@ -190,6 +202,7 @@ pub enum AppPreferencePatch {
     DiscoveryRealtime(bool),
     ToolAutoCheck(bool),
     UpdateAutoCheck(bool),
+    UpdateChannel(UpdateChannel),
     ToolDefaultChannel(ToolChannel),
     SharedExcluded(Vec<str>),
 }

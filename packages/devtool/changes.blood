@@ -75,6 +75,38 @@ pub fn last_tag(tags: str) -> str {
     best
 }
 
+/// The version of a nightly build: the next stable version with a nightly pre-release part.
+pub fn nightly_version(tag: str, bump: Bump, stamp: str) -> str {
+    let core = if tag.is_empty() { VERSION.clone() } else { next_version(tag, if bump is .None { .Patch } else { bump }) }
+    "$core-nightly.$stamp"
+}
+
+/// The stamp of a nightly build: `GNB_NIGHTLY_STAMP`, or the digits of the release time.
+fn nightly_stamp() -> str needs { std.sys.Env, std.sys.Clock } {
+    let given = std.os.env("GNB_NIGHTLY_STAMP") ?? ""
+    if !given.is_empty() { return given }
+    let now = try { std.time.Timestamp { ns: std.num.parse_i64(std.os.env("SOURCE_DATE_EPOCH") ?? "")? * 1_000_000_000 } } catch { _ => std.sys.Clock.wall() }
+    let text = std.time.format_rfc3339(now)
+    let out = ""
+    for n in 0..text.len() { let c = text.byte(n); if c >= '0' && c <= '9' { out.push(text[n..n + 1u64].clone()) } }
+    out
+}
+
+/// Whether a major bump is refused because the last stable release is still 0.x.
+pub fn major_refused(tag: str, bump: Bump) -> bool {
+    if bump != Bump.Major { return false }
+    let version = if tag.is_empty() { "v$VERSION" } else { tag.clone() }
+    let n = numbers_of(version) ?? [0u64; 3]
+    n[0] == 0u64
+}
+
+/// Why a major bump is refused while the app is 0.x; "" when it is allowed.
+pub fn major_problem(tag: str, bump: Bump) -> str {
+    if !major_refused(tag, bump) { return "" }
+    let at = if tag.is_empty() { VERSION.clone() } else { tag[1u64..tag.len()].clone() }
+    "release: major is refused while the app is $at (before 1.0.0); use release: minor for a breaking change"
+}
+
 /// The version after the one of `tag`, without the `v`.
 pub fn next_version(tag: str, bump: Bump) -> str {
     let v = numbers_of(tag) ?? [0u64; 3]
@@ -119,9 +151,8 @@ fn change_files(top: str, commit: str) -> Vec<str> needs { std.sys.Process } fai
     [f.clone() for f in run(["git", "ls-tree", "--name-only", commit.clone(), "$CHANGES/"], top)?.split("\n") if f.ends_with(".md") && name_of(f) != "README.md"]
 }
 
-/// The changes in HEAD that the commit `before` does not have.
-fn new_changes(top: str, before: str) -> Vec<Change> needs { std.sys.Process } fails { Stop } {
-    let old = change_files(top, before)?
+/// The changes in HEAD whose files are not in `old`.
+fn changes_from(top: str, old: Vec<str>) -> Vec<Change> needs { std.sys.Process } fails { Stop } {
     let out: Vec<Change> = []
     for f in change_files(top, "HEAD")? {
         if has(old, f) { continue }
@@ -131,24 +162,66 @@ fn new_changes(top: str, before: str) -> Vec<Change> needs { std.sys.Process } f
     out
 }
 
+/// The changes in HEAD that the commit `before` does not have.
+fn new_changes(top: str, before: str) -> Vec<Change> needs { std.sys.Process } fails { Stop } { changes_from(top, change_files(top, before)?)? }
+
+/// Every change in HEAD, for a nightly before the first stable tag.
+fn all_changes(top: str) -> Vec<Change> needs { std.sys.Process } fails { Stop } { changes_from(top, [])? }
+
 /// A pull request to the commit `base` has a note, and every new note can be read.
 fn change_check(base: str) -> () needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let top = root()
     let found = new_changes(top, run(["git", "merge-base", base.clone(), "HEAD"], top)?.trim())?
     if found.is_empty() { fail stop("this change needs a note in $CHANGES; see $CHANGES/README.md. For a change that needs no release, use release: none") }
+    let tag = last_tag(run(["git", "tag", "--list", "v*"], top)?)
+    for c in found {
+        let why = major_problem(tag.clone(), c.bump)
+        if !why.is_empty() { fail stop(why) }
+    }
     say("${found.len()} new in $CHANGES")
 }
 
 /// Writes the version and the notes of the next release in the source, and prints `version`, `previous` and `pending`.
-/// The first release has the version and the notes that a person wrote.
-fn release_plan(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
-    only(rest, [])?
+/// The first release has the version and the notes that a person wrote. `--nightly` makes a nightly version
+/// from the changes since the last stable tag and does not change the version in the source.
+fn release_plan(rest: Vec<str>) -> () needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Stop } {
+    only(rest, ["--nightly"])?
+    let nightly = has(rest, "--nightly")
     let top = root()
     let tag = last_tag(run(["git", "tag", "--list", "v*"], top)?)
-    if tag.is_empty() { say("version=$VERSION\nprevious=\npending=true"); return }
+    if nightly {
+        let changes = if tag.is_empty() { all_changes(top)? } else { new_changes(top, tag)? }
+        let bump: Bump = .None
+        for c in changes { if size_of(c.bump) > size_of(bump) { bump = c.bump } }
+        let why = major_problem(tag.clone(), bump)
+        if !why.is_empty() { fail stop(why) }
+        let version = nightly_version(tag, bump, nightly_stamp())
+        let en = app_notes(changes, false)
+        let pt = app_notes(changes, true)
+        let page = page_notes(changes)
+        let en_text = if en.is_empty() { "Nightly build from main.\n" } else { en }
+        let pt_text = if pt.is_empty() { "Compilação nightly do main.\n" } else { pt }
+        let page_text = if page.is_empty() { "## Nightly Changes\n\n- Nightly build from main.\n" } else { page }
+        save("$top/release-notes/$version.en.txt", std.bytes.of_str(en_text))?
+        save("$top/release-notes/$version.pt.txt", std.bytes.of_str(pt_text))?
+        save("$top/release-notes/$version.md", std.bytes.of_str(page_text))?
+        say("version=$version\nprevious=$tag\npending=true")
+        return
+    }
+    if tag.is_empty() {
+        let changes = all_changes(top)?
+        let bump: Bump = .None
+        for c in changes { if size_of(c.bump) > size_of(bump) { bump = c.bump } }
+        let why = major_problem(tag.clone(), bump)
+        if !why.is_empty() { fail stop(why) }
+        say("version=$VERSION\nprevious=\npending=true")
+        return
+    }
     let changes = new_changes(top, tag)?
     let bump: Bump = .None
     for c in changes { if size_of(c.bump) > size_of(bump) { bump = c.bump } }
+    let why = major_problem(tag.clone(), bump)
+    if !why.is_empty() { fail stop(why) }
     let version = next_version(tag, bump)
     if bump is .None { say("version=$version\nprevious=$tag\npending=false"); return }
     let source = text_of("$top/$VERSION_FILE")?

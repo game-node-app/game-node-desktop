@@ -80,7 +80,7 @@ the setup program replaces only the files of the program.
 | Variable | Use |
 |---|---|
 | `GAMENODE_SERVER_URL`, `GAMENODE_WEB_URL` | Another server. A bad address stops the program with a message |
-| `GAMENODE_UPDATE_URL` | Another place of `update.json`, to test an update of the app |
+| `GAMENODE_UPDATE_URL` | Another place of `update.json`, to test an update of the app on either channel |
 | `GAMENODE_DATA_DIR` | Another data folder, with separate saved sign-ins |
 
 Data is in `~/.local/share/gamenode` or `%LOCALAPPDATA%\GameNode Desktop`: one SQLite file,

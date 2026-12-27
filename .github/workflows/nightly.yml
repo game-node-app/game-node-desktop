@@ -1,0 +1,233 @@
+# Every push on `main` makes a nightly build on the rolling `nightly` pre-release. Nightly builds use their own
+# feed and signature domain, so they never become the Latest release that stable copies read. The `nightly` tag
+# moves only after every file is uploaded; stable releases build the commit of that tag.
+#
+# Secrets, in the environment `release`, the same as stable (docs/releasing.md):
+#   GAMENODE_UPDATE_KEY    the private key file that signs update.json. A release needs it
+#   GAMENODE_SIGN_COMMAND  optional: the command that signs a Windows program; it gets the path as its last word. It is
+#                          used when the variable SIGN_WINDOWS of the repository is "true"
+name: Nightly
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One nightly build at a time. A push that waits is replaced by a newer one, which has its changes too.
+concurrency:
+  group: nightly-main
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Version and notes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
+      pending: ${{ steps.plan.outputs.pending }}
+    steps:
+      # The tags and the history say what is new since the last stable release.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: "false"
+          system-deps: minimal
+          native-deps: "false"
+      - name: Plan the nightly
+        id: plan
+        run: |
+          stamp=$(date -u +%Y%m%d%H%M%S)
+          GNB_NIGHTLY_STAMP="$stamp" scripts/gnb release-plan --nightly | tee "$RUNNER_TEMP/plan.txt"
+          grep -qE '^version=[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$' "$RUNNER_TEMP/plan.txt"
+          cat "$RUNNER_TEMP/plan.txt" >> "$GITHUB_OUTPUT"
+          version=$(sed -n 's/^version=//p' "$RUNNER_TEMP/plan.txt")
+          GNB_VERSION="$version" scripts/gnb release-check
+      # The other jobs build this source, so the version and notes are decided only once, also when a job runs again.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source
+          path: |
+            release-notes/
+          if-no-files-found: error
+          retention-days: 7
+
+  tests:
+    name: Tests
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build (${{ matrix.system }})
+    needs: plan
+    if: needs.plan.outputs.pending == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    # The environment has the signing command. Without one, this job needs no secret.
+    environment: ${{ vars.SIGN_WINDOWS == 'true' && 'release' || '' }}
+    strategy:
+      matrix:
+        system: [linux, windows]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+      # No cache: only this source and the files with a known sum are in a release.
+      - uses: ./.github/actions/setup
+        with:
+          cache: "false"
+          windows: ${{ matrix.system == 'windows' }}
+      - name: Use the date of the commit
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      # mksquashfs makes the .AppImage; wixl and msibuild make the .msi.
+      - name: Install the packaging programs
+        run: sudo apt-get install -q -y --no-install-recommends squashfs-tools wixl msitools
+      - name: Build for Linux
+        if: matrix.system == 'linux'
+        env:
+          GNB_VERSION: ${{ needs.plan.outputs.version }}
+        run: scripts/gnb stage --release --archive
+      # `scripts/gnb stage` signs each program with the command in GNB_SIGN and says so.
+      - name: Build for Windows
+        if: matrix.system == 'windows'
+        env:
+          GNB_VERSION: ${{ needs.plan.outputs.version }}
+          GNB_MSI: "1"
+          GNB_SIGN: ${{ vars.SIGN_WINDOWS == 'true' && secrets.GAMENODE_SIGN_COMMAND || '' }}
+        run: |
+          scripts/gnb stage --windows --release --archive | tee "$RUNNER_TEMP/stage.txt"
+          if [[ -n $GNB_SIGN ]]; then
+            for end in 'Setup-[^/]*\.exe' '[^/]*\.msi'; do
+              grep -qE "^signed .*/GameNode-Desktop-$end\$" "$RUNNER_TEMP/stage.txt" || { echo "::error::a file for Windows was not signed"; exit 1; }
+            done
+            touch dist/signed
+          fi
+      - name: Compare the version in the package
+        env:
+          SYSTEM: ${{ matrix.system }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: test "$(head -n 1 "dist/$SYSTEM/GameNode/assets/version.txt")" = "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.system }}
+          path: |
+            dist/GameNode-Desktop-*
+            dist/signed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Publish the nightly
+    if: needs.plan.outputs.pending == 'true'
+    needs: [plan, tests, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+      GNB_VERSION: ${{ needs.plan.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+      - uses: ./.github/actions/setup
+        with:
+          cache: "false"
+          system-deps: minimal
+          native-deps: "false"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Make the update information
+        env:
+          UPDATE_KEY: ${{ secrets.GAMENODE_UPDATE_KEY }}
+        run: |
+          # Installed nightly copies read update.json of the rolling `nightly` release.
+          if [[ -z $UPDATE_KEY ]]; then
+            echo "::error::no GAMENODE_UPDATE_KEY in the environment release: a nightly without update.json is not made (docs/releasing.md)"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/update-key.json"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s' "$UPDATE_KEY" > "$key")
+          unset UPDATE_KEY
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/gnb release-info --channel nightly --key "$key"
+      - name: Collect the files and write the notes
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          setup="GameNode-Desktop-Setup-$VERSION.exe"
+          msi="GameNode-Desktop-$VERSION.msi"
+          image="GameNode-Desktop-$VERSION-x86_64.AppImage"
+          for file in "$setup" "$msi" "$image"; do
+            if [[ ! -s dist/$file ]]; then echo "::error::dist/$file is missing"; exit 1; fi
+            cp "dist/$file" "$RUNNER_TEMP/release/"
+          done
+          update=(dist/update.json dist/update.json.sig)
+          if [[ ! -f ${update[0]} || ! -f ${update[1]} ]]; then echo "::error::dist/update.json or its signature is missing"; exit 1; fi
+          cp "${update[@]}" "$RUNNER_TEMP/release/"
+          (cd "$RUNNER_TEMP/release" && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS.txt" && mv "$RUNNER_TEMP/SHA256SUMS.txt" .)
+          {
+            echo "This is a nightly build of \`main\`. It can have bugs. Stable releases come every Monday."
+            echo
+            cat "release-notes/$VERSION.md"
+            echo
+            echo "## Files"
+            echo
+            echo "- Windows, x86-64: \`$setup\`"
+            echo "- Windows, x86-64, the same as a package for Windows Installer: \`$msi\`"
+            echo "- Linux, x86-64: \`$image\`"
+            echo
+            if [[ -f dist/signed ]]; then
+              echo "The files for Windows have a signature."
+            else
+              echo "The files for Windows are not signed, so Windows SmartScreen shows a warning."
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+      # The rolling prerelease gets every file before its manifest, and the tag moves last so a stable release
+      # never picks up a commit whose files are not all there.
+      - name: Publish
+        run: |
+          tag="nightly"
+          gh auth setup-git
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" \
+              "$RUNNER_TEMP/release/GameNode-Desktop-Setup-$VERSION.exe" \
+              "$RUNNER_TEMP/release/GameNode-Desktop-$VERSION.msi" \
+              "$RUNNER_TEMP/release/GameNode-Desktop-$VERSION-x86_64.AppImage" \
+              "$RUNNER_TEMP/release/SHA256SUMS.txt" \
+              "$RUNNER_TEMP/release/update.json" \
+              "$RUNNER_TEMP/release/update.json.sig" --clobber
+            gh release edit "$tag" --prerelease --title "GameNode Desktop nightly ($VERSION)" --notes-file "$RUNNER_TEMP/notes.md"
+            git tag -f "$tag" "$GITHUB_SHA"
+            git push --force --quiet origin "refs/tags/$tag"
+          else
+            gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "GameNode Desktop nightly ($VERSION)" \
+              --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/release/*
+          fi

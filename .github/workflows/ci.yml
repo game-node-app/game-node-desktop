@@ -2,8 +2,14 @@ name: CI
 
 on:
   pull_request:
-  # release.yml starts the same checks for each push on `main`.
+  # nightly.yml and release.yml start the same checks for the source that they build.
   workflow_call:
+    inputs:
+      ref:
+        description: The commit to check; empty uses the caller's commit.
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -25,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref != '' && inputs.ref || github.sha }}
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
       - uses: ./.github/actions/setup
@@ -48,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref != '' && inputs.ref || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -79,6 +87,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref != '' && inputs.ref || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -144,6 +153,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref != '' && inputs.ref || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
@@ -160,6 +170,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref != '' && inputs.ref || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:

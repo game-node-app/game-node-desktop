@@ -74,8 +74,10 @@ A commit holds one logical change that a reviewer can read, revert or bisect on 
 
 ### Release notes
 
-Each pull request adds a note in `.changeset`, because a push on `main` makes a release. Use `release: none` for a change
-that users do not see. [.changeset/README.md](.changeset/README.md) has the format.
+Each pull request adds a note in `.changeset`, because a push on `main` makes a nightly build and the weekly stable release
+takes the notes since the last stable tag. Use `release: none` for a change that users do not see. While the app is
+0.x, a breaking change uses `release: minor`; `release: major` is refused until the last stable tag is 1.0.0 or later.
+[.changeset/README.md](.changeset/README.md) has the format.
 
 Examples of filtering history:
 

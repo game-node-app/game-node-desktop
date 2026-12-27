@@ -163,7 +163,7 @@ pub fn main() -> u8 {
         let home = std.sys.Env.var_non_empty(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
         let api = match server("GAMENODE_SERVER_URL", gn.account.SERVER_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_SERVER_URL is not a valid address"); return 1u8 } }
         let web = match server("GAMENODE_WEB_URL", gn.account.WEB_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_WEB_URL is not a valid address"); return 1u8 } }
-        let updates = match server("GAMENODE_UPDATE_URL", gn.engine.UPDATE_URL) { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_UPDATE_URL is not a valid address"); return 1u8 } }
+        let updates = match server("GAMENODE_UPDATE_URL", "") { .Some(u) => u, .None => { std.sys.Stdio.eprintln("GAMENODE_UPDATE_URL is not a valid address"); return 1u8 } }
         // Another data folder has its own secrets.
         let other = std.sys.Env.var_non_empty("GAMENODE_DATA_DIR")
         let service = if other is .Some(d) { "${gn.os.SECRET_SERVICE} $d" } else { gn.os.SECRET_SERVICE.clone() }

@@ -1,6 +1,7 @@
-# Each push on `main` runs the checks. When it has a new note in .changeset, it also makes a release on GitHub, with the
-# version and the notes that `scripts/gnb release-plan` finds. A failed release is no loss: the next push takes its notes too.
-# A manual start only rehearses the build: it makes no release and uses no secret.
+# Stable releases run every Monday and when a maintainer asks for one. They take the latest successful nightly
+# commit (`nightly` tag), add the notes of every change since the last stable tag, and publish that version as
+# GitHub's Latest release. A manual start without `publish` only rehearses the build: it makes no release and
+# uses no secret. Nightly builds are in nightly.yml.
 #
 # Secrets, in the environment `release` (docs/releasing.md):
 #   GAMENODE_UPDATE_KEY    the private key file that signs update.json. A release needs it
@@ -9,16 +10,21 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: '0 9 * * 1'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the stable release now
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# One release at a time. A push that waits is replaced by a newer one, which has its notes too.
+# One stable release at a time. A run that waits is replaced by a newer one, which has its notes too.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-stable
   cancel-in-progress: false
 
 defaults:
@@ -34,12 +40,21 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       previous: ${{ steps.plan.outputs.previous }}
       pending: ${{ steps.plan.outputs.pending }}
+      source: ${{ steps.source.outputs.sha }}
     steps:
-      # The tags and the history say what is new since the last release.
+      # The tags and the history say what is new since the last stable release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Use the latest nightly-tested commit
+        id: source
+        run: |
+          if git ls-remote --exit-code origin "refs/tags/nightly" >/dev/null 2>&1; then
+            git fetch --force origin "refs/tags/nightly:refs/tags/nightly"
+            git checkout --detach refs/tags/nightly
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup
         with:
           cache: "false"
@@ -51,7 +66,7 @@ jobs:
           scripts/gnb release-plan | tee "$RUNNER_TEMP/plan.txt"
           grep -qE '^version=[0-9]+\.[0-9]+\.[0-9]+$' "$RUNNER_TEMP/plan.txt"
           cat "$RUNNER_TEMP/plan.txt" >> "$GITHUB_OUTPUT"
-          scripts/gnb release-check
+          if grep -q '^pending=true$' "$RUNNER_TEMP/plan.txt"; then scripts/gnb release-check; fi
       # The other jobs build this source, so the version is decided only once, also when a job runs again.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -64,24 +79,28 @@ jobs:
 
   tests:
     name: Tests
+    needs: plan
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.plan.outputs.source }}
 
   build:
     name: Build (${{ matrix.system }})
     needs: plan
-    if: needs.plan.outputs.pending == 'true' || github.event_name == 'workflow_dispatch'
+    if: needs.plan.outputs.pending == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
-    # The environment has the signing command. Without one, this job needs no secret.
-    environment: ${{ github.event_name == 'push' && vars.SIGN_WINDOWS == 'true' && 'release' || '' }}
+    # The environment has the signing command. Without one, or for a rehearsal, this job needs no secret.
+    environment: ${{ vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) && 'release' || '' }}
     strategy:
       matrix:
         system: [linux, windows]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.source }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -104,11 +123,11 @@ jobs:
         if: matrix.system == 'windows'
         env:
           GNB_MSI: "1"
-          GNB_SIGN: ${{ github.event_name == 'push' && vars.SIGN_WINDOWS == 'true' && secrets.GAMENODE_SIGN_COMMAND || '' }}
+          GNB_SIGN: ${{ vars.SIGN_WINDOWS == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) && secrets.GAMENODE_SIGN_COMMAND || '' }}
         run: |
           scripts/gnb stage --windows --release --archive | tee "$RUNNER_TEMP/stage.txt"
           if [[ -n $GNB_SIGN ]]; then
-            for end in 'Setup-[^/]*\.exe' '[0-9.]*\.msi'; do
+            for end in 'Setup-[^/]*\.exe' '[^/]*\.msi'; do
               grep -qE "^signed .*/GameNode-Desktop-$end\$" "$RUNNER_TEMP/stage.txt" || { echo "::error::a file for Windows was not signed"; exit 1; }
             done
             touch dist/signed
@@ -130,7 +149,7 @@ jobs:
 
   publish:
     name: Publish the release
-    if: github.event_name == 'push' && needs.plan.outputs.pending == 'true'
+    if: needs.plan.outputs.pending == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
     needs: [plan, tests, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -140,11 +159,14 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       PREVIOUS: ${{ needs.plan.outputs.previous }}
+      SOURCE_SHA: ${{ needs.plan.outputs.source }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.source }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -172,7 +194,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s' "$UPDATE_KEY" > "$key")
           unset UPDATE_KEY
-          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/gnb release-info --key "$key"
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) scripts/gnb release-info --channel stable --key "$key"
       - name: Collect the files and write the notes
         run: |
           mkdir "$RUNNER_TEMP/release"
@@ -193,7 +215,7 @@ jobs:
             echo
             if [[ -n $PREVIOUS ]]; then
               gh api --method POST "repos/$GH_REPO/releases/generate-notes" -f "tag_name=v$VERSION" \
-                -f "target_commitish=$GITHUB_SHA" -f "previous_tag_name=$PREVIOUS" --jq .body
+                -f "target_commitish=$SOURCE_SHA" -f "previous_tag_name=$PREVIOUS" --jq .body
               echo
             fi
             echo "## Files"
@@ -217,9 +239,9 @@ jobs:
           if [[ $state == false ]]; then echo "::error::$tag is already public"; exit 1; fi
           # The draft of a run that failed.
           if [[ $state == true ]]; then gh release delete "$tag" --yes; fi
-          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "GameNode Desktop $VERSION" \
+          gh release create "$tag" --draft --target "$SOURCE_SHA" --title "GameNode Desktop $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/release/*
-          # The tag has the version and the notes on top of the commit of `main`, so its source makes these files.
+          # The tag has the version and the notes on top of the nightly-tested commit, so its source makes these files.
           gh auth setup-git
           if ! git ls-remote --exit-code origin "refs/tags/$tag" > /dev/null; then
             git add packages/devtool/stage.blood release-notes

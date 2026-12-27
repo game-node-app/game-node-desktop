@@ -2,7 +2,7 @@
 # feed and signature domain, so they never become the Latest release that stable copies read. The `nightly` tag
 # moves only after every file is uploaded; stable releases build the commit of that tag.
 #
-# Secrets, in the environment `nightly` (docs/releasing.md):
+# Secrets, in the environment `release`, the same as stable (docs/releasing.md):
 #   GAMENODE_UPDATE_KEY    the private key file that signs update.json. A release needs it
 #   GAMENODE_SIGN_COMMAND  optional: the command that signs a Windows program; it gets the path as its last word. It is
 #                          used when the variable SIGN_WINDOWS of the repository is "true"
@@ -76,7 +76,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     # The environment has the signing command. Without one, this job needs no secret.
-    environment: ${{ vars.SIGN_WINDOWS == 'true' && 'nightly' || '' }}
+    environment: ${{ vars.SIGN_WINDOWS == 'true' && 'release' || '' }}
     strategy:
       matrix:
         system: [linux, windows]
@@ -138,7 +138,7 @@ jobs:
     needs: [plan, tests, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    environment: nightly
+    environment: release
     permissions:
       contents: write
     env:
@@ -170,7 +170,7 @@ jobs:
         run: |
           # Installed nightly copies read update.json of the rolling `nightly` release.
           if [[ -z $UPDATE_KEY ]]; then
-            echo "::error::no GAMENODE_UPDATE_KEY in the environment nightly: a nightly without update.json is not made (docs/releasing.md)"
+            echo "::error::no GAMENODE_UPDATE_KEY in the environment release: a nightly without update.json is not made (docs/releasing.md)"
             exit 1
           fi
           key="$RUNNER_TEMP/update-key.json"

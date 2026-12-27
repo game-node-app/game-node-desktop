@@ -1,127 +1,134 @@
 # GameNode Desktop
 
-The desktop app of [GameNode](https://gamenode.app). It puts the games of your stores in one library, starts them,
-counts the time that you play, and keeps your GameNode profile up to date.
+**All your PC games in one light launcher.** GameNode Desktop puts the games of your stores, your emulators and your
+DRM-free folders in one library. It starts them, counts the time that you play and keeps your saves safe.
 
-It is written in [Blood](https://github.com/anomalyco/blood). The version is 0.1.0, and it is still young: the list of
-[what nobody verified yet](docs/development.md#not-verified) is public too.
+You do not need a GameNode account. There is no telemetry.
 
-## What it does
+[Português](README.pt-BR.md) · **[Download](https://github.com/game-node-app/game-node-desktop/releases/latest)** for Windows and Linux ·
+[GameNode](https://gamenode.app) · [Privacy](docs/privacy.md) · [Contributing](CONTRIBUTING.md)
 
-- One library for the stores: views, filters, favourites, collections, search and a command palette.
-- Finds each game in the GameNode catalogue, with its cover and details.
-- Play time and sessions, a recap after each session, a diary for each game, and a summary of each month and year.
-- Achievements, and screenshots that you choose to send to your GameNode profile.
-- Sync of your library and play time with GameNode.
-- English and Brazilian Portuguese.
+![The library of 1,380 games, with the play time, the status, the rating and the achievements of Path of Exile 2](docs/images/library.webp)
 
-## Systems
+> The app is young, so expect some bugs. Please [report them](https://github.com/game-node-app/game-node-desktop/issues).
 
-| | Windows x86-64 | Linux x86-64 |
-|---|---|---|
-| Steam (including Linux native/Proton visibility & control) | Yes | Yes |
-| Epic Games (including native Linux AppImage launcher) | Yes | Yes |
-| GOG | Yes | No |
-| Xbox app, installed games | Yes | No |
-| Games of Heroic and Lutris | No | Yes |
-| Packages of the distribution | No | Yes |
-| DRM-free games and watched folder checks | Yes | Yes |
-| DRM-free Windows games with Proton, and a manager of Proton versions | Not needed | Yes ([proton.md](docs/proton.md)) |
-| Save backups (Ludusavi, store, DRM-free & emulators) | Yes | Yes |
-| Game tools (OptiScaler) | Yes | No |
-| Copy the picture of a session, a month or a year | Yes | Yes (Wayland `wl-copy` / X11 `xclip`) |
-| Stays in the tray when the window closes & autostart | Yes | Yes (StatusNotifierItem tray & XDG autostart) |
+## One library
 
-The Linux edition was built and run on Ubuntu 26.04 and CachyOS.
+Steam, Epic Games, GOG, Xbox, Heroic, Lutris, emulated and DRM-free games are together. Use filters, groups, favourites,
+collections and saved views, or press <kbd>Ctrl</kbd> <kbd>K</kbd> to find a game or an action.
+
+| Search | Grouped by status |
+|---|---|
+| ![The games of the library with Resident Evil in the title](docs/images/search.webp) | ![The library as a list, grouped by the status on GameNode](docs/images/status.webp) |
+
+- **What do I play now?** Choose a mood and a length, and the app draws a game from your library.
+- **Free up space** shows the installed games that you did not play for a while, the largest first.
+- **DRM-free games**: add one program, or let the app watch a folder and find new games in it.
+
+## Achievements
+
+See the achievements of Steam, GOG and RetroAchievements in the app, with the date and how rare each one is.
+
+<img src="docs/images/achievements.webp" width="560" alt="The achievements of Risk of Rain 2, with the date and the part of the players that has each one">
+
+## Your play time, with its story
+
+- **Recap**: after a game closes, see the time of the session and the new achievements.
+- **Diary**: each game keeps its sessions, your notes and the save copies.
+- **Summary**: at the end of a month or a year, see what you played, and copy it as a picture to share.
+
+## Emulators
+
+Add the folder of a console and play with one click. The app knows 49 consoles and systems, and finds RetroArch, DuckStation,
+PCSX2, PPSSPP, Dolphin, Ryujinx, Eden and Citron. You can add other emulators, and bring your folders from RetroArch, ES-DE
+or EmuDeck.
+
+RetroAchievements needs a GameNode account that is connected to your RetroAchievements account.
+
+## Windows games on Linux
+
+Play DRM-free Windows games with Proton, without Steam. Install and remove versions of GE-Proton and Proton-CachyOS in the
+app, and choose a version, a prefix and options for each game. [More about Proton](docs/proton.md).
+
+![The Proton versions on the computer, and those that can be installed](docs/images/proton.webp)
+
+## And also
+
+- **Save backups**: a local copy after each session, with a history that you can go back to.
+- **Works offline**: your library opens without a connection, and your changes are sent when it is back.
+- **Light**: on Windows, about 15 MB of memory in the tray and 55 MB with the window open, measured with a library of
+  1,385 games. Linux uses more. [How it was measured](docs/development.md#memory).
+- **Game tools**: install and remove OptiScaler for a game (Windows).
+- **Plugins**: each store is a plugin, and you can [write your own](docs/plugins.md) in any language.
+- **English and Brazilian Portuguese.**
+
+## With a GameNode account
+
+An account is optional. When you sign in, you can:
+
+- sync your play time and favourites with your profile;
+- change the status, the collections and the rating of a game;
+- send the screenshots that you choose.
+
+You can switch the sync off at any time. Your achievements, notes and save files are not sent to GameNode.
+
+## What works where
+
+| | Windows | Linux |
+|---|:---:|:---:|
+| Steam | ✅ | ✅ |
+| Epic Games | ✅ | ✅ |
+| GOG | ✅ | With Heroic |
+| Xbox app, installed games | ✅ | – |
+| Heroic and Lutris | – | ✅ |
+| Games from the packages of the distribution | – | ✅ |
+| Emulators | ✅ | ✅ |
+| DRM-free games and watched folders | ✅ | ✅ |
+| DRM-free Windows games with Proton | Not needed | ✅ |
+| Save backups of store, DRM-free and emulated games | ✅ | ✅ |
+| Game tools (OptiScaler) | ✅ | – |
+
+Some parts were not yet checked with real accounts or on each system.
+[This list](docs/development.md#not-verified) names them.
 
 ## Install
 
-There is no published release yet. When there is one, it will be on the
-[releases page](https://github.com/game-node-app/game-node-desktop/releases). Until then, build it as below.
+Get the files from the [latest release](https://github.com/game-node-app/game-node-desktop/releases/latest). Both systems need
+a 64-bit x86 processor.
 
-**Windows**: start `GameNode-Desktop-Setup-VERSION.exe`. It installs for your user only. The setup program has no
-code signature now, so Windows SmartScreen shows "Windows protected your PC". Compare the SHA-256 of the file with the one
-on the release page. If it is the same, choose *More info*, then *Run anyway*.
+**Windows**: start `GameNode-Desktop-Setup-VERSION.exe`. It installs for your user only. The setup program has no code
+signature yet, so Windows SmartScreen shows "Windows protected your PC". Compare the SHA-256 of the file with
+`SHA256SUMS.txt` on the release page. If it is the same, choose *More info*, then *Run anyway*. The `.msi` file makes the same
+installation.
 
-`GameNode-Desktop-VERSION.msi` makes the same installation, for people who need a package for Windows Installer.
+**Linux**: make `GameNode-Desktop-x86_64.AppImage` executable (`chmod +x`) and start it.
 
-**Linux**: make `GameNode-Desktop-x86_64.AppImage` executable (`chmod +x`) and start it. It needs glibc 2.38 or newer (such as
-Ubuntu 24.04), FUSE, GTK 3, libsoup 3 and, for the sign-in to a store, WebKitGTK 4.1. Without FUSE, start it with
-`--appimage-extract-and-run`. To remove the app, delete the file and its
-sign-in entry: the `gamenode-desktop-*.desktop` in `~/.local/share/applications` (or in `$XDG_DATA_HOME/applications`) whose
-`Exec` line names that file.
+<details>
+<summary>What the AppImage needs, and how to remove it</summary>
 
-Uninstalling keeps your data.
+It needs glibc 2.38 or newer (such as Ubuntu 24.04), FUSE, GTK 3, libsoup 3 and, for the sign-in to a store,
+WebKitGTK 4.1. Without FUSE, start it with `--appimage-extract-and-run`. The app was run on Ubuntu 26.04 and CachyOS.
 
-## Build
+To remove the app, delete the file and its sign-in entry: the `gamenode-desktop-*.desktop` in
+`~/.local/share/applications` (or in `$XDG_DATA_HOME/applications`) whose `Exec` line names that file.
 
-You need Linux, Blood 0.0.24 and [some system packages](docs/development.md#build-and-run). The Windows program is
-built from Linux too.
+</details>
 
-```sh
-scripts/gnb deps        # once; add --windows-sdk to build for Windows
-scripts/gnb stage       # dist/linux/GameNode; add --windows for dist/windows/GameNode
-scripts/gnb stage --release --archive    # the .AppImage; with --windows, the .exe and the .msi
-```
-
-## Plugins
-
-Each store is a plugin: a separate program that talks to the app in lines of text, in any language. You can
-write one for another store or to add something to the app: see [docs/plugins.md](docs/plugins.md). A plugin is
-a normal program of your user. Its permissions limit what it asks of the app, not what it does on your computer,
-so install only plugins that you trust.
+The app looks for updates by itself. In *Settings > About* you can switch this off, or choose the nightly channel to get
+each change early. When you uninstall the app, your data stays on your computer.
 
 ## Privacy
 
-The app has no analytics and no telemetry. This is what leaves your computer:
+The app has no analytics and no telemetry. It is not fully isolated: to identify your games and find their covers, it sends
+their titles or store ids to GameNode. Play time goes only when you are signed in with sync on, and screenshots only when you
+send them. GameNode never gets the sign-in of your stores.
 
-- **GameNode** (`server.gamenode.app`): your sign-in, the text of your searches, and what finds your games in the catalogue:
-  - with an account, the store ids of your games. Without one, no store ids, but the titles of the installed store games
-    that have no match yet;
-  - with or without an account, the title of each DRM-free game. This title can come from the name of the program or folder.
-    The app adds the games that it finds in a watched folder by itself, but only those with the title of one game in the list of
-    save folders, so other folders and programs there are not sent. With an account, also the store ids that this list knows
-    for a DRM-free game;
-  - with or without an account, the title of a game without a match when you select it or open its match dialog.
+[docs/privacy.md](docs/privacy.md) lists everything that leaves your computer.
 
-  For the games that it found, the app asks for covers, genres and lengths with their GameNode numbers. When you are signed
-  in, also the changes that you make to your library, collections and ratings. With sync on, also your favourites, the play
-  time of each game and when you last played it. For games whose store has no counter, this is the total that the app
-  measured, with a random number for this computer; single sessions stay here.
-- **Screenshots**: only when you send them.
-- **Pictures**: covers come from `images.igdb.com` and achievement icons from the servers of the store.
-- **Stores**: the plugin of a store talks to that store, with the sign-in that you gave it. GameNode does not get
-  that sign-in.
-- **GitHub**: a copy that was built with a public key for updates looks for a new version once a day, with only the name and the
-  version of the app; you can switch it off in *Settings > About*. A copy without a key never looks, and *About* says so;
-  the source code has no key yet. Also downloads of game tools and of the list of save folders
-  ([Ludusavi](https://github.com/mtkennerly/ludusavi-manifest)). On Linux, also the list of Proton releases when you open
-  *Settings > Proton*, and the version that you install.
-- **Windows games on Linux**: the start program [umu](https://github.com/Open-Wine-Components/umu-launcher) downloads the Steam Runtime
-  from `repo.steampowered.com` and looks there for a newer one. With the version *Automatic* it also gets a Proton from GitHub.
-  Components of winetricks come from the servers of their makers.
-- **Plugins of others** can use the network by themselves.
+## Contributing
 
-*Settings > About > Report a problem* makes a text that you read first and copy yourself. The app does not send it.
-
-Your data is on your computer, in `%LOCALAPPDATA%\GameNode Desktop` or `~/.local/share/gamenode`.
-Sign-ins are in the Windows Credential Manager or in the keyring of Linux. Without a keyring, they are in a file that only your
-user can read. A keyring without a default collection asks for a new password at the first sign-in: that window is of the
-keyring, not of GameNode.
-
-On Linux, the browser comes back to the app through the address `app.gamenode`. During a sign-in the app writes
-`gamenode-desktop-<id>.desktop` in the `applications` folder of `XDG_DATA_HOME` (or `~/.local/share`) and gives the address back
-afterwards. When that does not work, the waiting window says what to do, for example to install `xdg-utils`.
-
-## Documents
-
-- [Development](docs/development.md): build, checks and the map of the packages
-- [Plugins](docs/plugins.md)
-- [Windows games on Linux](docs/proton.md)
-- [Releases and updates](docs/releasing.md)
-- [Design](DESIGN.md)
-- [Contributing](CONTRIBUTING.md)
-- What was run on [Windows](docs/windows-verification.md) and on [Linux](docs/linux-verification.md)
+GameNode Desktop is written in [Blood](https://github.com/anomalyco/blood). [CONTRIBUTING.md](CONTRIBUTING.md) tells how
+to build it, where the documents are and how to send a change.
 
 ## Licence
 

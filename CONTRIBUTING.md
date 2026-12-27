@@ -1,7 +1,37 @@
 # Contributing
 
 These conventions apply to developers and AI agents contributing to GameNode Desktop.
-See [development setup and checks](docs/development.md) for build instructions.
+
+## Build
+
+The app is written in [Blood](https://github.com/anomalyco/blood). You need Linux, Blood 0.0.24 and
+[some system packages](docs/development.md#build-and-run). The Windows program is built from Linux too.
+
+```sh
+scripts/gnb deps        # once; add --windows-sdk to build for Windows
+scripts/gnb stage       # dist/linux/GameNode; add --windows for dist/windows/GameNode
+scripts/gnb stage --release --archive    # the .AppImage; with --windows, the .exe and the .msi
+```
+
+[Check and test](docs/development.md#check-and-test) has the checks to run before you send a change.
+
+## Documents
+
+- [Development](docs/development.md): build, checks and the map of the packages
+- [Design](DESIGN.md): read it before you change a screen
+- [Plugins](docs/plugins.md): how stores work, and how to write a plugin
+- [Emulators](docs/emulators.md): how to add a console or an emulator
+- [Windows games on Linux](docs/proton.md)
+- [Offline](docs/offline.md)
+- [Privacy](docs/privacy.md): update it when a change sends something new from the computer
+- [Releases and updates](docs/releasing.md)
+- What was run on [Windows](docs/windows-verification.md) and on [Linux](docs/linux-verification.md)
+
+## Pictures of the README
+
+The pictures in `docs/images` (English) and `docs/images/pt-BR` (Portuguese) show the app with a real library, real covers and
+real play time. Do not use the fictional games of `gn.demo` there. Use only a library whose owner agrees, and look for an e-mail
+address or a private name before you commit a picture. Keep `README.md` and `README.pt-BR.md` the same in content.
 
 ## Commit messages
 

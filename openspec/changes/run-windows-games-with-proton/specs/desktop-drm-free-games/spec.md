@@ -2,6 +2,21 @@
 
 ## ADDED Requirements
 
+### Requirement: The game settings have parts
+The settings of a DRM-free game SHALL show first what every game has: title, cover, program, folder and arguments. The options of Proton and the ones that few games need SHALL each have a part of their own. When a value is refused, the part that has it SHALL come to the front.
+
+#### Scenario: Native program
+- **WHEN** the user opens the settings of a game that does not run with Proton
+- **THEN** there is no part for Proton
+
+#### Scenario: Refused variable
+- **WHEN** the user saves a variable that cannot be used
+- **THEN** the part with the variables is shown with the reason
+
+#### Scenario: Missing version
+- **WHEN** a game did not start because its Proton version is gone and the user opens its settings from the notice
+- **THEN** the part of Proton is shown
+
 ### Requirement: Windows programs are programs on Linux
 On Linux a file SHALL be a supported executable when it may be executed, or when it is a Windows program with the ending `.exe`, whatever its permissions. A file with that ending SHALL be a program only when its content is a Windows program. The application SHALL NOT change the permissions of the file.
 

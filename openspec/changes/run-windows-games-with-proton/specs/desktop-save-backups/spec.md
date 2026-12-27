@@ -42,6 +42,21 @@ For a DRM-free game the user SHALL be able to choose the folder of the saves, al
 - **WHEN** the chosen folder has files directly in it and in a subfolder
 - **THEN** a backup has both
 
+#### Scenario: Rule of an emulator or of an older profile
+- **WHEN** a save rule names everything below a folder (`folder/**`)
+- **THEN** a backup also has the files directly in that folder
+
+#### Scenario: No save folder is known
+- **WHEN** the user opens the saves window of a game without a known save folder
+- **THEN** the window says so and offers to choose the folder, and does not show the protection as active
+
+### Requirement: Copies are shown without opening the saves window
+The page of a DRM-free game and the diary of a game SHALL show the save copies that exist, also after a restart of the application.
+
+#### Scenario: After a restart
+- **WHEN** the application starts and the user selects a game that has three copies
+- **THEN** its page says three copies, without the saves window
+
 ### Requirement: Manifest file rules stay in safe places
 Manifest file rules SHALL be filtered to reject path traversal (`..`), UNC paths, dangerous system roots, broad wildcards and known sensitive user directories (such as SSH/GPG/cloud credentials, browser profiles, and GameNode's own data directory). The one exception to the data directory SHALL be the prefix that the application made for the selected Windows game on Linux, and every other check SHALL apply below that prefix.
 

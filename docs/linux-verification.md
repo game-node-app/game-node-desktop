@@ -194,7 +194,7 @@ Windows program that opens a window, writes a save and ends.
 
 Verified:
 
-- Adding a `.exe` with the file picker, its badge, Game settings and "More options".
+- Adding a `.exe` with the file picker, its badge, Game settings and its Proton options.
 - The Proton page with the real answer of GitHub. Installing Proton-CachyOS (333 MB, about 11 s; the memory of the app went from 184 to 192 MB).
   A cancelled GE-Proton left nothing in the folder. Removing a version, with the confirmation.
 - First start with a new prefix, with the preparing state. Play directly after Cancel gave one game and one session. Cancel ended every process in about 1.5 s and recorded no session.

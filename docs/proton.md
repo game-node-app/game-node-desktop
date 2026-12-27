@@ -21,7 +21,7 @@ umu-launcher 1.4.4 comes with the app (GPL-3.0; `licenses/umu-GPL-3.0.txt`). It 
 2. *Settings > Proton*: choose the default version, or install one. *Automatic* lets umu download a version of its own.
 3. Play. The first start of a game makes its prefix, and the first start of all downloads the Steam Runtime.
 
-*Game settings* has the version of one game, and under *More options* the prefix folder, variables, MangoHud, GameMode, the detailed
+*Game settings* has the version of one game, and in its parts *Proton* and *Advanced* the prefix folder, variables, MangoHud, GameMode, the detailed
 log, and the tools that run in the prefix: another `.exe`, `.msi` or `.bat`, the settings of Wine, and components of winetricks by name.
 
 **A game that comes as an installer**: add the installer, play it, then use *Locate executable* and choose the installed game inside the

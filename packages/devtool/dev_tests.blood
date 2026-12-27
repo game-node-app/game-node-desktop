@@ -99,6 +99,13 @@ test "a Windows program opens no console" {
     assert data[0x9cu64] == 2u8
 }
 
+test "a program that needs the VC runtime DLL is found" {
+    assert needs_vc_runtime(std.bytes.of_str("KERNEL32.dll VCRUNTIME140.dll"))
+    assert needs_vc_runtime(std.bytes.of_str("VCRUNTIME140"))
+    assert !needs_vc_runtime(std.bytes.of_str("KERNEL32.dll api-ms-win-crt-heap-l1-1-0.dll"))
+    assert !needs_vc_runtime(std.bytes.of_str(""))
+}
+
 test "an example gets the key of the test and only one system" {
     let text = "{\"id\":\"x\",\"publisher\":{\"name\":\"n\",\"public_key\":\"old\"},\"targets\":[{\"os\":\"windows\",\"entrypoint\":\"x.exe\"},{\"os\":\"linux\",\"entrypoint\":\"x\"}]}"
     let (made, program) = test_manifest(text, "new", "linux")?

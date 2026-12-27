@@ -47,6 +47,12 @@ pub fn windowed(mut data: Vec<u8>) -> bool {
     true
 }
 
+/// True when a Windows program needs `VCRUNTIME140.dll`, which a clean Windows does not have.
+pub fn needs_vc_runtime(data: [u8]) -> bool {
+    let name = std.bytes.of_str("VCRUNTIME140")
+    std.bytes.find(data, 0u64, data.len(), name) < data.len()
+}
+
 /// Patches the PE subsystem bytes in place without reading or rewriting the whole binary.
 fn patch_windowed(path: str) -> () needs { std.sys.Fs } fails { Stop } {
     let fd = try { std.sys.Fs.open(path, .ReadWrite)? } catch { _ => fail stop("cannot open $path") }
@@ -140,7 +146,10 @@ fn build_all(top: str, list: Vec<Program>, out: str, windows: bool, release: boo
     }
     let _ = run_all_in_limit(jobs, width)?
     if windows {
-        for target in outs { patch_windowed(target)? }
+        for target in outs {
+            if needs_vc_runtime(load(target)?) { fail stop("$target needs VCRUNTIME140.dll, so it does not start on a clean Windows: look at the link in scripts/blood-clang") }
+            patch_windowed(target)?
+        }
     } else if release && there("/usr/bin/llvm-strip") {
         let strip_jobs: Vec<Vec<str>> = [["llvm-strip", "--strip-unneeded", target.clone()] for target in outs]
         let _ = run_all(strip_jobs, top)?
